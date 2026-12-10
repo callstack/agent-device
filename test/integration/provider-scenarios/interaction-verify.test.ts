@@ -90,7 +90,6 @@ test('Provider-backed integration press --verify returns post-action evidence di
       }),
     async (daemon) => {
       const open = await daemon.callCommand('open', [APP], {
-        snapshot: false,
         platform: 'ios',
         udid: DEVICE_ID,
       });

@@ -46,7 +46,7 @@ test('Provider-backed integration scroll --until stops on the capture that bring
     async () => await createAndroidSettingsWorld({ snapshotXml: climbingHierarchy(climbingRow()) }),
     async (world) => {
       const client = world.daemon.client();
-      await client.apps.open({ snapshot: false, app: 'settings', ...world.selection });
+      await client.apps.open({ app: 'settings', ...world.selection });
 
       const result = await client.interactions.scroll({
         direction: 'down',
@@ -80,7 +80,7 @@ test.each([
         }),
       async (world) => {
         const client = world.daemon.client();
-        await client.apps.open({ snapshot: false, app: 'settings', ...world.selection });
+        await client.apps.open({ app: 'settings', ...world.selection });
         const search = () =>
           client.interactions.scroll({
             direction: 'down',
@@ -115,7 +115,7 @@ test('Provider-backed integration scroll --until reports unchanged content as no
       }),
     async (world) => {
       const client = world.daemon.client();
-      await client.apps.open({ snapshot: false, app: 'settings', ...world.selection });
+      await client.apps.open({ app: 'settings', ...world.selection });
 
       await assert.rejects(
         () =>
@@ -141,7 +141,7 @@ test('Provider-backed integration scroll rejects --until on the edge directions'
     async () => await createAndroidSettingsWorld({ snapshotXml: climbingHierarchy(() => 200) }),
     async (world) => {
       const client = world.daemon.client();
-      await client.apps.open({ snapshot: false, app: 'settings', ...world.selection });
+      await client.apps.open({ app: 'settings', ...world.selection });
 
       await assert.rejects(
         () =>
@@ -182,7 +182,7 @@ test('Provider-backed integration scroll --until on a visible target leaves the 
     async () => await createAndroidSettingsWorld({ snapshotXml: counter.snapshotXml }),
     async (world) => {
       const client = world.daemon.client();
-      await client.apps.open({ snapshot: false, app: 'settings', ...world.selection });
+      await client.apps.open({ app: 'settings', ...world.selection });
 
       const result = await client.interactions.scroll({
         direction: 'down',
@@ -206,7 +206,7 @@ test('Provider-backed integration scroll --until that moved stabilizes the next 
     async () => await createAndroidSettingsWorld({ snapshotXml: counter.snapshotXml }),
     async (world) => {
       const client = world.daemon.client();
-      await client.apps.open({ snapshot: false, app: 'settings', ...world.selection });
+      await client.apps.open({ app: 'settings', ...world.selection });
 
       const result = await client.interactions.scroll({
         direction: 'down',
@@ -229,7 +229,7 @@ test('Provider-backed integration scroll --until on a visible target keeps an ea
     async () => await createAndroidSettingsWorld({ snapshotXml: counter.snapshotXml }),
     async (world) => {
       const client = world.daemon.client();
-      await client.apps.open({ snapshot: false, app: 'settings', ...world.selection });
+      await client.apps.open({ app: 'settings', ...world.selection });
       await client.interactions.scroll({ direction: 'down', ...world.selection });
       counter.takeCaptures();
 

@@ -57,7 +57,7 @@ test('Provider-backed integration admits an existing session device through its 
         await daemon.callCommand(
           'open',
           ['com.example.app'],
-          { platform: 'ios', udid: device.id, snapshot: false },
+          { platform: 'ios', udid: device.id },
           { session },
         ),
       );

@@ -439,14 +439,9 @@ async function openCloudIosSession(daemon: ProviderScenarioHarness): Promise<Dev
     meta: leaseMeta(),
   });
   const { lease } = assertRpcOk<{ lease: DeviceLease }>(allocate);
-  const open = await daemon.callCommand(
-    'open',
-    ['com.example.demo'],
-    { ...leaseFlags(lease.leaseId), snapshot: false },
-    {
-      meta: leaseMeta(lease.leaseId),
-    },
-  );
+  const open = await daemon.callCommand('open', ['com.example.demo'], leaseFlags(lease.leaseId), {
+    meta: leaseMeta(lease.leaseId),
+  });
   const opened = assertRpcOk<{ appBundleId?: string; osVersion?: string }>(open);
   assert.equal(opened.appBundleId, 'com.example.demo');
   assert.equal(opened.osVersion, '17.2');

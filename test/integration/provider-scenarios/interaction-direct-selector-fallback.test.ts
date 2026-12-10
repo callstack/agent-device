@@ -77,7 +77,6 @@ async function withDirectSelectorScenario(
       }),
     async (daemon) => {
       const open = await daemon.callCommand('open', [APP], {
-        snapshot: false,
         platform: 'ios',
         udid: DEVICE_ID,
       });

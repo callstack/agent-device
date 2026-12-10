@@ -375,14 +375,9 @@ async function openWebDriverSession(
   daemon: Awaited<ReturnType<typeof createProviderScenarioHarness>>,
 ): Promise<DeviceLease> {
   const lease = await allocateWebDriverLease(daemon);
-  const open = await daemon.callCommand(
-    'open',
-    ['com.example.demo'],
-    { ...leaseFlags(lease.leaseId), snapshot: false },
-    {
-      meta: leaseMeta(lease.leaseId),
-    },
-  );
+  const open = await daemon.callCommand('open', ['com.example.demo'], leaseFlags(lease.leaseId), {
+    meta: leaseMeta(lease.leaseId),
+  });
   assertRpcOk(open);
   return lease;
 }

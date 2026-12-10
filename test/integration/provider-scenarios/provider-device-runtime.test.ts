@@ -89,14 +89,9 @@ test('provider session retains the allocated device and lease for implicit comma
   await withProviderScenarioResource(createFakeProviderWorld, async ({ daemon, runtime }) => {
     const lease = await allocateFakeProviderLease(daemon);
     assertRpcOk(
-      await daemon.callCommand(
-        'open',
-        ['com.example.demo'],
-        { ...leaseFlags(lease.leaseId), snapshot: false },
-        {
-          meta: leaseMeta(lease.leaseId),
-        },
-      ),
+      await daemon.callCommand('open', ['com.example.demo'], leaseFlags(lease.leaseId), {
+        meta: leaseMeta(lease.leaseId),
+      }),
     );
 
     const sessions = await daemon.client().sessions.list({ leaseId: lease.leaseId });
@@ -128,14 +123,7 @@ test('provider-owned iOS simulators relaunch without local CoreSimulator refresh
       const flags = iosLeaseFlags(lease.leaseId);
       const options = { meta: iosLeaseMeta(lease.leaseId) };
 
-      assertRpcOk(
-        await daemon.callCommand(
-          'open',
-          ['com.example.demo'],
-          { ...flags, snapshot: false },
-          options,
-        ),
-      );
+      assertRpcOk(await daemon.callCommand('open', ['com.example.demo'], flags, options));
       assertRpcOk(
         await daemon.callCommand(
           'open',
@@ -166,14 +154,7 @@ test('provider-owned relaunch refuses launch-console without closing the running
       const lease = await allocateIosFakeProviderLease(daemon);
       const flags = iosLeaseFlags(lease.leaseId);
       const options = { meta: iosLeaseMeta(lease.leaseId) };
-      assertRpcOk(
-        await daemon.callCommand(
-          'open',
-          ['com.example.demo'],
-          { ...flags, snapshot: false },
-          options,
-        ),
-      );
+      assertRpcOk(await daemon.callCommand('open', ['com.example.demo'], flags, options));
       const before = runtime.calls.length;
       const error = assertRpcError(
         await daemon.callCommand(
@@ -331,7 +312,6 @@ function providerScenarioSteps(
       name: 'open',
       command: 'open',
       positionals: ['com.example.demo'],
-      flags: { snapshot: false },
       expectData: {
         platform: 'android',
         id: runtime.deviceIdForLease(lease.leaseId),

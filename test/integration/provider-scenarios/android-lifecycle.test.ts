@@ -48,7 +48,7 @@ test('Provider-backed Android reads keep chrome provenance internal across publi
     async () => await createAndroidSettingsWorld({ snapshotXml: () => ANDROID_SYSTEM_SURFACE_XML }),
     async (world) => {
       const client = world.daemon.client();
-      await client.apps.open({ snapshot: false, app: 'settings', ...world.selection });
+      await client.apps.open({ app: 'settings', ...world.selection });
 
       const response = await world.daemon.callCommand('snapshot', [], world.selection);
       const snapshot = assertRpcOk<{ nodes: Array<{ ref: string; label?: string }> }>(response);
@@ -75,7 +75,7 @@ test('Provider-backed integration Android text provider handles Unicode without 
     async () => await createAndroidSettingsWorld({ nativeTextInjection: true }),
     async (world) => {
       const client = world.daemon.client();
-      await client.apps.open({ snapshot: false, app: 'settings', ...world.selection });
+      await client.apps.open({ app: 'settings', ...world.selection });
       const snapshot = await client.capture.snapshot({
         interactiveOnly: true,
         ...world.selection,
@@ -127,7 +127,7 @@ test('Provider-backed integration Android touch provider handles multi-touch ges
     async () => await createAndroidSettingsWorld(),
     async (world) => {
       const client = world.daemon.client();
-      await client.apps.open({ snapshot: false, app: 'settings', ...world.selection });
+      await client.apps.open({ app: 'settings', ...world.selection });
 
       await client.interactions.longPress({
         x: 195,
@@ -246,7 +246,7 @@ test('Provider-backed integration Android app-owned ANR recovers before action c
       }),
     async (world) => {
       const client = world.daemon.client();
-      await client.apps.open({ snapshot: false, app: 'com.example.demo', ...world.selection });
+      await client.apps.open({ app: 'com.example.demo', ...world.selection });
 
       const press = await world.daemon.callCommand('press', ['50', '60'], world.selection);
       if (press.json?.error) {
@@ -278,7 +278,7 @@ test('Provider-backed integration Android external ANR fails with actionable con
       }),
     async (world) => {
       const client = world.daemon.client();
-      await client.apps.open({ snapshot: false, app: 'com.example.demo', ...world.selection });
+      await client.apps.open({ app: 'com.example.demo', ...world.selection });
 
       const openCalls = world.adbCalls.filter(
         (call) => call.slice(0, 4).join(' ') === 'shell am start -W',
@@ -352,7 +352,7 @@ async function runAndroidSetupAndInstallWorkflow(
   assert.equal(keyboardDismiss.visible, false);
   assert.equal(keyboardDismiss.dismissed, false);
 
-  const open = await client.apps.open({ snapshot: false, app: 'settings', ...selection });
+  const open = await client.apps.open({ app: 'settings', ...selection });
   assert.equal(open.device?.id, PROVIDER_SCENARIO_ANDROID.id);
 
   const sessionBoot = await client.devices.boot();
@@ -500,7 +500,6 @@ async function runAndroidAppControlAndObservabilityWorkflow(
   });
   await client.settings.update({ setting: 'fingerprint', state: 'match', ...selection });
   const demoOpen = await client.apps.open({
-    snapshot: false,
     app: 'com.example.demo',
     activity: 'com.example.demo/.MainActivity',
     relaunch: true,
@@ -688,7 +687,7 @@ async function runAndroidAppControlAndObservabilityWorkflow(
     'transition_animation_scale',
     'animator_duration_scale',
   ]);
-  await client.apps.open({ snapshot: false, app: 'settings', ...selection });
+  await client.apps.open({ app: 'settings', ...selection });
 
   const logsDoctor = await client.observability.logs({ action: 'doctor', ...selection });
   assert.equal((logsDoctor.checks as { adbAvailable?: boolean }).adbAvailable, true);
@@ -975,11 +974,7 @@ async function runAndroidCaptureInteractionAndReplayWorkflow(
   assert.equal(screenshotWithOut.json?.result?.data?.path, screenshotOutPath);
   assertPngFile(screenshotOutPath);
 
-  const beforeCloseOpen = await client.apps.open({
-    snapshot: false,
-    app: 'com.example.demo',
-    ...selection,
-  });
+  const beforeCloseOpen = await client.apps.open({ app: 'com.example.demo', ...selection });
   assert.equal(beforeCloseOpen.appBundleId, 'com.example.demo');
   const logsBeforeClose = await client.observability.logs({ action: 'start', ...selection });
   assert.equal(logsBeforeClose.started, true);
@@ -994,7 +989,6 @@ async function runAndroidCaptureInteractionAndReplayWorkflow(
 
   const savedReplayPath = path.join(tempRoot, 'saved-session.ad');
   const armedOpen = await client.apps.open({
-    snapshot: false,
     app: 'com.example.demo',
     saveScript: savedReplayPath,
     ...selection,

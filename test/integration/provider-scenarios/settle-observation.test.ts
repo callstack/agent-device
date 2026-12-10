@@ -209,7 +209,6 @@ test(
         }),
       async (daemon) => {
         const open = await daemon.callCommand('open', [APP], {
-          snapshot: false,
           platform: 'ios',
           udid: DEVICE_ID,
         });
@@ -342,7 +341,6 @@ test('Provider-backed integration never-settled press --settle does not issue di
       }),
     async (daemon) => {
       const open = await daemon.callCommand('open', [APP], {
-        snapshot: false,
         platform: 'ios',
         udid: DEVICE_ID,
       });
@@ -412,7 +410,6 @@ test('Provider-backed integration modal-dismiss press --settle attaches the unch
       }),
     async (daemon) => {
       const open = await daemon.callCommand('open', [APP], {
-        snapshot: false,
         platform: 'ios',
         udid: DEVICE_ID,
       });
@@ -750,7 +747,6 @@ test('Provider-backed integration fill --settle summoning the keyboard still att
       }),
     async (daemon) => {
       const open = await daemon.callCommand('open', [APP], {
-        snapshot: false,
         platform: 'ios',
         udid: DEVICE_ID,
       });
@@ -919,13 +915,7 @@ test('Provider-backed integration press --settle with text-only additions emits 
         deviceInventoryProvider: async () => [PROVIDER_SCENARIO_IOS_SIMULATOR],
       }),
     async (daemon) => {
-      assertRpcOk(
-        await daemon.callCommand('open', [APP], {
-          snapshot: false,
-          platform: 'ios',
-          udid: DEVICE_ID,
-        }),
-      );
+      assertRpcOk(await daemon.callCommand('open', [APP], { platform: 'ios', udid: DEVICE_ID }));
       assertRpcOk(await daemon.callCommand('snapshot', [], { snapshotInteractiveOnly: true }));
 
       const press1 = assertRpcOk(

@@ -169,13 +169,7 @@ test('Provider-backed integration scroll down answers moved on the first post-ge
         deviceInventoryProvider: async () => [PROVIDER_SCENARIO_IOS_SIMULATOR],
       }),
     async (daemon) => {
-      assertRpcOk(
-        await daemon.callCommand('open', [APP], {
-          snapshot: false,
-          platform: 'ios',
-          udid: DEVICE_ID,
-        }),
-      );
+      assertRpcOk(await daemon.callCommand('open', [APP], { platform: 'ios', udid: DEVICE_ID }));
       assertRpcOk(await daemon.callCommand('snapshot'));
       assertRpcOk(await daemon.callCommand('snapshot'));
 
@@ -225,7 +219,7 @@ test('Provider-backed integration scroll with postGestureStabilization false ski
       }),
     async (daemon) => {
       const client = daemon.client();
-      await client.apps.open({ snapshot: false, app: APP, platform: 'ios', udid: DEVICE_ID });
+      await client.apps.open({ app: APP, platform: 'ios', udid: DEVICE_ID });
       await client.capture.snapshot();
       await client.capture.snapshot();
 
@@ -273,13 +267,7 @@ test('Provider-backed integration scroll down that never moves a hidden-content 
         deviceInventoryProvider: async () => [PROVIDER_SCENARIO_IOS_SIMULATOR],
       }),
     async (daemon) => {
-      assertRpcOk(
-        await daemon.callCommand('open', [APP], {
-          snapshot: false,
-          platform: 'ios',
-          udid: DEVICE_ID,
-        }),
-      );
+      assertRpcOk(await daemon.callCommand('open', [APP], { platform: 'ios', udid: DEVICE_ID }));
       assertRpcOk(await daemon.callCommand('snapshot'));
 
       const callsBeforeScroll = runnerTranscript.calls.length;

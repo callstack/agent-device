@@ -80,7 +80,6 @@ test.each([
   });
   try {
     await daemon.client().apps.open({
-      snapshot: false,
       app: 'com.example.demo',
       platform: 'ios',
       udid: PROVIDER_SCENARIO_IOS_SIMULATOR.id,
@@ -170,7 +169,6 @@ test('Apple wait text ignores a text field’s typed value but matches its label
   });
   try {
     await daemon.client().apps.open({
-      snapshot: false,
       app: 'com.apple.MobileAddressBook',
       platform: 'ios',
       udid: PROVIDER_SCENARIO_IOS_SIMULATOR.id,

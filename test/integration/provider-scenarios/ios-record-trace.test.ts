@@ -45,7 +45,6 @@ test('generic scoped iOS physical runner recording fails closed without local fa
       });
       try {
         const open = await daemon.callCommand('open', ['com.apple.Preferences'], {
-          snapshot: false,
           platform: 'ios',
           udid: PROVIDER_SCENARIO_IOS_DEVICE.id,
         });
@@ -116,7 +115,6 @@ test('iOS simulator recording reports host contention and recovers through the f
       });
       try {
         const open = await daemon.callCommand('open', ['com.apple.Preferences'], {
-          snapshot: false,
           platform: 'ios',
           udid: PROVIDER_SCENARIO_IOS_SIMULATOR.id,
         });
