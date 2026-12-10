@@ -384,7 +384,7 @@ export function resolveDaemonStartupHint(
  * did not write. The generic startup hint is not actionable for that state, so name the file and
  * the recovery ADR 0030 defines: stop every user first, then remove the lock and reclaim guard.
  */
-export function legacyDaemonLockHint(
+function legacyDaemonLockHint(
   paths: Pick<DaemonPaths, 'baseDir' | 'lockPath'>,
   inspection?: ProcessLockReading,
 ): string | undefined {
