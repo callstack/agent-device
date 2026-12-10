@@ -87,7 +87,7 @@ export async function dispatchSnapshotRuntimeCommand(
     const { req, logPath, sessionStore } = params;
     const sessionName = ref?.address ?? params.sessionName;
     const capturedQuality: CapturedSnapshotQuality = {};
-    const { runtime, sessions } = await createSnapshotRuntime({
+    const { runtime, sessions, proven } = await createSnapshotRuntime({
       createCommandSurface: params.createCommandSurface,
       req,
       sessionName,
@@ -134,13 +134,7 @@ export async function dispatchSnapshotRuntimeCommand(
     }
     const current = getSession();
     assertSessionAuthorityActive(req);
-    const attachedRef = params.attach ? sessions.getRef() : undefined;
-    const attachedAppBundleId = attachedRef
-      ? sessionStore.requireCurrent(attachedRef).appBundleId
-      : undefined;
-    if (attachedRef && attachedAppBundleId) {
-      recordAttachedOpen(sessionStore, attachedRef, attachedAppBundleId);
-    }
+    const attachedAppBundleId = params.attach?.outcome.committed ? proven?.bundleId : undefined;
     if (result.record) {
       recordSnapshotRuntimeAction({
         req,
@@ -203,10 +197,9 @@ async function createSnapshotRuntime(params: {
         isRefScopedSnapshot(req),
       );
       const snapshot = keepCurrentSnapshot ? current.snapshot : snapshotRecord.snapshot;
-      // An attach binds the proven app in this same publication, so a failed capture binds nothing.
-      const attachedApp = attach
-        ? { appBundleId: requireProvenApp(proven), appProvenance: 'attached' as const }
-        : {};
+      // An attach binds the proven app and its claim in this same publication, so a failed capture
+      // binds nothing and a published session always holds the claim it was given.
+      const attachedApp = attach ? attachedSessionFields(attach, requireProvenApp(proven)) : {};
       const nextSession: SessionState = ref
         ? sessionStore.update(ref, attachedApp)
         : {
@@ -218,7 +211,6 @@ async function createSnapshotRuntime(params: {
               appBundleId: record.appBundleId,
             }),
             ...attachedApp,
-            ...(attach?.deviceClaim ? { deviceClaim: attach.deviceClaim } : {}),
           };
       nextSession.appName = record.appName ?? current?.appName;
       setCommandSnapshot(nextSession, {
@@ -236,7 +228,11 @@ async function createSnapshotRuntime(params: {
         keepCurrentSnapshot,
         issuesCompleteRefFrame(req),
       );
-      return ref ?? slot!.publish(nextSession).current()!;
+      const authority = ref ? undefined : slot!.publish(nextSession);
+      if (attach) attach.outcome.committed = true;
+      const published = ref ?? authority!.current()!;
+      if (attach && published) recordAttachedOpen(sessionStore, published, proven!.bundleId!);
+      return published;
     },
   });
   const runtime = await params.createCommandSurface({
@@ -259,7 +255,7 @@ async function createSnapshotRuntime(params: {
     signal: getRequestSignal(req.meta?.requestId),
     sessions,
   });
-  return { runtime, sessions };
+  return { runtime, sessions, proven };
 }
 
 function isRefScopedSnapshot(req: DaemonRequest): boolean {
@@ -379,9 +375,18 @@ function snapshotAppIdentity(
   return { appName: session.appName ?? session.appBundleId, appBundleId: session.appBundleId };
 }
 
+/** What an attach commits with its snapshot: the proven app, its provenance, and the claim. */
+function attachedSessionFields(attach: SnapshotFirstAttach, appBundleId: string) {
+  return {
+    appBundleId,
+    appProvenance: 'attached' as const,
+    ...(attach.deviceClaim ? { deviceClaim: attach.deviceClaim } : {}),
+  };
+}
+
 /**
- * A saved script replays an attached session from its first step: it opens the attached app first,
- * and replay runs every recorded `open` without its composed snapshot.
+ * A saved script replays an attached session from its first step: it opens the attached app before
+ * this snapshot, and replay runs every recorded `open` without its composed snapshot.
  */
 function recordAttachedOpen(sessionStore: SessionStore, ref: SessionRef, appBundleId: string) {
   sessionStore.recordAction(ref, {

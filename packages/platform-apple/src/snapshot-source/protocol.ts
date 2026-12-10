@@ -39,7 +39,7 @@ export const SNAPSHOT_SOURCE_RESPONSE_KEYS = Object.freeze([
   'error',
   'surfaceHostExecutable',
   'processStartTime',
-  'windowFillsScreen',
+  'windowGeometry',
 ] as const);
 
 export const SNAPSHOT_SOURCE_ATTRIBUTE_KEYS = Object.freeze([
@@ -251,27 +251,35 @@ export function createSnapshotBridgeDescribeRequest(
 export function createSnapshotBridgeForegroundOwnerRequest(
   requestId: string,
 ): Readonly<Record<string, unknown>> {
-  return Object.freeze({ verb: 'foreground-owner', requestId });
+  return Object.freeze({ verb: 'foregroundOwner', requestId });
 }
 
-/** The primary foreground accessibility owner the bridge named, without any tree. */
-export type SnapshotBridgeForegroundOwner = Readonly<{ pid: number; windowFillsScreen: boolean }>;
+/** Whether the owner's window fills the screen; `unknown` is a runtime that measured nothing. */
+export type SnapshotBridgeWindowGeometry = 'fullScreen' | 'windowed' | 'unknown';
 
-/** Accepts a `foreground-owner` reply; a refusal becomes its typed failure. */
+/** The primary foreground accessibility owner the bridge named, without any tree. */
+export type SnapshotBridgeForegroundOwner = Readonly<{
+  pid: number;
+  windowGeometry: SnapshotBridgeWindowGeometry;
+}>;
+
+const WINDOW_GEOMETRIES: ReadonlySet<unknown> = new Set(['fullScreen', 'windowed', 'unknown']);
+
+/** Accepts a `foregroundOwner` reply; a refusal becomes its typed failure. */
 export function acceptSnapshotBridgeForegroundOwner(
   envelope: SnapshotBridgeEnvelope,
   requestId: string,
 ): SnapshotBridgeForegroundOwner {
   assertSnapshotBridgeEnvelope(envelope, requestId);
   if (envelope.ok !== true) bridgeFailureFromEnvelope(envelope);
-  const { pid, windowFillsScreen } = envelope;
+  const { pid, windowGeometry } = envelope;
   if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) {
     throw snapshotSourceError('malformed-tree', 'foreground-owner-pid-invalid');
   }
-  if (typeof windowFillsScreen !== 'boolean') {
-    throw snapshotSourceError('malformed-tree', 'foreground-owner-window-invalid');
+  if (!WINDOW_GEOMETRIES.has(windowGeometry)) {
+    throw snapshotSourceError('malformed-tree', 'foreground-owner-geometry-invalid');
   }
-  return { pid, windowFillsScreen };
+  return { pid, windowGeometry: windowGeometry as SnapshotBridgeWindowGeometry };
 }
 
 export function assertSnapshotBridgeEnvelope(

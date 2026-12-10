@@ -40,21 +40,18 @@ export function bindAppleSnapshotRuntime(
     signal: request.signal,
     resolveInteractor: host.localInteractors.resolve,
   });
-  const captureSnapshot = async (input: CaptureSnapshotInput) => {
-    // Only the routed bridge proves the foreground owner; the runner and macOS readers do not.
-    if (
-      input.options?.requireForegroundOwnerProof === true ||
-      input.options?.attachForegroundOwner === true
-    ) {
-      if (!route) throw foregroundOwnerUnprovenError('no-bridge-route');
-      if (input.options.attachForegroundOwner === true) {
-        return await route.captureForegroundOwner(
-          request.device,
-          input,
-          captureSnapshotSignal(request.signal, input),
-        );
-      }
+  // Only the routed bridge proves the foreground owner; the runner, observe-only and macOS readers
+  // do not, so an owner capture never reaches them. It picks the app itself, so it names none.
+  const captureForegroundOwner = async (input: CaptureSnapshotInput) => {
+    if (!route) throw foregroundOwnerUnprovenError('no-bridge-route');
+    if (input.options?.appBundleId !== undefined) {
+      throw foregroundOwnerUnprovenError('attach-with-named-app');
     }
+    const signal = captureSnapshotSignal(request.signal, input);
+    return await route.captureForegroundOwner(request.device, input, signal);
+  };
+  const captureSnapshot = async (input: CaptureSnapshotInput) => {
+    if (input.options?.attachForegroundOwner === true) return await captureForegroundOwner(input);
     if (input.options?.observeOnly === true) return await appSnapshot.captureSnapshot(input);
     const helperSurface = isMacOs(request.device)
       ? macOsHelperSurface(input.options?.surface, request.appBackend)

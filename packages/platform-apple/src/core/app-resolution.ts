@@ -160,10 +160,11 @@ export async function detectSoleRunningIosSimulatorApp(
   // must fall back to "inconclusive", never propagate and replace the
   // caller's deterministic error with a probe failure.
   try {
-    const [runningBundleIds, installedApps] = await Promise.all([
-      listRunningIosSimulatorBundleIds(device),
+    const [jobs, installedApps] = await Promise.all([
+      listRunningIosSimulatorApplicationJobs(device),
       listSimulatorApps(device, { timeoutMs: IOS_FOREGROUND_APP_PROBE_TIMEOUT_MS }),
     ]);
+    const runningBundleIds = jobs?.map((job) => job.bundleId) ?? [];
     if (runningBundleIds.length === 0) return undefined;
 
     const installedById = new Map(installedApps.map((app) => [app.bundleId, app] as const));
@@ -179,74 +180,49 @@ export async function detectSoleRunningIosSimulatorApp(
 }
 
 /**
- * The installed app whose running process is `pid` on a booted simulator: the app a foreground-owner
- * read named. The automation runner and registered system-surface hosts are never the app under
- * test, and SpringBoard runs no app job. Returns `undefined` unless exactly one installed app's job
- * runs as that pid, or when either probe fails.
+ * The installed apps whose running process is `pid` on a booted simulator: the apps a
+ * foreground-owner read could have named. The automation runner and registered system-surface hosts
+ * are never the app under test, and SpringBoard runs no app job. A failed probe rejects, so a caller
+ * can tell it from a pid that no installed app runs as.
  */
-export async function resolveRunningIosSimulatorAppForPid(
+export async function listRunningIosSimulatorAppsForPid(
   device: DeviceInfo,
   pid: number,
-): Promise<string | undefined> {
-  if (!isIosFamily(device) || device.kind !== 'simulator' || device.booted !== true) {
-    return undefined;
+): Promise<string[]> {
+  const [jobs, installedApps] = await Promise.all([
+    listRunningIosSimulatorApplicationJobs(device),
+    listSimulatorApps(device, { timeoutMs: IOS_FOREGROUND_APP_PROBE_TIMEOUT_MS }),
+  ]);
+  if (!jobs) throw new AppError('COMMAND_FAILED', 'Could not list the simulator app processes');
+  const installed = new Set(installedApps.map((app) => app.bundleId));
+  const owners = new Set<string>();
+  for (const job of jobs) {
+    if (job.pid !== pid || !installed.has(job.bundleId)) continue;
+    if (job.bundleId.startsWith(AGENT_DEVICE_RUNNER_BUNDLE_PREFIX)) continue;
+    if (iosSystemSurfaceHost(job.bundleId)) continue;
+    owners.add(job.bundleId);
   }
-  try {
-    const [jobs, installedApps] = await Promise.all([
-      listRunningIosSimulatorApplicationJobs(device),
-      listSimulatorApps(device, { timeoutMs: IOS_FOREGROUND_APP_PROBE_TIMEOUT_MS }),
-    ]);
-    const installed = new Set(installedApps.map((app) => app.bundleId));
-    const owners = new Set(
-      jobs
-        .filter((job) => job.pid === pid && installed.has(job.bundleId))
-        .map((job) => job.bundleId)
-        .filter(
-          (bundleId) =>
-            !bundleId.startsWith(AGENT_DEVICE_RUNNER_BUNDLE_PREFIX) &&
-            iosSystemSurfaceHost(bundleId) === undefined,
-        ),
-    );
-    return owners.size === 1 ? [...owners][0] : undefined;
-  } catch {
-    return undefined;
-  }
+  return [...owners];
 }
 
+/** The app jobs `launchctl list` reports, or `undefined` when the probe exits non-zero. */
 async function listRunningIosSimulatorApplicationJobs(
   device: DeviceInfo,
-): Promise<Array<{ pid: number; bundleId: string }>> {
+): Promise<Array<{ pid: number; bundleId: string }> | undefined> {
   const { runSimctlForDevice } = await import('./simctl-execution.ts');
   const result = await runSimctlForDevice(device, ['spawn', device.id, 'launchctl', 'list'], {
     allowFailure: true,
     timeoutMs: IOS_FOREGROUND_APP_PROBE_TIMEOUT_MS,
   });
-  if (result.exitCode !== 0) return [];
+  if (result.exitCode !== 0) return undefined;
   const jobs: Array<{ pid: number; bundleId: string }> = [];
   for (const line of result.stdout.split('\n')) {
-    const [pidText] = line.trim().split(/\s+/);
     const bundleId = UIKIT_APPLICATION_JOB_PATTERN.exec(line)?.[1];
-    const jobPid = Number(pidText);
-    if (bundleId && Number.isSafeInteger(jobPid) && jobPid > 0)
-      jobs.push({ pid: jobPid, bundleId });
+    if (!bundleId) continue;
+    // A job that is not running reports `-` as its pid; it still counts as a running app below.
+    jobs.push({ pid: Number(line.trim().split(/\s+/)[0]), bundleId });
   }
   return jobs;
-}
-
-async function listRunningIosSimulatorBundleIds(device: DeviceInfo): Promise<string[]> {
-  const { runSimctlForDevice } = await import('./simctl-execution.ts');
-  const result = await runSimctlForDevice(device, ['spawn', device.id, 'launchctl', 'list'], {
-    allowFailure: true,
-    timeoutMs: IOS_FOREGROUND_APP_PROBE_TIMEOUT_MS,
-  });
-  if (result.exitCode !== 0) return [];
-
-  const bundleIds: string[] = [];
-  for (const line of result.stdout.split('\n')) {
-    const match = UIKIT_APPLICATION_JOB_PATTERN.exec(line);
-    if (match?.[1]) bundleIds.push(match[1]);
-  }
-  return bundleIds;
 }
 
 /**

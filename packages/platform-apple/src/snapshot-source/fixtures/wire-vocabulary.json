@@ -33,7 +33,7 @@
     "error",
     "surfaceHostExecutable",
     "processStartTime",
-    "windowFillsScreen"
+    "windowGeometry"
   ],
   "attributeKeys": [
     "XC_kAXXCAttributeElementType",

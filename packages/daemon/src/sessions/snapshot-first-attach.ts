@@ -14,8 +14,12 @@ import { requestCwd } from '../core/context.ts';
 import { isActiveProviderDevice } from '../core/provider-device-admission.ts';
 import { resolveSessionDevice } from '../core/snapshot-session.ts';
 import { SessionCoordinator } from '../core/session-store.ts';
-import type { SessionRef } from '../core/session-state.ts';
-import type { SnapshotRuntimeRouteParams } from '../core/snapshot-runtime-binding.ts';
+import type { SessionRef, SessionState } from '../core/session-state.ts';
+import {
+  iosAppSessionRequiredResponse,
+  type SnapshotFirstAttach,
+  type SnapshotRuntimeRouteParams,
+} from '../core/snapshot-runtime-binding.ts';
 import { buildDeviceClaimConflictError } from '../resources/device/device-claim-conflict.ts';
 import { findSessionDeviceConflict } from './open-device-contention-wait.ts';
 import { claimOwnerVisible, isUnleasedLocalClaimRequest } from './session-routing.ts';
@@ -38,29 +42,23 @@ export type SnapshotFirstAttachParams = SnapshotRuntimeRouteParams &
 type OwnedAttachParams = SnapshotRuntimeRouteParams &
   Readonly<{ attachOwnership: SnapshotAttachOwnership }>;
 
+/** The session and device an eligible request named, pinned for the whole attempt. */
 type AttachTarget = Readonly<{ ref: SessionRef | undefined; device: DeviceInfo }>;
 
-type AttachAttempt =
-  | Readonly<{ kind: 'attached'; response: DaemonResponse }>
-  | Readonly<{ kind: 'refused'; response: DaemonResponse }>
-  | Readonly<{ kind: 'not-attached' }>;
-
 /**
- * A direct `snapshot` with no bound app on a local iOS simulator (#5483). When exactly one app runs
- * and the host bridge proves it owns the screen for the whole read, the session binds it with
- * `attached` provenance and returns the snapshot. Otherwise the snapshot refuses exactly as before.
- * Nothing here launches, activates, relaunches, terminates or boots.
+ * A direct `snapshot` with no bound app on a local iOS simulator (#5483). When exactly one installed
+ * app maps to the foreground owner's pid, and the host bridge proves that app owns the whole screen
+ * for the entire read, the session binds it with `attached` provenance and returns the snapshot.
+ * Every other outcome is the app-session refusal for the pinned device. Nothing here launches,
+ * activates, relaunches, terminates or boots.
  */
 export async function dispatchSnapshotWithFirstAttach(
   params: SnapshotFirstAttachParams,
 ): Promise<DaemonResponse> {
   const { attachOwnership, ...routeParams } = params;
   const target = attachOwnership ? await resolveAttachTarget(routeParams) : undefined;
-  if (attachOwnership && target) {
-    const attempt = await attemptAttach({ ...routeParams, attachOwnership }, target);
-    if (attempt.kind !== 'not-attached') return attempt.response;
-  }
-  return await dispatchSnapshotViaRuntime(routeParams);
+  if (!attachOwnership || !target) return await dispatchSnapshotViaRuntime(routeParams);
+  return await attemptAttach({ ...routeParams, attachOwnership }, target);
 }
 
 /** The session and device of an eligible request, or undefined. Reads only. */
@@ -77,12 +75,15 @@ async function resolveAttachTarget(
   // A leased, tenant or network caller is remote execution: the attach is local-only.
   if (!isUnleasedLocalClaimRequest(req)) return undefined;
   const { ref, session, device } = await resolveSessionDevice(sessionStore, sessionName, req);
-  if (session && (session.appBundleId !== undefined || (session.surface ?? 'app') !== 'app')) {
-    return undefined;
-  }
+  if (session && !isAppLessAppSession(session)) return undefined;
   return isEligibleAttachDevice(device) ? { ref, device } : undefined;
 }
 
+function isAppLessAppSession(session: SessionState): boolean {
+  return session.appBundleId === undefined && (session.surface ?? 'app') === 'app';
+}
+
+/** A booted local iPhone or iPad simulator, read from the device record and never probed by booting. */
 function isEligibleAttachDevice(device: DeviceInfo): boolean {
   return (
     isHandheldAppleSimulator(device) && device.booted === true && !isActiveProviderDevice(device)
@@ -90,51 +91,79 @@ function isEligibleAttachDevice(device: DeviceInfo): boolean {
 }
 
 /**
- * Takes open's ownership of the device first, then runs the proven foreground-owner capture. A claim
- * this attempt created is released unless the published session holds it.
+ * Takes open's ownership of the pinned device first, then runs the proven foreground-owner capture
+ * on exactly that device and session. A claim this attempt acquired is released unless the
+ * snapshot's publication committed it to the session.
  */
 async function attemptAttach(
   params: OwnedAttachParams,
   target: AttachTarget,
-): Promise<AttachAttempt> {
-  const { req, sessionStore, sessionName } = params;
+): Promise<DaemonResponse> {
+  const { req, sessionStore } = params;
+  const refusal = async () =>
+    await iosAppSessionRequiredResponse({
+      command: 'snapshot',
+      device: target.device,
+      sessionAddress: target.ref?.address,
+      platformServices: params.platformServices,
+    });
   await req.internal?.retainDeviceExecutionLock?.(target.device.id);
   return await withKeyedLock(
     firstSessionOpenLocks(sessionStore),
     firstSessionOpenLockKey(target.device),
     async () => {
-      // Under the lock, the session must still be the one eligibility saw, and still app-less.
-      const ref = sessionStore.lookup(sessionName);
-      const session = ref ? sessionStore.requireCurrent(ref) : undefined;
-      if ((ref === undefined) !== (target.ref === undefined)) return { kind: 'not-attached' };
-      if (session?.appBundleId !== undefined) return { kind: 'not-attached' };
-      const ownership = await takeAttachOwnership(params, target.device, ref);
-      if (ownership.kind === 'refused') return ownership;
-      // Only the claim this attempt created is released; the bridge-only read started no runner.
-      const release = async () => {
-        if (ownership.created) {
+      if (!pinnedTargetStillEligible(params, target)) return await refusal();
+      const ownership = await takeAttachOwnership(params, target);
+      if (ownership.kind === 'refused') return ownership.response;
+      const attach: SnapshotFirstAttach = {
+        device: target.device,
+        ref: target.ref,
+        ...(ownership.created ? { deviceClaim: ownership.created } : {}),
+        outcome: { committed: false },
+      };
+      const releaseUncommittedClaim = async () => {
+        if (ownership.created && !attach.outcome.committed) {
           await clearDeviceClaim(ownership.created, params.attachOwnership.host.env);
         }
       };
       try {
         const { attachOwnership: _ownership, ...routeParams } = params;
-        const response = await dispatchSnapshotViaRuntime({
-          ...routeParams,
-          ...(ref ? { sessionRef: ref } : {}),
-          attach: ownership.created ? { deviceClaim: ownership.created } : {},
-        });
-        if (response.ok) return { kind: 'attached', response };
+        const response = await dispatchSnapshotViaRuntime({ ...routeParams, attach });
+        if (response.ok) return response;
         emitAttachRefused(target.device, response.error.details);
       } catch (error) {
-        if (isRequestCanceledError(error)) {
-          await release();
-          throw error;
-        }
+        await releaseUncommittedClaim();
+        if (isRequestCanceledError(error) || attach.outcome.committed) throw error;
         emitAttachRefused(target.device, normalizeError(error).details);
+        return await refusal();
       }
-      await release();
-      return { kind: 'not-attached' };
+      await releaseUncommittedClaim();
+      return await refusal();
     },
+  );
+}
+
+/**
+ * Under the open lock, the pinned target is still what eligibility saw: the same session lifetime
+ * (or still no session), still app-less, on the same eligible device.
+ */
+function pinnedTargetStillEligible(params: OwnedAttachParams, target: AttachTarget): boolean {
+  const { req, sessionStore, sessionName } = params;
+  try {
+    if (!target.ref) {
+      new SessionCoordinator(sessionStore).reserve(req, sessionName);
+      return true;
+    }
+    requireOpenSessionAdmission(req, sessionStore, target.ref);
+  } catch (error) {
+    if (isRequestCanceledError(error)) throw error;
+    return false;
+  }
+  const current = sessionStore.refresh(target.ref).session;
+  return (
+    isAppLessAppSession(current) &&
+    current.device.id === target.device.id &&
+    isEligibleAttachDevice(current.device)
   );
 }
 
@@ -143,29 +172,34 @@ type AttachOwnership =
   | Readonly<{ kind: 'refused'; response: DaemonResponse }>;
 
 /**
- * Open's admission for this device: an existing app-less session renews its claim; a new session
- * passes the session admission, the in-daemon device check and the cross-daemon claim.
+ * Open's ownership of the device: a session that already holds a claim renews it, and any other
+ * attach passes the in-daemon device check and acquires the cross-daemon claim, which the commit
+ * then stores on the session.
  */
 async function takeAttachOwnership(
   params: OwnedAttachParams,
-  device: DeviceInfo,
-  ref: SessionRef | undefined,
+  target: AttachTarget,
 ): Promise<AttachOwnership> {
   const { req, sessionStore, sessionName } = params;
+  const { device } = target;
   const canNameOwner = (owner: Parameters<typeof claimOwnerVisible>[2]) =>
     claimOwnerVisible(req, sessionStore, owner);
-  if (ref) {
-    requireOpenSessionAdmission(req, sessionStore, ref);
+  const heldClaim = target.ref && sessionStore.refresh(target.ref).session.deviceClaim;
+  if (heldClaim) {
     const lost = await renewOpenSessionClaim(
       device,
-      sessionStore.requireCurrent(ref).deviceClaim,
+      heldClaim,
       params.attachOwnership.host.env,
       canNameOwner,
     );
     return lost ? { kind: 'refused', response: lost } : { kind: 'owned' };
   }
-  new SessionCoordinator(sessionStore).reserve(req, sessionName);
-  const conflict = findSessionDeviceConflict({ req, device, sessionStore });
+  const conflict = findSessionDeviceConflict({
+    req,
+    device,
+    sessionStore,
+    ...(target.ref ? { sessionName } : {}),
+  });
   if (conflict) return { kind: 'refused', response: conflict };
   const claim = await acquireDeviceClaim({
     device,
@@ -187,14 +221,13 @@ async function takeAttachOwnership(
 }
 
 function emitAttachRefused(device: DeviceInfo, details: Record<string, unknown> | undefined): void {
-  const { reason, cause } = details ?? {};
+  const proofFailure = details?.proofFailure;
   emitDiagnostic({
     level: 'debug',
     phase: 'ios_snapshot_first_attach_refused',
     data: {
       deviceId: device.id,
-      ...(typeof reason === 'string' ? { reason } : {}),
-      ...(typeof cause === 'string' ? { cause } : {}),
+      ...(typeof proofFailure === 'string' ? { proofFailure } : {}),
     },
   });
 }

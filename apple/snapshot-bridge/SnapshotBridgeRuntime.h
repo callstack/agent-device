@@ -30,7 +30,8 @@ NSDictionary *failureResponse(NSString *requestId,
                                 generation:(NSString *)generation
                               maxDurationMs:(NSUInteger)maxDurationMs
                                     error:(NSDictionary *_Nullable *_Nonnull)error;
-/// The primary foreground accessibility owner's pid, and whether its window fills the screen.
+/// The primary foreground accessibility owner's pid, and its window geometry: `fullScreen`,
+/// `windowed`, or `unknown` when the runtime reports no usable frame.
 - (NSDictionary *)foregroundOwnerForRequestId:(NSString *)requestId;
 @end
 

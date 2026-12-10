@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import {
-  type CaptureSnapshotInput,
-  foregroundOwnerUnprovenError,
-  type SnapshotResult,
-  type SnapshotRuntimeAcquiredResult,
-  type SnapshotRuntimePresenter,
+import type {
+  CaptureSnapshotInput,
+  SnapshotResult,
+  SnapshotRuntimeAcquiredResult,
+  SnapshotRuntimePresenter,
 } from '@agent-device/contracts/snapshot-runtime';
 import type {
   CaptureHint,
@@ -214,17 +213,9 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
       device: DeviceInfo,
       input: CaptureSnapshotInput,
       signal: AbortSignal,
-      requestedFallback: SnapshotFallback,
+      fallback: SnapshotFallback,
     ): Promise<SnapshotResult> => {
-      // A capture that must prove the app owns the screen has one reader that proves it: the
-      // bridge, which checks the primary foreground process before, during and after the read.
-      // Every other reader may activate the app, so each fallback becomes the refusal instead.
-      const fallback: SnapshotFallback =
-        input.options?.requireForegroundOwnerProof === true
-          ? async () => {
-              throw foregroundOwnerUnprovenError('bridge-fallback');
-            }
-          : requestedFallback;
+      const proofRequired = input.options?.requireForegroundOwnerProof === true;
       const eligibility = routeEligibility(device, input, channel);
       if (eligibility !== 'bridge') {
         return await settleFallback(device, input, fallback, { kind: eligibility });
@@ -302,8 +293,12 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
         target,
         hint: deriveIosCaptureHint(request),
         signal,
-        // A runner that read every host in the background keeps a lingering host on the bridge.
-        ...(foreground === 'unknown' ? { surfaceHostExecutables: SURFACE_HOST_EXECUTABLES } : {}),
+        // A runner that read every host in the background keeps a lingering host on the bridge. A
+        // proof-required read checks the hosts around the read anyway: the runner's answer predates
+        // it, so a sheet presented during the read would otherwise go unseen.
+        ...(foreground === 'unknown' || proofRequired
+          ? { surfaceHostExecutables: SURFACE_HOST_EXECUTABLES }
+          : {}),
       });
       if (outcome.stage === 'failed') {
         rethrowCancelledFailure(outcome.failure, signal);

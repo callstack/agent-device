@@ -486,7 +486,6 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | Reason | Meaning |
 | --- | --- |
 | `window-origin-unknown` | The capture never established where its window sits on screen, so coordinates are unverifiable. |
-| `foreground_owner_unproven` | The source could not prove that the requested app owned the screen for the whole read: another surface was in front, the probe was inconclusive, or only an activating reader could serve it. |
 | `ios-snapshot-presenter-missing` | An acquired iOS snapshot reached a host with no presentation owner to publish it through. |
 | `observation-unavailable` | The runner answered an observe-only snapshot request without an observe-only snapshot. |
 | `empty-snapshot` | XCTest returned a snapshot with no nodes on an iOS simulator. |

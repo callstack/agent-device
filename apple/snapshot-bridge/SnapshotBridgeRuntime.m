@@ -229,18 +229,25 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
 // is refused; a runtime that cannot report either frame keeps the capture.
 - (BOOL)windowOfApplicationDiffersFromScreen:(id<AgentDeviceForegroundElement>)application
 {
+  // The documented unknown-frame fallback: a frame that is not a usable measurement is a runtime
+  // that reported nothing, not a window that differs from the screen, so the capture is kept.
+  return [[self windowGeometryOfApplication:application] isEqualToString:@"windowed"];
+}
+
+// Whether the app's window fills the screen: `fullScreen` and `windowed` are measured, and `unknown`
+// is a runtime that reported no usable frame for the window or the screen.
+- (NSString *)windowGeometryOfApplication:(id<AgentDeviceForegroundElement>)application
+{
   Class<AgentDeviceForegroundElement> elementClass = (Class<AgentDeviceForegroundElement>)objc_lookUpClass("AXElement");
-  if (![elementClass respondsToSelector:@selector(systemApplication)]) return NO;
+  if (![elementClass respondsToSelector:@selector(systemApplication)]) return @"unknown";
   id<AgentDeviceForegroundElement> system = [elementClass systemApplication];
   if (![application respondsToSelector:@selector(frame)] || ![system respondsToSelector:@selector(frame)]) {
-    return NO;
+    return @"unknown";
   }
   CGRect window = [application frame];
   CGRect screen = [system frame];
-  // The documented unknown-frame fallback: a frame that is not a usable measurement is a runtime
-  // that reported nothing, not a window that differs from the screen, so the capture is kept.
-  if (!AgentDeviceForegroundFramesAreMeasurable(window, screen)) return NO;
-  return !AgentDeviceForegroundWindowFillsScreen(window, screen);
+  if (!AgentDeviceForegroundFramesAreMeasurable(window, screen)) return @"unknown";
+  return AgentDeviceForegroundWindowFillsScreen(window, screen) ? @"fullScreen" : @"windowed";
 }
 
 // Names the screen's owner without reading any tree: a caller with no app yet learns which process
@@ -261,7 +268,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
       kRequestIdKey : requestId ?: @"",
       @"ok" : @YES,
       @"pid" : @(pid),
-      @"windowFillsScreen" : @((BOOL)![self windowOfApplicationDiffersFromScreen:application]),
+      @"windowGeometry" : [self windowGeometryOfApplication:application],
     };
   } @catch (NSException *exception) {
     return failureResponse(requestId, @"reader_unavailable", @"private-api-exception", exception.reason ?: @"foreground owner read raised an exception");

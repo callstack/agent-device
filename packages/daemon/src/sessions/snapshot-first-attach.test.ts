@@ -20,6 +20,10 @@ import {
 import type { BindDeviceRuntime } from '../core/request-runtime-binding.ts';
 import type { DaemonRequest } from '../core/daemon-request.ts';
 import type { SessionStore } from '../core/session-store.ts';
+import path from 'node:path';
+import { authoringPublication } from '../__tests__/support/session-factories.ts';
+import { handleSessionCommands } from '../__tests__/support/handlers/session-command-harness.ts';
+import { fakeCreateCommandSurface } from '../__tests__/support/command-surface-fake.ts';
 
 // A session-less snapshot resolves its device from the request flags; this suite has one simulator.
 vi.mock('../core/request-device-resolution.ts', async (importOriginal) => ({
@@ -80,6 +84,7 @@ async function snapshot(
   sessionName: string,
   runtime: ReturnType<typeof attachRuntime>,
   options: Partial<Pick<DaemonRequest, 'flags' | 'internal'>> = {},
+  platformServices = daemonPlatformServicesFixture(),
 ) {
   return await handleSnapshotCommands({
     attachOwnership: {
@@ -87,7 +92,7 @@ async function snapshot(
       reconcileOrphanedDeviceClaim: async () => ({ status: 'retained', reason: 'test' }),
     },
     createCommandSurface: forwardingCreateCommandSurface,
-    platformServices: daemonPlatformServicesFixture(),
+    platformServices,
     req: snapshotRequest(sessionName, 'snapshot', {
       flags: { platform: 'ios', udid: iosSimulatorDevice.id, ...options.flags },
       ...(options.internal ? { internal: options.internal } : {}),
@@ -125,16 +130,30 @@ test('snapshot-first in an app-less session binds the proven owner with attached
     ['open', ['com.example.app']],
     ['snapshot', []],
   ]);
+  // An app-less session that held no claim gains one, so the attached app is fenced like open's.
+  expect(session?.deviceClaim).toBeDefined();
+  expect(inspectDeviceClaims({ udid: iosSimulatorDevice.id }, process.env)[0]?.claim?.session).toBe(
+    sessionName,
+  );
 });
 
 test('snapshot-first with no session publishes one that holds the device claim', async () => {
   const sessionStore = makeSessionStore();
   const sessionName = 'ios-attach-fresh';
   const runtime = attachRuntime(async () => ownerTree);
+  const ensureLocalDeviceReady = vi.fn(async () => true);
 
-  const response = await snapshot(sessionStore, sessionName, runtime);
+  const response = await snapshot(
+    sessionStore,
+    sessionName,
+    runtime,
+    {},
+    daemonPlatformServicesFixture({ ensureLocalDeviceReady }),
+  );
 
   expect(response?.ok).toBe(true);
+  // Readiness may boot a simulator; an attach reads only a booted one and never runs it.
+  expect(ensureLocalDeviceReady).not.toHaveBeenCalled();
   const session = sessionStore.get(sessionName);
   expect(session).toMatchObject({ appBundleId: 'com.example.app', appProvenance: 'attached' });
   expect(session?.deviceClaim).toBeDefined();
@@ -159,6 +178,26 @@ test('an unproven owner keeps the app-session refusal, publishes nothing and rel
   }
   expect(sessionStore.get(sessionName)).toBeUndefined();
   expect(inspectDeviceClaims({ udid: iosSimulatorDevice.id }, process.env)).toEqual([]);
+  // The refusal is answered for the pinned device; no second, ordinary capture runs.
+  expect(runtime.captures).toHaveLength(1);
+});
+
+test('a request cancelled after the attach committed keeps the session and its claim', async () => {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'ios-attach-commit-then-cancel';
+  const runtime = attachRuntime(async () => ownerTree);
+  // The request stays active until the snapshot publishes its session, then is cancelled.
+  const sessionAuthorityActive = () => sessionStore.get(sessionName) === undefined;
+
+  await expect(
+    snapshot(sessionStore, sessionName, runtime, { internal: { sessionAuthorityActive } }),
+  ).rejects.toMatchObject({ details: expect.objectContaining({ reason: 'request_canceled' }) });
+
+  const claim = sessionStore.get(sessionName)?.deviceClaim;
+  expect(claim).toBeDefined();
+  expect(
+    inspectDeviceClaims({ udid: iosSimulatorDevice.id }, process.env)[0]?.claim?.ownerToken,
+  ).toBe(claim?.ownerToken);
 });
 
 test('only a direct snapshot attaches: an observe-only read and a ref scope never do', async () => {
@@ -172,4 +211,37 @@ test('only a direct snapshot attaches: an observe-only read and a ref scope neve
 
   expect(runtime.captures.some((input) => input.options?.attachForegroundOwner)).toBe(false);
   expect(sessionStore.get(sessionName)?.appBundleId).toBeUndefined();
+});
+
+test('an armed recording saves exactly one targeted open for the attached app', async () => {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'ios-attach-recording';
+  const scriptPath = path.join(mkdtempForTestSync('agent-device-attach-script-'), 'flow.ad');
+  // What `open --save-script <path>` with no app leaves: an armed, app-less session.
+  sessionStore.publish(sessionName, {
+    ...makeSession(sessionName, iosSimulatorDevice),
+    scriptPublication: authoringPublication('armed', { path: scriptPath }),
+  });
+  const runtime = attachRuntime(async () => ownerTree);
+
+  expect((await snapshot(sessionStore, sessionName, runtime))?.ok).toBe(true);
+  const closed = await handleSessionCommands({
+    host: createTestHostEnvironment(),
+    createCommandSurface: fakeCreateCommandSurface,
+    platformServices: daemonPlatformServicesFixture(),
+    req: { token: 't', session: sessionName, command: 'close', positionals: [], flags: {} },
+    sessionName,
+    logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
+    sessionStore,
+    invoke: async () => ({ ok: true, data: {} }),
+  });
+
+  expect(closed?.ok).toBe(true);
+  // The writer drops observation snapshots, so the attach's open is the step a replay runs (with
+  // no composed snapshot) before whatever the session did next.
+  const steps = fs
+    .readFileSync(scriptPath, 'utf8')
+    .split('\n')
+    .filter((line) => line !== '' && !line.startsWith('context '));
+  expect(steps).toEqual(['open "com.example.app"', 'close']);
 });

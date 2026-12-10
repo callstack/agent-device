@@ -18,6 +18,7 @@ import {
   createSnapshotBridgeDescribeRequest,
   createSnapshotBridgeForegroundOwnerRequest,
   encodeSnapshotBridgeFrame,
+  type SnapshotBridgeEnvelope,
   type SnapshotBridgeForegroundOwner,
 } from './protocol.ts';
 import { roundTripSnapshotBridge } from './transport.ts';
@@ -29,7 +30,6 @@ import type {
   SnapshotSourceSocket,
   SnapshotSourceTarget,
 } from './types.ts';
-import type { SnapshotBridgeEnvelope } from './protocol.ts';
 
 const CONNECT_RETRY_DELAY_MS = 20;
 const CONNECT_ATTEMPT_TIMEOUT_MS = 250;
@@ -185,17 +185,7 @@ export class SnapshotBridgeManager {
     remainingSnapshotSourceMs(deadline, 'bridge-request-deadline');
     const udid = input.target.simulator.udid;
     const previousSession = liveSession(this.entries.get(udid));
-    const session = await this.ensureSession(
-      udid,
-      {
-        simulator: input.target.simulator,
-        bridge: input.bridge,
-        generation: input.target.generation,
-        ...(input.readinessDeadline ? { readinessDeadline: input.readinessDeadline } : {}),
-      },
-      deadline,
-      turn,
-    );
+    const session = await this.ensureSession(udid, bridgeSessionRequest(input), deadline, turn);
     try {
       // The guest reads the target's start time around the tree and refuses a read whose expected
       // start time names another process, so a generation it already answered for needs no `ps`.
@@ -724,6 +714,15 @@ export class SnapshotBridgeManager {
     }
     await this.host.remove(session.socketPath);
   }
+}
+
+function bridgeSessionRequest(input: SnapshotBridgeRequest): BridgeSessionRequest {
+  return {
+    simulator: input.target.simulator,
+    bridge: input.bridge,
+    generation: input.target.generation,
+    readinessDeadline: input.readinessDeadline,
+  };
 }
 
 function retireBridgeSocket(session: BridgeSession, socket = session.socket): void {

@@ -65,8 +65,14 @@ const SNAPSHOT_SESSION_REASONS = {
  * snapshot. The caller holds the device's open admission, lock and claim for the whole attempt.
  */
 export type SnapshotFirstAttach = Readonly<{
-  /** The claim this attempt created; a session the snapshot publishes stores it. */
+  /** The exact device the attach claimed; the capture binds it and resolves no other. */
+  device: SessionState['device'];
+  /** The app-less session the attach pinned, or none when the snapshot publishes a new one. */
+  ref: SessionRef | undefined;
+  /** A claim this attempt acquired; the commit stores it on the session. */
   deviceClaim?: DeviceClaimSessionOwnership;
+  /** Set once the session publication committed the attach, which then owns the claim. */
+  outcome: { committed: boolean };
 }>;
 
 export type SnapshotRuntimeRouteParams = {
@@ -218,41 +224,15 @@ export async function resolveBoundSnapshotCaptureRuntime(
   params: SnapshotRuntimeRouteParams,
   command: 'snapshot' | 'diff' | 'audit',
 ): Promise<ResolvedSnapshotCaptureRuntime> {
-  const { req, sessionName, sessionStore } = params;
+  const { req } = params;
   const observation = req.internal?.snapshotObservation;
   observation?.assertCurrent();
-  const { ref, session, device } = observation
-    ? { ref: undefined, session: undefined, device: observation.device }
-    : await resolveSessionDevice(sessionStore, sessionName, req, params.sessionRef);
-  if (
-    req.flags?.snapshotObserveOnly === true &&
-    (command !== 'snapshot' ||
-      (observation === undefined && (!isHandheldAppleDevice(device) || !session?.appBundleId)))
-  ) {
-    throw new AppError(
-      'UNSUPPORTED_OPERATION',
-      'observe-only snapshot requires admitted Android ADB observation or an iOS or iPadOS app session.',
-    );
-  }
+  const { ref, session, device } = await resolveCaptureSubject(params);
+  assertObserveOnlyAdmitted(req, command, device, session);
   const resolvedScope = resolveSnapshotScope(req.flags?.snapshotScope, session);
   if (!resolvedScope.ok) return { ok: false, response: resolvedScope };
 
-  const inspectFacts = observation
-    ? async (selected: SessionState['device']) => {
-        const inspect = requireRuntimeFacts(params.inspectFacts);
-        const facts = await inspect(selected);
-        if (facts.device.providerMode === 'provider-runtime') {
-          throw new AppError(
-            'UNSUPPORTED_OPERATION',
-            'Android observation requires an ADB device.',
-            {
-              reason: SNAPSHOT_SESSION_REASONS.androidObservationRequiresAdb.reason,
-            },
-          );
-        }
-        return facts;
-      }
-    : params.inspectFacts;
+  const inspectFacts = observation ? observationInspectFacts(params) : params.inspectFacts;
   const bound = await admitAndBindSnapshotCapture({
     command,
     device,
@@ -265,7 +245,8 @@ export async function resolveBoundSnapshotCaptureRuntime(
     inspectFacts,
     platformServices: params.platformServices,
     bindDevice: params.bindDevice,
-    readinessScope: session ? undefined : createPlatformRequestScope(req),
+    // An attach never runs device readiness, which may boot: it reads only a booted simulator.
+    readinessScope: session || params.attach ? undefined : createPlatformRequestScope(req),
   });
   if (!bound.ok) return bound;
 
@@ -276,12 +257,7 @@ export async function resolveBoundSnapshotCaptureRuntime(
     session,
     snapshotScope: resolvedScope.scope,
   });
-  const captureInput = params.attach
-    ? {
-        ...builtCaptureInput,
-        options: { ...builtCaptureInput.options, attachForegroundOwner: true as const },
-      }
-    : builtCaptureInput;
+  const captureInput = params.attach ? attachCaptureInput(builtCaptureInput) : builtCaptureInput;
   return Object.freeze({
     ok: true,
     ref,
@@ -304,6 +280,58 @@ export async function resolveBoundSnapshotCaptureRuntime(
       return captured;
     },
   });
+}
+
+function assertObserveOnlyAdmitted(
+  req: DaemonRequest,
+  command: 'snapshot' | 'diff' | 'audit',
+  device: SessionState['device'],
+  session: SessionState | undefined,
+): void {
+  if (req.flags?.snapshotObserveOnly !== true) return;
+  if (command === 'snapshot' && req.internal?.snapshotObservation) return;
+  if (command === 'snapshot' && isHandheldAppleDevice(device) && session?.appBundleId) return;
+  throw new AppError(
+    'UNSUPPORTED_OPERATION',
+    'observe-only snapshot requires admitted Android ADB observation or an iOS or iPadOS app session.',
+  );
+}
+
+/** The session and device a capture reads: an observation's, an attach's pinned pair, or the request's. */
+async function resolveCaptureSubject(params: SnapshotRuntimeRouteParams) {
+  const observation = params.req.internal?.snapshotObservation;
+  if (observation) return { ref: undefined, session: undefined, device: observation.device };
+  const attach = params.attach;
+  if (attach) {
+    const ref = attach.ref && params.sessionStore.refresh(attach.ref);
+    return { ref, session: ref?.session, device: attach.device };
+  }
+  return await resolveSessionDevice(
+    params.sessionStore,
+    params.sessionName,
+    params.req,
+    params.sessionRef,
+  );
+}
+
+function observationInspectFacts(params: SnapshotRuntimeRouteParams): InspectDeviceRuntimeFacts {
+  return async (selected) => {
+    const facts = await requireRuntimeFacts(params.inspectFacts)(selected);
+    if (facts.device.providerMode === 'provider-runtime') {
+      throw new AppError('UNSUPPORTED_OPERATION', 'Android observation requires an ADB device.', {
+        reason: SNAPSHOT_SESSION_REASONS.androidObservationRequiresAdb.reason,
+      });
+    }
+    return facts;
+  };
+}
+
+/** An attach names no app: the platform captures whichever app it proves owns the screen. */
+function attachCaptureInput(input: CaptureSnapshotInput): CaptureSnapshotInput {
+  return {
+    ...input,
+    options: { ...input.options, appBundleId: undefined, attachForegroundOwner: true },
+  };
 }
 
 /**
@@ -569,6 +597,19 @@ async function snapshotPlanUnavailableResponse(
   if (params.operation === 'captureSnapshotWithCustomActions') {
     return snapshotCustomActionsUnavailableResponse(params);
   }
+  return await iosAppSessionRequiredResponse(params);
+}
+
+/**
+ * The refusal of an iOS capture that has no app session on its device. A snapshot-first attach that
+ * could not prove the on-screen app answers with this same refusal for the device it pinned.
+ */
+export async function iosAppSessionRequiredResponse(
+  params: Pick<
+    SnapshotPlanUnavailableParams,
+    'command' | 'device' | 'sessionAddress' | 'platformServices'
+  >,
+): Promise<DaemonResponse> {
   const openCommandHint = await buildIosOpenCommandHint(
     params.device,
     params.platformServices,

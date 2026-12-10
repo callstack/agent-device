@@ -90,23 +90,10 @@ export function bridgePresentingHost(): PlatformRuntimeHost {
   };
 }
 
-export const SIMULATOR_RUNTIME = 'com.apple.CoreSimulator.SimRuntime.iOS-27-0';
-
-/** A foreground-owner read the test did not plan rejects, so the test sees it. */
-export const unplannedForegroundOwnerRead: SimulatorSnapshotSource['readForegroundOwner'] = vi.fn(
-  async () => {
-    throw new Error('unplanned foreground-owner read');
-  },
-);
-
 export function sourceReturning(
   outcome: Awaited<ReturnType<SimulatorSnapshotSource['acquire']>>,
 ): SimulatorSnapshotSource {
-  return {
-    acquire: vi.fn(async () => outcome),
-    readForegroundOwner: unplannedForegroundOwnerRead,
-    close: vi.fn(async () => {}),
-  };
+  return { acquire: vi.fn(async () => outcome), close: vi.fn(async () => {}) };
 }
 
 /**
@@ -119,7 +106,7 @@ export function targetsResolvedBy(
     throw new Error('unplanned target rediscovery');
   }),
 ): SimulatorSnapshotTargetResolver {
-  return { resolveTarget, refreshTarget, readRuntime: vi.fn(async () => SIMULATOR_RUNTIME) };
+  return { resolveTarget, refreshTarget, readRuntime: vi.fn(async () => target.runtime) };
 }
 
 /** What the local resolver's simctl reads return while the app runs as pid 42 under `launch`. */

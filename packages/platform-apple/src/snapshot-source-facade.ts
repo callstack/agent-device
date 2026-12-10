@@ -15,10 +15,13 @@ import type { SnapshotSourceRequest } from './snapshot-source/types.ts';
 
 export type SimulatorSnapshotSource = Readonly<{
   acquire(request: SnapshotSourceRequest): Promise<SnapshotSourceOutcome>;
-  /** Names the primary foreground owner; throws its typed `SnapshotSourceError` on failure. */
-  readForegroundOwner(
+  /**
+   * Names the primary foreground owner; throws its typed `SnapshotSourceError` on failure. Only the
+   * snapshot-first owner capture reads it, so a source without it makes that capture refuse.
+   */
+  readForegroundOwner?(
     request: import('./snapshot-source/adapter.ts').SimulatorForegroundOwnerRequest,
-  ): Promise<Readonly<{ pid: number; windowFillsScreen: boolean }>>;
+  ): Promise<import('./snapshot-source/protocol.ts').SnapshotBridgeForegroundOwner>;
   close(): Promise<void>;
 }>;
 

@@ -16,19 +16,16 @@ import type { RuntimeOperationFact } from './platform-runtime.ts';
 
 export type { SnapshotRuntimeAcquiredResult, SnapshotResult } from './interactor-types.ts';
 
-/** Why a capture that requires foreground-owner proof refused. */
-export const FOREGROUND_OWNER_PROOF_REASONS = {
-  // The source could not prove that the requested app owned the screen for the whole read: another
-  // surface was in front, the probe was inconclusive, or only an activating reader could serve it.
-  unproven: { reason: 'foreground_owner_unproven' },
-} as const satisfies ReasonTable<'snapshot'>;
-
-/** The refusal a capture that requires foreground-owner proof raises instead of a fallback. */
-export function foregroundOwnerUnprovenError(cause: string): AppError {
+/**
+ * The refusal a capture that requires foreground-owner proof raises instead of a fallback. It stays
+ * inside the daemon: the snapshot-first attach answers every refusal with the app-session refusal it
+ * replaces, so `proofFailure` names the step that failed for diagnostics only.
+ */
+export function foregroundOwnerUnprovenError(proofFailure: string): AppError {
   return new AppError(
     'COMMAND_FAILED',
     'The requested app was not proven to own the screen for the whole capture.',
-    { reason: FOREGROUND_OWNER_PROOF_REASONS.unproven.reason, cause },
+    { proofFailure },
   );
 }
 

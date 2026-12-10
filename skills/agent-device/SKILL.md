@@ -11,9 +11,7 @@ For a normal app-driving task, start immediately. Do not probe first with `--hel
 agent-device open <app>
 ```
 
-That starts the session and returns the initial interactive snapshot with `@refs`.
-
-On a local iOS simulator, a first `snapshot -i` with no session can attach to the app already on screen instead. It prints `Attached: <bundle id>`, and a plain `close` leaves that app running. When it refuses with `SESSION_NOT_FOUND`, run `open <app>`.
+That starts the session and returns the initial interactive snapshot with `@refs`. If a first `snapshot` on a local iOS simulator prints `Attached: <bundle id>`, it bound the app already on screen, and a plain `close` leaves that app running.
 
 Loop: act with `press|click|fill|longpress <target> ... --settle`, `scroll <direction> --settle`, or `back --settle`; continue from the printed diff, verify the named expectation with a read-only command (`wait text "..."`, `is`, or `get`; bare `find` clicks, so check with `find text "..." exists`), then run `agent-device close`. Plain close also stops a local simulator or emulator your open booted, and leaves one that was already running; if the daemon policy denies `device-shutdown`, inspect the warning for the local device that stays running. Pass `--shutdown` to explicitly stop a local simulator or emulator regardless of boot ownership; a denied explicit stop fails with `UNAUTHORIZED` and `details.reason: DAEMON_POLICY_DENIED`. When the emulator process its own open launched is gone or cannot be verified, plain close leaves the emulator running and warns. When a result needs time, wait with `wait stable` or `wait absent <selector>` instead of sleeping and reading again. Pull to refresh is `scroll refresh`. To restart the app, or make it load new JavaScript, run `open <app> --relaunch`; for a JS-only change, `metro reload`. There is no `reload` command.
 

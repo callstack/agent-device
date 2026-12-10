@@ -63,8 +63,11 @@ export type SimulatorSnapshotTargetResolver = Readonly<{
   resolveTarget: ResolveSimulatorSnapshotTarget;
   /** Drops the cached target and joins or starts a discovery. */
   refreshTarget: ResolveSimulatorSnapshotTarget;
-  /** The simulator's runtime identifier, which picks the bridge binary; cached per device. */
-  readRuntime(device: DeviceInfo): Promise<string>;
+  /**
+   * The simulator's runtime identifier, which picks the bridge binary; cached per device. `signal`
+   * ends only this caller's wait: the shared probe keeps running for the others.
+   */
+  readRuntime(device: DeviceInfo, signal: AbortSignal): Promise<string>;
 }>;
 
 export function createSimulatorSnapshotTargetResolver(): SimulatorSnapshotTargetResolver {
@@ -113,8 +116,23 @@ export function createSimulatorSnapshotTargetResolver(): SimulatorSnapshotTarget
   return Object.freeze({
     resolveTarget,
     refreshTarget,
-    readRuntime: async (device: DeviceInfo) =>
-      await readSimulatorRuntime(device, runtimeByDevice, Date.now() + TARGET_DISCOVERY_TIMEOUT_MS),
+    readRuntime: async (device: DeviceInfo, signal: AbortSignal) => {
+      signal.throwIfAborted();
+      const runtime = readSimulatorRuntime(
+        device,
+        runtimeByDevice,
+        Date.now() + TARGET_DISCOVERY_TIMEOUT_MS,
+      );
+      const { promise: cancelled, reject } = Promise.withResolvers<never>();
+      const onAbort = () => reject(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+      try {
+        return await Promise.race([runtime, cancelled]);
+      } finally {
+        signal.removeEventListener('abort', onAbort);
+        runtime.catch(() => {});
+      }
+    },
   });
 }
 

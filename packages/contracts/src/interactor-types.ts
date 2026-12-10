@@ -200,15 +200,16 @@ export type SnapshotOptions = BaseSnapshotOptions & {
    */
   transient?: Readonly<{ settleBy: number }>;
   /**
-   * The read must prove that `appBundleId` owns the screen for the whole capture, without
-   * activating, launching or relaunching anything. A source that cannot prove it refuses with
-   * `FOREGROUND_OWNER_PROOF_REASONS.unproven` instead of falling back to another reader.
+   * The bridge read must prove that `appBundleId` owns the screen for the whole capture: besides its
+   * owner checks, it refuses while a system surface host runs around the read, whatever an earlier
+   * runner probe said. The caller's fallback refuses instead of reading.
    */
   requireForegroundOwnerProof?: true;
   /**
    * Capture whichever app owns the screen, with no `appBundleId` given: the source names the owner,
    * reads it under `requireForegroundOwnerProof`, and reports it as `foregroundOwnerApp`. Nothing is
-   * activated; anything it cannot prove refuses with `FOREGROUND_OWNER_PROOF_REASONS.unproven`.
+   * activated; anything it cannot prove refuses with `foregroundOwnerUnprovenError`. It takes no
+   * `appBundleId`: a capture that names one refuses.
    */
   attachForegroundOwner?: true;
 };

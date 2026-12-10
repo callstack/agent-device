@@ -222,7 +222,7 @@ test('wire vocabulary guard keeps TS and Objective-C literals aligned', async ()
   }
 });
 
-test('a foreground-owner reply names a pid and a window fact, and a refusal stays typed', () => {
+test('a foreground-owner reply names a pid and a window geometry, and a refusal stays typed', () => {
   const envelope = {
     protocolVersion: SNAPSHOT_SOURCE_PROTOCOL_VERSION,
     sourceVersion: SNAPSHOT_SOURCE_VERSION,
@@ -231,20 +231,20 @@ test('a foreground-owner reply names a pid and a window fact, and a refusal stay
 
   assert.deepEqual(
     acceptSnapshotBridgeForegroundOwner(
-      { ...envelope, ok: true, pid: 73890, windowFillsScreen: true },
+      { ...envelope, ok: true, pid: 73890, windowGeometry: 'unknown' },
       'owner-1',
     ),
-    { pid: 73890, windowFillsScreen: true },
+    { pid: 73890, windowGeometry: 'unknown' },
   );
   assert.throws(
     () =>
       acceptSnapshotBridgeForegroundOwner(
-        { ...envelope, ok: true, pid: 73890, windowFillsScreen: 1 },
+        { ...envelope, ok: true, pid: 73890, windowGeometry: true },
         'owner-1',
       ),
     (error: unknown) =>
       error instanceof SnapshotSourceError &&
-      error.failureCode === 'foreground-owner-window-invalid',
+      error.failureCode === 'foreground-owner-geometry-invalid',
   );
   assert.throws(
     () =>

@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { SnapshotSourceError } from '@agent-device/capture-kit/snapshot-source-channel';
 import type { SnapshotSourceOutcome } from '@agent-device/capture-kit/snapshot-source-channel';
+import { IOS_SYSTEM_SURFACE_HOSTS } from '@agent-device/contracts/ios-system-surface';
 import { createAppleSnapshotRoute } from './snapshot-route.ts';
 import type { SimulatorSnapshotSource } from './snapshot-source-facade.ts';
 import {
@@ -12,25 +13,26 @@ import {
   targetsResolvedBy,
 } from './snapshot-route.fixtures.ts';
 
-const resolveRunningApp = vi.hoisted(() =>
-  vi.fn<(device: unknown, pid: number) => Promise<string | undefined>>(),
+const appsForPid = vi.hoisted(() =>
+  vi.fn<(device: unknown, pid: number) => Promise<string[]>>(async () => ['com.example.app']),
 );
 vi.mock('./core/app-resolution.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./core/app-resolution.ts')>()),
-  resolveRunningIosSimulatorAppForPid: resolveRunningApp,
+  listRunningIosSimulatorAppsForPid: appsForPid,
 }));
 
 const attachInput = { options: { attachForegroundOwner: true, interactiveOnly: true } } as const;
+const fullScreenOwner = async () => ({ pid: 42, windowGeometry: 'fullScreen' as const });
 
 function routeWith(
-  readForegroundOwner: SimulatorSnapshotSource['readForegroundOwner'],
+  readForegroundOwner: NonNullable<SimulatorSnapshotSource['readForegroundOwner']> | undefined,
   outcome: SnapshotSourceOutcome = bridgeAcquisition(),
 ) {
   let now = 0;
-  const source = {
+  const source: SimulatorSnapshotSource = {
     acquire: vi.fn(async () => outcome),
-    readForegroundOwner: vi.fn(readForegroundOwner),
     close: vi.fn(async () => {}),
+    ...(readForegroundOwner ? { readForegroundOwner: vi.fn(readForegroundOwner) } : {}),
   };
   const route = createAppleSnapshotRoute(
     {
@@ -45,59 +47,81 @@ function routeWith(
     {
       source,
       targets: targetsResolvedBy(vi.fn(async () => target)),
+      // A warm runner that saw every surface host in the background.
       systemSurfaceForeground: async () => ({ foreground: 'background' }),
     },
   );
   return { route, source };
 }
 
-const unproven = { details: expect.objectContaining({ reason: 'foreground_owner_unproven' }) };
+const refusedFor = (proofFailure: string) => ({
+  details: expect.objectContaining({ proofFailure }),
+});
 
-test('the owner capture reads the app the bridge names and reports it', async () => {
-  resolveRunningApp.mockResolvedValueOnce('com.example.app');
-  const { route, source } = routeWith(async () => ({ pid: 42, windowFillsScreen: true }));
+test('the owner capture reads the named app and checks the surface hosts around the read', async () => {
+  const { route, source } = routeWith(fullScreenOwner);
 
   const result = await route.captureForegroundOwner(ios, attachInput, signal());
 
   expect(result.foregroundOwnerApp).toEqual({ bundleId: 'com.example.app' });
-  expect(resolveRunningApp).toHaveBeenLastCalledWith(ios, 42);
-  expect(source.acquire).toHaveBeenCalledWith(expect.objectContaining({ target }));
+  expect(appsForPid).toHaveBeenLastCalledWith(ios, 42);
+  // The runner reported every host in the background, yet a proof-required read still asks the
+  // bridge to refuse when a host appears around it.
+  expect(source.acquire).toHaveBeenCalledWith(
+    expect.objectContaining({
+      target,
+      surfaceHostExecutables: IOS_SYSTEM_SURFACE_HOSTS.map((host) => host.processExecutable),
+    }),
+  );
 });
 
-test('the owner capture refuses a windowed owner and an owner that is no app', async () => {
-  const windowed = routeWith(async () => ({ pid: 42, windowFillsScreen: false }));
-  await expect(
-    windowed.route.captureForegroundOwner(ios, attachInput, signal()),
-  ).rejects.toMatchObject(unproven);
-  expect(windowed.source.acquire).not.toHaveBeenCalled();
+test('the owner capture needs measured full-screen geometry', async () => {
+  for (const windowGeometry of ['windowed', 'unknown'] as const) {
+    const { route, source } = routeWith(async () => ({ pid: 42, windowGeometry }));
+    await expect(route.captureForegroundOwner(ios, attachInput, signal())).rejects.toMatchObject(
+      refusedFor(`app-window-${windowGeometry}`),
+    );
+    expect(source.acquire).not.toHaveBeenCalled();
+  }
+});
 
-  resolveRunningApp.mockResolvedValueOnce(undefined);
-  const home = routeWith(async () => ({ pid: 7, windowFillsScreen: true }));
-  await expect(home.route.captureForegroundOwner(ios, attachInput, signal())).rejects.toMatchObject(
-    unproven,
-  );
-  expect(home.source.acquire).not.toHaveBeenCalled();
+test('the owner capture refuses unless exactly one installed app runs as the owner pid', async () => {
+  for (const [apps, proofFailure] of [
+    [[], 'foreground-owner-not-an-app'],
+    [['com.example.app', 'com.example.other'], 'foreground-owner-ambiguous'],
+  ] as const) {
+    appsForPid.mockResolvedValueOnce([...apps]);
+    const { route, source } = routeWith(fullScreenOwner);
+    await expect(route.captureForegroundOwner(ios, attachInput, signal())).rejects.toMatchObject(
+      refusedFor(proofFailure),
+    );
+    expect(source.acquire).not.toHaveBeenCalled();
+  }
+
+  appsForPid.mockRejectedValueOnce(new Error('launchctl timed out'));
+  const probeFailed = routeWith(fullScreenOwner);
+  await expect(
+    probeFailed.route.captureForegroundOwner(ios, attachInput, signal()),
+  ).rejects.toMatchObject(refusedFor('foreground-owner-app-probe-failed'));
 });
 
 test('a bridge refusal during the read refuses instead of falling back', async () => {
-  resolveRunningApp.mockResolvedValueOnce('com.example.app');
-  const { route } = routeWith(async () => ({ pid: 42, windowFillsScreen: true }), {
+  const { route } = routeWith(fullScreenOwner, {
     stage: 'failed',
     failure: { kind: 'unsupported', code: 'foreground-owner-changed' },
   });
 
   await expect(route.captureForegroundOwner(ios, attachInput, signal())).rejects.toMatchObject(
-    unproven,
+    refusedFor('bridge-fallback'),
   );
 });
 
 test('an empty owner answer from a fresh bridge is retried, and other failures are not', async () => {
-  resolveRunningApp.mockResolvedValueOnce('com.example.app');
   const registering = routeWith(
     vi
-      .fn<SimulatorSnapshotSource['readForegroundOwner']>()
+      .fn<NonNullable<SimulatorSnapshotSource['readForegroundOwner']>>()
       .mockRejectedValueOnce(new SnapshotSourceError('unsupported', 'foreground-owner-unavailable'))
-      .mockResolvedValue({ pid: 42, windowFillsScreen: true }),
+      .mockResolvedValue({ pid: 42, windowGeometry: 'fullScreen' }),
   );
   await expect(
     registering.route.captureForegroundOwner(ios, attachInput, signal()),
@@ -109,8 +133,15 @@ test('an empty owner answer from a fresh bridge is retried, and other failures a
   });
   await expect(
     failing.route.captureForegroundOwner(ios, attachInput, signal()),
-  ).rejects.toMatchObject({
-    details: expect.objectContaining({ cause: 'bridge-connection-closed' }),
-  });
+  ).rejects.toMatchObject(refusedFor('bridge-connection-closed'));
   expect(failing.source.readForegroundOwner).toHaveBeenCalledTimes(1);
+});
+
+test('a route source without an owner reader refuses the owner capture', async () => {
+  const { route, source } = routeWith(undefined);
+
+  await expect(route.captureForegroundOwner(ios, attachInput, signal())).rejects.toMatchObject(
+    refusedFor('no-simulator-bridge'),
+  );
+  expect(source.acquire).not.toHaveBeenCalled();
 });
