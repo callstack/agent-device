@@ -51,3 +51,18 @@ test('screenshotHarmony rejects a retrieved artifact that is not JPEG data', asy
   assert.equal(hdc.calls.filter((call) => call.kind === 'runShell').length, 2);
   assert.equal(hdc.calls.filter((call) => call.kind === 'run').length, 1);
 });
+
+test('screenshotHarmony captures a PNG at the requested path', async () => {
+  readFile.mockResolvedValue(Buffer.from('89504e470d0a1a0a', 'hex'));
+  await screenshotHarmony(hdc, DEVICE, '/tmp/capture.png');
+  const remote = hdc.calls[0]?.args[3];
+  assert.match(String(remote), /\.png$/);
+  assert.deepEqual(hdc.calls[0]?.args, ['uitest', 'screenCap', '-p', remote]);
+  assert.deepEqual(hdc.calls[1]?.args, ['file', 'recv', remote, '/tmp/capture.png']);
+  assert.deepEqual(hdc.calls[2]?.args, ['rm', '-f', remote]);
+});
+
+test('screenshotHarmony rejects JPEG bytes on a PNG path', async () => {
+  await assert.rejects(() => screenshotHarmony(hdc, DEVICE, '/tmp/capture.png'), /not a PNG/);
+  assert.equal(hdc.calls[2]?.args[0], 'rm');
+});
