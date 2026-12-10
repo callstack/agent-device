@@ -12,7 +12,7 @@ import {
   BROWSERSTACK_CONNECT_SAMPLE,
   DEVICE_IN_USE_SAMPLE,
   DEVICE_CLAIM_IN_USE_SAMPLE,
-  FOREGROUND_SNAPSHOT_FAILURE_SAMPLE,
+  OPEN_SNAPSHOT_FAILURE_SAMPLE,
   MERGED_CARD_ACTIONS_SAMPLE,
   NOT_SETTLED_SAMPLE,
   OFFSCREEN_TARGET_SNAPSHOT_SAMPLE,
@@ -329,9 +329,9 @@ export const SAMPLE_PRODUCERS: SampleProducer[] = [
     },
   },
   {
-    name: 'FOREGROUND_SNAPSHOT_FAILURE_SAMPLE',
+    name: 'OPEN_SNAPSHOT_FAILURE_SAMPLE',
     producer: 'the open success renderer with a failed composed snapshot',
-    sample: FOREGROUND_SNAPSHOT_FAILURE_SAMPLE,
+    sample: OPEN_SNAPSHOT_FAILURE_SAMPLE,
     render: async () => {
       const warning =
         'The session is open, but the initial interactive snapshot failed (COMMAND_FAILED: capture failed). Run: agent-device snapshot -i';

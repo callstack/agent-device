@@ -146,7 +146,7 @@ test('open runtime payload replaces stored session runtime atomically', async ()
       session: sessionName,
       command: 'open',
       positionals: ['Demo'],
-      flags: { platform: 'android' },
+      flags: { platform: 'android', snapshot: false },
       runtime: {
         metroHost: '10.0.0.10',
         metroPort: 8081,
@@ -650,10 +650,10 @@ test('fresh open does not publish when its artifact directory cannot be created'
 });
 
 for (const transition of ['rebuild', 'retire'] as const) {
-  test(`foreground composition retains the published lifetime across ${transition}`, async () => {
+  test(`open snapshot composition retains the published lifetime across ${transition}`, async () => {
     const store = makeSessionStore();
     mockResolveTargetDevice.mockResolvedValue(
-      makeAndroidEmulator(`emulator-foreground-${transition}`),
+      makeAndroidEmulator(`emulator-snapshot-${transition}`),
     );
     const record = store.recordAction.bind(store);
     vi.spyOn(store, 'recordAction').mockImplementationOnce((recordedRef, entry) => {
@@ -670,7 +670,7 @@ for (const transition of ['rebuild', 'retire'] as const) {
       });
     });
     const response = await invokeHeldOpen(store, {
-      flags: { platform: 'android', foreground: true },
+      flags: { platform: 'android' },
     });
     expect(response?.ok).toBe(true);
     if (!response?.ok) throw new Error('open must remain successful');

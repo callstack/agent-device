@@ -466,7 +466,7 @@ test('openApplication verifies the launched bundle in the foreground after the d
   expect(outcome.timing.foregroundVerification).toBeUndefined();
 });
 
-test('openApplication fails when --foreground demands the foreground and the launch never surfaces', async () => {
+test('openApplication reports, without failing, a launch that never surfaces', async () => {
   vi.useFakeTimers();
   const hdc = createHarmonyHdcRunnerStub();
   answerHarmonyShell(
@@ -492,12 +492,13 @@ test('openApplication fails when --foreground demands the foreground and the lau
   });
   const openApplication = binding.operations.openApplication;
   if (!openApplication) throw new Error('openApplication was not admitted for this binding');
-  const pending = openApplication(openInputFixture({ execution: { foreground: true } }));
+  const pending = openApplication(openInputFixture());
   await vi.advanceTimersByTimeAsync(6_000);
 
-  await expect(pending).rejects.toMatchObject({
-    code: 'COMMAND_FAILED',
-    details: { reason: 'open-not-foreground' },
+  await expect(pending).resolves.toMatchObject({
+    timing: {
+      foregroundVerification: { state: 'other-foreground', foregroundPackage: 'com.ohos.launcher' },
+    },
   });
   vi.useRealTimers();
 });

@@ -153,8 +153,13 @@ const client = createAgentDeviceClient({
   providerTimezone: 'New_York',
 });
 
-await client.apps.open({ app: 'com.example.app', platform: 'android', device: 'Google Pixel 8' });
-await client.capture.snapshot({ interactiveOnly: true });
+// An open with an app returns its first interactive snapshot in `opened.snapshot`.
+const opened = await client.apps.open({
+  app: 'com.example.app',
+  platform: 'android',
+  device: 'Google Pixel 8',
+});
+console.log(opened.snapshot ?? opened.initialSnapshotError);
 const closed = await client.sessions.close();
 ```
 

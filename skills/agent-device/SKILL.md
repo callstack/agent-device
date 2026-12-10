@@ -8,7 +8,7 @@ description: Automates Apple-platform apps (iOS, tvOS, macOS), Android devices (
 For a normal app-driving task, start immediately. Do not probe first with `--help`, `--version`, `devices`, `appstate`, `snapshot`, or `screenshot`:
 
 ```bash
-agent-device open <app> --foreground
+agent-device open <app>
 ```
 
 That starts the session and returns the initial interactive snapshot with `@refs`.

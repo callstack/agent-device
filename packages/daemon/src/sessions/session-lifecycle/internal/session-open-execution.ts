@@ -625,7 +625,6 @@ export async function openNewSessionWithDeviceClaim(params: {
       runtime: lifecycle,
       runtimeHintPlan,
       clearRuntimeHints,
-      foreground: req.flags?.foreground === true && openTarget === undefined,
     });
     if (details.type === 'response') {
       await rollbackClaim();
@@ -641,9 +640,8 @@ export async function openNewSessionWithDeviceClaim(params: {
     if (reclaimed) return { type: 'response', response: reclaimed };
     effects.mayHaveStarted = true;
     const requestedPositionals = req.positionals ?? [];
-    // `open <app> <url>` carries both positionals; only `--foreground`, which has none, gets its
-    // target synthesized from the app the preparation resolved. Collapsing to the resolved target
-    // would drop the URL of every deep-linked first open.
+    // `open <app> <url>` carries both positionals. Collapsing to the resolved target would drop the
+    // URL of every deep-linked first open.
     const resolvedOpenTarget = openTarget ?? details.details.appBundleId;
     const response = await completeOpenCommand({
       req,

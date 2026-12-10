@@ -77,6 +77,25 @@ test('open replay script round-trips explicit Android test IME selection', () =>
   assert.deepEqual(parsed[1]?.positionals, ['Demo']);
 });
 
+test('open --no-snapshot round-trips and a removed --foreground refuses with migration guidance', () => {
+  const script = formatReplayScriptForTest([
+    { ts: Date.now(), command: 'open', positionals: ['Demo'], flags: { snapshot: false } },
+  ]);
+  assert.match(script, /open "Demo" --no-snapshot/);
+  const parsed = parseReplayScriptDetailed(script).actions;
+  assert.equal(parsed[0]?.flags.snapshot, false);
+  assert.deepEqual(parsed[0]?.positionals, ['Demo']);
+
+  assert.throws(
+    () => parseReplayScriptDetailed('open "Demo" --foreground\n'),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.code === 'INVALID_ARGS' &&
+      error.details?.reason === 'open_foreground_removed' &&
+      /Delete --foreground/.test(String(error.details?.hint)),
+  );
+});
+
 test('record replay script parses fps, quality, and hide-touches flags', () => {
   const script = 'record start "./capture.mp4" --fps 24 --quality high --hide-touches\n';
   const parsed = parseReplayScriptDetailed(script).actions;

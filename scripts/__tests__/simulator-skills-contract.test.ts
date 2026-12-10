@@ -35,7 +35,7 @@ const SKILLS = [
       },
       {
         id: 'foreground platform open',
-        requiredText: 'agent-device open <app-or-bundle-id> --platform ios --foreground',
+        requiredText: 'agent-device open <app-or-bundle-id> --platform ios',
       },
       {
         id: 'device shutdown on finish',
@@ -45,6 +45,7 @@ const SKILLS = [
     ] satisfies Contract[],
     prohibitions: [
       { id: 'version startup probe', forbiddenText: 'agent-device --version' },
+      { id: 'removed open flag', forbiddenText: '--foreground' },
       { id: 'routine help startup probe', forbiddenText: 'agent-device help manual-qa' },
     ] satisfies Prohibition[],
   },
@@ -67,7 +68,7 @@ const SKILLS = [
       },
       {
         id: 'foreground platform open',
-        requiredText: 'agent-device open <app-or-package-id> --platform android --foreground',
+        requiredText: 'agent-device open <app-or-package-id> --platform android',
       },
       {
         id: 'device shutdown on finish',
@@ -77,6 +78,7 @@ const SKILLS = [
     ] satisfies Contract[],
     prohibitions: [
       { id: 'version startup probe', forbiddenText: 'agent-device --version' },
+      { id: 'removed open flag', forbiddenText: '--foreground' },
       { id: 'routine help startup probe', forbiddenText: 'agent-device help manual-qa' },
     ] satisfies Prohibition[],
   },

@@ -35,12 +35,7 @@ const DAEMON_SESSION_LIFECYCLE_FACADES = [
   },
   {
     root: 'packages/daemon/src/sessions/session-lifecycle/internal/session-open.ts',
-    exports: [
-      'SessionOpenCommandInput',
-      'handleSessionOpenCommands',
-      'resolveExistingOpenRequest',
-      'resolveForegroundOpenRequest',
-    ],
+    exports: ['SessionOpenCommandInput', 'handleSessionOpenCommands', 'resolveExistingOpenRequest'],
   },
 ] as const;
 

@@ -46,7 +46,7 @@ Electron, Catalyst, and wheel delivery with window fields remain unmeasured.
 8. An app device opens its app in the background; XCTest opens activate the named app.
    `open --surface frontmost-app` takes no app target and opens the app already frontmost with activation enabled.
    The backend selects this behavior without an activation flag.
-   `--foreground` retains its initial-snapshot meaning.
+   An open with a target returns the initial snapshot; `--no-snapshot` opts out. Neither changes activation.
 
 ## Context
 
@@ -133,9 +133,9 @@ A persistent pointer would require a long-lived helper.
 
 ## Rejected alternatives
 
-- **Overload `--foreground` to activate the app.**
-  Callers already use it to request an initial snapshot.
-  It is absent from recorded opens, so overloading it would also change replay defaults.
+- **Overload the initial-snapshot option to activate the app.**
+  Callers use it to request or skip the initial snapshot.
+  Replay sets it on every recorded open, so overloading it would also change replay defaults.
 - **Add a dedicated activation flag.**
   The backend already selects the supported background app path.
   A flag would introduce another choice without supplying a background interaction path for XCTest.

@@ -125,6 +125,8 @@ function projectLaunchApp(
     command: 'open',
     positionals: operation.appId ? [operation.appId] : [],
     flags: {
+      // The flow observes on its own next step, so the open composes no snapshot.
+      snapshot: false,
       ...(operation.relaunch ? { relaunch: true } : {}),
       ...(operation.clearState ? { clearAppState: true } : {}),
       ...(operation.launchArgs.length > 0 ? { launchArgs: operation.launchArgs } : {}),
@@ -167,7 +169,10 @@ function projectOpenLink(
   return {
     command: 'open',
     positionals: operation.appId ? [operation.appId, operation.link] : [operation.link],
-    ...(operation.prewarmRunner ? { flags: { maestro: { prewarmRunnerBeforeOpen: true } } } : {}),
+    flags: {
+      snapshot: false,
+      ...(operation.prewarmRunner ? { maestro: { prewarmRunnerBeforeOpen: true } } : {}),
+    },
   };
 }
 

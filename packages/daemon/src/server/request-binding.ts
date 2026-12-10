@@ -7,10 +7,7 @@ import {
 import { applyCommandDefaults } from '@agent-device/command-registry/registry';
 import type { CommandFlags } from '@agent-device/contracts/command';
 import type { EnvMap } from '@agent-device/kernel/source-value';
-import {
-  hasDeviceSelectionInput,
-  normalizeFreshForegroundOpenSelection,
-} from '../core/device/device-selector-intent.ts';
+import { hasDeviceSelectionInput } from '../core/device/device-selector-intent.ts';
 import { applyRequestLockPolicy } from './request-lock-policy.ts';
 import type { ResolveTargetDeviceOptions } from '@agent-device/device-selection/dispatch-resolve';
 import { buildReplayTargetDeviceResolution } from './replay-device-selection.ts';
@@ -157,24 +154,12 @@ export function applyRequestCommandDefaults(req: DaemonRequest): DaemonRequest {
 }
 
 async function resolveFreshBoundedOpenDevice(req: DaemonRequest, env: EnvMap): Promise<DeviceInfo> {
-  const { resolveForegroundOpenRequest } =
-    await import('../sessions/session-lifecycle/internal/session-open.ts');
-  const foreground = await resolveForegroundOpenRequest({ req, hasExistingSession: false });
-  if (foreground.type === 'response') {
-    if (!foreground.response.ok) {
-      const { code, message, details } = foreground.response.error;
-      throw new AppError(code, message, details);
-    }
-    throw new AppError('INVALID_ARGS', 'Invalid open target');
-  }
-  const openReq = foreground.type === 'resolved' ? foreground.req : req;
   const { resolveRequestTargetDeviceSelection } =
     await import('../core/request-device-resolution.ts');
   const { resolveOpenTargetDeviceOptions } =
     await import('../core/open-target-device-resolution.ts');
-  return (
-    await resolveRequestTargetDeviceSelection(openReq, resolveOpenTargetDeviceOptions(openReq, env))
-  ).device;
+  return (await resolveRequestTargetDeviceSelection(req, resolveOpenTargetDeviceOptions(req, env)))
+    .device;
 }
 
 export async function resolveBoundedClaimDevice(
@@ -217,9 +202,9 @@ export function prepareLockedRequestBinding(params: {
 }
 
 function resolveFreshSessionBindingRequest(req: DaemonRequest): DaemonRequest {
-  if (!req.meta?.lockPolicy) return normalizeFreshForegroundOpenSelection(req);
+  if (!req.meta?.lockPolicy) return req;
   try {
-    return normalizeFreshForegroundOpenSelection(applyRequestLockPolicy(req));
+    return applyRequestLockPolicy(req);
   } catch {
     // The request will be rejected during locked binding preparation. Keep lock
     // selection best-effort so invalid selectors do not block unrelated work.

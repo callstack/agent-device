@@ -39,9 +39,8 @@ import {
 } from './session-open-prepare.ts';
 import {
   composeOpenWithInitialSnapshot,
-  resolveForegroundOpenRequest,
-} from './session-open-foreground.ts';
-export { resolveForegroundOpenRequest };
+  openComposesInitialSnapshot,
+} from './session-open-snapshot.ts';
 import { expireRefFrame } from '../../../core/ref-frame.ts';
 import type { DeviceClaimReconciler } from '@agent-device/daemon-contracts/device-claims';
 import type {
@@ -219,8 +218,6 @@ export async function resolveExistingOpenRequest(params: {
     }
 > {
   const { req, session, platformServices } = params;
-  const foreground = await resolveForegroundOpenRequest({ req, hasExistingSession: true });
-  if (foreground.type === 'response') return foreground;
   if (req.flags?.saveScript) {
     return {
       type: 'response',
@@ -265,14 +262,7 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
   const { sessionName, logPath, sessionStore } = params;
 
   const existingRef = sessionStore.lookup(sessionName);
-  const foregroundResolution = await resolveForegroundOpenRequest({
-    req: params.req,
-    hasExistingSession: Boolean(existingRef),
-  });
-  if (foregroundResolution.type === 'response')
-    return { type: 'response', response: foregroundResolution.response };
-  let req: SessionOpenRequest =
-    foregroundResolution.type === 'resolved' ? foregroundResolution.req : params.req;
+  let req: SessionOpenRequest = params.req;
 
   if (!existingRef) {
     const openSlot = new SessionCoordinator(sessionStore).reserve(req, sessionName);
@@ -340,7 +330,6 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
       runtime: admission.runtime,
       runtimeHintPlan,
       clearRuntimeHints: admission.clearRuntimeHints,
-      foreground: false,
     });
     if (details.type === 'response') return { type: 'response', response: details.response };
 
@@ -511,7 +500,7 @@ export async function handleSessionOpenCommands(
 ): Promise<DaemonResponse> {
   const result = await handleOpenCommand(params);
   const openResponse = result.response;
-  if (result.type !== 'opened' || params.req.flags?.foreground !== true) return openResponse;
+  if (result.type !== 'opened' || !openComposesInitialSnapshot(params.req)) return openResponse;
   return await composeOpenWithInitialSnapshot({
     ...params,
     inspectFacts: requireRuntimeFacts(params.inspectFacts),
