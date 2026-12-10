@@ -328,6 +328,26 @@ test('a retried close reruns the failed cleanup and then releases the device cla
   });
 });
 
+test('a retried bare close of an attached app still skips the app close', async () => {
+  const sessionName = 'close-retry-attached';
+  const sessionStore = await openSession(sessionName);
+  sessionStore.get(sessionName)!.appProvenance = 'attached';
+  const closeApplication = vi.fn(async () => {});
+  const { loader, finalizeApplicationClose } = lifecycleOperationsSpy({ closeApplication });
+  finalizeApplicationClose.mockRejectedValueOnce(
+    new AppError('COMMAND_FAILED', 'adb timed out after 5000ms'),
+  );
+
+  await expect(close(sessionStore, sessionName, loader)).rejects.toMatchObject(cleanupIncomplete);
+  const retried = await close(sessionStore, sessionName, loader);
+
+  expect(retried).toMatchObject({ ok: true, data: { session: sessionName } });
+  expect(closeApplication).not.toHaveBeenCalled();
+  expect(finalizeApplicationClose).toHaveBeenCalledTimes(2);
+  expect(sessionStore.get(sessionName)).toBeUndefined();
+  expect(inspectDeviceClaims({ serial: device.id }, process.env)).toEqual([]);
+});
+
 test('a close whose cleanup keeps failing keeps the session closable and the device claimed', async () => {
   const sessionName = 'close-retry-still-failing';
   const sessionStore = await openSession(sessionName);

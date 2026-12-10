@@ -101,8 +101,14 @@ NSDictionary *SnapshotBridgeHandleRequest(NSDictionary *request)
 {
   NSString *requestId = [request[kRequestIdKey] isKindOfClass:NSString.class] ? request[kRequestIdKey] : @"";
   id verb = request[@"verb"];
+  if ([verb isKindOfClass:NSString.class] && [verb isEqualToString:@"foregroundOwner"]) {
+    NSString *setupError = nil;
+    BridgeRuntime *runtime = sharedRuntime(&setupError);
+    if (!runtime) return failureResponse(requestId, @"unsupported", @"runtime-unavailable", setupError);
+    return [runtime foregroundOwnerForRequestId:requestId];
+  }
   if (![verb isKindOfClass:NSString.class] || ![verb isEqualToString:@"describe"]) {
-    return failureResponse(requestId, @"bad_request", @"verb-not-supported", @"snapshot bridge accepts describe requests only");
+    return failureResponse(requestId, @"bad_request", @"verb-not-supported", @"snapshot bridge accepts describe and foregroundOwner requests only");
   }
   NSNumber *pidValue = request[@"pid"];
   if (!validBoundInteger(pidValue, 1, INT_MAX, NULL)) {
@@ -135,6 +141,8 @@ NSDictionary *SnapshotBridgeHandleRequest(NSDictionary *request)
       !validBoundInteger(request[@"nativeLevelsHint"], 1, kMaximumDepth + 1, &nativeLevelsHint)) {
     return failureResponse(requestId, @"bad_request", @"bounds-invalid", @"nativeLevelsHint is outside the bridge depth limits");
   }
+  id fullScreenValue = request[@"requireFullScreenWindow"];
+  BOOL requireFullScreenWindow = [fullScreenValue isKindOfClass:NSNumber.class] && [fullScreenValue boolValue];
   id surfaceHosts = surfaceHostExecutables(request);
   NSString *simulatorUdid = [request[kSimulatorUdidKey] isKindOfClass:NSString.class] ? request[kSimulatorUdidKey] : @"";
   if (surfaceHosts == NSNull.null ||
@@ -155,13 +163,17 @@ NSDictionary *SnapshotBridgeHandleRequest(NSDictionary *request)
     return unavailable;
   }
   NSDictionary *error = nil;
+  SnapshotBridgeRead read = {
+    .maxDepth = maxDepth,
+    .maxNodes = maxNodes,
+    .nativeLevelsHint = nativeLevelsHint,
+    .maxDurationMs = maxDurationMs,
+    .requireFullScreenWindow = requireFullScreenWindow,
+  };
   NSDictionary *response = [runtime snapshotForProcess:pidValue.intValue
-                                               maxDepth:maxDepth
-                                               maxNodes:maxNodes
-                                       nativeLevelsHint:nativeLevelsHint
+                                                  read:read
                                              requestId:requestId
-                                           generation:generation
-                                         maxDurationMs:maxDurationMs
+                                            generation:generation
                                                  error:&error];
   if (response && surfaceHosts) {
     // A sheet presented during the capture covers what it read.

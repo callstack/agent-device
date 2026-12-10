@@ -61,6 +61,18 @@ test('a re-open of a session that never armed records nothing', () => {
   assert.equal(isSessionRecording(next), false);
 });
 
+test('a targeted re-open of an attached app takes ownership, so close terminates it again', () => {
+  const attached = makeIosSession('s', {
+    appBundleId: 'com.example.app',
+    appProvenance: 'attached',
+  });
+
+  const next = reopen(attached);
+
+  assert.equal(next.appBundleId, 'com.example.other');
+  assert.equal(next.appProvenance, undefined);
+});
+
 // --- #4162: the boot-ownership fact belongs to the open that published it ---
 //
 // Ownership survives reopens of the same target. A replacement owns only its own boot.

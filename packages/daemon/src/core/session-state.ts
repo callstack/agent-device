@@ -196,6 +196,12 @@ export type SessionState = {
   surface?: SessionSurface;
   appBundleId?: string;
   appName?: string;
+  /**
+   * How `appBundleId` was bound. Absent: a targeted `open` launched or activated it. `attached`: a
+   * snapshot-first capture proved the app already owned the screen and bound it without touching
+   * it, so a bare `close` leaves it running. A later successful targeted `open` clears it.
+   */
+  appProvenance?: 'attached';
   snapshot?: SnapshotState;
   /**
    * Monotonically increasing generation of the stored session snapshot (#1076

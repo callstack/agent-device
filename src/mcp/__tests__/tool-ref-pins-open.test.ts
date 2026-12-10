@@ -103,3 +103,47 @@ test('a press after open forwards the pinned ref through the client and daemon t
   const press = setup.calls.find((call) => call.command === 'press');
   assert.deepEqual(press?.positionals, ['@e4-s21']);
 });
+
+test('a snapshot-first attach pins its refs like any snapshot', async () => {
+  const { executor, calls } = executorAnswering((name) =>
+    name === 'snapshot'
+      ? {
+          nodes: [{ ref: 'e7' }],
+          refsGeneration: 52,
+          appBundleId: 'com.example.app',
+          attachedAppBundleId: 'com.example.app',
+        }
+      : undefined,
+  );
+
+  await executor.execute('snapshot', { session: 'demo', interactiveOnly: true });
+  await executor.execute('press', { session: 'demo', ref: '@e7' });
+
+  assert.deepEqual(lastPress(calls), { session: 'demo', ref: '@e7-s52' });
+});
+
+test('a press after a snapshot-first attach forwards the pinned ref through the transport', async () => {
+  const setup = createClientTransport((req) =>
+    req.command === 'snapshot'
+      ? {
+          ok: true,
+          data: {
+            nodes: [{ index: 0, ref: 'e7', type: 'Button' }],
+            refsGeneration: 52,
+            appBundleId: 'com.example.app',
+            attachedAppBundleId: 'com.example.app',
+          },
+        }
+      : { ok: true, data: { message: 'Tapped @e7' } },
+  );
+  const executor = createCommandToolExecutor({
+    createClient: () => createAgentDeviceClient(setup.config, { transport: setup.transport }),
+  });
+
+  const snapshot = await executor.execute('snapshot', { session: 'demo', interactiveOnly: true });
+  assert.equal(snapshot.isError, false);
+  assert.equal((await executor.execute('press', { session: 'demo', ref: '@e7' })).isError, false);
+
+  const press = setup.calls.find((call) => call.command === 'press');
+  assert.deepEqual(press?.positionals, ['@e7-s52']);
+});

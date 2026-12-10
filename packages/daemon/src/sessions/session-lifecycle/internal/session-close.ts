@@ -90,6 +90,8 @@ type RepairClosePreparation =
 function platformCloseTarget(req: DaemonRequest, session: SessionState): string[] | undefined {
   if (req.positionals && req.positionals.length > 0) return req.positionals;
   if (isWebSession(session)) return [];
+  // An attached app was running before the session bound it, so a bare close leaves it running.
+  if (session.appProvenance === 'attached') return undefined;
   return session.appBundleId ? [session.appBundleId] : undefined;
 }
 

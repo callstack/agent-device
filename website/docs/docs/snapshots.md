@@ -277,6 +277,10 @@ With `--scope`, the text output prints every ref pinned to its ref generation, s
 
 ## iOS capture behavior
 
+On a local iOS simulator, a `snapshot` with no app session can attach to the app already on
+screen. See [Attach to the app already on screen](./sessions.md#attach-to-the-app-already-on-screen-ios-simulator)
+for when it attaches, when it refuses, and what `close` does afterwards.
+
 Regular iOS snapshots clip overflowing elements to their visible area and omit elements entirely
 outside it, including system alerts at large text sizes. With `--json`,
 `snapshotQualityNotes` can include `code: "regular-geometry-clipped"` with `clippedNodeCount`

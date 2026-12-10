@@ -37,6 +37,12 @@ const DAEMON_SESSION_LIFECYCLE_FACADES = [
     root: 'packages/daemon/src/sessions/session-lifecycle/internal/session-open.ts',
     exports: ['SessionOpenCommandInput', 'handleSessionOpenCommands', 'resolveExistingOpenRequest'],
   },
+  {
+    // The snapshot-first attach (#5483) takes open's admission, lock and claim, so it lives with
+    // open; the snapshot handler reaches it only through this entry.
+    root: 'packages/daemon/src/sessions/session-lifecycle/internal/snapshot-first-attach.ts',
+    exports: ['SnapshotAttachOwnership', 'attemptSnapshotFirstAttach'],
+  },
 ] as const;
 
 const DAEMON_SESSION_OBSERVABILITY_FACADES = [

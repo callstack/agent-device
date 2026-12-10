@@ -199,6 +199,20 @@ export type SnapshotOptions = BaseSnapshotOptions & {
    * no re-capture after `settleBy` (epoch ms); only `signal` cancels work already started.
    */
   transient?: Readonly<{ settleBy: number }>;
+  /**
+   * The bridge read must prove that `pid`, the owner the caller already named, owns the screen for
+   * the whole capture: the read targets that exact process, requires measured full-screen window
+   * geometry before and after it, and refuses while a system surface host runs around it, whatever
+   * an earlier runner probe said. The caller's fallback refuses instead of reading.
+   */
+  foregroundOwnerProof?: Readonly<{ pid: number }>;
+  /**
+   * Capture whichever app owns the screen, with no `appBundleId` given: the source names the owner,
+   * reads it under `foregroundOwnerProof`, and reports it as `foregroundOwnerApp`. Nothing is
+   * activated; anything it cannot prove refuses with `foregroundOwnerUnprovenError`. It takes no
+   * `appBundleId`: a capture that names one refuses.
+   */
+  attachForegroundOwner?: true;
 };
 
 /**
@@ -312,6 +326,8 @@ export type SnapshotResult = Omit<InteractorSnapshotCapture, 'backend' | 'nodes'
    * something else held it and an earlier observation described that instead (#2682).
    */
   targetActivation?: IosTargetActivation;
+  /** The app an `attachForegroundOwner` capture proved owned the screen for the whole read. */
+  foregroundOwnerApp?: Readonly<{ bundleId: string }>;
 } & SnapshotProvenance;
 
 export type SnapshotRuntimeAcquiredResult = Readonly<{

@@ -233,6 +233,10 @@ async function runSnapshotHandler(
     params.req.command,
     'snapshot',
     await handleSnapshotCommands({
+      attachOwnership: {
+        host: params.host,
+        reconcileOrphanedDeviceClaim: params.reconcileOrphanedDeviceClaim,
+      },
       req: params.req,
       sessionName: params.sessionName,
       logPath: params.logPath,

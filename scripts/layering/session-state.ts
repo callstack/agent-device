@@ -71,6 +71,9 @@ export const SESSION_STATE_FIELD_OWNERS: Readonly<Record<string, readonly string
     'packages/daemon/src/sessions/handlers/session-app-deployment.ts',
     'packages/daemon/src/sessions/session-lifecycle/internal/session-open-state.ts',
   ],
+  // How the app was bound: the open-state publisher sets `attached` when it commits a snapshot-first
+  // attach and clears it on a targeted open, so close terminates only an app a session opened.
+  appProvenance: ['packages/daemon/src/sessions/session-lifecycle/internal/session-open-state.ts'],
   appLog: ['packages/daemon/src/resources/app-log-session-resource.ts'],
   appLogFailure: ['packages/daemon/src/resources/app-log-session-resource.ts'],
   audioProbe: ['packages/daemon/src/core/session-capture-binding.ts'],
