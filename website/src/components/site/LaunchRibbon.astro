@@ -1,0 +1,7 @@
+---
+// The launch ribbon above every landing page (Site.astro) and docs page (the Starlight Banner
+// override). The markup, style and script live in src/site/ribbon.ts, which /depgraph/ shares.
+import { ribbonHtml, ribbonLive } from '../../site/ribbon';
+---
+
+{ribbonLive() && <Fragment set:html={ribbonHtml} />}

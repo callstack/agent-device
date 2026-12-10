@@ -35,8 +35,9 @@
         overflow: hidden;
         display: grid;
         grid-template-columns: 292px 1fr;
-        grid-template-rows: 46px 1fr;
-        grid-template-areas: 'side head' 'side canvas';
+        /* The ribbon row stays empty unless the website build adds its announcement. */
+        grid-template-rows: auto 46px 1fr;
+        grid-template-areas: 'ribbon ribbon' 'side head' 'side canvas';
       }
       header {
         grid-area: head;
@@ -86,6 +87,9 @@
       }
       #search:focus {
         border-color: var(--accent);
+      }
+      .ad-ribbon {
+        grid-area: ribbon;
       }
       aside {
         grid-area: side;
@@ -312,8 +316,8 @@
       @media (max-width: 700px) {
         body {
           grid-template-columns: minmax(0, 1fr);
-          grid-template-rows: 46px minmax(0, 1fr) minmax(160px, 35vh);
-          grid-template-areas: 'head' 'canvas' 'side';
+          grid-template-rows: auto 46px minmax(0, 1fr) minmax(160px, 35vh);
+          grid-template-areas: 'ribbon' 'head' 'canvas' 'side';
         }
         header #stats,
         #help .desktop-help {
