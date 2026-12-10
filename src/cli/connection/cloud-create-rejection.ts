@@ -165,7 +165,7 @@ function eligibilityRejection(
 
 function accountLimitRejection(reason: unknown, status: 402 | 422): AppError | undefined {
   if (reason !== 'key_budget_exceeded' && reason !== 'account_cap_exceeded') return;
-  return new AppError('INVALID_ARGS', LIMIT_REFUSAL_MESSAGES[reason], {
+  return new AppError('ACCOUNT_ACTION_REQUIRED', LIMIT_REFUSAL_MESSAGES[reason], {
     status,
     reason,
     hint: LIMIT_HINT,
@@ -203,6 +203,53 @@ function budgetExceeded(body: Record<string, unknown> | undefined): AppError {
 }
 
 function insufficientBalance(body: Record<string, unknown> | undefined, origin: string): AppError {
+  const balance = readBalanceShortfall(body, origin);
+  return new AppError(
+    'ACCOUNT_ACTION_REQUIRED',
+    `The cloud balance is too low to start a session.${balance.amounts}`,
+    {
+      status: 402,
+      reason: CLOUD_SESSION_API_REASONS.insufficientBalance.reason,
+      hint: accountNextStep([balance.step]),
+      ...balance.details,
+    },
+  );
+}
+
+/** One thing the account owner does before a session can start, with its link when known. */
+export type AccountStep = { action: string; label: string; url?: string };
+
+/**
+ * The Next step for one or more account blockers: one sentence, then each link on its own line,
+ * so a terminal can show every link apart from the prose.
+ */
+export function accountNextStep(steps: AccountStep[]): string {
+  const actions = steps.map((step) => step.action).join(' and ');
+  const linked = steps.filter((step) => step.url);
+  const sentence = `${actions.charAt(0).toUpperCase()}${actions.slice(1)}, then run the command again${linked.length > 0 ? ':' : '.'}`;
+  if (linked.length === 1 && steps.length === 1) return `${sentence}\n${linked[0]!.url}`;
+  return [sentence, ...linked.map((step) => `${step.label}: ${step.url}`)].join('\n');
+}
+
+type BalanceShortfall = {
+  /** Whether the body carried any balance amount at all. */
+  present: boolean;
+  /** The sentence that states the amounts, with a leading space, or empty. */
+  amounts: string;
+  step: AccountStep;
+  details: {
+    requiredUsdMicros?: string;
+    availableUsdMicros?: string;
+    shortfallUsdMicros?: string;
+    topUpUrl?: string;
+  };
+};
+
+/** Reads the balance fields a 402, or a 403 setup refusal that would also fail on balance, carries. */
+export function readBalanceShortfall(
+  body: Record<string, unknown> | undefined,
+  origin: string,
+): BalanceShortfall {
   const requiredUsdMicros = readMicroUsd(body?.requiredUsdMicros);
   const availableUsdMicros = readMicroUsd(body?.availableUsdMicros, { signed: true });
   const shortfallUsdMicros = readMicroUsd(body?.shortfallUsdMicros);
@@ -211,22 +258,20 @@ function insufficientBalance(body: Record<string, unknown> | undefined, origin: 
     requiredUsdMicros && availableUsdMicros
       ? ` It needs at least ${formatUsdMicros(requiredUsdMicros)} and the balance is ${formatUsdMicros(availableUsdMicros)}${shortfallUsdMicros ? ` (short by ${formatUsdMicros(shortfallUsdMicros)})` : ''}.`
       : '';
-  const topUp = shortfallUsdMicros
-    ? `Top up the balance (needs ${formatUsdMicros(shortfallUsdMicros)} more).`
-    : 'Top up the balance.';
-  return new AppError(
-    'INVALID_ARGS',
-    `The cloud balance is too low to start a session.${amounts}`,
-    {
-      status: 402,
-      reason: CLOUD_SESSION_API_REASONS.insufficientBalance.reason,
-      hint: topUpUrl ? `${topUp}\nTop up at ${topUpUrl}` : topUp,
+  const action = shortfallUsdMicros
+    ? `top up ${formatUsdMicros(shortfallUsdMicros)}`
+    : 'top up the balance';
+  return {
+    present: Boolean(requiredUsdMicros || availableUsdMicros || shortfallUsdMicros),
+    amounts,
+    step: { action, label: 'Top up', ...(topUpUrl ? { url: topUpUrl } : {}) },
+    details: {
       ...(requiredUsdMicros ? { requiredUsdMicros } : {}),
       ...(availableUsdMicros ? { availableUsdMicros } : {}),
       ...(shortfallUsdMicros ? { shortfallUsdMicros } : {}),
       ...(topUpUrl ? { topUpUrl } : {}),
     },
-  );
+  };
 }
 
 function readMicroUsd(value: unknown, { signed = false } = {}): string | undefined {

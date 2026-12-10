@@ -212,12 +212,12 @@ test('403 setup_required shows the server message and a setup link, not an auth 
     setupUrl,
   });
   expect(isDefinitiveCloudCreateRejection(error)).toBe(true);
-  expect(error.code).toBe('COMMAND_FAILED');
+  expect(error.code).toBe('ACCOUNT_ACTION_REQUIRED');
   expect(error.message).toBe('Finish billing account setup before you can start a session.');
   expect(error.details).toEqual({
     status: 403,
     reason: 'setup_required',
-    hint: `Open ${setupUrl} to finish setup, then try again.`,
+    hint: `Finish setup, then run the command again:\n${setupUrl}`,
     setupUrl,
   });
   expect(JSON.stringify(error.details)).not.toMatch(/daemon|metadata/i);
@@ -237,11 +237,15 @@ test('403 setup_required for a team member has no link', async () => {
     error: 'setup_required',
     message: 'Your team owner needs to finish setup before you can start a session.',
   });
-  expect(error.code).toBe('COMMAND_FAILED');
+  expect(error.code).toBe('ACCOUNT_ACTION_REQUIRED');
   expect(error.message).toBe(
     'Your team owner needs to finish setup before you can start a session.',
   );
-  expect(error.details).toEqual({ status: 403, reason: 'setup_required' });
+  expect(error.details).toEqual({
+    status: 403,
+    reason: 'setup_required',
+    hint: 'Ask the team owner to finish setup, then run the command again.',
+  });
 });
 
 test.each([
@@ -260,7 +264,11 @@ test.each([
     message: 'Finish setup.',
     setupUrl,
   });
-  expect(error.details).toEqual({ status: 403, reason: 'setup_required' });
+  expect(error.details).toEqual({
+    status: 403,
+    reason: 'setup_required',
+    hint: 'Ask the team owner to finish setup, then run the command again.',
+  });
 });
 
 test('replaces a setup_required message that carries control characters', async () => {
@@ -281,8 +289,11 @@ test('402 insufficient_balance names the balance and keeps an in-origin top-up l
     error: 'insufficient_balance',
     topUpUrl: 'https://cloud.example/app/billing',
   });
+  expect(error.code).toBe('ACCOUNT_ACTION_REQUIRED');
   expect(error.message).toContain('balance is too low');
-  expect(error.details.hint).toContain('https://cloud.example/app/billing');
+  expect(error.details.hint).toBe(
+    'Top up the balance, then run the command again:\nhttps://cloud.example/app/billing',
+  );
 });
 
 test('429 concurrency_limit says to disconnect a session and is not a retry', async () => {
@@ -389,4 +400,45 @@ test('a CLI access token still shows text that names only the adc_cli_ prefix', 
   );
   const withheld = await refusedWithKey(token, { message: `rejected ${token}` });
   expect(withheld.message).toBe('Cloud session API could not create a session.');
+});
+
+test('403 setup_required that also carries the shortfall names both blockers in one error', async () => {
+  const setupUrl = 'https://cloud.example/app/settings';
+  const topUpUrl = 'https://cloud.example/app/billing#top-up';
+  const error = await createRefused(403, {
+    error: 'setup_required',
+    message: 'Finish billing account setup before you can start a session.',
+    setupUrl,
+    requiredUsdMicros: '500000',
+    availableUsdMicros: '0',
+    shortfallUsdMicros: '500000',
+    topUpUrl,
+  });
+  expect(error.code).toBe('ACCOUNT_ACTION_REQUIRED');
+  expect(error.message).toBe(
+    'Finish billing account setup before you can start a session. The balance is also too low. It needs at least $0.50 and the balance is $0.00 (short by $0.50).',
+  );
+  expect(error.details).toEqual({
+    status: 403,
+    reason: 'setup_required',
+    hint: `Finish setup and top up $0.50, then run the command again:\nSetup: ${setupUrl}\nTop up: ${topUpUrl}`,
+    setupUrl,
+    requiredUsdMicros: '500000',
+    availableUsdMicros: '0',
+    shortfallUsdMicros: '500000',
+    topUpUrl,
+  });
+});
+
+test('a team member with a short balance gets the owner step and no setup link', async () => {
+  const error = await createRefused(403, {
+    error: 'setup_required',
+    message: 'Your team owner needs to finish setup before you can start a session.',
+    shortfallUsdMicros: '500000',
+  });
+  expect(error.code).toBe('ACCOUNT_ACTION_REQUIRED');
+  expect(error.details.hint).toBe(
+    'Ask the team owner to finish setup and top up $0.50, then run the command again.',
+  );
+  expect(error.details).not.toHaveProperty('setupUrl');
 });
