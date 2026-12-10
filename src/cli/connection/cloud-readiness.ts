@@ -1,6 +1,6 @@
-// The read-only readiness check `connect cloud` runs after sign-in and before it books. It names
-// every account blocker at once, so a new account fixes them in one pass instead of one per run.
-// A cloud without the check, or one that cannot answer it, leaves the decision to session create.
+// The read-only readiness check `connect cloud` runs before a new booking. It names every account
+// blocker at once, so a new account fixes them in one pass instead of one per run. A cloud without
+// the check, or one that cannot answer the first one, leaves the decision to session create.
 
 import { AppError } from '@agent-device/kernel/errors';
 import type { EnvMap } from '@agent-device/kernel/source-value';
@@ -8,49 +8,67 @@ import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { styleTerminalLine, supportsColor } from '@agent-device/command-output';
 import { detectAuthMode } from '../auth-session.ts';
-import { asCloudRecord, fetchCloudApi, readBoundedCloudJson } from '../cloud-response.ts';
+import {
+  asCloudRecord,
+  containsCloudCredential,
+  fetchCloudApi,
+  readBoundedCloudJson,
+} from '../cloud-response.ts';
 import { writeStderr, writeStderrRaw } from '../process-exit.ts';
 import {
   accountNextStep,
-  readBalanceShortfall,
+  formatUsdMicros,
+  readBalanceRefusal,
   type AccountStep,
-  type BalanceShortfall,
 } from './cloud-account-blockers.ts';
 import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
-import {
-  CLOUD_SETUP_REASONS,
-  readSetupBlocker,
-  type SetupBlocker,
-} from './cloud-setup-required.ts';
+import { CLOUD_SETUP_REASONS, readSetupUrl } from './cloud-setup-required.ts';
+import { HOSTED_READINESS_REASONS } from './hosted-readiness.ts';
 
 const READINESS_PATH = '/v1/sessions/readiness';
 const READINESS_REQUEST_TIMEOUT_MS = 10_000;
 const MAX_READINESS_RESPONSE_BYTES = 64 * 1024;
 const MAX_RETRY_AFTER_SECONDS = 86_400;
-export const READINESS_POLL_INTERVAL_MS = 5_000;
-export const READINESS_MAX_WAIT_MS = 30 * 60_000;
+const POLL_INTERVAL_MS = 5_000;
+const MAX_WAIT_MS = 30 * 60_000;
+const REASON_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
+const UNKNOWN_REASON = 'unknown_blocker';
 
-type ReadinessBlocker =
-  | { reason: 'account_throttled'; retryAfterSeconds?: number; step: AccountStep }
-  | { reason: 'setup_required'; setup: SetupBlocker; step: AccountStep }
-  | { reason: 'insufficient_balance'; balance: BalanceShortfall; step: AccountStep };
+type ReadinessBlocker = {
+  reason: string;
+  /** False for a reason this client does not know, which it still reports. */
+  known: boolean;
+  sentence: string;
+  step: AccountStep;
+  details: Record<string, unknown>;
+  retryAfterSeconds?: number;
+};
 
-type CloudReadiness = { ready: true } | { ready: false; blockers: ReadinessBlocker[] };
+type Readiness =
+  | { kind: 'ready' }
+  | { kind: 'blocked'; blockers: ReadinessBlocker[] }
+  | { kind: 'unknown' };
 
-type ReadinessAccess = { cloudBaseUrl: string; accessToken: string };
-export type ReadinessQuery = { platform?: string; vendor?: string };
+type ReadinessAccess = {
+  cloudBaseUrl: string;
+  accessToken: string;
+  credentials?: Iterable<string>;
+};
+type ReadinessQuery = { platform?: string; vendor?: string };
+
+const UNKNOWN: Readiness = { kind: 'unknown' };
 
 /**
- * The account's readiness for the requested target, or undefined when the cloud has no readiness
- * check or cannot answer it: then session create decides, with its own refusals. A target that
- * create would refuse, such as an unknown vendor, is answered with that same refusal, so it is
- * left to create too.
+ * The account's readiness for the requested target. `unknown` covers a cloud without the check and
+ * a reply that cannot be read. A target that create would refuse, such as an unknown vendor, is
+ * answered with that same refusal, so it is `unknown` here and create explains it. An aborted
+ * signal always throws: a cancelled check never reads as unknown.
  */
-export async function readCloudReadiness(
+async function readCloudReadiness(
   access: ReadinessAccess,
   query: ReadinessQuery,
   signal: AbortSignal,
-): Promise<CloudReadiness | undefined> {
+): Promise<Readiness> {
   const url = new URL(READINESS_PATH, access.cloudBaseUrl);
   if (query.platform) url.searchParams.set('platform', query.platform);
   if (query.vendor) url.searchParams.set('vendor', query.vendor);
@@ -62,89 +80,156 @@ export async function readCloudReadiness(
       signal: AbortSignal.any([signal, AbortSignal.timeout(READINESS_REQUEST_TIMEOUT_MS)]),
     });
   } catch {
-    return undefined;
+    signal.throwIfAborted();
+    return UNKNOWN;
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
-    return undefined;
+    return UNKNOWN;
   }
   const body = asCloudRecord(await readBoundedCloudJson(response, MAX_READINESS_RESPONSE_BYTES));
-  if (body?.ready === true) return { ready: true };
-  if (body?.ready !== false || !Array.isArray(body.blockers)) return undefined;
+  signal.throwIfAborted();
+  if (body?.ready === true) return { kind: 'ready' };
+  if (body?.ready !== false || !Array.isArray(body.blockers)) return UNKNOWN;
+  const credentials = [access.accessToken, ...(access.credentials ?? [])];
   const blockers = body.blockers.flatMap((item) => {
-    const blocker = readBlocker(asCloudRecord(item), url.origin);
+    const blocker = readBlocker(asCloudRecord(item), url.origin, credentials);
     return blocker ? [blocker] : [];
   });
-  // A refusal with no blocker this client knows is left to create, which explains it.
-  return blockers.length > 0 ? { ready: false, blockers } : undefined;
+  return blockers.length > 0 ? { kind: 'blocked', blockers } : UNKNOWN;
 }
 
+/**
+ * One blocker, with only the fields this client validated. A blocker whose fields reveal a cloud
+ * credential keeps its reason and drops every amount and link.
+ */
 function readBlocker(
   item: Record<string, unknown> | undefined,
   origin: string,
+  credentials: string[],
 ): ReadinessBlocker | undefined {
-  switch (item?.error) {
-    case CLOUD_SESSION_API_REASONS.accountThrottled.reason: {
-      const seconds = item.retryAfterSeconds;
-      const retryAfterSeconds =
-        Number.isSafeInteger(seconds) &&
-        (seconds as number) > 0 &&
-        (seconds as number) <= MAX_RETRY_AFTER_SECONDS
-          ? (seconds as number)
-          : undefined;
-      return {
-        reason: 'account_throttled',
-        ...(retryAfterSeconds ? { retryAfterSeconds } : {}),
-        step: {
-          action: retryAfterSeconds
-            ? `wait ${retryAfterSeconds} seconds for the account limit to lift`
-            : 'wait for the account limit to lift',
-          label: 'Limit',
-        },
-      };
-    }
-    case CLOUD_SETUP_REASONS.setupRequired.reason: {
-      const setup = readSetupBlocker(item, origin);
-      return { reason: 'setup_required', setup, step: setup.step };
-    }
-    case CLOUD_SESSION_API_REASONS.insufficientBalance.reason: {
-      const balance = readBalanceShortfall(item, origin);
-      return { reason: 'insufficient_balance', balance, step: balance.step };
-    }
+  if (!item) return undefined;
+  const fields = containsCloudCredential(item, credentials) ? { error: item.error } : item;
+  switch (fields.error) {
+    case CLOUD_SESSION_API_REASONS.accountThrottled.reason:
+      return throttledBlocker(fields);
+    case CLOUD_SETUP_REASONS.setupRequired.reason:
+      return setupBlocker(fields, origin);
+    case CLOUD_SESSION_API_REASONS.insufficientBalance.reason:
+      return balanceBlocker(fields, origin);
     default:
-      return undefined;
+      return unknownBlocker(fields.error, credentials);
   }
 }
 
-function blockerSentence(blocker: ReadinessBlocker): string {
-  switch (blocker.reason) {
-    case 'account_throttled':
-      return 'The account is limited for a while.';
-    case 'setup_required':
-      return blocker.setup.setupBy === 'team_owner'
-        ? 'The team owner has not finished the account setup.'
-        : 'The account setup is not finished.';
-    case 'insufficient_balance':
-      return `The balance is too low.${blocker.balance.amounts}`;
-  }
+function throttledBlocker(fields: Record<string, unknown>): ReadinessBlocker {
+  const seconds = fields.retryAfterSeconds;
+  const retryAfterSeconds =
+    typeof seconds === 'number' &&
+    Number.isSafeInteger(seconds) &&
+    seconds > 0 &&
+    seconds <= MAX_RETRY_AFTER_SECONDS
+      ? seconds
+      : undefined;
+  return {
+    reason: CLOUD_SESSION_API_REASONS.accountThrottled.reason,
+    known: true,
+    sentence: 'The account is limited for a while.',
+    step: {
+      action: retryAfterSeconds
+        ? `wait ${retryAfterSeconds} seconds for the account limit to lift`
+        : 'wait for the account limit to lift',
+      label: 'Limit',
+    },
+    details: retryAfterSeconds ? { retryAfterSeconds } : {},
+    ...(retryAfterSeconds ? { retryAfterSeconds } : {}),
+  };
 }
 
-/** One failure that names every blocker, its link, and the amounts, in the cloud's order. */
-export function accountBlockersError(blockers: ReadinessBlocker[]): AppError {
-  const setup = blockers.find((blocker) => blocker.reason === 'setup_required');
-  const balance = blockers.find((blocker) => blocker.reason === 'insufficient_balance');
-  const throttle = blockers.find((blocker) => blocker.reason === 'account_throttled');
+function setupBlocker(fields: Record<string, unknown>, origin: string): ReadinessBlocker {
+  const reason = CLOUD_SETUP_REASONS.setupRequired.reason;
+  if (fields.setupBy === 'team_owner') {
+    return {
+      reason,
+      known: true,
+      sentence: 'The team owner has not finished the account setup.',
+      step: { action: 'ask the team owner to finish setup', label: 'Setup' },
+      details: { setupBy: 'team_owner' },
+    };
+  }
+  const setupUrl = readSetupUrl(fields.setupUrl, origin);
+  return {
+    reason,
+    known: true,
+    sentence: 'The account setup is not finished.',
+    step: { action: 'finish setup', label: 'Setup', ...(setupUrl ? { url: setupUrl } : {}) },
+    details: { setupBy: 'caller', ...(setupUrl ? { setupUrl } : {}) },
+  };
+}
+
+function balanceBlocker(fields: Record<string, unknown>, origin: string): ReadinessBlocker {
+  const balance = readBalanceRefusal(fields, origin);
+  const shortfall = balance.details.shortfallUsdMicros;
+  return {
+    reason: CLOUD_SESSION_API_REASONS.insufficientBalance.reason,
+    known: true,
+    sentence: `The balance is too low.${balance.amounts}`,
+    step: {
+      action: shortfall ? `top up ${formatUsdMicros(shortfall)}` : 'top up the balance',
+      label: 'Top up',
+      ...(balance.details.topUpUrl ? { url: balance.details.topUpUrl } : {}),
+    },
+    details: balance.details,
+  };
+}
+
+function unknownBlocker(error: unknown, credentials: string[]): ReadinessBlocker {
+  const reason =
+    typeof error === 'string' &&
+    REASON_PATTERN.test(error) &&
+    !containsCloudCredential(error, credentials)
+      ? error
+      : UNKNOWN_REASON;
+  return {
+    reason,
+    known: false,
+    sentence: `The cloud reports another blocker (${reason}).`,
+    step: { action: 'resolve the other account issue in the cloud console', label: 'Account' },
+    details: {},
+  };
+}
+
+/** The details every blocker adds, in the cloud's order: reasons, links, amounts and waits. */
+function blockerDetails(blockers: ReadinessBlocker[]): Record<string, unknown> {
+  return Object.assign(
+    { blockers: blockers.map((blocker) => blocker.reason) },
+    ...blockers.map((blocker) => blocker.details),
+  );
+}
+
+/** One failure that names every blocker, its link, and the amounts. */
+function accountBlockersError(blockers: ReadinessBlocker[]): AppError {
   return new AppError(
     'ACCOUNT_ACTION_REQUIRED',
-    `The cloud account cannot start a session yet. ${blockers.map(blockerSentence).join(' ')}`,
+    `The cloud account cannot start a session yet. ${blockers.map((blocker) => blocker.sentence).join(' ')}`,
     {
       reason: blockers[0]!.reason,
-      blockers: blockers.map((blocker) => blocker.reason),
+      ...blockerDetails(blockers),
       hint: accountNextStep(blockers.map((blocker) => blocker.step)),
-      ...(setup ? { setupBy: setup.setup.setupBy } : {}),
-      ...(setup?.setup.setupUrl ? { setupUrl: setup.setup.setupUrl } : {}),
-      ...(balance?.balance.details ?? {}),
-      ...(throttle?.retryAfterSeconds ? { retryAfterSeconds: throttle.retryAfterSeconds } : {}),
+    },
+  );
+}
+
+/** Ctrl-C during the wait: the typed connect cancellation (exit 130), with what is still missing. */
+function cancelledWait(blockers: ReadinessBlocker[]): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    'Connect was interrupted while it waited for the account, so nothing was booked.',
+    {
+      reason: HOSTED_READINESS_REASONS.cancelled.reason,
+      stage: 'readiness',
+      ...blockerDetails(blockers),
+      hint: 'Run connect again once the account is ready.',
     },
   );
 }
@@ -156,57 +241,99 @@ export type ReadinessIo = {
   canOpenBrowser: boolean;
   write(text: string): void;
   ask(question: string, signal: AbortSignal): Promise<string>;
-  openBrowser(url: string): Promise<boolean>;
+  openBrowser(url: string, signal: AbortSignal): Promise<boolean>;
   sleep(ms: number, signal: AbortSignal): Promise<void>;
 };
 
+type WaitLimits = { intervalMs?: number; maxWaitMs?: number };
+
 /**
- * Returns once the account can start a session, or once readiness cannot be read, so create
+ * Returns once the account can start a session, or when the first check cannot tell, so create
  * decides. A blocked account fails at once with every blocker when nobody can act on it. In a
  * terminal, it lists the blockers with their links, offers to open them, and checks again until
- * the account is ready, the wait ends, or the person presses Ctrl-C.
+ * the cloud answers ready. Ctrl-C (`cancel`) ends with the typed cancellation at any point.
  */
 export async function awaitCloudReadiness(
   access: ReadinessAccess,
   query: ReadinessQuery,
   io: ReadinessIo,
-  signal: AbortSignal,
-  limits: { intervalMs?: number; maxWaitMs?: number } = {},
+  cancel: AbortSignal,
+  limits: WaitLimits = {},
 ): Promise<void> {
-  const intervalMs = limits.intervalMs ?? READINESS_POLL_INTERVAL_MS;
-  const maxWaitMs = limits.maxWaitMs ?? READINESS_MAX_WAIT_MS;
-  const first = await readCloudReadiness(access, query, signal);
-  if (!first || first.ready) return;
-  let blockers = first.blockers;
-  if (!io.interactive) throw accountBlockersError(blockers);
+  let first: Readiness;
   try {
-    io.write(describeBlockers('The cloud account cannot start a session yet:', blockers));
-    await offerToOpenLinks(blockers, io, signal);
-    io.write(
-      `Waiting for the account to be ready. Checking every ${Math.round(intervalMs / 1000)} seconds for up to ${Math.round(maxWaitMs / 60_000)} minutes. Press Ctrl-C to stop.\n`,
-    );
-    let waitedMs = 0;
-    for (;;) {
-      const wait = Math.max(intervalMs, throttleWaitMs(blockers));
-      if (waitedMs + wait > maxWaitMs) throw accountBlockersError(blockers);
-      await io.sleep(wait, signal);
-      waitedMs += wait;
-      const next = await readCloudReadiness(access, query, signal);
-      signal.throwIfAborted();
-      if (!next || next.ready) {
-        io.write('The account is ready. Starting the session.\n');
-        return;
-      }
-      if (blockerKey(next.blockers) !== blockerKey(blockers)) {
-        io.write(describeBlockers('Still needed:', next.blockers));
-      }
-      blockers = next.blockers;
-    }
+    first = await readCloudReadiness(access, query, cancel);
   } catch (error) {
-    // Ctrl-C ends the wait with what is still missing, which is the reason nothing was booked.
-    if (signal.aborted) throw accountBlockersError(blockers);
+    if (cancel.aborted) throw cancelledWait([]);
     throw error;
   }
+  // A first reply with no blocker this client knows is left to create, which explains it.
+  if (first.kind !== 'blocked' || !first.blockers.some((blocker) => blocker.known)) return;
+  if (!io.interactive) throw accountBlockersError(first.blockers);
+  await waitUntilReady({ access, query, io, cancel, limits }, first.blockers);
+}
+
+type Wait = {
+  access: ReadinessAccess;
+  query: ReadinessQuery;
+  io: ReadinessIo;
+  cancel: AbortSignal;
+  limits: WaitLimits;
+};
+
+/**
+ * One deadline bounds the prompt, every browser launch, sleep and check. Once a block is known,
+ * only an explicit ready ends the wait: an unreadable reply keeps the last blockers.
+ */
+async function waitUntilReady(wait: Wait, firstBlockers: ReadinessBlocker[]): Promise<void> {
+  const state = { blockers: firstBlockers };
+  const deadline = new AbortController();
+  const maxWaitMs = wait.limits.maxWaitMs ?? MAX_WAIT_MS;
+  const timer = setTimeout(() => deadline.abort(), maxWaitMs);
+  timer.unref?.();
+  const signal = AbortSignal.any([wait.cancel, deadline.signal]);
+  try {
+    wait.io.write(
+      describeBlockers('The cloud account cannot start a session yet:', state.blockers),
+    );
+    await offerToOpenLinks(state.blockers, wait.io, signal);
+    wait.io.write(
+      `Waiting for the account to be ready. Checking every ${Math.round((wait.limits.intervalMs ?? POLL_INTERVAL_MS) / 1000)} seconds for up to ${Math.round(maxWaitMs / 60_000)} minutes. Press Ctrl-C to stop.\n`,
+    );
+    await pollUntilReady(wait, state, signal);
+    wait.io.write('The account is ready. Starting the session.\n');
+  } catch (error) {
+    if (wait.cancel.aborted) throw cancelledWait(state.blockers);
+    if (deadline.signal.aborted) throw accountBlockersError(state.blockers);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function pollUntilReady(
+  wait: Wait,
+  state: { blockers: ReadinessBlocker[] },
+  signal: AbortSignal,
+): Promise<void> {
+  for (;;) {
+    await wait.io.sleep(nextCheckInMs(state.blockers, wait.limits), signal);
+    const next = await readCloudReadiness(wait.access, wait.query, signal);
+    if (next.kind === 'ready') return;
+    if (next.kind !== 'blocked') continue;
+    if (blockerKey(next.blockers) !== blockerKey(state.blockers)) {
+      wait.io.write(describeBlockers('Still needed:', next.blockers));
+    }
+    state.blockers = next.blockers;
+  }
+}
+
+/** The account limit's own delay when it names one, otherwise the poll interval. */
+function nextCheckInMs(blockers: ReadinessBlocker[], limits: WaitLimits): number {
+  const retryAfterSeconds = blockers.find(
+    (blocker) => blocker.retryAfterSeconds,
+  )?.retryAfterSeconds;
+  return retryAfterSeconds ? retryAfterSeconds * 1000 : (limits.intervalMs ?? POLL_INTERVAL_MS);
 }
 
 function describeBlockers(heading: string, blockers: ReadinessBlocker[]): string {
@@ -224,21 +351,13 @@ async function offerToOpenLinks(
 ): Promise<void> {
   const urls = blockers.flatMap(({ step }) => (step.url ? [step.url] : []));
   if (urls.length === 0 || !io.canOpenBrowser) return;
-  const answer = await io.ask(
-    urls.length === 1
-      ? 'Open the link in your browser? [Y/n] '
-      : 'Open the links in your browser? [Y/n] ',
-    signal,
-  );
+  const question = `Open the ${urls.length === 1 ? 'link' : 'links'} in your browser? [Y/n] `;
+  const answer = await io.ask(question, signal);
   if (!/^(?:y|yes)?$/i.test(answer.trim())) return;
   for (const url of urls) {
-    if (!(await io.openBrowser(url))) io.write(`Could not open the browser. Open ${url}\n`);
+    signal.throwIfAborted();
+    if (!(await io.openBrowser(url, signal))) io.write(`Could not open the browser. Open ${url}\n`);
   }
-}
-
-function throttleWaitMs(blockers: ReadinessBlocker[]): number {
-  const throttle = blockers.find((blocker) => blocker.reason === 'account_throttled');
-  return (throttle?.retryAfterSeconds ?? 0) * 1000;
 }
 
 function blockerKey(blockers: ReadinessBlocker[]): string {
@@ -247,43 +366,39 @@ function blockerKey(blockers: ReadinessBlocker[]): string {
 
 /**
  * `awaitCloudReadiness` on this process: interactive only for a person at a terminal without
- * --json or CI, with Ctrl-C ending the wait.
+ * --json or CI. `cancel` is the connect's own Ctrl-C signal.
  */
 export async function waitForCloudReadiness(
   access: ReadinessAccess,
   query: ReadinessQuery,
-  options: { env: EnvMap; json: boolean },
+  options: { env: EnvMap; json: boolean; cancel: AbortSignal },
 ): Promise<void> {
   const mode = detectAuthMode(options.env);
-  const styled = supportsColor(options.env, process.stderr);
-  const interrupt = new AbortController();
-  const onInterrupt = () => interrupt.abort();
-  process.once('SIGINT', onInterrupt);
-  try {
-    await awaitCloudReadiness(
-      access,
-      query,
-      {
-        interactive: !options.json && mode !== 'non-interactive' && Boolean(process.stderr.isTTY),
-        canOpenBrowser: mode === 'local-browser',
-        write: (text) =>
-          styled
-            ? writeStderrRaw(text.split('\n').map(styleTerminalLine).join('\n'))
-            : writeStderr(text),
-        ask: askOnTerminal,
-        openBrowser: async (url) => (await import('../browser-launch.ts')).openUrlInBrowser(url),
-        sleep: (ms, signal) => delay(ms, undefined, { signal }),
-      },
-      interrupt.signal,
-    );
-  } finally {
-    process.removeListener('SIGINT', onInterrupt);
-  }
+  // NO_COLOR keeps links and styling off even when FORCE_COLOR is set.
+  const styled =
+    typeof options.env.NO_COLOR !== 'string' && supportsColor(options.env, process.stderr);
+  await awaitCloudReadiness(
+    access,
+    query,
+    {
+      interactive: !options.json && mode !== 'non-interactive' && Boolean(process.stderr.isTTY),
+      canOpenBrowser: mode === 'local-browser',
+      write: (text) =>
+        styled
+          ? writeStderrRaw(text.split('\n').map(styleTerminalLine).join('\n'))
+          : writeStderr(text),
+      ask: askOnTerminal,
+      openBrowser: async (url, signal) =>
+        (await import('../browser-launch.ts')).openUrlInBrowser(url, { signal }),
+      sleep: (ms, signal) => delay(ms, undefined, { signal }),
+    },
+    options.cancel,
+  );
 }
 
 async function askOnTerminal(question: string, signal: AbortSignal): Promise<string> {
   const terminal = createInterface({ input: process.stdin, output: process.stderr });
-  // The prompt owns Ctrl-C while it reads, so it hands the key back to the wait's handler.
+  // The prompt owns Ctrl-C while it reads, so it hands the key back to the connect's handler.
   terminal.on('SIGINT', () => process.emit('SIGINT'));
   try {
     return await terminal.question(question, { signal });

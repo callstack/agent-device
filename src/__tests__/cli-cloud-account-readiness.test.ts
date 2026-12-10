@@ -62,6 +62,7 @@ test('connect cloud --json fails once with every blocker and books nothing', asy
     details: {
       reason: 'setup_required',
       blockers: ['setup_required', 'insufficient_balance'],
+      setupBy: 'caller',
       setupUrl: 'https://cloud.example/app/settings',
       topUpUrl: 'https://cloud.example/app/billing#top-up',
     },
@@ -76,4 +77,37 @@ test('connect cloud books through create when the cloud has no readiness check',
 
   expect(connected.code, connected.stdout).toBeNull();
   expect(calls).toContain('POST /v1/sessions');
+});
+
+test('Ctrl-C during the first readiness check exits 130 and books nothing', async () => {
+  const calls: string[] = [];
+  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+    calls.push(`${init.method} ${url.pathname}`);
+    process.emit('SIGINT');
+    init.signal?.throwIfAborted();
+    return Response.json({ ready: true, blockers: [] });
+  });
+
+  const result = await runCliCapture(connectArgs, { env: cloudEnv() });
+
+  expect(result.code).toBe(130);
+  expect(JSON.parse(result.stdout).error.details).toMatchObject({
+    reason: 'connect_cancelled',
+    stage: 'readiness',
+  });
+  expect(calls).toEqual(['GET /v1/sessions/readiness']);
+});
+
+test('a forced replacement checks readiness before it ends the connection it replaces', async () => {
+  const env = cloudEnv();
+  stubBroker(Response.json({ ready: true, blockers: [] }));
+  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  const calls = stubBroker(
+    Response.json({ ready: false, blockers: [{ error: 'insufficient_balance' }] }),
+  );
+
+  const refused = await runCliCapture([...connectArgs, '--force'], { env });
+
+  expect(JSON.parse(refused.stdout).error.code).toBe('ACCOUNT_ACTION_REQUIRED');
+  expect(calls).toEqual(['GET /v1/sessions/readiness?platform=ios']);
 });

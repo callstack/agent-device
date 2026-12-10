@@ -21,18 +21,18 @@ afterEach(() => {
 /** Answers each readiness check with the next reply and records the URLs it was asked for. */
 function stubReadiness(...replies: Array<Response | Error>) {
   const urls: URL[] = [];
-  const fetchMock = vi.fn(async (url: URL, init: RequestInit) => {
+  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
     urls.push(url);
     expect(new Headers(init.headers).get('authorization')).toBe('Bearer test-cloud-key');
     const reply = replies.shift() ?? Response.json({ ready: true, blockers: [] });
     if (reply instanceof Error) throw reply;
     return reply;
   });
-  vi.stubGlobal('fetch', fetchMock);
-  return { urls, fetchMock };
+  return urls;
 }
 
 const blocked = (...blockers: unknown[]) => Response.json({ ready: false, blockers });
+const ready = () => Response.json({ ready: true, blockers: [] });
 
 function fakeIo(overrides: Partial<ReadinessIo> = {}) {
   const output: string[] = [];
@@ -42,37 +42,41 @@ function fakeIo(overrides: Partial<ReadinessIo> = {}) {
     write: vi.fn((text: string) => {
       output.push(text);
     }),
-    ask: vi.fn(async () => ''),
-    openBrowser: vi.fn(async () => true),
-    sleep: vi.fn(async () => undefined),
-    ...overrides,
-  } satisfies ReadinessIo;
-  return { io, output: () => output.join('') };
+    ask: vi.fn(async (_question: string, _signal: AbortSignal) => ''),
+    openBrowser: vi.fn(async (_url: string, _signal: AbortSignal) => true),
+    sleep: vi.fn(async (_ms: number, _signal: AbortSignal) => undefined),
+  };
+  return { io: { ...io, ...overrides }, mocks: io, output: () => output.join('') };
 }
 
 const never = new AbortController().signal;
 
+async function failure(run: Promise<void>) {
+  return (await run.then(
+    () => undefined,
+    (error: unknown) => error,
+  )) as { code: string; message: string; details: Record<string, unknown> };
+}
+
 test('a ready account books at once and the check names the requested target', async () => {
-  const { urls } = stubReadiness(Response.json({ ready: true, blockers: [] }));
-  const { io } = fakeIo();
+  const urls = stubReadiness(ready());
+  const { io, mocks } = fakeIo();
 
   await awaitCloudReadiness(access, { platform: 'ios', vendor: 'provider-a' }, io, never);
 
   expect(urls.map(String)).toEqual([
     `${origin}/v1/sessions/readiness?platform=ios&vendor=provider-a`,
   ]);
-  expect(io.write).not.toHaveBeenCalled();
+  expect(mocks.write).not.toHaveBeenCalled();
 });
 
 test('without a terminal, every blocker fails once in one ACCOUNT_ACTION_REQUIRED error', async () => {
   stubReadiness(
     blocked({ error: 'account_throttled', retryAfterSeconds: 30 }, setupBlocker, balanceBlocker),
   );
-  const { io } = fakeIo({ interactive: false });
+  const { io, mocks } = fakeIo({ interactive: false });
 
-  const error = await awaitCloudReadiness(access, { platform: 'ios' }, io, never).catch(
-    (error: unknown) => error,
-  );
+  const error = await failure(awaitCloudReadiness(access, { platform: 'ios' }, io, never));
 
   expect(error).toMatchObject({
     code: 'ACCOUNT_ACTION_REQUIRED',
@@ -91,16 +95,16 @@ test('without a terminal, every blocker fails once in one ACCOUNT_ACTION_REQUIRE
       retryAfterSeconds: 30,
     },
   });
-  expect(io.write).not.toHaveBeenCalled();
-  expect(io.ask).not.toHaveBeenCalled();
-  expect(io.sleep).not.toHaveBeenCalled();
+  expect(mocks.write).not.toHaveBeenCalled();
+  expect(mocks.ask).not.toHaveBeenCalled();
+  expect(mocks.sleep).not.toHaveBeenCalled();
 });
 
 test('a team member is told to ask the team owner, with no setup link', async () => {
   stubReadiness(blocked({ error: 'setup_required', setupBy: 'team_owner', setupUrl }));
   const { io } = fakeIo({ interactive: false });
 
-  const error = await awaitCloudReadiness(access, {}, io, never).catch((error: unknown) => error);
+  const error = await failure(awaitCloudReadiness(access, {}, io, never));
 
   expect(error).toMatchObject({
     code: 'ACCOUNT_ACTION_REQUIRED',
@@ -112,27 +116,27 @@ test('a team member is told to ask the team owner, with no setup link', async ()
       hint: 'Ask the team owner to finish setup, then run the command again.',
     },
   });
-  expect((error as { details: object }).details).not.toHaveProperty('setupUrl');
+  expect(error.details).not.toHaveProperty('setupUrl');
 });
 
 test('in a terminal, it lists the links, opens them, and polls until the account is ready', async () => {
-  const { urls } = stubReadiness(
+  const urls = stubReadiness(
     blocked(setupBlocker, balanceBlocker),
     blocked(setupBlocker, balanceBlocker),
-    blocked({ error: 'account_throttled', retryAfterSeconds: 30 }, balanceBlocker),
-    Response.json({ ready: true, blockers: [] }),
+    blocked({ error: 'account_throttled', retryAfterSeconds: 2 }, balanceBlocker),
+    ready(),
   );
-  const { io, output } = fakeIo();
+  const { io, mocks, output } = fakeIo();
 
   await awaitCloudReadiness(access, { platform: 'android' }, io, never, {
     intervalMs: 5_000,
     maxWaitMs: 600_000,
   });
 
-  expect(io.ask).toHaveBeenCalledOnce();
-  expect(io.openBrowser.mock.calls).toEqual([[setupUrl], [topUpUrl]]);
-  // The throttle's Retry-After outlasts the interval, so the wait after it follows the throttle.
-  expect(io.sleep.mock.calls.map(([ms]) => ms)).toEqual([5_000, 5_000, 30_000]);
+  expect(mocks.ask).toHaveBeenCalledOnce();
+  expect(mocks.openBrowser.mock.calls.map(([url]) => url)).toEqual([setupUrl, topUpUrl]);
+  // The account limit's own delay replaces the interval, even when it is shorter.
+  expect(mocks.sleep.mock.calls.map(([ms]) => ms)).toEqual([5_000, 5_000, 2_000]);
   expect(urls).toHaveLength(4);
   expect(output()).toBe(
     [
@@ -143,7 +147,7 @@ test('in a terminal, it lists the links, opens them, and polls until the account
       'Waiting for the account to be ready. Checking every 5 seconds for up to 10 minutes. Press Ctrl-C to stop.',
       '',
       'Still needed:',
-      '  Wait 30 seconds for the account limit to lift',
+      '  Wait 2 seconds for the account limit to lift',
       `  Top up $0.50: ${topUpUrl}`,
       'The account is ready. Starting the session.',
       '',
@@ -151,10 +155,44 @@ test('in a terminal, it lists the links, opens them, and polls until the account
   );
 });
 
+test('once blocked, an unreadable reply keeps waiting and only an explicit ready ends the wait', async () => {
+  const urls = stubReadiness(
+    blocked(balanceBlocker),
+    new Response(null, { status: 503 }),
+    Response.json({ error: 'not_found' }, { status: 404 }),
+    new TypeError('fetch failed'),
+    ready(),
+  );
+  const { io, output } = fakeIo({ canOpenBrowser: false });
+
+  await awaitCloudReadiness(access, {}, io, never);
+
+  expect(urls).toHaveLength(5);
+  expect(output().match(/The account is ready/g)).toHaveLength(1);
+  expect(output()).not.toContain('Still needed');
+});
+
+test('Ctrl-C during the first check is the typed cancellation and never reads as unknown', async () => {
+  const interrupt = new AbortController();
+  vi.stubGlobal('fetch', async (_url: URL, init: RequestInit) => {
+    interrupt.abort();
+    init.signal?.throwIfAborted();
+    return ready();
+  });
+  const { io } = fakeIo();
+
+  const error = await failure(awaitCloudReadiness(access, {}, io, interrupt.signal));
+
+  expect(error).toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: { reason: 'connect_cancelled', stage: 'readiness', blockers: [] },
+  });
+});
+
 test('a declined prompt opens nothing, and Ctrl-C ends the wait with what is still missing', async () => {
   stubReadiness(blocked(balanceBlocker), blocked(balanceBlocker));
   const interrupt = new AbortController();
-  const { io } = fakeIo({
+  const { io, mocks } = fakeIo({
     ask: vi.fn(async () => 'n'),
     sleep: vi.fn(async (_ms: number, signal: AbortSignal) => {
       interrupt.abort();
@@ -162,28 +200,82 @@ test('a declined prompt opens nothing, and Ctrl-C ends the wait with what is sti
     }),
   });
 
-  const error = await awaitCloudReadiness(access, {}, io, interrupt.signal).catch(
-    (error: unknown) => error,
-  );
+  const error = await failure(awaitCloudReadiness(access, {}, io, interrupt.signal));
 
-  expect(io.openBrowser).not.toHaveBeenCalled();
+  expect(mocks.openBrowser).not.toHaveBeenCalled();
   expect(error).toMatchObject({
-    code: 'ACCOUNT_ACTION_REQUIRED',
-    details: { reason: 'insufficient_balance', blockers: ['insufficient_balance'] },
+    code: 'COMMAND_FAILED',
+    details: {
+      reason: 'connect_cancelled',
+      stage: 'readiness',
+      blockers: ['insufficient_balance'],
+      topUpUrl,
+    },
   });
 });
 
-test('the wait ends with the blockers once the next check would pass the limit', async () => {
-  stubReadiness(blocked(balanceBlocker), blocked(balanceBlocker));
-  const { io } = fakeIo();
+test('Ctrl-C during the first browser launch opens no further link', async () => {
+  stubReadiness(blocked(setupBlocker, balanceBlocker));
+  const interrupt = new AbortController();
+  const { io, mocks } = fakeIo({
+    openBrowser: vi.fn(async () => {
+      interrupt.abort();
+      return true;
+    }),
+  });
 
-  const error = await awaitCloudReadiness(access, {}, io, never, {
-    intervalMs: 5_000,
-    maxWaitMs: 7_000,
-  }).catch((error: unknown) => error);
+  const error = await failure(awaitCloudReadiness(access, {}, io, interrupt.signal));
 
-  expect(io.sleep).toHaveBeenCalledOnce();
-  expect(error).toMatchObject({ code: 'ACCOUNT_ACTION_REQUIRED' });
+  expect(mocks.openBrowser).not.toHaveBeenCalled();
+  expect(io.openBrowser).toHaveBeenCalledOnce();
+  expect(error.details.reason).toBe('connect_cancelled');
+});
+
+test('the wait ends with the last blockers at its deadline, even mid-prompt', async () => {
+  stubReadiness(blocked(balanceBlocker));
+  const { io } = fakeIo({
+    ask: (_question: string, signal: AbortSignal) =>
+      new Promise<string>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason));
+      }),
+  });
+
+  const error = await failure(
+    awaitCloudReadiness(access, {}, io, never, { intervalMs: 5_000, maxWaitMs: 20 }),
+  );
+
+  expect(error).toMatchObject({
+    code: 'ACCOUNT_ACTION_REQUIRED',
+    details: { blockers: ['insufficient_balance'] },
+  });
+});
+
+test('a reason this client does not know is still reported next to a known one', async () => {
+  stubReadiness(blocked(setupBlocker, { error: 'identity_review' }, { error: 'Bad Reason!' }));
+  const { io } = fakeIo({ interactive: false });
+
+  const error = await failure(awaitCloudReadiness(access, {}, io, never));
+
+  expect(error.details.blockers).toEqual(['setup_required', 'identity_review', 'unknown_blocker']);
+  expect(error.message).toContain('The cloud reports another blocker (identity_review).');
+});
+
+test('amounts or links that reveal a cloud credential are dropped, and the reason stays', async () => {
+  const credentialed = { ...access, credentials: ['5551234567890123456'] };
+  stubReadiness(
+    blocked({
+      ...balanceBlocker,
+      shortfallUsdMicros: '5551234567890123456',
+    }),
+  );
+  const { io } = fakeIo({ interactive: false });
+
+  const error = await failure(awaitCloudReadiness(credentialed, {}, io, never));
+
+  expect(JSON.stringify(error)).not.toContain('5551234567890123456');
+  expect(error.details).toMatchObject({ reason: 'insufficient_balance' });
+  expect(error.details).not.toHaveProperty('topUpUrl');
+  expect(error.details.hint).toBe('Top up the balance, then run the command again.');
 });
 
 test.each([
@@ -194,7 +286,7 @@ test.each([
   ['an unreachable cloud', new TypeError('fetch failed')],
   ['a server error', new Response(null, { status: 503 })],
   ['a blocker this client does not know', blocked({ error: 'future_blocker' })],
-])('%s leaves the decision to session create', async (_name, reply) => {
+])('on the first check, %s leaves the decision to session create', async (_name, reply) => {
   stubReadiness(reply);
   const { io } = fakeIo({ interactive: false });
 
@@ -210,10 +302,8 @@ test('a link outside the cloud API origin is never shown', async () => {
   );
   const { io } = fakeIo({ interactive: false });
 
-  const error = await awaitCloudReadiness(access, {}, io, never).catch((error: unknown) => error);
+  const error = await failure(awaitCloudReadiness(access, {}, io, never));
 
   expect(JSON.stringify(error)).not.toContain('evil.example');
-  expect((error as { details: { hint: string } }).details.hint).toBe(
-    'Finish setup and top up $0.50, then run the command again.',
-  );
+  expect(error.details.hint).toBe('Finish setup and top up $0.50, then run the command again.');
 });

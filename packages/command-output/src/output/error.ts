@@ -158,7 +158,7 @@ export function formatTerminalError(
  * target is the whole registered URL. A link is a whole whitespace-separated word, optionally
  * followed by one sentence mark. Any other URL stays plain text.
  */
-function styleTerminalLine(line: string): string {
+export function styleTerminalLine(line: string): string {
   return escapeTerminalText(line).replaceAll(/\S+/g, (word) => {
     if (RECOVERY_LINKS.has(word)) return terminalLink(word);
     const mark = word.at(-1)!;

@@ -19,6 +19,7 @@ export {
   formatTerminalError,
   isRecoveryLink,
   registerRecoveryLink,
+  styleTerminalLine,
 } from './output/error.ts';
 export { formatDeliveredArtifactLines, serializeDevice } from './output/result-serialization.ts';
 

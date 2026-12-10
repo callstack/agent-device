@@ -22,6 +22,7 @@ export const HOSTED_READINESS_REASONS = {
 /** The stage a hosted connect failure names in `details.stage`. */
 export type HostedConnectStage =
   | 'catalog'
+  | 'readiness'
   | 'lock'
   | 'allocation'
   | 'renewal'
