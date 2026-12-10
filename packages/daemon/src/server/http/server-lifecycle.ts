@@ -4,6 +4,7 @@ import {
 } from '@agent-device/host-kit/code-identity';
 import { findProjectRoot } from '@agent-device/host-kit/version';
 import type { EnvMap } from '@agent-device/kernel/source-value';
+import { asAppError } from '@agent-device/kernel/errors';
 import { describeMacOsAppBackend, type MacOsAppBackend } from '@agent-device/contracts/session';
 
 export { readVersion } from '@agent-device/host-kit/version';
@@ -31,4 +32,14 @@ export function publishedMacOsAppBackend(
 ): MacOsAppBackend | undefined {
   if (platform !== 'darwin') return undefined;
   return describeMacOsAppBackend((name) => env[name]);
+}
+
+/**
+ * Thrown by `startDaemonRuntime` when the daemon must not run: its policy is unusable,
+ * another daemon owns the state dir, or the host denied its loopback listen. `details.exitCode` is
+ * the code the executable exits with.
+ */
+export function daemonStartupExitCode(error: unknown): number {
+  const exitCode = asAppError(error).details?.exitCode;
+  return typeof exitCode === 'number' ? exitCode : 1;
 }

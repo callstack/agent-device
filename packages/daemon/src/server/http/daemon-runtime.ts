@@ -8,7 +8,7 @@ import {
   createRecoveryPlatformScope,
 } from '@agent-device/daemon-contracts/device-claim-recovery';
 import crypto from 'node:crypto';
-import { asAppError, AppError, normalizeError } from '@agent-device/kernel/errors';
+import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { SessionStore } from '../../core/session-store.ts';
 import {
   DAEMON_CAPABILITIES,
@@ -148,16 +148,6 @@ export type DaemonRuntimeController = {
   run: <T>(fn: () => T) => T;
   token: string;
 };
-
-/**
- * Thrown by {@link startDaemonRuntime} when the daemon must not run: its policy is unusable,
- * another daemon owns the state dir, or the host denied its loopback listen. `details.exitCode` is
- * the code the executable exits with.
- */
-export function daemonStartupExitCode(error: unknown): number {
-  const exitCode = asAppError(error).details?.exitCode;
-  return typeof exitCode === 'number' ? exitCode : 1;
-}
 
 /**
  * Starts one daemon runtime: the single entered runtime-state store, the command host, then the

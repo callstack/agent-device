@@ -195,7 +195,7 @@ test('daemon artifact download names a non-ASCII file', async (t) => {
   const tempDir = mkdtempForTestSync('agent-device-artifacts-unicode-');
   const artifactPath = path.join(tempDir, 'shot.png');
   fs.writeFileSync(artifactPath, 'png-body');
-  const artifactId = trackDownloadableArtifact({
+  const artifactId = trackTestArtifact({
     artifactPath,
     artifactType: 'screenshot',
     fileName: "截图 (1)'.png",

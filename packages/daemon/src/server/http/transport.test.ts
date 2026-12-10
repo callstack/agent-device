@@ -5,7 +5,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { test } from 'vitest';
 import { createSocketServer, listenHttpServer, listenNetServer } from './transport.ts';
-import { daemonStartupExitCode } from './daemon-runtime.ts';
+import { daemonStartupExitCode } from './server-lifecycle.ts';
 import { DAEMON_REQUEST_MAX_BYTES } from '@agent-device/contracts/daemon-http';
 import {
   clearRequestAbortRegistration,
