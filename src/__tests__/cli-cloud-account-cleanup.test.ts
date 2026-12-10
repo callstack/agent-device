@@ -44,3 +44,23 @@ test.each([
     );
   },
 );
+
+test('a setup refusal without an accepted link keeps the diagnostics hint in --json', async () => {
+  const env = cloudEnv();
+  const fetchMock = stubCloudApi();
+  fetchMock.mockResolvedValueOnce(
+    Response.json(
+      {
+        error: 'setup_required',
+        message: 'Your team owner needs to finish setup before you can start a session.',
+      },
+      { status: 403 },
+    ),
+  );
+  fetchMock.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
+  const refused = await runCliCapture(connectArgs, { env });
+  const { error } = JSON.parse(refused.stdout);
+  expect(error.code).toBe('ACCOUNT_ACTION_REQUIRED');
+  expect(error.hint).toBe('Read the diagnostics log for the failing step.');
+  expect(error.details).toEqual({ status: 403, reason: 'setup_required', cleanup: 'released' });
+});

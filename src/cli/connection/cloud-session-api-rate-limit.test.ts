@@ -243,7 +243,11 @@ test('403 setup_required for a team member has no link', async () => {
   expect(error.message).toBe(
     'Your team owner needs to finish setup before you can start a session.',
   );
-  expect(error.details).toEqual({ status: 403, reason: 'setup_required' });
+  expect(error.details).toEqual({
+    status: 403,
+    reason: 'setup_required',
+    hint: 'Read the diagnostics log for the failing step.',
+  });
 });
 
 test.each([
@@ -262,7 +266,11 @@ test.each([
     message: 'Finish setup.',
     setupUrl,
   });
-  expect(error.details).toEqual({ status: 403, reason: 'setup_required' });
+  expect(error.details).toEqual({
+    status: 403,
+    reason: 'setup_required',
+    hint: 'Read the diagnostics log for the failing step.',
+  });
 });
 
 test('replaces a setup_required message that carries control characters', async () => {
@@ -420,5 +428,9 @@ test('a 403 setup_required that also carries balance fields keeps only the setup
     topUpUrl: 'https://cloud.example/app/billing#top-up',
   });
   expect(error.message).toBe('Finish billing account setup before you can start a session.');
-  expect(error.details).toEqual({ status: 403, reason: 'setup_required' });
+  expect(error.details).toEqual({
+    status: 403,
+    reason: 'setup_required',
+    hint: 'Read the diagnostics log for the failing step.',
+  });
 });

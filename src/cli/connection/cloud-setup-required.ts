@@ -1,4 +1,4 @@
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError, defaultHintForCode, type ReasonTable } from '@agent-device/kernel/errors';
 import { parseCloudEndpoint } from '../cloud-origin.ts';
 import { registerRecoveryLink } from '@agent-device/command-output';
 import { asCloudRecord, recordCloudServerProse } from '../cloud-response.ts';
@@ -27,7 +27,10 @@ export function setupRequired(parsed: unknown, origin: string): AppError | undef
   const details = {
     status: 403,
     reason: CLOUD_SETUP_REASONS.setupRequired.reason,
-    ...(setupUrl ? { hint: `Open ${setupUrl} to finish setup, then try again.`, setupUrl } : {}),
+    // Without an accepted link, the hint stays the one this refusal had as COMMAND_FAILED.
+    ...(setupUrl
+      ? { hint: `Open ${setupUrl} to finish setup, then try again.`, setupUrl }
+      : { hint: defaultHintForCode('COMMAND_FAILED') }),
   };
   const local = new AppError('ACCOUNT_ACTION_REQUIRED', DEFAULT_MESSAGE, details);
   if (!MESSAGE_PATTERN.test(message)) return local;
