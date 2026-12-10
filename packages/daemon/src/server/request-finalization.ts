@@ -1,12 +1,20 @@
 import path from 'node:path';
 import { isRecord } from '@agent-device/kernel/record';
-import { AppError, normalizeError, toAppErrorCode } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  defaultHintForCode,
+  normalizeError,
+  toAppErrorCode,
+} from '@agent-device/kernel/errors';
+import { namesSessionExplicitly } from '@agent-device/kernel/contracts';
+import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import {
   emitDiagnostic,
   flushDiagnosticsToSessionFile,
   getDiagnosticsMeta,
 } from '@agent-device/host-kit/diagnostics';
 import type { DaemonRequest } from '../core/daemon-request.ts';
+import { hasExplicitDeviceSelector } from '../core/device/device-selector-intent.ts';
 import type {
   DaemonArtifact,
   DaemonResponse,
@@ -25,6 +33,34 @@ type PendingArtifact = DaemonArtifact & {
   displayRotation?: DeviceRotation;
   deleteAfterDownload?: boolean;
 };
+
+/**
+ * A no-session refusal from a request that already named its device must not tell the caller to
+ * pass a selector it already passed. The default hint is replaced only when the request carries an
+ * identity selector and did not name a session explicitly; a producer-set hint always wins.
+ */
+function sessionSelectorOpenHint(
+  req: DaemonRequest,
+  code: string,
+  existingHint: string | undefined,
+): string | undefined {
+  if (code !== 'SESSION_NOT_FOUND') return undefined;
+  if (namesSessionExplicitly(req)) return undefined;
+  if (!hasExplicitDeviceSelector(req.flags)) return undefined;
+  if (existingHint && existingHint !== defaultHintForCode('SESSION_NOT_FOUND')) return undefined;
+  const flags = req.flags ?? {};
+  const selector =
+    typeof flags.device === 'string' && flags.device.trim().length > 0
+      ? `--device ${shellQuoteIfNeeded(flags.device)}`
+      : typeof flags.udid === 'string' && flags.udid.trim().length > 0
+        ? `--udid ${shellQuoteIfNeeded(flags.udid)}`
+        : typeof flags.serial === 'string' && flags.serial.trim().length > 0
+          ? `--serial ${shellQuoteIfNeeded(flags.serial)}`
+          : undefined;
+  if (!selector) return undefined;
+  const hint = `Run: agent-device open <app> ${selector}, then retry this command.`;
+  return hint.length <= 350 ? hint : undefined;
+}
 
 export function finalizeDaemonResponse(
   req: DaemonRequest,
@@ -52,14 +88,15 @@ export function finalizeDaemonResponse(
     // built its response. Both are now carried through the same way, with the
     // same defensive `details` fallback `hint` already used (some cause
     // objects still carry them nested under `details` instead of top-level).
+    const code = toAppErrorCode(response.error.code);
+    const existingHint =
+      response.error.hint ??
+      (typeof response.error.details?.hint === 'string' ? response.error.details.hint : undefined);
+    const hint = sessionSelectorOpenHint(req, code, existingHint) ?? existingHint;
     const normalizedError = normalizeError(
-      new AppError(toAppErrorCode(response.error.code), response.error.message, {
+      new AppError(code, response.error.message, {
         ...(response.error.details ?? {}),
-        hint:
-          response.error.hint ??
-          (typeof response.error.details?.hint === 'string'
-            ? response.error.details.hint
-            : undefined),
+        hint,
         diagnosticId: response.error.diagnosticId,
         logPath: response.error.logPath,
         diagnosticsRecord: response.error.diagnosticsRecord,

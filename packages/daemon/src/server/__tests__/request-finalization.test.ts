@@ -1,5 +1,5 @@
 import { test, expect } from 'vitest';
-import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import { AppError, defaultHintForCode, normalizeError } from '@agent-device/kernel/errors';
 import { finalizeDaemonResponse } from '../request-finalization.ts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import type { DaemonArtifactType, DaemonResponse } from '@agent-device/kernel/contracts';
@@ -31,6 +31,108 @@ test('finalizeDaemonResponse preserves handler error hints from details', () => 
   expect(finalized.ok).toBe(false);
   if (!finalized.ok) {
     expect(finalized.error.hint).toBe('Run agent-device session list and reuse --session default.');
+  }
+});
+
+test('finalizeDaemonResponse aims a no-session hint at the request device selector', () => {
+  const req: DaemonRequest = {
+    token: 'token',
+    session: 'default',
+    command: 'press',
+    positionals: ['209', '514'],
+    flags: { device: 'PageBot-B' },
+  };
+  const response: DaemonResponse = {
+    ok: false,
+    error: {
+      code: 'SESSION_NOT_FOUND',
+      message: 'No active session. Run agent-device open <app> first, then retry the command.',
+    },
+  };
+
+  const finalized = finalizeDaemonResponse(req, response, () => 'artifact-id');
+
+  expect(finalized.ok).toBe(false);
+  if (!finalized.ok) {
+    expect(finalized.error.hint).toContain('agent-device open <app> --device PageBot-B');
+    expect(finalized.error.hint).not.toContain('pass an explicit device selector');
+  }
+});
+
+test('finalizeDaemonResponse replaces a default no-session hint with the request selector', () => {
+  const req: DaemonRequest = {
+    token: 'token',
+    session: 'default',
+    command: 'snapshot',
+    positionals: [],
+    flags: { udid: 'SIM-001' },
+  };
+  const response: DaemonResponse = {
+    ok: false,
+    error: {
+      code: 'SESSION_NOT_FOUND',
+      message: 'No active session.',
+      hint: defaultHintForCode('SESSION_NOT_FOUND'),
+    },
+  };
+
+  const finalized = finalizeDaemonResponse(req, response, () => 'artifact-id');
+
+  expect(finalized.ok).toBe(false);
+  if (!finalized.ok) {
+    expect(finalized.error.hint).toContain('agent-device open <app> --udid SIM-001');
+    expect(finalized.error.hint).not.toBe(defaultHintForCode('SESSION_NOT_FOUND'));
+  }
+});
+
+test('finalizeDaemonResponse preserves a producer-set no-session hint', () => {
+  const req: DaemonRequest = {
+    token: 'token',
+    session: 'default',
+    command: 'press',
+    positionals: ['209', '514'],
+    flags: { device: 'PageBot-B' },
+  };
+  const response: DaemonResponse = {
+    ok: false,
+    error: {
+      code: 'SESSION_NOT_FOUND',
+      message: 'No active session.',
+      hint: 'Run agent-device session list and reuse --session blue-team-test.',
+    },
+  };
+
+  const finalized = finalizeDaemonResponse(req, response, () => 'artifact-id');
+
+  expect(finalized.ok).toBe(false);
+  if (!finalized.ok) {
+    expect(finalized.error.hint).toBe(
+      'Run agent-device session list and reuse --session blue-team-test.',
+    );
+  }
+});
+
+test('finalizeDaemonResponse keeps the default no-session hint without a device selector', () => {
+  const req: DaemonRequest = {
+    token: 'token',
+    session: 'default',
+    command: 'snapshot',
+    positionals: [],
+    flags: {},
+  };
+  const response: DaemonResponse = {
+    ok: false,
+    error: {
+      code: 'SESSION_NOT_FOUND',
+      message: 'No active session.',
+    },
+  };
+
+  const finalized = finalizeDaemonResponse(req, response, () => 'artifact-id');
+
+  expect(finalized.ok).toBe(false);
+  if (!finalized.ok) {
+    expect(finalized.error.hint).toBe(defaultHintForCode('SESSION_NOT_FOUND'));
   }
 });
 
