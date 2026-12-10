@@ -263,7 +263,8 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `launch_confirmation_unanswered` | The Simulator has not completed the launch URL; an "Open in" prompt may still be waiting. |
 | `invalid-harmony-ability-name` | --activity is not an ability name the module.json5 format can carry. |
 | `launch-arg-not-a-plain-word` | A HarmonyOS --launch-args entry is not a nonempty plain word of letters, digits, and _@%+=:,./-. |
-| `open-not-foreground` | HarmonyOS refused the launch because the device screen is locked. |
+| `open-not-foreground` | The launch was refused (a locked screen) or the poll answered without the app. |
+| `open-foreground-probe-unreadable` | The poll's reads all failed, so the foreground question stayed unanswered (a warning). |
 | `android_test_ime_recovery_fence_failed` | The recovery records that keep the IME switch safe could not be persisted, so the switch stays unsafe. |
 
 ### `orientation`

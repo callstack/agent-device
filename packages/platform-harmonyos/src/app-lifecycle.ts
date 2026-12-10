@@ -236,8 +236,10 @@ const HARMONY_LIFECYCLE_REFUSAL_REASONS = {
 
 /** Why a HarmonyOS open reports that the launched app did not take the foreground. */
 const HARMONY_OPEN_FOREGROUND_REASONS = {
-  // HarmonyOS refused the launch because the device screen is locked.
+  // The launch was refused (a locked screen) or the poll answered without the app.
   notForeground: { reason: 'open-not-foreground' },
+  // The poll's reads all failed, so the foreground question stayed unanswered (a warning).
+  probeUnreadable: { reason: 'open-foreground-probe-unreadable' },
 } as const satisfies ReasonTable<'open'>;
 
 function requireHarmonyAbilityName(ability: string): void {
