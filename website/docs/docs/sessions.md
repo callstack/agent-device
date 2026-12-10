@@ -269,6 +269,36 @@ To free a device:
   claim, and reports the release in `warnings`. `device release --stale` never checks for a
   reboot, so it keeps refusing a claim whose owner isn't reclaimable.
 
+## Attach to the app already on screen (iOS simulator)
+
+On a local iOS or iPadOS simulator, `snapshot` can start a session on the app that is already on
+screen, so you do not need `open` first:
+
+```bash
+agent-device snapshot -i --platform ios --udid <udid>
+```
+
+When it attaches, the output names the app and the session targets it from then on:
+
+```text
+Attached: com.example.app was already on screen; this session now targets it. A bare close leaves it running.
+```
+
+With `--json`, the same bundle id is in `attachedAppBundleId`.
+
+- It attaches only when the simulator proves that one app owns the whole screen for the entire
+  capture. It never launches, activates, or relaunches an app.
+- It refuses with `SESSION_NOT_FOUND` (`ios_app_session_required`), as before, on Home, while a
+  system alert or sheet covers the app, for apps whose content is web content (such as Safari),
+  while an app is still launching, and on physical, remote, or provider devices. Run
+  `open <app>` then.
+- Only a direct `snapshot` attaches. `diff`, `find`, `screenshot`, and ref actions never do.
+- It takes the device the same way `open` does. A device that another session holds fails with
+  `DEVICE_IN_USE`.
+- A plain `close` leaves an attached app running. `close <app>` closes it, and after a successful
+  `open <app>` a plain `close` closes it again.
+- A saved script starts with `open <bundle id>` for the attached app, so a replay opens it first.
+
 ## Hold a device while an external command runs
 
 Tools like `xcrun simctl install` or `expo run:ios` install without going through a session, so they

@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  CaptureSnapshotInput,
-  SnapshotResult,
-  SnapshotRuntimeAcquiredResult,
-  SnapshotRuntimePresenter,
+import {
+  type CaptureSnapshotInput,
+  foregroundOwnerUnprovenError,
+  type SnapshotResult,
+  type SnapshotRuntimeAcquiredResult,
+  type SnapshotRuntimePresenter,
 } from '@agent-device/contracts/snapshot-runtime';
 import type {
   CaptureHint,
@@ -213,8 +214,17 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
       device: DeviceInfo,
       input: CaptureSnapshotInput,
       signal: AbortSignal,
-      fallback: SnapshotFallback,
+      requestedFallback: SnapshotFallback,
     ): Promise<SnapshotResult> => {
+      // A capture that must prove the app owns the screen has one reader that proves it: the
+      // bridge, which checks the primary foreground process before, during and after the read.
+      // Every other reader may activate the app, so each fallback becomes the refusal instead.
+      const fallback: SnapshotFallback =
+        input.options?.requireForegroundOwnerProof === true
+          ? async () => {
+              throw foregroundOwnerUnprovenError('bridge-fallback');
+            }
+          : requestedFallback;
       const eligibility = routeEligibility(device, input, channel);
       if (eligibility !== 'bridge') {
         return await settleFallback(device, input, fallback, { kind: eligibility });

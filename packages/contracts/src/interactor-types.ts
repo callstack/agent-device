@@ -199,6 +199,18 @@ export type SnapshotOptions = BaseSnapshotOptions & {
    * no re-capture after `settleBy` (epoch ms); only `signal` cancels work already started.
    */
   transient?: Readonly<{ settleBy: number }>;
+  /**
+   * The read must prove that `appBundleId` owns the screen for the whole capture, without
+   * activating, launching or relaunching anything. A source that cannot prove it refuses with
+   * `FOREGROUND_OWNER_PROOF_REASONS.unproven` instead of falling back to another reader.
+   */
+  requireForegroundOwnerProof?: true;
+  /**
+   * Capture whichever app owns the screen, with no `appBundleId` given: the source names the owner,
+   * reads it under `requireForegroundOwnerProof`, and reports it as `foregroundOwnerApp`. Nothing is
+   * activated; anything it cannot prove refuses with `FOREGROUND_OWNER_PROOF_REASONS.unproven`.
+   */
+  attachForegroundOwner?: true;
 };
 
 /**
@@ -312,6 +324,8 @@ export type SnapshotResult = Omit<InteractorSnapshotCapture, 'backend' | 'nodes'
    * something else held it and an earlier observation described that instead (#2682).
    */
   targetActivation?: IosTargetActivation;
+  /** The app an `attachForegroundOwner` capture proved owned the screen for the whole read. */
+  foregroundOwnerApp?: Readonly<{ bundleId: string }>;
 } & SnapshotProvenance;
 
 export type SnapshotRuntimeAcquiredResult = Readonly<{

@@ -78,7 +78,7 @@ export function hasSimulatorBridge(device: DeviceInfo): boolean {
 
 export function createLaunchObservationProbe(
   deps: Readonly<{
-    source: SimulatorSnapshotSource;
+    source: Pick<SimulatorSnapshotSource, 'acquire' | 'close'>;
     resolveTarget: SimulatorSnapshotTargetResolver['resolveTarget'];
     clock: PlatformRuntimeHost['clock'];
     isBridgeDisabled: (target: SimulatorSnapshotTarget) => boolean;

@@ -27,6 +27,7 @@ import {
   surfaceRunnerResult,
   target,
   targetsResolvedBy,
+  unplannedForegroundOwnerRead,
 } from './snapshot-route.fixtures.ts';
 
 test.for([
@@ -533,6 +534,7 @@ test('a stale-target fallback on the local resolver stamps the rediscovered gene
   const run = vi.fn(async (args: readonly string[]) => simctlReadFor(args, launch));
   const runCommand = vi.fn(async () => ({ stdout: 'start-a', stderr: '', exitCode: 0 }));
   const source: SimulatorSnapshotSource = {
+    readForegroundOwner: unplannedForegroundOwnerRead,
     acquire: vi.fn(async () => {
       launch = 'launch-b';
       return {
@@ -796,6 +798,7 @@ test('a relaunched generation rebaselines the circuit and observes the launch', 
   let acquisitions = 0;
   const source = {
     acquire: vi.fn(async () => outcomes[Math.min(acquisitions++, outcomes.length - 1)]!),
+    readForegroundOwner: unplannedForegroundOwnerRead,
     close: vi.fn(async () => {}),
   };
   const relaunched = { ...target, pid: 84, generation: '84:launch-b' };

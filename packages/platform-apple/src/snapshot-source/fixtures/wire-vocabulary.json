@@ -32,7 +32,8 @@
     "error_code",
     "error",
     "surfaceHostExecutable",
-    "processStartTime"
+    "processStartTime",
+    "windowFillsScreen"
   ],
   "attributeKeys": [
     "XC_kAXXCAttributeElementType",

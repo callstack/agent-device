@@ -63,6 +63,8 @@ export type SimulatorSnapshotTargetResolver = Readonly<{
   resolveTarget: ResolveSimulatorSnapshotTarget;
   /** Drops the cached target and joins or starts a discovery. */
   refreshTarget: ResolveSimulatorSnapshotTarget;
+  /** The simulator's runtime identifier, which picks the bridge binary; cached per device. */
+  readRuntime(device: DeviceInfo): Promise<string>;
 }>;
 
 export function createSimulatorSnapshotTargetResolver(): SimulatorSnapshotTargetResolver {
@@ -108,7 +110,12 @@ export function createSimulatorSnapshotTargetResolver(): SimulatorSnapshotTarget
     }
     return await refreshTarget(device, appBundleId, signal);
   };
-  return Object.freeze({ resolveTarget, refreshTarget });
+  return Object.freeze({
+    resolveTarget,
+    refreshTarget,
+    readRuntime: async (device: DeviceInfo) =>
+      await readSimulatorRuntime(device, runtimeByDevice, Date.now() + TARGET_DISCOVERY_TIMEOUT_MS),
+  });
 }
 
 /** A caller cancelled while it waited on a running discovery: its time went to readiness work. */

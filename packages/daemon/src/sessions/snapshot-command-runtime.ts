@@ -6,9 +6,10 @@ import {
   summarizeSnapshotDiagnostics,
   type SnapshotDiffSummary,
 } from '@agent-device/contracts/capture';
-import type {
-  CaptureSnapshotInput,
-  SnapshotResult,
+import {
+  type CaptureSnapshotInput,
+  foregroundOwnerUnprovenError,
+  type SnapshotResult,
 } from '@agent-device/contracts/snapshot-runtime';
 import { publicPlatformString } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
@@ -36,6 +37,7 @@ import {
 } from '../core/session-store.ts';
 import {
   resolveBoundSnapshotCaptureRuntime,
+  type SnapshotFirstAttach,
   type SnapshotRuntimeRouteParams,
 } from '../core/snapshot-runtime-binding.ts';
 import type { DaemonRequest } from '../core/daemon-request.ts';
@@ -75,81 +77,91 @@ export async function dispatchSnapshotRuntimeCommand(
   const capture = await resolveBoundSnapshotCaptureRuntime(params, params.command);
   if (!capture.ok) return capture.response;
   const { ref, session, device, snapshotScope } = capture;
-  return await withSessionlessRunnerCleanup(
-    session,
-    device,
-    async () => {
-      const { req, logPath, sessionStore } = params;
-      const sessionName = ref?.address ?? params.sessionName;
-      const capturedQuality: CapturedSnapshotQuality = {};
-      const { runtime, sessions } = await createSnapshotRuntime({
-        createCommandSurface: params.createCommandSurface,
-        req,
+  // An attach reads only through the bridge, so it starts no execution host to tear down, and on
+  // success the device belongs to the session it published.
+  const withHostCleanup = <T>(task: () => Promise<T>) =>
+    params.attach
+      ? task()
+      : withSessionlessRunnerCleanup(session, device, task, params.platformResourceCleanup);
+  return await withHostCleanup(async () => {
+    const { req, logPath, sessionStore } = params;
+    const sessionName = ref?.address ?? params.sessionName;
+    const capturedQuality: CapturedSnapshotQuality = {};
+    const { runtime, sessions } = await createSnapshotRuntime({
+      createCommandSurface: params.createCommandSurface,
+      req,
+      sessionName,
+      logPath,
+      sessionStore,
+      ref,
+      session,
+      device,
+      snapshotScope,
+      capturedQuality,
+      captureSnapshotData: (options) => capture.captureSnapshot(options),
+      accessibilityAudit: capture.accessibilityAudit,
+      attach: params.attach,
+    });
+    const getSession = () => {
+      const currentRef = sessions.getRef();
+      return currentRef ? sessionStore.requireCurrent(currentRef) : undefined;
+    };
+    let result: Awaited<ReturnType<SnapshotRuntimeCommandParams['execute']>>;
+    try {
+      result = await params.execute({
+        runtime,
         sessionName,
-        logPath,
-        sessionStore,
-        ref,
-        session,
+        req,
         device,
         snapshotScope,
-        capturedQuality,
-        captureSnapshotData: (options) => capture.captureSnapshot(options),
-        accessibilityAudit: capture.accessibilityAudit,
+        keyboardEnterServed: capture.keyboardEnterServed === true,
+        keyboardDismissServed: capture.keyboardDismissServed === true,
+        getSession,
       });
-      const getSession = () => {
-        const currentRef = sessions.getRef();
-        return currentRef ? sessionStore.requireCurrent(currentRef) : undefined;
-      };
-      let result: Awaited<ReturnType<SnapshotRuntimeCommandParams['execute']>>;
-      try {
-        result = await params.execute({
-          runtime,
-          sessionName,
-          req,
-          device,
-          snapshotScope,
-          keyboardEnterServed: capture.keyboardEnterServed === true,
-          keyboardDismissServed: capture.keyboardDismissServed === true,
-          getSession,
-        });
-      } catch (error) {
-        const timeoutResponse = await maybeBuildAndroidSnapshotTimeoutFailure({
-          error,
-          command: params.command,
-          logPath,
-          session,
-          device,
-          inspectFacts: params.inspectFacts,
-          platformServices: params.platformServices,
-          bindDevice: params.bindDevice,
-        });
-        if (!timeoutResponse) throw error;
-        return timeoutResponse;
-      }
-      const current = getSession();
-      assertSessionAuthorityActive(req);
-      if (result.record) {
-        recordSnapshotRuntimeAction({
-          req,
-          sessionName,
-          sessionStore,
-          ref: sessions.getRef(),
-          result: result.record,
-        });
-      }
-      const data = applyRecoveredWarningLatch({
-        session: current,
-        data: result.data,
-        verdict: capturedQuality.value,
-        internalObservation: req.internal?.observationOnly === true,
+    } catch (error) {
+      const timeoutResponse = await maybeBuildAndroidSnapshotTimeoutFailure({
+        error,
+        command: params.command,
+        logPath,
+        session,
+        device,
+        inspectFacts: params.inspectFacts,
+        platformServices: params.platformServices,
+        bindDevice: params.bindDevice,
       });
-      return {
-        ok: true,
-        data: copySnapshotClickabilityEvidence(result.data, data),
-      };
-    },
-    params.platformResourceCleanup,
-  );
+      if (!timeoutResponse) throw error;
+      return timeoutResponse;
+    }
+    const current = getSession();
+    assertSessionAuthorityActive(req);
+    const attachedRef = params.attach ? sessions.getRef() : undefined;
+    const attachedAppBundleId = attachedRef
+      ? sessionStore.requireCurrent(attachedRef).appBundleId
+      : undefined;
+    if (attachedRef && attachedAppBundleId) {
+      recordAttachedOpen(sessionStore, attachedRef, attachedAppBundleId);
+    }
+    if (result.record) {
+      recordSnapshotRuntimeAction({
+        req,
+        sessionName,
+        sessionStore,
+        ref: sessions.getRef(),
+        result: result.record,
+      });
+    }
+    const data = applyRecoveredWarningLatch({
+      session: current,
+      data: result.data,
+      verdict: capturedQuality.value,
+      internalObservation: req.internal?.observationOnly === true,
+    });
+    const published = copySnapshotClickabilityEvidence(result.data, data);
+    return {
+      ok: true,
+      data: attachedAppBundleId ? { ...published, attachedAppBundleId } : published,
+    };
+  });
 }
 
 async function createSnapshotRuntime(params: {
@@ -165,8 +177,12 @@ async function createSnapshotRuntime(params: {
   capturedQuality: CapturedSnapshotQuality;
   captureSnapshotData: (options?: SnapshotCaptureOptions) => Promise<SnapshotResult>;
   accessibilityAudit?: AccessibilityAuditRuntimeOperations['accessibilityAudit'];
+  attach?: SnapshotFirstAttach;
 }) {
-  const { req, sessionName, logPath, sessionStore, session, device, snapshotScope } = params;
+  const { req, sessionName, logPath, sessionStore, session, device, snapshotScope, attach } =
+    params;
+  // The app the capture proved; the publication binds exactly this one.
+  const proven: ProvenForegroundOwner | undefined = attach ? {} : undefined;
   const slot =
     params.ref || req.internal?.snapshotObservation
       ? undefined
@@ -187,15 +203,23 @@ async function createSnapshotRuntime(params: {
         isRefScopedSnapshot(req),
       );
       const snapshot = keepCurrentSnapshot ? current.snapshot : snapshotRecord.snapshot;
+      // An attach binds the proven app in this same publication, so a failed capture binds nothing.
+      const attachedApp = attach
+        ? { appBundleId: requireProvenApp(proven), appProvenance: 'attached' as const }
+        : {};
       const nextSession: SessionState = ref
-        ? sessionStore.update(ref, {})
-        : createSnapshotSession({
-            sessionName,
-            sessionScope: resolveSessionScope(req),
-            device,
-            snapshot,
-            appBundleId: record.appBundleId,
-          });
+        ? sessionStore.update(ref, attachedApp)
+        : {
+            ...createSnapshotSession({
+              sessionName,
+              sessionScope: resolveSessionScope(req),
+              device,
+              snapshot,
+              appBundleId: record.appBundleId,
+            }),
+            ...attachedApp,
+            ...(attach?.deviceClaim ? { deviceClaim: attach.deviceClaim } : {}),
+          };
       nextSession.appName = record.appName ?? current?.appName;
       setCommandSnapshot(nextSession, {
         snapshot,
@@ -229,6 +253,7 @@ async function createSnapshotRuntime(params: {
       },
       captureSnapshotData: params.captureSnapshotData,
       accessibilityAudit: params.accessibilityAudit,
+      proven,
     }),
     ...createDaemonRuntimePolicy('snapshot'),
     signal: getRequestSignal(req.meta?.requestId),
@@ -285,8 +310,10 @@ function createDaemonSnapshotBackend(params: {
   assertCurrent: () => void;
   captureSnapshotData: (options?: SnapshotCaptureOptions) => Promise<SnapshotResult>;
   accessibilityAudit?: AccessibilityAuditRuntimeOperations['accessibilityAudit'];
+  /** Present for a snapshot-first attach: the capture records the app it proved here. */
+  proven: ProvenForegroundOwner | undefined;
 }): AgentDeviceBackend {
-  const { req, logPath, session, device, snapshotScope } = params;
+  const { req, logPath, session, device, snapshotScope, proven } = params;
   const accessibilityAudit = params.accessibilityAudit;
   return {
     platform: publicPlatformString(device),
@@ -309,12 +336,18 @@ function createDaemonSnapshotBackend(params: {
         snapshotScope,
         signal: context.signal,
         assertCurrent: params.assertCurrent,
-        captureData: () =>
-          params.captureSnapshotData(
+        captureData: async () => {
+          const result = await params.captureSnapshotData(
             options?.includeRects === undefined
               ? undefined
               : { includeRects: options.includeRects },
-          ),
+          );
+          if (proven) {
+            proven.bundleId = result.foregroundOwnerApp?.bundleId;
+            requireProvenApp(proven);
+          }
+          return result;
+        },
       });
       const annotations = snapshotCaptureAnnotationsFrom(capture);
       params.capturedQuality.value = annotations.quality;
@@ -323,11 +356,40 @@ function createDaemonSnapshotBackend(params: {
         snapshot: capture.snapshot,
         ...annotations,
         ...(snapshotDiagnostics ? { snapshotDiagnostics } : {}),
-        appName: session?.appBundleId ? (session.appName ?? session.appBundleId) : undefined,
-        appBundleId: session?.appBundleId,
+        ...snapshotAppIdentity(session, proven?.bundleId),
       };
     },
   };
+}
+
+type ProvenForegroundOwner = { bundleId?: string };
+
+function requireProvenApp(proven: ProvenForegroundOwner | undefined): string {
+  if (!proven?.bundleId) throw foregroundOwnerUnprovenError('owner-not-reported');
+  return proven.bundleId;
+}
+
+function snapshotAppIdentity(
+  session: SessionState | undefined,
+  attachedAppBundleId: string | undefined,
+): { appName?: string; appBundleId?: string } {
+  if (attachedAppBundleId)
+    return { appName: attachedAppBundleId, appBundleId: attachedAppBundleId };
+  if (!session?.appBundleId) return {};
+  return { appName: session.appName ?? session.appBundleId, appBundleId: session.appBundleId };
+}
+
+/**
+ * A saved script replays an attached session from its first step: it opens the attached app first,
+ * and replay runs every recorded `open` without its composed snapshot.
+ */
+function recordAttachedOpen(sessionStore: SessionStore, ref: SessionRef, appBundleId: string) {
+  sessionStore.recordAction(ref, {
+    command: 'open',
+    positionals: [appBundleId],
+    flags: {},
+    result: { appBundleId, appProvenance: 'attached' },
+  });
 }
 
 function recordSnapshotRuntimeAction(params: {

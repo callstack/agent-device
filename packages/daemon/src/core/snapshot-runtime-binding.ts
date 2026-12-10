@@ -26,6 +26,7 @@ import { SessionStore } from './session-store.ts';
 import { createPlatformRequestScope } from './platform-request-scope.ts';
 import type { DaemonRequest } from './daemon-request.ts';
 import type { SessionRef, SessionState } from './session-state.ts';
+import type { DeviceClaimSessionOwnership } from '@agent-device/daemon-contracts/device-claims';
 import {
   admitRuntimePlan,
   requireRuntimeBinding,
@@ -58,6 +59,16 @@ const SNAPSHOT_SESSION_REASONS = {
   androidObservationRequiresAdb: { reason: 'android_observe_only_adb_required' },
 } as const satisfies ReasonTable<'snapshot capture'>;
 
+/**
+ * A snapshot-first attach (#5483): the capture reads whichever app the platform proves owns the
+ * screen, and the session binds that app with `attached` provenance in the same publication as the
+ * snapshot. The caller holds the device's open admission, lock and claim for the whole attempt.
+ */
+export type SnapshotFirstAttach = Readonly<{
+  /** The claim this attempt created; a session the snapshot publishes stores it. */
+  deviceClaim?: DeviceClaimSessionOwnership;
+}>;
+
 export type SnapshotRuntimeRouteParams = {
   /** Builds the command surface this request's snapshot runtime executes through. */
   createCommandSurface: CreateDaemonCommandSurface;
@@ -70,6 +81,7 @@ export type SnapshotRuntimeRouteParams = {
   platformServices: DaemonPlatformServices;
   bindDevice?: BindDeviceRuntime;
   platformResourceCleanup?: PlatformResourceCleanup;
+  attach?: SnapshotFirstAttach;
 };
 
 type ResolvedSnapshotCaptureRuntime =
@@ -248,7 +260,7 @@ export async function resolveBoundSnapshotCaptureRuntime(
     plan: resolveSnapshotRuntimePlan({
       customActions: req.flags?.snapshotCustomActions === true,
       audit: command === 'audit',
-      hasActiveApp: session?.appBundleId !== undefined,
+      hasActiveApp: session?.appBundleId !== undefined || params.attach !== undefined,
     }),
     inspectFacts,
     platformServices: params.platformServices,
@@ -257,13 +269,19 @@ export async function resolveBoundSnapshotCaptureRuntime(
   });
   if (!bound.ok) return bound;
 
-  const captureInput = buildRuntimeCaptureInput({
+  const builtCaptureInput = buildRuntimeCaptureInput({
     flags: observation ? { ...req.flags, snapshotObserveOnly: undefined } : req.flags,
     logPath: params.logPath,
     meta: req.meta,
     session,
     snapshotScope: resolvedScope.scope,
   });
+  const captureInput = params.attach
+    ? {
+        ...builtCaptureInput,
+        options: { ...builtCaptureInput.options, attachForegroundOwner: true as const },
+      }
+    : builtCaptureInput;
   return Object.freeze({
     ok: true,
     ref,

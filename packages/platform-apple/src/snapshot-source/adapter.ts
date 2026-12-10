@@ -8,6 +8,8 @@ import { SnapshotBridgeManager } from './lifecycle.ts';
 import { resolveSnapshotSourceLimits } from './limits.ts';
 import { createSnapshotSourceDeadline, remainingSnapshotSourceMs } from './deadline.ts';
 import { createSnapshotBridgePreparation } from './preparation.ts';
+import { asSnapshotSourceError } from './errors.ts';
+import type { SnapshotBridgeForegroundOwner } from './protocol.ts';
 import type { SnapshotSourceHost, SnapshotSourceLimits, SnapshotSourceTarget } from './types.ts';
 
 export type SimulatorSnapshotSourceOptions = Readonly<{
@@ -17,7 +19,23 @@ export type SimulatorSnapshotSourceOptions = Readonly<{
   cacheRoot?: string;
 }>;
 
-export type SimulatorBridgeSnapshotSource = SnapshotBridgeSource<SnapshotSourceTarget>;
+/** One foreground-owner read on a local Simulator. */
+export type SimulatorForegroundOwnerRequest = Readonly<{
+  simulator: SnapshotSourceTarget['simulator'];
+  runtime: string;
+  signal?: AbortSignal;
+}>;
+
+export type SimulatorBridgeSnapshotSource = SnapshotBridgeSource<SnapshotSourceTarget> &
+  Readonly<{
+    /** Names the primary foreground owner; throws its typed `SnapshotSourceError` on failure. */
+    readForegroundOwner(
+      request: SimulatorForegroundOwnerRequest,
+    ): Promise<SnapshotBridgeForegroundOwner>;
+  }>;
+
+/** A foreground-owner read's whole budget, including a cold bridge build and start. */
+const FOREGROUND_OWNER_READ_BUDGET_MS = 20_000;
 
 /** The bridge read on a local Simulator, through a guest bridge process the host starts and owns. */
 export function createSimulatorSnapshotSource(
@@ -34,7 +52,8 @@ export function createSimulatorSnapshotSource(
     sourceRoot: options.sourceRoot,
     cacheRoot: options.cacheRoot,
   });
-  return createSnapshotBridgeSource({
+  const limits = resolveSnapshotSourceLimits(options.limits);
+  const source = createSnapshotBridgeSource<SnapshotSourceTarget>({
     diagnostics: host,
     ...(options.limits ? { limits: options.limits } : {}),
     transport: {
@@ -59,6 +78,35 @@ export function createSimulatorSnapshotSource(
         // and its cache write would land after the source is gone (#2491).
         await Promise.all([preparation.close(), manager.close()]);
       },
+    },
+  });
+  return Object.freeze({
+    ...source,
+    readForegroundOwner: async (request: SimulatorForegroundOwnerRequest) => {
+      // No other reader can stand in for this one, so it waits for a cold bridge to be built and
+      // started instead of giving up after the capture path's short readiness window.
+      const deadline = createSnapshotSourceDeadline(
+        FOREGROUND_OWNER_READ_BUDGET_MS,
+        request.signal,
+      );
+      const readinessDeadline = deadline;
+      try {
+        const bridge = await preparation.readyBinary(
+          request.runtime,
+          deadline,
+          'bridge-preparation-deadline',
+          readinessDeadline,
+        );
+        return await manager.readForegroundOwner({
+          simulator: request.simulator,
+          bridge,
+          limits,
+          deadline,
+          readinessDeadline,
+        });
+      } catch (error) {
+        throw asSnapshotSourceError(error);
+      }
     },
   });
 }

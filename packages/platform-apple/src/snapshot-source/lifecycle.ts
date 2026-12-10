@@ -12,7 +12,14 @@ import { createDetachedAttempts } from '../detached-attempt.ts';
 import { snapshotSourceSocketPath } from './host.ts';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { bridgeProcessExited } from './process.ts';
-import { createSnapshotBridgeDescribeRequest, encodeSnapshotBridgeFrame } from './protocol.ts';
+import {
+  acceptSnapshotBridgeEnvelope,
+  acceptSnapshotBridgeForegroundOwner,
+  createSnapshotBridgeDescribeRequest,
+  createSnapshotBridgeForegroundOwnerRequest,
+  encodeSnapshotBridgeFrame,
+  type SnapshotBridgeForegroundOwner,
+} from './protocol.ts';
 import { roundTripSnapshotBridge } from './transport.ts';
 import type {
   SnapshotSourceBridgeBinary,
@@ -65,6 +72,23 @@ type BridgeEntry =
       session: BridgeSession;
     }>;
 
+/** What starting or reaching a Simulator's bridge needs, whichever request it then answers. */
+type BridgeSessionRequest = Readonly<{
+  simulator: SnapshotSourceTarget['simulator'];
+  bridge: SnapshotSourceBridgeBinary;
+  /** The target generation a startup failure is remembered for; a foreground-owner read has none. */
+  generation?: string;
+  readinessDeadline?: SnapshotSourceDeadline;
+}>;
+
+type SnapshotForegroundOwnerRequest = Readonly<{
+  simulator: SnapshotSourceTarget['simulator'];
+  bridge: SnapshotSourceBridgeBinary;
+  limits: SnapshotSourceLimits;
+  deadline: SnapshotSourceDeadline;
+  readinessDeadline?: SnapshotSourceDeadline;
+}>;
+
 type SnapshotBridgeRequest = Readonly<{
   target: SnapshotSourceTarget;
   bridge: SnapshotSourceBridgeBinary;
@@ -80,7 +104,7 @@ export class SnapshotBridgeManager {
   private readonly entries = new Map<string, BridgeEntry>();
   private readonly startupFailures = new Map<
     string,
-    Readonly<{ generation: string; failure: SnapshotSourceError }>
+    Readonly<{ generation: string | undefined; failure: SnapshotSourceError }>
   >();
   private readonly requestQueues = new Map<string, Promise<void>>();
   /** Per Simulator, the guest's start time for the newest target generation a `ps` read verified. */
@@ -114,6 +138,44 @@ export class SnapshotBridgeManager {
     );
   }
 
+  /**
+   * Names the primary foreground owner on the Simulator, in the same per-Simulator turn order as the
+   * tree reads. It proves nothing about a later read: a describe request for that pid does.
+   */
+  async readForegroundOwner(
+    input: SnapshotForegroundOwnerRequest,
+  ): Promise<SnapshotBridgeForegroundOwner> {
+    if (this.closed) throw closedSourceRefusal();
+    return await this.withSimulatorLock(input.simulator.udid, input.deadline, async (turn) => {
+      if (refusedByClose(this.closed, turn)) throw closedSourceRefusal();
+      const udid = input.simulator.udid;
+      const previousSession = liveSession(this.entries.get(udid));
+      const session = await this.ensureSession(udid, input, input.deadline, turn);
+      try {
+        const socket =
+          session.socket && !session.socket.destroyed
+            ? session.socket
+            : await this.connectUntilReady(session, input.deadline, turn.interrupt.signal);
+        if (refusedByClose(this.closed, turn)) throw closedSourceRefusal();
+        const requestId = randomUUID();
+        return await roundTripSnapshotBridge({
+          process: session.process,
+          socket,
+          frame: encodeSnapshotBridgeFrame(
+            createSnapshotBridgeForegroundOwnerRequest(requestId),
+            input.limits,
+          ),
+          deadline: input.deadline,
+          limits: input.limits,
+          host: this.host,
+          accept: (envelope) => acceptSnapshotBridgeForegroundOwner(envelope, requestId),
+        });
+      } catch (error) {
+        throw await this.handleRequestFailure(error, session, previousSession);
+      }
+    });
+  }
+
   private async requestInSimulator(
     input: SnapshotBridgeRequest,
     turn: OwnedWork,
@@ -123,7 +185,17 @@ export class SnapshotBridgeManager {
     remainingSnapshotSourceMs(deadline, 'bridge-request-deadline');
     const udid = input.target.simulator.udid;
     const previousSession = liveSession(this.entries.get(udid));
-    const session = await this.ensureSession(udid, input, deadline, turn);
+    const session = await this.ensureSession(
+      udid,
+      {
+        simulator: input.target.simulator,
+        bridge: input.bridge,
+        generation: input.target.generation,
+        ...(input.readinessDeadline ? { readinessDeadline: input.readinessDeadline } : {}),
+      },
+      deadline,
+      turn,
+    );
     try {
       // The guest reads the target's start time around the tree and refuses a read whose expected
       // start time names another process, so a generation it already answered for needs no `ps`.
@@ -250,7 +322,7 @@ export class SnapshotBridgeManager {
 
   private async ensureSession(
     udid: string,
-    input: SnapshotBridgeRequest,
+    input: BridgeSessionRequest,
     deadline: SnapshotSourceDeadline,
     turn: OwnedWork,
   ): Promise<BridgeSession> {
@@ -268,7 +340,9 @@ export class SnapshotBridgeManager {
     if (refusedByClose(this.closed, turn)) throw closedSourceRefusal();
     const startupFailure = this.startupFailures.get(udid);
     this.startupFailures.delete(udid);
-    if (startupFailure?.generation === input.target.generation) throw startupFailure.failure;
+    if (startupFailure && startupFailure.generation === input.generation) {
+      throw startupFailure.failure;
+    }
     const waitDeadline =
       input.readinessDeadline ??
       createSnapshotSourceDeadline(
@@ -281,7 +355,7 @@ export class SnapshotBridgeManager {
           this.createSession(udid, input, signal).catch((error: unknown) => {
             const failure = asSnapshotSourceError(error);
             if (!this.closed) {
-              this.startupFailures.set(udid, { generation: input.target.generation, failure });
+              this.startupFailures.set(udid, { generation: input.generation, failure });
             }
             throw failure;
           }),
@@ -323,7 +397,7 @@ export class SnapshotBridgeManager {
 
   private async createSession(
     udid: string,
-    input: SnapshotBridgeRequest,
+    input: BridgeSessionRequest,
     signal: AbortSignal,
   ): Promise<BridgeSession> {
     const socketPath = snapshotSourceSocketPath(this.host, udid, this.ownerId);
@@ -359,7 +433,7 @@ export class SnapshotBridgeManager {
         udid,
         bridgePath: input.bridge.path,
         socketPath,
-        process: this.host.start(input.target.simulator, input.bridge.path, socketPath, {
+        process: this.host.start(input.simulator, input.bridge.path, socketPath, {
           signal: deadline.signal,
         }),
       };
@@ -545,12 +619,15 @@ export class SnapshotBridgeManager {
       process: session.process,
       socket,
       frame,
-      requestId,
       deadline,
       limits: input.limits,
-      expectedPid: input.target.pid,
-      expectedGeneration: input.target.generation,
       host: this.host,
+      accept: (envelope) =>
+        acceptSnapshotBridgeEnvelope(envelope, {
+          requestId,
+          pid: input.target.pid,
+          generation: input.target.generation,
+        }),
     });
   }
 

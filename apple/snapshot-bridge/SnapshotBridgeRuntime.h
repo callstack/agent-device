@@ -30,6 +30,8 @@ NSDictionary *failureResponse(NSString *requestId,
                                 generation:(NSString *)generation
                               maxDurationMs:(NSUInteger)maxDurationMs
                                     error:(NSDictionary *_Nullable *_Nonnull)error;
+/// The primary foreground accessibility owner's pid, and whether its window fills the screen.
+- (NSDictionary *)foregroundOwnerForRequestId:(NSString *)requestId;
 @end
 
 BridgeRuntime *_Nullable sharedRuntime(NSString *_Nullable *_Nullable error);

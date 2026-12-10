@@ -9,7 +9,10 @@ import {
 } from '../../execution/handlers/snapshot-settings.ts';
 import { dispatchSnapshotAuditViaRuntime } from '../snapshot-audit-runtime.ts';
 import { dispatchSnapshotDiffViaRuntime } from '../snapshot-diff-runtime.ts';
-import { dispatchSnapshotViaRuntime } from '../snapshot-runtime.ts';
+import {
+  dispatchSnapshotWithFirstAttach,
+  type SnapshotAttachOwnership,
+} from '../snapshot-first-attach.ts';
 import { dispatchWaitViaRuntime } from '../../execution/wait-runtime.ts';
 import { resolveSessionDevice, withSessionlessRunnerCleanup } from '../../core/snapshot-session.ts';
 import type {
@@ -21,6 +24,8 @@ import type { CreateDaemonCommandSurface } from '@agent-device/contracts/daemon-
 import { errorResponse } from '@agent-device/kernel/contracts';
 
 type SnapshotCommandParams = {
+  /** What a snapshot-first attach needs to take open's device ownership; absent, it never attaches. */
+  attachOwnership?: SnapshotAttachOwnership;
   createCommandSurface: CreateDaemonCommandSurface;
   req: DaemonRequest;
   sessionName: string;
@@ -35,28 +40,7 @@ type SnapshotCommandParams = {
 type SnapshotCommandHandler = (params: SnapshotCommandParams) => Promise<DaemonResponse>;
 
 const SNAPSHOT_COMMAND_HANDLER_IMPLS = {
-  snapshot: async ({
-    req,
-    createCommandSurface,
-    sessionName,
-    logPath,
-    sessionStore,
-    inspectFacts,
-    bindDevice,
-    platformServices,
-    platformResourceCleanup,
-  }) =>
-    await dispatchSnapshotViaRuntime({
-      createCommandSurface,
-      req,
-      sessionName,
-      logPath,
-      sessionStore,
-      inspectFacts,
-      bindDevice,
-      platformServices,
-      platformResourceCleanup,
-    }),
+  snapshot: async (params) => await dispatchSnapshotWithFirstAttach(params),
   diff: async ({
     req,
     createCommandSurface,

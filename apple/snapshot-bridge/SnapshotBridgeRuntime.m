@@ -243,6 +243,31 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   return !AgentDeviceForegroundWindowFillsScreen(window, screen);
 }
 
+// Names the screen's owner without reading any tree: a caller with no app yet learns which process
+// to read, and the describe request that follows proves that process kept the screen.
+- (NSDictionary *)foregroundOwnerForRequestId:(NSString *)requestId
+{
+  @try {
+    // The primary app reads empty until automation mode is on, as it is for every describe request.
+    [self assertAutomationMode:YES];
+    id<AgentDeviceForegroundElement> application = [self primaryForegroundApplication];
+    pid_t pid = [application respondsToSelector:@selector(pid)] ? [application pid] : 0;
+    if (pid <= 0) {
+      return failureResponse(requestId, @"unsupported", @"foreground-owner-unavailable", @"no primary foreground accessibility owner");
+    }
+    return @{
+      kProtocolVersionKey : @(kProtocolVersion),
+      kSourceVersionKey : kSourceVersion,
+      kRequestIdKey : requestId ?: @"",
+      @"ok" : @YES,
+      @"pid" : @(pid),
+      @"windowFillsScreen" : @((BOOL)![self windowOfApplicationDiffersFromScreen:application]),
+    };
+  } @catch (NSException *exception) {
+    return failureResponse(requestId, @"reader_unavailable", @"private-api-exception", exception.reason ?: @"foreground owner read raised an exception");
+  }
+}
+
 - (nullable id)jsonValue:(id)value name:(NSString *)name
 {
   if (!value || value == [NSNull null]) return nil;

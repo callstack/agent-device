@@ -101,8 +101,14 @@ NSDictionary *SnapshotBridgeHandleRequest(NSDictionary *request)
 {
   NSString *requestId = [request[kRequestIdKey] isKindOfClass:NSString.class] ? request[kRequestIdKey] : @"";
   id verb = request[@"verb"];
+  if ([verb isKindOfClass:NSString.class] && [verb isEqualToString:@"foreground-owner"]) {
+    NSString *setupError = nil;
+    BridgeRuntime *runtime = sharedRuntime(&setupError);
+    if (!runtime) return failureResponse(requestId, @"unsupported", @"runtime-unavailable", setupError);
+    return [runtime foregroundOwnerForRequestId:requestId];
+  }
   if (![verb isKindOfClass:NSString.class] || ![verb isEqualToString:@"describe"]) {
-    return failureResponse(requestId, @"bad_request", @"verb-not-supported", @"snapshot bridge accepts describe requests only");
+    return failureResponse(requestId, @"bad_request", @"verb-not-supported", @"snapshot bridge accepts describe and foreground-owner requests only");
   }
   NSNumber *pidValue = request[@"pid"];
   if (!validBoundInteger(pidValue, 1, INT_MAX, NULL)) {

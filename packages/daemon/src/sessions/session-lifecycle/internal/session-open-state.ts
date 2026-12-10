@@ -57,6 +57,8 @@ export function publishOpenSession(params: {
       surface,
       appBundleId,
       appName,
+      // A targeted open owns the app it opened, so close terminates it again.
+      appProvenance: undefined,
     });
     if (deviceClaim) session.deviceClaim = deviceClaim;
     clearSessionSnapshot(session);

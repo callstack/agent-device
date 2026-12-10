@@ -91,7 +91,7 @@ export type SessionOpenCommandInput = Readonly<{
 // One lock table per session store, which is to say per daemon runtime.
 const firstSessionOpenLocksByStore = new WeakMap<SessionStore, Map<string, Promise<unknown>>>();
 
-function firstSessionOpenLocks(sessionStore: SessionStore): Map<string, Promise<unknown>> {
+export function firstSessionOpenLocks(sessionStore: SessionStore): Map<string, Promise<unknown>> {
   let locks = firstSessionOpenLocksByStore.get(sessionStore);
   if (!locks) {
     locks = new Map();
@@ -105,7 +105,7 @@ function firstSessionOpenLocks(sessionStore: SessionStore): Map<string, Promise<
  * app device open never both pass the session check (ADR 0035). A web host has no whole-host open,
  * so a web session device keys by itself and web sessions of one host open in parallel (ADR 0037).
  */
-function firstSessionOpenLockKey(device: DeviceInfo): string {
+export function firstSessionOpenLockKey(device: DeviceInfo): string {
   return device.hostApp?.hostDeviceId ?? device.id;
 }
 

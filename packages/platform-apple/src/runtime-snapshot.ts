@@ -2,6 +2,7 @@ import {
   type CaptureSnapshotInput,
   bindLocalSnapshotInteractor,
   captureSnapshotSignal,
+  foregroundOwnerUnprovenError,
 } from '@agent-device/contracts/snapshot-runtime';
 import type {
   FindTextInput,
@@ -40,6 +41,20 @@ export function bindAppleSnapshotRuntime(
     resolveInteractor: host.localInteractors.resolve,
   });
   const captureSnapshot = async (input: CaptureSnapshotInput) => {
+    // Only the routed bridge proves the foreground owner; the runner and macOS readers do not.
+    if (
+      input.options?.requireForegroundOwnerProof === true ||
+      input.options?.attachForegroundOwner === true
+    ) {
+      if (!route) throw foregroundOwnerUnprovenError('no-bridge-route');
+      if (input.options.attachForegroundOwner === true) {
+        return await route.captureForegroundOwner(
+          request.device,
+          input,
+          captureSnapshotSignal(request.signal, input),
+        );
+      }
+    }
     if (input.options?.observeOnly === true) return await appSnapshot.captureSnapshot(input);
     const helperSurface = isMacOs(request.device)
       ? macOsHelperSurface(input.options?.surface, request.appBackend)

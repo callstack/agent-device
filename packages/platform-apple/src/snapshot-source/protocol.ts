@@ -39,6 +39,7 @@ export const SNAPSHOT_SOURCE_RESPONSE_KEYS = Object.freeze([
   'error',
   'surfaceHostExecutable',
   'processStartTime',
+  'windowFillsScreen',
 ] as const);
 
 export const SNAPSHOT_SOURCE_ATTRIBUTE_KEYS = Object.freeze([
@@ -245,6 +246,32 @@ export function createSnapshotBridgeDescribeRequest(
       ? { expectedProcessStartTime: input.expectedProcessStartTime }
       : {}),
   });
+}
+
+export function createSnapshotBridgeForegroundOwnerRequest(
+  requestId: string,
+): Readonly<Record<string, unknown>> {
+  return Object.freeze({ verb: 'foreground-owner', requestId });
+}
+
+/** The primary foreground accessibility owner the bridge named, without any tree. */
+export type SnapshotBridgeForegroundOwner = Readonly<{ pid: number; windowFillsScreen: boolean }>;
+
+/** Accepts a `foreground-owner` reply; a refusal becomes its typed failure. */
+export function acceptSnapshotBridgeForegroundOwner(
+  envelope: SnapshotBridgeEnvelope,
+  requestId: string,
+): SnapshotBridgeForegroundOwner {
+  assertSnapshotBridgeEnvelope(envelope, requestId);
+  if (envelope.ok !== true) bridgeFailureFromEnvelope(envelope);
+  const { pid, windowFillsScreen } = envelope;
+  if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) {
+    throw snapshotSourceError('malformed-tree', 'foreground-owner-pid-invalid');
+  }
+  if (typeof windowFillsScreen !== 'boolean') {
+    throw snapshotSourceError('malformed-tree', 'foreground-owner-window-invalid');
+  }
+  return { pid, windowFillsScreen };
 }
 
 export function assertSnapshotBridgeEnvelope(

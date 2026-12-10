@@ -16,6 +16,22 @@ import type { RuntimeOperationFact } from './platform-runtime.ts';
 
 export type { SnapshotRuntimeAcquiredResult, SnapshotResult } from './interactor-types.ts';
 
+/** Why a capture that requires foreground-owner proof refused. */
+export const FOREGROUND_OWNER_PROOF_REASONS = {
+  // The source could not prove that the requested app owned the screen for the whole read: another
+  // surface was in front, the probe was inconclusive, or only an activating reader could serve it.
+  unproven: { reason: 'foreground_owner_unproven' },
+} as const satisfies ReasonTable<'snapshot'>;
+
+/** The refusal a capture that requires foreground-owner proof raises instead of a fallback. */
+export function foregroundOwnerUnprovenError(cause: string): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    'The requested app was not proven to own the screen for the whole capture.',
+    { reason: FOREGROUND_OWNER_PROOF_REASONS.unproven.reason, cause },
+  );
+}
+
 /** Why this snapshot seam refuses before or after the interactor runs. */
 const SNAPSHOT_RUNTIME_REFUSAL_REASONS = {
   // An acquired iOS snapshot reached a host with no presentation owner to publish it through.
