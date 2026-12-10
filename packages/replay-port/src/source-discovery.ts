@@ -4,7 +4,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { expandUserHomePath, resolveUserPath } from '@agent-device/host-kit/file';
 import { isMaestroYamlPath, maestroBackendRequiredMessage } from '@agent-device/ad-script';
 
-const GLOB_PATTERN_CHARS = /[*?[\]{}]/;
+const GLOB_PATTERN_SYNTAX = /[*?[\]{}]|[!+@]\([^/\\)]*\)/;
 type ReplayInputSource = 'directory' | 'file' | 'glob';
 
 /**
@@ -127,7 +127,7 @@ function uniqueNormalizedPaths(paths: string[]): string[] {
 }
 
 function looksLikeGlob(value: string): boolean {
-  return GLOB_PATTERN_CHARS.test(value);
+  return GLOB_PATTERN_SYNTAX.test(value);
 }
 
 function isExistingFile(filePath: string): boolean {
