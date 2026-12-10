@@ -104,7 +104,7 @@ export function formatTerminalError(
     ? styleText(['bold', 'red'], 'Error:', { validateStream: false })
     : 'Error:';
   const lines = [
-    `${label} ${style(withFullStop(normalized.message.trim()))}`,
+    `${label} ${style(withFullStop(oneLine(normalized.message)))}`,
     style(`Code: ${normalized.code}${reason ? ` (${reason})` : ''}`),
     ...(dispatched ? [style(DISPATCH_SENTENCE[dispatched])] : []),
     ...next.map((line, index) => style(index === 0 ? `Next: ${line}` : `  ${line}`)),

@@ -44,24 +44,34 @@ export async function printHumanError(
   const synopsis =
     err.code === 'INVALID_ARGS' && command ? await synopsisForNextStep(command) : undefined;
   const trailer = options.logTail ? failureLogTail(options.logTail) : undefined;
-  if (process.stderr.isTTY) {
-    const styled = supportsColor(process.env, process.stderr);
-    const { lines, log } = formatTerminalError(err, {
-      showDetails: options.debugTier,
-      synopsis,
-      styled,
-    });
-    const text = [
-      '',
-      ...lines,
-      ...(trailer ? [styled ? escapeTerminalText(trailer) : trailer] : []),
-      ...(log ? [log] : []),
-    ].join('\n');
-    // A styled block escaped its own text, so only its intended escape codes reach the terminal.
-    (styled ? writeStderrRaw : writeStderr)(`${text}\n`);
-    return;
-  }
-  const { summary, body } = formatHumanError(err, { showDetails: options.debugTier, synopsis });
+  const view = { showDetails: options.debugTier, synopsis };
+  if (process.stderr.isTTY) writeTerminalFailure(err, view, trailer);
+  else writeSummaryFailure(err, view, trailer);
+}
+
+type FailureView = { showDetails?: boolean; synopsis?: string };
+
+/** Once, as separate lines after a blank line, with the log path last. */
+function writeTerminalFailure(
+  err: AppError | NormalizedError,
+  view: FailureView,
+  trailer: string | undefined,
+): void {
+  const styled = supportsColor(process.env, process.stderr);
+  const { lines, log } = formatTerminalError(err, { ...view, styled });
+  const tail = trailer && styled ? escapeTerminalText(trailer) : trailer;
+  const text = ['', ...lines, ...(tail ? [tail] : []), ...(log ? [log] : [])].join('\n');
+  // A styled block escaped its own text, so only its intended escape codes reach the terminal.
+  (styled ? writeStderrRaw : writeStderr)(`${text}\n`);
+}
+
+/** The summary line first and, when anything follows it, last. */
+function writeSummaryFailure(
+  err: AppError | NormalizedError,
+  view: FailureView,
+  trailer: string | undefined,
+): void {
+  const { summary, body } = formatHumanError(err, view);
   const lines = [summary, ...body, ...(trailer ? [trailer] : [])];
   if (lines.length > 1) lines.push(summary);
   for (const line of lines) {
