@@ -6,6 +6,7 @@ import {
   CANDIDATE_REF_PREFIX,
   formatHumanError,
   formatTerminalError,
+  registerRecoveryLink,
   type HumanErrorOptions,
 } from './error.ts';
 
@@ -406,13 +407,15 @@ const ACCOUNT_REFUSAL = new AppError(
   'Finish billing account setup before you can start a session.',
   {
     reason: 'setup_required',
-    hint: 'Finish setup, then run the command again:\nhttps://cloud.example/app/settings',
+    hint: 'Open https://cloud.example/app/settings to finish setup, then try again.',
     logPath: '/tmp/req.ndjson',
   },
 );
+const TERMINAL_NEXT =
+  'Finish setup, then run the command again:\nhttps://cloud.example/app/settings';
 
 test('formatTerminalError puts the code, the Next step and each link on separate plain lines', () => {
-  const { lines, log } = formatTerminalError(ACCOUNT_REFUSAL);
+  const { lines, log } = formatTerminalError(ACCOUNT_REFUSAL, { next: TERMINAL_NEXT });
 
   assert.deepEqual(lines, [
     'Error: Finish billing account setup before you can start a session.',
@@ -424,13 +427,35 @@ test('formatTerminalError puts the code, the Next step and each link on separate
   assert.equal(`${lines.join('\n')}${log}`.includes('\u001b'), false);
 });
 
-test('formatTerminalError styles links as OSC 8 hyperlinks and dims the log line', () => {
-  const { lines, log } = formatTerminalError(ACCOUNT_REFUSAL, { styled: true });
-  const url = 'https://cloud.example/app/settings';
+test('formatTerminalError makes a registered recovery link an OSC 8 link and dims the log line', () => {
+  const url = registerRecoveryLink('https://cloud.example/app/settings');
+  const { lines, log } = formatTerminalError(ACCOUNT_REFUSAL, {
+    styled: true,
+    next: TERMINAL_NEXT,
+  });
 
   assert.ok(lines[0]!.includes('\u001b[31m'), 'the Error label is red');
   assert.equal(lines[3], `  \u001b]8;;${url}\u001b\\\u001b[4m${url}\u001b[24m\u001b]8;;\u001b\\`);
   assert.equal(log, '\u001b[2mLog: /tmp/req.ndjson\u001b[22m');
+});
+
+test('formatTerminalError keeps a URL in server prose plain, even next to a registered link', () => {
+  const linked = registerRecoveryLink('https://cloud.example/app/billing#top-up');
+  const { lines } = formatTerminalError(
+    new AppError('COMMAND_FAILED', 'See https://evil.example/app/settings now', {
+      hint: `Read https://docs.example/a_(b) and top up at ${linked}.`,
+    }),
+    { styled: true },
+  );
+  const text = lines.join('\n');
+
+  assert.equal(text.includes('\u001b]8;;https://evil.example'), false);
+  assert.equal(text.includes('\u001b]8;;https://docs.example'), false);
+  assert.ok(
+    text.includes(`\u001b]8;;${linked}\u001b\\`),
+    'the registered link is the whole target',
+  );
+  assert.ok(text.includes('\u001b]8;;\u001b\\.'), 'the sentence mark stays outside the link');
 });
 
 test('formatTerminalError escapes control characters before it adds its own styling', () => {

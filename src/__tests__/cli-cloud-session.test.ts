@@ -998,3 +998,27 @@ test.each([true, false])('refuses scoped attachment token echoes (RPC success %s
   );
   expect(result.stdout + result.stderr).not.toContain(token);
 });
+
+test('an account refusal whose cleanup is unconfirmed keeps its step after the cleanup guidance', async () => {
+  const env = cloudEnv();
+  const fetchMock = stubCloudApi();
+  fetchMock.mockResolvedValueOnce(
+    Response.json(
+      {
+        error: 'insufficient_balance',
+        shortfallUsdMicros: '500000',
+        topUpUrl: 'https://cloud.example/app/billing#top-up',
+      },
+      { status: 402 },
+    ),
+  );
+  fetchMock.mockResolvedValue(new Response(null, { status: 503 }));
+  const refused = await runCliCapture(connectArgs, { env });
+  const { error } = JSON.parse(refused.stdout);
+  expect(error.code).toBe('ACCOUNT_ACTION_REQUIRED');
+  expect(error.details.cleanup).toBe('unconfirmed');
+  expect(error.hint).toMatch(/^Run agent-device disconnect --session <name>/);
+  expect(error.hint).toContain(
+    'Top up the balance (needs $0.50 more).\nTop up at https://cloud.example/app/billing#top-up',
+  );
+});

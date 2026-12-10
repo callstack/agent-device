@@ -9,6 +9,7 @@ import {
 } from '@agent-device/kernel/errors';
 import { commandSynopsis, parseRawArgs } from './parser/args.ts';
 import { writeStderr, writeStderrRaw } from './process-exit.ts';
+import { accountActionNextStep } from './connection/cloud-account-blockers.ts';
 
 /** Where the `--debug` log tail printed after a failure comes from. */
 export type FailureLogSource = {
@@ -57,8 +58,18 @@ function writeTerminalFailure(
   view: FailureView,
   trailer: string | undefined,
 ): void {
-  const styled = supportsColor(process.env, process.stderr);
-  const { lines, log } = formatTerminalError(err, { ...view, styled });
+  // NO_COLOR keeps links and styling off here even when FORCE_COLOR is set.
+  const styled =
+    typeof process.env.NO_COLOR !== 'string' && supportsColor(process.env, process.stderr);
+  const next =
+    err.code === 'ACCOUNT_ACTION_REQUIRED'
+      ? accountActionNextStep(err.details as Record<string, unknown> | undefined)
+      : undefined;
+  const { lines, log } = formatTerminalError(err, {
+    ...view,
+    styled,
+    ...(next ? { next } : {}),
+  });
   const tail = trailer && styled ? escapeTerminalText(trailer) : trailer;
   const text = ['', ...lines, ...(tail ? [tail] : []), ...(log ? [log] : [])].join('\n');
   // A styled block escaped its own text, so only its intended escape codes reach the terminal.

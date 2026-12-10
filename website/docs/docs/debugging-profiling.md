@@ -145,7 +145,7 @@ Log: /Users/me/.agent-device/sessions/<session>/request-records/<record-id>.ndjs
 Error (COMMAND_FAILED): tap @e12: runner did not answer within 10s. May have reached the device. Next: Run snapshot to check the screen before you retry. Read the diagnostics log for the failing step.
 ```
 
-In a terminal, the error prints once, as separate lines, with the log path last. Links are clickable and underlined when colors are on. `NO_COLOR` turns the styling off unless `FORCE_COLOR` is set:
+In a terminal, the error prints once, as separate lines, with the log path last. Setup and top-up links are clickable and underlined when colors are on. `NO_COLOR` turns the styling off, even when `FORCE_COLOR` is set:
 
 ```text
 

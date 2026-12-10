@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { mkdtempForTestSync, withCapturedStderrAsync } from '@agent-device/test-kit';
+import { registerRecoveryLink } from '@agent-device/command-output';
 import { printHumanError } from './failure-output.ts';
 
 test('printHumanError writes a body-less failure as its one summary line', async () => {
@@ -35,20 +36,23 @@ test('printHumanError closes a multi-line failure with the same summary line', a
   ]);
 });
 
+const TOP_UP_URL = registerRecoveryLink('https://cloud.example/app/billing#top-up');
+const BALANCE_REFUSAL = new AppError('ACCOUNT_ACTION_REQUIRED', 'The cloud balance is too low.', {
+  reason: 'insufficient_balance',
+  hint: `Top up the balance (needs $0.50 more).\nTop up at ${TOP_UP_URL}`,
+  shortfallUsdMicros: '500000',
+  topUpUrl: TOP_UP_URL,
+  logPath: '/tmp/req.ndjson',
+});
+
+// NO_COLOR keeps the block plain even when FORCE_COLOR asks for color.
 test('printHumanError prints a terminal failure once, after a blank line, with the log last', async () => {
   vi.stubEnv('NO_COLOR', '1');
-  vi.stubEnv('FORCE_COLOR', undefined);
+  vi.stubEnv('FORCE_COLOR', '1');
   try {
     const stderr = await withCapturedStderrAsync(
       async () => {
-        await printHumanError(
-          new AppError('ACCOUNT_ACTION_REQUIRED', 'The cloud balance is too low.', {
-            reason: 'insufficient_balance',
-            hint: 'Top up $0.50, then run the command again:\nhttps://cloud.example/app/billing',
-            logPath: '/tmp/req.ndjson',
-          }),
-          { command: 'connect' },
-        );
+        await printHumanError(BALANCE_REFUSAL, { command: 'connect' });
       },
       { interactive: true },
     );
@@ -60,7 +64,7 @@ test('printHumanError prints a terminal failure once, after a blank line, with t
         'Error: The cloud balance is too low.',
         'Code: ACCOUNT_ACTION_REQUIRED (insufficient_balance)',
         'Next: Top up $0.50, then run the command again:',
-        '  https://cloud.example/app/billing',
+        `  ${TOP_UP_URL}`,
         'Log: /tmp/req.ndjson',
         '',
       ].join('\n'),
@@ -68,6 +72,17 @@ test('printHumanError prints a terminal failure once, after a blank line, with t
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+test('printHumanError keeps the machine hint on a non-terminal stream', async () => {
+  const stderr = await withCapturedStderrAsync(async () => {
+    await printHumanError(BALANCE_REFUSAL, { command: 'connect' });
+  });
+
+  assert.equal(
+    stderr.split('\n')[0],
+    `Error (ACCOUNT_ACTION_REQUIRED): The cloud balance is too low. Next: Top up the balance (needs $0.50 more). Top up at ${TOP_UP_URL}`,
+  );
 });
 
 test.each(['.', '..'])(

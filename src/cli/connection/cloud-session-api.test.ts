@@ -604,7 +604,7 @@ test('maps 402 insufficient_balance to bounded details and a billing link', asyn
   expect(error.details).toEqual({
     status: 402,
     reason: 'insufficient_balance',
-    hint: 'Top up $0.15, then run the command again:\nhttps://cloud.example/app/billing#top-up',
+    hint: 'Top up the balance (needs $0.15 more).\nTop up at https://cloud.example/app/billing#top-up',
     requiredUsdMicros: '200000',
     availableUsdMicros: '50000',
     shortfallUsdMicros: '150000',
@@ -623,7 +623,7 @@ test('omits the billing link and shows a negative balance when top-ups are off',
     shortfallUsdMicros: '230000',
   });
   expect(error.details).not.toHaveProperty('topUpUrl');
-  expect(error.details.hint).toBe('Top up $0.23, then run the command again.');
+  expect(error.details.hint).toBe('Top up the balance (needs $0.23 more).');
   expect(error.message).toContain('balance is -$0.03');
   expect(error.message).not.toContain('http');
 });
@@ -650,7 +650,7 @@ test.each([
     topUpUrl,
   });
   expect(error.details).not.toHaveProperty('topUpUrl');
-  expect(error.details.hint).toBe('Top up $0.15, then run the command again.');
+  expect(error.details.hint).toBe('Top up the balance (needs $0.15 more).');
   for (const fragment of ['javascript', 'rm -rf', '\u001b', 'user:pass', 'top up', 'http']) {
     expect(error.message).not.toContain(fragment);
   }
@@ -666,14 +666,14 @@ test('drops malformed amounts and accepts a legacy bare 402', async () => {
   expect(hostile.details).toEqual({
     status: 402,
     reason: 'insufficient_balance',
-    hint: 'Top up the balance, then run the command again.',
+    hint: 'Top up the balance.',
   });
   expect(hostile.message).not.toContain('\u001b');
   const legacy = await refusal(402, {}, request);
   expect(legacy.details).toEqual({
     status: 402,
     reason: 'insufficient_balance',
-    hint: 'Top up the balance, then run the command again.',
+    hint: 'Top up the balance.',
   });
   expect(legacy.message).toContain('balance is too low');
 });
@@ -745,7 +745,7 @@ test('drops amounts one digit over the widest --max-usd cap', async () => {
   expect(broke.details).toEqual({
     status: 402,
     reason: 'insufficient_balance',
-    hint: 'Top up the balance, then run the command again.',
+    hint: 'Top up the balance.',
   });
 });
 

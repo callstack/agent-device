@@ -7,12 +7,12 @@ import {
   type ErrorCandidateView,
   type NormalizedError,
 } from '@agent-device/kernel/errors';
-import { styleText } from 'node:util';
 import { escapeTerminalText } from '@agent-device/kernel/redaction';
 import { readResponseWarnings } from '@agent-device/kernel/success-text';
 import type { OutputReader } from '../output-common.ts';
 import { formatReplayDivergenceReport } from '@agent-device/contracts/replay-divergence-data';
 import { collapseWarningText, pinnedRefText } from '../output-common.ts';
+import { colorize } from './color.ts';
 
 /**
  * A failure as the CLI prints it on stderr when stderr is not a terminal. `summary` is one line
@@ -78,9 +78,31 @@ export function formatHumanError(
 type TerminalErrorOptions = {
   showDetails?: boolean;
   synopsis?: string;
-  /** Style the text with escape codes: links (OSC 8 and underline), a red label, a dim log line. */
+  /**
+   * Style the text with escape codes: a red label, a dim log line, and each registered recovery
+   * link (see `registerRecoveryLink`) as an underlined OSC 8 link.
+   */
   styled?: boolean;
+  /**
+   * The Next step a person reads in place of the hint, one step or link per line. The hint stays
+   * the machine-readable step in `--json` and in the summary line.
+   */
+  next?: string;
 };
+
+// The links a throw site validated, by exact text. Only these become clickable: a URL in server
+// prose is shown as plain text, so a link never skips the checks its own field passed.
+const RECOVERY_LINKS = new Set<string>();
+
+/** Marks a validated recovery link, such as a setup or top-up page, as safe to make clickable. */
+export function registerRecoveryLink(url: string): string {
+  RECOVERY_LINKS.add(url);
+  return url;
+}
+
+export function isRecoveryLink(text: unknown): text is string {
+  return typeof text === 'string' && RECOVERY_LINKS.has(text);
+}
 
 /**
  * A failure as a person reads it in a terminal: printed once, as separate lines. `lines` opens
@@ -98,10 +120,15 @@ export function formatTerminalError(
     normalized.code === 'AMBIGUOUS_MATCH' ? readInlineCandidates(candidateViews) : undefined;
   const dispatched = readDispatchDisclosure(normalized.details);
   const reason = readReason(normalized);
-  const next = nextStepLines(normalized, dispatched, inlineCandidates, options.synopsis);
+  const next = nextStepLines(
+    options.next === undefined ? normalized : { ...normalized, hint: options.next },
+    dispatched,
+    inlineCandidates,
+    options.synopsis,
+  );
   const style = options.styled ? styleTerminalLine : (line: string) => line;
   const label = options.styled
-    ? styleText(['bold', 'red'], 'Error:', { validateStream: false })
+    ? colorize('Error:', ['bold', 'red'], { validateStream: false })
     : 'Error:';
   const lines = [
     `${label} ${style(withFullStop(oneLine(normalized.message)))}`,
@@ -119,21 +146,26 @@ export function formatTerminalError(
   if (!log) return { lines };
   return {
     lines,
-    log: options.styled
-      ? styleText('dim', escapeTerminalText(log), { validateStream: false })
-      : log,
+    log: options.styled ? colorize(log, 'dim', { validateStream: false }) : log,
   };
 }
 
-const URL_PATTERN = /https?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]]/g;
-
-/** Escapes a line and turns each URL in it into an underlined OSC 8 link. */
+/**
+ * Escapes a line and turns each registered recovery link in it into an underlined OSC 8 link whose
+ * target is the whole registered URL. A link is a whole whitespace-separated word, optionally
+ * followed by one sentence mark. Any other URL stays plain text.
+ */
 function styleTerminalLine(line: string): string {
-  return escapeTerminalText(line).replaceAll(
-    URL_PATTERN,
-    (url) =>
-      `\u001b]8;;${url}\u001b\\${styleText('underline', url, { validateStream: false })}\u001b]8;;\u001b\\`,
-  );
+  return escapeTerminalText(line).replaceAll(/\S+/g, (word) => {
+    if (isRecoveryLink(word)) return terminalLink(word);
+    const mark = word.at(-1)!;
+    const url = word.slice(0, -1);
+    return '.,:;'.includes(mark) && isRecoveryLink(url) ? `${terminalLink(url)}${mark}` : word;
+  });
+}
+
+function terminalLink(url: string): string {
+  return `\u001b]8;;${url}\u001b\\${colorize(url, 'underline', { validateStream: false })}\u001b]8;;\u001b\\`;
 }
 
 /** The Next step as lines (see `nextStep`): each hint line apart, so a link stands on its own line. */

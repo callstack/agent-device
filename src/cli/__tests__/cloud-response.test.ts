@@ -135,7 +135,7 @@ test('the setup link survives normalizeError and drops the account query', () =>
   assert.equal(normalized.details?.setupUrl, 'https://cloud.example.test/app/settings');
   assert.equal(
     normalized.hint,
-    'Finish setup, then run the command again:\nhttps://cloud.example.test/app/settings',
+    'Open https://cloud.example.test/app/settings to finish setup, then try again.',
   );
   assert.doesNotMatch(JSON.stringify(normalized), /REDACTED/);
 });

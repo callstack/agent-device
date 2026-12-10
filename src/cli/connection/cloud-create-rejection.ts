@@ -7,12 +7,7 @@ import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachmen
 import { readCloudServerText, recordCloudServerProse } from '../cloud-response.ts';
 import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
 import { hostedPluginRequiredError } from './cloud-plugin-attachment.ts';
-import {
-  accountNextStep,
-  formatUsdMicros,
-  readBalanceShortfall,
-  readMicroUsd,
-} from './cloud-account-blockers.ts';
+import { formatUsdMicros, readBalanceRefusal, readMicroUsd } from './cloud-account-blockers.ts';
 
 const LIMIT_HINT = 'Raise the limit in the dashboard or wait for the next month.';
 const LIMIT_REFUSAL_MESSAGES = {
@@ -202,14 +197,14 @@ function budgetExceeded(body: Record<string, unknown> | undefined): AppError {
 }
 
 function insufficientBalance(body: Record<string, unknown> | undefined, origin: string): AppError {
-  const balance = readBalanceShortfall(body, origin);
+  const balance = readBalanceRefusal(body, origin);
   return new AppError(
     'ACCOUNT_ACTION_REQUIRED',
     `The cloud balance is too low to start a session.${balance.amounts}`,
     {
       status: 402,
       reason: CLOUD_SESSION_API_REASONS.insufficientBalance.reason,
-      hint: accountNextStep([balance.step]),
+      hint: balance.hint,
       ...balance.details,
     },
   );

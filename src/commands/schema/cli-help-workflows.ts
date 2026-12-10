@@ -141,7 +141,7 @@ Alerts:
   Do not use settings permission to answer a dialog already on screen. Reserve settings permission for setup/resetting permission state before a flow.
 
 Diagnostics and traces:
-  When stderr is not a terminal, a failed command prints one summary line first and again last on stderr: Error (CODE), the message, whether the action reached the device when that is known, and a Next step. Follow the Next step. Live progress and --debug output can print before the first copy; the last line is always the summary. In a terminal, the error prints once as separate lines: a blank line, Error, Code, the dispatch fact when known, Next (each link on its own line), and Log last.
+  When stderr is not a terminal, a failed command prints one summary line first and again last on stderr: Error (CODE), the message, whether the action reached the device when that is known, and a Next step. Follow the Next step. Live progress and --debug output can print before the first copy; the last line is always the summary. In a terminal, the error prints once as separate lines: a blank line, Error, Code, the dispatch fact when known, Next (each link on its own line), and Log last. An agent that runs the CLI in a terminal should read --json.
   "May have reached the device" means the action can already have run. Run snapshot to check the screen before you retry it. "Not dispatched" means a retry is safe. A summary with neither does not prove the action did not run; check the screen before you retry an action.
   The Log line names the failing request's diagnostics file. Use --json to read hint, logPath, and details.dispatched.
   Use --debug for the raw error details and the daemon log tail.
