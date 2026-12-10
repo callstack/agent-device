@@ -63,7 +63,7 @@ extension RunnerTests {
         )
       )
     }
-    let state = XCUIApplication(bundleIdentifier: bundleId).state
+    let state = sessionApplication(bundleId: bundleId).state
     return Response(ok: true, data: DataPayload(applicationState: Self.applicationStateName(state)))
   }
 
@@ -495,7 +495,7 @@ extension RunnerTests {
       else {
         return Response(ok: false, error: ErrorPayload(message: "terminate requires appBundleId"))
       }
-      XCUIApplication(bundleIdentifier: bundleId).terminate()
+      sessionApplication(bundleId: bundleId).terminate()
       if mainOwned.bundleId == bundleId {
         invalidateCachedTarget(reason: "target_terminated")
       }
@@ -573,7 +573,7 @@ extension RunnerTests {
       if let bundleId = command.appBundleId?.trimmedNonEmpty,
         macReadMayBeServedInBackground(
           command: command,
-          targetState: XCUIApplication(bundleIdentifier: bundleId).state
+          targetState: sessionApplication(bundleId: bundleId).state
         )
       {
         // Identity first, through the shared rule: a served read must answer the process a bound
@@ -852,7 +852,7 @@ extension RunnerTests {
     if mainOwned.bundleId == bundleId, let boundApp = mainOwned.app {
       return boundApp
     }
-    return XCUIApplication(bundleIdentifier: bundleId)
+    return sessionApplication(bundleId: bundleId)
   }
 
   /// A macOS `.existingApp` read is served in place only for `.runningBackground`: the one state

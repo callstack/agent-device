@@ -469,7 +469,7 @@ extension RunnerTests {
       // The wait belongs to the raise: only a raised app has an activation animation to settle.
       let screenshotBundleId = command.appBundleId?.trimmedNonEmpty
       if let bundleId = screenshotBundleId {
-        let targetApp = XCUIApplication(bundleIdentifier: bundleId)
+        let targetApp = sessionApplication(bundleId: bundleId)
         if macAppCaptureNeedsRaise(
           fullscreen: command.fullscreen,
           targetState: targetApp.state
