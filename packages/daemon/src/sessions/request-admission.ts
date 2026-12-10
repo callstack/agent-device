@@ -1,15 +1,11 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
-import {
-  AppError,
-  asAppError,
-  discloseDispatch,
-  type ReasonTable,
-} from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import { readMacOsAppBackend } from '@agent-device/contracts/session';
 import { isTenantOwnedSessionName, normalizeTenantId } from '@agent-device/contracts/daemon-http';
 import { resolveSessionIsolationMode } from '../core/config.ts';
+import { thrownBeforeDispatch } from '../execution/request-dispatch-disclosure.ts';
 import { tenantScopedSessionName } from '../core/session-tenant-scope.ts';
 import {
   isAppLeaseAllowed,
@@ -75,7 +71,7 @@ export function assertMacOsAppBackendMatches(params: {
       },
     );
   } catch (error) {
-    throw discloseDispatch(asAppError(error), 'no');
+    throw thrownBeforeDispatch(error);
   }
 }
 
