@@ -1,3 +1,4 @@
+import type { HostedPluginAttachment } from '@agent-device/contracts/hosted-attachment';
 import type { AppLogSessionArtifacts } from '@agent-device/contracts/app-log-runtime';
 import type {
   LeaseLifecycleProvider,
@@ -15,6 +16,7 @@ import type { InteractorResolution } from '../../core/interactor-resolution.ts';
 import type { PlatformOwnerLifecycle } from '../../core/platform-owner-lifecycle.ts';
 import type { ProviderDeviceAdmission } from '../../core/provider-device-admission.ts';
 import type { RequestRouterDeps } from '../request-router.ts';
+import type { ProviderRentalPolicy } from '../../resources/provider-rental-journal.ts';
 
 /**
  * Every capability the daemon runtime cannot construct for itself: the platform and provider
@@ -37,7 +39,7 @@ export type DaemonRuntimeDeps = Readonly<{
   shutdownProviderRuntimes: () => Promise<readonly PluginCleanupOutcome[]>;
   /**
    * Every provider plugin the composition saw, active or failed. Data only: this server publishes
-   * it in the daemon registration and records each failed entry as a `provider_plugin_failed`
+   * it in the daemon registration and records each failed entry as a plugin failure
    * diagnostic, so log emission stays in this module.
    */
   pluginInventory: readonly PluginInventoryEntry[];
@@ -54,6 +56,7 @@ export type DaemonRuntimeDeps = Readonly<{
   providerRuntimeIds: readonly string[];
   recoverExpiredLease?: ProviderExpiredLeaseRecovery;
   recoverableProviderIds: readonly string[];
+  providerRentalPolicy?: ProviderRentalPolicy;
   /** The runtime gateway every lifecycle and recovery step in this server runs through. */
   deviceRuntimeGateway: RequestRouterDeps['deviceRuntimeGateway'];
   /** The resource-cleanup surface the session teardowns run through. */
@@ -84,6 +87,8 @@ export type DaemonRuntimeDeps = Readonly<{
 export type DaemonRuntimeDepsInput = Readonly<{
   /** The environment and working directory this daemon runs with; nothing below reads the process's. */
   host: HostEnvironment;
+  /** The one installed plugin and validated input that this attachment daemon drives. */
+  hostedAttachment?: HostedPluginAttachment;
   /** The resolved state-dir root; the server resolves daemon paths and passes it down. */
   baseDir: string;
   sessionsDir: string;

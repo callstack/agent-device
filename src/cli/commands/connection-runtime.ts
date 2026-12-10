@@ -1,11 +1,8 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
-import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
-import { resolveRemoteConfigProfile } from '@agent-device/remote/remote-config';
 import {
   buildRemoteConnectionDaemonState,
   buildRemoteConnectionRequestMetadata,
   hashRemoteConfigFile,
-  readRemoteConnectionState,
   sessionLeaseScope,
   writeRemoteConnectionState,
   type RemoteConnectionRequestMetadata,
@@ -17,10 +14,17 @@ import type { SessionRuntimeHints } from '@agent-device/kernel/contracts';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import {
+  admitProviderForRoute,
+  connectionLeaseProvider,
   connectionProviderCapabilities,
-  primeProviderConnection,
+  providerRouteForConnection,
 } from '../connection/provider-policy.ts';
-import { profileToCliFlags } from '../remote-config-flags.ts';
+import {
+  CLOUD_CONNECTION_REASONS,
+  cloudConnectionUnavailable,
+  readCloudConnection,
+  withCloudConnectionOwner,
+} from '../connection/cloud-connection-record.ts';
 import {
   acquireConnectionLease,
   createLeaseLedger,
@@ -35,17 +39,62 @@ import {
   willPrepareRuntime,
 } from './connection-metro-runtime.ts';
 import { acceptsLeaseDeviceSpec, grantedLeaseDevice } from './proxy-lease-device.ts';
+import type { CommandConnection } from '../connection/command-connection.ts';
+
+type ConnectionSelection = {
+  stateDir: string;
+  state: RemoteConnectionState;
+  storedState: RemoteConnectionState | null;
+};
+
+export async function selectRemoteConnectionForCommand(
+  connection: CommandConnection,
+  flags: CliFlags,
+  host: HostEnvironment,
+): Promise<ConnectionSelection> {
+  const { stateDir, storedState, remoteConfigPath, profile } = connection;
+  if (storedState && storedState.remoteConfigPath !== remoteConfigPath) {
+    throw new AppError(
+      'INVALID_ARGS',
+      'A different remote connection is already active for this session. Run connect --force or disconnect before using a different --remote-config.',
+      {
+        session: storedState.session,
+        activeRemoteConfig: storedState.remoteConfigPath,
+        requestedRemoteConfig: remoteConfigPath,
+      },
+    );
+  }
+
+  const provider = connectionLeaseProvider(storedState, profile.leaseProvider);
+  await admitProviderForRoute(
+    provider,
+    providerRouteForConnection({ daemonBaseUrl: flags.daemonBaseUrl, env: host.env }),
+    host.env,
+  );
+  const state = storedState
+    ? { ...storedState, leaseProvider: provider }
+    : createRemoteConnectionStateFromFlags(
+        flags,
+        remoteConfigPath,
+        { ...profile, leaseProvider: provider },
+        host.env,
+      );
+  return { stateDir, state, storedState };
+}
 
 export async function materializeRemoteConnectionForCommand(options: {
   host: HostEnvironment;
   command: string;
   flags: CliFlags;
+  selection: ConnectionSelection;
   client: AgentDeviceClient;
   runtime?: SessionRuntimeHints;
   positionals?: string[];
   batchSteps?: BatchStep[];
   forceRuntimePrepare?: boolean;
   reusedLeaseCheck?: ReusedLeaseCheck;
+  cloudGeneration?: string;
+  hostedLease?: import('./connection-lease-policy.ts').HostedConnectionLease;
 }): Promise<{
   flags: CliFlags;
   runtime?: SessionRuntimeHints;
@@ -55,55 +104,14 @@ export async function materializeRemoteConnectionForCommand(options: {
   admissionCheckedLease?: AdmissionCheckedLease;
 }> {
   const { command, flags, client, host } = options;
-  if (!flags.remoteConfig) {
-    return { flags, runtime: options.runtime };
-  }
-
-  const stateDir = resolveDaemonPaths(flags.stateDir, {
-    cwd: host.cwd,
-    env: host.env,
-  }).baseDir;
-  const remoteConfig = resolveRemoteConfigProfile({
-    configPath: flags.remoteConfig,
-    cwd: host.cwd,
-    env: host.env,
-  });
-  const profileFlags = profileToCliFlags(remoteConfig.profile);
-  const mergedFlags = {
-    ...profileFlags,
-    ...flags,
-    remoteConfig: remoteConfig.resolvedPath,
-  };
+  const { stateDir, state: savedState, storedState } = options.selection;
+  const nextFlags = { ...flags, session: savedState.session };
   // Profile defaults can reach this merge through both inputs; CLI flag validation already ran.
-  if (!acceptsLeaseDeviceSpec(command)) delete mergedFlags.deviceNeeds;
-  const existingState = readRemoteConnectionState({
-    stateDir,
-    session: mergedFlags.session ?? 'default',
-  });
-  if (existingState && existingState.remoteConfigPath !== remoteConfig.resolvedPath) {
-    throw new AppError(
-      'INVALID_ARGS',
-      'A different remote connection is already active for this session. Run connect --force or disconnect before using a different --remote-config.',
-      {
-        session: existingState.session,
-        activeRemoteConfig: existingState.remoteConfigPath,
-        requestedRemoteConfig: remoteConfig.resolvedPath,
-      },
-    );
-  }
-
-  await primeProviderConnection(providerOf(existingState, remoteConfig.profile));
-  const state =
-    existingState ??
-    createRemoteConnectionStateFromFlags(
-      mergedFlags,
-      remoteConfig.resolvedPath,
-      remoteConfig.profile,
-    );
-  const nextFlags = { ...mergedFlags, session: state.session };
+  if (!acceptsLeaseDeviceSpec(command)) delete nextFlags.deviceNeeds;
+  const state = reconcileHostedLease(savedState, nextFlags, options.hostedLease?.id);
   let nextRuntime = selectCompatibleRuntime(state.runtime, nextFlags.platform) ?? options.runtime;
   let nextState = state;
-  let changed = !existingState;
+  let changed = storedState === null;
 
   // Unknown creation evidence permits discard before binding, but only confirmed creation permits
   // rollback after a later failure. A committed session record takes over either lease.
@@ -118,10 +126,12 @@ export async function materializeRemoteConnectionForCommand(options: {
       positionals: options.positionals,
       leaseLedger,
       reusedLeaseCheck: options.reusedLeaseCheck,
-      savedState: existingState ?? undefined,
+      savedState: storedState ? savedState : undefined,
       // Decided before the lease is reused, from what preparation below will read.
       preparesRuntime: (leaseFlags) =>
         willPrepareRuntime({ ...options, flags: leaseFlags, runtime: nextRuntime }),
+      env: host.env,
+      hostedLease: options.hostedLease,
     });
     nextState = acquired.state;
     changed = changed || acquired.changed;
@@ -143,9 +153,12 @@ export async function materializeRemoteConnectionForCommand(options: {
     changed = changed || runtimePreparation.changed;
     await persistMaterializedConnection({
       changed,
+      expected: options.cloudGeneration === undefined ? storedState : undefined,
       stateDir,
       state: nextState,
       leaseLedger,
+      cloudGeneration: options.cloudGeneration,
+      hosted: options.hostedLease !== undefined,
       preparedMetroCleanupOnFailure: runtimePreparation.preparedMetroCleanupOnFailure,
       metroCleanupToStop: runtimePreparation.metroCleanupToStop,
     });
@@ -157,7 +170,7 @@ export async function materializeRemoteConnectionForCommand(options: {
     flags: {
       ...nextFlags,
       session: nextState.session,
-      leaseId: nextState.leaseId,
+      leaseId: nextState.leaseId ?? (command === 'artifacts' ? nextState.endedLeaseId : undefined),
       leaseBackend: nextState.leaseBackend,
       platform: nextState.platform ?? nextFlags.platform,
       target: nextState.target ?? nextFlags.target,
@@ -169,11 +182,29 @@ export async function materializeRemoteConnectionForCommand(options: {
   };
 }
 
+/** The saved lease, kept only when it is the one the hosted generation names now. */
+export function reconcileHostedLease(
+  state: RemoteConnectionState,
+  flags: CliFlags,
+  hostedLeaseId: string | undefined,
+): RemoteConnectionState {
+  if (hostedLeaseId === undefined) return state;
+  flags.leaseId = state.leaseId === hostedLeaseId ? hostedLeaseId : undefined;
+  return {
+    ...state,
+    leaseId: flags.leaseId,
+    endedLeaseId: state.endedLeaseId === hostedLeaseId ? hostedLeaseId : undefined,
+  };
+}
+
 async function persistMaterializedConnection(options: {
   changed: boolean;
+  expected?: RemoteConnectionState | null;
   stateDir: string;
   state: RemoteConnectionState;
   leaseLedger: LeaseLedger;
+  cloudGeneration?: string;
+  hosted: boolean;
   preparedMetroCleanupOnFailure?: RemoteConnectionState['metro'];
   metroCleanupToStop?: RemoteConnectionState['metro'];
 }): Promise<void> {
@@ -182,10 +213,21 @@ async function persistMaterializedConnection(options: {
       // The session record is the durable commit point: the moment it lands, it names the lease and
       // the ledger stops owning it. The active-pointer update that follows is a convenience reader
       // for the default session; its failure leaves the named lease owned by the record, not by us.
-      writeRemoteConnectionState({
-        stateDir: options.stateDir,
-        state: options.state,
-        onSessionRecordCommitted: () => options.leaseLedger.transfer(options.state.leaseId),
+      const location = { stateDir: options.stateDir, session: options.state.session };
+      await withCloudConnectionOwner(location, options.cloudGeneration, () => {
+        if (
+          options.hosted &&
+          options.state.leaseId &&
+          readCloudConnection(location)?.hostedLeaseId !== options.state.leaseId
+        ) {
+          throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+        }
+        writeRemoteConnectionState({
+          stateDir: options.stateDir,
+          state: options.state,
+          expected: options.expected,
+          onSessionRecordCommitted: () => options.leaseLedger.transfer(options.state.leaseId),
+        });
       });
     } catch (error) {
       // The caller's rollback ends any lease the record never came to name.
@@ -196,20 +238,13 @@ async function persistMaterializedConnection(options: {
   await stopMetroCleanup(options.metroCleanupToStop);
 }
 
-// A stored connection names its provider; before one exists, the remote config profile does.
-function providerOf(
-  existingState: Pick<RemoteConnectionState, 'leaseProvider'> | null | undefined,
-  profile: Pick<RemoteConnectionState, 'leaseProvider'>,
-): string | undefined {
-  return existingState?.leaseProvider ?? profile.leaseProvider;
-}
-
 function createRemoteConnectionStateFromFlags(
   flags: CliFlags,
   remoteConfigPath: string,
   profile: Partial<
     Pick<RemoteConnectionState, 'leaseProvider' | 'clientId' | 'deviceKey' | 'runId'>
-  > = {},
+  >,
+  env: NodeJS.ProcessEnv,
 ): RemoteConnectionState {
   const session = flags.session ?? 'default';
   const scope = sessionLeaseScope(
@@ -233,7 +268,7 @@ function createRemoteConnectionStateFromFlags(
   }
   if (
     !flags.daemonBaseUrl &&
-    connectionProviderCapabilities(profile.leaseProvider).requiresRemoteDaemon
+    connectionProviderCapabilities(profile.leaseProvider, env).requiresRemoteDaemon
   ) {
     throw new AppError(
       'INVALID_ARGS',

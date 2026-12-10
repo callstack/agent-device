@@ -278,7 +278,7 @@ test('public package surface change selects the build and the published-package 
   // A public entry is the one surface a consumer resolves by name, so building it is not enough:
   // check:package proves it still imports from an install with no workspace links.
   assert.ok(result.includes('package'));
-  assert.ok(ids(['src/ai-sdk/index.ts']).includes('package'));
+  assert.ok(ids(['src/sdk/plugins.ts']).includes('package'));
 });
 
 test('docs-only change selects no checks and records the docs paths', () => {
@@ -574,5 +574,51 @@ test('every configured scan root selects native duplication regardless of extens
   for (const file of ['.jscpd-native.json', 'native-dupes-baseline.json']) {
     assert.equal(plan([file]).failOpen, true);
     assert.ok(ids([file]).includes('native-dupes-model'), file);
+  }
+});
+
+test('managed engine and loading changes retain every Maestro oracle lane', () => {
+  for (const file of [
+    'packages/maestro/src/plugin.ts',
+    'packages/plugins/src/registry.ts',
+    'packages/plugins/src/replay-backend.ts',
+    'packages/plugins/src/store.ts',
+    'packages/plugins/src/discovery.ts',
+    'packages/plugins/src/validate.ts',
+    'packages/replay-port/src/daemon-port/replay-backend-registry.ts',
+  ]) {
+    const result = plan([file]);
+    assert.equal(result.failOpen, false, file);
+    assert.ok(result.checks.includes('maestro-conformance'), file);
+    assert.ok(result.checks.includes('maestro-differential'), file);
+  }
+});
+
+test('Maestro conformance Vitest inputs retain their registered unit runner', () => {
+  for (const file of [
+    'packages/maestro/test/conformance/conformance-selector-projection.test.ts',
+    'packages/maestro/test/conformance/conformance-selector-projection.ts',
+    'packages/maestro/test/conformance/conformance-normalize.ts',
+  ]) {
+    assert.ok(fs.existsSync(path.join(repoRoot, file)), file);
+    const result = plan([file]);
+    assert.equal(result.failOpen, false, file);
+    assert.ok(result.checks.includes('unit'), `unit must run for ${file}`);
+  }
+});
+
+test('managed engine non-source inputs retain conservative full selection', () => {
+  for (const file of [
+    'packages/maestro/package.json',
+    'build/maestro/tsdown.config.ts',
+    'packages/maestro/test/package-artifact.test.mjs',
+    'packages/replay-port/package.json',
+    'packages/replay-port/test/artifact.test.mjs',
+  ]) {
+    const result = plan([file]);
+    assert.equal(result.failOpen, true, file);
+    assert.ok(result.checks.includes('build'), file);
+    assert.ok(result.checks.includes('typecheck'), file);
+    assert.ok(result.checks.includes('package'), file);
   }
 });

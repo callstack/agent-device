@@ -12,6 +12,12 @@ import { runCliCapture } from './cli-capture.ts';
 import { makeTempWorkspace } from '@agent-device/test-kit';
 import { startPublicDaemonRuntime } from './test-utils/public-daemon-runtime.ts';
 
+vi.mock('@agent-device/plugins/store', async (importOriginal) =>
+  (await import('./test-utils/limrun-plugin-store.ts')).storeWithLimrunInstalled(
+    importOriginal as () => Promise<typeof import('@agent-device/plugins/store')>,
+  ),
+);
+
 const limrunInstances = vi.hoisted(() => ({
   iosCreate: vi.fn(async () => {
     throw new Error('a refused allocation must not create a Limrun instance');
@@ -20,7 +26,13 @@ const limrunInstances = vi.hoisted(() => ({
 
 vi.mock('@limrun/api', () => ({
   default: class MockLimrun {
+    readonly baseURL = 'https://limrun.example.test';
+    readonly _options = {};
     readonly iosInstances = { create: limrunInstances.iosCreate };
+
+    async buildRequest() {
+      return { req: { headers: new Headers({ authorization: 'Bearer fixture-account' }) } };
+    }
   },
 }));
 
@@ -38,6 +50,7 @@ test('leases.allocate refuses an OS version Limrun cannot honour instead of igno
       daemonBaseUrl: daemon.baseUrl,
       daemonAuthToken: daemon.runtime.token,
       daemonTransport: 'http',
+      session: 'agent-a',
     });
     await assert.rejects(
       client.leases.allocate({

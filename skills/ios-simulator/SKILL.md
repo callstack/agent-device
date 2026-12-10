@@ -16,12 +16,12 @@ Treat installation and upgrades as user-owned setup steps. Do not run that comma
 For a normal app-driving task, start immediately. Do not probe first with `--help`, `--version`, `devices`, `appstate`, `snapshot`, or `screenshot`. Target iOS explicitly when opening an app or bundle id:
 
 ```bash
-agent-device open <app-or-bundle-id> --platform ios --foreground
+agent-device open <app-or-bundle-id> --platform ios
 ```
 
 Follow the initial interactive snapshot and corrective error hints. If the shell reports that `agent-device` is unavailable, stop and ask the user to install it or expose their existing installation on `PATH`.
 
-When you finish, if your session booted the simulator, run `agent-device close --shutdown`, unless the user asks to keep it running.
+When you finish, run `agent-device close`. Plain close stops a local simulator your open booted and leaves one that was already running. If the daemon policy denies `device-shutdown`, inspect the warning for the local simulator that stays running. Pass `--shutdown` to explicitly stop a local simulator regardless of boot ownership; a denied explicit stop fails with `UNAUTHORIZED` and `details.reason: DAEMON_POLICY_DENIED`. When the session's first open selected a stopped simulator and something else booted it before that open's own boot step, plain close leaves it running and warns with `boot-owner-unverified` until a later open of the session records that it booted the simulator.
 
 Only when the task is specialized or a command shape is unclear, read the relevant version-matched help topic:
 

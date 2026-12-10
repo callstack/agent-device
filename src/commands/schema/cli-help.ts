@@ -1,7 +1,22 @@
+import {
+  AWS_DEVICE_FARM,
+  BROWSERSTACK,
+  LIMRUN,
+  getProviderPluginDeclaration,
+} from '@agent-device/contracts/provider-plugin-catalog';
+import {
+  getReplayPluginInstallation,
+  getOptionalPlatformPluginDeclaration,
+  MACOS_PLATFORM_PLUGIN_DECLARATION,
+  pluginInstallCommand,
+} from '@agent-device/contracts/plugin-installation';
 import { gestureHelpTopic } from './cli-help-gestures.ts';
 import { selectorsHelpTopic } from './cli-help-selectors.ts';
 import { listCliCommandNames } from '@agent-device/command-registry/catalog';
-import { getReplayBackendDeclaration } from '@agent-device/replay-port/replay-backend-declarations';
+import {
+  getReplayBackendDeclaration,
+  replayPluginInstallHelp,
+} from '@agent-device/replay-port/replay-backend-declarations';
 import { normalizeCliCommandAlias } from '@agent-device/command-registry/cli-command-aliases';
 import { helpBody } from '@agent-device/command-registry/command-text';
 import { getCliCommandSchema, getCommandSchema } from '@agent-device/command-surface';
@@ -21,9 +36,10 @@ import {
 } from './cli-help-workflows.ts';
 import { renderCliHelpOverview } from './cli-help-overview.ts';
 import { foldableHelpTopic } from './cli-help-foldable.ts';
+import { iosSystemUiHelpTopic } from './cli-help-ios-system-ui.ts';
 import { reactNativeHelpTopic } from './cli-help-react-native.ts';
-import { TV_PLUGIN_FLOWS } from './cli-help-tv.ts';
-import { providerPluginHelp } from '../provider-plugin-catalog.ts';
+import { renderTvPluginFlows } from './cli-help-tv.ts';
+import { providerPluginHelp, providerPluginInstallCommand } from '../provider-plugin-catalog.ts';
 
 const CONFIGURATION_LINES = [
   'Default config files: ~/.agent-device/config.json (or <AGENT_DEVICE_HOME>/config.json), ./agent-device.json (project-safe defaults only).',
@@ -51,7 +67,7 @@ const ENVIRONMENT_LINES = [
   },
   {
     label: 'AGENT_DEVICE_CLOUD_BASE_URL',
-    description: 'Bridge/control-plane API origin for cloud auth and /api-keys',
+    description: 'Cloud API origin for CLI sign-in and sessions',
   },
 ] as const;
 
@@ -71,23 +87,31 @@ const HELP_TOPICS = {
     body: 'agent-device help commands',
   },
   ...manualQaHelpTopics,
-  maestro: getReplayBackendDeclaration('maestro').help,
+  maestro: {
+    summary: getReplayPluginInstallation('maestro').summary,
+    body: (coreVersion: string) =>
+      getReplayBackendDeclaration(
+        getReplayPluginInstallation('maestro'),
+        getReplayPluginInstallation('ad'),
+        (installation) => pluginInstallCommand(installation, coreVersion),
+      ).help.body,
+  },
   workflow: {
     summary: 'Normal agent-device bootstrap, exploration, and validation loop',
     body: `agent-device help workflow
 
-Command shapes, refs, selectors, waits, recovery, and platform limits for open -> snapshot -i -> settle -> verify -> close loop.
+Command shapes, refs, selectors, waits, recovery for the open -> snapshot -i -> settle -> verify -> close loop.
 
 Command shape:
-  Command lines only -- no prose, numbering, fences, pipes, or grep/head/tail/jq; raw output carries refs/hints for the next step. Order: subcommand, positionals, flags: agent-device open com.example.app --session checkout --platform android --relaunch
-  Chain confident consecutive steps with &&: press 'label="Search"' --settle && fill 'label="Search"' "query" --settle. Fall back to one command at a time when a step is uncertain (ambiguous match, network-backed result, unseen screen).
+  Command lines only -- no prose, numbering, fences, pipes, or grep/head/tail/jq; raw output carries refs/hints. Order: subcommand, positionals, flags: agent-device open com.example.app --session checkout --platform android --relaunch
+  Chain confident consecutive steps with &&: press 'label="Search"' --settle && fill 'label="Search"' "query" --settle. Fall back to one command at a time when a step is uncertain (ambiguous match, network result, unseen screen).
   Refs look like @e12; use the exact ref from the latest snapshot -i, never a placeholder (@ref, @eN, @Label_Name). Pin with -s<n> (press @e12-s4); every platform rejects a stale pinned ref -- refresh with snapshot -i or use a selector.
   close = agent-device close. App back is back; system back is back --system. Single taps are press/click; gesture tap touches 2 to 5 points at once. type never takes --settle: run type, then diff snapshot to verify. Known flow: batch --steps-file ./steps.json (help batch).
   Gestures: scroll/swipe for lists/flicks; gesture pan|fling|pinch|rotate|transform|tap|drag|path. Shapes and platform quirks: help gestures.
 
 Bootstrap:
-  open --foreground -> snapshot. Selection: explicit --device/--udid/--serial, then session, booted/bootable local, or provider; --platform/--target only filter. Ambiguous/empty fails with bounded retry selectors; no provider fallback.
-  Install arguments are app/package id then artifact path: agent-device install com.example.app ./dist/app.apk --platform android, then open <id> --relaunch for fresh state. Use reinstall only when explicitly requested.
+  open <app|url> returns the snapshot; --no-snapshot skips it. Selection: explicit --device/--udid/--serial, then session, booted/bootable local, or provider; --platform/--target only filter. Ambiguous/empty fails with bounded retry selectors; no provider fallback. An absent optional platform returns details.reason plugin-not-installed with its install command.
+  Install arguments are app/package id then artifact path: agent-device install com.example.app ./dist/app.apk --platform android, then open <id> --relaunch. Use reinstall only when explicitly requested.
   Unknown app id: devices, then apps, then open <discovered-app-id>. Never open artifact paths or invent package ids; ask if lookup misses the target.
   Apple CI: prepare ios-runner after boot/install, before replay/test (help prepare). Remote/cloud: connect -> open -> commands -> close -> disconnect (help remote). Reusable scripts, secret-safe fills, replay repair: help scripting.
 
@@ -95,19 +119,19 @@ Snapshots and refs:
   snapshot reads visible state; snapshot -i gets current interactive refs only -- fast path before interaction. Default text is token-efficient; --raw/--json for full provider tree.
   Legend: @e12 [button] label="Add to cart" enabled hittable -> press @e12. [off-screen below] -> scroll down --until (a hint, not a ref).
   Refs stay valid until you press/click/fill/type/scroll/back/wait-for-async-UI, change app state, or find/diff print refs; open/--relaunch clears the stored snapshot outright.
-  Prefer --settle and its diff when it shows next target; refresh with snapshot -i only when you did not settle, it reported not settled, or output lacks what you need. A known selector/label after a mutation is often enough, since interaction commands refresh state internally.
+  Prefer --settle and its diff when it shows the next target; refresh with snapshot -i only when you did not settle, it reported not settled, or output lacks what you need. A known selector/label after a mutation is often enough, since interaction commands refresh state internally.
   Truncated preview: snapshot -s @e12 (the current concrete ref), not get text. Missing target: scroll <dir> --until <selector>. TV/D-pad focus: help tv.
 
 Selectors:
   id="field-email", label="Allow", role=button label="Search" -- not bare role keys (button="Search"); no CSS selectors/--selector/--text/raw x-y when refs/selectors exist. Full syntax: help selectors.
-  Mutating selector ambiguity: press/click/fill/longpress collapse duplicate accessibility wrappers only when every match is one ancestor-descendant chain resolving to the same actionable node. Matches in distinct subtrees fail with AMBIGUOUS_MATCH and a bounded candidate list; geometry never chooses a winner. Retry one printed candidate ref (pinned to refsGeneration) or narrow the selector with role/id/longer text. Unique-match reads (is except exists/absent, get attrs, find get text/attrs) share that failure shape.
+  Mutating selector ambiguity: press/click/fill/longpress collapse duplicate accessibility wrappers only when every match is one ancestor-descendant chain resolving to the same actionable node. Matches in distinct subtrees fail with AMBIGUOUS_MATCH and a bounded candidate list; geometry never chooses a winner. Retry one printed candidate ref (pinned to refsGeneration) or narrow the selector with role/id/longer text. Unique-match reads (is except exists/absent, get attrs, find get text/attrs) fail the same way.
   hittable: false on a resolved element does not block dispatch (iOS AX flags are unreliable on deep RN trees); press/fill/click and find focus/type return targetHittable: false plus a hint -- verify or re-target, not a failure.
 
 Text entry:
   fill replaces; type appends to an already-focused field: fill 'id="field-email"' "qa@example.com"; type "Handle with care" --delay-ms 80
   fill <target> "" clears the field (replace with nothing); the empty argument must be present -- fill <target> alone is a missing argument.
   For dropped iOS text, retry with --delay-ms before clipboard paste (also Limrun iOS).
-  Keyboard covers the target (tap_keyboard_occludes_target): on iOS, press a visible Hide Keyboard key or app dismissal control. In apps with drag dismissal, use gesture pan. Android: keyboard dismiss. Use keyboard enter to send Return.
+  Keyboard blocks the target (tap_keyboard_occludes_target, including iOS Maestro tapOn): use a visible dismissal control or gesture pan if supported. Android: keyboard dismiss. keyboard enter sends Return.
   iOS paste-prompt limits and Android IME/handwriting capture quirks: help debugging.
 
 Session ordering:
@@ -119,18 +143,18 @@ ${WAIT_FAILURE_CONTRACT}
   wait stable [quietMs] [timeoutMs] (defaults 500/10000) is the fallback for open/relaunch/navigation, or an intentionally-unsettled mutation -- not after a --settle whose diff already shows the change. Ambiguous find: add --first or --last.
 
 Navigation:
-  Pick a coordinate gesture point near the target's center, away from edges/tab bars/nav bars/the home indicator (they trigger system navigation instead); macOS context menus are secondary clicks (help macos). Action sheets/menus/camera screens are normal UI: snapshot -i, press by label/ref, handle permission sheets via UI/alert. If back is ambiguous, prefer a nav/back ref, tab-bar ref, or deep link over repeating it.
+  Pick a coordinate gesture point near the target's center, away from edges/tab bars/nav bars/the home indicator (those trigger system navigation); macOS context menus are secondary clicks (help macos). Action sheets/menus/camera screens are normal UI: snapshot -i, press by label/ref, handle permission sheets via UI/alert. If back is ambiguous, prefer a nav/back ref, tab-bar ref, or deep link over repeating it.
 
 Validation and evidence:
   Nearby mutation diff: diff snapshot -i; with no prior snapshot it initializes the baseline (zero changes) instead of failing.
   Named expectations need the exact text/selector via wait/is/get -- a bare screenshot/snapshot is not verification. Before declaring a task done, confirm the requested end state is actually visible on the current screen, scrolling it into view if needed; get text alone, or stopping one screen early, is not enough.
-  When an action only reveals or reaches a target, verify the exact target named, not just the action. Prefer testIDs/ids/selectors over visible text. Icon/tappable proof: screenshot --overlay-refs; if snapshot is sparse/AX-unavailable, use plain screenshot and coordinates, then retry snapshot -i on another screen.
+  When an action only reveals or reaches a target, verify the exact target, not just the action. Prefer testIDs/ids/selectors over visible text. Icon/tappable proof: screenshot --overlay-refs; if snapshot is sparse/AX-unavailable, use plain screenshot and coordinates, then retry snapshot -i on another screen.
   iOS merged: child ref => press it; else press parent @ref --settle. Names are not selectors.
   Perf/memory/log/network/trace/crash: help debugging. Recording, save-script, batch, replay repair: help scripting.
 
 React Native: help react-native for Metro/Re.Pack reload, DevTools, RN overlays. JS-only change: metro reload, wait text "Home"; open --relaunch for native reset.
 
-Lifecycle facts (trust these instead of probing): open without --relaunch is idempotent-foreground except native macOS app opens (background); --relaunch restarts it. close keeps a healthy iOS runner warm by default; runners/daemons self-idle after 5 minutes; stale leases self-reclaim. open device claims reclaim other worktrees' warm runners; "already owned by another agent-device daemon" = owner outside claim arbitration. Env vars: help physical-device.
+Lifecycle facts (trust these instead of probing): open without --relaunch is idempotent-foreground (native macOS: background); --relaunch restarts it. Plain close can stop its device; rules: help close. iOS can retain warm runners; runners/daemons self-idle after 5 minutes; stale leases self-reclaim. open reclaims other worktrees' warm runners; "already owned by another agent-device daemon" = outside arbitration. Env vars: help physical-device.
 
 Escalate:
   help manual-qa scripted manual QA
@@ -139,9 +163,9 @@ Escalate:
   help debugging logs, network, alerts, traces, text-entry
   help scripting recording, save-script, batch, replay repair
   help gestures multi-touch gesture shapes/quirks
-  help selectors selector keys, quoting, alternatives
+  help selectors syntax and matching
   help tv Android TV, tvOS, Vega VVD remote
-  help react-devtools RN components, props/state/hooks, render profiling
+  help react-devtools RN components, props/state/hooks, profiling
   help react-native RN hazards, Metro/Re.Pack, routing
   help remote remote/cloud config, lease, tunnels
   help macos desktop, frontmost-app, menu bar
@@ -197,7 +221,7 @@ Batch:
     agent-device test ./e2e/maestro --maestro --device udid1,emulator-5554 --shard-all 2
 
 Recording:
-  record start/stop. Default scope is app (needs an active open session); use --scope device/system for whole-screen capture spanning multiple apps/home/settings. --quality medium|high on Android and Apple targets. stop burns touch overlays into the video by default; --hide-touches skips that for the fastest raw recording, and is recommended for gesture-heavy iOS simulator proof videos since overlay timing depends on a stable runner session. record stop --hide-touches skips the overlay for that recording only, so a runner that learns at stop whether it keeps the video draws the overlay only into the ones it keeps. Android adb screenrecord has a 180s limit, so long Android recordings return as multiple MP4 chunks while the daemon stays alive; after a daemon restart, record stop recovers only manifest-owned chunks. record stop is safe to repeat: if its request window ended while the daemon was still exporting, running it again in that session returns the completed recording instead of starting a second one. If a leased remote session ends while a recording runs (lease expiry, release, or close), the daemon finishes it and keeps the video and telemetry downloadable by the tenant for 15 minutes; GET /artifacts lists them with the sessionName.
+  record start/stop. Default scope is app (needs an active open session); use --scope device/system for whole-screen capture spanning multiple apps/home/settings. --quality medium|high on Android and Apple targets. stop burns touch overlays into the video by default; --hide-touches skips that for the fastest raw recording, and is recommended for gesture-heavy iOS simulator proof videos since overlay timing depends on a stable runner session. record stop --hide-touches skips the overlay for that recording only, so a runner that learns at stop whether it keeps the video draws the overlay only into the ones it keeps. Android adb screenrecord has a 180s limit, so long Android recordings return as multiple MP4 chunks while the daemon stays alive; after a daemon restart, record stop recovers only manifest-owned chunks. record stop is safe to repeat: if its request window ended while the daemon was still exporting, running it again in that session returns the completed recording instead of starting a second one. If a leased remote session ends while a recording runs (lease expiry, release, or close), the daemon finishes it and keeps the video and telemetry downloadable for 15 minutes by a request that sends the ended lease id (x-agent-device-lease-id); GET /artifacts lists them with the sessionName.
   record contact-sheet <video.mp4> [--out <sheet.png>] reads an exported MP4 back and writes one PNG holding the frames where the screen visibly changed, each labeled with its elapsed time. It is how you read a recording you cannot play, and it needs no session or device; the frames come out of that file, so the sheet cannot describe a screen the video does not contain. The sample grid is bounded and spread over the whole clip, so it reports coverage, not a review: a flash that opens and closes between two sample times is not in it. Needs a macOS host and an MP4 (a WebM recording is refused).
   Tracing: trace start ./trace.log, trace stop ./trace.log (path is positional, not --path).`,
   },
@@ -206,7 +230,7 @@ Recording:
   tv: {
     summary:
       'Android TV (incl. Fire TV on Fire OS), tvOS, and Vega VVD focus-first remote navigation',
-    body: `agent-device help tv
+    body: (coreVersion: string) => `agent-device help tv
 
 Use this when the target is Android TV (including Fire TV devices on Fire OS over ADB), Apple TV/tvOS, or an Amazon Vega OS TV app running in the Vega Virtual Device (VVD). TV surfaces are focus-first: move focus with remote/D-pad buttons, then activate the focused control.
 
@@ -222,6 +246,7 @@ Vega OS:
   Vega OS is driven through the SDK-matched Vega CLI and VDA, not ADB.
   Initial support is VVD-only. Physical devices that run Vega OS remain unsupported until their discovery, lifecycle, and remote controls have durable hardware evidence.
   Use --platform vega --target tv for the running Vega Virtual Device.
+  ${pluginInstallCommand(getOptionalPlatformPluginDeclaration('vega')!, coreVersion)}
   vega virtual-device start
   agent-device devices --platform vega --target tv
   agent-device open <component-id> --platform vega --target tv --session vega-tv
@@ -437,85 +462,70 @@ Runner and daemon lifecycle (applies to simulators too):
   No runner read launches a session app that is not running: snapshot, wait, is, get, a reading find, and an interaction's leading reads (a gesture's viewport read, the capture that resolves a selector click/fill) answer the retriable APP_NOT_RUNNING instead of bare-launching over a launch SpringBoard still holds behind its deep-link confirmation. Only open, activate, and a command that mutates without a leading read bring a stopped app up.
   On Apple silicon with Xcode 27.x, stable releases can download a matching iOS Simulator runner on the first launch without a local runner cache. The CLI builds locally when the download is unavailable or the exact Xcode and SDK builds differ.
 
-  close keeps a healthy iOS simulator XCTest runner warm by default so the next open on that simulator (same udid in the same simulator set) skips the runner build, unless --shutdown was requested, the session was recording, or its device lease ends on close. A lease allocated with retainOnClose can keep the runner between sessions; releasing or expiring that lease stops its runner unless a session outside the lease has taken over the device. A retained runner auto-stops after an idle window (default 5 minutes); set AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS to override, or 0 to disable idle stopping. Lease release, expiry, and graceful daemon shutdown still clean up runners they own. Only a ready runner with an observed listener is retained; close retires unfinished prewarm recovery. Losing the retained listener stops that generation, and graceful daemon shutdown stops idle retained runners rather than handing them off without supervision.
+  close keeps a healthy iOS simulator XCTest runner warm by default so the next open on that simulator (same udid in the same simulator set) skips the runner build, unless the close stopped the device (this session's open booted it, or --shutdown), the session was recording, or its device lease ends on close. A lease allocated with retainOnClose can keep the runner between sessions; releasing or expiring that lease stops its runner unless a session outside the lease has taken over the device. A retained runner auto-stops after an idle window (default 5 minutes); set AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS to override, or 0 to disable idle stopping. Lease release, expiry, and graceful daemon shutdown still clean up runners they own. Only a ready runner with an observed listener is retained; close retires unfinished prewarm recovery. Losing the retained listener stops that generation, and graceful daemon shutdown stops idle retained runners rather than handing them off without supervision.
   Each AGENT_DEVICE_STATE_DIR runs its own daemon. It self-exits after an idle window (default 5 minutes, matching the runner idle-stop default) once it has no open sessions, no in-flight requests, and no active recording; set AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS to override, or 0 to disable idle reap.
   A client starting a local daemon waits while the daemon process stays alive and keeps publishing startup progress, so an overloaded host makes startup slower, not failed. It stops at a ceiling (default 120 s; set AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS to a positive integer number of milliseconds to override) and names the outcome in error details.reason: startup-listen-denied (the host refused the daemon's loopback listen, as a sandbox does; rerun agent-device with host access), startup-exited (the process ended before registering for another cause), startup-stalled (alive, no startup progress for a fixed 60 s window the ceiling variable does not change), or startup-ceiling (a startup was still live when the ceiling passed — this client's daemon or another client's; the client stops its own launch and never signals another client's live daemon. Only a progressing own launch outlasts the 60 s stall window, so a ceiling set below 60 s also ends a silent own launch this way). details.phases carries the startup phase timings it observed and details.startupTimeoutMs the effective ceiling. Branch on details.reason, never on the message. The variable is read only when a client must start a daemon: a value that is not a positive integer fails with INVALID_ARGS before the daemon spawns, and a client that only attaches to or reuses a running daemon never reads it. A sandbox around the client can also refuse the client's own connect to a daemon that runs outside it, with EPERM or EACCES; that is not a startup outcome and needs no daemon launch. The command then fails with details.reason daemon-connect-denied, naming that errno, the transport, port and daemon it could not reach. A connect refused with another errno is ordinary unreachability and is reported as such. That daemon keeps running: the client replaced, retired and signaled nothing. Rerun agent-device with host access.
   On iOS simulators, open prepares app accessibility and marks the keyboard's first-use sheets (the swipe-typing introduction and the multilingual keyboard tip) as shown before launching an app or URL, so they do not cover the keyboard on the first text entry. If a running app has an empty accessibility tree after an earlier XCTest session, use open <app> --relaunch, then snapshot -i. A preparation failure is logged and does not block launch.
-  A command that needs the shared local daemon starts it for its state dir when none runs (device status and device release --stale never contact one). When the running daemon comes from another version or build, the command replaces it only if the daemon reports no work: no in-flight request, session, repair session, or live lease (a streaming resumable upload and a host human-control hold that names no lease are not counted); otherwise it fails with details.reason daemon-busy and leaves the daemon alone. A daemon that agreed to leave is waited for up to 60 s and never signaled while it drains; one still running then fails with details.reason daemon-drain-timeout unless it answers nothing and is provably a daemon process, which is force-retired. A daemon from a release that predates this check is never replaced and fails with daemon-incompatible. End a busy or older daemon deliberately with agent-device daemon stop --state-dir <path>. Node clients pick daemonLifecycle 'attach' (never starts or replaces a daemon; fails with daemon-not-running or daemon-incompatible) or 'managed' (the default until 0.22), and ensureDaemon() starts or replaces one explicitly.
-  daemon stop --state-dir <path> stops a detached daemon with process signals after verifying its identity; on non-Windows hosts it waits up to 75 s for the daemon to finish its own teardown before it forces the exit, while on Windows the stop signal force-terminates the daemon (mode forced, cleanupConfidence unknown). For a live embedded runtime, stop refuses with details.reason daemon-owner-embedded and a hint naming the host PID. Close that runtime in its host process with the handle returned by startAgentDevice(). Stop refuses live unrecognized ownership with daemon-owner-unrecognized and sends no request or signal. Stop retires an embedded or unrecognized registration when its recorded host lifetime has provably exited. Without --clean, an unreadable daemon.json fails with daemon-record-unreadable. daemon status shows host-owned or owner-not-recognized. Managed clients reuse a matching embedded runtime. Takeover, drain, and timeout recovery refuse a live embedded or unrecognized owner without a signal; a provably exited owner is retired so the state directory stays usable. Detached stop and cleanup use the lifetime and ownership from one registration read. --clean requires proven detached ownership; embedded, unrecognized and unreadable records fail with daemon-clean-not-detached because that cleanup walks the owner's whole process tree.
+  A command that needs the shared local daemon starts it for its state dir when none runs (device status and device release --stale never contact one). When the running daemon comes from another version or build, the command replaces it only if the daemon reports no work: no in-flight request, session, repair session, or live lease (a streaming resumable upload and a host human-control hold that names no lease are not counted); otherwise it fails with details.reason daemon-busy and leaves the daemon alone. A daemon that agreed to leave is waited for up to 60 s and never signaled while it drains; one still running then fails with details.reason daemon-drain-timeout unless it answers nothing and is provably a daemon process, which is force-retired. A daemon from a release that predates this check is never replaced and fails with daemon-incompatible. End a busy or older daemon deliberately with agent-device daemon stop --state-dir <path>. Node clients always attach: they never start, replace or retire a daemon, and fail with daemon-not-running or daemon-incompatible. Use ensureDaemon() to start or replace a detached daemon explicitly.
+  daemon stop --state-dir <path> stops a detached daemon with process signals after verifying its identity. On non-Windows hosts it waits up to 75 s for the daemon to finish its own teardown before it forces the exit. On Windows the stop signal force-terminates the daemon (mode forced, cleanupConfidence unknown). For a live embedded runtime, stop refuses with details.reason daemon-owner-embedded and a hint naming the host PID. Only internal hosts can create an embedded runtime. The CLI cannot stop it while its host is live. Stop refuses live unrecognized ownership with daemon-owner-unrecognized and sends no request or signal. Stop retires an embedded or unrecognized registration when its recorded host lifetime has provably exited. Without --clean, an unreadable daemon.json fails with daemon-record-unreadable. daemon status shows host-owned or owner-not-recognized. Clients attach to a matching embedded runtime. Explicit ensuring refuses to replace a live embedded or unrecognized owner; a provably exited owner can be retired so the state directory stays usable. Detached stop and cleanup use the lifetime and ownership from one registration read. --clean requires proven detached ownership; embedded, unrecognized and unreadable records fail with daemon-clean-not-detached because that cleanup walks the owner's whole process tree.
   A macOS or BSD daemon registered before this release stores a raw lstart rendering, which cannot be compared against this build's start-time token: stop then refuses with details.terminationReason identity-unverified and sends no signal, keeping daemon.json and the lock. Older registrations that store a Linux /proc or Windows start-time token still stop normally; a Linux registration read through the ps fallback (for example with an unreadable boot_id) has the macOS and BSD limits. Stop such a daemon with the same (older) agent-device build that started it, or end it as its owner (SIGTERM to the recorded PID) before running this build against that state dir; deleting the state dir also works once the owner is known dead. On macOS or BSD, do not run an older and a newer build on one host: runner leases and device claims are host-global, so the older build can read a newer start-time token as a reused process, and records that an older build wrote stay unverified until their owner stops the process. That covers the daemon registration, the companion tunnel, runner leases, and other records that store a process start time.
   On a machine shared by several agents, set AGENT_DEVICE_SESSION_IDLE_TIMEOUT_MS to also expire an individual session that has taken a host-global device claim and then received no commands for that long; the claim is released and the next command on that session answers SESSION_NOT_FOUND with details.reason SESSION_IDLE_EXPIRED naming the window and the device. Off by default, because on a shared host "idle" and "thinking" are indistinguishable: only set it where an abandoned claim blocking every other agent is the worse failure. Sessions holding a remote lease or any active capture (recording, logs, audio, performance, or trace) are never expired this way.
   A stale iOS runner lease — its owner process dead, or its AGENT_DEVICE_STATE_DIR deleted — is reclaimed automatically instead of failing with "is already owned by another agent-device daemon". A live owner's runner is also reclaimed when the requesting daemon holds the host-global device claim for that device: claims are exclusive, so holding one proves the runner's owner released the device and merely kept the runner warm. The error remains only for owners outside claim arbitration (a pre-claims build, or daemons pointed at different claim stores).
 
 Device busy and ownership:
   DEVICE_IN_USE has two flavors. "already in use by session X" is this daemon's session table: reuse it with --session X, or run close --session X first. "owned by session X in workspace Y" is the host-global device claim another session — from this daemon or another worktree's daemon — or an in-flight command holds; there may be no session to close, and it is never retriable, so run the error's exact recovery command instead of retrying.
+  On a shared proxy, session list, doctor, wait progress, and busy errors use the same rule. Without tenant isolation, only leased sessions in your scope appear. Send the holder's lease ID to see its name.
   Inspect ownership without any daemon: agent-device device status (add --stale to list the claims it hides: dead, PID-reused, missing-state-directory, and daemon-replaced owners, some of which may still run; agent-device device release --stale settles and releases only owners proven unable to release). Its devices list inspects whether a new session can take each claimed device: acquirable true means no claim blocks it, false names the reason in blockedBy (live-owner, owner-pid-reused, owner-process-still-running, owner-liveness-unknown, claim-record-inconsistent, or a resource such as screen-recording-cleanup-pending that still waits for disposal). owner names the claim's owner when its record decodes: the holder that blocks the device, or, when acquirable, the reclaimable owner open would settle (one whose process exited, or one a newer daemon replaced, which may still be running). It is an inspection, not a promise: status cannot see a reboot and runs no recovery, so open may decide differently, and a daemon's own abandoned claim, which status reports as blocked by that live owner, open through that same daemon may still take. A dead or replaced owner that retains nothing does not block by itself. hiddenStaleClaims counts the claim records this view hides and is not an availability signal, so read acquirable: a hidden owner whose PID was reused or whose state directory is gone, and pending resource cleanup, each still block the device. devices marks rows that are claimed, so pick an unclaimed device instead of contending.
   A live foreign owner is released by closing its session from its own workspace or stopping its daemon: agent-device daemon stop --state-dir <owner state dir> (the error names the state dir). The device itself can settle a claim: when it rebooted after that claim was taken, its app, runner, and accessibility session were destroyed, so open reconciles the owner's resources, takes the claim, and reports the release in warnings. Never recover by hunting PIDs with ps/kill. boot/install/shutdown take the same claims as open and refuse foreign-claimed devices identically; they do not ask the device about its boot.
 
 For iOS SpringBoard, widget, or other system-UI surfaces, read agent-device help ios-system-ui.`,
   },
-  'ios-system-ui': {
-    summary: 'iOS SpringBoard, widget, and system-surface workflow',
-    body: `agent-device help ios-system-ui
-
-Use this when a task needs iOS SpringBoard (home screen), widget add/edit/remove, or other system-UI surfaces instead of the app under test.
-
-This works today by opening SpringBoard as the session app; there is no separate widget/system command. System labels vary by iOS version and locale, so discover them from the current snapshot instead of relying on the literal strings shown below. This workflow is verified on iOS simulator. On a physical iPhone, opening SpringBoard, snapshot -i, and selector presses on visible home-screen icons are verified; the widget add/edit/remove steps are not yet verified on a physical iPhone.
-
-Core loop:
-  1. Reach the app state you want to prepare (for example, arrange the widget/Live Activity data the app should show) with normal app automation, then agent-device open com.apple.springboard --platform ios. From an existing app session, agent-device home first also lands on the home screen, but open com.apple.springboard is what actually binds the session to SpringBoard for selector-driven commands.
-  2. agent-device snapshot -i to read the current localized SpringBoard controls.
-  3. agent-device longpress <x> <y> on an empty area of the home screen to enter edit mode. This is the one deliberate coordinate step; there is no reliable non-coordinate way to trigger it.
-  4. Re-snapshot and use selectors from the fresh tree to drive the Edit menu -> widget gallery -> search -> size picker -> Add Widget, for example:
-    agent-device snapshot -i
-    agent-device press 'label="Add Widget"'
-    agent-device fill 'label="Search"' "Calendar"
-  5. The widget-gallery search-result rows currently fall back to unlabeled nodes (a known capture gap), so tap the result by coordinates read from a screenshot until that is fixed:
-    agent-device screenshot
-    agent-device press <x> <y>
-  6. Continue with the semantic size picker and agent-device press 'label="Add Widget"' to place it.
-  7. To edit or remove an installed widget, longpress it, then re-snapshot and use the fresh context-menu selectors (Edit Widget / Remove Widget).
-  8. Use screenshots for visual assertions, and as the fallback wherever a system surface exposes sparse accessibility, not only in the gallery step.
-  9. Reopen the app bundle under test (agent-device open <app-id> --platform ios) to return to normal app automation; leaving SpringBoard bound does not resume the app session on its own.
-
-Rules:
-  Do not hard-code Edit/Done/Add Widget or other SpringBoard label text into a plan as a fixed assumption; take them from the latest snapshot -i so the plan survives iOS version/locale differences.
-  A real system permission alert can appear mid-flow; it composes with this workflow normally, so handle it with alert wait/accept/dismiss or by pressing the visible label like any other step.
-  Prefer refs/selectors from the fresh snapshot for every step except the two documented coordinate fallbacks (empty-space long-press to enter edit mode, and the gallery search-result tap).
-  This topic covers what already works by opening SpringBoard as the session app. It does not yet cover keeping an app session open while alternating individual commands against SpringBoard, or Live Activity/Dynamic Island semantics; those land separately.`,
-  },
+  'ios-system-ui': iosSystemUiHelpTopic,
   foldable: foldableHelpTopic,
   remote: {
-    summary: 'Direct proxy, cloud profiles, and remote config',
-    body: `agent-device help remote
+    summary: 'Direct proxy, hosted sessions, and remote config',
+    body: (coreVersion: string) => `agent-device help remote
 
 Remote connection providers use the same lifecycle:
   connect -> install/open -> commands -> close -> disconnect
 
 Providers:
-  Cloud: agent-device connect or agent-device connect cloud discovers the agent-device cloud profile.
+  Cloud: agent-device connect cloud --platform ios|android starts a hosted session. Use --needs to require capabilities, --vendor to select a vendor (without --platform, the platform comes from the catalog when exactly one of that vendor's platforms is ios or android), --device and --os to select a configuration, and --max-minutes to request a duration. Use --max-usd <decimal> to cap the session charge. Use --app-url <url> to preload an app from an HTTPS archive on a supported offering. Pick a device with connect cloud list. Filter offers with --platform, --form, --device, --os and --vendor. Config file keys platform and device set filter defaults. The osVersion key works only in a user config file or in a config file selected with --config; a project agent-device.json rejects it. Pass the flags from the book column to connect cloud --session <name>. If those flags omit --platform or --os, pass the platform and OS version shown for the offer. --json prints the machine-readable rows. connect cloud succeeds only when the assigned device answers a fresh read of its text size setting (settings text-size, no value), or an unrecorded snapshot when its provider has no text-size read. It takes the lease of a proxy front first and never launches an app, changes a setting, or installs a runner. The next command uses that device and lease without another wait. One budget of 300 s starts after sign-in and covers the vendor's platform lookup, lock, allocation, lease, check, and publication for every vendor. Progress goes to stderr; --json prints one result with ready: true, readyElapsedMs, timings: [{stage, ms}] for the client stages it ran (auth, lock, cleanup, plugins, create, renewal, attach, lease, probe, commit) in the order each first ran, with a repeated stage added to its first entry, and grantedDevice (model, osVersion) when the granted device is known; --verbose prints the timings too, and the readiness receipt sent to the cloud session API carries the same timings, except that commit is counted only up to the moment the receipt is built; the human output prints the granted device on a Device: line. A failure tries to end the lease and hosted session, reports details.cleanup (run disconnect when it is unconfirmed), and names details.reason and details.stage: connect_timeout, connect_cancelled (exit 130 after Ctrl-C), target_mismatch, probe_unsupported, or probe_invalid_reply. Run the same connect again to retry; on a ready session it checks the same device again and reports the same session. Switching a session name between a direct and a hosted connection needs disconnect first (connection_kind_conflict); --force replaces a hosted connection and ends its old allocation first.
   Remote config: agent-device connect --remote-config ./remote-config.json uses a local profile.
-  Direct proxy: agent-device connect proxy --daemon-base-url <proxy-agent-device-url> stores the shared proxy profile and client identity. Use https, or a loopback http URL such as an ssh -L forward: for other plain http URLs, 0.21.x warns that the token travels in cleartext and 0.22 refuses (reason insecure_credential_transport). To allow plain http, set AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1 in the process that sends the credential: here the client, not the proxy host.
-  BrowserStack: agent-device connect browserstack verifies credentials, the exact device, and a bs:// app reference, then stores a local provider profile. It does not create an App Automate session.
-  AWS Device Farm: agent-device connect aws-device-farm verifies credentials and the exact project, device, and optional app upload, then stores a local provider profile. It does not create a remote access session.
+  Direct proxy: agent-device connect proxy --daemon-base-url <proxy-agent-device-url> stores the shared proxy profile and client identity. Use https or a loopback http URL such as an ssh -L forward. Other plain http URLs fail with insecure_credential_transport unless AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1 is set in the client environment.
+  BrowserStack (plugin, install separately): agent-device connect browserstack verifies credentials, the exact device, and a bs:// app reference, then stores a local provider profile. It does not create an App Automate session.
+  AWS Device Farm (plugin, install separately): install the @agent-device/aws-device-farm plugin, then agent-device connect aws-device-farm verifies credentials and the exact project, device, and optional app upload, then stores a local provider profile. It does not create a remote access session.
   TestMu AI (plugin, install separately): agent-device connect testmu verifies credentials and the exact virtual device (emulator or simulator) or, with --provider-device-type real, real device and OS version, then stores a local provider profile. --provider-app takes an lt:// app reference, an https URL, or a local path: connect looks an lt:// id up among your uploads for that device pool, while URL and local sources are uploaded and validated when open creates the session. It does not create a hub session.
-  Limrun: agent-device connect limrun verifies access to the selected iOS or Android instance service, then stores a local provider profile. It does not create an instance.
+  Limrun (plugin, install separately): agent-device connect limrun verifies access to the selected iOS or Android instance service, then stores a local provider profile. It does not create an instance.
   Revyl (plugin, install separately): agent-device connect revyl verifies credentials against the Revyl backend, then stores a local provider profile with the platform, optional --device model and --provider-os-version, and a required --provider-app https URL: Revyl downloads and installs that build when it starts the device. It does not rent a device.
 
-Plugin installation: the lines below name the plugin each provider needs, and plugin help is available before installation. plugins list --json reports your installed plugins. A missing plugin returns reason plugin-not-installed with its installation command; a selected plugin that cannot supply the provider returns plugin-unavailable instead. After changing plugins, close sessions and stop an existing local daemon with the same --state-dir before the next device command.
-${providerPluginHelp()}
+Plugin installation: the lines below name the plugin each provider needs, and plugin help is available before installation. plugins list --json reports your installed plugins. A missing plugin returns reason plugin-not-installed with its installation command; a selected plugin that cannot supply the provider returns plugin-unavailable instead. A plugin is needed where the device is driven: a command that dispatches to a configured remote daemon is answered by that daemon's own plugins. After changing plugins, close sessions and stop an existing local daemon with the same --state-dir before the next device command.
+${providerPluginHelp(coreVersion)}
 
 After direct-provider connect:
   Read the printed Device, App, Next, and workflow-note lines. They are also available as verification/device/app/liveSession/nextSteps/notes in --json output.
   BrowserStack, AWS Device Farm, and TestMu AI create the hosted session on open. open needs the installed package or bundle identifier, not the app artifact name, ARN, or lt:// id.
   Before provider allocation, apps lists compatible uploaded app assets without creating an instance when the selected provider exposes a catalog. open <exact-asset-name> creates the instance with that asset, resolves its installed app id, and launches it. install remains available when the app comes from a fresh local path or URL.
-  AWS Device Farm cannot install after allocation. If connect reports no attached app, run its printed reconnect command, which includes --session <name> --force, before open.
+  AWS Device Farm cannot install after allocation. If local verification reports no attached app, run the printed reconnect command with --session <name> --force before open.
+  With an AWS Device Farm profile that uses a remote daemon, set awsAppArn in the profile and repeat your original connect invocation with --force before open.
   Do not run devices as a pre-open catalog probe for direct providers; it can allocate the deferred provider session. Limrun is the exception for apps: before allocation it lists uploaded assets for the selected platform.
 
 Device cloud interfaces:
   CLI is the canonical bootstrap path: connect limrun/browserstack/aws-device-farm/testmu/revyl, then use normal open/snapshot/click/close/disconnect commands; artifacts are provider-dependent.
   JavaScript can skip persisted connect state by passing leaseProvider plus provider fields to createAgentDeviceClient or per-command options.
-  MCP exposes operational tools such as open, snapshot, click, close, and artifacts. It does not expose connect/disconnect; run CLI connect first in the same state dir before relying on MCP tools.
+  MCP exposes operational tools such as open, snapshot, click, close, and artifacts. It does not expose connect/disconnect. For direct-provider sessions, run CLI connect first in the same state dir. Use the CLI for sessions started by connect cloud.
+
+Plugin-driven cloud sessions: connect cloud offers the cloud API every installed plugin package that supports hosted attachments. A session that needs a missing, inactive, or incompatible package fails with cloud_plugin_required and names the package; install or update it and retry. Each plugin's docs list its host prerequisites, such as Android SDK Platform-Tools for ADB-based devices. The CLI stores only the scoped session credential, in private session files, and never prints it or the viewer link; --show-viewer opens the link. When that credential expires or is rejected (cloud_attachment_token_rejected), run the same connect again: it renews the credential for the same device. cloud_session_ended means the cloud session ended; run disconnect --session <name>, then connect to book a new one. Name default when you connected without --session.
+
+Cloud session security and recovery:
+  Cloud API URLs require HTTPS or loopback HTTP by default. Set AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1 in the CLI environment to allow a plain HTTP cloud API URL on a protected route.
+  Device endpoints require TLS or loopback for local testing.
+  Authenticate to the hosted API with agent-device auth login or AGENT_DEVICE_CLOUD_API_KEY.
+  After a connect timeout, use the original hosted account or API key. Retry with the same session and allocation options, or run disconnect --session <name> to check and end the pending session. Name default when you connected without --session, because a plain disconnect can target another connection.
+  If the connection record is malformed, unreadable, or unsafe, check the original account with the hosted broker and end any active session before repairing local state.
+  If the hosted broker cannot confirm that disconnect ended the session, the CLI keeps an active connection available. Retry disconnect --session <name> under the owning account, naming default when you connected without --session.
+  A hosted session serves only the identity that booked it: the same cloud API origin, and the same API key or the same CLI login account (a stored login counts even when expired). An API key and a CLI login are different identities, even for one account. Device commands, connection status, disconnect and disconnect --forget refuse a credential of another identity with cloud_connection_credential_mismatch. To clear only a local hosted connection, run disconnect --forget --session <name>; it needs no credential, but with another identity's credential first unset AGENT_DEVICE_CLOUD_API_KEY and run agent-device auth logout, with the same --state-dir. Plain disconnect needs the owning credential. The rental may continue until its deadline.
+  A hosted session behind a proxy front leases its device like connect proxy. connect takes that lease before its readiness check, and later commands use it. disconnect attempts to release the lease after the hosted broker confirms the session ended. If the front is unreachable, the lease ends when its heartbeats stop. After the session deadline, the next session command or disconnect removes the expired session.
 
 Direct proxy flow for a remote Mac/simulator:
   On the Mac with simulator/device access:
@@ -533,7 +543,7 @@ Direct proxy flow for a remote Mac/simulator:
     agent-device close
     agent-device disconnect
 
-Leased sessions: a connection from connect proxy, connect (cloud), another connect provider, or a remote config that sets leaseProvider leases its device for one agent. Every command on it that takes a session, from connect to disconnect, names its session with --session <name>, AGENT_DEVICE_SESSION, or a config session. A command that takes no session, such as auth, daemon, device, plugins, proxy, or web, runs on no connection. It never reads the active connection or leases a device through a remote config. Without a session, a command that takes one fails with INVALID_ARGS, reason REMOTE_SESSION_REQUIRED, before anything is leased, and never falls back to the connection another agent on the machine saved last. Set AGENT_DEVICE_SESSION once per agent or CI job before connect.
+Leased sessions: a connection from connect proxy, connect (cloud), another connect provider, or a remote config that sets leaseProvider leases its device for one agent. Every command on it that takes a session, from connect to disconnect, names its session with --session <name>, AGENT_DEVICE_SESSION, or a config session. A command that takes no session, such as auth, daemon, device, plugins, proxy, or web, runs on no connection. It never reads the active connection or leases a device through a remote config. Without a session, a command that takes one fails with INVALID_ARGS, reason REMOTE_SESSION_REQUIRED, before anything is leased, and never falls back to the connection another agent on the machine saved last. The exception is the hosted cloud session named default: connect cloud without a session books it, and a command without a session then uses it as --session default would. Set AGENT_DEVICE_SESSION once per agent or CI job before connect. Close a live session before you reopen it under a different lease.
 
 Proxy lease by device spec:
   Without --udid or --serial, open, install, reinstall, uninstall, and install-from-source through connect proxy send --platform, --target, and --device on the lease allocate, and the backend in front of the daemon picks the device. On open, install, reinstall, and uninstall, --os <version|range>, --image-tag <tag>, --device-mode <slim|full>, --device-baseline <name>, --device-needs <feature,...>, and --physical add a device spec to that request. install-from-source takes no spec flags. A non-blank osVersion, imageTag, deviceMode or deviceBaseline, a non-empty deviceNeeds list, and physical: true name a spec key, sent as given; the backend validates its value (for example, Android --os is an API level, --device-mode full asks for an unslimmed iOS simulator, and --device-baseline names a saved device state the backend restores; it is unrelated to diff screenshot --baseline <path>). A blank string, an empty deviceNeeds list, and physical: false name nothing, from the CLI, the SDK, or MCP. A value of another type fails with INVALID_ARGS, reason device-spec-invalid. connect proxy stores the spec keys it names as defaults like --platform and --device.
@@ -555,13 +565,13 @@ Human takeover of a leased remote device:
 
 Cloud profile flow:
   export AGENT_DEVICE_SESSION=checkout-ios
-  agent-device connect
+  agent-device connect cloud --platform ios
   agent-device open com.example.app
   agent-device snapshot
   agent-device disconnect
 
 TestMu AI virtual-device flow (emulators and simulators):
-  agent-device plugins add @agent-device/testmu
+  ${pluginInstallCommand(getProviderPluginDeclaration('testmu')!, coreVersion)}
   export LT_USERNAME=... LT_ACCESS_KEY=... AGENT_DEVICE_SESSION=checkout-ios
   agent-device connect testmu --platform ios --device "iPhone 16" --provider-os-version 18.0 --provider-app lt://APP-id
   agent-device open com.example.app
@@ -574,8 +584,12 @@ TestMu AI real-device flow:
   agent-device connect testmu --provider-device-type real --platform ios --device "iPhone 16" --provider-os-version 18 --provider-app ./MyApp.ipa --session checkout-real
   Real iOS devices are listed by major OS version (18, not 18.0) and install a signed .ipa. Real and virtual devices have separate upload APIs, so pass an lt:// id uploaded for the pool you connect to.
 
-${TV_PLUGIN_FLOWS}
+${renderTvPluginFlows(
+  pluginInstallCommand(getProviderPluginDeclaration('webos')!, coreVersion),
+  pluginInstallCommand(getProviderPluginDeclaration('tizen')!, coreVersion),
+)}
 BrowserStack hosted-device flow:
+  ${providerPluginInstallCommand(BROWSERSTACK, coreVersion)}
   export BROWSERSTACK_USERNAME=... BROWSERSTACK_ACCESS_KEY=... AGENT_DEVICE_SESSION=checkout-android
   agent-device connect browserstack --platform android --device "Google Pixel 8" --provider-os-version 14.0 --provider-app bs://app-id
   agent-device open com.example.app
@@ -585,6 +599,7 @@ BrowserStack hosted-device flow:
   agent-device disconnect
 
 AWS Device Farm hosted-device flow:
+  ${providerPluginInstallCommand(AWS_DEVICE_FARM, coreVersion)}
   export AWS_REGION=us-west-2 AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_SESSION_TOKEN=... AGENT_DEVICE_SESSION=checkout-android
   agent-device connect aws-device-farm --platform android --aws-project-arn <arn> --aws-device-arn <arn> --aws-app-arn <arn>
   agent-device open com.example.app
@@ -595,6 +610,7 @@ AWS Device Farm hosted-device flow:
   AWS Device Farm currently supports Android and iOS WebDriver sessions only; Vega OS and Vega Fire TV ARNs are not routed.
 
 Limrun direct-device flow:
+  ${providerPluginInstallCommand(LIMRUN, coreVersion)}
   export LIMRUN_API_KEY=... AGENT_DEVICE_SESSION=checkout-android
   agent-device connect limrun --platform android
 
@@ -610,7 +626,7 @@ Limrun direct-device flow:
   agent-device disconnect
 
 Revyl cloud-device flow (plugin, install separately):
-  agent-device plugins add @agent-device/revyl
+  ${pluginInstallCommand(getProviderPluginDeclaration('revyl')!, coreVersion)}
   export REVYL_API_KEY=... AGENT_DEVICE_SESSION=checkout-ios
   agent-device connect revyl --platform ios --provider-app https://downloads.example.test/app.zip
   agent-device open com.example.app
@@ -632,26 +648,29 @@ Script flow, per-command config:
 
 Rules:
   connect and disconnect are top-level commands. Do not write agent-device remote connect or agent-device remote disconnect.
-  Use connect without --remote-config when the cloud control plane owns the connection profile.
+  Name your cloud session with --session or AGENT_DEVICE_SESSION on every command. Run disconnect to end it. Use the cloud API key from connect for disconnect as well.
+  Disconnect checks for pending rentals without starting a new one. Disconnect can interrupt commands still running on that session.
+  Set AGENT_DEVICE_CLOUD_BASE_URL to the cloud session API URL when using a custom endpoint.
   Prefer connect --remote-config over --daemon-base-url, --tenant, --run-id, and --lease-id when using a local profile.
   Use agent-device proxy for direct tunnel access to a Mac you control. Expose the proxy through cloudflared/ngrok, configure --public-origin with the public tunnel origin, then run agent-device connect proxy with the tunnel URL and printed token before normal commands.
   Use Limrun, BrowserStack, AWS Device Farm, TestMu AI, and Revyl through local provider profiles; they do not accept a remote agent-device daemon URL.
   Device cloud credentials must be available before the command starts. Limrun uses LIMRUN_API_KEY, or the LIM_*_INSTANCE_* variables for an existing instance. BrowserStack uses BROWSERSTACK_USERNAME and BROWSERSTACK_ACCESS_KEY. TestMu AI uses LT_USERNAME and LT_ACCESS_KEY. Revyl uses REVYL_API_KEY, with REVYL_API_URL to point at another Revyl backend. AWS Device Farm uses the AWS CLI credential chain, including CI-provided AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY/AWS_SESSION_TOKEN, AWS profiles, or web identity role variables.
   A local daemon keeps the Limrun, BrowserStack, TestMu AI, and Revyl credentials it started with. When the shell holds different ones, the first command that allocates a lease refuses with reason provider-credentials-changed; run agent-device daemon stop with the same --state-dir, then rerun the command. A shell that sets none of them uses the daemon's. A daemon with an HTTP auth hook serves remote callers and does not compare.
-  A lease for a provider the daemon has no runtime for refuses with UNSUPPORTED_OPERATION, reason provider-not-registered, and lists the registered providers, plus the plugins that failed to register as failedPlugins; no lease is recorded. Restart the daemon with the provider configured. Provider-less leases, proxy, and cloud need no provider runtime.
+  A lease for a dormant provider returns the plugin's reason and credential hint. A lease for an absent provider or a provider that failed to register refuses with UNSUPPORTED_OPERATION, reason provider-not-registered, and lists the registered providers, plus the plugins that failed to register as failedPlugins; no lease is recorded. For an absent managed provider, the error includes its package and install command. Install the package on the daemon host and restart the daemon. Provider-less leases, proxy, and cloud need no provider runtime.
   Direct-provider connect performs read-only provider calls and saves active connection state only after verification succeeds. It never creates a device, instance, App Automate session, or AWS remote access session.
-  connect without --session always creates a fresh remote session and prints that session in its next-step commands. Concurrent callers must pass the returned --session on every command; the ambient active connection is only a single-workflow convenience.
-  To replace an existing connection, pass its returned session explicitly with --session <name> --force. --force without --session creates another fresh session and does not release or overwrite an unrelated active connection.
+  Provider connect requires --session or AGENT_DEVICE_SESSION. Concurrent callers must name their own session on every command.
+  To replace a hosted connection, pass --session <name> --force with the existing session name.
   Prefer short-lived AWS role credentials in CI. Generated connection profiles store app/device selectors and ARNs, not Limrun API keys or instance tokens, BrowserStack or TestMu AI access keys, or AWS credentials.
   Limrun Android supports direct ADB port reverse for local Metro. Limrun iOS requires a public Metro URL because it cannot reach local host ports directly.
   After closing a device cloud session, run agent-device artifacts --json to retrieve provider video/log/dashboard URLs when the provider has made them available.
   connect proxy stores the connection profile and client identity. Proxy device leases are acquired on open and expire after five minutes without commands; when a lease expires or is released, the daemon ends the session opened under it and frees its device; devices may inspect proxy inventory without allocating.
   Multiple agents can share one proxy when each uses connect proxy, open, commands, close, and disconnect.
-  disconnect releases local connection state; close releases the active session and device lease.
+  Use disconnect to end a hosted session. For direct proxy connections, close also releases the device lease.
   A busy direct-proxy device error means another agent owns the device until it closes or its inactivity lease expires.
   Keep the proxy token secret. Anyone with the token can control the proxied daemon.
+  The token authenticates the host, not each client. A leased session accepts only requests that send its lease id, which open saves in the connect proxy connection; a raw --tenant/--session request fails with UNAUTHORIZED, reason LEASE_SESSION_MISMATCH.
   A daemon with AGENT_DEVICE_HTTP_AUTH_HOOK configured treats HTTP requests as remote: host-path install sources are rejected, as are install and reinstall binary paths, push payload files, and xctrace template files; uploaded artifacts remain supported, inline push JSON remains supported, and Maestro runScript, evalScript, and JavaScript conditions are rejected. No-hook local HTTP and socket flows retain their local behavior.
-  A daemon started with AGENT_DEVICE_DAEMON_POLICY=<policy.json> enforces that policy for every request, including batch steps and replay actions: it can limit which devices are visible and bindable, allow or deny commands (Maestro flows reach the daemon as the runtime command), and deny device-shutdown. A denial is UNAUTHORIZED with details.reason DAEMON_POLICY_DENIED; do not retry it. Use an allowed command or device, or ask the daemon operator to change the policy; a denied capability such as device-shutdown has no allowed alternative.
+  A daemon started with AGENT_DEVICE_DAEMON_POLICY=<policy.json> enforces that policy for every request, including batch steps and replay actions: it can limit which devices are visible and bindable, allow or deny commands (Maestro flows reach the daemon as the runtime command), and deny device-shutdown. A denial is UNAUTHORIZED with details.reason DAEMON_POLICY_DENIED; do not retry it. Use an allowed command or device, or ask the daemon operator to change the policy; a denied capability such as device-shutdown has no allowed alternative. A plain close skips the denied implicit stop of a local simulator or emulator this session's open booted, succeeds, and reports the kept local device in warnings. Explicit close --shutdown fails with UNAUTHORIZED and details.reason DAEMON_POLICY_DENIED.
   If local/proxy iOS reports that the runner is already owned by another agent-device daemon after lease admission, retry after the owning session closes or after lease expiry. If the conflict repeats, clean stale daemon state on the machine with simulator access.
   Do not use --config as a remote profile flag. --config loads CLI defaults; --remote-config selects remote daemon/profile settings.
   For self-contained scripts, pass the same --remote-config to every operational command, including disconnect; a preceding connect is optional but not required.
@@ -662,9 +681,9 @@ Rules:
   },
   macos: {
     summary: 'macOS desktop, frontmost-app, and menu bar surfaces',
-    body: `agent-device help macos
+    body: (coreVersion: string) => `agent-device help macos
 
-Use macOS only when the task targets desktop apps, desktop surfaces, or menu bar extras.
+Use macOS only when the task targets desktop apps, desktop surfaces, or menu bar extras. Install the macOS plugin with ${pluginInstallCommand(MACOS_PLATFORM_PLUGIN_DECLARATION, coreVersion)}.
 
 Open and inspect:
   agent-device open TextEdit --platform macos
@@ -698,7 +717,7 @@ Rules:
   },
   web: {
     summary: 'Minimal browser workflow with the managed web backend',
-    body: `agent-device help web
+    body: (coreVersion: string) => `agent-device help web
 
 Use --platform web only for the minimal browser command loop exposed through agent-device.
 
@@ -706,6 +725,7 @@ Dependency:
   Browser mechanics come from a managed, pinned agent-browser backend. agent-device owns command/session/replay integration, selectors/refs at the command surface, and artifact routing; agent-browser owns browser launch, page control, screenshots, and browser-specific behavior.
   Use --platform web when a browser step belongs inside an agent-device session, replay, batch, MCP, or typed-client flow. Use agent-browser directly for standalone web automation.
   Before first use, set up and verify the managed backend:
+    ${pluginInstallCommand(getOptionalPlatformPluginDeclaration('web')!, coreVersion)}
     agent-device web setup
     agent-device web doctor
   Web automation requires Node 24+.
@@ -716,6 +736,7 @@ Planning rule:
 
 First-slice loop:
   Audio probe start uses duration seconds first, then bucket milliseconds.
+  ${pluginInstallCommand(getOptionalPlatformPluginDeclaration('web')!, coreVersion)}
   agent-device web setup
   agent-device web doctor
   agent-device open https://example.com --platform web
@@ -751,7 +772,10 @@ Rules:
   Keep browser plans session-scoped: open a URL, inspect refs, act on refs/selectors, verify with wait/get/is/snapshot, capture screenshot only when visual evidence is needed, then close. Each --session name is its own browser (cookies and storage) and its own device (agent-browser-chrome:session:p_<name>, or t_<tenant hash>_<name> under tenant isolation so tenants never share a browser): web sessions with different names run in parallel, and the same name in the same tenant conflicts while different tenants may reuse a name. Without --session under local workspace scoping, each workspace uses its own browser and device (agent-browser-chrome:session:w_<workspace scope>); different workspaces can run in parallel, while the same workspace conflicts across daemons sharing a claims directory. A request without a workspace scope (no cwd) uses the default session's browser and device (p_default, or t_<tenant hash>_default under tenant isolation). A name matches case-insensitively and must be 1 to 30 characters of letters, digits, "_" and "-" (1 to 17 under tenant isolation); anything else, including surrounding whitespace or an empty --session "", is refused with web_session_name_invalid.`,
   },
   ...qaReportHelpTopics,
-} as const satisfies Record<string, { summary: string; body: string }>;
+} as const satisfies Record<
+  string,
+  { summary: string; body: string | ((coreVersion: string) => string) }
+>;
 
 function formatCommandListArg(commandName: string, schema: CommandSchema, arg: string): string {
   const optional = arg.endsWith('?');
@@ -838,11 +862,7 @@ function renderFlagSection(title: string, definitions: FlagDefinition[]): string
   );
 }
 
-// Cap the alignment column so one long outlier label (for example a
-// combined tv-remote usage string) does not force padding whitespace onto
-// every other row. Rows whose label exceeds the cap fall back to a plain
-// two-space gap; they still read fine and every regex in the test suite
-// only requires \s{2,}, never an exact column width.
+// Cap padding from long labels. Outliers use a two-space gap.
 const ALIGN_CAP = 26;
 
 function renderAlignedSection(
@@ -889,6 +909,15 @@ export function buildCommandUsageText(commandName: string): string | null {
   const usage = buildCommandUsage(commandName, schema);
   const commandFlags = commandHelpFlags(schema);
   const sections: string[] = [];
+  if (commandName === 'replay' || commandName === 'test') {
+    const coreVersion = readVersion();
+    const installCommand = (installation: ReturnType<typeof getReplayPluginInstallation>) =>
+      pluginInstallCommand(installation, coreVersion);
+    const native = getReplayPluginInstallation('ad');
+    sections.push(replayPluginInstallHelp(native, installCommand));
+    sections.push(getReplayBackendDeclaration(native, native, installCommand).help.body);
+    sections.push(replayPluginInstallHelp(getReplayPluginInstallation('maestro'), installCommand));
+  }
   if (commandName === 'connect') {
     sections.push(`Optional provider plugins:\n${providerPluginHelp()}`);
   }
@@ -897,7 +926,6 @@ export function buildCommandUsageText(commandName: string): string | null {
   }
   const flagsSections = sections.length > 0 ? `\n\n${sections.join('\n\n')}` : '';
 
-  // One synopsis, not two: the header used to repeat the Usage block verbatim.
   return `Usage:
   agent-device ${usage}
 
@@ -928,11 +956,13 @@ export function helpTopicIds(): string[] {
 function buildHelpTopicUsageText(topicName: string): string | null {
   const topic = HELP_TOPICS[topicName as keyof typeof HELP_TOPICS];
   if (!topic) return null;
-  const body = topicName === 'commands' ? renderFullCommandReferenceText() : topic.body;
+  const coreVersion = readVersion();
+  const topicBody = typeof topic.body === 'function' ? topic.body(coreVersion) : topic.body;
+  const body = topicName === 'commands' ? renderFullCommandReferenceText() : topicBody;
   const related = RELATED_HELP_LINES.filter((entry) => entry.topic !== topicName)
     .map((entry) => `  ${entry.line}\n`)
     .join('');
-  return `${withVersionHeader(topicName, body)}
+  return `${withVersionHeader(topicName, body, coreVersion)}
 
 Related:
 ${related}`;
@@ -944,12 +974,9 @@ const RELATED_HELP_LINES = [
   { topic: 'workflow', line: 'agent-device help workflow    full automation reference' },
 ] as const;
 
-// Every topic body's first line is authored as `agent-device help <topicId>`. Swapping in the
-// installed version here (instead of hand-editing every topic string) gives the skill router a
-// single, reliable header to read the CLI version from without a separate --version call: a
-// missing/old header on `help workflow` means an old CLI that predates this format.
-function withVersionHeader(topicId: string, body: string): string {
+// Insert the installed version so the skill router can read it from the topic header.
+function withVersionHeader(topicId: string, body: string, coreVersion: string): string {
   const legacyHeader = `agent-device help ${topicId}`;
   if (!body.startsWith(legacyHeader)) return body;
-  return `agent-device ${readVersion()} — ${topicId}${body.slice(legacyHeader.length)}`;
+  return `agent-device ${coreVersion} — ${topicId}${body.slice(legacyHeader.length)}`;
 }

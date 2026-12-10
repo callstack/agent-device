@@ -175,6 +175,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
     daemon: {
       route: 'lease',
       refFrameEffect: 'preserve',
+      ignoresSessionLease: true,
       ...ADMISSION_AND_LOCK_EXEMPT,
     },
     timeoutPolicy: LEASE_ALLOCATE_TIMEOUT_POLICY,
@@ -192,6 +193,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
     daemon: {
       route: 'lease',
       refFrameEffect: 'preserve',
+      ignoresSessionLease: true,
       ...ADMISSION_AND_LOCK_EXEMPT,
       appLease: 'allowed',
     },
@@ -210,6 +212,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
     daemon: {
       route: 'lease',
       refFrameEffect: 'preserve',
+      ignoresSessionLease: true,
       ...ADMISSION_AND_LOCK_EXEMPT,
       appLease: 'allowed',
     },
@@ -229,6 +232,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
     daemon: {
       route: 'lease',
       refFrameEffect: 'preserve',
+      detachedFromSessionDevice: () => true,
       ...ADMISSION_AND_LOCK_EXEMPT,
     },
     timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
@@ -252,6 +256,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
     daemon: {
       route: 'session',
       refFrameEffect: 'preserve',
+      ignoresSessionLease: true,
       sessionKind: 'inventory',
       ...REQUEST_EXECUTION_EXEMPT,
     },
@@ -292,6 +297,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
     daemon: {
       route: 'session',
       refFrameEffect: 'preserve',
+      ignoresSessionLease: true,
       sessionKind: 'inventory',
       lockPolicySelectorOverride: true,
       ...REQUEST_EXECUTION_EXEMPT,
@@ -344,6 +350,7 @@ export const RAW_COMMAND_DESCRIPTORS = [
       sessionKind: 'inventory',
       lockPolicySelectorOverride: true,
       allowSessionlessDefaultDevice: allowAnyDeviceSessionless,
+      detachedFromSessionDevice: (req) => req.flags?.remote === true,
       ...REQUEST_EXECUTION_EXEMPT,
     },
     timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
@@ -448,7 +455,12 @@ export const RAW_COMMAND_DESCRIPTORS = [
     frameworkTier: 'loop',
     recordsSessionAction: true,
     recordingEffect: 'observes-app',
-    daemon: { route: 'snapshot', refFrameEffect: 'preserve', appLease: 'allowed' },
+    daemon: {
+      route: 'snapshot',
+      refFrameEffect: 'preserve',
+      appLease: 'allowed',
+      sessionObservation: (req) => req.flags?.snapshotObserveOnly === true,
+    },
     // First Apple snapshot on a device can sit behind runner startup; --timeout
     // widens the envelope, and a timeout must not tear down the daemon.
     timeoutPolicy: { ...PRESERVE_DAEMON_TIMEOUT_POLICY, budget: { source: 'flag' } },

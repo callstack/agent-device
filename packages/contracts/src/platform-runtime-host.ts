@@ -32,6 +32,15 @@ export type ManagedProcessIdentity = Readonly<{
 export type ManagedProcessOwnership = 'missing' | 'owned-alive' | 'ownership-lost';
 
 /**
+ * Whether a durable process record still names the live process it recorded, as the process that owns
+ * process reads answers. {@link ManagedProcessOwnership} asks a caller's own marker for a process it
+ * started; this asks a record an earlier run wrote. A process the host's table did not list stays
+ * `unobserved` rather than becoming proof it exited, so a caller never acts on a process-tool read
+ * that simply failed.
+ */
+export type RecordedProcessLiveness = 'alive' | 'not-alive' | 'unobserved';
+
+/**
  * A daemon-owned process identity that may outlive the request which spawned
  * it. The purpose is bounded recovery metadata, not a command selector.
  */
@@ -54,6 +63,26 @@ export type OwnedProcessRecordWriter = Readonly<{
 export type HostCommandRunner = Readonly<{
   which(executable: string): Promise<string | undefined>;
   run(request: HostCommandRequest, signal?: AbortSignal): Promise<HostCommandResult>;
+}>;
+
+/**
+ * How a process the host started detached ended: a start failure, a non-zero exit, or a signal.
+ * Declared once here rather than by its shape in each contract that reports one, because a host that
+ * starts a detached process, a family that launches through that host, and the host's own exec module
+ * all answer the same question. It names `signal` as a `string` rather than as Node's `Signals`, so a
+ * consumer that writes a plugin reads this declaration without Node's own type packages.
+ */
+export type DetachedCommandExit = Readonly<{
+  pid: number;
+  exitCode?: number;
+  signal?: string;
+  error?: string;
+}>;
+
+/** What the host answered a detached launch: the process it started and how that process ended. */
+export type DetachedCommandLaunch = Readonly<{
+  pid: number;
+  exited: Promise<DetachedCommandExit>;
 }>;
 
 export type AppleXcrunTool = 'simctl' | 'devicectl' | 'xctrace';
@@ -185,8 +214,10 @@ export type DeviceInventoryHost = Readonly<{
 export type DeviceInventoryHostByFamily = Readonly<{
   apple: Pick<DeviceInventoryHost, 'appleTools' | 'files' | 'hostName' | 'hostOs' | 'observations'>;
   android: Pick<DeviceInventoryHost, 'commands' | 'files' | 'homeDirectory' | 'toolchains'>;
-  harmonyos: Pick<DeviceInventoryHost, 'commands' | 'files' | 'toolchains'>;
-  vega: Pick<DeviceInventoryHost, 'commands' | 'files' | 'homeDirectory'>;
+  /** The HarmonyOS plugin carries its own host, so its inventory asks the core for nothing. */
+  harmonyos: never;
+  /** The Vega plugin carries its own host, so its inventory asks the core for nothing. */
+  vega: never;
   linux: Pick<DeviceInventoryHost, 'hostName' | 'hostOs'>;
   web: never;
 }>;

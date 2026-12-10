@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AppError } from '@agent-device/kernel/errors';
-import { expandUserHomePath, resolveUserPath } from '@agent-device/host-kit/file';
+import { expandUserHomePath, resolveUserPath } from '@agent-device/host-kit/path-resolution';
 import { isMaestroYamlPath, maestroBackendRequiredMessage } from '@agent-device/ad-script';
 
-const GLOB_PATTERN_SYNTAX = /[*?[\]{}]|[!+@]\([^/\\)]*\)/;
+const GLOB_WILDCARDS = new Set(['*', '?', '[', ']', '{', '}']);
+const EXTGLOB_OPENERS = new Set(['!', '+', '@']);
 type ReplayInputSource = 'directory' | 'file' | 'glob';
 
 /**
@@ -126,8 +127,23 @@ function uniqueNormalizedPaths(paths: string[]): string[] {
   return [...new Set(paths.map((entry) => path.normalize(entry)))];
 }
 
+/**
+ * A wildcard anywhere, or an extended-glob group `!(…)`, `+(…)` or `@(…)` closed before the next path
+ * separator. One pass: a `)` closes the latest opener seen since the last separator.
+ */
 function looksLikeGlob(value: string): boolean {
-  return GLOB_PATTERN_SYNTAX.test(value);
+  let openGroup = false;
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value[index]!;
+    if (GLOB_WILDCARDS.has(char)) return true;
+    if (char === '/' || char === '\\') openGroup = false;
+    else if (char === ')' && openGroup) return true;
+    else if (EXTGLOB_OPENERS.has(char) && value[index + 1] === '(') {
+      openGroup = true;
+      index += 1;
+    }
+  }
+  return false;
 }
 
 function isExistingFile(filePath: string): boolean {

@@ -16,6 +16,8 @@ export type OptionSpec = {
 };
 
 const CONFIG_EXCLUDED_FLAG_KEYS = new Set<FlagKey>([
+  'live',
+  'form',
   'config',
   'remoteConfig',
   'help',
@@ -26,6 +28,8 @@ const CONFIG_EXCLUDED_FLAG_KEYS = new Set<FlagKey>([
 ]);
 
 const ENV_EXCLUDED_FLAG_KEYS = new Set<FlagKey>([
+  'live',
+  'form',
   'appsFilter',
   'iosSimulatorDeviceSet',
   'textStdin',

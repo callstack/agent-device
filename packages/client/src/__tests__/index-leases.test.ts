@@ -1,4 +1,3 @@
-import { AppError } from '@agent-device/kernel/errors';
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { createAgentDeviceClient } from '../index.ts';
@@ -157,8 +156,7 @@ test.each([
         platform: 'ios',
         deviceNeeds: ['photos'],
       }),
-      (error: unknown) =>
-        error instanceof AppError &&
+      (error: { details?: Record<string, unknown> }) =>
         error.details?.reason === reason &&
         (released ? error.details.released === true : error.details.released === undefined),
     );
@@ -180,8 +178,8 @@ test('SDK lease allocation rejects a sparse feature list before transport', asyn
       runId: 'proxy-run',
       deviceNeeds: new Array<string>(1),
     }),
-    (error: unknown) =>
-      error instanceof AppError && error.details?.reason === 'device-spec-invalid',
+    (error: { details?: Record<string, unknown> }) =>
+      error.details?.reason === 'device-spec-invalid',
   );
   assert.equal(setup.calls.length, 0);
 });
@@ -193,13 +191,10 @@ test('ordinary SDK app commands refuse deviceNeeds before transport', async () =
   const client = createAgentDeviceClient(setup.config, { transport: setup.transport });
   const input = { app: 'MyApp', appPath: 'MyApp.app', deviceNeeds: ['photos'] };
   for (const command of ['open', 'install', 'reinstall', 'uninstall'] as const) {
-    await assert.rejects(
-      client.apps[command](input),
-      (error: unknown) =>
-        error instanceof AppError &&
-        error.code === 'INVALID_ARGS' &&
-        /during lease allocation/.test(error.message),
-    );
+    await assert.rejects(client.apps[command](input), {
+      code: 'INVALID_ARGS',
+      message: /during lease allocation/,
+    });
   }
   assert.equal(setup.calls.length, 0);
 });

@@ -25,7 +25,7 @@ vi.mock('@agent-device/react-native', async (importOriginal) => ({
 }));
 
 import { parseArgs } from '../../parser/args.ts';
-import { materializeRemoteConnectionForCommand } from '../connection-runtime.ts';
+import { materializeRemoteConnectionForCommand } from '../../../__tests__/test-utils/materialize-connection.ts';
 import {
   readActiveConnectionState,
   readRemoteConnectionState,

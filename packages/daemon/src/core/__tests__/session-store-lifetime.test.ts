@@ -1,5 +1,8 @@
+import { clearRequestCanceled, markRequestCanceled } from '@agent-device/host-kit/request';
+import { SessionCoordinator } from '../session-store.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { DAEMON_LIFECYCLE_REASONS } from '@agent-device/daemon-contracts/daemon-resolution';
@@ -78,10 +81,59 @@ test('address reuse with the same record still starts a different lifetime', () 
   assert.equal(store.getRuntimeHints(ADDRESS), undefined);
 });
 
+test('retirement removes empty session directories and preserves artifacts', () => {
+  const store = makeSessionStore();
+  const empty = store.publish(ADDRESS, makeSession('default'));
+  const directory = store.ensureSessionDir(ADDRESS);
+  assert.equal(store.retire(empty), true);
+  assert.equal(fs.existsSync(directory), false);
+  assert.equal(fs.existsSync(path.dirname(directory)), false);
+
+  const successor = store.publish(ADDRESS, makeSession('default'));
+  store.ensureSessionDir(ADDRESS);
+  assert.equal(store.retire(empty), false);
+  assert.equal(fs.existsSync(directory), true);
+  const logPath = store.resolveAppLogPath(ADDRESS);
+  fs.writeFileSync(logPath, 'retained log');
+  assert.equal(store.retire(successor), true);
+  assert.equal(fs.readFileSync(logPath, 'utf8'), 'retained log');
+});
+
+test.each(['callback exit', 'cancellation'])('session authority revokes on %s', (reason) => {
+  const store = makeSessionStore();
+  const sessions = new SessionCoordinator(store);
+  const draft = makeSession('default');
+  const requestId = `session-authority-${reason}`;
+  let active = true;
+  const req = {
+    token: 't',
+    session: ADDRESS,
+    command: 'open',
+    positionals: [],
+    meta: { requestId },
+    internal: { sessionAuthorityActive: () => active },
+  };
+  const authority = sessions.reserve(req, ADDRESS).publish(draft);
+  const pending = sessions.reserve(req, 'next');
+  assert.equal(authority.current()?.session.name, 'default');
+
+  try {
+    if (reason === 'callback exit') active = false;
+    else markRequestCanceled(requestId);
+
+    assert.equal(authority.current(), undefined);
+    assert.throws(() => authority.writeScriptVersion());
+    assert.throws(() => pending.publish(draft));
+    assert.equal(store.lookup('next'), undefined);
+  } finally {
+    clearRequestCanceled(requestId);
+  }
+});
+
 test('retained execution-host ownership follows the current session lifetime', () => {
   const store = makeSessionStore();
   const session = makeSession('default', {
-    lease: { leaseId: 'lease-1', tenantId: 'tenant-a', runId: 'run-1' },
+    lease: { backend: 'ios-simulator', leaseId: 'lease-1', tenantId: 'tenant-a', runId: 'run-1' },
   });
   const old = store.publish(ADDRESS, session);
   store.retire(old, { retainExecutionHost: true });
@@ -190,8 +242,8 @@ test('action recording uses the latest matching record and its scoped journal', 
   assert.equal(ref.session.scriptPublication, undefined);
   assert.equal(current.scriptPublication?.kind, 'authoring');
   assert.equal(publicSlot.session.actions.length, 0);
-  assert.equal(fs.existsSync(store.resolveEventLogPath('default')), false);
-  assert.equal(store.readEvents(ADDRESS).events[0]?.session, ADDRESS);
+  assert.equal(fs.existsSync(store.resolveEventLogPath(publicSlot)), false);
+  assert.equal(store.readEvents(ref).events[0]?.session, ADDRESS);
 });
 
 test.each([{}, { noRecord: true }])(
@@ -215,8 +267,8 @@ test.each([{}, { noRecord: true }])(
     assert.equal(store.requireCurrent(successor), session);
     assert.equal(session.actions.length, 0);
     assert.equal(session.scriptPublication, undefined);
-    assert.equal(fs.existsSync(store.resolveEventLogPath(ADDRESS)), false);
-    assert.equal(fs.existsSync(store.resolveEventLogPath('default')), false);
+    assert.equal(fs.existsSync(store.resolveEventLogPath(ref)), false);
+    assert.equal(fs.existsSync(store.resolveEventLogPath(successor)), false);
   },
 );
 

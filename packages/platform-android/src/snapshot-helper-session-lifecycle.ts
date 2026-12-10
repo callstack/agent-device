@@ -14,7 +14,7 @@ import {
 import { runtimeSlot } from '@agent-device/host-kit/runtime-slots';
 import { requireAndroidAdbHost } from './adb-host.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import {
   androidAdbForwardsDeviceExitStatus,
@@ -74,6 +74,10 @@ const SESSION_RETRY_FLOOR_MS = 10_000;
 // from re-paying an instant failure; the ceiling keeps a host whose helper is simply broken from
 // being written off for longer than a working session would have lasted.
 const SESSION_RETRY_CEILING_MS = 60_000;
+const SNAPSHOT_HELPER_OWNERSHIP_REASONS = {
+  // The helper changed or ended before a non-owning read could use its admitted identity.
+  identityMismatch: { reason: 'android-snapshot-helper-ownership-mismatch' },
+} as const satisfies ReasonTable<'android snapshot helper ownership'>;
 
 export type AndroidSnapshotHelperSessionHelperIdentity = {
   packageName: string;
@@ -166,19 +170,19 @@ export async function holdAndroidSnapshotHelperSessionForOperation<T>(
   }
 }
 
-/**
- * Whether a capture stops the session when it finishes. An operation hold releases for its whole
- * operation. A transient read keeps a session it found running and releases one it had to start.
- * Otherwise only a command-scoped capture releases.
- */
-export async function releasesAndroidSnapshotHelperSessionAfterCapture(
+/** A capture can start a helper without taking over an existing generation. */
+export async function resolveAndroidSnapshotHelperCaptureOwnership(
   deviceKey: string,
   capture: { transient: boolean; helperSessionScope?: AndroidHelperSessionScope },
-): Promise<boolean> {
-  if (operationHolds().has(deviceKey)) return false;
-  if (capture.transient)
-    return (await getLiveAndroidSnapshotHelperSession(deviceKey)) === undefined;
-  return capture.helperSessionScope !== 'daemon-session';
+): Promise<{ ownsHelperSession: boolean; releaseHelperSession: boolean }> {
+  const daemonOwnsHelper = capture.helperSessionScope === 'daemon-session' && !capture.transient;
+  if (daemonOwnsHelper) return { ownsHelperSession: true, releaseHelperSession: false };
+
+  const ownsHelperSession = (await getLiveAndroidSnapshotHelperSession(deviceKey)) === undefined;
+  return {
+    ownsHelperSession,
+    releaseHelperSession: ownsHelperSession && !operationHolds().has(deviceKey),
+  };
 }
 
 /**
@@ -202,7 +206,18 @@ export async function acquireAndroidSnapshotHelperSession(
     adb: options.adb,
     signal: options.signal,
   });
-  if (!isAndroidSnapshotHelperSessionEnabled() || !options.adbProvider?.spawn) {
+  if (!isAndroidSnapshotHelperSessionEnabled()) {
+    emitDiagnostic({
+      phase: 'android_snapshot_helper_session_acquisition',
+      data: { outcome: 'disabled' },
+    });
+    return undefined;
+  }
+  if (!options.adbProvider?.spawn) {
+    emitDiagnostic({
+      phase: 'android_snapshot_helper_session_acquisition',
+      data: { outcome: 'spawn-unavailable' },
+    });
     return undefined;
   }
   const callerResolved = resolveAndroidSnapshotHelperCaptureOptions(options);
@@ -248,10 +263,31 @@ async function resolveAndroidSnapshotHelperSession(params: {
   startBudgetMs: number;
 }): Promise<AndroidSnapshotHelperSession | undefined> {
   if (isAndroidSnapshotHelperSessionBackedOff(params.identity)) {
+    emitDiagnostic({
+      phase: 'android_snapshot_helper_session_acquisition',
+      data: { outcome: 'backed-off' },
+    });
     return undefined;
   }
+  if (params.options.ownsHelperSession === false) {
+    const live = sessions().get(params.deviceKey);
+    if (live && isReusableAndroidSnapshotHelperSession(live, params.identity)) return live;
+    throw new AppError(
+      'COMMAND_FAILED',
+      'The active Android helper belongs to another capture identity.',
+      {
+        reason: SNAPSHOT_HELPER_OWNERSHIP_REASONS.identityMismatch.reason,
+      },
+    );
+  }
   await retireUnusableAndroidSnapshotHelperSession(params.deviceKey, params.identity);
-  return sessions().get(params.deviceKey) ?? (await tryStartAndroidSnapshotHelperSession(params));
+  const existing = sessions().get(params.deviceKey);
+  const session = existing ?? (await tryStartAndroidSnapshotHelperSession(params));
+  emitDiagnostic({
+    phase: 'android_snapshot_helper_session_acquisition',
+    data: { outcome: existing ? 'reused' : session ? 'created' : 'start-failed' },
+  });
+  return session;
 }
 
 /** Drops a cached session this command cannot write to, so only its forward is left behind. */

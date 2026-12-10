@@ -1,37 +1,170 @@
-import {
-  legacyStoreManifests,
-  readPluginConfig,
-  validatePluginSelection,
-  storeHome,
-  installationDirectory,
-  isVersionSelector,
-  type PluginSelection,
-} from './store-legacy.ts';
+import { PLUGIN_REASONS } from './contract.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isRecord } from '@agent-device/kernel/record';
-import { AppError } from '@agent-device/kernel/errors';
+import { canonicalJson } from '@agent-device/kernel/collections';
+import { AppError, normalizeError, type ReasonTable } from '@agent-device/kernel/errors';
 import { runCmd } from '@agent-device/host-kit/command';
-import {
-  acquireProcessLock,
-  publishFileSync,
-  resolveUserConfigPath,
-} from '@agent-device/host-kit/file';
+import { acquireProcessLock, publishFileSync, withProcessLock } from '@agent-device/host-kit/file';
+import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
-import type { PluginPackageEntry } from './discovery.ts';
-import { PLUGIN_REASONS, ROUTING_PROVIDER_IDENTITIES, type PluginManifest } from './manifest.ts';
 import type { PluginCandidate } from './registry.ts';
+import type { PluggedClaim } from './validate.ts';
 
-export { legacyStoreManifests };
+/** The `error.details.reason` values the plugin store publishes for its own selection and artifact refusals. */
+const PLUGIN_STORE_REASONS = {
+  // An install selects a plugin already installed.
+  alreadyInstalled: { reason: 'plugin_already_installed' },
+  // The plugin archive changed during installation.
+  artifactIntegrityMismatch: { reason: 'artifact_integrity_mismatch' },
+  // Updating a local artifact requires removing the existing installation first.
+  artifactUpdateRequiresRemove: { reason: 'artifact_update_requires_remove' },
+  // The plugin install and its staging cleanup both failed.
+  cleanupFailed: { reason: 'plugin_cleanup_failed' },
+  // The daemon retains a plugin selection that changed on disk.
+  daemonPluginSetStale: { reason: 'daemon-plugin-set-stale' },
+  // A source build or an unknown core version requires an explicit selector.
+  versionUnresolved: { reason: 'plugin_version_unresolved' },
+  // npm could not resolve the matched release or one of its dependencies.
+  versionResolutionFailed: { reason: 'plugin_version_resolution_failed' },
+} as const satisfies ReasonTable<'plugins'>;
+export type PluginSelection = {
+  installation: string;
+  version?: string;
+  options?: Record<string, unknown>;
+  artifact?: { integrity: string; version: string };
+};
+type PluginConfig = Record<string, unknown> & { plugins?: Record<string, PluginSelection> };
+
+function readPluginConfig(env: NodeJS.ProcessEnv): PluginConfig {
+  const configPath = resolveUserConfigPath(env);
+  try {
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf8')) as PluginConfig;
+    if (!isRecord(config) || (config.plugins !== undefined && !isRecord(config.plugins)))
+      throw new AppError('INVALID_ARGS', 'Plugin config must contain an object');
+    return config;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    if (error instanceof SyntaxError)
+      throw new AppError('INVALID_ARGS', `Invalid plugin JSON: ${configPath}`, {}, error);
+    throw error;
+  }
+}
+
+function validatePluginSelection(name: string, selection: PluginSelection): void {
+  if (
+    !isPackageName(name) ||
+    !isRecord(selection) ||
+    typeof selection.installation !== 'string' ||
+    !/^[a-f0-9-]{36}$/.test(selection.installation) ||
+    (selection.version !== undefined && !isVersionSelector(selection.version)) ||
+    (selection.options !== undefined && !isRecord(selection.options)) ||
+    (selection.artifact !== undefined &&
+      (!isRecord(selection.artifact) ||
+        typeof selection.artifact.integrity !== 'string' ||
+        !/^sha512-[A-Za-z0-9+/]{86}==$/.test(selection.artifact.integrity) ||
+        !isExactVersion(selection.artifact.version)))
+  ) {
+    throw new AppError('INVALID_ARGS', `Invalid plugin selection: ${name}`);
+  }
+}
+
+/** Read the selection policy for a repair command without loading plugin code. */
+export function readRegistryPluginSelection(
+  env: NodeJS.ProcessEnv,
+  name: string,
+): Readonly<Pick<PluginSelection, 'version'>> | undefined {
+  try {
+    const selection = readPluginConfig(env).plugins?.[name];
+    if (!selection) return undefined;
+    validatePluginSelection(name, selection);
+    return selection.artifact === undefined ? { version: selection.version } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function selectionStamp(selection: PluginSelection | undefined): string {
+  return crypto
+    .createHash('sha256')
+    .update(canonicalJson(selection ?? null))
+    .digest('hex');
+}
+
+/** Checks a daemon's fixed store selection without importing or replacing executable code. */
+export function createPluginSelectionGuard(
+  candidates: readonly PluginCandidate[],
+  env: NodeJS.ProcessEnv,
+): (packageName: string) => void {
+  const selected = new Map(
+    candidates.flatMap((candidate) =>
+      candidate.package ? [[candidate.package, candidate.selectionStamp] as const] : [],
+    ),
+  );
+  return (packageName) => {
+    let current: PluginSelection | undefined;
+    try {
+      current = readPluginConfig(env).plugins?.[packageName];
+      if (current !== undefined) validatePluginSelection(packageName, current);
+    } catch (error) {
+      throw new AppError(
+        'INVALID_ARGS',
+        'Cannot read the selected plugin configuration',
+        {
+          reason: PLUGIN_REASONS.invalidPlugin.reason,
+          package: packageName,
+          hint: 'Repair the plugin configuration on the daemon host, then restart it after finishing your sessions.',
+        },
+        error,
+      );
+    }
+    if ((selected.get(packageName) ?? selectionStamp(undefined)) !== selectionStamp(current))
+      throw new AppError('INVALID_ARGS', 'The running daemon retains an older plugin set.', {
+        reason: PLUGIN_STORE_REASONS.daemonPluginSetStale.reason,
+        package: packageName,
+        hint: 'Finish your sessions and restart the daemon on its host, then retry the original invocation with all its arguments.',
+      });
+  };
+}
+
+function storeHome(env: NodeJS.ProcessEnv): string {
+  return path.dirname(resolveUserConfigPath(env));
+}
+
+function installationDirectory(home: string, name: string, installation: string): string {
+  return path.join(home, 'plugins', installation, 'node_modules', name);
+}
+
+function isPackageName(value: string): boolean {
+  return /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(value);
+}
+
+function isVersionSelector(value: unknown): value is string {
+  return (
+    typeof value === 'string' && /^[a-zA-Z0-9*^~<>=| .+-]+$/.test(value) && value.trim().length > 0
+  );
+}
+
+function isExactVersion(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const match =
+    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(
+      value,
+    );
+  if (!match) return false;
+  return match[4]?.split('.').every((identifier) => !/^0\d+$/.test(identifier)) ?? true;
+}
 
 type StoreInstallation = {
   name: string;
   version: string;
   directory: string;
   selection: PluginSelection;
-  entry: PluginPackageEntry;
+  entry: string;
+  assertCompatibleHost(): void;
+  declaredClaims: readonly PluggedClaim[];
 };
 
 async function describeInstallation(
@@ -39,7 +172,8 @@ async function describeInstallation(
   directory: string,
   selection: PluginSelection,
 ): Promise<StoreInstallation> {
-  const { discoverPluginEntry, readPackageJson } = await import('./discovery.ts');
+  const { assertNodeFloor, discoverPluginEntry, readAgentDeviceClaims, readPackageJson } =
+    await import('./discovery.ts');
   const packageJson = readPackageJson(directory);
   if (packageJson.name !== name)
     throw new AppError('INVALID_ARGS', `Plugin package identity mismatch: ${name}`);
@@ -49,7 +183,27 @@ async function describeInstallation(
       reason: PLUGIN_REASONS.invalidPlugin.reason,
     });
   }
-  return { name, version, directory, selection, entry: discoverPluginEntry(directory) };
+  if (
+    selection.artifact &&
+    (version !== selection.artifact.version ||
+      !isRecord(packageJson.exports) ||
+      !Object.hasOwn(packageJson.exports, './agent-device'))
+  )
+    throw new AppError('INVALID_ARGS', `Invalid artifact plugin metadata: ${name}`, {
+      reason: PLUGIN_REASONS.invalidPlugin.reason,
+    });
+  // Record the declared claims before checking the Node floor or importing the factory.
+  const entry = discoverPluginEntry(directory);
+  const declaredClaims = readAgentDeviceClaims(packageJson);
+  return {
+    name,
+    version,
+    directory,
+    selection,
+    declaredClaims,
+    entry,
+    assertCompatibleHost: () => assertNodeFloor(packageJson),
+  };
 }
 
 async function readInstallation(home: string, name: string, selection: PluginSelection) {
@@ -61,12 +215,14 @@ async function readInstallation(home: string, name: string, selection: PluginSel
   );
 }
 
-async function loadInstallation({ name, directory, selection, entry }: StoreInstallation) {
-  if (entry.kind === 'v1') {
-    const { adaptLegacyPlugin } = await import('./legacy.ts');
-    return adaptLegacyPlugin(entry.manifest, directory, selection.options);
-  }
-  const module = await import(pathToFileURL(entry.file).href);
+async function loadInstallation({
+  name,
+  entry,
+  assertCompatibleHost,
+  selection,
+}: StoreInstallation) {
+  assertCompatibleHost();
+  const module = await import(pathToFileURL(entry).href);
   if (typeof module.default !== 'function')
     throw new AppError('INVALID_ARGS', `Plugin must export a default factory: ${name}`, {
       reason: PLUGIN_REASONS.invalidPlugin.reason,
@@ -77,28 +233,36 @@ async function loadInstallation({ name, directory, selection, entry }: StoreInst
 /**
  * The store's contribution to the provider registry, in package-name order. Nothing here runs
  * plugin code: a selection or package that cannot be read becomes a candidate that fails when
- * loaded, so one damaged installation never hides the others.
+ * loaded, so one damaged installation never hides the others. A store package's static claims are
+ * read from its metadata before import and reserved when the registry reaches it, so a duplicate is
+ * settled by first claim even when the winning package never loads.
  */
 export async function storePluginCandidates(env: NodeJS.ProcessEnv): Promise<PluginCandidate[]> {
+  return (await readPluginSnapshot(env)).candidates;
+}
+
+async function readPluginSnapshot(env: NodeJS.ProcessEnv): Promise<{
+  candidates: PluginCandidate[];
+  selections: Record<string, PluginSelection>;
+}> {
   const home = storeHome(env);
   let selections: [string, PluginSelection][];
   try {
     selections = Object.entries(readPluginConfig(env).plugins ?? {});
   } catch (error) {
-    return [{ source: 'store', load: () => Promise.reject(error) }];
+    return { candidates: [{ source: 'store', load: () => Promise.reject(error) }], selections: {} };
   }
   const ordered = selections.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
-  return await Promise.all(
+  const candidates = await Promise.all(
     ordered.map(async ([name, selection]): Promise<PluginCandidate> => {
       try {
         const installation = await readInstallation(home, name, selection);
         return {
           source: 'store',
           package: name,
+          selectionStamp: selectionStamp(selection),
           version: installation.version,
-          ...(installation.entry.kind === 'v1'
-            ? { provider: installation.entry.manifest.agentDevicePlugin.provider }
-            : {}),
+          declaredClaims: installation.declaredClaims,
           ...(selection.options ? { hostOptions: selection.options } : {}),
           load: () => loadInstallation(installation),
         };
@@ -106,12 +270,14 @@ export async function storePluginCandidates(env: NodeJS.ProcessEnv): Promise<Plu
         return {
           source: 'store',
           package: name,
+          selectionStamp: selectionStamp(selection),
           ...(await readSelectionVersion(home, name, selection)),
           load: () => Promise.reject(error),
         };
       }
     }),
   );
+  return { candidates, selections: Object.fromEntries(ordered) };
 }
 
 // Only a selection that passed validation names a directory this process may read.
@@ -134,14 +300,24 @@ async function readSelectionVersion(
 
 export async function listPlugins(env: NodeJS.ProcessEnv, builtinProviders: readonly string[]) {
   const { claimProviderIds, resolveProviderPlugins } = await import('./registry.ts');
+  const { candidates, selections } = await readPluginSnapshot(env);
   const resolved = await resolveProviderPlugins([
     ...claimProviderIds(builtinProviders),
-    ...(await storePluginCandidates(env)),
+    ...candidates,
   ]);
   return resolved.inventory().map((entry) => ({
     name: entry.package,
+    ...(entry.package && selections[entry.package]?.artifact
+      ? {
+          installation: selections[entry.package]!.installation,
+          integrity: selections[entry.package]!.artifact!.integrity,
+        }
+      : {}),
     ...(entry.version !== undefined ? { version: entry.version } : {}),
     ...(entry.provider !== undefined ? { provider: entry.provider } : {}),
+    ...(entry.backend !== undefined ? { backend: entry.backend } : {}),
+    ...(entry.platform !== undefined ? { platform: entry.platform } : {}),
+    ...(entry.appleOs !== undefined ? { appleOs: entry.appleOs } : {}),
     compatible: entry.state === 'active',
     ...(entry.error ? { error: entry.error } : {}),
   }));
@@ -164,118 +340,348 @@ function parsePluginRequest(action: PluginAction, input: string) {
   return { name: match[1], version: match[2] };
 }
 
-async function stagePlugin(
-  home: string,
-  name: string,
-  version: string | undefined,
+async function installInProject(
+  project: string,
   env: NodeJS.ProcessEnv,
+  artifact?: string,
+  reportJson = false,
 ) {
-  const installation = crypto.randomUUID();
-  const project = path.join(home, 'plugins', installation);
-  fs.mkdirSync(project, { recursive: true, mode: 0o700 });
+  await runCmd(
+    'npm',
+    [
+      'install',
+      '--ignore-scripts',
+      '--no-audit',
+      '--no-fund',
+      '--global=false',
+      '--prefix',
+      project,
+      '--workspaces=false',
+      '--package-lock=true',
+      ...(reportJson ? ['--json'] : []),
+      ...(artifact ? ['--', artifact] : []),
+    ],
+    { cwd: project, env, timeoutMs: 120_000 },
+  );
+}
+
+type PluginStage = { home: string; installation: string; project: string };
+type SelectionMutation<T> =
+  | {
+      kind: 'install';
+      apply: (selections: Record<string, PluginSelection>, stage: PluginStage) => Promise<T>;
+    }
+  | { kind: 'remove'; apply: (selections: Record<string, PluginSelection>) => Promise<T> };
+
+async function transactSelection<T>(
+  env: NodeJS.ProcessEnv,
+  mutation: SelectionMutation<T>,
+): Promise<T> {
+  const configPath = resolveUserConfigPath(env);
+  fs.mkdirSync(path.dirname(configPath), { recursive: true, mode: 0o700 });
+  const home = fs.realpathSync(path.dirname(configPath));
+  return withProcessLock({
+    acquire: () =>
+      acquireProcessLock({
+        lockDirPath: path.join(home, 'plugins.lock'),
+        owner: { ...readCurrentOwnerIdentity(), acquiredAtMs: Date.now() },
+        description: 'plugin installation',
+      }),
+    task: async () => {
+      const config = readPluginConfig(env);
+      const selections = { ...config.plugins };
+      let stage: PluginStage | undefined;
+      try {
+        let result: T;
+        if (mutation.kind === 'install') {
+          const installation = crypto.randomUUID();
+          stage = { home, installation, project: path.join(home, 'plugins', installation) };
+          result = await mutation.apply(selections, stage);
+        } else {
+          result = await mutation.apply(selections);
+        }
+        publishFileSync({
+          destination: configPath,
+          contents: `${JSON.stringify({ ...config, plugins: selections }, null, 2)}\n`,
+          mode: 0o600,
+        });
+        return result;
+      } catch (error) {
+        if (stage) {
+          try {
+            fs.rmSync(stage.project, { recursive: true, force: true });
+          } catch (cleanupError) {
+            throw new AppError(
+              'COMMAND_FAILED',
+              'Plugin installation and staging cleanup failed',
+              {
+                reason: PLUGIN_STORE_REASONS.cleanupFailed.reason,
+                installationError: normalizeError(error),
+                cleanupError: normalizeError(cleanupError),
+              },
+              error,
+            );
+          }
+        }
+        throw error;
+      }
+    },
+  });
+}
+
+async function stagePlugin(
+  stage: PluginStage,
+  name: string,
+  requested: string | undefined,
+  env: NodeJS.ProcessEnv,
+  expectedVersion?: string,
+  coreVersion = '0.0.0',
+) {
+  fs.mkdirSync(stage.project, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(
+    path.join(stage.project, 'package.json'),
+    JSON.stringify({
+      private: true,
+      dependencies: { [name]: expectedVersion ?? requested ?? 'latest' },
+    }),
+  );
   try {
-    fs.writeFileSync(
-      path.join(project, 'package.json'),
-      JSON.stringify({ private: true, dependencies: { [name]: version ?? 'latest' } }),
-    );
-    await runCmd(
-      'npm',
-      [
-        'install',
-        '--ignore-scripts',
-        '--no-audit',
-        '--no-fund',
-        '--global=false',
-        '--prefix',
-        project,
-        '--workspaces=false',
-        '--package-lock=true',
-      ],
-      { cwd: project, env, timeoutMs: 120_000 },
-    );
-    const staged = await describeInstallation(
-      name,
-      installationDirectory(home, name, installation),
-      {
-        installation,
-      },
-    );
-    return { installation, project, entry: staged.entry };
+    await installInProject(stage.project, env, undefined, expectedVersion !== undefined);
   } catch (error) {
-    fs.rmSync(project, { recursive: true, force: true });
-    throw error;
+    if (!expectedVersion) throw error;
+    throw await pinnedInstallFailure(error, name, expectedVersion, coreVersion);
+  }
+  const directory = installationDirectory(stage.home, name, stage.installation);
+  const installation = await describeInstallation(name, directory, {
+    installation: stage.installation,
+  }).catch(async (error: unknown) => {
+    throw await nameResolvedRelease(error, name, directory);
+  });
+  if (expectedVersion && installation.version !== expectedVersion)
+    throw new AppError(
+      'INVALID_ARGS',
+      `Expected ${name}@${expectedVersion}, installed ${installation.version}.`,
+    );
+  installation.assertCompatibleHost();
+}
+
+/** A failed install of the release the core pinned, with guidance for a release npm lacks. */
+async function pinnedInstallFailure(
+  error: unknown,
+  name: string,
+  expectedVersion: string,
+  coreVersion: string,
+): Promise<AppError> {
+  const failure = normalizeError(error);
+  const npmError = readNpmError(failure.details?.stdout) ?? readNpmError(failure.details?.stderr);
+  const npmCode = npmError?.code;
+  const unavailable = npmCode === 'ETARGET' || npmCode === 'E404';
+  // Only a missing target that npm names as the pinned release is this plugin's own; any other is a
+  // dependency of it.
+  const unpublished =
+    npmCode === 'ETARGET' &&
+    npmError?.summary?.trim().replace(/\.$/, '').endsWith(` ${name}@${expectedVersion}`) === true;
+  return new AppError(
+    failure.code,
+    unpublished
+      ? `${name}@${expectedVersion}, the release that matches this agent-device, is not published.`
+      : `Could not install ${name}@${expectedVersion}: ${failure.message}`,
+    {
+      ...failure.details,
+      ...(unavailable
+        ? {
+            reason: PLUGIN_STORE_REASONS.versionResolutionFailed.reason,
+            hint: unpublished
+              ? await unpublishedReleaseHint(name, coreVersion)
+              : 'Check whether this release and its dependencies are available in your npm registry. Use an explicit selector to choose another release.',
+          }
+        : {}),
+      package: name,
+      version: expectedVersion,
+    },
+    error,
+  );
+}
+
+/** A first-party plugin that npm lacks at the core's version ships in a later core release. */
+async function unpublishedReleaseHint(name: string, coreVersion: string): Promise<string> {
+  const { coreUpdateCommand } = await import('@agent-device/contracts/plugin-installation');
+  return `Update agent-device with ${coreUpdateCommand(coreVersion)}, then run agent-device plugins add ${name} again. To keep this agent-device, pass an explicit plugin version or tag.`;
+}
+
+/** An installed package that is not a usable plugin names the release npm resolved. */
+async function nameResolvedRelease(
+  error: unknown,
+  name: string,
+  directory: string,
+): Promise<unknown> {
+  if (
+    !(error instanceof AppError) ||
+    error.details?.reason !== PLUGIN_REASONS.incompatiblePlugin.reason
+  )
+    return error;
+  const { readPackageJson } = await import('./discovery.ts');
+  let version: unknown;
+  try {
+    version = readPackageJson(directory).version;
+  } catch {
+    return error;
+  }
+  if (typeof version !== 'string') return error;
+  return new AppError(
+    error.code,
+    `${name}@${version} was resolved: ${error.message}`,
+    { ...error.details, package: name, version },
+    error,
+  );
+}
+
+function readNpmError(output: unknown): { code: string; summary?: string } | undefined {
+  if (typeof output !== 'string') return undefined;
+  try {
+    const error: unknown = JSON.parse(output)?.error;
+    if (!isRecord(error) || typeof error.code !== 'string') return undefined;
+    return typeof error.summary === 'string'
+      ? { code: error.code, summary: error.summary }
+      : { code: error.code };
+  } catch {
+    return undefined;
   }
 }
 
+async function managedPluginVersion(
+  name: string,
+  coreVersion: string,
+): Promise<string | undefined> {
+  const { firstPartyPluginPackages, firstPartyPluginVersion, pluginInstallCommand } =
+    await import('@agent-device/contracts/plugin-installation');
+  if (!firstPartyPluginPackages().includes(name)) return undefined;
+  const version = firstPartyPluginVersion(coreVersion);
+  if (version) return version;
+
+  const command = pluginInstallCommand({ package: name }, coreVersion);
+  throw new AppError(
+    'INVALID_ARGS',
+    `Choose a release for ${name} when using agent-device ${coreVersion}.`,
+    {
+      reason: PLUGIN_STORE_REASONS.versionUnresolved.reason,
+      package: name,
+      coreVersion,
+      hint: command.endsWith(` ${name}`)
+        ? 'Use an explicit package version, tag, or local .tgz.'
+        : `Run ${command}, or install a local .tgz.`,
+    },
+  );
+}
+
+/**
+ * Installs, updates or removes one plugin selection. Install checks the staged package's identity
+ * and version and resolves its entry to a readable file; the factory first runs when the daemon next
+ * composes its plugins. A provider-id clash with another plugin or a built-in is the registry's to
+ * settle then, by first claim.
+ */
 export async function changePlugin(
   action: PluginAction,
   input: string,
   env: NodeJS.ProcessEnv,
-  reservedProviders: readonly string[],
+  coreVersion = '0.0.0',
 ): Promise<void> {
   const { name, version } = parsePluginRequest(action, input);
-  const configPath = resolveUserConfigPath(env);
-  const home = path.dirname(configPath);
-  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-  const release = await acquireProcessLock({
-    lockDirPath: path.join(home, 'plugins.lock'),
-    owner: { ...readCurrentOwnerIdentity(), acquiredAtMs: Date.now() },
-    description: 'plugin installation',
-  });
-  let staged: Awaited<ReturnType<typeof stagePlugin>> | undefined;
-  try {
-    const config = readPluginConfig(env);
-    const selections = { ...config.plugins };
-    const previous = Object.hasOwn(selections, name) ? selections[name] : undefined;
-    if (action !== 'add' && !Object.hasOwn(selections, name))
-      throw new AppError('INVALID_ARGS', `Plugin is not installed: ${name}`);
-    if (action === 'remove') delete selections[name];
-    else {
+  if (action === 'remove') {
+    await transactSelection(env, {
+      kind: 'remove',
+      apply: async (selections) => {
+        if (!Object.hasOwn(selections, name))
+          throw new AppError('INVALID_ARGS', `Plugin is not installed: ${name}`);
+        delete selections[name];
+      },
+    });
+    return;
+  }
+  await transactSelection(env, {
+    kind: 'install',
+    apply: async (selections, stage) => {
+      const previous = Object.hasOwn(selections, name) ? selections[name] : undefined;
+      if (action === 'update' && !Object.hasOwn(selections, name))
+        throw new AppError('INVALID_ARGS', `Plugin is not installed: ${name}`);
+      if (previous?.artifact)
+        throw new AppError(
+          'INVALID_ARGS',
+          `Artifact plugin cannot be updated from the registry: ${name}`,
+          { reason: PLUGIN_STORE_REASONS.artifactUpdateRequiresRemove.reason },
+        );
       const requested =
         action === 'update' && isVersionSelector(previous?.version) ? previous.version : version;
-      staged = await stagePlugin(home, name, requested, env);
-      assertUniqueLegacyProviders(
-        [
-          ...legacyStoreManifests(env).filter((manifest) => manifest.name !== name),
-          ...(staged.entry.kind === 'v1' ? [staged.entry.manifest] : []),
-        ],
-        reservedProviders,
-      );
+      const defaultVersion =
+        requested === undefined ? await managedPluginVersion(name, coreVersion) : undefined;
+      await stagePlugin(stage, name, requested, env, defaultVersion, coreVersion);
       selections[name] = {
-        installation: staged.installation,
+        installation: stage.installation,
         version: requested,
         ...(isRecord(previous?.options) ? { options: previous.options } : {}),
       };
-    }
-    publishFileSync({
-      destination: configPath,
-      contents: `${JSON.stringify({ ...config, plugins: selections }, null, 2)}\n`,
-      mode: 0o600,
-    });
-  } catch (error) {
-    if (staged) fs.rmSync(staged.project, { recursive: true, force: true });
-    throw error;
-  } finally {
-    await release();
-  }
+    },
+  });
 }
 
-// A v1 manifest names its provider before any code runs, so a clash is refused at install time. A
-// v2 package names its provider only once loaded; the registry records a clash then.
-function assertUniqueLegacyProviders(
-  manifests: readonly PluginManifest[],
-  reserved: readonly string[],
-): void {
-  const providers = new Set<string>([...ROUTING_PROVIDER_IDENTITIES, ...reserved]);
-  for (const { agentDevicePlugin } of manifests) {
-    if (providers.has(agentDevicePlugin.provider))
-      throw new AppError(
-        'INVALID_ARGS',
-        `Duplicate provider plugin: ${agentDevicePlugin.provider}`,
-        {
-          reason: PLUGIN_REASONS.duplicateProvider.reason,
-        },
-      );
-    providers.add(agentDevicePlugin.provider);
-  }
+/** Install immutable local package bytes through the managed store. */
+export async function addPluginArtifact(
+  input: string,
+  host: { env: Record<string, string | undefined>; cwd: string },
+): Promise<{ name: string; version: string; installation: string; integrity: string }> {
+  if (!input.endsWith('.tgz') || !path.isAbsolute(host.cwd))
+    throw new AppError('INVALID_ARGS', 'Expected a local .tgz path and an absolute host cwd');
+  const bytes = fs.readFileSync(path.resolve(host.cwd, input));
+  const integrity = `sha512-${crypto.createHash('sha512').update(bytes).digest('base64')}`;
+  return transactSelection(host.env, {
+    kind: 'install',
+    apply: async (selections, { home, installation, project }) => {
+      fs.mkdirSync(project, { recursive: true, mode: 0o700 });
+      const artifact = path.join(project, 'artifact.tgz');
+      fs.writeFileSync(artifact, bytes, { mode: 0o600, flag: 'wx' });
+      fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ private: true }));
+      await installInProject(project, host.env, artifact);
+      const lock = JSON.parse(fs.readFileSync(path.join(project, 'package-lock.json'), 'utf8'));
+      const names = Object.keys(lock.packages?.['']?.dependencies ?? {});
+      if (names.length !== 1 || !isPackageName(names[0]!))
+        throw new AppError('INVALID_ARGS', 'Artifact has an invalid package name', {
+          reason: PLUGIN_REASONS.invalidPlugin.reason,
+        });
+      const name = names[0]!;
+      if (lock.packages?.[`node_modules/${name}`]?.integrity !== integrity)
+        throw new AppError('INVALID_ARGS', 'Artifact contents changed during installation', {
+          reason: PLUGIN_STORE_REASONS.artifactIntegrityMismatch.reason,
+        });
+      const directory = installationDirectory(home, name, installation);
+      const root = fs.realpathSync(project);
+      const actualDirectory = fs.realpathSync(directory);
+      if (!actualDirectory.startsWith(`${root}${path.sep}`))
+        throw new AppError('INVALID_ARGS', 'Artifact package escaped its installation', {
+          reason: PLUGIN_REASONS.invalidPlugin.reason,
+        });
+      const manifestPath = fs.realpathSync(path.join(directory, 'package.json'));
+      if (!manifestPath.startsWith(`${actualDirectory}${path.sep}`))
+        throw new AppError('INVALID_ARGS', 'Artifact manifest escaped its package', {
+          reason: PLUGIN_REASONS.invalidPlugin.reason,
+        });
+      const { readPackageJson } = await import('./discovery.ts');
+      const manifest = readPackageJson(directory);
+      if (manifest.name !== name || !isExactVersion(manifest.version))
+        throw new AppError('INVALID_ARGS', `Invalid artifact package identity: ${name}`, {
+          reason: PLUGIN_REASONS.invalidPlugin.reason,
+        });
+      const selection: PluginSelection = {
+        installation,
+        artifact: { integrity, version: manifest.version },
+      };
+      const described = await describeInstallation(name, directory, selection);
+      described.assertCompatibleHost();
+      if (Object.hasOwn(selections, name))
+        throw new AppError('INVALID_ARGS', `Plugin is already installed: ${name}`, {
+          reason: PLUGIN_STORE_REASONS.alreadyInstalled.reason,
+        });
+      selections[name] = selection;
+      return { name, version: manifest.version, installation, integrity };
+    },
+  });
 }

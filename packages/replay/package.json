@@ -1,0 +1,49 @@
+{
+  "name": "@agent-device/replay",
+  "version": "0.22.0-dev",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "agent-device": {
+    "apiVersion": 3,
+    "replayExecution": true
+  },
+  "sideEffects": false,
+  "type": "module",
+  "description": "Optional native .ad replay and test-suite execution plugin for agent-device.",
+  "exports": {
+    "./agent-device": {
+      "types": "./src/plugin.ts",
+      "default": "./src/plugin.ts"
+    }
+  },
+  "devDependencies": {
+    "@agent-device/ad-replay": "workspace:*",
+    "@agent-device/replay-test": "workspace:*",
+    "agent-device": "workspace:*",
+    "@agent-device/plugins": "workspace:*",
+    "@agent-device/test-kit": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsdown --config tsdown.config.ts",
+    "prepack": "pnpm build"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "exports": {
+      "./agent-device": {
+        "types": "./dist/agent-device.d.mts",
+        "import": "./dist/agent-device.mjs"
+      }
+    },
+    "access": "public"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/callstack/agent-device.git",
+    "directory": "packages/replay"
+  }
+}

@@ -12,7 +12,7 @@ import {
   createSelectorDevice,
   selectorReadSnapshot,
 } from './__tests__/test-utils/index.ts';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, readElementMatchCandidateRefs } from '@agent-device/kernel/errors';
 import { STALE_REF_HINT } from '@agent-device/selectors';
 import { createMemorySessionStore } from '../../../command-runtime/runtime-factory.ts';
 
@@ -39,6 +39,32 @@ test('runtime get reads text from a selector target', async () => {
   ]);
 });
 
+test('runtime get text and is text refuse a clipped node and accept the complete one', async () => {
+  const complete = selectorReadSnapshot();
+  const clipped = makeSnapshotState([{ ...complete.nodes[0]!, textClipped: true }]);
+  const read = (snapshot: typeof complete) =>
+    createSelectorDevice(snapshot).selectors.get({
+      session: 'default',
+      property: 'text',
+      target: { kind: 'selector', selector: 'label=Continue' },
+    });
+
+  const assertText = (snapshot: typeof complete) =>
+    createSelectorDevice(snapshot).selectors.is({
+      session: 'default',
+      predicate: 'text',
+      selector: 'label=Continue',
+      expectedText: 'Continue',
+    });
+  const isClipped = (error: unknown) =>
+    error instanceof AppError && error.details?.reason === 'text_clipped';
+
+  assert.equal((await read(complete)).kind, 'text');
+  await assertText(complete);
+  await assert.rejects(read(clipped), isClipped);
+  await assert.rejects(assertText(clipped), isClipped);
+});
+
 test('runtime get selector target captures fresh snapshot without a stored session snapshot', async () => {
   const snapshot = selectorReadSnapshot();
   const sessions = createMemorySessionStore([{ name: 'default' }]);
@@ -52,7 +78,7 @@ test('runtime get selector target captures fresh snapshot without a stored sessi
       },
       readText: async () => ({ text: 'Fresh text' }),
     } satisfies AgentDeviceBackend,
-    artifacts: createLocalArtifactAdapter(),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions,
     policy: localCommandPolicy(),
   });
@@ -159,7 +185,7 @@ test('runtime selectors pass runtime signal to backend snapshot capture', async 
         return { snapshot };
       },
     } satisfies AgentDeviceBackend,
-    artifacts: createLocalArtifactAdapter(),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions: createMemorySessionStore([{ name: 'default', snapshot }]),
     policy: localCommandPolicy(),
     signal: controller.signal,
@@ -216,7 +242,7 @@ test('runtime web find text does not pass locator text as browser selector scope
         return { snapshot };
       },
     } satisfies AgentDeviceBackend,
-    artifacts: createLocalArtifactAdapter(),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions: createMemorySessionStore([{ name: 'default', snapshot }]),
     policy: localCommandPolicy(),
   });
@@ -266,7 +292,7 @@ test('runtime find wait reports sparse snapshot verdicts on the selector-read ro
         quality: sparseSnapshot.snapshotQuality,
       }),
     } satisfies AgentDeviceBackend,
-    artifacts: createLocalArtifactAdapter(),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions,
     policy: localCommandPolicy(),
     clock: {
@@ -313,7 +339,7 @@ test('runtime find wait skips hidden-content hint derivation on every poll (#127
         return { snapshot };
       },
     } satisfies AgentDeviceBackend,
-    artifacts: createLocalArtifactAdapter(),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions: createMemorySessionStore([{ name: 'default', snapshot }]),
     policy: localCommandPolicy(),
     clock: {
@@ -370,7 +396,7 @@ test('runtime find wait cancels and joins a capture that consumes its full deadl
         });
       },
     } satisfies AgentDeviceBackend,
-    artifacts: createLocalArtifactAdapter(),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions,
     policy: localCommandPolicy(),
   });
@@ -440,7 +466,7 @@ function waitDeviceWithCaptures(captures: Array<() => ReturnType<typeof landmark
         return { snapshot: produce() };
       },
     } satisfies AgentDeviceBackend,
-    artifacts: createLocalArtifactAdapter(),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions: createMemorySessionStore([{ name: 'default' }]),
     policy: localCommandPolicy(),
     clock: createFakeClock(),
@@ -535,7 +561,7 @@ test('runtime wait reports a stalled final capture after earlier unreadable verd
         });
       },
     } satisfies AgentDeviceBackend,
-    artifacts: createLocalArtifactAdapter(),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions,
     policy: localCommandPolicy(),
     clock: createFakeClock(),
@@ -581,7 +607,7 @@ test('runtime wait does not call a deadline-truncated poll stalled after a reada
         });
       },
     } satisfies AgentDeviceBackend,
-    artifacts: createLocalArtifactAdapter(),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions,
     policy: localCommandPolicy(),
     clock: createFakeClock(),
@@ -619,7 +645,7 @@ function failingWaitDevice(produceError: () => Error): {
         throw produceError();
       },
     } satisfies AgentDeviceBackend,
-    artifacts: createLocalArtifactAdapter(),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions: createMemorySessionStore([{ name: 'default' }]),
     policy: localCommandPolicy(),
     clock: createFakeClock(),
@@ -670,4 +696,171 @@ test('runtime wait fails immediately on a helper MECHANISM failure even though i
     /instrumentation run timed out/,
   );
   assert.equal(attempts(), 1);
+});
+
+const APPLICATION = {
+  index: 0,
+  type: 'Application',
+  rect: { x: 0, y: 0, width: 800, height: 1200 },
+};
+
+const followButton = (index: number, x: number) => ({
+  index,
+  parentIndex: 0,
+  type: 'Button',
+  label: 'Follow',
+  hittable: true,
+  rect: { x, y: 100, width: 80, height: 40 },
+});
+
+// #1625 decision 1: `find <q> list` is the read-only inspection surface the ambiguity recovery
+// hint points at. The test device's backend has no touch member, so a list that acted would throw.
+test('runtime find list returns every matching node with its ref', async () => {
+  const device = createSelectorDevice(
+    makeSnapshotState([APPLICATION, followButton(1, 0), followButton(2, 90), followButton(3, 180)]),
+  );
+
+  const listed = await device.selectors.find({
+    session: 'default',
+    locator: 'text',
+    query: 'Follow',
+    action: 'list',
+  });
+
+  assert.equal(listed.kind, 'list');
+  assert.deepEqual(
+    listed.matches.map((entry) => entry.ref),
+    ['@e2', '@e3', '@e4'],
+  );
+});
+
+test('runtime find list on a unique match still lists instead of acting', async () => {
+  const device = createSelectorDevice(
+    makeSnapshotState([
+      APPLICATION,
+      {
+        index: 1,
+        parentIndex: 0,
+        type: 'Cell',
+        label: 'Dictionary',
+        hittable: true,
+        rect: { x: 0, y: 100, width: 800, height: 44 },
+      },
+    ]),
+  );
+
+  const listed = await device.selectors.find({
+    session: 'default',
+    query: 'Dictionary',
+    action: 'list',
+  });
+
+  assert.equal(listed.kind, 'list');
+  assert.deepEqual(
+    listed.matches.map((entry) => entry.ref),
+    ['@e2'],
+  );
+});
+
+// #4685: a text-locator value read sees every match (its capture is not scoped to the first one)
+// and shares the mutating find's refusal, so `get text` cannot silently read one of several rows.
+test('runtime find get text refuses several text matches unless --first or --last picks one', async () => {
+  const device = createSelectorDevice(
+    makeSnapshotState([APPLICATION, followButton(1, 0), followButton(2, 90), followButton(3, 180)]),
+  );
+
+  const error = await device.selectors
+    .find({ session: 'default', locator: 'text', query: 'Follow', action: 'get_text' })
+    .then(
+      () => null,
+      (error: unknown) => error,
+    );
+  assert.ok(error instanceof AppError);
+  assert.equal(error.code, 'AMBIGUOUS_MATCH');
+  assert.deepEqual(readElementMatchCandidateRefs(error.details), ['e2', 'e3', 'e4']);
+
+  const last = await device.selectors.find({
+    session: 'default',
+    locator: 'text',
+    query: 'Follow',
+    action: 'get_text',
+    findLast: true,
+  });
+  assert.equal(last.kind === 'text' ? last.ref : undefined, '@e4');
+});
+
+// #4685 review: a value read counts the candidate set mutating find binds (`findOneNodeCandidates`),
+// so a read and a click on the same query never bind different nodes.
+test('runtime find get text never counts the application root that click excludes', async () => {
+  const device = createSelectorDevice(
+    makeSnapshotState([
+      { ...APPLICATION, label: 'Settings' },
+      {
+        index: 1,
+        parentIndex: 0,
+        type: 'Button',
+        label: 'Settings',
+        hittable: true,
+        rect: { x: 0, y: 100, width: 80, height: 40 },
+      },
+    ]),
+  );
+
+  const read = await device.selectors.find({
+    session: 'default',
+    locator: 'label',
+    query: 'Settings',
+    action: 'get_text',
+  });
+  assert.equal(read.kind === 'text' ? read.ref : undefined, '@e2');
+});
+
+test('runtime find get text binds the onscreen match over an offscreen duplicate', async () => {
+  const device = createSelectorDevice(
+    makeSnapshotState([
+      APPLICATION,
+      followButton(1, 0),
+      { ...followButton(2, 0), rect: { x: 0, y: 2400, width: 80, height: 40 } },
+    ]),
+  );
+
+  const read = await device.selectors.find({
+    session: 'default',
+    locator: 'text',
+    query: 'Follow',
+    action: 'get_text',
+  });
+  assert.equal(read.kind === 'text' ? read.ref : undefined, '@e2');
+
+  // The offscreen twin is not a candidate, so --last cannot reach it by document order.
+  const last = await device.selectors.find({
+    session: 'default',
+    locator: 'text',
+    query: 'Follow',
+    action: 'get_text',
+    findLast: true,
+  });
+  assert.equal(last.kind === 'text' ? last.ref : undefined, '@e2');
+});
+
+// #4699 review: on a producer that issues its own refs (web, agent-browser), a static text line it
+// left unaddressed has no ref and no rect. A value read only reports text, so it must still find
+// that node, as `find list`, `wait text` and `snapshot` do.
+test('runtime find get text reads a ref-less, rectless text node', async () => {
+  const [root, total] = makeSnapshotState([
+    APPLICATION,
+    { index: 1, parentIndex: 0, type: 'StaticText', label: 'Order total $42.00' },
+  ]).nodes;
+  const { ref: _unissued, ...refless } = total!;
+  assert.equal(refless.rect, undefined);
+  const device = createSelectorDevice({ nodes: [root!, refless], createdAt: Date.now() });
+
+  const read = await device.selectors.find({
+    session: 'default',
+    locator: 'text',
+    query: 'Order total',
+    action: 'get_text',
+  });
+  assert.equal(read.kind, 'text');
+  assert.equal(read.kind === 'text' ? read.text : undefined, 'Order total $42.00');
 });

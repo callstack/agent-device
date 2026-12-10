@@ -1,3 +1,4 @@
+import { createLeaseSessionEnd } from '../lease-session-end.ts';
 import { resolveSessionRequestLogPath } from '@agent-device/daemon-contracts/session-artifact-paths';
 import {
   daemonPlatformServicesFixture,
@@ -17,6 +18,7 @@ import { LeaseRegistry } from '../../resources/lease-registry.ts';
 import { clearRequestCanceled, markRequestCanceled } from '@agent-device/host-kit/request';
 import {
   createRequestExecutionScope,
+  getLeaseRegistryExecutionLocks,
   prepareLockedRequestScope,
 } from '../request-execution-scope.ts';
 import { resolveSessionScope } from '../../sessions/session-routing.ts';
@@ -123,7 +125,7 @@ test('createRequestExecutionScope resolves session-scoped request and runner log
 
   expect(scope.sessionName).toMatch(/^cwd:[a-f0-9]{16}:default$/);
   expect(scope.requestLogPath).toMatch(
-    /cwd_[a-f0-9]{16}_default\/requests\/request-logs-1\.ndjson$/,
+    /cwd_[a-f0-9]{16}_default\/request-records\/request-logs-1\.ndjson$/,
   );
   expect(scope.runnerLogPath).toMatch(/cwd_[a-f0-9]{16}_default\/runner\.log$/);
 });
@@ -194,7 +196,7 @@ test('runLocked rejects tenant requests without an active lease', async () => {
   await expect(scope.runLocked(async () => 'ran')).rejects.toThrow(/Lease is not active/);
 });
 
-test('leased session admission uses stored lease metadata and heartbeats', async () => {
+test('a request that sends only the session lease id is admitted under the stored lease scope', async () => {
   let now = 1_000;
   const sessionStore = makeSessionStore('agent-device-request-scope-');
   const leaseRegistry = new LeaseRegistry({ now: () => now });
@@ -212,18 +214,17 @@ test('leased session admission uses stored lease metadata and heartbeats', async
         leaseId: lease.leaseId,
         tenantId: lease.tenantId,
         runId: lease.runId,
-        leaseBackend: lease.backend,
+        backend: lease.backend,
         leaseProvider: 'proxy',
         clientId: 'client-a',
         deviceKey: 'ios:sim-1',
-        expiresAt: lease.expiresAt,
       },
     }),
   );
   now = 2_000;
 
   const scope = await createTestRequestScope({
-    req: makeRequest({ command: 'snapshot' }),
+    req: makeRequest({ command: 'snapshot', meta: { leaseId: lease.leaseId } }),
     sessionStore,
     leaseRegistry,
   });
@@ -234,7 +235,6 @@ test('leased session admission uses stored lease metadata and heartbeats', async
   const activeLease = leaseRegistry.listActiveLeases()[0];
   expect(activeLease?.heartbeatAt).toBe(2_000);
   expect(activeLease?.expiresAt).toBe(62_000);
-  expect(sessionStore.get('default')?.lease?.expiresAt).toBe(62_000);
 });
 
 test('leased session heartbeat is serialized with the request execution lock', async () => {
@@ -255,22 +255,21 @@ test('leased session heartbeat is serialized with the request execution lock', a
         leaseId: lease.leaseId,
         tenantId: lease.tenantId,
         runId: lease.runId,
-        leaseBackend: lease.backend,
+        backend: lease.backend,
         leaseProvider: 'proxy',
         clientId: 'client-a',
         deviceKey: 'ios:sim-1',
-        expiresAt: lease.expiresAt,
       },
     }),
   );
 
   const first = await createTestRequestScope({
-    req: makeRequest({ command: 'click' }),
+    req: makeRequest({ command: 'click', meta: { leaseId: lease.leaseId } }),
     sessionStore,
     leaseRegistry,
   });
   const second = await createTestRequestScope({
-    req: makeRequest({ command: 'click' }),
+    req: makeRequest({ command: 'click', meta: { leaseId: lease.leaseId } }),
     sessionStore,
     leaseRegistry,
   });
@@ -397,7 +396,7 @@ test('leased session rejects mismatched lease id before dispatch', async () => {
         leaseId: lease.leaseId,
         tenantId: lease.tenantId,
         runId: lease.runId,
-        leaseBackend: lease.backend,
+        backend: lease.backend,
       },
     }),
   );
@@ -430,7 +429,7 @@ test.each([
         leaseId: lease.leaseId,
         tenantId: lease.tenantId,
         runId: lease.runId,
-        leaseBackend: lease.backend,
+        backend: lease.backend,
         leaseProvider: 'proxy',
         clientId: 'client-a',
         deviceKey: 'ios:SIM-001',
@@ -439,7 +438,7 @@ test.each([
   );
 
   const scope = await createTestRequestScope({
-    req: makeRequest({ command: 'snapshot', meta }),
+    req: makeRequest({ command: 'snapshot', meta: { leaseId: lease.leaseId, ...meta } }),
     sessionStore,
     leaseRegistry,
   });
@@ -493,14 +492,14 @@ test('provider lease admission succeeds without a device key', async () => {
         leaseId: lease.leaseId,
         tenantId: lease.tenantId,
         runId: lease.runId,
-        leaseBackend: lease.backend,
+        backend: lease.backend,
         leaseProvider: 'limrun',
       },
     }),
   );
 
   const scope = await createTestRequestScope({
-    req: makeRequest({ command: 'snapshot' }),
+    req: makeRequest({ command: 'snapshot', meta: { leaseId: lease.leaseId } }),
     sessionStore,
     leaseRegistry,
   });
@@ -529,14 +528,13 @@ test('an admitted request that outlives the lease TTL keeps its lease and sessio
         leaseId: lease.leaseId,
         tenantId: lease.tenantId,
         runId: lease.runId,
-        leaseBackend: lease.backend,
-        expiresAt: lease.expiresAt,
+        backend: lease.backend,
       },
     }),
   );
 
   const slow = await createTestRequestScope({
-    req: makeRequest({ command: 'snapshot' }),
+    req: makeRequest({ command: 'snapshot', meta: { leaseId: lease.leaseId } }),
     sessionStore,
     leaseRegistry,
   });
@@ -545,7 +543,7 @@ test('an admitted request that outlives the lease TTL keeps its lease and sessio
   expect(await slow.runLocked(async () => (now = 1_011))).toBe(1_011);
 
   const next = await createTestRequestScope({
-    req: makeRequest({ command: 'screenshot' }),
+    req: makeRequest({ command: 'screenshot', meta: { leaseId: lease.leaseId } }),
     sessionStore,
     leaseRegistry,
   });
@@ -561,6 +559,18 @@ test('expired leased session cleanup waits for the request execution lock', asyn
     defaultLeaseTtlMs: 10,
     minLeaseTtlMs: 1,
     now: () => now,
+    onLeaseExpired: (lease) => {
+      void leaseSessionEnd.end(lease.leaseId, 'LEASE_EXPIRED');
+    },
+  });
+  let firstFinished = false;
+  const teardown = vi.fn(async () => expect(firstFinished).toBe(true));
+  const leaseSessionEnd = createLeaseSessionEnd({
+    env: sessionStore.host.env,
+    executionLocks: getLeaseRegistryExecutionLocks(leaseRegistry),
+    sessionStore,
+    teardownSession: teardown,
+    cleanupSessionlessExecutionHost: async () => {},
   });
   const lease = leaseRegistry.allocateLease({ tenantId: 'tenant-a', runId: 'run-1' });
   sessionStore.publish(
@@ -570,20 +580,20 @@ test('expired leased session cleanup waits for the request execution lock', asyn
         leaseId: lease.leaseId,
         tenantId: lease.tenantId,
         runId: lease.runId,
-        leaseBackend: lease.backend,
-        expiresAt: lease.expiresAt,
+        backend: lease.backend,
       },
     }),
   );
   const first = await createTestRequestScope({
-    req: makeRequest({ command: 'click', meta: { requestId } }),
+    req: makeRequest({ command: 'click', meta: { leaseId: lease.leaseId, requestId } }),
     sessionStore,
     leaseRegistry,
   });
   const second = await createTestRequestScope({
-    req: makeRequest({ command: 'click' }),
+    req: makeRequest({ command: 'click', meta: { leaseId: lease.leaseId } }),
     sessionStore,
     leaseRegistry,
+    leaseSessionEnd,
   });
 
   let releaseFirst: () => void = () => {};
@@ -605,16 +615,24 @@ test('expired leased session cleanup waits for the request execution lock', asyn
   markRequestCanceled(requestId);
 
   now = 1_011;
-  const secondRun = second.runLocked(async () => 'second');
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(sessionStore.get('default')).toBeDefined();
+  expect(leaseRegistry.consumeExpiredLeases()).toMatchObject([{ leaseId: lease.leaseId }]);
+  const dispatch = vi.fn(async () => 'second');
+  const refused = expect(second.runLocked(dispatch)).rejects.toMatchObject({
+    details: { reason: 'LEASE_NOT_FOUND' },
+  });
 
   try {
+    await Promise.resolve();
+    expect(teardown).not.toHaveBeenCalled();
+    firstFinished = true;
     releaseFirst();
     await firstRun;
-    await expect(secondRun).resolves.toBe('second');
+    await refused;
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(teardown).toHaveBeenCalledOnce();
     expect(sessionStore.get('default')).toBeUndefined();
   } finally {
+    releaseFirst();
     clearRequestCanceled(requestId);
   }
 });
@@ -647,6 +665,7 @@ test('tenant lease rejection flushes diagnostics into the effective session requ
   const expectedPath = resolveSessionRequestLogPath(
     sessionStore.resolveSessionDir('tenant-a:default'),
     requestId,
+    'request-records',
   );
   expect(flushedPath).toBe(expectedPath);
   expect(fs.readFileSync(expectedPath, 'utf8')).toContain('"phase":"request_start"');
@@ -667,11 +686,13 @@ test('prepareLockedRequestScope preserves existing-session selector validation',
   });
 
   await expect(
-    prepareLockedRequestScope({
-      scope,
-      sessionStore,
-      trackDownloadableArtifact: () => 'artifact-id',
-    }),
+    scope.runLocked(() =>
+      prepareLockedRequestScope({
+        scope,
+        sessionStore,
+        trackDownloadableArtifact: () => 'artifact-id',
+      }),
+    ),
   ).rejects.toThrow(/already bound to android device "Pixel" \(emulator-5554\).*--platform=ios/i);
 });
 
@@ -695,11 +716,13 @@ test('prepareLockedRequestScope blocks commands for invalidated recordings befor
   const result = await withDiagnosticsScope(
     { command: 'snapshot', logPath: LOG_PATH },
     async () =>
-      await prepareLockedRequestScope({
-        scope,
-        sessionStore,
-        trackDownloadableArtifact: () => 'artifact-id',
-      }),
+      await scope.runLocked(() =>
+        prepareLockedRequestScope({
+          scope,
+          sessionStore,
+          trackDownloadableArtifact: () => 'artifact-id',
+        }),
+      ),
   );
 
   expect(result.type).toBe('response');
@@ -720,11 +743,13 @@ test('prepareLockedRequestScope passes the session runner log path into handler 
     leaseRegistry: new LeaseRegistry(),
   });
 
-  const result = await prepareLockedRequestScope({
-    scope,
-    sessionStore,
-    trackDownloadableArtifact: () => 'artifact-id',
-  });
+  const result = await scope.runLocked(() =>
+    prepareLockedRequestScope({
+      scope,
+      sessionStore,
+      trackDownloadableArtifact: () => 'artifact-id',
+    }),
+  );
 
   expect(result.type).toBe('scope');
   if (result.type === 'scope') {
@@ -736,12 +761,9 @@ test('prepareLockedRequestScope passes the session runner log path into handler 
 test('prepareLockedRequestScope streams ordinary diagnostics into the active trace', async () => {
   const sessionStore = makeSessionStore('agent-device-request-scope-');
   const tracePath = path.join(TEST_ROOT, 'active-session.trace');
-  sessionStore.publish(
-    'default',
-    makeIosSession('default', {
-      trace: { outPath: tracePath, startedAt: Date.now() },
-    }),
-  );
+  const owner = { tenantId: undefined, leaseVerifier: null };
+  const trace = { outPath: tracePath, startedAt: Date.now(), owner };
+  sessionStore.publish('default', makeIosSession('default', { trace }));
   const scope = await createTestRequestScope({
     req: makeRequest({ command: 'snapshot' }),
     sessionStore,
@@ -749,13 +771,15 @@ test('prepareLockedRequestScope streams ordinary diagnostics into the active tra
   });
 
   await withDiagnosticsScope({ command: 'snapshot', logPath: LOG_PATH }, async () => {
-    const result = await prepareLockedRequestScope({
-      scope,
-      sessionStore,
-      trackDownloadableArtifact: () => 'artifact-id',
+    await scope.runLocked(async () => {
+      const result = await prepareLockedRequestScope({
+        scope,
+        sessionStore,
+        trackDownloadableArtifact: () => 'artifact-id',
+      });
+      expect(result.type).toBe('scope');
+      emitDiagnostic({ phase: 'trace_regression_canary' });
     });
-    expect(result.type).toBe('scope');
-    emitDiagnostic({ phase: 'trace_regression_canary' });
   });
 
   expect(fs.readFileSync(tracePath, 'utf8')).toContain('"phase":"trace_regression_canary"');
@@ -819,7 +843,7 @@ test('runLocked rejects a request canceled while waiting for its execution lock'
 test('router: deferred tenant connect with no daemon session closes as SESSION_NOT_FOUND without touching the provider', async () => {
   const sessionStore = makeSessionStore('agent-device-request-scope-');
   const leaseRegistry = new LeaseRegistry();
-  const release = vi.fn(async () => ({}));
+  const release = vi.fn(async () => ({ release: 'confirmed' as const }));
 
   const scope = await createTestRequestScope({
     req: makeRequest({

@@ -566,6 +566,56 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * What a process answered, which is what an exec failure has to report: the two streams and how the
+ * process exited. `exitCode` is null for a process ended by a signal, mirroring `child_process`.
+ */
+export type CommandFailureAnswer = Readonly<{
+  stdout: string;
+  stderr: string;
+  exitCode: number | null;
+}>;
+
+/**
+ * Details for a command that ran and exited badly, so `normalizeError` can surface the stderr
+ * excerpt. Build every wrap of a real process exit from here (or from `requireCommandSuccess`)
+ * rather than by spreading the trio, which is how a wrap ends up reporting only an exit code.
+ *
+ * `@agent-device/host-kit/command`'s `execFailureDetails` and `requireExecSuccess` add the host's own
+ * toolchain reading on top of these details. A caller that holds only a command result and no host —
+ * a platform plugin whose commands answer through its `PlatformHost` — uses this, since the trio and
+ * its flag belong to the error, not to the module that ran the process.
+ */
+export function commandFailureDetails(
+  answer: CommandFailureAnswer,
+  extra?: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    stdout: answer.stdout,
+    stderr: answer.stderr,
+    exitCode: answer.exitCode,
+    processExitError: true,
+    ...extra,
+  };
+}
+
+/**
+ * Raises `COMMAND_FAILED` for a non-zero answer, keeping the streams for `normalizeError`, and
+ * passes a zero answer through unchanged. A functional `extra` is evaluated only on failure.
+ */
+export function requireCommandSuccess<R extends CommandFailureAnswer>(
+  answer: R,
+  message: string,
+  extra?: Record<string, unknown> | ((answer: R) => Record<string, unknown>),
+): R {
+  if (answer.exitCode === 0) return answer;
+  throw new AppError(
+    'COMMAND_FAILED',
+    message,
+    commandFailureDetails(answer, typeof extra === 'function' ? extra(answer) : extra),
+  );
+}
+
 /** One command a retry loop ran and could not make succeed, kept in the tool's own terms. */
 export type CommandAttemptFailure = {
   args: readonly string[];
@@ -886,3 +936,44 @@ export function discloseUnclassifiedDispatch<Failure extends AppError>(
   if (error.details?.dispatched !== undefined) return error;
   return discloseDispatch(error, dispatched);
 }
+
+export const PROVIDER_CREDENTIAL_REASONS = {
+  // The host lacks the credential the provider requires to authenticate the request.
+  missing: { reason: 'missing_provider_credentials' },
+} as const satisfies ReasonTable<'provider credentials'>;
+
+/** Reasons a cloud-booked session that an installed plugin drives answers with. */
+export const CLOUD_ATTACHMENT_REASONS = {
+  // The installed plugin package that the cloud session names is missing, inactive, or incompatible.
+  pluginRequired: { reason: 'cloud_plugin_required', commands: ['connect'] },
+  // The scoped session credential expired or its issuer rejected it; connect again to renew it.
+  tokenRejected: { reason: 'cloud_attachment_token_rejected', commands: ['connect'] },
+  // The cloud session ended or its deadline passed; disconnect to clear it.
+  sessionEnded: { reason: 'cloud_session_ended', commands: ['connect', 'disconnect'] },
+} as const satisfies ReasonTable<'cloud sessions'>;
+
+/**
+ * The refusal for a cloud session whose plugin package is missing, inactive, or incompatible.
+ * `booked` says whether a session exists that disconnect can end. `installCommand` is the exact
+ * command that installs the release matching this CLI.
+ */
+export function cloudPluginRequiredError(
+  plugin: string,
+  booked: boolean,
+  installCommand = `agent-device plugins add ${plugin}`,
+): AppError {
+  return new AppError('COMMAND_FAILED', `The plugin ${plugin} is required for this session.`, {
+    reason: CLOUD_ATTACHMENT_REASONS.pluginRequired.reason,
+    package: plugin,
+    hint:
+      `Install or update it with ${installCommand}, or from its packed tarball, then retry.` +
+      (booked ? ' Run agent-device disconnect to end the session instead.' : ''),
+  });
+}
+
+export const PLUGIN_INSTALLATION_REASONS = {
+  // A command requires a plugin that is absent.
+  notInstalled: { reason: 'plugin-not-installed', commands: ['connect', 'replay', 'test'] },
+  // The selected plugin cannot supply the requested provider.
+  unavailable: { reason: 'plugin-unavailable', commands: ['connect'] },
+} as const satisfies ReasonTable<'plugins'>;

@@ -36,7 +36,7 @@ const TEST_DEPENDENCIES = {
       wasVisible: false,
       dismissed: false,
     }),
-    readLogs: async () => 'log line\n',
+    readLogs: async () => 'log line android-instance-token\n',
   },
   host: { ...baseDependencies.host, runAdb: async () => adbResult(''), downloadFile },
 } satisfies LimrunRuntimeDependencies;
@@ -97,7 +97,7 @@ test('iOS device session exposes reusable capabilities without its raw client', 
   assert.deepEqual(downloadFile.mock.calls.at(-1), [
     {
       url: 'https://ios.example/recording',
-      headers: { Authorization: 'Bearer ios-instance-token' },
+      instance: { apiUrl: 'https://ios.example', token: 'ios-instance-token' },
       destinationPath: '/tmp/ios-recording.mp4',
       timeoutMs: 60_000,
     },
@@ -185,7 +185,7 @@ test('Android device session exposes semantic ADB capabilities without its raw c
   });
   assert.equal((await session.getKeyboardState()).visible, false);
   assert.equal((await session.dismissKeyboard()).dismissed, false);
-  assert.equal(await session.readLogs(20), 'log line\n');
+  assert.equal(await session.readLogs(20), 'log line [REDACTED]\n');
   assert.equal(await session.installRemoteApp('https://assets.example/android.apk'), undefined);
   await session.pressKey('KEYCODE_ENTER', ['shift']);
   await session.startRecording({ recordingId: 'recording-id', quality: 7 });
@@ -207,7 +207,7 @@ test('Android device session exposes semantic ADB capabilities without its raw c
   assert.deepEqual(downloadFile.mock.calls.at(-1), [
     {
       url: 'https://android.example/recording',
-      headers: { Authorization: 'Bearer android-instance-token' },
+      instance: { apiUrl: 'https://android.example', token: 'android-instance-token' },
       destinationPath: '/tmp/android-recording.mp4',
       timeoutMs: 60_000,
     },
@@ -225,6 +225,7 @@ function iosSession(client: Record<string, unknown>): LimrunIosSession {
     instanceId: 'ios-instance',
     device: device('ios'),
     client,
+    apiUrl: 'https://ios.example',
     token: 'ios-instance-token',
     dependencies: TEST_DEPENDENCIES,
   } as unknown as LimrunIosSession;
@@ -241,6 +242,7 @@ function androidSession(
     device: device('android'),
     client,
     adbProvider,
+    apiUrl: 'https://android.example',
     token: 'android-instance-token',
     dependencies: TEST_DEPENDENCIES,
   } as unknown as LimrunAndroidSession;
@@ -286,3 +288,22 @@ function commandExecution(
 function adbResult(stdout: string) {
   return { stdout, stderr: '', exitCode: 0, stdoutBuffer: undefined };
 }
+
+test('iOS install verification errors redact the SDK identifier and inventory', async () => {
+  const rawSession = iosSession({
+    deviceInfo: { screenWidth: 402, screenHeight: 874 },
+    listApps: async () => [
+      { bundleId: 'com.example.echo.ios-instance-token', name: 'Existing', installType: 'User' },
+    ],
+    installApp: async () => ({ bundleId: 'ios-instance-token' }),
+  });
+  const session = createLimrunDeviceSession(rawSession);
+  if (session.platform !== 'ios') throw new Error('Expected iOS');
+  await assert.rejects(session.installRemoteApp('https://assets.example/example.zip'), {
+    details: {
+      resultBundleId: '[REDACTED]',
+      requestedBundleId: undefined,
+      installedUserApps: ['com.example.echo.[REDACTED]'],
+    },
+  });
+});

@@ -28,8 +28,6 @@ export const ROOT_MODULE_ZONES: Readonly<Record<string, readonly string[]>> = {
   // construction, which names these same runtime families and keeps the same value-free direction
   // toward `packages/daemon/src/` (PR 6 of #3276's daemon extraction).
   'platform-runtime': [
-    'src/builtin-provider-ids.ts',
-    'src/builtin-provider-plugins.ts',
     'src/daemon-composition.ts',
     'src/platform-runtime-android-mechanics.ts',
     'src/platform-runtime-android-observation-host.ts',
@@ -51,9 +49,6 @@ export const ROOT_MODULE_ZONES: Readonly<Record<string, readonly string[]>> = {
     'src/platform-runtime.ts',
     'src/provider-credential-fingerprint.ts',
     'src/provider-device-runtimes.ts',
-    'src/provider-limrun-credentials.ts',
-    'src/provider-plugin-policy.ts',
-    'src/provider-webdriver.ts',
   ],
   // The operation host the platform runtime loads through `import()` (`loadHost`) and its facets.
   // It ranks above every spine zone, so a static import of it is a back-edge from anywhere but
@@ -67,6 +62,7 @@ export const ROOT_MODULE_ZONES: Readonly<Record<string, readonly string[]>> = {
     'src/platform-runtime-app-log-output.ts',
     'src/platform-runtime-app-log-process.ts',
     'src/platform-runtime-apple-application-tools.ts',
+    'src/provider-plugin-host-capabilities.ts',
     'src/platform-runtime-apple-automation-keep-hot.ts',
     'src/platform-runtime-apple-deployment-executor.ts',
     'src/platform-runtime-apple-physical-readiness.ts',
@@ -94,14 +90,13 @@ export const ROOT_MODULE_ZONES: Readonly<Record<string, readonly string[]>> = {
     'src/platform-runtime-screen-recording-apple-usb-capture-host.ts',
     'src/platform-runtime-screen-recording-apple-usb-capture-sources.ts',
     'src/platform-runtime-screen-recording-finalizer-host.ts',
-    'src/platform-runtime-screen-recording-harmony-host.ts',
     'src/platform-runtime-screen-recording-host.ts',
     'src/platform-runtime-screen-recording-output-host.ts',
     'src/platform-runtime-screen-recording-process-host.ts',
     'src/platform-runtime-screen-recording-web-host.ts',
     'src/platform-runtime-toolchain-host.ts',
   ],
-  sdk: ['src/finders.ts', 'src/provider-limrun-runtime.ts'],
+  sdk: ['src/finders.ts'],
 };
 
 const ZONE_BY_ROOT_MODULE: ReadonlyMap<string, string> = new Map(

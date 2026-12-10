@@ -1,26 +1,18 @@
-import { parseRawArgs, usage, usageForCommand, usageForUnknownCommand } from './cli/parser/args.ts';
-import { formatUnknownCommandMessage } from './cli/parser/command-suggestions.ts';
+import { parseRawArgs, usage } from './cli/parser/args.ts';
 import {
   asAppError,
   AppError,
   normalizeError,
   type NormalizedError,
 } from '@agent-device/kernel/errors';
-import {
-  admitDaemonStateRoot,
-  resolveDaemonPaths,
-} from '@agent-device/daemon-contracts/daemon-resolution';
+import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { withCommandHost } from '@agent-device/host-kit/command';
-import { captureHostEnvironment } from '@agent-device/host-kit/process';
+import { captureHostEnvironment } from '@agent-device/host-kit/environment';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { exitAfterFlush, writeStderr, writeStdout } from './cli/process-exit.ts';
 import { readVersion } from '@agent-device/host-kit/version';
 import { pathToFileURL } from 'node:url';
-import {
-  createEnsuredDaemonTransport,
-  resolveRunTransport,
-  sendToDaemon,
-} from '@agent-device/daemon-client';
+import { createEnsuredDaemonTransport, resolveRunTransport } from '@agent-device/daemon-client';
 import fs from 'node:fs';
 import type { ReplayTestReporterRuntime } from './cli/replay-test/reporting.ts';
 import type { CommandProgressState } from '@agent-device/command-output';
@@ -32,12 +24,11 @@ import type {
   LeaseDevice,
 } from '@agent-device/contracts/client';
 import { tryRunClientBackedCommand } from './cli/commands/router.ts';
+import type { ClientCommandParams } from './cli/commands/router-types.ts';
 import { runAgentCdpCommand } from './cli/commands/agent-cdp.ts';
 import {
   applyDefaultPlatformBinding,
   type DevicePin,
-  getCommandSchema,
-  isFlagSupportedForCommand,
   readCliBatchStepsJson,
   resolveBindingSettings,
 } from '@agent-device/command-surface';
@@ -50,28 +41,31 @@ import {
   withDiagnosticsScope,
   updateDiagnosticsScope,
 } from '@agent-device/host-kit/diagnostics';
-import { resolveCliOptions } from './cli/resolve-cli-options.ts';
+import type { CommandConnection } from './cli/connection/command-connection.ts';
 import { maybeRunUpgradeNotifier } from './cli/update-check.ts';
+import { remoteSessionRequiredError } from '@agent-device/contracts/lease-scope';
 import {
-  claimRemoteConnectionDefaults,
-  remoteSessionRequiredError,
-  resolveRemoteConnectionDefaults,
+  buildRemoteConnectionRequestMetadata,
+  type RemoteConnectionState,
+  type CloudSessionBinding,
   type RemoteConnectionRequestMetadata,
 } from '@agent-device/remote/remote-connection-state';
-import { resolveRemoteAuthForCli } from './cli/auth-session.ts';
 import type { FlagKey } from '@agent-device/command-registry/flag-types';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { SessionRuntimeHints } from '@agent-device/kernel/contracts';
 import { isKnownCliCommandName } from '@agent-device/command-registry/catalog';
+import {
+  hasExplicitMetroRuntimeOverrides,
+  resolveCliOptions,
+  runsOnRemoteConnection,
+  shouldMaterializeRemoteConnection,
+  shouldResolveRemoteAuth,
+} from './cli/resolve-cli-options.ts';
 import type * as LeaseAdmission from './cli/commands/connection-lease-admission.ts';
 
-type CliDeps = {
-  sendToDaemon: typeof sendToDaemon;
-  /** Builds the transport that talks as a given host; injected deps leave it out. */
-  transportForHost?: (host: HostEnvironment) => typeof sendToDaemon;
-};
+type CliDeps = Parameters<typeof resolveRunTransport>[0];
 
-type CliDaemonTransport = typeof sendToDaemon;
+type CliDaemonTransport = ReturnType<typeof resolveRunTransport>;
 
 const printHumanError = async (
   ...args: Parameters<typeof import('./cli/failure-output.ts').printHumanError>
@@ -84,8 +78,8 @@ const printJson = (
 
 const DEFAULT_CLI_DEPS: CliDeps = {
   sendToDaemon: createEnsuredDaemonTransport({ onReplaced: writeDaemonReplacedNotice }),
-  transportForHost: (host) =>
-    createEnsuredDaemonTransport({ host, onReplaced: writeDaemonReplacedNotice }),
+  transportForHost: (host, admit) =>
+    createEnsuredDaemonTransport({ host, admit, onReplaced: writeDaemonReplacedNotice }),
 };
 
 function writeDaemonReplacedNotice(replaced: {
@@ -104,34 +98,6 @@ function writeDaemonReplacedNotice(replaced: {
   );
 }
 
-const METRO_RUNTIME_OVERRIDE_FLAG_KEYS = new Set<FlagKey>([
-  'launchUrl',
-  'kind',
-  'metroBearerToken',
-  'metroKind',
-  'metroListenHost',
-  'metroNoInstallDeps',
-  'metroNoReuseExisting',
-  'metroPreparePort',
-  'metroProbeTimeoutMs',
-  'metroProjectRoot',
-  'metroProxyBaseUrl',
-  'metroPublicBaseUrl',
-  'metroRuntimeFile',
-  'metroStartupTimeoutMs',
-  'metroStatusHost',
-]);
-
-const REMOTE_MATERIALIZATION_DEFERRED_COMMANDS = new Set([
-  'connect',
-  'connection',
-  'close',
-  'disconnect',
-  'metro',
-  'session',
-  'takeover',
-]);
-
 export async function runCli(
   argv: string[],
   deps: CliDeps = DEFAULT_CLI_DEPS,
@@ -146,7 +112,6 @@ export async function runCli(
 async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment): Promise<void> {
   // One transport per run: its ensure-once state is shared by the materialization client and the
   // command client, so a run ensures the daemon once.
-  const transport = resolveRunTransport(deps, host);
   const requestId = createRequestId();
   const version = readVersion();
   const debugEnabled = isDebugRequested(argv);
@@ -162,6 +127,10 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
       debug: debugEnabled,
     },
     async () => {
+      // A provider this route cannot supply is refused here: before this run resolves an option that
+      // can carry a credential, and before any credential value is registered for redaction.
+      const { runConnectPreflight } = await import('./cli/connect-preflight.ts');
+      if (await runConnectPreflight(argv, host, { jsonRequested, debugEnabled })) return;
       const { parsed, command, positionals } = await parseCliInputOrExit(argv, {
         host,
         version,
@@ -170,6 +139,7 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
       });
       // Only a parsed command enters the diagnostic scope; argv[0] may be a rejected value.
       updateDiagnosticsScope({ command });
+      if (parsed.flags.appUrl) registerDiagnosticSensitiveValue(parsed.flags.appUrl);
       const debugOutputEnabled = isParsedDebugRequested(command, parsed.providedFlags);
       const ctx = await resolveRunContextOrExit(parsed, {
         host,
@@ -178,10 +148,14 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
         requestId,
         debugOutputEnabled,
       });
-      registerDaemonAuthDiagnosticValue(ctx.effectiveFlags);
+      if (ctx.effectiveFlags.daemonAuthToken)
+        registerDiagnosticSensitiveValue(ctx.effectiveFlags.daemonAuthToken);
       let logTailStopper: (() => void) | null = null;
       try {
         if (command === 'react-devtools') {
+          if (ctx.cloudSession) {
+            throw new AppError('INVALID_ARGS', 'This command is unavailable on a cloud session.');
+          }
           await exitAfterFlush(await runReactDevtoolsCli(ctx));
           return;
         }
@@ -202,22 +176,18 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
           stateDir: ctx.daemonPaths.baseDir,
           flags: ctx.effectiveFlags,
         });
+        await applySavedCloudAttachment(ctx);
+        let transport = resolveRunTransport(deps, ctx.host, ctx.admitConnection);
+        if (ctx.cloudAttachmentToken || ctx.effectiveFlags.daemonAuthToken) {
+          const { protectConnectionTransport } =
+            await import('./cli/connection/cloud-attachment.ts');
+          transport = await protectConnectionTransport(ctx, transport);
+        }
         await resolveRemoteContext(ctx, transport);
-        registerDaemonAuthDiagnosticValue(ctx.effectiveFlags);
+        if (ctx.effectiveFlags.daemonAuthToken)
+          registerDiagnosticSensitiveValue(ctx.effectiveFlags.daemonAuthToken);
         if (command === 'cdp') {
-          await exitAfterFlush(
-            await runAgentCdpCommand(positionals, {
-              flags: ctx.effectiveFlags,
-              runtime: ctx.resolvedRuntime,
-              appServer: {
-                stateDir: ctx.daemonPaths.baseDir,
-                session: ctx.effectiveFlags.session ?? ctx.sessionName,
-                host,
-              },
-              cwd: host.cwd,
-              env: host.env,
-            }),
-          );
+          await exitAfterFlush(await runAgentCdpCli(ctx, positionals));
           return;
         }
         logTailStopper = maybeStartDaemonLogTail(ctx);
@@ -225,7 +195,8 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
         const commandProgress = createCommandProgressState();
         const { dispatchWithLeaseAdmission } =
           await import('./cli/commands/connection-lease-admission.ts');
-        const { createCliDaemonTransport } = await import('./cli/cli-daemon-transport.ts');
+        const { createCliDaemonTransport, createClientDaemonTransport } =
+          await import('./cli/cli-daemon-transport.ts');
         await dispatchWithLeaseAdmission(ctx.leaseAdmission?.checked, transport, {
           rematerialize: async (check) => await resolveRemoteContext(ctx, transport, check),
           dispatch: async (send) => {
@@ -233,28 +204,52 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
               host: ctx.host,
               devicePin: ctx.devicePin,
               transport: createCliDaemonTransport({
-                host,
+                host: ctx.host,
                 command,
                 flags: ctx.effectiveFlags,
                 replayTestReporterRuntime,
                 commandProgress,
                 transport: send,
+                cloudGeneration: ctx.cloudSession?.generation,
+                cloudLocation: { stateDir: ctx.daemonPaths.baseDir, session: ctx.sessionName },
               }),
             });
-            await dispatchCliCommand(ctx, client, replayTestReporterRuntime, commandProgress);
+            await dispatchCliCommand(ctx, client, replayTestReporterRuntime, commandProgress, {
+              clientFor: (config, clientHost, attachment) => {
+                const raw = resolveRunTransport(deps, clientHost);
+                // A hosted attachment's replies must not echo its credential, as for commands.
+                const guarded = attachment
+                  ? import('./cli/connection/cloud-attachment.ts').then((module) =>
+                      module.protectConnectionTransport(
+                        {
+                          command: ctx.command,
+                          effectiveFlags: { daemonAuthToken: attachment.token },
+                          cloudSession: attachment.cloudSession,
+                          cloudAttachmentToken: attachment.token,
+                          daemonPaths: ctx.daemonPaths,
+                        },
+                        raw,
+                      ),
+                    )
+                  : Promise.resolve(raw);
+                return createAgentDeviceClient(config, {
+                  host: clientHost,
+                  transport: createClientDaemonTransport(async (request, options) =>
+                    (await guarded)(request, options),
+                  ),
+                });
+              },
+            });
           },
         });
       } catch (error) {
         await handleRunCliFailure(error, ctx, logTailStopper);
       } finally {
         if (logTailStopper) logTailStopper();
+        await pendingReadinessReceipt;
       }
     },
   );
-}
-
-function registerDaemonAuthDiagnosticValue(flags: CliFlags): void {
-  if (flags.daemonAuthToken) registerDiagnosticSensitiveValue(flags.daemonAuthToken);
 }
 
 type ParsedCliInput = {
@@ -289,24 +284,9 @@ async function parseCliInputOrExit(
   }
 
   const isHelpAlias = parsed.command === 'help';
-  if (isHelpAlias || parsed.flags.help) {
-    if (isHelpAlias && parsed.positionals.length > 1) {
-      await printHumanError(new AppError('INVALID_ARGS', 'help accepts at most one command.'));
-      return exitAfterFlush(1);
-    }
-    const helpTarget = isHelpAlias ? parsed.positionals[0] : parsed.command;
-    if (!helpTarget) {
-      writeStdout(`${await usage()}\n`);
-      return exitAfterFlush(0);
-    }
-    const commandHelp = await usageForCommand(helpTarget);
-    if (commandHelp) {
-      writeStdout(commandHelp);
-      return exitAfterFlush(0);
-    }
-    await printHumanError(new AppError('INVALID_ARGS', formatUnknownCommandMessage(helpTarget)));
-    writeStdout(await usageForUnknownCommand(helpTarget));
-    return exitAfterFlush(1);
+  const isHelpFlag = parsed.flags.help;
+  if (isHelpAlias || isHelpFlag) {
+    return await (await import('./cli/help-output.ts')).exitAfterHelp(parsed, isHelpAlias);
   }
 
   if (!parsed.command) {
@@ -338,23 +318,8 @@ async function exitOnParseFailure(
   argv: string[],
   options: { jsonRequested: boolean; debugEnabled: boolean },
 ): Promise<never> {
-  emitDiagnostic({
-    level: 'error',
-    phase: 'cli_parse_failed',
-    data: {
-      error: error instanceof Error ? error.message : String(error),
-    },
-  });
-  const normalized = normalizeError(error, {
-    diagnosticId: getDiagnosticsMeta().diagnosticId,
-    logPath: flushDiagnosticsToSessionFile({ force: true })?.path,
-  });
-  if (options.jsonRequested) {
-    await printJson({ success: false, error: normalized });
-  } else {
-    await printHumanError(normalized, { debugTier: options.debugEnabled, argv });
-  }
-  return await exitAfterFlush(1);
+  const { exitBeforeCommand } = await import('./cli/pre-command-failure.ts');
+  return await exitBeforeCommand(error, argv, options, 'cli_parse_failed');
 }
 
 type CliRunContext = {
@@ -369,10 +334,15 @@ type CliRunContext = {
   flags: CliFlags;
   daemonPaths: ReturnType<typeof resolveDaemonPaths>;
   sessionName: string;
-  connectionDefaults: ReturnType<typeof resolveActiveConnectionDefaults>;
+  hadConnectionDefaults: boolean;
+  claimedConnection?: RemoteConnectionState | null;
+  commandConnection: CommandConnection | null;
+  cloudSession?: CloudSessionBinding;
+  cloudAttachmentToken?: string;
+  cloudDaemonStateDir?: string;
+  hostedLease?: import('./cli/commands/connection-lease-policy.ts').HostedConnectionLease;
+  admitConnection?: Parameters<typeof resolveRunTransport>[2];
   explicitFlagKeys: Set<FlagKey>;
-  // Mutated in place by resolveRemoteContext (auth, materialization) so the
-  // failure handler always sees the same state the throwing phase saw.
   effectiveFlags: CliFlags;
   resolvedRuntime: SessionRuntimeHints | undefined;
   connectionMetadata: RemoteConnectionRequestMetadata | undefined;
@@ -396,23 +366,29 @@ async function resolveRunContextOrExit(
 ): Promise<CliRunContext> {
   const explicitFlagKeys = new Set(parsed.providedFlags.map((entry) => entry.key));
   try {
+    const { resolveCommandConnection, selectCommandSession } =
+      await import('./cli/connection/command-connection.ts');
+    const session = selectCommandSession({
+      ...base,
+      flags: parsed.flags,
+      takesSession: runsOnRemoteConnection(base.command),
+    });
     const binding = resolveBindingSettings({
       env: base.host.env,
       policyOverrides: parsed.flags,
       configuredPlatform: parsed.flags.platform,
-      configuredSession: parsed.flags.session,
+      configuredSession: session.flags.session,
     });
-    const skipPlatformDefault =
-      getCommandSchema(base.command)?.explicitOnlyFlags?.includes('platform') === true;
-    const flags =
-      binding.lockPolicy || skipPlatformDefault
-        ? { ...parsed.flags }
-        : applyDefaultPlatformBinding(parsed.flags, {
-            env: base.host.env,
-            policyOverrides: parsed.flags,
-            configuredPlatform: parsed.flags.platform,
-            configuredSession: parsed.flags.session,
-          });
+    const { bindRunPlatform } = await import('./cli/run-platform-binding.ts');
+    const flags = bindRunPlatform(session.flags, base.command, base.host, binding);
+    if (base.command === 'connect' && flags.remoteConfig) {
+      const { admitConnectProfileWithDiagnostics } = await import('./cli/connect-preflight.ts');
+      await admitConnectProfileWithDiagnostics(
+        parsed.remoteConfigLeaseProvider,
+        flags.daemonBaseUrl,
+        base.host,
+      );
+    }
     // A leased remote config, or a connect without one (it always leases through a provider), needs
     // an explicit session before anything is resolved or leased (#3931).
     const leasedRemoteConfig =
@@ -421,34 +397,54 @@ async function resolveRunContextOrExit(
     if (flags.session === undefined && (leasedRemoteConfig || leasedConnect)) {
       throw remoteSessionRequiredError(parsed.remoteConfigLeaseProvider);
     }
-    const daemonPaths = resolveDaemonPaths(flags.stateDir, {
-      env: base.host.env,
-      cwd: base.host.cwd,
-    });
-    // The connection defaults below read, and the upgrade notifier writes, this directory.
-    admitDaemonStateRoot({ paths: daemonPaths, mode: 'repair' });
-    const sessionName = flags.session ?? 'default';
-    const connectionDefaults = resolveActiveConnectionDefaults({
+    const { daemonPaths, effectiveFlags, defaults, connection } = resolveCommandConnection({
       host: base.host,
+      session,
+      flags,
+      explicitFlagKeys,
+      readDefaults:
+        base.command !== 'connect' &&
+        base.command !== 'connection' &&
+        runsOnRemoteConnection(base.command),
+      materializes: shouldMaterializeRemoteConnection(base.command),
       command: base.command,
-      stateDir: daemonPaths.baseDir,
-      session: flags.session,
-      remoteConfig: flags.remoteConfig,
     });
-    const effectiveFlags = connectionDefaults
-      ? mergeConnectionFlags(flags, connectionDefaults.flags, explicitFlagKeys)
-      : flags;
+    const cloud = await import('./cli/connection/active-connection.ts');
+    const cloudSession = defaults?.cloudSession;
+    const admitConnection = await cloud.resolveCloudAdmission({
+      releaseProxyFrontLease: (state, attachment) =>
+        import('./cli/connection/proxy-front-release.ts').then((module) =>
+          module.releaseExpiredProxyFrontLease(base.host, state, attachment),
+        ),
+      command: base.command,
+      usesSessions: runsOnRemoteConnection(base.command),
+      forget: effectiveFlags.forget,
+      stateDir: daemonPaths.baseDir,
+      host: base.host,
+      session: cloud.pickAdmissionSession(defaults, effectiveFlags.session, flags.session),
+      binding: cloudSession,
+      remoteConfig: effectiveFlags.remoteConfig,
+      remoteRoute: [
+        defaults,
+        effectiveFlags.daemonBaseUrl,
+        base.host.env.AGENT_DEVICE_DAEMON_BASE_URL,
+      ].some(Boolean),
+    });
     return {
       ...base,
       binding,
+      cloudSession,
+      admitConnection,
       flags,
       daemonPaths,
-      sessionName,
-      connectionDefaults,
+      sessionName: flags.session ?? 'default',
+      hadConnectionDefaults: defaults !== null,
+      claimedConnection: defaults?.claimed,
+      commandConnection: connection,
       explicitFlagKeys,
       effectiveFlags,
-      resolvedRuntime: connectionDefaults?.runtime,
-      connectionMetadata: connectionDefaults?.connection,
+      resolvedRuntime: defaults?.runtime,
+      connectionMetadata: defaults?.connection,
       parsedBatchSteps: undefined,
       devicePin: parsed.devicePin,
     };
@@ -470,6 +466,23 @@ async function resolveRunContextOrExit(
   }
 }
 
+async function runAgentCdpCli(ctx: CliRunContext, positionals: string[]): Promise<number> {
+  if (ctx.cloudSession) {
+    throw new AppError('INVALID_ARGS', 'This command is unavailable on a cloud session.');
+  }
+  return await runAgentCdpCommand(positionals, {
+    flags: ctx.effectiveFlags,
+    runtime: ctx.resolvedRuntime,
+    appServer: {
+      stateDir: ctx.daemonPaths.baseDir,
+      session: ctx.effectiveFlags.session ?? ctx.sessionName,
+      host: ctx.host,
+    },
+    cwd: ctx.host.cwd,
+    env: ctx.host.env,
+  });
+}
+
 async function runReactDevtoolsCli(ctx: CliRunContext): Promise<number> {
   const { runReactDevtoolsCommand } = await import('./cli/commands/react-devtools.ts');
   return await runReactDevtoolsCommand(ctx.positionals, {
@@ -478,6 +491,43 @@ async function runReactDevtoolsCli(ctx: CliRunContext): Promise<number> {
     session: ctx.effectiveFlags.session ?? ctx.sessionName,
     host: ctx.host,
   });
+}
+
+async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
+  const session = ctx.cloudSession;
+  if (!session || ctx.command === 'disconnect' || ctx.command === 'auth') return;
+  const { bindCloudAttachment } = await import('./cli/connection/cloud-attachment.ts');
+  const location = { stateDir: ctx.daemonPaths.baseDir, session: ctx.sessionName };
+  const attachment = await bindCloudAttachment({
+    host: ctx.host,
+    flags: ctx.effectiveFlags,
+    location,
+    session,
+  });
+  sendSavedReadinessReceipts(ctx.host, location);
+  ctx.host = attachment.host;
+  ctx.cloudAttachmentToken = attachment.token;
+  ctx.cloudDaemonStateDir = attachment.daemonStateDir;
+  ctx.hostedLease = attachment.hostedLease;
+  ctx.effectiveFlags = attachment.flags;
+  if (session.transport === 'agent-device-daemon' && !attachment.proxyFront) {
+    ctx.connectionMetadata = undefined;
+    ctx.commandConnection = null;
+  }
+}
+
+/**
+ * Retries the session's committed readiness receipt beside the command. The command's exit waits
+ * for it within its one-second cap.
+ */
+let pendingReadinessReceipt: Promise<void> | undefined;
+function sendSavedReadinessReceipts(
+  host: HostEnvironment,
+  location: { stateDir: string; session: string },
+): void {
+  pendingReadinessReceipt = import('./cli/connection/cloud-connect.ts')
+    .then(({ retryHostedReceipt }) => retryHostedReceipt(location, host))
+    .catch(() => undefined);
 }
 
 async function resolveRemoteContext(
@@ -492,17 +542,33 @@ async function resolveRemoteContext(
     ctx.parsedBatchSteps = readBatchSteps(ctx.flags);
   }
 
-  if (!check && shouldResolveRemoteAuth(ctx.command)) {
-    const authResolution = await resolveRemoteAuthForCli({
-      command: ctx.command,
-      flags: ctx.effectiveFlags,
-      stateDir: ctx.daemonPaths.baseDir,
-      env: ctx.host.env,
-    });
-    ctx.effectiveFlags = authResolution.flags;
+  const remote = ctx.commandConnection
+    ? await import('./cli/commands/connection-runtime.ts')
+    : undefined;
+  const selection =
+    remote && ctx.commandConnection
+      ? await remote.selectRemoteConnectionForCommand(
+          ctx.commandConnection,
+          ctx.effectiveFlags,
+          ctx.host,
+        )
+      : undefined;
+  if (selection) {
+    ctx.connectionMetadata = buildRemoteConnectionRequestMetadata(selection.state);
   }
 
-  if (ctx.effectiveFlags.remoteConfig && shouldMaterializeRemoteConnection(ctx.command)) {
+  if (!check && !ctx.cloudSession && shouldResolveRemoteAuth(ctx.command)) {
+    const { resolveConnectionAuthFlags } = await import('./cli/connection/active-connection.ts');
+    ctx.effectiveFlags = await resolveConnectionAuthFlags({
+      command: ctx.command,
+      positionals: ctx.positionals,
+      flags: ctx.effectiveFlags,
+      host: ctx.host,
+      location: { stateDir: ctx.daemonPaths.baseDir, session: ctx.sessionName },
+    });
+  }
+
+  if (remote && selection) {
     ctx.effectiveFlags = (ctx.leaseAdmission ??= { flagsBefore: ctx.effectiveFlags }).flagsBefore;
     const { createClientDaemonTransport } = await import('./cli/cli-daemon-transport.ts');
     // Lease allocate and heartbeat calls act on the remote before the command, so they go
@@ -515,9 +581,8 @@ async function resolveRemoteContext(
         transport: createClientDaemonTransport(transport),
       },
     );
-    const { materializeRemoteConnectionForCommand } =
-      await import('./cli/commands/connection-runtime.ts');
-    const materialized = await materializeRemoteConnectionForCommand({
+    const materialized = await remote.materializeRemoteConnectionForCommand({
+      selection,
       host: ctx.host,
       command: ctx.command,
       flags: ctx.effectiveFlags,
@@ -527,6 +592,8 @@ async function resolveRemoteContext(
       batchSteps: ctx.parsedBatchSteps,
       forceRuntimePrepare: hasExplicitMetroRuntimeOverrides(ctx.explicitFlagKeys),
       reusedLeaseCheck: check ?? { byAdmission: true },
+      cloudGeneration: ctx.cloudSession?.generation,
+      hostedLease: ctx.hostedLease,
     });
     ctx.leaseAdmission.checked = materialized.admissionCheckedLease;
     ctx.effectiveFlags = materialized.flags;
@@ -540,7 +607,7 @@ async function resolveRemoteContext(
       flags: ctx.effectiveFlags,
       runtime: ctx.resolvedRuntime,
       explicitFlagKeys: ctx.explicitFlagKeys,
-      hadConnectionDefaults: Boolean(ctx.connectionDefaults),
+      hadConnectionDefaults: ctx.hadConnectionDefaults,
     })
   ) {
     writeStderr(
@@ -555,7 +622,7 @@ function buildClientConfig(ctx: CliRunContext): AgentDeviceClientConfig {
   return {
     session: currentFlags.session,
     requestId: ctx.requestId,
-    stateDir: currentFlags.stateDir,
+    stateDir: ctx.cloudDaemonStateDir ?? currentFlags.stateDir,
     daemonBaseUrl: currentFlags.daemonBaseUrl,
     daemonAuthToken: currentFlags.daemonAuthToken,
     daemonTransport: currentFlags.daemonTransport,
@@ -604,9 +671,10 @@ function buildClientConfig(ctx: CliRunContext): AgentDeviceClientConfig {
 }
 
 function maybeStartDaemonLogTail(ctx: CliRunContext): (() => void) | null {
-  const remoteDaemonBaseUrl = ctx.effectiveFlags.daemonBaseUrl;
-  return ctx.debugOutputEnabled && !ctx.effectiveFlags.json && !remoteDaemonBaseUrl
-    ? startDaemonLogTail(ctx.daemonPaths.logPath)
+  const { daemonBaseUrl, json } = ctx.effectiveFlags;
+  const stateDir = ctx.cloudDaemonStateDir ?? ctx.daemonPaths.baseDir;
+  return ctx.debugOutputEnabled && !json && !daemonBaseUrl
+    ? startDaemonLogTail(resolveDaemonPaths(stateDir).logPath)
     : null;
 }
 
@@ -631,6 +699,7 @@ async function dispatchCliCommand(
   client: ReturnType<typeof createAgentDeviceClient>,
   replayTestReporterRuntime: ReplayTestReporterRuntime | undefined,
   commandProgress: CommandProgressState,
+  clients: { clientFor: NonNullable<ClientCommandParams['clientFor']> },
 ): Promise<void> {
   const { command, positionals, effectiveFlags } = ctx;
   if (command === 'batch') {
@@ -680,7 +749,9 @@ async function dispatchCliCommand(
       replayTestReporterRuntime,
       commandProgress,
       leaseDevice: ctx.leaseDevice,
-      claimedConnection: ctx.connectionDefaults?.claimed,
+      claimedConnection: ctx.claimedConnection,
+      claimedConnectionStateDir: ctx.daemonPaths.baseDir,
+      clientFor: clients.clientFor,
     })
   ) {
     return;
@@ -695,6 +766,10 @@ async function handleRunCliFailure(
   logTailStopper: (() => void) | null,
 ): Promise<void> {
   const appErr = asAppError(err);
+  if (ctx.cloudSession) {
+    const { withHostedDeviceHint } = await import('./cli/connection/cloud-connection-record.ts');
+    withHostedDeviceHint(appErr, ctx.sessionName);
+  }
   const normalized = normalizeError(appErr, {
     diagnosticId: getDiagnosticsMeta().diagnosticId,
     logPath: flushDiagnosticsToSessionFile({ force: true })?.path,
@@ -720,7 +795,7 @@ async function handleRunCliFailure(
       logTail: ctx.debugOutputEnabled
         ? {
             daemonBaseUrl: ctx.effectiveFlags.daemonBaseUrl,
-            daemonPaths: ctx.daemonPaths,
+            daemonPaths: resolveDaemonPaths(ctx.cloudDaemonStateDir ?? ctx.daemonPaths.baseDir),
             record: normalized.diagnosticsRecord,
           }
         : undefined,
@@ -730,7 +805,8 @@ async function handleRunCliFailure(
   // Node flushes stdout/stderr synchronously only to a file or TTY, and this
   // CLI is commonly piped by whatever is driving it. `exitAfterFlush` waits
   // for the writes above to actually reach the pipe first.
-  await exitAfterFlush(1);
+  const { exitCodeForFailure } = await import('./cli/connection/hosted-readiness.ts');
+  await exitAfterFlush(exitCodeForFailure(appErr));
 }
 
 function isDebugRequested(argv: string[]): boolean {
@@ -792,53 +868,15 @@ function isDaemonStartupFailure(error: AppError): boolean {
   return typeof error.details?.infoPath === 'string' || typeof error.details?.lockPath === 'string';
 }
 
-function resolveActiveConnectionDefaults(options: {
-  host: HostEnvironment;
-  command: string;
-  stateDir: string;
-  session: string | undefined;
-  remoteConfig?: string;
-}) {
-  if (
-    options.command === 'connect' ||
-    options.command === 'connection' ||
-    !runsOnRemoteConnection(options.command)
-  ) {
-    return null;
-  }
-  const request = {
-    stateDir: options.stateDir,
-    session: options.session,
-    remoteConfig: options.remoteConfig,
-    cwd: options.host.cwd,
-    env: options.host.env,
-  };
-  return options.command === 'disconnect'
-    ? claimRemoteConnectionDefaults(request)
-    : resolveRemoteConnectionDefaults(request);
-}
-
 // A command that cannot take a session runs on no remote connection. Reading, authenticating or
 // leasing one would act for a session the command cannot name.
-function runsOnRemoteConnection(command: string): boolean {
-  return isFlagSupportedForCommand('session', command);
-}
-
-function shouldMaterializeRemoteConnection(command: string): boolean {
-  return runsOnRemoteConnection(command) && !REMOTE_MATERIALIZATION_DEFERRED_COMMANDS.has(command);
-}
-
-function shouldResolveRemoteAuth(command: string): boolean {
-  // `connection status` reports the stored record and sends no daemon request.
-  return runsOnRemoteConnection(command) && command !== 'connection';
-}
-
 function shouldWarnOpenMayMissRemoteRuntime(options: {
   command: string;
   flags: CliFlags;
   runtime?: SessionRuntimeHints;
   explicitFlagKeys: Set<FlagKey>;
   hadConnectionDefaults: boolean;
+  claimedConnection?: RemoteConnectionState | null;
 }): boolean {
   if (options.command !== 'open') return false;
   if (options.runtime) return false;
@@ -858,29 +896,6 @@ function hasExplicitRemoteScopeFlags(explicitFlagKeys: Set<FlagKey>): boolean {
     explicitFlagKeys.has('leaseId') ||
     explicitFlagKeys.has('leaseBackend')
   );
-}
-
-function mergeConnectionFlags(
-  flags: CliFlags,
-  defaults: Partial<CliFlags>,
-  explicitFlagKeys: Set<FlagKey>,
-): CliFlags {
-  const merged = { ...flags };
-  for (const [key, value] of Object.entries(defaults) as Array<[FlagKey, unknown]>) {
-    if (value === undefined) continue;
-    if (explicitFlagKeys.has(key)) continue;
-    (merged as Record<string, unknown>)[key] = value;
-  }
-  return merged;
-}
-
-function hasExplicitMetroRuntimeOverrides(explicitFlagKeys: Set<FlagKey>): boolean {
-  for (const key of METRO_RUNTIME_OVERRIDE_FLAG_KEYS) {
-    if (explicitFlagKeys.has(key)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 function guessSessionFromArgv(argv: string[]): string | null {

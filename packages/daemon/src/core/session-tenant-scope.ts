@@ -1,4 +1,5 @@
 import { isTenantOwnedSessionName } from '@agent-device/contracts/daemon-http';
+import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { WebSessionIdentity } from '@agent-device/kernel/device';
 import type { SessionScope } from '@agent-device/contracts/session';
@@ -54,6 +55,27 @@ export function tenantScopedSessionName(tenant: string, session: string): string
 /** The tenant-relative name that addresses this session under tenant scoping. */
 export function tenantPublicSessionName(tenant: string, session: string): string {
   return isTenantOwnedSessionName(tenant, session) ? session.slice(tenant.length + 1) : session;
+}
+
+/**
+ * The session name an answer may show its caller: the tenant-relative name under tenant isolation.
+ * The tenant-scoped store key goes to diagnostics only.
+ */
+export function callerSessionName(
+  req: Pick<DaemonRequest, 'meta'>,
+  sessionAddress: string,
+): string {
+  const tenantId = req.meta?.sessionIsolation === 'tenant' ? req.meta.tenantId : undefined;
+  if (typeof tenantId !== 'string') return sessionAddress;
+  const session = tenantPublicSessionName(tenantId, sessionAddress);
+  if (session !== sessionAddress) {
+    emitDiagnostic({
+      level: 'debug',
+      phase: 'session_address_scoped',
+      data: { session, sessionAddress },
+    });
+  }
+  return session;
 }
 
 /**

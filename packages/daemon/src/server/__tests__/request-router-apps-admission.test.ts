@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest';
 
 import path from 'node:path';
 import type { DeviceRuntimeGateway } from '@agent-device/contracts/platform-runtime';
+import type { ProviderAppCatalog } from '@agent-device/contracts/device';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import { createTestDeviceInventoryGateways } from '@agent-device/device-selection/inventory-gateways-fixtures';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
@@ -12,7 +13,7 @@ import { mkdtempForTestSync, createTestHostEnvironment } from '@agent-device/tes
 import { fakeCreateCommandSurface } from '../../__tests__/support/command-surface-fake.ts';
 
 function createAppsAdmissionHarness(apps: readonly string[] = []) {
-  const listProviderApps = vi.fn(async () => apps);
+  const listProviderApps = vi.fn<ProviderAppCatalog['list']>(async () => apps);
   const providerAppCatalog = {
     supports: vi.fn((provider: string) => provider === 'limrun'),
     list: listProviderApps,
@@ -37,6 +38,28 @@ function createAppsAdmissionHarness(apps: readonly string[] = []) {
       shutdown: async () => {},
     } satisfies DeviceRuntimeGateway<PlatformRuntimeOperations>,
     providerAppCatalog,
+    providerRuntimeIds: ['limrun', 'browserstack'],
+    pluginInventory: [
+      {
+        source: 'store',
+        provider: 'testmu',
+        package: '@agent-device/testmu',
+        state: 'dormant',
+        dormant: {
+          reason: 'test_credentials_missing',
+          message: 'TestMu credentials are missing.',
+          hint: 'Set LT_USERNAME and LT_ACCESS_KEY.',
+        },
+        credentials: { variables: ['LT_USERNAME', 'LT_ACCESS_KEY'], byBackend: {} },
+      },
+      {
+        source: 'store',
+        package: '@agent-device/maestro',
+        state: 'failed',
+        error: { code: 'INVALID_ARGS', message: 'Plugin failed to load' },
+        credentials: { variables: [], byBackend: {} },
+      },
+    ],
     trackDownloadableArtifact: () => 'artifact-id',
   });
   return { handler, listProviderApps, inspectFacts, bind };
@@ -49,7 +72,12 @@ function appsRequest(leaseProvider: string): DaemonRequest {
     command: 'apps',
     positionals: [],
     flags: { platform: 'ios', leaseProvider },
-    meta: { tenantId: 'tenant-a', runId: 'run-1', sessionIsolation: 'tenant' },
+    meta: {
+      tenantId: 'tenant-a',
+      runId: 'run-1',
+      sessionIsolation: 'tenant',
+      requestId: 'apps-admission',
+    },
   };
 }
 
@@ -84,6 +112,28 @@ test.each([
   },
 );
 
+test('tenant apps names the plugin when a managed provider is absent', async () => {
+  const { handler, listProviderApps, inspectFacts, bind } = createAppsAdmissionHarness();
+  const response = await handler(appsRequest('aws-device-farm'));
+
+  expect(response).toMatchObject({
+    ok: false,
+    error: {
+      code: 'UNSUPPORTED_OPERATION',
+      diagnosticId: expect.any(String),
+      logPath: expect.stringContaining('apps-admission'),
+      details: {
+        reason: 'provider-not-registered',
+        package: '@agent-device/aws-device-farm',
+        installCommand: 'agent-device plugins add @agent-device/aws-device-farm@nightly-0.22',
+      },
+    },
+  });
+  expect(listProviderApps).not.toHaveBeenCalled();
+  expect(inspectFacts).not.toHaveBeenCalled();
+  expect(bind).not.toHaveBeenCalled();
+});
+
 test('tenant apps admits the runtime-declared catalog provider without device access', async () => {
   const { handler, listProviderApps, inspectFacts, bind } = createAppsAdmissionHarness([
     'Example.app.zip',
@@ -92,6 +142,41 @@ test('tenant apps admits the runtime-declared catalog provider without device ac
 
   expect(response).toEqual({ ok: true, data: { apps: ['Example.app.zip'] } });
   expect(listProviderApps).toHaveBeenCalledTimes(1);
+  expect(inspectFacts).not.toHaveBeenCalled();
+  expect(bind).not.toHaveBeenCalled();
+});
+
+test('tenant apps reports the dormant provider prerequisite before device access', async () => {
+  const { handler, listProviderApps, inspectFacts, bind } = createAppsAdmissionHarness();
+  const response = await handler(appsRequest('testmu'));
+
+  expect(response).toMatchObject({
+    ok: false,
+    error: {
+      code: 'INVALID_ARGS',
+      message: 'TestMu credentials are missing.',
+      hint: 'Set LT_USERNAME and LT_ACCESS_KEY.',
+      details: { provider: 'testmu', reason: 'test_credentials_missing' },
+    },
+  });
+  expect(listProviderApps).not.toHaveBeenCalled();
+  expect(inspectFacts).not.toHaveBeenCalled();
+  expect(bind).not.toHaveBeenCalled();
+});
+
+test('tenant apps uses the active catalog provider in metadata over a dormant flag provider', async () => {
+  const { handler, listProviderApps, inspectFacts, bind } = createAppsAdmissionHarness([
+    'Example.app.zip',
+  ]);
+  const request = appsRequest('testmu');
+  const response = await handler({
+    ...request,
+    meta: { ...request.meta, leaseProvider: 'limrun' },
+  });
+
+  expect(response).toEqual({ ok: true, data: { apps: ['Example.app.zip'] } });
+  expect(listProviderApps).toHaveBeenCalledTimes(1);
+  expect(listProviderApps.mock.lastCall?.[0]).toMatchObject({ provider: 'limrun' });
   expect(inspectFacts).not.toHaveBeenCalled();
   expect(bind).not.toHaveBeenCalled();
 });

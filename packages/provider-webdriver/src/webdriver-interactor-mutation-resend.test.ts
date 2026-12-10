@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, test, vi } from 'vitest';
-import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
+import { emitDiagnostic, withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
 import { AppError } from '@agent-device/kernel/errors';
 import { createCloudWebDriverCapabilities } from './capabilities.ts';
 import { mkdtempForTest } from './tmp-dir.fixtures.ts';
@@ -84,8 +84,10 @@ async function connectedWebDriverInteractor(options: {
   globalThis.fetch = fetch;
   const client = new WebDriverClient({
     clientVersion: '0.0.0-test',
+    env: {},
     endpoint: 'http://cloud-webdriver.test/wd/hub/',
     requestPolicy: { timeoutMs: 20, retryDelayMs: 5, sessionCreateTimeoutMs: 20 },
+    diagnostics: { emit: emitDiagnostic },
   });
   if (options.createSession !== false) await client.createSession({ platformName: 'Android' });
   const interactor = createWebDriverInteractor({

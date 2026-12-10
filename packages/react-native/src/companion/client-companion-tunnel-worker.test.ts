@@ -5,7 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
-import { afterEach, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import {
   buildCompanionPayload,
   runCompanionTunnelWorker,
@@ -669,6 +669,28 @@ test('companion tunnel entrypoint runs only for its own run args and refuses inc
       MissingCompanionEnvError,
       `expected blank ${key} to be refused`,
     );
+  }
+});
+
+test('companion admission uses the worker environment before registration', async () => {
+  vi.stubEnv('AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT', '1');
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValue(new Response(null, { status: 400 }));
+  const env = companionEnv({
+    AGENT_DEVICE_COMPANION_TUNNEL_SERVER_BASE_URL: 'http://bridge.example.test',
+  });
+  try {
+    await expect(
+      runCompanionTunnelProcessFromEnv([METRO_COMPANION_RUN_ARG], env),
+    ).rejects.toMatchObject({
+      code: 'INVALID_ARGS',
+      details: { reason: 'insecure_credential_transport' },
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    fetch.mockRestore();
+    vi.unstubAllEnvs();
   }
 });
 

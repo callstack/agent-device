@@ -50,7 +50,7 @@ import {
   resolveCommandDevice,
   selectorTargetsSessionDevice,
 } from '../../../resources/session-device-resolution.ts';
-import { resolveSessionScope, sessionMatchesInventoryScope } from '../../session-routing.ts';
+import { claimOwnerVisible, createSessionVisibilityPredicate } from '../../session-routing.ts';
 import type {
   BoundDeviceRuntime,
   RuntimeFacts,
@@ -67,8 +67,13 @@ import type {
   InspectDeviceRuntimeFacts,
 } from '../../../core/request-runtime-binding.ts';
 import { resolveLeaseScope } from '../../../core/lease-context.ts';
-import { isDeviceAdmissionRefusal } from '../../request-admission.ts';
+import {
+  isDeviceAdmissionRefusal,
+  resolveRequestSessionRef,
+  type ResolveRequestSessionRef,
+} from '../../request-admission.ts';
 import { leaseProviderRequiringRuntime } from '@agent-device/contracts/lease-scope';
+import { RUNTIME_OPERATION_NAMES } from '@agent-device/contracts/runtime-operation-names';
 import { getRequestSignal } from '@agent-device/host-kit/request';
 
 export type SessionInventoryCommandInput = Readonly<{
@@ -76,6 +81,7 @@ export type SessionInventoryCommandInput = Readonly<{
   req: DaemonRequest;
   sessionName: string;
   sessionStore: SessionStore;
+  resolveSessionRef?: ResolveRequestSessionRef;
   inspectFacts?: InspectDeviceRuntimeFacts;
   platformServices: DaemonPlatformServices;
   bindDevice?: BindDeviceRuntime;
@@ -90,21 +96,16 @@ export async function handleSessionInventoryCommands(
     case 'session_list':
       return sessionListInventoryResponse(req, sessionStore);
     case 'devices':
-      return await devicesInventoryResponse(req, params.host.env);
+      return await devicesInventoryResponse(req, params.host.env, sessionStore);
     case 'capabilities':
-      return await capabilitiesInventoryResponse({
-        req,
-        sessionName,
-        sessionStore,
-        inspectFacts: params.inspectFacts,
-        platformServices: params.platformServices,
-      });
+      return await capabilitiesInventoryResponse(params);
     case 'apps':
       return await handleAppsInventory({
         env: params.host.env,
         req,
         sessionName,
         sessionStore,
+        resolveSessionRef: params.resolveSessionRef,
         bindDevice: params.bindDevice,
         platformServices: params.platformServices,
         inspectFacts: params.inspectFacts,
@@ -119,13 +120,13 @@ function sessionListInventoryResponse(
   req: DaemonRequest,
   sessionStore: SessionStore,
 ): DaemonResponse {
-  const scope = resolveSessionScope(req);
+  const visibleToRequest = createSessionVisibilityPredicate(req);
   return {
     ok: true,
     data: {
       sessions: sessionStore
         .listRefs()
-        .filter((ref) => sessionMatchesInventoryScope(ref.session, scope))
+        .filter((ref) => visibleToRequest(ref.session))
         .map((ref) => publicSessionInfo(ref, sessionStore)),
     },
   };
@@ -161,6 +162,7 @@ function publicSessionInfo({ address, session }: SessionRef, sessionStore: Sessi
 async function devicesInventoryResponse(
   req: DaemonRequest,
   env: HostEnvironment['env'],
+  sessionStore: SessionStore,
 ): Promise<DaemonResponse> {
   try {
     const claims = await blockingClaims(env);
@@ -169,7 +171,7 @@ async function devicesInventoryResponse(
       data: {
         devices: (await resolveInventoryDevices(req, env)).map((device) => ({
           ...publicDeviceInfo(device),
-          ...claimedByProjection(device, claims),
+          ...claimedByProjection(device, claims, req, sessionStore),
         })),
       },
     };
@@ -195,6 +197,8 @@ async function blockingClaims(env: HostEnvironment['env']): Promise<DeviceClaim[
 function claimedByProjection(
   device: DeviceInfo,
   claims: DeviceClaim[],
+  req: DaemonRequest,
+  sessionStore: SessionStore,
 ): { claimedBy?: { session: string; workspace: string } } {
   const identity = deviceClaimIdentity(device);
   const deviceKey = canonicalLocalDeviceKey(identity);
@@ -202,7 +206,11 @@ function claimedByProjection(
   const claim =
     claims.find((candidate) => candidate.deviceKey === deviceKey) ??
     claims.find((candidate) => isClaimOfHostScopedDevice(identity, candidate));
-  return claim ? { claimedBy: { session: claim.session, workspace: claim.workspace } } : {};
+  // A claim owned by a session of this daemon that the request may not see is listed without its
+  // owner: the label would be another client's session handle (#4923). `open` still refuses the
+  // device, and `device status` stays the host-level view of who holds a device.
+  if (!claim || !claimOwnerVisible(req, sessionStore, claim)) return {};
+  return { claimedBy: { session: claim.session, workspace: claim.workspace } };
 }
 
 async function resolveInventoryDevices(
@@ -274,15 +282,16 @@ async function capabilitiesInventoryResponse(params: {
   req: DaemonRequest;
   sessionName: string;
   sessionStore: SessionStore;
+  resolveSessionRef?: ResolveRequestSessionRef;
   inspectFacts?: InspectDeviceRuntimeFacts;
   platformServices: DaemonPlatformServices;
 }): Promise<DaemonResponse> {
   const resolution = await resolveInventoryCommandDevice(params);
   if ('response' in resolution) return resolution.response;
-  const { device } = resolution;
+  const { device, session } = resolution;
   const sessionOwnedAppStateAvailable = isSessionOwnedAppStateAvailable(
     device,
-    params.sessionStore.get(params.sessionName),
+    session,
     params.req.flags,
   );
   const facts = await inspectCapabilityFacts(device, params.inspectFacts);
@@ -353,23 +362,19 @@ async function handleAppsInventory(params: {
   req: DaemonRequest;
   sessionName: string;
   sessionStore: SessionStore;
+  resolveSessionRef?: ResolveRequestSessionRef;
   bindDevice?: BindDeviceRuntime;
   platformServices: DaemonPlatformServices;
   providerAppCatalog?: ProviderAppCatalog;
   inspectFacts?: InspectDeviceRuntimeFacts;
 }): Promise<DaemonResponse> {
-  const { req, sessionName, sessionStore, bindDevice, inspectFacts, platformServices } = params;
+  const { req, bindDevice, inspectFacts, platformServices } = params;
   const providerCatalogResponse = await resolveProviderAppCatalogResponse(
     req,
     params.providerAppCatalog,
   );
   if (providerCatalogResponse) return providerCatalogResponse;
-  const resolution = await resolveInventoryCommandDevice({
-    req,
-    sessionName,
-    sessionStore,
-    platformServices,
-  });
+  const resolution = await resolveInventoryCommandDevice(params);
   if ('response' in resolution) return resolution.response;
   const { device } = resolution;
   const appsFilter = assertResolvedAppsFilter(req.flags?.appsFilter);
@@ -421,7 +426,7 @@ async function inspectCapabilityFacts(
 ): Promise<RuntimeFacts<PlatformRuntimeOperations> | undefined> {
   if (!inspectFacts) return undefined;
   try {
-    return await inspectFacts(device);
+    return await inspectFacts(device, RUNTIME_OPERATION_NAMES);
   } catch (error) {
     // A device the request may not use is a refusal, not a device with no capabilities.
     if (isDeviceAdmissionRefusal(error)) throw error;
@@ -462,15 +467,27 @@ async function resolveInventoryCommandDevice(params: {
   req: DaemonRequest;
   sessionName: string;
   sessionStore: SessionStore;
+  resolveSessionRef?: ResolveRequestSessionRef;
   platformServices: DaemonPlatformServices;
-}): Promise<{ device: DeviceInfo } | { response: DaemonResponse }> {
-  const { req, sessionName, sessionStore, platformServices } = params;
-  const session = sessionStore.get(sessionName);
+}): Promise<
+  { device: DeviceInfo; session: ReturnType<SessionStore['get']> } | { response: DaemonResponse }
+> {
+  const {
+    req,
+    sessionName,
+    sessionStore,
+    platformServices,
+    resolveSessionRef = resolveRequestSessionRef,
+  } = params;
+  // The one lease-checked session read of `apps` and `capabilities`. A leased session can open
+  // here after the admission of a command that holds no session lock.
+  const session = resolveSessionRef(req, sessionStore.lookup(sessionName))?.session;
   const flags = req.flags ?? {};
   const response = requireSessionOrExplicitSelector(req.command, session, flags);
   if (response) return { response };
 
   return {
+    session,
     device: await resolveCommandDevice({
       session,
       req,

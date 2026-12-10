@@ -7,6 +7,7 @@ import { screenRecordingResourceStore } from '@agent-device/capture-kit/screen-r
 import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
 import { deviceIdentity } from '@agent-device/kernel/device';
 import type { SessionState } from '../../../core/session-state.ts';
+import { listDownloadableArtifacts } from '../../../resources/artifact-tracking.ts';
 import { makeRecordRuntimeHarness, recordingResourcePath } from './record-runtime.fixtures.ts';
 
 // A record-only start selects the harness device.
@@ -69,6 +70,44 @@ async function leaveOrphanedRecord(harness: ReturnType<typeof makeRecordRuntimeH
   harness.sessionStore.retire(ref);
   expect(recordLifecycle(harness)).toBe('open');
 }
+
+// Recovery never publishes the record it settles, so a later remote stop for it is refused.
+test('record start settles an orphaned remote recording without publishing it', async () => {
+  const owner = { tenantId: 'tenant-a', leaseId: 'a1b2c3d4e5f60718293a4b5c6d7e8f90' };
+  const remote = {
+    publicNetworkOnly: true,
+    admittedLease: {
+      ...owner,
+      runId: 'run-1',
+      backend: 'android-instance',
+      createdAt: 0,
+      heartbeatAt: 0,
+      expiresAt: 0,
+    },
+  } as const;
+  const harness = makeRecordRuntimeHarness('record-runtime-orphan-remote-', {
+    runtime: { reattachActive: true },
+  });
+  const start = harness.runtime.start.getMockImplementation()!;
+  harness.runtime.start.mockImplementation(async (input) => {
+    fs.writeFileSync(input.outputPath, 'video');
+    return await start(input);
+  });
+  expect(await harness.run(['start'], undefined, undefined, remote)).toMatchObject({ ok: true });
+  harness.sessionStore.retire(harness.sessionStore.lookup(harness.sessionName)!);
+
+  expect(await startOnSecondSession(harness)).toMatchObject({ ok: true });
+  expect(recordLifecycle(harness)).toBe('completed');
+  expect(await listDownloadableArtifacts(owner, process.env)).toEqual([]);
+
+  const stopped = await harness.run(['stop'], { sessionExplicit: true }, undefined, remote);
+
+  expect(stopped).toMatchObject({
+    ok: false,
+    error: { code: 'UNAUTHORIZED', details: { reason: 'LEASE_OUTPUT_MISMATCH' } },
+  });
+  expect(await listDownloadableArtifacts(owner, process.env)).toEqual([]);
+});
 
 // The start does what the record's own stop would: a recording that can still export is finished.
 test('record start finishes an orphaned recording record on its device instead of refusing', async () => {

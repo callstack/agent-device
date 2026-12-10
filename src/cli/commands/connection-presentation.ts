@@ -2,8 +2,13 @@ import {
   fingerprint,
   type RemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
-import type { ConnectVerification } from '../connection/connect-provider-adapters.ts';
+import type { CliFlags } from '@agent-device/contracts/command';
+import type {
+  ConfiguredConnectionVerification,
+  ConnectVerification,
+} from '../connection/connect-provider-adapters.ts';
 import { connectionProviderCapabilities } from '../connection/provider-policy.ts';
+import { renderConnectTimings, type ConnectTiming } from '../connection/connect-timings.ts';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 
 export type ConnectReadiness = ConnectVerification & {
@@ -31,15 +36,23 @@ export type PreviousLeaseReleaseNotice = {
 
 export function buildLeasePreparationNotice(
   state: RemoteConnectionState,
-  verification?: ConnectVerification,
+  verification: ConnectVerification | undefined,
+  env: NodeJS.ProcessEnv,
 ): LeasePreparationNotice | undefined {
-  if (state.leaseId) return undefined;
-  const capabilities = connectionProviderCapabilities(state.leaseProvider);
+  if (state.leaseId || state.cloudSession) return undefined;
+  if (isConfiguredAwsConnection(state, verification) && verification.app?.status === 'missing') {
+    return {
+      status: 'deferred',
+      nextSteps: buildConnectWorkflow(state, verification, env).nextSteps,
+      message: 'Set awsAppArn to the uploaded app ARN in the remote config before opening the app.',
+    };
+  }
+  const capabilities = connectionProviderCapabilities(state.leaseProvider, env);
   const leaseKind = capabilities.leaseKind;
   if (leaseKind === 'proxy') {
     return {
       status: 'deferred',
-      nextSteps: buildConnectWorkflow(state, verification).nextSteps,
+      nextSteps: buildConnectWorkflow(state, verification, env).nextSteps,
       message:
         'No live device session has been created. Run devices to inspect inventory without allocating, then open when ready.',
     };
@@ -47,15 +60,15 @@ export function buildLeasePreparationNotice(
   if (capabilities.supportsDeferredAppSelection) {
     return {
       status: 'deferred',
-      nextSteps: buildConnectWorkflow(state, verification).nextSteps,
+      nextSteps: buildConnectWorkflow(state, verification, env).nextSteps,
       message:
         'No live device session has been created. Run apps to inspect uploaded assets without allocating; open <uploaded-asset-name> creates the instance.',
     };
   }
-  if (leaseKind === 'direct-device-provider') {
+  if (leaseKind === 'direct-device-provider' || isConfiguredAwsConnection(state, verification)) {
     return {
       status: 'deferred',
-      nextSteps: buildConnectWorkflow(state, verification).nextSteps,
+      nextSteps: buildConnectWorkflow(state, verification, env).nextSteps,
       message:
         'No live device session has been created. The first device command shown below will allocate one.',
     };
@@ -81,14 +94,39 @@ export function buildLeasePreparationNotice(
 export function presentConnectReadiness(
   state: RemoteConnectionState,
   verification: ConnectVerification,
+  env: NodeJS.ProcessEnv,
+  flags: Pick<CliFlags, 'awsAppArn'> = {},
 ): ConnectReadiness {
+  const configured =
+    isConfiguredAwsConnection(state, verification) && !flags.awsAppArn
+      ? {
+          ...verification,
+          app: {
+            status: 'missing' as const,
+            message: 'Attach an uploaded app before allocating a device.',
+          },
+        }
+      : verification;
   return {
-    ...verification,
-    preparationMessage:
-      buildLeasePreparationNotice(state, verification)?.message ??
-      'No live device session has been created.',
-    ...buildConnectWorkflow(state, verification),
+    ...configured,
+    preparationMessage: state.cloudSession
+      ? 'The hosted device is ready.'
+      : (buildLeasePreparationNotice(state, configured, env)?.message ??
+        'No live device session has been created.'),
+    ...buildConnectWorkflow(state, configured, env),
   };
+}
+
+function isConfiguredAwsConnection(
+  state: RemoteConnectionState,
+  verification: ConnectVerification | undefined,
+): verification is ConfiguredConnectionVerification {
+  return (
+    state.leaseProvider === 'aws-device-farm' &&
+    verification !== undefined &&
+    'status' in verification &&
+    verification.status === 'configured'
+  );
 }
 
 export function renderConnectSuccess(options: {
@@ -96,10 +134,15 @@ export function renderConnectSuccess(options: {
   readiness?: ConnectReadiness;
   runtimePreparation?: RuntimePreparationNotice;
   previousLeaseNotice?: PreviousLeaseReleaseNotice;
+  env: NodeJS.ProcessEnv;
+  fallbackFrom?: string[];
+  hostedReadiness?: HostedReadinessResult;
+  /** Adds the stage timings of a hosted connect. */
+  verbose?: boolean;
 }): string {
-  const { state, readiness, runtimePreparation, previousLeaseNotice } = options;
+  const { state, readiness, runtimePreparation, previousLeaseNotice, env } = options;
   if (!readiness) {
-    const leasePreparation = buildLeasePreparationNotice(state);
+    const leasePreparation = buildLeasePreparationNotice(state, undefined, env);
     return [
       `Configured remote session "${state.session}" tenant "${state.tenant}" run "${state.runId}"${state.leaseId ? ` lease ${state.leaseId}` : ''}.`,
       leasePreparation?.message,
@@ -114,12 +157,17 @@ export function renderConnectSuccess(options: {
     `${status === 'verified' ? 'Connected' : 'Configured'} successfully with ${readiness.service}.`,
     `${status === 'verified' ? 'Verified' : 'Status'}: ${readiness.verificationMessage}`,
   ];
+  if (state.cloudSession && options.fallbackFrom?.length) {
+    lines.push(renderVendorFallback(state.cloudSession.vendor, options.fallbackFrom));
+  }
   if (readiness.project) {
     lines.push(`Project: ${readiness.project.name ?? readiness.project.reference} — verified`);
   }
   if (readiness.device) lines.push(renderDevice(readiness.device));
-  if (readiness.app) lines.push(renderApp(state, readiness.app));
-  lines.push(readiness.preparationMessage);
+  if (readiness.app) lines.push(renderApp(state, readiness.app, env));
+  lines.push(
+    ...renderReadinessLines(options.hostedReadiness, readiness.preparationMessage, options.verbose),
+  );
   lines.push('Next:');
   lines.push(...readiness.nextSteps.map((step) => `  ${step}`));
   lines.push(...(readiness.notes ?? []));
@@ -128,14 +176,55 @@ export function renderConnectSuccess(options: {
   return lines.join('\n');
 }
 
+function renderVendorFallback(vendor: string, unavailable: string[]): string {
+  const verb = unavailable.length === 1 ? 'was' : 'were';
+  return `Using ${vendor}. ${unavailable.join(', ')} ${verb} unavailable.`;
+}
+
+/**
+ * A hosted connection answered a fresh OS read on its device; elapsed is null after a restart.
+ * `device` is the granted device, when its model or OS is known. The timings are the client stages
+ * of this connect, when it ran them.
+ */
+export type HostedReadinessResult = {
+  elapsedMs: number | null;
+  device?: { model?: string; osVersion?: string };
+  timings?: readonly ConnectTiming[];
+};
+
+/** The granted device and readiness lines of a hosted connection, or the preparation message. */
+function renderReadinessLines(
+  hosted: HostedReadinessResult | undefined,
+  preparationMessage: string,
+  verbose: boolean | undefined,
+): string[] {
+  if (!hosted) return [preparationMessage];
+  const device = hosted.device
+    ? [`Device: ${[hosted.device.model, hosted.device.osVersion].filter(Boolean).join(', ')}`]
+    : [];
+  return [...device, renderHostedReadiness(hosted, verbose)];
+}
+
+function renderHostedReadiness(
+  { elapsedMs, timings }: HostedReadinessResult,
+  verbose: boolean | undefined,
+): string {
+  const elapsed = elapsedMs === null ? '' : ` in ${(elapsedMs / 1_000).toFixed(1)}s`;
+  const ready = `The hosted device is ready: it answered a fresh OS read${elapsed}. The next command uses it directly.`;
+  return verbose && timings?.length ? `${ready}\n${renderConnectTimings(timings)}` : ready;
+}
+
 export function serializeConnectionState(options: {
   state: RemoteConnectionState;
   runtimePreparation?: RuntimePreparationNotice;
   readiness?: ConnectReadiness;
   previousLeaseNotice?: PreviousLeaseReleaseNotice;
+  env: NodeJS.ProcessEnv;
+  fallbackFrom?: string[];
+  hostedReadiness?: HostedReadinessResult;
 }): Record<string, unknown> {
-  const { state, runtimePreparation, readiness, previousLeaseNotice } = options;
-  const leasePreparation = buildLeasePreparationNotice(state, readiness);
+  const { state, runtimePreparation, readiness, previousLeaseNotice, env } = options;
+  const leasePreparation = buildLeasePreparationNotice(state, readiness, env);
   return {
     connected: true,
     session: state.session,
@@ -151,6 +240,27 @@ export function serializeConnectionState(options: {
     remoteConfigHash: state.remoteConfigHash,
     daemonBaseUrlFingerprint: fingerprint(state.daemon?.baseUrl),
     liveSession: buildLiveSessionField(state),
+    ...(state.cloudSession
+      ? {
+          cloudSessionId: state.cloudSession.id,
+          vendor: state.cloudSession.vendor,
+          deadlineAt: state.cloudSession.deadlineAt,
+          viewerAvailable: state.cloudSession.viewerAvailable === true,
+          ...(options.fallbackFrom?.length ? { fallbackFrom: options.fallbackFrom } : {}),
+          ...(options.hostedReadiness
+            ? {
+                ready: true,
+                readyElapsedMs: options.hostedReadiness.elapsedMs,
+                ...(options.hostedReadiness.device
+                  ? { grantedDevice: options.hostedReadiness.device }
+                  : {}),
+                ...(options.hostedReadiness.timings
+                  ? { timings: options.hostedReadiness.timings }
+                  : {}),
+              }
+            : {}),
+        }
+      : {}),
     ...buildReadinessFields(readiness, leasePreparation),
     metro: state.metro
       ? { prepared: true, projectRoot: state.metro.projectRoot }
@@ -163,7 +273,7 @@ export function serializeConnectionState(options: {
 
 function buildLiveSessionField(state: RemoteConnectionState): Record<string, unknown> {
   return {
-    status: state.leaseId ? 'created' : 'not-created',
+    status: state.leaseId || state.cloudSession ? 'created' : 'not-created',
     ...(state.leaseId ? { leaseId: state.leaseId } : {}),
   };
 }
@@ -212,9 +322,10 @@ function renderDevice(device: NonNullable<ConnectReadiness['device']>): string {
 function renderApp(
   state: RemoteConnectionState,
   app: NonNullable<ConnectReadiness['app']>,
+  env: NodeJS.ProcessEnv,
 ): string {
   if (app.status === 'missing') {
-    return `App: ${missingAppLabel(state)} — ${app.message ?? 'Install or attach an app before open.'}`;
+    return `App: ${missingAppLabel(state, env)} — ${app.message ?? 'Install or attach an app before open.'}`;
   }
   const label = app.name ?? app.reference ?? 'configured app';
   const suffix = app.status === 'verified' ? 'verified' : (app.message ?? 'configured');
@@ -223,17 +334,22 @@ function renderApp(
 
 function buildConnectWorkflow(
   state: RemoteConnectionState,
-  verification?: ConnectVerification,
+  verification: ConnectVerification | undefined,
+  env: NodeJS.ProcessEnv,
 ): Pick<ConnectReadiness, 'nextSteps' | 'notes'> {
-  const workflow = buildUnscopedConnectWorkflow(state, verification);
+  if (isConfiguredAwsConnection(state, verification) && verification.app?.status === 'missing') {
+    return { nextSteps: ['Repeat your original connect invocation with --force.'] };
+  }
+  const workflow = buildUnscopedConnectWorkflow(state, verification, env);
   return { ...workflow, nextSteps: scopeNextSteps(state, workflow.nextSteps) };
 }
 
 function buildUnscopedConnectWorkflow(
   state: RemoteConnectionState,
-  verification?: ConnectVerification,
+  verification: ConnectVerification | undefined,
+  env: NodeJS.ProcessEnv,
 ): Pick<ConnectReadiness, 'nextSteps' | 'notes'> {
-  const capabilities = connectionProviderCapabilities(state.leaseProvider);
+  const capabilities = connectionProviderCapabilities(state.leaseProvider, env);
   const leaseKind = capabilities.leaseKind;
   if (leaseKind === 'proxy') {
     return {
@@ -243,20 +359,27 @@ function buildUnscopedConnectWorkflow(
       ],
     };
   }
-  if (!verification && leaseKind === 'direct-device-provider') {
-    return { nextSteps: defaultDirectProviderLifecycle() };
-  }
-  if (connectionProviderCapabilities(verification?.provider).supportsDeferredAppSelection) {
+  if (capabilities.supportsDeferredAppSelection) {
     return {
       nextSteps: ['agent-device apps', 'agent-device open <uploaded-asset-name>'],
+      ...(requiresInstall(verification)
+        ? {
+            notes: [
+              `For a local app file, run ${scopeNextSteps(state, installThenOpenWorkflow(state)).join(' then ')}.`,
+            ],
+          }
+        : {}),
     };
+  }
+  if (!verification && leaseKind === 'direct-device-provider') {
+    return { nextSteps: defaultDirectProviderLifecycle() };
   }
   const appMissing = verification?.app?.status === 'missing';
   return {
     nextSteps: requiresInstall(verification)
       ? installThenOpenWorkflow(state)
       : [...missingAttachedAppRecovery(verification), ...openWorkflow(state).nextSteps],
-    ...(supportsProviderArtifacts(verification)
+    ...(supportsProviderArtifacts(verification, env)
       ? { notes: providerArtifactNotes(state, !appMissing) }
       : {}),
   };
@@ -266,8 +389,11 @@ function requiresInstall(verification?: ConnectVerification): boolean {
   return verification?.app?.status === 'missing' && verification.device?.status === 'deferred';
 }
 
-function supportsProviderArtifacts(verification?: ConnectVerification): boolean {
-  return connectionProviderCapabilities(verification?.provider).supportsArtifacts;
+function supportsProviderArtifacts(
+  verification: ConnectVerification | undefined,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  return connectionProviderCapabilities(verification?.provider, env).supportsArtifacts;
 }
 
 function missingAttachedAppRecovery(verification?: ConnectVerification): string[] {
@@ -303,10 +429,7 @@ function openWorkflow(state: RemoteConnectionState): Pick<ConnectReadiness, 'nex
 
 function installThenOpenWorkflow(state: RemoteConnectionState): string[] {
   const appId = appIdPlaceholder(state.platform);
-  return [
-    `agent-device install ${appId} <app-path-or-url>`,
-    `agent-device open ${appId} --relaunch`,
-  ];
+  return [`agent-device install ${appId} <app-path>`, `agent-device open ${appId} --relaunch`];
 }
 
 function connectionVerificationStatus(
@@ -345,9 +468,10 @@ function appIdPlaceholder(platform: RemoteConnectionState['platform']): string {
   return platform === 'ios' ? '<bundle-id>' : '<package-id>';
 }
 
-function missingAppLabel(state: RemoteConnectionState): string {
-  const capabilities = connectionProviderCapabilities(state.leaseProvider);
-  if (capabilities.requiresAppAttachment) return 'not attached';
+function missingAppLabel(state: RemoteConnectionState, env: NodeJS.ProcessEnv): string {
+  const capabilities = connectionProviderCapabilities(state.leaseProvider, env);
+  if (state.leaseProvider === 'aws-device-farm' || capabilities.requiresAppAttachment)
+    return 'not attached';
   if (capabilities.supportsDeferredAppSelection) {
     return 'not installed yet';
   }

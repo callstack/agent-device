@@ -1,3 +1,4 @@
+import { webSelectionFixture } from './platform-runtime-web-provider.fixtures.ts';
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import type {
@@ -13,7 +14,7 @@ import {
 import { createLocalAppleToolProvider, runXcrun } from '@agent-device/platform-apple/tool-provider';
 import { buildSimctlArgsForDevice } from '@agent-device/platform-apple/simctl';
 import type { AndroidAdbExecutor } from '@agent-device/platform-android/mechanics';
-import { resolveRequestScopedWebProvider, type WebProvider } from '@agent-device/platform-web';
+import type { WebProvider } from '@agent-device/contracts/web-provider';
 import {
   resolveAppleRunnerScreenRecordingTransport,
   type AppleRunnerScreenRecordingTransport,
@@ -22,6 +23,9 @@ import {
   createRequestPlatformProviders,
   type PlatformProviderResolvers,
 } from './platform-runtime.ts';
+
+const web = webSelectionFixture();
+const resolveRequestScopedWebProvider = web.get().operations.resolveRequestProvider;
 
 const OTHER_IOS_SIMULATOR = {
   platform: 'apple',
@@ -49,9 +53,6 @@ test('Apple provider scope uses the request device for Apple tool calls', async 
             },
           },
         });
-      },
-      linuxToolProvider: () => {
-        throw new Error('Linux provider should not apply to an iOS session');
       },
     },
     async () => await runXcrun(buildSimctlArgsForDevice(IOS_SIMULATOR, ['list', 'devices', '-j'])),
@@ -166,9 +167,6 @@ test('web provider scope uses the context device', async () => {
         calls.push(`${session?.name}:${device.id}`);
         return webProvider;
       },
-      linuxToolProvider: () => {
-        throw new Error('Linux provider should not apply to a web session');
-      },
     },
     async () => await (await scopedWebProvider()).open('https://example.test'),
   );
@@ -281,7 +279,7 @@ async function withRequestPlatformProviderScope<T>(
   providers: PlatformProviderResolvers,
   task: (scope: RequestPlatformProviderScope) => Promise<T>,
 ): Promise<T> {
-  const scoped = createRequestPlatformProviders({ providers });
+  const scoped = createRequestPlatformProviders({ providers, web });
   return await scoped.run(providerContext, task);
 }
 

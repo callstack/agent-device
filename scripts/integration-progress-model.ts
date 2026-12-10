@@ -264,7 +264,20 @@ function summarizeProviderScenarioFlagExclusions() {
     {
       name: 'remote connection and session-lock policy',
       owner: 'connection/runtime/request policy tests',
-      keys: ['force', 'noLogin', 'sessionLock'],
+      keys: [
+        'force',
+        'forget',
+        'noLogin',
+        'sessionLock',
+        'vendor',
+        'maxMinutes',
+        'maxUsd',
+        'appUrl',
+        'needs',
+        'showViewer',
+        'live',
+        'form',
+      ],
     },
     {
       // The device spec is honoured by a backend in front of the daemon; the daemon only refuses it.
@@ -387,9 +400,9 @@ function summarizeProviderScenarioFlagExclusions() {
       keys: ['pick'],
     },
     {
-      name: 'open foreground auto-resolution (RFC prototype)',
-      owner: 'daemon session-open-foreground lifecycle unit tests',
-      keys: ['foreground'],
+      name: 'open snapshot opt-out',
+      owner: 'daemon session-open-snapshot lifecycle unit tests',
+      keys: ['snapshot'],
     },
     {
       // Contention is this daemon's session store and this host's device-claim files. A

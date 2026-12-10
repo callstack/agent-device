@@ -202,7 +202,7 @@ test('usageForCommand resolves workflow help topic', async () => {
   assert.match(help, /Shapes and platform quirks: help gestures/);
   assert.match(
     help,
-    /open --foreground -> snapshot\. Selection: explicit --device\/--udid\/--serial, then session, booted\/bootable local, or provider; --platform\/--target only filter\./,
+    /open <app\|url> returns the snapshot; --no-snapshot skips it\. Selection: explicit --device\/--udid\/--serial, then session, booted\/bootable local, or provider; --platform\/--target only filter\./,
   );
   assert.match(help, /Never open artifact paths or invent package ids/);
   assert.match(
@@ -403,12 +403,19 @@ test('usageForCommand resolves remote help topic', async () => {
   assert.match(help, /agent-device connect/);
   assert.match(help, /Remote connection providers use the same lifecycle/);
   assert.match(help, /connect -> install\/open -> commands -> close -> disconnect/);
-  assert.match(help, /agent-device connect cloud discovers the agent-device cloud profile/);
+  assert.match(help, /agent-device connect cloud --platform ios\|android starts a hosted session/);
   assert.match(help, /Direct proxy: agent-device connect proxy/);
   assert.match(help, /stores the shared proxy profile and client identity/);
-  assert.match(help, /BrowserStack: agent-device connect browserstack/);
-  assert.match(help, /AWS Device Farm: agent-device connect aws-device-farm/);
-  assert.match(help, /Limrun: agent-device connect limrun/);
+  assert.match(
+    help,
+    /BrowserStack \(plugin, install separately\): agent-device connect browserstack/,
+  );
+  assert.match(
+    help,
+    /AWS Device Farm \(plugin, install separately\): install the @agent-device\/aws-device-farm plugin/,
+  );
+  assert.match(help, /Limrun \(plugin, install separately\): agent-device connect limrun/);
+  assert.match(help, /agent-device plugins add @agent-device\/limrun/);
   assert.match(help, /It does not create an App Automate session/);
   assert.match(help, /It does not create a remote access session/);
   assert.match(help, /It does not create an instance/);
@@ -439,7 +446,7 @@ test('usageForCommand resolves remote help topic', async () => {
   assert.match(help, /Proxy device leases are acquired on open/);
   assert.match(help, /expire after five minutes without commands/);
   assert.match(help, /Multiple agents can share one proxy/);
-  assert.match(help, /disconnect releases local connection state/);
+  assert.match(help, /Use disconnect to end a hosted session/);
   assert.match(help, /A busy direct-proxy device error means another agent owns the device/);
   assert.match(help, /AGENT_DEVICE_HTTP_AUTH_HOOK configured treats HTTP requests as remote/);
   assert.match(help, /host-path install sources are rejected/);

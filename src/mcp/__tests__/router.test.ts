@@ -82,7 +82,7 @@ test('server instructions are the compact workflow card, under the 2 KB client c
     Buffer.byteLength(MCP_SERVER_INSTRUCTIONS, 'utf8') < CLAUDE_CODE_INSTRUCTIONS_LIMIT_BYTES,
   );
   // The card must name the start rule and the guide tool, and speak in tool properties.
-  assert.match(MCP_SERVER_INSTRUCTIONS, /open \{app, foreground: true\}/);
+  assert.match(MCP_SERVER_INSTRUCTIONS, /open \{app\} at once/);
   assert.match(MCP_SERVER_INSTRUCTIONS, /snapshot \{interactiveOnly: true\}/);
   assert.match(MCP_SERVER_INSTRUCTIONS, /wait \{absent: selector\}/);
   assert.match(MCP_SERVER_INSTRUCTIONS, /Call help only/);
@@ -119,7 +119,7 @@ test('help tool returns the workflow card, a topic guide, a tool reference, or a
   const card = await call(undefined);
   assert.equal(card.isError, false);
   assert.match(card.text, /^CLI syntax over MCP:/);
-  assert.match(card.text, /agent-device open <app> --foreground/);
+  assert.match(card.text, /agent-device open <app>\n/);
 
   const topic = await call({ topic: 'gestures' });
   assert.equal(topic.isError, false);

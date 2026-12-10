@@ -6,6 +6,7 @@ export {
   copyHostPath,
   ensureHostDirectory,
   ensureHostDirectorySync,
+  hostFileExists,
   hostFileExistsSync,
   hostFileLstatSync,
   hostFileStat,
@@ -28,4 +29,5 @@ export {
   unlinkHostFile,
   writeHostBinaryFile,
   writeHostTextFile,
+  writeHostTextFileSync,
 } from './internal/host-file.ts';

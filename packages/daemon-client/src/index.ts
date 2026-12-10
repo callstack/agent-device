@@ -8,7 +8,7 @@ import type { DaemonStopIdentity } from '@agent-device/daemon-contracts/daemon-r
 import type { DaemonStopResult } from '@agent-device/daemon-contracts/daemon-stop';
 import { AppError } from '@agent-device/kernel/errors';
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
-import { captureHostEnvironment } from '@agent-device/host-kit/process';
+import { captureHostEnvironment } from '@agent-device/host-kit/environment';
 import {
   createRequestId,
   emitDiagnostic,
@@ -39,10 +39,11 @@ import type {
   DaemonRequest,
   DaemonResponse,
   DaemonTransportOptions,
+  DaemonTransport,
 } from './daemon-client-request.ts';
 import { leaseScopeFromRequest } from '@agent-device/contracts/lease-scope';
 
-export type { DaemonRequest, DaemonResponse };
+export type { DaemonRequest, DaemonResponse, DaemonTransport };
 export { readRegisteredDaemon };
 export { formatDaemonTakeoverNotice } from './daemon-client-metadata.ts';
 
@@ -69,17 +70,31 @@ export function createDaemonTransport(host: HostEnvironment) {
 export function resolveRunTransport(
   deps: {
     sendToDaemon: typeof sendToDaemon;
-    transportForHost?: (host: HostEnvironment) => typeof sendToDaemon;
+    transportForHost?: (
+      host: HostEnvironment,
+      admit?: EnsuringTransportOptions['admit'],
+    ) => typeof sendToDaemon;
   },
   host: HostEnvironment,
+  admit?: EnsuringTransportOptions['admit'],
 ): typeof sendToDaemon {
-  return deps.transportForHost?.(host) ?? deps.sendToDaemon;
+  if (!admit) return deps.transportForHost?.(host) ?? deps.sendToDaemon;
+  if (deps.transportForHost) return deps.transportForHost(host, admit);
+  return async (req, context) => {
+    await admit(async () => {}, 'startup', req);
+    const { dispatchDaemonRequest } = await import('./daemon-client-request.ts');
+    return await dispatchDaemonRequest(
+      (send) => admit(send, 'dispatch', req),
+      () => deps.sendToDaemon(req, context),
+    );
+  };
 }
 
 async function sendToDaemonOnHost(
   req: Omit<DaemonRequest, 'token'>,
   options: DaemonTransportOptions,
   host: HostEnvironment,
+  ownOneShot = false,
 ): Promise<DaemonResponse> {
   const { resolveClientSettings, resolveTimeoutRecovery, attachSessionAddressHints } =
     await import('./daemon-client-lifecycle.ts');
@@ -98,8 +113,8 @@ async function sendToDaemonOnHost(
     requestWithoutAuthFlag,
     options.authToken ?? flagAuthToken,
     host,
-    options.daemonLifecycle,
     options.daemonBinding,
+    ownOneShot,
     options.leaseCheckedByAdmission,
   );
   const requestTimeoutMs = resolveCommandRequestTimeoutMs(
@@ -116,12 +131,11 @@ async function sendToDaemonOnHost(
       // A remote `/health` gate sends nothing until it opens, so it may wait out an outage for as
       // long as this command's own budget.
       async () =>
-        await connectToDaemon(
-          settings,
-          requestTimeoutMs === undefined
-            ? undefined
-            : { budgetMs: requestTimeoutMs, signal: options.signal },
-        ),
+        await connectToDaemon(settings, {
+          budgetMs: requestTimeoutMs,
+          signal: requestTimeoutMs === undefined ? undefined : options.signal,
+          dispatch: options.dispatch,
+        }),
       {
         requestId,
         session: req.session,
@@ -131,15 +145,8 @@ async function sendToDaemonOnHost(
   const info = daemon.info;
   // Read from the `/health` gate this request already passed, so the check adds no round trip.
   if (options.leaseCheckedByAdmission) assertLeaseAdmissionCapability(info.capabilities);
-  const preparedRemoteRequest = await cancellation.guard(
-    async () =>
-      await protectArtifactUploadWithLeaseBeats(
-        info,
-        settings,
-        requestWithoutAuthFlag,
-        options.signal,
-        options.onProgress,
-      ),
+  const preparedRemoteRequest = await cancellation.guard(() =>
+    protectArtifactUploadWithLeaseBeats(info, settings, requestWithoutAuthFlag, options),
   );
   writeInstallInProgressNotice(requestWithoutAuthFlag.command, host.env);
 
@@ -184,6 +191,8 @@ async function sendToDaemonOnHost(
                 signal: options.signal,
                 timeoutRecovery: resolveTimeoutRecovery(settings),
                 ...(options.leaseCheckedByAdmission ? { leaseCheckedByAdmission: true } : {}),
+                dispatch: options.dispatch,
+                skipRemoteDiagnostics: options.skipRemoteDiagnostics,
               },
             );
           if (!info.baseUrl || !request.meta?.clientArtifactPaths?.savedScript)
@@ -210,7 +219,16 @@ export function createEnsuredDaemonTransport(
   let ensured: Promise<typeof sendToDaemon> | undefined;
   return async (req, context) => {
     ensured ??= import('./daemon-client-ensuring.ts').then(({ withEnsuredDaemon }) =>
-      withEnsuredDaemon(options.host ? createDaemonTransport(options.host) : sendToDaemon, options),
+      withEnsuredDaemon(
+        async (request, context) =>
+          await sendToDaemonOnHost(
+            request,
+            context ?? {},
+            options.host ?? captureHostEnvironment(process),
+            true,
+          ),
+        options,
+      ),
     );
     return await (
       await ensured
@@ -408,15 +426,23 @@ async function protectArtifactUploadWithLeaseBeats(
   info: DaemonInfo,
   settings: DaemonClientSettings,
   request: Omit<DaemonRequest, 'token'>,
-  callerSignal: AbortSignal | undefined,
-  onProgress: DaemonTransportOptions['onProgress'],
+  { dispatch, onProgress, signal: callerSignal }: DaemonTransportOptions,
 ): Promise<PreparedRemoteRequest> {
   const leaseScope = leaseScopeFromRequest(request);
+  const endpoint = dispatch
+    ? {
+        ...info,
+        uploadHandoff: async <T>(start: () => Promise<T>) => {
+          const { dispatchDaemonRequest } = await import('./daemon-client-request.ts');
+          return await dispatchDaemonRequest(dispatch, start);
+        },
+      }
+    : info;
   // A checked request uploads nothing (`remoteCheckedRpc`), so it has no phase for a beat to cover.
   if (!isRemoteDaemon(info) || !leaseScope.leaseId || settings.remoteCheckedRpc) {
     return await prepareRemoteRequestArtifacts(
       request,
-      info,
+      endpoint,
       callerSignal ?? new AbortController().signal,
       settings.host,
       onProgress,
@@ -425,13 +451,13 @@ async function protectArtifactUploadWithLeaseBeats(
   const { buildUploadLeaseHeartbeat, runProtectedLeaseWork } =
     await import('./daemon-client-lease-beat.ts');
   return await runProtectedLeaseWork({
-    heartbeat: buildUploadLeaseHeartbeat(info, settings, request),
+    heartbeat: buildUploadLeaseHeartbeat(info, settings, request, dispatch),
     // The upload stops for either owner of its signal: the lease beat finding the lease gone, or
     // the caller aborting this one call.
     task: (leaseSignal) =>
       prepareRemoteRequestArtifacts(
         request,
-        info,
+        endpoint,
         callerSignal ? AbortSignal.any([leaseSignal, callerSignal]) : leaseSignal,
         settings.host,
         onProgress,
@@ -518,7 +544,7 @@ export async function assertRemoteServesCheckedRpc(
   }
 }
 
-/** The managed local HTTP daemon `agent-device proxy` forwards to, started if none is usable. */
+/** The local HTTP daemon `agent-device proxy` forwards to, started if none is usable. */
 export async function ensureProxyUpstreamDaemon(
   options: ProxyUpstreamDaemonOptions,
 ): Promise<ProxyUpstreamDaemon> {

@@ -1,24 +1,25 @@
-import { restrictRemoteHostInputs } from './remote-host-input-policy.ts';
-import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
+import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
+import { thrownBeforeDispatch } from '../execution/request-dispatch-disclosure.ts';
+import * as remoteInput from './remote-host-input-policy.ts';
+import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { heldKeyedLockKeys } from '@agent-device/kernel/keyed-lock';
 import {
   resolveSessionRequestLog,
   resolveSessionRunnerLogPath,
 } from '@agent-device/daemon-contracts/session-artifact-paths';
-import {
-  createOwnerScopedDeviceClaimReconciler,
-  type ClaimRecoveryGatewayFactory,
-} from '@agent-device/daemon-contracts/device-claim-recovery';
+import type { ClaimRecoveryGatewayFactory } from '@agent-device/daemon-contracts/device-claim-recovery';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { CommandFlags } from '@agent-device/contracts/command';
+import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
 import type { LeaseLifecycleProvider, ProviderAppCatalog } from '@agent-device/contracts/device';
-import type { TrackDownloadableArtifact } from '../resources/artifact-tracking.ts';
+import * as output from '../resources/artifact-tracking.ts';
 import {
   emitDiagnostic,
   getDiagnosticsMeta,
   updateDiagnosticsScope,
 } from '@agent-device/host-kit/diagnostics';
-import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import { AppError } from '@agent-device/kernel/errors';
 import {
   type DaemonCommandContext,
   contextFromFlags as contextFromFlagsWithLog,
@@ -26,137 +27,99 @@ import {
 } from '../core/context.ts';
 import { assertSessionSelectorMatches } from '../core/session-selector.ts';
 import {
+  claimOwnerVisible,
+  isUnleasedLocalClaimRequest,
   resolveCallerScopeRoot,
-  resolveEffectiveSessionName,
+  resolvePublicSessionName,
   resolveSessionScope,
 } from '../sessions/session-routing.ts';
 import { deriveWebSessionIdentity } from '../core/session-tenant-scope.ts';
 import {
-  assertMacOsAppBackendMatches,
+  assertProviderLeaseRequestNamesSession,
+  assertRequestLeaseAdmission,
   assertRequestLeaseAdmissionPreflight,
-  readRequestedMacOsAppBackend,
+  assertRequestTenantAdmission,
+  resolveRequestSessionName,
+  resolveRequestSessionRef,
+  visibleDoctorSessionRef,
+  type ResolveRequestSessionRef,
   scopeRequestSession,
+  withTenantAdmissionOnRoutingError,
 } from '../sessions/request-admission.ts';
-import { isBoundedCompositeRequest } from '../core/lease-context.ts';
+import { isBoundedCompositeRequest, resolveLeaseScope } from '../core/lease-context.ts';
 import {
   admitRequestLeaseForLockedScope,
-  cleanupExpiredLeasedSession,
   inspectSessionProviderReleaseOnClose,
 } from '../sessions/lease-lifecycle.ts';
 import {
   applyRequestCommandDefaults,
-  holdsSessionExecutionLocks,
   prepareLockedRequestBinding,
+  resolveBoundedClaimDevice,
   resolveRequestExecutionLockPlan,
+  resolveDetachedObservationDevice,
+  admitSnapshotObservation,
+  sessionExecutionLockKey,
   type RequestExecutionLockPlan,
 } from './request-binding.ts';
 import {
   beginOpenDeviceWait,
-  findSessionDeviceConflict,
   readOpenWaitBudgetMs,
 } from '../sessions/open-device-contention-wait.ts';
-import { bindOutsideRequestLocks, createRequestExecutionLocks } from './request-execution-locks.ts';
+import {
+  createRequestExecutionLocks,
+  createSessionExecutionLock,
+  withRequestExecutionLockKeys,
+} from './request-execution-locks.ts';
 import { isRequestCanceled, throwIfRequestCanceled } from '@agent-device/host-kit/request';
+import {
+  assertSameOpenOwner,
+  SessionCoordinator,
+  type AuthorizedSession,
+  type SessionStore,
+} from '../core/session-store.ts';
 import { finalizeDaemonResponse } from './request-finalization.ts';
-import { remoteScriptVersionDelivery } from '../core/session-script-publication-capability.ts';
 import { refreshRecordingHealth } from '../sessions/request-recording-health.ts';
-import { runAdmittedLeaseWork } from './request-lease-work.ts';
+import {
+  inactiveLease,
+  refusesExpirySettlement,
+  runAdmittedLeaseWork,
+  waitForLeaseSettlement,
+} from './request-lease-work.ts';
 import { assertMacOsAppLeaseProcess } from '../resources/macos-app-lease.ts';
 import {
-  getSessionCommandKind,
-  resolveCommandAndroidAvdSelection,
+  ignoresSessionLease,
   shouldBlockForInvalidRecording,
   shouldLockSessionExecution,
   shouldValidateSessionSelector,
+  isAndroidSessionObservation,
 } from '../core/daemon-command-registry.ts';
 import {
-  buildRequestFinishedEvent,
-  buildRequestStartedEvent,
   shouldRecordEventForRequest,
+  type BoundJournal,
 } from '@agent-device/session-journal/session-event-log';
+import type { Admission, LeaseSessionEnd, LockedAttempt } from './lease-session-end.ts';
 import type { LeaseRegistry } from '../resources/lease-registry.ts';
-import { type SessionStore } from '../core/session-store.ts';
 import type { DaemonRequest } from '../core/daemon-request.ts';
 import type { SessionRef, SessionState } from '../core/session-state.ts';
-import { teardownSessionResources } from '../sessions/session-teardown.ts';
-import { finalizeBoundSessionApplicationLifecycle } from './application-lifecycle-recovery.ts';
-import { runtimeHintsClearInput } from '../sessions/session-runtime.ts';
+import type { FindSessionAuthority } from '../core/interaction/internal/types.ts';
 import type { DeviceRuntimeGateway } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import type { PlatformRequestScope } from '@agent-device/contracts/platform-runtime-host';
-import {
-  createRequestRuntimeBindings,
-  type BindDeviceRuntime,
-  type BindExactDeviceRuntime,
-  type InspectDeviceRuntimeFacts,
-  type RequestRuntimeBindings,
+import type {
+  BindDeviceRuntime,
+  BindExactDeviceRuntime,
+  InspectDeviceRuntimeFacts,
 } from '../core/request-runtime-binding.ts';
-import {
-  createDeviceClaimAdmission,
-  type DeviceClaimAdmission,
-} from '../resources/device/device-claim-admission.ts';
-import { resolveCommandDeviceClaimPolicy } from '@agent-device/command-registry/registry';
-import type { PlatformResourceCleanup } from '../core/platform-resource-cleanup.ts';
+import type { createDeviceClaimAdmission } from '../resources/device/device-claim-admission.ts';
 import type { DaemonPlatformServices } from '../core/platform-services.ts';
-import {
-  assertDaemonPolicyAdmitsDevice,
-  assertDaemonPolicyAdmitsRequest,
-} from '../core/daemon-policy.ts';
+import { assertDaemonPolicyAdmitsRequest } from '../core/daemon-policy.ts';
 import type { DaemonPolicy } from '@agent-device/daemon-contracts/daemon-policy-file';
 import { deviceClaimConflictError } from '../resources/device/device-claim-conflict.ts';
+import { createRequestDeviceAccess } from './request-device-access.ts';
 import {
   requestDispatchLedger,
   type RequestDispatchLedger,
 } from '../core/request-dispatch-ledger.ts';
-
-async function resolveFreshBoundedOpenDevice(req: DaemonRequest, env: EnvMap): Promise<DeviceInfo> {
-  const { resolveForegroundOpenRequest } =
-    await import('../sessions/session-lifecycle/internal/session-open.ts');
-  const foreground = await resolveForegroundOpenRequest({ req, hasExistingSession: false });
-  if (foreground.type === 'response') {
-    if (!foreground.response.ok) {
-      const { code, message, details } = foreground.response.error;
-      throw new AppError(code, message, details);
-    }
-    throw new AppError('INVALID_ARGS', 'Invalid open target');
-  }
-  const openReq = foreground.type === 'resolved' ? foreground.req : req;
-  const { resolveRequestTargetDeviceSelection } =
-    await import('../core/request-device-resolution.ts');
-  const { resolveOpenTargetDeviceOptions } =
-    await import('../core/open-target-device-resolution.ts');
-  return (
-    await resolveRequestTargetDeviceSelection(openReq, resolveOpenTargetDeviceOptions(openReq, env))
-  ).device;
-}
-
-async function resolveBoundedClaimDevice(
-  req: DaemonRequest,
-  session: SessionState | undefined,
-  env: EnvMap,
-  platformServices: DaemonPlatformServices,
-): Promise<DeviceInfo> {
-  const { resolveBootCommandSelection, resolveCommandDevice, requireSessionOrExplicitSelector } =
-    await import('../resources/session-device-resolution.ts');
-  if (req.command !== 'open') {
-    const guard = requireSessionOrExplicitSelector(req.command, session, req.flags);
-    if (guard && !guard.ok) {
-      const { code, message, details } = guard.error;
-      throw new AppError(code, message, details);
-    }
-  }
-  if (req.command === 'open') return await resolveFreshBoundedOpenDevice(req, env);
-  if (req.command === 'install_source' && session) return session.device;
-  const params = {
-    session,
-    req,
-    env,
-    platformServices,
-    androidAvdSelection: resolveCommandAndroidAvdSelection(req.command),
-  };
-  if (req.command === 'boot') return (await resolveBootCommandSelection(params)).device;
-  return await resolveCommandDevice(params);
-}
 
 // Production daemon wiring owns one LeaseRegistry per process; scoping locks by registry keeps
 // test and embedded routers isolated without changing process-level serialization there.
@@ -172,11 +135,27 @@ export type RequestExecutionScope = AsyncDisposable & {
   req: DaemonRequest;
   command: string;
   sessionName: string;
+  detachedObservation: boolean;
+  admittedRef?: SessionRef;
   requestLogPath: string;
   runnerLogPath: string;
-  startedAtMs: number;
-  runAdmitted<T>(task: () => Promise<T>): Promise<T>;
+  runAdmitted<T>(
+    task: () => Promise<T>,
+    admitted?: { ref: SessionRef | undefined; assertSuccessorCurrent?: () => void },
+  ): Promise<T>;
   runLocked<T>(task: () => Promise<T>): Promise<T>;
+  /** Takes an available session lock and runs `task` if the admitted lifetime is still live. */
+  tryRunUnderSessionLock(ref: SessionRef, task: () => Promise<void>): Promise<void>;
+  resolveSessionRef: ResolveRequestSessionRef;
+  bindSession(
+    req: DaemonRequest,
+    ref: SessionRef | undefined,
+  ): {
+    req: DaemonRequest;
+    doctorSession?: AuthorizedSession;
+    findSession?: FindSessionAuthority;
+  };
+  recordFinished(req: DaemonRequest, response: DaemonResponse): void;
   retainDeviceExecutionLock(deviceId: string): Promise<void>;
   bindDevice: BindDeviceRuntime;
   /** Root-composed platform services for this request's asks that bind no device runtime. */
@@ -193,6 +172,11 @@ export type LockedRequestScope = {
   sessionName: string;
   logPath: string;
   existingSession: SessionState | undefined;
+  existingRef: SessionRef | undefined;
+  resolveSessionRef: ResolveRequestSessionRef;
+  doctorSession?: AuthorizedSession;
+  /** The admitted session's authority, for the one converted mutating route (ADR 0040). */
+  findSession?: FindSessionAuthority;
   retainDeviceExecutionLock(deviceId: string): Promise<void>;
   bindDevice: BindDeviceRuntime;
   platformServices: DaemonPlatformServices;
@@ -227,15 +211,15 @@ export async function createRequestExecutionScope(params: {
   claimRecoveryGateway: ClaimRecoveryGatewayFactory;
   trackClaimRecoveryDisposal: (disposal: Promise<void>) => void;
   platformRequestScope: PlatformRequestScope;
-  platformResourceCleanup?: PlatformResourceCleanup;
+  leaseSessionEnd?: Pick<LeaseSessionEnd, 'settlementFor' | 'closingAt'>;
   providerAppCatalog?: ProviderAppCatalog;
+  pluginInventory?: readonly PluginInventoryEntry[];
   daemonPolicy?: DaemonPolicy;
-  endSessionsForLease?: (leaseId: string) => Promise<void>;
 }): Promise<RequestExecutionScope> {
   const { sessionStore, leaseRegistry } = params;
   // Bound here, before this request takes a lock.
-  const queueLeaseEnd = bindOutsideRequestLocks(params.endSessionsForLease);
-  const tenantScopedReq = scopeRequestSession(restrictRemoteHostInputs(params.req));
+  const unscopedReq = remoteInput.restrictRemoteHostInputs(params.req);
+  const tenantScopedReq = scopeRequestSession(unscopedReq);
   // A nested batch or replay step arrives with the identity of the request that spawned it, and its
   // own name is already the store key.
   const webSession =
@@ -243,7 +227,7 @@ export async function createRequestExecutionScope(params: {
     deriveWebSessionIdentity(
       params.req.session,
       tenantScopedReq,
-      resolveSessionScope(tenantScopedReq),
+      withTenantAdmissionOnRoutingError(unscopedReq, () => resolveSessionScope(tenantScopedReq)),
     );
   let scopedReq = applyRequestCommandDefaults({
     ...tenantScopedReq,
@@ -252,23 +236,21 @@ export async function createRequestExecutionScope(params: {
 
   const command = scopedReq.command;
   const startedAtMs = Date.now();
-  // The one trait that says a request acts *through* a session rather than merely resolving one:
-  // it is what puts the session's execution lock in this request's plan, and therefore the only
-  // trait under which an activity stamp can be written while holding that lock.
   const attachesToSession = shouldLockSessionExecution(command);
-  const sessionName = resolveEffectiveSessionName(scopedReq, sessionStore, {
-    // Inventory commands (`session list`, `devices`, `doctor`, …) route only to locate their own
-    // artifacts and never act through a session, so they must keep resolving an address even when
-    // the workspace owns several implicit sessions. Refusing them would refuse `session list`, the
-    // command an agent runs to resolve that ambiguity.
-    attachesToSession: getSessionCommandKind(command) !== 'inventory',
-  });
-  const diagnosticsMeta = getDiagnosticsMeta();
+  const readsSessionLease = !ignoresSessionLease(command);
+  const detachedObservationDevice = await resolveDetachedObservationDevice(
+    scopedReq,
+    params.host.env,
+  );
+  const sessionName = detachedObservationDevice
+    ? resolvePublicSessionName(scopedReq)
+    : resolveRequestSessionName({ scopedReq, unscopedReq, sessionStore, leaseRegistry });
   const sessionDir = sessionStore.resolveSessionDir(sessionName);
   const requestLog = resolveSessionRequestLog({
     sessionDir,
     session: sessionName,
-    requestId: scopedReq.meta?.requestId ?? diagnosticsMeta.requestId,
+    requestId: output.requestDiagnosticsRecordId(scopedReq),
+    directory: 'request-records',
   });
   const requestLogPath = requestLog.path;
   const runnerLogPath = resolveSessionRunnerLogPath(sessionDir);
@@ -290,48 +272,135 @@ export async function createRequestExecutionScope(params: {
       runnerLogPath,
     },
   });
-  const shouldRecordRequestEvents = shouldRecordEventForRequest(scopedReq);
-  if (shouldRecordRequestEvents) {
-    sessionStore.recordEvent(
-      sessionName,
-      buildRequestStartedEvent({
-        req: scopedReq,
-      }),
-    );
-  }
-  try {
+  const coordinator = new SessionCoordinator(sessionStore);
+  let finishEvent: ReturnType<BoundJournal['beginRequest']> | undefined;
+  const startJournal = (journal: BoundJournal): void => {
+    if (finishEvent || !shouldRecordEventForRequest(scopedReq)) return;
+    finishEvent = journal.beginRequest(scopedReq, startedAtMs);
+  };
+  scopedReq = {
+    ...scopedReq,
+    internal: { ...scopedReq.internal, onJournalPublished: startJournal },
+  };
+  const recordFinished: RequestExecutionScope['recordFinished'] = (req, response) =>
+    finishEvent?.(req, response);
+  return await planExecutionScope();
+
+  async function planExecutionScope(): Promise<RequestExecutionScope> {
     const devicePin = scopedReq.meta?.devicePin;
     const pinPolicy = devicePin
       ? await import('@agent-device/device-selection/device-selection-resolver')
       : undefined;
     if (devicePin && pinPolicy) pinPolicy.assertRequestHonorsDevicePin(devicePin, scopedReq);
     if (params.daemonPolicy) assertDaemonPolicyAdmitsRequest(params.daemonPolicy, scopedReq);
-    assertRequestLeaseAdmissionPreflight(scopedReq);
+    const readAddressed = () =>
+      detachedObservationDevice
+        ? undefined
+        : visibleDoctorSessionRef(
+            scopedReq,
+            sessionStore.lookup(sessionName) ?? params.leaseSessionEnd?.closingAt(sessionName),
+          );
+    const preflightRef = readAddressed();
+    const preflightSession = preflightRef?.session;
+    assertProviderLeaseRequestNamesSession(scopedReq, preflightSession);
+    assertRequestLeaseAdmissionPreflight(scopedReq, preflightSession);
     // Parse the budget once, before resolving the target device or taking any lock. The lock plan
     // still supplies the device to wait for, but an out-of-range budget is refused before either.
     const openWaitBudgetMs =
       scopedReq.command === 'open' ? readOpenWaitBudgetMs(scopedReq) : undefined;
-    const lockPlan: RequestExecutionLockPlan = shouldLockSessionExecution(command)
-      ? await resolveRequestExecutionLockPlan({ req: scopedReq, sessionName, sessionStore })
-      : { keys: [], deviceId: undefined };
-    // An `--wait <ms>` open spends the first of its budget here, while the request holds no locks
-    // yet: the device execution lock is what every operation that could free the device also
-    // needs, so waiting after taking it would have an open block its own recovery.
-    const openWait = beginOpenDeviceWait({
-      req: scopedReq,
-      budgetMs: openWaitBudgetMs,
-      sessionName,
-      sessionStore,
-      deviceId: lockPlan.deviceId,
-    });
-    await openWait?.waitForDeviceOutsideLocks();
     const executionLocks = getLeaseRegistryExecutionLocks(leaseRegistry);
-    const requestExecutionLocks = createRequestExecutionLocks({
-      locks: executionLocks,
-      initialKeys: lockPlan.keys,
-      scope: params.platformRequestScope,
-    });
+    const outerKeys = heldKeyedLockKeys(executionLocks);
+    const hasOuterLocks = outerKeys.length > 0;
+    const sessionKey = sessionExecutionLockKey(sessionName);
+    const waitDeadline = openWaitBudgetMs === undefined ? Infinity : startedAtMs + openWaitBudgetMs;
+    const leaseAdmission = { ...params, env: params.host.env, inspectOnly: true };
+    const settlementFor = (ref: SessionRef | undefined) =>
+      ref && params.leaseSessionEnd?.settlementFor(ref.lifetime);
+    const isRetryableClose = (ref: SessionRef | undefined) => {
+      const lease = ref?.session.lease;
+      return command === 'close' && lease && leaseRegistry.canRetryClose(lease.leaseId);
+    };
+    const isInactive = (ref: SessionRef | undefined) => {
+      const lease = readsSessionLease && ref?.session.lease;
+      return Boolean(
+        lease && !isRetryableClose(ref) && !leaseRegistry.inspectActiveLease(lease.leaseId),
+      );
+    };
+    const authenticateExpiry = async (ref: SessionRef, leaseId: string) => {
+      assertRequestTenantAdmission(unscopedReq, ref.session, leaseRegistry);
+      const presented = resolveLeaseScope(scopedReq).leaseId;
+      const successor =
+        command === 'open' && presented && presented !== leaseId
+          ? assertRequestLeaseAdmission(scopedReq, leaseRegistry, undefined, leaseAdmission)
+          : undefined;
+      if (!successor) {
+        resolveRequestSessionRef(scopedReq, ref, leaseRegistry);
+        return undefined;
+      }
+      const isCurrent = leaseRegistry.pinActiveLease(successor.leaseId);
+      if (successor.backend === 'macos-app') {
+        await assertMacOsAppLeaseProcess(successor);
+        throwIfRequestCanceled(scopedReq.meta?.requestId);
+        if (!isCurrent()) throw inactiveLease();
+        assertRequestLeaseAdmission(scopedReq, leaseRegistry, undefined, leaseAdmission);
+      }
+      return isCurrent;
+    };
+    const resolveExpiryAdmission = async (
+      ref: SessionRef | undefined,
+      settlement = settlementFor(ref),
+    ): Promise<Admission> => {
+      if (!ref || !readsSessionLease) return { kind: 'admitted' };
+      const lease = ref.session.lease;
+      if (!lease || (!settlement && !isInactive(ref))) return { kind: 'admitted' };
+      const successorIsCurrent = await authenticateExpiry(ref, lease.leaseId);
+      if (
+        !hasOuterLocks &&
+        refusesExpirySettlement(scopedReq, lease.leaseId, settlement !== undefined)
+      ) {
+        return { kind: 'refused', error: inactiveLease() };
+      }
+      if (!settlement) {
+        leaseRegistry.consumeExpiredLease(lease.leaseId);
+        settlement = settlementFor(ref);
+        if (!settlement && !isInactive(ref)) return { kind: 'admitted' };
+      }
+      if (!settlement || hasOuterLocks) return { kind: 'refused', error: inactiveLease() };
+      return {
+        kind: 'need-settlement',
+        settlement,
+        leaseId: lease.leaseId,
+        successorIsCurrent,
+        ownerLeaseId: successorIsCurrent ? undefined : lease.leaseId,
+      };
+    };
+    const readNestedAddress = async () => {
+      const addressed = readAddressed();
+      const expiry = await resolveExpiryAdmission(addressed);
+      if (expiry.kind !== 'admitted')
+        throw expiry.kind === 'refused' ? expiry.error : inactiveLease();
+      return addressed;
+    };
+    const admitLease = (ref: SessionRef | undefined, assertCurrent?: () => void) => {
+      assertCurrent?.();
+      return admitRequestLeaseForLockedScope({
+        env: params.host.env,
+        req: scopedReq,
+        session: ref?.session,
+        leaseRegistry,
+        providerAppCatalog: params.providerAppCatalog,
+        pluginInventory: params.pluginInventory,
+        daemonPolicy: params.daemonPolicy,
+      });
+    };
+    let requestExecutionLocks: ReturnType<typeof createRequestExecutionLocks> | undefined;
     const dispatchLedger = requestDispatchLedger(scopedReq);
+    const claimConflictError: Parameters<
+      typeof createDeviceClaimAdmission
+    >[0]['claimConflictError'] = (device, conflict) =>
+      deviceClaimConflictError(device, conflict, (owner) =>
+        claimOwnerVisible(scopedReq, sessionStore, owner),
+      );
     const { claimAdmission, runtimeBindings } = createRequestDeviceAccess({
       env: params.host.env,
       req: scopedReq,
@@ -351,10 +420,15 @@ export async function createRequestExecutionScope(params: {
       claimRecoveryGateway: params.claimRecoveryGateway,
       trackClaimRecoveryDisposal: params.trackClaimRecoveryDisposal,
       sessionStore,
+      snapshotObservation: () => scopedReq.internal?.snapshotObservation,
+      claimConflictError,
+      unleasedLocal: () => isUnleasedLocalClaimRequest(scopedReq),
     });
 
     let bindingCleanup: Promise<void> | undefined;
+    let observationActive = true;
     const disposeBindings = (): Promise<void> => {
+      observationActive = false;
       bindingCleanup ??= (async () => {
         try {
           await runtimeBindings[Symbol.asyncDispose]();
@@ -364,13 +438,116 @@ export async function createRequestExecutionScope(params: {
       })();
       return bindingCleanup;
     };
-    const runAdmittedAndDispose = async <T>(task: () => Promise<T>): Promise<T> => {
+    const runAdmittedAttempt = async <T>(
+      ref: SessionRef | undefined,
+      task: () => Promise<T>,
+      successorIsCurrent: (() => boolean) | undefined,
+    ): Promise<LockedAttempt<T>> => {
+      let acting = false;
       try {
-        return await scope.runAdmitted(task);
+        const value = await scope.runAdmitted(
+          async () => {
+            acting = true;
+            return await task();
+          },
+          {
+            ref,
+            assertSuccessorCurrent: () => {
+              if (successorIsCurrent && !successorIsCurrent()) throw inactiveLease('unknown');
+            },
+          },
+        );
+        return { kind: 'admitted', value };
+      } catch (error) {
+        if (
+          acting ||
+          !(error instanceof AppError) ||
+          error.details?.reason !== LEASE_REASONS.notFound.reason
+        )
+          throw error;
+        if (!isInactive(ref)) {
+          throw successorIsCurrent || hasOuterLocks ? error : thrownBeforeDispatch(error);
+        }
+        const expiry = await resolveExpiryAdmission(ref);
+        return expiry.kind === 'admitted' ? { kind: 'replan' } : expiry;
       } finally {
-        // The router consumes the same cleanup outcome when it finalizes the response,
-        // preserving a primary command failure over a secondary disposal failure.
-        await Promise.allSettled([disposeBindings()]);
+        if (acting) await Promise.allSettled([disposeBindings()]);
+      }
+    };
+
+    const runLockPlan = async <T>(
+      lockPlan: RequestExecutionLockPlan,
+      task: () => Promise<T>,
+      successorIsCurrent: (() => boolean) | undefined,
+      expiryProbe: boolean,
+    ): Promise<LockedAttempt<T>> => {
+      if (successorIsCurrent && !successorIsCurrent())
+        return { kind: 'refused', error: inactiveLease('unknown') };
+      const current = readAddressed();
+      if (!lockPlan.keys.length && isInactive(current)) return { kind: 'replan' };
+      const admission = await resolveExpiryAdmission(current);
+      if (admission.kind !== 'admitted') return admission;
+      if (expiryProbe) return { kind: 'replan' };
+      if (
+        attachesToSession &&
+        current &&
+        current.session.device.id !== lockPlan.deviceId &&
+        !hasOuterLocks
+      )
+        return { kind: 'replan' };
+
+      return await runAdmittedAttempt(current, task, successorIsCurrent);
+    };
+
+    const lockAndAdmit = async <T>(
+      task: () => Promise<T>,
+      observed: SessionRef | undefined,
+      pinned: SessionRef | undefined,
+      successorIsCurrent: (() => boolean) | undefined,
+    ): Promise<LockedAttempt<T>> => {
+      const expired = isInactive(pinned);
+      const pending = settlementFor(pinned);
+      if (pending || (expired && outerKeys.includes(sessionKey))) {
+        const admission = await resolveExpiryAdmission(pinned, pending);
+        return admission.kind === 'admitted' ? { kind: 'replan' } : admission;
+      }
+      const plan =
+        expired || !attachesToSession
+          ? { keys: expired ? [sessionKey] : [], deviceId: undefined }
+          : resolveRequestExecutionLockPlan({
+              req: scopedReq,
+              sessionName,
+              existingDeviceId: detachedObservationDevice?.id ?? observed?.session.device.id,
+              env: sessionStore.host.env,
+            });
+      const lockPlan = plan instanceof Promise ? await plan : plan;
+      const openWait = beginOpenDeviceWait({
+        req: scopedReq,
+        budgetMs:
+          openWaitBudgetMs === undefined ? undefined : Math.max(0, waitDeadline - Date.now()),
+        sessionName,
+        sessionStore,
+        deviceId: lockPlan.deviceId,
+      });
+      if (openWait) await openWait.waitForDeviceOutsideLocks();
+      if (settlementFor(pinned)) return { kind: 'replan' };
+      requestExecutionLocks = createRequestExecutionLocks({
+        locks: executionLocks,
+        initialKeys: lockPlan.keys,
+        scope: params.platformRequestScope,
+      });
+      const run = () => runLockPlan(lockPlan, task, successorIsCurrent, expired);
+      return openWait
+        ? await openWait.runWhenDeviceIsUnheld({
+            acquireLocks: requestExecutionLocks.run,
+            task: run,
+          })
+        : await requestExecutionLocks.run(run);
+    };
+
+    const noteAdmittedSessionActivity = () => {
+      if (attachesToSession && !isRequestCanceled(scopedReq.meta?.requestId)) {
+        sessionStore.noteSessionActivity(sessionName);
       }
     };
 
@@ -379,24 +556,71 @@ export async function createRequestExecutionScope(params: {
       req: scopedReq,
       command,
       sessionName,
+      detachedObservation: detachedObservationDevice !== undefined,
       requestLogPath,
       runnerLogPath,
-      startedAtMs,
       retainDeviceExecutionLock: async (deviceId) =>
-        await requestExecutionLocks.retainDevice(deviceId),
+        await (requestExecutionLocks?.retainDevice(deviceId) ??
+          scopedReq.internal?.retainDeviceExecutionLock?.(deviceId)),
+      tryRunUnderSessionLock: async (ref, task) => {
+        const key = sessionExecutionLockKey(sessionName);
+        if (executionLocks.has(key)) return;
+        await withRequestExecutionLockKeys(executionLocks, [key], async () => {
+          if (sessionStore.resolveCurrent(ref)) await task();
+        });
+      },
       bindDevice: runtimeBindings.bindDevice,
       inspectFacts: runtimeBindings.inspectFacts,
       bindExactDevice: runtimeBindings.bindExactDevice,
       platformServices: { ...params.platformServices },
       dispatchLedger,
       throwIfCanceled: () => throwIfRequestCanceled(scopedReq.meta?.requestId),
-      runAdmitted: async (task) => {
+      resolveSessionRef: (req, ref) => resolveRequestSessionRef(req, ref, leaseRegistry),
+      bindSession(req, ref) {
+        if (!ref) return { req };
+        const session = coordinator.authorize(req, ref, () => true);
+        const { journal } = session;
+        if (command === 'events') {
+          return {
+            req: { ...req, internal: { ...req.internal, readSessionEvents: journal.read } },
+          };
+        }
+        startJournal(journal);
+        if (command === 'find') {
+          const mutations = coordinator.mutate(req, ref, () => true);
+          return { req, findSession: { mutations, captureRef: ref } };
+        }
+        return command === 'doctor' ? { req, doctorSession: session } : { req };
+      },
+      recordFinished,
+      runAdmitted: async (task, admitted) => {
         throwIfRequestCanceled(scopedReq.meta?.requestId);
+        const runObservation = async (device: DeviceInfo) => {
+          scopedReq = admitSnapshotObservation({
+            req: scopedReq,
+            originalReq: unscopedReq,
+            device,
+            sessionStore,
+            leaseRegistry,
+            admission: { ...params, env: params.host.env },
+            active: () => observationActive,
+          });
+          scope.req = scopedReq;
+          return await runAdmittedLeaseWork({ leaseRegistry, req: scopedReq, task });
+        };
+        if (detachedObservationDevice) return await runObservation(detachedObservationDevice);
         const boundedStep =
           command !== 'batch' && command !== 'replay' && isBoundedCompositeRequest(scopedReq);
+        const addressed = admitted ? admitted.ref : await readNestedAddress();
+        assertRequestTenantAdmission(unscopedReq, addressed?.session, leaseRegistry);
+        assertProviderLeaseRequestNamesSession(scopedReq, addressed?.session);
         let admissionCompleted = false;
         try {
-          const existingRef = sessionStore.lookup(sessionName);
+          const existingRef = resolveRequestSessionRef(scopedReq, addressed, leaseRegistry);
+          remoteInput.assertRemoteWebSessionAdmitted(scopedReq, existingRef?.session);
+          const existingDevice = existingRef?.session.device;
+          if (isAndroidSessionObservation(scopedReq, existingDevice))
+            return await runObservation(existingDevice);
           const session = existingRef?.session;
           const boundedResources = boundedStep
             ? await import('../core/composite-resource-admission.ts')
@@ -452,7 +676,7 @@ export async function createRequestExecutionScope(params: {
                 stateDir: sessionStore.resolveDaemonStateDir(),
                 env: params.host.env,
                 observeDeviceBoot: scope.platformServices.deviceBootObservation,
-                claimConflictError: deviceClaimConflictError,
+                claimConflictError,
                 coveredClaimIsOwnedByRequest: (claim) => {
                   const root = resolveCallerScopeRoot(scopedReq.meta?.cwd);
                   return !root || resolveCallerScopeRoot(claim.workspace) === root;
@@ -461,300 +685,114 @@ export async function createRequestExecutionScope(params: {
             });
           }
           throwIfRequestCanceled(scopedReq.meta?.requestId);
-          const sessionEnded = await cleanupExpiredLeasedSession({
-            env: params.host.env,
-            sessionName,
-            sessionStore,
-            leaseRegistry,
-            req: scopedReq,
-            queueLeaseEnd,
-            holdsSessionLocks: (ref) => holdsSessionExecutionLocks(executionLocks, ref),
-            teardownSession: async (ref) =>
-              await teardownExpiredSession({
-                ref,
-                sessionStore,
-                inspectFacts: scope.inspectFacts,
-                bindDevice: scope.bindDevice,
-                platformCleanup: requirePlatformCleanup(params.platformResourceCleanup),
-              }),
-          });
-          scopedReq = admitRequestLeaseForLockedScope({
-            env: params.host.env,
-            req: scopedReq,
-            sessionName,
-            sessionStore,
-            leaseRegistry,
-            providerAppCatalog: params.providerAppCatalog,
-            daemonPolicy: params.daemonPolicy,
-            sessionEnded,
-          });
+          scope.admittedRef = existingRef;
+          scopedReq = admitLease(addressed, admitted?.assertSuccessorCurrent);
           scope.req = scopedReq;
-          admissionCompleted = true;
           const admittedLease = scopedReq.internal?.admittedLease;
           if (admittedLease) await assertMacOsAppLeaseProcess(admittedLease);
-          return await runAdmittedLeaseWork({ leaseRegistry, req: scopedReq, task });
+          return await runAdmittedLeaseWork({
+            assertCurrent: admitted?.assertSuccessorCurrent,
+            leaseRegistry,
+            req: scopedReq,
+            task: async () => {
+              admissionCompleted = true;
+              return await task();
+            },
+          });
         } finally {
-          // The #2833 inactivity deadline is measured from the END of the last command that ATTACHED
-          // to this session, stamped here under the session's own execution lock. The lock is what
-          // makes this one stamp enough: an expiry has to acquire it too, so it can never catch a
-          // session mid-command, and one command slower than the window keeps the session it is
-          // working on — the same guarantee admitted work gives a remote lease (ADR 0007).
-          //
-          // Two exclusions carry that parity. Inventory commands (`devices`, `doctor`, `session list`)
-          // resolve a session address only to locate their own artifacts, so on a shared host they run
-          // against a session they never act through — stamping there would let a bystander agent's
-          // polling keep another agent's abandoned claim alive forever. And a request whose client
-          // hung up preserves nothing, exactly as a canceled request renews no lease: an agent that
-          // timed out is the behavior this feature exists to catch.
-          if (
-            (!boundedStep || admissionCompleted) &&
-            attachesToSession &&
-            !isRequestCanceled(scopedReq.meta?.requestId)
-          ) {
-            sessionStore.noteSessionActivity(sessionName);
-          }
+          // Stamp completion under the session lock so the idle reaper cannot overtake live work.
+          if (admissionCompleted) noteAdmittedSessionActivity();
         }
       },
-      runLocked: async (task) => {
-        throwIfRequestCanceled(scopedReq.meta?.requestId);
-        if (!openWait) {
-          return await requestExecutionLocks.run(async () => await runAdmittedAndDispose(task));
+      runLocked: async <T>(task: () => Promise<T>): Promise<T> => {
+        let pinned = readsSessionLease ? preflightRef : undefined;
+        let successorIsCurrent: (() => boolean) | undefined;
+        for (;;) {
+          throwIfRequestCanceled(scopedReq.meta?.requestId);
+          const observed = readAddressed();
+          if (readsSessionLease) pinned ??= observed;
+          const attempt = await lockAndAdmit(task, observed, pinned, successorIsCurrent);
+          switch (attempt.kind) {
+            case 'admitted':
+              return attempt.value;
+            case 'refused':
+              throw attempt.error;
+            case 'replan':
+              if (!settlementFor(pinned)) pinned = undefined;
+              continue;
+            case 'need-settlement':
+              successorIsCurrent = await waitForLeaseSettlement({
+                attempt,
+                req: scopedReq,
+                leaseRegistry,
+                signal: params.platformRequestScope.signal,
+                waitDeadline,
+              });
+              pinned = undefined;
+          }
         }
-        return await openWait.runWhenDeviceIsUnheld({
-          acquireLocks: requestExecutionLocks.run,
-          task: async () => await runAdmittedAndDispose(task),
-        });
       },
       // Claims outlive the bindings they guard: release only once no device
       // operation from this request can still run.
       [Symbol.asyncDispose]: disposeBindings,
     };
     requestScopeFinalizers.set(scope, (response) => {
-      if (shouldRecordRequestEvents) {
-        sessionStore.recordEvent(
-          sessionName,
-          buildRequestFinishedEvent({
-            req: scopedReq,
-            response,
-            durationMs: Math.max(0, Date.now() - startedAtMs),
-          }),
-        );
-      }
+      recordFinished(scopedReq, response);
       return response;
     });
     return scope;
-  } catch (error) {
-    if (shouldRecordRequestEvents) {
-      sessionStore.recordEvent(
-        sessionName,
-        buildRequestFinishedEvent({
-          req: scopedReq,
-          response: {
-            ok: false,
-            error: normalizeError(error, {
-              diagnosticId: getDiagnosticsMeta().diagnosticId,
-              logPath: requestLogPath,
-            }),
-          },
-          durationMs: Math.max(0, Date.now() - startedAtMs),
-        }),
-      );
-    }
-    throw error;
   }
 }
 
-function createRequestDeviceAccess(params: {
-  env: EnvMap;
-  req: DaemonRequest;
-  command: string;
-  sessionName: string;
-  dispatchLedger: RequestDispatchLedger;
-  workspace: string;
-  callerCwd: string | undefined;
-  stateDir: string;
-  deviceRuntimeGateway: DeviceRuntimeGateway<PlatformRuntimeOperations>;
-  platformRequestScope: PlatformRequestScope;
-  daemonPolicy: DaemonPolicy | undefined;
-  admitDevicePin: ((device: DeviceInfo) => void) | undefined;
-  claimRecoveryGateway: ClaimRecoveryGatewayFactory;
-  trackClaimRecoveryDisposal: (disposal: Promise<void>) => void;
-  sessionStore: SessionStore;
-}): {
-  claimAdmission: DeviceClaimAdmission;
-  runtimeBindings: RequestRuntimeBindings;
-} {
-  const { deviceRuntimeGateway, platformRequestScope, daemonPolicy } = params;
-  const requestedMacOsAppBackend = readRequestedMacOsAppBackend(params.req);
-  const claimPolicy = resolveCommandDeviceClaimPolicy(params.command);
-  const claimAdmission = createDeviceClaimAdmission({
-    policy: claimPolicy,
-    command: params.command,
-    session: params.sessionName,
-    workspace: params.workspace,
-    callerCwd: params.callerCwd,
-    resolveScopeRoot: resolveCallerScopeRoot,
-    stateDir: params.stateDir,
-    env: params.env,
-    reconcileOrphanedDeviceClaim: createOwnerScopedDeviceClaimReconciler({
-      scope: platformRequestScope,
-      beforeGateway: async (claim) => {
-        const { createBoundedClaimRecoveryBeforeGateway } =
-          await import('../core/composite-resource-admission.ts');
-        return createBoundedClaimRecoveryBeforeGateway(params.req)(claim);
-      },
-      composeGateway: params.claimRecoveryGateway,
-      trackDisposal: params.trackClaimRecoveryDisposal,
-    }),
-  });
-  return {
-    claimAdmission,
-    runtimeBindings: createRequestRuntimeBindings({
-      gateway: deviceRuntimeGateway,
-      scope: platformRequestScope,
-      dispatchLedger: params.dispatchLedger,
-      admitDeviceClaim: claimAdmission.admit,
-      admitDevice:
-        params.admitDevicePin ||
-        daemonPolicy ||
-        requestedMacOsAppBackend !== undefined ||
-        claimPolicy === 'require-owner'
-          ? (device) => {
-              params.admitDevicePin?.(device);
-              if (daemonPolicy) {
-                assertDaemonPolicyAdmitsDevice(daemonPolicy, device);
-              }
-              assertMacOsAppBackendMatches({
-                requested: requestedMacOsAppBackend,
-                device,
-                env: params.env,
-                stateDir: params.stateDir,
-              });
-              if (claimPolicy === 'require-owner' && !params.sessionStore.get(params.sessionName)) {
-                const refusal = findSessionDeviceConflict({
-                  req: params.req,
-                  device,
-                  sessionStore: params.sessionStore,
-                  sessionName: params.sessionName,
-                });
-                if (refusal) {
-                  throw new AppError(
-                    refusal.error.code,
-                    refusal.error.message,
-                    refusal.error.details,
-                  );
-                }
-              }
-            }
-          : undefined,
-    }),
-  };
-}
-
-async function teardownExpiredSession(params: {
-  ref: SessionRef;
-  sessionStore: SessionStore;
-  inspectFacts: InspectDeviceRuntimeFacts;
-  bindDevice: BindDeviceRuntime;
-  platformCleanup: PlatformResourceCleanup;
-}): Promise<void> {
-  const { ref, sessionStore, inspectFacts, bindDevice, platformCleanup } = params;
-  const session = sessionStore.resolveCurrent(ref) ?? ref.session;
-  const sessionName = ref.address;
-  const runtimeHints = runtimeHintsClearInput(
-    sessionStore.getRuntimeHints(ref.address),
-    session.appBundleId,
-  );
-  let primaryError: unknown;
-  try {
-    await teardownSessionResources({
-      appLog: 'run',
-      ref,
-      sessionStore,
-      platformCleanup,
-    });
-  } catch (error) {
-    primaryError = error;
+function preparedSessionRef(
+  ref: SessionRef | undefined,
+  scope: RequestExecutionScope,
+  sessionStore: SessionStore,
+  canDetach: boolean,
+): SessionRef | undefined {
+  if (!ref) return undefined;
+  scope.throwIfCanceled();
+  if (canDetach) {
+    if (!sessionStore.resolveCurrent(ref)) return undefined;
+  } else {
+    sessionStore.requireCurrent(ref);
   }
-  try {
-    await finalizeBoundSessionApplicationLifecycle({
-      inspectFacts,
-      bindDevice,
-      session,
-      stateDir: sessionStore.resolveDaemonStateDir(),
-      runtimeHints,
-    });
-  } catch (cleanupError) {
-    if (primaryError !== undefined) {
-      emitDiagnostic({
-        level: 'error',
-        phase: 'expired_session_lifecycle_cleanup_failed',
-        data: {
-          session: sessionName,
-          error: cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
-          primaryError: primaryError instanceof Error ? primaryError.message : String(primaryError),
-        },
-      });
-    } else {
-      throw cleanupError;
-    }
-  }
-  if (primaryError !== undefined) throw primaryError;
-}
-
-function requirePlatformCleanup(
-  cleanup: PlatformResourceCleanup | undefined,
-): PlatformResourceCleanup {
-  if (!cleanup) {
-    throw new AppError(
-      'INTERNAL_ERROR',
-      'Platform resource cleanup was not supplied by root runtime composition',
-    );
-  }
-  return cleanup;
+  return sessionStore.refresh(ref);
 }
 
 export async function prepareLockedRequestScope(params: {
   scope: RequestExecutionScope;
   sessionStore: SessionStore;
-  trackDownloadableArtifact: TrackDownloadableArtifact;
+  trackDownloadableArtifact: output.TrackDownloadableArtifact;
 }): Promise<LockedRequestScopeResult> {
   const { scope, sessionStore, trackDownloadableArtifact } = params;
   const logPath = scope.runnerLogPath;
   scope.throwIfCanceled();
-  const seededRef = sessionStore.lookup(scope.sessionName);
-  if (seededRef) {
+  const ref = scope.admittedRef;
+  if (scope.command === 'open' && ref) assertSameOpenOwner(scope.req, ref.session);
+  const refreshHealth = scope.command !== 'events';
+  const canDetach = refreshHealth && !shouldLockSessionExecution(scope.command);
+  if (ref && canDetach) {
+    await scope.tryRunUnderSessionLock(ref, async () => {
+      await refreshRecordingHealth(sessionStore, ref, scope.platformServices);
+    });
+  } else if (ref && refreshHealth && scope.command !== 'batch' && scope.command !== 'replay') {
     // A composite's resource health is checked by its admitted steps; the outer read can invalidate a durable recording.
-    if (scope.command !== 'batch' && scope.command !== 'replay') {
-      await refreshRecordingHealth(sessionStore, seededRef, scope.platformServices);
-    }
-    scope.throwIfCanceled();
-    sessionStore.requireCurrent(seededRef);
+    await refreshRecordingHealth(sessionStore, ref, scope.platformServices);
   }
   const binding = prepareLockedRequestBinding({
     req: scope.req,
-    existingRef: seededRef ? sessionStore.refresh(seededRef) : undefined,
+    existingRef: preparedSessionRef(ref, scope, sessionStore, canDetach),
   });
-  const lockedReq = binding.req;
-  // `scope.sessionName` is the resolved store key, so `existingRef` carries the address every
-  // recovery producer below must name — `existingRef.session.name` is only the public name.
+  const bound = scope.bindSession(binding.req, binding.existingRef);
+  const { req: lockedReq, doctorSession, findSession } = bound;
+  // Recovery uses the admitted store address carried by existingRef.
   const existingRef = binding.existingRef;
   const existingSession = existingRef?.session;
-  const deliverRemoteScript = remoteScriptVersionDelivery(sessionStore, scope.sessionName);
-  updateDiagnosticsScope({ traceLogPath: existingSession?.trace?.outPath });
+  updateDiagnosticsScope(output.requestTraceDiagnostics(lockedReq, existingRef, sessionStore));
   const finalize = (handled: DaemonResponse): DaemonResponse => {
-    const response = deliverRemoteScript(handled);
-    const finalized = finalizeDaemonResponse(lockedReq, response, trackDownloadableArtifact);
-    if (shouldRecordEventForRequest(lockedReq)) {
-      sessionStore.recordEvent(
-        scope.sessionName,
-        buildRequestFinishedEvent({
-          req: lockedReq,
-          response: finalized,
-          durationMs: Math.max(0, Date.now() - scope.startedAtMs),
-        }),
-      );
-    }
+    const finalized = finalizeDaemonResponse(lockedReq, handled, trackDownloadableArtifact);
+    scope.recordFinished(lockedReq, finalized);
     return finalized;
   };
   requestScopeFinalizers.set(scope, finalize);
@@ -792,6 +830,13 @@ export async function prepareLockedRequestScope(params: {
       sessionName: scope.sessionName,
       logPath,
       existingSession,
+      existingRef,
+      doctorSession,
+      findSession,
+      resolveSessionRef: (req, ref) => {
+        const resolved = scope.resolveSessionRef(req, ref);
+        return resolved?.lifetime === existingRef?.lifetime ? resolved : undefined;
+      },
       retainDeviceExecutionLock: scope.retainDeviceExecutionLock,
       bindDevice: scope.bindDevice,
       platformServices: scope.platformServices,
@@ -804,10 +849,7 @@ export async function prepareLockedRequestScope(params: {
         ({
           ...contextFromFlags(flags, appBundleId, traceLogPath),
           // Handlers may update surface during the request, so read the current session state.
-          surface: (seededRef
-            ? sessionStore.resolveCurrent(seededRef)
-            : sessionStore.get(scope.sessionName)
-          )?.surface,
+          surface: existingRef ? sessionStore.resolveCurrent(existingRef)?.surface : undefined,
         }) satisfies DaemonCommandContext,
     },
   };
@@ -837,12 +879,11 @@ function contextFromRequestFlags(
   };
 }
 
-/**
- * The per-`LeaseRegistry` execution-lock map a request's session and device locks are taken from.
- * Exported because the #2833 session-idle reaper expires sessions through this same map: an expiry
- * that did not wait on the session's execution lock could tear down a session mid-command, and a
- * second map would make that race invisible rather than impossible.
- */
+/** The idle reaper shares these locks so expiry cannot tear down an active request. */
+export function leaseRegistrySessionExecutionLock(leaseRegistry: LeaseRegistry) {
+  return createSessionExecutionLock(getLeaseRegistryExecutionLocks(leaseRegistry));
+}
+
 export function getLeaseRegistryExecutionLocks(
   leaseRegistry: LeaseRegistry,
 ): Map<string, Promise<unknown>> {

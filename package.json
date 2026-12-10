@@ -1,6 +1,6 @@
 {
   "name": "agent-device",
-  "version": "0.21.49-dev",
+  "version": "0.22.0-dev",
   "description": "Open source device layer for AI coding agents: a CLI, MCP server, and typed Node.js API to control mobile, web, TV, and desktop apps on devices and simulators, locally or in the cloud.",
   "mcpName": "io.github.callstack/agent-device",
   "license": "MIT",
@@ -22,38 +22,6 @@
       "types": "./dist/src/index.d.ts",
       "import": "./dist/src/index.js"
     },
-    "./io": {
-      "types": "./dist/src/io.d.ts",
-      "import": "./dist/src/io.js"
-    },
-    "./artifacts": {
-      "types": "./dist/src/artifacts.d.ts",
-      "import": "./dist/src/artifacts.js"
-    },
-    "./metro": {
-      "types": "./dist/src/metro.d.ts",
-      "import": "./dist/src/metro.js"
-    },
-    "./batch": {
-      "types": "./dist/src/batch.d.ts",
-      "import": "./dist/src/batch.js"
-    },
-    "./remote-config": {
-      "types": "./dist/src/remote-config.d.ts",
-      "import": "./dist/src/remote-config.js"
-    },
-    "./install-source": {
-      "types": "./dist/src/install-source.d.ts",
-      "import": "./dist/src/install-source.js"
-    },
-    "./android-adb": {
-      "types": "./dist/src/android-adb.d.ts",
-      "import": "./dist/src/android-adb.js"
-    },
-    "./limrun": {
-      "types": "./dist/src/limrun.d.ts",
-      "import": "./dist/src/limrun.js"
-    },
     "./contracts": {
       "types": "./dist/src/contracts.d.ts",
       "import": "./dist/src/contracts.js"
@@ -62,21 +30,9 @@
       "types": "./dist/src/selectors.d.ts",
       "import": "./dist/src/selectors.js"
     },
-    "./finders": {
-      "types": "./dist/src/finders.d.ts",
-      "import": "./dist/src/finders.js"
-    },
-    "./ai-sdk": {
-      "types": "./dist/src/ai-sdk.d.ts",
-      "import": "./dist/src/ai-sdk.js"
-    },
     "./plugins": {
       "types": "./dist/src/plugins.d.ts",
       "import": "./dist/src/plugins.js"
-    },
-    "./plugins/webdriver": {
-      "types": "./dist/src/plugins/webdriver.d.ts",
-      "import": "./dist/src/plugins/webdriver.js"
     }
   },
   "engines": {
@@ -86,7 +42,7 @@
     "agent-device": "bin/agent-device.mjs"
   },
   "scripts": {
-    "build": "tsdown",
+    "build": "pnpm --filter @agent-device/maestro build && pnpm --filter @agent-device/replay build && tsdown",
     "clean:daemon": "node --experimental-strip-types scripts/clean-daemon.ts",
     "daemon:state-dir": "node --experimental-strip-types scripts/print-daemon-state-dir.ts",
     "explain:command": "node --experimental-strip-types scripts/explain-command.ts",
@@ -119,12 +75,12 @@
     "build:android-ime-helper": "AGENT_DEVICE_ANDROID_HELPER=ime sh ./scripts/build-android-helper.sh $(node -p \"require('./package.json').version\") .tmp/android-ime-helper",
     "package:android-ime-helper": "AGENT_DEVICE_ANDROID_HELPER=ime sh ./scripts/package-android-helper.sh $(node -p \"require('./package.json').version\") .tmp/android-ime-helper",
     "package:android-ime-helper:npm": "rm -rf android/ime-helper/dist && AGENT_DEVICE_ANDROID_HELPER=ime sh ./scripts/package-android-helper.sh $(node -p \"require('./package.json').version\") android/ime-helper/dist",
-    "build:macos-helper": "node --experimental-strip-types scripts/swift-toolchain-tmpdir.ts swift build -c release --package-path apple/macos-helper",
-    "build:macos-helper:clean": "node --experimental-strip-types scripts/swift-toolchain-tmpdir.ts swift package --package-path apple/macos-helper clean && pnpm build:macos-helper",
-    "test:macos-helper": "node --experimental-strip-types scripts/swift-toolchain-tmpdir.ts swift test --package-path apple/macos-helper",
+    "build:macos-helper": "node --experimental-strip-types scripts/swift-toolchain-tmpdir.ts swift build -c release --package-path packages/platform-macos/macos-helper",
+    "build:macos-helper:clean": "node --experimental-strip-types scripts/swift-toolchain-tmpdir.ts swift package --package-path packages/platform-macos/macos-helper clean && pnpm build:macos-helper",
+    "test:macos-helper": "node --experimental-strip-types scripts/swift-toolchain-tmpdir.ts swift test --package-path packages/platform-macos/macos-helper",
     "check:macos-helper": "pnpm build:macos-helper && pnpm test:macos-helper",
     "prepare:publish-assets": "node scripts/prepare-publish-assets.mjs",
-    "build:package": "pnpm build && pnpm package:xcuitest && pnpm build:macos-helper:clean && pnpm prepare:publish-assets",
+    "build:package": "pnpm build && pnpm package:xcuitest && pnpm prepare:publish-assets",
     "package:npm": "pnpm build:package && pnpm check:package",
     "release:prepare": "rm -rf .tmp/release && pnpm check:mcp-metadata && pnpm build:package && pnpm check:package -- --pack-destination .tmp/release && node scripts/release-workspace.mjs pack",
     "ad": "node bin/agent-device.mjs",
@@ -133,7 +89,7 @@
     "maestro:conformance": "node --experimental-strip-types scripts/node-test-tmpdir.ts --experimental-strip-types --test scripts/maestro-conformance/format-generated-json.test.mjs scripts/maestro-conformance/verify-cli-version.test.mjs packages/maestro/test/conformance/verify.test.ts packages/maestro/test/conformance/differential/engine-process.test.ts packages/maestro/test/conformance/differential/report-output.test.ts packages/maestro/test/conformance/differential/run.test.ts packages/maestro/test/conformance/differential/invariants.test.ts",
     "maestro:conformance:regenerate": "node --experimental-strip-types scripts/maestro-conformance/regenerate.mjs",
     "maestro:conformance:differential": "node --experimental-strip-types packages/maestro/test/conformance/differential/run.ts",
-    "test:ios-snapshot-differential": "node --experimental-strip-types scripts/swift-toolchain-tmpdir.ts swift test --package-path apple/snapshot-presentation && node --experimental-strip-types scripts/node-test-tmpdir.ts --experimental-strip-types --test scripts/ios-snapshot-differential.test.ts",
+    "test:ios-snapshot-differential": "node --experimental-strip-types scripts/swift-toolchain-tmpdir.ts swift test --package-path apple/snapshot-presentation && node --experimental-strip-types scripts/node-test-tmpdir.ts --experimental-strip-types --test packages/capture-kit/test/ios-snapshot-differential.test.ts",
     "size": "node scripts/size-report.mjs",
     "perf": "node --experimental-strip-types scripts/perf/run.ts",
     "perf:compare": "node --experimental-strip-types scripts/perf/compare-cli.ts",
@@ -164,13 +120,13 @@
     "check:coverage-changed:test": "node --experimental-strip-types scripts/node-test-tmpdir.ts --experimental-strip-types --test scripts/lib/repo-git.test.ts scripts/lib/repo-path.test.ts scripts/coverage-changed/model.test.ts scripts/coverage-changed/run.test.ts",
     "check:coverage-crap": "node --experimental-strip-types scripts/coverage-crap/run.ts",
     "check:coverage-crap:test": "node --experimental-strip-types scripts/node-test-tmpdir.ts --experimental-strip-types --test scripts/coverage-crap/model.test.ts scripts/coverage-crap/patches.test.ts scripts/coverage-crap/run.test.ts scripts/coverage-crap/stamp.test.ts scripts/vitest-coverage-run-stamp-reporter.test.ts",
-    "check:layering": "node --experimental-strip-types scripts/node-test-tmpdir.ts --experimental-strip-types --test scripts/layering/*.test.ts && node --experimental-strip-types scripts/layering/check.ts",
+    "check:layering": "node --experimental-strip-types scripts/layering/session-store-reads.ts && node --experimental-strip-types scripts/node-test-tmpdir.ts --experimental-strip-types --test scripts/layering/*.test.ts && node --experimental-strip-types scripts/layering/check.ts",
     "check:di-seams": "node --experimental-strip-types scripts/node-test-tmpdir.ts --experimental-strip-types --test scripts/di-seams/*.test.ts && node --experimental-strip-types scripts/di-seams/check.ts",
     "depgraph": "node --experimental-strip-types scripts/depgraph/build.ts",
     "depgraph:test": "node --experimental-strip-types scripts/node-test-tmpdir.ts --experimental-strip-types --test scripts/depgraph/model.test.ts scripts/depgraph/entries.test.ts scripts/depgraph/import-graph.test.ts scripts/depgraph/affected.test.ts scripts/depgraph/structure-summary.test.ts tools/depgraph-view/*.test.mjs",
     "check:production-exports": "fallow dead-code --config fallow-production-exports.json --production --unused-exports --fail-on-issues",
     "check:bundle-owner-files": "node --experimental-strip-types scripts/check-bundle-owner-files.ts",
-    "check:package": "node --experimental-strip-types scripts/check-package.ts",
+    "check:package": "node --experimental-strip-types scripts/node-test-tmpdir.ts --experimental-strip-types --test packages/maestro/test/package-artifact.test.mjs packages/maestro/test/package-smoke.mjs packages/replay/test/package-smoke.mjs packages/platform-web/test/package-smoke.mjs packages/platform-vega/test/package-smoke.mjs packages/platform-harmonyos/test/package-smoke.mjs packages/platform-linux/test/package-smoke.mjs packages/platform-macos/test/package-smoke.mjs scripts/__tests__/limrun-package.test.ts && node --experimental-strip-types scripts/check-package.ts",
     "check:provider-plugin": "node scripts/check-provider-plugin.mjs",
     "check:command-docs": "vitest run --project unit-core test/repo-guards/command-doc-coverage.test.ts test/repo-guards/command-doc-generated-blocks.test.ts test/repo-guards/reason-tables.test.ts",
     "generate:command-docs": "node --experimental-strip-types scripts/command-docs/generate.ts --write",
@@ -242,12 +198,8 @@
   "files": [
     "bin",
     "dist",
-    "apple/macos-helper",
-    "!apple/macos-helper/**/.build",
-    "!apple/macos-helper/Tests/**",
-    "apple/macos-helper/Tests/AgentDeviceMacOSHelperTests/PackStub.swift",
-    "apple/macos-helper/Tests/AgentDeviceMacOSInputTests/PackStub.swift",
     "apple/snapshot-bridge",
+    "!apple/snapshot-bridge/README.md",
     "apple/fold-helper",
     "android/snapshot-helper/dist",
     "!android/snapshot-helper/dist/*.idsig",
@@ -255,7 +207,6 @@
     "android/ime-helper/dist",
     "!android/ime-helper/dist/*.idsig",
     "!android/ime-helper/README.md",
-    "linux/atspi-dump.py",
     "server.json",
     "smithery.yaml",
     "README.md",
@@ -313,9 +264,12 @@
     }
   },
   "devDependencies": {
-    "@agent-device/ad-replay": "workspace:*",
     "@agent-device/ad-script": "workspace:*",
+    "@agent-device/adc": "workspace:*",
+    "@agent-device/build-config": "workspace:*",
     "@agent-device/apple-runner": "workspace:*",
+    "@agent-device/aws-device-farm": "workspace:*",
+    "@agent-device/browserstack": "workspace:*",
     "@agent-device/capture-kit": "workspace:*",
     "@agent-device/client": "workspace:*",
     "@agent-device/command-output": "workspace:*",
@@ -331,26 +285,23 @@
     "@agent-device/host-kit": "workspace:*",
     "@agent-device/host-swift": "workspace:*",
     "@agent-device/kernel": "workspace:*",
-    "@agent-device/maestro": "workspace:*",
+    "@agent-device/limrun": "workspace:*",
     "@agent-device/platform-android": "workspace:*",
     "@agent-device/platform-apple": "workspace:*",
-    "@agent-device/platform-harmonyos": "workspace:*",
-    "@agent-device/platform-linux": "workspace:*",
-    "@agent-device/platform-vega": "workspace:*",
-    "@agent-device/platform-web": "workspace:*",
     "@agent-device/plugins": "workspace:*",
-    "@agent-device/provider-limrun": "workspace:*",
-    "@agent-device/provider-webdriver": "workspace:*",
     "@agent-device/provision-kit": "workspace:*",
     "@agent-device/proxy": "workspace:*",
     "@agent-device/react-native": "workspace:*",
     "@agent-device/remote": "workspace:*",
     "@agent-device/replay-port": "workspace:*",
-    "@agent-device/replay-test": "workspace:*",
+    "@agent-device/revyl": "workspace:*",
     "@agent-device/selectors": "workspace:*",
     "@agent-device/session-journal": "workspace:*",
     "@agent-device/test-kit": "workspace:*",
+    "@agent-device/testmu": "workspace:*",
+    "@agent-device/tizen": "workspace:*",
     "@agent-device/tv-cdp": "workspace:*",
+    "@agent-device/webos": "workspace:*",
     "@agent-device/xml": "workspace:*",
     "@arethetypeswrong/cli": "^0.18.5",
     "@chenglou/freerange": "^0.0.4",
@@ -363,7 +314,6 @@
     "@stryker-mutator/instrumenter": "10.0.0",
     "@stryker-mutator/vitest-runner": "10.0.0",
     "@types/convert-source-map": "2.0.3",
-    "@types/json-schema": "^7.0.15",
     "@types/node": "^22.20.1",
     "@types/pngjs": "^6.0.5",
     "@types/tar-stream": "^3.1.4",
@@ -378,16 +328,14 @@
     "oxc-parser": "^0.146.0",
     "oxfmt": "^0.67.0",
     "oxlint": "^1.79.0",
+    "pngjs": "^7.0.0",
     "publint": "^0.3.24",
     "tar-stream": "^3.2.0",
     "tsdown": "^0.22.14",
     "typescript": "^7.0.2",
+    "unrun": "0.3.1",
     "vite": "^8.3.5",
     "vitest": "5.0.4",
-    "yaml": "^2.9.0",
-    "@agent-device/testmu": "workspace:*",
-    "@agent-device/revyl": "workspace:*",
-    "@agent-device/webos": "workspace:*",
-    "@agent-device/tizen": "workspace:*"
+    "yaml": "^2.9.0"
   }
 }

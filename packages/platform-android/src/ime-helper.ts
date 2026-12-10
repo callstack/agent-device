@@ -190,7 +190,7 @@ function parseAndroidImeHelperManifest(value: unknown): AndroidImeHelperManifest
   };
 }
 
-const installedImeHelpers = new Set<string>();
+const installedImeHelpers = new Map<string, string>();
 
 export async function ensureAndroidImeHelper(options: {
   adb: AndroidAdbExecutor;

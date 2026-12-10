@@ -1,13 +1,14 @@
+import crypto from 'node:crypto';
 import type { DaemonResponse, LeaseBackend } from '@agent-device/kernel/contracts';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { stripUndefined } from '@agent-device/kernel/record';
+import { namesSessionExplicitly, stripUndefined } from '@agent-device/kernel/record';
 import type { CloudProviderProfileFields } from './remote-config-fields.ts';
 import type { CommandFlags } from './command-flags.ts';
 import type { DaemonWireRequest } from './daemon-wire-request.ts';
 import type { EndedLease, LeaseDevice, LeaseDeviceSpec } from './client-lease.ts';
 
 const PROXY_LEASE_PROVIDER = 'proxy';
-export const CLOUD_LEASE_PROVIDER = 'cloud';
+const CLOUD_LEASE_PROVIDER = 'cloud';
 
 /**
  * Lease providers that name a logical routing identity rather than a provider runtime. Any other
@@ -39,6 +40,11 @@ export type LeaseScope = {
 };
 
 export type LeaseDiagnosticsContext = Omit<LeaseScope, 'leaseTtlMs' | 'leaseRetainOnClose'>;
+
+/** The values a request sent for lease fields, by field. A value of any type is a claim. */
+export type LeaseClaims = Readonly<
+  Partial<Record<keyof LeaseDiagnosticsContext, readonly unknown[]>>
+>;
 
 export type LeaseRpcCommand = 'lease_allocate' | 'lease_heartbeat' | 'lease_release';
 
@@ -94,6 +100,24 @@ type LeaseOptionsLike = {
   clientId?: string;
 };
 
+const REMOTE_CONNECTION_REASONS = {
+  // A command on a leased remote connection, or one that would lease one, named no session.
+  sessionRequired: { reason: 'REMOTE_SESSION_REQUIRED' },
+} as const satisfies ReasonTable<'remote connection'>;
+
+/** The refusal for a request on a provider lease that names no session. */
+export function remoteSessionRequiredError(leaseProvider: string | undefined): AppError {
+  return new AppError(
+    'INVALID_ARGS',
+    'A leased remote connection needs its session named: pass --session <name>, set AGENT_DEVICE_SESSION, or send the session parameter.',
+    {
+      reason: REMOTE_CONNECTION_REASONS.sessionRequired.reason,
+      ...(leaseProvider === undefined ? {} : { leaseProvider }),
+      hint: "Without a name, a command could reach another agent's connection.",
+    },
+  );
+}
+
 export function leaseScopeFromRequest(req: LeaseRequestLike): LeaseScope {
   return stripUndefined({
     tenantId: req.meta?.tenantId ?? readFlagString(req.flags, 'tenant'),
@@ -101,7 +125,9 @@ export function leaseScopeFromRequest(req: LeaseRequestLike): LeaseScope {
     leaseId: req.meta?.leaseId ?? readFlagString(req.flags, 'leaseId'),
     leaseTtlMs: req.meta?.leaseTtlMs,
     leaseRetainOnClose: req.meta?.leaseRetainOnClose,
-    leaseBackend: req.meta?.leaseBackend,
+    leaseBackend:
+      req.meta?.leaseBackend ??
+      (readFlagString(req.flags, 'leaseBackend') as LeaseBackend | undefined),
     leaseProvider:
       req.meta?.leaseProvider ??
       readFlagString(req.flags, 'leaseProvider') ??
@@ -529,15 +555,6 @@ export function parseLeaseDeviceKey(
   return { platform: platform!, target: target!, id: id! };
 }
 
-/** A lease id as the registry stores it: trimmed lower-case hex. `undefined` for any other value. */
-export function normalizeLeaseId(raw: string | undefined): string | undefined {
-  if (!raw) return undefined;
-  const value = raw.trim();
-  if (!value) return undefined;
-  if (!/^[a-f0-9]{16,128}$/i.test(value)) return undefined;
-  return value.toLowerCase();
-}
-
 export function isProxyLeaseScope(scope: LeaseScope): boolean {
   return scope.leaseProvider === PROXY_LEASE_PROVIDER;
 }
@@ -569,8 +586,16 @@ export const MIN_LEASE_WINDOW_MS = 5_000;
 /** The idle window of every remote device lease: proxy, cloud device and cloud WebDriver. */
 export const REMOTE_LEASE_IDLE_TTL_MS = 5 * 60 * 1000;
 
+/** A lease id is 16 to 128 hex digits. Case and surrounding space do not change it. */
+export function normalizeLeaseId(raw: unknown): string | undefined {
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  return /^[a-f0-9]{16,128}$/i.test(value) ? value.toLowerCase() : undefined;
+}
+
 /** The lease reasons that more than one package raises or reads. */
 export const LEASE_REASONS = {
+  // The requested lease id already names a lease that this daemon issued.
+  idInUse: { reason: 'LEASE_ID_IN_USE' },
   // The lease that the request names is not active.
   notFound: { reason: 'LEASE_NOT_FOUND' },
   // The lease does not match the tenant, run, backend, provider, device, or client of the request.
@@ -731,9 +756,51 @@ function buildLeaseRpcParams(
   command: LeaseRpcCommand,
   options: { includeTokenParam: boolean },
 ): Record<string, unknown> {
-  return leaseScopeToLeaseRpcParams(leaseScopeFromRequest(req), command, {
-    includeTokenParam: options.includeTokenParam,
-    token: req.token,
-    session: req.session,
-  });
+  return {
+    ...leaseScopeToLeaseRpcParams(leaseScopeFromRequest(req), command, {
+      includeTokenParam: options.includeTokenParam,
+      token: req.token,
+      session: req.session,
+    }),
+    ...(req.meta?.sessionExplicit === undefined
+      ? {}
+      : { sessionExplicit: namesSessionExplicitly(req) }),
+  };
+}
+
+/**
+ * The digests that stand for a session name inside a client or run ID.
+ *
+ * `current` is for a new scope and no two names share its input. UTF-8 names a string without loss
+ * unless it holds a lone surrogate, which UTF-8 writes as U+FFFD. Such a name, and a name that holds
+ * U+FFFD itself, hashes its UTF-16 code units behind a byte that UTF-8 never produces.
+ *
+ * `earlier` hashes the UTF-8 form of every name, as earlier builds did. Only a session whose own
+ * saved connection already holds it may keep it. For any other name the two are equal.
+ */
+export function sessionIdentityDigests(identity: string): { current: string; earlier: string } {
+  const utf8 = Buffer.from(identity, 'utf8');
+  const lossless = utf8.includes('\uFFFD')
+    ? Buffer.concat([Buffer.from([0xff]), Buffer.from(identity, 'utf16le')])
+    : utf8;
+  return { current: digest(lossless), earlier: digest(utf8) };
+}
+
+/** Preserve earlier scopes for ordinary tuples. Frame tuples with ambiguous legacy encodings. */
+export function connectionIdentityDigests(parts: readonly (string | undefined)[]): {
+  current: string;
+  earlier: string;
+} {
+  const identity = parts.join('\0');
+  if (parts.some((part) => part === '' || part?.includes('\0'))) {
+    return {
+      current: digest(Buffer.concat([Buffer.from([0xfe]), Buffer.from(JSON.stringify(parts))])),
+      earlier: digest(Buffer.from(identity)),
+    };
+  }
+  return sessionIdentityDigests(identity);
+}
+
+function digest(bytes: Buffer): string {
+  return crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16);
 }

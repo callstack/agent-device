@@ -59,8 +59,17 @@ export type CliFlags = CloudProviderProfileFields &
     provider?: string;
     providerSessionId?: string;
     force?: boolean;
+    forget?: boolean;
     clean?: boolean;
     noLogin?: boolean;
+    vendor?: string;
+    maxMinutes?: number;
+    maxUsd?: string;
+    appUrl?: string;
+    needs?: string;
+    showViewer?: boolean;
+    live?: boolean;
+    form?: string;
     kind?: string;
     perfTemplate?: string;
     sessionLock?: 'reject' | 'strip';
@@ -147,7 +156,7 @@ export type CliFlags = CloudProviderProfileFields &
     saveScript?: boolean | string;
     shutdown?: boolean;
     relaunch?: boolean;
-    foreground?: boolean;
+    snapshot?: boolean;
     surface?: SessionSurface;
     headless?: boolean;
     pick?: BootPickPolicy;

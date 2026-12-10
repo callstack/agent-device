@@ -6,6 +6,8 @@ import type {
 } from '@agent-device/contracts/app-deployment-runtime';
 import type { InstanceClient as LimrunIosClient } from '@limrun/api/ios-client';
 import type {
+  AndroidAdbExecutorResult,
+  AndroidAdbFailureClassification,
   AndroidAdbInvocation,
   AndroidTextInjectionRequest,
 } from '@agent-device/platform-android/mechanics';
@@ -36,12 +38,10 @@ export type LimrunAdbCommandOptions = {
   signal?: AbortSignal;
 };
 
-export type LimrunAdbCommandResult = {
-  exitCode: number;
-  stdout: string;
-  stderr: string;
-  stdoutBuffer?: Buffer;
-};
+export type LimrunAdbCommandResult = Pick<
+  AndroidAdbExecutorResult,
+  'exitCode' | 'stdout' | 'stderr' | 'stdoutBuffer' | 'failure'
+>;
 
 export type LimrunAdbExecutor = (
   args: readonly string[],
@@ -147,6 +147,7 @@ export type LimrunAndroidRuntimeAdapter = {
    * Builds the failure an ADB command answered with. The invocation is what was asked of adb; how
    * it is named in the error belongs to whoever renders it, not to this provider.
    */
+  classifyAdbFailure(stderr: string, stdout: string): AndroidAdbFailureClassification | undefined;
   adbError(
     message: string,
     result: LimrunAdbCommandResult,
@@ -154,12 +155,15 @@ export type LimrunAndroidRuntimeAdapter = {
   ): Promise<AppError>;
 };
 
-/** One authenticated HTTP download the host performs on the provider's behalf, bounded by `timeoutMs`. */
+/** One public or instance-authenticated download bounded by `timeoutMs`. */
 export type LimrunFileDownload = Readonly<{
   url: string;
-  headers: Readonly<Record<string, string>>;
+  /** Credentials for an HTTPS download from the instance origin. Omit for public downloads. */
+  instance?: { apiUrl: string; token: string };
   destinationPath: string;
   timeoutMs: number;
+  /** Defaults to the artifact size limit; a small metadata read passes its own budget. */
+  maxBytes?: number;
   signal?: AbortSignal;
 }>;
 

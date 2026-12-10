@@ -11,25 +11,15 @@ import type {
   PerfNativeCaptureLiveHandle,
   PerfNativeCaptureSnapshot,
 } from '@agent-device/contracts/perf-runtime';
-import type {
-  DaemonArtifact,
-  DaemonResponse,
-  DaemonResponseData,
-} from '@agent-device/kernel/contracts';
+import type { DaemonArtifact } from '@agent-device/kernel/contracts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import {
-  DAEMON_HTTP_NETWORK_ACCESS_HEADER,
-  DAEMON_HTTP_PUBLIC_NETWORK_ACCESS,
+  DAEMON_HTTP_LEASE_HEADER,
+  DAEMON_HTTP_TENANT_HEADER,
 } from '@agent-device/contracts/daemon-http';
 import { parsePerfRuntimeRequest } from '@agent-device/capture-kit/perf-runtime-plan';
 import { createTestDeviceInventoryGateways } from '@agent-device/device-selection/inventory-gateways-fixtures';
-import {
-  closeLoopbackServer,
-  createTestHostEnvironment,
-  listenOnLoopback,
-  mkdtempForTestSync,
-} from '@agent-device/test-kit';
-import { createDaemonHttpServer } from './http-server.ts';
+import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
 import { createRequestHandler } from '../../__tests__/support/test-device-runtime-gateway.ts';
 import {
   makeAndroidSession,
@@ -42,70 +32,11 @@ import { LeaseRegistry } from '../../resources/lease-registry.ts';
 import {
   cleanupDownloadableArtifact,
   listDownloadableArtifacts,
+  settleCommittedFileOutputs,
   trackDownloadableArtifact,
 } from '../../resources/artifact-tracking.ts';
-import { finalizeDaemonResponse } from '../request-finalization.ts';
-import { runBatchCommands } from '../../sessions/handlers/session-batch.ts';
 import { makeRecordRuntimeHarness } from '../../sessions/handlers/__tests__/record-runtime.fixtures.ts';
-
-type RpcBody = {
-  result?: Extract<DaemonResponse, { ok: true }>;
-  error?: { data?: { code?: string; details?: { reason?: string; field?: string } } };
-};
-
-function successfulData(body: RpcBody): DaemonResponseData {
-  expect(body.result?.ok, JSON.stringify(body)).toBe(true);
-  expect(body.result!.data).toBeDefined();
-  return body.result!.data!;
-}
-
-function localEnv(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  delete env.AGENT_DEVICE_HTTP_AUTH_HOOK;
-  delete env.AGENT_DEVICE_HTTP_AUTH_EXPORT;
-  return env;
-}
-
-async function withHttp(
-  handleRequest: (request: DaemonRequest) => Promise<DaemonResponse>,
-  run: (
-    post: (params: Record<string, unknown>, remote?: boolean, tenant?: string) => Promise<RpcBody>,
-    base: string,
-  ) => Promise<void>,
-  env = localEnv(),
-): Promise<void> {
-  const server = await createDaemonHttpServer({
-    token: 'test-token',
-    handleRequest,
-    env,
-    cwd: process.cwd(),
-  });
-  try {
-    const base = `http://127.0.0.1:${await listenOnLoopback(server)}`;
-    await run(async (params, remote = true, tenant) => {
-      const response = await fetch(`${base}/rpc`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: 'Bearer test-token',
-          ...(tenant ? { 'x-tenant': tenant } : {}),
-          ...(remote
-            ? { [DAEMON_HTTP_NETWORK_ACCESS_HEADER]: DAEMON_HTTP_PUBLIC_NETWORK_ACCESS }
-            : {}),
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 'output',
-          method: 'agent-device.command',
-          params,
-        }),
-      });
-      return (await response.json()) as RpcBody;
-    }, base);
-  } finally {
-    await closeLoopbackServer(server);
-  }
-}
+import { localEnv, successfulData, withHttp } from './http-output.fixtures.ts';
 
 const outputCases = [
   { command: 'screenshot', positionals: ['/host/screenshot.png'] },
@@ -281,13 +212,23 @@ test.each(['marker', 'auth-hook', 'batch'] as const)(
         expect(fs.readFileSync(victim, 'utf8')).toBe('protected-content');
         const data =
           route === 'batch'
-            ? (body.result!.data!.results as Array<{ data: { artifacts: DaemonArtifact[] } }>)[0]
-                ?.data
+            ? (
+                body.result!.data!.results as Array<{
+                  data: { path?: string; message?: string; artifacts: DaemonArtifact[] };
+                }>
+              )[0]?.data
             : body.result?.data;
+        if (route === 'batch') {
+          expect(data?.path).toBe('screenshot.png');
+          expect(data?.message ?? '').not.toContain('agent-device-output-');
+        }
         const artifact = data?.artifacts?.[0];
         expect(artifact?.artifactId).toBeTypeOf('string');
         const download = await fetch(`${base}/artifacts/${artifact?.artifactId}`, {
-          headers: { authorization: 'Bearer test-token' },
+          headers: {
+            authorization: 'Bearer test-token',
+            ...(lease ? { [DAEMON_HTTP_LEASE_HEADER]: lease.leaseId } : {}),
+          },
         });
         expect(download.status).toBe(200);
         const bytes = Buffer.from(await download.arrayBuffer());
@@ -316,6 +257,20 @@ test('local HTTP still honors capture destinations and cwd', async () => {
   );
 });
 
+async function handleRecordingRequest(
+  harness: ReturnType<typeof makeRecordRuntimeHarness>,
+  request: DaemonRequest,
+) {
+  const response = await harness.run(
+    request.positionals,
+    request.meta,
+    request.flags,
+    request.internal,
+  );
+  if (response.ok) settleCommittedFileOutputs(response.data?.artifacts, true);
+  return response;
+}
+
 test('remote recording without client metadata stays in its session and downloads by ID', async () => {
   const harness = makeRecordRuntimeHarness('remote-record-output-');
   const root = mkdtempForTestSync('remote-record-victim-');
@@ -327,12 +282,7 @@ test('remote recording without client metadata stays in its session and download
     return await start(input);
   });
   await withHttp(
-    async (request) =>
-      finalizeDaemonResponse(
-        request,
-        await harness.run(request.positionals, request.meta, request.flags, request.internal),
-        trackDownloadableArtifact,
-      ),
+    (request) => handleRecordingRequest(harness, request),
     async (post, base) => {
       const started = await post({
         command: 'record',
@@ -340,16 +290,29 @@ test('remote recording without client metadata stays in its session and download
         meta: { cwd: root },
       });
       expect(started.result?.ok).toBe(true);
-      const output = started.result?.data?.outPath as string;
-      expect(path.dirname(output)).toBe(
+      const source = harness.runtime.start.mock.calls[0]![0].outputPath;
+      expect(path.dirname(source)).toBe(
         harness.sessionStore.resolveSessionDir(harness.sessionName),
       );
-      expect(output).toMatch(/recording-[0-9a-f-]+\.mp4$/);
+      expect(started.result?.data?.outPath).toBe(path.basename(source));
+      expect(started.result?.data?.sessionStateDir).toBeUndefined();
       expect(fs.readFileSync(victim, 'utf8')).toBe('protected-content');
       const stopped = await post({ command: 'record', positionals: ['stop'] });
       expect(stopped.result?.ok).toBe(true);
+      expect(stopped.result?.data?.outPath).toBe(path.basename(source));
       const artifact = stopped.result?.data?.artifacts?.[0];
       expect(artifact?.artifactId).toBeTypeOf('string');
+      const tenantHeaders = {
+        authorization: 'Bearer test-token',
+        [DAEMON_HTTP_TENANT_HEADER]: 'named-tenant',
+      };
+      const inventory = await fetch(`${base}/artifacts`, { headers: tenantHeaders });
+      expect(inventory.status).toBe(200);
+      expect(await inventory.json()).toMatchObject({ artifacts: [] });
+      const denied = await fetch(`${base}/artifacts/${artifact?.artifactId}`, {
+        headers: tenantHeaders,
+      });
+      expect(denied.status).toBe(401);
       const download = await fetch(`${base}/artifacts/${artifact?.artifactId}`, {
         headers: { authorization: 'Bearer test-token' },
       });
@@ -371,12 +334,7 @@ test.each(['local', 'local-client-destination', 'remote'] as const)(
       return await start(input);
     });
     await withHttp(
-      async (request) =>
-        finalizeDaemonResponse(
-          request,
-          await harness.run(request.positionals, request.meta, request.flags, request.internal),
-          trackDownloadableArtifact,
-        ),
+      (request) => handleRecordingRequest(harness, request),
       async (post) => {
         const started = await post(
           {
@@ -389,10 +347,11 @@ test.each(['local', 'local-client-destination', 'remote'] as const)(
           origin === 'remote',
         );
         expect(started.result?.ok, JSON.stringify(started)).toBe(true);
-        const stopped = await post(
-          { command: 'record', positionals: ['stop'] },
-          origin !== 'remote',
-        );
+        if (origin !== 'remote') {
+          const refused = await post({ command: 'record', positionals: ['stop'] }, true);
+          expect(refused.error?.data?.details).toMatchObject({ reason: 'LEASE_OUTPUT_MISMATCH' });
+        }
+        const stopped = await post({ command: 'record', positionals: ['stop'] }, false);
         expect(stopped.result?.ok, JSON.stringify(stopped)).toBe(true);
         const artifactId = stopped.result?.data?.artifacts?.[0]?.artifactId;
         if (origin === 'remote') {
@@ -400,7 +359,7 @@ test.each(['local', 'local-client-destination', 'remote'] as const)(
           cleanupDownloadableArtifact(artifactId!);
         } else {
           expect(artifactId).toBeUndefined();
-          const inventory = await listDownloadableArtifacts(undefined, {});
+          const inventory = await listDownloadableArtifacts({}, {});
           expect(
             inventory.some(
               ({ filename }) => filename === 'caller.mp4' || filename === 'copied.mp4',
@@ -491,8 +450,8 @@ test('nested remote dispatch normalizes host outputs again below HTTP', async ()
   if (response.ok) expect(response.data?.artifacts?.[0]?.artifactId).toBeTypeOf('string');
 });
 
-test.each(
-  (
+test.each([
+  ...(
     [
       { kind: 'simpleperf', area: 'cpu' },
       { kind: 'xctrace', area: 'cpu' },
@@ -500,12 +459,13 @@ test.each(
       { kind: 'xctrace', area: 'trace' },
     ] as const
   ).flatMap((capture) =>
-    (['remote', 'local', 'remote-local-stop', 'relocated'] as const).map((origin) => ({
+    (['remote', 'local', 'remote-local-stop', 'relocated', 'leased'] as const).map((origin) => ({
       ...capture,
       origin,
     })),
   ),
-)(
+  { kind: 'simpleperf', area: 'cpu', origin: 'report-requester' } as const,
+])(
   '$origin $kind $area capture keeps producer output ownership through stop',
   async ({ kind, area, origin }) => {
     const root = mkdtempForTestSync('remote-native-perf-');
@@ -528,13 +488,16 @@ test.each(
         },
       };
     };
+    const explicitTrace = path.join(root, 'explicit.trace');
+    const leaseRegistry = new LeaseRegistry();
+    const { ownership, reporter } = nativePerfOwners(leaseRegistry, origin);
     const handler = createRequestHandler({
       host: createTestHostEnvironment(),
       createCommandSurface: screenshotCommandSurface,
       logPath: path.join(root, 'daemon.log'),
       token: 'test-token',
       sessionStore,
-      leaseRegistry: new LeaseRegistry(),
+      leaseRegistry,
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
       deviceRuntimeGateway: {
         ...base,
@@ -580,13 +543,8 @@ test.each(
                     output = value;
                   },
                   finish: async () => {
-                    fs.mkdirSync(kind === 'xctrace' ? output : path.dirname(output), {
-                      recursive: true,
-                    });
-                    fs.writeFileSync(
-                      kind === 'xctrace' ? path.join(output, 'capture.bin') : output,
-                      'generated-capture',
-                    );
+                    fs.mkdirSync(path.dirname(captureFile(kind, output)), { recursive: true });
+                    fs.writeFileSync(captureFile(kind, output), 'generated-capture');
                     return { status: 'completed', result: snapshot(true) };
                   },
                   forceCleanup: async () => ({ status: 'cleaned' }),
@@ -606,13 +564,16 @@ test.each(
                   response: snapshot(false),
                 };
               },
-              perfProfileReport: async ({ tracePath, outPath }) => {
-                expect(
-                  fs.readFileSync(
-                    kind === 'xctrace' ? path.join(tracePath, 'capture.bin') : tracePath,
-                    'utf8',
-                  ),
-                ).toBe('generated-capture');
+              perfProfileReport: async ({ tracePath, outPath, profile, template }) => {
+                const explicit =
+                  fs.existsSync(explicitTrace) && tracePath === fs.realpathSync(explicitTrace);
+                if (explicit) {
+                  expect(profile).toBeUndefined();
+                  expect(template).toBeUndefined();
+                }
+                expect(fs.readFileSync(captureFile(kind, tracePath), 'utf8')).toBe(
+                  explicit ? 'independent-capture' : 'generated-capture',
+                );
                 fs.writeFileSync(outPath, 'generated-report');
                 return { outPath };
               },
@@ -631,18 +592,22 @@ test.each(
           command: 'perf',
           session: 'capture',
           positionals: positionals('start'),
+          meta: ownership.meta,
           ...(origin === 'local' ? { flags: { out: callerOutput } } : {}),
         },
         origin !== 'local',
       );
       expect(successfulData(started).artifacts).toBeUndefined();
+      await ownership.refuseUnowned(() =>
+        post({ command: 'perf', session: 'capture', positionals: positionals('stop') }),
+      );
       const stopped = await post(
         {
           command: 'perf',
           session: 'capture',
           positionals: positionals('stop'),
           ...(origin === 'relocated' ? { flags: { out: callerOutput } } : {}),
-          meta: { clientArtifactPaths: { outPath: '/client/capture' } },
+          meta: { ...ownership.meta, clientArtifactPaths: { outPath: '/client/capture' } },
         },
         origin !== 'remote-local-stop' && origin !== 'relocated',
       );
@@ -652,71 +617,52 @@ test.each(
       if (origin === 'local' || origin === 'relocated') {
         expect(artifact?.artifactId).toBeUndefined();
         expect(stoppedData.outPath).toBe(callerOutput);
-        expect(
-          fs.readFileSync(
-            kind === 'xctrace' ? path.join(callerOutput, 'capture.bin') : callerOutput,
-            'utf8',
-          ),
-        ).toBe('generated-capture');
+        expect(fs.readFileSync(captureFile(kind, callerOutput), 'utf8')).toBe('generated-capture');
         return;
       }
       expect(artifact?.artifactId).toBeTypeOf('string');
       const output = stoppedData.outPath as string;
+      const restoreProfile = replaceXctraceProfile(kind, area, output);
       const download = await fetch(`${baseUrl}/artifacts/${artifact?.artifactId}`, {
-        headers: { authorization: 'Bearer test-token' },
+        headers: ownership.headers,
       });
       expect(download.status).toBe(200);
       const payload = Buffer.from(await download.arrayBuffer());
-      expect(
-        kind === 'xctrace'
-          ? gunzipSync(payload).includes(Buffer.from('generated-capture'))
-          : payload.toString() === 'generated-capture',
-      ).toBe(true);
+      expect(payloadHoldsCapture(kind, payload)).toBe(true);
+      restoreProfile();
       if (area === 'cpu') {
-        expect(
-          fs.readFileSync(kind === 'xctrace' ? path.join(output, 'capture.bin') : output, 'utf8'),
-        ).toBe('generated-capture');
+        expect(fs.readFileSync(captureFile(kind, output), 'utf8')).toBe('generated-capture');
+        await ownership.refuseUnowned(() =>
+          post({ command: 'perf', session: 'capture', positionals: positionals('report') }),
+        );
+        if (kind === 'xctrace' && origin === 'leased') {
+          await expectIndependentXctraceReport({
+            post,
+            ownership,
+            reportPositionals: positionals('report'),
+            root,
+            explicitTrace,
+            output,
+          });
+        }
         const report = await post({
           command: 'perf',
           session: 'capture',
           positionals: positionals('report'),
+          meta: reporter.meta,
         });
+        if (reporter !== ownership) {
+          expect(report.error?.data).toMatchObject({ code: 'UNAUTHORIZED' });
+          return;
+        }
         const reportData = successfulData(report);
-        const reportDownload = await fetch(
+        await reporter.expectReport(
           `${baseUrl}/artifacts/${reportData.artifacts?.[0]?.artifactId}`,
-          { headers: { authorization: 'Bearer test-token' } },
         );
-        expect(reportDownload.status).toBe(200);
-        expect(await reportDownload.text()).toBe('generated-report');
       } else await vi.waitFor(() => expect(fs.existsSync(output)).toBe(false));
     });
   },
 );
-
-test('batch recording keeps remote origin and generates a session-owned destination', async () => {
-  const harness = makeRecordRuntimeHarness('remote-batch-record-');
-  const response = await runBatchCommands(
-    {
-      token: 'test-token',
-      session: harness.sessionName,
-      command: 'batch',
-      positionals: [],
-      flags: { batchSteps: [{ command: 'record', positionals: ['start'] }] },
-      meta: { cwd: '/client/chosen-root' },
-      internal: { publicNetworkOnly: true },
-    },
-    harness.sessionName,
-    async (request) =>
-      await harness.run(request.positionals, request.meta, request.flags, request.internal),
-  );
-  expect(response.ok).toBe(true);
-  if (!response.ok) return;
-  const results = response.data?.results as Array<{ data: { outPath: string } }>;
-  expect(path.dirname(results[0]!.data.outPath)).toBe(
-    harness.sessionStore.resolveSessionDir(harness.sessionName),
-  );
-  await harness.run(['stop']);
-});
 
 test('remote perf memory output reaches the runtime only as a session artifact and downloads by ID', async () => {
   const root = mkdtempForTestSync('remote-perf-memory-');
@@ -874,7 +820,7 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
       leaseRegistry,
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
       trackDownloadableArtifact: (entry) => {
-        registrations.push({ path: entry.artifactPath, tenant: entry.tenantId });
+        registrations.push({ path: entry.artifactPath, tenant: entry.owner.tenantId });
         return trackDownloadableArtifact(entry);
       },
     });
@@ -925,7 +871,11 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
           path.join(sessionStore.resolveSessionDir('tenant-b:capture'), 'test-artifacts'),
         );
         const download = await fetch(`${baseUrl}/artifacts/${second.artifactId}`, {
-          headers: { authorization: 'Bearer test-token', 'x-tenant': 'tenant-b' },
+          headers: {
+            authorization: 'Bearer test-token',
+            'x-tenant': 'tenant-b',
+            [DAEMON_HTTP_LEASE_HEADER]: leases.get('tenant-b')!.leaseId,
+          },
         });
         expect(download.status).toBe(200);
         const archive = gunzipSync(Buffer.from(await download.arrayBuffer()));
@@ -942,7 +892,11 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
         expect(forbidden.status).toBe(401);
         for (const artifact of [first, third]) {
           const own = await fetch(`${baseUrl}/artifacts/${artifact.artifactId}`, {
-            headers: { authorization: 'Bearer test-token', 'x-tenant': 'tenant-a' },
+            headers: {
+              authorization: 'Bearer test-token',
+              'x-tenant': 'tenant-a',
+              [DAEMON_HTTP_LEASE_HEADER]: leases.get('tenant-a')!.leaseId,
+            },
           });
           expect(own.status).toBe(200);
           await own.arrayBuffer();
@@ -958,3 +912,89 @@ test('remote suite artifacts belong to fresh tenant/session invocations despite 
     cwd.mockRestore();
   }
 });
+
+function captureFile(kind: string, output: string): string {
+  return kind === 'xctrace' ? path.join(output, 'capture.bin') : output;
+}
+
+function payloadHoldsCapture(kind: string, payload: Buffer): boolean {
+  return kind === 'xctrace'
+    ? gunzipSync(payload).includes(Buffer.from('generated-capture'))
+    : payload.toString() === 'generated-capture';
+}
+
+async function expectIndependentXctraceReport(input: {
+  post: Parameters<Parameters<typeof withHttp>[1]>[0];
+  ownership: ReturnType<typeof nativePerfOwnership>;
+  reportPositionals: string[];
+  root: string;
+  explicitTrace: string;
+  output: string;
+}): Promise<void> {
+  const { post, ownership, reportPositionals, root, explicitTrace, output } = input;
+  fs.mkdirSync(explicitTrace);
+  fs.writeFileSync(path.join(explicitTrace, 'capture.bin'), 'independent-capture');
+  const reportPath = path.join(root, 'explicit-report.json');
+  const explicitReport = (source: string) =>
+    post(
+      {
+        command: 'perf',
+        session: 'capture',
+        positionals: [...reportPositionals, '', reportPath, source],
+      },
+      false,
+    );
+  successfulData(await explicitReport(explicitTrace));
+  expect(fs.readFileSync(reportPath, 'utf8')).toBe('generated-report');
+  const alias = path.join(root, 'retained-alias.trace');
+  fs.symlinkSync(output, alias, 'dir');
+  await ownership.refuseUnowned(() => explicitReport(alias));
+}
+
+function replaceXctraceProfile(kind: string, area: string, output: string): () => void {
+  if (kind !== 'xctrace' || area !== 'cpu') return () => {};
+  const profile = path.join(output, 'capture.bin');
+  fs.writeFileSync(profile, 'later-profile');
+  return () => fs.writeFileSync(profile, 'generated-capture');
+}
+
+function nativePerfOwners(registry: LeaseRegistry, origin: string) {
+  if (origin === 'report-requester') {
+    return {
+      ownership: nativePerfOwnership(registry, false, 'capture-tenant'),
+      reporter: nativePerfOwnership(registry, true, 'report-tenant'),
+    };
+  }
+  const ownership = nativePerfOwnership(registry, origin === 'leased');
+  return { ownership, reporter: ownership };
+}
+
+function nativePerfOwnership(registry: LeaseRegistry, leased: boolean, tenantId?: string) {
+  const scope = {
+    tenantId: tenantId ?? 'tenant',
+    runId: 'perf',
+    leaseBackend: 'android-instance',
+  } as const;
+  const lease = leased ? registry.allocateLease(scope) : undefined;
+  const headers = {
+    authorization: 'Bearer test-token',
+    ...(lease || tenantId ? { [DAEMON_HTTP_TENANT_HEADER]: scope.tenantId } : {}),
+  };
+  const leasedHeaders = lease ? { ...headers, [DAEMON_HTTP_LEASE_HEADER]: lease.leaseId } : headers;
+  return {
+    meta: lease ? { ...scope, leaseId: lease.leaseId } : { tenantId },
+    headers: leasedHeaders,
+    expectReport: async (url: string) => {
+      if (lease) expect((await fetch(url, { headers })).status).toBe(401);
+      const download = await fetch(url, { headers: leasedHeaders });
+      expect(download.status).toBe(200);
+      expect(await download.text()).toBe('generated-report');
+    },
+    refuseUnowned: async (run: () => Promise<{ error?: { data?: unknown } }>) => {
+      if (lease || tenantId)
+        expect((await run()).error?.data).toMatchObject({
+          details: { reason: lease ? 'LEASE_OUTPUT_MISMATCH' : 'TENANT_OUTPUT_MISMATCH' },
+        });
+    },
+  };
+}

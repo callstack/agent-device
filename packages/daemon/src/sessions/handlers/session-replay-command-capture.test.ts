@@ -1,3 +1,4 @@
+import { SessionCoordinator } from '../../core/session-store.ts';
 /**
  * #4622: replay's target verification must read the screen through the SAME capture the commands it
  * dispatches read it through. Recorded `target-v1` evidence describes the tree one producer builds;
@@ -31,6 +32,7 @@ import {
 } from '../../__tests__/support/legacy-snapshot-capture-fixture.ts';
 import { captureSnapshotWithInteractor } from '../../core/snapshot-interactor-capture.ts';
 import { daemonPlatformServicesFixture } from '../../__tests__/support/platform-services-fixture.ts';
+import { NO_BOOT_PROOF } from '../../__tests__/support/boot-ownership-fixtures.ts';
 import { selectorCaptureFixture } from '../../__tests__/support/selector-capture-fixture.ts';
 import {
   SAVE_ANNOTATION,
@@ -177,14 +179,19 @@ test.each(['close and reopen', 'open with refreshed device'])(
           if (req.command === 'close') scene.sessionStore.retire(initial);
           if (req.command === 'open') {
             generation++;
+            const existingRef = scene.sessionStore.lookup(scene.sessionName);
+            const openSlot = existingRef
+              ? undefined
+              : new SessionCoordinator(scene.sessionStore).reserve(req, scene.sessionName);
             publishOpenSession({
-              req,
+              req: { ...req, internal: { ...req.internal, openSlot } },
               sessionStore: scene.sessionStore,
               sessionName: scene.sessionName,
-              existingRef: scene.sessionStore.lookup(scene.sessionName),
+              existingRef,
               device: closes ? initial.session.device : { ...initial.session.device },
               surface: 'app',
               appBundleId: initial.session.appBundleId,
+              bootOwnership: NO_BOOT_PROOF,
             });
           }
           return { ok: true, data: {} };

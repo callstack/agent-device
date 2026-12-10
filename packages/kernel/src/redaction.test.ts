@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { AppError, normalizeError } from './errors.ts';
 import { redactDiagnosticData } from './redaction.ts';
 
 test('stderr retains nested command failure details beyond 400 characters', () => {
@@ -72,20 +71,6 @@ test('hint keeps secret and URL scrubbing while skipping the length cut', () => 
   assert.ok(result.length > 400);
   assert.doesNotMatch(result, /<truncated>|sk-live-secret|query-secret/);
   assert.match(result, /apiKey=\[REDACTED\]/);
-});
-
-test('normalizeError hands the caller the full hint, not its first 400 characters', () => {
-  const hint = [
-    'No device matched the request.',
-    'context line '.repeat(40),
-    'Restart the daemon, then retry.',
-  ].join('\n');
-  assert.ok(hint.length > 400);
-
-  const normalized = normalizeError(
-    new AppError('COMMAND_FAILED', 'daemon runtime unavailable', { hint }),
-  );
-  assert.equal(normalized.hint, hint);
 });
 
 test('other diagnostic strings retain the 400-character limit', () => {

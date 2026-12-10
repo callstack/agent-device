@@ -49,7 +49,6 @@ export function openFixture(
     fixture.app,
     ...(options.relaunch ? ['--relaunch'] : []),
     ...(fixture.launchUrl ? ['--launch-url', fixture.launchUrl] : []),
-    '--foreground',
   ]);
   if (!fixture.launchUrl || !deepLinkConfirmationShown(context, opened)) return opened;
   const accepted = pressFixtureTarget(context, 'label="Open"');
@@ -74,7 +73,6 @@ export function firstInteractionAfterOpen(context: CliContext, fixture: ScreenFi
     fixture.app,
     '--relaunch',
     ...(fixture.launchUrl ? ['--launch-url', fixture.launchUrl] : []),
-    '--foreground',
   ]);
   if (!opened.ok) return opened;
   const selector =
@@ -94,7 +92,6 @@ export async function openFixtureAsync(
     fixture.app,
     ...(options.relaunch ? ['--relaunch'] : []),
     ...(fixture.launchUrl ? ['--launch-url', fixture.launchUrl] : []),
-    '--foreground',
   ]);
   if (
     !fixture.launchUrl ||

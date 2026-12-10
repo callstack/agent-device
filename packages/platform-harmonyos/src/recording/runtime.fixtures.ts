@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import { recordingFileStore } from '@agent-device/capture-kit/recording-artifact-fixtures';
 import type { ScreenRecordingRuntimeHost } from '@agent-device/contracts/screen-recording-runtime-host';
 import type { ScreenRecordingStartInput } from '@agent-device/contracts/screen-recording-runtime';
-import type { createHarmonyScreenRecordingOperations } from './runtime.ts';
+import type { HarmonyScreenRecorder } from './recorder.ts';
+import type { HarmonyScreenRecordingOperationHost } from './runtime.ts';
 
 export const harmonyDevice = Object.freeze({
   platform: 'harmonyos' as const,
@@ -33,34 +34,32 @@ export function harmonyCommandSuccess() {
   return { stdout: 'start ability successfully', stderr: '', exitCode: 0 };
 }
 
-type HarmonyHost = Parameters<typeof createHarmonyScreenRecordingOperations>[0]['host'];
-
 export function harmonyRecordingHost(
-  overrides: Partial<ScreenRecordingRuntimeHost['harmony']> & {
+  overrides: Partial<HarmonyScreenRecorder> & {
     complete?: ScreenRecordingRuntimeHost['finalize']['complete'];
     sniff?: ScreenRecordingRuntimeHost['finalize']['sniff'];
+    sha256?: ScreenRecordingRuntimeHost['outputs']['sha256'];
     prepare?: ScreenRecordingRuntimeHost['outputs']['prepare'];
   } = {},
-): HarmonyHost {
-  const harmony: ScreenRecordingRuntimeHost['harmony'] = {
+): HarmonyScreenRecordingOperationHost {
+  const recorder: HarmonyScreenRecorder = {
     start: overrides.start ?? (async () => harmonyCommandSuccess()),
     stop: overrides.stop ?? (async () => harmonyCommandSuccess()),
     findMedia: overrides.findMedia ?? (async () => 'file://media/video'),
     stageMedia: overrides.stageMedia ?? (async () => true),
     stagedFileSize: overrides.stagedFileSize ?? (async () => 12),
     pull: overrides.pull ?? (async () => ({ stdout: '', stderr: '', exitCode: 0 })),
-    exportSha256:
-      overrides.exportSha256 ??
-      (async (outputPath) =>
-        createHash('sha256').update(fs.readFileSync(outputPath)).digest('hex')),
     remove: overrides.remove ?? (async () => true),
     removeMedia: overrides.removeMedia ?? (async () => true),
   };
   return {
+    recorder,
     screenRecording: {
-      harmony,
       outputs: {
         ...recordingFileStore().outputs,
+        sha256:
+          overrides.sha256 ??
+          (async (path) => createHash('sha256').update(fs.readFileSync(path)).digest('hex')),
         prepare: overrides.prepare ?? (async () => {}),
       },
       finalize: {

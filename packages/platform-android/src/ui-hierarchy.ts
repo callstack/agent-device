@@ -25,6 +25,7 @@ export type {
 /** Parsed node metadata plus status/navigation subtree provenance when present. */
 export type AndroidUiNodeMetadata = {
   text: string | null;
+  textClipped?: boolean;
   desc: string | null;
   resourceId: string | null;
   packageName: string | null;
@@ -165,6 +166,7 @@ function readNodeAttributes(node: string): Omit<AndroidUiNodeMetadata, 'rect'> {
   };
   return {
     text: getAttr('text'),
+    ...optionalBoolAttr('textClipped', 'text-clipped'),
     desc: getAttr('content-desc'),
     resourceId: getAttr('resource-id'),
     packageName: getAttr('package'),
@@ -353,6 +355,7 @@ function normalizeAndroidUiHierarchyNode(
       passiveFacts: {
         contentDescription: attrs.desc && attrs.desc !== label ? attrs.desc : undefined,
         text: label && !attrs.text ? '' : undefined,
+        textClipped: attrs.textClipped,
         enabled: attrs.enabled,
         selected: attrs.selected,
         heading: attrs.heading,

@@ -1,9 +1,9 @@
+import { replayTestAttemptFailure } from './session-test-attempt-failure.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { normalizeError, type ReasonTable } from '@agent-device/kernel/errors';
 import {
-  replayTestAttemptFailure,
   type ReplayTestAttemptFailed,
   type ReplayTestAttemptOutcome,
   type ReplayTestAttemptStepSink,
@@ -12,7 +12,7 @@ import {
   type ReplayTestRunReplayParams,
   type ReplayTestTarget,
   type ReplayTestRuntimeDependencies,
-} from './session-test-types.ts';
+} from '@agent-device/contracts/replay-test-execution';
 
 const NODE_MAX_TIMER_DELAY_MS = 2_147_483_647;
 const REPLAY_TIMEOUT_CLEANUP_GRACE_MS = 2_000;
@@ -68,8 +68,10 @@ export async function runReplayTestAttempt(
     bindAttemptCancellation,
   } = params;
   const artifactPaths = new Set<string>();
+  const cleanupArtifactPaths = new Set<string>();
   let clearAttemptTimer: (() => void) | undefined;
   let timedOut = false;
+  let replaySettled = false;
   let outcome: ReplayTestAttemptOutcome | undefined;
   const attemptStartedAt = Date.now();
   const tracePath = prepareReplayTestTimingTrace({
@@ -110,6 +112,7 @@ export async function runReplayTestAttempt(
   const replayPromise = replay()
     .catch((error) => replayTestAttemptFailure({ error: normalizeError(error) }))
     .finally(() => {
+      replaySettled = true;
       cancellation.release();
     });
 
@@ -137,28 +140,7 @@ export async function runReplayTestAttempt(
     });
   } finally {
     clearAttemptTimer?.();
-    if (timedOut) {
-      const settled = await waitForReplayAfterTimeout(replayPromise);
-      if (!settled) {
-        outcome = markReplayTimeoutCleanupPending(outcome);
-        emitDiagnostic({
-          level: 'warn',
-          phase: 'test_timeout_cleanup_race',
-          data: {
-            session: sessionName,
-            requestId,
-            graceMs: REPLAY_TIMEOUT_CLEANUP_GRACE_MS,
-          },
-        });
-        void cleanupSessionAfterLateReplay({
-          replayPromise,
-          cleanupSession,
-          sessionName,
-          requestId,
-          emitDiagnostic,
-        });
-      }
-    }
+    if (timedOut) await waitForReplayAfterTimeout(replayPromise);
     const finalizeFailure = await finalizeReplayTestAttempt({
       finalizeAttempt,
       sessionName,
@@ -174,6 +156,25 @@ export async function runReplayTestAttempt(
         `Replay test finalization failed: ${finalizeFailure.error.message}`,
       );
     }
+    if (!replaySettled) {
+      outcome = markReplayTimeoutCleanupPending(outcome);
+      emitDiagnostic({
+        level: 'warn',
+        phase: 'test_timeout_cleanup_race',
+        data: {
+          session: sessionName,
+          requestId,
+          graceMs: REPLAY_TIMEOUT_CLEANUP_GRACE_MS,
+        },
+      });
+      void cleanupSessionAfterLateReplay({
+        replayPromise,
+        cleanupSession,
+        sessionName,
+        requestId,
+        emitDiagnostic,
+      });
+    }
     const cleanupStartedAt = Date.now();
     try {
       appendTimingEvent({
@@ -181,7 +182,9 @@ export async function runReplayTestAttempt(
         ts: new Date().toISOString(),
         session: sessionName,
       });
-      await cleanupSession(sessionName);
+      const cleanupWarnings = await cleanupSession(sessionName, cleanupArtifactPaths);
+      if (outcome && cleanupWarnings)
+        for (const warning of cleanupWarnings) outcome = appendReplayTestWarning(outcome, warning);
       appendTimingEvent({
         type: 'replay_test_cleanup_stop',
         ts: new Date().toISOString(),
@@ -209,6 +212,33 @@ export async function runReplayTestAttempt(
       });
       outcome = markReplayTestCleanupFailure(outcome, appErr, artifactPaths);
     }
+  }
+  for (const file of cleanupArtifactPaths) artifactPaths.add(file);
+  return finishReplayTestAttempt(outcome, timedOut, artifactPaths, cleanupArtifactPaths);
+}
+
+function finishReplayTestAttempt(
+  outcome: ReplayTestAttemptOutcome | undefined,
+  timedOut: boolean,
+  artifactPaths: Set<string>,
+  cleanupArtifactPaths: Set<string>,
+): ReplayTestAttemptOutcome {
+  if (timedOut && outcome?.status === 'failed') {
+    const paths = [...artifactPaths];
+    return {
+      ...outcome,
+      artifactPaths: paths,
+      error: {
+        ...outcome.error,
+        details: { ...outcome.error.details, artifactPaths: paths },
+      },
+    };
+  }
+  if (outcome && cleanupArtifactPaths.size > 0) {
+    return {
+      ...outcome,
+      artifactPaths: [...new Set([...outcome.artifactPaths, ...cleanupArtifactPaths])],
+    };
   }
   return (
     outcome ??
@@ -255,11 +285,8 @@ function markReplayTestCleanupFailure(
 
 async function waitForReplayAfterTimeout(
   replayPromise: Promise<ReplayTestAttemptOutcome>,
-): Promise<boolean> {
-  return await Promise.race([
-    replayPromise.then(() => true),
-    sleep(REPLAY_TIMEOUT_CLEANUP_GRACE_MS).then(() => false),
-  ]);
+): Promise<void> {
+  await Promise.race([replayPromise, sleep(REPLAY_TIMEOUT_CLEANUP_GRACE_MS)]);
 }
 
 async function cleanupSessionAfterLateReplay(params: {
@@ -274,7 +301,13 @@ async function cleanupSessionAfterLateReplay(params: {
     await replayPromise;
   } finally {
     try {
-      await cleanupSession(sessionName);
+      const warnings = await cleanupSession(sessionName);
+      for (const warning of warnings ?? [])
+        emitDiagnostic({
+          level: 'warn',
+          phase: 'test_late_cleanup_warning',
+          data: { session: sessionName, requestId, warning },
+        });
     } catch (error) {
       const appErr = normalizeError(error);
       emitDiagnostic({
@@ -375,7 +408,7 @@ function markReplayTimeoutCleanupPending(
 }
 
 function appendReplayTestWarning(
-  outcome: Extract<ReplayTestAttemptOutcome, { status: 'passed' }>,
+  outcome: ReplayTestAttemptOutcome,
   warning: string,
 ): ReplayTestAttemptOutcome {
   return { ...outcome, warnings: [...outcome.warnings, warning] };

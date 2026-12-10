@@ -72,7 +72,6 @@ export const docs = {
   clouds: '/docs/device-clouds',
   proxy: '/docs/remote-proxy',
   client: '/docs/client-api',
-  aiSdk: '/docs/ai-sdk',
   eve: '/docs/eve',
   sessions: '/docs/sessions',
   capabilities: '/docs/capabilities',
@@ -138,7 +137,7 @@ export const faq = [
   },
   {
     q: 'Can I build my own agent or QA product on it?',
-    a: 'Yes. The typed Node.js client is a public surface over the same runtime, with AI SDK tools and an Eve integration on top. e2e and T3 Code build on it.',
+    a: 'Yes. The typed Node.js client is a public surface over the same runtime, with an Eve integration available. e2e and T3 Code build on it.',
   },
   {
     q: 'Can several agents share one machine?',
@@ -474,8 +473,8 @@ export const cloud = {
       icon: 'cube',
       label: 'Device clouds',
       title: 'On hosted devices',
-      body: 'The same commands drive BrowserStack, AWS Device Farm and Limrun devices built in, TestMu AI through its provider plugin, and Expo Simulators on EAS.',
-      cmd: 'agent-device connect limrun --platform ios',
+      body: 'The same commands drive Limrun, AWS Device Farm, BrowserStack, and TestMu AI devices through their provider plugins, and Expo Simulators on EAS. Install the Limrun plugin for your release, then run `agent-device connect limrun --platform ios`. A missing plugin answers with the install command for your release; use it.',
+      cmd: 'agent-device plugins add @agent-device/limrun@nightly-0.22',
       href: docs.clouds,
     },
   ] as { icon: IconName; label: string; title: string; body: string; cmd: string; href: string }[],

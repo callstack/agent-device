@@ -77,6 +77,20 @@ test.each(['plain', '[ab]', '{a,b}'])(
   },
 );
 
+test('an input of many unclosed extended-glob openers is read as a literal path in linear time', () => {
+  const cwd = mkdtempForTestSync('agent-device-discovery-extglob-redos-');
+  const input = `${'!('.repeat(25_000)}.ad`;
+  const startedAt = performance.now();
+  assert.throws(
+    () => discover([input], cwd),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.code === 'INVALID_ARGS' &&
+      error.message === `test input not found: ${input}`,
+  );
+  assert.ok(performance.now() - startedAt < 500);
+});
+
 test('absolute and home suite globs preserve authored patterns', () => {
   const root = mkdtempForTestSync('agent-device-discovery-glob-paths-');
   const cwd = path.join(root, '[workspace]');

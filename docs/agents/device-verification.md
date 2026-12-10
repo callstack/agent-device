@@ -29,9 +29,12 @@ A failed command can look like a fast success. Before you record its time, check
 
 ## Ownership and cleanup
 
-Use one session per purpose. To isolate daemon state, create a directory with `mktemp -d` and pass it to `--state-dir`.
-Close each session that you opened manually, including failed attempts, with its original session, platform, UDID, and state directory.
-If your session booted a local simulator or emulator, add `--shutdown`, unless the user asks to keep it running.
+Use one session per purpose. Isolate daemon state with `mktemp -d` and `--state-dir`.
+After success or failure, close using the original session, platform, UDID, and state directory.
+Use plain `close` for a local device your `open` booted.
+If policy denies `device-shutdown`, read the warning.
+Keep prebooted devices running unless the user requests shutdown.
+On a dedicated stopped AVD, cancel one cold `open` during boot and fail another after boot (#4764). For each, verify emulator exit and `details.failedOpenEmulatorCleanup`.
 
 For `DEVICE_IN_USE` or stuck cleanup, follow [claim release](../../website/docs/docs/sessions.md#release-a-device-another-session-or-workspace-holds).
 Do not search for PIDs. Do not steal the claim.
@@ -50,6 +53,7 @@ The first run needs XCUITest automation permission.
 
 When you change Apple targets, synchronize the kernel model, runtime-fact admission, dispatch,
 discovery, and xctestrun preparation. Simulator-set scoping must not hide the host macOS target.
+Before a macOS device check, install `@agent-device/macos`.
 HarmonyOS has no provisioned CI device or HDC. Mocked tests do not replace local hardware evidence.
 Before you run a live smoke harness, read its entry file under `test/integration/` for environment requirements.
 

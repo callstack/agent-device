@@ -1,24 +1,82 @@
 {
-  "name": "@agent-device/provider-limrun",
-  "version": "0.0.0",
-  "private": true,
+  "name": "@agent-device/limrun",
+  "version": "0.22.0-dev",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "agent-device": {
+    "apiVersion": 3,
+    "provider": "limrun"
+  },
   "type": "module",
-  "description": "Limrun provider runtime for agent-device. Internal workspace package bundled into the published artifact.",
-  "dependencies": {
-    "@agent-device/capture-kit": "workspace:*",
-    "@agent-device/contracts": "workspace:*",
-    "@agent-device/kernel": "workspace:*",
-    "@agent-device/platform-android": "workspace:*"
+  "description": "Limrun Android instance and iOS simulator plugin for agent-device.",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "node --experimental-strip-types ../../bundler/limrun/build.mjs",
+    "prepack": "node check-runtime-dependencies.mjs && pnpm build"
   },
   "exports": {
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
-    }
+    },
+    "./agent-device": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./runtime": {
+      "types": "./src/runtime.ts",
+      "default": "./src/runtime.ts"
+    },
+    "./host": {
+      "types": "./src/host-entry.ts",
+      "default": "./src/host-entry.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@limrun/xdelta3-wasm": "0.2.0",
+    "eventsource-client": "^1.2.0",
+    "https-proxy-agent": "7.0.6",
+    "ignore": "^7.0.5",
+    "proxy-from-env": "^2.1.0",
+    "undici": "7.30.1",
+    "ws": "^8.21.1",
+    "yauzl": "^3.4.0"
   },
   "devDependencies": {
+    "@agent-device/capture-kit": "workspace:*",
+    "@agent-device/contracts": "workspace:*",
+    "@agent-device/host-kit": "workspace:*",
+    "@agent-device/kernel": "workspace:*",
+    "@agent-device/platform-android": "workspace:*",
     "@agent-device/platform-apple": "workspace:*",
     "@agent-device/test-kit": "workspace:*",
-    "@limrun/api": "^0.69.1"
-  }
+    "@agent-device/xml": "workspace:*",
+    "@limrun/api": "0.69.1",
+    "agent-device": "workspace:*"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/agent-device.d.mts",
+        "import": "./dist/agent-device.mjs"
+      },
+      "./agent-device": {
+        "types": "./dist/agent-device.d.mts",
+        "import": "./dist/agent-device.mjs"
+      },
+      "./package.json": "./package.json"
+    },
+    "access": "public"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/callstack/agent-device.git",
+    "directory": "packages/provider-limrun"
+  },
+  "homepage": "https://agent-device.dev/docs/limrun"
 }

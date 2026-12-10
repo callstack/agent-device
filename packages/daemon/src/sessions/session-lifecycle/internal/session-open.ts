@@ -1,6 +1,7 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
+import { claimOwnerVisible } from '../../session-routing.ts';
 import { resolveRequestTargetDeviceSelection } from '../../../core/request-device-resolution.ts';
 import {
   openApplicationRuntimeUse,
@@ -13,13 +14,20 @@ import { webSessionBackendKey, type DeviceInfo } from '@agent-device/kernel/devi
 import type { SessionSurface } from '@agent-device/contracts/session';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import type { SessionState } from '../../../core/session-state.ts';
-import { SessionStore } from '../../../core/session-store.ts';
+import {
+  SessionStore,
+  SessionCoordinator,
+  type SessionOpenRequest,
+} from '../../../core/session-store.ts';
 import { refreshSessionDeviceIfNeeded } from '../../../resources/session-device-resolution.ts';
 import { withKeyedLock } from '@agent-device/kernel/keyed-lock';
+import { firstSessionOpenLockKey, firstSessionOpenLocks } from './session-open-locks.ts';
 import { requestWebSession } from '../../../core/session-tenant-scope.ts';
 import { isWebSession } from '../../web-session-names.ts';
 import { resolveOpenTargetDeviceOptions } from '../../../core/open-target-device-resolution.ts';
 import { bootStoppedLocalAndroidDevice } from '../../../core/stopped-local-android-device.ts';
+import { requestCwd } from '../../../core/context.ts';
+import type { AndroidEmulatorLaunchIdentity } from '@agent-device/contracts/device-readiness-runtime';
 import { startupDeadlineAtMs } from '../../startup-deadline.ts';
 import {
   invalidOpenArgs,
@@ -32,9 +40,8 @@ import {
 } from './session-open-prepare.ts';
 import {
   composeOpenWithInitialSnapshot,
-  resolveForegroundOpenRequest,
-} from './session-open-foreground.ts';
-export { resolveForegroundOpenRequest };
+  openComposesInitialSnapshot,
+} from './session-open-snapshot.ts';
 import { expireRefFrame } from '../../../core/ref-frame.ts';
 import type { DeviceClaimReconciler } from '@agent-device/daemon-contracts/device-claims';
 import type {
@@ -42,7 +49,10 @@ import type {
   InspectDeviceRuntimeFacts,
 } from '../../../core/request-runtime-binding.ts';
 import { admitRuntimeOperations } from '../../../core/runtime-admission.ts';
-import { resolveExistingSessionDeviceSelection } from '@agent-device/device-selection/device-selection-resolver';
+import {
+  markSelectionBootOccurred,
+  resolveExistingSessionDeviceSelection,
+} from '@agent-device/device-selection/device-selection-resolver';
 import {
   requireRuntimeBinding,
   requireRuntimeFacts,
@@ -56,6 +66,10 @@ import {
   type RuntimeHintApplyOperation,
   type OpenRuntimeHintClearOperation,
 } from './session-open-execution.ts';
+import {
+  openSeesDeviceHeldByOtherUnderClaimLock,
+  withFailedOpenLaunchCleanup,
+} from './session-open-launch-cleanup.ts';
 import { requireOpenSessionAdmission } from './session-open-state.ts';
 import { errorResponse } from '@agent-device/kernel/contracts';
 import type { CreateDaemonCommandSurface } from '@agent-device/contracts/daemon-command-surface';
@@ -71,28 +85,9 @@ export type SessionOpenCommandInput = Readonly<{
   platformServices: DaemonPlatformServices;
   bindDevice?: BindDeviceRuntime;
   reconcileOrphanedDeviceClaim: DeviceClaimReconciler;
+  /** This daemon's policy denies `device-shutdown`, so a failed open may not stop its own launch. */
+  deviceShutdownDenied?: boolean;
 }>;
-
-// One lock table per session store, which is to say per daemon runtime.
-const firstSessionOpenLocksByStore = new WeakMap<SessionStore, Map<string, Promise<unknown>>>();
-
-function firstSessionOpenLocks(sessionStore: SessionStore): Map<string, Promise<unknown>> {
-  let locks = firstSessionOpenLocksByStore.get(sessionStore);
-  if (!locks) {
-    locks = new Map();
-    firstSessionOpenLocksByStore.set(sessionStore, locks);
-  }
-  return locks;
-}
-
-/**
- * The key first opens serialize on. An app device keys by its host, so a whole-host open and an
- * app device open never both pass the session check (ADR 0035). A web host has no whole-host open,
- * so a web session device keys by itself and web sessions of one host open in parallel (ADR 0037).
- */
-function firstSessionOpenLockKey(device: DeviceInfo): string {
-  return device.hostApp?.hostDeviceId ?? device.id;
-}
 
 type OpenRuntimeAdmission =
   | Readonly<{
@@ -203,8 +198,6 @@ export async function resolveExistingOpenRequest(params: {
     }
 > {
   const { req, session, platformServices } = params;
-  const foreground = await resolveForegroundOpenRequest({ req, hasExistingSession: true });
-  if (foreground.type === 'response') return foreground;
   if (req.flags?.saveScript) {
     return {
       type: 'response',
@@ -249,15 +242,14 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
   const { sessionName, logPath, sessionStore } = params;
 
   const existingRef = sessionStore.lookup(sessionName);
-  const foregroundResolution = await resolveForegroundOpenRequest({
-    req: params.req,
-    hasExistingSession: Boolean(existingRef),
-  });
-  if (foregroundResolution.type === 'response')
-    return { type: 'response', response: foregroundResolution.response };
-  const req = foregroundResolution.type === 'resolved' ? foregroundResolution.req : params.req;
+  let req: SessionOpenRequest = params.req;
 
-  requireOpenSessionAdmission(sessionStore, sessionName, existingRef);
+  if (!existingRef) {
+    const openSlot = new SessionCoordinator(sessionStore).reserve(req, sessionName);
+    req = { ...req, internal: { ...req.internal, openSlot } };
+  }
+
+  requireOpenSessionAdmission(req, sessionStore, existingRef);
   // One `--timeout` budget covers the whole startup: a cold AVD boot and the open preparation.
   const startupDeadline = startupDeadlineAtMs(req.flags?.timeoutMs);
   if (existingRef) {
@@ -279,6 +271,7 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
       admittedSession.device,
       admittedSession.deviceClaim,
       params.host.env,
+      (owner) => claimOwnerVisible(req, sessionStore, owner),
     );
     if (lostClaim) return { type: 'response', response: lostClaim };
 
@@ -304,7 +297,7 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
     const { admission, runtimeHintPlan } = runtimePlanAdmission;
     // The preparation can boot a device, clear native hints, or warm a runner. An existing
     // frame becomes stale before those effects, rather than after the later visible launch.
-    requireOpenSessionAdmission(sessionStore, sessionName, existingRef);
+    requireOpenSessionAdmission(req, sessionStore, existingRef);
     const preparedSession = sessionStore.requireCurrent(existingRef);
     expireRefFrame(preparedSession);
     const details = await prepareOpenCommandDetails({
@@ -317,17 +310,15 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
       runtime: admission.runtime,
       runtimeHintPlan,
       clearRuntimeHints: admission.clearRuntimeHints,
-      foreground: false,
     });
     if (details.type === 'response') return { type: 'response', response: details.response };
 
-    // Preparation may have booted the device to reach this surface, and a boot an owner caused for
-    // its own reopen cannot later read as a boot its owner walked away from.
-    requireOpenSessionAdmission(sessionStore, sessionName, existingRef);
+    requireOpenSessionAdmission(req, sessionStore, existingRef);
     const reclaimed = await renewOpenSessionClaim(
       device,
       sessionStore.requireCurrent(existingRef).deviceClaim,
       params.host.env,
+      (owner) => claimOwnerVisible(req, sessionStore, owner),
     );
     if (reclaimed) return { type: 'response', response: reclaimed };
 
@@ -352,6 +343,7 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
       surface: surfaceResult,
       existingRef,
       selection,
+      bootPerformance: details.details.bootPerformance,
     });
   }
 
@@ -403,11 +395,16 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
       platformServices: params.platformServices,
       bindDevice: params.bindDevice,
     });
-  let runtimePlanAdmission = await admitDevice(resolved.device);
+  const runtimePlanAdmission = await admitDevice(resolved.device);
   if (runtimePlanAdmission.type === 'response')
     return { type: 'response', response: runtimePlanAdmission.response };
   // A stopped AVD boots before the session claim and the open locks, so the session, its claim
-  // and its locks all key on the booted serial rather than the AVD name.
+  // and its locks all key on the booted serial rather than the AVD name. The boot fact is stamped
+  // on the pre-boot selection, because the booted serial is all the returned device shows.
+  // The launch report is what tells this open whether it started a device process at all, and
+  // whether the host could name it: a device that was already running reports nothing.
+  let launchReported = false;
+  let androidLaunchIdentity: AndroidEmulatorLaunchIdentity | undefined;
   const booted = await bootStoppedLocalAndroidDevice({
     device: resolved.device,
     owner: runtimePlanAdmission.admission.runtime.owner,
@@ -415,40 +412,67 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
     flags: req.flags ?? {},
     env: params.host.env,
     deadlineAtMs: startupDeadline,
-  });
-  const selection = booted ? { ...resolved, device: booted } : resolved;
-  const device = selection.device;
-  if (booted) {
-    await req.internal?.retainDeviceExecutionLock?.(device.id);
-    runtimePlanAdmission = await admitDevice(device);
-    if (runtimePlanAdmission.type === 'response')
-      return { type: 'response', response: runtimePlanAdmission.response };
-  }
-  const { admission, runtimeHintPlan } = runtimePlanAdmission;
-
-  return await withKeyedLock(
-    firstSessionOpenLocks(sessionStore),
-    firstSessionOpenLockKey(device),
-    async () =>
-      await openNewSessionWithDeviceClaim({
-        host: params.host,
-        req,
-        startupDeadlineAtMs: startupDeadline,
-        sessionName,
-        logPath,
+    onAndroidEmulatorLaunch: (identity) => {
+      launchReported = true;
+      androidLaunchIdentity = identity;
+    },
+    // #4867: while this open is still booting, a second open can bind to the booting serial and
+    // become the emulator's owner. Readiness asks this before it stops its own launch.
+    isAndroidEmulatorHeldByOther: (device) =>
+      openSeesDeviceHeldByOtherUnderClaimLock({
         sessionStore,
+        sessionName,
+        workspace: requestCwd(req, params.host),
         device,
-        surface: surfaceResult,
-        openTarget,
-        lifecycle: admission.runtime,
-        runtimeHintPlan,
-        applyRuntimeHints: admission.applyRuntimeHints,
-        clearRuntimeHints: admission.clearRuntimeHints,
-        reconcileOrphanedDeviceClaim: params.reconcileOrphanedDeviceClaim,
-        platformServices: params.platformServices,
-        selection,
       }),
-  );
+  });
+  const selection = booted ? { ...markSelectionBootOccurred(resolved), device: booted } : resolved;
+  const device = selection.device;
+
+  // Everything after the boot is what may still fail, throw, or be canceled with this launch
+  // running and no session to own it.
+  return await withFailedOpenLaunchCleanup({
+    device,
+    launch: { attempted: launchReported, identity: androidLaunchIdentity },
+    sessionStore,
+    sessionName,
+    workspace: requestCwd(req, params.host),
+    deviceShutdownDenied: params.deviceShutdownDenied === true,
+    launchedProcess: params.platformServices.launchedDeviceProcess,
+    run: async () => {
+      let admitted: OpenRuntimePlanAdmission = runtimePlanAdmission;
+      if (booted) {
+        await req.internal?.retainDeviceExecutionLock?.(device.id);
+        admitted = await admitDevice(device);
+      }
+      if (admitted.type === 'response') return admitted;
+      const { admission, runtimeHintPlan } = admitted;
+      return await withKeyedLock(
+        firstSessionOpenLocks(sessionStore),
+        firstSessionOpenLockKey(device),
+        async () =>
+          await openNewSessionWithDeviceClaim({
+            host: params.host,
+            req,
+            startupDeadlineAtMs: startupDeadline,
+            sessionName,
+            logPath,
+            sessionStore,
+            device,
+            surface: surfaceResult,
+            openTarget,
+            lifecycle: admission.runtime,
+            runtimeHintPlan,
+            applyRuntimeHints: admission.applyRuntimeHints,
+            clearRuntimeHints: admission.clearRuntimeHints,
+            reconcileOrphanedDeviceClaim: params.reconcileOrphanedDeviceClaim,
+            platformServices: params.platformServices,
+            selection,
+            androidLaunchIdentity,
+          }),
+      );
+    },
+  });
 }
 
 export async function handleSessionOpenCommands(
@@ -456,7 +480,7 @@ export async function handleSessionOpenCommands(
 ): Promise<DaemonResponse> {
   const result = await handleOpenCommand(params);
   const openResponse = result.response;
-  if (result.type !== 'opened' || params.req.flags?.foreground !== true) return openResponse;
+  if (result.type !== 'opened' || !openComposesInitialSnapshot(params.req)) return openResponse;
   return await composeOpenWithInitialSnapshot({
     ...params,
     inspectFacts: requireRuntimeFacts(params.inspectFacts),
