@@ -178,6 +178,7 @@ type CliMutation = {
 const isValueFlag = (definition: FlagDefinition) =>
   definition.setValue === undefined &&
   (definition.type === 'string' ||
+    definition.type === 'stringList' ||
     definition.type === 'enum' ||
     definition.type === 'int' ||
     definition.type === 'number');

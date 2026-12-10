@@ -68,6 +68,7 @@ import type {
 } from '../../../core/request-runtime-binding.ts';
 import { resolveLeaseScope } from '../../../core/lease-context.ts';
 import {
+  isDeviceAdmissionRefusal,
   resolveRequestSessionRef,
   type ResolveRequestSessionRef,
 } from '../../request-admission.ts';
@@ -426,7 +427,9 @@ async function inspectCapabilityFacts(
   if (!inspectFacts) return undefined;
   try {
     return await inspectFacts(device, RUNTIME_OPERATION_NAMES);
-  } catch {
+  } catch (error) {
+    // A device the request may not use is a refusal, not a device with no capabilities.
+    if (isDeviceAdmissionRefusal(error)) throw error;
     // Capability projection is advisory. A provider facts failure must fail closed rather than
     // reconstructing support from the retired capability matrix.
     return undefined;

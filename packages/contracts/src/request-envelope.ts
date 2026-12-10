@@ -72,6 +72,7 @@ export type InternalRequestOptions = AgentDeviceClientConfig &
     imageTag?: string;
     deviceMode?: string;
     deviceBaseline?: string;
+    deviceNeeds?: string[];
     physical?: boolean;
     activity?: string;
     launchConsole?: string;

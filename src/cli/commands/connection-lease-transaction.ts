@@ -2,6 +2,8 @@ import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import {
   isInactiveLeaseError,
   LEASE_DEVICE_SPEC_KEYS,
+  CONNECTION_SCOPE_REASONS,
+  deviceSpecUnsupportedError,
   LEASE_REASONS,
   readLeaseAllocateProviderFlags,
   requireLeaseDeviceSpec,
@@ -23,7 +25,7 @@ import {
   type ConnectionLeasePolicy,
   type HostedConnectionLease,
 } from './connection-lease-policy.ts';
-import { bindLeaseNamedDevice, CONNECTION_SCOPE_REASONS } from './proxy-lease-device.ts';
+import { bindLeaseNamedDevice } from './proxy-lease-device.ts';
 import {
   leaseCheckedByAdmission,
   leaseOfConnection,
@@ -260,6 +262,13 @@ async function materializeLeaseForCommand(options: {
     flags: nextFlags,
     leaseBackend: preliminaryLeaseBackend,
   });
+  if (!resolvedLeaseState.allocateBySpec && nextFlags.deviceNeeds?.length) {
+    throw deviceSpecUnsupportedError(
+      ['deviceNeeds'],
+      '--device-needs requires a CLI proxy connection that allocates by device spec.',
+      { session: state.session },
+    );
+  }
   nextState = resolvedLeaseState.state;
   const leaseBackend =
     nextState.leaseBackend ??
@@ -290,7 +299,7 @@ async function materializeLeaseForCommand(options: {
   let materializedLease = admissionCheckedLease
     ? {
         lease: leaseOfConnection(nextState, admissionCheckedLease.leaseId, leaseBackend),
-        acquired: false,
+        allocated: false,
       }
     : await allocateOrReuseLease(
         client,
@@ -472,7 +481,7 @@ function requireRequestedLeaseBackend(flags: CliFlags, command: string): LeaseBa
   );
 }
 
-/** Omitted creation evidence permits discard, but not rollback after binding. */
+/** Legacy allocations enter the ledger for the device-key fallback but cannot be rolled back. */
 async function allocateOrReuseLease(
   client: AgentDeviceClient,
   state: RemoteConnectionState,
@@ -484,7 +493,7 @@ async function allocateOrReuseLease(
   leaseLedger: LeaseLedger,
   env: NodeJS.ProcessEnv,
   inactiveLeaseId?: string,
-): Promise<{ lease: Lease; acquired: boolean }> {
+): Promise<{ lease: Lease; allocated: boolean }> {
   const connection = buildRemoteConnectionRequestMetadata(state);
   if (state.leaseId && state.leaseBackend === leaseBackend && state.leaseId !== inactiveLeaseId) {
     const existing = await heartbeatOrAllocateLease(client, state.leaseId, {
@@ -494,7 +503,7 @@ async function allocateOrReuseLease(
       ...connection,
       ttlMs: policy.ttlMs(state, env),
     });
-    if (existing) return { lease: existing, acquired: false };
+    if (existing) return { lease: existing, allocated: false };
   }
   if (leaseBackend === 'macos-app') {
     throw new AppError('UNAUTHORIZED', 'The host-allocated macos-app lease is no longer active.', {
@@ -529,7 +538,7 @@ async function allocateOrReuseLease(
       hosted: state.cloudSession !== undefined,
     });
   }
-  return { lease, acquired: true };
+  return { lease, allocated: true };
 }
 
 async function allocateConnectionLease(

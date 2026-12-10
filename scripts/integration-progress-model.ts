@@ -3,6 +3,7 @@ import path from 'node:path';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import { listCommandMetadata } from '@agent-device/command-surface';
 import { getFlagDefinitions } from '@agent-device/command-registry/flag-registry';
+import { LEASE_DEVICE_SPEC_KEYS } from '@agent-device/contracts/lease-scope';
 import { walkFiles } from './lib/walk-files.ts';
 
 type CoverageMetricKey = 'statements' | 'branches' | 'functions' | 'lines';
@@ -282,7 +283,7 @@ function summarizeProviderScenarioFlagExclusions() {
       // The device spec is honoured by a backend in front of the daemon; the daemon only refuses it.
       name: 'proxy lease device spec',
       owner: 'proxy allocate-by-spec, request-router refusal, and lease-scope tests',
-      keys: ['osVersion', 'imageTag', 'deviceMode', 'deviceBaseline', 'physical'],
+      keys: LEASE_DEVICE_SPEC_KEYS,
     },
     {
       // `takeover hold` rides the admitted lease RPC, so no provider scenario reaches it.

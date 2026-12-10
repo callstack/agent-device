@@ -312,22 +312,7 @@ function parseFlagValue(
     return { value: true, consumeNext: false };
   }
   if (definition.type === 'booleanOrString') {
-    if (inlineValue !== undefined) {
-      if (inlineValue.trim().length === 0) {
-        throw new AppError(
-          'INVALID_ARGS',
-          `Flag ${token} requires a non-empty value when provided.`,
-        );
-      }
-      return { value: inlineValue, consumeNext: false };
-    }
-    if (nextArg === undefined || looksLikeFlagToken(nextArg)) {
-      return { value: true, consumeNext: false };
-    }
-    if (shouldConsumeOptionalPathValue(nextArg)) {
-      return { value: nextArg, consumeNext: true };
-    }
-    return { value: true, consumeNext: false };
+    return parseOptionalPathFlag(token, inlineValue, nextArg);
   }
 
   const value = inlineValue ?? nextArg;
@@ -338,6 +323,9 @@ function parseFlagValue(
     throw new AppError('INVALID_ARGS', `Flag ${token} requires a value.`);
   }
 
+  if (definition.type === 'stringList') {
+    return { value: value === '' ? [] : value.split(','), consumeNext: inlineValue === undefined };
+  }
   if (definition.type === 'string') {
     return { value, consumeNext: inlineValue === undefined };
   }
@@ -347,6 +335,33 @@ function parseFlagValue(
     }
     return { value, consumeNext: inlineValue === undefined };
   }
+  return {
+    value: parseNumericFlagValue(definition, token, value),
+    consumeNext: inlineValue === undefined,
+  };
+}
+
+function parseOptionalPathFlag(
+  token: string,
+  inlineValue: string | undefined,
+  nextArg: string | undefined,
+): { value: string | true; consumeNext: boolean } {
+  if (inlineValue !== undefined) {
+    if (inlineValue.trim().length === 0) {
+      throw new AppError('INVALID_ARGS', `Flag ${token} requires a non-empty value when provided.`);
+    }
+    return { value: inlineValue, consumeNext: false };
+  }
+  if (nextArg === undefined || looksLikeFlagToken(nextArg)) {
+    return { value: true, consumeNext: false };
+  }
+  if (shouldConsumeOptionalPathValue(nextArg)) {
+    return { value: nextArg, consumeNext: true };
+  }
+  return { value: true, consumeNext: false };
+}
+
+function parseNumericFlagValue(definition: FlagDefinition, token: string, value: string): number {
   if (value.trim().length === 0) {
     throw new AppError('INVALID_ARGS', `Flag ${token} requires a value.`);
   }
@@ -359,10 +374,7 @@ function parseFlagValue(
   ) {
     throw invalidFlagValue(definition, token, value);
   }
-  return {
-    value: definition.type === 'int' ? Math.floor(parsed) : parsed,
-    consumeNext: inlineValue === undefined,
-  };
+  return definition.type === 'int' ? Math.floor(parsed) : parsed;
 }
 
 function labelForFlag(token: string): string {

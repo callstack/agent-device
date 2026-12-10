@@ -57,6 +57,32 @@ function readTimingEventTypes(artifactsDir: string): string[] {
     .map((line) => String((JSON.parse(line) as { type: unknown }).type));
 }
 
+test('an attempt longer than one Node timer is canceled only at its deadline', async () => {
+  vi.useFakeTimers();
+  const maxTimerMs = 2_147_483_647;
+  const timeoutMs = maxTimerMs + 2_000;
+  const replay = Promise.withResolvers<ReplayTestAttemptOutcome>();
+  const attempt = runReplayTestAttempt({
+    filePath: 'long.ad',
+    sessionName: 'long-test',
+    requestId: 'long-attempt',
+    timeoutMs,
+    runReplay: () => replay.promise,
+    cleanupSession: async () => {},
+    ...trackCancellation(),
+  });
+
+  await vi.advanceTimersByTimeAsync(maxTimerMs + 1_999);
+  expect(cancellations[0]?.canceled).toBe(0);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(cancellations[0]?.canceled).toBe(1);
+  replay.resolve(PASSED);
+  await expect(attempt).resolves.toMatchObject({
+    status: 'failed',
+    error: { details: { reason: 'timeout', timeoutMs } },
+  });
+});
+
 test('runReplayTestAttempt keeps cancellation active until a timed-out replay settles', async () => {
   vi.useFakeTimers();
 

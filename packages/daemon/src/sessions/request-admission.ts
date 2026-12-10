@@ -1,9 +1,13 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { readLeaseProvider } from '@agent-device/kernel/contracts';
 import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
+import { isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
+import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
+import { readMacOsAppBackend, type MacOsAppBackend } from '@agent-device/contracts/session';
 import { isTenantOwnedSessionName, normalizeTenantId } from '@agent-device/contracts/daemon-http';
 import { resolveSessionIsolationMode } from '../core/config.ts';
+import { thrownBeforeDispatch } from '../execution/request-dispatch-disclosure.ts';
 import { tenantScopedSessionName } from '../core/session-tenant-scope.ts';
 import {
   getSessionCommandKind,
@@ -33,12 +37,94 @@ import type { DaemonRequest } from '../core/daemon-request.ts';
 import type { SessionRef, SessionState } from '../core/session-state.ts';
 import type { SessionStore } from '../core/session-store.ts';
 import { assertMacOsAppLeaseAdmitsRequest } from '../resources/macos-app-lease.ts';
-import { assertDaemonPolicyAdmitsLease } from '../core/daemon-policy.ts';
+import { assertDaemonPolicyAdmitsLease, DAEMON_POLICY_REASONS } from '../core/daemon-policy.ts';
 import type { DaemonPolicy } from '@agent-device/daemon-contracts/daemon-policy-file';
 import {
   createSessionVisibilityPredicate,
   resolveEffectiveSessionName,
 } from './session-routing.ts';
+
+const MACOS_APP_BACKEND_ADMISSION_REASONS = {
+  // The caller's `AGENT_DEVICE_MACOS_APP_BACKEND` names another backend than the running daemon
+  // uses; stop the daemon and rerun.
+  mismatch: { reason: 'macos-app-backend-mismatch' },
+  // The caller's or the daemon's `AGENT_DEVICE_MACOS_APP_BACKEND` names no known backend.
+  invalid: { reason: 'macos-app-backend-invalid' },
+} as const satisfies ReasonTable<'request admission'>;
+
+/**
+ * The caller's backend from request meta. A value that is not a non-blank string names no backend,
+ * as an unset variable does, so the caller takes the daemon's.
+ */
+export function readRequestedMacOsAppBackend(req: DaemonRequest): string | undefined {
+  const raw: unknown = req.meta?.macOsAppBackend;
+  return typeof raw === 'string' && raw.trim() !== '' ? raw : undefined;
+}
+
+/**
+ * ADR 0031: the daemon reads `AGENT_DEVICE_MACOS_APP_BACKEND` from its own environment. A caller
+ * whose shell names another backend must not have its macOS request run on the daemon's. Only a
+ * macOS device reads either value, so a bad value or a difference never fails another platform.
+ */
+export function assertMacOsAppBackendMatches(params: {
+  requested: string | undefined;
+  device: DeviceInfo;
+  env: HostEnvironment['env'];
+  stateDir: string;
+}): void {
+  const { requested, device, env } = params;
+  if (requested === undefined || !isMacOs(device)) return;
+  // Every failure here precedes the device, so it says so: `open` would otherwise report `unknown`.
+  try {
+    const requestedBackend = readAdmittedMacOsAppBackend(() => requested);
+    const daemonBackend = readAdmittedMacOsAppBackend((name) => env[name]);
+    if (requestedBackend === daemonBackend) return;
+    throw new AppError(
+      'INVALID_ARGS',
+      `The running daemon uses the ${daemonBackend} macOS app backend, but AGENT_DEVICE_MACOS_APP_BACKEND in this shell is ${requestedBackend}.`,
+      {
+        reason: MACOS_APP_BACKEND_ADMISSION_REASONS.mismatch.reason,
+        requestedBackend,
+        daemonBackend,
+        hint: `Stop it with agent-device daemon stop --state-dir ${shellQuoteIfNeeded(params.stateDir)}, then rerun the command so a new daemon starts with this shell's environment.`,
+      },
+    );
+  } catch (error) {
+    throw thrownBeforeDispatch(error);
+  }
+}
+
+/** `readMacOsAppBackend` whose refusal of an unknown value carries a reason callers can recognize. */
+function readAdmittedMacOsAppBackend(
+  readEnvironment: (name: string) => string | undefined,
+): MacOsAppBackend {
+  try {
+    return readMacOsAppBackend(readEnvironment);
+  } catch (error) {
+    if (!(error instanceof AppError)) throw error;
+    throw new AppError(
+      error.code,
+      error.message,
+      { ...error.details, reason: MACOS_APP_BACKEND_ADMISSION_REASONS.invalid.reason },
+      error,
+    );
+  }
+}
+
+const DEVICE_ADMISSION_REFUSAL_REASONS: ReadonlySet<unknown> = new Set([
+  MACOS_APP_BACKEND_ADMISSION_REASONS.mismatch.reason,
+  MACOS_APP_BACKEND_ADMISSION_REASONS.invalid.reason,
+  DAEMON_POLICY_REASONS.denied.reason,
+]);
+
+/**
+ * Whether a request's device admission refused the device: the ADR 0031 backend check or any ADR
+ * 0029 policy denial. Such a refusal says the request may not use the device, so a caller that
+ * treats runtime facts as advisory must still report it.
+ */
+export function isDeviceAdmissionRefusal(error: unknown): boolean {
+  return error instanceof AppError && DEVICE_ADMISSION_REFUSAL_REASONS.has(error.details?.reason);
+}
 
 /**
  * Under tenant isolation, the first string carrier routes the request. A meta tenant that it

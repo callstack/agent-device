@@ -54,9 +54,8 @@ extension RunnerTests {
 
 /// Answers `RunnerSimulatorTouch.dispatchTap` as a contact that failed before its touch-down. The
 /// runner sends it the same message, so it stands in for a prepared touch.
-final class RunnerNeverDownTouch: NSObject {
-  @objc(dispatchTapAtPoint:screenSize:touchDown:)
-  func dispatchTap(at point: CGPoint, screenSize: CGSize, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
+final class RunnerNeverDownTouch: RunnerSimulatorTouchDouble {
+  override func tap(at point: CGPoint, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
     touchDown.pointee = false
     return RunnerTests.stubbedSimulatorHIDTapFailure as NSString
   }

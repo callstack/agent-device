@@ -6,12 +6,11 @@ import type { DaemonPlatformServices } from './platform-services.ts';
  * Enriches the "Run open first" SESSION_NOT_FOUND hint with the exact runnable
  * command when the target simulator runs exactly one app.
  */
-// Wire-level details are redacted before send (packages/kernel/src/redaction.ts),
-// which silently truncates any string field over 400 chars — a truncated
-// mid-command hint is a worse failure mode than the generic default (it looks
-// actionable but isn't). A long --ios-simulator-device-set path (the
-// bench-clone case) can push the composed hint past that, so this stays
-// comfortably under it and falls back rather than risk truncation.
+// Wire-level details are redacted before send (packages/kernel/src/redaction.ts), and a hint keeps
+// up to 8,192 characters. A long mid-command hint is still a worse failure mode than the generic
+// default: it looks actionable but is hard to scan or copy, and a long --ios-simulator-device-set
+// path (the bench-clone case) can push it past a terminal's width. This keeps the enriched hint
+// comfortably short and falls back to the default rather than return a wall of text.
 const MAX_HINT_LENGTH = 350;
 
 export async function buildIosOpenCommandHint(

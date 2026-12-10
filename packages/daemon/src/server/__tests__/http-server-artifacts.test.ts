@@ -189,6 +189,43 @@ test('daemon artifact inventory exposes directory artifacts as tar.gz downloads'
   }
 });
 
+test('daemon artifact download names a non-ASCII file', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+
+  const tempDir = mkdtempForTestSync('agent-device-artifacts-unicode-');
+  const artifactPath = path.join(tempDir, 'shot.png');
+  fs.writeFileSync(artifactPath, 'png-body');
+  const artifactId = trackDownloadableArtifact({
+    artifactPath,
+    artifactType: 'screenshot',
+    fileName: "截图 (1)'.png",
+  });
+  const server = await createDaemonHttpServer({
+    token: 'daemon-secret',
+    handleRequest: async (): Promise<DaemonResponse> => ({ ok: true, data: {} }),
+    env: process.env,
+    cwd: process.cwd(),
+  });
+
+  try {
+    const port = await listenOnLoopback(server);
+    const download = await fetch(
+      `http://127.0.0.1:${port}/artifacts/${encodeURIComponent(artifactId)}`,
+      { headers: { authorization: 'Bearer daemon-secret' } },
+    );
+    assert.equal(download.status, 200);
+    assert.equal(
+      download.headers.get('content-disposition'),
+      `attachment; filename="__ (1)'.png"; filename*=UTF-8''%E6%88%AA%E5%9B%BE%20%281%29%27.png`,
+    );
+    assert.equal(await download.text(), 'png-body');
+  } finally {
+    cleanupDownloadableArtifact(artifactId);
+    await closeLoopbackServer(server);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
 test('daemon artifact inventory lists artifacts and downloads consume them', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
 

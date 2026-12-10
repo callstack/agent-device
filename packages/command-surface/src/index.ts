@@ -11,6 +11,7 @@ import { refuseRetiredCommonInput } from './common-input-fields.ts';
 import { readMetadataCommandFlags } from './command-flags.ts';
 import { listCommandFamilyDaemonWriters } from './family/registry.ts';
 import { AppError } from '@agent-device/kernel/errors';
+import { refuseRetiredInput } from './input-audience.ts';
 import { readOptionalInteger } from '@agent-device/contracts/command';
 
 export type { AgentDeviceClient } from './client-port.ts';
@@ -111,6 +112,10 @@ export async function prepareDaemonCommandRequest(
   }
   refuseRetiredCommonInput(input as Record<string, unknown>);
   const metadata = findCommandMetadata(command);
+  const deviceNeeds = metadata?.inputAudience?.deviceNeeds;
+  if (deviceNeeds?.kind === 'retired') {
+    refuseRetiredInput(input as Record<string, unknown>, 'deviceNeeds', deviceNeeds.message);
+  }
   return await prepareRequestWithMetadataFlags(writer, metadata, input, host, deps);
 }
 

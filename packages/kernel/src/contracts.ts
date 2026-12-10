@@ -191,6 +191,11 @@ export type DaemonRequestMeta = {
   cwd?: string;
   /** The client's `DEVELOPER_DIR`, applied to the commands a local daemon spawns for this request. */
   developerDir?: string;
+  /**
+   * The client's `AGENT_DEVICE_MACOS_APP_BACKEND`, as set. A local daemon refuses a request that
+   * reaches a macOS device when it names another backend than the daemon runs.
+   */
+  macOsAppBackend?: string;
   sessionExplicit?: boolean;
   tenantId?: string;
   runId?: string;

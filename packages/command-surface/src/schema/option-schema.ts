@@ -38,6 +38,7 @@ const ENV_EXCLUDED_FLAG_KEYS = new Set<FlagKey>([
   'imageTag',
   'deviceMode',
   'deviceBaseline',
+  'deviceNeeds',
   'physical',
 ]);
 

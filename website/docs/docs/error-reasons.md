@@ -240,8 +240,14 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
-| `simulator-log-stream-launch-timeout` | The simulator log stream did not start in time. |
 | `app_log_redact_pattern_invalid` | A redaction pattern in `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` does not compile; `details.patternIndex` names the field and the pattern text is not echoed. |
+| `simulator-log-stream-launch-timeout` | The simulator log stream did not start in time. |
+
+### `network`
+
+| Reason | Meaning |
+| --- | --- |
+| `network-history-app-id-invalid` | An app id that starts with `-` would reach simctl as an option, so history refuses to look it up. |
 
 ### `open`
 
@@ -466,6 +472,11 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `time-zone-not-applied` | `persist.sys.timezone` did not hold the requested zone after `cmd alarm set-timezone`. |
 | `setting_app_not_package` | The named app resolves to an intent such as `settings`, not to an installed package. |
 | `app-no-data-container` | `clear-app-state` was refused because the installed app owns no data container. |
+| `ios-wired-connection-required` | CoreDevice did not report a wired USB connection, so changing radios is refused to avoid losing control. |
+| `ios-radio-screen-unavailable` | The Settings screen could not be read, so the requested switch could not be inspected. |
+| `ios-radio-control-bounds-unavailable` | A Settings control needed to navigate to or change the switch had no usable screen bounds, so that tap was not sent. |
+| `ios-radio-switch-unreadable` | The requested switch and its current value could not be identified in Settings. |
+| `ios-radio-not-confirmed` | The switch was tapped but the device did not confirm the requested state. |
 | `time-zone-unknown-to-simulator` | The Mac's time zone database, which simulator processes read, has no file for the zone. |
 | `ios-notification-permission-unsupported` | iOS simulator notification prompts must be answered with `alert accept` or `alert dismiss`. |
 
@@ -969,7 +980,7 @@ These reasons can come from more than one command.
 | `LEASE_NOT_FOUND` | The lease that the request names is not active. |
 | `LEASE_SCOPE_MISMATCH` | The lease does not match the tenant, run, backend, provider, device, or client of the request. |
 | `LEASE_SCOPE_REQUIRED` | The lease was allocated with an owner scope that the request does not repeat. |
-| `device-spec-unsupported` | The request picks a device by OS version, image tag, device mode, baseline, or class, and nothing on its path honours a spec. |
+| `device-spec-unsupported` | The request picks a device by OS version, image tag, device mode, baseline, slim simulator features, or class, and nothing on its path honours a spec. |
 | `device-spec-invalid` | A device-spec key was given a value of the wrong type. |
 | `provider-instance-ended` | The device instance behind the lease ended outside the daemon, which ends the lease with it. |
 | `LEASE_SESSION_MISMATCH` | The lease scope of the request differs from the lease of its session; `details.field` names the field. |
@@ -1127,9 +1138,9 @@ These reasons can come from more than one command.
 | `remote_rpc_protocol_missing` | The checked RPC call named no RPC protocol. An intermediary that strips request headers causes this. |
 | `remote_rpc_protocol_mismatch` | The daemon or proxy speaks a different RPC protocol from the caller. After authentication, `details.service`, `details.version` and `details.rpcProtocolVersion` name the side that refused. |
 | `remote_checked_rpc_unsupported` | The connection sets `daemonRpc: checked`, but the remote does not serve checked RPC: `connect` found no `checked-rpc` capability in its `/health`, or a command got the route answered as unknown. A command is never resent, because an ingress may have answered for one that ran. Update the remote daemon or proxy, or remove `daemonRpc` from the connection. |
-| `REMOTE_SESSION_REQUIRED` | A command on a leased remote connection, or one that would lease one, named no session. |
 | `CONNECTION_DEVICE_CONFLICT` | The connection is bound to another device, or its lease was allocated by another device spec; `details.keys` names the disagreeing keys, and is present only for a device-spec mismatch. |
 | `CONNECTION_PLATFORM_CONFLICT` | The connection is bound to another platform, or the request names one its lease backend does not rent. |
+| `REMOTE_SESSION_REQUIRED` | A command on a leased remote connection, or one that would lease one, named no session. |
 
 ### Remote connections
 
@@ -1161,6 +1172,8 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
+| `macos-app-backend-mismatch` | The caller's `AGENT_DEVICE_MACOS_APP_BACKEND` names another backend than the running daemon uses; stop the daemon and rerun. |
+| `macos-app-backend-invalid` | The caller's or the daemon's `AGENT_DEVICE_MACOS_APP_BACKEND` names no known backend. |
 | `session_app_required` | A per-app setting was requested, but the session binds no app and the request names none. |
 | `session_or_device_selector_required` | The request has neither an active session nor a device selector. |
 | `named_session_not_found` | The request names a session that this daemon does not hold. |

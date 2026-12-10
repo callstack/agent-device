@@ -258,7 +258,7 @@ What a **Yes** does not claim:
 | [Lock screen](/docs/commands#navigation) | Yes | No | Yes | Yes | No | No |
 | [Foldable pose](/docs/commands#navigation) | Foldable models only | No | Foldable models only | No | No | No |
 | [TV remote keys](/docs/commands#tv-targets) | No | No | No | No | No | No |
-| [System and app settings helpers](/docs/commands#settings-helpers) | Yes | No | Yes | Yes | Clear app state only; other settings and reads unsupported | Clear app state only; other settings and reads unsupported |
+| [System and app settings helpers](/docs/commands#settings-helpers) | Yes | USB-connected CoreDevice phones: Wi-Fi and Airplane Mode switches; other settings and reads unsupported | Yes | Yes | Clear app state only; other settings and reads unsupported | Clear app state only; other settings and reads unsupported |
 | [Clipboard read and write](/docs/commands#clipboard) | Yes | No | Build-dependent; unavailable on AOSP builds without `cmd clipboard` | Build-dependent; unavailable on AOSP builds without `cmd clipboard` | No | No |
 | [Push notification simulation](/docs/commands#push-notification-simulation) | Yes | No | Yes | Yes | No | No |
 | [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes | Yes | Yes | Yes | No | No |

@@ -6,7 +6,11 @@ import path from 'node:path';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { safeSessionName } from '@agent-device/host-kit/session-paths';
 import { resolveMetroServerUrl, type MetroReloadTargetInput } from './metro-reload-endpoints.ts';
-import type { MetroAppTarget } from './metro-dev-server-discovery.ts';
+import {
+  resolveMetroAttachServerUrl,
+  type MetroAppTarget,
+  type ResolvedMetroReloadServer,
+} from './metro-dev-server-discovery.ts';
 
 /** Reload control, the prepared device addresses that may reuse it, and the app the session opened. */
 export type MetroSessionHints = {
@@ -105,6 +109,9 @@ function readStoredAppTarget(value: unknown): MetroAppTarget | undefined {
     deviceId,
     ...(deviceKind ? { deviceKind } : {}),
     ...(typeof record.appId === 'string' ? { appId: record.appId } : {}),
+    ...(typeof record.simulatorSetPath === 'string'
+      ? { simulatorSetPath: record.simulatorSetPath }
+      : {}),
     // Only an explicit `true` says the device is hosted here; a record from before this field, or a
     // provider device, reads as not proven local.
     ...(record.hostedLocally === true ? { hostedLocally: true } : {}),
@@ -166,17 +173,24 @@ export function clearMetroSessionHints(options: MetroSessionScope): void {
   fs.rmSync(metroSessionHintsPath(options.stateDir, options.session), { force: true });
 }
 
-/** Resolves a control address; device-facing runtime hints are only an explicit fallback. */
-export function resolveSessionMetroServerUrl(
+/**
+ * Resolves the dev server a read-only attach talks to: explicit flags, then the session's binding, then
+ * the address the session's app itself reports, then the default. Device-facing runtime hints are only
+ * an explicit fallback.
+ */
+export async function resolveSessionMetroAttachServerUrl(
   scope: MetroSessionScope,
+  host: HostEnvironment,
   input: MetroReloadTargetInput = {},
-): URL {
+): Promise<ResolvedMetroReloadServer> {
   const complete =
     input.bundleUrl !== undefined ||
     (input.metroHost !== undefined && input.metroPort !== undefined);
-  return resolveMetroServerUrl({
+  return await resolveMetroAttachServerUrl({
     ...input,
     runtime: (complete ? undefined : readScopedMetroSessionRuntime(scope)) ?? input.runtime,
+    app: readMetroSessionRecord(scope)?.app,
+    host,
   });
 }
 

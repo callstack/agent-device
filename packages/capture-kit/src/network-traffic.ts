@@ -123,6 +123,10 @@ export function readRecentNetworkTrafficFromText(
   const cfNetworkConnections = isAppleBackend(options.backend)
     ? indexCfNetworkConnections(lines)
     : undefined;
+  const openingOutcomes =
+    cfNetworkConnections && options.joinCfNetworkOutcomes
+      ? indexCfNetworkOpeningOutcomes(lines)
+      : undefined;
   const unnamedRequestIds = cfNetworkConnections
     ? collectUnnamedCfNetworkTasks(lines, cfNetworkConnections)
     : [];
@@ -136,6 +140,7 @@ export function readRecentNetworkTrafficFromText(
       include,
       maxPayloadChars,
       cfNetworkConnections,
+      openingOutcomes,
     );
     if (parsed) entries.push(parsed);
   }
@@ -174,12 +179,15 @@ function parseNetworkLine(
   include: NetworkDump['include'],
   maxPayloadChars: number,
   cfNetworkConnections: CfNetworkConnectionIndex | undefined,
+  openingOutcomes: ReadonlyMap<number, CfNetworkOutcome> | undefined,
 ): NetworkEntry | null {
   const line = lines[lineIndex]?.trim();
   if (!line) return null;
   const maybeJson = parseEmbeddedNetworkJson(line);
+  const opened = parseNetworkIdentity(line, maybeJson);
+  const outcome = opened ? openingOutcomes?.get(lineIndex) : undefined;
   const identity =
-    parseNetworkIdentity(line, maybeJson) ??
+    (opened && outcome ? { ...opened, ...outcome } : opened) ??
     (cfNetworkConnections
       ? parseCfNetworkReusedTaskIdentity(line, cfNetworkConnections, lineIndex)
       : null);
@@ -352,6 +360,59 @@ function cfNetworkConnectionKey(line: string, connection: string): string | unde
   const process = LOG_PROCESS_IDENTITY.exec(line);
   if (!process) return undefined;
   return `${process[1]}[${process[2]}]#${connection}`;
+}
+
+type CfNetworkOutcome = Readonly<{ status?: number; durationMs?: number }>;
+
+/** A task summary that opened its own connection, keyed by the connection it names. */
+function readCfNetworkOpeningSummary(
+  line: string,
+): Readonly<{ key: string; outcome: CfNetworkOutcome }> | undefined {
+  const summary = CFNETWORK_TASK_SUMMARY.exec(line);
+  if (!summary) return undefined;
+  const fields = readCfNetworkSummaryFields(summary[1] as string);
+  const connection = fields.get('connection');
+  if (fields.get('reused') === '1' || connection === undefined) return undefined;
+  const key = cfNetworkConnectionKey(line, connection);
+  if (key === undefined) return undefined;
+  return {
+    key,
+    outcome: {
+      status: readCfNetworkStatus(fields.get('response_status')),
+      durationMs: readCfNetworkCount(fields.get('transaction_duration_ms')),
+    },
+  };
+}
+
+function readCfNetworkOpeningKey(line: string): string | undefined {
+  const opening = CFNETWORK_CONNECTION_URL.exec(line);
+  return opening ? cfNetworkConnectionKey(line, opening[1] as string) : undefined;
+}
+
+/**
+ * An opening line names the URL; the summary of the task that opened the connection names the
+ * outcome. A summary without `reused` belongs to that task, and it follows the most recent opening
+ * of its connection, so a recycled connection number does not lend its summary to an earlier opening.
+ * Keys are opening line indexes.
+ */
+function indexCfNetworkOpeningOutcomes(
+  lines: readonly string[],
+): ReadonlyMap<number, CfNetworkOutcome> {
+  const latestOpening = new Map<string, number>();
+  const outcomes = new Map<number, CfNetworkOutcome>();
+  for (const [lineIndex, line] of lines.entries()) {
+    const openingKey = readCfNetworkOpeningKey(line);
+    if (openingKey !== undefined) {
+      latestOpening.set(openingKey, lineIndex);
+      continue;
+    }
+    const summary = readCfNetworkOpeningSummary(line);
+    const opened = summary && latestOpening.get(summary.key);
+    if (summary && opened !== undefined && !outcomes.has(opened)) {
+      outcomes.set(opened, summary.outcome);
+    }
+  }
+  return outcomes;
 }
 
 function parseCfNetworkReusedTaskIdentity(

@@ -1,13 +1,8 @@
 name: Release Android Snapshot Helper
 
 on:
-  # release.yml calls this after publishing a stable release; dispatch reruns it for one tag.
-  workflow_call:
-    inputs:
-      release_tag:
-        description: GitHub Release tag to upload assets to, for example v0.13.3.
-        required: true
-        type: string
+  # Reruns the snapshot helper assets for one tag. A stable release publishes them from release.yml
+  # with the helper that its own signer signed.
   workflow_dispatch:
     inputs:
       release_tag:
@@ -32,12 +27,19 @@ jobs:
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       version: ${{ steps.meta.outputs.version }}
+      commit: ${{ steps.source.outputs.commit }}
     steps:
+      # The requested tag, not the dispatch ref: a run dispatched from main must not publish main's
+      # helper on an older release.
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ github.ref }}
+          ref: refs/tags/${{ inputs.release_tag }}
           persist-credentials: false
+
+      - name: Record source commit
+        id: source
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Checkout release validator
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -171,66 +173,27 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
-    env:
-      AGENT_DEVICE_ANDROID_HELPER_RELEASE: '1'
-      AGENT_DEVICE_ANDROID_HELPER_CERTIFICATE_SHA256: ${{ needs.sign-helper.outputs.certificate }}
     steps:
       - name: Checkout
         uses: useblacksmith/checkout@2b9fe87d796feea153b455ec2f3125b471a7b0e7 # v1.8.2
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ needs.compile-helper.outputs.commit }}
           persist-credentials: false
 
-      - name: Require the signed artifact ID
-        env:
-          ARTIFACT_ID: ${{ needs.sign-helper.outputs.artifact_id }}
-        run: '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]'
-
-      - name: Download signed helper
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - name: Checkout publish action
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          artifact-ids: ${{ needs.sign-helper.outputs.artifact_id }}
-          path: ${{ runner.temp }}/signed-helpers
-          merge-multiple: true
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .release-tools
+          sparse-checkout: .github/actions/publish-android-snapshot-helper/action.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
 
-      - name: Setup Node.js
-        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+      - name: Publish Android snapshot helper
+        uses: ./.release-tools/.github/actions/publish-android-snapshot-helper
         with:
-          node-version: '24.13'
-
-      # Exports AGENT_DEVICE_ANDROID_BUILD_TOOLS, which the helper packaging requires on CI.
-      - name: Setup Android SDK
-        uses: ./.github/actions/setup-android-sdk
-
-      - name: Package Android snapshot helper
-        id: package
-        env:
-          RELEASE_ASSET_DIR: ${{ github.workspace }}/.tmp/release-assets
-          RELEASE_VERSION: ${{ needs.compile-helper.outputs.version }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          AGENT_DEVICE_ANDROID_HELPER: snapshot
-          AGENT_DEVICE_ANDROID_SIGNED_HELPERS_DIR: ${{ runner.temp }}/signed-helpers
-        run: |
-          set -euo pipefail
-          mkdir -p "${RELEASE_ASSET_DIR}"
-          sh ./scripts/package-android-helper.sh \
-            "$RELEASE_VERSION" \
-            "$RELEASE_TAG" \
-            "${RELEASE_ASSET_DIR}"
-        shell: bash
-
-      - name: Upload helper assets to GitHub Release
-        env:
-          APK_PATH: ${{ steps.package.outputs.apk_path }}
-          CHECKSUM_PATH: ${{ steps.package.outputs.checksum_path }}
-          MANIFEST_PATH: ${{ steps.package.outputs.manifest_path }}
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
-        run: |
-          set -euo pipefail
-          gh release upload "$RELEASE_TAG" \
-            "$APK_PATH" \
-            "$CHECKSUM_PATH" \
-            "$MANIFEST_PATH" \
-            --clobber
-        shell: bash
+          release-tag: ${{ inputs.release_tag }}
+          artifact-id: ${{ needs.sign-helper.outputs.artifact_id }}
+          certificate: ${{ needs.sign-helper.outputs.certificate }}
+          github-token: ${{ github.token }}

@@ -1,7 +1,7 @@
 import { runReactDevtools } from '../index.ts';
 import { vi } from 'vitest';
 import vm from 'node:vm';
-import { mkdtempForTestSync } from '@agent-device/test-kit';
+import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
 import { InspectorSession } from './metro-inspector.ts';
 import type { ReactDevtoolsCommandOptions } from './react-devtools-connection.ts';
 import { FakeAppRuntime } from './react-devtools-runtime.fixtures.ts';
@@ -28,6 +28,7 @@ export function commandHarness(
   const options: ReactDevtoolsCommandOptions = {
     stateDir,
     session: 'qa',
+    host: createTestHostEnvironment(),
   };
   vi.stubGlobal('fetch', async (url: URL) => {
     requested.push(String(url));

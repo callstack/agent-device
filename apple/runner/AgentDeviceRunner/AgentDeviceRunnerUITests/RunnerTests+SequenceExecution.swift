@@ -198,7 +198,8 @@ extension RunnerTests {
             x: x,
             y: y,
             longPressDurationMs: longPressDurationMs,
-            context: synthesizedContext
+            context: synthesizedContext,
+            continuesSeries: step.continuesSeries == true
           )
         }
       } catch let unknown as RunnerGestureOutcomeUnknown {
@@ -252,7 +253,8 @@ extension RunnerTests {
     x: Double,
     y: Double,
     longPressDurationMs: Double,
-    context: SynthesizedCoordinateContext?
+    context: SynthesizedCoordinateContext?,
+    continuesSeries: Bool
   ) throws -> RunnerInteractionOutcome? {
     switch kind {
 #if os(iOS)
@@ -266,7 +268,7 @@ extension RunnerTests {
       )
 #endif
     default:
-      return try synthesizedTapAt(app: app, x: x, y: y, context: context)
+      return try synthesizedTapAt(app: app, x: x, y: y, context: context, continuesSeries: continuesSeries)
     }
   }
 

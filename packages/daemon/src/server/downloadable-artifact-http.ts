@@ -120,10 +120,7 @@ async function handleArtifactDownload(
       res.setHeader('content-type', artifact.mimeType);
       res.setHeader('content-length', String(artifact.sizeBytes));
       if (artifact.fileName) {
-        res.setHeader(
-          'content-disposition',
-          `attachment; filename="${artifact.fileName.replace(/"/g, '')}"`,
-        );
+        res.setHeader('content-disposition', attachmentDisposition(artifact.fileName));
       }
       let bytesRead = 0;
       const checked = new Transform({
@@ -158,6 +155,21 @@ async function handleArtifactDownload(
   } catch (error) {
     failStreamedHttpResponse(res, error);
   }
+}
+
+// `setHeader` throws on control characters and code points above U+00FF, so a name outside
+// printable ASCII goes in `filename*` (RFC 6266), with an ASCII `filename` fallback.
+function attachmentDisposition(fileName: string): string {
+  const quotable = fileName.replace(/"/g, '');
+  const fallback = quotable.replace(/[^ -~]/gu, '_');
+  const disposition = `attachment; filename="${fallback}"`;
+  if (fallback === quotable) return disposition;
+  // The UTF-8 round trip replaces lone surrogates, which `encodeURIComponent` rejects.
+  const encoded = encodeURIComponent(Buffer.from(quotable).toString()).replace(
+    /['()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `${disposition}; filename*=UTF-8''${encoded}`;
 }
 
 async function handleArtifactInventory(

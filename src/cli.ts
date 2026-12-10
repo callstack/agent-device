@@ -217,6 +217,11 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
             await runAgentCdpCommand(positionals, {
               flags: ctx.effectiveFlags,
               runtime: ctx.resolvedRuntime,
+              appServer: {
+                stateDir: ctx.daemonPaths.baseDir,
+                session: ctx.effectiveFlags.session ?? ctx.sessionName,
+                host,
+              },
               cwd: host.cwd,
               env: host.env,
             }),
@@ -505,6 +510,7 @@ async function runReactDevtoolsCli(ctx: CliRunContext): Promise<number> {
     flags: ctx.effectiveFlags,
     stateDir: ctx.daemonPaths.baseDir,
     session: ctx.effectiveFlags.session ?? ctx.sessionName,
+    host: ctx.host,
   });
 }
 

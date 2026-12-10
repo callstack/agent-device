@@ -3,6 +3,7 @@ import {
   coerceExecResult,
   requireExecSuccess,
   runCmd,
+  runCmdStreaming,
   whichCmd,
   type ExecOptions,
   type ExecResult,
@@ -76,6 +77,37 @@ function isSimctlScreenshotArgs(args: ScopedSimctlArgs): boolean {
   return unscoped[0] === 'io' && unscoped[2] === 'screenshot';
 }
 
+/**
+ * Streams stdout through a tail, so a long history read never holds more than `maxChars` of it,
+ * and returns the newest whole lines within that budget. Stderr is discarded: a caller that caps
+ * stdout reads the exit code alone.
+ */
+async function runCmdKeepingStdoutTail(
+  commandArgs: readonly string[],
+  options: AppleToolExecOptions,
+  maxChars: number,
+): Promise<ExecResult> {
+  // One extra character shows whether the cut fell on a line boundary.
+  let tail = '';
+  const result = await runCmdStreaming('xcrun', commandArgs, {
+    ...options,
+    captureOutput: false,
+    onStdoutChunk: (chunk) => {
+      tail = (tail + chunk).slice(-(maxChars + 1));
+    },
+  });
+  return { ...result, stdout: keepWholeLines(tail, maxChars), stderr: '' };
+}
+
+/** A tail longer than `maxChars` was cut; its first line is partial unless the cut ended a line. */
+function keepWholeLines(tail: string, maxChars: number): string {
+  if (tail.length <= maxChars) return tail;
+  const kept = tail.slice(1);
+  if (tail.startsWith('\n')) return kept;
+  const firstNewline = kept.indexOf('\n');
+  return firstNewline === -1 ? '' : kept.slice(firstNewline + 1);
+}
+
 /** Stamp `simulator-screenshot-timeout`, preserving exec's own timeout evidence. */
 async function runLocalSimctlCommand(
   args: ScopedSimctlArgs,
@@ -83,7 +115,9 @@ async function runLocalSimctlCommand(
 ): Promise<ExecResult> {
   const commandArgs = [...simctlCommand(args)];
   if (options?.allowFailure || !isSimctlScreenshotArgs(args)) {
-    return await runCmd('xcrun', commandArgs, options);
+    return options?.maxStdoutChars === undefined
+      ? await runCmd('xcrun', commandArgs, options)
+      : await runCmdKeepingStdoutTail(commandArgs, options, options.maxStdoutChars);
   }
   const result = await runCmd('xcrun', commandArgs, { ...options, allowFailure: true });
   const header = SIMCTL_ERROR_HEADER.exec(result.stderr);

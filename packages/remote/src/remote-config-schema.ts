@@ -24,7 +24,7 @@ export type ResolvedRemoteConfigProfile = {
 
 export type RemoteConfigFieldSpec = {
   key: keyof RemoteConfigProfile;
-  type: 'string' | 'int' | 'boolean' | 'enum';
+  type: 'string' | 'stringList' | 'int' | 'boolean' | 'enum';
   enumValues?: readonly string[];
   min?: number;
   max?: number;
@@ -53,6 +53,7 @@ export const REMOTE_CONFIG_FIELD_SPECS = [
   { key: 'imageTag', type: 'string', env: false },
   { key: 'deviceMode', type: 'string', env: false },
   { key: 'deviceBaseline', type: 'string', env: false },
+  { key: 'deviceNeeds', type: 'stringList', env: false },
   { key: 'physical', type: 'boolean', env: false },
   {
     key: 'iosSimulatorDeviceSet',

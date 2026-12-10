@@ -65,6 +65,7 @@ function buildFlags(options: InternalRequestOptions): CommandFlags {
     imageTag: options.imageTag,
     deviceMode: options.deviceMode,
     deviceBaseline: options.deviceBaseline,
+    deviceNeeds: options.deviceNeeds,
     physical: options.physical,
     surface: options.surface,
     activity: options.activity,

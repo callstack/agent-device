@@ -558,6 +558,11 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
             admits: ['setSetting'],
             refuses: ['readSetting'],
           },
+          'ios-device': {
+            text: 'USB-connected CoreDevice phones: Wi-Fi and Airplane Mode switches; other settings and reads unsupported',
+            admits: ['setSetting'],
+            refuses: ['readSetting'],
+          },
           'revyl-ios': {
             text: 'Appearance, location coordinates, permission, clear app state, and reset keychain; no reads',
             admits: ['setSetting'],

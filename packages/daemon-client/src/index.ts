@@ -280,14 +280,19 @@ async function readLocalProviderCredentialFingerprint(
   );
 }
 
-// A developer dir is a path on the client's host, so only a local daemon can use it.
+// A developer dir is a path on the client's host, so only a local daemon can use it. The macOS app
+// backend says which backend this shell expects of the daemon on its own host; a remote daemon runs
+// its host's. A blank backend is unset: the caller takes the daemon's.
 function buildLocalHostEnvMeta(
   info: DaemonInfo,
   env: Readonly<EnvMap>,
-): Pick<NonNullable<DaemonRequest['meta']>, 'developerDir'> {
-  const developerDir = env.DEVELOPER_DIR;
-  if (isRemoteDaemon(info)) return { developerDir: undefined };
-  return developerDir !== undefined ? { developerDir } : {};
+): Pick<NonNullable<DaemonRequest['meta']>, 'developerDir' | 'macOsAppBackend'> {
+  if (isRemoteDaemon(info)) return { developerDir: undefined, macOsAppBackend: undefined };
+  const { DEVELOPER_DIR: developerDir, AGENT_DEVICE_MACOS_APP_BACKEND: macOsAppBackend } = env;
+  return {
+    ...(developerDir !== undefined ? { developerDir } : {}),
+    ...(macOsAppBackend?.trim() ? { macOsAppBackend } : {}),
+  };
 }
 
 function buildTransportRequestMeta(

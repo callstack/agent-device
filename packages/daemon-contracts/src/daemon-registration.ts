@@ -141,6 +141,12 @@ export type DaemonStatus = Readonly<{
    */
   ownership?: DaemonOwnership;
   /**
+   * ADR 0031: the backend the running daemon's macOS app sessions use, as recorded; absent off macOS
+   * hosts and from daemons that predate it. `isMacOsAppBackend` validates it where it is shown, so
+   * this module stays out of the session vocabulary's closure.
+   */
+  macOsAppBackend?: unknown;
+  /**
    * The provider plugin inventory the running daemon published, as recorded; `readPluginInventory`
    * validates it where it is shown, so this module stays out of the inventory vocabulary's closure.
    */
@@ -188,6 +194,7 @@ export function readDaemonStatus(paths: DaemonPaths): DaemonStatus {
     ownership: reading.ownership,
     ...(typeof record.version === 'string' ? { version: record.version } : {}),
     ...(transport ? { transport } : {}),
+    ...(record.macOsAppBackend !== undefined ? { macOsAppBackend: record.macOsAppBackend } : {}),
     plugins: record.plugins,
   };
 }

@@ -432,6 +432,40 @@ test('daemon status names a record whose owner it cannot recognize', async () =>
   expect(render()).toContain('pid 321, owner-not-recognized');
 });
 
+test.for([
+  ['native', 'native', 'pid 321, 0.21.48, http, macOS app backend native'],
+  ['sideways', undefined, 'pid 321, 0.21.48, http'],
+  [undefined, undefined, 'pid 321, 0.21.48, http'],
+] as const)(
+  'daemon status shows a recorded macOS app backend %s as %s',
+  async ([recorded, shownBackend, details]) => {
+    const stateDir = mkdtempForTestSync('agent-device-daemon-status-backend-');
+    mocks.readDaemonStatus.mockReturnValue({
+      state: 'running',
+      stateDir,
+      pid: 321,
+      version: '0.21.48',
+      transport: 'http',
+      ...(recorded ? { macOsAppBackend: recorded } : {}),
+    });
+
+    await daemonCommand({
+      host: createTestHostEnvironment(),
+      positionals: ['status'],
+      flags: { help: false, json: false, stateDir, version: false },
+      client: {} as never,
+    });
+
+    const [, shown, render] = mocks.writeCommandOutput.mock.calls.at(-1)! as [
+      unknown,
+      { macOsAppBackend?: unknown },
+      () => string,
+    ];
+    expect(shown.macOsAppBackend).toBe(shownBackend);
+    expect(render()).toContain(`Daemon running (${details}) for ${stateDir}.`);
+  },
+);
+
 test('daemon stop passes host ownership to shared retirement without detached cleanup', async () => {
   const stateDir = mkdtempForTestSync('agent-device-daemon-command-embedded-');
   fs.writeFileSync(

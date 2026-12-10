@@ -77,7 +77,8 @@ extension RunnerTests {
     x: Double,
     y: Double,
     context: SynthesizedCoordinateContext? = nil,
-    deadline: Date? = nil
+    deadline: Date? = nil,
+    continuesSeries: Bool = false
   ) throws -> RunnerInteractionOutcome? {
 #if os(iOS)
     guard x.isFinite, y.isFinite else {
@@ -105,7 +106,13 @@ extension RunnerTests {
       orientation: orientation
     )
 #if targetEnvironment(simulator)
-    return try simulatorHIDTap(app: app, point: point, resolvedWindow: resolvedWindow, deadline: deadline)
+    return try simulatorHIDTap(
+      app: app,
+      point: point,
+      resolvedWindow: resolvedWindow,
+      deadline: deadline,
+      continuesSeries: continuesSeries
+    )
 #else
     var message: NSString?
     let status = RunnerSynthesizedGesture.synthesizeTap(
@@ -583,7 +590,8 @@ extension RunnerTests {
     app: XCUIApplication,
     point: CGPoint,
     resolvedWindow: XCUIElement?,
-    deadline: Date?
+    deadline: Date?,
+    continuesSeries: Bool
   ) throws -> RunnerInteractionOutcome? {
     let startedAt = Date()
     var failure: NSString?
@@ -597,13 +605,23 @@ extension RunnerTests {
     if let deadline, deadline.timeIntervalSinceNow <= 0 { return nil }
     let preparedAt = Date()
     var touchDown: ObjCBool = false
-    let message = touch.dispatchTap(at: point, screenSize: screenSize, touchDown: &touchDown)
+    var missedDeadline: ObjCBool = false
+    let message = touch.dispatchTap(
+      at: point,
+      screenSize: screenSize,
+      continuesSeries: continuesSeries,
+      deadline: deadline,
+      missedDeadline: &missedDeadline,
+      touchDown: &touchDown
+    )
     NSLog(
       "AGENT_DEVICE_RUNNER_SIMULATOR_HID_TAP outcome=%@ prepareMs=%.1f dispatchMs=%.1f",
-      message == nil ? "performed" : (touchDown.boolValue ? "interrupted" : "not-sent"),
+      message == nil ? "performed" : (missedDeadline.boolValue ? "deadline" : (touchDown.boolValue ? "interrupted" : "not-sent")),
       preparedAt.timeIntervalSince(startedAt) * 1000,
       Date().timeIntervalSince(preparedAt) * 1000
     )
+    // Past its deadline the contact sent nothing, which is the no-activation outcome.
+    if missedDeadline.boolValue { return nil }
     guard let message else { return .performed }
     guard touchDown.boolValue else { throw Self.simulatorHIDTapRefusal(reason: message) }
     throw RunnerGestureOutcomeUnknown(

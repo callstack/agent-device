@@ -72,12 +72,24 @@ static NSString * _Nullable RunnerResolveTouchscreenSender(
 
 - (NSString * _Nullable)dispatchTapAtPoint:(CGPoint)point
                                 screenSize:(CGSize)screenSize
+                           continuesSeries:(BOOL)continuesSeries
+                                  deadline:(NSDate * _Nullable)deadline
+                            missedDeadline:(BOOL *)missedDeadline
                                  touchDown:(BOOL *)touchDown {
   *touchDown = NO;
+  *missedDeadline = NO;
   if (screenSize.width <= 0 || screenSize.height <= 0 || !isfinite(point.x) || !isfinite(point.y)) {
     return @"a simulator tap needs a finite point and a measured screen";
   }
-  return RunnerDispatchTapContact(self.functions, self.client, self.sender, point, screenSize, touchDown);
+  uint64_t deadlineTicks = 0;
+  if (deadline != nil) {
+    // A deadline already past is the earliest nonzero tick, so the contact refuses at once.
+    NSTimeInterval remaining = deadline.timeIntervalSinceNow;
+    deadlineTicks = remaining > 0 ? mach_absolute_time() + RunnerTicksForMs(remaining * 1000) : 1;
+  }
+  return RunnerDispatchTapContact(
+    self.functions, self.client, self.sender, point, screenSize, continuesSeries, deadlineTicks,
+    missedDeadline, touchDown);
 }
 
 @end

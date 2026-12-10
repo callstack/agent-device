@@ -20,7 +20,7 @@ import {
 } from '@agent-device/daemon-contracts/daemon-policy-file';
 import type { DaemonRequest } from './daemon-request.ts';
 
-const DAEMON_POLICY_REASONS = {
+export const DAEMON_POLICY_REASONS = {
   // The daemon operator's policy denies this command, device, capability, or lease; `details.rule`
   // names which.
   denied: { reason: 'DAEMON_POLICY_DENIED' },

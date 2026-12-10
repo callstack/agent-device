@@ -60,7 +60,7 @@ import {
 /**
  * Binds one replay-test attempt to daemon request cancellation (#1478 P3b).
  *
- * The scheduler owns timeout policy and says only "cancel this attempt" / "release it". Every
+ * The scheduler supplies the attempt deadline and owns its timeout. Every
  * registry interaction — registering the abort, relaying the parent request's abort so a
  * canceled suite stops its in-flight attempt, and clearing the entry — is host work and lives
  * here, next to the rest of the daemon adapter.
@@ -68,8 +68,11 @@ import {
 export const bindReplayTestAttemptCancellation: ReplayTestBindAttemptCancellation = ({
   attemptId,
   parentAttemptId,
+  deadlineAtMs,
 }) => {
-  const registration = registerRequestAbort(attemptId, parentAttemptId);
+  const registration = registerRequestAbort(attemptId, parentAttemptId, {
+    resultDeadlineMs: deadlineAtMs,
+  });
   const clearParentRelay = relayReplayTestAbortFromParent(
     registration?.controller,
     parentAttemptId,

@@ -11,9 +11,11 @@ import {
   recordedLeaseRelease,
   seedConnectionState,
   type LeaseAllocateRequest,
+  unexpectedCommandCall,
 } from '../../__tests__/remote-connection.fixtures.ts';
 import { assertRecordChangedReachesCaller } from '../../__tests__/record-changed.fixtures.ts';
 import { materializeRemoteConnectionForCommand } from '../../__tests__/test-utils/materialize-connection.ts';
+import { parseArgs } from '../parser/args.ts';
 import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
 import { AppError } from '@agent-device/kernel/errors';
 
@@ -68,6 +70,67 @@ function materializeOnHost(options: {
 function writeProfile(remoteConfigPath: string) {
   fs.writeFileSync(remoteConfigPath, JSON.stringify({ daemonBaseUrl: 'https://daemon.example' }));
 }
+
+test.each([
+  { command: 'open', hasLease: false },
+  { command: 'install', hasLease: false },
+  { command: 'reinstall', hasLease: false },
+  { command: 'uninstall', hasLease: false },
+  { command: 'open', hasLease: true },
+])(
+  'non-proxy $command refuses parsed device needs before touching leases (existing=$hasLease)',
+  async ({ command, hasLease }) => {
+    const { tempRoot, stateDir, remoteConfigPath } = connectionWorkspace('agent-device-cli-needs-');
+    try {
+      writeProfile(remoteConfigPath);
+      if (hasLease) {
+        seedConnectionState({
+          stateDir,
+          state: {
+            session: 'default',
+            remoteConfigPath,
+            daemon: { baseUrl: 'https://daemon.example' },
+            tenant: 'acme',
+            runId: 'run-123',
+            leaseId: 'existing-lease',
+            leaseBackend: 'ios-instance',
+            platform: 'ios',
+          },
+        });
+      }
+      const existing = readRemoteConnectionState({ stateDir, session: 'default' });
+      const parsed = parseArgs([command, 'MyApp', '--platform', 'ios', '--device-needs', 'push']);
+      await assert.rejects(
+        materializeRemoteConnectionForCommand({
+          host: createTestHostEnvironment(),
+          command,
+          positionals: parsed.positionals,
+          flags: {
+            ...parsed.flags,
+            stateDir,
+            remoteConfig: remoteConfigPath,
+            tenant: 'acme',
+            runId: 'run-123',
+          },
+          client: createTestClient({
+            allocate: unexpectedCommandCall,
+            heartbeat: unexpectedCommandCall,
+            release: unexpectedCommandCall,
+          }),
+        }),
+        (error: AppError) => {
+          assert.equal(error.code, 'UNSUPPORTED_OPERATION');
+          assert.equal(error.details?.reason, 'device-spec-unsupported');
+          assert.deepEqual(error.details?.keys, ['deviceNeeds']);
+          return true;
+        },
+      );
+      assert.deepEqual(readRemoteConnectionState({ stateDir, session: 'default' }), existing);
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
 
 test('a lease this command allocated is released when Metro preparation fails', async () => {
   const { tempRoot, stateDir, remoteConfigPath } = connectionWorkspace(

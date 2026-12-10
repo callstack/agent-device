@@ -10,7 +10,13 @@ import {
   type ReadableSetting,
   type SettingName,
 } from '@agent-device/contracts/settings-catalog';
-import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
+import type { AppleRunnerCommandOptions } from '@agent-device/apple-runner';
+import {
+  isIosFamily,
+  isMacOs,
+  resolveDeviceAppleOs,
+  type DeviceInfo,
+} from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import {
   AppError,
@@ -76,8 +82,23 @@ export async function setIosSetting(
   appBundleId: string | undefined,
   options: SettingOptions | undefined,
   env: Readonly<EnvMap>,
-  signal?: AbortSignal,
+  runnerOptions: AppleRunnerCommandOptions = {},
 ): Promise<Record<string, unknown> | void> {
+  const { signal } = runnerOptions;
+  if (
+    device.kind === 'device' &&
+    resolveDeviceAppleOs(device) === 'ios' &&
+    (setting === 'wifi' || setting === 'airplane')
+  ) {
+    const { setIphoneRadio } = await import('./settings-iphone-radio.ts');
+    return await setIphoneRadio(
+      device,
+      setting,
+      parseSettingState(state),
+      appBundleId,
+      runnerOptions,
+    );
+  }
   if (isMacOs(device)) return await setMacOsHostSetting(setting, state, options, env);
   requireSimulatorDevice(device, 'settings');
   const normalized = APPLE_SIMULATOR_SETTINGS.find((name) => name === setting.toLowerCase());

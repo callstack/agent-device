@@ -82,6 +82,7 @@ import { isEnvTruthy } from '@agent-device/host-kit/retry';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import {
   parseIntegerEnv,
+  publishedMacOsAppBackend,
   readVersion,
   resolveRunningDaemonCodeIdentity,
 } from './server-lifecycle.ts';
@@ -626,6 +627,7 @@ async function startDaemonRuntimeOnHost(
       codeOrigin: codeIdentity.origin,
       codeSignature: codeIdentity.codeSignature,
       policyDigest: daemonPolicy?.digest,
+      macOsAppBackend: publishedMacOsAppBackend(host.env, process.platform),
       capabilities: DAEMON_CAPABILITIES,
       plugins: deps.pluginInventory,
       ownership,

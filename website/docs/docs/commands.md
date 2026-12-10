@@ -163,7 +163,7 @@ Exact behavior: `agent-device help daemon`.
 - On Windows, `daemon stop` force-terminates the daemon at once (`mode: "forced"`, `cleanupConfidence: "unknown"`) rather than waiting for an in-process teardown.
 - On macOS, `daemon stop` can refuse a daemon that an older build started, with `details.terminationReason: identity-unverified`. Stop it with the build that started it, or send `SIGTERM` to its recorded PID. Do not run an older and a newer build on one macOS host: device claims and runner leases are shared by the host.
 - `daemon stop` refuses a daemon that a host process embeds (`daemon-owner-embedded`). Only internal hosts can create embedded runtimes. The CLI cannot stop a live embedded runtime. For the other refusals, see [Daemon lifecycle](/docs/client-api#daemon-lifecycle).
-- `daemon status` reads the daemon's record without contacting it, including each registered provider and why a plugin failed to register. See [provider plugins](/docs/plugins).
+- `daemon status` reads the daemon's record without contacting it, including each registered provider and why a plugin failed to register. See [provider plugins](/docs/plugins). On a Mac it also shows the macOS app backend the daemon uses (`macOsAppBackend` in `--json`).
 - A `--state-dir` or `AGENT_DEVICE_STATE_DIR` must be a private directory of your own account. agent-device refuses one that another account owns or can write. See [Supported environment variables](/docs/configuration#supported-environment-variables).
 
 Open apps and links:
@@ -173,7 +173,7 @@ Open apps and links:
 Open an app, deep link or URL, save replays.
 
 ```bash
-agent-device open [appOrUrl] [url] [--activity <component>] [--launch-console <path>] [--launch-args <arg>] [--test-ime] [--no-test-ime] [--save-script [path]] [--force, --overwrite] [--no-record] [--relaunch] [--foreground] [--timeout <ms>] [--wait <ms>] [--surface app|frontmost-app|desktop|menubar] [--metro-host <host>] [--metro-port <port>] [--bundle-url <url>] [--launch-url <url>] [--os <version|range>] [--image-tag <tag>] [--device-mode <slim|full>] [--device-baseline <name>] [--physical]
+agent-device open [appOrUrl] [url] [--activity <component>] [--launch-console <path>] [--launch-args <arg>] [--test-ime] [--no-test-ime] [--save-script [path]] [--force, --overwrite] [--no-record] [--relaunch] [--foreground] [--timeout <ms>] [--wait <ms>] [--surface app|frontmost-app|desktop|menubar] [--metro-host <host>] [--metro-port <port>] [--bundle-url <url>] [--launch-url <url>] [--os <version|range>] [--image-tag <tag>] [--device-mode <slim|full>] [--device-baseline <name>] [--device-needs <feature,...>] [--physical]
 ```
 
 Aliases: `launch`, `relaunch`.
@@ -185,6 +185,7 @@ Aliases: `launch`, `relaunch`.
 | `--image-tag <tag>` | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend |
 | `--device-mode <slim\|full>` | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend |
 | `--device-baseline <name>` | Proxy lease: saved device state (baseline) the backend restores on the leased device; refused without such a backend |
+| `--device-needs <feature,...>` | Proxy lease: slim simulator features to keep running, for example push,contacts; refused without such a backend |
 | `--physical` | Proxy lease: ask the backend for a physical device instead of a simulator or emulator; refused without such a backend |
 | `--surface app\|frontmost-app\|desktop\|menubar` | macOS session surface for open (defaults to app) |
 | `--metro-host <host>` | Session-scoped Metro/debug host hint |
@@ -531,6 +532,8 @@ Exact behavior: `agent-device help web`.
 
 `--platform web` drives a browser through [agent-browser](https://github.com/vercel-labs/agent-browser) and requires Node 24+. Use it when a browser step belongs inside an `agent-device` session, replay, batch, MCP, or Node.js client flow. For standalone browser automation, use `agent-browser` directly.
 
+To use a browser you already run, set `AGENT_BROWSER_CDP` to its debugging port or WebSocket URL before running `agent-device web setup`. Setup skips the Chrome download. Set `AGENT_BROWSER_CDP` in the environment that starts the daemon too. In this mode, `web doctor` checks the backend executable and the presence of the setting. To add Chrome later, unset the variable and run setup again.
+
 Install the web plugin and set up its backend before you open a web session.
 
 ```bash
@@ -790,6 +793,7 @@ agent-device snapshot -i --platform apple --target desktop
 - Use the other surfaces to inspect desktop-wide UI before you choose an app: `frontmost-app` is the focused app, `desktop` is the visible windows, and `menubar` is the active app's menu bar and menu extras. `desktop` is inspect-only. To act inside one app, open it in an `app` session.
 - `open <app> --platform macos --surface menubar` targets one app's menu bar extras. Prefer it for status-item apps.
 - `open <app>` attaches to a copy of the app that is already running, including one you started yourself. A copy still registering with macOS, or copies running from more than one path, can get a second instance.
+- When several builds of an app share one bundle id, start the one you want yourself, then attach by bundle id: `open "$PWD/build/MyApp.app"`, then `agent-device open com.example.myapp --platform macos`. While that is the only running copy, the session drives it, even when macOS prefers another build for the id. `close` quits it.
 - Prefer selectors and `@ref`s over x/y, because window positions shift between runs. Use `click --button secondary` for context menus, then run `snapshot -i` again.
 - On `frontmost-app` and `menubar`, Finder and similar apps read two quick `--count` clicks as a double-click. Pass an `--interval-ms` longer than the system double-click time to keep them apart.
 - macOS desktop automation runs through the optional `@agent-device/macos` plugin (`agent-device plugins add @agent-device/macos`; see [Installation](/docs/installation#macos-desktop-notes)). Without the plugin, a command such as `devices` or `open` that names `--platform macos` answers `UNSUPPORTED_PLATFORM` with `error.details.reason: plugin-not-installed`, the package name, and the install command. A `devices` call that names no platform leaves the Mac out. iOS and tvOS targets do not need the plugin.
@@ -808,6 +812,8 @@ Set `AGENT_DEVICE_MACOS_APP_BACKEND=native` to run macOS app sessions without XC
 - `click --button secondary` fails with `context-menu-not-observed` when no menu opened. Take a snapshot and retry on another element.
 - `record`, `prepare`, `back`, `longpress`, `--hold-ms`, `--double-tap`, and gestures fail with `unsupported-device-backend`. Use the default XCTest backend for those.
 - Copies of one app need distinct bundle ids. Use one agent-device version per claims directory.
+
+The daemon reads `AGENT_DEVICE_MACOS_APP_BACKEND` when it starts. When your shell sets it to another backend than the running local daemon uses, a command that reaches the Mac fails with `macos-app-backend-mismatch` before it acts on the Mac (`details.dispatched: no`). Stop that daemon with `agent-device daemon stop --state-dir <path>`, then rerun; close a daemon that a host process embeds with the handle from `startAgentDevice()` instead. A shell that leaves the variable unset or blank uses the daemon's backend. Other platforms and remote daemons are not compared.
 
 ```bash
 # One app, full interaction
@@ -1552,6 +1558,7 @@ agent-device replay ./session.ad --keep-session   # Suppress its terminal close 
 
 - `replay` reads script paths on the calling machine, so the same command works with a local or remote daemon.
 - `test` runs a serial suite and streams `pass`/`fail`/`skip` on stderr (`--verbose` prints every result). `--platform` filters by each script's `context platform=...` header, `--timeout` and `--retries` (max `3`) apply per attempt, and artifacts default to `.agent-device/test-artifacts`.
+- Commands in a test attempt share its deadline. If the parent request has an earlier deadline, that deadline applies.
 - A failing step returns a `REPLAY_DIVERGENCE` report with the `--from` step and `--plan-digest` to resume from. See [Resume a failed replay](/docs/replay-e2e#resume-a-failed-replay).
 
 See [Replay and E2E testing](/docs/replay-e2e) for recording and CI workflow details, and [Run Maestro flows](/docs/run-maestro-flows) for Maestro YAML.
@@ -1596,7 +1603,7 @@ See [Batching](/docs/batching) for payload format, response shape, and usage gui
 Install an app binary from a path.
 
 ```bash
-agent-device install <path> | install <app> <path> [--os <version|range>] [--image-tag <tag>] [--device-mode <slim|full>] [--device-baseline <name>] [--physical]
+agent-device install <path> | install <app> <path> [--os <version|range>] [--image-tag <tag>] [--device-mode <slim|full>] [--device-baseline <name>] [--device-needs <feature,...>] [--physical]
 ```
 
 | Option | What it does |
@@ -1605,6 +1612,7 @@ agent-device install <path> | install <app> <path> [--os <version|range>] [--ima
 | `--image-tag <tag>` | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend |
 | `--device-mode <slim\|full>` | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend |
 | `--device-baseline <name>` | Proxy lease: saved device state (baseline) the backend restores on the leased device; refused without such a backend |
+| `--device-needs <feature,...>` | Proxy lease: slim simulator features to keep running, for example push,contacts; refused without such a backend |
 | `--physical` | Proxy lease: ask the backend for a physical device instead of a simulator or emulator; refused without such a backend |
 
 Supported targets: [Install and reinstall an app](/docs/capabilities#apps-and-devices).
@@ -1632,7 +1640,7 @@ agent-device install ./build/entry-default-signed.hap --platform harmonyos
 Replace an installed app with a new build.
 
 ```bash
-agent-device reinstall <app> <path> [--os <version|range>] [--image-tag <tag>] [--device-mode <slim|full>] [--device-baseline <name>] [--physical]
+agent-device reinstall <app> <path> [--os <version|range>] [--image-tag <tag>] [--device-mode <slim|full>] [--device-baseline <name>] [--device-needs <feature,...>] [--physical]
 ```
 
 | Option | What it does |
@@ -1641,6 +1649,7 @@ agent-device reinstall <app> <path> [--os <version|range>] [--image-tag <tag>] [
 | `--image-tag <tag>` | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend |
 | `--device-mode <slim\|full>` | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend |
 | `--device-baseline <name>` | Proxy lease: saved device state (baseline) the backend restores on the leased device; refused without such a backend |
+| `--device-needs <feature,...>` | Proxy lease: slim simulator features to keep running, for example push,contacts; refused without such a backend |
 | `--physical` | Proxy lease: ask the backend for a physical device instead of a simulator or emulator; refused without such a backend |
 
 Supported targets: [Install and reinstall an app](/docs/capabilities#apps-and-devices).
@@ -1664,7 +1673,7 @@ agent-device reinstall com.example.app ./build/MyApp.app --platform ios
 Remove an installed app.
 
 ```bash
-agent-device uninstall <app> [--os <version|range>] [--image-tag <tag>] [--device-mode <slim|full>] [--device-baseline <name>] [--physical]
+agent-device uninstall <app> [--os <version|range>] [--image-tag <tag>] [--device-mode <slim|full>] [--device-baseline <name>] [--device-needs <feature,...>] [--physical]
 ```
 
 | Option | What it does |
@@ -1673,6 +1682,7 @@ agent-device uninstall <app> [--os <version|range>] [--image-tag <tag>] [--devic
 | `--image-tag <tag>` | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend |
 | `--device-mode <slim\|full>` | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend |
 | `--device-baseline <name>` | Proxy lease: saved device state (baseline) the backend restores on the leased device; refused without such a backend |
+| `--device-needs <feature,...>` | Proxy lease: slim simulator features to keep running, for example push,contacts; refused without such a backend |
 | `--physical` | Proxy lease: ask the backend for a physical device instead of a simulator or emulator; refused without such a backend |
 
 Supported targets: [Uninstall an app](/docs/capabilities#apps-and-devices).
@@ -1828,7 +1838,7 @@ Use `settings` to set up device state before a flow, not to answer a dialog alre
 
 Platform support:
 
-- iOS `settings` works on simulators only.
+- iOS `settings` works on simulators and, on a USB-connected CoreDevice iPhone with Developer Mode enabled, on its Wi-Fi and Airplane Mode switches.
 - macOS supports only `settings appearance` and `settings permission <grant|reset> <accessibility|screen-recording|input-monitoring>`.
 - `settings location set <lat> <lon>` works on iOS simulators and Android emulators.
 - A target that does not serve a setting refuses it with `UNSUPPORTED_OPERATION` before anything changes.
@@ -1837,6 +1847,7 @@ Device settings:
 
 - `settings animations off` (Android) stabilizes runs with heavy animation. Turn animations back on afterwards.
 - `settings bluetooth` and `settings mobile-data` are Android only and need adb. `settings bluetooth` needs Android 8.1 or newer, and `settings airplane` needs Android 11 or newer. Connectivity takes a moment to settle, so poll the app instead of asserting offline behavior at once.
+- On a USB-connected iPhone managed by Xcode (CoreDevice) with Developer Mode enabled, `settings wifi off|on` and `settings airplane on|off` operate the switches in Settings. Add `--json` to see the previous and confirmed switch states. For an offline test, turn Airplane Mode on, then turn Wi-Fi off if it stayed on. Check the app's connectivity before exercising the offline behavior. Restore the original switches after the test. A session app in the foreground is brought back after the switch.
 - On iOS simulators, `settings wifi` and `settings airplane` change only the status bar, and the output prints a warning that says so. The simulator keeps using the Mac's network, so these settings cannot test offline behavior.
 - Pair `settings mobile-data on` with `settings wifi off` to move a session, such as a video stream, from Wi-Fi to cellular. On a multi-SIM device, or one without an active SIM, the command can fail even when the switch took effect.
 - `settings text-size` without a category reads the current size. It works on iPhone and iPad simulators and on Android. A running app picks up a new size only after `open <app> --relaunch`.
@@ -2799,6 +2810,7 @@ agent-device connect [cloud] list [--platform ios|android] [--form <form>] [--de
 | `--image-tag <tag>` | Proxy lease: Android system image tag the backend picks the device by; refused without such a backend |
 | `--device-mode <slim\|full>` | Proxy lease: iOS simulator mode (slim or full) the backend leases; refused without such a backend |
 | `--device-baseline <name>` | Proxy lease: saved device state (baseline) the backend restores on the leased device; refused without such a backend |
+| `--device-needs <feature,...>` | Proxy lease: slim simulator features to keep running, for example push,contacts; refused without such a backend |
 | `--physical` | Proxy lease: ask the backend for a physical device instead of a simulator or emulator; refused without such a backend |
 
 Exact behavior: `agent-device help connect`.

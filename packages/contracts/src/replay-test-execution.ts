@@ -242,8 +242,7 @@ export type ReplayTestEmitDiagnostic = (event: {
  *
  * The brief gives the daemon adapter the job of mapping an engine-neutral attempt id to
  * daemon request identifiers and *binding cancellation*. The scheduler still owns timeout
- * policy — it decides when an attempt has run too long — so it needs to say "stop this
- * attempt" and "I am done with it", and nothing more. Registering the abort, relaying a
+ * policy and supplies its absolute deadline to the host. Registering the abort, relaying a
  * parent request's abort, and clearing the registry entry are all host concerns behind this.
  */
 export type ReplayTestAttemptCancellation = {
@@ -256,6 +255,8 @@ export type ReplayTestAttemptCancellation = {
 export type ReplayTestBindAttemptCancellation = (params: {
   attemptId: string;
   parentAttemptId?: string;
+  /** Absolute time at which the scheduler will cancel this attempt, when bounded. */
+  deadlineAtMs?: number;
 }) => ReplayTestAttemptCancellation;
 
 export type ReplayTestRuntimeDependencies = {

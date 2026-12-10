@@ -33,6 +33,7 @@ function slideTree(x: number): SnapshotState {
       parentIndex: 0,
       type: 'Button',
       label: 'Slide target',
+      bundleId: 'com.example.app',
       rect: { x, y: BUTTON_Y, width: 120, height: 50 },
       hittable: true,
     },
@@ -50,6 +51,7 @@ function createAdmissionDevice(params: {
   baselineAgeMs?: number;
   baselineTree?: SnapshotState;
   captureMs?: number;
+  traversalAgeMs?: number;
   /** Runs inside each scenario-clock sleep; a returned promise holds the sleep open. */
   onSleep?: () => void | Promise<void>;
   /** Runs inside each capture with the signal it received; a returned promise holds it open. */
@@ -69,6 +71,8 @@ function createAdmissionDevice(params: {
   };
   const backend: AgentDeviceBackend = {
     platform: params.platform,
+    currentAndroidTraversalTime: () =>
+      params.traversalAgeMs === undefined ? undefined : nowMs - params.traversalAgeMs,
     captureSnapshot: async (context) => {
       captureStarts.push(nowMs);
       nowMs += params.captureMs ?? 0;
@@ -157,26 +161,92 @@ for (const history of [
   });
 }
 
-test('a cancellation during the wait for the first look sends no input', async () => {
-  const controller = new AbortController();
+test('a fresh Android selector capture starts the quiet interval and the last look supplies the point', async () => {
   const harness = createAdmissionDevice({
-    platform: 'ios',
-    trees: [slideTree(240), slideTree(10)],
+    platform: 'android',
+    trees: [slideTree(10), slideTree(10), slideTree(11)],
     baselineAgeMs: 100,
-    onSleep: () => controller.abort(),
+    captureMs: 30,
+    traversalAgeMs: 0,
   });
 
-  await assert.rejects(
-    () =>
-      harness.device.interactions.press(selector('label="Slide target"'), {
-        session: 'default',
-        signal: controller.signal,
-      }),
-    assertCanceledBeforeDispatch,
-  );
-  assert.equal(harness.captureStarts.length, 1, 'no look after the cancellation');
-  assert.deepEqual(harness.taps, []);
+  await harness.device.interactions.press(selector('label="Slide target"'), { session: 'default' });
+
+  assert.deepEqual(harness.captureStarts, [0, 80, 160]);
+  assert.deepEqual(harness.taps, [{ x: 71, y: BUTTON_Y + 25 }]);
 });
+
+test.each([undefined, 50, -1])(
+  'a missing, stale or future capture time (%s) needs a fresh first look',
+  async (traversalAgeMs) => {
+    const harness = createAdmissionDevice({
+      platform: 'android',
+      trees: [slideTree(10)],
+      baselineAgeMs: 100,
+      captureMs: 30,
+      traversalAgeMs,
+    });
+
+    await harness.device.interactions.press(selector('label="Slide target"'), {
+      session: 'default',
+    });
+
+    assert.deepEqual(harness.captureStarts, [0, 30, 110, 190]);
+    assert.deepEqual(harness.taps, [{ x: 70, y: BUTTON_Y + 25 }]);
+  },
+);
+
+test.each([{ identifier: 'replacement' }, { bundleId: 'com.example.sheet' }])(
+  'a change of identity or surface (%o) cannot confirm the original target',
+  async (replacementIdentity) => {
+    const replacement = slideTree(10);
+    Object.assign(replacement.nodes[1]!, replacementIdentity);
+    const harness = createAdmissionDevice({
+      platform: 'android',
+      trees: [slideTree(10), replacement],
+      baselineAgeMs: 100,
+      captureMs: 60,
+      traversalAgeMs: 0,
+    });
+
+    await assert.rejects(
+      () =>
+        harness.device.interactions.press(selector('label="Slide target"'), { session: 'default' }),
+      (error: unknown) => {
+        const details = (error as { details?: Record<string, unknown> }).details;
+        assert.equal(details?.reason, INTERACTION_ERROR_REASONS.targetStillMoving.reason);
+        assert.equal(details?.dispatched, 'no');
+        return true;
+      },
+    );
+    assert.deepEqual(harness.taps, []);
+  },
+);
+
+test.each(['ios', 'android'] as const)(
+  'a cancellation during the wait on %s sends no input',
+  async (platform) => {
+    const controller = new AbortController();
+    const harness = createAdmissionDevice({
+      platform,
+      trees: [slideTree(240), slideTree(10)],
+      baselineAgeMs: 100,
+      traversalAgeMs: 0,
+      onSleep: () => controller.abort(),
+    });
+
+    await assert.rejects(
+      () =>
+        harness.device.interactions.press(selector('label="Slide target"'), {
+          session: 'default',
+          signal: controller.signal,
+        }),
+      assertCanceledBeforeDispatch,
+    );
+    assert.equal(harness.captureStarts.length, 1, 'no look after the cancellation');
+    assert.deepEqual(harness.taps, []);
+  },
+);
 
 test('a cancellation during a look sends no input, even when the look shows rest', async () => {
   const controller = new AbortController();
@@ -279,6 +349,7 @@ test('the request deadline ends a motion wait that the window would continue', a
   const deadlineAtMs = Date.now() + 1_000;
   const harness = createAdmissionDevice({
     platform: 'android',
+    traversalAgeMs: 0,
     // Never quiet: the 1.5 s Android window alone would keep looking past the request deadline.
     trees: Array.from({ length: 100 }, (_, index) => slideTree(index % 2 === 0 ? 240 : 10)),
     baselineAgeMs: 0,

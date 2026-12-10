@@ -232,6 +232,17 @@ test('a session bound to a device outside the policy cannot inspect or bind it',
   expect(systemRuntimeSpies.appSwitcher).not.toHaveBeenCalled();
 });
 
+test('capabilities of a session device outside the policy is refused, not reported empty', async () => {
+  const { handler, inspectFacts } = makeHandler(
+    policy({ devices: { allow: [{ udid: 'sim-pinned' }] } }),
+  );
+
+  const response = await handler(request('capabilities'));
+
+  expectPolicyDenied(response, 'device');
+  expect(inspectFacts).not.toHaveBeenCalled();
+});
+
 test('device inventory lists only the devices the policy allows', async () => {
   const { handler } = makeHandler(policy({ devices: { allow: [{ udid: IOS_SIMULATOR.id }] } }), {
     inventory: [IOS_SIMULATOR, OTHER_SIMULATOR, ANDROID_EMULATOR],

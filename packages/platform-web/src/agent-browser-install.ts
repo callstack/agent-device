@@ -1,10 +1,13 @@
 import path from 'node:path';
+import { isNoEntryError } from './agent-browser-install-paths.ts';
 import { AppError } from '@agent-device/kernel/errors';
+import { publishFileSync } from '@agent-device/host-kit/file';
 import type { EnvMap } from '@agent-device/kernel/source-value';
+import type { ManagedWebBrowserMode } from '@agent-device/contracts/managed-web-backend';
 import {
   ensureHostDirectorySync,
   hostFileStatSync,
-  writeHostTextFileSync,
+  readHostTextFileSync,
 } from '@agent-device/host-kit/host-file';
 import type { WebCommandRunner } from './command-host.ts';
 import type { WebMachine } from './toolbox.ts';
@@ -46,22 +49,39 @@ export function writeManagedAgentBrowserManifest(params: {
   installDir: string;
   packageName: string;
   version: string;
+  browserMode: ManagedWebBrowserMode;
   /** The Node the manifest records this install as built for. */
   machine: WebMachine;
 }): void {
-  writeHostTextFileSync(
-    path.join(params.installDir, 'manifest.json'),
-    JSON.stringify(
+  publishFileSync({
+    destination: path.join(params.installDir, 'manifest.json'),
+    preserveExistingMode: true,
+    contents: JSON.stringify(
       {
         package: params.packageName,
         version: params.version,
+        browserMode: params.browserMode,
         node: params.machine.nodeVersion,
         installedAt: new Date().toISOString(),
       },
       null,
       2,
     ),
-  );
+  });
+}
+
+export function readManagedWebBrowserMode(installDir: string): ManagedWebBrowserMode | undefined {
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(readHostTextFileSync(path.join(installDir, 'manifest.json')));
+  } catch (error) {
+    if (error instanceof SyntaxError || isNoEntryError(error)) return undefined;
+    throw error;
+  }
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return undefined;
+  if (!('browserMode' in manifest)) return 'managed'; // Older installs always included Chrome.
+  const mode = manifest.browserMode;
+  return mode === 'attach-only' || mode === 'managed' ? mode : undefined;
 }
 
 /**

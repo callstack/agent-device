@@ -182,6 +182,7 @@ async function bootDaemon(
     ownership?: DaemonRuntimeOwnership;
     idleTimeoutMs?: number;
     requestDrainMs?: number;
+    macOsAppBackend?: string;
   } = {},
 ): Promise<Booted> {
   const stateDir = mkdtempForTestSync('agent-device-daemon-lifecycle-');
@@ -194,6 +195,7 @@ async function bootDaemon(
         AGENT_DEVICE_STATE_DIR: stateDir,
         AGENT_DEVICE_DAEMON_SERVER_MODE: options.serverMode ?? 'socket',
         AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: String(options.idleTimeoutMs ?? 0),
+        AGENT_DEVICE_MACOS_APP_BACKEND: options.macOsAppBackend,
       },
     }),
     ownership: options.ownership,
@@ -281,6 +283,23 @@ test('an idle daemon accepts a quiesce, drains and releases its state directory'
   expect(fs.existsSync(paths.infoPath)).toBe(false);
   expect(fs.existsSync(paths.lockPath)).toBe(false);
 });
+
+// `daemon status` reads the backend from this record. Only a macOS host publishes it;
+// `server-lifecycle.test.ts` covers the other platforms.
+test.runIf(process.platform === 'darwin')(
+  'a started macOS daemon publishes its app backend',
+  async () => {
+    const daemon = await bootDaemon({ macOsAppBackend: 'native' });
+    try {
+      const record = JSON.parse(
+        fs.readFileSync(resolveDaemonPaths(daemon.stateDir).infoPath, 'utf8'),
+      ) as { macOsAppBackend?: unknown };
+      expect(record.macOsAppBackend).toBe('native');
+    } finally {
+      await daemon.runtime.close();
+    }
+  },
+);
 
 test('a daemon with a request in flight refuses to quiesce and keeps serving', async () => {
   const daemon = await bootDaemon();

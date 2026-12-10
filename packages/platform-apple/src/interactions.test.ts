@@ -251,8 +251,8 @@ test('iosRunnerOverrides owns fused repeated presses with deterministic jitter',
   assert.equal(command.command, 'sequence');
   assert.deepEqual(command.steps, [
     { kind: 'tap', x: 100, y: 200, synthesized: true, pauseMs: 40 },
-    { kind: 'tap', x: 102, y: 200, synthesized: true, pauseMs: 40 },
-    { kind: 'tap', x: 100, y: 202, synthesized: true },
+    { kind: 'tap', x: 102, y: 200, synthesized: true, continuesSeries: true, pauseMs: 40 },
+    { kind: 'tap', x: 100, y: 202, synthesized: true, continuesSeries: true },
   ]);
 });
 

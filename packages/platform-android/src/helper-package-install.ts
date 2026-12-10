@@ -97,6 +97,7 @@ async function ensureAndroidHelperPackageInstalled(options: {
   sha256: string;
   cache: Map<string, string>;
   deviceKey: string;
+  beforeInstall?: () => Promise<void>;
   installTimeoutMs: number;
   helperLabel: string;
 }): Promise<AndroidHelperInstallDecision> {
@@ -150,6 +151,7 @@ async function ensureAndroidHelperPackageInstalled(options: {
     };
   }
 
+  await options.beforeInstall?.();
   const result = await installAndroidHelperReplacingInstalled(adb, apkPath, packageName, {
     uninstallFirst: state.reason === ANDROID_HELPER_INSTALL_STATE_REASONS.newer.reason,
     provider: adbProvider,
@@ -278,6 +280,7 @@ export function makeEnsureAndroidHelperInstalled<
   adbProvider: AndroidAdbProvider;
   artifact: Artifact;
   deviceKey: string;
+  beforeInstall?: () => Promise<void>;
 }) => Promise<AndroidHelperInstallDecision> {
   return async (options) => {
     return await ensureAndroidHelperPackageInstalled({
@@ -289,6 +292,7 @@ export function makeEnsureAndroidHelperInstalled<
       sha256: options.artifact.manifest.sha256,
       cache: params.cache,
       deviceKey: options.deviceKey,
+      beforeInstall: options.beforeInstall,
       installTimeoutMs: params.installTimeoutMs,
       helperLabel: params.helperLabel,
     });

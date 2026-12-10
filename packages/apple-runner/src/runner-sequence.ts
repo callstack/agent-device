@@ -150,6 +150,7 @@ function buildPressSteps(
       x: point.x + dx,
       y: point.y + dy,
       ...(synthesized ? { synthesized: true } : {}),
+      ...(synthesized && index > 0 ? { continuesSeries: true } : {}),
       ...(options.holdMs > 0 ? { durationMs: options.holdMs } : {}),
       ...(index < options.count - 1 && options.intervalMs > 0
         ? { pauseMs: options.intervalMs }

@@ -1,13 +1,17 @@
 import { AppError } from '@agent-device/kernel/errors';
 
 export type SourceValueDefinition = {
-  type: 'boolean' | 'int' | 'number' | 'enum' | 'string' | 'booleanOrString';
+  type: 'boolean' | 'int' | 'number' | 'enum' | 'string' | 'stringList' | 'booleanOrString';
   multiple?: boolean;
   enumValues?: readonly string[];
   min?: number;
   max?: number;
   setValue?: unknown;
 };
+
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && [...value].every((item) => typeof item === 'string');
+}
 
 const BOOLEAN_TRUE_VALUES = new Set(['1', 'true', 'yes', 'on']);
 const BOOLEAN_FALSE_VALUES = new Set(['0', 'false', 'no', 'off']);
@@ -55,6 +59,13 @@ export function parseSourceValue(
       `Invalid value for "${rawKey}" in ${sourceLabel}. Expected boolean or non-empty string.`,
     );
   }
+  if (definition.type === 'stringList') {
+    if (isStringList(value)) return value;
+    throw new AppError(
+      'INVALID_ARGS',
+      `Invalid value for "${rawKey}" in ${sourceLabel}. Expected an array of strings.`,
+    );
+  }
   if (definition.type === 'string') {
     if (typeof value === 'string' && value.trim().length > 0) return value;
     throw new AppError(
@@ -74,9 +85,9 @@ export function parseSourceValue(
     }
     return value;
   }
-  const parsed =
-    typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN;
+  const parsed = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
   if (
+    typeof parsed !== 'number' ||
     !Number.isFinite(parsed) ||
     (definition.type === 'int' && !Number.isInteger(parsed)) ||
     (typeof definition.min === 'number' && parsed < definition.min) ||

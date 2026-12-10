@@ -48,7 +48,7 @@ Rules:
 
 More commands (exact shapes: agent-device help <command>):
   open install devices apps boot close       app and device lifecycle
-  screenshot record logs network perf trace  evidence and diagnostics
+  screenshot record logs network perf trace react-devtools  evidence, React props/state
   replay test batch session                   scripted flows (replay/test plugins, install separately)
   alert keyboard clipboard settings gesture  system and input
 

@@ -2,7 +2,6 @@ import path from 'node:path';
 import {
   createHostDirectoryLinkSync,
   ensureHostDirectorySync,
-  hostFileExistsSync,
   hostFileLstatSync,
   hostFileStatSync,
   readHostSymbolicLinkSync,
@@ -11,10 +10,14 @@ import {
 } from '@agent-device/host-kit/host-file';
 import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
-import type { ManagedWebBackendStatus } from '@agent-device/contracts/managed-web-backend';
+import type {
+  ManagedWebBackendStatus,
+  ManagedWebBrowserMode,
+} from '@agent-device/contracts/managed-web-backend';
 import type { WebCommandResult } from './command-host.ts';
 import {
   installManagedAgentBrowserPackage,
+  readManagedWebBrowserMode,
   writeManagedAgentBrowserManifest,
 } from './agent-browser-install.ts';
 import { isNoEntryError, managedInstallPaths } from './agent-browser-install-paths.ts';
@@ -58,6 +61,7 @@ export async function runManagedAgentBrowser(
     stateDir: options.stateDir,
   });
   if (!status.installed) throw missingManagedToolError(status, options.toolbox.host);
+  assertAttachTargetConfigured(status, options.toolbox.host);
   return await spawnManagedAgentBrowser(status, args, options);
 }
 
@@ -77,25 +81,34 @@ export async function setupManagedAgentBrowser(options: {
     timeoutMs: SETUP_TIMEOUT_MS,
     description: 'managed agent-browser setup',
     task: async () => {
-      const freshStatus = getManagedAgentBrowserStatus(managedStatusOptions(options));
-      if (freshStatus.installed) return freshStatus;
-      ensureHostDirectorySync(freshStatus.installDir);
-      await installManagedAgentBrowserPackage({
-        packageRoot: path.join(freshStatus.installDir, 'package'),
-        packageSpec: `${AGENT_BROWSER}@${MANAGED_AGENT_BROWSER_VERSION}`,
-        timeoutMs: SETUP_TIMEOUT_MS,
-        env: options.toolbox.host.env,
-        machine: options.toolbox.host,
-        commands: options.toolbox.commands,
-      });
-      // The backend entry only exists once npm has written the package.
-      const installedStatus = getManagedAgentBrowserStatus(managedStatusOptions(options));
+      let installedStatus = getManagedAgentBrowserStatus(managedStatusOptions(options));
+      const browserMode = options.toolbox.host.env.AGENT_BROWSER_CDP?.trim()
+        ? 'attach-only'
+        : 'managed';
+      if (installedStatus.installed) {
+        if (browserMode === 'attach-only' || installedStatus.browserMode === 'managed')
+          return installedStatus;
+      } else {
+        ensureHostDirectorySync(installedStatus.installDir);
+        await installManagedAgentBrowserPackage({
+          packageRoot: path.join(installedStatus.installDir, 'package'),
+          packageSpec: `${AGENT_BROWSER}@${MANAGED_AGENT_BROWSER_VERSION}`,
+          timeoutMs: SETUP_TIMEOUT_MS,
+          env: options.toolbox.host.env,
+          machine: options.toolbox.host,
+          commands: options.toolbox.commands,
+        });
+        // The backend entry only exists once npm has written the package.
+        installedStatus = getManagedAgentBrowserStatus(managedStatusOptions(options));
+      }
       if (!installedStatus.entryScript) throw unusableInstallError(installedStatus);
-      await spawnManagedAgentBrowser(installedStatus, ['install'], {
-        toolbox: options.toolbox,
-        timeoutMs: SETUP_TIMEOUT_MS,
-      });
-      await spawnManagedAgentBrowser(installedStatus, ['doctor', '--offline', '--quick'], {
+      if (browserMode === 'managed') {
+        await spawnManagedAgentBrowser(installedStatus, ['install'], {
+          toolbox: options.toolbox,
+          timeoutMs: SETUP_TIMEOUT_MS,
+        });
+      }
+      await spawnManagedAgentBrowser(installedStatus, backendCheckArgs(browserMode), {
         toolbox: options.toolbox,
         timeoutMs: DOCTOR_TIMEOUT_MS,
       });
@@ -103,6 +116,7 @@ export async function setupManagedAgentBrowser(options: {
         installDir: installedStatus.installDir,
         packageName: AGENT_BROWSER,
         version: MANAGED_AGENT_BROWSER_VERSION,
+        browserMode,
         machine: options.toolbox.host,
       });
       return await getManagedAgentBrowserStatus(managedStatusOptions(options));
@@ -118,12 +132,25 @@ export async function doctorManagedAgentBrowser(options: {
   if (!status.installed) {
     throw missingManagedToolError(status, options.toolbox.host);
   }
-  const result = await spawnManagedAgentBrowser(status, ['doctor', '--offline', '--quick'], {
+  assertAttachTargetConfigured(status, options.toolbox.host);
+  const result = await spawnManagedAgentBrowser(status, backendCheckArgs(status.browserMode), {
     toolbox: options.toolbox,
     timeoutMs: DOCTOR_TIMEOUT_MS,
     allowFailure: true,
   });
   return { status, ...result };
+}
+
+function backendCheckArgs(mode: ManagedWebBrowserMode | undefined): string[] {
+  return mode === 'attach-only' ? ['--version'] : ['doctor', '--offline', '--quick'];
+}
+
+function assertAttachTargetConfigured(status: AgentBrowserToolStatus, host: HostEnvironment): void {
+  if (status.browserMode === 'attach-only' && !host.env.AGENT_BROWSER_CDP?.trim()) {
+    throw new AppError('TOOL_MISSING', 'The attach-only web backend requires AGENT_BROWSER_CDP.', {
+      hint: 'Set AGENT_BROWSER_CDP in the daemon environment to the browser port or WebSocket URL, or run agent-device web setup without AGENT_BROWSER_CDP to install Chrome.',
+    });
+  }
 }
 
 /** Reads a status for the host one of the toolbox-taking operations was set up with. */
@@ -164,7 +191,7 @@ export function getManagedAgentBrowserStatus(options: {
   const packageDir = resolveManagedPackageDir(installDir);
   const binaryPath = resolveManagedBinaryPath(installDir, host);
   const entryScript = resolveManagedEntryScript(packageDir);
-  const installed = entryScript !== undefined && hasManifest(installDir);
+  const browserMode = entryScript ? readManagedWebBrowserMode(installDir) : undefined;
   const nodeMajor = Number.parseInt(host.nodeVersion.replace(/^v/, '').split('.')[0] ?? '0', 10);
   return {
     version: MANAGED_AGENT_BROWSER_VERSION,
@@ -176,7 +203,8 @@ export function getManagedAgentBrowserStatus(options: {
     homeDir,
     runtimeHomeDir,
     socketDir,
-    installed,
+    installed: browserMode !== undefined,
+    ...(browserMode ? { browserMode } : {}),
     nodeMajor,
     nodeSupported: nodeMajor >= MINIMUM_WEB_NODE_MAJOR,
   };
@@ -239,10 +267,6 @@ function ensureRuntimeHomeDir(status: AgentBrowserToolStatus): void {
   } catch {
     ensureHostDirectorySync(status.runtimeHomeDir);
   }
-}
-
-function hasManifest(installDir: string): boolean {
-  return hostFileExistsSync(path.join(installDir, 'manifest.json'));
 }
 
 /**
