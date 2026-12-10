@@ -115,8 +115,9 @@ Nothing documented the conventions, so each new site decided them again.
    In a terminal, a person reads the failure, so it prints once as separate lines: a blank line,
    `Error: <message>`, `Code: <CODE> (<reason>)`, the dispatch fact, `Next:` with each hint line
    (such as a link) on its own indented line, the body, and the `Log:` line last. When colors are
-   allowed, the `Log:` line is dim, and a recovery link that the throw site validated (such as a
-   setup or top-up page) is an underlined OSC 8 hyperlink; a URL in server prose stays plain text.
+   allowed, the `Log:` line is dim. Only the recovery step that the terminal phrases from typed
+   details can carry an underlined OSC 8 hyperlink, and only to a URL its throw site validated; server
+   text, including the hint, stays plain.
    The JSON fields and the summary line keep the hint; the terminal may phrase the step from typed
    details. `NO_COLOR` turns the styling off even when `FORCE_COLOR` is set.
    Reason: in a terminal the repeated summary reads as a duplicate, and a long one-line summary

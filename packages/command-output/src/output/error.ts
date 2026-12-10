@@ -80,12 +80,13 @@ type TerminalErrorOptions = {
   synopsis?: string;
   /**
    * Style the text with escape codes: a red label, a dim log line, and each registered recovery
-   * link (see `registerRecoveryLink`) as an underlined OSC 8 link.
+   * link (see `registerRecoveryLink`) in `next` as an underlined OSC 8 link.
    */
   styled?: boolean;
   /**
-   * The Next step a person reads in place of the hint, one step or link per line. The hint stays
-   * the machine-readable step in `--json` and in the summary line.
+   * The Next step a person reads in place of the hint, one step or link per line, phrased by the
+   * caller from typed details. It is the only text that can carry a link. The hint stays the
+   * machine-readable step in `--json` and in the summary line.
    */
   next?: string;
 };
@@ -126,7 +127,9 @@ export function formatTerminalError(
     inlineCandidates,
     options.synopsis,
   );
-  const style = options.styled ? styleTerminalLine : (line: string) => line;
+  // Server text stays plain: only the recovery step a caller passes in `next` can carry a link.
+  const style = options.styled ? escapeTerminalText : (line: string) => line;
+  const stepStyle = options.styled && options.next !== undefined ? styleTerminalLine : style;
   const label = options.styled
     ? colorize('Error:', ['bold', 'red'], { validateStream: false })
     : 'Error:';
@@ -134,7 +137,7 @@ export function formatTerminalError(
     `${label} ${style(withFullStop(oneLine(normalized.message)))}`,
     style(`Code: ${normalized.code}${reason ? ` (${reason})` : ''}`),
     ...(dispatched ? [style(DISPATCH_SENTENCE[dispatched])] : []),
-    ...next.map((line, index) => style(index === 0 ? `Next: ${line}` : `  ${line}`)),
+    ...next.map((line, index) => stepStyle(index === 0 ? `Next: ${line}` : `  ${line}`)),
     ...formatBody(normalized, {
       fullMessage: false,
       candidateViews: inlineCandidates ? [] : candidateViews,

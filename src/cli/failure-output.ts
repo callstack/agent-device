@@ -4,6 +4,7 @@ import { resolveRemoteRequestDiagnosticsPath } from '@agent-device/daemon-contra
 import { escapeTerminalText } from '@agent-device/kernel/redaction';
 import {
   AppError,
+  normalizeError,
   type DiagnosticsRecordRef,
   type NormalizedError,
 } from '@agent-device/kernel/errors';
@@ -61,19 +62,29 @@ function writeTerminalFailure(
   // NO_COLOR keeps links and styling off here even when FORCE_COLOR is set.
   const styled =
     typeof process.env.NO_COLOR !== 'string' && supportsColor(process.env, process.stderr);
-  const next =
-    err.code === 'ACCOUNT_ACTION_REQUIRED'
-      ? accountActionNextStep(err.details as Record<string, unknown> | undefined)
-      : undefined;
-  const { lines, log } = formatTerminalError(err, {
+  const normalized = err instanceof AppError ? normalizeError(err) : err;
+  const { lines, log } = formatTerminalError(normalized, {
     ...view,
     styled,
-    ...(next ? { next } : {}),
+    ...accountRecoveryStep(normalized),
   });
   const tail = trailer && styled ? escapeTerminalText(trailer) : trailer;
   const text = ['', ...lines, ...(tail ? [tail] : []), ...(log ? [log] : [])].join('\n');
   // A styled block escaped its own text, so only its intended escape codes reach the terminal.
   (styled ? writeStderrRaw : writeStderr)(`${text}\n`);
+}
+
+/**
+ * The account step a person reads for `ACCOUNT_ACTION_REQUIRED`, phrased from typed details. After an
+ * unconfirmed cleanup it follows the cleanup guidance, which stays the only JSON hint.
+ */
+function accountRecoveryStep(normalized: NormalizedError): { next?: string } {
+  if (normalized.code !== 'ACCOUNT_ACTION_REQUIRED') return {};
+  const step = accountActionNextStep(normalized.details);
+  if (!step) return {};
+  return normalized.details?.cleanup === 'unconfirmed' && normalized.hint
+    ? { next: `${normalized.hint}\n${step}` }
+    : { next: step };
 }
 
 /** The summary line first and, when anything follows it, last. */

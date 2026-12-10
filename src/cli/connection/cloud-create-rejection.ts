@@ -7,9 +7,13 @@ import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachmen
 import { readCloudServerText, recordCloudServerProse } from '../cloud-response.ts';
 import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
 import { hostedPluginRequiredError } from './cloud-plugin-attachment.ts';
-import { formatUsdMicros, readBalanceRefusal, readMicroUsd } from './cloud-account-blockers.ts';
+import {
+  ACCOUNT_LIMIT_HINT,
+  formatUsdMicros,
+  readBalanceRefusal,
+  readMicroUsd,
+} from './cloud-account-blockers.ts';
 
-const LIMIT_HINT = 'Raise the limit in the dashboard or wait for the next month.';
 const LIMIT_REFUSAL_MESSAGES = {
   key_budget_exceeded: 'This API key reached its spending limit, so no session was started.',
   account_cap_exceeded: 'The account reached its spending cap, so no session was started.',
@@ -162,7 +166,7 @@ function accountLimitRejection(reason: unknown, status: 402 | 422): AppError | u
   return new AppError('ACCOUNT_ACTION_REQUIRED', LIMIT_REFUSAL_MESSAGES[reason], {
     status,
     reason,
-    hint: LIMIT_HINT,
+    hint: ACCOUNT_LIMIT_HINT,
   });
 }
 

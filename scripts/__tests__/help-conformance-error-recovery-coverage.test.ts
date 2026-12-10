@@ -29,6 +29,8 @@ const WAIVED_RECOVERY_QUIZ_CODES: Record<string, string> = {};
  * code-specific one, keyed by code with the reason the generic text is right.
  */
 const WAIVED_GENERIC_HINT_CODES: Record<string, string> = {
+  ACCOUNT_ACTION_REQUIRED:
+    'Every throw site names its own step; only a setup refusal without a link reaches the default, and it keeps the hint it had as COMMAND_FAILED, while the terminal phrases the team-owner step from the typed reason.',
   COMMAND_FAILED:
     'Catch-all wrap of an underlying failure: the specific "what failed" lives in the message, so the generic diagnostics guidance IS its recovery step.',
 };

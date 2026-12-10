@@ -11,6 +11,7 @@ export const MICROS_PER_USD = 10n ** BigInt(USD_FRACTION_DIGITS);
 // Cloud responses may carry any amount as wide as the widest --max-usd cap.
 const MICRO_USD_PATTERN = new RegExp(`^\\d{1,${MAX_USD_WHOLE_DIGITS + USD_FRACTION_DIGITS}}$`);
 const TOP_UP_URL_PATTERN = /^[!-~]{1,2048}$/;
+export const ACCOUNT_LIMIT_HINT = 'Raise the limit in the dashboard or wait for the next month.';
 
 /** One thing the account owner does before a session can start, with its link when known. */
 type AccountStep = { action: string; label: string; url?: string };
@@ -69,13 +70,16 @@ export function readBalanceRefusal(
 
 /**
  * The Next step a person reads in a terminal for an `ACCOUNT_ACTION_REQUIRED` refusal, built from its
- * typed details. A link is shown only when this process validated it. Undefined keeps the hint:
- * for another reason, or when the hint already leads with cleanup guidance.
+ * typed details. A link is shown only when this process validated it. Undefined keeps the hint for
+ * another reason.
  */
 export function accountActionNextStep(
   details: Record<string, unknown> | undefined,
 ): string | undefined {
-  if (!details || details.cleanup === 'unconfirmed') return undefined;
+  if (!details) return undefined;
+  if (details.reason === 'key_budget_exceeded' || details.reason === 'account_cap_exceeded') {
+    return ACCOUNT_LIMIT_HINT;
+  }
   if (details.reason === 'setup_required') {
     return isRecoveryLink(details.setupUrl)
       ? accountNextStep([{ action: 'finish setup', label: 'Setup', url: details.setupUrl }])

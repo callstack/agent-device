@@ -74,6 +74,31 @@ test('printHumanError prints a terminal failure once, after a blank line, with t
   }
 });
 
+test('printHumanError puts an account step after the cleanup guidance in a terminal', async () => {
+  vi.stubEnv('NO_COLOR', '1');
+  try {
+    const stderr = await withCapturedStderrAsync(
+      async () => {
+        await printHumanError(
+          new AppError('ACCOUNT_ACTION_REQUIRED', 'This API key reached its spending limit.', {
+            reason: 'key_budget_exceeded',
+            cleanup: 'unconfirmed',
+            hint: 'Run agent-device disconnect --session <name> to end what this connect left.',
+          }),
+        );
+      },
+      { interactive: true },
+    );
+
+    assert.match(
+      stderr,
+      /\nNext: Run agent-device disconnect --session <name> to end what this connect left\.\n {2}Raise the limit in the dashboard or wait for the next month\.\n/,
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 test('printHumanError keeps the machine hint on a non-terminal stream', async () => {
   const stderr = await withCapturedStderrAsync(async () => {
     await printHumanError(BALANCE_REFUSAL, { command: 'connect' });

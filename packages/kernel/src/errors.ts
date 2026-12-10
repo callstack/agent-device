@@ -874,8 +874,6 @@ function codeRecoveryHint(code: string): string | undefined {
       return 'This command is part of the planned API but is not implemented yet.';
     case 'UNAUTHORIZED':
       return 'Refresh daemon metadata and retry the command.';
-    case 'ACCOUNT_ACTION_REQUIRED':
-      return 'Finish the step the cloud account needs, then run the command again.';
     case 'UNKNOWN':
       return 'Unexpected internal error. Read the diagnostics log, and report it if the error persists.';
     default:

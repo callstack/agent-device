@@ -172,7 +172,7 @@ const EXPECTED_HINT_BY_CODE: Record<KnownAppErrorCode, string> = {
   COMMAND_FAILED: 'Read the diagnostics log for the failing step.',
   SESSION_NOT_FOUND: 'Run open <app> first, or pass an explicit device selector.',
   UNAUTHORIZED: 'Refresh daemon metadata and retry the command.',
-  ACCOUNT_ACTION_REQUIRED: 'Finish the step the cloud account needs, then run the command again.',
+  ACCOUNT_ACTION_REQUIRED: 'Read the diagnostics log for the failing step.',
   AMBIGUOUS_MATCH: 'Multiple candidates matched. Narrow the query or pass an exact identifier.',
   REPLAY_DIVERGENCE:
     'Repair the step from the divergence report: its screen and selector suggestions.',

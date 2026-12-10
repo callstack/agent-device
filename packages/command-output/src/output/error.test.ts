@@ -439,23 +439,31 @@ test('formatTerminalError makes a registered recovery link an OSC 8 link and dim
   assert.equal(log, '\u001b[2mLog: /tmp/req.ndjson\u001b[22m');
 });
 
-test('formatTerminalError keeps a URL in server prose plain, even next to a registered link', () => {
+test('formatTerminalError links only the recovery step, never server text, even with the same URL', () => {
   const linked = registerRecoveryLink('https://cloud.example/app/billing#top-up');
   const { lines } = formatTerminalError(
-    new AppError('COMMAND_FAILED', 'See https://evil.example/app/settings now', {
+    new AppError('ACCOUNT_ACTION_REQUIRED', `Top up at ${linked} to continue.`, {
       hint: `Read https://docs.example/a_(b) and top up at ${linked}.`,
+    }),
+    { styled: true, next: `Top up $0.50, then run the command again:\n${linked}` },
+  );
+  const link = `\u001b]8;;${linked}\u001b\\`;
+
+  assert.equal(lines[0]!.includes(link), false, 'the server message stays plain');
+  assert.equal(lines.join('\n').includes('\u001b]8;;https://docs.example'), false);
+  assert.ok(lines.at(-1)!.includes(link), 'the recovery step links the whole registered URL');
+});
+
+test('formatTerminalError leaves a registered URL plain in a hint it did not phrase', () => {
+  const linked = registerRecoveryLink('https://cloud.example/app/settings');
+  const { lines } = formatTerminalError(
+    new AppError('ACCOUNT_ACTION_REQUIRED', 'Finish setup.', {
+      hint: `Open ${linked} to finish setup, then try again.`,
     }),
     { styled: true },
   );
-  const text = lines.join('\n');
 
-  assert.equal(text.includes('\u001b]8;;https://evil.example'), false);
-  assert.equal(text.includes('\u001b]8;;https://docs.example'), false);
-  assert.ok(
-    text.includes(`\u001b]8;;${linked}\u001b\\`),
-    'the registered link is the whole target',
-  );
-  assert.ok(text.includes('\u001b]8;;\u001b\\.'), 'the sentence mark stays outside the link');
+  assert.equal(lines.join('\n').includes('\u001b]8;;'), false);
 });
 
 test('formatTerminalError escapes control characters before it adds its own styling', () => {
