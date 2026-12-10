@@ -14,6 +14,7 @@ import {
   getDiagnosticsMeta,
 } from '@agent-device/host-kit/diagnostics';
 import type { DaemonRequest } from '../core/daemon-request.ts';
+import type { CommandFlags } from '@agent-device/contracts/command';
 import { hasExplicitDeviceSelector } from '../core/device/device-selector-intent.ts';
 import type {
   DaemonArtifact,
@@ -34,6 +35,20 @@ type PendingArtifact = DaemonArtifact & {
   deleteAfterDownload?: boolean;
 };
 
+type DaemonFailureResponse = Extract<DaemonResponse, { ok: false }>;
+
+/** The first identity selector the request carries, in the order the CLI accepts them. */
+function deviceSelectorFlag(
+  flags: CommandFlags | undefined,
+): { flag: 'device' | 'udid' | 'serial'; value: string } | undefined {
+  if (!flags) return undefined;
+  for (const flag of ['device', 'udid', 'serial'] as const) {
+    const value = flags[flag];
+    if (typeof value === 'string' && value.trim().length > 0) return { flag, value };
+  }
+  return undefined;
+}
+
 /**
  * A no-session refusal from a request that already named its device must not tell the caller to
  * pass a selector it already passed. The default hint is replaced only when the request carries an
@@ -48,17 +63,9 @@ function sessionSelectorOpenHint(
   if (namesSessionExplicitly(req)) return undefined;
   if (!hasExplicitDeviceSelector(req.flags)) return undefined;
   if (existingHint && existingHint !== defaultHintForCode('SESSION_NOT_FOUND')) return undefined;
-  const flags = req.flags ?? {};
-  const selector =
-    typeof flags.device === 'string' && flags.device.trim().length > 0
-      ? `--device ${shellQuoteIfNeeded(flags.device)}`
-      : typeof flags.udid === 'string' && flags.udid.trim().length > 0
-        ? `--udid ${shellQuoteIfNeeded(flags.udid)}`
-        : typeof flags.serial === 'string' && flags.serial.trim().length > 0
-          ? `--serial ${shellQuoteIfNeeded(flags.serial)}`
-          : undefined;
+  const selector = deviceSelectorFlag(req.flags);
   if (!selector) return undefined;
-  const hint = `Run: agent-device open <app> ${selector}, then retry this command.`;
+  const hint = `Run: agent-device open <app> --${selector.flag} ${shellQuoteIfNeeded(selector.value)}, then retry this command.`;
   return hint.length <= 350 ? hint : undefined;
 }
 
@@ -67,64 +74,69 @@ export function finalizeDaemonResponse(
   response: DaemonResponse,
   trackArtifact: TrackDownloadableArtifact,
 ): DaemonResponse {
-  const details = getDiagnosticsMeta();
-  if (!response.ok) {
-    emitDiagnostic({
-      level: 'error',
-      phase: 'request_failed',
-      data: {
-        code: response.error.code,
-        message: response.error.message,
-      },
-    });
-    const flushed = flushDiagnosticsToSessionFile({ force: true });
-    // ADR 0012 decision 6, BLOCKER 2 (second follow-up): every handler-RETURNED
-    // (as opposed to thrown) failure response is rebuilt here into a fresh
-    // AppError before re-normalizing — this used to copy `hint`/`diagnosticId`/
-    // `logPath` from the incoming `response.error` but NOT `retriable`/
-    // `supportedOn`, so a handler that set them at the correct top-level
-    // location (matching `DaemonError`'s wire contract) still lost them at
-    // this reconstruction, regardless of how correctly the handler itself
-    // built its response. Both are now carried through the same way, with the
-    // same defensive `details` fallback `hint` already used (some cause
-    // objects still carry them nested under `details` instead of top-level).
-    const code = toAppErrorCode(response.error.code);
-    const existingHint =
-      response.error.hint ??
-      (typeof response.error.details?.hint === 'string' ? response.error.details.hint : undefined);
-    const hint = sessionSelectorOpenHint(req, code, existingHint) ?? existingHint;
-    const normalizedError = normalizeError(
-      new AppError(code, response.error.message, {
-        ...(response.error.details ?? {}),
-        hint,
-        diagnosticId: response.error.diagnosticId,
-        logPath: response.error.logPath,
-        diagnosticsRecord: response.error.diagnosticsRecord,
-        retriable:
-          response.error.retriable ??
-          (typeof response.error.details?.retriable === 'boolean'
-            ? response.error.details.retriable
-            : undefined),
-        supportedOn:
-          response.error.supportedOn ??
-          (typeof response.error.details?.supportedOn === 'string'
-            ? response.error.details.supportedOn
-            : undefined),
-      }),
-      {
-        diagnosticId: details.diagnosticId,
-        logPath: flushed?.path,
-        diagnosticsRecord: flushed?.ref,
-      },
-    );
-    return { ok: false, error: normalizedError };
-  }
+  if (!response.ok) return finalizeFailureResponse(req, response);
   emitDiagnostic({ level: 'info', phase: 'request_success' });
   flushDiagnosticsToSessionFile();
   return {
     ok: true,
     data: registerDownloadableArtifacts(req, response.data, trackArtifact),
   };
+}
+
+function finalizeFailureResponse(
+  req: DaemonRequest,
+  response: DaemonFailureResponse,
+): DaemonResponse {
+  const details = getDiagnosticsMeta();
+  emitDiagnostic({
+    level: 'error',
+    phase: 'request_failed',
+    data: {
+      code: response.error.code,
+      message: response.error.message,
+    },
+  });
+  const flushed = flushDiagnosticsToSessionFile({ force: true });
+  // ADR 0012 decision 6, BLOCKER 2 (second follow-up): every handler-RETURNED
+  // (as opposed to thrown) failure response is rebuilt here into a fresh
+  // AppError before re-normalizing — this used to copy `hint`/`diagnosticId`/
+  // `logPath` from the incoming `response.error` but NOT `retriable`/
+  // `supportedOn`, so a handler that set them at the correct top-level
+  // location (matching `DaemonError`'s wire contract) still lost them at
+  // this reconstruction, regardless of how correctly the handler itself
+  // built its response. Both are now carried through the same way, with the
+  // same defensive `details` fallback `hint` already used (some cause
+  // objects still carry them nested under `details` instead of top-level).
+  const code = toAppErrorCode(response.error.code);
+  const existingHint =
+    response.error.hint ??
+    (typeof response.error.details?.hint === 'string' ? response.error.details.hint : undefined);
+  const hint = sessionSelectorOpenHint(req, code, existingHint) ?? existingHint;
+  const normalizedError = normalizeError(
+    new AppError(code, response.error.message, {
+      ...(response.error.details ?? {}),
+      hint,
+      diagnosticId: response.error.diagnosticId,
+      logPath: response.error.logPath,
+      diagnosticsRecord: response.error.diagnosticsRecord,
+      retriable:
+        response.error.retriable ??
+        (typeof response.error.details?.retriable === 'boolean'
+          ? response.error.details.retriable
+          : undefined),
+      supportedOn:
+        response.error.supportedOn ??
+        (typeof response.error.details?.supportedOn === 'string'
+          ? response.error.details.supportedOn
+          : undefined),
+    }),
+    {
+      diagnosticId: details.diagnosticId,
+      logPath: flushed?.path,
+      diagnosticsRecord: flushed?.ref,
+    },
+  );
+  return { ok: false, error: normalizedError };
 }
 
 function registerDownloadableArtifacts(
