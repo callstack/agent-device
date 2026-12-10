@@ -112,6 +112,57 @@ test('finalizeDaemonResponse preserves a producer-set no-session hint', () => {
   }
 });
 
+test('finalizeDaemonResponse preserves an empty producer-set no-session hint', () => {
+  const req: DaemonRequest = {
+    token: 'token',
+    session: 'default',
+    command: 'press',
+    positionals: ['209', '514'],
+    flags: { device: 'PageBot-B' },
+  };
+  const response: DaemonResponse = {
+    ok: false,
+    error: {
+      code: 'SESSION_NOT_FOUND',
+      message: 'No active session.',
+      hint: '',
+    },
+  };
+
+  const finalized = finalizeDaemonResponse(req, response, () => 'artifact-id');
+
+  expect(finalized.ok).toBe(false);
+  if (!finalized.ok) {
+    expect(finalized.error.hint).toBe('');
+  }
+});
+
+test('finalizeDaemonResponse keeps every identity selector in the no-session hint', () => {
+  const req: DaemonRequest = {
+    token: 'token',
+    session: 'default',
+    command: 'press',
+    positionals: ['209', '514'],
+    flags: { device: 'PageBot-B', udid: 'SIM-001' },
+  };
+  const response: DaemonResponse = {
+    ok: false,
+    error: {
+      code: 'SESSION_NOT_FOUND',
+      message: 'No active session.',
+    },
+  };
+
+  const finalized = finalizeDaemonResponse(req, response, () => 'artifact-id');
+
+  expect(finalized.ok).toBe(false);
+  if (!finalized.ok) {
+    expect(finalized.error.hint).toContain(
+      'agent-device open <app> --device PageBot-B --udid SIM-001',
+    );
+  }
+});
+
 test('finalizeDaemonResponse keeps the default no-session hint without a device selector', () => {
   const req: DaemonRequest = {
     token: 'token',

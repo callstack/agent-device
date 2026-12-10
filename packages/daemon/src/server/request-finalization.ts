@@ -37,16 +37,17 @@ type PendingArtifact = DaemonArtifact & {
 
 type DaemonFailureResponse = Extract<DaemonResponse, { ok: false }>;
 
-/** The first identity selector the request carries, in the order the CLI accepts them. */
-function deviceSelectorFlag(
+/** Every identity selector the request carries, in the order the CLI accepts them. */
+function deviceSelectorFlags(
   flags: CommandFlags | undefined,
-): { flag: 'device' | 'udid' | 'serial'; value: string } | undefined {
-  if (!flags) return undefined;
+): Array<{ flag: 'device' | 'udid' | 'serial'; value: string }> {
+  if (!flags) return [];
+  const selectors: Array<{ flag: 'device' | 'udid' | 'serial'; value: string }> = [];
   for (const flag of ['device', 'udid', 'serial'] as const) {
     const value = flags[flag];
-    if (typeof value === 'string' && value.trim().length > 0) return { flag, value };
+    if (typeof value === 'string' && value.trim().length > 0) selectors.push({ flag, value });
   }
-  return undefined;
+  return selectors;
 }
 
 /**
@@ -62,10 +63,15 @@ function sessionSelectorOpenHint(
   if (code !== 'SESSION_NOT_FOUND') return undefined;
   if (namesSessionExplicitly(req)) return undefined;
   if (!hasExplicitDeviceSelector(req.flags)) return undefined;
-  if (existingHint && existingHint !== defaultHintForCode('SESSION_NOT_FOUND')) return undefined;
-  const selector = deviceSelectorFlag(req.flags);
-  if (!selector) return undefined;
-  const hint = `Run: agent-device open <app> --${selector.flag} ${shellQuoteIfNeeded(selector.value)}, then retry this command.`;
+  if (existingHint !== undefined && existingHint !== defaultHintForCode('SESSION_NOT_FOUND')) {
+    return undefined;
+  }
+  const selectors = deviceSelectorFlags(req.flags);
+  if (selectors.length === 0) return undefined;
+  const selectorText = selectors
+    .map(({ flag, value }) => `--${flag} ${shellQuoteIfNeeded(value)}`)
+    .join(' ');
+  const hint = `Run: agent-device open <app> ${selectorText}, then retry this command.`;
   return hint.length <= 350 ? hint : undefined;
 }
 
