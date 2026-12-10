@@ -972,6 +972,8 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
+| `macos-app-backend-mismatch` | The caller's `AGENT_DEVICE_MACOS_APP_BACKEND` names another backend than the running daemon uses; stop the daemon and rerun. |
+| `macos-app-backend-invalid` | The caller's or the daemon's `AGENT_DEVICE_MACOS_APP_BACKEND` names no known backend. |
 | `session_app_required` | A per-app setting was requested, but the session binds no app and the request names none. |
 | `session_or_device_selector_required` | The request has neither an active session nor a device selector. |
 | `named_session_not_found` | The request names a session that this daemon does not hold. |

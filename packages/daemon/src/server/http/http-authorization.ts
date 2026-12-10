@@ -67,11 +67,13 @@ function restrictRemoteHttpRequest(
   }
   if (!authHookConfigured && networkAccessMarker === undefined) return request;
   // A developer dir is a host path whose tools the daemon would run, and a credential fingerprint
-  // would let a remote caller probe the daemon's credentials. A daemon with an auth hook serves
-  // remote callers and runs on its operator's credentials, so it treats every caller as remote.
+  // would let a remote caller probe the daemon's credentials. A remote caller's macOS app backend
+  // describes its own shell, not this host. A daemon with an auth hook serves remote callers and
+  // runs on its operator's credentials, so it treats every caller as remote.
   const {
     developerDir: _developerDir,
     providerCredentialFingerprint: _providerCredentialFingerprint,
+    macOsAppBackend: _macOsAppBackend,
     ...meta
   } = request.meta ?? {};
   return restrictRemoteHostInputs({

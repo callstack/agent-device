@@ -163,7 +163,7 @@ Exact behavior: `agent-device help daemon`.
 - On Windows, `daemon stop` force-terminates the daemon at once (`mode: "forced"`, `cleanupConfidence: "unknown"`) rather than waiting for an in-process teardown.
 - On macOS, `daemon stop` can refuse a daemon that an older build started, with `details.terminationReason: identity-unverified`. Stop it with the build that started it, or send `SIGTERM` to its recorded PID. Do not run an older and a newer build on one macOS host: device claims and runner leases are shared by the host.
 - `daemon stop` refuses a daemon that a host process embeds (`daemon-owner-embedded`). Close it in that process with the handle from `startAgentDevice()`. For the other refusals, see [Daemon lifecycle](/docs/client-api#daemon-lifecycle).
-- `daemon status` reads the daemon's record without contacting it, including each registered provider and why a plugin failed to register. See [provider plugins](/docs/plugins).
+- `daemon status` reads the daemon's record without contacting it, including each registered provider and why a plugin failed to register. See [provider plugins](/docs/plugins). On a Mac it also shows the macOS app backend the daemon uses (`macOsAppBackend` in `--json`).
 - A `--state-dir` or `AGENT_DEVICE_STATE_DIR` must be a private directory of your own account. agent-device refuses one that another account owns or can write. See [Supported environment variables](/docs/configuration#supported-environment-variables).
 
 Open apps and links:
@@ -795,6 +795,8 @@ Set `AGENT_DEVICE_MACOS_APP_BACKEND=native` to run macOS app sessions without XC
 - `click --button secondary` fails with `context-menu-not-observed` when no menu opened. Take a snapshot and retry on another element.
 - `record`, `prepare`, `back`, `longpress`, `--hold-ms`, `--double-tap`, and gestures fail with `unsupported-device-backend`. Use the default XCTest backend for those.
 - Copies of one app need distinct bundle ids. Use one agent-device version per claims directory.
+
+The daemon reads `AGENT_DEVICE_MACOS_APP_BACKEND` when it starts. When your shell sets it to another backend than the running local daemon uses, a command that reaches the Mac fails with `macos-app-backend-mismatch` before it acts on the Mac (`details.dispatched: no`). Stop that daemon with `agent-device daemon stop --state-dir <path>`, then rerun; close a daemon that a host process embeds with the handle from `startAgentDevice()` instead. A shell that leaves the variable unset or blank uses the daemon's backend. Other platforms and remote daemons are not compared.
 
 ```bash
 # One app, full interaction

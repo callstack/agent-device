@@ -375,15 +375,15 @@ test('lease.allocate forwards retainOnClose to the handler as lease meta', async
   }
 });
 
-test('only local command RPC keeps the client developer dir', async (t) => {
+test('only local command RPC keeps the client developer dir and macOS app backend', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
   const root = mkdtempForTestSync('agent-device-http-developer-dir-');
   const params = {
     command: 'devices',
     positionals: [],
-    meta: { developerDir: '/Applications/Xcode.app/Contents/Developer' },
+    meta: { developerDir: '/Applications/Xcode.app/Contents/Developer', macOsAppBackend: 'native' },
   };
-  const developerDirSeenBy = async (env: NodeJS.ProcessEnv): Promise<unknown> => {
+  const hostMetaSeenBy = async (env: NodeJS.ProcessEnv): Promise<unknown> => {
     const received: DaemonRequest[] = [];
     const server = await createDaemonHttpServer({
       env,
@@ -396,21 +396,19 @@ test('only local command RPC keeps the client developer dir', async (t) => {
     try {
       const response = await postCommandRpc(await listenOnLoopback(server), params);
       assert.equal(response.status, 200);
-      return received[0]?.meta?.developerDir;
+      const meta = received[0]?.meta;
+      return { developerDir: meta?.developerDir, macOsAppBackend: meta?.macOsAppBackend };
     } finally {
       await closeLoopbackServer(server);
     }
   };
 
   try {
-    assert.equal(
-      await developerDirSeenBy(localHttpEnvironment()),
-      '/Applications/Xcode.app/Contents/Developer',
-    );
-    assert.equal(
-      await developerDirSeenBy(remoteHttpEnvironment(writeAllowingAuthHook(root))),
-      undefined,
-    );
+    assert.deepEqual(await hostMetaSeenBy(localHttpEnvironment()), params.meta);
+    assert.deepEqual(await hostMetaSeenBy(remoteHttpEnvironment(writeAllowingAuthHook(root))), {
+      developerDir: undefined,
+      macOsAppBackend: undefined,
+    });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

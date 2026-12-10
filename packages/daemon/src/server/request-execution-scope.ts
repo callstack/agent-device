@@ -32,7 +32,9 @@ import {
 } from '../sessions/session-routing.ts';
 import { deriveWebSessionIdentity } from '../core/session-tenant-scope.ts';
 import {
+  assertMacOsAppBackendMatches,
   assertRequestLeaseAdmissionPreflight,
+  readRequestedMacOsAppBackend,
   scopeRequestSession,
 } from '../sessions/request-admission.ts';
 import { isBoundedCompositeRequest } from '../core/lease-context.ts';
@@ -583,6 +585,7 @@ function createRequestDeviceAccess(params: {
   runtimeBindings: RequestRuntimeBindings;
 } {
   const { deviceRuntimeGateway, platformRequestScope, daemonPolicy } = params;
+  const requestedMacOsAppBackend = readRequestedMacOsAppBackend(params.req);
   const claimPolicy = resolveCommandDeviceClaimPolicy(params.command);
   const claimAdmission = createDeviceClaimAdmission({
     policy: claimPolicy,
@@ -612,12 +615,21 @@ function createRequestDeviceAccess(params: {
       dispatchLedger: params.dispatchLedger,
       admitDeviceClaim: claimAdmission.admit,
       admitDevice:
-        params.admitDevicePin || daemonPolicy || claimPolicy === 'require-owner'
+        params.admitDevicePin ||
+        daemonPolicy ||
+        requestedMacOsAppBackend !== undefined ||
+        claimPolicy === 'require-owner'
           ? (device) => {
               params.admitDevicePin?.(device);
               if (daemonPolicy) {
                 assertDaemonPolicyAdmitsDevice(daemonPolicy, device);
               }
+              assertMacOsAppBackendMatches({
+                requested: requestedMacOsAppBackend,
+                device,
+                env: params.env,
+                stateDir: params.stateDir,
+              });
               if (claimPolicy === 'require-owner' && !params.sessionStore.get(params.sessionName)) {
                 const refusal = findSessionDeviceConflict({
                   req: params.req,

@@ -2,6 +2,7 @@ import {
   readPluginInventory,
   type PluginInventoryEntry,
 } from '@agent-device/contracts/plugin-inventory';
+import { isMacOsAppBackend, type MacOsAppBackend } from '@agent-device/contracts/session';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import type { DaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import {
@@ -32,7 +33,13 @@ export const daemonCommand: ClientCommandHandler = async ({ positionals, flags, 
   });
   if (subcommand === 'status') {
     const status = readDaemonStatus(paths);
-    const shown = { ...status, plugins: readPluginInventory(status.plugins) };
+    const shown = {
+      ...status,
+      macOsAppBackend: isMacOsAppBackend(status.macOsAppBackend)
+        ? status.macOsAppBackend
+        : undefined,
+      plugins: readPluginInventory(status.plugins),
+    };
     await writeCommandOutput(flags, shown, () => renderDaemonStatus(shown));
     return true;
   }
@@ -109,7 +116,10 @@ function renderDaemonStop(
 }
 
 function renderDaemonStatus(
-  status: Omit<DaemonStatus, 'plugins'> & { plugins: readonly PluginInventoryEntry[] },
+  status: Omit<DaemonStatus, 'plugins' | 'macOsAppBackend'> & {
+    macOsAppBackend: MacOsAppBackend | undefined;
+    plugins: readonly PluginInventoryEntry[];
+  },
 ): string {
   if (isUnusableRecord(status)) {
     return `The daemon record for ${status.stateDir} is ${status.state === 'invalid' ? 'not a valid record' : 'unreadable'}, so whether a daemon runs there is unknown.`;
@@ -126,6 +136,7 @@ function renderDaemonStatus(
         : null,
     status.version,
     status.transport,
+    status.macOsAppBackend ? `macOS app backend ${status.macOsAppBackend}` : null,
   ].filter(Boolean);
   return [
     `Daemon running (${details.join(', ')}) for ${status.stateDir}.`,
