@@ -123,6 +123,7 @@ export default defineConfig({
             'docs/error-reasons',
             'docs/security-trust',
             'docs/known-limitations',
+            'docs/migrating-to-0-22',
             'docs/migrating-gestures',
           ],
         },

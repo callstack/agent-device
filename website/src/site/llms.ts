@@ -26,6 +26,7 @@ export const llmsSmallExclude = [
   'client-api',
   'error-reasons',
   'migrating-gestures',
+  'migrating-to-0-22',
 ];
 const excludedTitles = llmsSmallExclude.map(docTitle);
 
