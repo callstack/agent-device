@@ -14,6 +14,7 @@ import {
   type ReplayTestRuntimeDependencies,
 } from './session-test-types.ts';
 
+const NODE_MAX_TIMER_DELAY_MS = 2_147_483_647;
 const REPLAY_TIMEOUT_CLEANUP_GRACE_MS = 2_000;
 const REPLAY_TEST_TIMEOUT_HINT =
   'Replay test timeouts are cooperative; the active command may take a short grace period to stop.';
@@ -67,7 +68,7 @@ export async function runReplayTestAttempt(
     bindAttemptCancellation,
   } = params;
   const artifactPaths = new Set<string>();
-  let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+  let clearAttemptTimer: (() => void) | undefined;
   let timedOut = false;
   let outcome: ReplayTestAttemptOutcome | undefined;
   const attemptStartedAt = Date.now();
@@ -82,9 +83,14 @@ export async function runReplayTestAttempt(
     target,
   });
   const appendTimingEvent = createAttemptTraceAppender(tracePath, emitDiagnostic);
+  const timeout =
+    timeoutMs === undefined
+      ? undefined
+      : { durationMs: timeoutMs, deadlineAtMs: Date.now() + timeoutMs };
   const cancellation = bindAttemptCancellation({
     attemptId: requestId,
     parentAttemptId: parentRequestId,
+    deadlineAtMs: timeout?.deadlineAtMs,
   });
   async function replay(): Promise<ReplayTestAttemptOutcome> {
     return await runReplay({
@@ -108,19 +114,18 @@ export async function runReplayTestAttempt(
     });
 
   try {
-    outcome =
-      typeof timeoutMs === 'number'
-        ? await Promise.race([
-            replayPromise,
-            new Promise<ReplayTestAttemptOutcome>((resolve) => {
-              timeoutHandle = setTimeout(() => {
-                timedOut = true;
-                cancellation.cancel();
-                resolve(createReplayTestTimeoutOutcome(timeoutMs, [...artifactPaths]));
-              }, timeoutMs);
-            }),
-          ])
-        : await replayPromise;
+    outcome = timeout
+      ? await Promise.race([
+          replayPromise,
+          new Promise<ReplayTestAttemptOutcome>((resolve) => {
+            clearAttemptTimer = scheduleAttemptDeadline(timeout.deadlineAtMs, () => {
+              timedOut = true;
+              cancellation.cancel();
+              resolve(createReplayTestTimeoutOutcome(timeout.durationMs, [...artifactPaths]));
+            });
+          }),
+        ])
+      : await replayPromise;
     appendTimingEvent({
       type: 'replay_test_attempt_stop',
       ts: new Date().toISOString(),
@@ -131,7 +136,7 @@ export async function runReplayTestAttempt(
       errorCode: outcome.status === 'passed' ? undefined : outcome.error.code,
     });
   } finally {
-    if (timeoutHandle) clearTimeout(timeoutHandle);
+    clearAttemptTimer?.();
     if (timedOut) {
       const settled = await waitForReplayAfterTimeout(replayPromise);
       if (!settled) {
@@ -211,6 +216,20 @@ export async function runReplayTestAttempt(
       error: { code: 'COMMAND_FAILED', message: 'Unknown replay test failure' },
     })
   );
+}
+
+function scheduleAttemptDeadline(deadlineAtMs: number, onDeadline: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function arm(): void {
+    const remainingMs = deadlineAtMs - Date.now();
+    if (remainingMs <= 0) {
+      onDeadline();
+      return;
+    }
+    timer = setTimeout(arm, Math.min(remainingMs, NODE_MAX_TIMER_DELAY_MS));
+  }
+  arm();
+  return () => clearTimeout(timer);
 }
 
 /**

@@ -1537,6 +1537,7 @@ agent-device replay ./session.ad --keep-session   # Suppress its terminal close 
 
 - `replay` reads script paths on the calling machine, so the same command works with a local or remote daemon.
 - `test` runs a serial suite and streams `pass`/`fail`/`skip` on stderr (`--verbose` prints every result). `--platform` filters by each script's `context platform=...` header, `--timeout` and `--retries` (max `3`) apply per attempt, and artifacts default to `.agent-device/test-artifacts`.
+- Commands in a test attempt share its deadline. If the parent request has an earlier deadline, that deadline applies.
 - A failing step returns a `REPLAY_DIVERGENCE` report with the `--from` step and `--plan-digest` to resume from. See [Resume a failed replay](/docs/replay-e2e#resume-a-failed-replay).
 
 See [Replay and E2E testing](/docs/replay-e2e) for recording and CI workflow details, and [Run Maestro flows](/docs/run-maestro-flows) for Maestro YAML.

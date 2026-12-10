@@ -1,5 +1,9 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { withRequestDeadline } from '@agent-device/host-kit/request';
+import {
+  clearRequestAbortRegistration,
+  registerRequestAbort,
+  withRequestDeadline,
+} from '@agent-device/host-kit/request';
 import type { ApplicationLifecycleExecution } from '@agent-device/contracts/application-lifecycle-runtime';
 import { applicationLifecycleExecutionFromRequest } from './application-lifecycle-execution.ts';
 
@@ -32,6 +36,27 @@ test('an enforced request deadline is the deadline', async () => {
   });
   expect(execution?.requestDeadlineAtMs).toBe(NOW_MS + 20_000);
 });
+
+test.each([2_000, 8_000])(
+  'a nested open uses the earlier of its attempt and live parent deadline (%i ms)',
+  async (parentMs) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW_MS);
+    await withRequestDeadline('suite', parentMs, async () => {
+      const attempt = registerRequestAbort('attempt', 'suite', {
+        resultDeadlineMs: NOW_MS + 5_000,
+      });
+      try {
+        expect(openExecution('attempt').requestDeadlineAtMs).toBe(
+          NOW_MS + Math.min(5_000, parentMs),
+        );
+        return { ok: true, data: {} };
+      } finally {
+        clearRequestAbortRegistration(attempt);
+      }
+    });
+  },
+);
 
 test('a request no transport admitted has no deadline', () => {
   expect(openExecution(undefined).requestDeadlineAtMs).toBeUndefined();
