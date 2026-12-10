@@ -378,6 +378,22 @@ export function resolveDaemonStartupHint(
   return `Daemon startup did not establish a reachable owner. ${artifacts ? `State was retained at ${artifacts}. ` : ''}Read daemon.log in the state directory. Before upgrading, stop all older clients and daemons with their original CLI and prevent them from returning to this state directory. Unverified lock state requires confirming every user stopped before manual recovery; deleting metadata alone is not a safe reset.`;
 }
 
+/**
+ * A legacy agent-device release wrote `daemon.lock` as a regular JSON file, not as this build's
+ * lock directory. The refusal is correct: this build cannot prove ownership of a file lock it
+ * did not write. The generic startup hint is not actionable for that state, so name the file and
+ * the recovery ADR 0030 defines: stop every user first, then remove the lock and reclaim guard.
+ */
+export function legacyDaemonLockHint(
+  paths: Pick<DaemonPaths, 'baseDir' | 'lockPath'>,
+  inspection?: ProcessLockReading,
+): string | undefined {
+  if (inspection?.state !== 'unproven' || inspection.reason !== 'non-directory') return undefined;
+  const stateDir = shellQuoteIfNeeded(paths.baseDir);
+  const lockPath = shellQuoteIfNeeded(paths.lockPath);
+  return `${lockPath} is a legacy lock file, not a lock directory. This build will not reclaim it. Stop every older client and daemon that uses ${stateDir} with its original CLI, confirm they exited, then remove ${lockPath} and any daemon.reclaim.lock beside it. Keep daemon.json, logs, and repair evidence, then retry.`;
+}
+
 export function daemonRegistrationUnprovenError(
   paths: DaemonPaths,
   inspection?: ProcessLockReading,
@@ -386,7 +402,9 @@ export function daemonRegistrationUnprovenError(
     reason: DAEMON_UNAVAILABLE_REASONS.registrationUnproven.reason,
     inspection,
     stateDir: paths.baseDir,
-    hint: resolveDaemonStartupHint(getDaemonMetadataState(paths), paths),
+    hint:
+      legacyDaemonLockHint(paths, inspection) ??
+      resolveDaemonStartupHint(getDaemonMetadataState(paths), paths),
   });
 }
 

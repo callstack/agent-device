@@ -119,12 +119,34 @@ test('unproven ownership is refused before nullable or required record lookup', 
   const [stateDir] = scratchStateDir();
   const paths = resolveDaemonPaths(stateDir);
   fs.writeFileSync(paths.lockPath, 'not a lock directory');
-  const unproven = (error: unknown) =>
-    error instanceof AppError &&
-    error.details?.reason === 'daemon_registration_unproven' &&
-    error.details?.stateDir === stateDir;
+  const unproven = (error: unknown) => {
+    if (!(error instanceof AppError)) return false;
+    assert.equal(error.details?.reason, 'daemon_registration_unproven');
+    assert.equal(error.details?.stateDir, stateDir);
+    const inspection = error.details?.inspection as { reason?: string } | undefined;
+    assert.equal(inspection?.reason, 'non-directory');
+    const hint = String(error.details?.hint ?? '');
+    assert.match(hint, /legacy lock file/);
+    assert.ok(hint.includes(path.basename(paths.lockPath)));
+    assert.ok(hint.includes('daemon.reclaim.lock'));
+    return true;
+  };
   await assert.rejects(readRegisteredDaemon(paths), unproven);
   await assert.rejects(readRegisteredDaemon(paths, { required: true }), unproven);
+  assert.equal(fs.readFileSync(paths.lockPath, 'utf8'), 'not a lock directory');
+});
+
+test('an unproven lock directory without an owner keeps the generic startup hint', async () => {
+  const [stateDir] = scratchStateDir();
+  const paths = resolveDaemonPaths(stateDir);
+  fs.mkdirSync(paths.lockPath);
+  await assert.rejects(readRegisteredDaemon(paths), (error: unknown) => {
+    if (!(error instanceof AppError)) return false;
+    assert.equal(error.details?.reason, 'daemon_registration_unproven');
+    const hint = String(error.details?.hint ?? '');
+    assert.doesNotMatch(hint, /legacy lock file/);
+    return true;
+  });
 });
 
 test('present invalid or unreadable metadata never admits a new daemon', async () => {
