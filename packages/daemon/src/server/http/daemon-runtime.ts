@@ -76,7 +76,6 @@ import {
 import { emitDiagnostic, type ResourceDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { DaemonCodeIdentity } from '@agent-device/host-kit/code-identity';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
-import { describeMacOsAppBackend, type MacOsAppBackend } from '@agent-device/contracts/session';
 import {
   readCurrentOwnerIdentity,
   reapOwnedProcessRecordsAtStartup,
@@ -86,6 +85,7 @@ import { isEnvTruthy } from '@agent-device/host-kit/retry';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import {
   parseIntegerEnv,
+  publishedMacOsAppBackend,
   readVersion,
   resolveRunningDaemonCodeIdentity,
 } from './server-lifecycle.ts';
@@ -98,15 +98,6 @@ import type { DaemonStartupProgress } from '@agent-device/daemon-contracts/daemo
 import { retainPngWorker } from '@agent-device/capture-kit/png-worker-client';
 import { openWebSessionNames } from '../../sessions/web-session-names.ts';
 import { createAppLogAdmissionLedger } from '../../resources/app-log-admission-ledger.ts';
-
-/**
- * The macOS app backend `daemon status` shows. Only a macOS host has one, and an invalid value is
- * left out: it fails only macOS sessions (ADR 0031), never daemon startup.
- */
-function publishedMacOsAppBackend(env: HostEnvironment['env']): MacOsAppBackend | undefined {
-  if (process.platform !== 'darwin') return undefined;
-  return describeMacOsAppBackend((name) => env[name]);
-}
 
 const DAEMON_REGISTRATION_REASONS = {
   // Another daemon holds this state directory, or its registration could not be proven free, so
@@ -552,7 +543,7 @@ async function startDaemonRuntimeOnHost(
       codeOrigin: codeIdentity.origin,
       codeSignature: codeIdentity.codeSignature,
       policyDigest: daemonPolicy?.digest,
-      macOsAppBackend: publishedMacOsAppBackend(host.env),
+      macOsAppBackend: publishedMacOsAppBackend(host.env, process.platform),
       capabilities: DAEMON_CAPABILITIES,
       plugins: deps.pluginInventory,
       ownership,

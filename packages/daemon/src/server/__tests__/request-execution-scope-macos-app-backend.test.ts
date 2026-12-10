@@ -32,7 +32,7 @@ const ANDROID: DeviceInfo = {
 
 async function inspect(params: {
   daemonBackend: string | undefined;
-  requestedBackend: string | undefined;
+  requestedBackend: unknown;
   device: DeviceInfo;
 }): Promise<{ reachedGateway: boolean; error?: unknown }> {
   let reachedGateway = false;
@@ -59,7 +59,7 @@ async function inspect(params: {
       command: 'open',
       positionals: [],
       flags: {},
-      meta: { macOsAppBackend: params.requestedBackend },
+      meta: { macOsAppBackend: params.requestedBackend as string | undefined },
     },
     sessionStore,
     leaseRegistry: new LeaseRegistry(),
@@ -108,15 +108,15 @@ test.for([
   },
 );
 
-test('a caller that names no backend uses the daemon one', async () => {
-  const outcome = await inspect({
-    daemonBackend: 'native',
-    requestedBackend: undefined,
-    device: MAC,
-  });
+// An SDK or raw JSON-RPC caller can send any JSON value; only a non-blank string names a backend.
+test.for([undefined, '', '  ', null, 5, true])(
+  'a caller sending macOsAppBackend %j names no backend and uses the daemon one',
+  async (requestedBackend) => {
+    const outcome = await inspect({ daemonBackend: 'native', requestedBackend, device: MAC });
 
-  expect(outcome).toEqual({ reachedGateway: true });
-});
+    expect(outcome).toEqual({ reachedGateway: true });
+  },
+);
 
 test('a differing or invalid backend never fails another platform', async () => {
   for (const requestedBackend of ['native', 'sideways']) {

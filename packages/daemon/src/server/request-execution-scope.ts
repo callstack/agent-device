@@ -1,8 +1,6 @@
 import { restrictRemoteHostInputs } from './remote-host-input-policy.ts';
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
-import { isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
-import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
-import { readMacOsAppBackend } from '@agent-device/contracts/session';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
   resolveSessionRequestLog,
   resolveSessionRunnerLogPath,
@@ -20,7 +18,7 @@ import {
   getDiagnosticsMeta,
   updateDiagnosticsScope,
 } from '@agent-device/host-kit/diagnostics';
-import { AppError, normalizeError, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import {
   type DaemonCommandContext,
   contextFromFlags as contextFromFlagsWithLog,
@@ -34,7 +32,9 @@ import {
 } from '../sessions/session-routing.ts';
 import { deriveWebSessionIdentity } from '../core/session-tenant-scope.ts';
 import {
+  assertMacOsAppBackendMatches,
   assertRequestLeaseAdmissionPreflight,
+  readRequestedMacOsAppBackend,
   scopeRequestSession,
 } from '../sessions/request-admission.ts';
 import { isBoundedCompositeRequest } from '../core/lease-context.ts';
@@ -564,41 +564,6 @@ export async function createRequestExecutionScope(params: {
   }
 }
 
-const MACOS_APP_BACKEND_ADMISSION_REASONS = {
-  // The caller's `AGENT_DEVICE_MACOS_APP_BACKEND` names another backend than the running daemon
-  // uses; stop the daemon and rerun.
-  mismatch: { reason: 'macos-app-backend-mismatch' },
-} as const satisfies ReasonTable<'request admission'>;
-
-/**
- * ADR 0031: the daemon reads `AGENT_DEVICE_MACOS_APP_BACKEND` from its own environment. A caller
- * whose shell names another backend must not have its macOS request run on the daemon's. Only a
- * macOS device reads either value, so a bad value or a difference never fails another platform. A
- * caller that sets none takes the daemon's backend.
- */
-function assertMacOsAppBackendMatches(params: {
-  requested: string | undefined;
-  device: DeviceInfo;
-  env: EnvMap;
-  stateDir: string;
-}): void {
-  const { requested, device, env } = params;
-  if (requested === undefined || !isMacOs(device)) return;
-  const requestedBackend = readMacOsAppBackend(() => requested);
-  const daemonBackend = readMacOsAppBackend((name) => env[name]);
-  if (requestedBackend === daemonBackend) return;
-  throw new AppError(
-    'INVALID_ARGS',
-    `The running daemon uses the ${daemonBackend} macOS app backend, but AGENT_DEVICE_MACOS_APP_BACKEND in this shell is ${requestedBackend}.`,
-    {
-      reason: MACOS_APP_BACKEND_ADMISSION_REASONS.mismatch.reason,
-      requestedBackend,
-      daemonBackend,
-      hint: `Stop it with agent-device daemon stop --state-dir ${shellQuoteIfNeeded(params.stateDir)}, then rerun the command so a new daemon starts with this shell's environment.`,
-    },
-  );
-}
-
 function createRequestDeviceAccess(params: {
   env: EnvMap;
   req: DaemonRequest;
@@ -620,7 +585,7 @@ function createRequestDeviceAccess(params: {
   runtimeBindings: RequestRuntimeBindings;
 } {
   const { deviceRuntimeGateway, platformRequestScope, daemonPolicy } = params;
-  const requestedMacOsAppBackend = params.req.meta?.macOsAppBackend;
+  const requestedMacOsAppBackend = readRequestedMacOsAppBackend(params.req);
   const claimPolicy = resolveCommandDeviceClaimPolicy(params.command);
   const claimAdmission = createDeviceClaimAdmission({
     policy: claimPolicy,

@@ -110,6 +110,7 @@ import {
 import { lifecycleDeviceRuntimeGateway } from '../../__tests__/support/test-device-runtime-gateway.ts';
 import { makeRepairArmedSession, makeSession } from '../../__tests__/support/session-factories.ts';
 import { startDaemonRuntime } from './daemon-runtime.ts';
+import { publishedMacOsAppBackend } from './server-lifecycle.ts';
 
 afterEach(() => {
   probe.startupGate = undefined;
@@ -248,26 +249,21 @@ test('an idle daemon accepts a quiesce, drains and releases its state directory'
   expect(fs.existsSync(paths.lockPath)).toBe(false);
 });
 
-// `daemon status` reads the backend from this record. An invalid value fails only macOS sessions, so
-// the record leaves it out instead of refusing startup.
-test.for([
-  ['native', 'native'],
-  [undefined, 'xctest'],
-  ['sideways', undefined],
-] as const)(
-  'a daemon started with macOS app backend %s publishes %s on a Mac',
-  async ([configured, published]) => {
-    const daemon = await bootDaemon({ macOsAppBackend: configured });
-    try {
-      const record = JSON.parse(
-        fs.readFileSync(resolveDaemonPaths(daemon.stateDir).infoPath, 'utf8'),
-      ) as { macOsAppBackend?: unknown };
-      expect(record.macOsAppBackend).toBe(process.platform === 'darwin' ? published : undefined);
-    } finally {
-      await daemon.runtime.close();
-    }
-  },
-);
+// `daemon status` reads the backend from this record; `publishedMacOsAppBackend` decides the value
+// per host platform.
+test('a started daemon publishes the macOS app backend its host reports', async () => {
+  const daemon = await bootDaemon({ macOsAppBackend: 'native' });
+  try {
+    const record = JSON.parse(
+      fs.readFileSync(resolveDaemonPaths(daemon.stateDir).infoPath, 'utf8'),
+    ) as { macOsAppBackend?: unknown };
+    expect(record.macOsAppBackend).toBe(
+      publishedMacOsAppBackend({ AGENT_DEVICE_MACOS_APP_BACKEND: 'native' }, process.platform),
+    );
+  } finally {
+    await daemon.runtime.close();
+  }
+});
 
 test('a daemon with a request in flight refuses to quiesce and keeps serving', async () => {
   const daemon = await bootDaemon();

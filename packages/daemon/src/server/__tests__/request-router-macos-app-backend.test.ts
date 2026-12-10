@@ -29,16 +29,20 @@ function macOsRouter(daemonBackend: string) {
     deviceRuntimeGateway: runtime.gateway,
     trackDownloadableArtifact: () => 'artifact-id',
   });
-  const snapshot = async (macOsAppBackend: string | undefined) =>
+  const send = async (command: string, macOsAppBackend: string | undefined) =>
     await handler({
       token: 'test-token',
       session: 'default',
-      command: 'snapshot',
+      command,
       positionals: [],
       flags: {},
-      meta: { requestId: `req-snapshot-${macOsAppBackend ?? 'unset'}`, macOsAppBackend },
+      meta: { requestId: `req-${command}-${macOsAppBackend ?? 'unset'}`, macOsAppBackend },
     });
-  return { runtime, sessionStore, snapshot };
+  const snapshot = async (macOsAppBackend: string | undefined) =>
+    await send('snapshot', macOsAppBackend);
+  const capabilities = async (macOsAppBackend: string | undefined) =>
+    await send('capabilities', macOsAppBackend);
+  return { runtime, sessionStore, snapshot, capabilities };
 }
 
 test('a snapshot from a shell naming another macOS app backend never reaches the Mac', async () => {
@@ -71,4 +75,20 @@ test('a snapshot from a shell naming the daemon backend, or none, runs', async (
   expect(await snapshot('native')).toMatchObject({ ok: true });
   expect(await snapshot(undefined)).toMatchObject({ ok: true });
   expect(runtime.captureSnapshot).toHaveBeenCalledTimes(2);
+});
+
+// `capabilities` treats runtime facts as advisory, but a device the request may not use is a
+// refusal, not a device with no commands.
+test('capabilities from a shell naming another macOS app backend is refused', async () => {
+  const { runtime, capabilities } = macOsRouter('');
+
+  expect(await capabilities('native')).toMatchObject({
+    ok: false,
+    error: { code: 'INVALID_ARGS', details: { reason: 'macos-app-backend-mismatch' } },
+  });
+  expect(runtime.binds).toEqual([]);
+  expect(await capabilities('xctest')).toMatchObject({
+    ok: true,
+    data: { availableCommands: expect.arrayContaining(['snapshot']) },
+  });
 });

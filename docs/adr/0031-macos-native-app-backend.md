@@ -14,8 +14,9 @@ Electron, Catalyst, and wheel delivery with window fields remain unmeasured.
    Other Apple devices never read it.
    Unknown values fail macOS sessions with `INVALID_ARGS`, without silent fallback.
    A local client sends the value from its own shell in `meta.macOsAppBackend`.
-   If the value differs from the daemon value, a request that reaches a macOS device fails with `macos-app-backend-mismatch` before the daemon inspects or binds that device.
+   If the value differs from the daemon value, a request that reaches a macOS device fails with `macos-app-backend-mismatch` before the daemon binds or acts on that device.
    A client that does not set the variable uses the daemon value.
+   A value that is not a non-blank string also names no backend.
    A client does not send the value to a remote daemon, and the remote HTTP surface removes it.
    The daemon publishes its value in `daemon.json` for `daemon status`.
 2. `macOsSurfaceBackend(surface, appBackend)` in `packages/contracts/src/session-surface.ts` owns the single routing decision.
