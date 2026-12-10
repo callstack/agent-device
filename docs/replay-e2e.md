@@ -170,7 +170,7 @@ agent-device test ./workflows --reporter default --reporter junit:./tmp/junit.xm
 ```
 
 - `test` discovers `.ad` files from files, directories, or globs and runs them serially.
-- Quote relative globs to expand them on the caller from its working directory, including when the directory name contains glob characters such as `[` or `{`. A missing file input without glob characters reports an error.
+- Quote relative globs to expand them on the caller from its working directory, including when the directory name contains glob characters such as `[` or `{`. For example, `agent-device test '@(login|logout).ad'` selects `login.ad` and `logout.ad`. A missing file input without glob characters reports an error.
 - The `context platform=...` header inside each `.ad` file decides which platform that file runs on.
 - `--platform` filters which files run; with a filter, files without a `context platform=` header are skipped. When filtering leaves no runnable sources, the no-match error reports how many sources were skipped for having no `context platform=` header versus how many declared another platform. Add the header to run a file under a filter, or omit `--platform` and let the selected device decide.
 - Set `context timeout=...` and `context retries=...` per script; CLI flags override them. Retries are capped at `3`, and duplicate keys in the context header fail fast instead of silently overriding each other.
