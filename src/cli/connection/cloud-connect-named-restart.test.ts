@@ -6,6 +6,7 @@ import { runCliCapture } from '../../__tests__/cli-capture.ts';
 import {
   proxyFrontDevice,
   stubFetchWithReceipts,
+  withoutAccountReadiness,
   withLeaseAllocation,
 } from '../../__tests__/cli-cloud-session.fixtures.ts';
 import { cloudAttachmentPath, readCloudConnection } from './cloud-connection-record.ts';
@@ -347,15 +348,17 @@ test('slow hosted allocation prints only safe deadlines and stops polling after 
   let requestKey: string | null = null;
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: URL, init: RequestInit) => {
-      if (init.method === 'POST') {
-        requestKey = new Headers(init.headers).get('Idempotency-Key');
-        posted.resolve();
-        return created.promise;
-      }
-      polls.push({ url, init });
-      return allocatingResponses.shift() ?? pendingPoll.promise;
-    }),
+    withoutAccountReadiness(
+      vi.fn(async (url: URL, init: RequestInit) => {
+        if (init.method === 'POST') {
+          requestKey = new Headers(init.headers).get('Idempotency-Key');
+          posted.resolve();
+          return created.promise;
+        }
+        polls.push({ url, init });
+        return allocatingResponses.shift() ?? pendingPoll.promise;
+      }),
+    ),
   );
 
   const connecting = runCliCapture(connectArgs, { env: processEnv(stateDir) });

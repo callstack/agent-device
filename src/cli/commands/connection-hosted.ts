@@ -24,6 +24,7 @@ import {
 } from '../connection/cloud-session-api.ts';
 import { cloudReceiptDevice, type CloudReceiptDevice } from '../connection/cloud-session-labels.ts';
 import { reattachCloudSession } from '../connection/cloud-session-reattach.ts';
+import { waitForCloudReadiness } from '../connection/cloud-readiness.ts';
 import {
   bindOwnedCloudAttachment,
   readSavedCloudAttachment,
@@ -174,6 +175,15 @@ export async function connectHostedCloud(
         interactive: true,
       }),
     );
+    // A new booking first waits for the account to be ready, outside the budget, because the
+    // person may need minutes to finish setup or top up. Revalidating a connection books nothing.
+    if (flags.force || !readCloudConnectionQuietly(location)) {
+      await waitForCloudReadiness(
+        access,
+        { platform: flags.platform, vendor: flags.vendor?.trim() },
+        { env: host.env, json: Boolean(flags.json) },
+      );
+    }
     return await connectSignedIn(params, location, { ...options, access, timings, vendor });
   } finally {
     // A failed connect reports the stages it ran too.
