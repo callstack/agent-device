@@ -12,6 +12,7 @@ import {
   type SimulatorAddress,
 } from './core/simctl.ts';
 import { runSimctlForDevice } from './core/simctl-execution.ts';
+import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import { readSnapshotTargetProcessStartTime } from './snapshot-process.ts';
 
 /** Identity re-check of a cached target: one local `ps`, never CoreSimulator IPC. */
@@ -118,20 +119,10 @@ export function createSimulatorSnapshotTargetResolver(): SimulatorSnapshotTarget
     refreshTarget,
     readRuntime: async (device: DeviceInfo, signal: AbortSignal) => {
       signal.throwIfAborted();
-      const runtime = readSimulatorRuntime(
-        device,
-        runtimeByDevice,
-        Date.now() + TARGET_DISCOVERY_TIMEOUT_MS,
+      return await awaitWithSignal(
+        readSimulatorRuntime(device, runtimeByDevice, Date.now() + TARGET_DISCOVERY_TIMEOUT_MS),
+        signal,
       );
-      const { promise: cancelled, reject } = Promise.withResolvers<never>();
-      const onAbort = () => reject(signal.reason);
-      signal.addEventListener('abort', onAbort, { once: true });
-      try {
-        return await Promise.race([runtime, cancelled]);
-      } finally {
-        signal.removeEventListener('abort', onAbort);
-        runtime.catch(() => {});
-      }
     },
   });
 }

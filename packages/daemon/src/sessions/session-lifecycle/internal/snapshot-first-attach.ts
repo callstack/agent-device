@@ -1,5 +1,5 @@
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
-import { isHandheldAppleSimulator, type DeviceInfo } from '@agent-device/kernel/device';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import { isRequestCanceledError, normalizeError } from '@agent-device/kernel/errors';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { withKeyedLock } from '@agent-device/kernel/keyed-lock';
@@ -10,94 +10,44 @@ import {
   type DeviceClaimReconciler,
   type DeviceClaimSessionOwnership,
 } from '@agent-device/daemon-contracts/device-claims';
-import { requestCwd } from '../core/context.ts';
-import { isActiveProviderDevice } from '../core/provider-device-admission.ts';
-import { resolveSessionDevice } from '../core/snapshot-session.ts';
-import { SessionCoordinator } from '../core/session-store.ts';
-import type { SessionRef, SessionState } from '../core/session-state.ts';
+import { requestCwd } from '../../../core/context.ts';
+import { SessionCoordinator } from '../../../core/session-store.ts';
 import {
   iosAppSessionRequiredResponse,
   type SnapshotFirstAttach,
   type SnapshotRuntimeRouteParams,
-} from '../core/snapshot-runtime-binding.ts';
-import { buildDeviceClaimConflictError } from '../resources/device/device-claim-conflict.ts';
-import { findSessionDeviceConflict } from './open-device-contention-wait.ts';
-import { claimOwnerVisible, isUnleasedLocalClaimRequest } from './session-routing.ts';
-import {
-  firstSessionOpenLockKey,
-  firstSessionOpenLocks,
-} from './session-lifecycle/internal/session-open-locks.ts';
-import { renewOpenSessionClaim } from './session-lifecycle/internal/session-open-execution.ts';
-import { requireOpenSessionAdmission } from './session-lifecycle/internal/session-open-state.ts';
-import { dispatchSnapshotViaRuntime } from './snapshot-runtime.ts';
+  type SnapshotSubject,
+} from '../../../core/snapshot-runtime-binding.ts';
+import { buildDeviceClaimConflictError } from '../../../resources/device/device-claim-conflict.ts';
+import { findSessionDeviceConflict } from '../../open-device-contention-wait.ts';
+import { claimOwnerVisible } from '../../session-routing.ts';
+import { firstSessionOpenLockKey, firstSessionOpenLocks } from './session-open-locks.ts';
+import { renewOpenSessionClaim } from './session-open-execution.ts';
+import { commitAttachedApp, requireOpenSessionAdmission } from './session-open-state.ts';
+import { isAppLessAppSession, isEligibleAttachDevice } from '../../snapshot-first-eligibility.ts';
+import { dispatchSnapshotViaRuntime } from '../../snapshot-runtime.ts';
 
 export type SnapshotAttachOwnership = Readonly<{
   host: HostEnvironment;
   reconcileOrphanedDeviceClaim: DeviceClaimReconciler;
 }>;
 
-export type SnapshotFirstAttachParams = SnapshotRuntimeRouteParams &
-  Readonly<{ attachOwnership?: SnapshotAttachOwnership }>;
-
 type OwnedAttachParams = SnapshotRuntimeRouteParams &
   Readonly<{ attachOwnership: SnapshotAttachOwnership }>;
 
-/** The session and device an eligible request named, pinned for the whole attempt. */
-type AttachTarget = Readonly<{ ref: SessionRef | undefined; device: DeviceInfo }>;
-
 /**
- * A direct `snapshot` with no bound app on a local iOS simulator (#5483). When exactly one installed
- * app maps to the foreground owner's pid, and the host bridge proves that app owns the whole screen
- * for the entire read, the session binds it with `attached` provenance and returns the snapshot.
- * Every other outcome is the app-session refusal for the pinned device. Nothing here launches,
- * activates, relaunches, terminates or boots.
- */
-export async function dispatchSnapshotWithFirstAttach(
-  params: SnapshotFirstAttachParams,
-): Promise<DaemonResponse> {
-  const { attachOwnership, ...routeParams } = params;
-  const target = attachOwnership ? await resolveAttachTarget(routeParams) : undefined;
-  if (!attachOwnership || !target) return await dispatchSnapshotViaRuntime(routeParams);
-  return await attemptAttach({ ...routeParams, attachOwnership }, target);
-}
-
-/** The session and device of an eligible request, or undefined. Reads only. */
-async function resolveAttachTarget(
-  params: SnapshotRuntimeRouteParams,
-): Promise<AttachTarget | undefined> {
-  const { req, sessionStore, sessionName } = params;
-  if (req.command !== 'snapshot' || params.sessionRef || params.attach) return undefined;
-  if (req.internal?.snapshotObservation || req.internal?.observationOnly === true) return undefined;
-  const flags = req.flags ?? {};
-  // An observe-only or custom-actions read has its own plan, and a ref scope needs a prior snapshot.
-  if (flags.snapshotObserveOnly === true || flags.snapshotCustomActions === true) return undefined;
-  if (flags.snapshotScope?.trim().startsWith('@')) return undefined;
-  // A leased, tenant or network caller is remote execution: the attach is local-only.
-  if (!isUnleasedLocalClaimRequest(req)) return undefined;
-  const { ref, session, device } = await resolveSessionDevice(sessionStore, sessionName, req);
-  if (session && !isAppLessAppSession(session)) return undefined;
-  return isEligibleAttachDevice(device) ? { ref, device } : undefined;
-}
-
-function isAppLessAppSession(session: SessionState): boolean {
-  return session.appBundleId === undefined && (session.surface ?? 'app') === 'app';
-}
-
-/** A booted local iPhone or iPad simulator, read from the device record and never probed by booting. */
-function isEligibleAttachDevice(device: DeviceInfo): boolean {
-  return (
-    isHandheldAppleSimulator(device) && device.booted === true && !isActiveProviderDevice(device)
-  );
-}
-
-/**
- * Takes open's ownership of the pinned device first, then runs the proven foreground-owner capture
- * on exactly that device and session. A claim this attempt acquired is released unless the
+ * The snapshot-first attach for a subject `resolveSnapshotFirstSubject` found eligible (#5483). When
+ * exactly one installed app maps to the foreground owner's pid, and the host bridge proves that app
+ * owns the whole screen for the entire read, the session binds it with `attached` provenance and
+ * returns the snapshot; every other outcome is the app-session refusal for the pinned device.
+ * Nothing here launches, activates, relaunches, terminates or boots. It takes open's ownership of
+ * the pinned device first, then runs the proven foreground-owner capture on exactly that device and
+ * session. A claim this attempt acquired is released unless the
  * snapshot's publication committed it to the session.
  */
-async function attemptAttach(
+export async function attemptSnapshotFirstAttach(
   params: OwnedAttachParams,
-  target: AttachTarget,
+  target: SnapshotSubject,
 ): Promise<DaemonResponse> {
   const { req, sessionStore } = params;
   const refusal = async () =>
@@ -116,10 +66,10 @@ async function attemptAttach(
       const ownership = await takeAttachOwnership(params, target);
       if (ownership.kind === 'refused') return ownership.response;
       const attach: SnapshotFirstAttach = {
-        device: target.device,
-        ref: target.ref,
         ...(ownership.created ? { deviceClaim: ownership.created } : {}),
         outcome: { committed: false },
+        commitToExistingSession: (ref, appBundleId) =>
+          commitAttachedApp(sessionStore, ref, appBundleId, ownership.created),
       };
       const releaseUncommittedClaim = async () => {
         if (ownership.created && !attach.outcome.committed) {
@@ -128,7 +78,11 @@ async function attemptAttach(
       };
       try {
         const { attachOwnership: _ownership, ...routeParams } = params;
-        const response = await dispatchSnapshotViaRuntime({ ...routeParams, attach });
+        const response = await dispatchSnapshotViaRuntime({
+          ...routeParams,
+          resolvedSubject: target,
+          attach,
+        });
         if (response.ok) return response;
         emitAttachRefused(target.device, response.error.details);
       } catch (error) {
@@ -147,7 +101,7 @@ async function attemptAttach(
  * Under the open lock, the pinned target is still what eligibility saw: the same session lifetime
  * (or still no session), still app-less, on the same eligible device.
  */
-function pinnedTargetStillEligible(params: OwnedAttachParams, target: AttachTarget): boolean {
+function pinnedTargetStillEligible(params: OwnedAttachParams, target: SnapshotSubject): boolean {
   const { req, sessionStore, sessionName } = params;
   try {
     if (!target.ref) {
@@ -178,7 +132,7 @@ type AttachOwnership =
  */
 async function takeAttachOwnership(
   params: OwnedAttachParams,
-  target: AttachTarget,
+  target: SnapshotSubject,
 ): Promise<AttachOwnership> {
   const { req, sessionStore, sessionName } = params;
   const { device } = target;

@@ -81,3 +81,20 @@ export function publishOpenSession(params: {
   store.updateOpenDevice(ref, device, bootOwnership, params.androidLaunchIdentity);
   return store.refresh(ref);
 }
+
+/**
+ * Binds an app the snapshot-first attach proved to an existing app-less session, with the claim the
+ * attach took, in one update: the commit of that attach.
+ */
+export function commitAttachedApp(
+  store: SessionStore,
+  ref: SessionRef,
+  appBundleId: string,
+  deviceClaim: DeviceClaimSessionOwnership | undefined,
+): SessionState {
+  return store.update(ref, (session) => ({
+    appBundleId,
+    appProvenance: 'attached' as const,
+    deviceClaim: deviceClaim ?? session.deviceClaim,
+  }));
+}

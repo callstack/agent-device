@@ -29,6 +29,7 @@ NSDictionary *failureResponse(NSString *requestId,
                                   requestId:(NSString *)requestId
                                 generation:(NSString *)generation
                               maxDurationMs:(NSUInteger)maxDurationMs
+                    requireFullScreenWindow:(BOOL)requireFullScreenWindow
                                     error:(NSDictionary *_Nullable *_Nonnull)error;
 /// The primary foreground accessibility owner's pid, and its window geometry: `fullScreen`,
 /// `windowed`, or `unknown` when the runtime reports no usable frame.

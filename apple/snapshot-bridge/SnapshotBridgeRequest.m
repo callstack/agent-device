@@ -141,6 +141,8 @@ NSDictionary *SnapshotBridgeHandleRequest(NSDictionary *request)
       !validBoundInteger(request[@"nativeLevelsHint"], 1, kMaximumDepth + 1, &nativeLevelsHint)) {
     return failureResponse(requestId, @"bad_request", @"bounds-invalid", @"nativeLevelsHint is outside the bridge depth limits");
   }
+  id fullScreenValue = request[@"requireFullScreenWindow"];
+  BOOL requireFullScreenWindow = [fullScreenValue isKindOfClass:NSNumber.class] && [fullScreenValue boolValue];
   id surfaceHosts = surfaceHostExecutables(request);
   NSString *simulatorUdid = [request[kSimulatorUdidKey] isKindOfClass:NSString.class] ? request[kSimulatorUdidKey] : @"";
   if (surfaceHosts == NSNull.null ||
@@ -168,6 +170,7 @@ NSDictionary *SnapshotBridgeHandleRequest(NSDictionary *request)
                                              requestId:requestId
                                            generation:generation
                                          maxDurationMs:maxDurationMs
+                               requireFullScreenWindow:requireFullScreenWindow
                                                  error:&error];
   if (response && surfaceHosts) {
     // A sheet presented during the capture covers what it read.

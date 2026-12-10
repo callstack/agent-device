@@ -96,6 +96,7 @@ type SnapshotBridgeRequest = Readonly<{
   maxDepth: number;
   nativeLevelsHint?: number;
   surfaceHostExecutables?: readonly string[];
+  requireFullScreenWindow?: true;
   deadline: SnapshotSourceDeadline;
   readinessDeadline?: SnapshotSourceDeadline;
 }>;
@@ -603,6 +604,7 @@ export class SnapshotBridgeManager {
           }
         : {}),
       ...(expectedProcessStartTime !== undefined ? { expectedProcessStartTime } : {}),
+      ...(input.requireFullScreenWindow ? { requireFullScreenWindow: true as const } : {}),
     });
     const frame = encodeSnapshotBridgeFrame(request, input.limits);
     return await roundTripSnapshotBridge({

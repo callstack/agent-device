@@ -10,6 +10,10 @@
       "consequence": "window-not-full-screen"
     },
     {
+      "code": "app-window-geometry-unproven",
+      "consequence": "window-not-full-screen"
+    },
+    {
       "code": "foreground-owner-unverified",
       "consequence": "foreground-ownership"
     },
@@ -75,6 +79,7 @@
     "frame-invalid",
     "frame-limit-exceeded",
     "frame-limit-invalid",
+    "full-screen-proof-unavailable",
     "generation-invalid",
     "generation-required",
     "guest-error",

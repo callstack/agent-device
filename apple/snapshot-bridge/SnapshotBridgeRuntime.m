@@ -396,6 +396,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
                                   requestId:(NSString *)requestId
                                 generation:(NSString *)generation
                               maxDurationMs:(NSUInteger)maxDurationMs
+                    requireFullScreenWindow:(BOOL)requireFullScreenWindow
                                       error:(NSDictionary *_Nullable *_Nonnull)error
 {
   SnapshotWatchdogState *watchdogState = [SnapshotWatchdogState new];
@@ -472,8 +473,16 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
       finishRequestWatchdog(watchdog, watchdogState);
       return nil;
     }
-    if ([self windowOfApplicationDiffersFromScreen:application]) {
+    NSString *geometry = [self windowGeometryOfApplication:application];
+    if ([geometry isEqualToString:@"windowed"]) {
       if (error) *error = failureResponse(requestId, @"unsupported", @"app-window-not-full-screen", @"target app window does not fill the screen");
+      finishRequestWatchdog(watchdog, watchdogState);
+      return nil;
+    }
+    // A proof-required read accepts only a window measured to fill the screen; ordinary reads keep
+    // the unknown-frame fallback above.
+    if (requireFullScreenWindow && ![geometry isEqualToString:@"fullScreen"]) {
+      if (error) *error = failureResponse(requestId, @"unsupported", @"app-window-geometry-unproven", @"target app window was not measured to fill the screen");
       finishRequestWatchdog(watchdog, watchdogState);
       return nil;
     }
@@ -495,8 +504,14 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
           bounded[@"maxArrayCount"] = @(nodes);
           return [_framework userTestingSnapshotForElement:element options:bounded error:captureError];
         }, &acquisitionTruncated, &recovery, &runtimeError);
-    if (![self isPrimaryForegroundProcess:pid]) {
+    id<AgentDeviceForegroundElement> owner = [self primaryForegroundApplication];
+    if (!AgentDeviceApplicationHasPid(owner, pid)) {
       if (error) *error = failureResponse(requestId, @"unsupported", @"foreground-owner-changed", @"foreground accessibility ownership changed during acquisition");
+      finishRequestWatchdog(watchdog, watchdogState);
+      return nil;
+    }
+    if (requireFullScreenWindow && ![[self windowGeometryOfApplication:owner] isEqualToString:@"fullScreen"]) {
+      if (error) *error = failureResponse(requestId, @"unsupported", @"app-window-geometry-unproven", @"target app window was not measured to fill the screen after acquisition");
       finishRequestWatchdog(watchdog, watchdogState);
       return nil;
     }

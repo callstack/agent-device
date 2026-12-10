@@ -7,34 +7,36 @@ import {
 } from '@agent-device/contracts/snapshot-runtime';
 import { inspectDeviceClaims } from '@agent-device/daemon-contracts/device-claims';
 import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
-import { daemonPlatformServicesFixture } from '../__tests__/support/platform-services-fixture.ts';
+import { daemonPlatformServicesFixture } from '../../../__tests__/support/platform-services-fixture.ts';
 import {
   fakeCreateCommandSurface,
   forwardingCreateCommandSurface,
-} from '../__tests__/support/command-surface-fake.ts';
-import { snapshotRuntimeFixture } from '../__tests__/support/snapshot-runtime-fixture.ts';
+} from '../../../__tests__/support/command-surface-fake.ts';
+import { snapshotRuntimeFixture } from '../../../__tests__/support/snapshot-runtime-fixture.ts';
 import {
+  androidDevice,
   handleSnapshotCommands,
   iosSimulatorDevice,
   makeSession,
   makeSessionStore,
   snapshotRequest,
-} from '../__tests__/support/handlers/snapshot-handler.fixtures.ts';
-import type { BindDeviceRuntime } from '../core/request-runtime-binding.ts';
-import type { DaemonRequest } from '../core/daemon-request.ts';
-import type { SessionStore } from '../core/session-store.ts';
+} from '../../../__tests__/support/handlers/snapshot-handler.fixtures.ts';
+import type { BindDeviceRuntime } from '../../../core/request-runtime-binding.ts';
+import type { DaemonRequest } from '../../../core/daemon-request.ts';
+import type { SessionStore } from '../../../core/session-store.ts';
+import { resolveRequestTargetDevice } from '../../../core/request-device-resolution.ts';
 import path from 'node:path';
-import { authoringPublication } from '../__tests__/support/session-factories.ts';
-import { handleSessionCommands } from '../__tests__/support/handlers/session-command-harness.ts';
+import { authoringPublication } from '../../../__tests__/support/session-factories.ts';
+import { handleSessionCommands } from '../../../__tests__/support/handlers/session-command-harness.ts';
 
 // A session-less snapshot resolves its device from the request flags; this suite has one simulator.
-vi.mock('../core/request-device-resolution.ts', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../core/request-device-resolution.ts')>()),
+vi.mock('../../../core/request-device-resolution.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../core/request-device-resolution.ts')>()),
   resolveRequestTargetDevice: vi.fn(async () => iosSimulatorDevice),
 }));
 
-vi.mock('../core/ios-app-session-hint.ts', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../core/ios-app-session-hint.ts')>()),
+vi.mock('../../../core/ios-app-session-hint.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../core/ios-app-session-hint.ts')>()),
   buildIosOpenCommandHint: vi.fn(async () => undefined),
 }));
 
@@ -246,4 +248,18 @@ test('an armed recording saves exactly one targeted open for the attached app', 
     .split('\n')
     .filter((line) => line !== '' && !line.startsWith('context '));
   expect(steps).toEqual(['open "com.example.app"', 'close']);
+});
+
+test('an ineligible session-less snapshot resolves its device once and never attaches', async () => {
+  const sessionStore = makeSessionStore();
+  const resolve = vi.mocked(resolveRequestTargetDevice);
+  resolve.mockClear();
+  resolve.mockResolvedValueOnce(androidDevice);
+  const runtime = attachRuntime(async () => ({ ...ownerTree, foregroundOwnerApp: undefined }));
+
+  const response = await snapshot(sessionStore, 'android-no-attach', runtime);
+
+  expect(response?.ok).toBe(true);
+  expect(resolve).toHaveBeenCalledTimes(1);
+  expect(runtime.captures.some((input) => input.options?.attachForegroundOwner)).toBe(false);
 });

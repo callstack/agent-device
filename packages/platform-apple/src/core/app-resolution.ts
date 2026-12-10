@@ -219,7 +219,7 @@ async function listRunningIosSimulatorApplicationJobs(
   for (const line of result.stdout.split('\n')) {
     const bundleId = UIKIT_APPLICATION_JOB_PATTERN.exec(line)?.[1];
     if (!bundleId) continue;
-    // A job that is not running reports `-` as its pid; it still counts as a running app below.
+    // A job that is not running reports `-` as its pid (NaN here), so it matches no owner pid.
     jobs.push({ pid: Number(line.trim().split(/\s+/)[0]), bundleId });
   }
   return jobs;

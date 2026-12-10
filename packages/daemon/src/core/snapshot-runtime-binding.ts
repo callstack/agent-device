@@ -65,14 +65,12 @@ const SNAPSHOT_SESSION_REASONS = {
  * snapshot. The caller holds the device's open admission, lock and claim for the whole attempt.
  */
 export type SnapshotFirstAttach = Readonly<{
-  /** The exact device the attach claimed; the capture binds it and resolves no other. */
-  device: SessionState['device'];
-  /** The app-less session the attach pinned, or none when the snapshot publishes a new one. */
-  ref: SessionRef | undefined;
   /** A claim this attempt acquired; the commit stores it on the session. */
   deviceClaim?: DeviceClaimSessionOwnership;
   /** Set once the session publication committed the attach, which then owns the claim. */
   outcome: { committed: boolean };
+  /** Commits the proven app and the claim to the pinned existing session, in one update. */
+  commitToExistingSession(ref: SessionRef, appBundleId: string): SessionState;
 }>;
 
 export type SnapshotRuntimeRouteParams = {
@@ -87,8 +85,19 @@ export type SnapshotRuntimeRouteParams = {
   platformServices: DaemonPlatformServices;
   bindDevice?: BindDeviceRuntime;
   platformResourceCleanup?: PlatformResourceCleanup;
+  /**
+   * The session and device this request already resolved, so the capture resolves no other. An
+   * attach always carries the pair it claimed.
+   */
+  resolvedSubject?: SnapshotSubject;
   attach?: SnapshotFirstAttach;
 };
+
+/** A request's resolved session (if any) and device. */
+export type SnapshotSubject = Readonly<{
+  ref: SessionRef | undefined;
+  device: SessionState['device'];
+}>;
 
 type ResolvedSnapshotCaptureRuntime =
   | Readonly<{
@@ -297,14 +306,14 @@ function assertObserveOnlyAdmitted(
   );
 }
 
-/** The session and device a capture reads: an observation's, an attach's pinned pair, or the request's. */
+/** The session and device a capture reads: an observation's, an already-resolved pair, or the request's. */
 async function resolveCaptureSubject(params: SnapshotRuntimeRouteParams) {
   const observation = params.req.internal?.snapshotObservation;
   if (observation) return { ref: undefined, session: undefined, device: observation.device };
-  const attach = params.attach;
-  if (attach) {
-    const ref = attach.ref && params.sessionStore.refresh(attach.ref);
-    return { ref, session: ref?.session, device: attach.device };
+  const subject = params.resolvedSubject;
+  if (subject) {
+    const ref = subject.ref && params.sessionStore.refresh(subject.ref);
+    return { ref, session: ref?.session, device: subject.device };
   }
   return await resolveSessionDevice(
     params.sessionStore,

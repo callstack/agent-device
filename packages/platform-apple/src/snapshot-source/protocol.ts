@@ -21,6 +21,7 @@ export const SNAPSHOT_SOURCE_WIRE_KEYS = Object.freeze([
   'surfaceHostExecutables',
   'simulatorUdid',
   'expectedProcessStartTime',
+  'requireFullScreenWindow',
 ] as const);
 
 export const SNAPSHOT_SOURCE_RESPONSE_KEYS = Object.freeze([
@@ -222,6 +223,8 @@ export function createSnapshotBridgeDescribeRequest(
     surfaceHosts?: SnapshotBridgeSurfaceHostCheck;
     /** The guest refuses the read when the pid no longer names the process with this start time. */
     expectedProcessStartTime?: string;
+    /** The guest refuses unless the target's window measures full screen before and after the read. */
+    requireFullScreenWindow?: true;
   }>,
 ): Readonly<Record<string, unknown>> {
   return Object.freeze({
@@ -245,6 +248,7 @@ export function createSnapshotBridgeDescribeRequest(
     ...(input.expectedProcessStartTime !== undefined
       ? { expectedProcessStartTime: input.expectedProcessStartTime }
       : {}),
+    ...(input.requireFullScreenWindow ? { requireFullScreenWindow: true } : {}),
   });
 }
 

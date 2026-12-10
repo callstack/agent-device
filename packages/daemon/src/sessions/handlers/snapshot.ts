@@ -9,10 +9,9 @@ import {
 } from '../../execution/handlers/snapshot-settings.ts';
 import { dispatchSnapshotAuditViaRuntime } from '../snapshot-audit-runtime.ts';
 import { dispatchSnapshotDiffViaRuntime } from '../snapshot-diff-runtime.ts';
-import {
-  dispatchSnapshotWithFirstAttach,
-  type SnapshotAttachOwnership,
-} from '../snapshot-first-attach.ts';
+import type { SnapshotAttachOwnership } from '../session-lifecycle/internal/snapshot-first-attach.ts';
+import { resolveSnapshotFirstSubject } from '../snapshot-first-eligibility.ts';
+import { dispatchSnapshotViaRuntime } from '../snapshot-runtime.ts';
 import { dispatchWaitViaRuntime } from '../../execution/wait-runtime.ts';
 import { resolveSessionDevice, withSessionlessRunnerCleanup } from '../../core/snapshot-session.ts';
 import type {
@@ -40,7 +39,18 @@ type SnapshotCommandParams = {
 type SnapshotCommandHandler = (params: SnapshotCommandParams) => Promise<DaemonResponse>;
 
 const SNAPSHOT_COMMAND_HANDLER_IMPLS = {
-  snapshot: async (params) => await dispatchSnapshotWithFirstAttach(params),
+  snapshot: async ({ attachOwnership, ...params }) => {
+    // One resolution serves both paths; the attach module loads only for an eligible subject.
+    const resolved = attachOwnership ? await resolveSnapshotFirstSubject(params) : undefined;
+    if (attachOwnership && resolved?.eligible) {
+      const { attemptSnapshotFirstAttach } =
+        await import('../session-lifecycle/internal/snapshot-first-attach.ts');
+      return await attemptSnapshotFirstAttach({ ...params, attachOwnership }, resolved.subject);
+    }
+    return await dispatchSnapshotViaRuntime(
+      resolved ? { ...params, resolvedSubject: resolved.subject } : params,
+    );
+  },
   diff: async ({
     req,
     createCommandSurface,

@@ -197,21 +197,20 @@ async function createSnapshotRuntime(params: {
         isRefScopedSnapshot(req),
       );
       const snapshot = keepCurrentSnapshot ? current.snapshot : snapshotRecord.snapshot;
-      // An attach binds the proven app and its claim in this same publication, so a failed capture
-      // binds nothing and a published session always holds the claim it was given.
-      const attachedApp = attach ? attachedSessionFields(attach, requireProvenApp(proven)) : {};
-      const nextSession: SessionState = ref
-        ? sessionStore.update(ref, attachedApp)
-        : {
-            ...createSnapshotSession({
-              sessionName,
-              sessionScope: resolveSessionScope(req),
-              device,
-              snapshot,
-              appBundleId: record.appBundleId,
-            }),
-            ...attachedApp,
-          };
+      const nextSession = nextSnapshotSession({
+        sessionStore,
+        ref,
+        attach,
+        attachedAppBundleId: attach ? requireProvenApp(proven) : undefined,
+        draft: () =>
+          createSnapshotSession({
+            sessionName,
+            sessionScope: resolveSessionScope(req),
+            device,
+            snapshot,
+            appBundleId: record.appBundleId,
+          }),
+      });
       nextSession.appName = record.appName ?? current?.appName;
       setCommandSnapshot(nextSession, {
         snapshot,
@@ -375,10 +374,34 @@ function snapshotAppIdentity(
   return { appName: session.appName ?? session.appBundleId, appBundleId: session.appBundleId };
 }
 
-/** What an attach commits with its snapshot: the proven app, its provenance, and the claim. */
-function attachedSessionFields(attach: SnapshotFirstAttach, appBundleId: string) {
+/**
+ * The session this snapshot publishes. An attach binds the proven app and its claim in this same
+ * publication, so a failed capture binds nothing and a published session always holds the claim it
+ * was given. The one update into an existing session writes the app and the claim together, so it
+ * is the commit of that attach; a later failure keeps both rather than leaving the app unclaimed.
+ */
+function nextSnapshotSession(params: {
+  sessionStore: SessionStore;
+  ref: SessionRef | undefined;
+  attach: SnapshotFirstAttach | undefined;
+  attachedAppBundleId: string | undefined;
+  draft: () => SessionState;
+}): SessionState {
+  const { sessionStore, ref, attach, attachedAppBundleId } = params;
+  if (ref && attach && attachedAppBundleId) {
+    const committed = attach.commitToExistingSession(ref, attachedAppBundleId);
+    attach.outcome.committed = true;
+    return committed;
+  }
+  if (ref) return sessionStore.update(ref, {});
+  const draft = params.draft();
+  if (!attach || !attachedAppBundleId) return draft;
+  return { ...draft, appBundleId: attachedAppBundleId, ...attachedDraftFields(attach) };
+}
+
+/** What a new attached session holds beside its app: the provenance and the claim. */
+function attachedDraftFields(attach: SnapshotFirstAttach) {
   return {
-    appBundleId,
     appProvenance: 'attached' as const,
     ...(attach.deviceClaim ? { deviceClaim: attach.deviceClaim } : {}),
   };

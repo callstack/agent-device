@@ -29,8 +29,10 @@ const FOREGROUND_OWNER_POLL_MS = 100;
 
 /**
  * Captures the app the bridge names as the screen's owner and reports it as `foregroundOwnerApp`.
- * The owner read only selects the app: the capture reads it under foreground-owner proof, so the
- * bridge checks the owner and the system surface hosts around the read, and every fallback refuses.
+ * The owner read only selects the app and its pid: the capture reads that exact process under
+ * foreground-owner proof, so the bridge requires it to own the screen with a measured full-screen
+ * window before and after the read, checks the system surface hosts around it, and every fallback
+ * refuses.
  */
 export async function captureForegroundOwner(
   deps: ForegroundOwnerCaptureDeps,
@@ -38,7 +40,7 @@ export async function captureForegroundOwner(
   input: CaptureSnapshotInput,
   signal: AbortSignal,
 ): Promise<SnapshotResult> {
-  const appBundleId = await resolveForegroundOwnerApp(deps, device, signal);
+  const { appBundleId, pid } = await resolveForegroundOwnerApp(deps, device, signal);
   const result = await deps.router.capture(
     device,
     {
@@ -47,7 +49,7 @@ export async function captureForegroundOwner(
         ...input.options,
         attachForegroundOwner: undefined,
         appBundleId,
-        requireForegroundOwnerProof: true,
+        foregroundOwnerProof: { pid },
       },
     },
     signal,
@@ -66,7 +68,7 @@ async function resolveForegroundOwnerApp(
   deps: ForegroundOwnerCaptureDeps,
   device: DeviceInfo,
   signal: AbortSignal,
-): Promise<string> {
+): Promise<Readonly<{ appBundleId: string; pid: number }>> {
   if (!hasSimulatorBridge(device) || !deps.readOwner) {
     throw foregroundOwnerUnprovenError('no-simulator-bridge');
   }
@@ -85,7 +87,7 @@ async function resolveForegroundOwnerApp(
   signal.throwIfAborted();
   if (apps.length === 0) throw foregroundOwnerUnprovenError('foreground-owner-not-an-app');
   if (apps.length > 1) throw foregroundOwnerUnprovenError('foreground-owner-ambiguous');
-  return apps[0]!;
+  return { appBundleId: apps[0]!, pid: owner.pid };
 }
 
 async function readForegroundOwner(

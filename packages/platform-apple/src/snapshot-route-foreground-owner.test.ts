@@ -4,6 +4,7 @@ import type { SnapshotSourceOutcome } from '@agent-device/capture-kit/snapshot-s
 import { IOS_SYSTEM_SURFACE_HOSTS } from '@agent-device/contracts/ios-system-surface';
 import { createAppleSnapshotRoute } from './snapshot-route.ts';
 import type { SimulatorSnapshotSource } from './snapshot-source-facade.ts';
+import type { SimulatorSnapshotTarget } from './snapshot-target.ts';
 import {
   bridgeAcquisition,
   bridgePresentingHost,
@@ -27,6 +28,7 @@ const fullScreenOwner = async () => ({ pid: 42, windowGeometry: 'fullScreen' as 
 function routeWith(
   readForegroundOwner: NonNullable<SimulatorSnapshotSource['readForegroundOwner']> | undefined,
   outcome: SnapshotSourceOutcome = bridgeAcquisition(),
+  resolvedTarget: SimulatorSnapshotTarget = target,
 ) {
   let now = 0;
   const source: SimulatorSnapshotSource = {
@@ -46,7 +48,7 @@ function routeWith(
     },
     {
       source,
-      targets: targetsResolvedBy(vi.fn(async () => target)),
+      targets: targetsResolvedBy(vi.fn(async () => resolvedTarget)),
       // A warm runner that saw every surface host in the background.
       systemSurfaceForeground: async () => ({ foreground: 'background' }),
     },
@@ -71,7 +73,33 @@ test('the owner capture reads the named app and checks the surface hosts around 
     expect.objectContaining({
       target,
       surfaceHostExecutables: IOS_SYSTEM_SURFACE_HOSTS.map((host) => host.processExecutable),
+      // The tree read itself must measure a full-screen window for that pid, before and after.
+      requireFullScreenWindow: true,
     }),
+  );
+});
+
+test('a relaunch between the owner read and the tree read refuses without reading', async () => {
+  const { route, source } = routeWith(fullScreenOwner, bridgeAcquisition(), {
+    ...target,
+    pid: 84,
+    generation: '84:launch-b',
+  });
+
+  await expect(route.captureForegroundOwner(ios, attachInput, signal())).rejects.toMatchObject(
+    refusedFor('bridge-fallback'),
+  );
+  expect(source.acquire).not.toHaveBeenCalled();
+});
+
+test('a window the tree read cannot measure as full screen refuses', async () => {
+  const { route } = routeWith(fullScreenOwner, {
+    stage: 'failed',
+    failure: { kind: 'unsupported', code: 'app-window-geometry-unproven' },
+  });
+
+  await expect(route.captureForegroundOwner(ios, attachInput, signal())).rejects.toMatchObject(
+    refusedFor('bridge-fallback'),
   );
 });
 

@@ -6,6 +6,8 @@
 
 static id primaryApplication;
 static id systemApplicationElement;
+// The screen frame stops being measurable once the primary app has been read this many times.
+static NSUInteger systemFrameLostAfterReads;
 static id replacementApplication;
 static NSUInteger captureCount;
 static NSUInteger primaryAppReads;
@@ -20,7 +22,11 @@ static NSString *captureScenario;
 
 @implementation AXElement
 + (id)primaryApp { primaryAppReads++; return primaryApplication; }
-+ (id)systemApplication { return systemApplicationElement; }
++ (id)systemApplication
+{
+  if (systemFrameLostAfterReads > 0 && primaryAppReads > systemFrameLostAfterReads) return nil;
+  return systemApplicationElement;
+}
 @end
 
 @interface XCAccessibilityElement : NSObject
@@ -225,6 +231,16 @@ int main(int argc, const char *argv[])
       target.frame = windowed ? CGRectMake(223, 290, 375, 486) : system.frame;
       expectedCode = windowed ? @"app-window-not-full-screen" : nil;
       expectedCaptures = windowed ? 0 : 1;
+    } else if ([scenario hasPrefix:@"proof-"]) {
+      // A proof-required read needs a window measured to fill the screen before and after the read.
+      system.frame = CGRectMake(0, 0, 820, 1180);
+      target.frame = system.frame;
+      BOOL unmeasured = [scenario isEqualToString:@"proof-unmeasured"];
+      BOOL lostAfterRead = [scenario isEqualToString:@"proof-geometry-lost"];
+      systemApplicationElement = unmeasured ? nil : system;
+      systemFrameLostAfterReads = lostAfterRead ? 1 : 0;
+      expectedCode = (unmeasured || lostAfterRead) ? @"app-window-geometry-unproven" : nil;
+      expectedCaptures = unmeasured ? 0 : 1;
     } else if ([scenario isEqualToString:@"changed"]) {
       replacementApplication = system;
       expectedCode = @"foreground-owner-changed";
@@ -241,7 +257,8 @@ int main(int argc, const char *argv[])
     require(runtime != nil, setupError ?: @"fixture initialization failed");
     NSDictionary *error = nil;
     NSDictionary *result = [runtime snapshotForProcess:42 maxDepth:([scenario isEqual:@"zero-depth"] ? 0 : [scenario isEqual:@"depth-bound"] ? 4 : 8) maxNodes:(([scenario isEqual:@"depth-nodes"] || [scenario hasPrefix:@"wide-"]) ? 3 : [scenario isEqual:@"runtime-budget"] ? 1000 : 10)
-        nativeLevelsHint:0 requestId:@"capture-1" generation:@"generation-1" maxDurationMs:4000 error:&error];
+        nativeLevelsHint:0 requestId:@"capture-1" generation:@"generation-1" maxDurationMs:4000
+        requireFullScreenWindow:[scenario hasPrefix:@"proof-"] error:&error];
     if (expectedCode) {
       require(result == nil, @"refused capture must not publish the app tree");
       require([error[@"error_kind"] isEqual:([expectedCode isEqual:@"application-server-unavailable"] ? @"application_unavailable" : ([expectedCode isEqual:@"snapshot-tree-malformed"] || [expectedCode isEqual:@"snapshot-tree-changed"]) ? @"malformed_tree" : [expectedCode isEqual:@"continuation-budget-exhausted"] ? @"reader_unavailable" : @"unsupported")], @"refusal must preserve the typed failure kind");
