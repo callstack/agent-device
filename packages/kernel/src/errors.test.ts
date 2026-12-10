@@ -599,3 +599,17 @@ test('normalizeError leaves a stderr excerpt of exactly 200 characters untruncat
   const normalized = normalizeError(err);
   assert.equal(normalized.message, `simctl boot failed: ${exactLine}`);
 });
+
+test('normalizeError hands the caller the full hint, not its first 400 characters', () => {
+  const hint = [
+    'No device matched the request.',
+    'context line '.repeat(40),
+    'Restart the daemon, then retry.',
+  ].join('\n');
+  assert.ok(hint.length > 400);
+
+  const normalized = normalizeError(
+    new AppError('COMMAND_FAILED', 'daemon runtime unavailable', { hint }),
+  );
+  assert.equal(normalized.hint, hint);
+});

@@ -41,7 +41,6 @@ import {
   withDiagnosticsScope,
   updateDiagnosticsScope,
 } from '@agent-device/host-kit/diagnostics';
-import { resolveCliOptions } from './cli/resolve-cli-options.ts';
 import type { CommandConnection } from './cli/connection/command-connection.ts';
 import { maybeRunUpgradeNotifier } from './cli/update-check.ts';
 import { remoteSessionRequiredError } from '@agent-device/contracts/lease-scope';
@@ -57,11 +56,11 @@ import type { SessionRuntimeHints } from '@agent-device/kernel/contracts';
 import { isKnownCliCommandName } from '@agent-device/command-registry/catalog';
 import {
   hasExplicitMetroRuntimeOverrides,
+  resolveCliOptions,
   runsOnRemoteConnection,
   shouldMaterializeRemoteConnection,
   shouldResolveRemoteAuth,
-  shouldWarnOpenMayMissRemoteRuntime,
-} from './cli/remote-command-routing.ts';
+} from './cli/resolve-cli-options.ts';
 import type * as LeaseAdmission from './cli/commands/connection-lease-admission.ts';
 
 type CliDeps = Parameters<typeof resolveRunTransport>[0];
@@ -188,22 +187,7 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
         if (ctx.effectiveFlags.daemonAuthToken)
           registerDiagnosticSensitiveValue(ctx.effectiveFlags.daemonAuthToken);
         if (command === 'cdp') {
-          if (ctx.cloudSession) {
-            throw new AppError('INVALID_ARGS', 'This command is unavailable on a cloud session.');
-          }
-          await exitAfterFlush(
-            await runAgentCdpCommand(positionals, {
-              flags: ctx.effectiveFlags,
-              runtime: ctx.resolvedRuntime,
-              appServer: {
-                stateDir: ctx.daemonPaths.baseDir,
-                session: ctx.effectiveFlags.session ?? ctx.sessionName,
-                host,
-              },
-              cwd: host.cwd,
-              env: host.env,
-            }),
-          );
+          await exitAfterFlush(await runAgentCdpCli(ctx, positionals));
           return;
         }
         logTailStopper = maybeStartDaemonLogTail(ctx);
@@ -480,6 +464,23 @@ async function resolveRunContextOrExit(
     }
     return exitAfterFlush(1);
   }
+}
+
+async function runAgentCdpCli(ctx: CliRunContext, positionals: string[]): Promise<number> {
+  if (ctx.cloudSession) {
+    throw new AppError('INVALID_ARGS', 'This command is unavailable on a cloud session.');
+  }
+  return await runAgentCdpCommand(positionals, {
+    flags: ctx.effectiveFlags,
+    runtime: ctx.resolvedRuntime,
+    appServer: {
+      stateDir: ctx.daemonPaths.baseDir,
+      session: ctx.effectiveFlags.session ?? ctx.sessionName,
+      host: ctx.host,
+    },
+    cwd: ctx.host.cwd,
+    env: ctx.host.env,
+  });
 }
 
 async function runReactDevtoolsCli(ctx: CliRunContext): Promise<number> {
@@ -869,6 +870,34 @@ function isDaemonStartupFailure(error: AppError): boolean {
 
 // A command that cannot take a session runs on no remote connection. Reading, authenticating or
 // leasing one would act for a session the command cannot name.
+function shouldWarnOpenMayMissRemoteRuntime(options: {
+  command: string;
+  flags: CliFlags;
+  runtime?: SessionRuntimeHints;
+  explicitFlagKeys: Set<FlagKey>;
+  hadConnectionDefaults: boolean;
+  claimedConnection?: RemoteConnectionState | null;
+}): boolean {
+  if (options.command !== 'open') return false;
+  if (options.runtime) return false;
+  if (options.flags.bundleUrl || options.flags.metroHost || options.flags.metroPort) return false;
+  if (options.flags.remoteConfig) return false;
+  if (options.hadConnectionDefaults) return false;
+  return hasExplicitRemoteScopeFlags(options.explicitFlagKeys);
+}
+
+function hasExplicitRemoteScopeFlags(explicitFlagKeys: Set<FlagKey>): boolean {
+  return (
+    explicitFlagKeys.has('daemonBaseUrl') ||
+    explicitFlagKeys.has('daemonTransport') ||
+    explicitFlagKeys.has('tenant') ||
+    explicitFlagKeys.has('sessionIsolation') ||
+    explicitFlagKeys.has('runId') ||
+    explicitFlagKeys.has('leaseId') ||
+    explicitFlagKeys.has('leaseBackend')
+  );
+}
+
 function guessSessionFromArgv(argv: string[]): string | null {
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i]!;
