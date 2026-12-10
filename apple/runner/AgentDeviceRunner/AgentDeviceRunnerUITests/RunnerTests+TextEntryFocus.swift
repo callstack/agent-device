@@ -239,24 +239,30 @@ extension RunnerTests {
     context: SynthesizedCoordinateContext,
     contentTranslation: TextEntryContentTranslation
   ) throws -> ResolvedTextEntryInput {
-    let deadline = Date().addingTimeInterval(TextEntryTiming.readinessTimeout)
     guard !hasAbandonedMainThreadWork() else { throw TextEntryFocusNotConfirmed() }
-    let outcome = try synthesizedTapAt(app: app, x: frame.midX, y: frame.midY, context: context, deadline: deadline)
+    let tapDeadline = Date().addingTimeInterval(TextEntryTiming.readinessTimeout)
+    let outcome = try synthesizedTapAt(app: app, x: frame.midX, y: frame.midY, context: context, deadline: tapDeadline)
     guard let outcome else { throw TextEntryFocusNotConfirmed() }
     if let refusal = outcome.refusalText {
       throw RunnerUnsupportedOperationRefusal(kind: .coordinate, message: refusal.message, hint: refusal.hint)
     }
+    // The field can take focus only once the contact is down, so the confirmation window opens after
+    // the contact returns, as it does in `textInputTheTapReached`. A read that started inside the
+    // window and shows focus confirms it, even when it returns after the window closes.
+    let deadline = Date().addingTimeInterval(TextEntryTiming.readinessTimeout)
     var polls = 0
-    while Date() < deadline && !hasAbandonedMainThreadWork() {
+    repeat {
+      guard !hasAbandonedMainThreadWork() else { break }
       polls += 1
       if let read = textInputIfStillResolves(input, contentTranslation: contentTranslation),
          let snapshot = read.snapshot, snapshotHasKeyboardFocus(snapshot) {
-        guard Date() < deadline, !hasAbandonedMainThreadWork() else { break }
+        guard !hasAbandonedMainThreadWork() else { break }
         NSLog("%@%@ polls=%d", TextEntryFocusEvidence.logMarker, TextEntryFocusEvidence.inputReportsKeyboardFocusName, polls)
         return read
       }
       sleepFor(TextEntryTiming.pollInterval)
-    }
+    } while Date() < deadline
+    NSLog("%@none polls=%d", TextEntryFocusEvidence.logMarker, polls)
     throw TextEntryFocusNotConfirmed()
   }
 #endif
