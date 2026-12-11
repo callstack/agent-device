@@ -4,8 +4,10 @@ description: Drive Revyl cloud iOS simulators and Android emulators with agent-d
 ---
 
 Use [Revyl](https://revyl.com) to run agent-device on hosted iOS simulators and Android emulators.
-You need a Revyl API key and the `@agent-device/revyl` plugin. Revyl issues keys to its customers; a
-partner integration gets one through Revyl's partner program.
+You need the `@agent-device/revyl` plugin. To rent devices on your own Revyl account with
+`connect revyl`, you also need a Revyl API key. Revyl issues keys to its customers; a partner
+integration gets one through Revyl's partner program. To book a Revyl device without a key, see
+[Book a Revyl device through DeviceRouter](#book-a-revyl-device-through-devicerouter).
 
 Revyl is not a WebDriver grid. agent-device rents a device from Revyl's execution API and drives it
 through the same device-proxy actions Revyl's own clients use, so there is no Appium session, no
@@ -169,9 +171,11 @@ private or staging backend that returns private storage URLs cannot install loca
 ## Book a Revyl device through DeviceRouter
 
 `agent-device connect cloud` can book a Revyl device through [DeviceRouter](/docs/device-clouds#devicerouter)
-without a Revyl API key. DeviceRouter issues a token that works only for that session, and the plugin
-sends device actions and app uploads straight to Revyl with it. `REVYL_API_KEY` is not used, and
-`disconnect` ends the session through DeviceRouter.
+without a Revyl API key. `REVYL_API_KEY` is not used, and `disconnect` ends the session through
+DeviceRouter. DeviceRouter issues a token that works only for that session. The plugin sends device
+actions straight to Revyl with that token, and uses it to ask Revyl for an upload URL; the app then
+uploads to that URL without the token. Sessions that an older DeviceRouter booked send device
+actions through DeviceRouter instead.
 
 The token can end before the session does. Device commands then fail with
 `cloud_attachment_token_rejected`; run the same `connect cloud` again to renew it for the same
@@ -180,6 +184,8 @@ device. `connect cloud` also renews a token that ends within 5 minutes.
 - `provider-attachment-origin-refused`: the session names a Revyl URL that is not on
   `https://backend.revyl.ai`. The plugin sends nothing; run `disconnect` and book again.
 - `provider-auth-rejected`: Revyl refused the action for this session. Retrying does not help.
+- `provider-response-invalid` with "repeats the session token": Revyl's answer contained the token,
+  so the plugin discarded it. Run the command again; if it keeps failing, report it to Revyl.
 - `vendor_unavailable` from `connect cloud`: DeviceRouter could not issue the token. On a new
   booking nothing was booked; connect again or pick another `--vendor`. On a renewal the session
   keeps running; connect again later, or run `disconnect` to end it.

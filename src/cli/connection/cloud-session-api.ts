@@ -500,6 +500,7 @@ async function readCreateServerFailure(response: Response, url: URL): Promise<Cr
         {
           status,
           reason: CLOUD_SESSION_API_REASONS.vendorUnavailable.reason,
+          retriable: true,
           hint: 'Nothing was booked. Run agent-device connect again, or choose another offering with --vendor.',
         },
       );

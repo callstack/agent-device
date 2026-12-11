@@ -119,7 +119,8 @@ function readDirectRoute(input: AttachmentInput): RevylAttachedRoute {
 function readRevylUrl(raw: unknown): string {
   if (typeof raw !== 'string') throw invalidAttachment();
   const url = URL.parse(raw);
-  if (!url || url.origin !== REVYL_DEFAULT_BACKEND_URL || url.username || url.password) {
+  if (!url || url.username || url.password) throw invalidAttachment();
+  if (url.origin !== REVYL_DEFAULT_BACKEND_URL) {
     throw new AppError('COMMAND_FAILED', 'The Revyl attachment names a URL off the Revyl origin.', {
       reason: REVYL_ATTACHMENT_REASONS.originRefused.reason,
     });

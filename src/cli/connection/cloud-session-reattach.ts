@@ -64,10 +64,7 @@ export async function reattachCloudSession(
           refusal?.error === CLOUD_SESSION_API_REASONS.vendorUnavailable.reason
         )
           return vendorUnavailableOnRenewal();
-        return response.status === 409 &&
-          refusal?.error === 'session_not_running' &&
-          refusal.id === booking.id &&
-          (refusal.state === 'ending' || refusal.state === 'failed' || refusal.state === 'settled')
+        return response.status === 409 && endsBooking(refusal, booking.id)
           ? cloudSessionEnded()
           : undefined;
       },
@@ -91,6 +88,19 @@ export async function reattachCloudSession(
   )
     throw invalidSession();
   return attachment;
+}
+
+/**
+ * The documented answer that a booking ended: `session_not_running`. Its `id` and `state` are
+ * optional, but when present they must name this booking and a terminal state.
+ */
+function endsBooking(refusal: Record<string, unknown> | undefined, id: string): boolean {
+  const { error, id: named, state } = refusal ?? {};
+  return (
+    error === 'session_not_running' &&
+    (named === undefined || named === id) &&
+    (state === undefined || state === 'ending' || state === 'failed' || state === 'settled')
+  );
 }
 
 /** The session keeps running: only its credential could not be issued now. */

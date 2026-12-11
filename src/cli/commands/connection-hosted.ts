@@ -523,7 +523,15 @@ async function connectCloudProfile(
       return await options.save(params, location.stateDir, resolved, {
         cloud: opened.session,
         publish: async (candidate) =>
-          await publishHostedGeneration({ params, location, opened, candidate, budget, timings }),
+          await publishHostedGeneration({
+            params,
+            location,
+            opened,
+            candidate,
+            access,
+            budget,
+            timings,
+          }),
       });
     } finally {
       removeGeneratedRemoteConfigIfUnused({
@@ -556,17 +564,44 @@ async function publishHostedGeneration(options: {
   location: ConnectionLocation;
   opened: OpenedHostedGeneration;
   candidate: RemoteConnectionState;
+  access: HostedCloudAccess;
   budget: ConnectBudget;
   timings: ConnectTimings;
 }): Promise<{ state: RemoteConnectionState; readiness: HostedReadiness }> {
   const { params, location, opened, candidate, budget, timings } = options;
   const { record, session } = opened;
-  const bound = await timings.measure('attach', () =>
+  const staged = await timings.measure('attach', () =>
     stageHostedAttachment(params, location, opened, candidate),
   );
-  const observed = await observeBoundGuest(params, bound, candidate, budget, timings, {
-    // The grant is saved at once, so a stop releases the exact lease.
-    onGranted: (state) => writeRemoteConnectionState({ stateDir: location.stateDir, state }),
+  const observe = async (bound: BoundCloudAttachment) =>
+    await observeBoundGuest(params, bound, candidate, budget, timings, {
+      // The grant is saved at once, so a stop releases the exact lease.
+      onGranted: (state) => writeRemoteConnectionState({ stateDir: location.stateDir, state }),
+    });
+  const observed = await observe(staged).catch(async (error: unknown) => {
+    // A credential the first probe rejects renews once, like a revalidation, before any rollback.
+    if (session.binding.transport !== 'plugin' || !isTokenRejection(error)) throw error;
+    const { access } = options;
+    const renewal = {
+      location,
+      state: candidate,
+      binding: session.binding,
+      access,
+      params,
+      budget,
+      timings,
+    };
+    await timings.measure('renewal', () => renewPluginAttachment(renewal));
+    const renewed = await observe(
+      await bindOwnedCloudAttachment({
+        host: params.host,
+        flags: params.flags,
+        location,
+        session: session.binding,
+      }),
+    );
+    clearRefreshFence(location, session.binding.generation);
+    return renewed;
   });
   const ready = await timings.measure('commit', async () => {
     budget.assertOpen('publish');

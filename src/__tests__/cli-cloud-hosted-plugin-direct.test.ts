@@ -211,6 +211,45 @@ test('a rejected direct credential reattaches once with attachMode=direct and re
   expect(cloud.calls.some(({ method }) => method === 'DELETE')).toBe(false);
 });
 
+test('a first connect whose probe rejects the new credential renews once and commits', async () => {
+  const env = fixtureEnv();
+  const cloud = stubCloud(
+    () => Response.json(directSession(), { status: 201 }),
+    [Response.json(directSession(renewedToken))],
+  );
+
+  const connected = await connectRejectedOnce(env);
+
+  expect(connected.code, connected.stdout).toBeNull();
+  expect(cloud.reattaches().map(({ url }) => url.search)).toEqual(['?attach=1&attachMode=direct']);
+  expect(saved(env)).toMatchObject({ revision: 2, attach: { token: renewedToken } });
+  const record = readCloudConnection(locationOf(env));
+  expect(record).toMatchObject({ phase: 'committed' });
+  expect(record?.attachmentRefresh).toBeUndefined();
+  expect(cloud.calls.some(({ method }) => method === 'DELETE')).toBe(false);
+});
+
+test('a first connect whose probe rejects the renewed credential too rolls back', async () => {
+  const env = fixtureEnv();
+  const cloud = stubCloud(
+    () => Response.json(directSession(), { status: 201 }),
+    [Response.json(directSession(renewedToken))],
+  );
+
+  const failed = await runCliCapture(connect, {
+    env,
+    sendToDaemon: async (req) =>
+      req.command === 'settings'
+        ? tokenRejected
+        : (hostedReadinessReply(req) ?? { ok: true, data: {} }),
+  });
+
+  expect(failed.code).toBe(1);
+  expect(JSON.parse(failed.stdout).error.details.reason).toBe('cloud_attachment_token_rejected');
+  expect(cloud.reattaches()).toHaveLength(1);
+  expect(cloud.calls.at(-1)?.method).toBe('DELETE');
+});
+
 test('a direct credential that ends soon is renewed before it expires', async () => {
   const env = fixtureEnv();
   const soon = new Date(Date.now() + 60_000).toISOString();
@@ -225,6 +264,23 @@ test('a direct credential that ends soon is renewed before it expires', async ()
   expect(renewed.code, renewed.stdout).toBeNull();
   expect(cloud.reattaches()).toHaveLength(1);
   expect(saved(env)).toMatchObject({ revision: 2, attach: { token: renewedToken } });
+});
+
+test('a pre-expiry renewal the vendor cannot serve keeps the saved credential in use', async () => {
+  const env = fixtureEnv();
+  const soon = new Date(Date.now() + 60_000).toISOString();
+  const cloud = stubCloud(
+    () => Response.json(directSession(token, soon), { status: 201 }),
+    [Response.json({ error: 'vendor_unavailable' }, { status: 503 })],
+  );
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+
+  const kept = await runCliCapture(connect, { env });
+
+  expect(kept.code, kept.stdout).toBeNull();
+  expect(cloud.reattaches()).toHaveLength(1);
+  expect(saved(env)).toMatchObject({ revision: 1, attach: { token } });
+  expect(readCloudConnection(locationOf(env))?.attachmentRefresh).toBeUndefined();
 });
 
 test('a credential that ends at the booking deadline is not renewed early', async () => {
@@ -247,14 +303,19 @@ test('a connect that waits on a running renewal keeps the newest token and reatt
   expect((await runCliCapture(connect, { env })).code).toBeNull();
   const generation = readCloudConnection(location)!.generation;
   let release!: () => void;
+  let acquired!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
+  const owned = new Promise<void>((resolve) => (acquired = resolve));
   // Another connect holds the session lock while its reattach saves the newest revision.
   const other = withConnectionLock(location.stateDir, location.session, async () => {
+    acquired();
     await held;
     const newest = { ...directSession(newestToken).attach, expiresAt: hostedDevice.deadlineAt };
     replacePluginAttachment(location, generation, newest as never, 2);
   });
 
+  // The connect starts only once the other owner holds the lock, so it cannot take it first.
+  await owned;
   let released = false;
   const probedBeforeRelease: string[] = [];
   const waiting = runCliCapture(connect, {
@@ -264,7 +325,7 @@ test('a connect that waits on a running renewal keeps the newest token and reatt
       return hostedReadinessReply(req) ?? { ok: true, data: {} };
     },
   });
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await new Promise((resolve) => setImmediate(resolve));
   released = true;
   release();
   await other;
@@ -294,23 +355,24 @@ test('a booking the service answered in the route form renews in that form', asy
   expect(saved(env)).toMatchObject({ revision: 2, attach: { token: renewedToken } });
 });
 
-test('a reattach answer that the session ended reports cloud_session_ended', async () => {
+test.each([
+  [{ error: 'session_not_running' }, 'cloud_session_ended'],
+  [{ error: 'session_not_running', id: hostedDevice.id, state: 'settled' }, 'cloud_session_ended'],
+  // A refusal that names another booking or a live state does not end this one.
+  [{ error: 'session_not_running', id: '00000000-0000-4000-8000-000000000009' }, undefined],
+  [{ error: 'session_not_running', state: 'running' }, undefined],
+])('a reattach 409 %o reports %s', async (body, reason) => {
   const env = fixtureEnv();
   stubCloud(
     () => Response.json(directSession(), { status: 201 }),
-    [
-      Response.json(
-        { error: 'session_not_running', id: hostedDevice.id, state: 'settled' },
-        { status: 409 },
-      ),
-    ],
+    [Response.json(body, { status: 409 })],
   );
   expect((await runCliCapture(connect, { env })).code).toBeNull();
 
   const ended = await connectRejectedOnce(env);
 
   expect(ended.code).toBe(1);
-  expect(JSON.parse(ended.stdout).error.details.reason).toBe('cloud_session_ended');
+  expect(JSON.parse(ended.stdout).error.details.reason).toBe(reason);
 });
 
 test('a reattach the vendor cannot serve keeps the session and the fence', async () => {

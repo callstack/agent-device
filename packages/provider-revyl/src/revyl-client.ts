@@ -12,6 +12,7 @@ import {
   readBoundedResponse,
 } from '@agent-device/host-kit/response-body';
 import { uploadRevylArtifact } from './artifact-upload.ts';
+import { echoesCredential } from './credential-echo.ts';
 import { REVYL_DEFAULT_BACKEND_URL, type RevylAttachedRoute } from './credentials.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type {
@@ -241,6 +242,13 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
     const attempts = retry ? RETRY_DELAYS_MS.length + 1 : 1;
     for (let attempt = 1; ; attempt += 1) {
       const outcome = await sendOnce(backendUrl, fetchImpl, baseHeaders, request);
+      // An attached session's token must not leave in an error, a capture or a returned URL.
+      if (
+        attached !== undefined &&
+        !(outcome instanceof Error) &&
+        echoesCredential(outcome.body, bearer)
+      )
+        throw credentialEchoed(request);
       if (!isRetryable(request, outcome) || attempt >= attempts || request.signal?.aborted) {
         if (outcome instanceof Error) throw outcome;
         return outcome;
@@ -366,6 +374,8 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
       });
     },
     getInstallStatus(workflowRunId, installId, signal) {
+      // The id becomes one path segment, so a dot segment could address another action.
+      if (!INSTALL_ID.test(installId)) throw invalidInstallId();
       return json<RevylInstallStatus>({
         ...workerRequest(workflowRunId, `install_status/${encodeURIComponent(installId)}`, signal),
         method: 'GET',
@@ -449,6 +459,31 @@ function isRetryable(request: RevylRequest, outcome: RevylResponse | Error): boo
   }
   if (request.retryServerError === true && outcome.status === 500) return true;
   return revylFailure(request.route ?? 'general', outcome.status).retryable;
+}
+
+/** One plain path segment that is not a dot segment. */
+const INSTALL_ID = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,255}$/;
+
+function invalidInstallId(): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    'Revyl returned an install id that is not a plain path segment.',
+    {
+      reason: REVYL_OUTCOME_REASONS.responseInvalid.reason,
+    },
+  );
+}
+
+/** A fixed message: nothing of a response that repeats the session token reaches the error. */
+function credentialEchoed(request: RevylRequest): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    'Revyl returned a response that repeats the session token.',
+    {
+      reason: REVYL_OUTCOME_REASONS.responseInvalid.reason,
+      path: request.path,
+    },
+  );
 }
 
 function requestCanceled(request: RevylRequest, cause: unknown): AppError {

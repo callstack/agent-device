@@ -28,13 +28,14 @@ import {
 } from '../connection/cloud-connection-record.ts';
 import { HOSTED_READINESS_REASONS, type ConnectBudget } from '../connection/hosted-readiness.ts';
 import type { ConnectTimings } from '../connection/connect-timings.ts';
+import { CLOUD_SESSION_API_REASONS } from '../connection/cloud-session-api-reasons.ts';
 import type { ClientCommandHandler } from './router-types.ts';
 
 type ConnectionCommandParams = Parameters<ClientCommandHandler>[0];
 
 /**
- * A connect renews a credential that ends this soon before the booking deadline, so the readiness
- * check and the commands after it do not run into its expiry.
+ * A connect renews a credential that ends within this lead of now, while the booking runs past it,
+ * so the readiness check and the commands after it do not run into its expiry.
  */
 const RENEWAL_LEAD_MS = 5 * 60_000;
 
@@ -86,8 +87,24 @@ export async function settlePluginAttachment(renewal: PluginRenewal): Promise<bo
       });
     return false;
   }
-  await renewal.timings.measure('renewal', () => renewPluginAttachment(renewal));
+  const stillValid =
+    saved.attachment.kind === 'plugin' && Date.parse(saved.attachment.expiresAt) > Date.now();
+  try {
+    await renewal.timings.measure('renewal', () => renewPluginAttachment(renewal));
+  } catch (error) {
+    // The service issued nothing, so the saved credential stays in use until it is renewed later.
+    if (marker || !stillValid || !isVendorUnavailable(error)) throw error;
+    clearRefreshFence(location, binding.generation);
+    return false;
+  }
   return true;
+}
+
+function isVendorUnavailable(error: unknown): boolean {
+  return (
+    error instanceof AppError &&
+    error.details?.reason === CLOUD_SESSION_API_REASONS.vendorUnavailable.reason
+  );
 }
 
 /** Whether a credential ends within the renewal lead while the booking runs past it. */
