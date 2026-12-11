@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { INTERNAL_COMMANDS } from '@agent-device/command-registry/catalog';
-import { AppError } from '@agent-device/kernel/errors';
 import {
   closeLoopbackServer,
   listenOnLoopback,
   mkdtempForTestSync,
   skipWhenLoopbackUnavailable,
 } from '@agent-device/test-kit';
-import { test, vi } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { sendToDaemon, type DaemonResponse } from '../index.ts';
 
 const SUCCESS: DaemonResponse = { ok: true, data: {} };
@@ -83,13 +82,13 @@ for (const { provider, timeoutMs } of [
     if (await skipWhenLoopbackUnavailable(t)) return;
 
     await withPendingRemoteAllocation(provider, async (request) => {
-      await vi.advanceTimersByTimeAsync(405_000);
-      await assert.rejects(request, (error: unknown) => {
-        assert.ok(error instanceof AppError);
-        assert.equal(error.details?.reason, 'daemon_transport_timeout');
-        assert.equal(error.details?.timeoutMs, timeoutMs);
-        return true;
-      });
+      await Promise.all([
+        expect(request).rejects.toMatchObject({
+          code: 'COMMAND_FAILED',
+          details: { reason: 'daemon_transport_timeout', timeoutMs },
+        }),
+        vi.advanceTimersByTimeAsync(405_000),
+      ]);
     });
   });
 }
