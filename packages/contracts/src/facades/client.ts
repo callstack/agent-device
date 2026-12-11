@@ -90,7 +90,11 @@ export type {
 export type {
   AudioOptions,
   EventsOptions,
+  LogsClearResult,
+  LogsMarkResult,
   LogsOptions,
+  LogsReadResult,
+  LogsStartResult,
   NetworkOptions,
   PerfOptions,
   RecordOptions,

@@ -16,6 +16,8 @@ export type LogAction = (typeof LOG_ACTION_VALUES)[number];
  */
 export type LogBackend = 'ios-simulator' | 'ios-device' | 'android' | 'harmonyos' | 'macos';
 
+export type AppLogState = 'active' | 'recovering' | 'ended' | 'failed' | 'inactive';
+
 export type AppLogEntryLevel = 'debug' | 'info' | 'warning' | 'error' | 'fatal';
 
 /**

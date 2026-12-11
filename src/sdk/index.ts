@@ -12,6 +12,18 @@ export type {
   DeviceBootOptions,
   LeaseAllocateOptions,
   LeaseScopedOptions,
+  LogsClearResult,
+  LogsMarkResult,
+  LogsOptions,
+  LogsReadResult,
+  LogsStartResult,
   PressOptions,
 } from '@agent-device/contracts/client';
+export type {
+  AppLogEntry,
+  AppLogEntryLevel,
+  AppLogState,
+  LogAction,
+  LogBackend,
+} from '@agent-device/contracts/observability';
 export { formatPinnedRef, type SnapshotNode } from '@agent-device/kernel/snapshot';

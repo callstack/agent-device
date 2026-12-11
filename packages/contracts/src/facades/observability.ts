@@ -24,7 +24,7 @@ export {
   LAUNCH_CONSOLE_IOS_SIMULATOR_ONLY_MESSAGE,
 } from '../launch-console.ts';
 export { LOG_ACTION_VALUES } from '../logs.ts';
-export type { AppLogEntry, AppLogEntryLevel, LogAction, LogBackend } from '../logs.ts';
+export type { AppLogEntry, AppLogEntryLevel, AppLogState, LogAction, LogBackend } from '../logs.ts';
 export type { NetworkEntry } from '../network-log.ts';
 export {
   PERF_ACTION_ERROR_MESSAGE,

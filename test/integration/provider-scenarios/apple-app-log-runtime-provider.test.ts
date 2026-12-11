@@ -79,17 +79,16 @@ test('logs read pages the session app log through the client from a cursor a mar
     const first = await logs({ action: 'mark', message: 'first', ...selection });
     await logs({ action: 'mark', message: 'second', ...selection });
 
-    const page = await logs({ action: 'read', cursor: String(first.cursor), ...selection });
-    const entries = page.entries as { kind: string; message?: string }[];
+    const page = await logs({ action: 'read', cursor: first.cursor, ...selection });
     assert.deepEqual(
-      entries.map((entry) => [entry.kind, entry.message]),
+      page.entries.map((entry) => [entry.kind, entry.message]),
       [['mark', 'second']],
     );
     assert.equal(page.active, false);
     assert.equal(page.nextCursor, undefined);
 
     const whole = await logs({ action: 'read', limit: 1, ...selection });
-    assert.equal((whole.entries as { message?: string }[])[0]?.message, 'first');
+    assert.equal(whole.entries[0]?.message, 'first');
     assert.equal(whole.nextCursor, first.cursor);
   } finally {
     await daemon.close();

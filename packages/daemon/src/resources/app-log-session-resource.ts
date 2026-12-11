@@ -1,5 +1,5 @@
 import { appLogDurableResource } from '@agent-device/capture-kit/app-log-durable-resource';
-import type { LogBackend } from '@agent-device/contracts/observability';
+import type { AppLogState, LogBackend } from '@agent-device/contracts/observability';
 import type { AppLogCompletion, AppLogLiveHandle } from '@agent-device/contracts/app-log-runtime';
 import type { DurableResourceEnvelope } from '@agent-device/contracts/durable-resource-envelope';
 import type { PendingTransferGuard } from '@agent-device/contracts/async-lifecycle';
@@ -18,7 +18,7 @@ import { bindSessionCapture } from '../core/session-capture-binding.ts';
 
 export type AppLogSessionSnapshot = Readonly<{
   active: boolean;
-  state: 'active' | 'recovering' | 'ended' | 'failed' | 'inactive';
+  state: AppLogState;
   backend?: LogBackend;
   startedAt?: number;
   failureCode?: string;
