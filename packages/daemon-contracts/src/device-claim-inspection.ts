@@ -16,13 +16,18 @@ import {
 
 import { isSupersededDaemonOwner } from './daemon-registration.ts';
 import { resolveDeviceClaimRoot } from '@agent-device/host-kit/path-resolution';
-import { decodeStoredDeviceClaim, type DeviceClaim } from './device-claim-record.ts';
+import { claimFileNameMatchesDeviceSelector } from './device-claim-paths.ts';
+import { decodeStoredDeviceClaimResult, type DeviceClaim } from './device-claim-record.ts';
+
+export const INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE =
+  'No supported automatic repair; inspect or move this file only after all users stopped.';
 
 export type DeviceClaimClassification = OwnerLiveness | 'inconsistent' | 'owner-daemon-superseded';
 
 /** One inspected claim file. */
 export type InspectedDeviceClaim = {
   fileName: string;
+  filePath?: string;
   deviceKey?: string;
   claim?: DeviceClaim;
   classification: DeviceClaimClassification;
@@ -76,7 +81,7 @@ export function readDeviceClaimEntries(
     .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
     .map((entry) => readDeviceClaimEntry(path.join(root, entry.name)))
     .filter((entry): entry is InspectedDeviceClaim => entry !== null)
-    .filter((entry) => matchesClaimSelectors(entry.claim, selectors));
+    .filter((entry) => matchesClaimSelectors(entry, selectors));
 }
 
 function claimOwnerPids(entries: readonly InspectedDeviceClaim[]): number[] {
@@ -104,21 +109,48 @@ function readClaimDirectory(
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return { claims: [] };
     return {
-      claims: [{ fileName: path.basename(root), classification: 'unknown', error: String(error) }],
+      claims: [
+        {
+          fileName: path.basename(root),
+          filePath: root,
+          classification: 'unknown',
+          error: String(error),
+        },
+      ],
     };
   }
 }
 
 function matchesClaimSelectors(
-  claim: DeviceClaim | undefined,
+  entry: InspectedDeviceClaim,
   selectors: DeviceClaimSelectors,
 ): boolean {
-  if (!claim) return true;
+  const claim = entry.claim;
+  if (!claim) return matchesUndecodedClaimSelectors(entry.fileName, selectors);
   return [
     matchesClaimId(claim, selectors.udid ?? selectors.serial),
     matchesClaimDevice(claim, selectors.device),
     matchesClaimPlatform(claim, selectors.platform),
   ].every(Boolean);
+}
+
+/**
+ * Unscoped queries keep every undecodable/unreadable claim visible. Scoped queries exclude
+ * undecoded records unless the canonical SHA-256 filename proves the file belongs to the
+ * selected device id under the requested platform.
+ */
+function matchesUndecodedClaimSelectors(
+  fileName: string,
+  selectors: DeviceClaimSelectors,
+): boolean {
+  const hasSelector = Boolean(
+    selectors.platform || selectors.device || selectors.udid || selectors.serial,
+  );
+  if (!hasSelector) return true;
+  const expectedId = selectors.udid ?? selectors.serial ?? selectors.device;
+  if (!expectedId) return false;
+  if (selectors.device && selectors.device !== expectedId) return false;
+  return claimFileNameMatchesDeviceSelector(fileName, expectedId, selectors.platform);
 }
 
 /** A host selector also matches its app devices' claims, and an app device selector its host's. */
@@ -175,31 +207,39 @@ export async function classifyDeviceClaimEntries(
 export function readDeviceClaimEntry(filePath: string): InspectedDeviceClaim | null {
   const fileName = path.basename(filePath);
   try {
-    return inspectClaimContents(fileName, fs.readFileSync(filePath, 'utf8'));
+    return inspectClaimContents(fileName, filePath, fs.readFileSync(filePath, 'utf8'));
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return null;
     return {
       fileName,
+      filePath,
       classification: 'unknown',
       error: String(error),
     };
   }
 }
 
-function inspectClaimContents(fileName: string, contents: string): InspectedDeviceClaim {
+function inspectClaimContents(
+  fileName: string,
+  filePath: string,
+  contents: string,
+): InspectedDeviceClaim {
   try {
     const parsed = JSON.parse(contents) as unknown;
-    const record = decodeStoredDeviceClaim(parsed);
-    if (!record) return { fileName, classification: 'inconsistent' };
+    const decoded = decodeStoredDeviceClaimResult(parsed);
+    if (!decoded.ok) {
+      return { fileName, filePath, classification: 'inconsistent', error: decoded.error };
+    }
     return {
       fileName,
-      deviceKey: record.deviceKey,
-      claim: record,
+      filePath,
+      deviceKey: decoded.claim.deviceKey,
+      claim: decoded.claim,
       classification: 'unknown',
     };
   } catch (error) {
-    return { fileName, classification: 'inconsistent', error: String(error) };
+    return { fileName, filePath, classification: 'inconsistent', error: String(error) };
   }
 }
 

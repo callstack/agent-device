@@ -78,18 +78,25 @@ export function ownershipFromClaim(claim: DeviceClaim): DeviceClaimSessionOwners
   };
 }
 
+export type StoredDeviceClaimDecodeResult =
+  | { ok: true; claim: DeviceClaim }
+  | { ok: false; error: string };
+
 /**
  * Every stored record normalizes to the current schema so that a renewal or an abandon can write a
  * decoded claim back without changing its shape. A v1/v2 record has no kind field, and the session
  * label cannot supply one, so it decodes as `unstated`: it keeps its full principal for clearing,
  * reconciliation, and stale settlement, and states no ownership kind.
  */
-export function decodeStoredDeviceClaim(value: unknown): DeviceClaim | null {
-  if (!isRecord(value)) return null;
+export function decodeStoredDeviceClaimResult(value: unknown): StoredDeviceClaimDecodeResult {
+  if (!isRecord(value)) return { ok: false, error: 'claim record must be a JSON object' };
   if (value.schemaVersion === DEVICE_CLAIM_SCHEMA_VERSION) return decodeCurrentClaim(value);
   if (value.schemaVersion === 2) return decodeClaimBody(value, 'unstated');
   if (value.schemaVersion === 1) return migrateLegacyClaim(value);
-  return null;
+  return {
+    ok: false,
+    error: `unsupported claim schemaVersion ${JSON.stringify(value.schemaVersion)} (supported: 1, 2, ${DEVICE_CLAIM_SCHEMA_VERSION})`,
+  };
 }
 
 /**
@@ -97,21 +104,32 @@ export function decodeStoredDeviceClaim(value: unknown): DeviceClaim | null {
  * its command, any other kind names none. Anything else fails the record closed rather than
  * guessing which owner a session label suggests.
  */
-function decodeCurrentClaim(raw: Record<string, unknown>): DeviceClaim | null {
+function decodeCurrentClaim(raw: Record<string, unknown>): StoredDeviceClaimDecodeResult {
   const { claimOwnerKind, transientCommand } = raw;
-  if (!isKnownOwnerKind(claimOwnerKind)) return null;
+  if (!isKnownOwnerKind(claimOwnerKind)) {
+    return {
+      ok: false,
+      error: `unsupported claimOwnerKind ${JSON.stringify(claimOwnerKind)}`,
+    };
+  }
   const unleasedLocal =
     claimOwnerKind !== 'unstated' && raw.unleasedLocal === true
       ? { unleasedLocal: true as const }
       : {};
   if (claimOwnerKind === 'transient-command') {
-    if (!isNonEmptyString(transientCommand)) return null;
-    const claim = decodeClaimBody(raw, claimOwnerKind);
-    return claim ? { ...claim, ...unleasedLocal, transientCommand } : null;
+    if (!isNonEmptyString(transientCommand)) {
+      return { ok: false, error: 'transient-command claim is missing transientCommand' };
+    }
+    const decoded = decodeClaimBody(raw, claimOwnerKind);
+    return decoded.ok
+      ? { ok: true, claim: { ...decoded.claim, ...unleasedLocal, transientCommand } }
+      : decoded;
   }
-  if (transientCommand !== undefined) return null;
-  const claim = decodeClaimBody(raw, claimOwnerKind);
-  return claim ? { ...claim, ...unleasedLocal } : null;
+  if (transientCommand !== undefined) {
+    return { ok: false, error: 'non-transient claim must not specify transientCommand' };
+  }
+  const decoded = decodeClaimBody(raw, claimOwnerKind);
+  return decoded.ok ? { ok: true, claim: { ...decoded.claim, ...unleasedLocal } } : decoded;
 }
 
 function isKnownOwnerKind(value: unknown): value is DeviceClaimOwnerKind {
@@ -123,19 +141,32 @@ function isKnownOwnerKind(value: unknown): value is DeviceClaimOwnerKind {
 function decodeClaimBody(
   raw: Record<string, unknown>,
   claimOwnerKind: DeviceClaimOwnerKind,
-): DeviceClaim | null {
-  if (!isRecord(raw.device) || !isNonEmptyString(raw.device.name)) return null;
+): StoredDeviceClaimDecodeResult {
+  if (!isRecord(raw.device) || !isNonEmptyString(raw.device.name)) {
+    return { ok: false, error: 'claim record is missing a valid device object or device name' };
+  }
   const identity = decodeDeviceIdentity(raw.device);
-  return identity ? decodeClaimFields(raw, identity, raw.device.name, claimOwnerKind) : null;
+  return identity
+    ? decodeClaimFields(raw, identity, raw.device.name, claimOwnerKind)
+    : { ok: false, error: 'claim record has an invalid device identity' };
 }
 
 /** Released schema-v1 claims differ only in device shape; they state no claim kind. */
-function migrateLegacyClaim(raw: Record<string, unknown>): DeviceClaim | null {
-  if (!isRecord(raw.device)) return null;
+function migrateLegacyClaim(raw: Record<string, unknown>): StoredDeviceClaimDecodeResult {
+  if (!isRecord(raw.device)) {
+    return { ok: false, error: 'claim record is missing a valid device object' };
+  }
   const legacy = raw.device;
   const name = legacy.name;
-  if (!isNonEmptyString(name)) return null;
-  if (!isPublicPlatform(legacy.platform)) return null;
+  if (!isNonEmptyString(name)) {
+    return { ok: false, error: 'claim record is missing a valid device name' };
+  }
+  if (!isPublicPlatform(legacy.platform)) {
+    return {
+      ok: false,
+      error: `unsupported legacy device platform ${JSON.stringify(legacy.platform)}`,
+    };
+  }
   const fields = deviceFieldsFromPublicPlatform(legacy.platform);
   const identity = decodeDeviceIdentity({
     id: legacy.id,
@@ -151,7 +182,9 @@ function migrateLegacyClaim(raw: Record<string, unknown>): DeviceClaim | null {
       ? {}
       : { iosPhysicalDeviceBackend: legacy.iosPhysicalDeviceBackend }),
   });
-  return identity ? decodeClaimFields(raw, identity, name, 'unstated') : null;
+  return identity
+    ? decodeClaimFields(raw, identity, name, 'unstated')
+    : { ok: false, error: 'claim record has an invalid legacy device identity' };
 }
 
 function decodeClaimFields(
@@ -159,19 +192,47 @@ function decodeClaimFields(
   identity: DeviceIdentity,
   name: string,
   claimOwnerKind: DeviceClaimOwnerKind,
-): DeviceClaim | null {
+): StoredDeviceClaimDecodeResult {
   const location = decodeClaimLocation(raw);
+  if (!location) {
+    return {
+      ok: false,
+      error:
+        'claim record is missing required location fields (deviceKey, session, workspace, stateDir)',
+    };
+  }
   const owner = decodeClaimOwner(raw);
+  if (!owner) {
+    return {
+      ok: false,
+      error:
+        'claim record has invalid owner identity fields (ownerPid, ownerStartTime, ownerToken)',
+    };
+  }
   const timestamps = decodeClaimTimestamps(raw);
-  if (!location || !owner || !timestamps) return null;
-  if (location.deviceKey !== canonicalLocalDeviceKey(identity)) return null;
+  if (!timestamps) {
+    return {
+      ok: false,
+      error: 'claim record has invalid timestamp fields (createdAtMs, updatedAtMs)',
+    };
+  }
+  const expectedKey = canonicalLocalDeviceKey(identity);
+  if (location.deviceKey !== expectedKey) {
+    return {
+      ok: false,
+      error: `claim deviceKey "${location.deviceKey}" does not match canonical key "${expectedKey}"`,
+    };
+  }
   return {
-    schemaVersion: DEVICE_CLAIM_SCHEMA_VERSION,
-    ...location,
-    device: { ...identity, name },
-    ...owner,
-    ...timestamps,
-    claimOwnerKind,
+    ok: true,
+    claim: {
+      schemaVersion: DEVICE_CLAIM_SCHEMA_VERSION,
+      ...location,
+      device: { ...identity, name },
+      ...owner,
+      ...timestamps,
+      claimOwnerKind,
+    },
   };
 }
 

@@ -674,3 +674,85 @@ test('device status ignores AGENT_DEVICE_PLATFORM env default when platform is o
     fs.rmSync(claimsDir, { recursive: true, force: true });
   }
 });
+
+test('inconsistent claim reports file path, decode error, and manual recovery note while scoped selectors exclude unrelated undecoded files', async () => {
+  const claimsDir = mkdtempForTestSync('agent-device-cli-claims-');
+  const owner = readCurrentOwnerIdentity();
+  try {
+    const blockedKey = 'local:android:none:emulator-5554';
+    const blockedPath = path.join(claimsDir, `${cryptoHashForTest(blockedKey)}.json`);
+    const otherUndecodedPath = path.join(
+      claimsDir,
+      `${cryptoHashForTest('local:harmonyos:none:harmony-1')}.json`,
+    );
+    fs.writeFileSync(
+      blockedPath,
+      JSON.stringify({
+        schemaVersion: 4,
+        deviceKey: blockedKey,
+        device: { family: 'android', id: 'emulator-5554', name: 'Pixel', kind: 'emulator' },
+        session: 'future-session',
+        workspace: '/worktrees/future',
+        stateDir: process.cwd(),
+        ownerPid: owner.pid,
+        ownerStartTime: owner.startTime,
+        ownerToken: 'future-token',
+        createdAtMs: 1,
+        updatedAtMs: 1,
+      }),
+    );
+    fs.writeFileSync(otherUndecodedPath, '{bad json');
+
+    const unscopedText = await runCliCapture(['device', 'status'], {
+      env: { AGENT_DEVICE_CLAIMS_DIR: claimsDir },
+    });
+    assert.equal(unscopedText.code, null);
+    assert.ok(unscopedText.stdout.includes(blockedPath));
+    assert.match(unscopedText.stdout, /unsupported claim schemaVersion 4 \(supported: 1, 2, 3\)/);
+    assert.match(
+      unscopedText.stdout,
+      /No supported automatic repair; inspect or move this file only after all users stopped\./,
+    );
+
+    const scopedMatching = await runCliCapture(
+      ['device', 'status', '--platform', 'android', '--serial', 'emulator-5554', '--json'],
+      { env: { AGENT_DEVICE_CLAIMS_DIR: claimsDir } },
+    );
+    const matchingPayload = JSON.parse(scopedMatching.stdout).data;
+    assert.equal(matchingPayload.claims.length, 1);
+    assert.equal(matchingPayload.claims[0].classification, 'inconsistent');
+    assert.equal(matchingPayload.claims[0].filePath, blockedPath);
+    assert.equal(
+      matchingPayload.claims[0].error,
+      'unsupported claim schemaVersion 4 (supported: 1, 2, 3)',
+    );
+    assert.equal(
+      matchingPayload.claims[0].manualRecovery,
+      'No supported automatic repair; inspect or move this file only after all users stopped.',
+    );
+
+    const scopedUnrelatedSerial = await runCliCapture(
+      ['device', 'status', '--platform', 'android', '--serial', 'emulator-9999', '--json'],
+      { env: { AGENT_DEVICE_CLAIMS_DIR: claimsDir } },
+    );
+    assert.deepEqual(JSON.parse(scopedUnrelatedSerial.stdout).data.claims, []);
+
+    const scopedPlatformOnly = await runCliCapture(
+      ['device', 'status', '--platform', 'ios', '--json'],
+      { env: { AGENT_DEVICE_CLAIMS_DIR: claimsDir } },
+    );
+    assert.deepEqual(JSON.parse(scopedPlatformOnly.stdout).data.claims, []);
+
+    const releaseText = await runCliCapture(
+      ['device', 'release', '--platform', 'android', '--serial', 'emulator-5554', '--stale'],
+      { env: { AGENT_DEVICE_CLAIMS_DIR: claimsDir } },
+    );
+    assert.equal(releaseText.code, null);
+    assert.match(releaseText.stdout, /claim-record-inconsistent \(inconsistent\)/);
+    assert.match(releaseText.stdout, /unsupported claim schemaVersion 4/);
+    assert.match(releaseText.stdout, /No supported automatic repair/);
+    assert.equal(fs.existsSync(blockedPath), true);
+  } finally {
+    fs.rmSync(claimsDir, { recursive: true, force: true });
+  }
+});

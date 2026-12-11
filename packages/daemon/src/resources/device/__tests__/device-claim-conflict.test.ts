@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { test } from 'vitest';
 import { hostAppDevice, type DeviceInfo } from '@agent-device/kernel/device';
 import {
   buildDeviceClaimConflictError,
   buildDeviceClaimInspectionCommand,
 } from '../device-claim-conflict.ts';
-import type { InspectedDeviceClaim } from '@agent-device/daemon-contracts/device-claims';
+import {
+  INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
+  type InspectedDeviceClaim,
+} from '@agent-device/daemon-contracts/device-claims';
 
 const device: DeviceInfo = {
   platform: 'android',
@@ -103,4 +107,61 @@ test('an app device refused by its host claim names the host as the device in th
   assert.deepEqual(response.error.details?.recovery, {
     command: 'agent-device device status --platform macos --udid host-mac',
   });
+});
+
+test('inconsistent claim conflict surfaces file path, decode error, and manual recovery note', () => {
+  const hashFile = `${crypto.createHash('sha256').update('local:android:none:emulator-5554').digest('hex')}.json`;
+  const filePath = `/tmp/claims/${hashFile}`;
+  const decodeError = 'unsupported claim schemaVersion 4 (supported: 1, 2, 3)';
+  const response = buildDeviceClaimConflictError(
+    device,
+    {
+      fileName: hashFile,
+      filePath,
+      classification: 'inconsistent',
+      error: decodeError,
+    },
+    () => true,
+  );
+  assert.equal(response.ok, false);
+  if (response.ok) return;
+  assert.equal(response.error.details?.filePath, filePath);
+  assert.equal(response.error.details?.decodeError, decodeError);
+  assert.equal(response.error.details?.manualRecovery, INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE);
+  assert.deepEqual(response.error.details?.recovery, {
+    command: 'agent-device device status --platform android --serial emulator-5554',
+  });
+  assert.ok(String(response.error.hint).includes(filePath));
+  assert.match(String(response.error.hint), /unsupported claim schemaVersion 4/);
+  assert.match(String(response.error.hint), /No supported automatic repair/);
+});
+
+test('unattributed undecodable file outside the device canonical hash routes to unscoped device status', () => {
+  const mac: DeviceInfo = {
+    platform: 'apple',
+    appleOs: 'macos',
+    id: 'host-mac',
+    name: 'Host Mac',
+    kind: 'device',
+  };
+  const appHashFile = `${crypto.createHash('sha256').update('local:apple:macos:host-mac:app:com.example.one').digest('hex')}.json`;
+  const response = buildDeviceClaimConflictError(
+    mac,
+    {
+      fileName: appHashFile,
+      filePath: `/tmp/claims/${appHashFile}`,
+      classification: 'inconsistent',
+      error: 'SyntaxError: Unexpected end of JSON input',
+    },
+    () => true,
+  );
+  assert.equal(response.ok, false);
+  if (response.ok) return;
+  assert.deepEqual(response.error.details?.recovery, {
+    command: 'agent-device device status',
+  });
+  assert.match(
+    String(response.error.hint),
+    /Inspect the claim record with: agent-device device status\./,
+  );
 });

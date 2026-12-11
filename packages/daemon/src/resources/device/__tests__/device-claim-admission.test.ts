@@ -712,6 +712,12 @@ test('an ordinary owner is refused for an unknown-schema claim record, not waved
   expect(error.code).toBe('DEVICE_IN_USE');
   expect(error.details?.reason).toBe('DEVICE_CLAIM_OWNER_UNCERTAIN');
   expect(error.details?.classification).toBe('inconsistent');
+  expect(error.details?.filePath).toBe(claimPath);
+  expect(error.details?.decodeError).toBe('unsupported claim schemaVersion 4 (supported: 1, 2, 3)');
+  expect(error.details?.manualRecovery).toContain('No supported automatic repair');
+  expect(String(error.details?.hint)).toContain(claimPath);
+  expect(String(error.details?.hint)).toContain('unsupported claim schemaVersion 4');
+  expect(String(error.details?.hint)).toContain('No supported automatic repair');
   await admission[Symbol.asyncDispose]();
   expect(fs.readFileSync(claimPath, 'utf8')).toBe(record);
 });

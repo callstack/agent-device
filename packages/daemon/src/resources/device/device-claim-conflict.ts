@@ -8,6 +8,8 @@ import {
 import { AppError } from '@agent-device/kernel/errors';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import {
+  INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
+  claimFileNameMatchesDeviceSelector,
   deviceClaimOwnerCannotRelease,
   deviceClaimRequiresStaleInspection,
   type DeviceClaim,
@@ -22,7 +24,7 @@ import {
 
 export function buildDeviceClaimInspectionCommand(
   device: DeviceInfo,
-  conflict: Pick<InspectedDeviceClaim, 'claim' | 'classification'>,
+  conflict: Pick<InspectedDeviceClaim, 'claim' | 'classification'> & { fileName?: string },
   subcommand: 'status' | 'release' = 'status',
 ): string {
   const held = conflict.claim;
@@ -32,6 +34,14 @@ export function buildDeviceClaimInspectionCommand(
         appleOs: held.device.appleOs,
       })
     : publicPlatformString(device);
+  if (
+    subcommand === 'status' &&
+    !held &&
+    conflict.fileName &&
+    !claimFileNameMatchesDeviceSelector(conflict.fileName, device.id, publicPlatform)
+  ) {
+    return 'agent-device device status';
+  }
   const selector = isApplePlatform(device.platform) ? '--udid' : '--serial';
   return [
     `agent-device device ${subcommand}`,
@@ -88,14 +98,39 @@ export function deviceClaimConflictError(
             },
           }
         : {}),
+      ...(conflict.classification === 'inconsistent'
+        ? {
+            ...(conflict.filePath ? { filePath: conflict.filePath } : {}),
+            ...(conflict.error ? { decodeError: conflict.error } : {}),
+            manualRecovery: INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
+          }
+        : {}),
       recovery: { command: recoveryCommand },
-      hint: deviceClaimOwnerCannotRelease(conflict.classification)
-        ? `The recorded owner can no longer release this device; settle its resources and release the claim with: ${recoveryCommand}`
-        : `Inspect the owner with: ${recoveryCommand}`,
+      hint: buildDeviceClaimConflictHint(conflict, recoveryCommand),
       retriable: false,
       dispatched: 'no',
     },
   );
+}
+
+function buildDeviceClaimConflictHint(
+  conflict: InspectedDeviceClaim,
+  recoveryCommand: string,
+): string {
+  if (deviceClaimOwnerCannotRelease(conflict.classification)) {
+    return `The recorded owner can no longer release this device; settle its resources and release the claim with: ${recoveryCommand}`;
+  }
+  if (conflict.classification === 'inconsistent') {
+    return [
+      `Inspect the claim record with: ${recoveryCommand}.`,
+      conflict.filePath ? `Claim file: ${conflict.filePath}.` : null,
+      conflict.error ? `Decode error: ${conflict.error}.` : null,
+      INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
+    ]
+      .filter((part): part is string => Boolean(part))
+      .join(' ');
+  }
+  return `Inspect the owner with: ${recoveryCommand}`;
 }
 
 export function buildDeviceClaimConflictError(

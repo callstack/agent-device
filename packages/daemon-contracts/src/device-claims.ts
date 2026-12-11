@@ -52,9 +52,13 @@ import {
 } from './device-claim-settlement.ts';
 import { withDeviceClaimLock, writeDeviceClaim } from './device-claim-store.ts';
 
-export { canonicalLocalDeviceKey } from './device-claim-paths.ts';
+export {
+  canonicalLocalDeviceKey,
+  claimFileNameMatchesDeviceSelector,
+} from './device-claim-paths.ts';
 export { withDeviceClaimLockHeld } from './device-claim-store.ts';
 export {
+  INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
   deviceClaimOwnerCannotRelease,
   deviceClaimRefusalReason,
   deviceClaimRequiresStaleInspection,
@@ -574,9 +578,11 @@ export function deviceClaimIdentity(device: DeviceInfo): DeviceIdentity {
  */
 export type DeviceClaimStaleReleaseOutcome = {
   fileName: string;
+  filePath?: string;
   classification: DeviceClaimClassification;
   status: 'released' | 'retained' | 'refused' | 'changed';
   reason?: string;
+  error?: string;
   deviceKey?: string;
   device?: DeviceClaim['device'];
   session?: string;
@@ -610,7 +616,9 @@ async function releaseInspectedStaleClaim(
   const claim = entry.claim;
   const base = {
     fileName: entry.fileName,
+    ...(entry.filePath ? { filePath: entry.filePath } : {}),
     classification: entry.classification,
+    ...(entry.error ? { error: entry.error } : {}),
     ...(entry.deviceKey ? { deviceKey: entry.deviceKey } : {}),
     ...(claim
       ? {

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { decodeStoredDeviceClaim } from './device-claim-record.ts';
+import { decodeStoredDeviceClaimResult } from './device-claim-record.ts';
 
 const DEVICE_KEY = 'local:android:none:emulator-5554';
 
@@ -40,14 +40,14 @@ function currentClaim(overrides: Record<string, unknown> = {}): Record<string, u
 
 test('v1, v2, and v3 records decode to the process-owned claim with its process principal intact', () => {
   for (const raw of [legacyClaim(), v2Claim(), currentClaim()]) {
-    const record = decodeStoredDeviceClaim(raw);
-    expect(record).not.toBeNull();
-    if (!record) throw new Error('expected process-owned');
-    expect(record.schemaVersion).toBe(3);
-    expect(record.session).toBe('work');
-    expect(record.ownerPid).toBe(4242);
-    expect(record.ownerToken).toBe('token');
-    expect(record.transientCommand).toBeUndefined();
+    const decoded = decodeStoredDeviceClaimResult(raw);
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) throw new Error(`expected process-owned: ${decoded.error}`);
+    expect(decoded.claim.schemaVersion).toBe(3);
+    expect(decoded.claim.session).toBe('work');
+    expect(decoded.claim.ownerPid).toBe(4242);
+    expect(decoded.claim.ownerToken).toBe('token');
+    expect(decoded.claim.transientCommand).toBeUndefined();
   }
 });
 
@@ -60,47 +60,73 @@ test('a migrated record normalizes to the current schema and states no claim kin
     legacyClaim({ session: 'transient:install' }),
     v2Claim({ session: 'transient:install' }),
   ]) {
-    const record = decodeStoredDeviceClaim(raw);
-    expect(record).not.toBeNull();
-    if (!record) throw new Error('expected a decoded claim');
-    expect(record.schemaVersion).toBe(3);
-    expect(record.session).toBe('transient:install');
-    expect(record.claimOwnerKind).toBe('unstated');
-    expect(record.transientCommand).toBeUndefined();
+    const decoded = decodeStoredDeviceClaimResult(raw);
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) throw new Error(`expected a decoded claim: ${decoded.error}`);
+    expect(decoded.claim.schemaVersion).toBe(3);
+    expect(decoded.claim.session).toBe('transient:install');
+    expect(decoded.claim.claimOwnerKind).toBe('unstated');
+    expect(decoded.claim.transientCommand).toBeUndefined();
   }
 });
 
 // A current record states its kind, and the kind fields have to agree. An open session may
 // legitimately be named after a command; a malformed kind fails the record closed.
 test('a current-version claim kind comes only from its stored fields', () => {
-  const named = decodeStoredDeviceClaim(currentClaim({ session: 'transient:install' }));
-  expect(named).not.toBeNull();
-  if (!named) throw new Error('expected a decoded claim');
-  expect(named.claimOwnerKind).toBe('open-session');
-  expect(named.transientCommand).toBeUndefined();
+  const named = decodeStoredDeviceClaimResult(currentClaim({ session: 'transient:install' }));
+  expect(named.ok).toBe(true);
+  if (!named.ok) throw new Error(`expected a decoded claim: ${named.error}`);
+  expect(named.claim.claimOwnerKind).toBe('open-session');
+  expect(named.claim.transientCommand).toBeUndefined();
 
-  const scoped = decodeStoredDeviceClaim(
+  const scoped = decodeStoredDeviceClaimResult(
     currentClaim({ claimOwnerKind: 'transient-command', transientCommand: 'install' }),
   );
-  expect(scoped).not.toBeNull();
-  if (!scoped) throw new Error('expected a decoded claim');
-  expect(scoped.claimOwnerKind).toBe('transient-command');
-  expect(scoped.transientCommand).toBe('install');
+  expect(scoped.ok).toBe(true);
+  if (!scoped.ok) throw new Error(`expected a decoded claim: ${scoped.error}`);
+  expect(scoped.claim.claimOwnerKind).toBe('transient-command');
+  expect(scoped.claim.transientCommand).toBe('install');
 
-  expect(decodeStoredDeviceClaim(currentClaim({ transientCommand: 'install' }))).toBeNull();
+  expect(decodeStoredDeviceClaimResult(currentClaim({ transientCommand: 'install' }))).toEqual({
+    ok: false,
+    error: 'non-transient claim must not specify transientCommand',
+  });
   expect(
-    decodeStoredDeviceClaim(
+    decodeStoredDeviceClaimResult(
       currentClaim({ claimOwnerKind: 'transient-command', transientCommand: '' }),
     ),
-  ).toBeNull();
-  expect(decodeStoredDeviceClaim(currentClaim({ claimOwnerKind: 'bogus' }))).toBeNull();
+  ).toEqual({
+    ok: false,
+    error: 'transient-command claim is missing transientCommand',
+  });
+  expect(decodeStoredDeviceClaimResult(currentClaim({ claimOwnerKind: 'bogus' }))).toEqual({
+    ok: false,
+    error: 'unsupported claimOwnerKind "bogus"',
+  });
 });
 
-test('a record of an unknown schema version is unreadable', () => {
+test('a record of an unknown schema version or mismatched key reports a concrete decode error', () => {
   // A future-schema record carrying a whole process principal is still not migrated into a claim.
   for (const schemaVersion of [0, 4, 5]) {
-    expect(decodeStoredDeviceClaim(currentClaim({ schemaVersion }))).toBeNull();
+    const decoded = decodeStoredDeviceClaimResult(currentClaim({ schemaVersion }));
+    expect(decoded).toEqual({
+      ok: false,
+      error: `unsupported claim schemaVersion ${schemaVersion} (supported: 1, 2, 3)`,
+    });
   }
-  expect(decodeStoredDeviceClaim(null)).toBeNull();
-  expect(decodeStoredDeviceClaim([currentClaim()])).toBeNull();
+  expect(decodeStoredDeviceClaimResult(null)).toEqual({
+    ok: false,
+    error: 'claim record must be a JSON object',
+  });
+  expect(decodeStoredDeviceClaimResult([currentClaim()])).toEqual({
+    ok: false,
+    error: 'claim record must be a JSON object',
+  });
+  expect(
+    decodeStoredDeviceClaimResult(currentClaim({ deviceKey: 'local:android:none:other' })),
+  ).toEqual({
+    ok: false,
+    error:
+      'claim deviceKey "local:android:none:other" does not match canonical key "local:android:none:emulator-5554"',
+  });
 });
