@@ -51,9 +51,7 @@ Add a contact in the built-in iOS Contacts app:
 ```bash
 # Start a session.
 agent-device open Contacts --platform ios
-
-# Inspect the screen. The example below shows the output; refs vary.
-agent-device snapshot -i
+# Prints the first interactive snapshot; refs vary.
 # @e2 [button] "Add"
 
 # Use the ref and wait for the UI to settle.
