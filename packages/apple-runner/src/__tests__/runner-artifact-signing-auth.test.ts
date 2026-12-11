@@ -46,7 +46,7 @@ beforeEach(() => {
     path.join(projectRoot, 'apple', 'runner', 'AgentDeviceRunner', 'AgentDeviceRunner.xcodeproj'),
     { recursive: true },
   );
-  derived = path.join(projectRoot, '.tmp', 'derived');
+  derived = mkdtempForTestSync('agent-device-signing-auth-derived-');
   for (const name of INVOCATION_ENV_NAMES) {
     savedEnv.set(name, process.env[name]);
     delete process.env[name];
@@ -124,14 +124,30 @@ test('registration builds for the selected physical iPad with the headless signi
   ]);
 });
 
-test('registration rebuilds a shared artifact once per newly selected device', async () => {
+test('a custom derived path keeps generic and per-device builds available independently', async () => {
   await ensureXctestrunArtifact(IOS_DEVICE, {});
   process.env.AGENT_DEVICE_IOS_ALLOW_DEVICE_REGISTRATION = '1';
   assert.equal((await ensureXctestrunArtifact(IOS_DEVICE, {})).artifact, 'rebuilt');
   assert.equal((await ensureXctestrunArtifact(IOS_DEVICE, {})).artifact, 'valid');
   const secondDevice = { ...IOS_DEVICE, id: 'ios-device-2' };
   assert.equal((await ensureXctestrunArtifact(secondDevice, {})).artifact, 'rebuilt');
+  assert.equal((await ensureXctestrunArtifact(IOS_DEVICE, {})).artifact, 'valid');
+  delete process.env.AGENT_DEVICE_IOS_ALLOW_DEVICE_REGISTRATION;
+  assert.equal((await ensureXctestrunArtifact(IOS_DEVICE, {})).artifact, 'valid');
   assert.equal(runCmdStreaming.mock.calls.length, 3);
+});
+
+test('cleaning a generic build leaves device-specific builds in the custom derived path', async () => {
+  process.env.AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH = path.join(projectRoot, '.tmp', 'runner');
+  process.env.AGENT_DEVICE_IOS_ALLOW_DEVICE_REGISTRATION = '1';
+  await ensureXctestrunArtifact(IOS_DEVICE, {});
+
+  delete process.env.AGENT_DEVICE_IOS_ALLOW_DEVICE_REGISTRATION;
+  await ensureXctestrunArtifact(IOS_DEVICE, { forceRunnerXctestrunRebuild: true });
+
+  process.env.AGENT_DEVICE_IOS_ALLOW_DEVICE_REGISTRATION = '1';
+  assert.equal((await ensureXctestrunArtifact(IOS_DEVICE, {})).artifact, 'valid');
+  assert.equal(runCmdStreaming.mock.calls.length, 2);
 });
 
 test.each([

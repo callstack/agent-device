@@ -56,7 +56,7 @@ async function writeXcuitestCacheMetadata(
   const metadata = resolveExpectedRunnerCacheMetadata(device, cwd);
   requireRunnerBuildSettingsMatchBuildLog(metadata, buildLogPath);
 
-  const xctestrunPath = findRunnerXctestrun(derivedPath, device);
+  const xctestrunPath = findRunnerXctestrun(path.join(derivedPath, 'Build', 'Products'), device);
   if (!xctestrunPath) {
     throw new Error(`No .xctestrun found under ${derivedPath}`);
   }
@@ -73,7 +73,11 @@ async function writeXcuitestCacheMetadata(
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const host = captureHostEnvironment(process);
+    // The standalone build script does not request registration for its destination.
+    const host = captureHostEnvironment({
+      env: { ...process.env, AGENT_DEVICE_IOS_ALLOW_DEVICE_REGISTRATION: '0' },
+      cwd: process.cwd,
+    });
     // Runner configuration reads take the runtime's host (#3794); this script is the whole
     // process here, so it seeds the runner state with the same host it enters as a command host.
     const { setAppleRunnerHostEnvironment } =
