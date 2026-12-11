@@ -67,19 +67,20 @@ export function withEnsuredDaemon(
     if (context?.signal?.aborted) {
       return await transport(req, context);
     }
-    // Before admission and any launch: no plugin install runs inside a daemon startup window, and a
-    // command that keeps the committed plugin selection, such as teardown, syncs nothing.
-    if (!ensured.has(stateDir)) {
-      const { commandSyncsPlugins } = await import('@agent-device/command-registry/registry');
-      if (commandSyncsPlugins(req.command, req.positionals)) {
-        const { syncPluginsBeforeLaunch } = await import('./daemon-client-plugin-sync.ts');
-        await syncPluginsBeforeLaunch(host);
-      }
-    }
     const admissionGuard = createStartupWaitGuard({
       signal: context?.signal,
       requestId: req.meta?.requestId,
     });
+    // Before admission and any launch, and under the caller's cancellation: no plugin install runs
+    // inside a daemon startup window, and a command that keeps the committed plugin selection, such
+    // as teardown, syncs nothing. `ensure` checks cancellation again before it starts a daemon.
+    if (!ensured.has(stateDir)) {
+      const { commandSyncsPlugins } = await import('@agent-device/command-registry/registry');
+      if (commandSyncsPlugins(req.command, req.positionals)) {
+        const { syncPluginsBeforeLaunch } = await import('./daemon-client-plugin-sync.ts');
+        await admissionGuard.guard(() => syncPluginsBeforeLaunch(host));
+      }
+    }
     // A finished ensure is kept for the rest of this transport's life. A rejected one is dropped so
     // the next request retries, and one whose daemon has since gone is dropped by the attach below.
     const ensure = async (): Promise<{ relied: Promise<unknown> }> => {
@@ -138,5 +139,7 @@ async function ensureLocalDaemon(
       },
     },
     host,
+    // The request's own eligibility was settled above, before admission.
+    { syncPlugins: false },
   );
 }

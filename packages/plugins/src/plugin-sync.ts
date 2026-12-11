@@ -4,7 +4,7 @@ import { firstPartyPluginVersion } from '@agent-device/contracts/plugin-installa
 import { publishFileSync } from '@agent-device/host-kit/file';
 import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
 import { isRecord } from '@agent-device/kernel/record';
-import type { PluginSyncHooks, PluginSyncOutcome } from './store.ts';
+import type { PluginSyncHooks } from './store.ts';
 
 const STAMP_SCHEMA = 1;
 const RETRY_AFTER_MS = 5 * 60_000;
@@ -18,6 +18,13 @@ const SYNC_FAILURES = [
 
 /** The bounded cause of a failed core-release sync. It never carries npm output. */
 export type PluginSyncFailure = (typeof SYNC_FAILURES)[number];
+
+/** Why a sync did not commit: a bounded failure, or a reason it stepped aside. */
+export type PluginSyncOutcome = PluginSyncFailure | 'busy' | 'denied' | 'superseded';
+
+// The environments whose plugin home this process already reconciled. A CLI run captures one
+// environment, so its connect preflight and its daemon launch share a single check.
+const reconciled = new WeakSet<NodeJS.ProcessEnv>();
 
 type SyncState =
   | { state: 'synced' }
@@ -40,8 +47,8 @@ const LINES = {
 
 /**
  * Keeps bare first-party plugin selections on the running core's release. A home that already
- * matches costs one stamp read and one config stat. The sync is advisory: it reports its outcome
- * through `write`, best effort, and never throws.
+ * matches costs one stamp read and one config stat, once per environment object. The sync is
+ * advisory: it reports its outcome through `write`, best effort, and never throws.
  */
 export async function syncInstalledPlugins(
   env: NodeJS.ProcessEnv,
@@ -49,7 +56,8 @@ export async function syncInstalledPlugins(
   write: (text: string) => void = writeStderrBestEffort,
 ): Promise<void> {
   const version = firstPartyPluginVersion(coreVersion);
-  if (version === undefined) return;
+  if (version === undefined || reconciled.has(env)) return;
+  reconciled.add(env);
   const say = (line: string) => {
     try {
       write(`${line}\n`);
@@ -67,23 +75,21 @@ export async function syncInstalledPlugins(
     return;
   }
   if (reading === 'synced' || reading === 'cooling') return;
-  const store = await import('./store.ts');
-  const progress = { committed: false };
+  let outcome: PluginSyncOutcome | undefined;
   try {
-    await store.syncFirstPartyPlugins(env, version, syncHooks(env, version, say, progress));
-  } catch (error) {
-    // A committed selection stands even when stamping or the lock release failed afterwards.
-    if (progress.committed) return;
-    const line = lineFor(store.classifySyncError(error));
-    if (line) say(line);
+    const store = await import('./store.ts');
+    outcome = await store.syncFirstPartyPlugins(env, version, syncHooks(env, version, say));
+  } catch {
+    outcome = 'install failed';
   }
+  const line = outcome && lineFor(outcome);
+  if (line) say(line);
 }
 
 function syncHooks(
   env: NodeJS.ProcessEnv,
   version: string,
   say: (line: string) => void,
-  progress: { committed: boolean },
 ): PluginSyncHooks {
   let identity: string | undefined;
   const stamp = (config: string | undefined, state: SyncState) => {
@@ -101,7 +107,6 @@ function syncHooks(
       say(LINES.updating(version));
     },
     settle: (outcome) => {
-      if (outcome === undefined) progress.committed = true;
       try {
         if (outcome === undefined) {
           // The committed config has a new identity; record that one.

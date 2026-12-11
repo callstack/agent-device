@@ -552,3 +552,48 @@ test('source builds and homes without a config skip the sync', async () => {
   assert.equal(fs.existsSync(path.join(home, 'plugin-sync.json')), false);
   assert.equal(installs(), 0);
 });
+
+test('one environment is reconciled once, so a run reads the stamp once', async () => {
+  const { home, env } = pluginHome();
+  select(home, LIMRUN, CORE);
+  markPluginsSynced(home, CORE);
+  const run = { ...env };
+  const reads = vi.spyOn(fs, 'readFileSync');
+
+  await syncInstalledPlugins(run, CORE, () => {});
+  await syncInstalledPlugins(run, CORE, () => {});
+
+  assert.equal(
+    reads.mock.calls.filter(([file]) => path.basename(String(file)) === 'plugin-sync.json').length,
+    1,
+  );
+});
+
+test('a plugin home reached through a link is judged where it resolves', async () => {
+  const { home, env } = pluginHome();
+  select(home, LIMRUN, '0.22.1');
+  const link = path.join(path.dirname(home), `${path.basename(home)}-link`);
+  fs.symlinkSync(home, link);
+  npmInstalls();
+
+  assert.deepEqual(await sync({ ...env, AGENT_DEVICE_HOME: link }), [LINE.updating]);
+  assert.equal(readStamp(home).state, 'synced');
+});
+
+test('explicit installs keep the caller environment and skip the sync policy', async () => {
+  const { env } = pluginHome();
+  vi.mocked(runCmd).mockImplementation(async (_command, argv, options) => {
+    writePackage(options!.cwd!, THIRD_PARTY, '1.0.0');
+    return { stdout: '', stderr: '', exitCode: 0 };
+  });
+
+  await changePlugin('add', `${THIRD_PARTY}@1.0.0`, { ...env, NPM_TOKEN: 'registry-token' });
+
+  const calls = vi.mocked(runCmd).mock.calls;
+  assert.deepEqual(
+    calls.map(([, argv]) => argv[0]),
+    ['install'],
+  );
+  assert.equal(calls[0]![2]?.env?.NPM_TOKEN, 'registry-token');
+  assert.equal(calls[0]![1].includes('--strict-ssl=true'), false);
+});

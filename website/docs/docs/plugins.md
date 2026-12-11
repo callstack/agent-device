@@ -53,7 +53,7 @@ Each installation lives in an npm project with a lockfile under `AGENT_DEVICE_HO
 
 Install only packages you trust: plugin factories run with the daemon's host permissions and environment. Installs skip lifecycle scripts, so packages must contain ready-to-run JavaScript and assets.
 
-Every install, including the automatic update, uses the registries from your npm configuration over HTTPS with certificate checks, and writes no npm log files. It refuses an `http://` registry, and a package whose download came from another origin or has no SHA-512 integrity. npm receives only `PATH`, `HOME`, temporary-directory, proxy and certificate variables, and `npm_config_*` variables. Set registry tokens in `.npmrc` or as `npm_config_*` variables. Other environment variables, such as one that `.npmrc` references, are not passed.
+The automatic update installs from the registries in your npm configuration and refuses any that uses `http://`. It passes npm only `PATH`, `HOME`, temporary-directory, proxy and certificate variables and `npm_config_*` variables, writes no npm log files, and keeps a release only when every download came from a configured registry with a SHA-512 integrity. npm follows registry redirects itself, so a redirect from HTTPS to HTTP is not detected. `plugins add` and `plugins update` use your full environment and npm settings unchanged.
 
 A failed install keeps the previous selection. A running daemon keeps the plugin set and files it started with, including removed installations. To apply changes, close sessions and run `agent-device daemon stop` with the matching `--state-dir`; the next device command uses the new set. Use separate state directories for different plugin homes.
 

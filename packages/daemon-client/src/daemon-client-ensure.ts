@@ -58,8 +58,14 @@ type EnsureStep =
 export async function ensureDaemon(
   options: EnsureDaemonOptions = {},
   host: HostEnvironment = captureHostEnvironment(process),
+  // A requestless ensure, such as the SDK's, syncs plugins before it starts a daemon. The CLI and
+  // MCP transport decides per request and passes false.
+  launch: { syncPlugins: boolean } = { syncPlugins: true },
 ): Promise<DaemonConnection> {
-  const settings = resolveLocalDaemonSettings(options, host);
+  const settings = {
+    ...resolveLocalDaemonSettings(options, host),
+    ...(launch.syncPlugins ? { syncPlugins: true as const } : {}),
+  };
   // The budget is one teardown grace of elapsed time: a state directory another process keeps
   // replacing holds this call for the grace, not for a grace of judgements plus what each judgement
   // cost. `maxWaits` backstops the deadline, which cannot end the loop on a clock that stops. The

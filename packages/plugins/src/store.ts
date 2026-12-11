@@ -6,19 +6,13 @@ import { pathToFileURL } from 'node:url';
 import { isRecord } from '@agent-device/kernel/record';
 import { canonicalJson } from '@agent-device/kernel/collections';
 import { AppError, normalizeError, type ReasonTable } from '@agent-device/kernel/errors';
-import {
-  PROCESS_LOCK_REASONS,
-  acquireProcessLock,
-  admitPrivateRoot,
-  publishFileSync,
-  withProcessLock,
-} from '@agent-device/host-kit/file';
+import { runCmd } from '@agent-device/host-kit/command';
+import { acquireProcessLock, publishFileSync, withProcessLock } from '@agent-device/host-kit/file';
 import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 import type { PluginCandidate } from './registry.ts';
 import type { PluggedClaim } from './validate.ts';
-import type { PluginSyncFailure } from './plugin-sync.ts';
-import { installInProject, PLUGIN_INSTALL_REASONS } from './npm-install.ts';
+import type { PluginSyncOutcome } from './plugin-sync.ts';
 
 /** The `error.details.reason` values the plugin store publishes for its own selection and artifact refusals. */
 const PLUGIN_STORE_REASONS = {
@@ -36,8 +30,6 @@ const PLUGIN_STORE_REASONS = {
   versionUnresolved: { reason: 'plugin_version_unresolved' },
   // npm could not resolve the matched release or one of its dependencies.
   versionResolutionFailed: { reason: 'plugin_version_resolution_failed' },
-  // The plugin home or its plugins directory is a link, open to other users, or owned by another user.
-  homeNotPrivate: { reason: 'plugin_home_not_private' },
   // The plugin configuration changed while the installation ran.
   configChanged: { reason: 'plugin_config_changed' },
 } as const satisfies ReasonTable<'plugins'>;
@@ -351,6 +343,31 @@ function parsePluginRequest(action: PluginAction, input: string) {
   return { name: match[1], version: match[2] };
 }
 
+async function installInProject(
+  project: string,
+  env: NodeJS.ProcessEnv,
+  artifact?: string,
+  reportJson = false,
+) {
+  await runCmd(
+    'npm',
+    [
+      'install',
+      '--ignore-scripts',
+      '--no-audit',
+      '--no-fund',
+      '--global=false',
+      '--prefix',
+      project,
+      '--workspaces=false',
+      '--package-lock=true',
+      ...(reportJson ? ['--json'] : []),
+      ...(artifact ? ['--', artifact] : []),
+    ],
+    { cwd: project, env, timeoutMs: 120_000 },
+  );
+}
+
 type PluginStage = { home: string; installation: string; project: string };
 type SelectionMutation<T> =
   | {
@@ -359,37 +376,43 @@ type SelectionMutation<T> =
     }
   | { kind: 'remove'; apply: (selections: Record<string, PluginSelection>) => Promise<T> };
 
-type TransactionOptions = {
-  /** How long to wait for another writer; the lock's default otherwise. */
-  lockTimeoutMs?: number;
+/**
+ * What the automatic core-release sync adds to a transaction. Explicit plugin commands run without
+ * it and keep the store's plain home handling.
+ */
+type Reconciliation = {
+  lockTimeoutMs: number;
+  /** Admits the plugin home before the lock and returns its real path. */
+  admitHome: (directory: string) => string;
   /** Runs under the lock after the commit, or after a failed stage was discarded. */
-  settle?: (failure: { error: unknown } | undefined) => void;
+  settle: (failure: { error: unknown } | undefined) => void;
 };
 
 /**
  * Applies one selection change under `plugins.lock`. A mutation that leaves the selections as they
- * were publishes nothing.
+ * were publishes nothing. Under a reconciliation, a config edit made while the stage was built is
+ * kept: the unpublished stage is discarded instead.
  */
 async function transactSelection<T>(
   env: NodeJS.ProcessEnv,
   mutation: SelectionMutation<T>,
-  options: TransactionOptions = {},
+  reconcile?: Reconciliation,
 ): Promise<T> {
   const configPath = resolveUserConfigPath(env);
-  const home = admitPluginHome(path.dirname(configPath));
+  const home = reconcile ? reconcile.admitHome(path.dirname(configPath)) : plainHome(configPath);
   return withProcessLock({
     acquire: () =>
       acquireProcessLock({
         lockDirPath: path.join(home, 'plugins.lock'),
         owner: { ...readCurrentOwnerIdentity(), acquiredAtMs: Date.now() },
         description: 'plugin installation',
-        ...(options.lockTimeoutMs === undefined ? {} : { timeoutMs: options.lockTimeoutMs }),
+        ...(reconcile ? { timeoutMs: reconcile.lockTimeoutMs } : {}),
       }),
     task: async () => {
       let stage: PluginStage | undefined;
       let result: T;
       try {
-        const identity = readConfigIdentity(configPath);
+        const identity = reconcile && readConfigIdentity(configPath);
         const config = readPluginConfig(env);
         const selections = { ...config.plugins };
         const unchanged = canonicalJson(selections);
@@ -401,15 +424,11 @@ async function transactSelection<T>(
           result = await mutation.apply(selections);
         }
         if (canonicalJson(selections) !== unchanged) {
-          // A hand edit made while npm ran is kept: the unpublished stage is discarded instead.
-          if (readConfigIdentity(configPath) !== identity)
+          if (reconcile && readConfigIdentity(configPath) !== identity)
             throw new AppError(
               'COMMAND_FAILED',
               'The plugin configuration changed during installation',
-              {
-                reason: PLUGIN_STORE_REASONS.configChanged.reason,
-                hint: 'Retry the plugin command.',
-              },
+              { reason: PLUGIN_STORE_REASONS.configChanged.reason },
             );
           publishFileSync({
             destination: configPath,
@@ -419,63 +438,24 @@ async function transactSelection<T>(
         }
       } catch (error) {
         const failure = stage ? discardStage(stage, error) : error;
-        options.settle?.({ error: failure });
+        reconcile?.settle({ error: failure });
         throw failure;
       }
       // A committed stage stays even when the settle record fails.
-      options.settle?.(undefined);
+      reconcile?.settle(undefined);
       return result;
     },
   });
 }
 
+function plainHome(configPath: string): string {
+  fs.mkdirSync(path.dirname(configPath), { recursive: true, mode: 0o700 });
+  return fs.realpathSync(path.dirname(configPath));
+}
+
 function readConfigIdentity(configPath: string): string | undefined {
   const stat = fs.statSync(configPath, { bigint: true, throwIfNoEntry: false });
   return stat && `${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeNs}`;
-}
-
-/**
- * Admits the plugin home, and its `plugins` directory when present, as private directories this
- * user owns before the store changes. On Windows only the home is created.
- */
-function admitPluginHome(directory: string): string {
-  const root = path.resolve(directory);
-  if (process.platform === 'win32') {
-    fs.mkdirSync(root, { recursive: true });
-    return fs.realpathSync(root);
-  }
-  const admission = admitPrivateRoot({
-    rootPath: root,
-    mode: 'establish',
-    managedDirs: ['plugins'],
-  });
-  if (admission.status === 'refused') throw homeNotPrivate(admission.component);
-  return fs.realpathSync(root);
-}
-
-function homeNotPrivate(component: string): AppError {
-  return new AppError('INVALID_ARGS', 'The plugin home must be a private directory you own', {
-    reason: PLUGIN_STORE_REASONS.homeNotPrivate.reason,
-    component,
-    hint: `Make ${component} a directory owned by you that other users cannot write, then retry.`,
-  });
-}
-
-/**
- * Creates the stage's project directory itself, never one that exists or sits behind a link. The
- * `plugins` directory is created on first use and must be a real directory this user owns.
- */
-function createStageProject(project: string): void {
-  const plugins = path.dirname(project);
-  try {
-    fs.mkdirSync(plugins, { mode: 0o700 });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-  }
-  const stat = fs.lstatSync(plugins);
-  if (!stat.isDirectory() || (process.getuid !== undefined && stat.uid !== process.getuid()))
-    throw homeNotPrivate(plugins);
-  fs.mkdirSync(project, { mode: 0o700 });
 }
 
 function discardStage(stage: PluginStage, error: unknown): unknown {
@@ -504,7 +484,7 @@ async function stagePlugin(
   expectedVersion?: string,
   coreVersion = '0.0.0',
 ) {
-  createStageProject(stage.project);
+  fs.mkdirSync(stage.project, { recursive: true, mode: 0o700 });
   fs.writeFileSync(
     path.join(stage.project, 'package.json'),
     JSON.stringify({
@@ -513,7 +493,7 @@ async function stagePlugin(
     }),
   );
   try {
-    await installInProject(stage.project, env, { reportJson: expectedVersion !== undefined });
+    await installInProject(stage.project, env, undefined, expectedVersion !== undefined);
   } catch (error) {
     if (!expectedVersion) throw error;
     throw await pinnedInstallFailure(error, name, expectedVersion, coreVersion);
@@ -703,11 +683,11 @@ export async function addPluginArtifact(
   return transactSelection(host.env, {
     kind: 'install',
     apply: async (selections, { home, installation, project }) => {
-      createStageProject(project);
+      fs.mkdirSync(project, { recursive: true, mode: 0o700 });
       const artifact = path.join(project, 'artifact.tgz');
       fs.writeFileSync(artifact, bytes, { mode: 0o600, flag: 'wx' });
       fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ private: true }));
-      await installInProject(project, host.env, { artifact });
+      await installInProject(project, host.env, artifact);
       const lock = JSON.parse(fs.readFileSync(path.join(project, 'package-lock.json'), 'utf8'));
       const names = Object.keys(lock.packages?.['']?.dependencies ?? {});
       if (names.length !== 1 || !isPackageName(names[0]!))
@@ -759,15 +739,6 @@ function assertInside(root: string, entry: string, message: string): string {
   return actual;
 }
 
-class PluginSyncError extends Error {
-  readonly failure: PluginSyncFailure;
-
-  constructor(failure: PluginSyncFailure, cause?: unknown) {
-    super(`Plugin synchronization failed: ${failure}`, { cause });
-    this.failure = failure;
-  }
-}
-
 export type PluginSyncHooks = {
   lockTimeoutMs: number;
   /** Rereads the caller's record under the lock. True means another writer already settled it. */
@@ -777,23 +748,6 @@ export type PluginSyncHooks = {
   /** Records the outcome under the lock, after the commit or after the stage was discarded. */
   settle: (outcome: { failure: PluginSyncOutcome } | undefined) => void;
 };
-
-/** Why a sync did not commit: a bounded failure, or a reason it stepped aside. */
-export type PluginSyncOutcome = PluginSyncFailure | 'busy' | 'denied' | 'superseded';
-
-const DENIED_CODES: ReadonlySet<unknown> = new Set(['EACCES', 'EPERM', 'EROFS']);
-
-export function classifySyncError(error: unknown): PluginSyncOutcome {
-  if (error instanceof PluginSyncError) return error.failure;
-  const reason = error instanceof AppError ? error.details?.reason : undefined;
-  if (reason === PROCESS_LOCK_REASONS.timeout.reason) return 'busy';
-  if (reason === PLUGIN_STORE_REASONS.configChanged.reason) return 'superseded';
-  if (reason === PLUGIN_STORE_REASONS.homeNotPrivate.reason) return 'denied';
-  for (let cause: unknown = error; cause instanceof Error; cause = cause.cause) {
-    if (DENIED_CODES.has((cause as NodeJS.ErrnoException).code)) return 'denied';
-  }
-  return 'install failed';
-}
 
 /**
  * Moves each bare first-party registry selection to `version`, the release of the running core.
@@ -805,41 +759,61 @@ export async function syncFirstPartyPlugins(
   env: NodeJS.ProcessEnv,
   version: string,
   hooks: PluginSyncHooks,
-): Promise<void> {
-  const { firstPartyPluginPackages } = await import('@agent-device/contracts/plugin-installation');
+): Promise<PluginSyncOutcome | undefined> {
+  const [{ firstPartyPluginPackages }, install] = await Promise.all([
+    import('@agent-device/contracts/plugin-installation'),
+    import('./sync-install.ts'),
+  ]);
   const firstParty = new Set(firstPartyPluginPackages());
+  const classify = (error: unknown): PluginSyncOutcome =>
+    error instanceof AppError && error.details?.reason === PLUGIN_STORE_REASONS.configChanged.reason
+      ? 'superseded'
+      : install.classifySyncError(error);
   let settledElsewhere = false;
-  await transactSelection(
-    env,
-    {
-      kind: 'install',
-      apply: async (selections, stage) => {
-        if (hooks.isSettled()) {
-          settledElsewhere = true;
-          return;
-        }
-        const stale: string[] = [];
-        for (const [name, selection] of Object.entries(selections)) {
-          if (!firstParty.has(name) || !isBareRegistrySelection(name, selection)) continue;
-          if (readInstalledVersion(stage.home, name, selection) !== version) stale.push(name);
-        }
-        if (stale.length === 0) return;
-        hooks.beforeStaging();
-        await stageCoreRelease(stage, stale, version, env);
-        for (const name of stale) {
-          const { options } = selections[name]!;
-          selections[name] = { installation: stage.installation, ...(options ? { options } : {}) };
-        }
+  let committed = false;
+  try {
+    await transactSelection(
+      env,
+      {
+        kind: 'install',
+        apply: async (selections, stage) => {
+          if (hooks.isSettled()) {
+            settledElsewhere = true;
+            return;
+          }
+          const stale = Object.entries(selections).flatMap(([name, selection]) =>
+            firstParty.has(name) &&
+            isBareRegistrySelection(name, selection) &&
+            readInstalledVersion(stage.home, name, selection) !== version
+              ? [name]
+              : [],
+          );
+          if (stale.length === 0) return;
+          hooks.beforeStaging();
+          await stageCoreRelease(stage, stale, version, env, install);
+          for (const name of stale) {
+            const { options } = selections[name]!;
+            selections[name] = {
+              installation: stage.installation,
+              ...(options ? { options } : {}),
+            };
+          }
+        },
       },
-    },
-    {
-      lockTimeoutMs: hooks.lockTimeoutMs,
-      settle: (failure) => {
-        if (!settledElsewhere)
-          hooks.settle(failure && { failure: classifySyncError(failure.error) });
+      {
+        lockTimeoutMs: hooks.lockTimeoutMs,
+        admitHome: install.admitPluginHome,
+        settle: (failure) => {
+          committed = failure === undefined;
+          if (!settledElsewhere) hooks.settle(failure && { failure: classify(failure.error) });
+        },
       },
-    },
-  );
+    );
+    return undefined;
+  } catch (error) {
+    // A committed selection stands even when stamping or the lock release failed afterwards.
+    return committed ? undefined : classify(error);
+  }
 }
 
 function isBareRegistrySelection(name: string, selection: PluginSelection): boolean {
@@ -882,8 +856,9 @@ async function stageCoreRelease(
   names: readonly string[],
   version: string,
   env: NodeJS.ProcessEnv,
+  install: typeof import('./sync-install.ts'),
 ): Promise<void> {
-  createStageProject(stage.project);
+  install.createStageProject(stage.project);
   fs.writeFileSync(
     path.join(stage.project, 'package.json'),
     JSON.stringify({
@@ -891,11 +866,7 @@ async function stageCoreRelease(
       dependencies: Object.fromEntries(names.map((name) => [name, version])),
     }),
   );
-  try {
-    await installInProject(stage.project, env, { reportJson: true });
-  } catch (error) {
-    throw new PluginSyncError(npmSyncFailure(error), error);
-  }
+  await install.installCoreRelease(stage.project, env);
   try {
     for (const name of names) {
       const directory = installationDirectory(stage.home, name, stage.installation);
@@ -908,31 +879,6 @@ async function stageCoreRelease(
       installed.assertCompatibleHost();
     }
   } catch (error) {
-    throw new PluginSyncError('validation failed', error);
+    throw new install.PluginSyncError('validation failed', error);
   }
-}
-
-const OFFLINE_NPM_CODES = new Set([
-  'EAI_AGAIN',
-  'ECONNREFUSED',
-  'ECONNRESET',
-  'EHOSTUNREACH',
-  'ENETDOWN',
-  'ENETUNREACH',
-  'ENOTFOUND',
-  'ERR_SOCKET_TIMEOUT',
-  'ETIMEDOUT',
-]);
-
-const POLICY_REFUSALS: ReadonlySet<unknown> = new Set([
-  PLUGIN_INSTALL_REASONS.insecureRegistry.reason,
-  PLUGIN_INSTALL_REASONS.sourceUnverified.reason,
-]);
-
-function npmSyncFailure(error: unknown): PluginSyncFailure {
-  const details = normalizeError(error).details;
-  if (POLICY_REFUSALS.has(details?.reason)) return 'validation failed';
-  const code = (readNpmError(details?.stdout) ?? readNpmError(details?.stderr))?.code;
-  if (code === 'ETARGET' || code === 'E404') return 'release unavailable';
-  return code !== undefined && OFFLINE_NPM_CODES.has(code) ? 'offline' : 'install failed';
 }

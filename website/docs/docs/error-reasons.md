@@ -305,8 +305,6 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `reserved_replay_backend` | A replay backend claims an id reserved for native execution. |
 | `duplicate_platform` | Two plugins claim the same platform family. |
 | `duplicate_replay_execution` | Two plugins claim the same replay execution id. |
-| `plugin_registry_insecure` | npm is configured with a registry that does not use https. |
-| `plugin_source_unverified` | The install lockfile names a source outside the configured registries or without a SHA-512 integrity. |
 | `plugin_already_installed` | An install selects a plugin already installed. |
 | `artifact_integrity_mismatch` | The plugin archive changed during installation. |
 | `artifact_update_requires_remove` | Updating a local artifact requires removing the existing installation first. |
@@ -314,8 +312,10 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `daemon-plugin-set-stale` | The daemon retains a plugin selection that changed on disk. |
 | `plugin_version_unresolved` | A source build or an unknown core version requires an explicit selector. |
 | `plugin_version_resolution_failed` | npm could not resolve the matched release or one of its dependencies. |
-| `plugin_home_not_private` | The plugin home or its plugins directory is a link, open to other users, or owned by another user. |
 | `plugin_config_changed` | The plugin configuration changed while the installation ran. |
+| `plugin_home_not_private` | The plugin home or its plugins directory is a link, open to other users, or owned by another user. |
+| `plugin_registry_insecure` | npm is configured with a registry that does not use https. |
+| `plugin_source_unverified` | The install lockfile names a source outside the configured registries or without a SHA-512 integrity. |
 
 ### `prepare`
 
