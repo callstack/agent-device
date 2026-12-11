@@ -362,3 +362,22 @@ test.each([
     vi.useRealTimers();
   }
 });
+
+test('an install on the service route keeps an opaque install id, encoded', async () => {
+  const route = await fakeRoute({
+    [`POST ${ROUTE}/install_async`]: { body: { install_id: 'job:42', status: 'accepted' } },
+    [`GET ${ROUTE}/install_status/job%3A42`]: {
+      body: { install_id: 'job:42', status: 'completed', result: { success: true } },
+    },
+  });
+  routeStorageTo(route.origin);
+  const { runtime } = await attachedRuntime(route.origin);
+  const session = runtime.getDeploymentSession(await liveDevice(runtime));
+  assert.ok(session);
+  const apk = path.join(mkdtempForTestSync('revyl-attached-opaque-'), 'app.apk');
+  fs.writeFileSync(apk, 'apk-bytes');
+
+  await deployRevylApp(session, apk, {}, new AbortController().signal);
+
+  assert.ok(route.paths().includes(`GET ${ROUTE}/install_status/job%3A42`));
+});

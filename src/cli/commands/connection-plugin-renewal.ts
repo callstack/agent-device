@@ -65,13 +65,19 @@ function readRenewalRecord({ location, binding }: PluginRenewal): CloudConnectio
 }
 
 /**
+ * What a connect's renewal check did: nothing, a renewal, or a reattach the service refused with
+ * `vendor_unavailable`. Each of the last two is the connect's one reattach.
+ */
+export type PluginSettlement = 'current' | 'renewed' | Readonly<{ refusal: unknown }>;
+
+/**
  * Brings the plugin attachment to a usable revision before the readiness check, and returns
- * whether it renewed. A credential that ends within the renewal lead, before the booking deadline,
+ * what it did. A credential that ends within the renewal lead, before the booking deadline,
  * is renewed. After an interrupted renewal, a saved replacement that is still valid is verified
  * under the fence; an expiring one, or a renewal interrupted before its replacement was saved, is
  * renewed again.
  */
-export async function settlePluginAttachment(renewal: PluginRenewal): Promise<boolean> {
+export async function settlePluginAttachment(renewal: PluginRenewal): Promise<PluginSettlement> {
   const { location, binding } = renewal;
   const record = readRenewalRecord(renewal);
   const saved = readSavedCloudAttachment(location, binding);
@@ -85,7 +91,7 @@ export async function settlePluginAttachment(renewal: PluginRenewal): Promise<bo
         ...record,
         attachmentRefresh: { revision: marker.revision, issued: true },
       });
-    return false;
+    return 'current';
   }
   const stillValid =
     saved.attachment.kind === 'plugin' && Date.parse(saved.attachment.expiresAt) > Date.now();
@@ -95,9 +101,29 @@ export async function settlePluginAttachment(renewal: PluginRenewal): Promise<bo
     // The service issued nothing, so the saved credential stays in use until it is renewed later.
     if (marker || !stillValid || !isVendorUnavailable(error)) throw error;
     clearRefreshFence(location, binding.generation);
-    return false;
+    return { refusal: error };
   }
-  return true;
+  return 'renewed';
+}
+
+/**
+ * Reads the guest, and on the typed rejection of the scoped credential reattaches once: at most one
+ * reattach per connect. After a settled renewal the rejection stands, and after a refused one the
+ * refusal does. `settled` is absent for a session without a plugin attachment.
+ */
+export async function observeRenewingOnce<T>(
+  observe: () => Promise<T>,
+  settled: PluginSettlement | undefined,
+  renewal: PluginRenewal,
+): Promise<T> {
+  try {
+    return await observe();
+  } catch (error) {
+    if (settled === undefined || !isTokenRejection(error)) throw error;
+    if (settled !== 'current') throw settled === 'renewed' ? error : settled.refusal;
+    await renewal.timings.measure('renewal', () => renewPluginAttachment(renewal));
+    return await observe();
+  }
 }
 
 function isVendorUnavailable(error: unknown): boolean {

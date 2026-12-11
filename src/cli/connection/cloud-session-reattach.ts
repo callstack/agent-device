@@ -112,7 +112,7 @@ function vendorUnavailableOnRenewal(): AppError {
       status: 503,
       reason: CLOUD_SESSION_API_REASONS.vendorUnavailable.reason,
       retriable: true,
-      hint: 'The session keeps running. Run agent-device connect again later, or run agent-device disconnect to end it.',
+      hint: 'A connected session keeps running: run agent-device connect again later, or run agent-device disconnect to end it. A first connect that fails here ends its new session.',
     },
   );
 }

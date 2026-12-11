@@ -12,7 +12,6 @@ import {
   readBoundedResponse,
 } from '@agent-device/host-kit/response-body';
 import { uploadRevylArtifact } from './artifact-upload.ts';
-import { echoesCredential } from './credential-echo.ts';
 import { REVYL_DEFAULT_BACKEND_URL, type RevylAttachedRoute } from './credentials.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type {
@@ -191,6 +190,8 @@ export type RevylClient = Readonly<{
   ): Promise<RevylInstallStatus>;
   /** Cheap enough to run on every `connect`: it authenticates without starting a device. */
   verifyCredentials(signal?: AbortSignal): Promise<void>;
+  /** Revyl's text for an error, or nothing when it repeats this client's bearer. */
+  errorText(text: string | undefined): string | undefined;
 }>;
 
 /** The device actions of one session, without the calls that start, end or authenticate one. */
@@ -222,12 +223,16 @@ export function createRevylActionClient(
     uploadSessionArtifact: client.uploadSessionArtifact,
     startInstall: client.startInstall,
     getInstallStatus: client.getInstallStatus,
+    errorText: client.errorText,
   });
 }
 
 function createRoutedClient(options: RevylRouteOptions): RevylClient {
   const { attached, backendUrl, bearer } = resolveRevylRoute(options);
   const fetchImpl = options.fetch ?? fetch;
+  // Revyl and the service route are trusted; this only keeps the bearer out of error text.
+  const errorText = (text: string | undefined) =>
+    text !== undefined && repeatsSecret(text, bearer) ? undefined : text;
   const baseHeaders: Record<string, string> = {
     Authorization: `Bearer ${bearer}`,
     Accept: 'application/json',
@@ -242,13 +247,6 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
     const attempts = retry ? RETRY_DELAYS_MS.length + 1 : 1;
     for (let attempt = 1; ; attempt += 1) {
       const outcome = await sendOnce(backendUrl, fetchImpl, baseHeaders, request);
-      // An attached session's token must not leave in an error, a capture or a returned URL.
-      if (
-        attached !== undefined &&
-        !(outcome instanceof Error) &&
-        echoesCredential(outcome.body, bearer)
-      )
-        throw credentialEchoed(request);
       if (!isRetryable(request, outcome) || attempt >= attempts || request.signal?.aborted) {
         if (outcome instanceof Error) throw outcome;
         return outcome;
@@ -264,14 +262,14 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
   /** A successful call whose body is JSON, or the typed error its status names. */
   async function json<T>(request: RevylRequest): Promise<T> {
     const response = await send(request);
-    assertSuccess(request, response, attached?.kind);
+    assertSuccess(request, response, attached?.kind, errorText);
     return parseJson<T>(request, response);
   }
 
   /** A successful call whose body is raw text or bytes; a binary action still reports errors as JSON. */
   async function body(request: RevylRequest): Promise<Uint8Array> {
     const response = await send({ ...request, largeResponse: true });
-    assertSuccess(request, response, attached?.kind);
+    assertSuccess(request, response, attached?.kind, errorText);
     return response.body;
   }
 
@@ -339,7 +337,7 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
         ...request,
         ...(body === undefined ? {} : { body }),
       });
-      assertWorkerActionSuccess(request, response);
+      assertWorkerActionSuccess(request, response, errorText);
       return response;
     },
     async stopDeviceSession(sessionId) {
@@ -374,8 +372,9 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
       });
     },
     getInstallStatus(workflowRunId, installId, signal) {
-      // The id becomes one path segment, so a dot segment could address another action.
-      if (!INSTALL_ID.test(installId)) throw invalidInstallId();
+      // A direct id becomes one path segment on Revyl itself, where a dot segment could address
+      // another action. Other routes keep Revyl's opaque ids, encoded.
+      if (attached?.kind === 'direct' && !INSTALL_ID.test(installId)) throw invalidInstallId();
       return json<RevylInstallStatus>({
         ...workerRequest(workflowRunId, `install_status/${encodeURIComponent(installId)}`, signal),
         method: 'GET',
@@ -384,6 +383,7 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
         retryServerError: true,
       });
     },
+    errorText,
     async verifyCredentials(signal) {
       await json<unknown>({
         method: 'GET',
@@ -474,16 +474,14 @@ function invalidInstallId(): AppError {
   );
 }
 
-/** A fixed message: nothing of a response that repeats the session token reaches the error. */
-function credentialEchoed(request: RevylRequest): AppError {
-  return new AppError(
-    'COMMAND_FAILED',
-    'Revyl returned a response that repeats the session token.',
-    {
-      reason: REVYL_OUTCOME_REASONS.responseInvalid.reason,
-      path: request.path,
-    },
-  );
+/** Whether text repeats a secret, as is or percent-decoded. */
+function repeatsSecret(text: string, secret: string): boolean {
+  if (text.includes(secret)) return true;
+  try {
+    return decodeURIComponent(text).includes(secret);
+  } catch {
+    return false;
+  }
 }
 
 function requestCanceled(request: RevylRequest, cause: unknown): AppError {
@@ -515,10 +513,12 @@ function assertSuccess(
   request: RevylRequest,
   response: RevylResponse,
   attached: RevylAttachedRoute['kind'] | undefined,
+  errorText: (text: string | undefined) => string | undefined,
 ): void {
   if (response.status >= 200 && response.status < 300) return;
+  // A status that decides alone is read first, and its error carries no body text.
   if (attached !== undefined) assertAttachedRouteSuccess(request, response, attached);
-  const detail = responseDetail(response);
+  const detail = errorText(responseDetail(response));
   const failure = revylFailure(request.route ?? 'general', response.status);
   const details: Record<string, unknown> = {
     reason: failure.reason,
@@ -624,11 +624,12 @@ function assertLifecycleAccepted(
 function assertWorkerActionSuccess(
   request: RevylRequest,
   response: RevylWorkerActionResponse,
+  errorText: (text: string | undefined) => string | undefined,
 ): void {
-  const error =
-    typeof response.error === 'string' && response.error !== '' ? response.error : undefined;
+  const named = typeof response.error === 'string' && response.error !== '';
   const succeeded = response.success ?? response.Success;
-  if (succeeded !== false && error === undefined) return;
+  if (succeeded !== false && !named) return;
+  const error = errorText(named ? (response.error as string) : undefined);
   throw new AppError(
     'COMMAND_FAILED',
     `Revyl rejected the ${lastPathSegment(request.path)} action${

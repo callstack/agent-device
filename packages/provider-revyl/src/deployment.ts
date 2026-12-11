@@ -207,9 +207,10 @@ async function installAndWait(
   });
   if (!settled) return undefined;
   if (value.status === 'completed' || value.status === 'failed' || value.status === 'cancelled') {
-    return requireInstalled(value.status, value.result ?? undefined);
+    return requireInstalled(value.status, value.result ?? undefined, session.client.errorText);
   }
-  throw new AppError('COMMAND_FAILED', `Revyl reported install status "${value.status}".`, {
+  const shown = session.client.errorText(value.status);
+  throw new AppError('COMMAND_FAILED', `Revyl reported install status "${shown ?? 'unknown'}".`, {
     reason: REVYL_OUTCOME_REASONS.refused.reason,
     installId,
   });
@@ -218,11 +219,13 @@ async function installAndWait(
 function requireInstalled(
   status: string,
   result: RevylWorkerActionResponse | undefined,
+  errorText: (text: string | undefined) => string | undefined,
 ): RevylWorkerActionResponse {
-  const error = typeof result?.error === 'string' && result.error !== '' ? result.error : undefined;
+  const named = typeof result?.error === 'string' && result.error !== '';
   const succeeded = result?.success ?? result?.Success;
   // A completed install without a result is still installed; the build supplies the identity.
-  if (status === 'completed' && succeeded !== false && !error) return result ?? {};
+  if (status === 'completed' && succeeded !== false && !named) return result ?? {};
+  const error = errorText(named ? (result?.error as string) : undefined);
   throw new AppError(
     'COMMAND_FAILED',
     `Revyl could not install the app${error === undefined ? '' : `: ${error}`}`,

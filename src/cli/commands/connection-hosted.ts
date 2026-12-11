@@ -95,6 +95,7 @@ import {
   clearRefreshFence,
   inspectPluginAttachment,
   isTokenRejection,
+  observeRenewingOnce,
   renewPluginAttachment,
   settlePluginAttachment,
 } from './connection-plugin-renewal.ts';
@@ -872,7 +873,7 @@ async function revalidateHostedConnection(
   budget.limitTo(budget.elapsedMs() + Math.max(0, Date.parse(binding.deadlineAt) - Date.now()));
   const renewal = { location, state, binding, access: options.access, params, budget, timings };
   const plugin = binding.transport === 'plugin';
-  let renewed = plugin && (await settlePluginAttachment(renewal));
+  const settled = plugin ? await settlePluginAttachment(renewal) : undefined;
   const observe = async () => {
     const bound = await timings.measure('attach', () =>
       bindOwnedCloudAttachment({
@@ -886,16 +887,7 @@ async function revalidateHostedConnection(
       expectedId: record.target?.id,
     });
   };
-  let observed: Awaited<ReturnType<typeof observe>>;
-  try {
-    observed = await observe();
-  } catch (error) {
-    // At most one renewal per connect, and only on the typed rejection of the scoped credential.
-    if (renewed || !plugin || !isTokenRejection(error)) throw error;
-    await timings.measure('renewal', () => renewPluginAttachment(renewal));
-    renewed = true;
-    observed = await observe();
-  }
+  const observed = await observeRenewingOnce(observe, settled, renewal);
   // A renewal fence stays in place on a changed device: no command reaches it.
   if (record.target?.id !== undefined && observed.target.id !== record.target.id) {
     throw new AppError('COMMAND_FAILED', 'The hosted device changed after connect.', {

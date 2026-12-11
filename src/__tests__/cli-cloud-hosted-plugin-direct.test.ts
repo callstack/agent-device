@@ -283,6 +283,25 @@ test('a pre-expiry renewal the vendor cannot serve keeps the saved credential in
   expect(readCloudConnection(locationOf(env))?.attachmentRefresh).toBeUndefined();
 });
 
+test('a probe rejection after a refused renewal surfaces the refusal without a second reattach', async () => {
+  const env = fixtureEnv();
+  const soon = new Date(Date.now() + 60_000).toISOString();
+  const cloud = stubCloud(
+    () => Response.json(directSession(token, soon), { status: 201 }),
+    [Response.json({ error: 'vendor_unavailable' }, { status: 503 })],
+  );
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+
+  const refused = await connectRejectedOnce(env);
+
+  expect(refused.code).toBe(1);
+  expect(JSON.parse(refused.stdout).error).toMatchObject({
+    retriable: true,
+    details: { reason: 'vendor_unavailable' },
+  });
+  expect(cloud.reattaches()).toHaveLength(1);
+});
+
 test('a credential that ends at the booking deadline is not renewed early', async () => {
   const env = fixtureEnv();
   const cloud = stubCloud(() => Response.json(directSession(), { status: 201 }));

@@ -20,7 +20,7 @@ const PROXY = '/api/v1/execution/device-proxy/wr_FAKE000000';
 const DEVICE_SESSION = '/api/v1/execution/device-sessions/ds_FAKE000000';
 const UPLOAD_PATH = '/storage/put';
 
-type Answer = { status?: number; body?: unknown; raw?: string };
+type Answer = { status?: number; body?: unknown };
 type Seen = { method: string; url: string; authorization?: string; agent?: string };
 
 const servers: http.Server[] = [];
@@ -92,7 +92,6 @@ async function fakeRevyl(respond: Record<string, Answer> = {}) {
     });
     assert.equal(init?.redirect, 'error');
     const answer = answers[`${init?.method ?? 'GET'} ${url.pathname}`] ?? { status: 404 };
-    if (answer.raw !== undefined) return new Response(answer.raw, { status: answer.status ?? 200 });
     return Response.json(answer.body ?? { detail: 'not found' }, { status: answer.status ?? 200 });
   });
   const server = http.createServer((request, response) => {
@@ -309,77 +308,44 @@ test('a released and shut down direct runtime never asks Revyl to stop the sessi
   assert.deepEqual(revylBackend.calls(), [`GET ${REVYL}${PROXY}/health`]);
 });
 
-const echoed = (status: number, body: unknown) => ({ status, body });
-
 test.each([
-  { name: 'a refusal detail', path: `POST ${PROXY}/tap`, answer: echoed(400, { detail: TOKEN }) },
+  {
+    name: 'a refusal detail',
+    status: 400,
+    body: { detail: TOKEN },
+    reason: 'provider-request-failed',
+  },
+  {
+    name: 'a percent-encoded refusal detail',
+    status: 400,
+    body: { detail: encodeURIComponent(`${TOKEN}/`) },
+    reason: 'provider-request-failed',
+  },
   {
     name: 'a 200 refusal',
-    path: `POST ${PROXY}/tap`,
-    answer: echoed(200, { success: false, error: `bad ${TOKEN}` }),
+    status: 200,
+    body: { success: false, error: `bad ${TOKEN}` },
+    reason: 'provider-refused',
   },
+  // The status decides a 401 alone, so the renewal still fires whatever its body says.
   {
-    name: 'a JSON-escaped echo',
-    path: `POST ${PROXY}/tap`,
-    answer: { raw: `{"success":false,"error":"\\u0072${TOKEN.slice(1)}"}` },
+    name: 'a 401 body',
+    status: 401,
+    body: { detail: TOKEN },
+    reason: 'cloud_attachment_token_rejected',
   },
-])(
-  'an action whose answer repeats the token in $name fails with a fixed message',
-  async ({ path, answer }) => {
-    await fakeRevyl({ [path]: answer });
-    const runtime = await directRuntime();
-    const device = await liveDevice(runtime);
-
-    await assert.rejects(
-      async () => await runtime.getInteractor(device)?.tap(100, 200),
-      (error: unknown) => {
-        assert.equal(details(error).reason, 'provider-response-invalid');
-        assert.equal(
-          (error as Error).message,
-          'Revyl returned a response that repeats the session token.',
-        );
-        assert.doesNotMatch(shown(error), new RegExp(TOKEN.slice(4)));
-        return true;
-      },
-    );
-  },
-);
-
-test('a screenshot whose bytes repeat the token never reaches the caller', async () => {
-  await fakeRevyl({ [`GET ${PROXY}/screenshot`]: { raw: `PNG...${TOKEN}...` } });
+])('an error never repeats the token from $name', async ({ status, body, reason }) => {
+  await fakeRevyl({ [`POST ${PROXY}/tap`]: { status, body } });
   const runtime = await directRuntime();
   const device = await liveDevice(runtime);
-  const client = runtime.getDeploymentSession(device)?.client;
 
   await assert.rejects(
-    async () => await client?.captureWorkerScreenshot(SESSION),
-    (error: unknown) => details(error).reason === 'provider-response-invalid',
-  );
-});
-
-test('an upload ticket whose URL carries the encoded token is refused before the upload', async () => {
-  const encoded = [...TOKEN].map((char) => `%${char.charCodeAt(0).toString(16)}`).join('');
-  const revylBackend = await fakeRevyl({
-    [`POST ${DEVICE_SESSION}/artifacts/upload-url`]: {
-      body: {
-        upload_url: `https://storage.test${UPLOAD_PATH}?sig=${encodeURIComponent(encoded)}`,
-        download_url: 'https://storage.test/build',
-      },
+    async () => await runtime.getInteractor(device)?.tap(100, 200),
+    (error: unknown) => {
+      assert.equal(details(error).reason, reason);
+      assert.doesNotMatch(shown(error), new RegExp(TOKEN.slice(4)));
+      return true;
     },
-  });
-  const runtime = await directRuntime();
-  const session = runtime.getDeploymentSession(await liveDevice(runtime));
-  assert.ok(session);
-  const apk = path.join(mkdtempForTestSync('revyl-direct-echo-'), 'app.apk');
-  fs.writeFileSync(apk, 'apk-bytes');
-
-  await assert.rejects(
-    async () => await deployRevylApp(session, apk, {}, new AbortController().signal),
-    (error: unknown) => details(error).reason === 'provider-response-invalid',
-  );
-  assert.equal(
-    revylBackend.calls().some((call) => call.startsWith('PUT')),
-    false,
   );
 });
 

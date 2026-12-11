@@ -184,8 +184,6 @@ device. `connect cloud` also renews a token that ends within 5 minutes.
 - `provider-attachment-origin-refused`: the session names a Revyl URL that is not on
   `https://backend.revyl.ai`. The plugin sends nothing; run `disconnect` and book again.
 - `provider-auth-rejected`: Revyl refused the action for this session. Retrying does not help.
-- `provider-response-invalid` with "repeats the session token": Revyl's answer contained the token,
-  so the plugin discarded it. Run the command again; if it keeps failing, report it to Revyl.
 - `vendor_unavailable` from `connect cloud`: DeviceRouter could not issue the token. On a new
   booking nothing was booked; connect again or pick another `--vendor`. On a renewal the session
   keeps running; connect again later, or run `disconnect` to end it.
