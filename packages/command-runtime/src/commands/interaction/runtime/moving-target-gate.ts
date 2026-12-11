@@ -33,11 +33,16 @@ import type {
   CommandContext,
   MovingTargetBaseline,
 } from '@agent-device/contracts/runtime-contract';
-import { nodeRectByIdentity } from '@agent-device/ad-script';
+import {
+  nodeRectByIdentity,
+  localIdentitiesEqual,
+  readNodeLocalIdentity,
+} from '@agent-device/ad-script';
 import { now } from '../../runtime-common.ts';
 import { captureInteractionSnapshot } from './interaction-snapshot-capture.ts';
 import { requireSnapshotSession } from './selector-read-shared.ts';
 import { surfaceScopedNodes } from '@agent-device/capture-kit/snapshot-baseline';
+import { pointObservationOf } from './target-visibility-stages.ts';
 import { resolveInteractionTarget } from './resolution.ts';
 import type { ResolveInteractionTargetParams } from './interaction-resolution-request.ts';
 
@@ -50,19 +55,18 @@ import type { ResolveInteractionTargetParams } from './interaction-resolution-re
 export async function screenMotion(
   runtime: AgentDeviceRuntime,
   options: CommandContext,
-  resolvedNode: SnapshotNode,
-  resolvedSurface: SurfaceScopedNodes | undefined,
+  resolved: Exclude<ResolvedInteractionTarget, { kind: 'point' }>,
 ): Promise<{ kind: 'pass' } | { kind: 'wait'; wait: MotionWait }> {
   // A session store that carries no baseline is the non-daemon case: an in-process runtime owns no
   // mutation history, and a check with no history has nothing to worry about.
   const session = await runtime.sessions.get(options.session ?? 'default');
   const baseline = session?.movingTargetBaseline;
-  if (!baseline) return { kind: 'pass' };
+  if (!baseline || !resolved.node) return { kind: 'pass' };
   const policy = MOTION_POLICIES[runtime.backend.platform === 'android' ? 'android' : 'default'];
   const nowMs = now(runtime);
   const decision = movingTargetGateDecision({
     baselineFinishedAtMs: baseline.finishedAt,
-    targetShownAtRest: baselineShowsTargetAtRest(baseline, resolvedNode, resolvedSurface),
+    targetShownAtRest: baselineShowsTargetAtRest(baseline, resolved.node, resolved.preAction),
     nowMs,
     windowMs: policy.windowMs,
   });
@@ -72,6 +76,10 @@ export async function screenMotion(
     kind: 'wait',
     wait: {
       policy,
+      initial:
+        policy.firstLook === 'immediately'
+          ? freshSelectorLook(runtime, resolved, baseline.finishedAt)
+          : undefined,
       firstLookAtMs,
       giveUpAtMs: Math.max(nowMs + decision.waitMs, firstLookAtMs + policy.quietMs),
     },
@@ -140,6 +148,7 @@ const MOTION_POLICIES = {
 /** A target owed re-observation: when to take the first look, and when the window gives up. */
 export type MotionWait = Readonly<{
   policy: (typeof MOTION_POLICIES)[keyof typeof MOTION_POLICIES];
+  initial?: MovingTargetObservation;
   firstLookAtMs: number;
   giveUpAtMs: number;
 }>;
@@ -233,6 +242,34 @@ type MovingTargetMeasurement =
    */
   | { measured: false; rect: undefined };
 
+function freshSelectorLook(
+  runtime: AgentDeviceRuntime,
+  resolved: ResolvedInteractionTarget,
+  afterMs: number,
+): MovingTargetObservation | undefined {
+  if (
+    resolved.kind !== 'selector' ||
+    !resolved.node.bundleId ||
+    !runtime.backend.currentAndroidTraversalTime
+  )
+    return undefined;
+  const observation = pointObservationOf(resolved);
+  if (!observation) return undefined;
+  const acquiredAtMs = runtime.backend.currentAndroidTraversalTime(observation);
+  if (acquiredAtMs === undefined || !(acquiredAtMs > afterMs)) return undefined;
+  const ageMs = now(runtime) - acquiredAtMs;
+  if (!(ageMs >= 0 && ageMs < MOVING_TARGET_GATE_SAMPLE_GAP_MS)) return undefined;
+  const rect = nodeRectByIdentity(observation.nodes, resolved.node);
+  if (!rect) return undefined;
+  return {
+    measured: true,
+    resolved,
+    rect,
+    surfaceBundleId: resolved.node.bundleId,
+    observedAtMs: acquiredAtMs,
+  };
+}
+
 /**
  * One observation of the same target, asked as the original question rather than a narrower one.
  *
@@ -248,9 +285,23 @@ export async function reObserveTarget(
   runtime: AgentDeviceRuntime,
   options: CommandContext & { target: InteractionRequestTarget },
   params: ResolveInteractionTargetParams,
+  initial?: MovingTargetObservation,
 ): Promise<MovingTargetObservation> {
   if (options.target.kind !== 'ref') {
     const resolved = await resolveInteractionTarget(runtime, options, params);
+    if (initial?.resolved.kind === 'selector') {
+      const look = freshSelectorLook(runtime, resolved, initial.observedAtMs);
+      if (
+        look &&
+        resolved.kind === 'selector' &&
+        localIdentitiesEqual(
+          readNodeLocalIdentity(initial.resolved.node),
+          readNodeLocalIdentity(resolved.node),
+        )
+      )
+        return look;
+      return { measured: false, resolved, rect: undefined, observedAtMs: now(runtime) };
+    }
     const rect = resolvedRect(resolved);
     // A selector resolution measured its target on the surface it resolved against, which it
     // publishes as `preAction` along with the tree.

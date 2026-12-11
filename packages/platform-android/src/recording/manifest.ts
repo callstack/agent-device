@@ -23,6 +23,17 @@ export type AndroidRecordingDescriptor = Readonly<{
   exportQuality?: ScreenRecordingStartInput['exportQuality'];
   fps?: number;
   transportMode: 'local' | 'transport-composed';
+  /**
+   * The kernel boot id read once the first recorder was confirmed running. A device that answers
+   * for another completed boot no longer runs that recorder (ADR 0040). A descriptor without it
+   * proves no boot, so its recording stays retryable.
+   */
+  recorderBootId?: string;
+  /**
+   * When the recording started, as its marker states it. A stop that has only its record's journal
+   * left reads it here to serve the same timeline.
+   */
+  startedAt?: number;
 }>;
 
 export type NativeChunk = Readonly<{
@@ -85,6 +96,8 @@ export const androidScreenRecordingDescriptorCodec = Object.freeze({
                   exportQuality: body.exportQuality as AndroidRecordingDescriptor['exportQuality'],
                 }),
             ...(body.fps === undefined ? {} : { fps: body.fps }),
+            ...(body.recorderBootId === undefined ? {} : { recorderBootId: body.recorderBootId }),
+            ...(body.startedAt === undefined ? {} : { startedAt: body.startedAt }),
           }),
         } as const)
       : ({ status: 'invalid', message: 'Invalid Android screen-recording descriptor' } as const),

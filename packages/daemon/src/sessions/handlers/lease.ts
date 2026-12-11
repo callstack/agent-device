@@ -1,10 +1,8 @@
-import {
-  recordProviderSession,
-  releaseLease,
-  type LeaseReleaseOutcome,
-} from '../../resources/lease-release.ts';
+import { providerRuntimeAdmissionError } from '../provider-runtime-admission.ts';
+import { recordProviderSession, releaseLease } from '../../resources/lease-release.ts';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { LeaseEndReason } from '../lease-lifecycle.ts';
+import { resolveRequestSessionRef, type ResolveRequestSessionRef } from '../request-admission.ts';
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
 import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
@@ -13,6 +11,7 @@ import type {
   DevicePin,
   LeaseLifecycleContext,
   LeaseLifecycleProvider,
+  ProviderLeaseRelease,
 } from '@agent-device/contracts/device';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import type {
@@ -26,16 +25,17 @@ import {
   leaseReleaseRequestFor,
   normalizeDeviceKey,
   normalizeLeaseBackend,
-  normalizeLeaseProvider,
   normalizeRequiredLeaseId,
 } from '../../resources/lease-registry-scope.ts';
 import type { SessionStore } from '../../core/session-store.ts';
 import {
+  assertRequestPresentsLease,
   isProxyLeaseScope,
   resolveLeaseScope,
-  resolveRequestOrSessionLeaseScope,
+  resolveSessionLeaseScope,
 } from '../../core/lease-context.ts';
 import {
+  LEASE_REASONS,
   isProviderInstanceEndedError,
   leaseDeviceKey,
   leaseProviderRequiringRuntime,
@@ -45,7 +45,7 @@ import {
   type LeaseScope,
 } from '@agent-device/contracts/lease-scope';
 import { publicPlatformString } from '@agent-device/kernel/device';
-import { platformForLeaseBackend } from '@agent-device/kernel/contracts';
+import { normalizeLeaseProvider, platformForLeaseBackend } from '@agent-device/kernel/contracts';
 import {
   AppError,
   createRequestCanceledError,
@@ -59,9 +59,6 @@ import type { DaemonProviderCredentials } from '@agent-device/daemon-contracts/p
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 
 const LEASE_HANDLER_REASONS = {
-  // The lease names a provider this daemon has not registered; `details.failedPlugins` lists
-  // plugins that failed to load.
-  providerNotRegistered: { reason: 'provider-not-registered' },
   // The running daemon holds different provider credentials than this shell; stop the daemon and
   // rerun.
   providerCredentialsChanged: { reason: 'provider-credentials-changed' },
@@ -78,9 +75,10 @@ type LeaseHandlerArgs = {
   req: DaemonRequest;
   sessionName: string;
   sessionStore: SessionStore;
+  resolveSessionRef?: ResolveRequestSessionRef;
   leaseRegistry: LeaseRegistry;
   providerRuntimeIds?: readonly string[];
-  failedPlugins?: readonly PluginInventoryEntry[];
+  pluginInventory?: readonly PluginInventoryEntry[];
   providerCredentials?: DaemonProviderCredentials;
   leaseLifecycleProvider?: LeaseLifecycleProvider;
   cloudArtifactProvider?: CloudArtifactProvider;
@@ -94,7 +92,7 @@ export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<Daemo
     sessionStore,
     leaseRegistry,
     providerRuntimeIds,
-    failedPlugins,
+    pluginInventory,
     providerCredentials,
     leaseLifecycleProvider,
     cloudArtifactProvider,
@@ -103,7 +101,11 @@ export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<Daemo
   const leaseScope = resolveLeaseScope(req);
   switch (req.command) {
     case PUBLIC_COMMANDS.artifacts: {
-      const artifactScope = resolveRequestOrSessionLeaseScope(req, sessionStore.get(sessionName));
+      const addressed = sessionStore.lookup(sessionName);
+      const ref = args.resolveSessionRef
+        ? args.resolveSessionRef(req, addressed)
+        : resolveRequestSessionRef(req, addressed, leaseRegistry);
+      const artifactScope = resolveSessionLeaseScope(req, ref?.session);
       return {
         ok: true,
         data: (await listArtifactsForRequest(
@@ -120,7 +122,21 @@ export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<Daemo
       // The registry stores the trimmed, validated id, so every admission check reads that id:
       // " testmu " names testmu, and a malformed id is INVALID_ARGS as everywhere else.
       const leaseProvider = normalizeLeaseProvider(leaseScope.leaseProvider);
-      assertProviderRuntimeRegistered(leaseProvider, providerRuntimeIds ?? [], failedPlugins ?? []);
+      const provider = leaseProviderRequiringRuntime({ leaseProvider });
+      if (provider !== undefined) {
+        const error = providerRuntimeAdmissionError(
+          provider,
+          'allocation',
+          providerRuntimeIds,
+          pluginInventory,
+        );
+        if (error) {
+          leaseRegistry.assertNoEndingOverlap(
+            leaseScopeToAllocateRequest({ ...leaseScope, leaseProvider }),
+          );
+          throw error;
+        }
+      }
       assertProviderCredentialsUnchanged(
         { leaseProvider, leaseBackend: leaseScope.leaseBackend },
         req.meta?.providerCredentialFingerprint,
@@ -133,6 +149,13 @@ export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<Daemo
         args.host,
       );
       const requestId = req.meta?.requestId;
+      const cancelAllocation = async () =>
+        await releaseAllocationForGoneRequester(
+          lease,
+          leaseLifecycleProvider,
+          leaseRegistry,
+          reused ? endSessionsForLease : undefined,
+        );
       return await leaseRegistry.runDeviceMutation(lease, async () => {
         let providerData: Record<string, unknown> | undefined;
         // A hosted provider can take longer than the lease TTL to create its session; the work
@@ -143,32 +166,38 @@ export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<Daemo
         try {
           providerData = await leaseLifecycleProvider?.allocate?.(lease, {
             ...leaseLifecycleContext(req, args.host),
+            rental: leaseRegistry.providerRentalContext(lease),
             signal: getRequestSignal(requestId),
             deadline: Date.now() + LEASE_ALLOCATION_BUDGET_MS,
           });
+          leaseRegistry.persistProviderRentalInstance(lease);
           recordProviderSession(leaseRegistry, lease, providerData);
         } catch (error) {
-          await settleFailedAllocation(
-            lease,
-            reused,
-            requestId,
-            leaseLifecycleProvider,
-            leaseRegistry,
-          );
+          if (!reused) {
+            const outcome = await settleFailedFirstAllocation(
+              lease,
+              error,
+              leaseRegistry,
+              leaseLifecycleProvider,
+            );
+            if (isRequestCanceled(requestId))
+              throw canceledAllocationError(
+                lease,
+                outcome,
+                !leaseRegistry.isLeaseEndPending(lease.leaseId),
+              );
+          } else if (isRequestCanceled(requestId)) throw await cancelAllocation();
           throw error;
         } finally {
+          if (!reused) leaseRegistry.finishProviderAllocation(lease.leaseId);
           work?.release();
         }
-        if (isRequestCanceled(requestId)) {
-          // The requester left while the provider was allocating; the lease it
-          // produced is real (and billed) and nobody will ever release it.
-          throw await releaseAllocationForGoneRequester(
-            lease,
-            leaseLifecycleProvider,
-            leaseRegistry,
-          );
-        }
-        const allocated = leaseRegistry.getLease(leaseReleaseRequestFor(lease)) ?? lease;
+        if (isRequestCanceled(requestId)) throw await cancelAllocation();
+        const allocated = leaseRegistry.getLease(leaseReleaseRequestFor(lease));
+        if (!allocated)
+          throw new AppError('UNAUTHORIZED', 'Lease is not active', {
+            reason: LEASE_REASONS.notFound.reason,
+          });
         return {
           ok: true,
           data: {
@@ -185,28 +214,32 @@ export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<Daemo
       return await heartbeatLease(args, leaseScope);
     case 'lease_release': {
       const releaseRequest = leaseScopeToReleaseRequest(leaseScope);
-      const lease = leaseRegistry.getLease(releaseRequest);
+      releaseRequest.leaseId = normalizeRequiredLeaseId(releaseRequest.leaseId);
+      const lease = leaseRegistry.getLease(releaseRequest, true);
       assertTenantMayRelease(lease);
-      const outcome = await leaseRegistry.runDeviceMutation(
-        lease,
-        async () =>
-          await releaseLease(
-            leaseRegistry,
-            leaseLifecycleProvider,
-            lease,
-            releaseRequest,
-            leaseLifecycleContext(req, args.host),
-          ),
+      if (!lease) {
+        const ending = leaseRegistry.isLeaseEndPending(releaseRequest.leaseId);
+        return { ok: true, data: { released: false, ...(!ending ? { absent: true } : {}) } };
+      }
+      const options = { sessionsSettled: !endSessionsForLease, requestRelease: 'release' } as const;
+      await leaseRegistry.runDeviceMutation(
+        leaseRegistry.inspectActiveLease(lease.leaseId),
+        async () => {
+          leaseRegistry.beginLeaseEnd(lease, { ...options, providerRelease: 'pending' });
+        },
       );
-      // Outside the device mutation: ending a session waits for its execution locks, and a
-      // command holding them may itself be waiting for that mutation.
-      if (lease && outcome.registryReleased) await endSessionsForLease?.(lease.leaseId);
+      // Session teardown takes execution locks. A command holding them can wait on the mutation.
+      await endSessionsForLease?.(lease.leaseId);
+      const result = await releaseLease(leaseRegistry, leaseLifecycleProvider, lease, {
+        ...options,
+        context: leaseLifecycleContext(req, args.host),
+      });
       return {
         ok: true,
         data: {
-          // Wire field: the daemon's registry record; provider cleanup rides in `provider`.
-          released: outcome.registryReleased,
-          ...(outcome.provider ? { provider: outcome.provider } : {}),
+          released: !leaseRegistry.isLeaseEndPending(lease.leaseId),
+          ...leaseRegistry.leaseEndRefusal(lease.leaseId)?.details,
+          ...(result.provider ? { provider: result.provider } : {}),
         },
       };
     }
@@ -242,6 +275,7 @@ async function allocateOrRenewLease(
   const activeLeaseIds = new Set(leaseRegistry.listActiveLeases().map((entry) => entry.leaseId));
   const lease = leaseRegistry.allocateLease(
     pickedDeviceKey ? { ...request, deviceKey: pickedDeviceKey } : request,
+    leaseProviderRequiringRuntime(scope) !== undefined,
   );
   return { lease, reused: activeLeaseIds.has(lease.leaseId) };
 }
@@ -323,47 +357,46 @@ async function admitPinnedProxyLeaseDeviceKey(
   return deviceKey;
 }
 
-// A run's repeat allocation reuses its live lease; refusing that request must not end the
-// lease, or the provider session the first allocation created is left without an owner.
-// A requester that hung up owns nothing, so its canceled repeat allocation still releases.
-async function settleFailedAllocation(
+async function settleFailedFirstAllocation(
   lease: DeviceLease,
-  reused: boolean,
-  requestId: string | undefined,
-  leaseLifecycleProvider: LeaseLifecycleProvider | undefined,
-  leaseRegistry: LeaseRegistry,
-): Promise<void> {
-  if (!reused) {
-    leaseRegistry.releaseLease(leaseReleaseRequestFor(lease));
-    return;
+  error: unknown,
+  registry: LeaseRegistry,
+  provider: LeaseLifecycleProvider | undefined,
+): Promise<ProviderLeaseRelease> {
+  if (error instanceof AppError && error.details?.releaseStatus === 'confirmed') {
+    registry.beginLeaseEnd(lease, { sessionsSettled: true, providerRelease: 'confirmed' });
+    registry.confirmRequestProviderRelease(lease);
+    return { release: 'confirmed' };
   }
-  if (isRequestCanceled(requestId)) {
-    throw await releaseAllocationForGoneRequester(lease, leaseLifecycleProvider, leaseRegistry);
-  }
+  return await settleAllocationRelease(lease, provider, registry, undefined).catch(
+    (releaseError: unknown): ProviderLeaseRelease => ({ release: 'unknown', error: releaseError }),
+  );
 }
 
-/**
- * Releases a lease that finished allocating after its requester was gone and
- * turns the outcome into the canceled-request error nobody is left to receive:
- * a throwing provider release is folded into `releaseError` rather than raised,
- * and the provider session counts as released only when it reported no
- * warnings — otherwise the error names what an operator must stop by hand.
- */
+async function settleAllocationRelease(
+  lease: DeviceLease,
+  provider: LeaseLifecycleProvider | undefined,
+  registry: LeaseRegistry,
+  endSessions: LeaseHandlerArgs['endSessionsForLease'],
+): Promise<ProviderLeaseRelease> {
+  if (!registry.beginLeaseEnd(lease, { sessionsSettled: !endSessions, providerRelease: 'pending' }))
+    return { release: 'unknown' };
+  const result = await releaseLease(registry, provider, lease, {
+    sessionsSettled: !endSessions,
+  }).catch((error: unknown) => ({ release: 'unknown', error }) as const);
+  if (result.release === 'unknown') registry.retryProviderLeaseEnd(lease);
+  else if (endSessions) void endSessions(lease.leaseId);
+  return result;
+}
+
 async function releaseAllocationForGoneRequester(
   lease: DeviceLease,
-  leaseLifecycleProvider: LeaseLifecycleProvider | undefined,
-  leaseRegistry: LeaseRegistry,
+  provider: LeaseLifecycleProvider | undefined,
+  registry: LeaseRegistry,
+  endSessions: LeaseHandlerArgs['endSessionsForLease'],
 ): Promise<AppError> {
-  const request = leaseReleaseRequestFor(lease);
-  let outcome: LeaseReleaseOutcome;
-  let releaseError: string | undefined;
-  try {
-    outcome = await releaseLease(leaseRegistry, leaseLifecycleProvider, lease, request);
-  } catch (error) {
-    releaseError = errorMessage(error);
-    outcome = { registryReleased: leaseRegistry.releaseLease(request).released };
-  }
-  return canceledAllocationError(lease, outcome, releaseError);
+  const outcome = await settleAllocationRelease(lease, provider, registry, endSessions);
+  return canceledAllocationError(lease, outcome, !registry.isLeaseEndPending(lease.leaseId));
 }
 
 async function heartbeatLease(
@@ -373,7 +406,9 @@ async function heartbeatLease(
   const { leaseRegistry, leaseLifecycleProvider, req, endSessionsForLease } = args;
   const lease = leaseRegistry.heartbeatLease(leaseScopeToHeartbeatRequest(leaseScope));
   let providerData: Record<string, unknown> | undefined;
+  const confirmProviderEnd = leaseRegistry.pinProviderLeaseEnd(lease.leaseId);
   let ended: AppError | undefined;
+  let endWon = false;
   try {
     providerData = await leaseLifecycleProvider?.heartbeat?.(lease, {
       ...leaseLifecycleContext(req, args.host),
@@ -381,13 +416,13 @@ async function heartbeatLease(
     });
   } catch (error) {
     if (!(error instanceof AppError) || !isProviderInstanceEndedError(error)) throw error;
-    leaseRegistry.endProviderLease(leaseReleaseRequestFor(lease));
+    endWon = confirmProviderEnd();
     ended = error;
   }
   if (ended) {
     // The client stops beating only on the typed reason, so a failed teardown must not replace it.
     try {
-      await endSessionsForLease?.(lease.leaseId, 'PROVIDER_INSTANCE_ENDED');
+      if (endWon) await endSessionsForLease?.(lease.leaseId, 'PROVIDER_INSTANCE_ENDED');
     } catch (error) {
       emitDiagnostic({
         level: 'warn',
@@ -408,19 +443,18 @@ async function heartbeatLease(
 
 function canceledAllocationError(
   lease: DeviceLease,
-  outcome: LeaseReleaseOutcome,
-  releaseError: string | undefined,
+  outcome: ProviderLeaseRelease,
+  registryReleased: boolean,
 ): AppError {
   const providerSessionId = outcome.provider?.providerSessionId;
   const warnings = Array.isArray(outcome.provider?.warnings) ? outcome.provider.warnings : [];
-  // `released` answers the operator's question — is the billed session gone? —
-  // and is only true when the provider released without warnings or throwing.
-  const released = outcome.registryReleased && releaseError === undefined && warnings.length === 0;
+  const released = outcome.release === 'confirmed';
+  const releaseError = outcome.error === undefined ? undefined : errorMessage(outcome.error);
   return createRequestCanceledError({
     leaseId: lease.leaseId,
     leaseProvider: lease.leaseProvider,
     released,
-    registryReleased: outcome.registryReleased,
+    registryReleased,
     providerSessionId,
     ...(warnings.length > 0 ? { warnings } : {}),
     ...(releaseError !== undefined ? { releaseError } : {}),
@@ -446,43 +480,6 @@ function leaseLifecycleContext(req: DaemonRequest, host: HostEnvironment): Lease
     cwd: requestCwd(req, host),
     ...(req.internal?.publicNetworkOnly ? { publicNetworkOnly: true } : {}),
   };
-}
-
-function assertProviderRuntimeRegistered(
-  leaseProvider: string | undefined,
-  registeredProviders: readonly string[],
-  failedPlugins: readonly PluginInventoryEntry[],
-): void {
-  const provider = leaseProviderRequiringRuntime({ leaseProvider });
-  if (provider === undefined || registeredProviders.includes(provider)) return;
-  // A plugin that failed before its provider id was known could have been this provider.
-  const failures = failedPlugins.flatMap((plugin) =>
-    plugin.state === 'failed' && (plugin.provider === provider || plugin.provider === undefined)
-      ? [
-          {
-            ...(plugin.provider === undefined ? {} : { provider: plugin.provider }),
-            ...(plugin.package === undefined ? {} : { package: plugin.package }),
-            code: plugin.error.code,
-            ...(plugin.error.reason === undefined ? {} : { reason: plugin.error.reason }),
-            message: plugin.error.message,
-          },
-        ]
-      : [],
-  );
-  throw new AppError(
-    'UNSUPPORTED_OPERATION',
-    `Provider "${provider}" is not available in this daemon runtime.`,
-    {
-      reason: LEASE_HANDLER_REASONS.providerNotRegistered.reason,
-      provider,
-      registeredProviders: [...registeredProviders],
-      ...(failures.length > 0 ? { failedPlugins: failures } : {}),
-      hint:
-        failures.length > 0
-          ? `Fix the plugin that failed to register (see failedPlugins or agent-device daemon status), restart the daemon, then retry lease allocation.`
-          : `Restart the daemon with ${provider} configured, then retry lease allocation.`,
-    },
-  );
 }
 
 function assertProviderCredentialsUnchanged(
@@ -518,10 +515,11 @@ async function listArtifactsForRequest(
 ): Promise<AgentArtifactsResult> {
   const providerSessionId = readFlagString(req.flags, 'providerSessionId');
   if (shouldListDaemonArtifacts(leaseScope, providerSessionId)) {
-    return await listDaemonArtifacts(leaseScope.tenantId, hostEnv);
+    return await listDaemonArtifacts(leaseScope, hostEnv);
   }
 
   return await listCloudArtifactsForRequest(
+    req,
     leaseScope,
     providerSessionId,
     leaseRegistry,
@@ -537,10 +535,10 @@ function shouldListDaemonArtifacts(
 }
 
 async function listDaemonArtifacts(
-  tenantId: string | undefined,
+  reader: Pick<LeaseScope, 'tenantId' | 'leaseId'>,
   hostEnv: NodeJS.ProcessEnv,
 ): Promise<AgentArtifactsResult> {
-  const artifacts = await listDownloadableArtifacts(tenantId, hostEnv);
+  const artifacts = await listDownloadableArtifacts(reader, hostEnv);
   return {
     source: 'daemon',
     status: 'ready',
@@ -550,6 +548,7 @@ async function listDaemonArtifacts(
 }
 
 async function listCloudArtifactsForRequest(
+  req: DaemonRequest,
   leaseScope: ReturnType<typeof resolveLeaseScope>,
   providerSessionId: string | undefined,
   leaseRegistry: LeaseRegistry,
@@ -567,10 +566,14 @@ async function listCloudArtifactsForRequest(
       'artifacts requires an active cloud lease or --provider-session <id>.',
     );
   }
-  const providerSession = resolveProviderSession(leaseRegistry, leaseScope, providerSessionId);
+  // A presented active lease id is checked with its labels first, before any tenant-filtered lookup.
+  const activeLeaseId = leaseScope.leaseId
+    ? assertRequestHoldsActiveProviderLease(leaseRegistry, req, leaseScope.leaseId)
+    : undefined;
+  const providerSession = resolveProviderSession(req, leaseRegistry, leaseScope, providerSessionId);
   const result = await cloudArtifactProvider?.listCloudArtifacts?.({
     provider: leaseScope.leaseProvider,
-    leaseId: providerSession?.leaseId ?? leaseScope.leaseId,
+    leaseId: providerSession?.leaseId ?? activeLeaseId ?? leaseScope.leaseId,
     providerSessionId,
   });
   if (!result) {
@@ -583,6 +586,7 @@ async function listCloudArtifactsForRequest(
 }
 
 function resolveProviderSession(
+  req: DaemonRequest,
   leaseRegistry: LeaseRegistry,
   leaseScope: ReturnType<typeof resolveLeaseScope>,
   providerSessionId: string | undefined,
@@ -593,10 +597,30 @@ function resolveProviderSession(
     providerSessionId,
     tenantId: leaseScope.tenantId,
   });
-  if (providerSession) return providerSession;
+  if (providerSession) {
+    assertRequestHoldsActiveProviderLease(leaseRegistry, req, providerSession.leaseId);
+    return providerSession;
+  }
   throw new AppError('UNAUTHORIZED', 'Provider session is not owned by the request tenant', {
     reason: LEASE_HANDLER_REASONS.providerSessionNotOwned.reason,
   });
+}
+
+/**
+ * While its lease is active, a provider session belongs to the client that holds that lease: the
+ * lookup needs the lease id and matching labels, as any request on the leased session does
+ * (ADR 0007). A released provider session keeps its tenant-scoped retention lookup. Returns the
+ * active lease's canonical id.
+ */
+function assertRequestHoldsActiveProviderLease(
+  leaseRegistry: LeaseRegistry,
+  req: DaemonRequest,
+  leaseId: string,
+): string | undefined {
+  const lease = leaseRegistry.inspectActiveLease(leaseId);
+  if (!lease) return undefined;
+  assertRequestPresentsLease(req, lease);
+  return lease.leaseId;
 }
 
 function readFlagString(

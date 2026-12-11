@@ -1,6 +1,35 @@
 import XCTest
 
 extension RunnerTests {
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS
+  /// A recorded box prunes the candidates a point's lookup resolves, so it may refuse only a box that
+  /// cannot hold the point, in the space `contentTranslation` names: refusing the input the tap lies on
+  /// would make the runner answer that a fillable point holds no text input.
+  @MainActor
+  func testTextInputBoxRefusesOnlyBoxesThatMissThePoint() {
+    let point = CGPoint(x: 50, y: 40)
+    let reachesPoint = CGRect(x: 10, y: 20, width: 100, height: 40)
+    let missesPoint = CGRect(x: 10, y: 200, width: 100, height: 40)
+    let movedOntoPoint = CGRect(x: 10, y: -60, width: 100, height: 40)
+    let vector = CGSize(width: 0, height: 80)
+    func holds(_ box: CGRect?, _ translation: TextEntryContentTranslation) -> Bool {
+      Self.textInputBox(box, holds: point, contentTranslation: translation)
+    }
+
+    XCTAssertTrue(holds(reachesPoint, .none))
+    XCTAssertFalse(holds(missesPoint, .none), "a screen box that misses the point is no candidate")
+    XCTAssertTrue(
+      holds(movedOntoPoint, .known(vector)),
+      "a content box the window's vector moves onto the point is a candidate"
+    )
+    XCTAssertFalse(holds(missesPoint, .known(vector)), "no vector places that box on the point")
+    XCTAssertTrue(holds(reachesPoint, .known(vector)), "a live screen box is held whatever the vector says")
+    XCTAssertTrue(holds(missesPoint, .unknown), "an unreadable vector refuses nothing")
+    XCTAssertTrue(holds(nil, .none), "an unrecorded box refuses nothing")
+  }
+
+#endif
+
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS)
   /// One text-input lookup walks the lit windows once, however many input types it queries.
   @MainActor
@@ -264,6 +293,93 @@ extension RunnerTests {
     let retyped = try execute(command: retype)
     XCTAssertTrue(retyped.ok, String(describing: retyped.error))
     XCTAssertEqual(field.value as? String, "must-not-type")
+  }
+
+  /// The dense chat screen: a scroll of selectable text rows over the one editable field and one
+  /// control that is no input. Both of this screen's tests start here, and each terminates the app
+  /// when it finishes.
+  @MainActor
+  func launchDenseTextInputScreen() -> (field: XCUIElement, control: XCUIElement) {
+    app.launchArguments = ["--agent-device-text-entry-regression", "--agent-device-text-entry-dense-text-views"]
+    app.launch()
+    let field = app.textFields["agent-device-hardware-keyboard-input"]
+    XCTAssertTrue(field.waitForFixtureExistence(timeout: appExistenceTimeout))
+    let control = app.buttons["agent-device-dense-text-entry-press"]
+    XCTAssertTrue(control.waitForFixtureExistence(timeout: appExistenceTimeout))
+    return (field, control)
+  }
+
+  /// A chat screen whose selectable `Text` rows are text views: the lookup must not resolve one input
+  /// per row, because each resolution is its own round trip and the command's deadline cannot cover
+  /// them all (#5429). Resolutions are counted at the read each one makes.
+  @MainActor
+  func testTextInputProbeResolvesFewerInputsThanTheScreensTextViews() throws {
+    let (field, button) = launchDenseTextInputScreen()
+    defer {
+      invalidateCachedTarget(reason: "unit_test_cleanup")
+      app.terminate()
+    }
+    let rowCount = app.textViews.count
+    XCTAssertGreaterThanOrEqual(rowCount, 40, "the fixture must stand in for a chat screen of many text views")
+
+    let snapshotSelector = NSSelectorFromString("snapshotWithError:")
+    let snapshotMethod = try XCTUnwrap(class_getInstanceMethod(XCUIElement.self, snapshotSelector))
+    let originalSnapshot = method_getImplementation(snapshotMethod)
+    var resolutions = 0
+    let counted = imp_implementationWithBlock({ (target: AnyObject, error: UnsafeMutablePointer<NSError?>?) -> AnyObject? in
+      resolutions += 1
+      typealias Read = @convention(c) (AnyObject, Selector, UnsafeMutablePointer<NSError?>?) -> AnyObject?
+      return unsafeBitCast(originalSnapshot, to: Read.self)(target, snapshotSelector, error)
+    } as @convention(block) (AnyObject, UnsafeMutablePointer<NSError?>?) -> AnyObject?)
+    method_setImplementation(snapshotMethod, counted)
+    defer {
+      method_setImplementation(snapshotMethod, originalSnapshot)
+      imp_removeBlock(counted)
+    }
+
+    let emptyPoint = CGPoint(x: button.frame.midX, y: button.frame.midY)
+    let atButton = try probeTextInputs(app: app, point: emptyPoint, contentTranslation: .none)
+    let buttonResolutions = resolutions
+    resolutions = 0
+    let fieldPoint = CGPoint(x: field.frame.midX, y: field.frame.midY)
+    let atField = try probeTextInputs(app: app, point: fieldPoint, contentTranslation: .none)
+    let fieldResolutions = resolutions
+
+    guard case .absent = atButton else {
+      return XCTFail("the point on the screen's only non-input control holds no text input: \(atButton)")
+    }
+    guard case .matches(let inputs) = atField, let first = inputs.first else {
+      return XCTFail("the point on the editable field must still resolve its input: \(atField)")
+    }
+    XCTAssertEqual(first.identity?.identifier, "agent-device-hardware-keyboard-input")
+    XCTAssertLessThan(
+      buttonResolutions,
+      rowCount,
+      "an empty point must not resolve one input per text view: \(buttonResolutions) resolutions for \(rowCount) text views"
+    )
+    XCTAssertLessThan(
+      fieldResolutions,
+      rowCount,
+      "a fillable point must not resolve one input per text view: \(fieldResolutions) resolutions for \(rowCount) text views"
+    )
+  }
+
+  /// A coordinate fill still reaches the field of a screen full of text views: the point lookup that
+  /// binds its typing must resolve the editable input at that point (#5429).
+  @MainActor
+  func testCoordinateFillOnADenseTextScreenTypesIntoTheFieldAtItsPoint() throws {
+    let (field, _) = launchDenseTextInputScreen()
+    defer {
+      invalidateCachedTarget(reason: "unit_test_cleanup")
+      app.terminate()
+    }
+    let frame = field.frame
+    let fill = try runnerCommandFixture(
+      #"{"command":"type","commandId":"fill-dense-text-screen","text":"dense-witness","textEntryMode":"replace","x":\#(frame.midX),"y":\#(frame.midY)}"#
+    )
+    let filled = try executeTypeCommand(activeApp: app, command: fill)
+    XCTAssertTrue(filled.ok, String(describing: filled.error))
+    XCTAssertEqual(field.value as? String, "dense-witness")
   }
 #endif
 }

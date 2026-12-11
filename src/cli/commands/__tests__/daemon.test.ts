@@ -320,7 +320,7 @@ test('daemon status reads the daemon record without stopping or contacting the d
     version: '0.21.30',
     plugins: [
       {
-        provider: 'browserstack',
+        provider: 'aws-device-farm',
         source: 'builtin',
         state: 'active',
         credentials: { variables: [], byBackend: {} },
@@ -354,7 +354,7 @@ test('daemon status reads the daemon record without stopping or contacting the d
     );
     const render = mocks.writeCommandOutput.mock.calls[0]![2] as () => string;
     expect(render()).toContain('testmu [store] @agent-device/testmu@1.0.0 - failed: bad plugin');
-    expect(render()).toContain('browserstack [builtin] builtin - active');
+    expect(render()).toContain('aws-device-farm [builtin] builtin - active');
     // A host-owned pid changes what a stop may do to it, so status says who owns it.
     expect(render()).toContain('pid 321, host-owned');
   } finally {
@@ -370,7 +370,7 @@ test.each([
     true,
     JSON.stringify({ pid: 555, processStartTime: 'start', ownership: 'embedded' }),
     'daemon-clean-not-detached',
-    /owned by host process 555\. Close it there with the handle returned by startAgentDevice\(\)\..*only when the recorded host lifetime has provably exited/,
+    /owned by host process 555\. Close it in that process\..*only when the recorded host lifetime has provably exited/,
   ],
   [
     'unknown',
@@ -431,6 +431,40 @@ test('daemon status names a record whose owner it cannot recognize', async () =>
   const render = mocks.writeCommandOutput.mock.calls.at(-1)![2] as () => string;
   expect(render()).toContain('pid 321, owner-not-recognized');
 });
+
+test.for([
+  ['native', 'native', 'pid 321, 0.21.48, http, macOS app backend native'],
+  ['sideways', undefined, 'pid 321, 0.21.48, http'],
+  [undefined, undefined, 'pid 321, 0.21.48, http'],
+] as const)(
+  'daemon status shows a recorded macOS app backend %s as %s',
+  async ([recorded, shownBackend, details]) => {
+    const stateDir = mkdtempForTestSync('agent-device-daemon-status-backend-');
+    mocks.readDaemonStatus.mockReturnValue({
+      state: 'running',
+      stateDir,
+      pid: 321,
+      version: '0.21.48',
+      transport: 'http',
+      ...(recorded ? { macOsAppBackend: recorded } : {}),
+    });
+
+    await daemonCommand({
+      host: createTestHostEnvironment(),
+      positionals: ['status'],
+      flags: { help: false, json: false, stateDir, version: false },
+      client: {} as never,
+    });
+
+    const [, shown, render] = mocks.writeCommandOutput.mock.calls.at(-1)! as [
+      unknown,
+      { macOsAppBackend?: unknown },
+      () => string,
+    ];
+    expect(shown.macOsAppBackend).toBe(shownBackend);
+    expect(render()).toContain(`Daemon running (${details}) for ${stateDir}.`);
+  },
+);
 
 test('daemon stop passes host ownership to shared retirement without detached cleanup', async () => {
   const stateDir = mkdtempForTestSync('agent-device-daemon-command-embedded-');

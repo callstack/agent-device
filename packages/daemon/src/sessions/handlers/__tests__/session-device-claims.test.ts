@@ -64,11 +64,6 @@ import { handleSessionOpenCommands as handleProductionOpenCommand } from '../../
 import { hostAppDevice, type DeviceInfo } from '@agent-device/kernel/device';
 import { makeAuthoringSession } from '../../../__tests__/support/session-factories.ts';
 import { AppError } from '@agent-device/kernel/errors';
-import { resolveMacOsAppDeviceOpenTarget } from '@agent-device/platform-apple/app-resolution';
-import {
-  createLocalAppleToolProvider,
-  withAppleToolProvider,
-} from '@agent-device/platform-apple/tool-provider';
 import {
   bindProviderLifecycleRuntime,
   bindLifecycleRuntime,
@@ -526,6 +521,7 @@ test('a foreign live claim rejects open before platform preparation or mutation'
     session: 'foreign-session',
     workspace: '/worktrees/foreign',
     stateDir: ownerStateDir,
+    unleasedLocal: true,
   });
   assert.equal(acquired.status, 'acquired');
   if (acquired.status !== 'acquired') return;
@@ -627,7 +623,7 @@ test('#1391: a close-time script save failure still clears the device claim and 
       target: { kind: 'explicit', path: targetPath, force: false },
     },
   });
-  store.publish('close-save-script-failure', session);
+  const ref = store.publish('close-save-script-failure', session);
   mockDispatch.mockResolvedValue(undefined);
 
   // Like the platform-close-error tests above, a failed close-time save is
@@ -675,11 +671,8 @@ test('#1391: a close-time script save failure still clears the device claim and 
     session.actions.map((action) => action.command),
     ['close'],
   );
-  await store.flushEvents('close-save-script-failure');
-  const durableCloseEvents = store
-    .readEvents('close-save-script-failure')
-    .events.filter((event) => event.kind === 'action.recorded' && event.command === 'close');
-  assert.equal(durableCloseEvents.length, session.actions.length);
+  await store.flushEvents(ref);
+  assert.equal(fs.existsSync(store.resolveEventLogPath(ref)), false);
 });
 
 test('an open under a macos-app lease claims its app device, beside other apps of the Mac', async () => {
@@ -705,7 +698,7 @@ test('an open under a macos-app lease claims its app device, beside other apps o
       leaseId: 'b'.repeat(32),
       tenantId: 't2',
       runId: 'r2',
-      leaseBackend: 'macos-app',
+      backend: 'macos-app',
       deviceKey: 'com.example.other',
     },
     createdAt: Date.now(),
@@ -799,25 +792,15 @@ test('closing another app from an app device session is refused before teardown,
     actions: [],
   });
   mockDispatch.mockResolvedValue(undefined);
-  // The platform resolves the target as open does and refuses another app of the Mac.
-  // The production platform refusal, over a stubbed list of installed apps.
-  const provider = createLocalAppleToolProvider({
-    runCommand: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+  // The platform resolves the target as open does and refuses another app of the Mac. The macOS
+  // package owns that refusal and its own tests pin it; here it arrives as its typed outcome.
+  resolveOpenTargetFixture.mockImplementationOnce(async () => {
+    throw new AppError(
+      'INVALID_ARGS',
+      'This session drives com.apple.TextEdit as its own device, so it cannot open or close com.apple.calculator.',
+      { reason: 'app-device-scope', bundleId: 'com.apple.TextEdit' },
+    );
   });
-  const macosHost = {
-    ...provider.macosHost!,
-    listApps: async () => [
-      { bundleId: 'com.apple.TextEdit', name: 'TextEdit' },
-      { bundleId: 'com.apple.calculator', name: 'Calculator' },
-    ],
-  };
-  resolveOpenTargetFixture.mockImplementationOnce(
-    async (device, _directResolve, input) =>
-      await withAppleToolProvider(
-        { ...provider, macosHost },
-        async () => await resolveMacOsAppDeviceOpenTarget(device, input.target),
-      ),
-  );
 
   const outcome = await handleCloseCommand({
     host: createTestHostEnvironment(),

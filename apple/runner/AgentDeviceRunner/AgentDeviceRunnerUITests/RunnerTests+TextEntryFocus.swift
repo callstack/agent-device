@@ -164,17 +164,32 @@ extension RunnerTests {
       )
     }
     if reusingFocusedInput, let input, let identity = input.identity, identity.isDistinguishable,
-       let snapshot = input.snapshot, snapshotHasKeyboardFocus(snapshot) {
-      NSLog("%@current-input-reports-keyboard-focus polls=0", TextEntryFocusEvidence.logMarker)
-      return TextEntryTarget(
-        element: input.element,
-        refreshPoint: textEntryRefreshPoint(frame: input.frameOnScreen, fallbackTo: CGPoint(x: x, y: y)),
-        prefersFocusedElement: false,
-        contentTranslation: contentTranslation,
-        reusesCurrentFocus: true,
-        boundIdentity: identity,
-        postFocusRead: input
-      )
+       let snapshot = input.snapshot, let heldFocus = keyboardFocus(of: snapshot) {
+      if heldFocus {
+        NSLog("%@current-input-reports-keyboard-focus polls=0", TextEntryFocusEvidence.logMarker)
+        return TextEntryTarget(
+          element: input.element,
+          refreshPoint: textEntryRefreshPoint(frame: input.frameOnScreen, fallbackTo: requestedPoint),
+          prefersFocusedElement: false,
+          contentTranslation: contentTranslation,
+          reusesCurrentFocus: true,
+          boundIdentity: identity,
+          postFocusRead: input
+        )
+      }
+#if targetEnvironment(simulator)
+      if let tapContext, tapContext.resolvedWindow != nil, case .text = textValueRead(for: snapshot),
+         let frame = input.frameOnScreen, frame.contains(requestedPoint) {
+        let read = try focusSimulatorFill(
+          app: app, input: TextInputAtPoint(element: input.element, identity: identity),
+          frame: frame, context: tapContext, contentTranslation: contentTranslation
+        )
+        return focusedTextEntryTarget(
+          read.element, read: read, requestedPoint: requestedPoint, contentTranslation: contentTranslation,
+          boundIdentity: identity
+        )
+      }
+#endif
     }
 #endif
     let keyboardVisibleBeforeTap = isKeyboardVisible(app: app)
@@ -214,6 +229,43 @@ extension RunnerTests {
       : (try waitForTextEntryReadiness(app: app, target: readyTarget) ?? readyTarget.element)
     return focusedTextEntryTarget(element, requestedPoint: requestedPoint, contentTranslation: contentTranslation)
   }
+
+#if os(iOS) && targetEnvironment(simulator)
+  @MainActor
+  private func focusSimulatorFill(
+    app: XCUIApplication,
+    input: TextInputAtPoint,
+    frame: CGRect,
+    context: SynthesizedCoordinateContext,
+    contentTranslation: TextEntryContentTranslation
+  ) throws -> ResolvedTextEntryInput {
+    guard !hasAbandonedMainThreadWork() else { throw TextEntryFocusNotConfirmed() }
+    let tapDeadline = Date().addingTimeInterval(TextEntryTiming.readinessTimeout)
+    let outcome = try synthesizedTapAt(app: app, x: frame.midX, y: frame.midY, context: context, deadline: tapDeadline)
+    guard let outcome else { throw TextEntryFocusNotConfirmed() }
+    if let refusal = outcome.refusalText {
+      throw RunnerUnsupportedOperationRefusal(kind: .coordinate, message: refusal.message, hint: refusal.hint)
+    }
+    // The field can take focus only once the contact is down, so the confirmation window opens after
+    // the contact returns, as it does in `textInputTheTapReached`. A read that started inside the
+    // window and shows focus confirms it, even when it returns after the window closes.
+    let deadline = Date().addingTimeInterval(TextEntryTiming.readinessTimeout)
+    var polls = 0
+    repeat {
+      guard !hasAbandonedMainThreadWork() else { break }
+      polls += 1
+      if let read = textInputIfStillResolves(input, contentTranslation: contentTranslation),
+         let snapshot = read.snapshot, snapshotHasKeyboardFocus(snapshot) {
+        guard !hasAbandonedMainThreadWork() else { break }
+        NSLog("%@%@ polls=%d", TextEntryFocusEvidence.logMarker, TextEntryFocusEvidence.inputReportsKeyboardFocusName, polls)
+        return read
+      }
+      sleepFor(TextEntryTiming.pollInterval)
+    } while Date() < deadline
+    NSLog("%@none polls=%d", TextEntryFocusEvidence.logMarker, polls)
+    throw TextEntryFocusNotConfirmed()
+  }
+#endif
 
 #if os(iOS)
   /// The one of `candidates`, the inputs found under the caller's point before a tap there, that the
@@ -281,13 +333,15 @@ extension RunnerTests {
     _ element: XCUIElement,
     read: ResolvedTextEntryInput?,
     requestedPoint: CGPoint,
-    contentTranslation: TextEntryContentTranslation
+    contentTranslation: TextEntryContentTranslation,
+    boundIdentity: TextEntryInputIdentity? = nil
   ) -> TextEntryTarget {
     return TextEntryTarget(
       element: element,
       refreshPoint: textEntryRefreshPoint(frame: read?.frameOnScreen, fallbackTo: requestedPoint),
       prefersFocusedElement: false,
       contentTranslation: contentTranslation,
+      boundIdentity: boundIdentity,
       postFocusRead: read?.snapshot == nil ? nil : read
     )
   }

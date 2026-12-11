@@ -55,6 +55,11 @@ export type CaptureSnapshotResult = {
   truncated?: boolean;
   appName?: string;
   appBundleId?: string;
+  /**
+   * Set when this snapshot bound a local iOS simulator session to the app already on screen
+   * (snapshot-first). A bare `close` leaves that app running.
+   */
+  attachedAppBundleId?: string;
   visibility?: SnapshotVisibility;
   unchanged?: SnapshotUnchanged;
   snapshotDiagnostics?: SnapshotDiagnosticsSummary;
@@ -164,7 +169,6 @@ export type CaptureScreenshotResult = ScreenshotResultData & {
 export type CaptureDiffOptions = DeviceCommandBaseOptions &
   Pick<CaptureSnapshotOptions, 'interactiveOnly' | 'depth' | 'scope' | 'raw'> & {
     kind: 'snapshot';
-    out?: string;
   };
 
 export type CaptureAuditOptions = DeviceCommandBaseOptions;

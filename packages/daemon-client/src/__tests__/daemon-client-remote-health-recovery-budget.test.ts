@@ -66,7 +66,7 @@ function remoteSessionList() {
     session: 'default',
     command: 'session',
     positionals: ['list'],
-    flags: { daemonBaseUrl: 'http://remote-mac.example.test:7777/agent-device' },
+    flags: { daemonBaseUrl: 'http://127.0.0.1:7777/agent-device' },
     meta: { requestId: 'req-remote-budget' },
   };
 }
@@ -81,7 +81,6 @@ test('a remote daemon answering 5xx for the whole request budget is refused with
   const stopDriving = driveFakeTime();
 
   try {
-    // A non-loopback daemon is trusted only with an auth token.
     const outcome = await sendToDaemon(remoteSessionList(), { authToken: 'remote-secret' }).then(
       () => undefined,
       (error: unknown) => error,

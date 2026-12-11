@@ -36,6 +36,8 @@ export type SnapshotBridgeSourceRequest<Target extends SnapshotBridgeTarget> = R
    * guest accepts 1 to 8 names of 1 to 256 characters each.
    */
   surfaceHostExecutables?: readonly string[];
+  /** Refuse unless the target's window measures full screen before and after the read. */
+  requireFullScreenWindow?: true;
   limits?: Partial<SnapshotSourceLimits>;
   signal?: AbortSignal;
 }>;

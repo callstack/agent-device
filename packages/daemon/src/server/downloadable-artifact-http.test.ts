@@ -12,8 +12,8 @@ import {
   mkdtempForTestSync,
   skipWhenLoopbackUnavailable,
 } from '@agent-device/test-kit';
-import * as artifactTracking from '../resources/artifact-tracking.ts';
 import { createDaemonHttpServer } from './http/http-server.ts';
+import { trackTestArtifact } from '../__tests__/support/track-test-artifact.ts';
 
 function deferred() {
   let resolve!: () => void;
@@ -72,7 +72,7 @@ async function withDownloadFixture(
   const timers = vi.spyOn(globalThis, 'setTimeout');
   const clearedTimers = vi.spyOn(globalThis, 'clearTimeout');
   const id = runtime.run(() =>
-    artifactTracking.trackDownloadableArtifact({ artifactPath: source, artifactType: 'trace-log' }),
+    trackTestArtifact({ artifactPath: source, artifactType: 'trace-log' }),
   );
   const expire = timers.mock.calls[0]![0];
   const expiryTimer = timers.mock.results[0]!.value;
@@ -435,15 +435,22 @@ test('a directory artifact expires after download header setup throws', async ()
   const port = await listenOnLoopback(server);
   const timer = vi.spyOn(globalThis, 'setTimeout');
   const artifactId = runtime.run(() =>
-    artifactTracking.trackDownloadableArtifact({
+    trackTestArtifact({
       artifactPath: source,
       artifactType: 'trace-log',
-      fileName: 'trace-💥',
+      fileName: 'trace',
     }),
   );
   const expire = timer.mock.calls[0]![0];
   timer.mockRestore();
   const streams = vi.spyOn(fs, 'createReadStream');
+  const originalSetHeader = http.ServerResponse.prototype.setHeader;
+  const headers = vi
+    .spyOn(http.ServerResponse.prototype, 'setHeader')
+    .mockImplementation(function (this: http.ServerResponse, name, value) {
+      if (name === 'content-disposition') throw new TypeError('header setup failed');
+      return originalSetHeader.call(this, name, value);
+    });
   const controller = new AbortController();
   try {
     const response = await fetch(`http://127.0.0.1:${port}/artifacts/${artifactId}`, {
@@ -474,6 +481,7 @@ test('a directory artifact expires after download header setup throws', async ()
       await closed;
     }
     streams.mockRestore();
+    headers.mockRestore();
     await closeLoopbackServer(server);
     runtime.dispose();
   }
@@ -500,7 +508,7 @@ test.each(['another download completes', 'expiry fires'] as const)(
     const headers = { authorization: 'Bearer fu-art-secret' };
     const timer = vi.spyOn(globalThis, 'setTimeout');
     const artifactId = runtime.run(() =>
-      artifactTracking.trackDownloadableArtifact({
+      trackTestArtifact({
         artifactPath: source,
         artifactType: 'trace-log',
       }),

@@ -21,6 +21,7 @@ export const SNAPSHOT_SOURCE_WIRE_KEYS = Object.freeze([
   'surfaceHostExecutables',
   'simulatorUdid',
   'expectedProcessStartTime',
+  'requireFullScreenWindow',
 ] as const);
 
 export const SNAPSHOT_SOURCE_RESPONSE_KEYS = Object.freeze([
@@ -39,6 +40,7 @@ export const SNAPSHOT_SOURCE_RESPONSE_KEYS = Object.freeze([
   'error',
   'surfaceHostExecutable',
   'processStartTime',
+  'windowGeometry',
 ] as const);
 
 export const SNAPSHOT_SOURCE_ATTRIBUTE_KEYS = Object.freeze([
@@ -221,6 +223,8 @@ export function createSnapshotBridgeDescribeRequest(
     surfaceHosts?: SnapshotBridgeSurfaceHostCheck;
     /** The guest refuses the read when the pid no longer names the process with this start time. */
     expectedProcessStartTime?: string;
+    /** The guest refuses unless the target's window measures full screen before and after the read. */
+    requireFullScreenWindow?: true;
   }>,
 ): Readonly<Record<string, unknown>> {
   return Object.freeze({
@@ -244,7 +248,42 @@ export function createSnapshotBridgeDescribeRequest(
     ...(input.expectedProcessStartTime !== undefined
       ? { expectedProcessStartTime: input.expectedProcessStartTime }
       : {}),
+    ...(input.requireFullScreenWindow ? { requireFullScreenWindow: true } : {}),
   });
+}
+
+export function createSnapshotBridgeForegroundOwnerRequest(
+  requestId: string,
+): Readonly<Record<string, unknown>> {
+  return Object.freeze({ verb: 'foregroundOwner', requestId });
+}
+
+/** Whether the owner's window fills the screen; `unknown` is a runtime that measured nothing. */
+export type SnapshotBridgeWindowGeometry = 'fullScreen' | 'windowed' | 'unknown';
+
+/** The primary foreground accessibility owner the bridge named, without any tree. */
+export type SnapshotBridgeForegroundOwner = Readonly<{
+  pid: number;
+  windowGeometry: SnapshotBridgeWindowGeometry;
+}>;
+
+const WINDOW_GEOMETRIES: ReadonlySet<unknown> = new Set(['fullScreen', 'windowed', 'unknown']);
+
+/** Accepts a `foregroundOwner` reply; a refusal becomes its typed failure. */
+export function acceptSnapshotBridgeForegroundOwner(
+  envelope: SnapshotBridgeEnvelope,
+  requestId: string,
+): SnapshotBridgeForegroundOwner {
+  assertSnapshotBridgeEnvelope(envelope, requestId);
+  if (envelope.ok !== true) bridgeFailureFromEnvelope(envelope);
+  const { pid, windowGeometry } = envelope;
+  if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) {
+    throw snapshotSourceError('malformed-tree', 'foreground-owner-pid-invalid');
+  }
+  if (!WINDOW_GEOMETRIES.has(windowGeometry)) {
+    throw snapshotSourceError('malformed-tree', 'foreground-owner-geometry-invalid');
+  }
+  return { pid, windowGeometry: windowGeometry as SnapshotBridgeWindowGeometry };
 }
 
 export function assertSnapshotBridgeEnvelope(
@@ -296,26 +335,35 @@ function assertSnapshotBridgeTargetIdentity(
 export function acceptSnapshotBridgeEnvelope(
   envelope: SnapshotBridgeEnvelope,
   expected: Readonly<{ requestId: string; pid: number; generation: string }>,
+  scrubText?: (text: string) => string,
 ): SnapshotBridgeEnvelope {
-  assertSnapshotBridgeEnvelope(envelope, expected.requestId);
-  // A refusal of the request itself, such as bounds-invalid, names no target, so it is typed before
-  // identity can read its missing pid as a stale target.
-  if (envelope.ok !== true) bridgeFailureFromEnvelope(envelope);
-  assertSnapshotBridgeTargetIdentity(envelope, expected);
-  if (typeof envelope.truncated !== 'boolean') {
-    throw snapshotSourceError('malformed-tree', 'truncated-invalid');
+  try {
+    assertSnapshotBridgeEnvelope(envelope, expected.requestId);
+    // A request refusal can name no target, so classify it before reading identity.
+    if (envelope.ok !== true) bridgeFailureFromEnvelope(envelope, scrubText);
+    assertSnapshotBridgeTargetIdentity(envelope, expected);
+    if (typeof envelope.truncated !== 'boolean') {
+      throw snapshotSourceError('malformed-tree', 'truncated-invalid');
+    }
+    return envelope;
+  } catch (error) {
+    // The source timer emits the message before the router reads the typed failure.
+    if (scrubText && error instanceof Error) error.message = scrubText(error.message);
+    throw error;
   }
-  return envelope;
 }
 
-export function bridgeFailureFromEnvelope(envelope: SnapshotBridgeEnvelope): never {
+export function bridgeFailureFromEnvelope(
+  envelope: SnapshotBridgeEnvelope,
+  scrubText?: (text: string) => string,
+): never {
   const kind = envelope.error_kind;
   const code = typeof envelope.error_code === 'string' ? envelope.error_code : 'guest-error';
   const message = typeof envelope.error === 'string' ? envelope.error : undefined;
   const surfaceHostExecutable =
     typeof envelope.surfaceHostExecutable === 'string' ? envelope.surfaceHostExecutable : undefined;
   const details = {
-    ...(message ? { guestMessage: message.slice(0, 1024) } : {}),
+    ...(message ? { guestMessage: (scrubText?.(message) ?? message).slice(0, 1024) } : {}),
     ...(surfaceHostExecutable ? { surfaceHostExecutable } : {}),
   };
   if (kind === 'unsupported') throw snapshotSourceError('unsupported', code, details);

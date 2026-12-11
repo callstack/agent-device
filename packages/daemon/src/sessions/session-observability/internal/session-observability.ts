@@ -124,7 +124,7 @@ export async function handleSessionObservabilityCommands(
     return handleLogsCommand(params);
   }
   if (req.command === 'events') {
-    return await handleEventsCommand(params);
+    return await handleEventsCommand(req);
   }
   if (req.command === 'network') {
     return await handleNetworkCommand(params);
@@ -136,13 +136,13 @@ export async function handleSessionObservabilityCommands(
   return null;
 }
 
-async function handleEventsCommand(params: ObservabilityInput): Promise<DaemonResponse> {
-  const { req, sessionName, sessionStore } = params;
+async function handleEventsCommand(req: DaemonRequest): Promise<DaemonResponse> {
+  const read = req.internal?.readSessionEvents;
+  if (!read) return errorResponse('SESSION_NOT_FOUND', 'events requires an active session');
   try {
-    await sessionStore.flushEvents(sessionName);
     return {
       ok: true,
-      data: sessionStore.readEvents(sessionName, {
+      data: await read({
         limit: req.positionals?.[0],
         cursor: req.positionals?.[1],
       }),

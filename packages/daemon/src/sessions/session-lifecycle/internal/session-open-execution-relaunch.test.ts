@@ -144,7 +144,7 @@ async function openRelaunch(params: {
       session: params.sessionName,
       command: 'open',
       positionals: params.positionals ?? [],
-      flags: { relaunch: true, ...params.flags },
+      flags: { relaunch: true, snapshot: false, ...params.flags },
       ...(params.requestId ? { meta: { requestId: params.requestId } } : {}),
     },
     sessionName: params.sessionName,

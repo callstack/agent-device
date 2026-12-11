@@ -1,5 +1,5 @@
 import { appleSessionObservation } from './platform-runtime-apple-resources.ts';
-import { deviceBootObservation } from './platform-runtime-device-boot.ts';
+import { deviceBootObservation, launchedDeviceProcess } from './platform-runtime-device-boot.ts';
 import { ensureLocalPlatformDeviceReady } from './platform-runtime-device-ready.ts';
 import {
   resolveRequestedOpenSurface,
@@ -23,6 +23,7 @@ export function createDaemonPlatformServices(): DaemonPlatformServices {
       const { observeAndroidAdbDevices } = await loadAndroidMechanics();
       return (await observeAndroidAdbDevices(signal))?.map(({ serial }) => serial);
     },
+    launchedDeviceProcess,
     ensureLocalDeviceReady: ensureLocalPlatformDeviceReady,
     resolveRequestedOpenSurface,
     validateOpenRelaunchTarget,

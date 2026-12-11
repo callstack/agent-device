@@ -1,3 +1,4 @@
+import type { LeaseSessionEnd } from './lease-session-end.ts';
 import type { LeaseEndReason } from '../sessions/lease-lifecycle.ts';
 import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
 import {
@@ -16,7 +17,6 @@ import {
   AppError,
   normalizeError,
   readDispatchDisclosure,
-  retriableForErrorCode,
   type DaemonError,
 } from '@agent-device/kernel/errors';
 import { withCommandHost } from '@agent-device/host-kit/command';
@@ -24,13 +24,16 @@ import { timingSafeStringEqual } from '@agent-device/host-kit/transport';
 import {
   type ResponseCost,
   errorResponse,
-  namesSessionExplicitly,
   noActiveSessionError,
   type DaemonResponse,
   type DaemonResponseData,
 } from '@agent-device/kernel/contracts';
+import { namesSessionExplicitly } from '@agent-device/kernel/record';
 import type { CloudArtifactProvider } from '@agent-device/contracts/observability';
-import type { TrackDownloadableArtifact } from '../resources/artifact-tracking.ts';
+import {
+  settleCommittedFileOutputs,
+  type TrackDownloadableArtifact,
+} from '../resources/artifact-tracking.ts';
 import type {
   RequestPlatformProviderScope,
   RequestPlatformProviders,
@@ -38,12 +41,12 @@ import type {
 import type { DaemonInvokeFn, DaemonRequest } from '../core/daemon-request.ts';
 import { RESPONSE_VIEWS } from './response-views.ts';
 import { SessionStore } from '../core/session-store.ts';
+import type { SessionState } from '../core/session-state.ts';
 import { resolvePlatformProviderRequestContext } from './request-platform-provider-context.ts';
 import {
   countDiagnosticEventsByPhase,
   emitDiagnostic,
   flushDiagnosticsToSessionFile,
-  getDiagnosticsMeta,
   registerDiagnosticSensitiveValue,
   withDiagnosticsScope,
 } from '@agent-device/host-kit/diagnostics';
@@ -55,6 +58,7 @@ import {
 import {
   createRequestExecutionScope,
   finalizeRequestExecutionScope,
+  leaseRegistrySessionExecutionLock,
   type LockedRequestScope,
   prepareLockedRequestScope,
   type RequestExecutionScope,
@@ -82,11 +86,16 @@ import {
   parameterizeSensitiveString,
   redactFillFailureReadBack,
 } from '@agent-device/selectors/parameterized-recorded-fill';
-import { isConfinedToAppLease, scopeRequestSession } from '../sessions/request-admission.ts';
+import { isConfinedToAppLease } from '../sessions/request-admission.ts';
+import {
+  enrichDaemonError,
+  finalizeDaemonResponse,
+  finalizeThrownRequestError,
+  idleExpiredIfTombstoned,
+  installDetachedRequestDiagnostics,
+  repairExpiredIfTombstoned,
+} from './request-finalization.ts';
 import { redactMacOsAppLeaseResponse } from '../resources/macos-app-lease.ts';
-import { resolveEffectiveSessionName } from '../sessions/session-routing.ts';
-import { sessionIdleExpiredError } from './session-idle-expiry.ts';
-import type { IdleSessionTombstone } from '../core/session-idle-tombstone.ts';
 import {
   createAppLogAdmissionLedger,
   type AppLogAdmissionLedger,
@@ -111,20 +120,20 @@ import {
 } from '../execution/request-dispatch-disclosure.ts';
 import { recordNestedRequests } from '../core/request-dispatch-ledger.ts';
 import { handDownEndedLeases, reportEndedLeases } from '../core/request-ended-leases.ts';
+import { handDownRequestLeaseScope } from '../core/lease-context.ts';
 import type { AndroidObservationAdapter } from '@agent-device/contracts/android-observation';
 import type { CreateDaemonCommandSurface } from '@agent-device/contracts/daemon-command-surface';
 import type { PlatformResourceCleanup } from '../core/platform-resource-cleanup.ts';
 import type { DaemonPlatformServices } from '../core/platform-services.ts';
 import type { DaemonProviderCredentials } from '@agent-device/daemon-contracts/provider-credentials';
-import { restrictDeviceInventoryToDaemonPolicy } from '../core/daemon-policy.ts';
+import {
+  restrictDeviceInventoryToDaemonPolicy,
+  isDaemonPolicyCapabilityDenied,
+} from '../core/daemon-policy.ts';
 import type { DaemonPolicy } from '@agent-device/daemon-contracts/daemon-policy-file';
-
-// ---------------------------------------------------------------------------
-// Request handler API
-// ---------------------------------------------------------------------------
+import { withSessionScriptPublication } from './request-binding.ts';
 
 export type RequestRouterDeps = {
-  /** The environment and working directory every request of this daemon runs with. */
   host: HostEnvironment;
   logPath: string;
   token: string;
@@ -153,7 +162,7 @@ export type RequestRouterDeps = {
   screenRecordingAdmissionLedger?: ScreenRecordingAdmissionLedger;
   hostDiagnostics?: HostDiagnostics;
   providerRuntimeIds?: readonly string[];
-  failedPlugins?: readonly PluginInventoryEntry[];
+  pluginInventory?: readonly PluginInventoryEntry[];
   providerCredentials: DaemonProviderCredentials;
   leaseLifecycleProvider?: LeaseLifecycleProvider;
   cloudArtifactProvider?: CloudArtifactProvider;
@@ -164,9 +173,12 @@ export type RequestRouterDeps = {
   /** Builds the per-request command surface the device-facing runtimes execute through. */
   createCommandSurface: CreateDaemonCommandSurface;
   platformResourceCleanup: PlatformResourceCleanup;
+  /** Ends the resources of a session whose lease expired, for a request that holds its locks. */
+  leaseSessionEnd?: Pick<LeaseSessionEnd, 'settlementFor' | 'closingAt'>;
   providerDeviceRuntimeScope?: <T>(task: () => Promise<T>) => Promise<T>;
   /** ADR 0029: the daemon policy every admitted request, including nested steps, obeys. */
   daemonPolicy?: DaemonPolicy;
+  admitAttachment?: (req: DaemonRequest) => DaemonRequest;
   trackDownloadableArtifact: TrackDownloadableArtifact;
 };
 
@@ -186,7 +198,7 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
     screenRecordingAdmissionLedger = createScreenRecordingAdmissionLedger(),
     hostDiagnostics,
     providerRuntimeIds,
-    failedPlugins,
+    pluginInventory,
     providerCredentials,
     leaseLifecycleProvider,
     cloudArtifactProvider,
@@ -195,11 +207,16 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
     androidObservation,
     createCommandSurface,
     platformResourceCleanup,
+    leaseSessionEnd,
     providerDeviceRuntimeScope,
     trackDownloadableArtifact,
     daemonPolicy,
+    admitAttachment,
   } = deps;
   const { sessionStore, leaseRegistry } = deps;
+  const withSessionExecutionLock = leaseRegistrySessionExecutionLock(leaseRegistry);
+  const deviceShutdownDenied =
+    daemonPolicy !== undefined && isDaemonPolicyCapabilityDenied(daemonPolicy, 'device-shutdown');
   const deviceInventoryGateways = daemonPolicy
     ? restrictDeviceInventoryToDaemonPolicy(deps.deviceInventoryGateways, daemonPolicy)
     : deps.deviceInventoryGateways;
@@ -219,10 +236,10 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
       claimRecoveryGateway,
       trackClaimRecoveryDisposal,
       platformRequestScope,
-      platformResourceCleanup,
       providerAppCatalog,
+      pluginInventory,
       daemonPolicy,
-      endSessionsForLease,
+      leaseSessionEnd,
     });
   }
 
@@ -241,6 +258,7 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
   }
 
   async function handleRequestOnLedger(req: DaemonRequest): Promise<DaemonResponse> {
+    if (!timingSafeStringEqual(req.token, token)) return unauthorizedResponse();
     const start = Date.now();
     const debug = Boolean(req.meta?.debug || req.flags?.verbose);
     return await withDiagnosticsScope(
@@ -250,8 +268,10 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
         command: req.command,
         debug,
         logPath,
+        traceLogPath: undefined,
       },
       async () => {
+        installDetachedRequestDiagnostics(req, sessionStore);
         const run = async () =>
           await withCommandHost(
             { host, requestEnv: requestCommandEnv(req) },
@@ -265,18 +285,23 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
               ? await run()
               : await withRequestDeadline(req.meta!.requestId!, timeoutMs, run);
         } catch (error) {
-          response = finalizeThrownRequestError(error);
+          response = redactForMacOsAppLease(req, undefined, finalizeThrownRequestError(error));
         }
         if (!response.ok) {
           // ADR 0012 decision 6, R7 (C5a): a command that finds no session but
           // hits a live repair tombstone gets `REPAIR_SESSION_EXPIRED` with
           // re-run guidance, never a bare SESSION_NOT_FOUND. #2833 adds the
           // sibling case: an idle-expired session explains itself the same way.
-          const error = idleExpiredIfTombstoned(
+          let error = idleExpiredIfTombstoned(
             req,
             repairExpiredIfTombstoned(req, response.error, sessionStore),
             sessionStore,
           );
+          if (req.command === 'apps' && error.code === 'DEVICE_NOT_FOUND') {
+            const { enrichProviderCatalogError } =
+              await import('../sessions/provider-runtime-admission.ts');
+            error = enrichProviderCatalogError(error, providerRuntimeIds, pluginInventory);
+          }
           return {
             ok: false,
             error: redactSensitiveFillTextInError(req, enrichDaemonError(error)),
@@ -290,21 +315,30 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
   }
 
   async function runRequestWithinScope(req: DaemonRequest): Promise<DaemonResponse> {
-    if (!timingSafeStringEqual(req.token, token)) {
-      return unauthorizedResponse();
-    }
+    req = admitAttachment?.(req) ?? req;
     registerParameterizedFillDiagnosticValue(req);
-    const invalidRecordingFlags = recordingFlagsResponse(req);
-    if (invalidRecordingFlags) return invalidRecordingFlags;
-    const invalidCustomActionFlags = customActionFlagsResponse(req);
-    if (invalidCustomActionFlags) return invalidCustomActionFlags;
-    // Validate save-script before dispatch can launch or tear down a backend.
-    const invalidSaveScript = saveScriptFlagResponse(req, sessionStore.host.cwd);
-    if (invalidSaveScript) return invalidSaveScript;
-    // A device spec is honoured only by a backend in front of this daemon, which strips it; one that
-    // reaches here is refused before admission, so no lease is recorded and no device is picked.
-    const unsupportedDeviceSpec = deviceSpecFlagsResponse(req);
-    if (unsupportedDeviceSpec) return unsupportedDeviceSpec;
+    const refusal =
+      recordingFlagsResponse(req) ??
+      customActionFlagsResponse(req) ??
+      saveScriptFlagResponse(req, sessionStore.host.cwd) ??
+      deviceSpecFlagsResponse(req);
+    if (refusal) {
+      return redactForMacOsAppLease(
+        req,
+        undefined,
+        finalizeDaemonResponse(req, refusal, trackDownloadableArtifact),
+      );
+    }
+
+    if (req.command === 'replay' || req.command === 'test') {
+      try {
+        const { requireReplayPlugins } =
+          await import('@agent-device/replay-port/replay-plugin-admission');
+        await requireReplayPlugins(req);
+      } catch (error) {
+        return redactForMacOsAppLease(req, undefined, finalizeThrownRequestError(error));
+      }
+    }
 
     let scope: RequestExecutionScope | undefined;
     let response: DaemonResponse;
@@ -334,7 +368,16 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
     scope: RequestExecutionScope | undefined,
     response: DaemonResponse,
   ): DaemonResponse {
-    const session = scope ? sessionStore.lookup(scope.sessionName)?.session : undefined;
+    let session: SessionState | undefined;
+    if (scope?.command === 'doctor') {
+      session = scope.admittedRef?.session;
+    } else if (
+      scope &&
+      !scope.detachedObservation &&
+      scope.req.internal?.snapshotObservation === undefined
+    ) {
+      session = sessionStore.lookup(scope.sessionName)?.session;
+    }
     return isConfinedToAppLease(scope?.req ?? req, leaseRegistry, session, daemonPolicy)
       ? redactMacOsAppLeaseResponse(req.command, response)
       : response;
@@ -383,21 +426,14 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
     return inheritedProviderScope ? await scope.runAdmitted(run) : await scope.runLocked(run);
   }
 
-  async function executeLockedRequest(params: {
-    lockedScope: LockedRequestScope;
-    providerScope: RequestPlatformProviderScope;
-    allowReplayActions: boolean;
-  }): Promise<DaemonResponse> {
-    const { providerScope, allowReplayActions } = params;
+  async function executeLockedRequest(params: Parameters<typeof routeLockedRequest>[0]) {
     const { runInCoordinateUnit } = await import('./coordinate-unit.ts');
-    return await runInCoordinateUnit(
-      params.lockedScope,
-      async (lockedScope) =>
-        await discloseRequestDispatch(
-          lockedScope.req,
-          lockedScope.dispatchLedger,
-          async () => await routeLockedRequest({ lockedScope, providerScope, allowReplayActions }),
+    return await runInCoordinateUnit(params.lockedScope, (lockedScope) =>
+      withSessionScriptPublication(sessionStore, lockedScope, (req) =>
+        discloseRequestDispatch(req, lockedScope.dispatchLedger, () =>
+          routeLockedRequest({ ...params, lockedScope: { ...lockedScope, req } }),
         ),
+      ),
     );
   }
 
@@ -418,25 +454,29 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
       leaseRegistry,
       leaseLifecycleProvider,
       providerRuntimeIds,
-      failedPlugins,
+      pluginInventory,
       providerCredentials,
       cloudArtifactProvider,
       endSessionsForLease,
       providerAppCatalog,
-      invoke: handDownEndedLeases(
-        recordNestedRequests(handleRequest, dispatchLedger),
+      invoke: handDownRequestLeaseScope(
+        handDownEndedLeases(recordNestedRequests(handleRequest, dispatchLedger), lockedScope.req),
         lockedScope.req,
       ),
       invokeReplayAction: allowReplayActions
-        ? recordNestedRequests(
-            createReplayScopedActionInvoker(lockedScope, providerScope),
-            dispatchLedger,
+        ? handDownRequestLeaseScope(
+            recordNestedRequests(
+              createReplayScopedActionInvoker(lockedScope, providerScope),
+              dispatchLedger,
+            ),
+            lockedScope.req,
           )
         : undefined,
       providerScope,
       androidObservation,
       createCommandSurface,
       platformResourceCleanup,
+      deviceShutdownDenied,
       bindDevice: lockedScope.bindDevice,
       platformServices: lockedScope.platformServices,
       inspectFacts: lockedScope.inspectFacts,
@@ -456,6 +496,10 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
       perfCaptureAdmissionLedger,
       screenRecordingAdmissionLedger,
       hostDiagnostics,
+      doctorSession: lockedScope.doctorSession,
+      findSession: lockedScope.findSession,
+      withSessionExecutionLock,
+      resolveSessionRef: lockedScope.resolveSessionRef,
       requestScope,
       retainDeviceExecutionLock: lockedScope.retainDeviceExecutionLock,
       throwIfCanceled: lockedScope.throwIfCanceled,
@@ -486,7 +530,7 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
       let childScope: RequestExecutionScope | undefined;
       let response: DaemonResponse;
       try {
-        const scopedReq = bindReplayDeviceExecutionLock(req, parentScope);
+        const scopedReq = bindReplayDeviceExecutionLock(admitAttachment?.(req) ?? req, parentScope);
         childScope = await createExecutionScope(scopedReq, createPlatformRequestScope(scopedReq));
         // The outer replay keeps its stable session lock plus the device lock
         // from the first device binding through response projection and ref
@@ -694,7 +738,7 @@ async function dispatchGenericForLockedScope(params: {
   if (!ref) {
     if (namesSessionExplicitly(lockedScope.req)) {
       const { namedSessionNotFoundError } = await import('../core/explicit-session-resolution.ts');
-      throw namedSessionNotFoundError(lockedScope.sessionName);
+      throw namedSessionNotFoundError(lockedScope.req, lockedScope.sessionName);
     }
     return noActiveSessionError();
   }
@@ -703,6 +747,7 @@ async function dispatchGenericForLockedScope(params: {
   const runtimeExecution = await resolveGenericRuntimeExecution({
     req: lockedScope.req,
     session,
+    lifetimeId: ref.lifetime.journalId,
     hostCwd: sessionStore.host.cwd,
     // `scroll` parses its distance/timing flags during admission, so the resolved context is
     // needed before the dispatcher builds its own.
@@ -764,24 +809,6 @@ function canRunReplayActionInCurrentScope(
   return req.session === parentScope.sessionName && canRunReplayScopedAction(req.command);
 }
 
-function finalizeThrownRequestError(error: unknown): DaemonResponse {
-  emitDiagnostic({
-    level: 'error',
-    phase: 'request_failed',
-    data: {
-      error: error instanceof Error ? error.message : String(error),
-    },
-  });
-  const details = getDiagnosticsMeta();
-  const flushed = flushDiagnosticsToSessionFile({ force: true });
-  const normalizedError = normalizeError(error, {
-    diagnosticId: details.diagnosticId,
-    logPath: flushed?.path,
-    diagnosticsRecord: flushed?.ref,
-  });
-  return { ok: false, error: normalizedError };
-}
-
 async function finalizeRequestBindingCleanup(
   scope: RequestExecutionScope | undefined,
   response: DaemonResponse,
@@ -790,6 +817,15 @@ async function finalizeRequestBindingCleanup(
   let finalResponse = response;
   try {
     await scope[Symbol.asyncDispose]();
+    if (
+      response.ok &&
+      (scope.command === 'screenshot' ||
+        (scope.command === 'record' &&
+          response.data?.recording === 'stopped' &&
+          response.data.artifacts?.some((artifact) => artifact.artifactId)))
+    ) {
+      scope.throwIfCanceled();
+    }
   } catch (cleanupError) {
     if (response.ok) {
       finalResponse = finalizeThrownRequestError(cleanupError);
@@ -805,111 +841,9 @@ async function finalizeRequestBindingCleanup(
       flushDiagnosticsToSessionFile({ force: true });
     }
   }
-  return finalizeRequestExecutionScope(scope, finalResponse);
-}
-
-/**
- * ADR 0012 decision 6, R7 (C5a, BLOCKER 2): when a request finds no session
- * (SESSION_NOT_FOUND) but a live repair tombstone exists for its session key,
- * rewrite the error to an actionable recovery error. Any other error, or the
- * absence of a (non-expired) tombstone, passes through untouched.
- *
- * BLOCKER 2: a tombstone carrying `commitFailure` means the transaction
- * actually COMPLETED and a commit was attempted at teardown but FAILED (e.g.
- * no-clobber refusal, a filesystem error) — that is a materially different,
- * more specific situation than "reaped before it ever finished", so it gets
- * its own `REPAIR_COMMIT_FAILED` code carrying the real cause, rather than
- * being folded into the generic `REPAIR_SESSION_EXPIRED` expiry message.
- */
-function repairExpiredIfTombstoned(
-  req: DaemonRequest,
-  error: DaemonError,
-  sessionStore: SessionStore,
-): DaemonError {
-  if (error.code !== 'SESSION_NOT_FOUND') return error;
-  const address = resolveTombstoneSessionAddress(req, sessionStore);
-  if (address === undefined) return error;
-  const tombstone = sessionStore.readRepairTombstone(address);
-  if (!tombstone) return error;
-  const reRun = tombstone.sourcePath
-    ? `re-run: replay ${tombstone.sourcePath} --save-script`
-    : 're-run your replay <script> --save-script from the start';
-  if (tombstone.commitFailure) {
-    return normalizeError(
-      new AppError(
-        'REPAIR_COMMIT_FAILED',
-        `The repair transaction for session "${req.session}" completed, but committing its healed script failed at teardown: ${tombstone.commitFailure.message}. ${reRun}.`,
-      ),
-    );
-  }
-  return normalizeError(
-    new AppError(
-      'REPAIR_SESSION_EXPIRED',
-      `The --save-script repair session "${req.session}" was reaped before it was finalized (idle-reap); ${reRun}.`,
-    ),
-  );
-}
-
-/**
- * #2833: when a command finds no session because this daemon already expired it for idleness, the
- * answer stays `SESSION_NOT_FOUND` — the session genuinely is gone — but carries the typed reason,
- * the window it missed, and the device it released. A bare "Run open first" tells an agent on a
- * shared machine to retry an `open` that will collide with its own expired session's claim if the
- * release is still in flight, and gives it nothing to reason about either way.
- *
- * Consulted after the repair tombstone so an abandoned repair transaction keeps its own, more
- * specific recovery guidance. The address is resolved through the same routing the request took; a
- * name that cannot be resolved has no marker rather than an error that would replace the caller's.
- */
-function idleExpiredIfTombstoned(
-  req: DaemonRequest,
-  error: DaemonError,
-  sessionStore: SessionStore,
-): DaemonError {
-  if (error.code !== 'SESSION_NOT_FOUND') return error;
-  const tombstone = readIdleExpiryTombstoneSafely(req, sessionStore);
-  if (!tombstone) return error;
-  return normalizeError(sessionIdleExpiredError(tombstone.owner, tombstone));
-}
-
-function resolveTombstoneSessionAddress(
-  req: DaemonRequest,
-  sessionStore: SessionStore,
-): string | undefined {
-  try {
-    return resolveEffectiveSessionName(scopeRequestSession(req), sessionStore, {
-      attachesToSession: false,
-    });
-  } catch {
-    return undefined;
-  }
-}
-
-function readIdleExpiryTombstoneSafely(
-  req: DaemonRequest,
-  sessionStore: SessionStore,
-): IdleSessionTombstone | undefined {
-  const address = resolveTombstoneSessionAddress(req, sessionStore);
-  if (address === undefined) return undefined;
-  try {
-    return sessionStore.readIdleExpiryTombstone(address);
-  } catch {
-    return undefined;
-  }
-}
-
-// Phase 2 typed-error graft: add machine-readable signals to an error response.
-// Returns the error unchanged unless a signal applies, so the default wire shape
-// is preserved for the common codes.
-function enrichDaemonError(error: DaemonError): DaemonError {
-  // A throw-site classification (lifted from details by normalizeError) wins
-  // over the conservative code-level policy.
-  const retriable = error.retriable ?? retriableForErrorCode(error.code);
-  if (retriable === undefined) return error;
-  return {
-    ...error,
-    retriable,
-  };
+  const finalized = finalizeRequestExecutionScope(scope, finalResponse);
+  if (response.ok) settleCommittedFileOutputs(response.data?.artifacts, finalized.ok);
+  return finalized;
 }
 
 // Phase 4 (agent-cost) success-path grafts: a leveled response view and an
@@ -971,14 +905,8 @@ function buildResponseCost(
 ): ResponseCost {
   const cost: ResponseCost = {
     wallClockMs: Date.now() - startedAt,
-    // Counts this request's real runner round-trips from the flush-surviving
-    // diagnostics phase tally. Reads 0 when no runner was hit (e.g. a no-op or a
-    // command served entirely from the daemon). Must run inside the request's
-    // diagnostics scope (see `applyAgentCostGrafts` call site).
     runnerRoundTrips: countDiagnosticEventsByPhase(RUNNER_ROUND_TRIP_PHASES),
   };
-  // nodeCount reads the ORIGINAL node tree (the digest view may have already
-  // collapsed `data.nodes`), so the count stays accurate.
   const nodes = originalData?.nodes;
   if (Array.isArray(nodes)) cost.nodeCount = nodes.length;
   return cost;

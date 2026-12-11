@@ -1,3 +1,8 @@
+/** Deadline that web session teardown must leave for the managed browser. */
+export const AGENT_BROWSER_TIMEOUT_MS = 30_000;
+
+export type ManagedWebBrowserMode = 'managed' | 'attach-only';
+
 export type ManagedWebBackendStatus = Readonly<{
   version: string;
   stateDir: string;
@@ -11,6 +16,7 @@ export type ManagedWebBackendStatus = Readonly<{
   runtimeHomeDir: string;
   socketDir: string;
   installed: boolean;
+  browserMode?: ManagedWebBrowserMode;
   nodeMajor: number;
   nodeSupported: boolean;
 }>;

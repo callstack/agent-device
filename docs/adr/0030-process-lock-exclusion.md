@@ -14,6 +14,9 @@ Mixed access with the legacy host-kit protocol is unsupported.
 - Release waits a bounded time for a held guard.
   If the guard is still held after that bound, release remains unverified.
   An unprovable owner record or an unremovable directory also leaves release unverified.
+- A caller that cannot await holds the guard of a dedicated lock path around one synchronous filesystem step.
+  No caller takes a lock at that path.
+  The same holder and reclaim rules apply.
 - A claim identifies an acquisition.
   A PID alone cannot authorize release.
 - Unknown owners remain retained.
@@ -22,6 +25,9 @@ Mixed access with the legacy host-kit protocol is unsupported.
   A contender removes a guard only when that holder is proven dead or its pid reused, by the same proof rule as a lock owner.
   An exclusive per-token reap marker admits one reaper, and the reaper removes the guard only if it still names that token.
   An unattributable guard, a legacy directory guard, and a live holder remain retained.
+  On Linux, a contender can judge a guard holder only in the same PID namespace on the same boot.
+  The contender must also read `/proc` from a mount of its own PID namespace: `NSpid` in `/proc/self/status` has one entry, equal to its PID.
+  If that proof is missing, retain the guard.
 - Before an upgrade, stop every legacy process that uses the shared state or cache paths.
   While hardened users operate those paths, prevent legacy versions from returning.
   Use one deployed version or separate environments.

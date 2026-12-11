@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
+import { providerRuntimeOwner } from '@agent-device/contracts/platform-runtime';
+import type { RuntimeOperationName } from '@agent-device/contracts/runtime-operation-names';
+import { createProviderDeviceRuntimeRequestProviders } from '../../../src/provider-device-runtime.ts';
 import type { DeviceLease } from '@agent-device/contracts/device';
 import { assertRpcError, assertRpcOk } from './assertions.ts';
 import {
@@ -14,6 +17,7 @@ import {
   type FakeProviderCall,
   FakeProviderDeviceRuntime,
   createFakeProviderWorld,
+  createProviderScenarioLifecycleModule,
   iosLeaseFlags,
   iosLeaseMeta,
   leaseFlags,
@@ -29,6 +33,58 @@ test('Provider-backed scenario composes lease, inventory, dispatch, and port rev
   });
 }, 15_000);
 
+test('the daemon requests clipboard facts only for clipboard admission and capabilities', async () => {
+  const runtime = new FakeProviderDeviceRuntime('android');
+  const providers = createProviderDeviceRuntimeRequestProviders([runtime]);
+  const owner = providerRuntimeOwner(FAKE_PROVIDER, 'android');
+  const module = createProviderScenarioLifecycleModule(runtime, owner);
+  const inspections: (readonly RuntimeOperationName[])[] = [];
+  const observed: typeof module = {
+    owner,
+    async loadRuntime(host) {
+      const loaded = await module.loadRuntime(host);
+      return {
+        ...loaded,
+        inspectFacts(device, requested) {
+          inspections.push(requested ?? []);
+          return loaded.inspectFacts(device, requested);
+        },
+      };
+    },
+  };
+  const daemon = await createProviderScenarioHarness({
+    ...providers,
+    deviceInventorySource: providers.deviceInventorySource!,
+    platformRuntime: {
+      providerRuntimes: [runtime],
+      providerModules: [{ runtime, module: observed }],
+    },
+  });
+  try {
+    const lease = await allocateFakeProviderLease(daemon);
+    const flags = leaseFlags(lease.leaseId);
+    const options = { meta: leaseMeta(lease.leaseId) };
+    await daemon.callCommand('appstate', [], flags, options);
+    expect(inspections.flat()).toContain('appState');
+    expect(inspections.flat()).not.toContain('readClipboard');
+    expect(inspections.flat()).not.toContain('writeClipboard');
+    inspections.length = 0;
+    const capabilities = await daemon.callCommand('capabilities', [], flags, options);
+    assertRpcOk(capabilities);
+    expect(inspections.flat()).toContain('readClipboard');
+    expect(inspections.flat()).toContain('writeClipboard');
+    for (const action of ['read', 'write']) {
+      inspections.length = 0;
+      const response = await daemon.callCommand('clipboard', [action], flags, options);
+      assertRpcError(response, 500, 'UNSUPPORTED_OPERATION', /clipboard is not supported/);
+      expect(inspections).toContainEqual([action + 'Clipboard']);
+    }
+  } finally {
+    await daemon.close();
+    await runtime.shutdown();
+  }
+});
+
 test('provider session retains the allocated device and lease for implicit commands', async () => {
   await withProviderScenarioResource(createFakeProviderWorld, async ({ daemon, runtime }) => {
     const lease = await allocateFakeProviderLease(daemon);
@@ -38,18 +94,20 @@ test('provider session retains the allocated device and lease for implicit comma
       }),
     );
 
-    const sessions = await daemon.client().sessions.list();
+    const sessions = await daemon.client().sessions.list({ leaseId: lease.leaseId });
     assert.equal(sessions.length, 1);
     assert.equal(sessions[0]?.device.id, runtime.deviceIdForLease(lease.leaseId));
 
-    const click = await daemon.callCommand('click', ['10', '20']);
+    // The lease owner sends only the lease id: the device and lease labels come from the session.
+    const ownerOnly = { meta: { leaseId: lease.leaseId } };
+    const click = await daemon.callCommand('click', ['10', '20'], {}, ownerOnly);
     assertRpcOk(click);
     assert.deepEqual(
       runtime.calls.filter((call) => call.type === 'tap').map((call) => call.deviceId),
       [runtime.deviceIdForLease(lease.leaseId)],
     );
 
-    assertRpcOk(await daemon.callCommand('close'));
+    assertRpcOk(await daemon.callCommand('close', [], {}, ownerOnly));
     assert.deepEqual(
       runtime.calls.filter((call) => call.type === 'lease.release').map((call) => call.leaseId),
       [lease.leaseId],
@@ -121,7 +179,7 @@ test('provider-owned relaunch refuses launch-console without closing the running
   );
 });
 
-test('provider lease allocation is refused when no registered runtime claims the provider', async () => {
+test('provider lease allocation names the missing plugin before issuing a lease', async () => {
   const daemon = await createProviderScenarioHarness({
     providerRuntimeIds: [FAKE_PROVIDER],
     deviceInventoryProvider: async () => null,
@@ -144,17 +202,17 @@ test('provider lease allocation is refused when no registered runtime claims the
         },
       },
     );
-    const error = assertRpcError(
-      response,
-      500,
-      'UNSUPPORTED_OPERATION',
-      /Provider "testmu" is not available in this daemon runtime/,
-    );
+    const error = assertRpcError(response, 500, 'UNSUPPORTED_OPERATION', /@agent-device\/testmu/);
     const details = error.details as Record<string, unknown>;
     assert.equal(details.reason, 'provider-not-registered');
     assert.equal(details.provider, 'testmu');
     assert.deepEqual(details.registeredProviders, [FAKE_PROVIDER]);
-    assert.match(String(error.hint), /Restart the daemon/);
+    assert.equal(details.package, '@agent-device/testmu');
+    assert.equal(
+      details.installCommand,
+      'agent-device plugins add @agent-device/testmu@nightly-0.22',
+    );
+    assert.match(String(error.hint), /daemon stop/);
     const retried = await daemon.callCommand(
       'lease_allocate',
       [],

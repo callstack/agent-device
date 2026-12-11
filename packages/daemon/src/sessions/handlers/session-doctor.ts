@@ -14,7 +14,7 @@ import {
 import { readVersion } from '@agent-device/host-kit/version';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import type { SessionState } from '../../core/session-state.ts';
-import { SessionStore } from '../../core/session-store.ts';
+import type { AuthorizedSession, SessionStore } from '../../core/session-store.ts';
 import { appendAppChecks, type DoctorAppInventory } from './session-doctor-app.ts';
 import {
   appendDeviceInventoryCheck,
@@ -59,6 +59,7 @@ export async function handleDoctorCommand(params: {
   /** Opaque provider-scope transport override; the android family narrows it back. */
   androidAdbExecutor?: unknown;
   hostDiagnostics?: HostDiagnostics;
+  doctorSession?: AuthorizedSession;
   inspectFacts?: InspectDeviceRuntimeFacts;
   bindDevice?: BindDeviceRuntime;
 }): Promise<DaemonResponse | null> {
@@ -66,7 +67,7 @@ export async function handleDoctorCommand(params: {
   if (req.command !== PUBLIC_COMMANDS.doctor) return null;
   const hostDiagnostics = requireHostDiagnostics(params.hostDiagnostics);
 
-  const session = sessionStore.get(sessionName);
+  const session = params.doctorSession?.current()?.session;
   const options = readDoctorOptions(req, session);
   const stateDir = resolveDoctorStateDir(sessionStore, sessionName);
   const checks: DoctorCheck[] = [];
@@ -77,7 +78,7 @@ export async function handleDoctorCommand(params: {
     checks,
     agentDeviceCheck(readVersion(), stateDir, pathInstall),
     ...remoteConnectionChecks(req, { required: options.remote }),
-    ...sessionChecks(sessionStore, sessionName, session, { remote: options.remote }),
+    ...sessionChecks(req, sessionStore, sessionName, session, { remote: options.remote }),
   );
 
   if (options.remote) {

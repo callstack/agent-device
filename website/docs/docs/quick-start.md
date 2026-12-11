@@ -4,7 +4,7 @@ title: Quick start
 
 Open an app, read its UI, and interact with it from the command line.
 
-Before you start, [install `agent-device`](/docs/installation) and the platform tools for your target: Xcode for iOS, the Android SDK and ADB for Android, or the HarmonyOS Command Line Tools for HarmonyOS. To set up Cursor, Codex, Claude Code, Windsurf, Cline, Goose, or another coding agent, see [AI agent setup](/docs/agent-setup). To give an agent the whole documentation as one text file, use [llms-full.txt](https://agent-device.dev/llms-full.txt).
+Before you start, [install `agent-device`](/docs/installation) and the platform tools for your target: Xcode for iOS, the Android SDK and ADB for Android, or the HarmonyOS Command Line Tools plus the `@agent-device/harmonyos` plugin for HarmonyOS. To set up Cursor, Codex, Claude Code, Windsurf, Cline, Goose, or another coding agent, see [AI agent setup](/docs/agent-setup). To give an agent the whole documentation as one text file, use [llms-full.txt](https://agent-device.dev/llms-full.txt).
 
 Device automation follows this pattern:
 
@@ -12,23 +12,20 @@ Device automation follows this pattern:
 # 1. Discover the installed app identifier when needed
 agent-device apps --platform ios # or android or harmonyos
 
-# 2. Open the app
+# 2. Open the app and get element refs
 agent-device open SampleApp --platform ios # or android or harmonyos
-
-# 3. Snapshot to get element refs
-agent-device snapshot -i
-# Output:
+# Prints the first interactive snapshot; refs vary.
 # @e1 [heading] "Sample App"
 # @e2 [button] "Settings"
 # [off-screen below] 2 interactive items: "Privacy", "Battery"
 
-# 4. Interact using refs
+# 3. Interact using refs
 agent-device click @e2
 
-# 5. Snapshot again before the next interaction; if a target only appears in an off-screen summary, scroll and snapshot again first
+# 4. Snapshot again before the next interaction; if a target only appears in an off-screen summary, scroll and snapshot again first
 agent-device snapshot -i
 
-# 6. Optional: see what changed since the last snapshot
+# 5. Optional: see what changed since the last snapshot
 agent-device diff snapshot
 # or, from snapshot-focused help/examples:
 agent-device snapshot --diff
@@ -49,13 +46,15 @@ agent-device shutdown --platform ios
 agent-device shutdown --platform android --device Pixel_9_Pro_XL
 ```
 
+No local simulator? Book a hosted iOS or Android device with [DeviceRouter](https://agent-device.dev/router), and drive it with the same commands. DeviceRouter is in paid Early Access. [Device clouds](/docs/device-clouds#devicerouter) has the full workflow, from `connect cloud` to `disconnect`.
+
 ## Common commands
 
 ```bash
 agent-device apps --platform android    # Discover the exact package name when unsure
 agent-device capabilities --platform android # List the commands this target supports
-agent-device open SampleApp
-agent-device snapshot -i                 # Get visible interactive elements with refs
+agent-device open SampleApp              # Opens the app and prints the first interactive snapshot with refs
+agent-device snapshot -i                 # Re-read the visible interactive elements with refs
 agent-device diff snapshot               # Show what changed since the last snapshot
 agent-device click @e2                   # Click by ref
 agent-device fill @e3 "test@example.com" # Clear then type (Android verifies and retries once if needed)
@@ -146,7 +145,7 @@ agent-device settings location set 37.3349 -122.009
 agent-device settings permission grant camera
 ```
 
-iOS `settings` commands work on simulators only. On macOS, only `settings appearance ...` and `settings permission <grant|reset> <accessibility|screen-recording|input-monitoring>` are supported.
+iOS `settings` commands work on simulators; on a USB-connected iPhone managed by Xcode (CoreDevice), only `settings wifi` and `settings airplane` are supported. On macOS, only `settings appearance ...` and `settings permission <grant|reset> <accessibility|screen-recording|input-monitoring>` are supported.
 
 ## Get JSON output
 

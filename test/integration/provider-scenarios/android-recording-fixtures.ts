@@ -49,7 +49,7 @@ export async function withAndroidRecordingScenario<T>(
 export function seedAndroidRecordingResource(
   daemon: ProviderScenarioDaemon,
   manifest: AndroidRecordingManifestFixture,
-  options: { descriptor?: JsonObject } = {},
+  options: { descriptor?: JsonObject; recorderBootId?: string } = {},
 ): void {
   const remotePath = manifest.chunks.at(-1)?.remotePath ?? manifest.pendingRemotePath;
   if (!remotePath) throw new Error('Android recording fixture needs a native remote path');
@@ -65,17 +65,22 @@ export function seedAndroidRecordingResource(
       lifecycle: 'open',
       descriptor: {
         version: 1,
-        body: options.descriptor ?? {
-          backend: 'adb-screenrecord',
-          manifestPath,
-          outputPath: manifest.outputPath,
-          scope: manifest.scope,
-          showTouches: manifest.showTouches,
-          recordOnlySession: manifest.recordOnlySession,
-          ...(manifest.exportQuality === undefined
+        body: {
+          ...(options.descriptor ?? {
+            backend: 'adb-screenrecord',
+            manifestPath,
+            outputPath: manifest.outputPath,
+            scope: manifest.scope,
+            showTouches: manifest.showTouches,
+            recordOnlySession: manifest.recordOnlySession,
+            ...(manifest.exportQuality === undefined
+              ? {}
+              : { exportQuality: manifest.exportQuality }),
+            transportMode: manifest.transportMode,
+          }),
+          ...(options.recorderBootId === undefined
             ? {}
-            : { exportQuality: manifest.exportQuality }),
-          transportMode: manifest.transportMode,
+            : { recorderBootId: options.recorderBootId }),
         },
       },
     }),

@@ -7,11 +7,12 @@ import { REVYL_DEFAULT_BACKEND_URL, resolveRevylBackendUrl } from './revyl-clien
  * instance travels into diagnostics, so `providerRuntimeInstance` digests the principal, never carries it.
  */
 export function resolveRevylRuntimeInstance(
-  options: Readonly<{
-    apiKey: string;
-    backendUrl?: string;
-  }>,
+  options: Readonly<{ apiKey: string; backendUrl?: string } | { attachedRoute: string }>,
 ): string {
+  // An attached runtime drives the one session its route names.
+  if ('attachedRoute' in options) {
+    return providerRuntimeInstance(REVYL_PROVIDER, [['attachedRoute', options.attachedRoute]]);
+  }
   return providerRuntimeInstance(REVYL_PROVIDER, [
     // The origin the client actually calls: `https://backend.revyl.ai/` and
     // `https://backend.revyl.ai` are one account, and must not become two owner identities.

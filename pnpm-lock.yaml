@@ -14,6 +14,8 @@ overrides:
   undici@7: 7.30.1
   zod@4: ^4.6.6
 
+packageExtensionsChecksum: sha256-Vgk5K/iOZFX1/+nv4xDU7Q4M8QDKFqrekmJ3InIoGv0=
+
 patchedDependencies:
   ast-v8-to-istanbul@1.0.7: 8f07585d066beb92a665ea78ec8bef87af3af32de9076c9e23122fbabd9fb475
   mutation-testing-report-schema@3.8.4: cf4c5a8d338c621b6eb51d898c7962c5f03c98bab2870d3abdbab1441b90199b
@@ -22,15 +24,24 @@ importers:
 
   .:
     devDependencies:
-      '@agent-device/ad-replay':
-        specifier: workspace:*
-        version: link:packages/ad-replay
       '@agent-device/ad-script':
         specifier: workspace:*
         version: link:packages/ad-script
+      '@agent-device/adc':
+        specifier: workspace:*
+        version: link:packages/provider-adc
       '@agent-device/apple-runner':
         specifier: workspace:*
         version: link:packages/apple-runner
+      '@agent-device/aws-device-farm':
+        specifier: workspace:*
+        version: link:packages/provider-aws-device-farm
+      '@agent-device/browserstack':
+        specifier: workspace:*
+        version: link:packages/provider-browserstack
+      '@agent-device/build-config':
+        specifier: workspace:*
+        version: link:packages/build-config
       '@agent-device/capture-kit':
         specifier: workspace:*
         version: link:packages/capture-kit
@@ -76,36 +87,18 @@ importers:
       '@agent-device/kernel':
         specifier: workspace:*
         version: link:packages/kernel
-      '@agent-device/maestro':
+      '@agent-device/limrun':
         specifier: workspace:*
-        version: link:packages/maestro
+        version: link:packages/provider-limrun
       '@agent-device/platform-android':
         specifier: workspace:*
         version: link:packages/platform-android
       '@agent-device/platform-apple':
         specifier: workspace:*
         version: link:packages/platform-apple
-      '@agent-device/platform-harmonyos':
-        specifier: workspace:*
-        version: link:packages/platform-harmonyos
-      '@agent-device/platform-linux':
-        specifier: workspace:*
-        version: link:packages/platform-linux
-      '@agent-device/platform-vega':
-        specifier: workspace:*
-        version: link:packages/platform-vega
-      '@agent-device/platform-web':
-        specifier: workspace:*
-        version: link:packages/platform-web
       '@agent-device/plugins':
         specifier: workspace:*
         version: link:packages/plugins
-      '@agent-device/provider-limrun':
-        specifier: workspace:*
-        version: link:packages/provider-limrun
-      '@agent-device/provider-webdriver':
-        specifier: workspace:*
-        version: link:packages/provider-webdriver
       '@agent-device/provision-kit':
         specifier: workspace:*
         version: link:packages/provision-kit
@@ -121,9 +114,6 @@ importers:
       '@agent-device/replay-port':
         specifier: workspace:*
         version: link:packages/replay-port
-      '@agent-device/replay-test':
-        specifier: workspace:*
-        version: link:packages/replay-test
       '@agent-device/revyl':
         specifier: workspace:*
         version: link:packages/provider-revyl
@@ -184,9 +174,6 @@ importers:
       '@types/convert-source-map':
         specifier: 2.0.3
         version: 2.0.3
-      '@types/json-schema':
-        specifier: ^7.0.15
-        version: 7.0.15
       '@types/node':
         specifier: ^22.20.1
         version: 22.20.1
@@ -229,6 +216,9 @@ importers:
       oxlint:
         specifier: ^1.79.0
         version: 1.79.0
+      pngjs:
+        specifier: ^7.0.0
+        version: 7.0.0
       publint:
         specifier: ^0.3.24
         version: 0.3.24
@@ -237,10 +227,13 @@ importers:
         version: 3.2.0
       tsdown:
         specifier: ^0.22.14
-        version: 0.22.14(@arethetypeswrong/core@0.18.5)(@volar/typescript@2.4.30(typescript@7.0.2))(publint@0.3.24)(typescript@7.0.2)
+        version: 0.22.14(@arethetypeswrong/core@0.18.5)(@volar/typescript@2.4.30(typescript@7.0.2))(publint@0.3.24)(typescript@7.0.2)(unrun@0.3.1)
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
+      unrun:
+        specifier: 0.3.1
+        version: 0.3.1
       vite:
         specifier: ^8.3.5
         version: 8.3.8(@types/node@22.20.1)(yaml@2.9.1)
@@ -302,6 +295,15 @@ importers:
       '@agent-device/test-kit':
         specifier: workspace:*
         version: link:../test-kit
+
+  packages/build-config:
+    devDependencies:
+      '@agent-device/test-kit':
+        specifier: workspace:*
+        version: link:../test-kit
+      rolldown:
+        specifier: 1.2.5
+        version: 1.2.5
 
   packages/capture-kit:
     dependencies:
@@ -373,9 +375,6 @@ importers:
 
   packages/command-output:
     dependencies:
-      '@agent-device/ad-replay':
-        specifier: workspace:*
-        version: link:../ad-replay
       '@agent-device/capture-kit':
         specifier: workspace:*
         version: link:../capture-kit
@@ -504,9 +503,6 @@ importers:
 
   packages/daemon:
     dependencies:
-      '@agent-device/ad-replay':
-        specifier: workspace:*
-        version: link:../ad-replay
       '@agent-device/ad-script':
         specifier: workspace:*
         version: link:../ad-script
@@ -534,24 +530,15 @@ importers:
       '@agent-device/kernel':
         specifier: workspace:*
         version: link:../kernel
-      '@agent-device/maestro':
-        specifier: workspace:*
-        version: link:../maestro
       '@agent-device/platform-android':
         specifier: workspace:*
         version: link:../platform-android
       '@agent-device/platform-apple':
         specifier: workspace:*
         version: link:../platform-apple
-      '@agent-device/platform-web':
-        specifier: workspace:*
-        version: link:../platform-web
       '@agent-device/replay-port':
         specifier: workspace:*
         version: link:../replay-port
-      '@agent-device/replay-test':
-        specifier: workspace:*
-        version: link:../replay-test
       '@agent-device/selectors':
         specifier: workspace:*
         version: link:../selectors
@@ -559,12 +546,24 @@ importers:
         specifier: workspace:*
         version: link:../session-journal
     devDependencies:
+      '@agent-device/ad-replay':
+        specifier: workspace:*
+        version: link:../ad-replay
       '@agent-device/apple-runner':
         specifier: workspace:*
         version: link:../apple-runner
+      '@agent-device/maestro':
+        specifier: workspace:*
+        version: link:../maestro
+      '@agent-device/plugins':
+        specifier: workspace:*
+        version: link:../plugins
       '@agent-device/proxy':
         specifier: workspace:*
         version: link:../proxy
+      '@agent-device/replay':
+        specifier: workspace:*
+        version: link:../replay
       '@agent-device/test-kit':
         specifier: workspace:*
         version: link:../test-kit
@@ -586,9 +585,6 @@ importers:
 
   packages/daemon-client:
     dependencies:
-      '@agent-device/ad-replay':
-        specifier: workspace:*
-        version: link:../ad-replay
       '@agent-device/command-registry':
         specifier: workspace:*
         version: link:../command-registry
@@ -713,7 +709,7 @@ importers:
   packages/kernel: {}
 
   packages/maestro:
-    dependencies:
+    devDependencies:
       '@agent-device/ad-script':
         specifier: workspace:*
         version: link:../ad-script
@@ -732,13 +728,24 @@ importers:
       '@agent-device/kernel':
         specifier: workspace:*
         version: link:../kernel
+      '@agent-device/plugins':
+        specifier: workspace:*
+        version: link:../plugins
       '@agent-device/provision-kit':
         specifier: workspace:*
         version: link:../provision-kit
       '@agent-device/selectors':
         specifier: workspace:*
         version: link:../selectors
-    devDependencies:
+      '@agent-device/test-kit':
+        specifier: workspace:*
+        version: link:../test-kit
+      agent-device:
+        specifier: workspace:*
+        version: link:../..
+      re2js:
+        specifier: 2.10.0
+        version: 2.10.0
       undici:
         specifier: 7.30.1
         version: 7.30.1
@@ -807,12 +814,12 @@ importers:
       '@agent-device/test-kit':
         specifier: workspace:*
         version: link:../test-kit
-      plist:
-        specifier: 5.0.0
-        version: 5.0.0
 
   packages/platform-harmonyos:
-    dependencies:
+    devDependencies:
+      '@agent-device/build-config':
+        specifier: workspace:*
+        version: link:../build-config
       '@agent-device/capture-kit':
         specifier: workspace:*
         version: link:../capture-kit
@@ -825,16 +832,18 @@ importers:
       '@agent-device/kernel':
         specifier: workspace:*
         version: link:../kernel
-      '@agent-device/provision-kit':
-        specifier: workspace:*
-        version: link:../provision-kit
-    devDependencies:
       '@agent-device/test-kit':
         specifier: workspace:*
         version: link:../test-kit
+      agent-device:
+        specifier: workspace:*
+        version: link:../..
 
   packages/platform-linux:
-    dependencies:
+    devDependencies:
+      '@agent-device/build-config':
+        specifier: workspace:*
+        version: link:../build-config
       '@agent-device/capture-kit':
         specifier: workspace:*
         version: link:../capture-kit
@@ -850,13 +859,21 @@ importers:
       '@agent-device/kernel':
         specifier: workspace:*
         version: link:../kernel
-    devDependencies:
       '@agent-device/test-kit':
         specifier: workspace:*
         version: link:../test-kit
+      agent-device:
+        specifier: workspace:*
+        version: link:../..
 
-  packages/platform-vega:
-    dependencies:
+  packages/platform-macos:
+    devDependencies:
+      '@agent-device/build-config':
+        specifier: workspace:*
+        version: link:../build-config
+      '@agent-device/capture-kit':
+        specifier: workspace:*
+        version: link:../capture-kit
       '@agent-device/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -869,9 +886,39 @@ importers:
       '@agent-device/provision-kit':
         specifier: workspace:*
         version: link:../provision-kit
+      '@agent-device/test-kit':
+        specifier: workspace:*
+        version: link:../test-kit
+      agent-device:
+        specifier: workspace:*
+        version: link:../..
+
+  packages/platform-vega:
+    devDependencies:
+      '@agent-device/build-config':
+        specifier: workspace:*
+        version: link:../build-config
+      '@agent-device/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@agent-device/host-kit':
+        specifier: workspace:*
+        version: link:../host-kit
+      '@agent-device/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@agent-device/provision-kit':
+        specifier: workspace:*
+        version: link:../provision-kit
+      agent-device:
+        specifier: workspace:*
+        version: link:../..
 
   packages/platform-web:
-    dependencies:
+    devDependencies:
+      '@agent-device/build-config':
+        specifier: workspace:*
+        version: link:../build-config
       '@agent-device/capture-kit':
         specifier: workspace:*
         version: link:../capture-kit
@@ -887,10 +934,12 @@ importers:
       '@agent-device/selectors':
         specifier: workspace:*
         version: link:../selectors
-    devDependencies:
       '@agent-device/test-kit':
         specifier: workspace:*
         version: link:../test-kit
+      agent-device:
+        specifier: workspace:*
+        version: link:../..
 
   packages/plugins:
     dependencies:
@@ -908,33 +957,144 @@ importers:
         specifier: workspace:*
         version: link:../test-kit
 
-  packages/provider-limrun:
-    dependencies:
+  packages/provider-adc:
+    devDependencies:
+      '@agent-device/build-config':
+        specifier: workspace:*
+        version: link:../build-config
       '@agent-device/capture-kit':
         specifier: workspace:*
         version: link:../capture-kit
       '@agent-device/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@agent-device/host-kit':
+        specifier: workspace:*
+        version: link:../host-kit
       '@agent-device/kernel':
         specifier: workspace:*
         version: link:../kernel
       '@agent-device/platform-android':
         specifier: workspace:*
         version: link:../platform-android
+      '@agent-device/provision-kit':
+        specifier: workspace:*
+        version: link:../provision-kit
+      '@agent-device/test-kit':
+        specifier: workspace:*
+        version: link:../test-kit
+      '@types/ws':
+        specifier: ^8.18.1
+        version: 8.18.2
+      agent-device:
+        specifier: workspace:*
+        version: link:../..
+      ws:
+        specifier: ^8.21.3
+        version: 8.21.3
+
+  packages/provider-aws-device-farm:
     devDependencies:
+      '@agent-device/build-config':
+        specifier: workspace:*
+        version: link:../build-config
+      '@agent-device/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@agent-device/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@agent-device/provider-webdriver':
+        specifier: workspace:*
+        version: link:../provider-webdriver
+      agent-device:
+        specifier: workspace:*
+        version: link:../..
+
+  packages/provider-browserstack:
+    devDependencies:
+      '@agent-device/build-config':
+        specifier: workspace:*
+        version: link:../build-config
+      '@agent-device/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@agent-device/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@agent-device/provider-webdriver':
+        specifier: workspace:*
+        version: link:../provider-webdriver
+      '@agent-device/test-kit':
+        specifier: workspace:*
+        version: link:../test-kit
+      agent-device:
+        specifier: workspace:*
+        version: link:../..
+
+  packages/provider-limrun:
+    dependencies:
+      '@limrun/xdelta3-wasm':
+        specifier: 0.2.0
+        version: 0.2.0
+      eventsource-client:
+        specifier: ^1.2.0
+        version: 1.2.0
+      https-proxy-agent:
+        specifier: 7.0.6
+        version: 7.0.6(supports-color@7.2.0)
+      ignore:
+        specifier: ^7.0.5
+        version: 7.0.6
+      proxy-from-env:
+        specifier: ^2.1.0
+        version: 2.1.0
+      undici:
+        specifier: 7.30.1
+        version: 7.30.1
+      ws:
+        specifier: ^8.21.1
+        version: 8.21.3
+      yauzl:
+        specifier: ^3.4.0
+        version: 3.4.0
+    devDependencies:
+      '@agent-device/capture-kit':
+        specifier: workspace:*
+        version: link:../capture-kit
+      '@agent-device/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@agent-device/host-kit':
+        specifier: workspace:*
+        version: link:../host-kit
+      '@agent-device/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@agent-device/platform-android':
+        specifier: workspace:*
+        version: link:../platform-android
       '@agent-device/platform-apple':
         specifier: workspace:*
         version: link:../platform-apple
       '@agent-device/test-kit':
         specifier: workspace:*
         version: link:../test-kit
+      '@agent-device/xml':
+        specifier: workspace:*
+        version: link:../xml
       '@limrun/api':
-        specifier: ^0.69.1
+        specifier: 0.69.1
         version: 0.69.1(supports-color@7.2.0)
+      agent-device:
+        specifier: workspace:*
+        version: link:../..
 
   packages/provider-revyl:
     devDependencies:
+      '@agent-device/build-config':
+        specifier: workspace:*
+        version: link:../build-config
       '@agent-device/capture-kit':
         specifier: workspace:*
         version: link:../capture-kit
@@ -965,6 +1125,9 @@ importers:
 
   packages/provider-testmu:
     devDependencies:
+      '@agent-device/build-config':
+        specifier: workspace:*
+        version: link:../build-config
       '@agent-device/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -1051,15 +1214,21 @@ importers:
         specifier: workspace:*
         version: link:../kernel
     devDependencies:
+      '@agent-device/test-kit':
+        specifier: workspace:*
+        version: link:../test-kit
       ipaddr.js:
         specifier: ^2.5.0
         version: 2.5.0
-      undici:
-        specifier: 7.30.1
-        version: 7.30.1
+      socks:
+        specifier: ^2.8.11
+        version: 2.8.11
 
   packages/proxy:
     devDependencies:
+      '@agent-device/build-config':
+        specifier: workspace:*
+        version: link:../build-config
       '@agent-device/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -1117,11 +1286,26 @@ importers:
         specifier: ^3.2.0
         version: 3.2.0
 
-  packages/replay-port:
-    dependencies:
+  packages/replay:
+    devDependencies:
       '@agent-device/ad-replay':
         specifier: workspace:*
         version: link:../ad-replay
+      '@agent-device/plugins':
+        specifier: workspace:*
+        version: link:../plugins
+      '@agent-device/replay-test':
+        specifier: workspace:*
+        version: link:../replay-test
+      '@agent-device/test-kit':
+        specifier: workspace:*
+        version: link:../test-kit
+      agent-device:
+        specifier: workspace:*
+        version: link:../..
+
+  packages/replay-port:
+    dependencies:
       '@agent-device/ad-script':
         specifier: workspace:*
         version: link:../ad-script
@@ -1146,12 +1330,9 @@ importers:
       '@agent-device/kernel':
         specifier: workspace:*
         version: link:../kernel
-      '@agent-device/maestro':
+      '@agent-device/plugins':
         specifier: workspace:*
-        version: link:../maestro
-      '@agent-device/replay-test':
-        specifier: workspace:*
-        version: link:../replay-test
+        version: link:../plugins
       '@agent-device/selectors':
         specifier: workspace:*
         version: link:../selectors
@@ -1171,6 +1352,25 @@ importers:
       '@agent-device/kernel':
         specifier: workspace:*
         version: link:../kernel
+
+  packages/router:
+    dependencies:
+      '@agent-device/adc':
+        specifier: workspace:*
+        version: link:../provider-adc
+      '@agent-device/limrun':
+        specifier: workspace:*
+        version: link:../provider-limrun
+      '@agent-device/revyl':
+        specifier: workspace:*
+        version: link:../provider-revyl
+      '@run-cloud/agent-device':
+        specifier: 0.2.0-next.4
+        version: 0.2.0-next.4
+    devDependencies:
+      '@agent-device/contracts':
+        specifier: workspace:*
+        version: link:../contracts
 
   packages/selectors:
     dependencies:
@@ -2924,6 +3124,10 @@ packages:
   '@rolldown/pluginutils@1.0.1':
     resolution: {integrity: sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw==}
 
+  '@run-cloud/agent-device@0.2.0-next.4':
+    resolution: {integrity: sha512-O3jcEGz7sPf6BmM7E3lqrrPx4HNPfzx2f1nyYgTsagLJq4lzrTQolCLT1gI66MXWNydD1I/KxSfs6DlXxmXbkw==}
+    engines: {node: '>=22.12'}
+
   '@sec-ant/readable-stream@0.4.1':
     resolution: {integrity: sha512-831qok9r2t8AlxLko40y2ebgSDhenenCatLVeW/uBtnHPyhHOvG0C7TvfgecV+wHzIm5KUICgzmVpWS+IMEAeg==}
 
@@ -3147,6 +3351,9 @@ packages:
 
   '@types/unist@3.0.3':
     resolution: {integrity: sha512-ko/gIFJRv177XgZsZcBwnqJN5x/Gien8qNOn0D5bQU/zAzVf9Zt3BlcUiLqhV9y4ARk0GbT3tnUiPNgnTXzc/Q==}
+
+  '@types/ws@8.18.2':
+    resolution: {integrity: sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==}
 
   '@types/yauzl@3.4.0':
     resolution: {integrity: sha512-NRPn5w6h8dhcnmx3YIRQcqMywY/+nND/uOkJessedcrowO3C0AssHp3tMJpxKAwOhFOo0OV1y9VtsC5hbKKBAw==}
@@ -3390,10 +3597,6 @@ packages:
 
   '@workflow/serde@4.1.0':
     resolution: {integrity: sha512-pav4F2BoirECWR7Nf1TKt+2eETcBj7jj4cBefQ8VXQCA6NPkaKeLfj/zMgi+3zYV5ZIBT4GuUiphsj0/b9hPQQ==}
-
-  '@xmldom/xmldom@0.9.12':
-    resolution: {integrity: sha512-5AXjrcMClTryPe9LgZrygpB1lj7s0S9E0+W+AHaVKAVyHanafK86iPSvG5xHVSp/jC+VH1UXu0TAEmY279xH7A==}
-    engines: {node: '>=14.6'}
 
   '@yuku-codegen/binding-android-arm64@0.8.7':
     resolution: {integrity: sha512-C/0zV5IhgVdYhGJTwrY0v8dknxlhiKwtVJkMUaexu9/QvRmzlV4vfU3hZlUSgqc2BxQHntL1mCVbDq8j0FRFDw==}
@@ -4389,6 +4592,10 @@ packages:
   inherits@2.0.4:
     resolution: {integrity: sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ==}
 
+  ip-address@10.7.6:
+    resolution: {integrity: sha512-00LYkM6byILa9eQIx6qoaXCM40xTLd56AZ4vyaPW3YTyb49VZYPo5xsiAq4tuQ54GH4R7gVdYScJ1B7B77PuTg==}
+    engines: {node: '>= 12'}
+
   ipaddr.js@2.5.0:
     resolution: {integrity: sha512-aq+t5NAc+cS6rZQQVWC2x98CPqGtKKTMDd4Gaodv0wShnItdKg/51djkGJ1hqH+Oy0ivDftCbSLCQob8zso01w==}
     engines: {node: '>= 10'}
@@ -5036,10 +5243,6 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  plist@5.0.0:
-    resolution: {integrity: sha512-20N+g1DvMm/DFRbsvER7tT4wDryq0WunK7VMkDaiJcKNapAnUMkTsAnacFYf8n420F4Hf6/hefgmJRkMb1M0fg==}
-    engines: {node: '>=18'}
-
   pngjs@7.0.0:
     resolution: {integrity: sha512-LKWqWJRhstyYo9pGvgor/ivk2w94eSjE3RGVuzLGlr3NmD8bf7RcYGze1mNdEHRP6TRP6rMuDHk5t44hnTRyow==}
     engines: {node: '>=14.19.0'}
@@ -5111,6 +5314,10 @@ packages:
 
   radix3@1.1.2:
     resolution: {integrity: sha512-b484I/7b8rDEdSDKckSSBA8knMpcdsXudlE/LNL639wFoHKwLbEkQFZHWEYwDC0wa0FKUcCY+GAF73Z7wxNVFA==}
+
+  re2js@2.10.0:
+    resolution: {integrity: sha512-/P6FNnLbHjXJMRF1dPoZoVTyHvFcuVhbDpzml9DPMlbeErYlZ18GueAaG9GhYhAm/9AN7i7Y6crmDrLX0DeJ4Q==}
+    engines: {node: '>=20.0.0'}
 
   readdirp@5.1.1:
     resolution: {integrity: sha512-Kko+Y5XQ6fM+Ce3dq3m9YGxnacYZYl9cA1wZjaF3Vbry2L3i1qVg8+CAgNPsXRArPMUMCaOR7oa9Nqntc43JKA==}
@@ -5280,9 +5487,17 @@ packages:
     resolution: {integrity: sha512-kUMbT1oBJCpgrnKoSr0o6wPtvRWT9W9UKvGLwfJYO2WuahZRHOpEyL1ckyMGgMWh0UdpmaoFqKKD29WTomNEGA==}
     engines: {node: '>=8'}
 
+  smart-buffer@4.2.0:
+    resolution: {integrity: sha512-94hK0Hh8rPqQl2xXc3HsaBoOXKV20MToPkcXvwbISWLEs+64sBq5kFgn2kJDHb1Pry9yrP0dxrCI9RRci7RXKg==}
+    engines: {node: '>= 6.0.0', npm: '>= 3.0.0'}
+
   smol-toml@1.9.1:
     resolution: {integrity: sha512-j7WyPdf0CJoutMzMoPLF/bVXHtKZIT9Rb4eGeEbWw8X2t5oirjPgpL+OpaENZrILYaXqYwnVH+qgUwVbl+pUJQ==}
     engines: {node: '>= 18'}
+
+  socks@2.8.11:
+    resolution: {integrity: sha512-2H/uQ7+SNP0hK16RorTak0mWrFoqo4AnAVGSUl2dT07obgWdWt9grml+VDl1LklgUOPWM4Abo0u86Cvp8vFjYw==}
+    engines: {node: '>= 10.0.0', npm: '>= 3.0.0'}
 
   source-map-js@1.2.2:
     resolution: {integrity: sha512-KGj/8Y43x35aZVDtt+J4mK1hoLGHULMYfSkODJNQjNDC3oW1PqPoxMwo0pLUsWM/UEGzON/NxeHywEfNXNP3Vw==}
@@ -5562,6 +5777,16 @@ packages:
 
   unist-util-visit@5.1.0:
     resolution: {integrity: sha512-m+vIdyeCOpdr/QeQCu2EzxX/ohgS8KbnPDgFni4dQsfSCtpz8UqDyY5GjRru8PDKuYn7Fq19j1CQ+nJSsGKOzg==}
+
+  unrun@0.3.1:
+    resolution: {integrity: sha512-onIck/oNnCaytwths1ZVp1LK2Gq2hPoyFhiHebObuUXqR3S0uHuLLaBK8K6mRRgV7Ptip8AnNvaUsgzwWwBZuA==}
+    engines: {node: ^22.13.0 || >=24.0.0}
+    hasBin: true
+    peerDependencies:
+      synckit: ^0.11.11
+    peerDependenciesMeta:
+      synckit:
+        optional: true
 
   unstorage@1.17.6:
     resolution: {integrity: sha512-gjKtcmn/KwZuJZO9o2sc0esAQnhmTw0LviDHwevTXbJMYs0dRTp8ZEEWXHU0vTpzbN3cA0yxlTeyXssMp3zDqw==}
@@ -5902,10 +6127,6 @@ packages:
       utf-8-validate:
         optional: true
 
-  xmlbuilder@15.1.1:
-    resolution: {integrity: sha512-yMqGBqtXyeN1e3TGYvgNgDVZ3j84W4cwkOXQswghol6APgZWaff9lnbvN7MHYJOiXsvGPXtjTYJEiC9J2wv9Eg==}
-    engines: {node: '>=8.0'}
-
   xxhash-wasm@1.1.0:
     resolution: {integrity: sha512-147y/6YNh+tlp6nd/2pWq38i9h6mz/EuQ6njIrmW8D1BS5nCqs0P6DG+m6zTGnNz5I+uhZ0SHxBs9BsPrwcKDA==}
 
@@ -5997,6 +6218,7 @@ snapshots:
 
   '@ai-sdk/provider@4.0.7':
     dependencies:
+      '@types/json-schema': 7.0.15
       json-schema: 0.4.0
 
   '@andrewbranch/untar.js@1.0.3': {}
@@ -7350,6 +7572,8 @@ snapshots:
 
   '@rolldown/pluginutils@1.0.1': {}
 
+  '@run-cloud/agent-device@0.2.0-next.4': {}
+
   '@sec-ant/readable-stream@0.4.1': {}
 
   '@shikijs/core@4.5.0':
@@ -7595,6 +7819,10 @@ snapshots:
 
   '@types/unist@3.0.3': {}
 
+  '@types/ws@8.18.2':
+    dependencies:
+      '@types/node': 22.20.1
+
   '@types/yauzl@3.4.0':
     dependencies:
       '@types/node': 26.2.0
@@ -7821,8 +8049,6 @@ snapshots:
   '@vscode/l10n@0.0.18': {}
 
   '@workflow/serde@4.1.0': {}
-
-  '@xmldom/xmldom@0.9.12': {}
 
   '@yuku-codegen/binding-android-arm64@0.8.7':
     optional: true
@@ -8841,6 +9067,8 @@ snapshots:
 
   inherits@2.0.4: {}
 
+  ip-address@10.7.6: {}
+
   ipaddr.js@2.5.0: {}
 
   iron-webcrypto@1.2.1: {}
@@ -9629,11 +9857,6 @@ snapshots:
 
   playwright-core@1.64.1: {}
 
-  plist@5.0.0:
-    dependencies:
-      '@xmldom/xmldom': 0.9.12
-      xmlbuilder: 15.1.1
-
   pngjs@7.0.0: {}
 
   postcss-nested@7.0.2(postcss@8.5.23):
@@ -9689,6 +9912,8 @@ snapshots:
   quansync@1.0.0: {}
 
   radix3@1.1.2: {}
+
+  re2js@2.10.0: {}
 
   readdirp@5.1.1: {}
 
@@ -9988,7 +10213,14 @@ snapshots:
     dependencies:
       unicode-emoji-modifier-base: 1.0.0
 
+  smart-buffer@4.2.0: {}
+
   smol-toml@1.9.1: {}
+
+  socks@2.8.11:
+    dependencies:
+      ip-address: 10.7.6
+      smart-buffer: 4.2.0
 
   source-map-js@1.2.2: {}
 
@@ -10148,7 +10380,7 @@ snapshots:
     dependencies:
       typescript: 7.0.2
 
-  tsdown@0.22.14(@arethetypeswrong/core@0.18.5)(@volar/typescript@2.4.30(typescript@7.0.2))(publint@0.3.24)(typescript@7.0.2):
+  tsdown@0.22.14(@arethetypeswrong/core@0.18.5)(@volar/typescript@2.4.30(typescript@7.0.2))(publint@0.3.24)(typescript@7.0.2)(unrun@0.3.1):
     dependencies:
       ansis: 4.3.1
       cac: 7.0.0
@@ -10169,6 +10401,7 @@ snapshots:
       '@arethetypeswrong/core': 0.18.5
       publint: 0.3.24
       typescript: 7.0.2
+      unrun: 0.3.1
     transitivePeerDependencies:
       - '@typescript/native-preview'
       - '@volar/typescript'
@@ -10300,6 +10533,10 @@ snapshots:
       '@types/unist': 3.0.3
       unist-util-is: 6.0.1
       unist-util-visit-parents: 6.0.2
+
+  unrun@0.3.1:
+    dependencies:
+      rolldown: 1.2.5
 
   unstorage@1.17.6:
     dependencies:
@@ -10518,8 +10755,6 @@ snapshots:
       strip-ansi: 7.2.0
 
   ws@8.21.3: {}
-
-  xmlbuilder@15.1.1: {}
 
   xxhash-wasm@1.1.0: {}
 

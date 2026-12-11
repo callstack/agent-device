@@ -9,9 +9,10 @@ extension RunnerTests {
         return nil
       }
     ) { error in
-      guard let refusal = error as? RunnerSimulatorKeyboardUnavailable else {
+      guard let refusal = error as? RunnerUnsupportedOperationRefusal else {
         return XCTFail("unexpected error: \(error)")
       }
+      XCTAssertEqual(refusal.kind, .simulatorKeyboardUnavailable)
       XCTAssertEqual(
         refusal.message,
         "simulator text clear could not send keyboard HID events: simulator HID dispatch is unavailable: IOHIDEventCreateKeyboardEvent is missing"

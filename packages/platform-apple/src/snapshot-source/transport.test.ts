@@ -7,6 +7,7 @@ import { createSnapshotSourceDeadline } from './deadline.ts';
 import { SnapshotSourceError } from '@agent-device/capture-kit/snapshot-source-channel';
 import { createSnapshotSourceHost } from './host.ts';
 import {
+  acceptSnapshotBridgeEnvelope,
   encodeSnapshotBridgeFrame,
   SNAPSHOT_SOURCE_PROTOCOL_VERSION,
   SNAPSHOT_SOURCE_VERSION,
@@ -142,12 +143,15 @@ function startRoundTrip(
     process: fixture.process,
     socket: fixture.socket,
     frame: Buffer.from(requestId),
-    requestId,
     deadline: createSnapshotSourceDeadline(timeoutMs, undefined),
     limits,
-    expectedPid: TARGET_PID,
-    expectedGeneration: GENERATION,
     host: fixture.host,
+    accept: (envelope) =>
+      acceptSnapshotBridgeEnvelope(envelope, {
+        requestId,
+        pid: TARGET_PID,
+        generation: GENERATION,
+      }),
   });
   return { requestId, settled };
 }

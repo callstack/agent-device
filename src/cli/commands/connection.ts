@@ -1,8 +1,31 @@
+import {
+  cloudConnectionUnavailable,
+  CLOUD_CONNECTION_REASONS,
+  readCloudConnection,
+  refuseContendedConnection,
+  removeCloudConnection,
+  withConnectionLock,
+} from '../connection/cloud-connection-record.ts';
+import { admitPairedHostedCaller } from '../connection/cloud-access.ts';
+import { forgetCloudConnection, releaseCloudConnection } from '../connection/cloud-connect.ts';
+import {
+  connectHostedCloud,
+  leaseReleaseWarning,
+  type CloudConnection,
+  type HostedPublication,
+  type HostedReadiness,
+} from './connection-hosted.ts';
+import { writeStderr } from '../process-exit.ts';
+import {
+  isLegacyCloudProfile,
+  requireLegacyTeardownCredential,
+} from '../connection/active-connection.ts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { CloudProviderSessionResult } from '@agent-device/contracts/observability';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { resolveRemoteConfigProfile } from '@agent-device/remote/remote-config';
 import {
+  assertRemoteConnectionRecord,
   claimRemoteConnectionState,
   readActiveConnectionState,
   requireLeasedConnectionSession,
@@ -19,17 +42,20 @@ import {
   type RemoteConnectionRequestMetadata,
 } from '@agent-device/remote/remote-connection-state';
 import { AppError, errorMessage } from '@agent-device/kernel/errors';
-import { isInactiveLeaseError } from '@agent-device/contracts/lease-scope';
 import {
-  connectProviderNamesForError,
+  isInactiveLeaseError,
+  remoteSessionRequiredError,
+} from '@agent-device/contracts/lease-scope';
+import {
+  admitProviderForRoute,
   connectionProviderCapabilities,
-  isConnectProviderName,
-  primeProviderConnection,
-  unavailableConnectPluginError,
+  readConnectProvider,
   type ConnectProvider,
 } from '../connection/provider-policy.ts';
 import {
   resolveConnectProviderProfile,
+  selectCloudSessionPath,
+  type ResolvedConnectProfile,
   verifyResolvedConnectProvider,
 } from '../connection/connect-provider-adapters.ts';
 import {
@@ -40,6 +66,7 @@ import {
 import { hasDeferredMetroConfig, stopMetroCleanup } from './connection-metro-runtime.ts';
 import { releasePreviousLease } from './connection-previous-lease.ts';
 import { removeGeneratedRemoteConfigIfUnused } from '../connection/generated-config.ts';
+import { connectEnvironment } from '../remote-config-flags.ts';
 import { writeCommandOutput } from './shared.ts';
 import { formatDeliveredArtifactLines } from '@agent-device/command-output';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
@@ -57,48 +84,93 @@ import {
   type RuntimePreparationNotice,
 } from './connection-presentation.ts';
 
-export const connectCommand: ClientCommandHandler = async ({
-  positionals,
-  flags,
-  client,
-  host,
-}) => {
-  const stateDir = resolveDaemonPaths(flags.stateDir, {
-    cwd: host.cwd,
-    env: host.env,
-  }).baseDir;
-  await primeProviderConnection(positionals[0], host.env);
-  const provider = readConnectProvider(positionals, host.env);
+export const connectCommand: ClientCommandHandler = async (input) => {
+  const { positionals, flags } = input;
+  const env = connectEnvironment(input.host.env);
+  const host = { ...input.host, env };
+  const params = { ...input, host };
+  const stateDir = resolveDaemonPaths(flags.stateDir, host).baseDir;
+  const provider = await readConnectProvider(positionals, host.env);
   assertConnectProviderUsage(provider, flags);
+  const cloud = selectCloudSessionPath(provider, flags);
+
+  const location = { stateDir, session: flags.session ?? 'default' };
+  if (cloud) {
+    return await connectHostedCloud(params, location, {
+      save: saveConnectProfile,
+      writeRevalidated: writeHostedConnectResult,
+      activeConnectionConflict,
+    });
+  }
+  return await withConnectionLock(stateDir, location.session, async () => {
+    const previous = readRemoteConnectionState(location);
+    const record = readCloudConnection(location);
+    if (flags.session === undefined && (record || previous?.cloudSession)) {
+      throw remoteSessionRequiredError(undefined);
+    }
+    // A hosted connection ends with disconnect before a direct one takes its name.
+    if (record || previous?.cloudSession) throw connectionKindConflict();
+    return await connectDirectProfile(params, stateDir, provider);
+  });
+};
+
+type ConnectionCommandParams = Parameters<ClientCommandHandler>[0];
+
+async function connectDirectProfile(
+  params: ConnectionCommandParams,
+  stateDir: string,
+  provider: ConnectProvider | undefined,
+): Promise<boolean> {
+  const { flags, host } = params;
   const resolved = await resolveConnectProviderProfile({
-    provider,
     flags,
     stateDir,
     cwd: host.cwd,
     env: host.env,
+    provider,
   });
+  return await saveConnectProfile(params, stateDir, resolved);
+}
+
+async function saveConnectProfile(
+  { flags, client, host }: Parameters<ClientCommandHandler>[0],
+  stateDir: string,
+  resolved: ResolvedConnectProfile,
+  publication?: HostedPublication,
+): Promise<boolean> {
+  const cloud = publication?.cloud;
   const { flags: connectFlags, connection: connectionMetadata } = scopeConnectProfile(
     flags,
+    stateDir,
     resolved,
     host,
   );
-  const scope = readRequiredConnectScope(connectFlags, connectionMetadata);
+  const scope = readRequiredConnectScope(connectFlags, connectionMetadata, host.env, cloud);
   const checkedRpcTarget = await assertCheckedRpcServed(connectFlags, host);
   const context = resolveConnectContext({
     stateDir,
     flags: connectFlags,
     remoteConfigPath: resolved.remoteConfigPath,
   });
-  assertCompatibleConnectionOrForce(context.previous, {
-    flags: connectFlags,
-    session: context.session,
-    remoteConfigPath: resolved.remoteConfigPath,
-    remoteConfigHash: context.remoteConfigHash,
-    desiredLeaseBackend: resolveRequestedLeaseBackend(connectFlags),
-    connection: connectionMetadata,
-    daemon: context.daemon,
-  });
-  const verification = await verifyResolvedConnectProvider(resolved, host.env);
+  assertCompatibleConnectionOrForce(
+    cloud && context.previous?.cloudSession ? null : context.previous,
+    {
+      flags: connectFlags,
+      session: context.session,
+      remoteConfigPath: resolved.remoteConfigPath,
+      remoteConfigHash: context.remoteConfigHash,
+      desiredLeaseBackend: resolveRequestedLeaseBackend(connectFlags),
+      connection: connectionMetadata,
+      daemon: context.daemon,
+    },
+  );
+  const verification = cloud
+    ? {
+        service: 'the cloud session API',
+        status: 'verified' as const,
+        verificationMessage: 'Cloud session created.',
+      }
+    : await verifyResolvedConnectProvider(resolved, host);
   const state = buildConnectedState({
     flags: connectFlags,
     scope,
@@ -107,24 +179,69 @@ export const connectCommand: ClientCommandHandler = async ({
     remoteConfigPath: resolved.remoteConfigPath,
     checkedRpcTarget,
   });
-  writeRemoteConnectionState({ stateDir, state });
+  let published = state;
+  let hostedReadiness: HostedReadiness | undefined;
+  if (publication) {
+    // The hosted owner stages, proves and publishes the candidate in one operation.
+    const proved = await publication.publish({ ...state, cloudSession: publication.cloud.binding });
+    published = proved.state;
+    hostedReadiness = proved.readiness;
+  } else {
+    writeRemoteConnectionState({ stateDir, state });
+  }
   const previousLeaseNotice = await cleanupForcedPreviousConnection(
     client,
     connectFlags,
     context.previous,
-    state,
+    published,
     host,
   );
-  const runtimePreparation = buildRuntimePreparationNotice(connectFlags, state, host);
-  const readiness = presentConnectReadiness(state, verification);
+  const runtimePreparation = buildRuntimePreparationNotice(connectFlags, published, host);
+  const readiness = presentConnectReadiness(published, verification, host.env, connectFlags);
 
-  await writeCommandOutput(
-    connectFlags,
-    serializeConnectionState({ state, runtimePreparation, readiness, previousLeaseNotice }),
-    () => renderConnectSuccess({ state, runtimePreparation, readiness, previousLeaseNotice }),
+  if (flags.showViewer && cloud?.viewerUrl) {
+    const { openUrlInBrowser } = await import('../browser-launch.ts');
+    await openUrlInBrowser(cloud.viewerUrl);
+  }
+  const presentation = {
+    state: published,
+    runtimePreparation,
+    readiness,
+    previousLeaseNotice,
+    env: host.env,
+    fallbackFrom: cloud?.fallbackFrom,
+    hostedReadiness,
+    verbose: connectFlags.verbose,
+  };
+  await writeCommandOutput(connectFlags, serializeConnectionState(presentation), () =>
+    renderConnectSuccess(presentation),
   );
   return true;
-};
+}
+
+/** The result of an identical `connect` retry that read its committed hosted device again. */
+async function writeHostedConnectResult(
+  { flags, host }: ConnectionCommandParams,
+  state: RemoteConnectionState,
+  hostedReadiness: HostedReadiness,
+): Promise<boolean> {
+  const verification = {
+    service: 'the cloud session API',
+    status: 'verified' as const,
+    verificationMessage: 'Cloud session revalidated.',
+  };
+  const presentation = {
+    state,
+    readiness: presentConnectReadiness(state, verification, host.env, flags),
+    env: host.env,
+    hostedReadiness,
+    verbose: flags.verbose,
+  };
+  await writeCommandOutput(flags, serializeConnectionState(presentation), () =>
+    renderConnectSuccess(presentation),
+  );
+  return true;
+}
 
 /**
  * `daemonRpc: checked` skips the `/health` probe on later commands, so `connect` records it only
@@ -150,6 +267,8 @@ function assertConnectProviderUsage(provider: ConnectProvider | undefined, flags
 function readRequiredConnectScope(
   flags: CliFlags,
   connectionMetadata: RemoteConnectionRequestMetadata | undefined,
+  env: NodeJS.ProcessEnv,
+  cloud?: HostedPublication['cloud'],
 ): { tenant: string; runId: string } {
   if (!flags.tenant) {
     throw new AppError(
@@ -164,8 +283,9 @@ function readRequiredConnectScope(
     );
   }
   if (
+    !cloud &&
     !flags.daemonBaseUrl &&
-    connectionProviderCapabilities(connectionMetadata?.leaseProvider).requiresRemoteDaemon
+    connectionProviderCapabilities(connectionMetadata?.leaseProvider, env).requiresRemoteDaemon
   ) {
     throw new AppError(
       'INVALID_ARGS',
@@ -181,10 +301,18 @@ function assertCompatibleConnectionOrForce(
 ): void {
   if (!previous || isCompatibleConnection(previous, options)) return;
   if (options.flags.force) return;
-  throw new AppError(
+  throw activeConnectionConflict(previous);
+}
+
+function connectionKindConflict(): AppError {
+  return cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.kindConflict.reason);
+}
+
+function activeConnectionConflict(previous: RemoteConnectionState): AppError {
+  return new AppError(
     'INVALID_ARGS',
     'A different remote connection is already active for this session. Re-run connect with --force to replace it.',
-    { session: options.session, remoteConfig: previous.remoteConfigPath },
+    { session: previous.session, remoteConfig: previous.remoteConfigPath },
   );
 }
 
@@ -313,7 +441,7 @@ async function cleanupForcedPreviousConnection(
   next: RemoteConnectionState,
   host: HostEnvironment,
 ): Promise<PreviousLeaseReleaseNotice | undefined> {
-  if (!previous || !flags.force) return undefined;
+  if (!previous || !flags.force || previous.cloudSession) return undefined;
   await stopMetroCleanup(previous.metro);
   if (previous.leaseId && previous.leaseId === next.leaseId) return undefined;
   return await releasePreviousLease(client, previous, {
@@ -331,6 +459,7 @@ async function cleanupForcedPreviousConnection(
  */
 function scopeConnectProfile(
   flags: CliFlags,
+  stateDir: string,
   resolved: { flags: CliFlags; remoteConfigPath: string },
   host: HostEnvironment,
 ): { flags: CliFlags; connection: RemoteConnectionRequestMetadata | undefined } {
@@ -344,9 +473,14 @@ function scopeConnectProfile(
   if (!flags.remoteConfig || flags.session === undefined) {
     return { flags: resolvedFlags, connection: buildRemoteConnectionRequestMetadata(profile) };
   }
+  // `--force` replaces the saved connection, so nothing of its scope carries over.
+  const stored = flags.force
+    ? null
+    : readRemoteConnectionState({ stateDir, session: flags.session });
   const scope = sessionLeaseScope(
     { ...profile, leaseId: resolvedFlags.leaseId, runId: profile.runId },
     flags.session,
+    stored ?? undefined,
   );
   return {
     flags:
@@ -357,35 +491,184 @@ function scopeConnectProfile(
   };
 }
 
-/**
- * The record moves to its session's own path before any teardown, so a record this command cannot
- * remove is refused before its session closes or its lease ends. The CLI claims it before it builds
- * the client, and that claim is the one torn down.
- */
-function claimDisconnectTarget(
-  claimedConnection: RemoteConnectionState | null | undefined,
-  stateDir: string,
-  session: string | undefined,
-): RemoteConnectionState | null {
-  if (claimedConnection !== undefined) return claimedConnection;
-  return claimRemoteConnectionState({ stateDir, session });
-}
-
 export const disconnectCommand: ClientCommandHandler = async ({
   flags,
   client,
   host,
   claimedConnection,
+  claimedConnectionStateDir,
 }) => {
-  const stateDir = resolveConnectionStateDir(flags, host);
-  const state = claimDisconnectTarget(claimedConnection, stateDir, flags.session);
+  if (flags.forget && flags.session === undefined) throw remoteSessionRequiredError(undefined);
+  if (flags.forget && flags.shutdown) {
+    throw new AppError('INVALID_ARGS', 'Use disconnect --forget separately from --shutdown.');
+  }
+  const stateDir =
+    (claimedConnection && !claimedConnection.cloudSession
+      ? claimedConnectionStateDir
+      : undefined) ?? resolveConnectionStateDir(flags, host);
+  const claimed = flags.forget
+    ? null
+    : claimedConnection === undefined
+      ? claimRemoteConnectionState({ stateDir, session: flags.session })
+      : claimedConnection;
+  const location = { stateDir, session: claimed?.session ?? flags.session ?? 'default' };
+  return await withConnectionLock(
+    stateDir,
+    location.session,
+    async () => {
+      if (flags.forget) {
+        const state = readRemoteConnectionState(location);
+        return await disconnectForget({ client, location, state, host }, flags);
+      }
+      return await disconnectClaimed({ client, host, location, claimed }, flags);
+    },
+    flags.forget ? undefined : () => refuseContendedConnection(location, 'disconnect', claimed),
+  );
+};
+
+/** Tears down the claimed connection under its session lock, once it is still the saved one. */
+async function disconnectClaimed(
+  connection: {
+    client: ConnectionCommandParams['client'];
+    host: HostEnvironment;
+    location: { stateDir: string; session: string };
+    claimed: RemoteConnectionState | null;
+  },
+  flags: CliFlags,
+): Promise<boolean> {
+  const { client, host, location, claimed } = connection;
+  const { stateDir } = location;
+  const record = readCloudConnection(location);
+  const current = readRemoteConnectionState(location);
+  if (claimed && !claimed.cloudSession) {
+    assertRemoteConnectionRecord(location, current, claimed);
+  }
+  const state = record || current?.cloudSession || claimed?.cloudSession ? current : claimed;
+  if (record || state?.cloudSession) {
+    return await disconnectCloud({ location, state, record, host }, flags, client);
+  }
   if (!state) {
     await writeNoRemoteConnectionOutput(flags, flags.session ?? 'default');
     return true;
   }
   requireLeasedConnectionSession(state, flags.session);
-  const connectedSession = state.session;
+  if (!isLegacyCloudProfile(stateDir, state.remoteConfigPath)) {
+    return await disconnectProvider(flags, client, stateDir, state);
+  }
+  if (!current || !isSameLegacyConnection(current, state)) {
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+  }
+  await disconnectLegacyCloud(flags, client, stateDir, current);
+  return true;
+}
 
+function isSameLegacyConnection(
+  current: RemoteConnectionState,
+  claimed: RemoteConnectionState,
+): boolean {
+  return (
+    current.leaseId === claimed.leaseId &&
+    current.tenant === claimed.tenant &&
+    current.runId === claimed.runId &&
+    current.remoteConfigPath === claimed.remoteConfigPath &&
+    remoteConnectionLeaseIdentityMatches(current, claimed)
+  );
+}
+
+async function disconnectForget(
+  connection: Parameters<typeof forgetCloudConnection>[0],
+  flags: CliFlags,
+): Promise<boolean> {
+  const { location } = connection;
+  const forgotten = await forgetCloudConnection(connection);
+  if (!forgotten) {
+    await writeNoRemoteConnectionOutput(flags, location.session);
+    return true;
+  }
+  writeStderr('Warning: A rental may still exist on the hosted broker until its deadline.\n');
+  if (forgotten.daemonStateDir) {
+    const stateDir = shellQuoteIfNeeded(forgotten.daemonStateDir);
+    writeStderr(
+      `Warning: The local daemon may still be running. Stop it with agent-device daemon stop --state-dir ${stateDir}\n`,
+    );
+  }
+  await writeCommandOutput(
+    flags,
+    { connected: false, session: location.session, released: false, forgotten: true },
+    () => `Cleared local hosted connection "${location.session}".`,
+  );
+  return true;
+}
+
+async function disconnectLegacyCloud(
+  flags: CliFlags,
+  client: ConnectionCommandParams['client'],
+  stateDir: string,
+  state: RemoteConnectionState,
+): Promise<void> {
+  const token = requireLegacyTeardownCredential(state, flags);
+  if (state.leaseId) await releaseLegacyCloudLease(client, state, token);
+  await stopMetroCleanup(state.metro);
+  removeRemoteConnectionState({ stateDir, session: state.session });
+  removeGeneratedRemoteConfigIfUnused({ stateDir, remoteConfigPath: state.remoteConfigPath });
+  await writeCommandOutput(
+    flags,
+    { connected: false, session: state.session, released: true },
+    () => `Ended cloud session "${state.session}".`,
+  );
+}
+
+async function releaseLegacyCloudLease(
+  client: ConnectionCommandParams['client'],
+  state: RemoteConnectionState,
+  token: string,
+): Promise<void> {
+  try {
+    const { released, absent } = await releaseRemoteConnectionLease(client, state, token);
+    if (!released && !absent) {
+      throw new AppError('COMMAND_FAILED', 'The saved daemon did not confirm lease release.');
+    }
+  } catch (error) {
+    if (!isInactiveLeaseError(error)) throw error;
+  }
+}
+
+async function disconnectCloud(
+  connection: CloudConnection,
+  flags: CliFlags,
+  client: ConnectionCommandParams['client'],
+): Promise<boolean> {
+  if (flags.session === undefined) throw remoteSessionRequiredError(undefined);
+  const { cloudSessionId, leaseReleaseError } = await releaseCloudConnection({
+    ...connection,
+    client,
+  });
+  removeCloudConnection(connection.location);
+  const { session } = connection.location;
+  await writeCommandOutput(
+    flags,
+    {
+      connected: false,
+      session,
+      cloudSessionId,
+      released: true,
+      ...(leaseReleaseError ? { leaseReleaseError } : {}),
+    },
+    () =>
+      leaseReleaseError
+        ? `Ended cloud session "${session}". ${leaseReleaseWarning(session, leaseReleaseError)}`
+        : `Ended cloud session "${session}".`,
+  );
+  return true;
+}
+
+async function disconnectProvider(
+  flags: CliFlags,
+  client: ConnectionCommandParams['client'],
+  stateDir: string,
+  state: RemoteConnectionState,
+): Promise<boolean> {
+  const connectedSession = state.session;
   let providerData: CloudProviderSessionResult | undefined;
   if (state.leaseId || state.runtime || state.metro) {
     try {
@@ -427,31 +710,41 @@ export const disconnectCommand: ClientCommandHandler = async ({
     () => renderDisconnectOutput(state, providerData, releaseError),
   );
   return true;
-};
+}
 
 export const connectionCommand: ClientCommandHandler = async ({ positionals, flags, host }) => {
   if (positionals[0] !== 'status') {
     throw new AppError('INVALID_ARGS', 'connection accepts only: status');
   }
-  const { session, state } = readRequestedConnectionState(flags, host);
+  const { session, state, stateDir } = readRequestedConnectionState(flags, host);
   if (!state) {
     await writeNoRemoteConnectionOutput(flags, session);
     return true;
   }
-  await primeProviderConnection(state.leaseProvider);
-  const leasePreparation = buildLeasePreparationNotice(state);
+  // A hosted connection shows its lease, device and vendor only to a caller admitted to use it.
+  if (state.cloudSession) {
+    admitPairedHostedCaller({ stateDir, session: state.session }, state.cloudSession, host.env);
+  }
+  // Reading a stored record dispatches nothing, so a plugin this host lacks is not this command's
+  // answer; the provider's declared capabilities come from the plugin when it is loaded, and from the
+  // plugin catalog's copy of the declaration when it is not.
+  await admitProviderForRoute(state.leaseProvider, 'reads-connection-record', host.env);
+  const leasePreparation = buildLeasePreparationNotice(state, undefined, host.env);
   const runtimePreparation = buildRuntimePreparationNoticeFromState(state, host);
-  await writeCommandOutput(flags, serializeConnectionState({ state, runtimePreparation }), () =>
-    [
-      `Configured remote session "${state.session}".`,
-      `tenant=${state.tenant} runId=${state.runId} leaseId=${state.leaseId ?? 'pending'} backend=${state.leaseBackend ?? 'pending'}`,
-      `remoteConfig=${state.remoteConfigPath}`,
-      state.runtime ? 'metro=prepared' : 'metro=not-prepared',
-      leasePreparation?.message,
-      runtimePreparation?.message,
-    ]
-      .filter((line): line is string => Boolean(line))
-      .join('\n'),
+  await writeCommandOutput(
+    flags,
+    serializeConnectionState({ state, runtimePreparation, env: host.env }),
+    () =>
+      [
+        `Configured remote session "${state.session}".`,
+        `tenant=${state.tenant} runId=${state.runId} leaseId=${state.leaseId ?? 'pending'} backend=${state.leaseBackend ?? 'pending'}`,
+        `remoteConfig=${state.remoteConfigPath}`,
+        state.runtime ? 'metro=prepared' : 'metro=not-prepared',
+        leasePreparation?.message,
+        runtimePreparation?.message,
+      ]
+        .filter((line): line is string => Boolean(line))
+        .join('\n'),
   );
   return true;
 };
@@ -493,32 +786,13 @@ function formatProviderReleaseWarning(warning: unknown): string | undefined {
   return `Provider release warning${code}: ${entry.message}`;
 }
 
-function readConnectProvider(
-  positionals: string[],
-  env: NodeJS.ProcessEnv,
-): ConnectProvider | undefined {
-  const provider = positionals[0];
-  if (provider === undefined) return undefined;
-  if (positionals.length > 1) {
-    throw new AppError('INVALID_ARGS', 'connect accepts at most one provider positional.');
-  }
-  if (isConnectProviderName(provider, env)) {
-    return provider;
-  }
-  const pluginError = unavailableConnectPluginError(provider, env);
-  if (pluginError) throw pluginError;
-  throw new AppError(
-    'INVALID_ARGS',
-    `Unknown connect provider: ${provider}. Supported providers: ${connectProviderNamesForError(env)}.`,
-  );
-}
-
 function readRequestedConnectionState(
   flags: CliFlags,
   host: HostEnvironment,
 ): {
   session: string;
   state: RemoteConnectionState | null;
+  stateDir: string;
 } {
   const session = flags.session ?? 'default';
   const stateDir = resolveConnectionStateDir(flags, host);
@@ -528,7 +802,7 @@ function readRequestedConnectionState(
     readRemoteConnectionState({ stateDir, session }) ??
     (flags.session === undefined ? readActiveConnectionState({ stateDir }) : null);
   if (state) requireLeasedConnectionSession(state, flags.session);
-  return { session, state };
+  return { session, state, stateDir };
 }
 
 function resolveConnectionStateDir(flags: CliFlags, host: HostEnvironment): string {

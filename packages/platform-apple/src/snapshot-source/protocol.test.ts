@@ -6,6 +6,7 @@ import {
   acceptSnapshotBridgeEnvelope,
   assertSnapshotBridgeEnvelope,
   bridgeFailureFromEnvelope,
+  acceptSnapshotBridgeForegroundOwner,
   createSnapshotBridgeDescribeRequest,
   encodeSnapshotBridgeFrame,
   parseSnapshotBridgeEnvelope,
@@ -219,4 +220,46 @@ test('wire vocabulary guard keeps TS and Objective-C literals aligned', async ()
       new RegExp(`@"${key.replaceAll(/[.*+?^${}()|[\\]\\\\]/g, String.raw`\$&`)}"`),
     );
   }
+});
+
+test('a foreground-owner reply names a pid and a window geometry, and a refusal stays typed', () => {
+  const envelope = {
+    protocolVersion: SNAPSHOT_SOURCE_PROTOCOL_VERSION,
+    sourceVersion: SNAPSHOT_SOURCE_VERSION,
+    requestId: 'owner-1',
+  };
+
+  assert.deepEqual(
+    acceptSnapshotBridgeForegroundOwner(
+      { ...envelope, ok: true, pid: 73890, windowGeometry: 'unknown' },
+      'owner-1',
+    ),
+    { pid: 73890, windowGeometry: 'unknown' },
+  );
+  assert.throws(
+    () =>
+      acceptSnapshotBridgeForegroundOwner(
+        { ...envelope, ok: true, pid: 73890, windowGeometry: true },
+        'owner-1',
+      ),
+    (error: unknown) =>
+      error instanceof SnapshotSourceError &&
+      error.failureCode === 'foreground-owner-geometry-invalid',
+  );
+  assert.throws(
+    () =>
+      acceptSnapshotBridgeForegroundOwner(
+        {
+          ...envelope,
+          ok: false,
+          error_kind: 'unsupported',
+          error_code: 'foreground-owner-unavailable',
+        },
+        'owner-1',
+      ),
+    (error: unknown) =>
+      error instanceof SnapshotSourceError &&
+      error.failureKind === 'unsupported' &&
+      error.failureCode === 'foreground-owner-unavailable',
+  );
 });

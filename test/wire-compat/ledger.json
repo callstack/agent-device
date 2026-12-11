@@ -10,6 +10,8 @@
     "packages/contracts/src/daemon-http.ts#buildDaemonHttpTenantHeaders": "sha256:e38a5f0b5ab07ee3a5fe3db229d0de750888660c55bf31692e100002be96de1d",
     "packages/contracts/src/daemon-http.ts#buildDaemonHttpUrl": "sha256:d38f1f8877588fbcb1fea8c52a5cb7dc205043e3fc698b3d78fdcf821fa80471",
     "packages/contracts/src/daemon-http.ts#isTenantOwnedSessionName": "sha256:c3cff883507d462548846554b89779cb815ceb265714575e57bee022b57c4bd1",
+    "packages/contracts/src/replay.ts#ReplaySuiteRecordingArtifact": "sha256:763f721f6f741cd7ed4ff9c5d7f823e52e57f360c1a3b730af5c82294dfe0952",
+    "packages/contracts/src/replay.ts#ReplaySuiteRecordingArtifacts": "sha256:de96749dcbc8b027b0dc1941244f7586ba368073ebcb275bc6e9c81465cf584a",
     "packages/contracts/src/request-progress.ts#CommandProgressEvent": "sha256:5ed7aee1157326d6ed99232c4b14375640ca7aef829131eb6c98bb54f3b1aed0",
     "packages/contracts/src/request-progress.ts#ReplayTestProgressEvent": "sha256:61df00308d0e21f2acfc4f73cb2c07cd0c251e827f1c87628e2d08338e1b5c84",
     "packages/contracts/src/request-progress.ts#ReplayTestSuiteProgressEvent": "sha256:2d6599bfcf1e94596c61f85a8a986874b59b8c05e82e5e00dd31e381a5b0fe84",
@@ -23,7 +25,7 @@
     "packages/kernel/src/contracts.ts#DaemonInstallSource": "sha256:adfde90c81de72009bf0e092b95fcb41cece2ecd44e936dcb1f6beb220287f02",
     "packages/kernel/src/contracts.ts#DaemonLockPolicy": "sha256:f33d0ce7200a7d97c11e91bd2889b5d9bc7f35935a5370a29930118d091468f4",
     "packages/kernel/src/contracts.ts#DaemonRequest": "sha256:911d93245b8dc557db897c4cac051030db673711bf3af51baa8b82248d509c57",
-    "packages/kernel/src/contracts.ts#DaemonRequestMeta": "sha256:6606964fc548906460d800b7265f2f5bbfff56306fc6805c5b40ff0e08ca9fac",
+    "packages/kernel/src/contracts.ts#DaemonRequestMeta": "sha256:2db2fc9d0285f4256f6f1063e7e09a89f2815773852d3d35b8cbaebca68a2c81",
     "packages/kernel/src/contracts.ts#DaemonResponse": "sha256:5f6cc08ed43f40c1cf17e33dd2b6b879dda1ac383de9c6c9a2c653929c21346b",
     "packages/kernel/src/contracts.ts#DaemonResponseData": "sha256:a5921503176f31ccab0cd1dc62aa315b7fab9b4dabedf420cf73922fc7c77c97",
     "packages/kernel/src/contracts.ts#JsonRpcId": "sha256:5a5fdff1cd85971214117d69a8278d0ecaf21a6fa3f4582155d9b3d9cad1fbd0",
@@ -60,10 +62,10 @@
     "packages/daemon-client/src/daemon-client-progress.ts#shouldReadDaemonProgressStream": "sha256:27ac0a5299324aab39fa2c4fe0e0d32b1eb1515df47c7f4aa75a75d66b8b5a3e",
     "packages/daemon-client/src/daemon-client-rpc.ts#appErrorFromDaemonError": "sha256:ac4761006c71d93ccba9f8e37cbd4cf48283dbb22737c163dc9c1a878e154eea",
     "packages/daemon-client/src/daemon-client-rpc.ts#buildHttpRpcPayload": "sha256:8978ef89d3af866bd94fec52c586a0cbf3217ee9e60952fbc826e8208e5fa158",
-    "packages/daemon-client/src/daemon-client-rpc.ts#handleDaemonHttpResponseBody": "sha256:f5304754413432130e0f5abfa7f68a0b63e6c85f917bc00f4988ec262e2b1fea",
+    "packages/daemon-client/src/daemon-client-rpc.ts#handleDaemonHttpResponseBody": "sha256:3865f87abef8fc9a7e72c85aa62ffc5074ad79b32628e5f9f1b8e9b009a1a201",
     "packages/daemon-client/src/daemon-client-rpc.ts#parseDaemonHttpResponseBody": "sha256:0cbe39dbd09e321ec00854a1626a7d89b6344e59c6faabe2fe02504268b2d886",
-    "packages/daemon-client/src/daemon-client-rpc.ts#rejectDaemonHttpRpcError": "sha256:51f17269ac0a02116ba8af33c9884b10b74f78bcb54c40f77dd887f1f08d8246",
-    "packages/daemon-client/src/daemon-client-rpc.ts#resolveDaemonHttpResult": "sha256:75226219f3d2475b59b297593346879c5211f56530a45494ff696b435e002bce",
+    "packages/daemon-client/src/daemon-client-rpc.ts#rejectDaemonHttpRpcError": "sha256:71fa6f755671428fc20c96c023f10afd15cd1e08b598c18aafbd59a23888c178",
+    "packages/daemon-client/src/daemon-client-rpc.ts#resolveDaemonHttpResult": "sha256:bb12e15a022c532aa55bb6ce714688d29c25f247f3dac690b68f19f3e357c35b",
     "packages/daemon-client/src/daemon-client-rpc.ts#toDaemonHttpRpcError": "sha256:888246763c48670e7da893054d025744654f8715c3b4906312617a2b5028316b",
     "packages/daemon-client/src/daemon-client-transport.ts#HEALTH_SERVICES": "sha256:3e9d09c1e78adf1d537aa22053e2dee7d35a33d37942721701476a0c06dff52b",
     "packages/daemon-client/src/daemon-client-transport.ts#HEALTH_VERSION": "sha256:8dd8e36dc936523cf38bba3ed3737a6199431c35b7ce04e1441aaa2c8a186993",
@@ -71,27 +73,27 @@
     "packages/daemon-client/src/daemon-client-transport.ts#RemoteDaemonHealth": "sha256:1ff542dadff6d92233c464b7d09052d809f36186bb60acdb572c48bfc1eb5c1f",
     "packages/daemon-client/src/daemon-client-transport.ts#RemoteDaemonHealthLink": "sha256:96a79a8ff5a078916ee7bffed1d9624d0ba9c0dcbd8e2c55f9abf37fccfef744",
     "packages/daemon-client/src/daemon-client-transport.ts#isHealthService": "sha256:ffd2c774e0efca5e5d2b01f9d37fe9b76aaf5e7569e07d9208fe667473771c10",
-    "packages/daemon-client/src/daemon-client-transport.ts#readDaemonHttpHealth": "sha256:6ce1f9be1e6a977130d0875003ac22da2de5e90b514a3b22b30b9347e63d81c7",
+    "packages/daemon-client/src/daemon-client-transport.ts#readDaemonHttpHealth": "sha256:3f410fd1f1e3c37d4860235e1aa0f951feb88f42d61c2363786c499a4e29ff5f",
     "packages/daemon-client/src/daemon-client-transport.ts#readHealthLink": "sha256:c4f638b4df43f572e105b6f8df578fe90ebf64cb56002e4d029a109bdbc167d1",
     "packages/daemon-client/src/daemon-client-transport.ts#readHealthPayload": "sha256:4e85ffc3e35e02379c393e9312344757e003cf1f0ad9eb8d1f77d90c81c861f1",
     "packages/daemon-client/src/daemon-client-transport.ts#readHealthVersion": "sha256:856bd74aa8b2f205b6b30855755f16391015bffc1b6a323f618b51c26e749bfd",
-    "packages/daemon-client/src/daemon-client-transport.ts#readRemoteDaemonHealth": "sha256:bf9ca0ecb9dc00f18d0bf4acab30d544d680246b8cdacbc50f684db182b6f23b",
+    "packages/daemon-client/src/daemon-client-transport.ts#readRemoteDaemonHealth": "sha256:bb280d375da51631f0e0240ff86d1e3c51f417a4c79acb62ae010f2c49c4b6f8",
     "packages/daemon/src/server/downloadable-artifact-http.ts#DownloadableArtifactHttpAuthorizer": "sha256:1b2702a929ca9170db2ca97c08e3ab67e17edb3ee75325a576c4c1b9cdbebb44",
     "packages/daemon/src/server/downloadable-artifact-http.ts#DownloadableArtifactHttpRoute": "sha256:e63c4581ccde668913914149c9092d16ecf8a5cbd7ab33c6eb8617e77fc1015e",
-    "packages/daemon/src/server/downloadable-artifact-http.ts#handleArtifactDownload": "sha256:9f72097ae602ee8040c7a42104d682e4ea6b4c5999aa653a72b3cf47d4f5b81d",
-    "packages/daemon/src/server/downloadable-artifact-http.ts#handleArtifactInventory": "sha256:651806eabbd78d51d4bb21dab0b8a28847fb6087941f73dee735c24d9c2a79fa",
+    "packages/daemon/src/server/downloadable-artifact-http.ts#handleArtifactDownload": "sha256:f136adef0cd5a43f3b059a5f5c273d1746ba99b28cc750f7c50376c2b9f68a58",
+    "packages/daemon/src/server/downloadable-artifact-http.ts#handleArtifactInventory": "sha256:38c9db160852bea71de8250e4c15f8d34b6fb3de2a5f59e69a91ae8885784c58",
     "packages/daemon/src/server/downloadable-artifact-http.ts#readArtifactId": "sha256:3472ee52d951fdf7ef00ee500298602c68f0e1e3b8c44ff51b09981efabf348c",
     "packages/daemon/src/server/downloadable-artifact-http.ts#readRequestPathname": "sha256:6b3a49c72365cf7da4552abef59862c073461f746025e28d409048815dd586f2",
     "packages/daemon/src/server/downloadable-artifact-http.ts#resolveDownloadableArtifactHttpRoute": "sha256:9fcdc9619e8d378e8f04ef7b3584863af446e855702ddce83a16ec194a6d98af",
     "packages/daemon/src/server/http-errors.ts#NormalizedHttpError": "sha256:2c2111802fe5f193acbeacc454de9cfab82bc8e4274b896f485e19a14f5518cf",
     "packages/daemon/src/server/http-errors.ts#failStreamedHttpResponse": "sha256:3e6b642cb41b88ab1e6f3269ebd14918f912cbecf09f40e9b591fdd28a2ba489",
-    "packages/daemon/src/server/http-errors.ts#sendRestJsonError": "sha256:aef588e77ea73eb3cf6e94ec2f2c98a434fcaaeb96de6973a43c442b704694ad",
+    "packages/daemon/src/server/http-errors.ts#sendRestJsonError": "sha256:226399f1ecfc9024c44198568d39970c7b9fb7ef2f6ab58afe57ed8b0d8edd27",
     "packages/daemon/src/server/http-errors.ts#statusCodeForNormalizedError": "sha256:39aa61eed8459527d7077e31e23be4fe0275021ed99c70ad692538091db91125",
     "packages/daemon/src/server/http-request-target.ts#decodeUriSegment": "sha256:b37622771ea4e61d1a9820169dbdc5809b5c38889bfad79277d7b22f3c3f1ef1",
     "packages/daemon/src/server/request-diagnostics-http.ts#REQUEST_DIAGNOSTICS_CONTENT_TYPE": "sha256:16bbd9ae7eaeaaa8c8cbd6e65c4ce786a6c5230c5351288228bbf1a6f11bdcdc",
     "packages/daemon/src/server/request-diagnostics-http.ts#RequestDiagnosticsHttpAuthorizer": "sha256:24b0fa6b1d965e5cf6503a4665148dc6360c56bf5a0ae710eeaa76a73a62c52a",
-    "packages/daemon/src/server/request-diagnostics-http.ts#RequestDiagnosticsHttpOptions": "sha256:cd2c0dda77d2bc434857aea07206a5491ce5f0b82cb86628569f607d6c2cebcf",
-    "packages/daemon/src/server/request-diagnostics-http.ts#handleRequestDiagnostics": "sha256:08bac2c80b78af4da35d18ee79b662003b6b3d3853717d48fd4c8ca8dfc46cab",
+    "packages/daemon/src/server/request-diagnostics-http.ts#RequestDiagnosticsHttpOptions": "sha256:58fc1eb61b082b64eb9714ae76ef6f3ff44102a72736db52ce0b9214dca7f509",
+    "packages/daemon/src/server/request-diagnostics-http.ts#handleRequestDiagnostics": "sha256:9363501249a8ff6cafb6d769908de6f33d6f4bd8636adb569b162a0717b58635",
     "packages/daemon/src/server/request-diagnostics-http.ts#resolveRequestDiagnosticsHttpRoute": "sha256:4ff07623b27a6f7461e1addb87aabd149904da63f7462149ae4114d14336cde0",
     "packages/daemon-contracts/src/request-progress-protocol.ts#DaemonProgressEnvelope": "sha256:16162d01cfc43fc6a0198dbba3358981c1a278a70f7494ebe70d051f517cfb22",
     "packages/daemon-contracts/src/request-progress-protocol.ts#DaemonResponseEnvelope": "sha256:202ae64836af890549a1d95963903f9a506294b80bd0862c1b708e72d7f286d0",
@@ -125,10 +127,10 @@
     "packages/daemon/src/server/http/http-authorization.ts#readHeaderValue": "sha256:0ec16993e5d9b460ba02deb4a43bbc4c248f9697eaed9aa64003eec7d5dce6bf",
     "packages/daemon/src/server/http/http-authorization.ts#resolveToken": "sha256:3abcb019e1325317618045b7138e41845990af10953dd937571997cd6ec35981",
     "packages/daemon/src/server/http/http-rpc-envelope.ts#sendJson": "sha256:a1de00da3f1db8c98e69a85dfe2e11b626a4d2ce472840e3b8f519aa8a207a8f",
-    "packages/daemon/src/server/http/http-rpc-methods.ts#toDaemonRequest": "sha256:d6afa5f8f1219e519e72bbd6fddd7de7763818f1ed7ae2a1e2a12001bd66bd52",
-    "packages/daemon/src/server/http/http-rpc-methods.ts#toInstallFromSourceDaemonRequest": "sha256:071c53e7bd8e553cb9df820961294ed4d1e2e385053485364d895cb1777e9429",
-    "packages/daemon/src/server/http/http-rpc-methods.ts#toLeaseDaemonRequest": "sha256:e017795c86534feb8a7e6e53ffbd614db893aad20c5406b2bc53c771ee646948",
-    "packages/daemon/src/server/http/http-rpc-methods.ts#toReleaseMaterializedPathsDaemonRequest": "sha256:708736ca03d6a3fc449bb408382dbd509e490de1f84ecc8771fd77d4adda0154",
+    "packages/daemon/src/server/http/http-rpc-methods.ts#toDaemonRequest": "sha256:14743424656a7a4097eb184d2be2c6272d0b1ff645591e4f4f9430d030789013",
+    "packages/daemon/src/server/http/http-rpc-methods.ts#toInstallFromSourceDaemonRequest": "sha256:5110ccd2e370ec4f85b64a692cbeaf6ecab44b745e31d2c11e7559aab45d5238",
+    "packages/daemon/src/server/http/http-rpc-methods.ts#toLeaseDaemonRequest": "sha256:a7bcfa4e8e09378b71dbcffc0566ea6ca82eeeb309e910182f4797cd626736e2",
+    "packages/daemon/src/server/http/http-rpc-methods.ts#toReleaseMaterializedPathsDaemonRequest": "sha256:d1b91e9abe8d1527c5dfbc855b0b31eee61766020a940acfe2310e7d3eb69e9d",
     "packages/daemon/src/server/http/http-rpc-envelope.ts#writeProgressEnvelope": "sha256:7be778b3902c72d7aa6282c16dc7106fdd64e99c0b5daf9f413ff5dd3fb044f1",
     "packages/daemon/src/server/http/http-rpc-envelope.ts#writeRpcResponseEnvelope": "sha256:7a8155e9fcbb53485489728250a85109b5dab0d96cdd4aa8b7e7eb87a4898ddb",
     "packages/daemon/src/core/session-tenant-scope.ts#TenantSessionNamespace": "sha256:a6613d22933caa053e479f05b7f016664f6be8d0afdbbf81e578ff497fc1b13d",
@@ -154,34 +156,37 @@
     "packages/daemon/src/server/upload-http.ts#sendUploadedArtifactResponse": "sha256:8a8873eb6437a32f7045c87a7b16226a48ff7fc4d61c5de459809e2558758768",
     "packages/remote/src/artifact-download.ts#RemoteArtifactDownload": "sha256:d3eeaf9a072123004d868a0261067456793a7121836d6f6b354fcd65aa0826bd",
     "packages/remote/src/artifact-download.ts#downloadRemoteArtifactFromUrl": "sha256:4772ec65900be31f0ac6fb889967a9f35a4a565f6bb87e72458e3ab6e54cc941",
-    "packages/remote/src/daemon-artifacts.ts#DaemonArtifactEndpoint": "sha256:45226717ac52c0af2a62f74e91549582d95f4a4abc49be87989e026291a88c82",
-    "packages/remote/src/daemon-artifacts.ts#DownloadRemoteArtifactParams": "sha256:bb02635a5576176a12b70c25a74a2443e0ae7344b0050dd07b153da9cbfe5ae6",
+    "packages/remote/src/daemon-artifacts.ts#DaemonArtifactEndpoint": "sha256:ad45f46b76540332bf71e28b58fc45a0267f9d1e67faecc17bd2b884073191df",
+    "packages/remote/src/daemon-artifacts.ts#RemoteDaemonArtifactEndpoint": "sha256:66a5f1c7faf5f170c61d36e11834ee7bba30d2ae915329e1f2b7ccc7834f2d79",
+    "packages/remote/src/daemon-artifacts.ts#DownloadRemoteArtifactParams": "sha256:c56b0b77a5aa7744f6203599d4a60fc8dd23d63f831c8d5ac550fd83cf167e5e",
     "packages/remote/src/daemon-artifacts.ts#buildDaemonArtifactUrl": "sha256:06dcde057809b507f70f7bb5cdef9bde6515be84b67e45865cf19e70b8636208",
     "packages/remote/src/daemon-artifacts.ts#downloadRemoteArtifact": "sha256:3f3b6c01601c54ab2c76c8cb0946de623da4d24ba32254c75ae8a3993f66adcf",
     "packages/remote/src/daemon-artifacts.ts#isRemoteDaemon": "sha256:0f6a714c5f60ce4e8548d811b516d8b6241eca9f7e5414733732da395b8a00e7",
-    "packages/remote/src/daemon-artifacts.ts#materializeRemoteArtifacts": "sha256:6d9aba219e6fafbdbcef76d30ed99fbb4f61dcc525242a0a76c3dc1bdacd24e2",
-    "packages/remote/src/daemon-artifacts.ts#resolveMaterializedArtifactPath": "sha256:06dc215c06a9d2ea5a3821faf31b297a2e2f63928672c08c637b132beee726be",
+    "packages/remote/src/daemon-artifacts.ts#materializeRemoteArtifacts": "sha256:ec5fba6dc0c74701c058bd72f3797b907574b51d73816cfa686985e0bf3bc794",
+    "packages/remote/src/daemon-artifacts.ts#resolveMaterializedArtifactPath": "sha256:19bb1646a1e2044844f4ec632a4218d7924955e6907437a3bd0824781bffb6e6",
     "packages/remote/src/daemon-artifacts.ts#resolveOrdinaryArtifactFallbackPath": "sha256:e8b1cb5243194e1d4fc7e376979ca5aae3aaf55cfdd33102e1410b2033fb3a4f",
+    "packages/remote/src/remote-request-diagnostics.ts#DiagnosticsHandoff": "sha256:53cf957caab9bf59c7743373aa544e2e0904dc49db7d1ca84b03fe6be19f35ce",
     "packages/remote/src/remote-request-diagnostics.ts#RemoteDaemonErrorPayload": "sha256:8fbcbcdf4bae7b66a08e465a72593794f36364759f18f1a814cd39dfdb76f309",
     "packages/remote/src/remote-request-diagnostics.ts#RemoteDiagnosticsEndpoint": "sha256:c1d5fe2fe90c425502cf8b7c87d6606374d6af65b4e9faf942a416f683930bdc",
     "packages/remote/src/remote-request-diagnostics.ts#buildRemoteRequestDiagnosticsUrl": "sha256:30a1a9bf0df24d3564a616699916a3bb4360c2b4d21c4ad0562fb0c1e738d0a9",
-    "packages/remote/src/remote-request-diagnostics.ts#fetchRemoteRequestDiagnostics": "sha256:6f68c317e4c0fe5de008ec1fe5e7e030a9d298ad4a7dfd561db933d22e12ae9e",
-    "packages/remote/src/remote-request-diagnostics.ts#localizeRemoteDaemonError": "sha256:35cfa186ad64663ae4dbb4e102d49238532cd7e3b75e8337edcc3d1fd77f92d5",
+    "packages/remote/src/remote-request-diagnostics.ts#fetchRemoteRequestDiagnostics": "sha256:d3135992646992fc7e5644c72731062fa44ee82187ad703f875f1aa358616b3f",
+    "packages/remote/src/remote-request-diagnostics.ts#localizeRemoteDaemonError": "sha256:2c41ead5811875c1bebb644cf2b4e7613dcaee03b3f4d97a2dca3678a65fa384",
     "packages/remote/src/upload-client-artifact.ts#PreparedUploadArtifact": "sha256:5c40027d47feda3c946e836372b9f08ad866ab1612708b0d506551545f931ea4",
     "packages/remote/src/upload-client.ts#ARTIFACT_HASH_ALGORITHM": "sha256:328c135ea5f9d89fd2c142b440d5402a61d19f9044bf0504dfc2c525e58c1909",
     "packages/remote/src/upload-client.ts#UploadPreflightResponse": "sha256:196a1d9ef41a1aec192589fa7ccb30cf71d971a005349d5d73eed42e6ab21327",
     "packages/remote/src/upload-client.ts#UploadPreflightResult": "sha256:bd8fc6d617c0630325455fd64d0fe319daaced198ee6745e4673a8ace3df460d",
     "packages/remote/src/upload-client.ts#UploadResponse": "sha256:499e01466b5e0e03413f8d3f1986f5af6bc120704c50a3747d84de422b3f0314",
-    "packages/remote/src/upload-client.ts#finalizeDirectUpload": "sha256:ca3fa667ab2a60fb8af095bddeacb4875dcd2d12db783585a0fb045db35da212",
+    "packages/remote/src/upload-client.ts#finalizeDirectUpload": "sha256:b26241013b8c04d5632266a0ed357036ba30ffd087f2f6dda83bc43408e00b67",
     "packages/remote/src/upload-client.ts#isStringRecord": "sha256:b6d6b571b90baf0976d9c347c4a45a4363a4df5ad184ea1087cb3b9febd4b624",
     "packages/remote/src/upload-client.ts#parseUploadPreflightResult": "sha256:7ce3f43b45c03df8b7f2690432beedc7a537c1bba540961716862f8a632d5623",
-    "packages/remote/src/upload-client.ts#requestUploadControl": "sha256:5689da0c0cd18d0293e5bb05ddc0d8a07d1bca9ab1d94f8ca185b03bc5b8d758",
-    "packages/remote/src/upload-client.ts#requestUploadPreflight": "sha256:3080e4ac4e0d6f46345a3588a88c81152ac74628dd6c03328161188d383a97ff",
+    "packages/remote/src/upload-client.ts#requestUploadControl": "sha256:b7634060cfe7cb9f4f2e1aba6b2e4adc43c3ad30a310f2ddd3276ffb1ec0d992",
+    "packages/remote/src/upload-client.ts#requestUploadPreflight": "sha256:711e92da1332dd30ac75c56f4262cf589d49346be4de77bfbf5636b7438972a9",
     "packages/remote/src/upload-client.ts#shouldRetryDirectUpload": "sha256:29059f076ff7f2b9540ad15408be48792b2d63a601ef2b9fb2d54f5576d49bbd",
-    "packages/remote/src/upload-client.ts#tryDirectUploadWithResume": "sha256:405c614f566f1385ac8ef7eebdc064fe93914241aefd46ca5b855f889c4eca83",
-    "packages/remote/src/upload-client.ts#uploadDirectArtifact": "sha256:93a36a9d3dea88064569517f3cdc34f27b33df6bf5f0c0ecc9efc29b47f24b77",
-    "packages/remote/src/upload-client.ts#uploadLegacyArtifact": "sha256:1546c696134b47bfaaaffcf95deb176cccdce243818b658ae0494dafb57fafb6",
+    "packages/remote/src/upload-client.ts#tryDirectUploadWithResume": "sha256:183985dfe912398741bb9443e4a2fd74c7cfd044fb0daf00793e720a79781495",
+    "packages/remote/src/upload-client.ts#uploadDirectArtifact": "sha256:a01f1e725dcb2ded04bc2673f2ef3fe80e9433d88f29d5c779357e6476b3c1fd",
+    "packages/remote/src/upload-client.ts#uploadLegacyArtifact": "sha256:dc43d41475f612f5f8a027ac5d27d3729d6ab4291df600052b4c74885fac6242",
     "packages/remote/src/upload-stream.ts#MAX_UPLOAD_REDIRECTS": "sha256:12ff46dfe33a1dce95bdb79c90c17a3ba4f3919e7dc4b3a1b04590fff430f79f",
+    "packages/remote/src/upload-stream.ts#UploadHandoff": "sha256:1e1a07668b0491ceffd178090b493e65dcee74c66cf7e434710861f2148db009",
     "packages/remote/src/upload-stream.ts#UploadStreamResponse": "sha256:724e284c2a6bd7b4b3a49b1d8c61c8923d6cc24777c3d76224a69d190e56adce",
     "packages/remote/src/upload-stream.ts#buildUploadRequestHeaders": "sha256:827576b13a9f3e6cea445119a6a29b2ac5eaa23b66436cf810b2d09765c82a4c",
     "packages/remote/src/upload-stream.ts#firstHeaderValue": "sha256:f6dba645814124f2ea2267e64a5d27c3bcff6dfc00ed692946180fc20e3d41de",
@@ -189,8 +194,8 @@
     "packages/remote/src/upload-stream.ts#isUploadResumeStatus": "sha256:9f730ccd1c3401c326f8df67d1fd8243fef757357a38a1f53736df2b90bd8fdc",
     "packages/remote/src/upload-stream.ts#parseNonNegativeIntegerHeader": "sha256:5cbe9c6994459d673d988a51407e65556e28175b187ce0a9d27cbb6331962834",
     "packages/remote/src/upload-stream.ts#parseUploadResumeOffset": "sha256:297184ea22a6dc1cda9aee17034122ae0ea2f43d0355647f6fcf02f3f4b5ca0e",
-    "packages/remote/src/upload-stream.ts#streamFileToHttpRequest": "sha256:c2b5e1369c8b1c9420036e23163d21e43fa2ac8b889c6a8f028cc6095055a16f",
-    "packages/remote/src/upload-stream.ts#streamFileToHttpRequestAttempt": "sha256:53ea451d23e3c260177368080b8989715f915f85a2c7d907bcc59c72248c8db8",
+    "packages/remote/src/upload-stream.ts#streamFileToHttpRequest": "sha256:859c44ab701735102349a65413c63e4f2fa309eed9eb46dc77df8ae36f22042d",
+    "packages/remote/src/upload-stream.ts#streamFileToHttpRequestAttempt": "sha256:b9ef348f347a06c61ba2c24966afad59489a7a3e60f78809225791a2eac13dac",
     "packages/contracts/src/daemon-http.ts#DAEMON_HTTP_INSTANCE_HEADER": "sha256:d2bb3f4846470188a0fc1724271da0f0bcbdf2337bd6bf331508142cadcb65d8",
     "packages/contracts/src/daemon-http.ts#DAEMON_HTTP_UPSTREAM_INSTANCE_HEADER": "sha256:4564c2ce437d30d7a823e3326f4375c0750ba8d42bec22b4d02e8eb7f7db2973",
     "packages/contracts/src/daemon-http.ts#DAEMON_HTTP_INSTANCE_MISMATCH_HEADER": "sha256:a197edaf7f9fa94a6aab269856aa852da3204cc586f5fd23198689eb11908b61",
@@ -216,7 +221,7 @@
     "packages/contracts/src/daemon-http.ts#CheckedRpcProtocolRefusal": "sha256:75b71253734f2a7e1bc34c42d4c9caca0c2eb25d809e5efb2ae0df58ae694202",
     "packages/daemon/src/server/http/http-checked-rpc.ts#readCheckedRpcProtocolRefusal": "sha256:4c8924d8480a6af3acec96883d53636e33a199649bdd8ff63087dcf2ebaf4d29",
     "packages/daemon/src/server/http/http-checked-rpc.ts#sendCheckedRpcProtocolRefusal": "sha256:0538d0374405a082b3c79b4225124ecbfab49dd0f53f44e401c155834c5518a5",
-    "packages/daemon/src/server/http/http-server.ts#DAEMON_HTTP_CAPABILITIES": "sha256:b24be7d0c0b4d9c1703b3065fc8d38c33e05afbad1829aff54e28218c2faebca",
+    "packages/daemon/src/server/http/http-server.ts#DAEMON_HTTP_CAPABILITIES": "sha256:6dd5de170e0bceabfb1caa07940fd7b0475cc9556bb7d2217610c489a2db9617",
     "packages/proxy/src/daemon-proxy.ts#isRpcRoute": "sha256:1bf3b68f6bc855bd87ee7c0bbdef467c3c76232238885ae6c67bcf245ce9b846",
     "packages/proxy/src/checked-rpc-admission.ts#refuseCheckedRpcProtocol": "sha256:dd63d879bf97d386889f1c4603b5722b9ad018a7f3415bcf72e44e3e8fefec48",
     "packages/proxy/src/daemon-proxy.ts#refuseStaleProxyInstance": "sha256:5c39c2b5a1b4bc897a2b01ac47c6856af47e787e8cc5798657f0ae24fd1c78e0",
@@ -227,7 +232,7 @@
     "packages/daemon-client/src/daemon-client-transport.ts#isRemoteInstanceMismatchResponse": "sha256:7670f48fe0fc7344f8a000cd303e49788ec7ea9d1c729bcdc2af73ff02dae04d",
     "packages/daemon-client/src/daemon-client-transport.ts#isRemoteInstanceMismatch": "sha256:cde489fb7e510e236b3833195550939212cfb7871f8c7c3cf3ff4fcdeee599e2",
     "packages/contracts/src/lease-scope.ts#buildDaemonRpcRequest": "sha256:b3d03bb08f8f332b04dea6d2ea30abca2faf83a10f11cb874df2344b3f54c2b6",
-    "packages/contracts/src/lease-scope.ts#buildLeaseRpcParams": "sha256:365490a0fe1833d7ce8b0d3f5425462608a85119b12c1a2c4f16bb83b5d28e06",
+    "packages/contracts/src/lease-scope.ts#buildLeaseRpcParams": "sha256:25b138457410480048ee3899ce758cdd80bd7a4d11dc6e025f1365e7e8729116",
     "packages/contracts/src/lease-scope.ts#isLeaseRpcCommand": "sha256:955dc1b73462d40593e5728dbcbaeec1307944b08262a22627e84cc5dc507e8f",
     "packages/contracts/src/lease-scope.ts#leaseRpcMethodForCommand": "sha256:3613555c6002c23ab5bec4b98bc1b4d6947014b52fa100176177f955cf762881",
     "packages/contracts/src/daemon-wire-request.ts#DaemonWireRequestMeta": "sha256:369be6aca9cfe20d221b40f5f6ab287ff11e148cc3f7e04fbbfa78be5df31e52",
@@ -239,24 +244,24 @@
     "packages/proxy/src/daemon-proxy.ts#rewriteUploadDirectUrl": "sha256:b121db3ffb5a520b4b31810a2e28ff01c1a15d959514c9fbe2a61cd960d2af93",
     "packages/proxy/src/daemon-proxy.ts#rewriteUploadPreflightResponse": "sha256:332820b6f10e079632330c2c4996c4faa6f339e921f12f287bd83c9296df5ccd",
     "packages/proxy/src/daemon-proxy.ts#rewrittenUploadPreflightResponse": "sha256:21d633d947cd72f5008bcc886a8f3ecd4f778b594d0654b8d0741db8594003db",
-    "packages/daemon-contracts/src/daemon-resolution.ts#DAEMON_CAPABILITIES": "sha256:0b24106ff99b18b170451bb49affd3026f9a48e952cd966c918f5c840b6039ea",
+    "packages/daemon-contracts/src/daemon-resolution.ts#DAEMON_CAPABILITIES": "sha256:d9c69493b573db9dd75e9c49b32e0fd1c67cc64d72525b5b76b97e28a9e23c71",
     "packages/daemon-contracts/src/daemon-resolution.ts#DaemonCapability": "sha256:2a5acf280a72e3d54c5ad7b52aece3ced37a30e4e721ef106a98e3bbd18ddbc3",
     "packages/daemon-contracts/src/daemon-resolution.ts#readDaemonCapabilities": "sha256:e410d36be74d307f7e5d8ddae63af5aae77f8eef77951ce9eeb7724f2fefae88",
-    "packages/remote/src/daemon-artifacts.ts#downloadResponseArtifacts": "sha256:ba600575e06995bc903c107477b23f7853e920751452a50a9734fab6677326bf",
-    "packages/remote/src/daemon-artifacts.ts#downloadOneArtifact": "sha256:dd8726c99d2e5a4c63ad5f66392732d0116496af50251d7d03007d605b29012d",
+    "packages/remote/src/daemon-artifacts.ts#downloadResponseArtifacts": "sha256:5259010d194d123cb1a9f0eee38bbaef12337613c80b531c5f554953b8c1ada1",
+    "packages/remote/src/daemon-artifacts.ts#downloadOneArtifact": "sha256:6e8daf83c809a30f95594ab77f0e5e02fe30f0000d73d0c6d6ac39b225320e7c",
     "packages/remote/src/daemon-artifacts.ts#DroppedArtifact": "sha256:c340f0a9a4b99d0664f8c32ac78b3a054c95e7f171cf3531331f7cdc143e0cfb",
     "packages/remote/src/session-script-destination.ts#SessionScriptDelivery": "sha256:741fafbb8e2b43e2e967b2f4206f1d60017a636f63e3cde68b6258fd4efefa18",
-    "packages/remote/src/script-version-publisher.ts#publishScriptVersion": "sha256:b37b9391d20f535ca9c0858f92ed37943297c7acbf1fb10f8cad5cd5b53423eb",
+    "packages/remote/src/script-version-publisher.ts#publishScriptVersion": "sha256:c5fd24804377237c8da43a5e17e5469496e7ac76f01a3a6099859e815a6c9c04",
     "packages/remote/src/script-version-publisher.ts#PublishOutcome": "sha256:a4ae6fc3298d3c560719591372edddbfa83ce749f4cf3f3e2ed1d8369313bd2d",
     "packages/remote/src/session-script-destination.ts#sendRemoteScriptOpen": "sha256:7cdb0d65cdc72e12c88a05a837f20097fa76034fd00e82fa4a10da78be4fb7f4",
     "packages/remote/src/session-script-destination.ts#RemoteEndpoint": "sha256:2fbcaa03bc0675fef8d19fd0a163d5d01a2162031745a41ff5c1db8a982cc2b6",
     "packages/daemon/src/server/upload-http.ts#authorizeUpload": "sha256:69ee5039c7eadbe0f96cdf57bcd947b16cdc815671ba4c966ace93ad353cc740",
-    "packages/remote/src/daemon-artifacts.ts#FetchRemoteArtifactParams": "sha256:f90ae571961d6147a09973791178d369dfb8550990a1e0ebf120e97336540824",
+    "packages/remote/src/daemon-artifacts.ts#FetchRemoteArtifactParams": "sha256:dc5f36ded3e34bc45b4dc806b4e953767dfe705c122ec03f7e794b3053d78852",
     "packages/remote/src/daemon-artifacts.ts#fetchRemoteArtifact": "sha256:871f675d744dfa2bbf50237ac14b7f8957f973b126b774f4011da65573c8548f",
-    "packages/remote/src/artifact-download.ts#RemoteArtifactRequest": "sha256:6cce66499f34bb18139917df592e554395936964025089024d6c6f67e4fa4b98",
+    "packages/remote/src/artifact-download.ts#RemoteArtifactRequest": "sha256:8e4ef9a2751e5ce2bd4ec8c9ade2f3616933386f1d284dcba38f96bfb4a005dc",
     "packages/remote/src/artifact-download.ts#RemoteArtifactFetch": "sha256:e83939ec48a66917df9ec84becf53b6ca3c8115cfdada10731046381ac9e32c1",
     "packages/remote/src/artifact-download.ts#fetchRemoteArtifactFromUrl": "sha256:de6e71abdc758f760beffba0dc260473f88a8c60b13540b9c14d39f1a3d5e3a1",
-    "packages/remote/src/artifact-download.ts#requestRemoteArtifact": "sha256:cafb5fd5838819719b2fac62c5e108276dd800a58b4614462d138cf1ed2f7d6e",
+    "packages/remote/src/artifact-download.ts#requestRemoteArtifact": "sha256:bbf81a8b1e030f92cc9578039eebfc3ba2be5642997b4b305f717b67781675c3",
     "packages/daemon-client/src/daemon-client-checked-rpc.ts#isCheckedRpcOutcomeResponse": "sha256:75fb9f3444a3f8f4a762811ba7cbe02d92a39ed4e55483ea0cf7f029e5720a3e",
     "packages/daemon-client/src/daemon-client-checked-rpc.ts#CheckedRpcOutcome": "sha256:8aa7e58307417460bb54938f6bbbd340254e14ffbbaf2093272996909592f7be",
     "packages/daemon-client/src/daemon-client-checked-rpc.ts#ReadHealthLink": "sha256:86a9e6f1ebdaecca3ddaa16081c221321c01c684b70197961ecd71a3f54a464f",
@@ -268,13 +273,34 @@
     "packages/kernel/src/contracts.ts#COORDINATE_UNITS": "sha256:b1321d7e074af4e2774cc9667e013462beb2de636168c85fd1ec58128e1bb82f",
     "packages/kernel/src/contracts.ts#CoordinateUnit": "sha256:f4d20c9b4bbe0822e59d47f79678de7c75ffbcf8457c0bc2025f9da3d11faad8",
     "packages/kernel/src/contracts.ts#ResponseCoordinates": "sha256:9fb9e4defb36120b2d8d3ce658be2aeba9980ef541fe72c03744d7eefd172e1d",
-    "packages/kernel/src/contracts.ts#readResponseCoordinates": "sha256:7ec3ce8ce888c5ab832628b49c31a6b714e0052312d2a27480ddad558acb88c2"
+    "packages/kernel/src/contracts.ts#readResponseCoordinates": "sha256:7ec3ce8ce888c5ab832628b49c31a6b714e0052312d2a27480ddad558acb88c2",
+    "packages/daemon/src/core/request-session-intake.ts#resolveRequestSessionAtIntake": "sha256:d620b6ee56a8c2f74d2c161016fa19974cbc833e3b87fa522411e35b381d9bc9"
   },
   "compatibleChanges": [
     {
+      "declaration": "packages/daemon/src/server/http/http-server.ts#DAEMON_HTTP_CAPABILITIES",
+      "digest": "sha256:6dd5de170e0bceabfb1caa07940fd7b0475cc9556bb7d2217610c489a2db9617",
+      "rationale": "The health capability list advertises both session-lease-id and android-dp-coordinates. Clients ignore unknown names and treat absent capabilities as unsupported. The response shape and the lease refusal envelope remain compatible."
+    },
+    {
+      "declaration": "packages/contracts/src/replay.ts#ReplaySuiteRecordingArtifact",
+      "digest": "sha256:763f721f6f741cd7ed4ff9c5d7f823e52e57f360c1a3b730af5c82294dfe0952",
+      "rationale": "The optional suite recording list adds a filename and can omit the client-local archive path when no destination was supplied. Released peers ignore the list and still receive the same test-artifacts archive."
+    },
+    {
+      "declaration": "packages/contracts/src/replay.ts#ReplaySuiteRecordingArtifacts",
+      "digest": "sha256:de96749dcbc8b027b0dc1941244f7586ba368073ebcb275bc6e9c81465cf584a",
+      "rationale": "Adds an optional suite result member describing a recording that finished in an attempt or its cleanup. A released client ignores the new member and still downloads the original test-artifacts archive. A released daemon omits the member, which stays optional."
+    },
+    {
+      "declaration": "packages/remote/src/remote-request-diagnostics.ts#localizeRemoteDaemonError",
+      "digest": "sha256:2c41ead5811875c1bebb644cf2b4e7613dcaee03b3f4d97a2dca3678a65fa384",
+      "rationale": "The client admits the diagnostics GET at send time, then receives and writes its body after release. The HTTP request and error framing are unchanged."
+    },
+    {
       "declaration": "packages/kernel/src/contracts.ts#DaemonRequestMeta",
-      "digest": "sha256:6606964fc548906460d800b7265f2f5bbfff56306fc6805c5b40ff0e08ca9fac",
-      "rationale": "Adds the optional developerDir field: a local client's DEVELOPER_DIR, overlaid on the env of commands the daemon spawns for that request. A released daemon ignores the unknown meta key and keeps its own environment, exactly as before; a released client never sends it, so the new daemon inherits its own environment for that request. The remote HTTP surface strips it. Also adds the optional leaseRetainOnClose field, sent only on lease_allocate when the caller opts in: a released daemon ignores the unknown meta key and releases the lease on session close as before, and a released client never sends it. Adds the optional providerCredentialFingerprint field: a digest of the local caller's provider credential variables, which the daemon compares with its own on lease_allocate. A released daemon ignores the unknown meta key and allocates as before; a released client never sends it, so the new daemon skips the comparison. The client sends it only to a local daemon, and the remote HTTP surface strips it. #4511 adds the optional scriptPublicationId string, which a new client sends only on a remote open --save-script to a daemon that reports the script-artifacts capability. Any other request keeps its previous meta. Adds the optional coordinateUnit field ('native' | 'dp'). A released daemon ignores the unknown meta key and answers in native units with no coordinates label, and a new client sends it only after the daemon's /health reports android-dp-coordinates, refusing the call before the send with dp_coordinates_unsupported otherwise; a released client never sends it. Adds the optional coordinateDensity number. The daemon reads it only on a coordinateUnit dp request, which a new client sends only to a daemon that reports android-dp-coordinates; a released daemon ignores the unknown meta key, and a released client never sends it."
+      "digest": "sha256:2db2fc9d0285f4256f6f1063e7e09a89f2815773852d3d35b8cbaebca68a2c81",
+      "rationale": "Adds the optional developerDir field: a local client's DEVELOPER_DIR, overlaid on the env of commands the daemon spawns for that request. A released daemon ignores the unknown meta key and keeps its own environment, exactly as before; a released client never sends it, so the new daemon inherits its own environment for that request. The remote HTTP surface strips it. Also adds the optional leaseRetainOnClose field, sent only on lease_allocate when the caller opts in: a released daemon ignores the unknown meta key and releases the lease on session close as before, and a released client never sends it. Adds the optional providerCredentialFingerprint field: a digest of the local caller's provider credential variables, which the daemon compares with its own on lease_allocate. A released daemon ignores the unknown meta key and allocates as before; a released client never sends it, so the new daemon skips the comparison. The client sends it only to a local daemon, and the remote HTTP surface strips it. #4511 adds the optional scriptPublicationId string, which a new client sends only on a remote open --save-script to a daemon that reports the script-artifacts capability. Any other request keeps its previous meta. Adds the optional coordinateUnit field ('native' | 'dp'). A released daemon ignores the unknown meta key and answers in native units with no coordinates label, and a new client sends it only after the daemon's /health reports android-dp-coordinates, refusing the call before the send with dp_coordinates_unsupported otherwise; a released client never sends it. Adds the optional coordinateDensity number. The daemon reads it only on a coordinateUnit dp request, which a new client sends only to a daemon that reports android-dp-coordinates; a released daemon ignores the unknown meta key, and a released client never sends it. Adds the optional macOsAppBackend string: a local client's AGENT_DEVICE_MACOS_APP_BACKEND, which the daemon compares with its own only when the request reaches a macOS device. A released daemon ignores the unknown meta key and runs its own backend as before; a released client never sends it, so the new daemon skips the comparison. The client sends it only to a local daemon, and the remote HTTP surface strips it."
     },
     {
       "declaration": "packages/kernel/src/contracts.ts#DaemonArtifactKnownType",
@@ -293,8 +319,8 @@
     },
     {
       "declaration": "packages/daemon/src/server/http/http-rpc-methods.ts#toLeaseDaemonRequest",
-      "digest": "sha256:e017795c86534feb8a7e6e53ffbd614db893aad20c5406b2bc53c771ee646948",
-      "rationale": "#2110 read the optional providerApp lease-allocation parameter into the existing flags bag; #2494 reads the full provider-allocation flag set into that same bag through the shared readLeaseAllocateProviderFlags projection, so the reconstructed req.flags handed to prepareSession match what the line transport forwards for free. Released protocol-2 clients omit these and follow the unchanged allocation path; no existing field is required or reinterpreted. The optional retainOnClose boolean parameter is read into meta.leaseRetainOnClose; a released daemon ignores it and keeps releasing on session close. Reads the optional providerCredentialFingerprint lease-allocation parameter into request meta, so a local caller over HTTP gets the same credential check as over the socket. A daemon with an auth hook treats every HTTP caller as remote and strips it, as it does developerDir. Released protocol-2 clients omit it and follow the unchanged allocation path; no existing field is required or reinterpreted. Reads or forwards the optional devicePin allocation parameter. Released clients omit it; older daemons ignore it. Existing fields keep their meanings under ADR 0006. Validates the optional devicePin metadata through the shared parser before dispatch. Existing valid pins and requests that omit a pin keep their request projection. Malformed pin objects now fail clearly with the existing INVALID_ARGS envelope and invalid_device_pin reason instead of a later TypeError. This repairs validation of an unreleased optional field; routes, authentication, framing, and existing fields are unchanged under ADR 0006."
+      "digest": "sha256:a7bcfa4e8e09378b71dbcffc0566ea6ca82eeeb309e910182f4797cd626736e2",
+      "rationale": "#2110 read the optional providerApp lease-allocation parameter into the existing flags bag; #2494 reads the full provider-allocation flag set into that same bag through the shared readLeaseAllocateProviderFlags projection, so the reconstructed req.flags handed to prepareSession match what the line transport forwards for free. Released protocol-2 clients omit these and follow the unchanged allocation path; no existing field is required or reinterpreted. The optional retainOnClose boolean parameter is read into meta.leaseRetainOnClose; a released daemon ignores it and keeps releasing on session close. Reads the optional providerCredentialFingerprint lease-allocation parameter into request meta, so a local caller over HTTP gets the same credential check as over the socket. A daemon with an auth hook treats every HTTP caller as remote and strips it, as it does developerDir. Released protocol-2 clients omit it and follow the unchanged allocation path; no existing field is required or reinterpreted. Reads or forwards the optional devicePin allocation parameter. Released clients omit it; older daemons ignore it. Existing fields keep their meanings under ADR 0006. Validates the optional devicePin metadata through the shared parser before dispatch. Existing valid pins and requests that omit a pin keep their request projection. Malformed pin objects now fail clearly with the existing INVALID_ARGS envelope and invalid_device_pin reason instead of a later TypeError. This repairs validation of an unreleased optional field; routes, authentication, framing, and existing fields are unchanged under ADR 0006. #4171 records a request that names no session in daemon-only request state: a missing or blank session, or meta.sessionExplicit false with no named flag. A missing name becomes default, a blank one keeps its literal as released daemons did, and the literal default from a client stays. Lease params gain an optional sessionExplicit, which a released daemon ignores. A released client that names no session on a provider lease through the command method now gets a normal INVALID_ARGS error with reason REMOTE_SESSION_REQUIRED, and no peer misreads a payload. Lease RPC projection now records additional and conflicting lease labels in daemon-only request state so hosted admission can refuse mismatches. Backend remains the canonical lease RPC field. The leaseBackend alias is accepted on its own. If both are supplied, backend selects the label and leaseBackend remains a displaced claim. Hosted admission checks both and refuses conflicts. Peers that send only one spelling keep the same projection."
     },
     {
       "declaration": "packages/kernel/src/errors.ts#DaemonError",
@@ -318,13 +344,13 @@
     },
     {
       "declaration": "packages/daemon/src/server/downloadable-artifact-http.ts#handleArtifactDownload",
-      "digest": "sha256:9f72097ae602ee8040c7a42104d682e4ea6b4c5999aa653a72b3cf47d4f5b81d",
-      "rationale": "Implementation-only daemon changes under ADR 0006: #3753 passes the runtime host environment into archiving; #4165 uses a bounded, abortable Node pipeline and validates the declared byte length, with idempotent reader release after completion or failed setup. The handler waits for file readiness before setting headers and starting the pipeline, so open errors use the existing JSON error response. Setup errors clear artifact-only headers first. Successful status codes, headers and artifact bytes retain their existing contracts. Failed or incomplete streaming reads close the HTTP transfer instead of hanging; released clients already treat an interrupted download as failure. Routes, authorization and error JSON shapes are unchanged, so no peer must parse a new payload or send a new field. Implementation-only follow-up to #4165 under ADR 0006: response close cancels artifact preparation and streaming through an internal AbortSignal. Shared builds continue for other downloads. The existing streamed failure helper now owns the same pre-header JSON error and post-header connection destruction. Successful status, headers, bytes, routes and authorization retain their existing contracts; disconnected clients receive no new payload. A response that has finished writing is not cancelled by its normal close event, so successful pipeline completion keeps its existing success semantics. Caller cancellation is normalized to the existing request_canceled error instead of forwarding caller-supplied reasons. Artifact expiry and download deadlines keep their existing reasons. The shared HTTP disconnect helper preserves typed cancellation on aborted requests and unfinished response closes. Directory preparation counts inventory and download callers together, so one disconnected download cannot abort an inventory caller's build; successful response fields and authorization stay unchanged. The size-mismatch failure reads artifact_size_mismatch from a ReasonTable row; the published reason value is unchanged."
+      "digest": "sha256:f136adef0cd5a43f3b059a5f5c273d1746ba99b28cc750f7c50376c2b9f68a58",
+      "rationale": "Implementation-only daemon changes under ADR 0006: #3753 passes the runtime host environment into archiving; #4165 uses a bounded, abortable Node pipeline and validates the declared byte length, with idempotent reader release after completion or failed setup. The handler waits for file readiness before setting headers and starting the pipeline, so open errors use the existing JSON error response. Setup errors clear artifact-only headers first. Successful status codes, headers and artifact bytes retain their existing contracts. Failed or incomplete streaming reads close the HTTP transfer instead of hanging; released clients already treat an interrupted download as failure. Routes, authorization and error JSON shapes are unchanged, so no peer must parse a new payload or send a new field. Implementation-only follow-up to #4165 under ADR 0006: response close cancels artifact preparation and streaming through an internal AbortSignal. Shared builds continue for other downloads. The existing streamed failure helper now owns the same pre-header JSON error and post-header connection destruction. Successful status, headers, bytes, routes and authorization retain their existing contracts; disconnected clients receive no new payload. A response that has finished writing is not cancelled by its normal close event, so successful pipeline completion keeps its existing success semantics. Caller cancellation is normalized to the existing request_canceled error instead of forwarding caller-supplied reasons. Artifact expiry and download deadlines keep their existing reasons. The shared HTTP disconnect helper preserves typed cancellation on aborted requests and unfinished response closes. Directory preparation counts inventory and download callers together, so one disconnected download cannot abort an inventory caller's build; successful response fields and authorization stay unchanged. #4912 reads the existing x-agent-device-lease-id request header. A download of an artifact that a lease produced needs that lease id, else it fails with the existing 401 REST error shape and reason LEASE_OUTPUT_MISMATCH. Released clients since 0.21.28 send the header from the request that produced the artifact. A caller that omits it fails clearly and misreads no payload. Unleased artifacts keep their tenant rule. The size-mismatch failure reads artifact_size_mismatch from its ReasonTable row, preserving the published reason value. #5463 builds content-disposition in a helper. A printable ASCII file name produces the same header bytes as before. Other names now send an ASCII `filename` fallback (each other character becomes `_`) followed by an RFC 6266 `filename*`; names above U+00FF or with control characters previously failed the download with an error. A peer that reads only `filename` sees `_` where it saw a raw Latin-1 character before. The header keeps its name and syntax, the proxy forwards it unchanged, and status, bytes, routes and authorization are unchanged."
     },
     {
       "declaration": "packages/daemon/src/server/downloadable-artifact-http.ts#handleArtifactInventory",
-      "digest": "sha256:651806eabbd78d51d4bb21dab0b8a28847fb6087941f73dee735c24d9c2a79fa",
-      "rationale": "#3753 threads the daemon runtime's host environment into the same archive spawn from the inventory route. The JSON body it writes and the error path are unchanged; no peer-visible field moves."
+      "digest": "sha256:38c9db160852bea71de8250e4c15f8d34b6fb3de2a5f59e69a91ae8885784c58",
+      "rationale": "#3753 threads the daemon runtime's host environment into the same archive spawn from the inventory route. The JSON body it writes and the error path are unchanged; no peer-visible field moves. #4912 reads the existing x-agent-device-lease-id request header. An artifact that a lease produced is listed only to a request that sends that lease id; other entries and the JSON body shape are unchanged. A caller that omits the header sees a shorter list and parses it as before."
     },
     {
       "declaration": "packages/kernel/src/errors.ts#normalizeError",
@@ -343,8 +369,8 @@
     },
     {
       "declaration": "packages/daemon-client/src/daemon-client-transport.ts#readRemoteDaemonHealth",
-      "digest": "sha256:bf9ca0ecb9dc00f18d0bf4acab30d544d680246b8cdacbc50f684db182b6f23b",
-      "rationale": "#2198 checks every link a command RPC crosses for protocol skew. #2650 caps a retry health probe at the request's remaining deadline. Health payload parsing and protocol mismatch refusal are unchanged; released peers still receive the same RPCs. #3178 threads the caller's optional AbortSignal through so a canceled call cuts a probe already in flight instead of waiting it out: the signal is client-local, never serialized, and the GET /health request and payload are unchanged. The mismatch refusal now names both versions and the side to upgrade in its message, with a new hint and a client-local upgradeSide detail; the comparison it makes, the /health request, and the refusal's code and existing detail fields are unchanged, and nothing new is serialized. It now flags the proxy link explicitly, carrying only the proxy's service, rather than inferring it from that name, so a proxy reporting an empty service is still named as a proxy; the comparison and the /health request are unchanged."
+      "digest": "sha256:bb280d375da51631f0e0240ff86d1e3c51f417a4c79acb62ae010f2c49c4b6f8",
+      "rationale": "#5191 surfaces the optional typed proxy credential refusal before capability and protocol checks. Existing health fields, the protocol comparison and the probe request are unchanged."
     },
     {
       "declaration": "packages/daemon/src/server/http/http-authorization.ts#authorizeAuxiliaryHttpRequest",
@@ -358,8 +384,8 @@
     },
     {
       "declaration": "packages/daemon/src/server/request-diagnostics-http.ts#handleRequestDiagnostics",
-      "digest": "sha256:08bac2c80b78af4da35d18ee79b662003b6b3d3853717d48fd4c8ca8dfc46cab",
-      "rationale": "Server-side cleanup only. The record read stream is now destroyed once the response finishes, errors or is abandoned, so a caller that hangs up no longer leaks the file descriptor. The response head, body bytes, status codes and JSON error shapes are unchanged, and no request or response field changes, so a released client parses every answer as before."
+      "digest": "sha256:9363501249a8ff6cafb6d769908de6f33d6f4bd8636adb569b162a0717b58635",
+      "rationale": "The handler separates records by the authorized lease namespace and closes its file stream on client disconnect. The diagnostics route, response framing, and error envelope stay the same. The SESSION_NOT_FOUND message names the tenant-public session instead of the scoped store key; code, hint and shape unchanged."
     },
     {
       "declaration": "packages/kernel/src/contracts.ts#LEASE_BACKENDS",
@@ -383,8 +409,8 @@
     },
     {
       "declaration": "packages/remote/src/upload-stream.ts#streamFileToHttpRequest",
-      "digest": "sha256:c2b5e1369c8b1c9420036e23163d21e43fa2ac8b889c6a8f028cc6095055a16f",
-      "rationale": "#4441 replaces the one 5-minute timer over a whole upload with the preparation aggregate that bounds it, and hands that aggregate's signal to the attempt. The request a peer parses is unchanged: same route, method, the headers buildUploadRequestHeaders produces, the piped payload and the 200/308 handling. A progressing upload may now consume the shared ten-minute aggregate instead of the former five-minute per-attempt ceiling. Connection, header and body-inactivity phase limits stop stalled work sooner; retries and resumes never restart the aggregate. A protocol-2 daemon or proxy parses the same requests, while client-side timeout and retry timing deliberately change. Its only callers run inside uploadArtifact's aggregate, so it no longer opens a second copy of that deadline: it requires the aggregate's signal and drops the timeout message and hint that the outer deadline always preempted."
+      "digest": "sha256:859c44ab701735102349a65413c63e4f2fa309eed9eb46dc77df8ae36f22042d",
+      "rationale": "#4441 replaces the one 5-minute timer over a whole upload with the preparation aggregate that bounds it, and hands that aggregate's signal to the attempt. The request a peer parses is unchanged: same route, method, the headers buildUploadRequestHeaders produces, the piped payload and the 200/308 handling. A progressing upload may now consume the shared ten-minute aggregate instead of the former five-minute per-attempt ceiling. Connection, header and body-inactivity phase limits stop stalled work sooner; retries and resumes never restart the aggregate. A protocol-2 daemon or proxy parses the same requests, while client-side timeout and retry timing deliberately change. Its only callers run inside uploadArtifact's aggregate, so it no longer opens a second copy of that deadline: it requires the aggregate's signal and drops the timeout message and hint that the outer deadline always preempted. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages."
     },
     {
       "declaration": "packages/contracts/src/daemon-http.ts#DaemonHealthPayload",
@@ -468,8 +494,8 @@
     },
     {
       "declaration": "packages/daemon-client/src/daemon-client-transport.ts#readDaemonHttpHealth",
-      "digest": "sha256:6ce1f9be1e6a977130d0875003ac22da2de5e90b514a3b22b30b9347e63d81c7",
-      "rationale": "The health-probe budget includes requester loading and response completion. The caller AbortSignal joins the probe timer only in-process; caller cancellation remains distinct from probe expiry. No signal, timedOut flag, request route, auth header or accepted health payload field changes on the wire, so released daemons and proxies parse and respond as before (ADR 0006)."
+      "digest": "sha256:3f410fd1f1e3c37d4860235e1aa0f951feb88f42d61c2363786c499a4e29ff5f",
+      "rationale": "#5191 optionally recognizes a typed proxy HTTP 400 for insecure upstream credentials. Health success and all released response shapes still use the same reader, and the GET is unchanged. The timeout evidence probe keeps its prior behavior."
     },
     {
       "declaration": "packages/remote/src/remote-request-diagnostics.ts#RemoteDiagnosticsEndpoint",
@@ -478,23 +504,23 @@
     },
     {
       "declaration": "packages/remote/src/remote-request-diagnostics.ts#fetchRemoteRequestDiagnostics",
-      "digest": "sha256:6f68c317e4c0fe5de008ec1fe5e7e030a9d298ad4a7dfd561db933d22e12ae9e",
-      "rationale": "Clients name a held agent-device lease in an optional x-agent-device-lease-id request header on upload, artifact download and request diagnostics HTTP calls, so a gateway can route them. Released daemons ignore unknown request headers and the proxy forwards only its allowlist, so routes, bodies and responses parse as before; with no lease held the request is unchanged (ADR 0006)."
+      "digest": "sha256:d3135992646992fc7e5644c72731062fa44ee82187ad703f875f1aa358616b3f",
+      "rationale": "Clients name a held agent-device lease in an optional x-agent-device-lease-id request header on upload, artifact download and request diagnostics HTTP calls, so a gateway can route them. Released daemons ignore unknown request headers and the proxy forwards only its allowlist, so routes, bodies and responses parse as before; with no lease held the request is unchanged (ADR 0006). The client admits the diagnostics GET at send time, then receives and writes its body after release. The HTTP request and error framing are unchanged. The client deadline bounds admission and the request. A timed-out download closes and removes its local file before it reports failure. HTTP messages stay the same."
     },
     {
       "declaration": "packages/remote/src/upload-client.ts#uploadDirectArtifact",
-      "digest": "sha256:93a36a9d3dea88064569517f3cdc34f27b33df6bf5f0c0ecc9efc29b47f24b77",
-      "rationale": "Clients name a held agent-device lease in an optional x-agent-device-lease-id request header on upload, artifact download and request diagnostics HTTP calls, so a gateway can route them. Released daemons ignore unknown request headers and the proxy forwards only its allowlist, so routes, bodies and responses parse as before; with no lease held the request is unchanged (ADR 0006). #4441 also stops passing a timeout message and hint that no caller could see, and requires the preparation aggregate's signal. The ticket PUT keeps its route, method, headers and body."
+      "digest": "sha256:a01f1e725dcb2ded04bc2673f2ef3fe80e9433d88f29d5c779357e6476b3c1fd",
+      "rationale": "Clients name a held agent-device lease in an optional x-agent-device-lease-id request header on upload, artifact download and request diagnostics HTTP calls, so a gateway can route them. Released daemons ignore unknown request headers and the proxy forwards only its allowlist, so routes, bodies and responses parse as before; with no lease held the request is unchanged (ADR 0006). #4441 also stops passing a timeout message and hint that no caller could see, and requires the preparation aggregate's signal. The ticket PUT keeps its route, method, headers and body. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. #5344 adds the existing tenant header beside the lease header; a daemon that does not read it ignores it, and the route, body and framing are unchanged. A same-origin ticket PUT refused with a definitive typed REST reason (authorization, scope or capacity) now ends the upload with that reason instead of falling back to the legacy POST, and any other failure keeps the fallback; this is client-local, and the request is unchanged."
     },
     {
       "declaration": "packages/remote/src/upload-client.ts#tryDirectUploadWithResume",
-      "digest": "sha256:405c614f566f1385ac8ef7eebdc064fe93914241aefd46ca5b855f889c4eca83",
-      "rationale": "#4441 ends the direct-upload sequence when a transfer phase's own budget expires, instead of re-preflighting for a fresh ticket or falling back, because a second attempt would be permission that budget already refused. Preflight, ticket PUT and finalize requests are unchanged in route, method, headers and body, so a protocol-2 daemon parses everything it parsed before; it just receives no further legs once the caller's aggregate has expired. Its signal is now required, because the preparation aggregate is always the one passed down, and it is read directly; no request changes. The client environment is now passed through to the retry preflight, which judges the ticket URL locally; no request changes."
+      "digest": "sha256:183985dfe912398741bb9443e4a2fd74c7cfd044fb0daf00793e720a79781495",
+      "rationale": "#4441 ends the direct-upload sequence when a transfer phase's own budget expires, instead of re-preflighting for a fresh ticket or falling back, because a second attempt would be permission that budget already refused. Preflight, ticket PUT and finalize requests are unchanged in route, method, headers and body, so a protocol-2 daemon parses everything it parsed before; it just receives no further legs once the caller's aggregate has expired. Its signal is now required, because the preparation aggregate is always the one passed down, and it is read directly; no request changes. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. The client judges a retry ticket URL locally. #5344 adds the existing tenant header beside the lease header; a daemon that does not read it ignores it, and the route, body and framing are unchanged."
     },
     {
       "declaration": "packages/remote/src/upload-client.ts#uploadLegacyArtifact",
-      "digest": "sha256:1546c696134b47bfaaaffcf95deb176cccdce243818b658ae0494dafb57fafb6",
-      "rationale": "#4441 drops the hint that named the removed 5-minute timeout, and an expired transfer phase is no longer treated as a transport break, so this route is not re-entered by a fallback after the client's own budget ended the attempt. The POST /upload request itself is unchanged: same method, headers, chunked body and response parsing. A protocol-2 daemon sees the identical request in every case that completes, and no further request in a stalled one. The unreachable timeout message and hint are no longer passed, and the aggregate signal is required."
+      "digest": "sha256:dc43d41475f612f5f8a027ac5d27d3729d6ab4291df600052b4c74885fac6242",
+      "rationale": "#4441 drops the hint that named the removed 5-minute timeout, and an expired transfer phase is no longer treated as a transport break, so this route is not re-entered by a fallback after the client's own budget ended the attempt. The POST /upload request itself is unchanged: same method, headers, chunked body and response parsing. A protocol-2 daemon sees the identical request in every case that completes, and no further request in a stalled one. The unreachable timeout message and hint are no longer passed, and the aggregate signal is required. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. #5344 adds the existing tenant header beside the lease header; a daemon that does not read it ignores it, and the route, body and framing are unchanged."
     },
     {
       "declaration": "packages/daemon-client/src/daemon-client-progress.ts#shouldReadDaemonProgressStream",
@@ -503,8 +529,8 @@
     },
     {
       "declaration": "packages/contracts/src/lease-scope.ts#buildLeaseRpcParams",
-      "digest": "sha256:365490a0fe1833d7ce8b0d3f5425462608a85119b12c1a2c4f16bb83b5d28e06",
-      "rationale": "The client names its request as DaemonWireRequest (packages/contracts/src/daemon-wire-request.ts, a narrowing of the listed kernel DaemonRequest) and its response as the kernel DaemonResponse, instead of the daemon package's DaemonRequest/DaemonResponse aliases, so the daemon package is no longer a client import. The declaration's serialized fields, method names and framing are unchanged; only the compile-time type names in its signature moved, so a peer on protocol 2 parses exactly what it did."
+      "digest": "sha256:25b138457410480048ee3899ce758cdd80bd7a4d11dc6e025f1365e7e8729116",
+      "rationale": "The client names its request as DaemonWireRequest (packages/contracts/src/daemon-wire-request.ts, a narrowing of the listed kernel DaemonRequest) and its response as the kernel DaemonResponse, instead of the daemon package's DaemonRequest/DaemonResponse aliases, so the daemon package is no longer a client import. The declaration's serialized fields, method names and framing are unchanged; only the compile-time type names in its signature moved, so a peer on protocol 2 parses exactly what it did. #4171 records a request that names no session in daemon-only request state: a missing or blank session, or meta.sessionExplicit false with no named flag. A missing name becomes default, a blank one keeps its literal as released daemons did, and the literal default from a client stays. Lease params gain an optional sessionExplicit, which a released daemon ignores. A released client that names no session on a provider lease through the command method now gets a normal INVALID_ARGS error with reason REMOTE_SESSION_REQUIRED, and no peer misreads a payload."
     },
     {
       "declaration": "packages/daemon/src/server/http-errors.ts#statusCodeForNormalizedError",
@@ -513,8 +539,8 @@
     },
     {
       "declaration": "packages/daemon/src/server/http-errors.ts#sendRestJsonError",
-      "digest": "sha256:aef588e77ea73eb3cf6e94ec2f2c98a434fcaaeb96de6973a43c442b704694ad",
-      "rationale": "The REST error body gains two optional fields, reason (details.reason when it is a string) and hint, beside the unchanged ok, error and code; full details are never serialized. ADR 0006 lists a new optional response field an older client can ignore as additive, and released clients read only ok, error and code. The status now comes from the details-aware mapper: A gone resource now answers 404 instead of 500: COMMAND_FAILED with details.reason RESOURCE_EXPIRED (an artifact, upload ticket, uploaded artifact or materialized path id the TTL registry no longer holds) maps to 404. The mapper also takes over the DEVICE_IN_USE human_control_active 423 rule, which statusCodeForDaemonError applied only to a failed response a /rpc handler returned. The rule now also reaches the REST routes and thrown /rpc failures, which answered 500: a PUT /admin/leases/<id> refused during a human-control hold, or a non-streamed /rpc call whose handler throws human_control_active, now answers 423. /admin/* is host-only on the loopback port and the proxy never forwards it, and the host already reads 423 for the same refusal on a returned /rpc failure. No released client branches on 404 versus 500 for these routes: downloadRemoteArtifactFromUrl treats any status >= 400 alike, the upload client fails any non-2xx and decides retries from a typed stream detail rather than the status, the /rpc client parses the JSON-RPC error envelope whatever the status and only special-cases 409, and the proxy passes the status through. The error code, message and JSON-RPC error data a peer parses are unchanged, so a protocol 2 peer reports the same failure it did before."
+      "digest": "sha256:226399f1ecfc9024c44198568d39970c7b9fb7ef2f6ab58afe57ed8b0d8edd27",
+      "rationale": "The REST error body gains two optional fields, reason (details.reason when it is a string) and hint, beside the unchanged ok, error and code; full details are never serialized. ADR 0006 lists a new optional response field an older client can ignore as additive, and released clients read only ok, error and code. The status now comes from the details-aware mapper: A gone resource now answers 404 instead of 500: COMMAND_FAILED with details.reason RESOURCE_EXPIRED (an artifact, upload ticket, uploaded artifact or materialized path id the TTL registry no longer holds) maps to 404. The mapper also takes over the DEVICE_IN_USE human_control_active 423 rule, which statusCodeForDaemonError applied only to a failed response a /rpc handler returned. The rule now also reaches the REST routes and thrown /rpc failures, which answered 500: a PUT /admin/leases/<id> refused during a human-control hold, or a non-streamed /rpc call whose handler throws human_control_active, now answers 423. /admin/* is host-only on the loopback port and the proxy never forwards it, and the host already reads 423 for the same refusal on a returned /rpc failure. No released client branches on 404 versus 500 for these routes: downloadRemoteArtifactFromUrl treats any status >= 400 alike, the upload client fails any non-2xx and decides retries from a typed stream detail rather than the status, the /rpc client parses the JSON-RPC error envelope whatever the status and only special-cases 409, and the proxy passes the status through. The error code, message and JSON-RPC error data a peer parses are unchanged, so a protocol 2 peer reports the same failure it did before. #4912 adds the optional field string beside reason, copied from the error details when the refusal names one. A released client ignores the unknown key."
     },
     {
       "declaration": "packages/daemon/src/server/http-errors.ts#failStreamedHttpResponse",
@@ -523,13 +549,13 @@
     },
     {
       "declaration": "packages/daemon-client/src/daemon-client-rpc.ts#handleDaemonHttpResponseBody",
-      "digest": "sha256:f5304754413432130e0f5abfa7f68a0b63e6c85f917bc00f4988ec262e2b1fea",
-      "rationale": "#1801 client-side only: the RPC error branch now runs through `rejectDaemonHttpRpcError`, which reads a superset of the fields it read before and, for a remote daemon, replaces the daemon-host `logPath` with a caller-local copy. Every field a released daemon sends is still accepted; nothing new is required of the daemon. The signature also names the client request as DaemonWireRequest and the response as the kernel DaemonResponse instead of the daemon package aliases; only compile-time type names moved. The function now takes the client host as a parameter and resolves a relative local path against its working directory instead of the process's; the client binds the same directory, so nothing a peer parses moves. #4302 (client-side only): the two invalid-response rejections also gain details.reason 'daemon_response_invalid', so the client can disclose whether the request reached the device; nothing is sent or read differently. #4511 (client-side only): the success branch passes the client state directory along with the host, so remote artifact materialization can read the client's own record of a remote recording's destination. Nothing is sent or parsed differently. Its two invalid-response rejections now read details.reason from DAEMON_TRANSPORT_REASONS instead of a literal in this declaration, so only the identifier expression moved; the value published is the identical string and nothing a peer sends or parses moves."
+      "digest": "sha256:3865f87abef8fc9a7e72c85aa62ffc5074ad79b32628e5f9f1b8e9b009a1a201",
+      "rationale": "#1801 client-side only: the RPC error branch now runs through `rejectDaemonHttpRpcError`, which reads a superset of the fields it read before and, for a remote daemon, replaces the daemon-host `logPath` with a caller-local copy. Every field a released daemon sends is still accepted; nothing new is required of the daemon. The signature also names the client request as DaemonWireRequest and the response as the kernel DaemonResponse instead of the daemon package aliases; only compile-time type names moved. The function now takes the client host as a parameter and resolves a relative local path against its working directory instead of the process's; the client binds the same directory, so nothing a peer parses moves. #4302 (client-side only): the two invalid-response rejections also gain details.reason 'daemon_response_invalid', so the client can disclose whether the request reached the device; nothing is sent or read differently. #4511 (client-side only): the success branch passes the client state directory along with the host, so remote artifact materialization can read the client's own record of a remote recording's destination. Nothing is sent or parsed differently. Its two invalid-response rejections now read details.reason from DAEMON_TRANSPORT_REASONS instead of a literal in this declaration, so only the identifier expression moved; the value published is the identical string and nothing a peer sends or parses moves. Client-local admission is forwarded to response handlers that may fetch artifacts. RPC response parsing and the accepted success and error envelopes are unchanged. Hosted callers can suppress remote diagnostic localization through a client-local option. Accepted response framing and all transmitted RPC fields are unchanged. The RPC response handler adapts the client-local admission callback for artifact GETs. Older peers send the same success and error envelopes."
     },
     {
       "declaration": "packages/daemon-client/src/daemon-client-rpc.ts#resolveDaemonHttpResult",
-      "digest": "sha256:75226219f3d2475b59b297593346879c5211f56530a45494ff696b435e002bce",
-      "rationale": "The client names its request as DaemonWireRequest (packages/contracts/src/daemon-wire-request.ts, a narrowing of the listed kernel DaemonRequest) and its response as the kernel DaemonResponse, instead of the daemon package's DaemonRequest/DaemonResponse aliases, so the daemon package is no longer a client import. The declaration's serialized fields, method names and framing are unchanged; only the compile-time type names in its signature moved, so a peer on protocol 2 parses exactly what it did. The function now takes the client host as a parameter and resolves a relative local path against its working directory instead of the process's; the client binds the same directory, so nothing a peer parses moves. #4302 (client-side only): when materializing a successful response's remote artifacts fails, the locally raised error (wrapped as an AppError when it is not one) also carries the command registry's dispatch verdict in details.dispatched, because the daemon already ran the request; the request, the response and the download are unchanged. #4511 (client-side only): it receives the client host and state directory together and forwards the state directory to artifact materialization; the request, the response and the download are unchanged."
+      "digest": "sha256:bb12e15a022c532aa55bb6ce714688d29c25f247f3dac690b68f19f3e357c35b",
+      "rationale": "The client names its request as DaemonWireRequest (packages/contracts/src/daemon-wire-request.ts, a narrowing of the listed kernel DaemonRequest) and its response as the kernel DaemonResponse, instead of the daemon package's DaemonRequest/DaemonResponse aliases, so the daemon package is no longer a client import. The declaration's serialized fields, method names and framing are unchanged; only the compile-time type names in its signature moved, so a peer on protocol 2 parses exactly what it did. The function now takes the client host as a parameter and resolves a relative local path against its working directory instead of the process's; the client binds the same directory, so nothing a peer parses moves. #4302 (client-side only): when materializing a successful response's remote artifacts fails, the locally raised error (wrapped as an AppError when it is not one) also carries the command registry's dispatch verdict in details.dispatched, because the daemon already ran the request; the request, the response and the download are unchanged. #4511 (client-side only): it receives the client host and state directory together and forwards the state directory to artifact materialization; the request, the response and the download are unchanged. Admission controls optional client-local artifact downloads after a successful reply. Successful responses use the same payload and artifact descriptors. The success handler materializes the same response payload and artifact descriptors. The hosted admission callback applies at each GET handoff."
     },
     {
       "declaration": "packages/daemon-client/src/daemon-client-progress.ts#createInvalidDaemonResponseError",
@@ -538,13 +564,13 @@
     },
     {
       "declaration": "packages/remote/src/upload-stream.ts#streamFileToHttpRequestAttempt",
-      "digest": "sha256:53ea451d23e3c260177368080b8989715f915f85a2c7d907bcc59c72248c8db8",
-      "rationale": "#4441 keeps each attempt under its sequential phase watchdog and corrects its transport lifecycle: the connect ceiling now ends at actual socket or TLS-handshake establishment, body progress counts only transport writes, and an early response reads the accepted answer to its end, then destroys and joins the owned file/request pipeline and retires this attempt's phase watchdog before resolving or starting the redirect/resume attempt, so a completed hop's timers never reach the next hop. The outgoing-request phase observation now comes from @agent-device/host-kit/transport's observeClientRequestPhases, which listens to the same socket, TLS-handshake and finish events and is removed when the attempt settles. Bytes on the wire are unchanged: same route, method, headers, body framing, resume-offset handling and redirect limit. Only this client's own sequencing and deadlines moved, so a protocol-2 peer parses exactly what it parsed before. Request-body progress is now each non-empty request write that completes without an error, which Node reports once the bytes reach the local kernel, instead of drain, which fires only after a write returned false. The write wrapper passes every argument and the backpressure result through, so the bytes and framing on the wire do not change. That completed-write observer is host-kit's transport owner, which also stops reporting after the response starts, the signal aborts or the request is destroyed; no request changes. The attempt composes that write owner with the phase observer once per request and disposes both when it settles.  Duplicate success disposal and abort-reason mapping are consolidated without changing precedence. The sole response-path pipeline join remains before outcome or next hop; URL, method, authentication, payloads and framing remain unchanged. Its two refusal errors now read details.reason from UPLOAD_TRANSFER_REASONS instead of literals in this declaration, so only the identifier expressions moved; the values published are the identical strings and nothing a peer sends or parses moves."
+      "digest": "sha256:b9ef348f347a06c61ba2c24966afad59489a7a3e60f78809225791a2eac13dac",
+      "rationale": "#4441 keeps each attempt under its sequential phase watchdog and corrects its transport lifecycle: the connect ceiling now ends at actual socket or TLS-handshake establishment, body progress counts only transport writes, and an early response reads the accepted answer to its end, then destroys and joins the owned file/request pipeline and retires this attempt's phase watchdog before resolving or starting the redirect/resume attempt, so a completed hop's timers never reach the next hop. The outgoing-request phase observation now comes from @agent-device/host-kit/transport's observeClientRequestPhases, which listens to the same socket, TLS-handshake and finish events and is removed when the attempt settles. Bytes on the wire are unchanged: same route, method, headers, body framing, resume-offset handling and redirect limit. Only this client's own sequencing and deadlines moved, so a protocol-2 peer parses exactly what it parsed before. Request-body progress is now each non-empty request write that completes without an error, which Node reports once the bytes reach the local kernel, instead of drain, which fires only after a write returned false. The write wrapper passes every argument and the backpressure result through, so the bytes and framing on the wire do not change. That completed-write observer is host-kit's transport owner, which also stops reporting after the response starts, the signal aborts or the request is destroyed; no request changes. The attempt composes that write owner with the phase observer once per request and disposes both when it settles.  Duplicate success disposal and abort-reason mapping are consolidated without changing precedence. The sole response-path pipeline join remains before outcome or next hop; URL, method, authentication, payloads and framing remain unchanged. Its two refusal errors now read details.reason from UPLOAD_TRANSFER_REASONS instead of literals in this declaration, so only the identifier expressions moved; the values published are the identical strings and nothing a peer sends or parses moves. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. The client starts the network watchdog at admission and explicitly hands off streamed headers before releasing it. Request headers, route, body framing and response parsing are unchanged."
     },
     {
       "declaration": "packages/remote/src/daemon-artifacts.ts#resolveMaterializedArtifactPath",
-      "digest": "sha256:06dc215c06a9d2ea5a3821faf31b297a2e2f63928672c08c637b132beee726be",
-      "rationale": "#4518 and #4661 change client-side destination selection. Authorized destinations keep precedence. Fallbacks reject NUL names, and ordinary captures reject explicit non-string names and Windows drive-qualified basenames under Windows path rules. Daemons send the same artifact fields with the same framing."
+      "digest": "sha256:19bb1646a1e2044844f4ec632a4218d7924955e6907437a3bd0824781bffb6e6",
+      "rationale": "#4518, #4661 and #5338 change client-side destination selection. Authorized destinations keep precedence. Fallbacks reject NUL names, and ordinary captures reject explicit non-string names and Windows drive-qualified basenames under Windows path rules. A trace or perf output without a requested path goes to a generated file in cwd, with a suffix from the local command and capture kind and never from a daemon-supplied name. Daemons send the same artifact fields with the same framing."
     },
     {
       "declaration": "packages/daemon/src/server/http/http-server.ts#MAX_HTTP_RPC_BODY_BYTES",
@@ -553,23 +579,23 @@
     },
     {
       "declaration": "packages/remote/src/upload-client.ts#requestUploadControl",
-      "digest": "sha256:5689da0c0cd18d0293e5bb05ddc0d8a07d1bca9ab1d94f8ca185b03bc5b8d758",
-      "rationale": "Lists the shared control Fetch/JSON owner so changes to method, headers, body or redirect forwarding remain wire-gated. Existing preflight/finalize routes and protocol-2 payloads are preserved; the original 30-second ceiling now retains typed local phase expiry and stops later legs. Non-success status handling is unchanged."
+      "digest": "sha256:b7634060cfe7cb9f4f2e1aba6b2e4adc43c3ad30a310f2ddd3276ffb1ec0d992",
+      "rationale": "Lists the shared control Fetch/JSON owner so changes to method, headers, body or redirect forwarding remain wire-gated. Existing preflight/finalize routes and protocol-2 payloads are preserved; the original 30-second ceiling now retains typed local phase expiry and stops later legs. Non-success status handling is unchanged. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. The client starts the network watchdog at admission and explicitly hands off streamed headers before releasing it. Request headers, route, body framing and response parsing are unchanged. #5344 adds the existing tenant header beside the lease header; a daemon that does not read it ignores it, and the route, body and framing are unchanged."
     },
     {
       "declaration": "packages/remote/src/upload-client.ts#requestUploadPreflight",
-      "digest": "sha256:3080e4ac4e0d6f46345a3588a88c81152ac74628dd6c03328161188d383a97ff",
-      "rationale": "#4441 preserves the 30-second control-request ceiling but reports its typed phase timeout instead of retrying or falling back after expiry. The shared Fetch/JSON owner retains route, method, authentication, request body, redirect refusal and successful response parsing, so protocol-2 peers parse the same messages; only the local timeout outcome stops subsequent upload legs. The client now also drops a direct-upload ticket whose URL is plain http to a host that is not loopback, unless the operator's environment overrides it, and takes the legacy upload route a released daemon already serves when it hands out no usable ticket. The preflight request and response shapes are unchanged."
+      "digest": "sha256:711e92da1332dd30ac75c56f4262cf589d49346be4de77bfbf5636b7438972a9",
+      "rationale": "#4441 preserves the 30-second control-request ceiling but reports its typed phase timeout instead of retrying or falling back after expiry. The shared Fetch/JSON owner retains route, method, authentication, request body, redirect refusal and successful response parsing, so protocol-2 peers parse the same messages; only the local timeout outcome stops subsequent upload legs. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. An inadmissible ticket URL is refused locally before sending and the legacy upload route remains available. #5344 adds the existing tenant header beside the lease header; a daemon that does not read it ignores it, and the route, body and framing are unchanged. A failed preflight that carries a definitive typed REST refusal reason (authorization, scope or capacity) now ends the upload locally instead of retrying through the legacy POST, and any other failure keeps the legacy route; this is client-local, and the request and accepted response fields are unchanged."
     },
     {
       "declaration": "packages/remote/src/upload-client.ts#finalizeDirectUpload",
-      "digest": "sha256:ca3fa667ab2a60fb8af095bddeacb4875dcd2d12db783585a0fb045db35da212",
-      "rationale": "#4441 preserves the 30-second control-request ceiling but reports its typed phase timeout instead of retrying or falling back after expiry. The shared Fetch/JSON owner retains route, method, authentication, request body, redirect refusal and successful response parsing, so protocol-2 peers parse the same messages; only the local timeout outcome stops subsequent upload legs."
+      "digest": "sha256:b26241013b8c04d5632266a0ed357036ba30ffd087f2f6dda83bc43408e00b67",
+      "rationale": "#4441 preserves the 30-second control-request ceiling but reports its typed phase timeout instead of retrying or falling back after expiry. The shared Fetch/JSON owner retains route, method, authentication, request body, redirect refusal and successful response parsing, so protocol-2 peers parse the same messages; only the local timeout outcome stops subsequent upload legs. The optional client-local handoff checks ownership when the send starts. Peers receive the same HTTP messages. #5344 adds the existing tenant header beside the lease header; a daemon that does not read it ignores it, and the route, body and framing are unchanged."
     },
     {
       "declaration": "packages/daemon/src/server/http/http-rpc-methods.ts#toInstallFromSourceDaemonRequest",
-      "digest": "sha256:071c53e7bd8e553cb9df820961294ed4d1e2e385053485364d895cb1777e9429",
-      "rationale": "Implementation-only validation repair: a supplied retentionMs is validated before request projection instead of silently dropping fractions or malformed values. Existing integer values in the supported 1..2147483647 range and omitted values keep their request projection, defaults, payload fields and response framing. Unsupported durations now fail clearly with the existing INVALID_ARGS envelope; released clients can parse that normal command error. No route, authentication, method or wire field changes; no protocol bump under ADR 0006."
+      "digest": "sha256:5110ccd2e370ec4f85b64a692cbeaf6ecab44b745e31d2c11e7559aab45d5238",
+      "rationale": "Implementation-only validation repair: a supplied retentionMs is validated before request projection instead of silently dropping fractions or malformed values. Existing integer values in the supported 1..2147483647 range and omitted values keep their request projection, defaults, payload fields and response framing. Unsupported durations now fail clearly with the existing INVALID_ARGS envelope; released clients can parse that normal command error. No route, authentication, method or wire field changes; no protocol bump under ADR 0006. #4171 records a request that names no session in daemon-only request state: a missing or blank session, or meta.sessionExplicit false with no named flag. A missing name becomes default, a blank one keeps its literal as released daemons did, and the literal default from a client stays. Lease params gain an optional sessionExplicit, which a released daemon ignores. A released client that names no session on a provider lease through the command method now gets a normal INVALID_ARGS error with reason REMOTE_SESSION_REQUIRED, and no peer misreads a payload. The 0.22 lease-id fix reads optional leaseId, tenantId (or tenant), runId, leaseProvider (or provider), leaseBackend (or backend), deviceKey and clientId params, so an install on a leased session sends that session's lease id and its labels are checked. A released daemon ignores the unknown params; a released client never sends them, and on a leased session it gets the normal UNAUTHORIZED LEASE_SESSION_MISMATCH error instead of a misread payload. #4935 compares both aliases of a label with the lease, so a request that sends two aliases with different values gets the same error. No param, route or response field changes."
     },
     {
       "declaration": "packages/contracts/src/lease-scope.ts#buildDaemonRpcRequest",
@@ -578,8 +604,8 @@
     },
     {
       "declaration": "packages/daemon/src/server/http/http-rpc-methods.ts#toDaemonRequest",
-      "digest": "sha256:d6afa5f8f1219e519e72bbd6fddd7de7763818f1ed7ae2a1e2a12001bd66bd52",
-      "rationale": "Validates the optional devicePin metadata through the shared parser before dispatch. Existing valid pins and requests that omit a pin keep their request projection. Malformed pin objects now fail clearly with the existing INVALID_ARGS envelope and invalid_device_pin reason instead of a later TypeError. This repairs validation of an unreleased optional field; routes, authentication, framing, and existing fields are unchanged under ADR 0006."
+      "digest": "sha256:14743424656a7a4097eb184d2be2c6272d0b1ff645591e4f4f9430d030789013",
+      "rationale": "Validates the optional devicePin metadata through the shared parser before dispatch. Existing valid pins and requests that omit a pin keep their request projection. Malformed pin objects now fail clearly with the existing INVALID_ARGS envelope and invalid_device_pin reason instead of a later TypeError. This repairs validation of an unreleased optional field; routes, authentication, framing, and existing fields are unchanged under ADR 0006. #4171 records a request that names no session in daemon-only request state: a missing or blank session, or meta.sessionExplicit false with no named flag. A missing name becomes default, a blank one keeps its literal as released daemons did, and the literal default from a client stays. Lease params gain an optional sessionExplicit, which a released daemon ignores. A released client that names no session on a provider lease through the command method now gets a normal INVALID_ARGS error with reason REMOTE_SESSION_REQUIRED, and no peer misreads a payload."
     },
     {
       "declaration": "packages/contracts/src/device-inventory.ts#parseDevicePinSelector",
@@ -663,18 +689,18 @@
     },
     {
       "declaration": "packages/remote/src/daemon-artifacts.ts#DownloadRemoteArtifactParams",
-      "digest": "sha256:bb02635a5576176a12b70c25a74a2443e0ae7344b0050dd07b153da9cbfe5ae6",
-      "rationale": "#4518 client-side only. The optional stagedFile setting selects local staging for a recording download. The request, headers, and response framing are unchanged."
+      "digest": "sha256:c56b0b77a5aa7744f6203599d4a60fc8dd23d63f831c8d5ac550fd83cf167e5e",
+      "rationale": "#4518 client-side only. The optional stagedFile setting selects local staging for a recording download. The request, headers, and response framing are unchanged. An optional client-local callback controls when a file or directory download starts. The GET route, headers and response framing are unchanged."
     },
     {
       "declaration": "packages/remote/src/daemon-artifacts.ts#materializeRemoteArtifacts",
-      "digest": "sha256:6d9aba219e6fafbdbcef76d30ed99fbb4f61dcc525242a0a76c3dc1bdacd24e2",
-      "rationale": "Passes the in-memory fetchRemoteArtifact to the session-script owner instead of the file download. Which artifacts are requested is unchanged, and the wire fields are unchanged; the client no longer adds a repeat warning to its own output. The GET /artifacts/:id request, its headers and the response framing are unchanged, so a peer on the same protocol sees the same bytes."
+      "digest": "sha256:ec5fba6dc0c74701c058bd72f3797b907574b51d73816cfa686985e0bf3bc794",
+      "rationale": "Passes the in-memory fetchRemoteArtifact to the session-script owner instead of the file download. Which artifacts are requested is unchanged, and the wire fields are unchanged; the client no longer adds a repeat warning to its own output. The GET /artifacts/:id request, its headers and the response framing are unchanged, so a peer on the same protocol sees the same bytes. Materialization forwards the client-local download callback to file downloads and script delivery. It consumes the same artifact and receipt fields."
     },
     {
       "declaration": "packages/remote/src/script-version-publisher.ts#publishScriptVersion",
-      "digest": "sha256:b37b9391d20f535ca9c0858f92ed37943297c7acbf1fb10f8cad5cd5b53423eb",
-      "rationale": "A script version is fetched into memory, capped at 8 MiB, and committed by the local script publisher under the record lock; a version no newer than the record is answered from the record with no warning. The client reads the same artifact fields (field, artifactType, artifactId, scriptPublicationId, scriptRevision) and requests the same artifact route. The GET /artifacts/:id request, its headers and the response framing are unchanged, so a peer on the same protocol sees the same bytes."
+      "digest": "sha256:c5fd24804377237c8da43a5e17e5469496e7ac76f01a3a6099859e815a6c9c04",
+      "rationale": "A script version is fetched into memory, capped at 8 MiB, and committed by the local script publisher under the record lock; a version no newer than the record is answered from the record with no warning. The client reads the same artifact fields (field, artifactType, artifactId, scriptPublicationId, scriptRevision) and requests the same artifact route. The GET /artifacts/:id request, its headers and the response framing are unchanged, so a peer on the same protocol sees the same bytes. Script delivery forwards the optional client-local handoff when fetching a version. It consumes the same artifact fields and preserves version ordering and local publication."
     },
     {
       "declaration": "packages/remote/src/session-script-destination.ts#sendRemoteScriptOpen",
@@ -688,8 +714,8 @@
     },
     {
       "declaration": "packages/remote/src/daemon-artifacts.ts#downloadResponseArtifacts",
-      "digest": "sha256:ba600575e06995bc903c107477b23f7853e920751452a50a9734fab6677326bf",
-      "rationale": "#4518 and #4661 change client-side delivery. Record stop keeps its request destination and cwd fallback behavior. The client can skip an unusable destination and append a local reason and warning after parsing the daemon response. The daemon protocol still uses the same request fields, headers, and response framing."
+      "digest": "sha256:5259010d194d123cb1a9f0eee38bbaef12337613c80b531c5f554953b8c1ada1",
+      "rationale": "#4518 and #4661 change client-side delivery. Record stop keeps its request destination and cwd fallback behavior. The client can skip an unusable destination and append a local reason and warning after parsing the daemon response. The daemon protocol still uses the same request fields, headers, and response framing. The response download loop forwards the optional client-local handoff through its endpoint. It reads the same artifact inventory and preserves local destination behavior."
     },
     {
       "declaration": "packages/kernel/src/contracts.ts#DaemonInstallSource",
@@ -698,8 +724,8 @@
     },
     {
       "declaration": "packages/daemon-contracts/src/daemon-resolution.ts#DAEMON_CAPABILITIES",
-      "digest": "sha256:0b24106ff99b18b170451bb49affd3026f9a48e952cd966c918f5c840b6039ea",
-      "rationale": "Adds the checked-rpc capability (ADR 0006). readDaemonCapabilities filters to known names, so a released client drops it, and a released daemon never lists it; a client treats an absent capability as cannot-do. The existing quiesce and script-artifacts entries are unchanged. Adds the lease-admission capability the same way: the daemon refuses a request that names an inactive lease at admission, before dispatch, with LEASE_NOT_FOUND and dispatched no. A released client drops the unknown name and keeps its lease heartbeat; a released daemon never lists it, so a new client keeps its heartbeat. Adds the android-dp-coordinates capability. Clients treat an absent capability as unsupported, and a released client ignores one it does not know."
+      "digest": "sha256:d9c69493b573db9dd75e9c49b32e0fd1c67cc64d72525b5b76b97e28a9e23c71",
+      "rationale": "The health capability list advertises both session-lease-id and android-dp-coordinates. Clients ignore unknown names and treat absent capabilities as unsupported. The response shape and the lease refusal envelope remain compatible."
     },
     {
       "declaration": "packages/remote/src/session-script-destination.ts#RemoteEndpoint",
@@ -707,14 +733,59 @@
       "rationale": "Adds the client-local checkedRpc flag, set when the open goes on the checked RPC route. Nothing on the wire reads it; the open request and its response fields are unchanged."
     },
     {
-      "declaration": "packages/daemon/src/server/http/http-server.ts#DAEMON_HTTP_CAPABILITIES",
-      "digest": "sha256:b24be7d0c0b4d9c1703b3065fc8d38c33e05afbad1829aff54e28218c2faebca",
-      "rationale": "Adds android-dp-coordinates to the capabilities /health advertises. A released client reads capabilities as an open list and ignores a value it does not know; an absent value still reads as unsupported."
-    },
-    {
       "declaration": "packages/kernel/src/contracts.ts#DaemonResponseData",
       "digest": "sha256:a5921503176f31ccab0cd1dc62aa315b7fab9b4dabedf420cf73922fc7c77c97",
       "rationale": "Adds the optional coordinates label, which a daemon writes only on a response to a request that sent coordinateUnit dp. A released client never sends that field, so it never receives the label, and a client that reads the response as a record ignores an unknown key."
+    },
+    {
+      "declaration": "packages/daemon/src/server/http/http-rpc-methods.ts#toReleaseMaterializedPathsDaemonRequest",
+      "digest": "sha256:d1b91e9abe8d1527c5dfbc855b0b31eee61766020a940acfe2310e7d3eb69e9d",
+      "rationale": "#4171 records a request that names no session in daemon-only request state: a missing or blank session, or meta.sessionExplicit false with no named flag. A missing name becomes default, a blank one keeps its literal as released daemons did, and the literal default from a client stays. Lease params gain an optional sessionExplicit, which a released daemon ignores. A released client that names no session on a provider lease through the command method now gets a normal INVALID_ARGS error with reason REMOTE_SESSION_REQUIRED, and no peer misreads a payload. The 0.22 lease-id fix also reads an optional tenantId (or tenant) param, so a release names the tenant that the paired install recorded as owner. A released daemon ignores it; a released client never sends it and keeps the previous tenant resolution. A caller that sent a tenant on install_from_source sends the same tenant on the paired release."
+    },
+    {
+      "declaration": "packages/daemon/src/core/request-session-intake.ts#resolveRequestSessionAtIntake",
+      "digest": "sha256:d620b6ee56a8c2f74d2c161016fa19974cbc833e3b87fa522411e35b381d9bc9",
+      "rationale": "#4171 records a request that names no session in daemon-only request state: a missing or blank session, or meta.sessionExplicit false with no named flag. A missing name becomes default, a blank one keeps its literal as released daemons did, and the literal default from a client stays. Lease params gain an optional sessionExplicit, which a released daemon ignores. A released client that names no session on a provider lease through the command method now gets a normal INVALID_ARGS error with reason REMOTE_SESSION_REQUIRED, and no peer misreads a payload."
+    },
+    {
+      "declaration": "packages/daemon/src/server/request-diagnostics-http.ts#RequestDiagnosticsHttpOptions",
+      "digest": "sha256:58fc1eb61b082b64eb9714ae76ef6f3ff44102a72736db52ce0b9214dca7f509",
+      "rationale": "The server-internal path resolver takes a storage namespace. No HTTP request or response field changes."
+    },
+    {
+      "declaration": "packages/daemon-client/src/daemon-client-rpc.ts#rejectDaemonHttpRpcError",
+      "digest": "sha256:71fa6f755671428fc20c96c023f10afd15cd1e08b598c18aafbd59a23888c178",
+      "rationale": "#5191 recognizes an INVALID_ARGS reply with the optional insecure_credential_transport reason and reports it before localization. The RPC error envelope and all existing error handling for peers without that reason are unchanged."
+    },
+    {
+      "declaration": "packages/remote/src/daemon-artifacts.ts#DaemonArtifactEndpoint",
+      "digest": "sha256:ad45f46b76540332bf71e28b58fc45a0267f9d1e67faecc17bd2b884073191df",
+      "rationale": "An optional client-local callback controls when an artifact GET starts. The callback is never serialized."
+    },
+    {
+      "declaration": "packages/remote/src/daemon-artifacts.ts#RemoteDaemonArtifactEndpoint",
+      "digest": "sha256:66a5f1c7faf5f170c61d36e11834ee7bba30d2ae915329e1f2b7ccc7834f2d79",
+      "rationale": "This client-local type requires the endpoint URL for downloads and carries the optional admission callback. It adds no HTTP fields."
+    },
+    {
+      "declaration": "packages/remote/src/daemon-artifacts.ts#FetchRemoteArtifactParams",
+      "digest": "sha256:dc5f36ded3e34bc45b4dc806b4e953767dfe705c122ec03f7e794b3053d78852",
+      "rationale": "An optional client-local callback controls when an in-memory fetch starts. The GET route, headers and response framing are unchanged."
+    },
+    {
+      "declaration": "packages/remote/src/daemon-artifacts.ts#downloadOneArtifact",
+      "digest": "sha256:6e8daf83c809a30f95594ab77f0e5e02fe30f0000d73d0c6d6ac39b225320e7c",
+      "rationale": "The file and directory download paths inherit the client-local handoff through their endpoint. #5338 writes a trace or perf capture to its client-chosen or generated path as one file and refuses a directory-shaped answer for it before any local path is prepared; suite directory delivery is unchanged. This is a client-local choice. Routes, headers and body framing are unchanged."
+    },
+    {
+      "declaration": "packages/remote/src/artifact-download.ts#RemoteArtifactRequest",
+      "digest": "sha256:8e4ef9a2751e5ce2bd4ec8c9ade2f3616933386f1d284dcba38f96bfb4a005dc",
+      "rationale": "An optional callback admits the request locally. It is never serialized into the method, URL or headers."
+    },
+    {
+      "declaration": "packages/remote/src/artifact-download.ts#requestRemoteArtifact",
+      "digest": "sha256:bbf81a8b1e030f92cc9578039eebfc3ba2be5642997b4b305f717b67781675c3",
+      "rationale": "The optional client-local callback checks ownership after the connection is prepared and holds admission through header write completion. The response is read outside admission. A refusal before send skips local file cleanup. The method, path, headers, status and body framing are unchanged."
     }
   ]
 }

@@ -20,7 +20,7 @@ import {
 } from '@agent-device/daemon-contracts/daemon-policy-file';
 import type { DaemonRequest } from './daemon-request.ts';
 
-const DAEMON_POLICY_REASONS = {
+export const DAEMON_POLICY_REASONS = {
   // The daemon operator's policy denies this command, device, capability, or lease; `details.rule`
   // names which.
   denied: { reason: 'DAEMON_POLICY_DENIED' },
@@ -98,11 +98,18 @@ export function assertDaemonPolicyAdmitsDevice(policy: DaemonPolicy, device: Dev
   });
 }
 
+export function isDaemonPolicyCapabilityDenied(
+  policy: DaemonPolicy,
+  capability: DaemonPolicyCapability,
+): boolean {
+  return policy.deniedCapabilities.has(capability);
+}
+
 export function assertDaemonPolicyAllowsCapability(
   policy: DaemonPolicy,
   capability: DaemonPolicyCapability,
 ): void {
-  if (!policy.deniedCapabilities.has(capability)) return;
+  if (!isDaemonPolicyCapabilityDenied(policy, capability)) return;
   throw policyDenied(policy, 'capability', `This daemon's policy denies ${capability}.`, {
     capability,
   });

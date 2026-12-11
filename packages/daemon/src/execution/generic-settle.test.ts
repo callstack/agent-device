@@ -689,7 +689,11 @@ for (const change of ['rebuild', 'retire'] as const) {
     });
     try {
       await reached;
-      const trace = { outPath: 'latest-trace', startedAt: 1 };
+      const trace = {
+        outPath: 'latest-trace',
+        startedAt: 1,
+        owner: { tenantId: undefined, leaseVerifier: null },
+      };
       const successor = makeIosSession(name);
       if (change === 'rebuild') store.update(ref, { trace });
       else {

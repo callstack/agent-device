@@ -4,11 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test, vi } from 'vitest';
 import { isRequestCanceledError } from '@agent-device/kernel/errors';
-import { createBundledCloudWebDriverRuntimes } from './bundled-cloud-webdriver-runtimes.ts';
+import { BROWSERSTACK_PROVIDER, createBrowserStackRuntime } from './browserstack-runtime.ts';
 import type { CloudArtifact } from '@agent-device/contracts/observability';
 import type { DeviceLease } from '@agent-device/contracts/device';
 import { createProviderDeviceRuntimeRequestProviders } from '../../../src/provider-device-runtime.ts';
-import { assertRpcOk } from './assertions.ts';
+import { assertRpcError, assertRpcOk } from './assertions.ts';
 import {
   createProviderScenarioHarness,
   withProviderScenarioResource,
@@ -23,9 +23,8 @@ import {
   startCloudWebDriverTestServer,
   type StartedCloudWebDriverTestServer,
 } from './cloud-webdriver-test-server.ts';
-import { CLOUD_WEBDRIVER_PROVIDERS } from '@agent-device/provider-webdriver/providers';
 
-const WEBDRIVER_PROVIDER = CLOUD_WEBDRIVER_PROVIDERS.browserStack;
+const WEBDRIVER_PROVIDER = BROWSERSTACK_PROVIDER;
 const CLIENT_VERSION = '0.20.3-test';
 /** One transparent pixel: enough for a driver answer to be real base64 PNG. */
 const TINY_PNG_BASE64 =
@@ -46,7 +45,9 @@ test('packaged Cloud WebDriver facade drives provider devices through daemon com
         meta: leaseMeta(lease.leaseId),
       });
 
-      const inferredArtifacts = await daemon.callCommand('artifacts');
+      // The lease owner sends only the lease id: the provider scope comes from the session.
+      const ownerOnly = { meta: { leaseId: lease.leaseId } };
+      const inferredArtifacts = await daemon.callCommand('artifacts', [], {}, ownerOnly);
       const inferredData = assertRpcOk<{
         provider?: string;
         status?: string;
@@ -57,7 +58,7 @@ test('packaged Cloud WebDriver facade drives provider devices through daemon com
       assert.equal(inferredData.providerSessionId, 'wd-1');
 
       server.artifactFailuresRemaining = 1;
-      const unavailableArtifacts = await daemon.callCommand('artifacts');
+      const unavailableArtifacts = await daemon.callCommand('artifacts', [], {}, ownerOnly);
       const unavailableData = assertRpcOk<{
         provider?: string;
         status?: string;
@@ -90,6 +91,7 @@ test('packaged Cloud WebDriver release still returns artifacts when session dele
 
     const data = assertRpcOk<{
       released?: boolean;
+      releaseStatus?: 'unknown';
       provider?: {
         provider?: string;
         providerSessionId?: string;
@@ -100,8 +102,18 @@ test('packaged Cloud WebDriver release still returns artifacts when session dele
         };
       };
     }>(release);
-    assert.equal(data.released, true);
+    assert.equal(data.released, false);
     assert.equal(data.provider?.provider, WEBDRIVER_PROVIDER);
+    assert.equal(data.releaseStatus, 'unknown');
+    const overlap = await daemon.callCommand('lease_allocate', [], leaseFlags(), {
+      meta: leaseMeta(),
+    });
+    const unconfirmed = assertRpcError(overlap, 500, 'DEVICE_IN_USE', /release is unknown/);
+    assert.equal(
+      (unconfirmed.details as Record<string, unknown>)?.releaseReason,
+      'provider-release-unconfirmed',
+    );
+
     assert.equal(data.provider?.providerSessionId, 'wd-1');
     assert.equal(data.provider?.warnings?.[0]?.code, 'WEBDRIVER_SESSION_DELETE_FAILED');
     assert.match(data.provider?.warnings?.[0]?.message ?? '', /stale webdriver session/);
@@ -223,6 +235,7 @@ test('packaged Cloud WebDriver cancels an abandoned source capture and keeps its
 
     try {
       const capture = daemon.client().capture.snapshot({
+        session: 'default',
         signal: controller.signal,
         ...leaseClientOptions(lease.leaseId),
       });
@@ -308,19 +321,18 @@ async function waitForLeaseExpiry(server: FakeWebDriverServer): Promise<void> {
 
 async function createCloudWebDriverWorld(params: { leaseTtlMs?: number } = {}) {
   const server = await FakeWebDriverServer.start();
-  const runtimes = await createBundledCloudWebDriverRuntimes({
-    env: {
-      BROWSERSTACK_USERNAME: 'browser-user',
-      BROWSERSTACK_ACCESS_KEY: 'browser-key',
-      BROWSERSTACK_WEBDRIVER_ENDPOINT: `${server.url}/wd/hub/`,
-      BROWSERSTACK_APP_UPLOAD_ENDPOINT: `${server.url}/app-automate/upload`,
-      BROWSERSTACK_SESSION_DETAILS_ENDPOINT: `${server.url}/app-automate/sessions`,
-    },
-    clientVersion: CLIENT_VERSION,
-    runHostCommand: async () => {
-      throw new Error('BrowserStack scenario must not run host commands');
-    },
-  });
+  const runtimes = [
+    await createBrowserStackRuntime({
+      env: {
+        BROWSERSTACK_USERNAME: 'browser-user',
+        BROWSERSTACK_ACCESS_KEY: 'browser-key',
+        BROWSERSTACK_WEBDRIVER_ENDPOINT: `${server.url}/wd/hub/`,
+        BROWSERSTACK_APP_UPLOAD_ENDPOINT: `${server.url}/app-automate/upload`,
+        BROWSERSTACK_SESSION_DETAILS_ENDPOINT: `${server.url}/app-automate/sessions`,
+      },
+      clientVersion: CLIENT_VERSION,
+    }),
+  ];
   const providers = createProviderDeviceRuntimeRequestProviders(runtimes);
   const providerModules = runtimes.map((runtime) =>
     Object.freeze({ runtime, module: runtime.platformRuntimeModule }),

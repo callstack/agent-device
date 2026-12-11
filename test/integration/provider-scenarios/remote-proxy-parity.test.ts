@@ -131,7 +131,12 @@ async function createParityWorld(options: ParityWorldOptions = {}): Promise<Pari
 function parityScript(): readonly ScenarioRequest[] {
   const flags = { platform: 'ios', udid: SIM.id } as const;
   return [
-    { session: 'default', command: 'open', positionals: [APP], flags },
+    {
+      session: 'default',
+      command: 'open',
+      positionals: [APP],
+      flags: { ...flags, snapshot: false },
+    },
     {
       session: 'default',
       command: 'snapshot',
@@ -149,7 +154,12 @@ function parityScript(): readonly ScenarioRequest[] {
     { session: 'default', command: 'appstate', positionals: [], flags },
     { session: 'default', command: 'close', positionals: [], flags: {} },
     // A fresh session after cleanup starts its comparison state from nothing.
-    { session: 'default', command: 'open', positionals: [APP], flags },
+    {
+      session: 'default',
+      command: 'open',
+      positionals: [APP],
+      flags: { ...flags, snapshot: false },
+    },
     {
       session: 'default',
       command: 'diff',
@@ -162,31 +172,30 @@ function parityScript(): readonly ScenarioRequest[] {
 
 /**
  * The published form of a response with transport identity removed: JSON drops `undefined`
- * exactly like the wire does, every path under the world's session root becomes the same
- * token, and per-request log files lose the request id in their name.
+ * exactly like the wire does. Normalize the daemon state directory and generated record IDs.
  */
-function stripVolatile(value: unknown, sessionRoot: string): unknown {
-  return stripVolatileKeys(JSON.parse(JSON.stringify(value)), sessionRoot);
+function stripVolatile(value: unknown, stateDir: string): unknown {
+  return stripVolatileKeys(JSON.parse(JSON.stringify(value)), stateDir);
 }
 
-function stripVolatileKeys(value: unknown, sessionRoot: string): unknown {
-  if (Array.isArray(value)) return value.map((entry) => stripVolatileKeys(entry, sessionRoot));
+function stripVolatileKeys(value: unknown, stateDir: string): unknown {
+  if (Array.isArray(value)) return value.map((entry) => stripVolatileKeys(entry, stateDir));
   if (typeof value === 'string') {
     return value
-      .split(sessionRoot)
-      .join('<session-root>')
-      .replace(/\/requests\/[^/]+\.ndjson$/, '/requests/<request>.ndjson');
+      .split(stateDir)
+      .join('<state-dir>')
+      .replace(/\/request-records\/[^/]+\.ndjson$/, '/request-records/<record-id>.ndjson')
+      .replace(
+        /\/session-journals\/[a-f0-9-]{36}\/events\.ndjson$/,
+        '/session-journals/<lifetime-id>/events.ndjson',
+      );
   }
   if (!value || typeof value !== 'object') return value;
   return Object.fromEntries(
     Object.entries(value as Record<string, unknown>)
       .filter(([key]) => !VOLATILE_KEYS.has(key))
-      .map(([key, entry]) => [key, stripVolatileKeys(entry, sessionRoot)]),
+      .map(([key, entry]) => [key, stripVolatileKeys(entry, stateDir)]),
   );
-}
-
-function sessionRootOf(daemon: ProviderScenarioHarness): string {
-  return path.dirname(daemon.sessionDir());
 }
 
 const ERROR_ENVELOPE_KEYS = [
@@ -334,7 +343,7 @@ const PUBLISHED_SNAPSHOT_DATA_KEYS = [
   'warnings',
 ] as const;
 
-type LegRun = { responses: DaemonResponse[]; sessionRoot: string };
+type LegRun = { responses: DaemonResponse[]; stateDir: string };
 
 function assertPublishedParity(direct: LegRun, proxied: LegRun): void {
   const script = parityScript();
@@ -343,8 +352,8 @@ function assertPublishedParity(direct: LegRun, proxied: LegRun): void {
     const proxiedResponse = proxied.responses[index];
     const step = `${index + 1}:${script[index]?.command}`;
     assert.deepEqual(
-      stripVolatile(proxiedResponse, proxied.sessionRoot),
-      stripVolatile(directResponse, direct.sessionRoot),
+      stripVolatile(proxiedResponse, proxied.stateDir),
+      stripVolatile(directResponse, direct.stateDir),
       `proxy diverged from direct execution at step ${step}`,
     );
     if (directResponse.ok || !proxiedResponse || proxiedResponse.ok) return;
@@ -405,7 +414,7 @@ test(
           async (request) => await callDaemonCommand(directWorld.daemon, request),
           'direct',
         ),
-        sessionRoot: sessionRootOf(directWorld.daemon),
+        stateDir: directWorld.daemon.stateDir,
       };
     } finally {
       await directWorld.close();
@@ -424,7 +433,7 @@ test(
         ).length,
         1,
       );
-      return { responses, sessionRoot: sessionRootOf(world.daemon) };
+      return { responses, stateDir: world.daemon.stateDir };
     });
 
     assertPublishedParity(direct, proxied);
@@ -518,7 +527,7 @@ test(
         session: 'first',
         command: 'open',
         positionals: [APP],
-        flags,
+        flags: { ...flags, snapshot: false },
         meta: { cwd: '/workspace/first' },
       });
       assert.equal(first.ok, true, JSON.stringify(first));
@@ -529,7 +538,7 @@ test(
         session: 'second',
         command: 'open',
         positionals: [APP],
-        flags,
+        flags: { ...flags, snapshot: false },
         meta: { cwd: '/workspace/second' },
       });
       assert.equal(second.ok, false);
@@ -577,7 +586,12 @@ test(
     if (await skipWhenLoopbackUnavailable(t)) return;
     await withProxiedWorld(async ({ world, proxied, forwarded }) => {
       const flags = { platform: 'ios', udid: SIM.id } as const;
-      await proxied({ session: 'default', command: 'open', positionals: [APP], flags });
+      await proxied({
+        session: 'default',
+        command: 'open',
+        positionals: [APP],
+        flags: { ...flags, snapshot: false },
+      });
 
       // Record only the snapshot: the open above is setup and makes its own calls.
       const forwardedBeforeSnapshot = forwarded.length;
@@ -620,10 +634,10 @@ test(
         [...PUBLISHED_SNAPSHOT_DATA_KEYS],
         'the published snapshot payload carried a field it does not publish',
       );
-      const sessionRoot = sessionRootOf(world.daemon);
+      const stateDir = world.daemon.stateDir;
       assert.deepEqual(
-        stripVolatile(rpcBody.result, sessionRoot),
-        stripVolatile(response, sessionRoot),
+        stripVolatile(rpcBody.result, stateDir),
+        stripVolatile(response, stateDir),
         'the result on the wire is not the response the client published',
       );
     });
@@ -682,7 +696,10 @@ test(
             });
 
           const firstLease = await allocate();
-          assert.equal((await run('open', [APP], firstLease.leaseId)).ok, true);
+          assert.equal(
+            (await run('open', [APP], firstLease.leaseId, { ...flags, snapshot: false })).ok,
+            true,
+          );
           assert.equal(
             (await run('snapshot', [], firstLease.leaseId, { snapshotInteractiveOnly: true })).ok,
             true,
@@ -709,9 +726,19 @@ test(
           assert.equal(expired.error.code, 'UNAUTHORIZED');
           assert.equal(expired.error.details?.reason, 'LEASE_NOT_FOUND');
           assert.equal(typeof expired.error.hint, 'string');
+          const closed = await run('close', [], firstLease.leaseId, {});
+          assert.equal(closed.ok, false);
+          if (closed.ok) return;
+          assert.equal(closed.error.details?.reason, 'LEASE_NOT_FOUND');
+          assert.deepEqual(closed.error.details?.endedLeases, [
+            { leaseId: firstLease.leaseId, outcome: 'released' },
+          ]);
           const secondLease = await allocate();
           assert.notEqual(secondLease.leaseId, firstLease.leaseId);
-          assert.equal((await run('open', [APP], secondLease.leaseId)).ok, true);
+          assert.equal(
+            (await run('open', [APP], secondLease.leaseId, { ...flags, snapshot: false })).ok,
+            true,
+          );
           assert.equal(
             baselineInitialized(
               await run('diff', ['snapshot'], secondLease.leaseId, {
@@ -760,7 +787,7 @@ test(
             stepFlags: DaemonWireRequest['flags'],
           ) => await proxied({ session, command, positionals, flags: stepFlags, meta });
 
-          assert.equal((await run('open', [APP], flags)).ok, true);
+          assert.equal((await run('open', [APP], { ...flags, snapshot: false })).ok, true);
           assert.equal((await run('snapshot', [], { snapshotInteractiveOnly: true })).ok, true);
           const heartbeatExpiry = async (): Promise<number> => {
             const heartbeat = await run('lease_heartbeat', [], {});

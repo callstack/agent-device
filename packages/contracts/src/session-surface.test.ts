@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest';
 import {
   SESSION_SURFACES,
+  describeMacOsAppBackend,
+  isMacOsAppBackend,
   macOsHelperSurface,
   macOsSurfaceBackend,
   readMacOsAppBackend,
@@ -48,14 +50,31 @@ test.each([
   [' Native ', 'native'],
   ['xctest', 'xctest'],
 ] as const)('AGENT_DEVICE_MACOS_APP_BACKEND=%j selects %s', (raw, expected) => {
-  expect(
-    readMacOsAppBackend((name) => {
-      expect(name).toBe('AGENT_DEVICE_MACOS_APP_BACKEND');
-      return raw;
-    }),
-  ).toBe(expected);
+  for (const read of [readMacOsAppBackend, describeMacOsAppBackend]) {
+    expect(
+      read((name) => {
+        expect(name).toBe('AGENT_DEVICE_MACOS_APP_BACKEND');
+        return raw;
+      }),
+    ).toBe(expected);
+  }
 });
 
 test('an unknown app backend is refused instead of falling back', () => {
   expect(() => readMacOsAppBackend(() => 'vision')).toThrow(/AGENT_DEVICE_MACOS_APP_BACKEND/);
+});
+
+test('a report reads an unknown app backend as none', () => {
+  expect(describeMacOsAppBackend(() => 'vision')).toBeUndefined();
+});
+
+test('only a recorded backend name is a backend', () => {
+  expect(['xctest', 'native', 'Native', '', undefined, 1].map(isMacOsAppBackend)).toEqual([
+    true,
+    true,
+    false,
+    false,
+    false,
+    false,
+  ]);
 });

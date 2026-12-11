@@ -385,15 +385,37 @@ jobs:
     with:
       release_tag: v${{ needs.plan.outputs.version }}
 
+  # Publishes the snapshot helper that sign-helpers signed for this release. It holds no secret.
   android-snapshot-helper:
     name: Android helper assets
-    needs: [plan, github-release]
+    needs: [plan, github-release, sign-helpers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
-      actions: read
       contents: write
-    uses: ./.github/workflows/release-android-snapshot-helper.yml
-    with:
-      release_tag: v${{ needs.plan.outputs.version }}
+    steps:
+      - name: Checkout planned source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.commit }}
+
+      - name: Checkout publish action
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          sparse-checkout: .github/actions/publish-android-snapshot-helper/action.yml
+          sparse-checkout-cone-mode: false
+
+      - name: Publish Android snapshot helper
+        uses: ./.release-tools/.github/actions/publish-android-snapshot-helper
+        with:
+          release-tag: v${{ needs.plan.outputs.version }}
+          artifact-id: ${{ needs.sign-helpers.outputs.artifact_id }}
+          certificate: ${{ needs.sign-helpers.outputs.certificate }}
+          github-token: ${{ github.token }}
 
   publish-github-release:
     name: Publish GitHub release

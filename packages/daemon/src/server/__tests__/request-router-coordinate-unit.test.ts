@@ -314,11 +314,11 @@ test.each([
     },
   },
   {
-    name: 'open --foreground answers with its initial snapshot in dp',
+    name: 'open answers with its initial snapshot in dp',
     req: request('open', {
       session: 'foreground-open',
       positionals: ['com.example.app'],
-      flags: { serial: ANDROID_EMULATOR.id, foreground: true },
+      flags: { serial: ANDROID_EMULATOR.id },
     }),
     data: { snapshot: { nodes: [{ rect: RECT_DP }] } },
     device: null,

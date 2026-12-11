@@ -87,7 +87,7 @@ export function createAndroidInteractor(
     openDevice: () => openAndroidDevice(device),
     close: (app) => closeAndroidApp(device, app),
     tap: (x, y) => pressAndroid(device, x, y),
-    doubleTap: (x, y) => doubleTapAndroid(device, x, y),
+    doubleTap: (x, y) => doubleTapAndroid(device, x, y, runnerContext?.signal),
     longPress: (x, y, durationMs) =>
       longPressAndroid(device, x, y, durationMs, runnerContext?.signal),
     focus: (x, y) => focusAndroid(device, x, y),

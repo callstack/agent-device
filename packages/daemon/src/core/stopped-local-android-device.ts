@@ -1,4 +1,5 @@
 import type { RuntimeOwnerRef } from '@agent-device/contracts/platform-runtime';
+import type { AndroidEmulatorLaunchIdentity } from '@agent-device/contracts/device-readiness-runtime';
 import { ensureReadyUse } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
@@ -24,6 +25,8 @@ export async function bootStoppedLocalAndroidDevice(params: {
   flags: Pick<RequestFlags, 'androidDeviceAllowlist'>;
   env: EnvMap;
   deadlineAtMs: number | undefined;
+  onAndroidEmulatorLaunch?: (identity: AndroidEmulatorLaunchIdentity | undefined) => void;
+  isAndroidEmulatorHeldByOther?: ((device: DeviceInfo) => Promise<boolean>) | undefined;
 }): Promise<DeviceInfo | undefined> {
   const { device, owner } = params;
   if (owner.kind !== 'local-family' || device.platform !== 'android' || device.booted === true) {
@@ -33,5 +36,9 @@ export async function bootStoppedLocalAndroidDevice(params: {
   return await readiness.operations.ensureReady({
     androidSerialAllowlist: resolveSortedAndroidSerialAllowlist(params.flags, params.env),
     deadlineAtMs: params.deadlineAtMs,
+    onAndroidEmulatorLaunch: params.onAndroidEmulatorLaunch,
+    ...(params.isAndroidEmulatorHeldByOther
+      ? { isAndroidEmulatorHeldByOther: params.isAndroidEmulatorHeldByOther }
+      : {}),
   });
 }

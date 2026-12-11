@@ -4,7 +4,8 @@ import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import type { DeviceLease } from '@agent-device/contracts/device';
 import { createBundledCloudWebDriverRuntimes } from './bundled-cloud-webdriver-runtimes.ts';
-import { createLimrunRuntime, type LimrunRuntimeDependencies } from '@agent-device/provider-limrun';
+import { BROWSERSTACK_PROVIDER, createBrowserStackRuntime } from './browserstack-runtime.ts';
+import { createLimrunRuntime, type LimrunRuntimeDependencies } from '@agent-device/limrun/runtime';
 import { limrunTestDependencies } from '../../../src/platform-runtime-gateway.fixtures.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { bindTestCommandHost, mkdtempForTestSync } from '@agent-device/test-kit';
@@ -23,7 +24,6 @@ import {
   awsRegressionContext,
 } from './cloud-webdriver-regression-fixtures.ts';
 import { inspectProviderDeploymentAdmission } from './stale-provider-runtime-admission.fixtures.ts';
-import { CLOUD_WEBDRIVER_PROVIDERS } from '@agent-device/provider-webdriver/providers';
 
 bindTestCommandHost();
 
@@ -67,7 +67,7 @@ vi.mock('@limrun/api/instance-client', () => ({
 test('a released WebDriver device remains provider-owned with deployment unavailable', async () => {
   const server = await startCloudWebDriverTestServer(new StaleWebDriverServer());
   const runtime = await webDriverRuntime(server.url);
-  const lease = providerLease(CLOUD_WEBDRIVER_PROVIDERS.browserStack, 'webdriver-stale');
+  const lease = providerLease(BROWSERSTACK_PROVIDER, 'webdriver-stale');
 
   try {
     const allocate = runtime.leaseLifecycle.allocate;
@@ -170,14 +170,14 @@ test('an active AWS WebDriver device denies unsupported install from facts befor
     tenant: 'team-a',
     runId: 'run-a',
     leaseId,
-    leaseProvider: CLOUD_WEBDRIVER_PROVIDERS.awsDeviceFarm,
+    leaseProvider: 'aws-device-farm',
   };
   const meta = {
     tenantId: 'team-a',
     runId: 'run-a',
     leaseId,
     leaseBackend: 'android-instance' as const,
-    leaseProvider: CLOUD_WEBDRIVER_PROVIDERS.awsDeviceFarm,
+    leaseProvider: 'aws-device-farm',
     deviceKey: 'provider-device-regression',
     clientId: 'client-a',
   };
@@ -231,22 +231,14 @@ test('an active AWS WebDriver device denies unsupported install from facts befor
 });
 
 async function webDriverRuntime(endpoint: string) {
-  const runtimes = await createBundledCloudWebDriverRuntimes({
+  return await createBrowserStackRuntime({
     env: {
       BROWSERSTACK_USERNAME: 'browser-user',
       BROWSERSTACK_ACCESS_KEY: 'browser-key',
       BROWSERSTACK_WEBDRIVER_ENDPOINT: `${endpoint}/wd/hub/`,
     },
     clientVersion: 'test',
-    runHostCommand: async () => {
-      throw new Error('stale WebDriver admission never invokes host commands');
-    },
   });
-  const runtime = runtimes.find(
-    (candidate) => candidate.provider === CLOUD_WEBDRIVER_PROVIDERS.browserStack,
-  );
-  if (!runtime) throw new Error('Expected BrowserStack WebDriver runtime');
-  return runtime;
 }
 
 async function awsWebDriverRuntime(host: AwsRemoteAccessHost) {
@@ -255,9 +247,7 @@ async function awsWebDriverRuntime(host: AwsRemoteAccessHost) {
     clientVersion: 'test',
     runHostCommand: host.run,
   });
-  const runtime = runtimes.find(
-    (candidate) => candidate.provider === CLOUD_WEBDRIVER_PROVIDERS.awsDeviceFarm,
-  );
+  const runtime = runtimes.find((candidate) => candidate.provider === 'aws-device-farm');
   if (!runtime) throw new Error('Expected AWS Device Farm WebDriver runtime');
   return runtime;
 }
@@ -335,6 +325,7 @@ function limrunDependencies(): LimrunRuntimeDependencies {
         target: { selector: { kind: 'unspecified' }, server: { kind: 'ambient' } },
         command,
       }),
+      classifyAdbFailure: () => undefined,
       adbError: async (message) => new Error(message) as never,
     },
     host: {

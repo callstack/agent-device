@@ -16,6 +16,7 @@ export type { RecordingScope } from '../recording-scope.ts';
 export type {
   RecordingAppIdentity,
   RecordingCommandResult,
+  RecordingEndedStopCommandResult,
   RecordingStartCommandResult,
   RecordingStopCommandResult,
   TraceCommandResult,

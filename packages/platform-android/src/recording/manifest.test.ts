@@ -70,6 +70,26 @@ test('accepts only a durable Android manifest path in the descriptor', () => {
   ).toMatchObject({ status: 'invalid' });
 });
 
+test('reads the boot the recorder ran on only from a non-empty boot id', () => {
+  const body = {
+    backend: 'adb-screenrecord',
+    manifestPath: '/sdcard/agent-device-recording-active.json',
+    outputPath: '/tmp/capture.mp4',
+    scope: 'device',
+    showTouches: true,
+    recordOnlySession: false,
+    transportMode: 'local',
+  };
+  expect(
+    androidScreenRecordingDescriptorCodec.decode({ ...body, recorderBootId: 'boot-1' }),
+  ).toMatchObject({ status: 'decoded', descriptor: { recorderBootId: 'boot-1' } });
+  for (const recorderBootId of [1_700, null, '']) {
+    expect(androidScreenRecordingDescriptorCodec.decode({ ...body, recorderBootId })).toMatchObject(
+      { status: 'invalid' },
+    );
+  }
+});
+
 test('requires the device, session, and fence identity carried by the durable envelope', () => {
   const manifest = createNativeManifest(
     device,

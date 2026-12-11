@@ -5,9 +5,15 @@ import AgentDeviceSnapshotPresentation
 import CoreGraphics
 #endif
 
-/// A coordinate gesture refused before XCTest could build a coordinate from an app it cannot
-/// snapshot. `executeOnMainPrepared` answers it as `UNSUPPORTED_OPERATION` with its hint.
-struct RunnerCoordinateRefusal: Error {
+/// A runner operation refused before dispatch. The kind preserves which pre-dispatch path refused.
+struct RunnerUnsupportedOperationRefusal: Error {
+  enum Kind: Equatable {
+    case coordinate
+    case gestureNotSent
+    case simulatorKeyboardUnavailable
+  }
+
+  let kind: Kind
   let message: String
   let hint: String?
 }
@@ -15,20 +21,6 @@ struct RunnerCoordinateRefusal: Error {
 /// A synthesized gesture that failed after its events reached XCTest, so it may have run and nothing
 /// may repeat it. `executeOnMainPrepared` answers it as `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN`.
 struct RunnerGestureOutcomeUnknown: Error {
-  let message: String
-  let hint: String?
-}
-
-/// A simulator text clear whose keyboard HID service cannot be prepared, refused before any key of
-/// the clear goes out. `executeOnMainPrepared` answers it as `UNSUPPORTED_OPERATION` with its hint.
-struct RunnerSimulatorKeyboardUnavailable: Error {
-  let message: String
-  let hint: String
-}
-
-/// A synthesized gesture that sent nothing: on a simulator a tap whose touchscreen HID contact cannot
-/// be sent. `performSynthesizedGesture` turns it into an `UNSUPPORTED_OPERATION` refusal.
-struct RunnerGestureNotSent: Error {
   let message: String
   let hint: String?
 }
@@ -470,8 +462,8 @@ extension RunnerTests {
 #endif
   }
 
-  /// The app frame a coordinate gesture decides on: `heldAppFrame`, refusing with the coded
-  /// `RunnerCoordinateRefusal` where it does not read.
+  /// The app frame a coordinate gesture decides on: `heldAppFrame`, throwing a coordinate
+  /// refusal where it does not read.
   func readableAppFrame(app: XCUIApplication) throws -> CGRect {
 #if os(iOS)
     guard let frame = heldAppFrame(app: app) else { throw unreadableTreeRefusal }
@@ -749,12 +741,13 @@ extension RunnerTests {
       return .performed
     case .refused(_, let refusal):
       let text = refusal.refusalText
-      throw RunnerCoordinateRefusal(message: text?.message ?? "synthesized tap refused", hint: text?.hint)
+      throw RunnerUnsupportedOperationRefusal(kind: .coordinate, message: text?.message ?? "synthesized tap refused", hint: text?.hint)
     }
   }
 
-  var unreadableTreeRefusal: RunnerCoordinateRefusal {
-    RunnerCoordinateRefusal(
+  var unreadableTreeRefusal: RunnerUnsupportedOperationRefusal {
+    RunnerUnsupportedOperationRefusal(
+      kind: .coordinate,
       message: "XCTest cannot anchor a coordinate gesture: the app's accessibility tree answered no window and no frame",
       hint: "XCTest cannot snapshot this app's accessibility tree, so the runner dispatched nothing. Retry on a shallower screen, or run snapshot -i and act on a ref once its capture reads back."
     )

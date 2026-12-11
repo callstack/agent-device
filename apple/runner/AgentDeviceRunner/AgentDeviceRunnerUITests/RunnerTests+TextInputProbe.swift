@@ -182,6 +182,76 @@ extension RunnerTests {
     try elementQueries(app: app, matching: .textField, .secureTextField, .searchField, .textView)
   }
 
+  /// One listing pass of the lookup, with the screen box each of its candidates carried. A nil box says
+  /// nothing about where the element sits, so it refuses nothing.
+  struct TextInputListingCandidate {
+    let element: XCUIElement
+    let box: CGRect?
+  }
+
+  /// A listing this long is worth a second pass for its boxes. The pass costs one round trip, about
+  /// 110 ms on a screen of 120 text views, where resolving one candidate is a round trip of its own,
+  /// about 60 ms. The lookup answers one point, so a listing of four can have three candidates refused
+  /// and pays for its pass. A shorter listing is resolved as it is listed, with no extra pass.
+  static let textInputPrunedListingCandidates = 4
+
+  /// Records each candidate's screen box and refuses none, so the query carrying it lists what the
+  /// plain query lists, in the same order. Recording stops once a listing is taken, so the later reads
+  /// that re-run the pass add nothing.
+  private final class TextInputBoxRecorder {
+    private var recording = true
+    private(set) var boxes: [CGRect?] = []
+
+    lazy var predicate = NSPredicate { [weak self] object, _ in
+      guard let self, self.recording else { return true }
+      self.boxes.append((object as? XCUIElementAttributes)?.frame)
+      return true
+    }
+
+    func stopRecording() {
+      recording = false
+    }
+  }
+
+  /// `query`'s candidates, each with the box of the pass that listed it, so a box belongs to the
+  /// candidate it was read for. A listing worth pruning is listed by the pass that records, and its own
+  /// handles are kept: that pass refuses nothing, so a handle answers a later read the way one off the
+  /// plain query does, after the user's tap moves the input. The lookup's own candidate check still
+  /// decides every match.
+  private func textInputListing(of query: XCUIElementQuery) -> [TextInputListingCandidate] {
+    let listed = query.allElementsBoundByIndex
+    guard listed.count >= Self.textInputPrunedListingCandidates else {
+      return listed.map { TextInputListingCandidate(element: $0, box: nil) }
+    }
+    let recorder = TextInputBoxRecorder()
+    let recorded = query.matching(recorder.predicate).allElementsBoundByIndex
+    recorder.stopRecording()
+    guard recorded.count == listed.count, recorder.boxes.count == listed.count else {
+      return listed.map { TextInputListingCandidate(element: $0, box: nil) }
+    }
+    return zip(recorded, recorder.boxes).map { TextInputListingCandidate(element: $0, box: $1) }
+  }
+
+  /// Whether a listed candidate's box can hold `point`, in the space `contentTranslation` names. A
+  /// lookup that cannot read its window's vector refuses nothing, and a candidate with no recorded box
+  /// is nobody's guess.
+  static func textInputBox(_ box: CGRect?, holds point: CGPoint, contentTranslation: TextEntryContentTranslation) -> Bool {
+    guard let box else { return true }
+    switch contentTranslation {
+    case .unknown:
+      return true
+    case .none:
+      return isCoordinateTextInputCandidate(enabled: true, frame: box, point: point)
+    case .known(let offset):
+      return isCoordinateTextInputCandidate(enabled: true, frame: box, point: point)
+        || isCoordinateTextInputCandidate(
+          enabled: true,
+          frame: box.offsetBy(dx: offset.width, dy: offset.height),
+          point: point
+        )
+    }
+  }
+
   private func queryTextInputs(
     queries: [XCUIElementQuery],
     point: CGPoint,
@@ -191,20 +261,22 @@ extension RunnerTests {
     var inputs: [ResolvedTextEntryInput] = []
     for query in queries {
       if shouldStop() { break }
-      let candidates = query.allElementsBoundByIndex
+      let listing = textInputListing(of: query)
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
       if let issue = textInputProbeIssueForTesting {
         textInputProbeIssueForTesting = nil
         record(issue)
       }
 #endif
-      for element in candidates {
+      for candidate in listing {
         if shouldStop() { break }
-        guard let candidate = ResolvedTextEntryInput(readingListed: element, contentTranslation: contentTranslation) else { continue }
-        // Matching dispatches nothing, so a read with no screen box compares its live frame.
-        let frame = candidate.frameOnScreen ?? candidate.element.frame
-        if isCoordinateTextInputCandidate(enabled: candidate.attributes.isEnabled, frame: frame, point: point) {
-          inputs.append(candidate)
+        guard Self.textInputBox(candidate.box, holds: point, contentTranslation: contentTranslation) else { continue }
+        guard let resolved = ResolvedTextEntryInput(readingListed: candidate.element, contentTranslation: contentTranslation) else { continue }
+        // A recorded box only refuses candidates, so the live read still decides every match, and a
+        // read with no screen box compares its own frame.
+        let frame = resolved.frameOnScreen ?? resolved.element.frame
+        if isCoordinateTextInputCandidate(enabled: resolved.attributes.isEnabled, frame: frame, point: point) {
+          inputs.append(resolved)
         }
       }
     }

@@ -30,7 +30,7 @@ import {
   type InspectedDeviceClaim,
 } from './device-claim-inspection.ts';
 import type { TakenOverDeviceClaim } from './device-claim-reboot.ts';
-import { resolveDeviceClaimRoot } from '@agent-device/host-kit/file';
+import { resolveDeviceClaimRoot } from '@agent-device/host-kit/path-resolution';
 import { canonicalLocalDeviceKey, resolveDeviceClaimPath } from './device-claim-paths.ts';
 import {
   DEVICE_CLAIM_SCHEMA_VERSION,
@@ -52,8 +52,13 @@ import {
 } from './device-claim-settlement.ts';
 import { withDeviceClaimLock, writeDeviceClaim } from './device-claim-store.ts';
 
-export { canonicalLocalDeviceKey } from './device-claim-paths.ts';
 export {
+  canonicalLocalDeviceKey,
+  claimFileNameMatchesDeviceSelector,
+} from './device-claim-paths.ts';
+export { withDeviceClaimLockHeld } from './device-claim-store.ts';
+export {
+  INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
   deviceClaimOwnerCannotRelease,
   deviceClaimRefusalReason,
   deviceClaimRequiresStaleInspection,
@@ -209,6 +214,7 @@ export async function acquireDeviceClaim(params: {
   session: string;
   workspace: string;
   stateDir: string;
+  unleasedLocal?: boolean;
   env: EnvMap;
   reconcileOrphanedDeviceClaim: DeviceClaimReconciler;
   /**
@@ -317,6 +323,7 @@ export async function acquireTransientDeviceClaim(params: {
   coveredClaimIsOwnedByRequest: (claim: DeviceClaim) => boolean;
   workspace: string;
   stateDir: string;
+  unleasedLocal?: boolean;
   env: EnvMap;
   reconcileOrphanedDeviceClaim: DeviceClaimReconciler;
 }): Promise<TransientDeviceClaimResult> {
@@ -343,6 +350,7 @@ export async function acquireTransientDeviceClaim(params: {
       identity,
       session,
       transientCommand: params.command,
+      unleasedLocal: params.unleasedLocal,
       workspace: params.workspace,
       stateDir: params.stateDir,
       env: params.env,
@@ -395,6 +403,7 @@ async function claimHeldDevice(params: {
   transientCommand?: string;
   workspace: string;
   stateDir: string;
+  unleasedLocal?: boolean;
   env: EnvMap;
   reconcileOrphanedDeviceClaim: DeviceClaimReconciler;
   observeDeviceBoot?: DeviceBootObservationService;
@@ -436,6 +445,7 @@ async function claimHeldDevice(params: {
     createdAtMs: now,
     updatedAtMs: now,
     claimOwnerKind,
+    ...(params.unleasedLocal ? { unleasedLocal: true } : {}),
     ...(params.transientCommand === undefined ? {} : { transientCommand: params.transientCommand }),
   };
   writeDeviceClaim(claim, params.env);
@@ -568,9 +578,11 @@ export function deviceClaimIdentity(device: DeviceInfo): DeviceIdentity {
  */
 export type DeviceClaimStaleReleaseOutcome = {
   fileName: string;
+  filePath?: string;
   classification: DeviceClaimClassification;
   status: 'released' | 'retained' | 'refused' | 'changed';
   reason?: string;
+  error?: string;
   deviceKey?: string;
   device?: DeviceClaim['device'];
   session?: string;
@@ -604,7 +616,9 @@ async function releaseInspectedStaleClaim(
   const claim = entry.claim;
   const base = {
     fileName: entry.fileName,
+    ...(entry.filePath ? { filePath: entry.filePath } : {}),
     classification: entry.classification,
+    ...(entry.error ? { error: entry.error } : {}),
     ...(entry.deviceKey ? { deviceKey: entry.deviceKey } : {}),
     ...(claim
       ? {
@@ -643,7 +657,7 @@ async function releaseInspectedStaleClaim(
     emitDiagnostic({
       level: 'info',
       phase: 'device_claim_stale_released',
-      data: { deviceKey, ownerSession: claim.session, ownerStateDir: claim.stateDir },
+      data: { deviceKey },
     });
     return { ...base, status: 'released' as const };
   });
@@ -777,11 +791,12 @@ async function writeOwnedDeviceClaim<O, L>(
   });
 }
 
-function claimMatchesOwnership(
+export function claimMatchesOwnership(
   claim: DeviceClaim,
   ownership: DeviceClaimSessionOwnership,
 ): boolean {
   return (
+    claim.deviceKey === ownership.deviceKey &&
     claim.ownerToken === ownership.ownerToken &&
     ownerIdentityMatches(
       { pid: claim.ownerPid, startTime: claim.ownerStartTime },

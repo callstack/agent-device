@@ -1,20 +1,21 @@
-import { createBundledCloudWebDriverRuntimes } from './bundled-cloud-webdriver-runtimes.ts';
+import { BROWSERSTACK_PROVIDER, createBrowserStackRuntime } from './browserstack-runtime.ts';
+import { AWS_DEVICE_FARM_PROVIDER, createAwsDeviceFarmRuntime } from './aws-runtime.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import type { IncomingHttpHeaders } from 'node:http';
 import path from 'node:path';
 import { test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
-import {
-  bundledCloudWebDriverProvider,
-  type RunHostCommand,
-} from '@agent-device/provider-webdriver';
+import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
 import type {
   DeviceLease,
   LeaseLifecycleContext,
   ProviderDeviceRuntime,
 } from '@agent-device/contracts/device';
-import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
+import type {
+  PlatformRuntimeHost,
+  PlatformRuntimeProviderModule,
+} from '@agent-device/contracts/platform-runtime-operations';
 import type { CloudArtifactsResult } from '@agent-device/contracts/observability';
 import { withProviderScenarioResource, withProviderScenarioTempDir } from './harness.ts';
 import {
@@ -26,9 +27,7 @@ import {
 } from './cloud-webdriver-test-server.ts';
 
 import testmu from '@agent-device/testmu';
-import { createPluginHost } from '@agent-device/plugins/host';
-import { createCloudWebDriverRuntime } from '@agent-device/provider-webdriver/plugin';
-import { CLOUD_WEBDRIVER_PROVIDERS } from '@agent-device/provider-webdriver/providers';
+import { createPluginHost, type RunHostCommand } from '@agent-device/plugins/host';
 
 const CLIENT_VERSION = '0.20.3-test';
 
@@ -37,21 +36,17 @@ test('BrowserStack facade prepares capabilities, uploads apps, and returns artif
     await withProviderScenarioTempDir('agent-device-browserstack-adapter-', async (tempDir) => {
       const appPath = path.join(tempDir, 'demo.apk');
       fs.writeFileSync(appPath, 'fake apk');
-      const runtime = runtimeFor(
-        await createBundledCloudWebDriverRuntimes({
-          env: {
-            BROWSERSTACK_USERNAME: 'user',
-            BROWSERSTACK_ACCESS_KEY: 'key',
-            BROWSERSTACK_WEBDRIVER_ENDPOINT: `${server.url}/wd/hub/`,
-            BROWSERSTACK_APP_UPLOAD_ENDPOINT: `${server.url}/app-automate/upload`,
-            BROWSERSTACK_SESSION_DETAILS_ENDPOINT: `${server.url}/app-automate/sessions`,
-          },
-          clientVersion: CLIENT_VERSION,
-          runHostCommand: unexpectedHostCommand,
-        }),
-        CLOUD_WEBDRIVER_PROVIDERS.browserStack,
-      );
-      const lease = makeLease(CLOUD_WEBDRIVER_PROVIDERS.browserStack);
+      const runtime = await createBrowserStackRuntime({
+        env: {
+          BROWSERSTACK_USERNAME: 'user',
+          BROWSERSTACK_ACCESS_KEY: 'key',
+          BROWSERSTACK_WEBDRIVER_ENDPOINT: `${server.url}/wd/hub/`,
+          BROWSERSTACK_APP_UPLOAD_ENDPOINT: `${server.url}/app-automate/upload`,
+          BROWSERSTACK_SESSION_DETAILS_ENDPOINT: `${server.url}/app-automate/sessions`,
+        },
+        clientVersion: CLIENT_VERSION,
+      });
+      const lease = makeLease(BROWSERSTACK_PROVIDER);
       try {
         const allocation = await runtime.leaseLifecycle.allocate?.(
           lease,
@@ -76,7 +71,8 @@ test('BrowserStack facade prepares capabilities, uploads apps, and returns artif
         });
         const release = await runtime.leaseLifecycle.release?.(lease);
         assert.equal(
-          (release?.cloudArtifacts as CloudArtifactsResult | undefined)?.cloudArtifacts.length,
+          (release?.provider?.cloudArtifacts as CloudArtifactsResult | undefined)?.cloudArtifacts
+            .length,
           5,
         );
       } finally {
@@ -88,22 +84,60 @@ test('BrowserStack facade prepares capabilities, uploads apps, and returns artif
   });
 }, 15_000);
 
-test('BrowserStack facade nests device-feature capabilities inside bstack:options', async () => {
+test('BrowserStack lease allocation records a driver diagnostic in the active request log', async () => {
   await withProviderScenarioResource(FakeCloudProviderServer.start, async (server) => {
-    const runtime = runtimeFor(
-      await createBundledCloudWebDriverRuntimes({
+    server.sessionRouteUnsupported = true;
+    await withProviderScenarioTempDir('agent-device-webdriver-diagnostics-', async (tempDir) => {
+      const logPath = path.join(tempDir, 'request.ndjson');
+      const runtime = await createBrowserStackRuntime({
         env: {
           BROWSERSTACK_USERNAME: 'user',
           BROWSERSTACK_ACCESS_KEY: 'key',
           BROWSERSTACK_WEBDRIVER_ENDPOINT: `${server.url}/wd/hub/`,
-          BROWSERSTACK_SESSION_DETAILS_ENDPOINT: `${server.url}/app-automate/sessions`,
         },
         clientVersion: CLIENT_VERSION,
-        runHostCommand: unexpectedHostCommand,
-      }),
-      CLOUD_WEBDRIVER_PROVIDERS.browserStack,
-    );
-    const lease = makeLease(CLOUD_WEBDRIVER_PROVIDERS.browserStack);
+      });
+      const lease = makeLease(BROWSERSTACK_PROVIDER);
+      try {
+        await withDiagnosticsScope(
+          { command: 'lease_allocate', requestId: 'request-1', debug: true, logPath },
+          async () => {
+            await assert.rejects(
+              runtime.leaseLifecycle.allocate!(lease, browserStackContext(lease)),
+              (error: unknown) =>
+                error instanceof AppError &&
+                error.details?.reason === 'webdriver_route_unsupported',
+            );
+          },
+        );
+        const line = JSON.parse(fs.readFileSync(logPath, 'utf8'));
+        assert.deepEqual(
+          { phase: line.phase, requestId: line.requestId, data: line.data },
+          {
+            phase: 'webdriver_route_unsupported',
+            requestId: 'request-1',
+            data: { method: 'POST', path: '/session', status: 404, code: 'unknown command' },
+          },
+        );
+      } finally {
+        await runtime.shutdown();
+      }
+    });
+  });
+});
+
+test('BrowserStack facade nests device-feature capabilities inside bstack:options', async () => {
+  await withProviderScenarioResource(FakeCloudProviderServer.start, async (server) => {
+    const runtime = await createBrowserStackRuntime({
+      env: {
+        BROWSERSTACK_USERNAME: 'user',
+        BROWSERSTACK_ACCESS_KEY: 'key',
+        BROWSERSTACK_WEBDRIVER_ENDPOINT: `${server.url}/wd/hub/`,
+        BROWSERSTACK_SESSION_DETAILS_ENDPOINT: `${server.url}/app-automate/sessions`,
+      },
+      clientVersion: CLIENT_VERSION,
+    });
+    const lease = makeLease(BROWSERSTACK_PROVIDER);
     const context = browserStackContext(lease);
     try {
       await runtime.leaseLifecycle.allocate?.(lease, {
@@ -152,15 +186,12 @@ test('BrowserStack facade nests device-feature capabilities inside bstack:option
 test('AWS Device Farm facade rejects device features it does not read at session preparation', async () => {
   await withProviderScenarioResource(FakeCloudProviderServer.start, async (server) => {
     const host = new FakeAwsHostCommand(`${server.url}/wd/hub/`);
-    const runtime = runtimeFor(
-      await createBundledCloudWebDriverRuntimes({
-        env: { AWS_REGION: 'us-west-2' },
-        clientVersion: CLIENT_VERSION,
-        runHostCommand: host.run,
-      }),
-      CLOUD_WEBDRIVER_PROVIDERS.awsDeviceFarm,
-    );
-    const lease = makeLease(CLOUD_WEBDRIVER_PROVIDERS.awsDeviceFarm);
+    const runtime = await createAwsDeviceFarmRuntime({
+      env: { AWS_REGION: 'us-west-2' },
+      clientVersion: CLIENT_VERSION,
+      runHostCommand: host.run,
+    });
+    const lease = makeLease(AWS_DEVICE_FARM_PROVIDER);
     const context = awsContext(lease);
 
     try {
@@ -194,24 +225,28 @@ test('AWS Device Farm facade rejects device features it does not read at session
   });
 }, 15_000);
 
-async function testMuWebDriver(env: Record<string, string>) {
-  const setup = await testmu().setup(createPluginHost(env, undefined));
-  if (!('webDriver' in setup)) throw new Error('TestMu AI sets up a WebDriver descriptor');
-  return setup.webDriver;
+async function setupTestMuRuntime(env: Record<string, string>) {
+  const [contribution] = testmu().contributes;
+  const setup = await contribution.setup({
+    ...(await createPluginHost({ env, cwd: '/' }, undefined)),
+    clientVersion: CLIENT_VERSION,
+  });
+  if (!('runtime' in setup)) throw new Error('TestMu setup needs an active runtime');
+  const { runtime, platformModule } = setup;
+  return {
+    runtime: runtime as ProviderDeviceRuntime,
+    platformModule: platformModule as PlatformRuntimeProviderModule,
+  };
 }
 
 test('TestMu facade routes a real-device session to the real pool and its upload API', async () => {
   await withProviderScenarioResource(FakeCloudProviderServer.start, async (server) => {
-    const webDriver = await testMuWebDriver({
+    const { runtime } = await setupTestMuRuntime({
       LT_USERNAME: 'user',
       LT_ACCESS_KEY: 'key',
       TESTMU_WEBDRIVER_ENDPOINT: `${server.url}/wd/hub/`,
       TESTMU_APP_UPLOAD_ENDPOINT: `${server.url}/lt/upload/virtualDevice`,
       TESTMU_REAL_DEVICE_APP_UPLOAD_ENDPOINT: `${server.url}/lt/upload/realDevice`,
-    });
-    const runtime = await createCloudWebDriverRuntime({
-      ...webDriver,
-      clientVersion: CLIENT_VERSION,
     });
     const lease = makeLease('testmu');
     try {
@@ -250,15 +285,11 @@ test('TestMu uploads the materializer-selected simulator archive through the plu
       const installablePath = path.join(tempDir, 'extracted', 'App.app');
       fs.writeFileSync(archivePath, 'zip bytes');
       fs.mkdirSync(installablePath, { recursive: true });
-      const webDriver = await testMuWebDriver({
+      const { runtime, platformModule } = await setupTestMuRuntime({
         LT_USERNAME: 'user',
         LT_ACCESS_KEY: 'key',
         TESTMU_WEBDRIVER_ENDPOINT: `${server.url}/wd/hub/`,
         TESTMU_APP_UPLOAD_ENDPOINT: `${server.url}/lt/upload/virtualDevice`,
-      });
-      const runtime = await createCloudWebDriverRuntime({
-        ...webDriver,
-        clientVersion: CLIENT_VERSION,
       });
       const lease = makeLease('testmu');
       try {
@@ -277,7 +308,7 @@ test('TestMu uploads the materializer-selected simulator archive through the plu
             platform: 'ios',
           })) ?? [];
         assert.ok(device);
-        const owner = await runtime.platformRuntimeModule.loadRuntime({
+        const owner = await platformModule.loadRuntime({
           snapshot: {
             presentIosAcquisition: async () => {
               throw new Error('Unexpected snapshot');
@@ -321,19 +352,15 @@ test('TestMu uploads the materializer-selected simulator archive through the plu
 
 test('BrowserStack refuses a refused field on a repeat allocation of its live lease', async () => {
   await withProviderScenarioResource(FakeCloudProviderServer.start, async (server) => {
-    const runtime = runtimeFor(
-      await createBundledCloudWebDriverRuntimes({
-        env: {
-          BROWSERSTACK_USERNAME: 'user',
-          BROWSERSTACK_ACCESS_KEY: 'key',
-          BROWSERSTACK_WEBDRIVER_ENDPOINT: `${server.url}/wd/hub/`,
-        },
-        clientVersion: CLIENT_VERSION,
-        runHostCommand: unexpectedHostCommand,
-      }),
-      CLOUD_WEBDRIVER_PROVIDERS.browserStack,
-    );
-    const lease = makeLease(CLOUD_WEBDRIVER_PROVIDERS.browserStack);
+    const runtime = await createBrowserStackRuntime({
+      env: {
+        BROWSERSTACK_USERNAME: 'user',
+        BROWSERSTACK_ACCESS_KEY: 'key',
+        BROWSERSTACK_WEBDRIVER_ENDPOINT: `${server.url}/wd/hub/`,
+      },
+      clientVersion: CLIENT_VERSION,
+    });
+    const lease = makeLease(BROWSERSTACK_PROVIDER);
     const context = browserStackContext(lease);
     try {
       await runtime.leaseLifecycle.allocate?.(lease, context);
@@ -353,7 +380,7 @@ test('BrowserStack refuses a refused field on a repeat allocation of its live le
       );
       assert.equal(server.calls.length, sessionCalls);
       assert.deepEqual(await runtime.leaseLifecycle.heartbeat?.(lease), {
-        provider: CLOUD_WEBDRIVER_PROVIDERS.browserStack,
+        provider: BROWSERSTACK_PROVIDER,
       });
     } finally {
       await runtime.shutdown();
@@ -364,15 +391,12 @@ test('BrowserStack refuses a refused field on a repeat allocation of its live le
 test('AWS Device Farm facade uses the injected host-command capability for its full lifecycle', async () => {
   await withProviderScenarioResource(FakeCloudProviderServer.start, async (server) => {
     const host = new FakeAwsHostCommand(`${server.url}/wd/hub/`);
-    const runtime = runtimeFor(
-      await createBundledCloudWebDriverRuntimes({
-        env: { AWS_REGION: 'us-west-2' },
-        clientVersion: CLIENT_VERSION,
-        runHostCommand: host.run,
-      }),
-      CLOUD_WEBDRIVER_PROVIDERS.awsDeviceFarm,
-    );
-    const lease = makeLease(CLOUD_WEBDRIVER_PROVIDERS.awsDeviceFarm);
+    const runtime = await createAwsDeviceFarmRuntime({
+      env: { AWS_REGION: 'us-west-2' },
+      clientVersion: CLIENT_VERSION,
+      runHostCommand: host.run,
+    });
+    const lease = makeLease(AWS_DEVICE_FARM_PROVIDER);
     try {
       const allocation = await runtime.leaseLifecycle.allocate?.(lease, awsContext(lease));
       assert.equal(allocation?.awsDeviceFarmSessionArn, host.sessionArn);
@@ -383,7 +407,7 @@ test('AWS Device Farm facade uses the injected host-command capability for its f
 
       const release = await runtime.leaseLifecycle.release?.(lease);
       assert.deepEqual(
-        (release?.cloudArtifacts as CloudArtifactsResult | undefined)?.cloudArtifacts.map(
+        (release?.provider?.cloudArtifacts as CloudArtifactsResult | undefined)?.cloudArtifacts.map(
           (artifact) => artifact.kind,
         ),
         ['video', 'device-log', 'appium-log'],
@@ -463,39 +487,38 @@ test('AWS Device Farm facade uses the injected host-command capability for its f
   });
 }, 15_000);
 
-test('bundled artifact lookup uses released provider ids without allocating a runtime', async () => {
+test('BrowserStack artifact lookup reuses the released provider session id', async () => {
   await withProviderScenarioResource(FakeCloudProviderServer.start, async (server) => {
-    const provider = bundledCloudWebDriverProvider(CLOUD_WEBDRIVER_PROVIDERS.browserStack);
-    assert.ok(provider);
-    const { webDriver } = provider.create({
+    const runtime = await createBrowserStackRuntime({
       env: {
         BROWSERSTACK_USERNAME: 'user',
         BROWSERSTACK_ACCESS_KEY: 'key',
+        BROWSERSTACK_WEBDRIVER_ENDPOINT: `${server.url}/wd/hub/`,
         BROWSERSTACK_SESSION_DETAILS_ENDPOINT: `${server.url}/app-automate/sessions`,
       },
       clientVersion: CLIENT_VERSION,
-      runHostCommand: unexpectedHostCommand,
     });
-    const result = await webDriver.listArtifacts?.({
-      provider: CLOUD_WEBDRIVER_PROVIDERS.browserStack,
-      providerSessionId: 'wd-1',
-    });
-    assert.deepEqual(
-      result?.cloudArtifacts.map((artifact) => artifact.kind),
-      ['video', 'appium-log', 'device-log', 'provider-session', 'provider-session'],
-    );
-    assertAgentDeviceHeaders(server.calls[0]?.headers);
+    const lease = makeLease(BROWSERSTACK_PROVIDER);
+    try {
+      await runtime.leaseLifecycle.allocate!(lease, browserStackContext(lease));
+      await runtime.leaseLifecycle.release!(lease);
+      const beforeLookup = server.calls.length;
+      const result = await runtime.cloudArtifacts!.listCloudArtifacts!({
+        provider: BROWSERSTACK_PROVIDER,
+        leaseId: lease.leaseId,
+        providerSessionId: 'wd-1',
+      });
+      assert.deepEqual(
+        result?.cloudArtifacts.map((artifact) => artifact.kind),
+        ['video', 'appium-log', 'device-log', 'provider-session', 'provider-session'],
+      );
+      assert.equal(server.calls.length, beforeLookup + 1);
+      assertCallPathAndHeaders(server.calls, beforeLookup, '/app-automate/sessions/wd-1.json');
+    } finally {
+      await runtime.shutdown();
+    }
   });
 });
-
-function runtimeFor(
-  runtimes: readonly ProviderDeviceRuntime[],
-  provider: string,
-): ProviderDeviceRuntime {
-  const runtime = runtimes.find((candidate) => candidate.provider === provider);
-  assert.ok(runtime, `missing ${provider} runtime`);
-  return runtime;
-}
 
 function operationSupport(
   allocation: Record<string, unknown> | undefined,
@@ -607,10 +630,6 @@ function assertAgentDeviceHeaders(headers: IncomingHttpHeaders | undefined): voi
   assert.equal(headers?.['x-agent-device-version'], CLIENT_VERSION);
 }
 
-const unexpectedHostCommand: RunHostCommand = async () => {
-  throw new Error('unexpected host command');
-};
-
 class FakeAwsHostCommand {
   readonly sessionArn = 'arn:aws:devicefarm:session/fake';
   readonly calls: string[][] = [];
@@ -685,6 +704,8 @@ class FakeAwsHostCommand {
 }
 
 class FakeCloudProviderServer extends CloudWebDriverTestServer {
+  sessionRouteUnsupported = false;
+
   static async start(): Promise<StartedCloudWebDriverTestServer<FakeCloudProviderServer>> {
     return await startCloudWebDriverTestServer(new FakeCloudProviderServer());
   }
@@ -692,6 +713,9 @@ class FakeCloudProviderServer extends CloudWebDriverTestServer {
   protected respond(call: CloudWebDriverHttpCall) {
     switch (`${call.method} ${call.path}`) {
       case 'POST /wd/hub/session':
+        if (this.sessionRouteUnsupported) {
+          return cloudWebDriverTestJson({ value: { error: 'unknown command' } }, 404);
+        }
         return cloudWebDriverTestJson({
           value: { sessionId: 'wd-1', capabilities: { platformName: 'Android' } },
         });

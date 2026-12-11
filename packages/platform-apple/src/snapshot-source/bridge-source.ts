@@ -37,6 +37,7 @@ export type SnapshotBridgeExchange = (
     nativeLevelsHint?: number;
     /** The system surface host executables whose running process refuses the read (#2751). */
     surfaceHostExecutables?: readonly string[];
+    requireFullScreenWindow?: true;
     deadline: SnapshotSourceDeadline;
   }>,
 ) => Promise<SnapshotBridgeEnvelope>;
@@ -105,6 +106,7 @@ export function createSnapshotBridgeSource<Target extends SnapshotBridgeTarget>(
             ...(request.surfaceHostExecutables
               ? { surfaceHostExecutables: request.surfaceHostExecutables }
               : {}),
+            ...(request.requireFullScreenWindow ? { requireFullScreenWindow: true as const } : {}),
             deadline,
           });
           remainingSnapshotSourceMs(deadline, 'snapshot-decode-deadline');

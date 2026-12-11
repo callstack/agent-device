@@ -23,6 +23,17 @@ export function buildAppleLogPredicate(appBundleId: string, executableName?: str
   return clauses.join(' OR ');
 }
 
+/**
+ * Scopes history to the processes of one installed simulator app. The install path is the only
+ * clause: a bundle id or an executable name is shared by other apps (`com.example.shop` also
+ * prefixes `com.example.shop.beta` in a `subsystem CONTAINS` match), and a sender image is shared
+ * by identical embedded frameworks, which Unified Logging resolves to the first install that holds
+ * them.
+ */
+export function buildSimulatorAppHistoryPredicate(appPath: string): string {
+  return `processImagePath BEGINSWITH "${escapePredicateString(`${appPath}/`)}"`;
+}
+
 export function buildIosSimulatorLogStreamArgs(
   device: DeviceInfo,
   params: { appBundleId: string; executableName?: string },

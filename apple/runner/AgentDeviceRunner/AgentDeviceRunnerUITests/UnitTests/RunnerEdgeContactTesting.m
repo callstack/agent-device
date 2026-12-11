@@ -37,7 +37,9 @@ static void RunnerTestingSetTimeStamp(RunnerHIDEventRef event, uint64_t timestam
 }
 
 static void RunnerTestingDispatch(CFTypeRef client, RunnerHIDEventRef event) {
-  [RunnerTestingDispatched addObject:[(__bridge NSDictionary *)event copy]];
+  NSMutableDictionary *dispatched = [(__bridge NSDictionary *)event mutableCopy];
+  dispatched[@"dispatchedTicks"] = @(mach_absolute_time());
+  [RunnerTestingDispatched addObject:[dispatched copy]];
 }
 
 static RunnerHIDFunctions RunnerTestingRecordingFunctions(NSInteger failingFrame) {
@@ -80,10 +82,55 @@ NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerTapContactDispatches(
 ) {
   *touchDown = NO;
   RunnerHIDFunctions functions = RunnerTestingRecordingFunctions(failingFrame);
+  BOOL missedDeadline = NO;
   NSString *result = RunnerDispatchTapContact(
-    &functions, (__bridge CFTypeRef)RunnerTestingDispatched, 1, CGPointMake(50, 50), CGSizeMake(100, 100), touchDown);
+    &functions, (__bridge CFTypeRef)RunnerTestingDispatched, 1, CGPointMake(50, 50), CGSizeMake(100, 100), NO, 0,
+    &missedDeadline, touchDown);
   if (failure != NULL) *failure = result;
   return [RunnerTestingDispatched copy];
+}
+
+// Runs one plain tap contact, then a second tap contact, and returns the second tap's dispatched
+// events. `firstLiftTicks` is when the first tap's touch-up was dispatched, or 0 when the first tap
+// did not dispatch both events. `deadlineMs`, when positive, sets the second tap's deadline that
+// long after the first lift.
+static NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerTestingSecondTapDispatches(
+  BOOL continuesSeries,
+  double deadlineMs,
+  uint64_t *firstLiftTicks,
+  BOOL *missedDeadline,
+  BOOL *touchDown
+) {
+  BOOL firstTouchDown = NO;
+  NSArray<NSDictionary<NSString *, NSNumber *> *> *first = RunnerTapContactDispatches(-1, NULL, &firstTouchDown);
+  *firstLiftTicks = first.count == 2 ? [first.lastObject[@"dispatchedTicks"] unsignedLongLongValue] : 0;
+  uint64_t deadlineTicks = deadlineMs > 0 ? *firstLiftTicks + RunnerTicksForMs(deadlineMs) : 0;
+  *touchDown = NO;
+  RunnerHIDFunctions functions = RunnerTestingRecordingFunctions(-1);
+  RunnerDispatchTapContact(
+    &functions, (__bridge CFTypeRef)RunnerTestingDispatched, 1, CGPointMake(50, 50), CGSizeMake(100, 100),
+    continuesSeries, deadlineTicks,
+    missedDeadline, touchDown);
+  return [RunnerTestingDispatched copy];
+}
+
+double RunnerBackToBackTapContactGapMs(BOOL continuesSeries) {
+  uint64_t firstLift = 0;
+  BOOL missedDeadline = NO;
+  BOOL touchDown = NO;
+  NSArray *second = RunnerTestingSecondTapDispatches(continuesSeries, 0, &firstLift, &missedDeadline, &touchDown);
+  if (firstLift == 0 || second.count != 2) return -1;
+  uint64_t down = [second.firstObject[@"dispatchedTicks"] unsignedLongLongValue];
+  return (double)(down - firstLift) / RunnerTicksForMs(1);
+}
+
+NSArray<NSDictionary<NSString *, NSNumber *> *> *RunnerSeriesTapContactDispatchesBeforeDeadline(
+  double deadlineMs,
+  BOOL *missedDeadline,
+  BOOL *touchDown
+) {
+  uint64_t firstLift = 0;
+  return RunnerTestingSecondTapDispatches(YES, deadlineMs, &firstLift, missedDeadline, touchDown);
 }
 
 static CFArrayRef RunnerTestingCopyServices(CFTypeRef client) {

@@ -6,6 +6,7 @@ import type { RunnerLogicalLeaseContext } from './runner-lease-context.ts';
 import type { SessionSurface } from './session-surface.ts';
 import type { ProviderPortReverseOptions } from './provider-device-runtime.ts';
 import type { TargetShutdownResult } from './target-shutdown-contract.ts';
+import type { DeviceBootPerformance } from './device-boot.ts';
 
 /**
  * A deliberately neutral runtime-hint payload. Daemon policy owns parsing and
@@ -49,11 +50,6 @@ export type ApplicationLifecycleExecution = Readonly<{
   launchConsole?: string;
   launchArgs?: readonly string[];
   clearAppState?: boolean;
-  /**
-   * `open --foreground` with an app target. A launch-verified owner treats "the launched app never
-   * held the foreground" as this open's failure instead of a success beside a warning.
-   */
-  foreground?: boolean;
   iosXctestrunFile?: string;
   iosXctestDerivedDataPath?: string;
   iosXctestEnvDir?: string;
@@ -72,8 +68,6 @@ export type OpenTargetResolutionInput = Readonly<{
   target?: string;
   currentAppBundleId?: string;
   surface: SessionSurface;
-  /** `open --foreground` asks the admitted Apple binding to inspect its exact target. */
-  foreground?: boolean;
 }>;
 
 export type OpenTargetResolution = Readonly<{
@@ -89,6 +83,14 @@ export type OpenApplicationPreparationInput = Readonly<{
   surface: SessionSurface;
   prewarmRunnerOnColdBoot: boolean;
   execution: ApplicationLifecycleExecution;
+  /**
+   * #4791: an owner whose preparation contains the step that could boot the device reports what that
+   * step did with its own call: `performed: true` is positive proof this open booted the device, and
+   * a `performed: false` answer is positive proof it did not, whatever an earlier inventory snapshot
+   * said. An owner that performs no boot step in its preparation answers nothing — answering for a
+   * boot made elsewhere would misreport this call.
+   */
+  onBootPerformance?: (performance: DeviceBootPerformance) => void;
 }>;
 
 /**
@@ -151,7 +153,7 @@ export type OpenApplicationTiming = Readonly<{
   postOpenObservationFailure?: PostOpenObservationFailure;
   /**
    * Present when the owner verified after its dispatch which app holds the foreground, and the
-   * launched app never did. An unconfirmed read under `open --foreground` fails the open instead.
+   * launched app never did.
    */
   foregroundVerification?: OpenForegroundVerification;
 }>;

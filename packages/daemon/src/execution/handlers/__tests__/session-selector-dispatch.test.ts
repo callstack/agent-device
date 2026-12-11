@@ -111,7 +111,11 @@ test.each(['rebuild', 'retire'] as const)(
       if (transition === 'rebuild')
         current = sessionStore.update(ref, {
           actions: [],
-          trace: { outPath: '/latest.trace', startedAt: 1 },
+          trace: {
+            outPath: '/latest.trace',
+            startedAt: 1,
+            owner: { tenantId: undefined, leaseVerifier: null },
+          },
         });
       else {
         sessionStore.retire(ref);

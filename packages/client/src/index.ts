@@ -1,3 +1,4 @@
+import type { ReplayBackendResolver } from '@agent-device/contracts/replay-backend';
 import type { CommandFlags, InternalRequestOptions } from '@agent-device/contracts/command';
 import { readPostGestureOutcome } from '@agent-device/contracts/snapshot';
 import {
@@ -44,7 +45,7 @@ import {
   normalizeDeployResult,
   normalizeDevice,
   normalizeDeviceSelection,
-  normalizeOpenForegroundComposition,
+  normalizeOpenSnapshotComposition,
   normalizeInstallFromSourceResult,
   normalizeLaunchConfirmation,
   normalizeMaterializationReleaseResult,
@@ -81,7 +82,7 @@ import {
   readSnapshotKeyboardBandFact,
 } from '@agent-device/kernel/record';
 import { readSnapshotViewportSize } from '@agent-device/kernel/rect';
-import { captureHostEnvironment } from '@agent-device/host-kit/process';
+import { captureHostEnvironment } from '@agent-device/host-kit/environment';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { createLeaseClient } from './lease-client.ts';
 import { normalizeScreenshotCaptureResult } from './screenshot-result.ts';
@@ -92,6 +93,8 @@ export function createAgentDeviceClient(
   config: AgentDeviceClientConfig = {},
   deps: {
     transport?: AgentDeviceDaemonTransport;
+    /** The embedded runtime registry, shared by source preparation and execution. */
+    resolveReplayBackend?: ReplayBackendResolver;
     host?: HostEnvironment;
     /** The operator-configured device selector enforced on every request. */
     devicePin?: DevicePin;
@@ -175,7 +178,6 @@ export function createAgentDeviceClient(
         await transport(request, {
           authToken: merged.daemonAuthToken,
           signal: merged.signal,
-          daemonLifecycle: merged.daemonLifecycle,
           ...(daemonBinding ? { daemonBinding } : {}),
         }),
     );
@@ -202,6 +204,7 @@ export function createAgentDeviceClient(
       command,
       coordinateUnit === undefined ? options : { ...options, coordinateUnit },
       host,
+      deps,
     );
     return (await execute(
       request.command,
@@ -389,7 +392,7 @@ export function createAgentDeviceClient(
           runtime: normalizeRuntimeHints(data.runtime),
           device,
           ...normalizeLaunchConfirmation(data),
-          ...normalizeOpenForegroundComposition(data),
+          ...normalizeOpenSnapshotComposition(data),
           ...optionalCoordinates(data),
           identifiers: {
             session,
@@ -647,6 +650,7 @@ function metroAppTargetFromOpen(
     deviceId: device.id,
     ...(device.kind ? { deviceKind: device.kind } : {}),
     appId: appBundleId,
+    ...(device.ios?.simulatorSetPath ? { simulatorSetPath: device.ios.simulatorSetPath } : {}),
     ...(hostedLocally === undefined ? {} : { hostedLocally }),
   };
 }
@@ -656,11 +660,13 @@ function normalizeSnapshotResult(
   session: string | undefined,
 ): CaptureSnapshotResult {
   const appBundleId = readOptionalString(data, 'appBundleId');
+  const attachedAppBundleId = readOptionalString(data, 'attachedAppBundleId');
   return {
     nodes: readSnapshotNodes(data.nodes),
     ...(typeof data.truncated === 'boolean' ? { truncated: data.truncated } : {}),
     appName: readOptionalString(data, 'appName'),
     appBundleId,
+    ...(attachedAppBundleId ? { attachedAppBundleId } : {}),
     ...optionalSnapshotResponseFields(data),
     identifiers: {
       session,
@@ -726,10 +732,17 @@ function optionalSnapshotResponseFields(
 }
 
 function readDaemonLifecycle(value: unknown): DaemonLifecycle | undefined {
-  if (value === undefined || value === 'attach' || value === 'managed') return value;
-  throw new AppError('INVALID_ARGS', "daemonLifecycle must be 'attach' or 'managed'.", {
-    daemonLifecycle: value,
-  });
+  if (value === undefined || value === 'attach') return value;
+  throw new AppError(
+    'INVALID_ARGS',
+    value === 'managed'
+      ? "daemonLifecycle must be 'attach'. The 'managed' lifecycle was removed in 0.22."
+      : "daemonLifecycle must be 'attach'.",
+    {
+      daemonLifecycle: value,
+      hint: "Drop daemonLifecycle, or set it to 'attach'. To start or replace a detached daemon, call ensureDaemon({ stateDir }).",
+    },
+  );
 }
 
 /**

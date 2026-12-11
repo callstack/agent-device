@@ -58,6 +58,7 @@ export type BridgeFallbackDisposition = Exclude<
 const CAPTURE_SCOPED_REFUSALS: ReadonlyMap<string, CaptureScopedConsequence> = new Map([
   ['window-coordinate-space-unresolved', 'coordinate-space-unresolved'],
   ['app-window-not-full-screen', 'window-not-full-screen'],
+  ['app-window-geometry-unproven', 'window-not-full-screen'],
   ['foreground-owner-unverified', 'foreground-ownership'],
   ['foreground-owner-changed', 'foreground-ownership'],
   // The runner-served reader runs one read at a time: the refusal says only that another read, such

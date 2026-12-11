@@ -39,6 +39,40 @@ test('expanded stderr redacts secrets before retaining its head and tail', () =>
   assert.doesNotMatch(result.nested.stderr, /head-secret|middle-secret|tail-secret|query-secret/);
 });
 
+test('hint keeps tool-authored recovery guidance past the 400-character cap', () => {
+  const serial = `No device matched serial ${'s'.repeat(120)}; pass --serial with the id devices prints.`;
+  const provider = `A device provider is active in this daemon (${'p'.repeat(
+    120,
+  )}); its inventory can shadow locally attached devices.`;
+  const runtime = `daemon pid 4242 started 2026-09-04T00:00:00.000Z (3 min ago); restart it with agent-device daemon stop.`;
+  const hint = [serial, provider, runtime].join('\n');
+  assert.ok(hint.length > 400);
+
+  const result = redactDiagnosticData({ hint }).hint;
+  assert.equal(result, hint);
+  assert.doesNotMatch(result, /<truncated>/);
+});
+
+test('a hint past the diagnostic budget is truncated instead of passing through unbounded', () => {
+  const hint = `Recovery step\n${'x'.repeat(9000)}`;
+  const result = redactDiagnosticData({ hint }).hint;
+
+  assert.equal(result.length, 8192);
+  assert.ok(result.startsWith('Recovery step\n'));
+  assert.ok(result.endsWith('...<truncated>'));
+});
+
+test('hint keeps secret and URL scrubbing while skipping the length cut', () => {
+  const hint = `${'h'.repeat(
+    401,
+  )} apiKey=sk-live-secret-1234 https://example.com/reset?token=query-secret`;
+  const result = redactDiagnosticData({ hint }).hint;
+
+  assert.ok(result.length > 400);
+  assert.doesNotMatch(result, /<truncated>|sk-live-secret|query-secret/);
+  assert.match(result, /apiKey=\[REDACTED\]/);
+});
+
 test('other diagnostic strings retain the 400-character limit', () => {
   const result = redactDiagnosticData({ message: 'm'.repeat(500), stdout: 'o'.repeat(500) });
   assert.equal(result.message.length, 400);

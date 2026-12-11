@@ -1,11 +1,12 @@
 ---
 // The shell for pages outside Starlight (home, 404, any other landing page): fonts, tokens, the
-// accent from brand.ts, search and social tags, and the pointers agents use. Pages add the nav
-// and footer themselves.
+// accent from brand.ts, search and social tags, the pointers agents use, and the launch ribbon.
+// Pages add the nav and footer themselves.
 import '../fonts/font-face.css';
 import '../styles/landing.css';
 
 import Analytics from '../components/site/Analytics.astro';
+import LaunchRibbon from '../components/site/LaunchRibbon.astro';
 import geistMono from '../fonts/GeistMono-Regular.woff2?url';
 import switzerMedium from '../fonts/Switzer-Medium.woff2?url';
 import switzerRegular from '../fonts/Switzer-Regular.woff2?url';
@@ -83,6 +84,7 @@ const ogImage = new URL('/og-image.jpg', Astro.site).href;
     <Analytics />
   </head>
   <body>
+    <LaunchRibbon />
     <slot />
   </body>
 </html>

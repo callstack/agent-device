@@ -1,5 +1,9 @@
 import crypto from 'node:crypto';
-import { providerInstanceUnallocatedError, type DeviceLease } from '@agent-device/contracts/device';
+import {
+  providerInstanceUnallocatedError,
+  type DeviceLease,
+  type LeaseLifecycleContext,
+} from '@agent-device/contracts/device';
 import {
   LEASE_REASONS,
   MIN_LEASE_WINDOW_MS,
@@ -7,24 +11,44 @@ import {
   leaseProviderRequiringRuntime,
   normalizeLeaseId,
 } from '@agent-device/contracts/lease-scope';
-import { LEASE_BACKENDS, type LeaseBackend } from '@agent-device/kernel/contracts';
+import {
+  normalizeLeaseProvider,
+  readLeaseBackend,
+  type LeaseBackend,
+} from '@agent-device/kernel/contracts';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { normalizeTenantId } from '@agent-device/contracts/daemon-http';
+import { LEASE_FIELD_NORMALIZERS, type SessionLease } from '../core/lease-context.ts';
 
 export const DEVICE_LEASE_REASONS = {
   // Another lease, or this tenant run, already holds the device; retry after that lease is released
   // or expires.
   busy: { reason: 'DEVICE_LEASE_BUSY' },
+  // The lease is ending and its local session cleanup is still pending.
+  sessionCleanupPending: { reason: 'session-cleanup-pending' },
+  // The provider confirmed release. Retry allocation after the daemon records that result.
+  rentalRetirementPending: { reason: 'provider-rental-retirement-pending' },
 } as const satisfies ReasonTable<'leases'>;
 
 export type LeaseRegistryOptions = {
+  providerRentals?: {
+    assertLeaseIdAvailable: (leaseId: string) => void;
+    reserve: (lease: DeviceLease) => void;
+    context: (lease: DeviceLease) => LeaseLifecycleContext['rental'];
+    persistPendingInstance: (lease: DeviceLease) => void;
+    confirmReleased: (lease: DeviceLease) => boolean;
+  };
   maxActiveSimulatorLeases?: number;
   defaultLeaseTtlMs?: number;
   minLeaseTtlMs?: number;
   maxLeaseTtlMs?: number;
   providerSessionRetentionMs?: number;
   now?: () => number;
-  onLeaseExpired?: (lease: DeviceLease, reason?: 'PROVIDER_INSTANCE_ENDED') => void;
+  onLeaseExpired?: (
+    lease: DeviceLease,
+    reason?: 'PROVIDER_INSTANCE_ENDED' | 'LEASE_RELEASED',
+  ) => void;
+  onProviderReleaseConfirmed?: (lease: DeviceLease) => void;
   /**
    * Called with every live provider lease after a provider lease is issued or leaves the registry, so
    * the daemon can journal what a crash would otherwise forget. An expired lease leaves only after
@@ -36,7 +60,7 @@ export type LeaseRegistryOptions = {
 export type AllocateLeaseRequest = {
   tenantId: string;
   runId: string;
-  /** A caller-chosen id for a new lease; without it the registry mints one. */
+  /** A caller-chosen id of at least 128 random bits for a new lease; without it the registry mints one. */
   leaseId?: string;
   leaseBackend?: LeaseBackend;
   leaseProvider?: string;
@@ -130,13 +154,7 @@ export function createLeaseTtlResolver(options: LeaseRegistryOptions) {
   };
 }
 
-function normalizeRunId(raw: string | undefined): string | undefined {
-  if (!raw) return undefined;
-  const value = raw.trim();
-  if (!value) return undefined;
-  if (!/^[a-zA-Z0-9._-]{1,128}$/.test(value)) return undefined;
-  return value;
-}
+const normalizeRunId = LEASE_FIELD_NORMALIZERS.runId;
 
 export function normalizeRequiredLeaseId(raw: string | undefined): string {
   const leaseId = normalizeLeaseId(raw);
@@ -144,45 +162,53 @@ export function normalizeRequiredLeaseId(raw: string | undefined): string {
   return leaseId;
 }
 
+/** 32 hex digits: the 128 bits a lease id needs to serve as the credential for its session. */
+const MIN_CALLER_CHOSEN_LEASE_ID_HEX_DIGITS = 32;
+
+/** The `error.details.reason` values a caller-chosen lease id refusal publishes. */
+const CALLER_CHOSEN_LEASE_ID_REASONS = {
+  // A lease id that the caller chose on allocate has fewer than 32 hex digits (128 bits).
+  tooShort: { reason: 'LEASE_ID_TOO_SHORT' },
+} as const satisfies ReasonTable<'leases'>;
+
+/**
+ * A caller-chosen lease id becomes the bearer credential for the lease, so an id shorter than the
+ * 128 bits the daemon mints is refused.
+ */
+export function normalizeCallerChosenLeaseId(raw: string): string {
+  const leaseId = normalizeRequiredLeaseId(raw);
+  if (leaseId.length < MIN_CALLER_CHOSEN_LEASE_ID_HEX_DIGITS) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `A caller-chosen lease id needs at least ${MIN_CALLER_CHOSEN_LEASE_ID_HEX_DIGITS} random hex digits (128 bits).`,
+      { reason: CALLER_CHOSEN_LEASE_ID_REASONS.tooShort.reason },
+    );
+  }
+  return leaseId;
+}
+
 export function normalizeLeaseBackend(raw: string | undefined): LeaseBackend {
-  const value = (raw ?? '').trim().toLowerCase();
-  if (!value) return 'ios-simulator';
-  const backend = LEASE_BACKENDS.find((entry) => entry === value);
+  if (!(raw ?? '').trim()) return 'ios-simulator';
+  const backend = readLeaseBackend(raw);
   if (backend) return backend;
   throw new AppError('INVALID_ARGS', `Unsupported lease backend: ${raw ?? ''}`);
 }
 
 export function normalizeDeviceKey(raw: string | undefined): string | undefined {
   if (raw === undefined) return undefined;
-  const value = raw.trim();
-  if (!value || value.length > 256 || !/^[\u0020-\u007E]+$/.test(value)) {
-    throw new AppError('INVALID_ARGS', 'Invalid device key. Use 1-256 printable characters.');
-  }
-  return value;
+  const value = LEASE_FIELD_NORMALIZERS.deviceKey(raw);
+  if (value) return value;
+  throw new AppError('INVALID_ARGS', 'Invalid device key. Use 1-256 printable characters.');
 }
 
 function normalizeClientId(raw: string | undefined): string | undefined {
-  return normalizeAgentIdentifier(raw, 'client id', 128);
-}
-
-export function normalizeLeaseProvider(raw: string | undefined): string | undefined {
-  return normalizeAgentIdentifier(raw, 'lease provider', 64);
-}
-
-function normalizeAgentIdentifier(
-  raw: string | undefined,
-  label: string,
-  maxLength: number,
-): string | undefined {
   if (raw === undefined) return undefined;
-  const value = raw.trim();
-  if (!value || value.length > maxLength || !/^[a-zA-Z0-9._-]+$/.test(value)) {
-    throw new AppError(
-      'INVALID_ARGS',
-      `Invalid ${label}. Use 1-${String(maxLength)} chars: letters, numbers, dot, underscore, hyphen.`,
-    );
-  }
-  return value;
+  const value = LEASE_FIELD_NORMALIZERS.clientId(raw);
+  if (value) return value;
+  throw new AppError(
+    'INVALID_ARGS',
+    'Invalid client id. Use 1-128 chars: letters, numbers, dot, underscore, hyphen.',
+  );
 }
 
 function normalizeRequiredTenantId(raw: string): string {
@@ -386,18 +412,50 @@ export function leaseOwnTtlMs(lease: Pick<DeviceLease, 'expiresAt' | 'heartbeatA
   return lease.expiresAt - lease.heartbeatAt;
 }
 
-export function deviceLeaseBusyError(activeLease: DeviceLease): AppError {
-  return new AppError('DEVICE_IN_USE', 'Device is already leased', {
-    reason: DEVICE_LEASE_REASONS.busy.reason,
-    deviceKey: activeLease.deviceKey,
-    backend: activeLease.backend,
-    leaseProvider: activeLease.leaseProvider,
-    expiresAt: activeLease.expiresAt,
-    hint: 'Retry after the lease expires or close the owning session.',
-  });
+export type ReleaseUnknownReason =
+  | 'provider-release-unconfirmed'
+  | 'provider-runtime-unavailable'
+  | 'device-claim-release-unconfirmed';
+
+export function deviceLeaseBusyError(
+  activeLease?: DeviceLease,
+  releaseUnknown?: ReleaseUnknownReason,
+  reason: (typeof DEVICE_LEASE_REASONS)[keyof typeof DEVICE_LEASE_REASONS]['reason'] = DEVICE_LEASE_REASONS
+    .busy.reason,
+): AppError {
+  return new AppError(
+    'DEVICE_IN_USE',
+    releaseUnknown
+      ? 'Lease release is unknown'
+      : activeLease
+        ? 'Device is already leased'
+        : 'Lease cleanup is pending',
+    {
+      reason,
+      ...(activeLease
+        ? {
+            deviceKey: activeLease.deviceKey,
+            backend: activeLease.backend,
+            leaseProvider: activeLease.leaseProvider,
+            expiresAt: activeLease.expiresAt,
+            hint: 'Retry after the lease expires or close the owning session.',
+          }
+        : { dispatched: 'no' }),
+      ...(releaseUnknown
+        ? {
+            releaseStatus: 'unknown',
+            releaseReason: releaseUnknown,
+            hint:
+              releaseUnknown === 'device-claim-release-unconfirmed'
+                ? 'Contact the daemon operator to reconcile the device claim.'
+                : 'Contact the daemon operator to reconcile the provider release.',
+          }
+        : {}),
+    },
+  );
 }
 
-export function leaseReleaseRequestFor(lease: DeviceLease): ReleaseLeaseRequest {
+export function leaseReleaseRequestFor(lease: SessionLease): ReleaseLeaseRequest {
   return leaseScopeToReleaseRequest({
     leaseId: lease.leaseId,
     tenantId: lease.tenantId,

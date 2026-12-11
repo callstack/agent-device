@@ -260,15 +260,16 @@ test('a session whose capture timed out is not restarted by the next command', a
   );
 });
 
-test('a reused session whose capture times out keeps the helper build one-shot until reset', async () => {
+test('a reused session whose restart also times out keeps the helper build one-shot until reset', async () => {
   const spawnArgs: (readonly string[])[] = [];
-  // The helper answers once and then goes silent: the idle freeze of #3929. Force-stop kills the
+  // Each helper answers once and then goes silent: the idle freeze of #3929. Force-stop kills the
   // frozen process cleanly, so the retirement proves release and only the timeout tells.
   const provider = createSessionProvider({
     calls: [],
     spawnArgs,
     answeredSnapshotsBeforeStall: 1,
     stalledSnapshots: 1,
+    stallingHelpers: 2,
   });
   const capture = (deviceKey: string) =>
     captureAndroidSnapshotWithHelperSession({
@@ -286,12 +287,15 @@ test('a reused session whose capture times out keeps the helper build one-shot u
     assert.equal((await capture('android:coloros-16'))?.metadata.transport, 'persistent-session');
     assert.equal(await capture('android:coloros-16'), undefined, 'the frozen session falls back');
     skewClockPastSessionBackoff();
+    assert.equal((await capture('android:coloros-16'))?.metadata.transport, 'persistent-session');
+    assert.equal(await capture('android:coloros-16'), undefined, 'the restarted one freezes too');
+    skewClockPastSessionBackoff();
     assert.equal(
       await capture('android:coloros-16'),
       undefined,
       'the next command answers one-shot after any ordinary backoff has run out',
     );
-    assert.equal(spawnArgs.length, 1, 'the frozen helper build is not spawned again');
+    assert.equal(spawnArgs.length, 2, 'the frozen helper build is not spawned again');
     const otherDevice = await capture('android:other-device');
     assert.equal(otherDevice?.metadata.transport, 'persistent-session');
   });
@@ -302,8 +306,61 @@ test('a reused session whose capture times out keeps the helper build one-shot u
 
   await resetAndroidSnapshotHelperSessions();
   const fresh = await capture('android:coloros-16');
-  assert.equal(spawnArgs.length, 3, 'reset allows a fresh persistent attempt');
+  assert.equal(spawnArgs.length, 4, 'reset allows a fresh persistent attempt');
   assert.equal(fresh?.metadata.transport, 'persistent-session');
+});
+
+test('a reused session that times out once is restarted after the backoff', async () => {
+  const spawnArgs: (readonly string[])[] = [];
+  const provider = createSessionProvider({
+    calls: [],
+    spawnArgs,
+    answeredSnapshotsBeforeStall: 1,
+    stalledSnapshots: 1,
+  });
+  const capture = () =>
+    captureAndroidSnapshotWithHelperSession({
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+      commandTimeoutMs: 400,
+    });
+
+  assert.equal((await capture())?.metadata.transport, 'persistent-session');
+  assert.equal(await capture(), undefined, 'the silent session falls back');
+  assert.equal(await capture(), undefined, 'the ordinary backoff still applies');
+  skewClockPastSessionBackoff();
+  assert.equal((await capture())?.metadata.transport, 'persistent-session');
+  assert.equal((await capture())?.metadata.sessionReused, true);
+  assert.equal(spawnArgs.length, 2);
+});
+
+test('a reused capture that answers clears the earlier timeout of its helper build', async () => {
+  const spawnArgs: (readonly string[])[] = [];
+  // Two helpers in a row answer a first and a reused capture before going silent.
+  const provider = createSessionProvider({
+    calls: [],
+    spawnArgs,
+    answeredSnapshotsBeforeStall: 2,
+    stalledSnapshots: 1,
+    stallingHelpers: 2,
+  });
+  const capture = () =>
+    captureAndroidSnapshotWithHelperSession({
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+      commandTimeoutMs: 400,
+    });
+
+  for (let helper = 1; helper <= 2; helper += 1) {
+    assert.equal((await capture())?.metadata.transport, 'persistent-session');
+    assert.equal((await capture())?.metadata.sessionReused, true);
+    assert.equal(await capture(), undefined, 'the silent session falls back');
+    skewClockPastSessionBackoff();
+  }
+  assert.equal((await capture())?.metadata.transport, 'persistent-session');
+  assert.equal(spawnArgs.length, 3);
 });
 
 test('a first capture that times out on a fresh session only earns the ordinary backoff', async () => {
@@ -368,9 +425,12 @@ test('a retirement whose forward removal stalls still falls back to one-shot', a
 });
 
 /** Moves the module clock past the longest backoff a failed capture can earn on its own. */
+const realNow = Date.now.bind(Date);
+let clockSkewMs = 0;
+
 function skewClockPastSessionBackoff(): void {
-  const realNow = Date.now.bind(Date);
-  vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 10 * 60_000);
+  clockSkewMs += 10 * 60_000;
+  vi.spyOn(Date, 'now').mockImplementation(() => realNow() + clockSkewMs);
 }
 
 test('starts and reuses a persistent Android snapshot helper session', async () => {
@@ -631,3 +691,38 @@ function countForceStops(options: SessionProviderOptions): number {
 function isHelperRuntimeForceStop(args: readonly string[]): boolean {
   return args.join(' ') === 'shell am force-stop com.callstack.agentdevice.snapshothelper';
 }
+
+test('records a declined acquisition in its request diagnostics', async () => {
+  const dir = await mkdtempForTest('android-session-decline-');
+  const logPath = path.join(dir, 'request.ndjson');
+  try {
+    process.env.AGENT_DEVICE_ANDROID_SNAPSHOT_HELPER_SESSION = '0';
+    const provider = createSessionProvider({ calls: [] });
+    await withDiagnosticsScope(
+      { debug: true, logPath, session: 'fixture', requestId: 'req-decline', command: 'snapshot' },
+      async () => {
+        assert.equal(
+          await captureAndroidSnapshotWithHelperSession({
+            adb: provider.exec,
+            adbProvider: provider,
+          }),
+          undefined,
+        );
+      },
+    );
+    const events = (await fs.readFile(logPath, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.ok(
+      events.some(
+        (event) =>
+          event.phase === 'android_snapshot_helper_session_acquisition' &&
+          event.data.outcome === 'disabled' &&
+          event.requestId === 'req-decline',
+      ),
+    );
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

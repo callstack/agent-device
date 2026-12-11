@@ -33,11 +33,18 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Runs one stationary contact at `point`, in portrait screen points, held for 50 ms before it
 // lifts. `screenSize` is that screen's portrait size in points. The call returns after the lift.
-// Returns nil on success; `touchDown` says whether the contact went down before a failure.
+// A contact that `continuesSeries` follows the previous tap of one press series and goes down no
+// sooner than 50 ms after that tap lifted; any other goes down at once. `deadline`, when given, is
+// the latest time the contact may go down: one that would go down later sends nothing and sets
+// `missedDeadline`. Returns nil on success; `touchDown` says whether the contact went down before
+// a failure.
 - (NSString * _Nullable)dispatchTapAtPoint:(CGPoint)point
                                 screenSize:(CGSize)screenSize
+                           continuesSeries:(BOOL)continuesSeries
+                                  deadline:(NSDate * _Nullable)deadline
+                            missedDeadline:(BOOL *)missedDeadline
                                  touchDown:(BOOL *)touchDown
-  NS_SWIFT_NAME(dispatchTap(at:screenSize:touchDown:));
+  NS_SWIFT_NAME(dispatchTap(at:screenSize:continuesSeries:deadline:missedDeadline:touchDown:));
 
 @end
 

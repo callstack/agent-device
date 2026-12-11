@@ -1,3 +1,12 @@
+import type { ManagedWebBackend } from './managed-web-backend.ts';
+import type { DoctorCheck } from './doctor.ts';
+import type { HostDiagnosticsContext } from './host-diagnostics.ts';
+import type { InventoryPlatformModule, PlatformModuleRegistry } from './platform-module.ts';
+import type { MacOsPlatformLeafSelection } from './macos-platform-leaf.ts';
+import type { PlatformRuntimeModule } from './platform-runtime-operations.ts';
+import type { WebProvider } from './web-provider.ts';
+import type { VegaToolProvider } from './vega-tool-provider.ts';
+import type { AppError } from '@agent-device/kernel/errors';
 import type { DeviceInfo, Platform, PlatformSelector } from '@agent-device/kernel/device';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { PlatformGatedProviderResolverKey } from './platform-providers.ts';
@@ -63,3 +72,118 @@ export type PlatformPlugin = {
     readonly platformGatedResolvers: readonly PlatformGatedProviderResolverKey[];
   };
 };
+
+export type WebPlatformOperations = ManagedWebBackend &
+  Readonly<{
+    cleanupOrphans(openWebSessionNames: readonly string[]): Promise<void>;
+    browserLifecycleCheck(stateDir: string): Promise<DoctorCheck>;
+    createProvider(session: string): Promise<WebProvider>;
+    resolveRequestProvider(): Promise<WebProvider | undefined>;
+  }>;
+
+export type WebPlatformRegistration = Readonly<{
+  family: 'web';
+  inventoryModule: InventoryPlatformModule<'web'>;
+  runtimeModule: PlatformRuntimeModule & { readonly family: 'web' };
+  createInteractor: PlatformPlugin['createInteractor'];
+  withRequestProvider<T>(provider: WebProvider, task: () => Promise<T>): Promise<T>;
+  operations: WebPlatformOperations;
+}>;
+
+export type WebPlatformSelection = Readonly<{
+  active?: WebPlatformRegistration;
+  get(): WebPlatformRegistration;
+}>;
+
+/** The host-side checks the Vega plugin answers for the daemon's doctor. */
+export type VegaPlatformOperations = Readonly<{
+  toolchainCheck(context: HostDiagnosticsContext): Promise<DoctorCheck>;
+}>;
+
+export type VegaPlatformRegistration = Readonly<{
+  family: 'vega';
+  inventoryModule: InventoryPlatformModule<'vega'>;
+  runtimeModule: PlatformRuntimeModule & { readonly family: 'vega' };
+  createInteractor: PlatformPlugin['createInteractor'];
+  withRequestProvider<T>(provider: VegaToolProvider, task: () => Promise<T>): Promise<T>;
+  operations: VegaPlatformOperations;
+}>;
+
+export type VegaPlatformSelection = Readonly<{
+  active?: VegaPlatformRegistration;
+  get(): VegaPlatformRegistration;
+}>;
+
+/**
+ * What the core asks of the HarmonyOS plugin: the toolchain probe that answers `doctor --platform
+ * harmonyos`. Every other HarmonyOS operation — HDC discovery, probing, interaction, capture,
+ * recording, performance, and the plugin's own toolchain `PATH` — the package owns, because it runs
+ * them through the host it was set up with.
+ */
+export type HarmonyPlatformOperations = Readonly<{
+  toolchainCheck(): Promise<DoctorCheck>;
+}>;
+
+export type HarmonyPlatformRegistration = Readonly<{
+  family: 'harmonyos';
+  inventoryModule: InventoryPlatformModule<'harmonyos'>;
+  runtimeModule: PlatformRuntimeModule & { readonly family: 'harmonyos' };
+  createInteractor: PlatformPlugin['createInteractor'];
+  operations: HarmonyPlatformOperations;
+}>;
+
+/**
+ * How the running process answers for the HarmonyOS family, installed or not. `get()` raises the
+ * selection's own typed outcome when the plugin is absent or failed to load, and `toolchainCheck`
+ * of the toolchain row comes from it either way: `doctor --platform harmonyos` names the install
+ * command rather than reporting nothing.
+ */
+export type HarmonyPlatformSelection = Readonly<{
+  active?: HarmonyPlatformRegistration;
+  get(): HarmonyPlatformRegistration;
+}>;
+
+/**
+ * What the core asks of the Linux plugin: the toolchain probe that answers `doctor --platform
+ * linux`. Every other Linux operation — the desktop capture, every interaction, and the host tool
+ * provider they all run through — the package owns, because it runs them through the host it was
+ * set up with. The provider never leaves the package, so the core names none of its vocabulary.
+ */
+export type LinuxPlatformOperations = Readonly<{
+  toolchainCheck(): Promise<DoctorCheck>;
+}>;
+
+export type LinuxPlatformRegistration = Readonly<{
+  family: 'linux';
+  inventoryModule: InventoryPlatformModule<'linux'>;
+  runtimeModule: PlatformRuntimeModule & { readonly family: 'linux' };
+  createInteractor: PlatformPlugin['createInteractor'];
+  operations: LinuxPlatformOperations;
+}>;
+
+/**
+ * How the running process answers for the Linux family, installed or not. `get()` raises the
+ * selection's own typed outcome when the plugin is absent or failed to load, so `doctor --platform
+ * linux` names the install command rather than reporting nothing.
+ */
+export type LinuxPlatformSelection = Readonly<{
+  active?: LinuxPlatformRegistration;
+  get(): LinuxPlatformRegistration;
+}>;
+
+export type PlatformPluginSet<Plugin extends PlatformPlugin = PlatformPlugin> =
+  PlatformModuleRegistry<{ family: Platform; plugin: Plugin }>;
+
+export type PlatformModuleSelection = Readonly<{
+  interactors: PlatformPluginSet;
+  web: WebPlatformSelection;
+  vega: VegaPlatformSelection;
+  harmony: HarmonyPlatformSelection;
+  linux: LinuxPlatformSelection;
+  /** The macOS leaf of the bundled Apple family, which a managed package supplies. */
+  macos: MacOsPlatformLeafSelection;
+  inventoryModules: readonly InventoryPlatformModule[];
+  runtimeModules: readonly PlatformRuntimeModule[];
+  reportAbsent(family: Platform): AppError;
+  assertSelectionCurrent(family: Platform): void;
+}>;

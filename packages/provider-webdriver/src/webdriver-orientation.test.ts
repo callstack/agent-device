@@ -24,6 +24,7 @@ afterEach(() => {
 async function driverAnswerError(driver: typeof globalThis.fetch): Promise<unknown> {
   const transport = new WebDriverTransport({
     clientVersion: '0.0.0-test',
+    env: {},
     endpoint: 'http://cloud-webdriver.test/wd/hub/',
     requestPolicy: { timeoutMs: 20 },
   });

@@ -1,10 +1,11 @@
+import { AWS_DEVICE_FARM_PROVIDER } from './aws-runtime.ts';
 import { createBundledCloudWebDriverRuntimes } from './bundled-cloud-webdriver-runtimes.ts';
+import { BROWSERSTACK_PROVIDER, createBrowserStackRuntime } from './browserstack-runtime.ts';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test, vi } from 'vitest';
-import { type RunHostCommand } from '@agent-device/provider-webdriver';
 import type { CaptureSnapshotResult } from '@agent-device/contracts/client';
 import type { DeviceLease } from '@agent-device/contracts/device';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
@@ -25,7 +26,6 @@ import {
   providerRegressionLease,
   providerRuntimeFor,
 } from './cloud-webdriver-regression-fixtures.ts';
-import { CLOUD_WEBDRIVER_PROVIDERS } from '@agent-device/provider-webdriver/providers';
 
 test('AWS Device Farm endpoint selection skips live-control WebSocket URLs', async () => {
   await withProviderScenarioResource(ProviderRegressionServer.start, async (server) => {
@@ -38,9 +38,9 @@ test('AWS Device Farm endpoint selection skips live-control WebSocket URLs', asy
         clientVersion: PROVIDER_REGRESSION_CLIENT_VERSION,
         runHostCommand: host.run,
       }),
-      CLOUD_WEBDRIVER_PROVIDERS.awsDeviceFarm,
+      AWS_DEVICE_FARM_PROVIDER,
     );
-    const lease = providerRegressionLease(CLOUD_WEBDRIVER_PROVIDERS.awsDeviceFarm);
+    const lease = providerRegressionLease(AWS_DEVICE_FARM_PROVIDER);
     try {
       await runtime.leaseLifecycle.allocate?.(lease, awsRegressionContext());
       assert.equal(server.calls[0]?.path, '/wd/hub/session');
@@ -62,28 +62,24 @@ test('AWS Device Farm endpoint selection skips live-control WebSocket URLs', asy
 test('WebDriver session creation is not retried on transient provider failures', async () => {
   await withProviderScenarioResource(ProviderRegressionServer.start, async (server) => {
     server.sessionFailuresRemaining = 1;
-    const runtime = providerRuntimeFor(
-      await createBundledCloudWebDriverRuntimes({
-        env: {
-          BROWSERSTACK_USERNAME: 'user',
-          BROWSERSTACK_ACCESS_KEY: 'key',
-          BROWSERSTACK_WEBDRIVER_ENDPOINT: `${server.url}/wd/hub/`,
-        },
-        clientVersion: PROVIDER_REGRESSION_CLIENT_VERSION,
-        runHostCommand: unexpectedHostCommand,
-      }),
-      CLOUD_WEBDRIVER_PROVIDERS.browserStack,
-    );
-    const lease = providerRegressionLease(CLOUD_WEBDRIVER_PROVIDERS.browserStack);
+    const runtime = await createBrowserStackRuntime({
+      env: {
+        BROWSERSTACK_USERNAME: 'user',
+        BROWSERSTACK_ACCESS_KEY: 'key',
+        BROWSERSTACK_WEBDRIVER_ENDPOINT: `${server.url}/wd/hub/`,
+      },
+      clientVersion: PROVIDER_REGRESSION_CLIENT_VERSION,
+    });
+    const lease = providerRegressionLease(BROWSERSTACK_PROVIDER);
     try {
       await assert.rejects(
         () => runtime.leaseLifecycle.allocate!(lease, browserStackRegressionContext()),
         /transient provider failure/,
       );
       assert.equal(server.calls.filter((call) => call.path === '/wd/hub/session').length, 1);
-      assert.equal(await runtime.leaseLifecycle.release?.(lease), undefined);
+      assert.deepEqual(await runtime.leaseLifecycle.release?.(lease), { release: 'unknown' });
     } finally {
-      await runtime.shutdown();
+      await assert.rejects(runtime.shutdown(), { code: 'COMMAND_FAILED' });
     }
   });
 });
@@ -102,9 +98,9 @@ test('AWS Device Farm rejects local artifact install until upload support exists
           clientVersion: PROVIDER_REGRESSION_CLIENT_VERSION,
           runHostCommand: host.run,
         }),
-        CLOUD_WEBDRIVER_PROVIDERS.awsDeviceFarm,
+        AWS_DEVICE_FARM_PROVIDER,
       );
-      const lease = providerRegressionLease(CLOUD_WEBDRIVER_PROVIDERS.awsDeviceFarm);
+      const lease = providerRegressionLease(AWS_DEVICE_FARM_PROVIDER);
       try {
         await runtime.leaseLifecycle.allocate?.(lease, awsRegressionContext());
         const [device] =
@@ -135,11 +131,9 @@ test('an active AWS Device Farm owner binds no install-family deployment operati
       clientVersion: PROVIDER_REGRESSION_CLIENT_VERSION,
       runHostCommand: host.run,
     });
-    const runtime = runtimes.find(
-      (candidate) => candidate.provider === CLOUD_WEBDRIVER_PROVIDERS.awsDeviceFarm,
-    );
+    const runtime = runtimes.find((candidate) => candidate.provider === AWS_DEVICE_FARM_PROVIDER);
     assert.ok(runtime, 'Expected AWS Device Farm runtime');
-    const lease = providerRegressionLease(CLOUD_WEBDRIVER_PROVIDERS.awsDeviceFarm);
+    const lease = providerRegressionLease(AWS_DEVICE_FARM_PROVIDER);
 
     try {
       await runtime.leaseLifecycle.allocate?.(lease, awsRegressionContext());
@@ -209,9 +203,9 @@ test('AWS Device Farm sends the requested platform in WebDriver capabilities', a
         clientVersion: PROVIDER_REGRESSION_CLIENT_VERSION,
         runHostCommand: host.run,
       }),
-      CLOUD_WEBDRIVER_PROVIDERS.awsDeviceFarm,
+      AWS_DEVICE_FARM_PROVIDER,
     );
-    const lease = providerRegressionLease(CLOUD_WEBDRIVER_PROVIDERS.awsDeviceFarm);
+    const lease = providerRegressionLease(AWS_DEVICE_FARM_PROVIDER);
     try {
       await runtime.leaseLifecycle.allocate?.(lease, awsRegressionContext('ios'));
       assert.deepEqual(server.calls[0]?.body, {
@@ -233,15 +227,16 @@ test('BrowserStack iOS snapshot reaches one shared presenter and public daemon o
   await withProviderScenarioResource(
     () => ProviderRegressionServer.start('ios'),
     async (server) => {
-      const runtimes = await createBundledCloudWebDriverRuntimes({
-        env: {
-          BROWSERSTACK_USERNAME: 'user',
-          BROWSERSTACK_ACCESS_KEY: 'key',
-          BROWSERSTACK_WEBDRIVER_ENDPOINT: `${server.url}/wd/hub/`,
-        },
-        clientVersion: PROVIDER_REGRESSION_CLIENT_VERSION,
-        runHostCommand: unexpectedHostCommand,
-      });
+      const runtimes = [
+        await createBrowserStackRuntime({
+          env: {
+            BROWSERSTACK_USERNAME: 'user',
+            BROWSERSTACK_ACCESS_KEY: 'key',
+            BROWSERSTACK_WEBDRIVER_ENDPOINT: `${server.url}/wd/hub/`,
+          },
+          clientVersion: PROVIDER_REGRESSION_CLIENT_VERSION,
+        }),
+      ];
       const providers = createProviderDeviceRuntimeRequestProviders(runtimes);
       const daemon = await createProviderScenarioHarness({
         ...providers,
@@ -312,17 +307,13 @@ test('BrowserStack iOS snapshot reaches one shared presenter and public daemon o
   );
 });
 
-const unexpectedHostCommand: RunHostCommand = async () => {
-  throw new Error('unexpected host command');
-};
-
 function browserStackIosFlags(leaseId?: string): DaemonWireRequest['flags'] {
   return {
     platform: 'ios',
     tenant: 'team-a',
     runId: 'run-a',
     leaseId,
-    leaseProvider: CLOUD_WEBDRIVER_PROVIDERS.browserStack,
+    leaseProvider: BROWSERSTACK_PROVIDER,
     device: 'iPhone 15',
     providerApp: 'bs://preuploaded',
     providerOsVersion: '17.0',
@@ -338,7 +329,7 @@ function browserStackIosMeta(leaseId?: string): DaemonWireRequest['meta'] {
     runId: 'run-a',
     leaseId,
     leaseBackend: 'ios-instance',
-    leaseProvider: CLOUD_WEBDRIVER_PROVIDERS.browserStack,
+    leaseProvider: BROWSERSTACK_PROVIDER,
     deviceKey: 'webdriver-ios-a',
     clientId: 'client-a',
   };

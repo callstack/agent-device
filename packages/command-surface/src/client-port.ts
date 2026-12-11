@@ -1,6 +1,6 @@
 // The client port the command definitions invoke: the typed Node client surface as the command
-// layer calls it. Stated in terms of contracts and command-registry vocabulary only; the published
-// SDK re-exports these two names from `src/client/client-types.ts` (ADR 0008).
+// layer calls it. It uses contracts and command-registry vocabulary.
+// The SDK re-exports `AgentDeviceClient` (ADR 0008).
 import type {
   AgentDeviceCapabilitiesResult,
   AgentDeviceClientConfig,
@@ -190,7 +190,7 @@ export type AgentDeviceClient = {
     heartbeat: (options: LeaseScopedOptions) => Promise<Lease>;
     release: (
       options: LeaseScopedOptions,
-    ) => Promise<{ released: boolean; provider?: CloudProviderSessionResult }>;
+    ) => Promise<{ released: boolean; absent?: true; provider?: CloudProviderSessionResult }>;
     humanControl: {
       list: (options?: AgentDeviceRequestOverrides) => Promise<HumanControlHold[]>;
       put: (

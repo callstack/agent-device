@@ -45,7 +45,7 @@ const clipboardKindUnavailable = Object.freeze({
 const settingsKindUnavailable = Object.freeze({
   available: false,
   reason: PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
-  hint: 'settings is supported on Apple simulators and the macOS host.',
+  hint: 'Use an Apple simulator, the macOS host or a USB-connected iPhone for supported settings.',
 } as const);
 const settingsLeafUnavailable = Object.freeze({
   available: false,
@@ -170,6 +170,27 @@ function appleClipboardFamilyUnavailable(device: DeviceInfo): RuntimeOperationUn
 }
 
 function appleSettingsFacts(device: DeviceInfo) {
+  if (
+    !device.hostApp &&
+    !isMacOs(device) &&
+    device.target !== 'desktop' &&
+    device.kind === 'device' &&
+    resolveDeviceAppleOs(device) === 'ios'
+  ) {
+    const target =
+      device.iosPhysicalDeviceBackend === 'xctest'
+        ? ({
+            available: false,
+            reason: PLATFORM_RUNTIME_REASONS.unsupportedDeviceBackend.reason,
+            hint: 'Connect the iPhone through Xcode (CoreDevice) to change Wi-Fi or Airplane Mode.',
+          } as const)
+        : available;
+    return settingsRuntimeOperationFacts({
+      target,
+      unsupported: settingUnavailable,
+      write: { wifi: available, airplane: available },
+    });
+  }
   const target = device.hostApp
     ? appDeviceHostStateUnavailable
     : appleHostOrSimulatorFact(device, settingsKindUnavailable, settingsLeafUnavailable);

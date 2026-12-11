@@ -4,9 +4,12 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 
-import type { LiveContext } from './live-harness.ts';
+import type { CliJsonResult } from '../cli-json.ts';
+import type { AndroidLiveHarness, LiveContext } from './live-harness.ts';
 import {
+  type ForegroundRead,
   type SurfaceCapture,
+  waitForForegroundLeaves,
   waitForStillSurface,
   waitForSurfaceChange,
 } from './live-surface-transition.ts';
@@ -235,6 +238,177 @@ test('a surface that keeps moving fails at the deadline naming the last differin
     reason: {
       message: expect.stringMatching(
         /surface never stopped within 30000ms.*capture \d+ still differed from capture \d+/s,
+      ),
+    },
+  });
+});
+
+const FIXTURE_PACKAGE = 'com.callstack.agentdevicelab';
+const LAUNCHER_PACKAGE = 'com.google.android.apps.nexuslauncher';
+
+type ForegroundStep = { step: string; args: string[]; timeoutMs: number | undefined };
+
+/** A scripted `runStep` answering `appstate` with one package per attempt; an Error is thrown. */
+function scriptedForegroundRun(script: (string | Error | undefined)[]): {
+  runStep: AndroidLiveHarness['runStep'];
+  steps: ForegroundStep[];
+} {
+  const steps: ForegroundStep[] = [];
+  const runStep = (
+    _context: LiveContext,
+    step: string,
+    args: string[],
+    options: { timeoutMs?: number } = {},
+  ) => {
+    steps.push({ step, args, timeoutMs: options.timeoutMs });
+    const answer = script[Math.min(steps.length - 1, script.length - 1)]!;
+    if (answer instanceof Error) return Promise.reject(answer);
+    return Promise.resolve({
+      status: 0,
+      stdout: '',
+      stderr: '',
+      json: { success: true, data: answer === undefined ? {} : { package: answer } },
+    });
+  };
+  return { runStep, steps };
+}
+
+test('the foreground wait reports the first package that left the expected one', async () => {
+  const { runStep, steps } = scriptedForegroundRun([
+    FIXTURE_PACKAGE,
+    FIXTURE_PACKAGE,
+    LAUNCHER_PACKAGE,
+  ]);
+  const settled = await settle(
+    waitForForegroundLeaves(
+      CONTEXT,
+      runStep,
+      FIXTURE_PACKAGE,
+      'read foreground state',
+      'foreground never left the fixture',
+    ),
+  );
+
+  expect(settled.status).toBe('fulfilled');
+  if (settled.status === 'fulfilled') expect(settled.value).toBe(LAUNCHER_PACKAGE);
+  expect(steps.map((record) => record.step)).toEqual([
+    'read foreground state (attempt 1)',
+    'read foreground state (attempt 2)',
+    'read foreground state (attempt 3)',
+  ]);
+  // Each read asks for the foreground package through one bounded appstate step.
+  for (const record of steps) {
+    expect(record.args).toEqual(['appstate']);
+    expect(typeof record.timeoutMs).toBe('number');
+    expect(record.timeoutMs).toBeGreaterThan(0);
+    expect(record.timeoutMs).toBeLessThanOrEqual(5_000);
+  }
+});
+
+test('the foreground wait fails at the deadline when the package never changes', async () => {
+  const { runStep, steps } = scriptedForegroundRun([FIXTURE_PACKAGE]);
+  const settled = await settle(
+    waitForForegroundLeaves(
+      CONTEXT,
+      runStep,
+      FIXTURE_PACKAGE,
+      'read foreground state',
+      'foreground never left the fixture',
+    ),
+  );
+
+  expect(settled).toMatchObject({
+    status: 'rejected',
+    reason: {
+      message: expect.stringMatching(
+        /foreground never left the fixture within 30000ms.*foreground read \d+ still reported com\.callstack\.agentdevicelab/s,
+      ),
+    },
+  });
+  // Reads run to the deadline, and the last one is still bounded by the time it has left.
+  expect(steps.length).toBeGreaterThan(1);
+  expect(Math.min(...steps.map((record) => record.timeoutMs!))).toBeLessThan(5_000);
+});
+
+/** A `runStep` for a wait driven by an injected `read`; any call to it is reported as a failure. */
+function unusedRunStep(): { runStep: AndroidLiveHarness['runStep']; calls: string[] } {
+  const calls: string[] = [];
+  const runStep = (_context: LiveContext, step: string): Promise<CliJsonResult> => {
+    calls.push(step);
+    return Promise.reject(new Error(`runStep should not run: ${step}`));
+  };
+  return { runStep: runStep as AndroidLiveHarness['runStep'], calls };
+}
+
+test('the foreground wait retries a failed read and reports it at the deadline', async () => {
+  const unused = unusedRunStep();
+  const read: ForegroundRead = () => Promise.reject(new Error('appstate: device offline'));
+  const settled = await settle(
+    waitForForegroundLeaves(
+      CONTEXT,
+      unused.runStep,
+      FIXTURE_PACKAGE,
+      'read foreground state',
+      'foreground never left the fixture',
+      { read },
+    ),
+  );
+
+  expect(settled).toMatchObject({
+    status: 'rejected',
+    reason: {
+      message: expect.stringMatching(
+        /foreground never left the fixture within 30000ms.*device offline/s,
+      ),
+    },
+  });
+  expect(unused.calls).toEqual([]);
+});
+
+test('a read that answers no package is retried and reported at the deadline', async () => {
+  const { runStep } = scriptedForegroundRun([undefined]);
+  const settled = await settle(
+    waitForForegroundLeaves(
+      CONTEXT,
+      runStep,
+      FIXTURE_PACKAGE,
+      'read foreground state',
+      'foreground never left the fixture',
+    ),
+  );
+
+  expect(settled).toMatchObject({
+    status: 'rejected',
+    reason: {
+      message: expect.stringMatching(
+        /foreground never left the fixture within 30000ms.*foreground read \d+ reported no package/s,
+      ),
+    },
+  });
+});
+
+test('a read that resolves after the deadline is a late observation', async () => {
+  const unused = unusedRunStep();
+  const read: ForegroundRead = async (_attempt, remainingMs) => {
+    await new Promise((resolve) => setTimeout(resolve, remainingMs + 500));
+    return LAUNCHER_PACKAGE;
+  };
+  const settled = await settle(
+    waitForForegroundLeaves(
+      CONTEXT,
+      unused.runStep,
+      FIXTURE_PACKAGE,
+      'read foreground state',
+      'foreground never left the fixture',
+      { read },
+    ),
+  );
+
+  expect(settled).toMatchObject({
+    status: 'rejected',
+    reason: {
+      message: expect.stringMatching(
+        /foreground never left the fixture within 30000ms.*resolved after the deadline/s,
       ),
     },
   });

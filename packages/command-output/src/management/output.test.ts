@@ -108,11 +108,11 @@ describe('openCliOutput', () => {
     });
   });
 
-  // #1671 P1: the composed open --foreground snapshot must render on default
+  // #1671 P1: the composed open snapshot must render on default
   // stdout through the PRODUCTION formatter route (the family-registry entry
   // the CLI resolves, not a helper mock), printing the same interactive tree
   // lines `snapshot -i` prints after the open confirmation.
-  test('production formatter route renders the composed --foreground snapshot tree on default output', async () => {
+  test('production formatter route renders the composed open snapshot tree on default output', async () => {
     const { formatCliOutput } = await import('../index.ts');
     const { attachRefs } = await import('@agent-device/kernel/snapshot');
     const nodes = attachRefs([
@@ -165,7 +165,7 @@ describe('openCliOutput', () => {
     expect(openJsonSnapshot).toEqual(snapshotOutput.jsonData ?? snapshotOutput.data);
   });
 
-  test('open --foreground prints the top-level and the nested snapshot warnings once each', async () => {
+  test('open prints the top-level and the nested snapshot warnings once each', async () => {
     const { attachRefs } = await import('@agent-device/kernel/snapshot');
     const nodes = attachRefs([{ index: 0, type: 'Button', label: 'Sign In', depth: 0 }]);
     const output = await withNoColorAsync(() =>

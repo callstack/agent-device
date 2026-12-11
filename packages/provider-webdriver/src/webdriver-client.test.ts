@@ -169,6 +169,7 @@ test('createSession does not retry a transient create failure', async () => {
   };
   const client = new WebDriverClient({
     clientVersion: '0.0.0-test',
+    env: {},
     endpoint: 'http://cloud-webdriver.test/wd/hub/',
     // A retry-enabled policy would double a normal request; createSession must
     // still refuse to retry regardless of the client's retry budget.
@@ -201,6 +202,7 @@ test('createSession waits on its own budget, not the per-request default', async
   };
   const client = new WebDriverClient({
     clientVersion: '0.0.0-test',
+    env: {},
     endpoint: 'http://cloud-webdriver.test/wd/hub/',
     // A create bound by this 20ms default would abort before the 60ms answer;
     // the dedicated session-create budget is what keeps it alive.
@@ -228,6 +230,7 @@ test('createSession is bounded by the operation deadline when it is shorter', as
   };
   const client = new WebDriverClient({
     clientVersion: '0.0.0-test',
+    env: {},
     endpoint: 'http://cloud-webdriver.test/wd/hub/',
     requestPolicy: { timeoutMs: 30_000, retryAttempts: 0, sessionCreateTimeoutMs: 180_000 },
   });
@@ -430,6 +433,7 @@ for (const operation of ['clear', 'replace'] as const) {
     globalThis.fetch = webDriverResponse(200, { value: { sessionId: 'wd-1', capabilities: {} } });
     const client = new WebDriverClient({
       clientVersion: '0.0.0-test',
+      env: {},
       endpoint: 'http://cloud-webdriver.test/wd/hub/',
       requestPolicy: { retryAttempts: 3 },
     });
@@ -478,6 +482,7 @@ async function connectedClient(respond: typeof globalThis.fetch): Promise<WebDri
   });
   const client = new WebDriverClient({
     clientVersion: '0.0.0-test',
+    env: {},
     endpoint: 'http://cloud-webdriver.test/wd/hub/',
     requestPolicy: { timeoutMs: 30_000, retryAttempts: 0 },
   });

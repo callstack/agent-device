@@ -1,61 +1,108 @@
 ---
-// Run anywhere: the same agent-device commands on a laptop, in CI, through a remote device host,
-// and on device clouds (content.ts `cloud`). Ends with the door to Callstack for team setups.
+// The cloud page (content.ts `router` and `cloud`): DeviceRouter first, with its quickstart and
+// the providers behind it; then your own device-cloud accounts; then the same commands on a
+// laptop, in CI and through a remote device host. Ends with the door to Callstack for teams.
 import Site from '../layouts/Site.astro';
 import Closing from '../components/site/Closing.astro';
+import CodeBlock from '../components/site/CodeBlock.astro';
 import Dither from '../components/site/Dither.astro';
 import Footer from '../components/site/Footer.astro';
 import Nav from '../components/site/Nav.astro';
 import PixelIcon from '../components/site/PixelIcon.astro';
-import { cloud, docs } from '../site/content';
+import Window from '../components/site/Window.astro';
+import { cloud, docs, router } from '../site/content';
 import { inlineCode } from '../site/markup';
 ---
 
 <Site
-  title="Run anywhere"
-  description="Run agent-device on your machine, in CI, through a remote device host, or on BrowserStack, AWS Device Farm, TestMu AI and Limrun, with the same commands."
+  title="DeviceRouter and device clouds"
+  description="DeviceRouter by Callstack: iOS and Android devices for AI agents from the CLI. Or drive your own BrowserStack, AWS Device Farm, TestMu AI or Limrun account."
 >
   <Nav />
   <main class="frame">
     <section class="page-head" aria-labelledby="cloud-title">
-      <p class="section-head label"><b>[01]</b> Run anywhere</p>
-      <div class="intro">
-        <h1 class="h2" id="cloud-title">{cloud.headline[0]} <em>{cloud.headline[1]}</em></h1>
-        <p class="lede">{cloud.lede}</p>
+      <p class="section-head label"><b>[01]</b> DeviceRouter by Callstack</p>
+      <div class="split router-head">
+        <div class="split-copy">
+          <span class="chip chip--line chip--agent">Early Access</span>
+          <h1 class="h2" id="cloud-title">{cloud.headline[0]} <em>{cloud.headline[1]}</em></h1>
+          <p class="lede">{cloud.lede}</p>
+          <div class="actions">
+            <a class="btn" href={router.href}>Join the waitlist <span aria-hidden="true">→</span></a>
+            <a class="btn btn--dark" href="#quickstart-title">See the quickstart</a>
+          </div>
+          <p class="label status">{cloud.status}</p>
+        </div>
+        <img
+          class="poster"
+          src={cloud.poster.src}
+          width={cloud.poster.width}
+          height={cloud.poster.height}
+          alt={cloud.poster.alt}
+          decoding="async"
+        />
       </div>
     </section>
 
-    <ol class="cells cells--4">
+    <ul class="cells cells--4">
       {
-        cloud.paths.map((p) => (
+        cloud.values.map((v) => (
           <li class="cell">
             <span class="cell-top">
-              <PixelIcon name={p.icon} size={27} class="accent" />
+              <PixelIcon name={v.icon} size={27} class="accent" />
             </span>
-            <span class="label cell-num">{p.label}</span>
-            <h2 class="h3">{p.title}</h2>
-            <p class="body" set:html={inlineCode(p.body)} />
-            <code class="cmdline">
-              <span class="p">$</span> {p.cmd}
-            </code>
-            <a class="label more" href={p.href}>
-              Read the guide<span class="sr-only">: {p.title}</span> <span aria-hidden="true">→</span>
-            </a>
+            <h2 class="h3">{v.title}</h2>
+            <p class="body" set:html={inlineCode(v.body)} />
           </li>
         ))
       }
-    </ol>
+    </ul>
+
+    <section aria-labelledby="quickstart-title">
+      <p class="section-head label"><b>[02]</b> Quickstart</p>
+      <div class="split quickstart">
+        <div class="split-copy">
+          <h2 class="h2" id="quickstart-title">Book a device, <em>drive it, end it.</em></h2>
+          <ul class="notes">
+            {cloud.quickstart.notes.map((note) => <li class="body" set:html={inlineCode(note)} />)}
+          </ul>
+          <div class="links">
+            <a class="label more" href={router.href}>See pricing <span aria-hidden="true">→</span></a>
+            <a class="label more" href={router.docs}>Read the guide <span aria-hidden="true">→</span></a>
+          </div>
+        </div>
+        <Window title={cloud.quickstart.file}>
+          <CodeBlock code={cloud.quickstart.script} lang="bash" wrap />
+        </Window>
+      </div>
+    </section>
+
+    <section aria-labelledby="routes-title">
+      <p class="section-head label"><b>[03]</b> Behind the router</p>
+      <div class="intro intro--sub">
+        <h2 class="h2" id="routes-title">Providers it picks from <em>today.</em></h2>
+        <p class="lede" set:html={inlineCode(cloud.profiles)} />
+      </div>
+      <ul class="cells cells--3">
+        {
+          cloud.routes.map((r) => (
+            <li class="cell route">
+              <h3 class="h3">{r.name}</h3>
+              <p class="body">{r.platforms}</p>
+              <p class="label route-needs" set:html={inlineCode(r.needs)} />
+            </li>
+          ))
+        }
+      </ul>
+    </section>
 
     <section aria-labelledby="providers-title">
-      <p class="section-head label"><b>[02]</b> Device clouds</p>
-      <div class="intro">
-        <h2 class="h2" id="providers-title">Hosted devices, <em>same session model.</em></h2>
-        <p class="lede">
-          Connect a provider and your agent opens, reads and drives its devices with the commands it
-          already uses. Which evidence each provider returns differs; compare them before you pick.
-        </p>
+      <p class="section-head label"><b>[04]</b> Bring your own account</p>
+      <div class="intro intro--sub">
+        <h2 class="h2" id="providers-title">{cloud.byo.headline[0]} <em>{cloud.byo.headline[1]}</em></h2>
+        <p class="lede">{cloud.byo.lede}</p>
       </div>
-      <ul class="cells cells--5 providers">
+      <ul class="cells cells--3 providers">
         {
           cloud.providers.map((p) => (
             <li class="cell">
@@ -69,10 +116,38 @@ import { inlineCode } from '../site/markup';
       <a class="label more pad" href={docs.clouds}>Compare the providers <span aria-hidden="true">→</span></a>
     </section>
 
+    <section aria-labelledby="anywhere-title">
+      <p class="section-head label"><b>[05]</b> Run anywhere</p>
+      <div class="intro intro--sub">
+        <h2 class="h2" id="anywhere-title">{cloud.anywhere.headline[0]} <em>{cloud.anywhere.headline[1]}</em></h2>
+        <p class="lede">{cloud.anywhere.lede}</p>
+      </div>
+      <ol class="cells cells--4">
+        {
+          cloud.paths.map((p) => (
+            <li class="cell">
+              <span class="cell-top">
+                <PixelIcon name={p.icon} size={27} class="accent" />
+              </span>
+              <span class="label cell-num">{p.label}</span>
+              <h3 class="h3">{p.title}</h3>
+              <p class="body" set:html={inlineCode(p.body)} />
+              <code class="cmdline">
+                <span class="p">$</span> {p.cmd}
+              </code>
+              <a class="label more" href={p.href}>
+                Read the guide<span class="sr-only">: {p.title}</span> <span aria-hidden="true">→</span>
+              </a>
+            </li>
+          ))
+        }
+      </ol>
+    </section>
+
     <section class="team" aria-labelledby="team-title">
       <Dither scene="flow" focus={0.5} />
       <div class="team-card">
-        <p class="section-head label"><b>[03]</b> For teams</p>
+        <p class="section-head label"><b>[06]</b> For teams</p>
         <h2 class="h2" id="team-title">{cloud.team.headline[0]} <em>{cloud.team.headline[1]}</em></h2>
         <p class="lede">{cloud.team.body}</p>
         <div class="actions">
@@ -87,6 +162,52 @@ import { inlineCode } from '../site/markup';
 </Site>
 
 <style>
+  .router-head .h2 {
+    max-width: 16ch;
+  }
+  .status {
+    margin: 0;
+    color: var(--faint);
+    text-transform: none;
+    letter-spacing: 0.02em;
+  }
+  .poster {
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--line-strong);
+  }
+  .quickstart {
+    align-items: start;
+  }
+  .notes {
+    display: grid;
+    gap: 0.75rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .notes li {
+    padding-inline-start: 1rem;
+    border-inline-start: 1px solid var(--accent);
+  }
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 2rem;
+  }
+  .route {
+    gap: 0.5rem;
+  }
+  .route-needs {
+    margin: 0;
+    color: var(--muted);
+    text-transform: none;
+    letter-spacing: 0.01em;
+  }
+  .route-needs :global(code) {
+    color: var(--accent);
+    font-family: var(--font-mono);
+  }
   .cell .cell-num {
     margin-top: 0.5rem;
   }

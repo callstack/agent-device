@@ -8,6 +8,7 @@ type AndroidPassiveNodeFacts = Pick<
   RawSnapshotNode,
   | 'contentDescription'
   | 'text'
+  | 'textClipped'
   | 'enabled'
   | 'selected'
   | 'heading'

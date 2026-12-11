@@ -19,8 +19,9 @@ import {
 import { withCommandExecutorOverride, type ExecResult } from '@agent-device/host-kit/command';
 import { MANAGED_WEB_BROWSER_PROCESS_PURPOSE } from '../agent-browser-process-record.ts';
 import { createAgentBrowserWebProvider } from '../agent-browser-provider.ts';
-import type { WebProvider } from '../provider.ts';
+import type { WebProvider } from '@agent-device/contracts/web-provider';
 import { agentBrowserJsonResult, mkdtempForTestSync } from './test-utils.ts';
+import { createWebHostStub, realHostProcessReads } from '../toolbox.fixtures.ts';
 
 bindTestCommandHost();
 
@@ -147,7 +148,13 @@ async function withFleetRecordStore(
   store.replace({ kind: 'daemon' }, [seed]);
   await runScenario({
     provider: createAgentBrowserWebProvider({
-      host: { env: process.env, cwd: process.cwd() },
+      toolbox: createWebHostStub({
+        stateDir,
+        ownedProcessRecords: store,
+        // The host answers the identity probe for the machine it really runs on: the case owns a real
+        // process and asks whether the gate reads it as alive.
+        readProcesses: () => realHostProcessReads(),
+      }).toolbox,
       session: 'web-session',
       stateDir,
       openWebSessionNames: () => ['web-session'],

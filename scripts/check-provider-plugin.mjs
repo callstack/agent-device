@@ -21,9 +21,9 @@ const home = path.join(scratch, 'home');
 const installation = crypto.randomUUID();
 const project = path.join(home, 'plugins', installation);
 let rejectCredentials = true;
-const requests = [];
+const requestUserAgents = [];
 const server = http.createServer((request, response) => {
-  requests.push(request.url);
+  requestUserAgents.push(request.headers['user-agent']);
   const result = fixture.respond
     ? fixture.respond(request.url, rejectCredentials)
     : { status: 500, body: { error: 'this fixture answers no requests' } };
@@ -54,6 +54,14 @@ try {
   // of packing this checkout, to prove a plugin still loads on a host without the newest contract.
   const coreSpec = process.env.AGENT_DEVICE_CORE_SPEC ?? (await pack(root));
   const pluginTarball = await pack(plugin);
+  const sha256 = async (file) =>
+    crypto
+      .createHash('sha256')
+      .update(await fs.readFile(file))
+      .digest('hex');
+  if (!process.env.AGENT_DEVICE_CORE_SPEC)
+    console.log(`Core tarball sha256: ${await sha256(coreSpec)}`);
+  console.log(`Plugin tarball sha256: ${await sha256(pluginTarball)}`);
   for (const directory of [consumer, project]) {
     await fs.mkdir(directory, { recursive: true });
     await fs.writeFile(path.join(directory, 'package.json'), '{"private":true,"type":"module"}');
@@ -69,20 +77,56 @@ try {
     await fs.readFile(path.join(project, 'node_modules', manifest.name, 'package.json'), 'utf8'),
   );
   assert.deepEqual(installed.exports, {
-    '.': { import: './dist/agent-device.mjs' },
-    './agent-device': { import: './dist/agent-device.mjs' },
+    ...fixture.additionalExports,
+    '.': fixture.primaryExport ?? { import: './dist/agent-device.mjs' },
+    './agent-device': fixture.primaryExport ?? { import: './dist/agent-device.mjs' },
   });
-  assert.equal(installed.dependencies, undefined);
+  // A plugin bundles its workspace code; it declares only what the fixture names as its own.
+  assert.deepEqual(installed.dependencies, fixture.dependencies);
   assert.equal(installed.peerDependencies, undefined);
   await assert.rejects(fs.stat(path.join(project, 'node_modules', 'agent-device')), {
     code: 'ENOENT',
   });
+  for (const subpath of Object.keys(fixture.additionalExports ?? {})) {
+    const specifier = `${manifest.name}${subpath.slice(1)}`;
+    await run(
+      process.execPath,
+      [
+        '--input-type=module',
+        '--eval',
+        `await import(${JSON.stringify(specifier)}, ${JSON.stringify(
+          subpath.endsWith('.json') ? { with: { type: 'json' } } : {},
+        )});`,
+      ],
+      project,
+    );
+  }
+  if (fixture.verifyTypes) {
+    await run(
+      'npm',
+      ['install', '--ignore-scripts', '--no-audit', '--no-fund', pluginTarball],
+      consumer,
+    );
+    await fixture.verifyTypes({ consumer, run, root });
+    console.log(`Packed ${manifest.name}: TypeScript consumer passed.`);
+  }
   await fs.writeFile(
     path.join(home, 'config.json'),
     JSON.stringify({ plugins: { [manifest.name]: { installation } } }),
   );
   const core = path.join(consumer, 'node_modules', 'agent-device');
   const coreManifest = JSON.parse(await fs.readFile(path.join(core, 'package.json'), 'utf8'));
+  if (fixture.verifyPacked) {
+    const pluginRoot = path.join(project, 'node_modules', manifest.name);
+    const loadExport = async (directory, exports, name) =>
+      await import(pathToFileURL(path.resolve(directory, exports[name].import)).href);
+    await fixture.verifyPacked({
+      core: await loadExport(core, coreManifest.exports, '.'),
+      contracts: await loadExport(core, coreManifest.exports, './contracts'),
+      plugin: await loadExport(pluginRoot, installed.exports, './agent-device'),
+    });
+    console.log(`Packed ${manifest.name}: failure contract passed.`);
+  }
   const bin = path.resolve(core, coreManifest.bin['agent-device']);
   const env = {
     ...process.env,
@@ -136,7 +180,12 @@ globalThis.fetch = (input, init) => {
   }
   const connected = await connect();
   assert.equal(connected.code, undefined, connected.stdout + connected.stderr);
-  if (fixture.respond) assert.ok(requests.length > 0);
+  if (fixture.respond) assert.ok(requestUserAgents.length > 0);
+  if (fixture.userAgentPattern) {
+    for (const userAgent of requestUserAgents) {
+      assert.match(userAgent ?? '', fixture.userAgentPattern);
+    }
+  }
   console.log(
     `Packed ${manifest.name}: isolated install${fixture.respond ? ', host-recognized errors,' : ''} and CLI connect passed.`,
   );

@@ -1,4 +1,3 @@
-import { AsyncResource } from 'node:async_hooks';
 import {
   heldKeyedLockKeys,
   withKeyedLock,
@@ -7,7 +6,8 @@ import {
 } from '@agent-device/kernel/keyed-lock';
 import { hostDeviceIdOf } from '@agent-device/kernel/device';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import type { RequestExecutionLockKey } from './request-binding.ts';
+import { sessionExecutionLockKey, type RequestExecutionLockKey } from './request-binding.ts';
+import type { WithSessionExecutionLock } from '../core/session-store.ts';
 
 const REQUEST_EXECUTION_REASONS = {
   // Another request is using the device while this request holds another device of the same host;
@@ -69,16 +69,6 @@ export function createRequestExecutionLocks(params: {
       await holder.hold(locks, key, scope?.signal);
     },
   };
-}
-
-/**
- * `end` bound to the current context. Bound before a request takes a lock, it runs outside that
- * request's locks wherever the request calls it, so it never holds one while it waits for another.
- */
-export function bindOutsideRequestLocks(
-  end: ((leaseId: string) => Promise<void>) | undefined,
-): ((leaseId: string) => Promise<void>) | undefined {
-  return end && AsyncResource.bind(end);
 }
 
 function heldRequestLockKeys(locks: Map<string, Promise<unknown>>): RequestExecutionLockKey[] {
@@ -148,4 +138,17 @@ export async function withRequestExecutionLockKeys<T>(
       await withRequestExecutionLockKeys(locks, remainingKeys, task, signal, beforeAcquire),
     signal,
   );
+}
+
+export function createSessionExecutionLock(
+  locks: Map<string, Promise<unknown>>,
+): WithSessionExecutionLock {
+  return async (address, task, signal) => {
+    const attemptLocks = createRequestExecutionLocks({
+      locks,
+      initialKeys: [sessionExecutionLockKey(address)],
+      scope: signal ? { signal } : undefined,
+    });
+    return await attemptLocks.run(() => task(attemptLocks.retainDevice));
+  };
 }

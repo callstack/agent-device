@@ -1,6 +1,13 @@
 {
   "name": "@agent-device/revyl",
-  "version": "0.21.48-dev",
+  "version": "0.22.1-dev",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "agent-device": {
+    "apiVersion": 3,
+    "provider": "revyl"
+  },
   "type": "module",
   "description": "Revyl cloud iOS simulator and Android emulator plugin for agent-device.",
   "files": [
@@ -30,26 +37,8 @@
     "@agent-device/provider-webdriver": "workspace:*",
     "@agent-device/provision-kit": "workspace:*",
     "@agent-device/test-kit": "workspace:*",
-    "agent-device": "workspace:*"
-  },
-  "agentDevicePlugin": {
-    "apiVersion": 1,
-    "provider": "revyl",
-    "entry": "./dist/plugin.mjs",
-    "connection": {
-      "leaseKind": "direct-device-provider",
-      "requiresAppAttachment": false,
-      "requiresRemoteDaemon": false,
-      "supportsArtifacts": false,
-      "supportsDeferredAppSelection": false,
-      "supportsDirectPortReverse": false,
-      "usesCloudWebDriverLease": false,
-      "holdsCloudDevice": true
-    },
-    "credentialVariables": [
-      "REVYL_API_KEY",
-      "REVYL_API_URL"
-    ]
+    "agent-device": "workspace:*",
+    "@agent-device/build-config": "workspace:*"
   },
   "publishConfig": {
     "exports": {

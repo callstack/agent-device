@@ -24,7 +24,7 @@ import {
 } from '@agent-device/contracts/scroll-gesture';
 import { type TvRemoteButton, toAndroidTvRemoteKeyevent } from '@agent-device/contracts/tv-remote';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError, discloseDispatchAfterSteps } from '@agent-device/kernel/errors';
+import { AppError } from '@agent-device/kernel/errors';
 import type { Rect } from '@agent-device/kernel/snapshot';
 import { sleep } from '@agent-device/host-kit/retry';
 import { runAndroidShell } from './adb.ts';
@@ -64,19 +64,15 @@ export async function pressAndroid(
   }
 }
 
-/** Two `input tap` sends; a failure of the second follows a tap that already landed. */
+/** Send both contacts in one device-side gesture to keep them inside the double-tap window. */
 export async function doubleTapAndroid(
   device: DeviceInfo,
   x: number,
   y: number,
-  options?: AndroidInputDispatchOptions,
+  signal?: AbortSignal,
 ): Promise<void> {
-  await pressAndroid(device, x, y, options);
-  try {
-    await pressAndroid(device, x, y, options);
-  } catch (error) {
-    throw discloseDispatchAfterSteps(error, 1);
-  }
+  const { executeAndroidTouchHelperDoubleTap } = await import('./touch-helper.ts');
+  await executeAndroidTouchHelperDoubleTap(device, x, y, signal);
 }
 
 export async function pressAndroidTvRemote(

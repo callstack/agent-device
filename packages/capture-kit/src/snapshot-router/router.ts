@@ -94,12 +94,18 @@ export type SnapshotRouteTarget = Readonly<{
   targetId: string;
 }>;
 
+type SnapshotRouteDiagnostics = Readonly<{
+  scrubText(text: string): string;
+  scrubPayload(payload: unknown): unknown;
+}>;
+
 /**
  * One way to reach the bridge reader on a device: the source that reads, and how the app generation
  * it reads is named. A local Simulator reaches it through a guest process the host starts; a
  * Simulator whose host cannot start one reaches it through the XCTest runner.
  */
 export type SnapshotSourceChannel<Target extends SnapshotRouteTarget> = Readonly<{
+  diagnostics?: SnapshotRouteDiagnostics;
   source: Readonly<{
     acquire(
       request: Readonly<{
@@ -107,6 +113,8 @@ export type SnapshotSourceChannel<Target extends SnapshotRouteTarget> = Readonly
         hint: CaptureHint;
         signal?: AbortSignal;
         surfaceHostExecutables?: readonly string[];
+        /** Refuse unless the target's window measures full screen before and after the read. */
+        requireFullScreenWindow?: true;
       }>,
     ): Promise<SnapshotSourceOutcome>;
     close(): Promise<void>;
@@ -209,6 +217,8 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
       signal: AbortSignal,
       fallback: SnapshotFallback,
     ): Promise<SnapshotResult> => {
+      const proof = input.options?.foregroundOwnerProof;
+      const proofRequired = proof !== undefined;
       const eligibility = routeEligibility(device, input, channel);
       if (eligibility !== 'bridge') {
         return await settleFallback(device, input, fallback, { kind: eligibility });
@@ -263,7 +273,7 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
         );
       } catch (error) {
         rethrowIfResolutionCancelled(signal, error);
-        const reason = targetFailureReason(error, device, circuit);
+        const reason = targetFailureReason(error, device, circuit, channel.diagnostics);
         // The app's current generation is unknown, so the capture names none.
         return await settleFallback(device, input, fallback, {
           kind: 'reason',
@@ -281,13 +291,14 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
         });
       }
 
+      // A proof names the process the caller proved; a relaunch since then is a different owner.
+      if (proof && target.pid !== proof.pid) return await fallback(input);
       const request = requestFor(input);
       const outcome = await source.acquire({
         target,
         hint: deriveIosCaptureHint(request),
         signal,
-        // A runner that read every host in the background keeps a lingering host on the bridge.
-        ...(foreground === 'unknown' ? { surfaceHostExecutables: SURFACE_HOST_EXECUTABLES } : {}),
+        ...bridgeReadChecks(foreground === 'unknown', proofRequired),
       });
       if (outcome.stage === 'failed') {
         rethrowCancelledFailure(outcome.failure, signal);
@@ -315,6 +326,7 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
           outcome.failure,
           disposition,
           circuit.disabledGenerations,
+          channel.diagnostics,
         );
       }
       try {
@@ -335,6 +347,7 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
           // A tree the presenter cannot publish is app evidence, so it retires the generation.
           { scope: 'generation', code: failure.code },
           circuit.disabledGenerations,
+          channel.diagnostics,
           error,
         );
       }
@@ -357,6 +370,7 @@ function targetFailureReason(
   error: unknown,
   device: DeviceInfo,
   circuit: RunnerSessionCircuit,
+  diagnostics?: SnapshotRouteDiagnostics,
 ): FallbackReason {
   const disposition =
     error instanceof SnapshotSourceError
@@ -367,9 +381,11 @@ function targetFailureReason(
     device,
     undefined,
     error,
+    undefined,
+    diagnostics,
   );
   if (disposition?.scope === 'runner-session')
-    return settleRunnerSessionRefusal(circuit, disposition);
+    return settleRunnerSessionRefusal(circuit, publishDisposition(disposition, diagnostics));
   return 'target-resolution-failed';
 }
 
@@ -399,6 +415,21 @@ function settleRunnerSessionRefusal<Disposition extends BridgeFailureDisposition
 }
 
 const SURFACE_HOST_EXECUTABLES = IOS_SYSTEM_SURFACE_HOSTS.map((host) => host.processExecutable);
+
+/**
+ * The checks the bridge runs around one read. A runner that read every host in the background keeps
+ * a lingering host on the bridge. A proof-required read checks the hosts anyway, because the
+ * runner's answer predates it and a sheet presented during the read would otherwise go unseen, and
+ * it requires a window measured to fill the screen before and after the read.
+ */
+function bridgeReadChecks(surfaceUnknown: boolean, proofRequired: boolean) {
+  return {
+    ...(surfaceUnknown || proofRequired
+      ? { surfaceHostExecutables: SURFACE_HOST_EXECUTABLES }
+      : {}),
+    ...(proofRequired ? { requireFullScreenWindow: true as const } : {}),
+  };
+}
 
 /**
  * The live runner's read of every registered host's foreground state. A host process outlives what
@@ -523,16 +554,33 @@ async function fallbackAfterFailure(
   failure: SnapshotSourceFailure,
   disposition: BridgeFallbackDisposition,
   disabledGenerations: Set<string>,
+  diagnostics?: SnapshotRouteDiagnostics,
   cause?: unknown,
 ): Promise<SnapshotResult> {
   if (disposition.scope === 'generation') disabledGenerations.add(generationKey(failedTarget));
-  emitRouteDiagnostic(failure.code, device, failedTarget.generation, cause, failure.details);
+  emitRouteDiagnostic(
+    failure.code,
+    device,
+    failedTarget.generation,
+    cause,
+    failure.details,
+    diagnostics,
+  );
   return await settleFallback(device, input, fallback, {
     kind: 'reason',
     lineage: identity.lineage,
-    reason: disposition,
+    reason: publishDisposition(disposition, diagnostics),
     residue: identity.residue,
   });
+}
+
+function publishDisposition<T extends BridgeFailureDisposition>(
+  disposition: T,
+  diagnostics?: SnapshotRouteDiagnostics,
+): T {
+  return diagnostics
+    ? { ...disposition, code: diagnostics.scrubText(disposition.code) }
+    : disposition;
 }
 
 type FallbackPlan =
@@ -744,7 +792,14 @@ async function resolveFailureFallbackIdentity<Target extends SnapshotRouteTarget
     };
   } catch (error) {
     signal.throwIfAborted();
-    emitRouteDiagnostic('fallback-target-resolution-failed', device, undefined, error);
+    emitRouteDiagnostic(
+      'fallback-target-resolution-failed',
+      device,
+      undefined,
+      error,
+      undefined,
+      channel.diagnostics,
+    );
     return {
       lineage: { targetId: target.targetId },
       residue: [unknownGenerationResidue()],
@@ -794,16 +849,18 @@ function emitRouteDiagnostic(
   generation?: string,
   error?: unknown,
   details?: Readonly<Record<string, unknown>>,
+  diagnostics?: SnapshotRouteDiagnostics,
 ): void {
+  const text = diagnostics?.scrubText ?? ((value) => value);
   emitDiagnostic({
     level: 'debug',
     phase: 'ios_snapshot_route_fallback',
     data: {
-      reason,
+      reason: text(reason),
       deviceId: device.id,
-      ...(generation ? { generation } : {}),
-      ...(error ? { error: error instanceof Error ? error.message : String(error) } : {}),
-      ...(details ? { details } : {}),
+      ...(generation ? { generation: text(generation) } : {}),
+      ...(error ? { error: text(error instanceof Error ? error.message : String(error)) } : {}),
+      ...(details ? { details: diagnostics ? diagnostics.scrubPayload(details) : details } : {}),
     },
   });
 }

@@ -482,12 +482,6 @@
     "dispatched": "unknown"
   },
   {
-    "id": "android-adb.input-tap.double-tap-second-refused",
-    "producer": "android-adb",
-    "trigger": "press --double: the first input tap ran and the second could not start (TOOL_MISSING, no); the double tap reports unknown with details.dispatchedSteps 1",
-    "dispatched": "unknown"
-  },
-  {
     "id": "android-adb.input-text.failed-after-chunk",
     "producer": "android-adb",
     "trigger": "adb input text failed after at least one chunk was typed (details.dispatchedSteps)",

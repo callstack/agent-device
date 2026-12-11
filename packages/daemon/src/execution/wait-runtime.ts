@@ -62,6 +62,7 @@ export async function dispatchWaitViaRuntime(params: DispatchWaitParams): Promis
     command: 'wait',
     device,
     session,
+    sessionAddress: ref?.address,
     inspectFacts: params.inspectFacts,
     platformServices: params.platformServices,
     bindDevice: params.bindDevice,

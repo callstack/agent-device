@@ -1,19 +1,90 @@
-import { resolveCommandAndroidAvdSelection } from '../core/daemon-command-registry.ts';
+import {
+  ignoresSessionLease,
+  shouldLockSessionExecution,
+  resolveCommandAndroidAvdSelection,
+  isSessionObservationRequest,
+} from '../core/daemon-command-registry.ts';
 import { applyCommandDefaults } from '@agent-device/command-registry/registry';
-import { heldKeyedLockKeys } from '@agent-device/kernel/keyed-lock';
 import type { CommandFlags } from '@agent-device/contracts/command';
 import type { EnvMap } from '@agent-device/kernel/source-value';
-import {
-  hasDeviceSelectionInput,
-  normalizeFreshForegroundOpenSelection,
-} from '../core/device/device-selector-intent.ts';
+import { hasDeviceSelectionInput } from '../core/device/device-selector-intent.ts';
 import { applyRequestLockPolicy } from './request-lock-policy.ts';
 import type { ResolveTargetDeviceOptions } from '@agent-device/device-selection/dispatch-resolve';
 import { buildReplayTargetDeviceResolution } from './replay-device-selection.ts';
-import type { SessionStore } from '../core/session-store.ts';
+import { type SessionStore, SessionCoordinator } from '../core/session-store.ts';
 import { hostAndDeviceIds, type DeviceInfo } from '@agent-device/kernel/device';
 import type { DaemonRequest } from '../core/daemon-request.ts';
-import type { SessionRef } from '../core/session-state.ts';
+import type { SessionRef, SessionState } from '../core/session-state.ts';
+import type { DaemonResponse } from '@agent-device/kernel/contracts';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import type { DaemonPlatformServices } from '../core/platform-services.ts';
+import { remoteScriptVersionDelivery } from '../core/session-script-publication-capability.ts';
+import {
+  assertRequestLeaseAdmission,
+  assertRequestTenantAdmission,
+  assertProviderLeaseRequestNamesSession,
+} from '../sessions/request-admission.ts';
+import { createSessionVisibilityPredicate } from '../sessions/session-routing.ts';
+import type { LeaseRegistry } from '../resources/lease-registry.ts';
+
+const SNAPSHOT_OBSERVATION_REASONS = {
+  // Android observe-only snapshots cannot read or update a stored diff baseline.
+  options: { reason: 'android_observe_only_snapshot_options' },
+  // The request cannot observe the session scope that owns the Android helper.
+  ownerMismatch: { reason: 'snapshot_observation_owner_mismatch' },
+} as const satisfies ReasonTable<'snapshot observation'>;
+
+export function admitSnapshotObservation(params: {
+  req: DaemonRequest;
+  originalReq: DaemonRequest;
+  device: DeviceInfo;
+  sessionStore: SessionStore;
+  leaseRegistry: LeaseRegistry;
+  admission: Parameters<typeof assertRequestLeaseAdmission>[3];
+  active: () => boolean;
+}): DaemonRequest {
+  const { req, device } = params;
+  if (req.flags?.snapshotDiff) {
+    throw new AppError('INVALID_ARGS', 'Android observe-only snapshots cannot use --diff.', {
+      reason: SNAPSHOT_OBSERVATION_REASONS.options.reason,
+    });
+  }
+  let admittedLease: ReturnType<typeof assertRequestLeaseAdmission>;
+  const visible = createSessionVisibilityPredicate(req);
+  const coordinator = new SessionCoordinator(params.sessionStore);
+  const observation = coordinator.observeDevice(req, device, params.active, (session) => {
+    assertRequestTenantAdmission(params.originalReq, session);
+    assertProviderLeaseRequestNamesSession(req, session);
+    if (session && !visible(session)) {
+      throw new AppError(
+        'UNAUTHORIZED',
+        'The Android snapshot helper belongs to another session scope.',
+        {
+          reason: SNAPSHOT_OBSERVATION_REASONS.ownerMismatch.reason,
+        },
+      );
+    }
+    admittedLease = assertRequestLeaseAdmission(
+      req,
+      params.leaseRegistry,
+      session,
+      params.admission,
+    );
+  });
+  return { ...req, internal: { ...req.internal, admittedLease, snapshotObservation: observation } };
+}
+
+export async function resolveDetachedObservationDevice(
+  req: DaemonRequest,
+  env: EnvMap,
+): Promise<DeviceInfo | undefined> {
+  if (isSessionObservationRequest(req) && req.flags?.serial) {
+    const { resolveRequestTargetDevice } = await import('../core/request-device-resolution.ts');
+    const device = await resolveRequestTargetDevice(req, { env });
+    if (device.platform === 'android') return device;
+  }
+  return undefined;
+}
 
 export type RequestExecutionLockKey = `session:${string}` | `device:${string}`;
 
@@ -49,40 +120,27 @@ export type LockedRequestBinding = {
   existingRef: SessionRef | undefined;
 };
 
-export async function resolveRequestExecutionLockPlan(params: {
+export function resolveRequestExecutionLockPlan(params: {
   req: DaemonRequest;
   sessionName: string;
-  sessionStore: SessionStore;
-}): Promise<RequestExecutionLockPlan> {
-  const { req, sessionName, sessionStore } = params;
-  const existingSession = sessionStore.get(sessionName);
-  if (existingSession) {
+  existingDeviceId?: string;
+  env: EnvMap;
+}): RequestExecutionLockPlan | Promise<RequestExecutionLockPlan> {
+  const { req, sessionName, existingDeviceId, env } = params;
+  if (existingDeviceId !== undefined) {
     return {
-      keys: existingSessionExecutionLockKeys(sessionName, existingSession.device.id),
-      deviceId: existingSession.device.id,
+      keys: existingSessionExecutionLockKeys(sessionName, existingDeviceId),
+      deviceId: existingDeviceId,
     };
   }
 
-  const keys = new Set<RequestExecutionLockKey>([sessionExecutionLockKey(sessionName)]);
-  const device = await resolveFreshSessionDevice(req, sessionStore.host.env);
-  // A fresh app device `open` also locks its host (ADR 0035), before its own lock, so an
-  // `open --wait` looks at the host's sessions under a lock a whole-host open also takes. A replay
-  // or batch holds its locks for its whole run, so it locks only its device: the first-open lock
-  // keyed by host still serializes its opens. An open app session's commands lock only the app.
-  const ids = !device ? [] : req.command === 'open' ? hostAndDeviceIds(device) : [device.id];
-  for (const id of ids) keys.add(deviceExecutionLockKey(id));
-  return { keys: orderRequestExecutionLockKeys(keys), deviceId: device?.id };
-}
-
-/** Whether the current request holds the lock pair of the session `ref` names. */
-export function holdsSessionExecutionLocks(
-  locks: Map<string, Promise<unknown>>,
-  ref: SessionRef,
-): boolean {
-  const held = heldKeyedLockKeys(locks);
-  return existingSessionExecutionLockKeys(ref.address, ref.session.device.id).every((key) =>
-    held.includes(key),
-  );
+  return resolveFreshSessionDevice(req, env).then((device) => {
+    const keys = new Set<RequestExecutionLockKey>([sessionExecutionLockKey(sessionName)]);
+    // A fresh app open also locks its host (ADR 0035). A composite locks only its device.
+    const ids = !device ? [] : req.command === 'open' ? hostAndDeviceIds(device) : [device.id];
+    for (const id of ids) keys.add(deviceExecutionLockKey(id));
+    return { keys: orderRequestExecutionLockKeys(keys), deviceId: device?.id };
+  });
 }
 
 export function applyRequestCommandDefaults(req: DaemonRequest): DaemonRequest {
@@ -93,6 +151,43 @@ export function applyRequestCommandDefaults(req: DaemonRequest): DaemonRequest {
     ...req,
     flags: flags as CommandFlags,
   };
+}
+
+async function resolveFreshBoundedOpenDevice(req: DaemonRequest, env: EnvMap): Promise<DeviceInfo> {
+  const { resolveRequestTargetDeviceSelection } =
+    await import('../core/request-device-resolution.ts');
+  const { resolveOpenTargetDeviceOptions } =
+    await import('../core/open-target-device-resolution.ts');
+  return (await resolveRequestTargetDeviceSelection(req, resolveOpenTargetDeviceOptions(req, env)))
+    .device;
+}
+
+export async function resolveBoundedClaimDevice(
+  req: DaemonRequest,
+  session: SessionState | undefined,
+  env: EnvMap,
+  platformServices: DaemonPlatformServices,
+): Promise<DeviceInfo> {
+  const { resolveBootCommandSelection, resolveCommandDevice, requireSessionOrExplicitSelector } =
+    await import('../resources/session-device-resolution.ts');
+  if (req.command !== 'open') {
+    const guard = requireSessionOrExplicitSelector(req.command, session, req.flags);
+    if (guard && !guard.ok) {
+      const { code, message, details } = guard.error;
+      throw new AppError(code, message, details);
+    }
+  }
+  if (req.command === 'open') return await resolveFreshBoundedOpenDevice(req, env);
+  if (req.command === 'install_source' && session) return session.device;
+  const params = {
+    session,
+    req,
+    env,
+    platformServices,
+    androidAvdSelection: resolveCommandAndroidAvdSelection(req.command),
+  };
+  if (req.command === 'boot') return (await resolveBootCommandSelection(params)).device;
+  return await resolveCommandDevice(params);
 }
 
 export function prepareLockedRequestBinding(params: {
@@ -107,9 +202,9 @@ export function prepareLockedRequestBinding(params: {
 }
 
 function resolveFreshSessionBindingRequest(req: DaemonRequest): DaemonRequest {
-  if (!req.meta?.lockPolicy) return normalizeFreshForegroundOpenSelection(req);
+  if (!req.meta?.lockPolicy) return req;
   try {
-    return normalizeFreshForegroundOpenSelection(applyRequestLockPolicy(req));
+    return applyRequestLockPolicy(req);
   } catch {
     // The request will be rejected during locked binding preparation. Keep lock
     // selection best-effort so invalid selectors do not block unrelated work.
@@ -180,7 +275,7 @@ function resolveExplicitDeviceLock(req: DaemonRequest, env: EnvMap) {
     : undefined;
 }
 
-function sessionExecutionLockKey(sessionName: string): RequestExecutionLockKey {
+export function sessionExecutionLockKey(sessionName: string): RequestExecutionLockKey {
   return `session:${sessionName}`;
 }
 
@@ -200,4 +295,34 @@ function orderRequestExecutionLockKeys(
 
 function lockKeyCategoryOrder(key: RequestExecutionLockKey): number {
   return key.startsWith('session:') ? 0 : 1;
+}
+
+export async function withSessionScriptPublication(
+  store: SessionStore,
+  { req, existingRef }: LockedRequestBinding,
+  dispatch: (req: DaemonRequest) => Promise<DaemonResponse>,
+): Promise<DaemonResponse> {
+  if (req.internal?.snapshotObservation) return await dispatch(req);
+  if (!shouldLockSessionExecution(req.command) || ignoresSessionLease(req.command))
+    return await dispatch(req);
+
+  let active = true;
+  const authorized =
+    existingRef && new SessionCoordinator(store).authorize(req, existingRef, () => active);
+  let commitScript = remoteScriptVersionDelivery(existingRef?.session, authorized);
+  try {
+    const response = await dispatch({
+      ...req,
+      internal: {
+        ...req.internal,
+        sessionAuthorityActive: () => active,
+        onSessionPublished: (commit) => {
+          commitScript = commit;
+        },
+      },
+    });
+    return commitScript(response);
+  } finally {
+    active = false;
+  }
 }

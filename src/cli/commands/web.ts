@@ -29,9 +29,13 @@ export async function runWebCommand(
       const result = await managedWebBackend.doctor({
         stateDir: options.stateDir,
       });
+      const healthyMessage =
+        result.status.browserMode === 'attach-only'
+          ? 'Attach-only backend is runnable and AGENT_BROWSER_CDP is configured.'
+          : 'Web backend is healthy.';
       printWebResult(
         options.flags.json,
-        result.exitCode === 0 ? 'Web backend is healthy.' : 'Web backend doctor reported issues.',
+        result.exitCode === 0 ? healthyMessage : 'Web backend doctor reported issues.',
         result,
       );
       return result.exitCode;
@@ -51,7 +55,11 @@ function printWebSetupResult(json: boolean | undefined, status: ManagedWebBacken
     printJson({ success: true, data: { status: toPublicAgentBrowserToolStatus(status) } });
     return;
   }
-  writeStdout(`Managed web backend installed.\nagent-browser available at: ${status.binaryPath}\n`);
+  const message =
+    status.browserMode === 'attach-only'
+      ? 'Attach-only web backend installed.'
+      : 'Managed web backend installed.';
+  writeStdout(`${message}\nagent-browser available at: ${status.binaryPath}\n`);
 }
 
 function printWebResult(json: boolean | undefined, message: string, data: Record<string, unknown>) {

@@ -106,7 +106,7 @@ export function targetsResolvedBy(
     throw new Error('unplanned target rediscovery');
   }),
 ): SimulatorSnapshotTargetResolver {
-  return { resolveTarget, refreshTarget };
+  return { resolveTarget, refreshTarget, readRuntime: vi.fn(async () => target.runtime) };
 }
 
 /** What the local resolver's simctl reads return while the app runs as pid 42 under `launch`. */

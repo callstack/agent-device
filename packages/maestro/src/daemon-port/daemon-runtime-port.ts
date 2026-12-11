@@ -8,9 +8,7 @@ import {
   type MaestroRuntimeOperations,
   type MaestroRuntimePort,
 } from '@agent-device/maestro';
-import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
 import { AppError } from '@agent-device/kernel/errors';
-import { assertSnapshotScreenOrigin } from '@agent-device/contracts/capture';
 import { stripUndefined } from '@agent-device/kernel/record';
 import { executeRunScriptFile } from './run-script-execution.ts';
 import { captureMaestroComparisonScreenshot } from './maestro-comparison-screenshot.ts';
@@ -138,7 +136,7 @@ function createDaemonMaestroRuntimeParts(options: CreateDaemonMaestroRuntimeOper
     context: MaestroRuntimeOperationContext,
     delayMs?: number,
   ): Promise<void> => {
-    registerDiagnosticSensitiveValue(text);
+    options.registerSensitiveValue(text);
     await invokeMutation(
       { kind: 'typeText', text, ...(delayMs === undefined ? {} : { delayMs }) },
       context,
@@ -301,7 +299,8 @@ function createDaemonMaestroRuntimeParts(options: CreateDaemonMaestroRuntimeOper
             input.durationMs,
             platform,
           );
-          if (gesture) await assertSnapshotScreenOrigin(snapshot.nodes, 'Maestro scroll target');
+          if (gesture)
+            await options.assertSnapshotScreenOrigin(snapshot.nodes, 'Maestro scroll target');
           await invokeMutation(
             gesture
               ? { kind: 'swipe', ...gesture }
@@ -342,6 +341,7 @@ function createDaemonMaestroRuntimeParts(options: CreateDaemonMaestroRuntimeOper
     },
     waitForAnimationToEnd: async (input, context) => {
       const visualStabilityReached = await waitForMaestroAnimationToEnd({
+        emitDiagnostic: options.emitDiagnostic,
         timeoutMs: input.timeoutMs ?? MAESTRO_RUNTIME_ADAPTER_POLICY.animationWaitTimeoutMs,
         now: options.dependencies.now,
         signal: context.signal,
@@ -356,15 +356,19 @@ function createDaemonMaestroRuntimeParts(options: CreateDaemonMaestroRuntimeOper
       artifactPaths: artifactPathsFromData(await invoke({ kind: 'screenshot', path: input.path })),
     }),
     runScript: async (input, context) => ({
-      outputEnv: await executeRunScriptFile({
-        scriptPath: resolveScriptPath(input.file, context, options.sourcePath),
-        publicNetworkOnly: options.publicNetworkOnly,
-        env: {
-          ...context.env,
-          ...(input.env ? stringifyEnvironment(input.env) : {}),
+      outputEnv: await executeRunScriptFile(
+        {
+          scriptPath: resolveScriptPath(input.file, context, options.sourcePath),
+          publicNetworkOnly: options.publicNetworkOnly,
+          env: {
+            ...context.env,
+            ...(input.env ? stringifyEnvironment(input.env) : {}),
+          },
+          signal: context.signal,
         },
-        signal: context.signal,
-      }),
+        options.host,
+        options.runCommand,
+      ),
     }),
   };
   return {

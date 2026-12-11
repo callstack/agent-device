@@ -232,7 +232,7 @@ extension RunnerTests {
             context: hostContext,
             deadline: deadline
           )
-        } catch let refusal as RunnerGestureNotSent {
+        } catch let refusal as RunnerUnsupportedOperationRefusal where refusal.kind == .gestureNotSent {
           outcome = .unsupported(message: refusal.message, hint: refusal.hint)
           return
         } catch {

@@ -67,8 +67,8 @@ export const INHERITED_PARENT_FLAG_KEYS = [
  * discoverable by trial (#2062). Surface-neutral by design — this default reaches the MCP and
  * Node readers, whose batch step schema already enumerates the accepted commands in its
  * `command` enum; the CLI attaches its terminal recovery via the `hint` parameter at its own
- * admission. NOT the place for the roster itself: hint strings are redaction-capped at 400
- * characters, and the enumerated roster truncates.
+ * admission. NOT the place for the roster itself: the enumerated roster buries the recovery step
+ * and bloats every refusal, and recovery hints stay compact on purpose.
  */
 export const BATCH_AVAILABLE_COMMANDS_HINT =
   'Session, daemon, connection, and host tooling commands are excluded from batch — they own ' +
