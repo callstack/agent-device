@@ -40,6 +40,7 @@ const RUNNER_SIGNING_AUTH_REASONS = {
 
 const DEFAULT_IOS_RUNNER_APP_BUNDLE_ID = 'com.callstack.agentdevice.runner';
 const RUNNER_DERIVED_ROOT = path.join(os.homedir(), '.agent-device', 'apple-runner');
+export const RUNNER_REGISTRATION_CACHE_DIR = 'device-registration';
 export const RUNNER_CACHE_METADATA_FILE = '.agent-device-runner-cache.json';
 const RUNNER_CACHE_SCHEMA_VERSION = 3;
 const RUNNER_CACHE_METADATA_VALUE_MAX_LENGTH = 300;
@@ -217,10 +218,11 @@ export function resolveRunnerDerivedPath(
   device: DeviceInfo,
   metadata: RunnerXctestrunCacheMetadata,
 ): string {
-  return (
-    resolveRunnerDerivedOverride(hostEnvironment().env) ??
-    resolveRunnerKeyedDerivedPath(device, metadata)
-  );
+  const override = resolveRunnerDerivedOverride(hostEnvironment().env);
+  if (!override) return resolveRunnerKeyedDerivedPath(device, metadata);
+  return metadata.deviceRegistrationDestination
+    ? path.join(override, RUNNER_REGISTRATION_CACHE_DIR, resolveRunnerCacheKey(metadata))
+    : override;
 }
 
 export function resolveRunnerKeyedDerivedPath(

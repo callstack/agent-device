@@ -14,6 +14,7 @@ import {
 } from './host.ts';
 import {
   RUNNER_CACHE_METADATA_FILE,
+  RUNNER_REGISTRATION_CACHE_DIR,
   comparableRunnerCacheMetadata,
   diffComparableRunnerCacheMetadata,
   stableJsonStringify,
@@ -248,6 +249,9 @@ export async function cleanRunnerDerivedArtifacts(derived: string): Promise<void
     const { listLiveRunnerTrees, removeRunnerCacheEntriesExcept } =
       await import('./runner-cache-trim.ts');
     const kept = new Set(listLiveRunnerTrees(derived));
+    if (derived === resolveRunnerDerivedOverride(hostEnvironment().env)) {
+      kept.add(RUNNER_REGISTRATION_CACHE_DIR);
+    }
     if (path.basename(derived) === 'derived') {
       for (const name of fs.readdirSync(derived)) {
         if (!shouldDeleteRunnerDerivedRootEntry(name)) kept.add(name);
