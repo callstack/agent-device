@@ -53,9 +53,7 @@ export function readBalanceRefusal(
     requiredUsdMicros && availableUsdMicros
       ? ` It needs at least ${formatUsdMicros(requiredUsdMicros)} and the balance is ${formatUsdMicros(availableUsdMicros)}${shortfallUsdMicros ? ` (short by ${formatUsdMicros(shortfallUsdMicros)})` : ''}.`
       : '';
-  const topUp = shortfallUsdMicros
-    ? `Top up the balance (needs ${formatUsdMicros(shortfallUsdMicros)} more).`
-    : 'Top up the balance.';
+  const topUp = 'Top up the balance.';
   return {
     amounts,
     hint: topUpUrl ? `${topUp}\nTop up at ${topUpUrl}` : topUp,
@@ -86,10 +84,9 @@ export function accountActionNextStep(
       : accountNextStep([{ action: 'ask the team owner to finish setup', label: 'Setup' }]);
   }
   if (details.reason === 'insufficient_balance') {
-    const shortfall = readMicroUsd(details.shortfallUsdMicros);
     return accountNextStep([
       {
-        action: shortfall ? `top up ${formatUsdMicros(shortfall)}` : 'top up the balance',
+        action: 'top up the balance',
         label: 'Top up',
         ...(isRecoveryLink(details.topUpUrl) ? { url: details.topUpUrl } : {}),
       },

@@ -445,7 +445,7 @@ test('formatTerminalError links only the recovery step, never server text, even 
     new AppError('ACCOUNT_ACTION_REQUIRED', `Top up at ${linked} to continue.`, {
       hint: `Read https://docs.example/a_(b) and top up at ${linked}.`,
     }),
-    { styled: true, next: `Top up $0.50, then run the command again:\n${linked}` },
+    { styled: true, next: `Top up the balance, then run the command again:\n${linked}` },
   );
   const link = `\u001b]8;;${linked}\u001b\\`;
 

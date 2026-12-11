@@ -39,7 +39,7 @@ test('printHumanError closes a multi-line failure with the same summary line', a
 const TOP_UP_URL = registerRecoveryLink('https://cloud.example/app/billing#top-up');
 const BALANCE_REFUSAL = new AppError('ACCOUNT_ACTION_REQUIRED', 'The cloud balance is too low.', {
   reason: 'insufficient_balance',
-  hint: `Top up the balance (needs $0.50 more).\nTop up at ${TOP_UP_URL}`,
+  hint: `Top up the balance.\nTop up at ${TOP_UP_URL}`,
   shortfallUsdMicros: '500000',
   topUpUrl: TOP_UP_URL,
   logPath: '/tmp/req.ndjson',
@@ -63,7 +63,7 @@ test('printHumanError prints a terminal failure once, after a blank line, with t
         '',
         'Error: The cloud balance is too low.',
         'Code: ACCOUNT_ACTION_REQUIRED (insufficient_balance)',
-        'Next: Top up $0.50, then run the command again:',
+        'Next: Top up the balance, then run the command again:',
         `  ${TOP_UP_URL}`,
         'Log: /tmp/req.ndjson',
         '',
@@ -106,7 +106,7 @@ test('printHumanError keeps the machine hint on a non-terminal stream', async ()
 
   assert.equal(
     stderr.split('\n')[0],
-    `Error (ACCOUNT_ACTION_REQUIRED): The cloud balance is too low. Next: Top up the balance (needs $0.50 more). Top up at ${TOP_UP_URL}`,
+    `Error (ACCOUNT_ACTION_REQUIRED): The cloud balance is too low. Next: Top up the balance. Top up at ${TOP_UP_URL}`,
   );
 });
 
