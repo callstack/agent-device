@@ -157,7 +157,7 @@ test.each([
         hint: `Ask your team owner to contact support to raise the sponsored budget${tail}, then run the command again.`,
       },
     });
-    if (fields.resetsAt === '2027-01-01T00:00:00Z') {
+    if ('resetsAt' in fields && fields.resetsAt === '2027-01-01T00:00:00Z') {
       expect(error.details.resetsAt).toBe('2027-01-01T00:00:00.000Z');
     } else {
       expect(error.details).not.toHaveProperty('resetsAt');
