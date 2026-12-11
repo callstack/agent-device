@@ -121,9 +121,9 @@ function strictlyInside(point: { x: number; y: number }, rect: Rect): boolean {
 }
 
 function dispatchedSwipe(callIndex?: number): { x1: number; y1: number; x2: number; y2: number } {
-  const calls = runHarmonyShell.mock.calls;
+  const calls = hdc.calls;
   const call = calls[callIndex ?? calls.length - 1];
-  const args = call?.[1] as readonly unknown[];
+  const args = call?.args ?? [];
   return {
     x1: Number(args[3]),
     y1: Number(args[4]),
@@ -134,9 +134,9 @@ function dispatchedSwipe(callIndex?: number): { x1: number; y1: number; x2: numb
 
 test('HarmonyOS scroll keeps an inset list swipe inside the container and reports the shortened span', async () => {
   readHarmonyGestureViewport.mockResolvedValue(PHONE);
-  const unclamped = await scrollHarmony(DEVICE, 'down', { amount: 0.75 });
+  const unclamped = await scrollHarmony(hdc, DEVICE, 'down', { amount: 0.75 });
   const outside = dispatchedSwipe(0);
-  const result = await scrollHarmony(DEVICE, 'down', { amount: 0.75, containerRect: INSET_LIST });
+  const result = await scrollHarmony(hdc, DEVICE, 'down', { amount: 0.75, containerRect: INSET_LIST });
   const swipe = dispatchedSwipe(1);
 
   assert.equal(
@@ -161,7 +161,7 @@ test('HarmonyOS scroll dispatches an offset-window swipe inside the absolute con
     width: INSET_LIST.width,
     height: INSET_LIST.height,
   };
-  const result = await scrollHarmony(DEVICE, 'up', { amount: 0.75, containerRect: list });
+  const result = await scrollHarmony(hdc, DEVICE, 'up', { amount: 0.75, containerRect: list });
   const swipe = dispatchedSwipe();
 
   assert.ok(strictlyInside({ x: swipe.x1, y: swipe.y1 }, list), JSON.stringify(swipe));
@@ -173,8 +173,8 @@ test('HarmonyOS scroll dispatches an offset-window swipe inside the absolute con
 test('HarmonyOS scroll leaves a swipe that already fits its container unchanged', async () => {
   const fitting: Rect = { x: 18, y: 62, width: 366, height: 729 };
   readHarmonyGestureViewport.mockResolvedValue(PHONE);
-  const unclamped = await scrollHarmony(DEVICE, 'down', { amount: 0.75 });
-  const result = await scrollHarmony(DEVICE, 'down', { amount: 0.75, containerRect: fitting });
+  const unclamped = await scrollHarmony(hdc, DEVICE, 'down', { amount: 0.75 });
+  const result = await scrollHarmony(hdc, DEVICE, 'down', { amount: 0.75, containerRect: fitting });
 
   assert.deepEqual(result, unclamped);
   assert.equal('requestedPixels' in result, false);
@@ -182,7 +182,7 @@ test('HarmonyOS scroll leaves a swipe that already fits its container unchanged'
 
 test('HarmonyOS scroll without a container keeps the unclamped swipe in screen coordinates', async () => {
   readHarmonyGestureViewport.mockResolvedValue(OFFSET_WINDOW);
-  const plan = await scrollHarmony(DEVICE, 'down', { amount: 0.75 });
+  const plan = await scrollHarmony(hdc, DEVICE, 'down', { amount: 0.75 });
   const local = buildScrollGesturePlan({
     direction: 'down',
     amount: 0.75,
