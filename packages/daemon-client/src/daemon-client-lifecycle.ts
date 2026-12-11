@@ -303,6 +303,15 @@ function defaultServerModeForRequestedTransport(
   return undefined;
 }
 
+/** Whether this request runs on a private daemon of its own, which it would start and retire. */
+export function usesOwnedReplayDaemon(
+  req: Omit<DaemonWireRequest, 'token'>,
+  host: HostEnvironment,
+) {
+  const rawBaseUrl = req.flags?.daemonBaseUrl ?? host.env.AGENT_DEVICE_DAEMON_BASE_URL;
+  return shouldUseOwnedReplayStateDir(req, resolveExplicitStateDir(req, host.env), rawBaseUrl);
+}
+
 function shouldUseOwnedReplayStateDir(
   req: Omit<DaemonWireRequest, 'token'>,
   explicitStateDir: string | undefined,
@@ -335,11 +344,7 @@ export async function ensureStartedDaemon(
 async function startOrReuseLocalDaemon(settings: DaemonClientSettings): Promise<EnsuredDaemon> {
   const reusable = await readReusableLocalDaemon(settings);
   if (reusable) return { info: reusable, startedByClient: false };
-  // A private replay or test daemon prepares plugins before its own launch.
-  if (settings.ownedStateDir) {
-    const { preparePluginsBeforeLaunch } = await import('./daemon-client-plugin-sync.ts');
-    await preparePluginsBeforeLaunch(settings.host);
-  }
+
   return await startLocalDaemon(settings);
 }
 

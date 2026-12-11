@@ -62,10 +62,8 @@ export async function ensureDaemon(
   // decides per request and passes false.
   launch: { preparePlugins: boolean } = { preparePlugins: true },
 ): Promise<DaemonConnection> {
-  if (launch.preparePlugins) {
-    const { preparePluginsBeforeLaunch } = await import('./daemon-client-plugin-sync.ts');
-    await preparePluginsBeforeLaunch(host);
-  }
+  if (launch.preparePlugins)
+    await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(host);
   const settings = resolveLocalDaemonSettings(options, host);
   // The budget is one teardown grace of elapsed time: a state directory another process keeps
   // replacing holds this call for the grace, not for a grace of judgements plus what each judgement

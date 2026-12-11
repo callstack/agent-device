@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { runCmd } from '@agent-device/host-kit/command';
 import { markPluginsSynced, pluginHome, pluginSource, selectPlugin } from '@agent-device/test-kit';
 import { runCliCapture } from './cli-capture.ts';
@@ -33,7 +33,18 @@ vi.mock('@agent-device/plugins/connection', async (importOriginal) => {
   };
 });
 
+// Catalog and cloud routes stay off the network.
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => {
+      throw new Error('offline');
+    }),
+  );
+});
+
 afterEach(() => {
+  vi.unstubAllGlobals();
   primed.length = 0;
   vi.mocked(runCmd).mockReset();
 });
@@ -98,6 +109,8 @@ test.each([
   [['help']],
   [['--version']],
   [['connect', 'cloud', 'list', '--json']],
+  [['connect', 'list', '--live', '--json']],
+  [['connect', 'cloud', '--no-login', '--session', 'ci', '--json']],
   [['close', '--json']],
   [['daemon', 'stop', '--json']],
   [['disconnect', '--json']],

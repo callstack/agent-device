@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readFileIdentity } from '@agent-device/host-kit/file';
 import { mkdtempForTestSync } from './tmp-dir.ts';
 
 export function pluginHome() {
@@ -74,14 +75,10 @@ function recordSelection(
  * version never reaches the npm registry. Call it after the last change to `config.json`.
  */
 export function markPluginsSynced(home: string, coreVersion: string) {
-  const stat = fs.statSync(path.join(home, 'config.json'), { bigint: true });
+  const config = readFileIdentity(path.join(home, 'config.json'));
   fs.writeFileSync(
     path.join(home, 'plugin-sync.json'),
-    JSON.stringify({
-      core: coreVersion,
-      config: `${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeNs}`,
-      result: 'success',
-    }),
+    JSON.stringify({ core: coreVersion, config, result: 'success' }),
   );
 }
 

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { afterEach, test, vi } from 'vitest';
-import { mkdtempForTestSync } from '@agent-device/test-kit';
 
 const { order } = vi.hoisted(() => ({ order: [] as string[] }));
 
-vi.mock('../daemon-client-plugin-sync.ts', () => ({
-  preparePluginsBeforeLaunch: vi.fn(async () => {
+vi.mock('@agent-device/plugins/plugin-sync', () => ({
+  prepareInstalledPlugins: vi.fn(async () => {
     order.push('sync');
+    return { kind: 'current' };
   }),
 }));
 
@@ -19,13 +19,25 @@ vi.mock('../daemon-client-startup.ts', async (importOriginal) => ({
   }),
 }));
 
-import { preparePluginsBeforeLaunch } from '../daemon-client-plugin-sync.ts';
+vi.mock('../daemon-client-lifecycle.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../daemon-client-lifecycle.ts')>()),
+  ensureStartedDaemon: vi.fn(async () => {
+    order.push('start');
+    throw new Error('launch stopped by the test');
+  }),
+}));
+
+import { prepareInstalledPlugins } from '@agent-device/plugins/plugin-sync';
+import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
 import { withEnsuredDaemon } from '../daemon-client-ensuring.ts';
 import * as ensureModule from '../daemon-client-ensure.ts';
+import { ensureProxyUpstreamDaemon } from '../daemon-client-proxy-upstream.ts';
+import { createEnsuredDaemonTransport } from '../index.ts';
 import type { sendToDaemon } from '../index.ts';
 
 afterEach(() => {
   order.length = 0;
+  vi.mocked(prepareInstalledPlugins).mockClear();
   vi.restoreAllMocks();
 });
 
@@ -61,7 +73,7 @@ test('teardown and unknown commands keep the committed selection', async () => {
 });
 
 test('cancelling during the sync settles the caller and starts no daemon', async () => {
-  vi.mocked(preparePluginsBeforeLaunch).mockImplementationOnce(() => new Promise(() => {}));
+  vi.mocked(prepareInstalledPlugins).mockImplementationOnce(() => new Promise(() => {}));
   const controller = new AbortController();
   const sending = ensuringTransport()(request('snapshot'), { signal: controller.signal });
   await new Promise((resolve) => setImmediate(resolve));
@@ -83,4 +95,35 @@ test('an earlier exempt request does not suppress the next eligible one', async 
   await transport({ ...request('close'), flags });
   await transport({ ...request('snapshot'), flags });
   assert.deepEqual(order, ['ensure', 'send close', 'sync', 'send snapshot']);
+});
+
+test('a canceled private replay stops before its state dir or daemon exists', async () => {
+  let started!: () => void;
+  const preparing = new Promise<void>((resolve) => (started = resolve));
+  vi.mocked(prepareInstalledPlugins).mockImplementationOnce(() => {
+    started();
+    return new Promise(() => {});
+  });
+  const controller = new AbortController();
+  const host = createTestHostEnvironment({ env: {} });
+  const sending = createEnsuredDaemonTransport({ host })(
+    { session: 'default', command: 'replay', positionals: ['flow.ad'], flags: {} } as Parameters<
+      typeof sendToDaemon
+    >[0],
+    { signal: controller.signal },
+  );
+  await preparing;
+  controller.abort();
+
+  await assert.rejects(sending);
+  assert.deepEqual(order, []);
+});
+
+test('the proxy upstream prepares plugins before it launches', async () => {
+  const stateDir = mkdtempForTestSync('plugin-sync-proxy-');
+  await assert.rejects(
+    ensureProxyUpstreamDaemon({ stateDir, host: createTestHostEnvironment({ env: {} }) }),
+    /launch stopped by the test/,
+  );
+  assert.deepEqual(order, ['sync', 'start']);
 });

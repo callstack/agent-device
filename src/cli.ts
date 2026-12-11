@@ -103,9 +103,11 @@ export async function runCli(
   deps: CliDeps = DEFAULT_CLI_DEPS,
   host: HostEnvironment = captureHostEnvironment(process),
 ): Promise<void> {
+  // One invocation prepares each plugin home once, whichever route or transport asks first.
+  const { withPluginPreparation } = await import('@agent-device/plugins/plugin-sync');
   await withCommandHost(
     { host, requestEnv: undefined },
-    async () => await runCliOnHost(argv, deps, host),
+    async () => await withPluginPreparation(() => runCliOnHost(argv, deps, host)),
   );
 }
 
@@ -140,7 +142,11 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
       // Only a parsed command enters the diagnostic scope; argv[0] may be a rejected value.
       updateDiagnosticsScope({ command });
       // Before provider admission, router installation, booking or any daemon launch.
-      await (await import('./cli/plugin-sync.ts')).prepareRunPlugins(command, positionals, host);
+      const { commandSyncsPlugins } = await import('@agent-device/command-registry/registry');
+      if (commandSyncsPlugins(command, positionals))
+        await (
+          await import('@agent-device/plugins/plugin-sync')
+        ).prepareInstalledPlugins(host, version);
       if (parsed.flags.appUrl) registerDiagnosticSensitiveValue(parsed.flags.appUrl);
       const debugOutputEnabled = isParsedDebugRequested(command, parsed.providedFlags);
       const ctx = await resolveRunContextOrExit(parsed, {

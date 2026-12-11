@@ -109,9 +109,8 @@ export const LOCAL_CLI_COMMAND_DESCRIPTORS = [
   {
     name: 'connect',
     deviceClaimPolicy: 'none',
-    // A catalog listing reads the cloud catalog only.
-    pluginSync: (positionals) =>
-      !(canonicalLeaseProvider(positionals[0]) === 'cloud' && positionals[1] === 'list'),
+    // Hosted cloud prepares after sign-in, inside its own route; a catalog listing never does.
+    pluginSync: (positionals) => canonicalLeaseProvider(positionals[0]) !== 'cloud',
     ...(ownerFilesEnabled ? { ownerFiles: ['src/cli/commands/connection.ts'] as const } : {}),
     catalog: { group: 'local-cli' },
     recordsSessionAction: false,

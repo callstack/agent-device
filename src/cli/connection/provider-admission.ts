@@ -20,8 +20,6 @@ export async function preflightConnect(
   const [first, second] = parsed.positionals;
   const provider = canonicalLeaseProvider(first);
   if (provider === 'cloud' && second === 'list') return parsed;
-  // The preflight reads the plugin store before the ordinary parse; prepare it first.
-  await (await import('../plugin-sync.ts')).prepareRunPlugins('connect', parsed.positionals, host);
   if (provider === 'list') {
     await primeProviderConnection(provider, host.env);
     if (!isConnectProviderName(provider, host.env)) return parsed;
@@ -38,6 +36,8 @@ export async function preflightConnect(
     parsed.positionals.length <= 1 &&
     requiresOwnProviderAdmission(provider)
   ) {
+    // A provider this host must supply is admitted from its installed plugin: prepare it first.
+    await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(host);
     await primeProviderConnection(provider, host.env);
   }
 }

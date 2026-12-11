@@ -35,7 +35,7 @@ After you upgrade or downgrade agent-device, the first eligible command moves ea
 Updating installed first-party plugins for agent-device 0.22.2.
 ```
 
-The update never changes a plugin you pinned with `@version` or `@tag`, a router you added with a selector, a local `.tgz`, or a third-party plugin, and it never adds a plugin you have not installed. Help, `--version`, unknown commands, `connect cloud list`, `auth`, `plugins`, `close`, `disconnect` and `daemon` keep the installed plugins.
+The update never changes a plugin you pinned with `@version` or `@tag`, a local `.tgz`, or a third-party plugin, and it never adds a plugin you have not installed. Vendor plugins of a router you add with `@version` or `@tag` keep that choice. Routers added by agent-device 0.22.1 recorded no choice, so their vendors follow the CLI; pin one with `plugins add <vendor>@<version>`. Help, `--version`, unknown commands, catalog listings, `auth`, `plugins`, `close`, `disconnect` and `daemon` keep the installed plugins. `connect cloud` updates them after sign-in.
 
 The update never stops your command. When it can't finish, your command continues with the installed plugins and stderr shows one of these lines, after the update line when the install had started:
 

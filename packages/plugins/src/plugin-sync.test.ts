@@ -12,6 +12,7 @@ import { markPluginsSynced, pluginHome, pluginSource } from '@agent-device/test-
 import {
   prepareInstalledPlugins,
   transition,
+  withPluginPreparation,
   type SyncEvent,
   type SyncState,
   type SyncStamp,
@@ -43,8 +44,8 @@ const LINE = {
 // ---------------------------------------------------------------------------------------------
 
 const checking: SyncState = { kind: 'checking', core: CORE };
+const checked: SyncState = { kind: 'checking', core: CORE, config: 'c1' };
 const targets = [{ name: LIMRUN, version: CORE }];
-const pending: SyncState = { kind: 'pending', core: CORE, config: 'c1', targets };
 const staging: SyncState = { kind: 'staging', core: CORE, config: 'c1', targets };
 const stamp = (record: Partial<SyncStamp>): SyncStamp =>
   ({ core: CORE, config: 'c1', result: 'success', ...record }) as SyncStamp;
@@ -55,6 +56,11 @@ const observed = (event: Partial<Extract<SyncEvent, { kind: 'observed' }>>): Syn
   now: 1_000,
   ...event,
 });
+const failedRecord = (failure: string, now: number) => ({
+  kind: 'record',
+  stamp: stamp({ result: 'failed', failure, expiresAt: now + 5 * 60_000 } as Partial<SyncStamp>),
+});
+const inspect = { state: checked, effect: { kind: 'inspect' } };
 
 test.each<[string, SyncState, SyncEvent, unknown]>([
   ['a source build', checking, observed({ supported: false }), { state: done('current') }],
@@ -70,93 +76,60 @@ test.each<[string, SyncState, SyncEvent, unknown]>([
     'an expired failure',
     checking,
     observed({ stamp: stamp({ result: 'failed', failure: 'offline', expiresAt: 1_000 }) }),
-    { state: checking, effect: { kind: 'lock' } },
+    inspect,
   ],
-  [
-    'another config file',
-    checking,
-    observed({ stamp: stamp({ config: 'c0' }) }),
-    { state: checking, effect: { kind: 'lock' } },
-  ],
-  [
-    'a downgraded core',
-    checking,
-    observed({ stamp: stamp({ core: '0.22.3' }) }),
-    { state: checking, effect: { kind: 'lock' } },
-  ],
-  [
-    'a pending record',
-    checking,
-    observed({ stamp: stamp({ result: 'pending' }) }),
-    { state: checking, effect: { kind: 'lock' } },
-  ],
-  ['contention', checking, { kind: 'contended' }, { state: deferred('busy') }],
+  ['another config file', checking, observed({ stamp: stamp({ config: 'c0' }) }), inspect],
+  ['a downgraded core', checking, observed({ stamp: stamp({ core: '0.22.3' }) }), inspect],
   ['a denied read', checking, { kind: 'denied' }, { state: deferred('denied') }],
   [
-    'the lock',
-    checking,
-    { kind: 'acquired' },
-    { state: { kind: 'locked', core: CORE }, effect: { kind: 'inspect' } },
-  ],
-  [
-    'a recheck hit under the lock',
-    { kind: 'locked', core: CORE },
-    { kind: 'inspected', config: 'c1', stamp: stamp({}), targets, now: 1 },
-    { state: done('current') },
-  ],
-  [
     'nothing stale',
-    { kind: 'locked', core: CORE },
-    { kind: 'inspected', config: 'c1', targets: [], now: 1 },
+    checked,
+    { kind: 'inspected', config: 'c1', targets: [] },
     { state: done('current'), effect: { kind: 'record', stamp: stamp({}) } },
   ],
   [
     'stale rows',
-    { kind: 'locked', core: CORE },
-    { kind: 'inspected', config: 'c1', targets, now: 1 },
-    { state: pending, effect: { kind: 'record', stamp: stamp({ result: 'pending' }) } },
-  ],
-  [
-    'a denied manifest',
-    { kind: 'locked', core: CORE },
-    { kind: 'denied' },
-    { state: deferred('denied') },
-  ],
-  [
-    'a pending record',
-    pending,
-    { kind: 'recorded' },
+    checked,
+    { kind: 'inspected', config: 'c1', targets },
     { state: staging, effect: { kind: 'stage', targets } },
   ],
-  ['a pending record denied', pending, { kind: 'denied' }, { state: deferred('denied') }],
   [
-    'a failed package',
+    'an unreadable config, recorded so the notice waits five minutes',
+    checked,
+    { kind: 'failed', failure: 'install failed', now: 7 },
+    {
+      state: { kind: 'done', outcome: { kind: 'failed', failure: 'install failed' } },
+      effect: failedRecord('install failed', 7),
+    },
+  ],
+  [
+    'partial staging',
     staging,
     { kind: 'failed', failure: 'release unavailable', now: 10 },
     {
       state: { kind: 'done', outcome: { kind: 'failed', failure: 'release unavailable' } },
-      effect: {
-        kind: 'record',
-        stamp: stamp({
-          result: 'failed',
-          failure: 'release unavailable',
-          expiresAt: 10 + 5 * 60_000,
-        }),
-      },
+      effect: failedRecord('release unavailable', 10),
     },
   ],
-  ['a config change', staging, { kind: 'superseded' }, { state: deferred('superseded') }],
   [
     'a validated stage',
     staging,
     { kind: 'validated' },
     { state: staging, effect: { kind: 'publish' } },
   ],
+  ['contention at publication', staging, { kind: 'contended' }, { state: deferred('busy') }],
+  ['a config change', staging, { kind: 'superseded' }, { state: deferred('superseded') }],
   [
     'a publication',
     staging,
     { kind: 'published', config: 'c2' },
     { state: { kind: 'committed' }, effect: { kind: 'record', stamp: stamp({ config: 'c2' }) } },
+  ],
+  [
+    'a publication another writer already replaced',
+    staging,
+    { kind: 'published' },
+    { state: done('updated') },
   ],
   ['a recorded commit', { kind: 'committed' }, { kind: 'recorded' }, { state: done('updated') }],
   [
@@ -280,7 +253,9 @@ test('upgrade and downgrade move bare rows in one stage and keep options and old
 test('router vendors follow the core, and Run.cloud follows its pinned release', async () => {
   const { home, env } = pluginHome();
   select(home, LIMRUN, '0.22.1', { router: {} });
-  select(home, RUNCLOUD.package, '0.1.0', { router: {} });
+  // A router stage from before provenance was recorded is bare.
+  const legacy = select(home, RUNCLOUD.package, '0.1.0');
+  writePackage(path.join(home, 'plugins', legacy), '@agent-device/router', '0.22.1');
   npmInstalls();
 
   await prepare(env);
@@ -296,12 +271,10 @@ test('router vendors follow the core, and Run.cloud follows its pinned release',
   assert.deepEqual(readConfig(home).plugins[LIMRUN].router, {});
 });
 
-test('pinned, router-pinned, legacy router, artifact and third-party rows stay; none is added', async () => {
+test('pinned, router-pinned, artifact and third-party rows stay; none is added', async () => {
   const { home, env } = pluginHome();
   select(home, LIMRUN, '0.22.1', { version: '0.22.1' });
   select(home, WEB, '0.22.1', { router: { version: '0.22.1' } });
-  const legacy = select(home, '@agent-device/adc', '0.22.1');
-  writePackage(path.join(home, 'plugins', legacy), '@agent-device/router', '0.22.1');
   select(home, '@agent-device/macos', '0.22.1', {
     artifact: { integrity: `sha512-${'b'.repeat(86)}==`, version: '0.22.1' },
   });
@@ -334,9 +307,10 @@ test('a failed package publishes nothing, cools down for five minutes, then retr
   assert.equal(readStamp(home).failure, 'offline');
 });
 
-test('a writer holding the store lock leaves the committed rows in use', async () => {
+test('a writer holding the store lock at publication leaves the committed rows in use', async () => {
   const { home, env } = pluginHome();
   const installation = select(home, LIMRUN, '0.22.1');
+  const kept = installations(home);
   npmInstalls();
   const lock = tryAcquireProcessLock({
     lockDirPath: path.join(fs.realpathSync(home), 'plugins.lock'),
@@ -344,12 +318,12 @@ test('a writer holding the store lock leaves the committed rows in use', async (
   });
   assert.equal(lock.status, 'acquired');
   try {
-    assert.deepEqual((await prepare(env)).lines, [LINE.busy]);
+    assert.deepEqual((await prepare(env)).lines, [LINE.updating, LINE.busy]);
   } finally {
     if (lock.status === 'acquired') await lock.acquisition.release();
   }
   assert.equal(readConfig(home).plugins[LIMRUN].installation, installation);
-  assert.equal(installs(), 0);
+  assert.deepEqual(installations(home), kept);
 });
 
 test('a config edit made while npm runs wins and the stage is discarded', async () => {
@@ -377,7 +351,7 @@ test('a commit whose success record cannot be written stays an update', async ()
   select(home, LIMRUN, '0.22.1');
   npmInstalls({
     during: () => {
-      fs.rmSync(path.join(home, 'plugin-sync.json'));
+      fs.rmSync(path.join(home, 'plugin-sync.json'), { force: true });
       fs.mkdirSync(path.join(home, 'plugin-sync.json', 'occupied'), { recursive: true });
     },
   });
@@ -394,8 +368,11 @@ test('a home hit costs one stamp read and one config stat, once per invocation',
   const reads = vi.spyOn(fs, 'readFileSync');
   const stats = vi.spyOn(fs, 'statSync');
 
-  await prepareInstalledPlugins(host, CORE, () => {});
-  await prepareInstalledPlugins(host, CORE, () => {});
+  await withPluginPreparation(async () => {
+    await prepareInstalledPlugins(host, CORE, () => {});
+    // Another host object of the same invocation, as a cloud attachment builds, shares it.
+    await prepareInstalledPlugins({ ...host }, CORE, () => {});
+  });
 
   assert.deepEqual(
     reads.mock.calls.map(([file]) => path.basename(String(file))),
@@ -473,5 +450,31 @@ test('an explicit plugins update keeps the caller environment, such as an npmrc 
 
   await changePlugin('update', THIRD_PARTY, { ...env, NPM_TOKEN: 'registry-token' });
 
-  assert.equal(vi.mocked(runCmd).mock.calls[0]![2]?.env?.NPM_TOKEN, 'registry-token');
+  const [, argv, options] = vi.mocked(runCmd).mock.calls[0]!;
+  assert.equal(options?.env?.NPM_TOKEN, 'registry-token');
+  assert.equal(argv.includes('--logs-max=0'), false);
+});
+
+test('an unresolvable plugin home defers without throwing', async () => {
+  assert.deepEqual(await prepare({ AGENT_DEVICE_HOME: 'relative/home' }), {
+    lines: [],
+    outcome: { kind: 'deferred', reason: 'denied' },
+  });
+});
+
+test('a config that cannot be read reports once, then waits five minutes', async () => {
+  const { home, env } = pluginHome();
+  fs.writeFileSync(configPath(home), '{ not json');
+
+  assert.deepEqual((await prepare(env)).lines, [LINE.failed('install failed')]);
+  assert.deepEqual((await prepare(env)).lines, []);
+});
+
+test('the automatic install keeps npm log and timing files off', async () => {
+  const { home, env } = pluginHome();
+  select(home, LIMRUN, '0.22.1');
+  npmInstalls();
+  await prepare(env);
+  const argv = vi.mocked(runCmd).mock.calls[0]![1];
+  assert.ok(argv.includes('--logs-max=0') && argv.includes('--timing=false'));
 });

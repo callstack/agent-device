@@ -21,6 +21,8 @@ export type ProxyUpstreamDaemon = {
 export async function ensureProxyUpstreamDaemon(
   options: ProxyUpstreamDaemonOptions,
 ): Promise<ProxyUpstreamDaemon> {
+  // The launch below starts a daemon that uses committed plugins; prepare them first.
+  await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(options.host);
   // `proxy` owns the local daemon it forwards to: it starts a missing one and may retire a startup
   // contender it cannot use. A client request never takes this path.
   const settings = {

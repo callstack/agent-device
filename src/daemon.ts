@@ -1,6 +1,9 @@
 import { asAppError } from '@agent-device/kernel/errors';
 import { daemonStartupExitCode, reportDaemonClose, startDaemonRuntime } from '@agent-device/daemon';
-import { openDaemonStartupProgress } from '@agent-device/daemon-contracts/daemon-startup-phases';
+import {
+  DAEMON_PROGRESS_CHANNEL_ENV,
+  openDaemonStartupProgress,
+} from '@agent-device/daemon-contracts/daemon-startup-phases';
 
 // The executable owns the process: signals, fatal-error handlers and the exit code. The runtime
 // only reports when it has closed, whoever closed it.
@@ -12,7 +15,10 @@ async function runDaemon(): Promise<void> {
   const host = captureHostEnvironment(process);
   const startupProgress = openDaemonStartupProgress(host.env, process);
   startupProgress.report('modules-loaded');
-  await (await import('./daemon-plugin-sync.ts')).prepareStandaloneDaemonPlugins(host);
+  // A standalone daemon prepares its own host's plugins before its composition reads the store. A
+  // launched or hosted-attachment child uses the committed selections its launcher prepared.
+  if (host.env[DAEMON_PROGRESS_CHANNEL_ENV] !== '1' && !host.env.AGENT_DEVICE_HOSTED_ATTACHMENT)
+    await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(host);
   const runtime = await startDaemonRuntime({
     host,
     startupProgress,

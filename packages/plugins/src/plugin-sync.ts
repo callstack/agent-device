@@ -1,11 +1,14 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 import { firstPartyPluginVersion } from '@agent-device/contracts/plugin-installation';
-import { PROCESS_LOCK_REASONS, publishFileSync } from '@agent-device/host-kit/file';
+import { publishFileSync, readFileIdentity } from '@agent-device/host-kit/file';
 import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
+import { writeStderrBestEffort } from '@agent-device/host-kit/stderr';
+import { readVersion } from '@agent-device/host-kit/version';
 import { isRecord } from '@agent-device/kernel/record';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
-import type { SyncFailure, SyncSession, SyncTarget } from './store.ts';
+import type { SyncFailure, SyncPublication, SyncSession, SyncTarget } from './store-sync.ts';
 
 const RETRY_AFTER_MS = 5 * 60_000;
 const LOCK_WAIT_MS = 2_000;
@@ -19,7 +22,6 @@ const DENIED_CODES: readonly unknown[] = ['EACCES', 'EPERM', 'EROFS'];
 
 /** What a plugin home last recorded for one core release and one config file. */
 export type SyncStamp = { core: string; config: string } & (
-  | { result: 'pending' }
   | { result: 'success' }
   | { result: 'failed'; failure: SyncFailure; expiresAt: number }
 );
@@ -31,31 +33,25 @@ export type SyncOutcome =
   | { kind: 'failed'; failure: SyncFailure };
 
 export type SyncState =
-  | { kind: 'checking'; core: string }
-  | { kind: 'locked'; core: string }
-  | { kind: 'pending'; core: string; config: string; targets: readonly SyncTarget[] }
+  | { kind: 'checking'; core: string; config?: string }
   | { kind: 'staging'; core: string; config: string; targets: readonly SyncTarget[] }
   | { kind: 'committed' }
   | { kind: 'done'; outcome: SyncOutcome };
 
 export type SyncEvent =
   | { kind: 'observed'; supported: boolean; config?: string; stamp?: SyncStamp; now: number }
-  | { kind: 'acquired' }
-  | { kind: 'contended' }
-  | { kind: 'denied' }
-  | { kind: 'inspected'; config?: string; stamp?: SyncStamp; targets: SyncTarget[]; now: number }
-  | { kind: 'recorded' }
+  | { kind: 'inspected'; config?: string; targets: SyncTarget[] }
   | { kind: 'validated' }
-  | { kind: 'superseded' }
-  | { kind: 'published'; config: string }
+  | SyncPublication
+  | { kind: 'recorded' }
+  | { kind: 'denied' }
   | { kind: 'failed'; failure: SyncFailure; now: number };
 
 export type SyncEffect =
-  | { kind: 'lock' }
   | { kind: 'inspect' }
-  | { kind: 'record'; stamp: SyncStamp }
   | { kind: 'stage'; targets: readonly SyncTarget[] }
-  | { kind: 'publish' };
+  | { kind: 'publish' }
+  | { kind: 'record'; stamp: SyncStamp };
 
 /** One step: the next state, and the effect the interpreter performs to produce the next event. */
 export type SyncStep = { state: SyncState; effect?: SyncEffect };
@@ -67,29 +63,25 @@ const deferred = (reason: 'busy' | 'denied' | 'superseded'): SyncOutcome => ({
   kind: 'deferred',
   reason,
 });
-const record = (stamp: SyncStamp): SyncEffect => ({ kind: 'record', stamp });
+
+/** A failure is recorded against the config it was seen with, so it retries once that changes. */
+function failed(core: string, config: string | undefined, failure: SyncFailure, now: number) {
+  const expiresAt = now + RETRY_AFTER_MS;
+  if (config === undefined) return done({ kind: 'failed', failure });
+  const stamp: SyncStamp = { core, config, result: 'failed', failure, expiresAt };
+  return done({ kind: 'failed', failure }, { kind: 'record', stamp });
+}
 
 /**
  * The core-release sync as a pure transition. A hit is a record for this core and this config file
- * that succeeded, or failed less than five minutes ago. Pending marks an install in progress and is
- * never a hit: the next lock holder inspects again. A record is written only under the lock, and
- * the committed state is entered before the success record, so a failed record keeps the update.
+ * that succeeded, or failed less than five minutes ago. Staging runs without the store lock;
+ * publication takes it, so the committed state is entered before the success record is written and
+ * a failed record keeps the update.
  */
 export function transition(state: SyncState, event: SyncEvent): SyncStep {
   switch (state.kind) {
     case 'checking':
-      return check(state.core, event);
-    case 'locked':
-      if (event.kind === 'inspected') return inspect(state.core, event);
-      return done(
-        event.kind === 'failed' ? { kind: 'failed', failure: event.failure } : deferred('denied'),
-      );
-    case 'pending':
-      if (event.kind !== 'recorded') return done(deferred('denied'));
-      return {
-        state: { ...state, kind: 'staging' },
-        effect: { kind: 'stage', targets: state.targets },
-      };
+      return check(state, event);
     case 'staging':
       return stage(state, event);
     case 'committed':
@@ -99,50 +91,51 @@ export function transition(state: SyncState, event: SyncEvent): SyncStep {
   }
 }
 
-function check(core: string, event: SyncEvent): SyncStep {
+function check(state: Extract<SyncState, { kind: 'checking' }>, event: SyncEvent): SyncStep {
+  const { core } = state;
   switch (event.kind) {
     case 'observed':
-      if (!event.supported || event.config === undefined) return done(CURRENT);
-      return isHit(event.stamp, core, event.config, event.now)
-        ? done(CURRENT)
-        : { state: { kind: 'checking', core }, effect: { kind: 'lock' } };
-    case 'acquired':
-      return { state: { kind: 'locked', core }, effect: { kind: 'inspect' } };
-    case 'contended':
-      return done(deferred('busy'));
+      if (!event.supported || event.config === undefined || isHit(event, core, event.config))
+        return done(CURRENT);
+      return {
+        state: { kind: 'checking', core, config: event.config },
+        effect: { kind: 'inspect' },
+      };
+    case 'inspected': {
+      const { config, targets } = event;
+      if (config === undefined) return done(CURRENT);
+      if (targets.length === 0)
+        return done(CURRENT, { kind: 'record', stamp: { core, config, result: 'success' } });
+      return {
+        state: { kind: 'staging', core, config, targets },
+        effect: { kind: 'stage', targets },
+      };
+    }
     case 'failed':
-      return done({ kind: 'failed', failure: event.failure });
+      return failed(core, state.config, event.failure, event.now);
     default:
       return done(deferred('denied'));
   }
 }
 
-function inspect(core: string, event: Extract<SyncEvent, { kind: 'inspected' }>): SyncStep {
-  const { config, targets } = event;
-  if (config === undefined || isHit(event.stamp, core, config, event.now)) return done(CURRENT);
-  if (targets.length === 0) return done(CURRENT, record({ core, config, result: 'success' }));
-  const state: SyncState = { kind: 'pending', core, config, targets };
-  return { state, effect: record({ core, config, result: 'pending' }) };
-}
-
 function stage(state: Extract<SyncState, { kind: 'staging' }>, event: SyncEvent): SyncStep {
-  const { core, config } = state;
   switch (event.kind) {
     case 'validated':
       return { state, effect: { kind: 'publish' } };
     case 'published':
+      // A config another writer replaced right after publication gets no record.
+      if (event.config === undefined) return done({ kind: 'updated' });
       return {
         state: { kind: 'committed' },
-        effect: record({ core, config: event.config, result: 'success' }),
+        effect: {
+          kind: 'record',
+          stamp: { core: state.core, config: event.config, result: 'success' },
+        },
       };
-    case 'failed': {
-      const { failure } = event;
-      const expiresAt = event.now + RETRY_AFTER_MS;
-      return done(
-        { kind: 'failed', failure },
-        record({ core, config, result: 'failed', failure, expiresAt }),
-      );
-    }
+    case 'failed':
+      return failed(state.core, state.config, event.failure, event.now);
+    case 'contended':
+      return done(deferred('busy'));
     case 'superseded':
       return done(deferred('superseded'));
     default:
@@ -150,37 +143,50 @@ function stage(state: Extract<SyncState, { kind: 'staging' }>, event: SyncEvent)
   }
 }
 
-function isHit(stamp: SyncStamp | undefined, core: string, config: string, now: number): boolean {
+function isHit(event: { stamp?: SyncStamp; now: number }, core: string, config: string) {
+  const { stamp } = event;
   if (stamp?.core !== core || stamp.config !== config) return false;
-  return stamp.result === 'success' || (stamp.result === 'failed' && now < stamp.expiresAt);
+  return stamp.result === 'success' || event.now < stamp.expiresAt;
 }
 
-const preparations = new WeakMap<HostEnvironment, Map<string, Promise<SyncOutcome>>>();
+const invocation = new AsyncLocalStorage<Map<string, Promise<SyncOutcome>>>();
+
+/**
+ * Runs `task` as one invocation: each plugin home is prepared at most once inside it, whichever
+ * route or transport asks first, whatever host object it carries.
+ */
+export function withPluginPreparation<T>(task: () => Promise<T>): Promise<T> {
+  return invocation.run(new Map(), task);
+}
 
 /**
  * Moves the installed bare first-party plugins of this host's plugin home to the releases of
- * `core`. One invocation prepares each plugin home once, whoever asks first. Advisory: it never
- * rejects, and it reports through bounded stderr lines only.
+ * `core`. Advisory: it never rejects, and it reports through bounded stderr lines only.
  */
 export function prepareInstalledPlugins(
   host: HostEnvironment,
-  core: string,
+  core = readVersion(),
   write: (text: string) => void = writeStderrBestEffort,
 ): Promise<SyncOutcome> {
-  const homes = preparations.get(host) ?? new Map<string, Promise<SyncOutcome>>();
-  preparations.set(host, homes);
-  const configPath = resolveUserConfigPath(host.env);
-  let preparation = homes.get(configPath);
-  if (!preparation) {
-    preparation = reconcile(host.env, core, (line) => {
-      try {
-        write(`${line}\n`);
-      } catch {
-        // A notice that cannot be written never ends the command.
-      }
-    });
-    homes.set(configPath, preparation);
+  let configPath: string;
+  try {
+    configPath = resolveUserConfigPath(host.env);
+  } catch {
+    // An unresolvable plugin home has nothing to prepare; the command reports it if it needs one.
+    return Promise.resolve(deferred('denied'));
   }
+  const prepared = invocation.getStore();
+  const existing = prepared?.get(configPath);
+  if (existing) return existing;
+  const say = (line: string) => {
+    try {
+      write(`${line}\n`);
+    } catch {
+      // A notice that cannot be written never ends the command.
+    }
+  };
+  const preparation = reconcile(host.env, core, say).catch(() => deferred('denied'));
+  prepared?.set(configPath, preparation);
   return preparation;
 }
 
@@ -190,29 +196,19 @@ async function reconcile(
   say: (line: string) => void,
 ): Promise<SyncOutcome> {
   let session: SyncSession | undefined;
-  const identity = () => readConfigIdentity(env);
   const perform = async (effect: SyncEffect): Promise<SyncEvent> => {
     const now = Date.now();
     try {
       switch (effect.kind) {
-        case 'lock':
-          session = await (await import('./store.ts')).openSyncSession(env, LOCK_WAIT_MS, identity);
-          return { kind: 'acquired' };
         case 'inspect': {
-          const targets = await session!.stale(core);
-          const { config } = session!;
-          const stamp = readSyncStamp(env);
+          session = (await import('./store-sync.ts')).openSyncSession(env);
+          const { config } = session;
           return {
             kind: 'inspected',
-            targets,
-            now,
-            ...(config && { config }),
-            ...(stamp && { stamp }),
+            targets: await session.stale(core),
+            ...(config === undefined ? {} : { config }),
           };
         }
-        case 'record':
-          writeSyncStamp(env, effect.stamp);
-          return { kind: 'recorded' };
         case 'stage': {
           say(`Updating installed first-party plugins for agent-device ${core}.`);
           const staged = await session!.stage(effect.targets);
@@ -221,9 +217,10 @@ async function reconcile(
             : { kind: 'failed', failure: staged.failure, now };
         }
         case 'publish':
-          return session!.publish(identity) === 'published'
-            ? { kind: 'published', config: identity()! }
-            : { kind: 'superseded' };
+          return await session!.publish(LOCK_WAIT_MS);
+        case 'record':
+          writeSyncStamp(env, effect.stamp);
+          return { kind: 'recorded' };
       }
     } catch (error) {
       session?.discard();
@@ -231,15 +228,10 @@ async function reconcile(
     }
   };
   let step = transition({ kind: 'checking', core }, observe(env, core));
-  try {
-    while (step.effect) {
-      const event = await perform(step.effect);
-      if (step.state.kind === 'done') break;
-      step = transition(step.state, event);
-    }
-  } finally {
-    // A release error after the outcome is settled changes nothing: the lock recovers its owner.
-    await session?.release().catch(() => {});
+  while (step.effect) {
+    const event = await perform(step.effect);
+    if (step.state.kind === 'done') break;
+    step = transition(step.state, event);
   }
   // Every state without an effect is done.
   const outcome = step.state.kind === 'done' ? step.state.outcome : CURRENT;
@@ -253,17 +245,16 @@ function observe(env: NodeJS.ProcessEnv, core: string): SyncEvent {
   if (firstPartyPluginVersion(core) === undefined)
     return { kind: 'observed', supported: false, now };
   try {
-    const config = readConfigIdentity(env);
+    const config = readFileIdentity(resolveUserConfigPath(env));
     if (config === undefined) return { kind: 'observed', supported: true, now };
-    return { kind: 'observed', supported: true, config, stamp: readSyncStamp(env), now };
+    const stamp = readSyncStamp(env);
+    return { kind: 'observed', supported: true, config, now, ...(stamp && { stamp }) };
   } catch {
     return { kind: 'denied' };
   }
 }
 
 function eventForError(error: unknown, now: number): SyncEvent {
-  const details = isRecord(error) && isRecord(error.details) ? error.details : undefined;
-  if (details?.reason === PROCESS_LOCK_REASONS.timeout.reason) return { kind: 'contended' };
   for (let cause: unknown = error; cause instanceof Error; cause = cause.cause)
     if (DENIED_CODES.includes((cause as NodeJS.ErrnoException).code)) return { kind: 'denied' };
   return { kind: 'failed', failure: 'install failed', now };
@@ -280,12 +271,6 @@ function lineFor(outcome: SyncOutcome): string | undefined {
   if (outcome.kind === 'failed')
     return `Plugin update failed (${outcome.failure}). Retrying on first use after five minutes.`;
   return outcome.kind === 'deferred' ? DEFERRED_LINES[outcome.reason] : undefined;
-}
-
-/** Device, inode, size and nanosecond ctime: an atomic replacement by any writer changes it. */
-function readConfigIdentity(env: NodeJS.ProcessEnv): string | undefined {
-  const stat = fs.statSync(resolveUserConfigPath(env), { bigint: true, throwIfNoEntry: false });
-  return stat && `${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeNs}`;
 }
 
 function stampPath(env: NodeJS.ProcessEnv): string {
@@ -305,7 +290,6 @@ function readSyncStamp(env: NodeJS.ProcessEnv): SyncStamp | undefined {
   if (!isRecord(value) || typeof value.core !== 'string' || typeof value.config !== 'string')
     return undefined;
   const valid =
-    value.result === 'pending' ||
     value.result === 'success' ||
     (value.result === 'failed' &&
       FAILURES.includes(value.failure) &&
@@ -319,20 +303,4 @@ function writeSyncStamp(env: NodeJS.ProcessEnv, stamp: SyncStamp): void {
     contents: `${JSON.stringify(stamp)}\n`,
     mode: 0o600,
   });
-}
-
-/** Writes one notice to stderr. A closed or failing stream drops it instead of raising. */
-function writeStderrBestEffort(text: string): void {
-  const stream = process.stderr;
-  if (stream.writable === false) return;
-  // A failed write calls back before it emits `error`, so the listener stays for that event only.
-  const swallow = () => {};
-  stream.once('error', swallow);
-  try {
-    stream.write(text, (error) => {
-      if (!error) stream.removeListener('error', swallow);
-    });
-  } catch {
-    stream.removeListener('error', swallow);
-  }
 }
