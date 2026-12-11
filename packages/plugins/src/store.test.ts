@@ -12,7 +12,7 @@ import {
   createPluginSelectionGuard,
   storePluginCandidates,
 } from './store.ts';
-import { pluginHome, selectPlugin, pluginSource } from '@agent-device/test-kit';
+import { pluginHome, selectPlugin, pluginSource, withRegistryNpm } from '@agent-device/test-kit';
 
 vi.mock('@agent-device/host-kit/command', () => ({ runCmd: vi.fn() }));
 afterEach(() => vi.mocked(runCmd).mockReset());
@@ -37,29 +37,31 @@ function installedPlugins(env: NodeJS.ProcessEnv) {
 
 /** Stands in for `npm install`: writes a v2 plugin package into the staged project. */
 function installFixture(name = packageName, provider = 'example', version = '1.2.3') {
-  vi.mocked(runCmd).mockImplementation(async (command, argv, options) => {
-    assert.equal(command, 'npm');
-    assert.equal(argv[argv.indexOf('--prefix') + 1], options!.cwd);
-    assert.ok(argv.includes('--global=false'));
-    assert.ok(argv.includes('--ignore-scripts'));
-    assert.ok(argv.includes('--workspaces=false'));
-    assert.ok(argv.includes('--package-lock=true'));
-    const directory = path.join(options!.cwd!, 'node_modules', name);
-    fs.mkdirSync(directory, { recursive: true });
-    fs.writeFileSync(
-      path.join(directory, 'package.json'),
-      JSON.stringify({
-        name,
-        version,
-        type: 'module',
-        engines: { node: '>=22.12' },
-        'agent-device': { apiVersion: 3, provider },
-        exports: { './agent-device': { import: './plugin.mjs' } },
-      }),
-    );
-    fs.writeFileSync(path.join(directory, 'plugin.mjs'), pluginSource(provider));
-    return { stdout: '', stderr: '', exitCode: 0 };
-  });
+  vi.mocked(runCmd).mockImplementation(
+    withRegistryNpm(async (command, argv, options) => {
+      assert.equal(command, 'npm');
+      assert.equal(argv[argv.indexOf('--prefix') + 1], options!.cwd);
+      assert.ok(argv.includes('--global=false'));
+      assert.ok(argv.includes('--ignore-scripts'));
+      assert.ok(argv.includes('--workspaces=false'));
+      assert.ok(argv.includes('--package-lock=true'));
+      const directory = path.join(options!.cwd!, 'node_modules', name);
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(
+        path.join(directory, 'package.json'),
+        JSON.stringify({
+          name,
+          version,
+          type: 'module',
+          engines: { node: '>=22.12' },
+          'agent-device': { apiVersion: 3, provider },
+          exports: { './agent-device': { import: './plugin.mjs' } },
+        }),
+      );
+      fs.writeFileSync(path.join(directory, 'plugin.mjs'), pluginSource(provider));
+      return { stdout: '', stderr: '', exitCode: 0 };
+    }),
+  );
 }
 
 test('add, pinned update and remove preserve flags, options and old installations', async () => {
@@ -220,15 +222,17 @@ test('a missing dependency release keeps the registry guidance, not the agent-de
 
 test('a resolved package without a plugin entry names the version npm resolved', async () => {
   const { env } = pluginHome();
-  vi.mocked(runCmd).mockImplementation(async (_command, _argv, options) => {
-    const directory = path.join(options!.cwd!, 'node_modules', packageName);
-    fs.mkdirSync(directory, { recursive: true });
-    fs.writeFileSync(
-      path.join(directory, 'package.json'),
-      JSON.stringify({ name: packageName, version: '0.0.0' }),
-    );
-    return { stdout: '', stderr: '', exitCode: 0 };
-  });
+  vi.mocked(runCmd).mockImplementation(
+    withRegistryNpm(async (_command, _argv, options) => {
+      const directory = path.join(options!.cwd!, 'node_modules', packageName);
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(
+        path.join(directory, 'package.json'),
+        JSON.stringify({ name: packageName, version: '0.0.0' }),
+      );
+      return { stdout: '', stderr: '', exitCode: 0 };
+    }),
+  );
   await assert.rejects(changePlugin('add', `${packageName}@latest`, env), (error: unknown) => {
     assert.ok(error instanceof AppError);
     assert.equal(
@@ -249,21 +253,23 @@ test('failed npm install and incompatible replacement preserve the active select
   await assert.rejects(changePlugin('update', packageName, env), /npm failed/);
   assert.equal(fs.readFileSync(path.join(home, 'config.json'), 'utf8'), before);
   // The replacement exports neither ./agent-device nor a root entry, so it is not a plugin package.
-  vi.mocked(runCmd).mockImplementation(async (_command, _argv, options) => {
-    const directory = path.join(options!.cwd!, 'node_modules', packageName);
-    fs.mkdirSync(directory, { recursive: true });
-    fs.writeFileSync(
-      path.join(directory, 'package.json'),
-      JSON.stringify({
-        name: packageName,
-        version: '2.0.0',
-        type: 'module',
-        exports: { './tools': './tools.js' },
-      }),
-    );
-    fs.writeFileSync(path.join(directory, 'tools.js'), 'export {};');
-    return { stdout: '', stderr: '', exitCode: 0 };
-  });
+  vi.mocked(runCmd).mockImplementation(
+    withRegistryNpm(async (_command, _argv, options) => {
+      const directory = path.join(options!.cwd!, 'node_modules', packageName);
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(
+        path.join(directory, 'package.json'),
+        JSON.stringify({
+          name: packageName,
+          version: '2.0.0',
+          type: 'module',
+          exports: { './tools': './tools.js' },
+        }),
+      );
+      fs.writeFileSync(path.join(directory, 'tools.js'), 'export {};');
+      return { stdout: '', stderr: '', exitCode: 0 };
+    }),
+  );
   await assert.rejects(changePlugin('update', packageName, env), { code: 'INVALID_ARGS' });
   assert.equal(fs.readFileSync(path.join(home, 'config.json'), 'utf8'), before);
   assert.equal(fs.readdirSync(path.join(home, 'plugins')).length, 1);
@@ -271,23 +277,28 @@ test('failed npm install and incompatible replacement preserve the active select
 
 test('a factory shaped for the removed v1 contract still installs but never loads', async () => {
   const { env } = pluginHome();
-  vi.mocked(runCmd).mockImplementation(async (_command, _argv, options) => {
-    const directory = path.join(options!.cwd!, 'node_modules', packageName);
-    fs.mkdirSync(directory, { recursive: true });
-    fs.writeFileSync(
-      path.join(directory, 'package.json'),
-      JSON.stringify({
-        name: packageName,
-        version: '1.2.3',
-        type: 'module',
-        engines: { node: '>=22.12' },
-        'agent-device': { apiVersion: 3, provider: 'example' },
-        exports: { './agent-device': { import: './plugin.mjs' } },
-      }),
-    );
-    fs.writeFileSync(path.join(directory, 'plugin.mjs'), 'export default () => ({ register: 1 });');
-    return { stdout: '', stderr: '', exitCode: 0 };
-  });
+  vi.mocked(runCmd).mockImplementation(
+    withRegistryNpm(async (_command, _argv, options) => {
+      const directory = path.join(options!.cwd!, 'node_modules', packageName);
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(
+        path.join(directory, 'package.json'),
+        JSON.stringify({
+          name: packageName,
+          version: '1.2.3',
+          type: 'module',
+          engines: { node: '>=22.12' },
+          'agent-device': { apiVersion: 3, provider: 'example' },
+          exports: { './agent-device': { import: './plugin.mjs' } },
+        }),
+      );
+      fs.writeFileSync(
+        path.join(directory, 'plugin.mjs'),
+        'export default () => ({ register: 1 });',
+      );
+      return { stdout: '', stderr: '', exitCode: 0 };
+    }),
+  );
   // Installation only needs a loadable default export; the registry rejects the shape later.
   await changePlugin('add', packageName, env);
   const [listed] = await listPlugins(env, []);
@@ -299,28 +310,30 @@ test('a factory shaped for the removed v1 contract still installs but never load
 
 test('concurrent additions serialize without dropping the other package', async () => {
   const { env } = pluginHome();
-  vi.mocked(runCmd).mockImplementation(async (_, __, options) => {
-    const { dependencies } = JSON.parse(
-      fs.readFileSync(path.join(options!.cwd!, 'package.json'), 'utf8'),
-    );
-    const name: string = Object.keys(dependencies)[0]!;
-    const directory = path.join(options!.cwd!, 'node_modules', name);
-    fs.mkdirSync(directory, { recursive: true });
-    const provider = name.toLowerCase().replaceAll(/[^a-z0-9-]/g, '-');
-    fs.writeFileSync(
-      path.join(directory, 'package.json'),
-      JSON.stringify({
-        name,
-        version: '1.2.3',
-        type: 'module',
-        engines: { node: '>=22.12' },
-        'agent-device': { apiVersion: 3, provider },
-        exports: { './agent-device': { import: './plugin.mjs' } },
-      }),
-    );
-    fs.writeFileSync(path.join(directory, 'plugin.mjs'), pluginSource(provider));
-    return { stdout: '', stderr: '', exitCode: 0 };
-  });
+  vi.mocked(runCmd).mockImplementation(
+    withRegistryNpm(async (_, __, options) => {
+      const { dependencies } = JSON.parse(
+        fs.readFileSync(path.join(options!.cwd!, 'package.json'), 'utf8'),
+      );
+      const name: string = Object.keys(dependencies)[0]!;
+      const directory = path.join(options!.cwd!, 'node_modules', name);
+      fs.mkdirSync(directory, { recursive: true });
+      const provider = name.toLowerCase().replaceAll(/[^a-z0-9-]/g, '-');
+      fs.writeFileSync(
+        path.join(directory, 'package.json'),
+        JSON.stringify({
+          name,
+          version: '1.2.3',
+          type: 'module',
+          engines: { node: '>=22.12' },
+          'agent-device': { apiVersion: 3, provider },
+          exports: { './agent-device': { import: './plugin.mjs' } },
+        }),
+      );
+      fs.writeFileSync(path.join(directory, 'plugin.mjs'), pluginSource(provider));
+      return { stdout: '', stderr: '', exitCode: 0 };
+    }),
+  );
   await Promise.all([changePlugin('add', 'constructor', env), changePlugin('add', 'two', env)]);
   assert.deepEqual(
     installedPlugins(env)

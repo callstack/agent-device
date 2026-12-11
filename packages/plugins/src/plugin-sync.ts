@@ -1,16 +1,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { firstPartyPluginVersion } from '@agent-device/contracts/plugin-installation';
-import { PROCESS_LOCK_REASONS, publishFileSync } from '@agent-device/host-kit/file';
+import { publishFileSync } from '@agent-device/host-kit/file';
 import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
-import { asAppError } from '@agent-device/kernel/errors';
 import { isRecord } from '@agent-device/kernel/record';
-import type { PluginSyncError, PluginSyncFailure, PluginSyncHooks } from './store.ts';
+import type { PluginSyncHooks, PluginSyncOutcome } from './store.ts';
 
 const STAMP_SCHEMA = 1;
 const RETRY_AFTER_MS = 5 * 60_000;
 const LOCK_WAIT_MS = 2_000;
-const DENIED_CODES = new Set(['EACCES', 'EPERM', 'EROFS']);
+const SYNC_FAILURES = [
+  'offline',
+  'release unavailable',
+  'validation failed',
+  'install failed',
+] as const;
+
+/** The bounded cause of a failed core-release sync. It never carries npm output. */
+export type PluginSyncFailure = (typeof SYNC_FAILURES)[number];
 
 type SyncState =
   | { state: 'synced' }
@@ -19,8 +26,6 @@ type SyncState =
 
 /** The last sync of this home: which core it served and which config file it saw. */
 type SyncStamp = { schema: typeof STAMP_SCHEMA; core: string; config: string } & SyncState;
-
-type SyncErrorClass = typeof PluginSyncError;
 
 type StampReading = 'synced' | 'cooling' | 'attempt' | 'miss';
 
@@ -35,34 +40,50 @@ const LINES = {
 
 /**
  * Keeps bare first-party plugin selections on the running core's release. A home that already
- * matches costs one stamp read and one config stat. The sync is advisory: it writes its outcome
- * to `write` (stderr) and never throws.
+ * matches costs one stamp read and one config stat. The sync is advisory: it reports its outcome
+ * through `write`, best effort, and never throws.
  */
 export async function syncInstalledPlugins(
   env: NodeJS.ProcessEnv,
   coreVersion: string,
-  write: (text: string) => void,
+  write: (text: string) => void = writeStderrBestEffort,
 ): Promise<void> {
   const version = firstPartyPluginVersion(coreVersion);
   if (version === undefined) return;
-  let store: typeof import('./store.ts') | undefined;
+  const say = (line: string) => {
+    try {
+      write(`${line}\n`);
+    } catch {
+      // A notice that cannot be written never ends the command.
+    }
+  };
+  let reading: StampReading;
   try {
     const seen = readConfigIdentity(env);
     if (seen === undefined) return;
-    const reading = readStamp(readSyncStamp(env), version, seen);
-    if (reading === 'synced' || reading === 'cooling') return;
-    store = await import('./store.ts');
-    await store.syncFirstPartyPlugins(env, version, syncHooks(env, version, store, write));
+    reading = readStamp(readSyncStamp(env), version, seen);
+  } catch {
+    say(LINES.denied);
+    return;
+  }
+  if (reading === 'synced' || reading === 'cooling') return;
+  const store = await import('./store.ts');
+  const progress = { committed: false };
+  try {
+    await store.syncFirstPartyPlugins(env, version, syncHooks(env, version, say, progress));
   } catch (error) {
-    write(`${lineFor(error, store?.PluginSyncError)}\n`);
+    // A committed selection stands even when stamping or the lock release failed afterwards.
+    if (progress.committed) return;
+    const line = lineFor(store.classifySyncError(error));
+    if (line) say(line);
   }
 }
 
 function syncHooks(
   env: NodeJS.ProcessEnv,
   version: string,
-  store: typeof import('./store.ts'),
-  write: (text: string) => void,
+  say: (line: string) => void,
+  progress: { committed: boolean },
 ): PluginSyncHooks {
   let identity: string | undefined;
   const stamp = (config: string | undefined, state: SyncState) => {
@@ -77,44 +98,45 @@ function syncHooks(
     },
     beforeStaging: () => {
       stamp(identity, { state: 'attempt', retryAtMs: Date.now() + RETRY_AFTER_MS });
-      write(`${LINES.updating(version)}\n`);
+      say(LINES.updating(version));
     },
     settle: (outcome) => {
-      if (outcome === undefined) {
-        // The committed config has a new identity; record that one.
-        stamp(readConfigIdentity(env), { state: 'synced' });
-        return;
-      }
-      if (isDenied(outcome.error)) return;
+      if (outcome === undefined) progress.committed = true;
       try {
-        stamp(identity ?? readConfigIdentity(env), {
+        if (outcome === undefined) {
+          // The committed config has a new identity; record that one.
+          stamp(readConfigIdentity(env), { state: 'synced' });
+          return;
+        }
+        if (!isSyncFailure(outcome.failure)) return;
+        stamp(identity, {
           state: 'failed',
-          failure: failureOf(outcome.error, store.PluginSyncError),
+          failure: outcome.failure,
           retryAtMs: Date.now() + RETRY_AFTER_MS,
         });
       } catch {
-        // The cooldown is best effort; the caller still reports the failure.
+        // Stamps are best effort: a missing one only repeats the check on next use.
       }
     },
   };
 }
 
-function lineFor(error: unknown, syncError: SyncErrorClass | undefined): string {
-  if (asAppError(error).details?.reason === PROCESS_LOCK_REASONS.timeout.reason) return LINES.busy;
-  if (isDenied(error)) return LINES.denied;
-  return LINES.failed(failureOf(error, syncError));
-}
-
-function failureOf(error: unknown, syncError: SyncErrorClass | undefined): PluginSyncFailure {
-  return syncError && error instanceof syncError ? error.failure : 'install failed';
-}
-
-function isDenied(error: unknown): boolean {
-  for (let cause = error; cause instanceof Error; cause = cause.cause) {
-    const code = (cause as NodeJS.ErrnoException).code;
-    if (code !== undefined && DENIED_CODES.has(code)) return true;
+function lineFor(outcome: PluginSyncOutcome): string | undefined {
+  switch (outcome) {
+    case 'busy':
+      return LINES.busy;
+    case 'denied':
+      return LINES.denied;
+    case 'superseded':
+      // The configuration changed while npm ran; the next invocation reconciles it.
+      return undefined;
+    default:
+      return LINES.failed(outcome);
   }
-  return false;
+}
+
+function isSyncFailure(value: unknown): value is PluginSyncFailure {
+  return (SYNC_FAILURES as readonly unknown[]).includes(value);
 }
 
 function readStamp(stamp: SyncStamp | undefined, core: string, config: string): StampReading {
@@ -134,6 +156,7 @@ function stampPath(env: NodeJS.ProcessEnv): string {
   return path.join(path.dirname(resolveUserConfigPath(env)), 'plugin-sync.json');
 }
 
+/** A record that is unreadable as JSON or invalid for its state reads as no record. */
 function readSyncStamp(env: NodeJS.ProcessEnv): SyncStamp | undefined {
   let value: unknown;
   try {
@@ -147,12 +170,15 @@ function readSyncStamp(env: NodeJS.ProcessEnv): SyncStamp | undefined {
     !isRecord(value) ||
     value.schema !== STAMP_SCHEMA ||
     typeof value.core !== 'string' ||
-    typeof value.config !== 'string' ||
-    (value.state !== 'synced' && typeof value.retryAtMs !== 'number') ||
-    !['synced', 'attempt', 'failed'].includes(value.state as string)
+    typeof value.config !== 'string'
   )
     return undefined;
-  return value as SyncStamp;
+  const deadline = Number.isFinite(value.retryAtMs);
+  const valid =
+    value.state === 'synced' ||
+    (value.state === 'attempt' && deadline) ||
+    (value.state === 'failed' && deadline && isSyncFailure(value.failure));
+  return valid ? (value as SyncStamp) : undefined;
 }
 
 function writeSyncStamp(env: NodeJS.ProcessEnv, stamp: SyncStamp): void {
@@ -161,4 +187,20 @@ function writeSyncStamp(env: NodeJS.ProcessEnv, stamp: SyncStamp): void {
     contents: `${JSON.stringify(stamp)}\n`,
     mode: 0o600,
   });
+}
+
+/** Writes one notice to stderr. A closed or failing stream drops it instead of raising. */
+function writeStderrBestEffort(text: string): void {
+  const stream = process.stderr;
+  if (stream.writable === false) return;
+  // A failed write calls back before it emits `error`, so the listener stays for that event only.
+  const swallow = () => {};
+  stream.once('error', swallow);
+  try {
+    stream.write(text, (error) => {
+      if (!error) stream.removeListener('error', swallow);
+    });
+  } catch {
+    stream.removeListener('error', swallow);
+  }
 }

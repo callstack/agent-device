@@ -7,7 +7,12 @@ import { runCmd } from '@agent-device/host-kit/command';
 import { tryAcquireProcessLock } from '@agent-device/host-kit/file';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 import { AppError } from '@agent-device/kernel/errors';
-import { pluginHome, pluginSource } from '@agent-device/test-kit';
+import {
+  markPluginsSynced,
+  pluginHome,
+  pluginSource,
+  withRegistryNpm,
+} from '@agent-device/test-kit';
 import { syncInstalledPlugins } from './plugin-sync.ts';
 import { changePlugin, createPluginSelectionGuard, storePluginCandidates } from './store.ts';
 
@@ -74,37 +79,52 @@ function installations(home: string) {
   return fs.readdirSync(path.join(home, 'plugins')).sort();
 }
 
-/** Stands in for npm: installs the staged dependencies and writes their lockfile. */
-function npmInstalls(options: { skip?: string; npmCode?: string } = {}) {
-  vi.mocked(runCmd).mockImplementation(async (command, argv, runOptions) => {
-    assert.equal(command, 'npm');
-    assert.ok(argv.includes('--ignore-scripts'));
-    assert.ok(argv.includes('--strict-ssl=true'));
-    assert.equal(runOptions?.env?.AGENT_DEVICE_CLOUD_TOKEN, undefined);
-    if (options.npmCode)
-      throw new AppError('COMMAND_FAILED', 'npm install failed', {
-        stdout: JSON.stringify({ error: { code: options.npmCode, summary: 'raw npm output' } }),
-      });
-    const project = runOptions!.cwd!;
-    const { dependencies } = JSON.parse(
-      fs.readFileSync(path.join(project, 'package.json'), 'utf8'),
-    );
-    const packages: Record<string, unknown> = { '': { dependencies } };
-    for (const [name, version] of Object.entries(dependencies as Record<string, string>)) {
-      if (name === options.skip) continue;
-      writePackage(project, name, version);
-      packages[`node_modules/${name}`] = {
-        version,
-        resolved: `https://registry.npmjs.org/${name}/-/plugin-${version}.tgz`,
-        integrity: `sha512-${'a'.repeat(86)}==`,
-      };
-    }
-    fs.writeFileSync(
-      path.join(project, 'package-lock.json'),
-      JSON.stringify({ lockfileVersion: 3, packages }),
-    );
-    return { stdout: '{}', stderr: '', exitCode: 0 };
-  });
+type NpmOptions = {
+  skip?: string;
+  npmCode?: string;
+  resolvedOrigin?: string;
+  duringInstall?: () => void;
+};
+
+/** Stands in for npm on the public registry: installs the staged dependencies and their lockfile. */
+function npmInstalls(options: NpmOptions = {}) {
+  vi.mocked(runCmd).mockImplementation(
+    withRegistryNpm(async (command, argv, runOptions) => {
+      assert.equal(command, 'npm');
+      assert.ok(argv.includes('--ignore-scripts'));
+      assert.ok(argv.includes('--strict-ssl=true'));
+      assert.ok(argv.includes('--logs-max=0'));
+      assert.equal(runOptions?.env?.AGENT_DEVICE_CLOUD_TOKEN, undefined);
+      options.duringInstall?.();
+      if (options.npmCode)
+        throw new AppError('COMMAND_FAILED', 'npm install failed', {
+          stdout: JSON.stringify({ error: { code: options.npmCode, summary: 'raw npm output' } }),
+        });
+      const project = runOptions!.cwd!;
+      const { dependencies } = JSON.parse(
+        fs.readFileSync(path.join(project, 'package.json'), 'utf8'),
+      );
+      const packages: Record<string, unknown> = { '': { dependencies } };
+      for (const [name, version] of Object.entries(dependencies as Record<string, string>)) {
+        if (name === options.skip) continue;
+        writePackage(project, name, version);
+        packages[`node_modules/${name}`] = {
+          version,
+          resolved: `${options.resolvedOrigin ?? 'https://registry.npmjs.org'}/${name}/-/plugin-${version}.tgz`,
+          integrity: `sha512-${'a'.repeat(86)}==`,
+        };
+      }
+      fs.writeFileSync(
+        path.join(project, 'package-lock.json'),
+        JSON.stringify({ lockfileVersion: 3, packages }),
+      );
+      return { stdout: '{}', stderr: '', exitCode: 0 };
+    }),
+  );
+}
+
+function installs(): number {
+  return vi.mocked(runCmd).mock.calls.filter(([, argv]) => argv[0] === 'install').length;
 }
 
 async function sync(env: NodeJS.ProcessEnv, core = CORE): Promise<string[]> {
@@ -145,7 +165,7 @@ test('upgrade and downgrade move bare first-party selections to the core release
     assert.equal(fs.statSync(path.join(home, 'plugin-sync.json')).mode & 0o077, 0);
 
   assert.deepEqual(await sync(env), []);
-  assert.equal(vi.mocked(runCmd).mock.calls.length, 1);
+  assert.equal(installs(), 1);
 });
 
 test('pinned, ranged, tagged, artifact and third-party selections stay, and none is added', async () => {
@@ -163,7 +183,7 @@ test('pinned, ranged, tagged, artifact and third-party selections stay, and none
   assert.deepEqual(await sync(env), []);
 
   assert.equal(fs.readFileSync(configPath(home), 'utf8'), before);
-  assert.equal(vi.mocked(runCmd).mock.calls.length, 0);
+  assert.equal(installs(), 0);
   assert.equal(readStamp(home).state, 'synced');
 });
 
@@ -197,7 +217,7 @@ test('two simultaneous CLIs install once', async () => {
   const lines = await Promise.all([sync(env), sync(env)]);
 
   assert.deepEqual(lines.flat(), [LINE.updating]);
-  assert.equal(vi.mocked(runCmd).mock.calls.length, 1);
+  assert.equal(installs(), 1);
 });
 
 test('a writer holding the lock leaves the installed plugins in use', async () => {
@@ -215,7 +235,7 @@ test('a writer holding the lock leaves the installed plugins in use', async () =
     if (lock.status === 'acquired') await lock.acquisition.release();
   }
   assert.equal(readConfig(home).plugins[LIMRUN].installation, installation);
-  assert.equal(vi.mocked(runCmd).mock.calls.length, 0);
+  assert.equal(installs(), 0);
 });
 
 test.each([
@@ -236,12 +256,12 @@ test.each([
   assert.deepEqual(installations(home), kept);
 
   assert.deepEqual(await sync(env), []);
-  assert.equal(vi.mocked(runCmd).mock.calls.length, 1);
+  assert.equal(installs(), 1);
 
   vi.setSystemTime(Date.now() + 5 * 60_000);
   npmInstalls();
   assert.deepEqual(await sync(env), [LINE.updating]);
-  assert.equal(vi.mocked(runCmd).mock.calls.length, 2);
+  assert.equal(installs(), 2);
 });
 
 test('a failed second package discards the whole stage', async () => {
@@ -258,16 +278,153 @@ test('a failed second package discards the whole stage', async () => {
   assert.deepEqual(installations(home), kept);
 });
 
-test('an insecure registry override is refused before npm runs', async () => {
+test('an http registry in the effective npm config is refused before npm installs', async () => {
+  const { home, env } = pluginHome();
+  select(home, LIMRUN, '0.22.1');
+  vi.mocked(runCmd).mockImplementation(async (_command, argv) => {
+    assert.equal(argv[0], 'config');
+    return {
+      stdout: JSON.stringify({
+        registry: 'https://registry.npmjs.org/',
+        '@corp:registry': 'http://registry.example.test/',
+      }),
+      stderr: '',
+      exitCode: 0,
+    };
+  });
+
+  assert.deepEqual(await sync(env), [LINE.updating, LINE.failed('validation failed')]);
+  assert.equal(installs(), 0);
+});
+
+test('a tarball from another origin is not published', async () => {
+  const { home, env } = pluginHome();
+  const installation = select(home, LIMRUN, '0.22.1');
+  npmInstalls({ resolvedOrigin: 'https://downloads.example.test' });
+
+  assert.deepEqual(await sync(env), [LINE.updating, LINE.failed('validation failed')]);
+  assert.equal(readConfig(home).plugins[LIMRUN].installation, installation);
+});
+
+test('a config edit made while npm runs is kept and the stage discarded', async () => {
+  const { home, env } = pluginHome();
+  const installation = select(home, LIMRUN, '0.22.1');
+  const kept = installations(home);
+  npmInstalls({
+    duringInstall: () => {
+      const config = readConfig(home);
+      config.plugins[LIMRUN].options = { region: 'us' };
+      fs.writeFileSync(configPath(home), JSON.stringify(config));
+    },
+  });
+
+  assert.deepEqual(await sync(env), [LINE.updating]);
+
+  assert.deepEqual(readConfig(home).plugins[LIMRUN], { installation, options: { region: 'us' } });
+  assert.deepEqual(installations(home), kept);
+  assert.notEqual(readStamp(home).state, 'synced');
+});
+
+test('a committed update stays reported as an update when its stamp cannot be written', async () => {
+  const { home, env } = pluginHome();
+  select(home, LIMRUN, '0.22.1');
+  npmInstalls({
+    // The attempt marker is written before npm runs; the success stamp after the commit fails.
+    duringInstall: () => {
+      fs.rmSync(path.join(home, 'plugin-sync.json'));
+      fs.mkdirSync(path.join(home, 'plugin-sync.json'));
+      fs.writeFileSync(path.join(home, 'plugin-sync.json', 'occupied'), '');
+    },
+  });
+
+  assert.deepEqual(await sync(env), [LINE.updating]);
+  assert.notEqual(readConfig(home).plugins[LIMRUN].installation, undefined);
+  assert.equal(installs(), 1);
+});
+
+test.each([
+  ['a failed stamp without a failure value', { state: 'failed', retryAtMs: 1e15 }],
+  ['a failed stamp with an unknown failure', { state: 'failed', failure: 'x', retryAtMs: 1e15 }],
+  ['an attempt without a finite deadline', { state: 'attempt', retryAtMs: null }],
+  ['an unknown state', { state: 'paused' }],
+])('%s reads as no record', async (_label, record) => {
+  const { home, env } = pluginHome();
+  select(home, LIMRUN, '0.22.1');
+  const stat = fs.statSync(configPath(home), { bigint: true });
+  fs.writeFileSync(
+    path.join(home, 'plugin-sync.json'),
+    JSON.stringify({
+      schema: 1,
+      core: CORE,
+      config: `${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeNs}`,
+      ...record,
+    }),
+  );
+  npmInstalls();
+
+  assert.deepEqual(await sync(env), [LINE.updating]);
+});
+
+test('markPluginsSynced makes a fixture home a hit', async () => {
+  const { home, env } = pluginHome();
+  select(home, LIMRUN, '0.22.1');
+  markPluginsSynced(home, CORE);
+  npmInstalls();
+
+  assert.deepEqual(await sync(env), []);
+  assert.equal(vi.mocked(runCmd).mock.calls.length, 0);
+});
+
+test.skipIf(process.platform === 'win32')(
+  'a plugins directory behind a link defers installation',
+  async () => {
+    const { home, env } = pluginHome();
+    select(home, LIMRUN, '0.22.1');
+    const elsewhere = path.join(home, 'elsewhere');
+    fs.renameSync(path.join(home, 'plugins'), elsewhere);
+    fs.symlinkSync(elsewhere, path.join(home, 'plugins'));
+    npmInstalls();
+
+    assert.deepEqual(await sync(env), [LINE.denied]);
+    assert.equal(vi.mocked(runCmd).mock.calls.length, 0);
+  },
+);
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'an unreadable installed manifest stops the sync before npm',
+  async () => {
+    const { home, env } = pluginHome();
+    const installation = select(home, LIMRUN, '0.22.1');
+    const manifest = path.join(
+      home,
+      'plugins',
+      installation,
+      'node_modules',
+      LIMRUN,
+      'package.json',
+    );
+    fs.chmodSync(manifest, 0o000);
+    npmInstalls();
+    try {
+      assert.deepEqual(await sync(env), [LINE.denied]);
+    } finally {
+      fs.chmodSync(manifest, 0o600);
+    }
+    assert.equal(installs(), 0);
+    assert.equal(readConfig(home).plugins[LIMRUN].installation, installation);
+  },
+);
+
+test('a notice writer that throws never ends the sync', async () => {
   const { home, env } = pluginHome();
   select(home, LIMRUN, '0.22.1');
   npmInstalls();
 
-  assert.deepEqual(await sync({ ...env, npm_config_registry: 'http://registry.example.test/' }), [
-    LINE.updating,
-    LINE.failed('validation failed'),
-  ]);
-  assert.equal(vi.mocked(runCmd).mock.calls.length, 0);
+  await syncInstalledPlugins(env, CORE, () => {
+    throw new Error('stderr closed');
+  });
+
+  assert.equal(readStamp(home).state, 'synced');
 });
 
 test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
@@ -283,7 +440,7 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
       fs.chmodSync(home, 0o700);
     }
     assert.equal(readConfig(home).plugins[LIMRUN].installation, installation);
-    assert.equal(vi.mocked(runCmd).mock.calls.length, 0);
+    assert.equal(installs(), 0);
   },
 );
 
@@ -299,7 +456,7 @@ test('a crash after the commit restores the stamp without reinstalling', async (
 
   assert.equal(readConfig(home).plugins[LIMRUN].installation, committed);
   assert.equal(readStamp(home).state, 'synced');
-  assert.equal(vi.mocked(runCmd).mock.calls.length, 1);
+  assert.equal(installs(), 1);
 });
 
 test('an attempt a crashed writer left waits for its deadline', async () => {
@@ -320,7 +477,7 @@ test('an attempt a crashed writer left waits for its deadline', async () => {
   npmInstalls();
 
   assert.deepEqual(await sync(env), []);
-  assert.equal(vi.mocked(runCmd).mock.calls.length, 0);
+  assert.equal(installs(), 0);
 
   vi.setSystemTime(Date.now() + 60_000);
   assert.deepEqual(await sync(env), [LINE.updating]);
@@ -365,12 +522,12 @@ test('a matching home costs one stamp read and one config stat', async () => {
     ['config.json'],
   );
   assert.equal(directories.mock.calls.length, 0);
-  assert.equal(vi.mocked(runCmd).mock.calls.length, 0);
+  assert.equal(installs(), 0);
 
   // Positive control: a stale selection is a miss that installs.
   select(home, WEB, '0.22.1');
   assert.deepEqual(await sync(env), [LINE.updating]);
-  assert.equal(vi.mocked(runCmd).mock.calls.length, 1);
+  assert.equal(installs(), 1);
 });
 
 test('client and daemon homes sync independently', async () => {
@@ -393,5 +550,5 @@ test('source builds and homes without a config skip the sync', async () => {
   select(home, LIMRUN, '0.22.1');
   assert.deepEqual(await sync(env, '0.22.3-dev'), []);
   assert.equal(fs.existsSync(path.join(home, 'plugin-sync.json')), false);
-  assert.equal(vi.mocked(runCmd).mock.calls.length, 0);
+  assert.equal(installs(), 0);
 });

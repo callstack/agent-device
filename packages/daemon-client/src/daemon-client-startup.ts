@@ -372,6 +372,11 @@ export async function startLocalDaemon(settings: DaemonClientSettings): Promise<
   // report an unavailable endpoint on every later call. Naming a mode that cannot answer the client's
   // own transport is a configuration to fix, not a daemon to start and take away again.
   assertServerModeAnswersClientTransport(settings);
+  // Before the startup budget starts: the launched daemon itself never installs plugins.
+  if (settings.syncPlugins) {
+    const { syncPluginsBeforeLaunch } = await import('./daemon-client-plugin-sync.ts');
+    await syncPluginsBeforeLaunch(settings.host);
+  }
   const startupTimeoutMs = resolveDaemonStartupTimeoutMs(settings.host.env);
   const deadline = Date.now() + startupTimeoutMs;
   const cleanupResults: DaemonRetirementResult[] = [];

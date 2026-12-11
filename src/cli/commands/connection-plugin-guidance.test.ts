@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, test, vi } from 'vitest';
-import { pluginHome, selectPlugin, pluginSource } from '@agent-device/test-kit';
+import { markPluginsSynced, pluginHome, selectPlugin, pluginSource } from '@agent-device/test-kit';
 import { readVersion } from '@agent-device/host-kit/version';
 import { runCliCapture } from '../../__tests__/cli-capture.ts';
 import { usageForCommand } from '../parser/args.ts';
@@ -113,6 +113,8 @@ test.each([
       '@agent-device/testmu',
       'throw new Error("TestMu AI requires the @agent-device/testmu plugin.");',
     );
+    // The broken fixture stays selected: no sync replaces it from the registry.
+    markPluginsSynced(home, coreVersion);
     const result = await runCliCapture(['connect', 'testmu', '--session', 'ci', '--json'], {
       cwd: home,
       env,

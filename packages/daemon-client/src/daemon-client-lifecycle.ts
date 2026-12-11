@@ -24,6 +24,7 @@ import {
 } from '@agent-device/daemon-contracts/daemon-resolution';
 import { createHash } from 'node:crypto';
 import { INTERNAL_COMMANDS, PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
+import { commandSyncsPlugins } from '@agent-device/command-registry/registry';
 import {
   buildDaemonHttpUrl,
   DAEMON_HTTP_CHECKED_RPC_ROUTE,
@@ -72,6 +73,8 @@ export type DaemonClientSettings = {
   remoteCheckedRpc?: true;
   /** See {@link DaemonBinding}. Present on a client that is pinned to one daemon instance. */
   daemonBinding?: DaemonBinding;
+  /** The request may load plugins, so a daemon this client starts first syncs them. */
+  syncPlugins?: true;
 };
 
 /** A daemon this client is about to retire so it can start its own, in structured fields for the caller to render. */
@@ -155,6 +158,7 @@ export function resolveClientSettings(
       ? { remoteCheckedRpc: true as const }
       : {}),
     ...(daemonBinding ? { daemonBinding } : {}),
+    ...(commandSyncsPlugins(req.command, req.positionals) ? { syncPlugins: true as const } : {}),
   };
 }
 

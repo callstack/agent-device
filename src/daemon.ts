@@ -1,6 +1,9 @@
 import { asAppError } from '@agent-device/kernel/errors';
 import { daemonStartupExitCode, reportDaemonClose, startDaemonRuntime } from '@agent-device/daemon';
-import { openDaemonStartupProgress } from '@agent-device/daemon-contracts/daemon-startup-phases';
+import {
+  DAEMON_PROGRESS_CHANNEL_ENV,
+  openDaemonStartupProgress,
+} from '@agent-device/daemon-contracts/daemon-startup-phases';
 
 // The executable owns the process: signals, fatal-error handlers and the exit code. The runtime
 // only reports when it has closed, whoever closed it.
@@ -12,12 +15,16 @@ async function runDaemon(): Promise<void> {
   const host = captureHostEnvironment(process);
   const startupProgress = openDaemonStartupProgress(host.env, process);
   startupProgress.report('modules-loaded');
-  // This host's first-party plugins follow its core before the composition reads the store.
-  const [{ syncInstalledPlugins }, { readVersion }] = await Promise.all([
-    import('@agent-device/plugins/plugin-sync'),
-    import('@agent-device/host-kit/version'),
-  ]);
-  await syncInstalledPlugins(host.env, readVersion(), (text) => process.stderr.write(text));
+  // A standalone daemon syncs this host's first-party plugins before the composition reads the
+  // store. A launched one does not: its launcher synced before the spawn, and an install here would
+  // run inside the launcher's startup window.
+  if (!launchedByClient(host.env)) {
+    const [{ syncInstalledPlugins }, { readVersion }] = await Promise.all([
+      import('@agent-device/plugins/plugin-sync'),
+      import('@agent-device/host-kit/version'),
+    ]);
+    await syncInstalledPlugins(host.env, readVersion());
+  }
   const runtime = await startDaemonRuntime({
     host,
     startupProgress,
@@ -55,6 +62,12 @@ async function runDaemon(): Promise<void> {
     exitCode = 1;
   }
   process.exit(exitCode);
+}
+
+function launchedByClient(env: NodeJS.ProcessEnv): boolean {
+  return (
+    env[DAEMON_PROGRESS_CHANNEL_ENV] === '1' || env.AGENT_DEVICE_HOSTED_ATTACHMENT !== undefined
+  );
 }
 
 runDaemon().catch((error) => {

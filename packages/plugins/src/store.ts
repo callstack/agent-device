@@ -7,11 +7,18 @@ import { isRecord } from '@agent-device/kernel/record';
 import { canonicalJson } from '@agent-device/kernel/collections';
 import { AppError, normalizeError, type ReasonTable } from '@agent-device/kernel/errors';
 import { runCmd } from '@agent-device/host-kit/command';
-import { acquireProcessLock, publishFileSync, withProcessLock } from '@agent-device/host-kit/file';
+import {
+  PROCESS_LOCK_REASONS,
+  acquireProcessLock,
+  admitPrivateRoot,
+  publishFileSync,
+  withProcessLock,
+} from '@agent-device/host-kit/file';
 import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 import type { PluginCandidate } from './registry.ts';
 import type { PluggedClaim } from './validate.ts';
+import type { PluginSyncFailure } from './plugin-sync.ts';
 
 /** The `error.details.reason` values the plugin store publishes for its own selection and artifact refusals. */
 const PLUGIN_STORE_REASONS = {
@@ -29,6 +36,14 @@ const PLUGIN_STORE_REASONS = {
   versionUnresolved: { reason: 'plugin_version_unresolved' },
   // npm could not resolve the matched release or one of its dependencies.
   versionResolutionFailed: { reason: 'plugin_version_resolution_failed' },
+  // The plugin home or its plugins directory is a link, open to other users, or owned by another user.
+  homeNotPrivate: { reason: 'plugin_home_not_private' },
+  // npm is configured with a registry that does not use https.
+  insecureRegistry: { reason: 'plugin_registry_insecure' },
+  // The install lockfile names a source outside the configured registries or without a SHA-512 integrity.
+  sourceUnverified: { reason: 'plugin_source_unverified' },
+  // The plugin configuration changed while the installation ran.
+  configChanged: { reason: 'plugin_config_changed' },
 } as const satisfies ReasonTable<'plugins'>;
 export type PluginSelection = {
   installation: string;
@@ -340,29 +355,141 @@ function parsePluginRequest(action: PluginAction, input: string) {
   return { name: match[1], version: match[2] };
 }
 
+/**
+ * Runs one npm install into a fresh stage under the store's install policy: a trimmed environment,
+ * no lifecycle scripts, log or timing files, certificate checks, https registries only, and a
+ * lockfile whose every source is a configured registry origin with a SHA-512 integrity.
+ */
 async function installInProject(
   project: string,
   env: NodeJS.ProcessEnv,
-  options: { artifact?: string; reportJson?: boolean; strictSsl?: boolean } = {},
+  options: { artifact?: string; reportJson?: boolean } = {},
 ) {
+  const installEnv = registryInstallEnv(env);
+  const npmPolicy = ['--global=false', '--prefix', project, '--logs-max=0', '--timing=false'];
+  const origins = await readRegistryOrigins(project, installEnv, npmPolicy);
   await runCmd(
     'npm',
     [
       'install',
+      ...npmPolicy,
       '--ignore-scripts',
       '--no-audit',
       '--no-fund',
-      '--global=false',
-      '--prefix',
-      project,
       '--workspaces=false',
       '--package-lock=true',
-      ...(options.strictSsl ? ['--strict-ssl=true'] : []),
+      '--strict-ssl=true',
       ...(options.reportJson ? ['--json'] : []),
       ...(options.artifact ? ['--', options.artifact] : []),
     ],
-    { cwd: project, env, timeoutMs: 120_000 },
+    { cwd: project, env: installEnv, timeoutMs: 120_000 },
   );
+  assertLockfileSources(project, origins, options.artifact);
+}
+
+// npm reads these to reach the registry; cloud credentials and other agent-device settings stay out.
+const INSTALL_ENV_NAMES = new Set([
+  'PATH',
+  'PATHEXT',
+  'HOME',
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'SYSTEMROOT',
+  'COMSPEC',
+  'TMPDIR',
+  'TMP',
+  'TEMP',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'NO_PROXY',
+  'NODE_EXTRA_CA_CERTS',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+]);
+
+function registryInstallEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const scoped: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(env)) {
+    const name = key.toUpperCase();
+    if (value !== undefined && (INSTALL_ENV_NAMES.has(name) || name.startsWith('NPM_CONFIG_')))
+      scoped[key] = value;
+  }
+  return scoped;
+}
+
+/** The origins of every registry npm would use, default and scoped, read from its effective config. */
+async function readRegistryOrigins(
+  project: string,
+  env: NodeJS.ProcessEnv,
+  npmPolicy: readonly string[],
+): Promise<Set<string>> {
+  const { stdout } = await runCmd('npm', ['config', 'list', '--json', ...npmPolicy], {
+    cwd: project,
+    env,
+    timeoutMs: 30_000,
+  });
+  const config: unknown = JSON.parse(stdout);
+  const registries = isRecord(config)
+    ? Object.entries(config).filter(([key]) => key === 'registry' || key.endsWith(':registry'))
+    : [];
+  const origins = new Set<string>();
+  for (const [, registry] of registries) {
+    const url =
+      typeof registry === 'string' && URL.canParse(registry) ? new URL(registry) : undefined;
+    if (url?.protocol !== 'https:')
+      throw new AppError(
+        'INVALID_ARGS',
+        'npm is configured with a registry that does not use https',
+        {
+          reason: PLUGIN_STORE_REASONS.insecureRegistry.reason,
+          hint: 'Configure npm with https registries, then retry.',
+        },
+      );
+    origins.add(url.origin);
+  }
+  if (origins.size === 0)
+    throw new AppError('INVALID_ARGS', 'npm reported no registry', {
+      reason: PLUGIN_STORE_REASONS.insecureRegistry.reason,
+    });
+  return origins;
+}
+
+const SHA512_SRI = /^sha512-[A-Za-z0-9+/]{86}==$/;
+
+/**
+ * Every package the install recorded came from a configured registry origin with a SHA-512
+ * integrity. A bundled package travels inside its verified parent, and a local artifact is the
+ * caller's own file.
+ */
+function assertLockfileSources(project: string, origins: Set<string>, artifact?: string): void {
+  const lock: unknown = JSON.parse(
+    fs.readFileSync(path.join(project, 'package-lock.json'), 'utf8'),
+  );
+  const packages = isRecord(lock) && isRecord(lock.packages) ? lock.packages : {};
+  const local = artifact === undefined ? undefined : `file:${path.relative(project, artifact)}`;
+  for (const [key, entry] of Object.entries(packages)) {
+    if (key === '' || (isRecord(entry) && entry.inBundle === true)) continue;
+    if (isRecord(entry) && local !== undefined && entry.resolved === local) continue;
+    const resolved =
+      isRecord(entry) && typeof entry.resolved === 'string' && URL.canParse(entry.resolved)
+        ? new URL(entry.resolved)
+        : undefined;
+    const integrity = isRecord(entry) && typeof entry.integrity === 'string' ? entry.integrity : '';
+    if (
+      resolved?.protocol !== 'https:' ||
+      !origins.has(resolved.origin) ||
+      !integrity.split(/\s+/).some((token) => SHA512_SRI.test(token))
+    )
+      throw new AppError(
+        'INVALID_ARGS',
+        'The plugin install recorded an unverified package source',
+        {
+          reason: PLUGIN_STORE_REASONS.sourceUnverified.reason,
+          package: key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length),
+        },
+      );
+  }
 }
 
 type PluginStage = { home: string; installation: string; project: string };
@@ -390,8 +517,7 @@ async function transactSelection<T>(
   options: TransactionOptions = {},
 ): Promise<T> {
   const configPath = resolveUserConfigPath(env);
-  fs.mkdirSync(path.dirname(configPath), { recursive: true, mode: 0o700 });
-  const home = fs.realpathSync(path.dirname(configPath));
+  const home = admitPluginHome(path.dirname(configPath));
   return withProcessLock({
     acquire: () =>
       acquireProcessLock({
@@ -404,6 +530,7 @@ async function transactSelection<T>(
       let stage: PluginStage | undefined;
       let result: T;
       try {
+        const identity = readConfigIdentity(configPath);
         const config = readPluginConfig(env);
         const selections = { ...config.plugins };
         const unchanged = canonicalJson(selections);
@@ -415,6 +542,16 @@ async function transactSelection<T>(
           result = await mutation.apply(selections);
         }
         if (canonicalJson(selections) !== unchanged) {
+          // A hand edit made while npm ran is kept: the unpublished stage is discarded instead.
+          if (readConfigIdentity(configPath) !== identity)
+            throw new AppError(
+              'COMMAND_FAILED',
+              'The plugin configuration changed during installation',
+              {
+                reason: PLUGIN_STORE_REASONS.configChanged.reason,
+                hint: 'Retry the plugin command.',
+              },
+            );
           publishFileSync({
             destination: configPath,
             contents: `${JSON.stringify({ ...config, plugins: selections }, null, 2)}\n`,
@@ -431,6 +568,55 @@ async function transactSelection<T>(
       return result;
     },
   });
+}
+
+function readConfigIdentity(configPath: string): string | undefined {
+  const stat = fs.statSync(configPath, { bigint: true, throwIfNoEntry: false });
+  return stat && `${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeNs}`;
+}
+
+/**
+ * Admits the plugin home, and its `plugins` directory when present, as private directories this
+ * user owns before the store changes. On Windows only the home is created.
+ */
+function admitPluginHome(directory: string): string {
+  const root = path.resolve(directory);
+  if (process.platform === 'win32') {
+    fs.mkdirSync(root, { recursive: true });
+    return fs.realpathSync(root);
+  }
+  const admission = admitPrivateRoot({
+    rootPath: root,
+    mode: 'establish',
+    managedDirs: ['plugins'],
+  });
+  if (admission.status === 'refused') throw homeNotPrivate(admission.component);
+  return fs.realpathSync(root);
+}
+
+function homeNotPrivate(component: string): AppError {
+  return new AppError('INVALID_ARGS', 'The plugin home must be a private directory you own', {
+    reason: PLUGIN_STORE_REASONS.homeNotPrivate.reason,
+    component,
+    hint: `Make ${component} a directory owned by you that other users cannot write, then retry.`,
+  });
+}
+
+/**
+ * Creates the stage's project directory itself, never one that exists or sits behind a link. The
+ * `plugins` directory is created on first use and must be a real directory this user owns.
+ */
+function createStageProject(project: string): void {
+  const plugins = path.dirname(project);
+  try {
+    fs.mkdirSync(plugins, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  }
+  const stat = fs.lstatSync(plugins);
+  if (!stat.isDirectory() || (process.getuid !== undefined && stat.uid !== process.getuid()))
+    throw homeNotPrivate(plugins);
+  fs.mkdirSync(project, { mode: 0o700 });
 }
 
 function discardStage(stage: PluginStage, error: unknown): unknown {
@@ -459,7 +645,7 @@ async function stagePlugin(
   expectedVersion?: string,
   coreVersion = '0.0.0',
 ) {
-  fs.mkdirSync(stage.project, { recursive: true, mode: 0o700 });
+  createStageProject(stage.project);
   fs.writeFileSync(
     path.join(stage.project, 'package.json'),
     JSON.stringify({
@@ -658,7 +844,7 @@ export async function addPluginArtifact(
   return transactSelection(host.env, {
     kind: 'install',
     apply: async (selections, { home, installation, project }) => {
-      fs.mkdirSync(project, { recursive: true, mode: 0o700 });
+      createStageProject(project);
       const artifact = path.join(project, 'artifact.tgz');
       fs.writeFileSync(artifact, bytes, { mode: 0o600, flag: 'wx' });
       fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ private: true }));
@@ -714,14 +900,7 @@ function assertInside(root: string, entry: string, message: string): string {
   return actual;
 }
 
-/** The bounded cause of a failed core-release sync. It never carries npm output. */
-export type PluginSyncFailure =
-  | 'offline'
-  | 'release unavailable'
-  | 'validation failed'
-  | 'install failed';
-
-export class PluginSyncError extends Error {
+class PluginSyncError extends Error {
   readonly failure: PluginSyncFailure;
 
   constructor(failure: PluginSyncFailure, cause?: unknown) {
@@ -737,8 +916,25 @@ export type PluginSyncHooks = {
   /** Runs once before npm starts. A throw defers the installation. */
   beforeStaging: () => void;
   /** Records the outcome under the lock, after the commit or after the stage was discarded. */
-  settle: (failure: { error: unknown } | undefined) => void;
+  settle: (outcome: { failure: PluginSyncOutcome } | undefined) => void;
 };
+
+/** Why a sync did not commit: a bounded failure, or a reason it stepped aside. */
+export type PluginSyncOutcome = PluginSyncFailure | 'busy' | 'denied' | 'superseded';
+
+const DENIED_CODES: ReadonlySet<unknown> = new Set(['EACCES', 'EPERM', 'EROFS']);
+
+export function classifySyncError(error: unknown): PluginSyncOutcome {
+  if (error instanceof PluginSyncError) return error.failure;
+  const reason = error instanceof AppError ? error.details?.reason : undefined;
+  if (reason === PROCESS_LOCK_REASONS.timeout.reason) return 'busy';
+  if (reason === PLUGIN_STORE_REASONS.configChanged.reason) return 'superseded';
+  if (reason === PLUGIN_STORE_REASONS.homeNotPrivate.reason) return 'denied';
+  for (let cause: unknown = error; cause instanceof Error; cause = cause.cause) {
+    if (DENIED_CODES.has((cause as NodeJS.ErrnoException).code)) return 'denied';
+  }
+  return 'install failed';
+}
 
 /**
  * Moves each bare first-party registry selection to `version`, the release of the running core.
@@ -766,8 +962,7 @@ export async function syncFirstPartyPlugins(
         const stale: string[] = [];
         for (const [name, selection] of Object.entries(selections)) {
           if (!firstParty.has(name) || !isBareRegistrySelection(name, selection)) continue;
-          const installed = await readSelectionVersion(stage.home, name, selection);
-          if (installed.version !== version) stale.push(name);
+          if (readInstalledVersion(stage.home, name, selection) !== version) stale.push(name);
         }
         if (stale.length === 0) return;
         hooks.beforeStaging();
@@ -781,7 +976,8 @@ export async function syncFirstPartyPlugins(
     {
       lockTimeoutMs: hooks.lockTimeoutMs,
       settle: (failure) => {
-        if (!settledElsewhere) hooks.settle(failure);
+        if (!settledElsewhere)
+          hooks.settle(failure && { failure: classifySyncError(failure.error) });
       },
     },
   );
@@ -796,14 +992,39 @@ function isBareRegistrySelection(name: string, selection: PluginSelection): bool
   return selection.version === undefined && selection.artifact === undefined;
 }
 
+/**
+ * The version an installation records. A missing or damaged manifest reads as no version, so the
+ * sync replaces it; any other failure, such as a denied read, stops the sync.
+ */
+function readInstalledVersion(
+  home: string,
+  name: string,
+  selection: PluginSelection,
+): string | undefined {
+  try {
+    const manifest: unknown = JSON.parse(
+      fs.readFileSync(
+        path.join(installationDirectory(home, name, selection.installation), 'package.json'),
+        'utf8',
+      ),
+    );
+    return isRecord(manifest) && typeof manifest.version === 'string'
+      ? manifest.version
+      : undefined;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (error instanceof SyntaxError || code === 'ENOENT' || code === 'ENOTDIR') return undefined;
+    throw error;
+  }
+}
+
 async function stageCoreRelease(
   stage: PluginStage,
   names: readonly string[],
   version: string,
   env: NodeJS.ProcessEnv,
 ): Promise<void> {
-  const installEnv = registryInstallEnv(env);
-  fs.mkdirSync(stage.project, { recursive: true, mode: 0o700 });
+  createStageProject(stage.project);
   fs.writeFileSync(
     path.join(stage.project, 'package.json'),
     JSON.stringify({
@@ -812,12 +1033,11 @@ async function stageCoreRelease(
     }),
   );
   try {
-    await installInProject(stage.project, installEnv, { reportJson: true, strictSsl: true });
+    await installInProject(stage.project, env, { reportJson: true });
   } catch (error) {
     throw new PluginSyncError(npmSyncFailure(error), error);
   }
   try {
-    assertLockfileSources(stage.project, names, version);
     for (const name of names) {
       const directory = installationDirectory(stage.home, name, stage.installation);
       assertInside(stage.project, directory, `Plugin package escaped its installation: ${name}`);
@@ -833,66 +1053,6 @@ async function stageCoreRelease(
   }
 }
 
-// npm reads these to reach the registry; cloud credentials and other agent-device settings stay out.
-const INSTALL_ENV_NAMES = new Set([
-  'PATH',
-  'PATHEXT',
-  'HOME',
-  'USERPROFILE',
-  'APPDATA',
-  'LOCALAPPDATA',
-  'SYSTEMROOT',
-  'COMSPEC',
-  'TMPDIR',
-  'TMP',
-  'TEMP',
-  'HTTP_PROXY',
-  'HTTPS_PROXY',
-  'NO_PROXY',
-  'NODE_EXTRA_CA_CERTS',
-  'SSL_CERT_FILE',
-  'SSL_CERT_DIR',
-]);
-
-function registryInstallEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const scoped: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(env)) {
-    const name = key.toUpperCase();
-    if (value !== undefined && (INSTALL_ENV_NAMES.has(name) || name.startsWith('NPM_CONFIG_')))
-      scoped[key] = value;
-  }
-  const registry = Object.entries(scoped).find(
-    ([key]) => key.toUpperCase() === 'NPM_CONFIG_REGISTRY',
-  );
-  if (registry && !registry[1]!.startsWith('https://'))
-    throw new PluginSyncError('validation failed');
-  return scoped;
-}
-
-/** Every package the stage installed came from an https registry with a sha512 integrity. */
-function assertLockfileSources(project: string, names: readonly string[], version: string): void {
-  const lock: unknown = JSON.parse(
-    fs.readFileSync(path.join(project, 'package-lock.json'), 'utf8'),
-  );
-  const packages = isRecord(lock) && isRecord(lock.packages) ? lock.packages : {};
-  for (const name of names) {
-    const entry = packages[`node_modules/${name}`];
-    if (!isRecord(entry) || entry.version !== version)
-      throw new AppError('INVALID_ARGS', `The plugin lockfile does not record ${name}@${version}`);
-  }
-  for (const [key, entry] of Object.entries(packages)) {
-    if (key === '' || (isRecord(entry) && entry.inBundle === true)) continue;
-    if (
-      !isRecord(entry) ||
-      typeof entry.resolved !== 'string' ||
-      !entry.resolved.startsWith('https://') ||
-      typeof entry.integrity !== 'string' ||
-      !entry.integrity.startsWith('sha512-')
-    )
-      throw new AppError('INVALID_ARGS', 'The plugin lockfile records an unverified source');
-  }
-}
-
 const OFFLINE_NPM_CODES = new Set([
   'EAI_AGAIN',
   'ECONNREFUSED',
@@ -905,8 +1065,14 @@ const OFFLINE_NPM_CODES = new Set([
   'ETIMEDOUT',
 ]);
 
+const POLICY_REFUSALS: ReadonlySet<unknown> = new Set([
+  PLUGIN_STORE_REASONS.insecureRegistry.reason,
+  PLUGIN_STORE_REASONS.sourceUnverified.reason,
+]);
+
 function npmSyncFailure(error: unknown): PluginSyncFailure {
   const details = normalizeError(error).details;
+  if (POLICY_REFUSALS.has(details?.reason)) return 'validation failed';
   const code = (readNpmError(details?.stdout) ?? readNpmError(details?.stderr))?.code;
   if (code === 'ETARGET' || code === 'E404') return 'release unavailable';
   return code !== undefined && OFFLINE_NPM_CODES.has(code) ? 'offline' : 'install failed';

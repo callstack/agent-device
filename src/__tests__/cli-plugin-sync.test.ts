@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { runCmd } from '@agent-device/host-kit/command';
-import { pluginHome, selectPlugin, pluginSource } from '@agent-device/test-kit';
+import { pluginHome, pluginSource, selectPlugin, withRegistryNpm } from '@agent-device/test-kit';
 import { runCliCapture } from './cli-capture.ts';
 
 const CORE = '0.22.2';
@@ -49,36 +49,28 @@ function olderLimrunHome() {
   const directory = selectPlugin(home, LIMRUN, pluginSource('limrun'));
   const npm = vi.mocked(runCmd);
   const actual = npm.getMockImplementation()!;
-  npm.mockImplementation(async (command, argv, options) => {
-    if (command !== 'npm') return await actual(command, argv, options);
-    const project = options!.cwd!;
-    const target = path.join(project, 'node_modules', LIMRUN);
+  const registryNpm = withRegistryNpm(async (_command, _argv, options) => {
+    const target = path.join(options!.cwd!, 'node_modules', LIMRUN);
     fs.cpSync(directory, target, { recursive: true });
     const manifest = JSON.parse(fs.readFileSync(path.join(target, 'package.json'), 'utf8'));
     fs.writeFileSync(
       path.join(target, 'package.json'),
       JSON.stringify({ ...manifest, version: CORE }),
     );
-    fs.writeFileSync(
-      path.join(project, 'package-lock.json'),
-      JSON.stringify({
-        packages: {
-          '': {},
-          [`node_modules/${LIMRUN}`]: {
-            version: CORE,
-            resolved: `https://registry.npmjs.org/${LIMRUN}/-/limrun-${CORE}.tgz`,
-            integrity: `sha512-${'c'.repeat(86)}==`,
-          },
-        },
-      }),
-    );
     return { stdout: '{}', stderr: '', exitCode: 0 };
   });
+  npm.mockImplementation(async (command, argv, options) =>
+    command === 'npm'
+      ? await registryNpm(command, argv, options)
+      : await actual(command, argv, options),
+  );
   return { home, env, previous: readLimrunInstallation(home) };
 }
 
 function npmCalls(): number {
-  return vi.mocked(runCmd).mock.calls.filter(([command]) => command === 'npm').length;
+  return vi
+    .mocked(runCmd)
+    .mock.calls.filter(([command, argv]) => command === 'npm' && argv[0] === 'install').length;
 }
 
 test('a device command syncs first and keeps its JSON stdout clean', async () => {
@@ -114,6 +106,9 @@ test.each([
   [['connect', 'cloud', 'list', '--json']],
   [['close', '--json']],
   [['daemon', 'stop', '--json']],
+  [['disconnect', '--json']],
+  [['auth', 'status', '--json']],
+  [['snapshto', '--json']],
 ])('%j skips the sync', async (argv) => {
   const { home, env, previous } = olderLimrunHome();
 

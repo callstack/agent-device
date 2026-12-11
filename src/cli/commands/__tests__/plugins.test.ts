@@ -7,7 +7,13 @@ import { afterEach, test, vi } from 'vitest';
 import { runCli } from '../../../cli.ts';
 import * as pluginStore from '@agent-device/plugins/store';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
-import { pluginHome, selectPlugin, pluginSource, beginStdoutCapture } from '@agent-device/test-kit';
+import {
+  beginStdoutCapture,
+  pluginHome,
+  pluginSource,
+  selectPlugin,
+  withRegistryNpm,
+} from '@agent-device/test-kit';
 import { parseArgs, parseRawArgs, usageForCommand } from '../../parser/args.ts';
 
 vi.mock('../../../provider-device-runtimes.ts', () => {
@@ -399,26 +405,28 @@ test.each([
 test('plugins add installs a scoped pinned registry selector through the store', async () => {
   const { home, env } = pluginHome();
   const host = { cwd: home, env: { ...env, AGENT_DEVICE_NO_UPDATE_NOTIFIER: '1' } };
-  const npm = vi.spyOn(command, 'runCmd').mockImplementation(async (_program, _args, options) => {
-    const project = options!.cwd!;
-    const manifest = JSON.parse(fs.readFileSync(path.join(project, 'package.json'), 'utf8'));
-    assert.deepEqual(manifest.dependencies, { '@example/provider': '1.2.3' });
-    const directory = path.join(project, 'node_modules', '@example/provider');
-    fs.mkdirSync(directory, { recursive: true });
-    fs.writeFileSync(
-      path.join(directory, 'package.json'),
-      JSON.stringify({
-        name: '@example/provider',
-        version: '1.2.3',
-        type: 'module',
-        engines: { node: '>=22.12' },
-        'agent-device': { apiVersion: 3, provider: 'example' },
-        exports: { './agent-device': './plugin.mjs' },
-      }),
-    );
-    fs.writeFileSync(path.join(directory, 'plugin.mjs'), pluginSource('example'));
-    return { stdout: '', stderr: '', exitCode: 0 };
-  });
+  const npm = vi.spyOn(command, 'runCmd').mockImplementation(
+    withRegistryNpm(async (_program, _args, options) => {
+      const project = options!.cwd!;
+      const manifest = JSON.parse(fs.readFileSync(path.join(project, 'package.json'), 'utf8'));
+      assert.deepEqual(manifest.dependencies, { '@example/provider': '1.2.3' });
+      const directory = path.join(project, 'node_modules', '@example/provider');
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(
+        path.join(directory, 'package.json'),
+        JSON.stringify({
+          name: '@example/provider',
+          version: '1.2.3',
+          type: 'module',
+          engines: { node: '>=22.12' },
+          'agent-device': { apiVersion: 3, provider: 'example' },
+          exports: { './agent-device': './plugin.mjs' },
+        }),
+      );
+      fs.writeFileSync(path.join(directory, 'plugin.mjs'), pluginSource('example'));
+      return { stdout: '', stderr: '', exitCode: 0 };
+    }),
+  );
   const capture = beginStdoutCapture();
   try {
     await runCli(
@@ -426,7 +434,7 @@ test('plugins add installs a scoped pinned registry selector through the store',
       { sendToDaemon: vi.fn() },
       host,
     );
-    assert.equal(npm.mock.calls.length, 1);
+    assert.equal(npm.mock.calls.filter(([, args]) => args[0] === 'install').length, 1);
     const { data } = JSON.parse(capture.read());
     assert.equal(data.plugins[0].name, '@example/provider');
     assert.equal(data.plugins[0].version, '1.2.3');

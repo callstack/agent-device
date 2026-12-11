@@ -29,31 +29,31 @@ Use a full npm package name. For a first-party plugin, a bare name installs the 
 
 ### Plugins follow CLI upgrades
 
-After you upgrade or downgrade agent-device, the first command that uses plugins moves each first-party plugin you added by its bare name to the new CLI version. A daemon does the same on its own host when it starts. The update writes one line to stderr, so `--json` output stays unchanged:
+After you upgrade or downgrade agent-device, the first eligible command moves each first-party plugin you added by its bare name to the new CLI version. The update runs before agent-device starts a local daemon, and a daemon you start yourself runs it on its own host. It writes to stderr only, so `--json` output stays unchanged:
 
 ```text
 Updating installed first-party plugins for agent-device 0.22.2.
 ```
 
-The update never changes a plugin you pinned with `@version` or `@tag`, a local `.tgz`, or a third-party plugin, and it never adds a plugin you have not installed. Help, `--version`, `connect cloud list`, `plugins`, `close`, `disconnect` and `daemon` commands skip it.
+The update never changes a plugin you pinned with `@version` or `@tag`, a local `.tgz`, or a third-party plugin, and it never adds a plugin you have not installed. Help, `--version`, unknown commands, `connect cloud list`, `auth`, `plugins`, `close`, `disconnect` and `daemon` keep the installed plugins.
 
-The update never stops your command. When it can't finish, your command continues with the installed plugins and stderr shows one of these lines:
+The update never stops your command. When it can't finish, your command continues with the installed plugins and stderr shows one of these lines, after the update line when the install had started:
 
 | Line | What to do |
 | --- | --- |
 | `Plugin update in progress. Continuing with the installed plugins.` | Another agent-device command is installing plugins. No action is needed; a later command uses the updated plugins. |
 | `Plugin update failed (offline). Retrying on first use after five minutes.` | Check your network or npm registry. The reason can also be `release unavailable`, `validation failed` or `install failed`. The previous plugins stay selected. Run `plugins update <package>` to retry now. |
-| `Cannot access the plugin home for synchronization. Check its permissions.` | Make `AGENT_DEVICE_HOME` readable and writable by your user. |
+| `Cannot access the plugin home for synchronization. Check its permissions.` | Make `AGENT_DEVICE_HOME` and its `plugins` directory real directories that you own and other users cannot write. |
 
 A daemon that is already running keeps the plugins it started with. A command that needs a changed plugin returns `daemon-plugin-set-stale`; finish your sessions, restart the daemon on its host, then retry the command.
-
-The update installs from your npm registry over HTTPS with certificate checks and lifecycle scripts disabled. It refuses a registry configured with `http://`.
 
 For a source build, pass an explicit selector such as `@nightly-0.22` or install a local `.tgz`. CLIs using the same `AGENT_DEVICE_HOME` share one selection per plugin. Use separate homes and state directories to keep different versions installed side by side.
 
 Each installation lives in an npm project with a lockfile under `AGENT_DEVICE_HOME` (default `~/.agent-device`), and that directory's `config.json` records the selection. Plugin commands leave other settings in `config.json` unchanged. Project config and `--config` cannot select plugins. This home is independent of `--state-dir` and `AGENT_DEVICE_STATE_DIR`.
 
 Install only packages you trust: plugin factories run with the daemon's host permissions and environment. Installs skip lifecycle scripts, so packages must contain ready-to-run JavaScript and assets.
+
+Every install, including the automatic update, uses the registries from your npm configuration over HTTPS with certificate checks, and writes no npm log files. It refuses an `http://` registry, and a package whose download came from another origin or has no SHA-512 integrity. npm receives only `PATH`, `HOME`, temporary-directory, proxy and certificate variables, and `npm_config_*` variables. Set registry tokens in `.npmrc` or as `npm_config_*` variables. Other environment variables, such as one that `.npmrc` references, are not passed.
 
 A failed install keeps the previous selection. A running daemon keeps the plugin set and files it started with, including removed installations. To apply changes, close sessions and run `agent-device daemon stop` with the matching `--state-dir`; the next device command uses the new set. Use separate state directories for different plugin homes.
 

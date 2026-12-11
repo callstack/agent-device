@@ -446,6 +446,8 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
   {
     name: 'close',
     deviceClaimPolicy: 'release-session',
+    // Teardown runs on the committed plugin selection.
+    pluginSync: false,
     ...(ownerFilesEnabled
       ? { ownerFiles: ['packages/command-surface/src/management/app.ts'] as const }
       : {}),
