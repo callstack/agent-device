@@ -13,6 +13,7 @@ import {
 } from './host.ts';
 import {
   resolveRunnerBuildDestinationFamily,
+  resolveRunnerDestination,
   resolveRunnerDerivedBaseName,
   resolveRunnerDerivedOverride,
   resolveRunnerPlatformName,
@@ -73,6 +74,7 @@ export type RunnerXctestrunCacheMetadata = RunnerToolchainFingerprint & {
   deviceKind: DeviceInfo['kind'];
   target: NonNullable<DeviceInfo['target']>;
   buildDestinationFamily: string;
+  deviceRegistrationDestination?: string;
   runnerBundleBuildSettings: string[];
   runnerSigningBuildSettings: string[];
   runnerPerformanceBuildSettings: string[];
@@ -151,6 +153,15 @@ export function resolveExpectedRunnerCacheMetadata(
 ): RunnerXctestrunCacheMetadata {
   const platformName = resolveRunnerPlatformName(device);
   const { env } = hostEnvironment();
+  const runnerSigningBuildSettings = resolveRunnerSigningBuildSettings(
+    env,
+    device.kind === 'device',
+    device,
+  );
+  const registerDevice =
+    env.AGENT_DEVICE_IOS_ALLOW_DEVICE_REGISTRATION === '1' &&
+    platformName === 'iOS' &&
+    runnerSigningBuildSettings.includes('CODE_SIGN_STYLE=Automatic');
   return {
     schemaVersion: RUNNER_CACHE_SCHEMA_VERSION,
     packageVersion: readVersion(projectRoot),
@@ -163,12 +174,9 @@ export function resolveExpectedRunnerCacheMetadata(
     deviceKind: device.kind,
     target: device.target ?? 'mobile',
     buildDestinationFamily: resolveRunnerBuildDestinationFamily(device),
+    ...(registerDevice && { deviceRegistrationDestination: resolveRunnerDestination(device) }),
     runnerBundleBuildSettings: resolveRunnerBundleBuildSettings(env),
-    runnerSigningBuildSettings: resolveRunnerSigningBuildSettings(
-      env,
-      device.kind === 'device',
-      device,
-    ),
+    runnerSigningBuildSettings,
     runnerPerformanceBuildSettings: resolveRunnerPerformanceBuildSettings(),
     runnerArchBuildSettings: resolveRunnerArchBuildSettings(env),
     runnerSandboxBuildArgs: resolveRunnerSandboxBuildArgs(env),
