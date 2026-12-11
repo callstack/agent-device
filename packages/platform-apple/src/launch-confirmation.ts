@@ -52,6 +52,9 @@ export const URL_OWNER_LOOKUP_TIMEOUT_MS = 10_000;
  */
 const NEXT_PRESS_COST_MS = 2 * (RUNNER_READY_PREFLIGHT_TIMEOUT_MS + DEFAULT_ALERT_TIMEOUT_MS);
 
+/** The recognized confirmation an accept stays bound to: its title and its open button's label. */
+export type LaunchConfirmationIdentity = Readonly<{ title: string; openLabel: string }>;
+
 /** A custom-scheme launch URL SpringBoard may hold for the session app it was checked for. */
 export type LaunchConfirmationTarget = Readonly<{ url: string; appBundleId: string }>;
 
@@ -67,7 +70,11 @@ export type LaunchConfirmationPort = Readonly<{
   awaitAlert(): Promise<Record<string, unknown> | undefined>;
   /** One presence read after an attempted accept. */
   readAlert(): Promise<Record<string, unknown> | undefined>;
-  acceptAlert(): Promise<unknown>;
+  /**
+   * Presses the confirmation's open button. With the identity the runner recognized, the press is
+   * bound to that confirmation and its open label; without it, English labels rank.
+   */
+  acceptAlert(confirmation: LaunchConfirmationIdentity | undefined): Promise<unknown>;
   /** The installed app that owns the launch URL's scheme, when exactly one does. */
   resolveUrlOwner(): Promise<string | undefined>;
 }>;
@@ -127,8 +134,9 @@ async function acceptConfirmation(
   port: LaunchConfirmationPort,
   original: Record<string, unknown>,
 ): Promise<LaunchConfirmationAttempt> {
+  const identity = readIdentity(original);
   for (;;) {
-    const failure = await port.acceptAlert().then(
+    const failure = await port.acceptAlert(identity).then(
       () => undefined,
       (error: unknown) => ({ error }),
     );
@@ -195,6 +203,19 @@ function isLaunchConfirmation(alert: Record<string, unknown>): boolean {
   return alert['launchConfirmationPrompt'] === true;
 }
 
+/**
+ * The confirmation's title and open label in the device's language. The accept presses the open
+ * button by name, because an unlabeled accept ranks English labels only, and only while the alert is
+ * still this confirmation, so a prompt that replaced it is never answered.
+ */
+function readIdentity(alert: Record<string, unknown>): LaunchConfirmationIdentity | undefined {
+  const openLabel = alert['launchConfirmationOpenLabel'];
+  const title = alert['message'];
+  if (typeof openLabel !== 'string' || openLabel.trim().length === 0) return undefined;
+  if (typeof title !== 'string') return undefined;
+  return { title, openLabel };
+}
+
 /** A failed step leaves the open unanswered; the failure is reported, not thrown. */
 function unreadable(step: LaunchConfirmationStep): (error: unknown) => LaunchConfirmationAttempt {
   return (error) => {
@@ -255,7 +276,16 @@ export function createLaunchConfirmationPort(
         awaitAlert({ ...target, timeoutMs: LAUNCH_CONFIRMATION_PRESENTATION_TIMEOUT_MS }),
       ),
     readAlert: async () => await alertIfPresent(readAlert(target)),
-    acceptAlert: async () => await acceptAlert(target),
+    acceptAlert: async (confirmation) =>
+      await acceptAlert(
+        confirmation === undefined
+          ? target
+          : {
+              ...target,
+              label: confirmation.openLabel,
+              launchConfirmationTitle: confirmation.title,
+            },
+      ),
     resolveUrlOwner: async () =>
       await resolveIosSimulatorDeepLinkBundleId(device, url, {
         timeoutMs: URL_OWNER_LOOKUP_TIMEOUT_MS,

@@ -56,3 +56,11 @@ test('a command that does not declare postGestureStabilization ignores it', () =
 
   assert.deepEqual(flags, {});
 });
+
+test('structured alert input carries its button label into the request flags', () => {
+  const metadata = findCommandMetadata('alert');
+  assert.ok(metadata);
+  const options = { action: 'accept', label: 'Don’t Allow' } as InternalRequestOptions;
+
+  assert.equal(readMetadataCommandFlags(metadata, options).label, 'Don’t Allow');
+});

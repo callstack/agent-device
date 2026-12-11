@@ -109,6 +109,7 @@ export async function handleAlertCommand(
   let session = ref ? sessionStore.requireCurrent(ref) : undefined;
   const action = readAlertAction(req.positionals?.[0]);
   const timeoutMs = alertTimeoutMs(action, req.positionals?.[1]);
+  const label = alertLabel(action, req.flags?.label);
   const bound = await resolveBoundAlertRuntime({
     requestScope: createPlatformRequestScope(req),
     device,
@@ -135,6 +136,7 @@ export async function handleAlertCommand(
   const data = await bound.execute({
     timeoutMs,
     ...alertTarget(session),
+    ...(label === undefined ? {} : { label }),
     execution: runtimeExecutionFromContext(context),
   });
   recordSessionAction(sessionStore, ref, req, req.command, data);
@@ -170,6 +172,18 @@ function readAlertAction(raw: string | undefined): AlertAction {
     );
   }
   return known;
+}
+
+/** `--label` names the button an acting leg activates, so `get` and `wait` refuse it. */
+function alertLabel(action: AlertAction, label: string | undefined): string | undefined {
+  if (label === undefined) return undefined;
+  if (action !== 'accept' && action !== 'dismiss') {
+    throw new AppError('INVALID_ARGS', 'alert --label applies only to accept and dismiss.');
+  }
+  if (label.trim().length === 0) {
+    throw new AppError('INVALID_ARGS', 'alert --label needs the exact text of an alert button.');
+  }
+  return label;
 }
 
 /**

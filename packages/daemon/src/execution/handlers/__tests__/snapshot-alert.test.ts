@@ -44,11 +44,12 @@ async function handleSnapshotCommands(
   sessionName: string,
   sessionStore: SessionStore,
   positionals: string[],
+  flags: { label?: string } = {},
 ): Promise<Awaited<ReturnType<typeof handleProductionSnapshotCommands>>> {
   return await withAppleRunnerProvider(mockRunnerCommand, { deviceId: iosSimulatorDevice.id }, () =>
     handleProductionSnapshotCommands({
       createCommandSurface: fakeCreateCommandSurface,
-      req: { token: 't', session: sessionName, command: 'alert', positionals, flags: {} },
+      req: { token: 't', session: sessionName, command: 'alert', positionals, flags },
       sessionName,
       logPath: '/tmp/daemon.log',
       sessionStore,
@@ -114,6 +115,43 @@ test('alert refuses an unknown subaction instead of reading the alert', async ()
   ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
   expect(mockRunnerCommand).not.toHaveBeenCalled();
   expect(sessionStore.get(sessionName)?.actions).toEqual([]);
+});
+
+test.each(['accept', 'dismiss'] as const)(
+  'alert %s --label hands the runner the exact button label',
+  async (action) => {
+    const sessionStore = makeSessionStore();
+    const sessionName = 'ios-sim';
+    sessionStore.publish(sessionName, makeSession(sessionName));
+
+    const response = await handleSnapshotCommands(sessionName, sessionStore, [action], {
+      label: 'Nicht erlauben',
+    });
+
+    expect(response?.ok).toBe(true);
+    expect(mockRunnerCommand.mock.calls[0]?.[1]).toMatchObject({
+      command: 'alert',
+      action,
+      text: 'Nicht erlauben',
+    });
+  },
+);
+
+test('alert --label refuses get, wait and a blank label before reaching the device', async () => {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'ios-sim';
+  sessionStore.publish(sessionName, makeSession(sessionName));
+
+  for (const [action, label] of [
+    ['get', 'Allow'],
+    ['wait', 'Allow'],
+    ['dismiss', '  '],
+  ] as const) {
+    await expect(
+      handleSnapshotCommands(sessionName, sessionStore, [action], { label }),
+    ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+  }
+  expect(mockRunnerCommand).not.toHaveBeenCalled();
 });
 
 test('alert accept adds a scoped-snapshot hint after retrying alert-not-found failures', async () => {

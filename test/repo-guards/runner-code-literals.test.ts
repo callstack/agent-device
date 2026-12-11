@@ -47,10 +47,6 @@ const WAIVED_LITERALS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
       'SCHEME_APPROVAL_PROMPT_TITLE_NO_SOURCE',
     ],
     'RunnerRequestPanel.swift': ['LIT_PANEL_APP_IDENTITY'],
-    'RunnerSystemPromptStrings.swift': [
-      'SCHEME_APPROVAL_DO_NOT_OPEN_BUTTON',
-      'SCHEME_APPROVAL_OPEN_BUTTON',
-    ],
     'RunnerTests+Alert.swift': ['ALERT_BUTTON_HITTABLE', 'ALERT_TITLE', 'ALERT_WINDOW'],
     'RunnerTests+Keyboard.swift': ['KEYBOARD_FRAME'],
     'RunnerTests+SnapshotAcquisition.swift': [

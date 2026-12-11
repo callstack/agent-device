@@ -81,6 +81,7 @@ export type WaitCommandOptions = DeviceCommandBaseOptions & WaitCommandTarget;
 export type AlertCommandOptions = DeviceCommandBaseOptions & {
   action?: AlertAction;
   timeoutMs?: number;
+  label?: string;
 };
 
 export type AppStateCommandOptions = DeviceCommandBaseOptions;

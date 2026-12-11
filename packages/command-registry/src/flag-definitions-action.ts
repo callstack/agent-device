@@ -180,6 +180,18 @@ export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     recorded: true,
   },
   {
+    key: 'label',
+    names: ['--label'],
+    type: 'string',
+    usageLabel: '--label <text>',
+    usageDescription:
+      'Alert accept/dismiss: activate the one enabled button whose label is exactly this text (iOS XCTest runner)',
+    inputDescription:
+      'Exact label of the alert button to activate, in any language, instead of the ranked English labels. Accept and dismiss only; the iOS XCTest runner taps the one enabled button with this label and refuses when none or several match.',
+    projectConfig: false,
+    recorded: true,
+  },
+  {
     key: 'maxPasses',
     names: ['--max-passes'],
     type: 'int',

@@ -18,6 +18,7 @@ extension RunnerTests {
     static let scrollKeyboardOccludesSurface = "SCROLL_KEYBOARD_OCCLUDES_SURFACE"
     static let alertNotFound = "ALERT_NOT_FOUND"
     static let alertButtonNotFound = "ALERT_BUTTON_NOT_FOUND"
+    static let alertButtonAmbiguous = "ALERT_BUTTON_AMBIGUOUS"
     static let alertUnresolved = "ALERT_UNRESOLVED"
     static let noTextInputAtPoint = "NO_TEXT_INPUT_AT_POINT"
     static let textInputProbeUnavailable = "TEXT_INPUT_PROBE_UNAVAILABLE"

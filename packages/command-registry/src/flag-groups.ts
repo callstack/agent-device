@@ -7,6 +7,8 @@ function flagKeys<const TKeys extends readonly FlagKey[]>(...keys: TKeys): TKeys
 
 export const FOLD_FLAGS = flagKeys('keyframes');
 
+export const ALERT_FLAGS = flagKeys('label');
+
 export const SNAPSHOT_FLAGS = flagKeys(
   'snapshotInteractiveOnly',
   'snapshotDepth',

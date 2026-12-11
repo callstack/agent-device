@@ -954,8 +954,12 @@ Exact behavior: `agent-device help wait`.
 Inspect, accept, or dismiss a platform alert.
 
 ```bash
-agent-device alert [get|accept|dismiss|wait] [timeout]
+agent-device alert [get|accept|dismiss|wait] [timeout] [--label <text>]
 ```
+
+| Option | What it does |
+| --- | --- |
+| `--label <text>` | Alert accept/dismiss: activate the one enabled button whose label is exactly this text (iOS XCTest runner) |
 
 Supported targets: [Read, accept, and dismiss system alerts](/docs/capabilities#interact-with-the-app).
 
@@ -977,6 +981,7 @@ agent-device alert get
 agent-device alert wait 3000
 agent-device alert accept
 agent-device alert dismiss
+agent-device alert accept --label "Beim Verwenden der App erlauben"
 ```
 
 - Prefer `wait text` or a selector wait over a fixed `wait <ms>`. Selector waits resolve selectors the same way as `click` and `is`.
@@ -992,8 +997,10 @@ Handle system alerts:
 - On Android, `alert` also handles the "isn't responding" (ANR) dialog in any device language: `dismiss` presses Close app, and `accept` presses Wait. While an ANR dialog has focus and its process does not belong to the session app alone, commands that act on the screen are refused and their hint names `alert`. An ANR of the session app is closed, and the app is relaunched, before the command runs.
 - Use `alert get` for a quick check, and `alert wait <short-ms>` only when a prompt may appear after async work. Do not use `settings permission` to answer a dialog already on screen; it is for setup before a flow.
 - `accept` and `dismiss` are sent once and never replayed, even if the response is lost. A closed alert does not prove that a permission was granted, so verify the app outcome.
-- `accept` picks the lasting grant, such as `Allow While Using App` over `Allow Once`, or "Allow all" on Android's partial-media sheet. On iOS, `dismiss` presses only a recognized decline button, such as `Cancel` or `Don't Allow`. iOS simulators also recognize these labels in the device's preferred languages; on physical iOS devices, tvOS, and visionOS the runner cannot read the OS strings, so it recognizes the system prompts' Simplified Chinese wording from a built-in table, at the rank of the English label each entry translates; wording the table does not cover stays unknown.
-- On iOS and Android, an unrecognized or ambiguous button fails with `ALERT_BUTTON_NOT_FOUND` or `alert_button_undecided`, and nothing is pressed. Read the labels with `alert get`, then press your choice with `snapshot -i` and `press @ref`. macOS falls back to the default or cancel button, then the first or last button.
+- `accept` picks the lasting grant, such as `Allow While Using App` over `Allow Once`, or "Allow all" on Android's partial-media sheet. On iOS, `dismiss` presses only a recognized decline button, such as `Cancel` or `Don't Allow`. iOS recognizes English labels only, on simulators and physical devices alike. `open --launch-url` still answers the `Open in "<App>"?` prompt in a simulator's preferred languages, because it presses the open button by its label.
+- On iOS, when no button fits, `accept` and `dismiss` press nothing and fail with `ALERT_BUTTON_NOT_FOUND` (`details.reason: alert_button_not_found`). Two buttons of equal rank fail with `ALERT_BUTTON_AMBIGUOUS` (`details.reason: alert_button_ambiguous`). Both errors list the alert in `details.alertTitle` and `details.alertButtons`. Pick the button you want and run `alert accept --label "<button>"`, or `alert dismiss --label "<button>"`. This is how you answer a prompt in another language.
+- `--label` presses the one enabled button of the system alert on screen when the command runs whose label is exactly that text, whatever its rank. It never presses an app's own alert or the app underneath. It refuses with the same reasons, and presses nothing, when no enabled button or several carry the label, or when the alert changes before the tap. It succeeds only when that alert is gone. Android and macOS refuse `--label` with `alert-label-unsupported`.
+- On Android, an unrecognized or ambiguous button fails with `alert_button_undecided`, and nothing is pressed. Read the labels with `alert get`, then press your choice with `snapshot -i` and `press @ref`. macOS falls back to the default or cancel button, then the first or last button.
 - With `alert`, `ALERT_UNRESOLVED` means the runner could not finish reading the prompt or found one without actionable controls. Inspect it with `screenshot` and `snapshot -i`, then `press @ref` if the visible button has a ref. On iOS, the same error can stop a coordinate press before it taps when the check for a blocking system prompt is inconclusive. Inspect the screen with `screenshot` before retrying.
 - `alert-window-expired`, `ALERT_CONFIRMATION_UNAVAILABLE`, `ALERT_DEADLINE_EXCEEDED`, and `dispatched: unknown` mean the press may have happened. Run `alert get` before you act again.
 - An `alert get` that fails with `runner_main_thread_timeout` does not mean there is no alert. Run `alert get` again.

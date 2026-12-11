@@ -5,6 +5,7 @@ import {
   classifyRunnerReportedError,
   decodeRunnerResponseBody,
   isRunnerResponseOk,
+  readAlertChoiceRefusal,
   readRunnerResponseData,
   type RunnerCommand,
   type RunnerReportedErrorClass,
@@ -418,6 +419,13 @@ function runnerStatusFailureError(
       lifecycleState: 'failed',
       recovery: 'runner_reported_failure',
       ...classification.details,
+      ...readAlertChoiceRefusal(
+        typeof status.lifecycleErrorCode === 'string' ? status.lifecycleErrorCode : undefined,
+        {
+          alertTitle: status.lifecycleErrorAlertTitle,
+          alertButtons: status.lifecycleErrorAlertButtons,
+        },
+      ),
       ...readinessPreflight,
       hint: hint ?? runnerReportedFailureHint(command.command, readinessPreflight),
       logPath: options.logPath,

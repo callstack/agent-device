@@ -85,6 +85,8 @@ export type RunnerCommand = {
   delayMs?: number;
   textEntryMode?: 'append' | 'replace';
   action?: 'get' | 'accept' | 'dismiss';
+  /** `alert` accept with `text` only: the launch confirmation's title the press is bound to. */
+  launchConfirmationTitle?: string;
   includesKeyboard?: boolean;
   displayViewport?: boolean;
   x?: number;

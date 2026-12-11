@@ -35,13 +35,13 @@ iOS shows some prompts outside the app under test: an Apple ID password field, a
 **Workarounds:**
 
 - **Avoid the prompt** with the `settings` channel: `settings permission grant <permission>` pre-grants a permission before the flow, and `settings faceid match` passes a biometric check without the passcode prompt. `settings` on iOS is simulator-only.
-- **Answer without typing** with the `alert` channel: `alert accept` and `alert dismiss` press a recognized button, and `alert get` reads the labels of a prompt with unrecognized wording.
+- **Answer without typing** with the `alert` channel: `alert accept` and `alert dismiss` press a recognized button, and `alert accept --label "<button>"` or `alert dismiss --label "<button>"` presses a button by its exact label.
 
-## iOS device: `alert` matches English labels only
+## iOS: `alert` recognizes English labels only
 
-On an iOS simulator, the runner also recognizes the device's preferred-language wording of the alert labels it knows. A physical iOS device has no such translation step, and tvOS and visionOS devices are the same: `alert accept` and `alert dismiss` match the English labels only. When the device runs in another language, the prompt's buttons carry localized labels, so `alert` answers `ALERT_BUTTON_NOT_FOUND` and taps nothing.
+On iOS simulators and devices, `alert accept` and `alert dismiss` recognize English button labels only. `open --launch-url` still answers the `Open in "<App>"?` prompt in a simulator's preferred languages. For other prompts, when the device runs in another language, the prompt's buttons carry localized labels, so `alert` fails with `alert_button_not_found` and presses nothing. The error lists the buttons in `details.alertButtons`.
 
-**Workaround:** read the labels with `alert get`, then capture the prompt with `snapshot -i` and `press @ref` on the visible button.
+**Workaround:** pick the button from `details.alertButtons` and run `alert accept --label "<button>"` or `alert dismiss --label "<button>"`.
 
 ## Android: non-ASCII text on real devices needs `--test-ime`
 

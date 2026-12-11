@@ -122,6 +122,7 @@ export function snapshotRuntimeFixture(requestId?: string): Readonly<{
       ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
       ...(input.appBundleId === undefined ? {} : { appBundleId: input.appBundleId }),
       ...(input.surface === undefined ? {} : { surface: input.surface }),
+      ...(input.label === undefined ? {} : { label: input.label }),
     });
     return narrowDeviceBinding(
       {

@@ -155,6 +155,7 @@ function formatBody(
   }
   const candidateLines = formatErrorCandidateViews(options.candidateViews);
   if (candidateLines.length > 0) body.push(candidateLines.join('\n'));
+  body.push(...formatAlertChoiceLines(normalized.details));
   const logLine = formatLogLine(normalized);
   if (logLine) body.push(logLine);
   // ADR 0012: the divergence compact report always renders; --debug's raw
@@ -165,6 +166,26 @@ function formatBody(
     body.push(JSON.stringify(normalized.details, null, 2));
   }
   return body;
+}
+
+/**
+ * A refused alert choice names the alert and its buttons in `details`; the hint asks the reader to
+ * pick a button from them, so the text body shows them as JSON and structured output do.
+ */
+function formatAlertChoiceLines(details: NormalizedError['details']): string[] {
+  const title = details?.alertTitle;
+  const buttons = details?.alertButtons;
+  const labels = Array.isArray(buttons)
+    ? buttons.filter((label): label is string => typeof label === 'string')
+    : undefined;
+  return [
+    ...(typeof title === 'string' ? [`Alert: ${oneLine(title)}`] : []),
+    ...(labels === undefined
+      ? []
+      : [
+          `Buttons: ${labels.length > 0 ? labels.map((label) => JSON.stringify(label)).join(', ') : 'none enabled'}`,
+        ]),
+  ];
 }
 
 /**

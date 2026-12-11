@@ -286,6 +286,12 @@ function summarizeProviderScenarioFlagExclusions() {
       keys: LEASE_DEVICE_SPEC_KEYS,
     },
     {
+      // The label reaches only the iOS runner's button choice, which needs a live system alert.
+      name: 'alert button label',
+      owner: 'runner alert XCTests, daemon alert handler, and script round-trip tests',
+      keys: ['label'],
+    },
+    {
       // `takeover hold` rides the admitted lease RPC, so no provider scenario reaches it.
       name: 'takeover lease hold',
       owner: 'takeover command tests',

@@ -1,5 +1,7 @@
 import {
   ALERT_ACTION_RETRY_MS,
+  ALERT_LABEL_UNSUPPORTED_DETAILS,
+  ALERT_LABEL_UNSUPPORTED_MESSAGE,
   ALERT_MIN_READ_BUDGET_MS,
   ALERT_NOT_FOUND_RUNNER_CODE,
   ALERT_POLL_INTERVAL_MS,
@@ -51,6 +53,11 @@ function runAppleAlert(
   env: Readonly<EnvMap>,
 ): (action: NativeAlertAction, timeoutMs: number) => Promise<Record<string, unknown>> {
   if (isMacOs(device)) {
+    if (options?.label !== undefined) {
+      throw new AppError('UNSUPPORTED_OPERATION', ALERT_LABEL_UNSUPPORTED_MESSAGE, {
+        ...ALERT_LABEL_UNSUPPORTED_DETAILS,
+      });
+    }
     const target =
       options?.surface === 'frontmost-app'
         ? { surface: options.surface }
@@ -65,6 +72,10 @@ function runAppleAlert(
         command: 'alert',
         action,
         appBundleId: options?.appBundleId,
+        ...(options?.label === undefined ? {} : { text: options.label }),
+        ...(options?.launchConfirmationTitle === undefined
+          ? {}
+          : { launchConfirmationTitle: options.launchConfirmationTitle }),
         timeoutMs: alertRunnerBudgetMs(timeoutMs),
       },
       runnerOptions,
@@ -195,6 +206,8 @@ export async function awaitAppleAlert(
  * occurrence. A window exhausted on absence carries the scoped-snapshot fallback the agent needs
  * next; one exhausted on an unreadable prompt keeps the runner's own hint.
  *
+ * A labeled accept or dismiss retries absence only, never an unreadable prompt.
+ *
  * Retries start within `ALERT_ACTION_RETRY_MS`. Each XCTest runner retry gets at least
  * `ALERT_MIN_READ_BUDGET_MS` to avoid cutting alert acquisition short, so an in-flight retry
  * can finish after the retry window. The macOS helper ignores the read budget.
@@ -221,6 +234,9 @@ export async function actOnAppleAlert(
     } catch (error) {
       lastError = error;
       if (!isAlertRetriableError(error)) break;
+      // A named button belongs to the alert the runner saw. Once it saw one it could not finish
+      // reading, a retry could find a replacement carrying the same label, so only absence retries.
+      if (options?.label !== undefined && isAlertUnresolvedError(error)) break;
     }
     await sleep(ALERT_POLL_INTERVAL_MS);
   }

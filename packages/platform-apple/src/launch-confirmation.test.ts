@@ -22,6 +22,7 @@ import {
   LAUNCH_CONFIRMATION_REASONS,
   type LaunchConfirmationPort,
   type LaunchConfirmationAttempt,
+  type LaunchConfirmationIdentity,
   URL_OWNER_LOOKUP_TIMEOUT_MS,
 } from './launch-confirmation.ts';
 import { alertNotFound, CONFIRMATION } from './launch-confirmation.fixtures.ts';
@@ -60,7 +61,7 @@ function port(
   readAlert: () => Promise<Record<string, unknown> | undefined>,
   legs: Readonly<{
     resolveUrlOwner?: () => Promise<string | undefined>;
-    acceptAlert?: () => Promise<unknown>;
+    acceptAlert?: (confirmation: LaunchConfirmationIdentity | undefined) => Promise<unknown>;
     deadlineAtMs?: number;
   }> = {},
 ) {
@@ -78,21 +79,22 @@ function port(
 }
 
 test.each([
-  ['English', 'Open in “Example App”?', ['Cancel', 'Open']],
-  ['French', 'Ouvrir dans «\u00A0Modèle RN\u00A0»\u00A0?', ['Annuler', 'Ouvrir']],
-  ['Japanese', '“テスト”で開きますか?', ['キャンセル', '開く']],
+  ['English', 'Open in “Example App”?', ['Cancel', 'Open'], 'Open'],
+  ['French', 'Ouvrir dans «\u00A0Modèle RN\u00A0»\u00A0?', ['Annuler', 'Ouvrir'], 'Ouvrir'],
+  ['Japanese', '“テスト”で開きますか?', ['キャンセル', '開く'], '開く'],
 ])(
-  'accepts a %s confirmation the runner marked when the URL owner is the session app',
-  async (_language, message, items) => {
+  'accepts a %s confirmation the runner marked by pressing its open label',
+  async (_language, message, items, openLabel) => {
     const { port: device, acceptAlert } = port(async () => ({
       message,
       items,
       launchConfirmationPrompt: true,
+      launchConfirmationOpenLabel: openLabel,
     }));
 
     await expect(answerLaunchConfirmation(device)).resolves.toEqual({ outcome: 'accepted' });
     expect(device.awaitAlert).toHaveBeenCalledOnce();
-    expect(acceptAlert).toHaveBeenCalledOnce();
+    expect(acceptAlert).toHaveBeenCalledExactlyOnceWith({ title: message, openLabel });
   },
 );
 
@@ -539,12 +541,18 @@ test('the port reads and accepts the alert for the session app and asks the sche
   );
   await device.awaitAlert();
   await device.readAlert();
-  await device.acceptAlert();
+  await device.acceptAlert(undefined);
+  await device.acceptAlert({ title: 'Ouvrir dans « App » ?', openLabel: 'Ouvrir' });
 
   const target = { appBundleId: 'com.example.app', surface: 'app' };
   expect(awaitAlert).toHaveBeenCalledWith({ ...target, timeoutMs: 3_000 });
   expect(readAlert).toHaveBeenCalledWith(target);
   expect(acceptAlert).toHaveBeenCalledWith(target);
+  expect(acceptAlert).toHaveBeenCalledWith({
+    ...target,
+    label: 'Ouvrir',
+    launchConfirmationTitle: 'Ouvrir dans « App » ?',
+  });
   await expect(device.resolveUrlOwner()).resolves.toBe('com.example.app');
   expect(resolveIosSimulatorDeepLinkBundleId).toHaveBeenCalledWith(
     simulator,
