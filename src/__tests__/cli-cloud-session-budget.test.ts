@@ -118,7 +118,7 @@ test.each([
   fetchMock.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
   const refused = await runCliCapture(cappedArgs, { env });
   const { error } = JSON.parse(refused.stdout);
-  expect(error.code).toBe('INVALID_ARGS');
+  expect(error.code).toBe(rejection.status === 422 ? 'INVALID_ARGS' : 'ACCOUNT_ACTION_REQUIRED');
   expect(error.hint).toEqual(expect.stringMatching(/^(Top up|Raise --max-usd)/));
   expect(error.details).toEqual({
     status: rejection.status,

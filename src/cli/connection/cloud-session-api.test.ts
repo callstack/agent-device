@@ -600,11 +600,11 @@ test('maps 402 insufficient_balance to bounded details and a billing link', asyn
     topUpUrl: 'https://cloud.example/app/billing#top-up',
     extra: 'dropped',
   });
-  expect(error.code).toBe('INVALID_ARGS');
+  expect(error.code).toBe('ACCOUNT_ACTION_REQUIRED');
   expect(error.details).toEqual({
     status: 402,
     reason: 'insufficient_balance',
-    hint: 'Top up the balance (needs $0.15 more).\nTop up at https://cloud.example/app/billing#top-up',
+    hint: 'Top up the balance.\nTop up at https://cloud.example/app/billing#top-up',
     requiredUsdMicros: '200000',
     availableUsdMicros: '50000',
     shortfallUsdMicros: '150000',
@@ -623,7 +623,7 @@ test('omits the billing link and shows a negative balance when top-ups are off',
     shortfallUsdMicros: '230000',
   });
   expect(error.details).not.toHaveProperty('topUpUrl');
-  expect(error.details.hint).toBe('Top up the balance (needs $0.23 more).');
+  expect(error.details.hint).toBe('Top up the balance.');
   expect(error.message).toContain('balance is -$0.03');
   expect(error.message).not.toContain('http');
 });
@@ -650,7 +650,7 @@ test.each([
     topUpUrl,
   });
   expect(error.details).not.toHaveProperty('topUpUrl');
-  expect(error.details.hint).toBe('Top up the balance (needs $0.15 more).');
+  expect(error.details.hint).toBe('Top up the balance.');
   for (const fragment of ['javascript', 'rm -rf', '\u001b', 'user:pass', 'top up', 'http']) {
     expect(error.message).not.toContain(fragment);
   }
@@ -752,9 +752,9 @@ test('drops amounts one digit over the widest --max-usd cap', async () => {
 test.each([
   [402, 'key_budget_exceeded'],
   [422, 'account_cap_exceeded'],
-])('maps %i %s to INVALID_ARGS with the limit hint', async (status, reason) => {
+])('maps %i %s to ACCOUNT_ACTION_REQUIRED with the limit hint', async (status, reason) => {
   const error = await refusal(status as 402 | 422, { error: reason });
-  expect(error.code).toBe('INVALID_ARGS');
+  expect(error.code).toBe('ACCOUNT_ACTION_REQUIRED');
   expect(error.details).toEqual({
     status,
     reason,

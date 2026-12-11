@@ -101,3 +101,7 @@ function observeStderrWrite(stream: OptionalStderr): ((error?: Error | null) => 
 export function writeStdoutRaw(text: string): void {
   process.stdout.write(text);
 }
+
+export function writeStderrRaw(text: string): void {
+  process.stderr.write(text);
+}

@@ -1,21 +1,19 @@
 // The failure a refused session create reports: a typed refusal for each reason this client knows,
 // and otherwise the generic refusal with the server's own sanitized explanation. Amounts in a
-// refusal are micro-USD strings, shown as dollars.
+// refusal are micro-USD strings, shown as dollars (see cloud-account-blockers.ts).
 
 import { AppError, CLOUD_ATTACHMENT_REASONS } from '@agent-device/kernel/errors';
 import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
-import { parseCloudEndpoint } from '../cloud-origin.ts';
 import { readCloudServerText, recordCloudServerProse } from '../cloud-response.ts';
 import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
 import { hostedPluginRequiredError } from './cloud-plugin-attachment.ts';
+import {
+  ACCOUNT_LIMIT_HINT,
+  formatUsdMicros,
+  readBalanceRefusal,
+  readMicroUsd,
+} from './cloud-account-blockers.ts';
 
-export const MAX_USD_WHOLE_DIGITS = 13;
-export const USD_FRACTION_DIGITS = 6;
-export const MICROS_PER_USD = 10n ** BigInt(USD_FRACTION_DIGITS);
-// Cloud responses may carry any amount as wide as the widest --max-usd cap.
-const MICRO_USD_PATTERN = new RegExp(`^\\d{1,${MAX_USD_WHOLE_DIGITS + USD_FRACTION_DIGITS}}$`);
-const TOP_UP_URL_PATTERN = /^[!-~]{1,2048}$/;
-const LIMIT_HINT = 'Raise the limit in the dashboard or wait for the next month.';
 const LIMIT_REFUSAL_MESSAGES = {
   key_budget_exceeded: 'This API key reached its spending limit, so no session was started.',
   account_cap_exceeded: 'The account reached its spending cap, so no session was started.',
@@ -165,10 +163,10 @@ function eligibilityRejection(
 
 function accountLimitRejection(reason: unknown, status: 402 | 422): AppError | undefined {
   if (reason !== 'key_budget_exceeded' && reason !== 'account_cap_exceeded') return;
-  return new AppError('INVALID_ARGS', LIMIT_REFUSAL_MESSAGES[reason], {
+  return new AppError('ACCOUNT_ACTION_REQUIRED', LIMIT_REFUSAL_MESSAGES[reason], {
     status,
     reason,
-    hint: LIMIT_HINT,
+    hint: ACCOUNT_LIMIT_HINT,
   });
 }
 
@@ -203,59 +201,15 @@ function budgetExceeded(body: Record<string, unknown> | undefined): AppError {
 }
 
 function insufficientBalance(body: Record<string, unknown> | undefined, origin: string): AppError {
-  const requiredUsdMicros = readMicroUsd(body?.requiredUsdMicros);
-  const availableUsdMicros = readMicroUsd(body?.availableUsdMicros, { signed: true });
-  const shortfallUsdMicros = readMicroUsd(body?.shortfallUsdMicros);
-  const topUpUrl = readTopUpUrl(body?.topUpUrl, origin);
-  const amounts =
-    requiredUsdMicros && availableUsdMicros
-      ? ` It needs at least ${formatUsdMicros(requiredUsdMicros)} and the balance is ${formatUsdMicros(availableUsdMicros)}${shortfallUsdMicros ? ` (short by ${formatUsdMicros(shortfallUsdMicros)})` : ''}.`
-      : '';
-  const topUp = shortfallUsdMicros
-    ? `Top up the balance (needs ${formatUsdMicros(shortfallUsdMicros)} more).`
-    : 'Top up the balance.';
+  const balance = readBalanceRefusal(body, origin);
   return new AppError(
-    'INVALID_ARGS',
-    `The cloud balance is too low to start a session.${amounts}`,
+    'ACCOUNT_ACTION_REQUIRED',
+    `The cloud balance is too low to start a session.${balance.amounts}`,
     {
       status: 402,
       reason: CLOUD_SESSION_API_REASONS.insufficientBalance.reason,
-      hint: topUpUrl ? `${topUp}\nTop up at ${topUpUrl}` : topUp,
-      ...(requiredUsdMicros ? { requiredUsdMicros } : {}),
-      ...(availableUsdMicros ? { availableUsdMicros } : {}),
-      ...(shortfallUsdMicros ? { shortfallUsdMicros } : {}),
-      ...(topUpUrl ? { topUpUrl } : {}),
+      hint: balance.hint,
+      ...balance.details,
     },
   );
-}
-
-function readMicroUsd(value: unknown, { signed = false } = {}): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const magnitude = signed ? value.replace(/^-/, '') : value;
-  return MICRO_USD_PATTERN.test(magnitude) ? value : undefined;
-}
-
-// A billing link is shown to a person, so keep only a plain https (or loopback http) URL.
-function readTopUpUrl(value: unknown, origin: string): string | undefined {
-  if (typeof value !== 'string' || !TOP_UP_URL_PATTERN.test(value)) return undefined;
-  const url = parseCloudEndpoint(value, 'https:', 'http:');
-  if (
-    url?.origin === origin &&
-    url.pathname === '/app/billing' &&
-    !url.search &&
-    (!url.hash || url.hash === '#top-up')
-  )
-    return url.href;
-  return undefined;
-}
-
-function formatUsdMicros(micros: string): string {
-  const negative = micros.startsWith('-');
-  const digits = BigInt(negative ? micros.slice(1) : micros);
-  const whole = digits / MICROS_PER_USD;
-  const fraction = (digits % MICROS_PER_USD)
-    .toString()
-    .padStart(USD_FRACTION_DIGITS, '0')
-    .replace(/0+$/, '');
-  return `${negative ? '-' : ''}$${whole}.${fraction.padEnd(2, '0')}`;
 }

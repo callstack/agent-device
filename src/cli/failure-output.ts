@@ -1,13 +1,16 @@
 import fs from 'node:fs';
-import { formatHumanError } from '@agent-device/command-output';
+import { formatHumanError, formatTerminalError, supportsColor } from '@agent-device/command-output';
 import { resolveRemoteRequestDiagnosticsPath } from '@agent-device/daemon-contracts/session-artifact-paths';
+import { escapeTerminalText } from '@agent-device/kernel/redaction';
 import {
   AppError,
+  normalizeError,
   type DiagnosticsRecordRef,
   type NormalizedError,
 } from '@agent-device/kernel/errors';
 import { commandSynopsis, parseRawArgs } from './parser/args.ts';
-import { writeStderr } from './process-exit.ts';
+import { writeStderr, writeStderrRaw } from './process-exit.ts';
+import { accountActionNextStep } from './connection/cloud-account-blockers.ts';
 
 /** Where the `--debug` log tail printed after a failure comes from. */
 export type FailureLogSource = {
@@ -30,9 +33,10 @@ const SYNOPSIS_LIMIT = 160;
 const DAEMON_LOG_TAIL_MAX_BYTES = 64_000;
 
 /**
- * Writes a CLI failure to stderr. The summary line opens the block and, when anything follows it,
- * closes it too: callers that merge streams and keep only the first or the last line still read
- * the code, the message, the dispatch fact and the Next step.
+ * Writes a CLI failure to stderr. In a terminal, a person reads it: the error prints once, as
+ * separate lines after a blank line, with the log path last. Otherwise the reader is usually an
+ * agent that merges streams and keeps only the first or the last line, so the summary line opens
+ * the block and, when anything follows it, closes it too.
  */
 export async function printHumanError(
   err: AppError | NormalizedError,
@@ -41,8 +45,55 @@ export async function printHumanError(
   const command = options.command ?? (options.argv ? failedParseCommand(options.argv) : null);
   const synopsis =
     err.code === 'INVALID_ARGS' && command ? await synopsisForNextStep(command) : undefined;
-  const { summary, body } = formatHumanError(err, { showDetails: options.debugTier, synopsis });
   const trailer = options.logTail ? failureLogTail(options.logTail) : undefined;
+  const view = { showDetails: options.debugTier, synopsis };
+  if (process.stderr.isTTY) writeTerminalFailure(err, view, trailer);
+  else writeSummaryFailure(err, view, trailer);
+}
+
+type FailureView = { showDetails?: boolean; synopsis?: string };
+
+/** Once, as separate lines after a blank line, with the log path last. */
+function writeTerminalFailure(
+  err: AppError | NormalizedError,
+  view: FailureView,
+  trailer: string | undefined,
+): void {
+  // NO_COLOR keeps links and styling off here even when FORCE_COLOR is set.
+  const styled =
+    typeof process.env.NO_COLOR !== 'string' && supportsColor(process.env, process.stderr);
+  const normalized = err instanceof AppError ? normalizeError(err) : err;
+  const { lines, log } = formatTerminalError(normalized, {
+    ...view,
+    styled,
+    ...accountRecoveryStep(normalized),
+  });
+  const tail = trailer && styled ? escapeTerminalText(trailer) : trailer;
+  const text = ['', ...lines, ...(tail ? [tail] : []), ...(log ? [log] : [])].join('\n');
+  // A styled block escaped its own text, so only its intended escape codes reach the terminal.
+  (styled ? writeStderrRaw : writeStderr)(`${text}\n`);
+}
+
+/**
+ * The account step a person reads for `ACCOUNT_ACTION_REQUIRED`, phrased from typed details. After an
+ * unconfirmed cleanup it follows the cleanup guidance, which stays the only JSON hint.
+ */
+function accountRecoveryStep(normalized: NormalizedError): { next?: string } {
+  if (normalized.code !== 'ACCOUNT_ACTION_REQUIRED') return {};
+  const step = accountActionNextStep(normalized.details);
+  if (!step) return {};
+  return normalized.details?.cleanup === 'unconfirmed' && normalized.hint
+    ? { next: `${normalized.hint}\n${step}` }
+    : { next: step };
+}
+
+/** The summary line first and, when anything follows it, last. */
+function writeSummaryFailure(
+  err: AppError | NormalizedError,
+  view: FailureView,
+  trailer: string | undefined,
+): void {
+  const { summary, body } = formatHumanError(err, view);
   const lines = [summary, ...body, ...(trailer ? [trailer] : [])];
   if (lines.length > 1) lines.push(summary);
   for (const line of lines) {

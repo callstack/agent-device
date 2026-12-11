@@ -424,7 +424,7 @@ test('connect books nothing while an earlier booking is unconfirmed, and books o
 
 test.each([
   { status: 400, reason: 'invalid_request', code: 'COMMAND_FAILED' },
-  { status: 402, reason: 'insufficient_balance', code: 'INVALID_ARGS' },
+  { status: 402, reason: 'insufficient_balance', code: 'ACCOUNT_ACTION_REQUIRED' },
   { status: 422, reason: 'no_vendor_matches', code: 'COMMAND_FAILED' },
   { status: 409, reason: 'session_not_running', code: 'COMMAND_FAILED' },
   { status: 405, reason: undefined, code: 'COMMAND_FAILED' },
