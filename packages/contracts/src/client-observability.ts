@@ -22,6 +22,10 @@ export type LogsOptions = AgentDeviceRequestOverrides & {
   action?: LogAction;
   message?: string;
   restart?: boolean;
+  /** `read`: the most entries to return. */
+  limit?: number;
+  /** `read`: a cursor an earlier logs command returned. Omit it to read from the oldest line. */
+  cursor?: string;
 };
 
 export type EventsOptions = AgentDeviceRequestOverrides & {

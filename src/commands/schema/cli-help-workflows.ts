@@ -81,6 +81,9 @@ Logs:
     agent-device press 'id="load-diagnostics"'
     agent-device logs path
   Do not cat a full stale log into agent context. Open or grep only the relevant window when needed.
+  logs path names a file on the daemon's machine. When the daemon is remote, or a program consumes the log, page it with logs read:
+    agent-device logs read 100 <cursor> --json
+  logs start, logs clear, and logs mark return a cursor. Pass it to logs read to get only the lines written after that command, then pass each page's endCursor to continue. Entries carry kind (log, mark, raw), level, source, and message. logs read starts and stops nothing.
   logs clear --restart is the compact command to clear old logs and start a fresh capture; do not split it into logs stop, logs clear, logs start.
   On iOS simulators, logs scope by bundle id and resolved app executable, so use this instead of raw simctl log stream predicates.
   On iOS physical devices, logs start and logs clear --restart relaunch the session app through devicectl process launch --console so stdout/stderr can be captured; logs start reports relaunched: true. logs stop ends the app.

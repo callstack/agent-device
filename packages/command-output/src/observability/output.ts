@@ -22,6 +22,12 @@ type LogsCliResult = LogsActionFields & {
   sizeBytes?: number;
   hint?: string;
   notes?: readonly string[];
+  cursor?: string;
+  nextCursor?: string;
+  endCursor?: string;
+  limit?: number;
+  /** Present only for `logs read`. */
+  entries?: readonly { raw: string }[];
 };
 
 type EventsCliEntry = {
@@ -91,10 +97,13 @@ type AudioCliResult = {
 function logsCliOutput(data: LogsCliResult): CliOutput {
   return {
     data,
-    text: data.path,
+    text: data.entries
+      ? data.entries.map((entry) => entry.raw).join('\n') || 'No app log lines found.'
+      : data.path,
     stderr: joinDefinedLines([
       formatKeyValueFields(data, ['active', 'state', 'backend', 'sizeBytes'] as const),
       formatKeyValueFields(data, LOG_ACTION_FIELD_KEYS),
+      formatKeyValueFields(data, ['cursor', 'nextCursor', 'endCursor', 'limit'] as const),
       data.hint,
       formatNotes(data.notes),
     ]),

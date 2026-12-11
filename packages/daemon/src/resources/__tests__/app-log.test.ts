@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { assertThrowsAppError, mkdtempForTestSync } from '@agent-device/test-kit';
+import { readAppLogPage } from '@agent-device/capture-kit/app-log-read';
 import { appendAppLogMarker, clearAppLogFiles, getAppLogPathMetadata } from '../app-log.ts';
 
 // Pinned as a literal on purpose — see the note in packages/host-kit/src/internal/verified-file.test.ts.
@@ -12,7 +13,7 @@ test('marker and clear operations keep app-log file ownership in the daemon', ()
   const root = mkdtempForTestSync('agent-device-app-log-files-');
   const outPath = path.join(root, 'session', 'app.log');
 
-  appendAppLogMarker(outPath, 'checkpoint', process.env);
+  appendAppLogMarker(outPath, 'checkpoint');
   fs.writeFileSync(`${outPath}.1`, 'rotated');
 
   expect(fs.readFileSync(outPath, 'utf8')).toMatch(/\[agent-device\]\[mark\].* checkpoint/);
@@ -26,6 +27,25 @@ test('marker and clear operations keep app-log file ownership in the daemon', ()
   expect(fs.existsSync(`${outPath}.1`)).toBe(false);
 });
 
+test('clear expires a cursor taken before it, so it cannot resolve into the next capture', () => {
+  const root = mkdtempForTestSync('agent-device-app-log-clear-cursor-');
+  const outPath = path.join(root, 'session', 'app.log');
+  appendAppLogMarker(outPath, 'first capture');
+  const beforeClear = readAppLogPage(outPath).endCursor;
+
+  clearAppLogFiles(outPath);
+  appendAppLogMarker(outPath, 'second capture');
+
+  expect(() => readAppLogPage(outPath, { cursor: beforeClear })).toThrow(
+    expect.objectContaining({
+      details: expect.objectContaining({ reason: 'APP_LOG_CURSOR_EXPIRED' }),
+    }),
+  );
+  expect(readAppLogPage(outPath).entries).toMatchObject([
+    { kind: 'mark', message: 'second capture' },
+  ]);
+});
+
 test.each(['metadata', 'mark', 'clear'] as const)(
   'rejects a final app.log symlink before %s touches its target',
   (operation) => {
@@ -36,18 +56,13 @@ test.each(['metadata', 'mark', 'clear'] as const)(
     fs.writeFileSync(outsidePath, 'outside');
     fs.symlinkSync(outsidePath, outPath);
 
-    // `mark` runs through ensureAppLogPath's own symlink guard ("must not be a symbolic
-    // link"); `metadata` and `clear` go straight to the shared verified-file open path,
-    // whose identity check reports the path as simply not a regular file.
-    const expectedMessage =
-      operation === 'mark' ? /must not be a symbolic link/ : /must be a regular file/;
     assertThrowsAppError(
       () => {
         if (operation === 'metadata') getAppLogPathMetadata(outPath);
-        else if (operation === 'mark') appendAppLogMarker(outPath, 'checkpoint', process.env);
+        else if (operation === 'mark') appendAppLogMarker(outPath, 'checkpoint');
         else clearAppLogFiles(outPath);
       },
-      { code: 'COMMAND_FAILED', message: expectedMessage, hint: NOT_REGULAR_FILE_HINT },
+      { code: 'COMMAND_FAILED', message: /must be a regular file/, hint: NOT_REGULAR_FILE_HINT },
     );
     expect(fs.readFileSync(outsidePath, 'utf8')).toBe('outside');
     expect(fs.lstatSync(outPath).isSymbolicLink()).toBe(true);

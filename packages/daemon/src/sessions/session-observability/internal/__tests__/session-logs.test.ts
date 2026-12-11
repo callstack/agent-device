@@ -163,6 +163,71 @@ test.each([
   },
 );
 
+test('logs mark appends in place without rotating an app.log that exceeds the size cap', async () => {
+  const { sessionStore, sessionName } = openSession();
+  const logPath = sessionStore.resolveAppLogPath(sessionName);
+  fs.mkdirSync(sessionStore.resolveSessionDir(sessionName), { recursive: true });
+  fs.writeFileSync(logPath, 'existing line past cap\n');
+  const inodeBefore = fs.lstatSync(logPath, { bigint: true }).ino;
+
+  const response = await runLogs(
+    sessionStore,
+    sessionName,
+    ['mark', 'mid-stream'],
+    {},
+    runtime.bindDevice,
+    undefined,
+    { AGENT_DEVICE_APP_LOG_MAX_BYTES: '1' },
+  );
+
+  expect(response).toMatchObject({
+    ok: true,
+    data: { path: logPath, marked: true, cursor: expect.stringMatching(/^0-0-\d+$/) },
+  });
+  expect(fs.existsSync(`${logPath}.1`)).toBe(false);
+  expect(fs.lstatSync(logPath, { bigint: true }).ino).toBe(inodeBefore);
+  expect(fs.readFileSync(logPath, 'utf8')).toMatch(
+    /^existing line past cap\n\[agent-device\]\[mark\]\[[^\]]+\] mid-stream\n$/,
+  );
+});
+
+test('logs read returns parsed entries after the cursor a mark returned, without starting a stream', async () => {
+  const { sessionStore, sessionName } = openSession();
+  const logPath = sessionStore.resolveAppLogPath(sessionName);
+  const first = await runLogs(sessionStore, sessionName, ['mark', 'first'], {}, runtime.bindDevice);
+  if (!first?.ok) throw new Error('logs mark failed');
+  fs.appendFileSync(logPath, '11-30 17:22:12.286 W/SoLoader( 2234): Initializing SoLoader: 0\n');
+  await runLogs(sessionStore, sessionName, ['mark', 'second'], {}, runtime.bindDevice);
+  runtime.resetUses();
+
+  const response = await runLogs(
+    sessionStore,
+    sessionName,
+    ['read', '', String(first.data?.cursor)],
+    {},
+    runtime.bindDevice,
+  );
+
+  expect(response).toMatchObject({
+    ok: true,
+    data: {
+      path: logPath,
+      active: false,
+      backend: 'ios-simulator',
+      limit: 100,
+      entries: [
+        { kind: 'log', level: 'warning', source: 'SoLoader', pid: 2234 },
+        { kind: 'mark', message: 'second' },
+      ],
+    },
+  });
+  expect(runtime.boundUses()).toEqual([
+    { required: [], preferred: ['appLogInspect'] },
+    { required: ['appLogInspect'], preferred: [] },
+  ]);
+  expect(sessionStore.requireCurrent(sessionStore.lookup(sessionName)!).appLog).toBeUndefined();
+});
+
 test('logs stop uses the adopted handle after the required support bind', async () => {
   const { sessionStore, sessionName } = openSession();
   await expectStarted(await runLogs(sessionStore, sessionName, ['start'], {}, runtime.bindDevice));
@@ -256,7 +321,7 @@ test.each([
     const started = await runLogs(sessionStore, sessionName, ['start'], {}, runtime.bindDevice);
     expect(started).toEqual({
       ok: true,
-      data: { path: expect.any(String), started: true, ...expected },
+      data: { path: expect.any(String), started: true, ...expected, cursor: '0-0-0' },
     });
   },
 );
@@ -341,9 +406,10 @@ async function runLogs(
   flags: Record<string, unknown> = {},
   bindDevice?: BindDeviceRuntime,
   throwIfCanceled?: () => void,
+  env?: NodeJS.ProcessEnv,
 ) {
   return await handleSessionCommands({
-    host: createTestHostEnvironment(),
+    host: createTestHostEnvironment(env ? { env } : undefined),
     createCommandSurface: fakeCreateCommandSurface,
     platformServices: daemonPlatformServicesFixture(),
     req: { token: 't', session: sessionName, command: 'logs', positionals, flags },
