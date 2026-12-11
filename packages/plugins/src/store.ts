@@ -343,8 +343,7 @@ function parsePluginRequest(action: PluginAction, input: string) {
 async function installInProject(
   project: string,
   env: NodeJS.ProcessEnv,
-  artifact?: string,
-  reportJson = false,
+  options: { artifact?: string; reportJson?: boolean; strictSsl?: boolean } = {},
 ) {
   await runCmd(
     'npm',
@@ -358,8 +357,9 @@ async function installInProject(
       project,
       '--workspaces=false',
       '--package-lock=true',
-      ...(reportJson ? ['--json'] : []),
-      ...(artifact ? ['--', artifact] : []),
+      ...(options.strictSsl ? ['--strict-ssl=true'] : []),
+      ...(options.reportJson ? ['--json'] : []),
+      ...(options.artifact ? ['--', options.artifact] : []),
     ],
     { cwd: project, env, timeoutMs: 120_000 },
   );
@@ -373,9 +373,21 @@ type SelectionMutation<T> =
     }
   | { kind: 'remove'; apply: (selections: Record<string, PluginSelection>) => Promise<T> };
 
+type TransactionOptions = {
+  /** How long to wait for another writer; the lock's default otherwise. */
+  lockTimeoutMs?: number;
+  /** Runs under the lock after the commit, or after a failed stage was discarded. */
+  settle?: (failure: { error: unknown } | undefined) => void;
+};
+
+/**
+ * Applies one selection change under `plugins.lock`. A mutation that leaves the selections as they
+ * were publishes nothing.
+ */
 async function transactSelection<T>(
   env: NodeJS.ProcessEnv,
   mutation: SelectionMutation<T>,
+  options: TransactionOptions = {},
 ): Promise<T> {
   const configPath = resolveUserConfigPath(env);
   fs.mkdirSync(path.dirname(configPath), { recursive: true, mode: 0o700 });
@@ -386,13 +398,15 @@ async function transactSelection<T>(
         lockDirPath: path.join(home, 'plugins.lock'),
         owner: { ...readCurrentOwnerIdentity(), acquiredAtMs: Date.now() },
         description: 'plugin installation',
+        ...(options.lockTimeoutMs === undefined ? {} : { timeoutMs: options.lockTimeoutMs }),
       }),
     task: async () => {
-      const config = readPluginConfig(env);
-      const selections = { ...config.plugins };
       let stage: PluginStage | undefined;
+      let result: T;
       try {
-        let result: T;
+        const config = readPluginConfig(env);
+        const selections = { ...config.plugins };
+        const unchanged = canonicalJson(selections);
         if (mutation.kind === 'install') {
           const installation = crypto.randomUUID();
           stage = { home, installation, project: path.join(home, 'plugins', installation) };
@@ -400,33 +414,41 @@ async function transactSelection<T>(
         } else {
           result = await mutation.apply(selections);
         }
-        publishFileSync({
-          destination: configPath,
-          contents: `${JSON.stringify({ ...config, plugins: selections }, null, 2)}\n`,
-          mode: 0o600,
-        });
-        return result;
-      } catch (error) {
-        if (stage) {
-          try {
-            fs.rmSync(stage.project, { recursive: true, force: true });
-          } catch (cleanupError) {
-            throw new AppError(
-              'COMMAND_FAILED',
-              'Plugin installation and staging cleanup failed',
-              {
-                reason: PLUGIN_STORE_REASONS.cleanupFailed.reason,
-                installationError: normalizeError(error),
-                cleanupError: normalizeError(cleanupError),
-              },
-              error,
-            );
-          }
+        if (canonicalJson(selections) !== unchanged) {
+          publishFileSync({
+            destination: configPath,
+            contents: `${JSON.stringify({ ...config, plugins: selections }, null, 2)}\n`,
+            mode: 0o600,
+          });
         }
-        throw error;
+      } catch (error) {
+        const failure = stage ? discardStage(stage, error) : error;
+        options.settle?.({ error: failure });
+        throw failure;
       }
+      // A committed stage stays even when the settle record fails.
+      options.settle?.(undefined);
+      return result;
     },
   });
+}
+
+function discardStage(stage: PluginStage, error: unknown): unknown {
+  try {
+    fs.rmSync(stage.project, { recursive: true, force: true });
+    return error;
+  } catch (cleanupError) {
+    return new AppError(
+      'COMMAND_FAILED',
+      'Plugin installation and staging cleanup failed',
+      {
+        reason: PLUGIN_STORE_REASONS.cleanupFailed.reason,
+        installationError: normalizeError(error),
+        cleanupError: normalizeError(cleanupError),
+      },
+      error,
+    );
+  }
 }
 
 async function stagePlugin(
@@ -446,7 +468,7 @@ async function stagePlugin(
     }),
   );
   try {
-    await installInProject(stage.project, env, undefined, expectedVersion !== undefined);
+    await installInProject(stage.project, env, { reportJson: expectedVersion !== undefined });
   } catch (error) {
     if (!expectedVersion) throw error;
     throw await pinnedInstallFailure(error, name, expectedVersion, coreVersion);
@@ -640,7 +662,7 @@ export async function addPluginArtifact(
       const artifact = path.join(project, 'artifact.tgz');
       fs.writeFileSync(artifact, bytes, { mode: 0o600, flag: 'wx' });
       fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ private: true }));
-      await installInProject(project, host.env, artifact);
+      await installInProject(project, host.env, { artifact });
       const lock = JSON.parse(fs.readFileSync(path.join(project, 'package-lock.json'), 'utf8'));
       const names = Object.keys(lock.packages?.['']?.dependencies ?? {});
       if (names.length !== 1 || !isPackageName(names[0]!))
@@ -653,17 +675,16 @@ export async function addPluginArtifact(
           reason: PLUGIN_STORE_REASONS.artifactIntegrityMismatch.reason,
         });
       const directory = installationDirectory(home, name, installation);
-      const root = fs.realpathSync(project);
-      const actualDirectory = fs.realpathSync(directory);
-      if (!actualDirectory.startsWith(`${root}${path.sep}`))
-        throw new AppError('INVALID_ARGS', 'Artifact package escaped its installation', {
-          reason: PLUGIN_REASONS.invalidPlugin.reason,
-        });
-      const manifestPath = fs.realpathSync(path.join(directory, 'package.json'));
-      if (!manifestPath.startsWith(`${actualDirectory}${path.sep}`))
-        throw new AppError('INVALID_ARGS', 'Artifact manifest escaped its package', {
-          reason: PLUGIN_REASONS.invalidPlugin.reason,
-        });
+      const actualDirectory = assertInside(
+        project,
+        directory,
+        'Artifact package escaped its installation',
+      );
+      assertInside(
+        actualDirectory,
+        path.join(directory, 'package.json'),
+        'Artifact manifest escaped its package',
+      );
       const { readPackageJson } = await import('./discovery.ts');
       const manifest = readPackageJson(directory);
       if (manifest.name !== name || !isExactVersion(manifest.version))
@@ -684,4 +705,209 @@ export async function addPluginArtifact(
       return { name, version: manifest.version, installation, integrity };
     },
   });
+}
+
+function assertInside(root: string, entry: string, message: string): string {
+  const actual = fs.realpathSync(entry);
+  if (!actual.startsWith(`${fs.realpathSync(root)}${path.sep}`))
+    throw new AppError('INVALID_ARGS', message, { reason: PLUGIN_REASONS.invalidPlugin.reason });
+  return actual;
+}
+
+/** The bounded cause of a failed core-release sync. It never carries npm output. */
+export type PluginSyncFailure =
+  | 'offline'
+  | 'release unavailable'
+  | 'validation failed'
+  | 'install failed';
+
+export class PluginSyncError extends Error {
+  readonly failure: PluginSyncFailure;
+
+  constructor(failure: PluginSyncFailure, cause?: unknown) {
+    super(`Plugin synchronization failed: ${failure}`, { cause });
+    this.failure = failure;
+  }
+}
+
+export type PluginSyncHooks = {
+  lockTimeoutMs: number;
+  /** Rereads the caller's record under the lock. True means another writer already settled it. */
+  isSettled: () => boolean;
+  /** Runs once before npm starts. A throw defers the installation. */
+  beforeStaging: () => void;
+  /** Records the outcome under the lock, after the commit or after the stage was discarded. */
+  settle: (failure: { error: unknown } | undefined) => void;
+};
+
+/**
+ * Moves each bare first-party registry selection to `version`, the release of the running core.
+ * Pinned, ranged, tagged, artifact and third-party selections stay as they are, and a missing
+ * selection is never added. All mismatches stage in one installation and publish in one config
+ * write; a failure keeps every previous pointer.
+ */
+export async function syncFirstPartyPlugins(
+  env: NodeJS.ProcessEnv,
+  version: string,
+  hooks: PluginSyncHooks,
+): Promise<void> {
+  const { firstPartyPluginPackages } = await import('@agent-device/contracts/plugin-installation');
+  const firstParty = new Set(firstPartyPluginPackages());
+  let settledElsewhere = false;
+  await transactSelection(
+    env,
+    {
+      kind: 'install',
+      apply: async (selections, stage) => {
+        if (hooks.isSettled()) {
+          settledElsewhere = true;
+          return;
+        }
+        const stale: string[] = [];
+        for (const [name, selection] of Object.entries(selections)) {
+          if (!firstParty.has(name) || !isBareRegistrySelection(name, selection)) continue;
+          const installed = await readSelectionVersion(stage.home, name, selection);
+          if (installed.version !== version) stale.push(name);
+        }
+        if (stale.length === 0) return;
+        hooks.beforeStaging();
+        await stageCoreRelease(stage, stale, version, env);
+        for (const name of stale) {
+          const { options } = selections[name]!;
+          selections[name] = { installation: stage.installation, ...(options ? { options } : {}) };
+        }
+      },
+    },
+    {
+      lockTimeoutMs: hooks.lockTimeoutMs,
+      settle: (failure) => {
+        if (!settledElsewhere) hooks.settle(failure);
+      },
+    },
+  );
+}
+
+function isBareRegistrySelection(name: string, selection: PluginSelection): boolean {
+  try {
+    validatePluginSelection(name, selection);
+  } catch {
+    return false;
+  }
+  return selection.version === undefined && selection.artifact === undefined;
+}
+
+async function stageCoreRelease(
+  stage: PluginStage,
+  names: readonly string[],
+  version: string,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const installEnv = registryInstallEnv(env);
+  fs.mkdirSync(stage.project, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(
+    path.join(stage.project, 'package.json'),
+    JSON.stringify({
+      private: true,
+      dependencies: Object.fromEntries(names.map((name) => [name, version])),
+    }),
+  );
+  try {
+    await installInProject(stage.project, installEnv, { reportJson: true, strictSsl: true });
+  } catch (error) {
+    throw new PluginSyncError(npmSyncFailure(error), error);
+  }
+  try {
+    assertLockfileSources(stage.project, names, version);
+    for (const name of names) {
+      const directory = installationDirectory(stage.home, name, stage.installation);
+      assertInside(stage.project, directory, `Plugin package escaped its installation: ${name}`);
+      const installed = await describeInstallation(name, directory, {
+        installation: stage.installation,
+      });
+      if (installed.version !== version)
+        throw new AppError('INVALID_ARGS', `Expected ${name}@${version}`);
+      installed.assertCompatibleHost();
+    }
+  } catch (error) {
+    throw new PluginSyncError('validation failed', error);
+  }
+}
+
+// npm reads these to reach the registry; cloud credentials and other agent-device settings stay out.
+const INSTALL_ENV_NAMES = new Set([
+  'PATH',
+  'PATHEXT',
+  'HOME',
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'SYSTEMROOT',
+  'COMSPEC',
+  'TMPDIR',
+  'TMP',
+  'TEMP',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'NO_PROXY',
+  'NODE_EXTRA_CA_CERTS',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+]);
+
+function registryInstallEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const scoped: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(env)) {
+    const name = key.toUpperCase();
+    if (value !== undefined && (INSTALL_ENV_NAMES.has(name) || name.startsWith('NPM_CONFIG_')))
+      scoped[key] = value;
+  }
+  const registry = Object.entries(scoped).find(
+    ([key]) => key.toUpperCase() === 'NPM_CONFIG_REGISTRY',
+  );
+  if (registry && !registry[1]!.startsWith('https://'))
+    throw new PluginSyncError('validation failed');
+  return scoped;
+}
+
+/** Every package the stage installed came from an https registry with a sha512 integrity. */
+function assertLockfileSources(project: string, names: readonly string[], version: string): void {
+  const lock: unknown = JSON.parse(
+    fs.readFileSync(path.join(project, 'package-lock.json'), 'utf8'),
+  );
+  const packages = isRecord(lock) && isRecord(lock.packages) ? lock.packages : {};
+  for (const name of names) {
+    const entry = packages[`node_modules/${name}`];
+    if (!isRecord(entry) || entry.version !== version)
+      throw new AppError('INVALID_ARGS', `The plugin lockfile does not record ${name}@${version}`);
+  }
+  for (const [key, entry] of Object.entries(packages)) {
+    if (key === '' || (isRecord(entry) && entry.inBundle === true)) continue;
+    if (
+      !isRecord(entry) ||
+      typeof entry.resolved !== 'string' ||
+      !entry.resolved.startsWith('https://') ||
+      typeof entry.integrity !== 'string' ||
+      !entry.integrity.startsWith('sha512-')
+    )
+      throw new AppError('INVALID_ARGS', 'The plugin lockfile records an unverified source');
+  }
+}
+
+const OFFLINE_NPM_CODES = new Set([
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EHOSTUNREACH',
+  'ENETDOWN',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'ERR_SOCKET_TIMEOUT',
+  'ETIMEDOUT',
+]);
+
+function npmSyncFailure(error: unknown): PluginSyncFailure {
+  const details = normalizeError(error).details;
+  const code = (readNpmError(details?.stdout) ?? readNpmError(details?.stderr))?.code;
+  if (code === 'ETARGET' || code === 'E404') return 'release unavailable';
+  return code !== undefined && OFFLINE_NPM_CODES.has(code) ? 'offline' : 'install failed';
 }

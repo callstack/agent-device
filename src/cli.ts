@@ -127,6 +127,9 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
       debug: debugEnabled,
     },
     async () => {
+      // Installed first-party plugins follow this core before any route caches the plugin store.
+      const { syncPluginsForRun } = await import('./cli/plugin-sync.ts');
+      await syncPluginsForRun(argv, host, version);
       // A provider this route cannot supply is refused here: before this run resolves an option that
       // can carry a credential, and before any credential value is registered for redaction.
       const { runConnectPreflight } = await import('./cli/connect-preflight.ts');

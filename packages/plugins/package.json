@@ -30,6 +30,10 @@
       "types": "./src/load.ts",
       "default": "./src/load.ts"
     },
+    "./plugin-sync": {
+      "types": "./src/plugin-sync.ts",
+      "default": "./src/plugin-sync.ts"
+    },
     "./registry": {
       "types": "./src/registry.ts",
       "default": "./src/registry.ts"

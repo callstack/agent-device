@@ -12,6 +12,12 @@ async function runDaemon(): Promise<void> {
   const host = captureHostEnvironment(process);
   const startupProgress = openDaemonStartupProgress(host.env, process);
   startupProgress.report('modules-loaded');
+  // This host's first-party plugins follow its core before the composition reads the store.
+  const [{ syncInstalledPlugins }, { readVersion }] = await Promise.all([
+    import('@agent-device/plugins/plugin-sync'),
+    import('@agent-device/host-kit/version'),
+  ]);
+  await syncInstalledPlugins(host.env, readVersion(), (text) => process.stderr.write(text));
   const runtime = await startDaemonRuntime({
     host,
     startupProgress,

@@ -25,7 +25,29 @@ A plugin is needed on the host that runs the device. A device command that sends
 configured remote daemon, such as a saved cloud or proxy connection, is answered by that daemon and
 its own plugins, so the host you type on needs no plugin.
 
-Use a full npm package name. For a first-party plugin, a bare name installs the version that matches your CLI. After a CLI upgrade, run `plugins update <package>` to bring an unpinned plugin to that version. Add `@version` or `@tag` to choose a different release. Updates honor that choice until you add the bare package again.
+Use a full npm package name. For a first-party plugin, a bare name installs the version that matches your CLI. Add `@version` or `@tag` to choose a different release. Updates honor that choice until you add the bare package again.
+
+### Plugins follow CLI upgrades
+
+After you upgrade or downgrade agent-device, the first command that uses plugins moves each first-party plugin you added by its bare name to the new CLI version. A daemon does the same on its own host when it starts. The update writes one line to stderr, so `--json` output stays unchanged:
+
+```text
+Updating installed first-party plugins for agent-device 0.22.2.
+```
+
+The update never changes a plugin you pinned with `@version` or `@tag`, a local `.tgz`, or a third-party plugin, and it never adds a plugin you have not installed. Help, `--version`, `connect cloud list`, `plugins`, `close`, `disconnect` and `daemon` commands skip it.
+
+The update never stops your command. When it can't finish, your command continues with the installed plugins and stderr shows one of these lines:
+
+| Line | What to do |
+| --- | --- |
+| `Plugin update in progress. Continuing with the installed plugins.` | Another agent-device command is installing plugins. No action is needed; a later command uses the updated plugins. |
+| `Plugin update failed (offline). Retrying on first use after five minutes.` | Check your network or npm registry. The reason can also be `release unavailable`, `validation failed` or `install failed`. The previous plugins stay selected. Run `plugins update <package>` to retry now. |
+| `Cannot access the plugin home for synchronization. Check its permissions.` | Make `AGENT_DEVICE_HOME` readable and writable by your user. |
+
+A daemon that is already running keeps the plugins it started with. A command that needs a changed plugin returns `daemon-plugin-set-stale`; finish your sessions, restart the daemon on its host, then retry the command.
+
+The update installs from your npm registry over HTTPS with certificate checks and lifecycle scripts disabled. It refuses a registry configured with `http://`.
 
 For a source build, pass an explicit selector such as `@nightly-0.22` or install a local `.tgz`. CLIs using the same `AGENT_DEVICE_HOME` share one selection per plugin. Use separate homes and state directories to keep different versions installed side by side.
 

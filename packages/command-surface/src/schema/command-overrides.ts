@@ -68,7 +68,7 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
     text: {
       summary: 'Manage installed provider plugins',
       description:
-        'Install, list, update, or remove plugins in AGENT_DEVICE_HOME (default ~/.agent-device). A bare first-party package name selects the running CLI version. Use @version or @tag to choose a release explicitly. Changes take effect after restarting the local daemon. list works offline. If a daemon is running for --state-dir, every action also reports its plugins, including dormant and failed claims. Use --json for the full inventory. For a local tarball, use a path starting with ./ or ../, or an absolute path.',
+        'Install, list, update, or remove plugins in AGENT_DEVICE_HOME (default ~/.agent-device). A bare first-party package name selects the running CLI version, and the first command after a CLI upgrade or downgrade moves it to the new version. Use @version or @tag to choose a release explicitly. Changes take effect after restarting the local daemon. list works offline. If a daemon is running for --state-dir, every action also reports its plugins, including dormant and failed claims. Use --json for the full inventory. For a local tarball, use a path starting with ./ or ../, or an absolute path.',
     },
     usageOverride:
       'plugins list|add <package[@version]|path.tgz>|update <package>|remove <package> [--state-dir <path>]',
