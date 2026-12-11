@@ -61,7 +61,7 @@ Name a session only when you want a shared, reusable handle. Pass `--session <na
 
 ```bash
 agent-device open Contacts --platform ios --session my-session
-agent-device snapshot -i
+# Prints the first interactive snapshot; refs vary.
 agent-device close --session my-session
 ```
 

@@ -230,13 +230,13 @@ Exact behavior: `agent-device help close`.
 
 <!-- /generated -->
 
-- `open <app>`, `open <url>`, `open <app> <url>`, and `open --surface <surface>` return the interactive snapshot of the opened screen, as `snapshot -i` prints it. This includes a reopen, an app switch, and `--relaunch`. Pass `--no-snapshot` (`snapshot: false` in MCP and the Node client) when you discard the tree. A failed capture keeps the open successful: it reports `initialSnapshotError` and a warning. An `open` with no target sets up the device and session only.
+- `open <app>`, `open <url>`, `open <app> <url>`, and `open --surface <surface>` return the interactive snapshot of the opened screen, as `snapshot -i` prints it. This includes a reopen, an app switch, and `--relaunch`. Pass `--no-snapshot` (`snapshot: false` in MCP and the Node client) when you discard the tree. A failed capture keeps the open successful: it reports `initialSnapshotError` and a warning, and `snapshot -i` reads the screen. An `open` with no target sets up the device and session only.
 - `open <url>` opens deep links on Android and iOS, and `open <app> <url>` opens a deep link in that app on iOS. For macOS, see [Desktop targets](#desktop-targets).
 - On iOS devices, `http(s)://` URLs open in Safari when no app is active. Custom-scheme URLs need an active app.
 - Remote daemons refuse `file:` URLs with `REMOTE_HOST_INPUT_DENIED`. Serve local content over HTTP(S) instead.
 - On a local iOS Simulator, the first capture after `open` waits for the app's first screen. If the wait ends first, the snapshot warns with `postGestureOutcome.kind: "loading"` or `"unsettled"`. Run `snapshot -i` or `wait text <expected>` before you act. An app whose first screen has no labeled controls, such as a game canvas, always waits the full time; pass `--no-post-gesture-stabilization` to skip the wait.
 - `open --wait <ms>` waits for a device that another session holds. A claim held by another workspace is not waited for: `open` returns the recovery command at once. `install` and `reinstall` never wait.
-- If an app on an iOS simulator shows an empty accessibility tree after an earlier XCTest session, run `open <app> --relaunch`, then `snapshot -i`.
+- If an app on an iOS simulator shows an empty accessibility tree after an earlier XCTest session, run `open <app> --relaunch`, which prints a fresh snapshot.
 - On iOS simulators, `open` marks the keyboard's swipe-typing introduction and multilingual keyboard tip as shown before it launches the app, so neither sheet covers the keyboard on the first text entry. A failed write is logged and does not stop the launch.
 - Android React Native: `open --relaunch` needs an installed package name, not an APK path. For Metro-served JS changes, run `metro reload` instead.
 - `--metro-host`, `--metro-port`, `--bundle-url`, and `--launch-url` apply to the app that `open` opens. A later `open` without these flags applies them again only when it opens the same app. It opens another app, such as a system app, without them. An `open` that passes these flags for another app also removes the earlier hints from the app an earlier `open` applied them to.
@@ -540,7 +540,7 @@ agent-device plugins add @agent-device/web
 agent-device web setup
 agent-device web doctor
 agent-device open "https://example.com" --platform web
-agent-device snapshot -i --platform web
+# Prints the first interactive snapshot; refs vary.
 agent-device get text @e2 --platform web
 agent-device is visible 'label="Welcome"' --platform web
 agent-device find text "Welcome" exists --platform web
@@ -720,8 +720,8 @@ Exact behavior: `agent-device help tv-remote`.
 
 ```bash
 agent-device open YouTube --platform android --target tv
+# Prints the first interactive snapshot; refs vary.
 agent-device apps --platform android --target tv
-agent-device snapshot -i --platform android --target tv
 agent-device tv-remote press down --platform android --target tv
 agent-device tv-remote press select --platform android --target tv
 agent-device tv-remote longpress select --platform android --target tv
@@ -758,7 +758,7 @@ Apple Watch simulators use the same XCUITest runner as iOS. Select one with `--p
 
 ```bash
 agent-device open com.apple.NanoSettings --platform ios --device "Apple Watch Series 11 (46mm)" --session watch
-agent-device snapshot -i --session watch
+# Prints the first interactive snapshot; refs vary.
 agent-device press 'label="Smart Stack"' --session watch --settle
 agent-device scroll down --session watch
 agent-device swipe 180 124 20 124 --session watch
@@ -784,7 +784,6 @@ agent-device close --session watch --shutdown
 agent-device devices --platform macos
 agent-device open TextEdit --platform macos
 agent-device open --platform macos --surface desktop
-agent-device snapshot -i --platform apple --target desktop
 ```
 
 - `--platform macos`, or `--platform apple --target desktop`, selects the host Mac as a `desktop` target. Run `agent-device help macos` for the exact contract.
@@ -817,27 +816,24 @@ The daemon reads `AGENT_DEVICE_MACOS_APP_BACKEND` when it starts. When your shel
 ```bash
 # One app, full interaction
 agent-device open TextEdit --platform macos
-agent-device snapshot -i
+# Prints the first interactive snapshot; refs vary.
 agent-device fill @e3 "hello"
 agent-device screenshot textedit.png
 agent-device close
 
 # Desktop-global inspection first
 agent-device open --platform macos --surface desktop
-agent-device snapshot -i
 agent-device is visible 'role="window" label="Notes"'
 agent-device screenshot desktop.png
 agent-device close
 
 # Menubar / menu-extra inspection
 agent-device open --platform macos --surface menubar
-agent-device snapshot -i
 agent-device wait 'label~="Wi-Fi|Control Center|Battery"'
 agent-device close
 
 # Targeted menu bar app inspection
 agent-device open MenuBarApp --platform macos --surface menubar
-agent-device snapshot -i
 agent-device close
 ```
 
@@ -2630,7 +2626,7 @@ Without a session name, `connect cloud` books the session `default`, exactly as 
 export AGENT_DEVICE_SESSION=checkout-ios
 agent-device connect cloud --platform ios
 agent-device open com.apple.Preferences
-agent-device snapshot -i
+# Prints the first interactive snapshot; refs vary.
 agent-device disconnect
 ```
 
@@ -2707,7 +2703,7 @@ For local profile files, create an `agent-device.remote.json`:
 ```bash
 agent-device connect --remote-config ./agent-device.remote.json
 agent-device open com.example.myapp --relaunch --session adc-ios
-agent-device snapshot -i --session adc-ios
+# Prints the first interactive snapshot; refs vary.
 agent-device disconnect --session adc-ios
 ```
 
@@ -2718,7 +2714,7 @@ For self-contained scripts, pass the same profile to each step:
 ```bash
 agent-device install-from-source https://example.com/builds/Demo.app.zip --remote-config ./agent-device.remote.json --platform ios
 agent-device open com.example.myapp --remote-config ./agent-device.remote.json --relaunch
-agent-device snapshot --remote-config ./agent-device.remote.json -i
+# Prints the first interactive snapshot; refs vary.
 agent-device disconnect --remote-config ./agent-device.remote.json
 ```
 

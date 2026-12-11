@@ -63,7 +63,7 @@ Pass `--save-script` to `open`. When you `close` the session, the script is writ
 
 ```bash
 agent-device open Settings --platform ios --session e2e --save-script
-agent-device snapshot -i --session e2e
+# Prints the first interactive snapshot; refs vary.
 agent-device click @e13 --session e2e
 agent-device close --session e2e
 ```

@@ -16,7 +16,7 @@ Create an ADC workspace API key under Cloud Devices on [Callstack Platform](http
 ```bash
 agent-device connect adc --platform android --target tv --session tv
 agent-device open com.android.tv.settings --session tv
-agent-device snapshot -i --session tv
+# Prints the first interactive snapshot; refs vary.
 agent-device disconnect --session tv
 ```
 

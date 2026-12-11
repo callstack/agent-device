@@ -64,7 +64,7 @@ export AGENT_DEVICE_SESSION=preview-ios
 
 agent-device connect limrun --platform ios
 agent-device open com.example.app
-agent-device snapshot -i
+# Prints the first interactive snapshot; refs vary.
 agent-device disconnect
 ```
 
@@ -100,7 +100,7 @@ export AGENT_DEVICE_SESSION=checkout-android
 agent-device connect limrun --platform android
 agent-device install com.example.app ./app.apk
 agent-device open com.example.app --relaunch
-agent-device snapshot -i
+# Prints the first interactive snapshot; refs vary.
 agent-device click 'label="Continue"'
 agent-device close
 agent-device disconnect
@@ -115,7 +115,7 @@ export AGENT_DEVICE_SESSION=checkout-ios
 agent-device connect limrun --platform ios
 agent-device install com.example.app ./MyApp.app
 agent-device open com.example.app
-agent-device snapshot -i
+# Prints the first interactive snapshot; refs vary.
 agent-device screenshot ./screen.png
 agent-device record start ./session.mp4
 agent-device click 'label="Continue"'
@@ -156,7 +156,7 @@ export AGENT_DEVICE_SESSION=watch
 agent-device connect limrun --platform ios
 agent-device boot
 agent-device open com.apple.NanoSettings
-agent-device snapshot -i
+# Prints the first interactive snapshot; refs vary.
 agent-device scroll down
 agent-device screenshot ./watch.png
 agent-device close --shutdown
