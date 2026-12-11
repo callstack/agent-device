@@ -440,6 +440,42 @@ async function readCreateResponse(
   url: URL,
 ): Promise<CreateAnswer> {
   const { status } = response;
+  if (status >= 500) return await readCreateServerFailure(response, url);
+  if (status === 404 || status === 405) {
+    // A plain create route has no typed meaning for these, so its explanation is shown as for any
+    // other unclassified refusal.
+    if (url.pathname === SESSIONS_PATH) {
+      const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
+      throw genericCreateRejection(status, undefined, body);
+    }
+    await response.body?.cancel().catch(() => undefined);
+    throw url.pathname === PRELOADED_SESSIONS_PATH
+      ? appSourceUnsupported(status)
+      : budgetCapUnsupported(status);
+  }
+  if (isCreateRejectionStatus(status))
+    return readCreateRefusal(response, status, needs, url.origin);
+  const body = asCloudRecord(
+    await readCloudJsonResponse(response, {
+      origin: url.origin,
+      rejectedMessage: CREATE_REJECTED_MESSAGE,
+      maxBytes: MAX_SESSION_RESPONSE_BYTES,
+      // Any other 4xx, such as a 401 or 403 without a setup marker, keeps the server's explanation.
+      classifyRejectedBody: (parsed) =>
+        (status === 403 ? setupRequired(parsed, url.origin) : undefined) ??
+        genericCreateRejection(status, undefined, asCloudRecord(parsed)),
+    }),
+  );
+  if (!body || !isSessionId(body.id)) throw invalidSession();
+  return { kind: 'created', id: body.id, body };
+}
+
+/**
+ * A server failure replays the create, except a refusal the service names: a failed app preload,
+ * or a vendor that could not issue its credential.
+ */
+async function readCreateServerFailure(response: Response, url: URL): Promise<CreateAnswer> {
+  const { status } = response;
   if (status === 502 && url.pathname === PRELOADED_SESSIONS_PATH) {
     const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
     if (body?.error === CLOUD_SESSION_API_REASONS.appPreloadFailed.reason) {
@@ -470,37 +506,8 @@ async function readCreateResponse(
     }
     return RETRY_CREATION;
   }
-  if (status >= 500) {
-    await response.body?.cancel();
-    return RETRY_CREATION;
-  }
-  if (status === 404 || status === 405) {
-    // A plain create route has no typed meaning for these, so its explanation is shown as for any
-    // other unclassified refusal.
-    if (url.pathname === SESSIONS_PATH) {
-      const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
-      throw genericCreateRejection(status, undefined, body);
-    }
-    await response.body?.cancel().catch(() => undefined);
-    throw url.pathname === PRELOADED_SESSIONS_PATH
-      ? appSourceUnsupported(status)
-      : budgetCapUnsupported(status);
-  }
-  if (isCreateRejectionStatus(status))
-    return readCreateRefusal(response, status, needs, url.origin);
-  const body = asCloudRecord(
-    await readCloudJsonResponse(response, {
-      origin: url.origin,
-      rejectedMessage: CREATE_REJECTED_MESSAGE,
-      maxBytes: MAX_SESSION_RESPONSE_BYTES,
-      // Any other 4xx, such as a 401 or 403 without a setup marker, keeps the server's explanation.
-      classifyRejectedBody: (parsed) =>
-        (status === 403 ? setupRequired(parsed, url.origin) : undefined) ??
-        genericCreateRejection(status, undefined, asCloudRecord(parsed)),
-    }),
-  );
-  if (!body || !isSessionId(body.id)) throw invalidSession();
-  return { kind: 'created', id: body.id, body };
+  await response.body?.cancel();
+  return RETRY_CREATION;
 }
 
 async function readCreateRefusal(

@@ -910,6 +910,26 @@ test.each(['broker', 'daemon'] as const)(
   },
 );
 
+test('ends a scoped credential that outlives the booking at the booking deadline', async () => {
+  const pastDeadline = new Date(Date.parse(pluginDeadline) + 5 * 60_000).toISOString();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        ...pluginResponse,
+        attach: { ...pluginResponse.attach, expiresAt: pastDeadline },
+      }),
+    ),
+  );
+  const created = await createCloudSession(
+    access,
+    { ...request, vendor: 'fixture-offering', accepts: pluginAccepts },
+    attempt,
+    testBudget(),
+  );
+  expect(created.attachment).toMatchObject({ kind: 'plugin', expiresAt: pluginDeadline });
+});
+
 const dataOf = (data: Record<string, unknown>) => ({
   data: { ...pluginResponse.attach.data, ...data },
 });
@@ -922,7 +942,6 @@ test.each([
   dataOf({ adbWebSocketUrl: `wss://instance.example/?query=${encodedAccount}` }),
   dataOf({ adbWebSocketUrl: 'wss://instance.example/?t=test-scoped-token' }),
   { expiresAt: new Date(Date.now() - 1000).toISOString() },
-  { expiresAt: new Date(Date.parse(pluginDeadline) + 1000).toISOString() },
   { expiresAt: undefined },
   { data: 'text' },
   { proxyPath: '/v1/sessions/other-session/adb' },

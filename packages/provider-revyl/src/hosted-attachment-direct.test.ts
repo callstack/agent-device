@@ -230,7 +230,7 @@ test('a direct attachment sends device actions and the upload straight to Revyl 
     `POST ${REVYL}${PROXY}/install_async`,
     `GET ${REVYL}${PROXY}/install_status/install-1`,
   ]);
-  for (const call of revylBackend.seen.filter(({ url }) => url.startsWith(REVYL))) {
+  for (const call of revylBackend.seen.filter(({ url }) => URL.parse(url)?.origin === REVYL)) {
     assert.equal(call.authorization, `Bearer ${TOKEN}`, call.url);
     assert.equal(call.agent, 'agent-device', call.url);
   }
