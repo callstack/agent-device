@@ -195,7 +195,11 @@ type SignedInOptions = {
  * Before the readiness check: the request the check and the booking share, and the generation the
  * booking replaces, whose session the check ignores. A changed generation needs a new check.
  */
-type NeedsReadiness = { readonly request: CloudSessionRequest; readonly replaced?: string };
+type NeedsReadiness = {
+  readonly request: CloudSessionRequest;
+  readonly replaces: boolean;
+  readonly replaced?: string;
+};
 const MAX_READINESS_ROUNDS = 3;
 
 /**
@@ -238,7 +242,7 @@ async function connectSignedIn(
         env: host.env,
         json: Boolean(flags.json),
         cancel: interrupt.signal,
-        replaces: prepared.replaced !== undefined,
+        replaces: prepared.replaces,
         endsAt: accountWaitEndsAt,
       });
       budget = startBudget(remainingMs);
@@ -271,8 +275,8 @@ async function bookHostedConnection(
   const replaces = Boolean(connection.record || connection.state?.cloudSession);
   if (replaces) refuseForcedTargetSwitch(params.flags, connection.state);
   // A readiness answer holds only for the generation it ignored the session of.
-  if (!prepared || prepared.replaced !== replaced) {
-    return { request: booking.request, ...(replaced === undefined ? {} : { replaced }) };
+  if (!prepared || prepared.replaces !== replaces || prepared.replaced !== replaced) {
+    return { request: booking.request, replaces, ...(replaced === undefined ? {} : { replaced }) };
   }
   // A forced hosted replacement ends the previous allocation before it creates the next one.
   if (replaces) {
