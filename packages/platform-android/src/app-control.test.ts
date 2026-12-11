@@ -33,18 +33,47 @@ test('openAndroidAppWithAdb launches the activity override as a package-relative
 });
 
 test('openAndroidAppWithAdb fails when explicit component am start exits 0 with an Error line', async () => {
-  const adb: AndroidAdbExecutor = async () => ({
-    stdout: 'Error type 3\nError: Activity class {com.example.app/.MainActivity} does not exist.\n',
-    stderr: '',
-    exitCode: 0,
-  });
+  const calls: (readonly string[])[] = [];
+  const adb: AndroidAdbExecutor = async (args) => {
+    calls.push(args);
+    if (args.includes('-n')) {
+      return {
+        stdout:
+          'Error type 3\nError: Activity class {com.example.app/.MainActivity} does not exist.\n',
+        stderr: '',
+        exitCode: 0,
+      };
+    }
+    throw new Error(`Unexpected adb call: ${args.join(' ')}`);
+  };
   await expect(
     openAndroidAppWithAdb(adb, 'com.example.app', { activity: 'MainActivity' }),
-  ).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+  ).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: {
+      stdout: expect.stringContaining('Activity class'),
+    },
+  });
+  expect(calls).toEqual([
+    [
+      'shell',
+      'am',
+      'start',
+      '-W',
+      '-a',
+      'android.intent.action.MAIN',
+      '-c',
+      'android.intent.category.LAUNCHER',
+      '-n',
+      'com.example.app/.MainActivity',
+    ],
+  ]);
 });
 
 test('openAndroidAppWithAdb fails when fallback component am start exits 0 with an Error line', async () => {
+  const calls: (readonly string[])[] = [];
   const adb: AndroidAdbExecutor = async (args) => {
+    calls.push(args);
     if (args.includes('resolve-activity')) {
       return { stdout: 'com.example.app/com.example.app.MainActivity\n', stderr: '', exitCode: 0 };
     }
@@ -55,16 +84,60 @@ test('openAndroidAppWithAdb fails when fallback component am start exits 0 with 
         exitCode: 0,
       };
     }
-    return {
-      stdout:
-        'Error type 3\nError: Activity class {com.example.app/com.example.app.MainActivity} does not exist.\n',
-      stderr: '',
-      exitCode: 0,
-    };
+    if (args.includes('-n')) {
+      return {
+        stdout:
+          'Error type 3\nError: Activity class {com.example.app/com.example.app.MainActivity} does not exist.\n',
+        stderr: '',
+        exitCode: 0,
+      };
+    }
+    throw new Error(`Unexpected adb call: ${args.join(' ')}`);
   };
   await expect(openAndroidAppWithAdb(adb, 'com.example.app')).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
+    details: {
+      stdout: expect.stringContaining('Activity class'),
+    },
   });
+  expect(calls).toEqual([
+    [
+      'shell',
+      'am',
+      'start',
+      '-W',
+      '-a',
+      'android.intent.action.MAIN',
+      '-c',
+      'android.intent.category.LAUNCHER',
+      '-p',
+      'com.example.app',
+    ],
+    [
+      'shell',
+      'cmd',
+      'package',
+      'resolve-activity',
+      '--brief',
+      '-a',
+      'android.intent.action.MAIN',
+      '-c',
+      'android.intent.category.LAUNCHER',
+      'com.example.app',
+    ],
+    [
+      'shell',
+      'am',
+      'start',
+      '-W',
+      '-a',
+      'android.intent.action.MAIN',
+      '-c',
+      'android.intent.category.LAUNCHER',
+      '-n',
+      'com.example.app/com.example.app.MainActivity',
+    ],
+  ]);
 });
 
 test('openAndroidAppWithAdb refuses an activity outside the component grammar before any adb call', async () => {
