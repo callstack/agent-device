@@ -649,7 +649,7 @@ async function nameResolvedRelease(
 
 /** The npm error a failed `installInProject` reported in its JSON output, if any. */
 export function readInstallNpmError(error: unknown) {
-  const details = error instanceof AppError ? error.details : undefined;
+  const details = isRecord(error) && isRecord(error.details) ? error.details : undefined;
   return readNpmError(details?.stdout) ?? readNpmError(details?.stderr);
 }
 

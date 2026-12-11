@@ -6,7 +6,6 @@ import { afterEach, test, vi } from 'vitest';
 import { runCmd } from '@agent-device/host-kit/command';
 import { tryAcquireProcessLock } from '@agent-device/host-kit/file';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
-import { AppError } from '@agent-device/kernel/errors';
 import { getProviderPluginDeclaration } from '@agent-device/contracts/provider-plugin-catalog';
 import { markPluginsSynced, pluginHome, pluginSource } from '@agent-device/test-kit';
 import {
@@ -203,8 +202,10 @@ function npmInstalls(options: { skip?: string; npmCode?: string; during?: () => 
   vi.mocked(runCmd).mockImplementation(async (_command, _argv, runOptions) => {
     options.during?.();
     if (options.npmCode)
-      throw new AppError('COMMAND_FAILED', 'npm install failed', {
-        stdout: JSON.stringify({ error: { code: options.npmCode, summary: 'raw npm output' } }),
+      throw Object.assign(new Error('npm install failed'), {
+        details: {
+          stdout: JSON.stringify({ error: { code: options.npmCode, summary: 'raw npm output' } }),
+        },
       });
     const project = runOptions!.cwd!;
     const { dependencies } = JSON.parse(
@@ -435,7 +436,7 @@ test('a daemon holding the older selection refuses only the changed package', as
   assert.throws(
     () => guard(LIMRUN),
     (error: unknown) =>
-      error instanceof AppError && error.details?.reason === 'daemon-plugin-set-stale',
+      (error as { details?: { reason?: unknown } }).details?.reason === 'daemon-plugin-set-stale',
   );
   guard(THIRD_PARTY);
 });

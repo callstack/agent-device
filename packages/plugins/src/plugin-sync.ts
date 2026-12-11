@@ -1,11 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
-import { firstPartyPluginVersion } from '@agent-device/contracts/plugin-installation';
-import { publishFileSync, readFileIdentity } from '@agent-device/host-kit/file';
 import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
 import { writeStderrBestEffort } from '@agent-device/host-kit/stderr';
-import { readVersion } from '@agent-device/host-kit/version';
 import { isRecord } from '@agent-device/kernel/record';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { SyncFailure, SyncPublication, SyncSession, SyncTarget } from './store-sync.ts';
@@ -165,7 +162,7 @@ export function withPluginPreparation<T>(task: () => Promise<T>): Promise<T> {
  */
 export function prepareInstalledPlugins(
   host: HostEnvironment,
-  core = readVersion(),
+  core?: string,
   write: (text: string) => void = writeStderrBestEffort,
 ): Promise<SyncOutcome> {
   let configPath: string;
@@ -185,7 +182,11 @@ export function prepareInstalledPlugins(
       // A notice that cannot be written never ends the command.
     }
   };
-  const preparation = reconcile(host.env, core, say).catch(() => deferred('denied'));
+  // The heavier store, file and version modules load only once a preparation runs.
+  const preparation = (async () => {
+    const release = core ?? (await import('@agent-device/host-kit/version')).readVersion();
+    return await reconcile(host.env, release, say);
+  })().catch(() => deferred('denied'));
   prepared?.set(configPath, preparation);
   return preparation;
 }
@@ -219,7 +220,7 @@ async function reconcile(
         case 'publish':
           return await session!.publish(LOCK_WAIT_MS);
         case 'record':
-          writeSyncStamp(env, effect.stamp);
+          await writeSyncStamp(env, effect.stamp);
           return { kind: 'recorded' };
       }
     } catch (error) {
@@ -227,7 +228,7 @@ async function reconcile(
       return eventForError(error, now);
     }
   };
-  let step = transition({ kind: 'checking', core }, observe(env, core));
+  let step = transition({ kind: 'checking', core }, await observe(env, core));
   while (step.effect) {
     const event = await perform(step.effect);
     if (step.state.kind === 'done') break;
@@ -240,8 +241,12 @@ async function reconcile(
   return outcome;
 }
 
-function observe(env: NodeJS.ProcessEnv, core: string): SyncEvent {
+async function observe(env: NodeJS.ProcessEnv, core: string): Promise<SyncEvent> {
   const now = Date.now();
+  const [{ firstPartyPluginVersion }, { readFileIdentity }] = await Promise.all([
+    import('@agent-device/contracts/plugin-installation'),
+    import('@agent-device/host-kit/file'),
+  ]);
   if (firstPartyPluginVersion(core) === undefined)
     return { kind: 'observed', supported: false, now };
   try {
@@ -297,7 +302,8 @@ function readSyncStamp(env: NodeJS.ProcessEnv): SyncStamp | undefined {
   return valid ? (value as SyncStamp) : undefined;
 }
 
-function writeSyncStamp(env: NodeJS.ProcessEnv, stamp: SyncStamp): void {
+async function writeSyncStamp(env: NodeJS.ProcessEnv, stamp: SyncStamp): Promise<void> {
+  const { publishFileSync } = await import('@agent-device/host-kit/file');
   publishFileSync({
     destination: stampPath(env),
     contents: `${JSON.stringify(stamp)}\n`,
