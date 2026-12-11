@@ -68,7 +68,11 @@ import {
   runnerCacheBuildDevice,
 } from './apple-runner-platform.ts';
 import { createRunnerPhaseBudget } from './runner-phase-budget.ts';
-import { resolveRunnerCacheKey, resolveRunnerKeyedDerivedPath } from './runner-cache-metadata.ts';
+import {
+  resolveRunnerArchBuildSettings,
+  resolveRunnerCacheKey,
+  resolveRunnerKeyedDerivedPath,
+} from './runner-cache-metadata.ts';
 import { resolveAppleRunnerProjectPath } from './runner-source.ts';
 export { prepareXctestrunWithEnv } from './runner-artifact-env.ts';
 
