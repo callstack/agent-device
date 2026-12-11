@@ -2,6 +2,7 @@ import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value'
 import { AppError } from '@agent-device/kernel/errors';
 import { publicPlatformString, type DeviceInfo } from '@agent-device/kernel/device';
 import {
+  INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
   deviceClaimOwnerCannotRelease,
   deviceClaimRefusalReason,
   deviceClaimRequiresStaleInspection,
@@ -194,6 +195,9 @@ function serializeOutcome(outcome: DeviceClaimStaleReleaseOutcome): Record<strin
   return {
     ...rest,
     ...(device ? { device: serializeClaimDevice(device) } : {}),
+    ...(outcome.classification === 'inconsistent'
+      ? { manualRecovery: INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE }
+      : {}),
   };
 }
 
@@ -229,6 +233,24 @@ function releaseRefusalHint(outcome: DeviceClaimStaleReleaseOutcome): string {
       ? `close the owning session from its workspace, or stop its daemon: agent-device daemon stop --state-dir ${shellQuoteIfNeeded(outcome.stateDir)}`
       : 'close the owning session from its workspace first.';
   }
+  if (outcome.classification === 'inconsistent') {
+    return [
+      outcome.filePath ? `path=${outcome.filePath}` : null,
+      outcome.error ? `error=${outcome.error}` : null,
+      INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
+    ]
+      .filter((part): part is string => Boolean(part))
+      .join('; ');
+  }
+  if (outcome.classification === 'unknown' && outcome.error) {
+    return [
+      outcome.filePath ? `path=${outcome.filePath}` : null,
+      `error=${outcome.error}`,
+      'only reclaimable owners are released; nothing was changed.',
+    ]
+      .filter((part): part is string => Boolean(part))
+      .join('; ');
+  }
   return 'only reclaimable owners are released; nothing was changed.';
 }
 
@@ -237,6 +259,7 @@ function serializeClaim(entry: InspectedDeviceClaim): Record<string, unknown> {
   return {
     ...(entry.deviceKey ? { deviceKey: entry.deviceKey } : {}),
     ...(!record ? { fileName: entry.fileName } : {}),
+    ...(!record && entry.filePath ? { filePath: entry.filePath } : {}),
     classification: entry.classification,
     ...(record ? { device: serializeClaimDevice(record.device) } : {}),
     ...(entry.claim
@@ -251,6 +274,9 @@ function serializeClaim(entry: InspectedDeviceClaim): Record<string, unknown> {
         }
       : {}),
     ...(entry.error ? { error: entry.error } : {}),
+    ...(entry.classification === 'inconsistent'
+      ? { manualRecovery: INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE }
+      : {}),
   };
 }
 
@@ -301,7 +327,20 @@ function deviceStatusNoticeLines(options: DeviceStatusRenderOptions): string[] {
 }
 
 function renderClaimLine(claim: Record<string, unknown>): string {
-  return `${renderClaimLabel(claim)}: ${claim.classification}${renderClaimOwner(claim.owner)}`;
+  const base = `${renderClaimLabel(claim)}: ${claim.classification}${renderClaimOwner(claim.owner)}`;
+  if (claim.classification === 'inconsistent') {
+    const details = [
+      typeof claim.filePath === 'string' ? `path=${claim.filePath}` : null,
+      typeof claim.error === 'string' ? `error=${claim.error}` : null,
+      typeof claim.manualRecovery === 'string' ? claim.manualRecovery : null,
+    ].filter((part): part is string => Boolean(part));
+    return details.length > 0 ? `${base} — ${details.join('; ')}` : base;
+  }
+  if (!claim.owner && typeof claim.error === 'string') {
+    const pathPart = typeof claim.filePath === 'string' ? `path=${claim.filePath}; ` : '';
+    return `${base} — ${pathPart}error=${claim.error}`;
+  }
+  return base;
 }
 
 function renderClaimLabel(claim: Record<string, unknown>): string {

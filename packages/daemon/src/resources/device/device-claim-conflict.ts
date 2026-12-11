@@ -8,6 +8,8 @@ import {
 import { AppError } from '@agent-device/kernel/errors';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import {
+  INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
+  claimFileNameMatchesDeviceSelector,
   deviceClaimOwnerCannotRelease,
   deviceClaimRequiresStaleInspection,
   type DeviceClaim,
@@ -22,7 +24,7 @@ import {
 
 export function buildDeviceClaimInspectionCommand(
   device: DeviceInfo,
-  conflict: Pick<InspectedDeviceClaim, 'claim' | 'classification'>,
+  conflict: Pick<InspectedDeviceClaim, 'claim' | 'classification'> & { fileName?: string },
   subcommand: 'status' | 'release' = 'status',
 ): string {
   const held = conflict.claim;
@@ -32,6 +34,14 @@ export function buildDeviceClaimInspectionCommand(
         appleOs: held.device.appleOs,
       })
     : publicPlatformString(device);
+  if (
+    subcommand === 'status' &&
+    !held &&
+    conflict.fileName &&
+    !claimFileNameMatchesDeviceSelector(conflict.fileName, device.id, publicPlatform)
+  ) {
+    return 'agent-device device status';
+  }
   const selector = isApplePlatform(device.platform) ? '--udid' : '--serial';
   return [
     `agent-device device ${subcommand}`,
@@ -65,37 +75,90 @@ export function deviceClaimConflictError(
     conflict,
     deviceClaimOwnerCannotRelease(conflict.classification) ? 'release' : 'status',
   );
-  const publicPlatform = owner
-    ? publicPlatformString({ platform: owner.device.family, appleOs: owner.device.appleOs })
-    : publicPlatformString(device);
-  return new AppError(
-    'DEVICE_IN_USE',
-    owner
-      ? `${publicPlatform} device ${owner.device.id} is owned by session "${owner.session}" in workspace "${owner.workspace}".`
-      : held
-        ? GENERIC_IN_USE_MESSAGE
-        : `${device.name} has an ownership claim that could not be verified.`,
-    {
-      reason: conflictReason(conflict.classification),
-      classification: conflict.classification,
-      deviceKey: conflict.deviceKey,
-      ...(owner
-        ? {
-            owner: {
-              session: owner.session,
-              workspace: owner.workspace,
-              stateDir: owner.stateDir,
-            },
-          }
-        : {}),
-      recovery: { command: recoveryCommand },
-      hint: deviceClaimOwnerCannotRelease(conflict.classification)
-        ? `The recorded owner can no longer release this device; settle its resources and release the claim with: ${recoveryCommand}`
-        : `Inspect the owner with: ${recoveryCommand}`,
-      retriable: false,
-      dispatched: 'no',
-    },
-  );
+  return new AppError('DEVICE_IN_USE', buildDeviceClaimConflictMessage(device, owner, held), {
+    reason: conflictReason(conflict.classification),
+    classification: conflict.classification,
+    deviceKey: conflict.deviceKey,
+    ...(owner
+      ? {
+          owner: {
+            session: owner.session,
+            workspace: owner.workspace,
+            stateDir: owner.stateDir,
+          },
+        }
+      : {}),
+    ...buildDeviceClaimDiagnosticDetails(conflict),
+    recovery: { command: recoveryCommand },
+    hint: buildDeviceClaimConflictHint(conflict, recoveryCommand),
+    retriable: false,
+    dispatched: 'no',
+  });
+}
+
+function buildDeviceClaimConflictMessage(
+  device: DeviceInfo,
+  owner: DeviceClaim | undefined,
+  held: DeviceClaim | undefined,
+): string {
+  if (owner) {
+    const publicPlatform = publicPlatformString({
+      platform: owner.device.family,
+      appleOs: owner.device.appleOs,
+    });
+    return `${publicPlatform} device ${owner.device.id} is owned by session "${owner.session}" in workspace "${owner.workspace}".`;
+  }
+  return held
+    ? GENERIC_IN_USE_MESSAGE
+    : `${device.name} has an ownership claim that could not be verified.`;
+}
+
+function buildDeviceClaimDiagnosticDetails(
+  conflict: InspectedDeviceClaim,
+): Record<string, unknown> {
+  if (conflict.classification === 'inconsistent') {
+    return {
+      ...(conflict.filePath ? { filePath: conflict.filePath } : {}),
+      ...(conflict.error ? { decodeError: conflict.error } : {}),
+      manualRecovery: INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
+    };
+  }
+  if (conflict.classification === 'unknown' && conflict.error) {
+    return {
+      ...(conflict.filePath ? { filePath: conflict.filePath } : {}),
+      decodeError: conflict.error,
+    };
+  }
+  return {};
+}
+
+function buildDeviceClaimConflictHint(
+  conflict: InspectedDeviceClaim,
+  recoveryCommand: string,
+): string {
+  if (deviceClaimOwnerCannotRelease(conflict.classification)) {
+    return `The recorded owner can no longer release this device; settle its resources and release the claim with: ${recoveryCommand}`;
+  }
+  if (conflict.classification === 'inconsistent') {
+    return [
+      `Inspect the claim record with \`${recoveryCommand}\`.`,
+      conflict.filePath ? `Claim file: ${conflict.filePath}.` : null,
+      conflict.error ? `Decode error: ${conflict.error}.` : null,
+      INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
+    ]
+      .filter((part): part is string => Boolean(part))
+      .join(' ');
+  }
+  if (conflict.classification === 'unknown' && conflict.error) {
+    return [
+      `Inspect the claim record with \`${recoveryCommand}\`.`,
+      conflict.filePath ? `Claim path: ${conflict.filePath}.` : null,
+      `Read error: ${conflict.error}.`,
+    ]
+      .filter((part): part is string => Boolean(part))
+      .join(' ');
+  }
+  return `Inspect the owner with: ${recoveryCommand}`;
 }
 
 export function buildDeviceClaimConflictError(
