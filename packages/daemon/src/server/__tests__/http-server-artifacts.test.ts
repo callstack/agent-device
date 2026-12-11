@@ -1,5 +1,5 @@
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -8,7 +8,6 @@ import { createDaemonHttpServer } from '../http/http-server.ts';
 import {
   cleanupDownloadableArtifact,
   listDownloadableArtifacts,
-  trackDownloadableArtifact,
 } from '../../resources/artifact-tracking.ts';
 import { runCmdSync, withCommandExecutorOverride } from '@agent-device/host-kit/command';
 import {
@@ -17,6 +16,7 @@ import {
   mkdtempForTestSync,
   skipWhenLoopbackUnavailable,
 } from '@agent-device/test-kit';
+import { trackTestArtifact } from '../../__tests__/support/track-test-artifact.ts';
 
 type ArtifactInventoryResponse = {
   artifacts: Array<{
@@ -39,18 +39,18 @@ test('downloadable artifact inventory is filtered by tenant', async () => {
   fs.writeFileSync(tenantAPath, 'tenant-a');
   fs.writeFileSync(tenantBPath, 'tenant-b');
   const artifactIds = [
-    trackDownloadableArtifact({
+    trackTestArtifact({
       artifactPath: publicPath,
       artifactType: 'test-public-file',
       fileName: 'public.txt',
     }),
-    trackDownloadableArtifact({
+    trackTestArtifact({
       artifactPath: tenantAPath,
       tenantId: 'tenant-a',
       artifactType: 'test-tenant-file',
       fileName: 'tenant-a.txt',
     }),
-    trackDownloadableArtifact({
+    trackTestArtifact({
       artifactPath: tenantBPath,
       tenantId: 'tenant-b',
       artifactType: 'test-tenant-file',
@@ -60,22 +60,20 @@ test('downloadable artifact inventory is filtered by tenant', async () => {
 
   try {
     assert.deepEqual(
-      (await listDownloadableArtifacts(undefined, process.env)).map(
-        (artifact) => artifact.filename,
-      ),
+      (await listDownloadableArtifacts({}, process.env)).map((artifact) => artifact.filename),
       ['public.txt'],
     );
     assert.deepEqual(
-      (await listDownloadableArtifacts('tenant-a', process.env)).map(
+      (await listDownloadableArtifacts({ tenantId: 'tenant-a' }, process.env)).map(
         (artifact) => artifact.filename,
       ),
-      ['public.txt', 'tenant-a.txt'],
+      ['tenant-a.txt'],
     );
     assert.deepEqual(
-      (await listDownloadableArtifacts('tenant-b', process.env)).map(
+      (await listDownloadableArtifacts({ tenantId: 'tenant-b' }, process.env)).map(
         (artifact) => artifact.filename,
       ),
-      ['public.txt', 'tenant-b.txt'],
+      ['tenant-b.txt'],
     );
   } finally {
     for (const artifactId of artifactIds) {
@@ -93,12 +91,12 @@ test('downloadable artifact inventory skips directory artifacts that fail to arc
   fs.mkdirSync(tracePath, { recursive: true });
   fs.writeFileSync(path.join(tracePath, 'metadata.json'), '{}\n');
   const artifactIds = [
-    trackDownloadableArtifact({
+    trackTestArtifact({
       artifactPath: filePath,
       artifactType: 'test-report',
       fileName: 'report.json',
     }),
-    trackDownloadableArtifact({
+    trackTestArtifact({
       artifactPath: tracePath,
       artifactType: 'trace-log',
       fileName: 'profile.trace',
@@ -111,7 +109,7 @@ test('downloadable artifact inventory skips directory artifacts that fail to arc
         if (cmd !== 'tar') return undefined;
         throw new Error('tar unavailable');
       },
-      async () => await listDownloadableArtifacts(undefined, process.env),
+      async () => await listDownloadableArtifacts({}, process.env),
     );
     assert.deepEqual(
       artifacts.map((artifact) => artifact.filename),
@@ -132,7 +130,7 @@ test('daemon artifact inventory exposes directory artifacts as tar.gz downloads'
   const tracePath = path.join(tempDir, '--profile.trace');
   fs.mkdirSync(tracePath, { recursive: true });
   fs.writeFileSync(path.join(tracePath, 'metadata.json'), '{"ok":true}\n');
-  const artifactId = trackDownloadableArtifact({
+  const artifactId = trackTestArtifact({
     artifactPath: tracePath,
     artifactType: 'trace-log',
     fileName: 'profile.trace',
@@ -191,13 +189,50 @@ test('daemon artifact inventory exposes directory artifacts as tar.gz downloads'
   }
 });
 
+test('daemon artifact download names a non-ASCII file', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+
+  const tempDir = mkdtempForTestSync('agent-device-artifacts-unicode-');
+  const artifactPath = path.join(tempDir, 'shot.png');
+  fs.writeFileSync(artifactPath, 'png-body');
+  const artifactId = trackTestArtifact({
+    artifactPath,
+    artifactType: 'screenshot',
+    fileName: "截图 (1)'.png",
+  });
+  const server = await createDaemonHttpServer({
+    token: 'daemon-secret',
+    handleRequest: async (): Promise<DaemonResponse> => ({ ok: true, data: {} }),
+    env: process.env,
+    cwd: process.cwd(),
+  });
+
+  try {
+    const port = await listenOnLoopback(server);
+    const download = await fetch(
+      `http://127.0.0.1:${port}/artifacts/${encodeURIComponent(artifactId)}`,
+      { headers: { authorization: 'Bearer daemon-secret' } },
+    );
+    assert.equal(download.status, 200);
+    assert.equal(
+      download.headers.get('content-disposition'),
+      `attachment; filename="__ (1)'.png"; filename*=UTF-8''%E6%88%AA%E5%9B%BE%20%281%29%27.png`,
+    );
+    assert.equal(await download.text(), 'png-body');
+  } finally {
+    cleanupDownloadableArtifact(artifactId);
+    await closeLoopbackServer(server);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
 test('daemon artifact inventory lists artifacts and downloads consume them', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
 
   const tempDir = mkdtempForTestSync('agent-device-artifacts-http-');
   const artifactPath = path.join(tempDir, 'shot.png');
   fs.writeFileSync(artifactPath, 'png-body');
-  const artifactId = trackDownloadableArtifact({
+  const artifactId = trackTestArtifact({
     artifactPath,
     artifactType: 'screenshot',
     fileName: 'shot.png',
@@ -255,7 +290,7 @@ test('daemon artifact downloads can keep the source file while consuming the inv
   const tempDir = mkdtempForTestSync('agent-device-artifacts-retain-file-');
   const artifactPath = path.join(tempDir, 'runner-output.txt');
   fs.writeFileSync(artifactPath, 'runner-output');
-  const artifactId = trackDownloadableArtifact({
+  const artifactId = trackTestArtifact({
     artifactPath,
     artifactType: 'runner-output',
     fileName: 'runner-output.txt',
@@ -306,7 +341,7 @@ test('daemon artifact downloads can be forced retained by server option', async 
   const tempDir = mkdtempForTestSync('agent-device-artifacts-retain-all-');
   const artifactPath = path.join(tempDir, 'session-log.txt');
   fs.writeFileSync(artifactPath, 'log-body');
-  const artifactId = trackDownloadableArtifact({
+  const artifactId = trackTestArtifact({
     artifactPath,
     artifactType: 'session-log',
     fileName: 'session-log.txt',
@@ -354,7 +389,7 @@ test('daemon artifact downloads answer 404 for a consumed or unknown artifact id
   const tempDir = mkdtempForTestSync('agent-device-artifacts-gone-');
   const artifactPath = path.join(tempDir, 'shot.png');
   fs.writeFileSync(artifactPath, 'png-body');
-  const artifactId = trackDownloadableArtifact({
+  const artifactId = trackTestArtifact({
     artifactPath,
     artifactType: 'screenshot',
     fileName: 'shot.png',
@@ -417,20 +452,20 @@ test('downloadable artifact inventory reports a screenshot display rotation only
   const plainPath = path.join(tempDir, 'plain.png');
   fs.writeFileSync(rotatedPath, 'png-body');
   fs.writeFileSync(plainPath, 'png-body');
-  const rotatedId = trackDownloadableArtifact({
+  const rotatedId = trackTestArtifact({
     artifactPath: rotatedPath,
     artifactType: 'screenshot',
     fileName: 'rotated.png',
     displayRotation: 'landscape-right',
   });
-  const plainId = trackDownloadableArtifact({
+  const plainId = trackTestArtifact({
     artifactPath: plainPath,
     artifactType: 'screenshot',
     fileName: 'plain.png',
   });
 
   try {
-    const inventory = await listDownloadableArtifacts(undefined, process.env);
+    const inventory = await listDownloadableArtifacts({}, process.env);
     const rotated = inventory.find((entry) => entry.id === rotatedId);
     const plain = inventory.find((entry) => entry.id === plainId);
     assert.equal(rotated?.displayRotation, 'landscape-right');
@@ -439,5 +474,24 @@ test('downloadable artifact inventory reports a screenshot display rotation only
   } finally {
     cleanupDownloadableArtifact(rotatedId);
     cleanupDownloadableArtifact(plainId);
+  }
+});
+
+test('retiring stale inventory preserves the file now at its path', async () => {
+  const root = mkdtempForTestSync('stale-artifact-');
+  const artifactPath = path.join(root, 'artifact.png');
+  fs.writeFileSync(artifactPath, 'old');
+  const id = trackTestArtifact({ artifactPath, artifactType: 'screenshot' });
+  const next = path.join(root, 'replacement.png');
+  fs.writeFileSync(next, 'replacement');
+  fs.renameSync(next, artifactPath);
+  try {
+    expect(await listDownloadableArtifacts({}, {})).not.toContainEqual(
+      expect.objectContaining({ id }),
+    );
+    expect(fs.readFileSync(artifactPath, 'utf8')).toBe('replacement');
+  } finally {
+    cleanupDownloadableArtifact(id);
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

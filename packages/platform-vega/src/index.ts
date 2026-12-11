@@ -1,88 +1,109 @@
+import type { PlatformContribution, PlatformHost } from 'agent-device/plugins';
+import type { VegaToolbox } from './toolbox.ts';
 import type {
   InventoryPlatformModule,
   PlatformModuleMetadata,
 } from '@agent-device/contracts/platform-module';
 import type { PlatformRuntimeModule } from '@agent-device/contracts/platform-runtime-operations';
-import type { Interactor, RunnerContext } from '@agent-device/contracts/interactor-types';
-import type { PlatformPlugin } from '@agent-device/contracts/platform-plugin';
-import type { DeviceInfo } from '@agent-device/kernel/device';
-import type { HostEnvironment } from '@agent-device/kernel/source-value';
-
-// fallow-ignore-next-line code-duplication
-type DeferredFunction = (...args: never[]) => unknown;
-type Deferred<Fn extends DeferredFunction> = (
-  ...args: Parameters<Fn>
-) => Promise<Awaited<ReturnType<Fn>>>;
-
-function deferred<Fn extends DeferredFunction>(load: () => Promise<Fn>): Deferred<Fn> {
-  return (async (...args: Parameters<Fn>) =>
-    await (
-      await load()
-    )(...args)) as unknown as Deferred<Fn>;
-}
+import type { VegaPlatformRegistration } from '@agent-device/contracts/platform-plugin';
 
 const metadata = Object.freeze({
   family: 'vega',
 } satisfies PlatformModuleMetadata);
 
-export const runtimeModule = Object.freeze({
-  ...metadata,
-  loadRuntime: async (host) => {
-    const { createVegaPlatformRuntime } = await import('./runtime.ts');
-    return createVegaPlatformRuntime(host);
-  },
-} satisfies PlatformRuntimeModule);
+/**
+ * The toolbox module, resolved exactly once per process. The façade must stay metadata-eager
+ * (ADR-0019), so the module that binds a host's command port enters with the first operation that
+ * needs it rather than above it. Only the module is memoized: each `setup` call binds its own host.
+ */
+let toolboxModule: Promise<typeof import('./toolbox.ts')> | undefined;
 
-export const inventoryModule: InventoryPlatformModule<'vega'> = Object.freeze({
-  ...metadata,
-  loadInventory: async (host) => {
-    const { createVegaInventory } = await import('./inventory.ts');
-    return createVegaInventory(host);
-  },
-});
-
-export type { VegaToolProvider } from './tool-provider.ts';
-
-export const vegaPlugin = {
-  id: 'vega',
-  platforms: ['vega'],
-  providers: { platformGatedResolvers: ['vegaToolProvider'] },
-  createInteractor: async (
-    device: DeviceInfo,
-    runnerContext: RunnerContext,
-    host: HostEnvironment,
-  ): Promise<Interactor> => {
-    const { createVegaInteractor } = await import('./interactor.ts');
-    // The interactor binds the CLI adapter to the composing runtime's host: executable
-    // resolution reads that host's PATH and HOME and memoizes on this instance (#3794). A
-    // request-scoped provider still wins: this one enters only when the request scopes none.
-    // The facade stays eager-free, so the scope helper arrives with its module, not above it.
-    const [{ withMethodScope }, toolProvider] = await Promise.all([
-      import('@agent-device/kernel/scoped-provider'),
-      import('./tool-provider.ts'),
-    ]);
-    const {
-      createLocalVegaCliAdapter,
-      createLocalVegaToolProvider,
-      hasScopedVegaToolProvider,
-      withVegaToolProvider,
-    } = toolProvider;
-    const provider = createLocalVegaToolProvider(createLocalVegaCliAdapter(host));
-    const interactor = createVegaInteractor(device, runnerContext);
-    return withMethodScope(interactor, async (task) =>
-      hasScopedVegaToolProvider() ? await task() : await withVegaToolProvider(provider, task),
-    );
-  },
-} as const satisfies PlatformPlugin;
-
-export const vegaToolchainCheck = deferred<(typeof import('./doctor.ts'))['vegaToolchainCheck']>(
-  async () => (await import('./doctor.ts')).vegaToolchainCheck,
-);
-
-export async function withVegaToolProvider<T>(
-  provider: import('./tool-provider.ts').VegaToolProvider | undefined,
-  fn: () => Promise<T>,
-): Promise<T> {
-  const { withVegaToolProvider: implementation } = await import('./tool-provider.ts');
-  return await implementation(provider, fn);
+/**
+ * A bound toolbox, made on first use and then reused: a `setup` that never runs a command imports
+ * and builds nothing, and the operations of one setup share the one toolbox it binds its host to.
+ */
+function vegaToolbox(host: PlatformHost) {
+  let toolbox: Promise<VegaToolbox> | undefined;
+  return async () =>
+    (toolbox ??= (toolboxModule ??= import('./toolbox.ts')).then(({ createVegaToolbox }) =>
+      createVegaToolbox(host),
+    ));
 }
+
+function vegaPlatformPlugin() {
+  return {
+    apiVersion: 3,
+    contributes: [
+      {
+        kind: 'platform',
+        family: 'vega',
+        // Importing this package evaluates nothing but itself, and the host is bound to a toolbox
+        // only when an operation first needs one. Every operation below asks the same lazy
+        // resolution, so one setup builds exactly one toolbox for the whole family.
+        setup(host: PlatformHost): VegaPlatformRegistration {
+          const toolbox = vegaToolbox(host);
+          const inventoryModule: InventoryPlatformModule<'vega'> = Object.freeze({
+            ...metadata,
+            // The family's inventory asks the core for no host: the CLI it resolves comes from the
+            // host `setup` received, so the plugin neither searches `PATH` nor reads the process home
+            // by itself (ADR 0019).
+            loadInventory: async () => {
+              const [{ createVegaInventory }, { commands }] = await Promise.all([
+                import('./inventory.ts'),
+                toolbox(),
+              ]);
+              return createVegaInventory(commands);
+            },
+          });
+          const runtimeModule = Object.freeze({
+            ...metadata,
+            loadRuntime: async (host) => {
+              const { createVegaPlatformRuntime } = await import('./runtime.ts');
+              return createVegaPlatformRuntime(host);
+            },
+          } satisfies PlatformRuntimeModule & { readonly family: 'vega' });
+          return {
+            family: 'vega',
+            inventoryModule,
+            runtimeModule,
+            createInteractor: async (device, runnerContext) => {
+              const [{ createVegaInteractor }, { commands }, toolProvider] = await Promise.all([
+                import('./interactor.ts'),
+                toolbox(),
+                import('./tool-provider.ts'),
+              ]);
+              const { withMethodScope } = await import('@agent-device/kernel/scoped-provider');
+              // The interactor binds the CLI provider to the host this plugin was set up with. A
+              // request-scoped provider still wins: this one enters only when the request scopes none.
+              const provider = toolProvider.createVegaToolProvider(commands);
+              const interactor = createVegaInteractor(device, runnerContext);
+              return withMethodScope(interactor, async (task) =>
+                toolProvider.hasScopedVegaToolProvider()
+                  ? await task()
+                  : await toolProvider.withVegaToolProvider(provider, task),
+              );
+            },
+            withRequestProvider: async (provider, task) => {
+              const { withVegaToolProvider } = await import('./tool-provider.ts');
+              return await withVegaToolProvider(provider, task);
+            },
+            operations: {
+              toolchainCheck: async (context) => {
+                const [{ vegaToolchainCheck }, { commands }] = await Promise.all([
+                  import('./doctor.ts'),
+                  toolbox(),
+                ]);
+                return await vegaToolchainCheck(context, commands);
+              },
+            },
+          };
+        },
+      },
+    ],
+  } satisfies {
+    apiVersion: 3;
+    contributes: [Extract<PlatformContribution, { family: 'vega' }>];
+  };
+}
+
+export { vegaPlatformPlugin as default };

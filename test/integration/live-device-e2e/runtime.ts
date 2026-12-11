@@ -65,6 +65,8 @@ type HarnessOptions<Context, BehaviorId extends string> = {
 };
 
 export type RunStepOptions = {
+  /** Observes each issued result without changing its verdict; observer failures are ignored. */
+  observeResult?: (result: CliJsonResult) => void;
   allowFailure?: boolean;
   commonFlags?: boolean;
   expectFailure?: boolean;
@@ -79,6 +81,9 @@ export type RunStepOptions = {
   reattemptInfrastructureMiss?: (result: CliJsonResult) => boolean;
   timeoutMs?: number;
 };
+
+/** Prefixes the one stderr line, a JSON object, written per miss that a re-issue absorbed. */
+export const ABSORBED_MISS_MARKER = 'live-e2e absorbed-miss';
 
 /** Issues one step gets when its own miss says infrastructure prevented the observation. */
 const INFRASTRUCTURE_MISS_ISSUES = 2;
@@ -108,6 +113,18 @@ function willReissueMiss(
     issue < INFRASTRUCTURE_MISS_ISSUES &&
     reattempt(result)
   );
+}
+
+/** Writes one countable line for a miss that a passing re-issue absorbed, keyed on its typed verdict. */
+function reportAbsorbedMiss(scenario: string, step: string, miss: CliJsonResult): void {
+  const error = miss.json?.error;
+  const payload = {
+    reason: error?.details?.reason ?? null,
+    retriable: error?.retriable ?? null,
+    scenario,
+    step,
+  };
+  process.stderr.write(`${ABSORBED_MISS_MARKER} ${JSON.stringify(payload)}\n`);
 }
 
 export function createLiveDeviceContext<BehaviorId extends string>(options: {
@@ -211,13 +228,17 @@ export function createLiveDeviceHarness<
     stepOptions: RunStepOptions = {},
   ): Promise<CliJsonResult> {
     const reattempt = reattemptPolicyFor(stepOptions);
+    let reissuedMiss: CliJsonResult | undefined;
     for (let issue = 1; ; issue += 1) {
       const issuedStep = issue === 1 ? step : `${step} (re-issue after observation-prevented miss)`;
       const { result, fullArgs } = await issueStep(context, issuedStep, args, stepOptions);
       // A miss the policy will re-issue keeps its step record but writes no failure evidence and
       // keeps its error to itself: the evidence and the verdict belong to the final issue, which
       // is the only outcome this step is judged on.
-      if (willReissueMiss(result, reattempt, issue)) continue;
+      if (willReissueMiss(result, reattempt, issue)) {
+        reissuedMiss = result;
+        continue;
+      }
       await assertStepOutcome(
         context,
         issuedStep,
@@ -226,6 +247,8 @@ export function createLiveDeviceHarness<
         stepOptions.expectFailure === true && result.status !== 0,
         stepOptions,
       );
+      if (reissuedMiss !== undefined)
+        reportAbsorbedMiss(context.currentScenario, step, reissuedMiss);
       return result;
     }
   }
@@ -254,6 +277,9 @@ export function createLiveDeviceHarness<
       step,
     });
     updateSessionState(context, args[0], result.status);
+    try {
+      stepOptions.observeResult?.(result);
+    } catch {}
     return { result, fullArgs };
   }
 

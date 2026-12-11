@@ -9,13 +9,160 @@ import { AppError, isRequestCanceledError, normalizeError } from '@agent-device/
 import { createRuntimeStateHandle } from '@agent-device/host-kit/runtime-slots';
 import * as command from '@agent-device/host-kit/command';
 import {
+  captureDiagnosticTraceWriter,
+  withDiagnosticsScope,
+} from '@agent-device/host-kit/diagnostics';
+import { makeIosSession } from '../__tests__/support/session-factories.ts';
+import { makeSessionStore } from '../__tests__/support/store-factory.ts';
+import {
   cleanupDownloadableArtifact,
+  leaseVerifier,
   listDownloadableArtifacts,
   openDownloadableArtifact,
-  trackDownloadableArtifact,
+  requestTraceDiagnostics,
+  reserveFileOutput,
+  settleCommittedFileOutputs,
   trackUploadedArtifact,
+  prepareUploadedArtifact,
+  cleanupUploadedArtifact,
   type OpenedDownloadableArtifact,
 } from './artifact-tracking.ts';
+import { trackTestArtifact } from '../__tests__/support/track-test-artifact.ts';
+
+test.each(['expiry', 'restart'] as const)(
+  'reserved outputs are absent from inventory until commit and stop serving after %s',
+  async (end) => {
+    const runtime = createRuntimeStateHandle();
+    const restarted = createRuntimeStateHandle();
+    vi.useFakeTimers();
+    try {
+      await runtime.run(async () => {
+        const producer = {
+          lifetimeId: 'capture-lifetime',
+          tenantId: 'tenant-a',
+          leaseVerifier: null,
+        };
+        const reader = { tenantId: 'tenant-a' };
+        const pending = reserveFileOutput('screenshot', 'pending.png', producer);
+        const ready = reserveFileOutput('screenshot', 'ready.png', producer);
+        fs.writeFileSync(ready.path, 'finished frame');
+        expect(await listDownloadableArtifacts(reader, {})).toEqual([]);
+        const artifact = ready.commit({ field: 'path', fileName: 'ready.png' });
+        const id = artifact.artifactId;
+        expect(await listDownloadableArtifacts(reader, {})).toEqual([]);
+        await expect(openDownloadableArtifact(id, reader, {})).rejects.toMatchObject({
+          details: { reason: 'RESOURCE_EXPIRED' },
+        });
+        settleCommittedFileOutputs([artifact], true);
+        expect(await listDownloadableArtifacts(reader, {})).toMatchObject([{ id }]);
+
+        if (end === 'expiry') {
+          vi.advanceTimersByTime(15 * 60 * 1000);
+          pending.discard();
+        } else {
+          runtime.dispose();
+        }
+        expect(fs.existsSync(path.dirname(pending.path))).toBe(false);
+        expect(fs.existsSync(path.dirname(ready.path))).toBe(false);
+        expect(await restarted.run(() => listDownloadableArtifacts(reader, {}))).toEqual([]);
+        await expect(
+          (end === 'restart' ? restarted : runtime).run(() =>
+            openDownloadableArtifact(id, reader, {}),
+          ),
+        ).rejects.toMatchObject({
+          code: 'COMMAND_FAILED',
+          details: { reason: 'RESOURCE_EXPIRED' },
+        });
+      });
+    } finally {
+      runtime.dispose();
+      restarted.dispose();
+      vi.useRealTimers();
+    }
+  },
+);
+
+test('a committed output refuses a replacement and leaves the replacement file alone', async () => {
+  const runtime = createRuntimeStateHandle();
+  const reservation = runtime.run(() =>
+    reserveFileOutput('screenshot', 'frame.png', {
+      lifetimeId: 'capture-lifetime',
+      tenantId: undefined,
+      leaseVerifier: null,
+    }),
+  );
+  try {
+    fs.writeFileSync(reservation.path, 'first frame');
+    const id = runtime.run(() => {
+      const artifact = reservation.commit({ field: 'path' });
+      settleCommittedFileOutputs([artifact], true);
+      return artifact.artifactId;
+    });
+    const replacement = path.join(path.dirname(reservation.path), 'next.png');
+    fs.writeFileSync(replacement, 'next frame');
+    fs.renameSync(replacement, reservation.path);
+
+    await expect(runtime.run(() => openDownloadableArtifact(id, {}, {}))).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      details: { reason: 'RESOURCE_EXPIRED' },
+    });
+    expect(fs.readFileSync(reservation.path, 'utf8')).toBe('next frame');
+  } finally {
+    runtime.dispose();
+    fs.rmSync(path.dirname(reservation.path), { recursive: true, force: true });
+  }
+});
+
+test('an unleased caller-owned trace accepts runner output after the request until the trace stops', async () => {
+  const store = makeSessionStore('agent-device-runner-trace-scope-');
+  const tracePath = path.join(store.ensureSessionDir('default'), 'active-runner.trace');
+  const ref = store.publish(
+    'default',
+    makeIosSession('default', {
+      trace: {
+        outPath: tracePath,
+        startedAt: Date.now(),
+        owner: { tenantId: undefined, leaseVerifier: null },
+      },
+    }),
+  );
+  const req = { token: 'test-token', session: 'default', command: 'snapshot', positionals: [] };
+  const write = await withDiagnosticsScope(requestTraceDiagnostics(req, ref, store), () => {
+    const writer = captureDiagnosticTraceWriter('runner');
+    writer?.('from the producing request\n');
+    return writer;
+  });
+  write?.('while the trace is still active\n');
+  store.update(ref, { trace: undefined });
+  write?.('after the trace stopped\n');
+
+  expect(fs.readFileSync(tracePath, 'utf8')).toBe(
+    'from the producing request\nwhile the trace is still active\n',
+  );
+});
+
+test("another tenant's request on a shared unleased session gets no trace writer", () => {
+  const store = makeSessionStore('agent-device-trace-tenant-scope-');
+  const ref = store.publish(
+    'default',
+    makeIosSession('default', {
+      trace: {
+        outPath: path.join(store.ensureSessionDir('default'), 'tenant-a.trace'),
+        startedAt: Date.now(),
+        owner: { tenantId: 'tenant-a', leaseVerifier: null },
+      },
+    }),
+  );
+  const request = (tenant: string) => ({
+    token: 'test-token',
+    session: 'default',
+    command: 'snapshot',
+    positionals: [],
+    meta: { tenantId: tenant },
+  });
+  expect(requestTraceDiagnostics(request('tenant-a'), ref, store).traceLogPath).toBeDefined();
+  expect(requestTraceDiagnostics(request('tenant-b'), ref, store).traceLogPath).toBeUndefined();
+});
 
 test.each(['cleanup', 'expiry'] as const)(
   '%s aborts an inventory-only archive and removes its source after tar settles',
@@ -44,14 +191,12 @@ test.each(['cleanup', 'expiry'] as const)(
       let id: string;
       let expire: (() => void) | undefined;
       try {
-        id = runtime.run(() =>
-          trackDownloadableArtifact({ artifactPath, artifactType: 'trace-log' }),
-        );
+        id = runtime.run(() => trackTestArtifact({ artifactPath, artifactType: 'trace-log' }));
         expire = timers.mock.calls.find(([, delay]) => delay === 15 * 60 * 1000)?.[0];
       } finally {
         timers.mockRestore();
       }
-      listing = runtime.run(() => listDownloadableArtifacts(undefined, process.env));
+      listing = runtime.run(() => listDownloadableArtifacts({}, process.env));
       await started;
       expect(fs.existsSync(archivePath)).toBe(true);
       if (trigger === 'expiry') {
@@ -90,10 +235,8 @@ test('a missing cached directory archive is rebuilt from the live source', async
   const runtime = createRuntimeStateHandle();
   const downloads: OpenedDownloadableArtifact[] = [];
   try {
-    const id = runtime.run(() =>
-      trackDownloadableArtifact({ artifactPath, artifactType: 'trace-log' }),
-    );
-    const first = await runtime.run(() => openDownloadableArtifact(id, undefined, process.env));
+    const id = runtime.run(() => trackTestArtifact({ artifactPath, artifactType: 'trace-log' }));
+    const first = await runtime.run(() => openDownloadableArtifact(id, {}, process.env));
     downloads.push(first);
     expect(gunzipSync(await buffer(first.stream)).includes(expected)).toBe(true);
     await closed(first.stream);
@@ -101,7 +244,7 @@ test('a missing cached directory archive is rebuilt from the live source', async
     const oldArchive = String(first.stream.path);
     fs.unlinkSync(oldArchive);
     expect(fs.existsSync(artifactPath)).toBe(true);
-    const second = await runtime.run(() => openDownloadableArtifact(id, undefined, process.env));
+    const second = await runtime.run(() => openDownloadableArtifact(id, {}, process.env));
     downloads.push(second);
     expect(gunzipSync(await buffer(second.stream)).includes(expected)).toBe(true);
     await closed(second.stream);
@@ -139,16 +282,14 @@ test('cancelling the archive builder preserves a second download waiting for its
   const timers = vi.spyOn(globalThis, 'setTimeout');
   const openings: Array<Promise<OpenedDownloadableArtifact>> = [];
   try {
-    const id = runtime.run(() =>
-      trackDownloadableArtifact({ artifactPath, artifactType: 'trace-log' }),
-    );
+    const id = runtime.run(() => trackTestArtifact({ artifactPath, artifactType: 'trace-log' }));
     const timerIndex = timers.mock.calls.length;
-    const first = runtime.run(() => openDownloadableArtifact(id, undefined, process.env));
+    const first = runtime.run(() => openDownloadableArtifact(id, {}, process.env));
     openings.push(first);
     void first.catch(() => {});
     const cancelFirst = timers.mock.calls[timerIndex]![0];
     await started;
-    const second = runtime.run(() => openDownloadableArtifact(id, undefined, process.env));
+    const second = runtime.run(() => openDownloadableArtifact(id, {}, process.env));
     openings.push(second);
     void second.catch(() => {});
     runtime.run(cancelFirst);
@@ -214,11 +355,9 @@ test.each(['deadline-aborted', 'late-aborted'] as const)(
     });
     const openings: Array<Promise<OpenedDownloadableArtifact>> = [];
     try {
-      const id = runtime.run(() =>
-        trackDownloadableArtifact({ artifactPath, artifactType: 'trace-log' }),
-      );
+      const id = runtime.run(() => trackTestArtifact({ artifactPath, artifactType: 'trace-log' }));
       const timers = vi.spyOn(globalThis, 'setTimeout');
-      const first = runtime.run(() => openDownloadableArtifact(id, undefined, process.env));
+      const first = runtime.run(() => openDownloadableArtifact(id, {}, process.env));
       openings.push(first);
       void first.catch(() => {});
       const deadline = timers.mock.calls.find(([, delay]) => delay === 15 * 60 * 1000)?.[0];
@@ -229,7 +368,7 @@ test.each(['deadline-aborted', 'late-aborted'] as const)(
       expect(deadline).toBeTypeOf('function');
       runtime.run(() => deadline!());
       await cancelled;
-      const second = runtime.run(() => openDownloadableArtifact(id, undefined, process.env));
+      const second = runtime.run(() => openDownloadableArtifact(id, {}, process.env));
       openings.push(second);
       void second.catch(() => {});
       finishAborted();
@@ -285,13 +424,9 @@ test.each(['before opening', 'while archiving'] as const)(
     });
     let opening: Promise<OpenedDownloadableArtifact> | undefined;
     try {
-      const id = runtime.run(() =>
-        trackDownloadableArtifact({ artifactPath, artifactType: 'trace-log' }),
-      );
+      const id = runtime.run(() => trackTestArtifact({ artifactPath, artifactType: 'trace-log' }));
       if (phase === 'before opening') caller.abort(reason);
-      opening = runtime.run(() =>
-        openDownloadableArtifact(id, undefined, process.env, caller.signal),
-      );
+      opening = runtime.run(() => openDownloadableArtifact(id, {}, process.env, caller.signal));
       void opening.catch(() => {});
       if (phase === 'while archiving') caller.abort(reason);
       const error = await opening.catch((error: unknown) => error);
@@ -336,12 +471,10 @@ test('disposing every archive waiter aborts the shared build and removes its tem
   });
   const openings: Array<Promise<OpenedDownloadableArtifact>> = [];
   try {
-    const id = runtime.run(() =>
-      trackDownloadableArtifact({ artifactPath, artifactType: 'trace-log' }),
-    );
-    openings.push(runtime.run(() => openDownloadableArtifact(id, undefined, process.env)));
+    const id = runtime.run(() => trackTestArtifact({ artifactPath, artifactType: 'trace-log' }));
+    openings.push(runtime.run(() => openDownloadableArtifact(id, {}, process.env)));
     await started;
-    openings.push(runtime.run(() => openDownloadableArtifact(id, undefined, process.env)));
+    openings.push(runtime.run(() => openDownloadableArtifact(id, {}, process.env)));
     for (const opening of openings) void opening.catch(() => {});
     runtime.dispose();
     await aborted(archiveSignal);
@@ -444,18 +577,14 @@ test.each(['old-first', 'new-first'] as const)(
     const { spy: removed, removal } = watchRemovals();
     const downloads: OpenedDownloadableArtifact[] = [];
     const track = () =>
-      runtime.run(() => trackDownloadableArtifact({ artifactPath, artifactType: 'trace-log' }));
+      runtime.run(() => trackTestArtifact({ artifactPath, artifactType: 'trace-log' }));
     try {
       const firstId = track();
-      downloads.push(
-        await runtime.run(() => openDownloadableArtifact(firstId, undefined, process.env)),
-      );
+      downloads.push(await runtime.run(() => openDownloadableArtifact(firstId, {}, process.env)));
       runtime.run(() => cleanupDownloadableArtifact(firstId));
       const secondId = track();
       expect(secondId).not.toBe(firstId);
-      downloads.push(
-        await runtime.run(() => openDownloadableArtifact(secondId, undefined, process.env)),
-      );
+      downloads.push(await runtime.run(() => openDownloadableArtifact(secondId, {}, process.env)));
       runtime.run(() => cleanupDownloadableArtifact(secondId));
       for (const download of downloads) download.stream.resume();
       await reads.untilPending(2);
@@ -508,13 +637,11 @@ test.each(['expiry-first', 'deadline-first'] as const)(
     const { spy: removed, removal } = watchRemovals();
     let download: OpenedDownloadableArtifact | undefined;
     try {
-      const id = runtime.run(() =>
-        trackDownloadableArtifact({ artifactPath, artifactType: 'trace-log' }),
-      );
+      const id = runtime.run(() => trackTestArtifact({ artifactPath, artifactType: 'trace-log' }));
       const expire = timers.mock.calls.at(-1)![0];
       const expiryTimer = timers.mock.results.at(-1)!.value;
       const timerIndex = timers.mock.calls.length;
-      const opening = runtime.run(() => openDownloadableArtifact(id, undefined, process.env));
+      const opening = runtime.run(() => openDownloadableArtifact(id, {}, process.env));
       const deadline = timers.mock.calls[timerIndex]![0];
       download = await opening;
       const archiveDir = path.dirname(String(download.stream.path));
@@ -569,7 +696,7 @@ test('disposing a runtime removes the temporary files it still tracks', () => {
   const runtime = createRuntimeStateHandle();
 
   runtime.run(() => {
-    trackDownloadableArtifact({
+    trackTestArtifact({
       artifactPath,
       artifactType: 'runtime-artifact',
       fileName: 'artifact.txt',
@@ -582,6 +709,47 @@ test('disposing a runtime removes the temporary files it still tracks', () => {
   expect(fs.existsSync(artifactPath)).toBe(false);
 });
 
+test('another tenant cannot consume an upload that has no tenant', () => {
+  const uploadDir = mkdtempForTestSync('agent-device-upload-untenanted-');
+  const runtime = createRuntimeStateHandle();
+  runtime.run(() => {
+    const id = trackUploadedArtifact({
+      artifactPath: path.join(uploadDir, 'app'),
+      tempDir: uploadDir,
+    });
+    expect(() => prepareUploadedArtifact(id, 'tenant-b')).toThrow(
+      expect.objectContaining({
+        code: 'UNAUTHORIZED',
+        details: { reason: 'TENANT_OUTPUT_MISMATCH' },
+      }),
+    );
+    expect(prepareUploadedArtifact(id, undefined)).toBe(path.join(uploadDir, 'app'));
+  });
+  runtime.dispose();
+});
+
+test('a tenant stages a bounded number of uploads', () => {
+  const root = mkdtempForTestSync('agent-device-upload-cap-');
+  const runtime = createRuntimeStateHandle();
+  runtime.run(() => {
+    const stage = (tenantId: string, index: number) => {
+      const tempDir = path.join(root, `${tenantId}-${index}`);
+      fs.mkdirSync(tempDir);
+      return trackUploadedArtifact({ artifactPath: path.join(tempDir, 'app'), tempDir, tenantId });
+    };
+    const staged = Array.from({ length: 32 }, (_, index) => stage('tenant-a', index));
+    expect(() => stage('tenant-a', 32)).toThrow(
+      expect.objectContaining({
+        details: expect.objectContaining({ reason: 'UPLOAD_LIMIT_REACHED' }),
+      }),
+    );
+    stage('tenant-b', 0);
+    cleanupUploadedArtifact(staged[0]!);
+    stage('tenant-a', 33);
+  });
+  runtime.dispose();
+});
+
 test('a file tracked twice for one tenant keeps one id, and another tenant gets its own', () => {
   const root = mkdtempForTestSync('agent-device-artifact-reuse-');
   const artifactPath = path.join(root, 'recording.mp4');
@@ -590,7 +758,7 @@ test('a file tracked twice for one tenant keeps one id, and another tenant gets 
 
   const [first, again, otherTenant] = runtime.run(() => {
     const track = (tenantId: string) =>
-      trackDownloadableArtifact({
+      trackTestArtifact({
         artifactPath,
         tenantId,
         artifactType: 'screen-recording',
@@ -603,6 +771,46 @@ test('a file tracked twice for one tenant keeps one id, and another tenant gets 
   expect(again).toBe(first);
   expect(otherTenant).not.toBe(first);
 });
+
+test.each([
+  { first: undefined, second: 'a'.repeat(32) },
+  { first: 'a'.repeat(32), second: 'b'.repeat(32) },
+])(
+  'an id does not serve a later capture written to its path (first lease $first)',
+  async ({ first, second }) => {
+    const artifactPath = path.join(mkdtempForTestSync('agent-device-artifact-path-'), 'shot.png');
+    const runtime = createRuntimeStateHandle();
+    const capture = (bytes: string, leaseId: string | undefined) => {
+      fs.writeFileSync(artifactPath, bytes);
+      return runtime.run(() =>
+        trackTestArtifact({
+          artifactPath,
+          tenantId: 'tenant-a',
+          artifactType: 'screenshot',
+          ...(leaseId ? { leaseVerifier: leaseVerifier(leaseId) } : {}),
+        }),
+      );
+    };
+    const reader = (leaseId: string | undefined) => ({ tenantId: 'tenant-a', leaseId });
+    const firstId = capture('first capture', first);
+    const secondId = capture('the second capture', second);
+
+    expect(secondId).not.toBe(firstId);
+    // The first id named the first capture, which is gone. It never opens the second capture.
+    await expect(
+      runtime.run(() => openDownloadableArtifact(firstId, reader(first), process.env)),
+    ).rejects.toMatchObject({ details: { reason: 'RESOURCE_EXPIRED' } });
+    expect(await runtime.run(() => listDownloadableArtifacts(reader(first), process.env))).toEqual(
+      [],
+    );
+    const download = await runtime.run(() =>
+      openDownloadableArtifact(secondId, reader(second), process.env),
+    );
+    expect((await buffer(download.stream)).toString()).toBe('the second capture');
+    download.release();
+    runtime.dispose();
+  },
+);
 
 test.each(
   (['old-first', 'new-first'] as const).flatMap((order) =>
@@ -620,7 +828,7 @@ test.each(
     const downloads: OpenedDownloadableArtifact[] = [];
     const track = (deleteAfterDownload = true) =>
       runtime.run(() =>
-        trackDownloadableArtifact({
+        trackTestArtifact({
           artifactPath,
           artifactType: 'trace-log',
           tenantId: 'tenant-a',
@@ -629,7 +837,7 @@ test.each(
       );
     const open = async (id: string) => {
       const artifact: OpenedDownloadableArtifact = await runtime.run(() =>
-        openDownloadableArtifact(id, 'tenant-a', process.env),
+        openDownloadableArtifact(id, { tenantId: 'tenant-a' }, process.env),
       );
       downloads.push(artifact);
       return artifact;
@@ -676,3 +884,27 @@ test.each(
     }
   },
 );
+
+test('a file download streams from the descriptor whose identity was checked', async () => {
+  const root = mkdtempForTestSync('artifact-descriptor-');
+  const source = path.join(root, 'capture.mp4');
+  fs.writeFileSync(source, 'recorded-video');
+  const id = trackTestArtifact({ artifactPath: source, artifactType: 'screen-recording' });
+  const checked = vi.spyOn(fs, 'fstatSync');
+  const streams = vi.spyOn(fs, 'createReadStream');
+  try {
+    const opened = await openDownloadableArtifact(id, {}, process.env);
+    try {
+      expect(checked.mock.calls[0]?.[0]).toBeTypeOf('number');
+      expect(streams).toHaveBeenCalledWith(source, { fd: checked.mock.calls[0]?.[0] });
+      expect((await buffer(opened.stream)).toString()).toBe('recorded-video');
+    } finally {
+      opened.stream.destroy();
+      opened.release();
+    }
+  } finally {
+    streams.mockRestore();
+    checked.mockRestore();
+    cleanupDownloadableArtifact(id);
+  }
+});

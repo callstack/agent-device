@@ -437,6 +437,9 @@ struct SequenceStep: Codable {
   /// For `tap` steps on iOS non-tv: use the synthesized HID fast path instead of the
   /// drag-based XCUICoordinate path, matching the individual command behavior.
   let synthesized: Bool?
+  /// For a synthesized `tap` step after the first of one press series, in any chunk: on a
+  /// simulator its contact goes down no sooner than 50 ms after the series' previous tap lifted.
+  var continuesSeries: Bool? = nil
 }
 
 /// Per-step result for a `sequence` response. `ok:false` carries the failing step's

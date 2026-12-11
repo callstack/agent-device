@@ -3,11 +3,14 @@ import type { PreresolvedInteractionTarget } from '@agent-device/contracts/inter
 import type { DeviceLease } from '@agent-device/contracts/device';
 import type { ReplayDispatchOptions } from '@agent-device/contracts/replay';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
-import type { WebSessionIdentity } from '@agent-device/kernel/device';
+import type { DeviceInfo, WebSessionIdentity } from '@agent-device/kernel/device';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
 import type { RequestDispatchLedger } from './request-dispatch-ledger.ts';
 import type { EndedLeaseLedger } from './request-ended-leases.ts';
 import type { ScriptDeliveryLedger } from './request-script-delivery-ledger.ts';
+import type { LeaseClaims } from '@agent-device/contracts/lease-scope';
+import type { BoundJournal } from '@agent-device/session-journal/session-event-log';
+import type { DeviceClaimSessionOwnership } from '@agent-device/daemon-contracts/device-claims';
 
 /**
  * The daemon's request vocabulary: the wire shape from `@agent-device/contracts/command`
@@ -47,6 +50,27 @@ type DaemonRequestInternal = ReplayDispatchOptions & {
    */
   retainDeviceExecutionLock?: (deviceId: string) => Promise<void>;
   admittedLease?: DeviceLease;
+  sessionAuthorityActive?: () => boolean;
+  snapshotObservation?: Readonly<{
+    device: DeviceInfo;
+    assertCurrent(): void;
+    claimCoverage?: Readonly<{ session: string; ownership: DeviceClaimSessionOwnership }>;
+  }>;
+  onLifetimePublished?: (address: string, lifetime: object) => void;
+  onSessionPublished?: (commitScript: (response: DaemonResponse) => DaemonResponse) => void;
+  onJournalPublished?: (journal: BoundJournal) => void;
+  readSessionEvents?: BoundJournal['read'];
+  /**
+   * Lease labels the caller sent that an intake adapter replaced or collapsed: the tenant that HTTP
+   * attestation replaced, and an RPC alias that lost to its sibling. Admission compares them too.
+   */
+  displacedLeaseClaims?: LeaseClaims;
+  /**
+   * The caller named no session. Set by `resolveRequestSessionAtIntake`, because the defaulted name
+   * cannot be told apart from a chosen one afterwards, and copied onto batch steps by
+   * `session-batch`.
+   */
+  sessionOmitted?: true;
   /**
    * ADR 0014 / #1654: the complete ref/node/tree target a mutating `find`
    * resolved against its fresh capture. Its presence both marks the ref as

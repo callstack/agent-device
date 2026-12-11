@@ -1,13 +1,14 @@
+import crypto from 'node:crypto';
 import type { DaemonResponse, LeaseBackend } from '@agent-device/kernel/contracts';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { stripUndefined } from '@agent-device/kernel/record';
+import { namesSessionExplicitly, stripUndefined } from '@agent-device/kernel/record';
 import type { CloudProviderProfileFields } from './remote-config-fields.ts';
 import type { CommandFlags } from './command-flags.ts';
 import type { DaemonWireRequest } from './daemon-wire-request.ts';
 import type { EndedLease, LeaseDevice, LeaseDeviceSpec } from './client-lease.ts';
 
 const PROXY_LEASE_PROVIDER = 'proxy';
-export const CLOUD_LEASE_PROVIDER = 'cloud';
+const CLOUD_LEASE_PROVIDER = 'cloud';
 
 /**
  * Lease providers that name a logical routing identity rather than a provider runtime. Any other
@@ -39,6 +40,11 @@ export type LeaseScope = {
 };
 
 export type LeaseDiagnosticsContext = Omit<LeaseScope, 'leaseTtlMs' | 'leaseRetainOnClose'>;
+
+/** The values a request sent for lease fields, by field. A value of any type is a claim. */
+export type LeaseClaims = Readonly<
+  Partial<Record<keyof LeaseDiagnosticsContext, readonly unknown[]>>
+>;
 
 export type LeaseRpcCommand = 'lease_allocate' | 'lease_heartbeat' | 'lease_release';
 
@@ -94,6 +100,24 @@ type LeaseOptionsLike = {
   clientId?: string;
 };
 
+const REMOTE_CONNECTION_REASONS = {
+  // A command on a leased remote connection, or one that would lease one, named no session.
+  sessionRequired: { reason: 'REMOTE_SESSION_REQUIRED' },
+} as const satisfies ReasonTable<'remote connection'>;
+
+/** The refusal for a request on a provider lease that names no session. */
+export function remoteSessionRequiredError(leaseProvider: string | undefined): AppError {
+  return new AppError(
+    'INVALID_ARGS',
+    'A leased remote connection needs its session named: pass --session <name>, set AGENT_DEVICE_SESSION, or send the session parameter.',
+    {
+      reason: REMOTE_CONNECTION_REASONS.sessionRequired.reason,
+      ...(leaseProvider === undefined ? {} : { leaseProvider }),
+      hint: "Without a name, a command could reach another agent's connection.",
+    },
+  );
+}
+
 export function leaseScopeFromRequest(req: LeaseRequestLike): LeaseScope {
   return stripUndefined({
     tenantId: req.meta?.tenantId ?? readFlagString(req.flags, 'tenant'),
@@ -101,7 +125,9 @@ export function leaseScopeFromRequest(req: LeaseRequestLike): LeaseScope {
     leaseId: req.meta?.leaseId ?? readFlagString(req.flags, 'leaseId'),
     leaseTtlMs: req.meta?.leaseTtlMs,
     leaseRetainOnClose: req.meta?.leaseRetainOnClose,
-    leaseBackend: req.meta?.leaseBackend,
+    leaseBackend:
+      req.meta?.leaseBackend ??
+      (readFlagString(req.flags, 'leaseBackend') as LeaseBackend | undefined),
     leaseProvider:
       req.meta?.leaseProvider ??
       readFlagString(req.flags, 'leaseProvider') ??
@@ -278,6 +304,7 @@ export const LEASE_DEVICE_SPEC_KEYS = [
   'imageTag',
   'deviceMode',
   'deviceBaseline',
+  'deviceNeeds',
   'physical',
 ] as const satisfies readonly (keyof CommandFlags & keyof LeaseDeviceSpec)[];
 
@@ -326,33 +353,45 @@ export type LeaseDeviceSpecReading = {
 
 /**
  * The one decision on what a device spec names, for the CLI, the SDK, MCP and the daemon alike.
- * Each key is named, not named, or invalid: a non-blank `osVersion`, `imageTag`, `deviceMode` or
- * `deviceBaseline` and `physical: true` are named, with the value as given;
- * an absent key, a blank string and
- * `physical: false` name nothing; any other type is invalid.
+ * Non-blank strings, a non-empty feature list and physical: true name spec keys.
+ * The backend validates the named values.
  */
 export function readLeaseDeviceSpec(
-  source:
-    | {
-        osVersion?: unknown;
-        imageTag?: unknown;
-        deviceMode?: unknown;
-        deviceBaseline?: unknown;
-        physical?: unknown;
-      }
-    | undefined,
+  source: Partial<Record<LeaseDeviceSpecKey, unknown>> | undefined,
 ): LeaseDeviceSpecReading {
-  const spec: Record<string, string | boolean> = {};
+  const spec: LeaseDeviceSpec = {};
   const invalidKeys: LeaseDeviceSpecKey[] = [];
   for (const key of LEASE_DEVICE_SPEC_KEYS) {
     const value = source?.[key];
     if (value === undefined) continue;
-    if (typeof value !== (key === 'physical' ? 'boolean' : 'string')) invalidKeys.push(key);
-    else if (value === true) spec[key] = true;
-    else if (typeof value === 'string' && value.trim()) spec[key] = value;
+    if (!applyLeaseDeviceSpecValue(spec, key, value)) invalidKeys.push(key);
   }
   const keys = LEASE_DEVICE_SPEC_KEYS.filter((key) => key in spec);
-  return { spec: spec as LeaseDeviceSpec, keys, invalidKeys };
+  return { spec, keys, invalidKeys };
+}
+
+// Array iteration visits sparse slots too, so both SDK input and grants reject holes.
+function isLeaseFeatureList(value: unknown): value is string[] {
+  return Array.isArray(value) && [...value].every((item) => typeof item === 'string');
+}
+
+// Returns false only for invalid types. Empty values leave the spec unchanged.
+function applyLeaseDeviceSpecValue(
+  spec: LeaseDeviceSpec,
+  key: LeaseDeviceSpecKey,
+  value: unknown,
+): boolean {
+  if (key === 'deviceNeeds') {
+    if (!isLeaseFeatureList(value)) return false;
+    if (value.length > 0) spec[key] = value;
+  } else if (key === 'physical') {
+    if (typeof value !== 'boolean') return false;
+    if (value) spec[key] = value;
+  } else {
+    if (typeof value !== 'string') return false;
+    if (value.trim()) spec[key] = value;
+  }
+  return true;
 }
 
 /** The named spec of a client-side source, which refuses an invalid key before any request. */
@@ -379,6 +418,7 @@ export function readLeaseDevice(value: unknown): LeaseDevice | undefined {
     osVersion,
     ...(imageTag ? { imageTag } : {}),
     ...(deviceMode ? { deviceMode } : {}),
+    ...(isLeaseFeatureList(record.needs) ? { needs: record.needs } : {}),
     ...(baseline ? { baseline } : {}),
     physical: record.physical,
   };
@@ -396,17 +436,61 @@ function readLeaseDeviceBaseline(value: unknown): LeaseDevice['baseline'] {
   return { name, version };
 }
 
+// Why the connection a live session already holds refuses the device or platform this request
+// names. `connect --force` replaces the whole connection, the one recovery every row shares.
+export const CONNECTION_SCOPE_REASONS = {
+  // The connection is bound to another device, or its lease was allocated by another device spec;
+  // `details.keys` names the disagreeing keys, and is present only for a device-spec mismatch.
+  device: { reason: 'CONNECTION_DEVICE_CONFLICT' },
+  // The connection is bound to another platform, or the request names one its lease backend does not rent.
+  platform: { reason: 'CONNECTION_PLATFORM_CONFLICT' },
+} as const satisfies ReasonTable<'remote connection'>;
+
+/** Check a non-empty feature request against the backend grant or an already recorded lease. */
+export function leaseDeviceNeedsError(
+  requested: readonly string[] | undefined,
+  confirmed: readonly string[] | undefined,
+  reused: boolean,
+  details: Record<string, unknown> = {},
+): AppError | undefined {
+  if (!requested?.length) return undefined;
+  if (confirmed && sameFeatureSet(requested, confirmed)) return undefined;
+  if (reused && confirmed !== undefined) {
+    return new AppError(
+      'INVALID_ARGS',
+      'The existing lease keeps a different set of simulator features.',
+      {
+        ...details,
+        reason: CONNECTION_SCOPE_REASONS.device.reason,
+        keys: ['deviceNeeds'],
+        deviceSpec: { deviceNeeds: confirmed },
+        requestedDeviceSpec: { deviceNeeds: requested },
+      },
+    );
+  }
+  return deviceSpecUnsupportedError(
+    ['deviceNeeds'],
+    'The backend did not confirm the requested simulator features.',
+    details,
+  );
+}
+
+function sameFeatureSet(requested: readonly string[], confirmed: readonly string[]): boolean {
+  const values = new Set(confirmed);
+  return new Set(requested).size === values.size && requested.every((name) => values.has(name));
+}
+
 /** The refusal for a request whose device spec nothing on its path can honour. */
 export function deviceSpecUnsupportedError(
   keys: readonly string[],
-  message = 'This daemon cannot pick a device by OS version, image tag, device mode, baseline, or physical/virtual class.',
+  message = 'This daemon cannot pick a device by OS version, image tag, device mode, baseline, slim simulator features, or physical/virtual class.',
   details: Record<string, unknown> = {},
 ): AppError {
   return new AppError('UNSUPPORTED_OPERATION', message, {
     ...details,
     reason: LEASE_REASONS.deviceSpecUnsupported.reason,
     keys: [...keys],
-    hint: 'Drop --os, --image-tag, --device-mode, --device-baseline and --physical, or connect through a proxy whose backend picks devices by spec.',
+    hint: 'Drop --os, --image-tag, --device-mode, --device-baseline, --device-needs and --physical, or connect through a proxy whose backend picks devices by spec.',
   });
 }
 
@@ -414,7 +498,7 @@ export function deviceSpecUnsupportedError(
 export function deviceSpecInvalidError(keys: readonly string[]): AppError {
   return new AppError(
     'INVALID_ARGS',
-    'osVersion, imageTag, deviceMode and deviceBaseline take a string, and physical takes a boolean.',
+    'osVersion, imageTag, deviceMode and deviceBaseline take a string, deviceNeeds takes an array of strings, and physical takes a boolean.',
     { reason: LEASE_REASONS.deviceSpecInvalid.reason, keys: [...keys] },
   );
 }
@@ -471,15 +555,6 @@ export function parseLeaseDeviceKey(
   return { platform: platform!, target: target!, id: id! };
 }
 
-/** A lease id as the registry stores it: trimmed lower-case hex. `undefined` for any other value. */
-export function normalizeLeaseId(raw: string | undefined): string | undefined {
-  if (!raw) return undefined;
-  const value = raw.trim();
-  if (!value) return undefined;
-  if (!/^[a-f0-9]{16,128}$/i.test(value)) return undefined;
-  return value.toLowerCase();
-}
-
 export function isProxyLeaseScope(scope: LeaseScope): boolean {
   return scope.leaseProvider === PROXY_LEASE_PROVIDER;
 }
@@ -511,15 +586,23 @@ export const MIN_LEASE_WINDOW_MS = 5_000;
 /** The idle window of every remote device lease: proxy, cloud device and cloud WebDriver. */
 export const REMOTE_LEASE_IDLE_TTL_MS = 5 * 60 * 1000;
 
+/** A lease id is 16 to 128 hex digits. Case and surrounding space do not change it. */
+export function normalizeLeaseId(raw: unknown): string | undefined {
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  return /^[a-f0-9]{16,128}$/i.test(value) ? value.toLowerCase() : undefined;
+}
+
 /** The lease reasons that more than one package raises or reads. */
 export const LEASE_REASONS = {
+  // The requested lease id already names a lease that this daemon issued.
+  idInUse: { reason: 'LEASE_ID_IN_USE' },
   // The lease that the request names is not active.
   notFound: { reason: 'LEASE_NOT_FOUND' },
   // The lease does not match the tenant, run, backend, provider, device, or client of the request.
   scopeMismatch: { reason: 'LEASE_SCOPE_MISMATCH' },
   // The lease was allocated with an owner scope that the request does not repeat.
   scopeRequired: { reason: 'LEASE_SCOPE_REQUIRED' },
-  // The request picks a device by OS version, image tag, device mode, baseline, or class, and nothing on its path honours a spec.
+  // The request picks a device by OS version, image tag, device mode, baseline, slim simulator features, or class, and nothing on its path honours a spec.
   deviceSpecUnsupported: { reason: 'device-spec-unsupported' },
   // A device-spec key was given a value of the wrong type.
   deviceSpecInvalid: { reason: 'device-spec-invalid' },
@@ -673,9 +756,51 @@ function buildLeaseRpcParams(
   command: LeaseRpcCommand,
   options: { includeTokenParam: boolean },
 ): Record<string, unknown> {
-  return leaseScopeToLeaseRpcParams(leaseScopeFromRequest(req), command, {
-    includeTokenParam: options.includeTokenParam,
-    token: req.token,
-    session: req.session,
-  });
+  return {
+    ...leaseScopeToLeaseRpcParams(leaseScopeFromRequest(req), command, {
+      includeTokenParam: options.includeTokenParam,
+      token: req.token,
+      session: req.session,
+    }),
+    ...(req.meta?.sessionExplicit === undefined
+      ? {}
+      : { sessionExplicit: namesSessionExplicitly(req) }),
+  };
+}
+
+/**
+ * The digests that stand for a session name inside a client or run ID.
+ *
+ * `current` is for a new scope and no two names share its input. UTF-8 names a string without loss
+ * unless it holds a lone surrogate, which UTF-8 writes as U+FFFD. Such a name, and a name that holds
+ * U+FFFD itself, hashes its UTF-16 code units behind a byte that UTF-8 never produces.
+ *
+ * `earlier` hashes the UTF-8 form of every name, as earlier builds did. Only a session whose own
+ * saved connection already holds it may keep it. For any other name the two are equal.
+ */
+export function sessionIdentityDigests(identity: string): { current: string; earlier: string } {
+  const utf8 = Buffer.from(identity, 'utf8');
+  const lossless = utf8.includes('\uFFFD')
+    ? Buffer.concat([Buffer.from([0xff]), Buffer.from(identity, 'utf16le')])
+    : utf8;
+  return { current: digest(lossless), earlier: digest(utf8) };
+}
+
+/** Preserve earlier scopes for ordinary tuples. Frame tuples with ambiguous legacy encodings. */
+export function connectionIdentityDigests(parts: readonly (string | undefined)[]): {
+  current: string;
+  earlier: string;
+} {
+  const identity = parts.join('\0');
+  if (parts.some((part) => part === '' || part?.includes('\0'))) {
+    return {
+      current: digest(Buffer.concat([Buffer.from([0xfe]), Buffer.from(JSON.stringify(parts))])),
+      earlier: digest(Buffer.from(identity)),
+    };
+  }
+  return sessionIdentityDigests(identity);
+}
+
+function digest(bytes: Buffer): string {
+  return crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16);
 }

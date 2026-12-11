@@ -32,6 +32,9 @@ export function parseAndroidSnapshotHelperManifest(value: unknown): AndroidSnaps
     minSdk: readNumber(record.minSdk, 'minSdk'),
     targetSdk:
       record.targetSdk === undefined ? undefined : readNumber(record.targetSdk, 'targetSdk'),
+    ...(record.helperApiVersion === undefined
+      ? {}
+      : { helperApiVersion: readNumber(record.helperApiVersion, 'helperApiVersion') }),
     outputFormat: readLiteral(
       record.outputFormat,
       'outputFormat',

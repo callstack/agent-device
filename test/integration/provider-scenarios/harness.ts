@@ -1,3 +1,11 @@
+import { webSelectionFixture } from '../../../src/platform-runtime-web-provider.fixtures.ts';
+import { vegaSelectionFixture } from '../../../src/platform-runtime-vega-provider.fixtures.ts';
+import { linuxSelectionFromPlatformHost } from '../../../src/platform-runtime-linux-provider.fixtures.ts';
+import { macOsLeafSelectionFixture } from '../../../src/platform-runtime-macos-leaf.fixtures.ts';
+import {
+  bindPlatformLeaves,
+  composePlatformPlugins,
+} from '../../../src/platform-runtime/platform-plugins.ts';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import assert from 'node:assert/strict';
@@ -50,6 +58,7 @@ import {
 } from '@agent-device/device-selection/inventory-gateways-fixtures';
 import type { PlatformRuntimeProviderRegistration } from '../../../src/platform-runtime-gateway.ts';
 import { createProviderPlatformRuntimeRegistrations } from './provider-platform-registrations.ts';
+import type { PlatformHost } from '@agent-device/plugins/contract';
 
 const PROVIDER_SCENARIO_TEMP_REMOVE_OPTIONS = {
   recursive: true,
@@ -103,6 +112,12 @@ type ProviderScenarioDependencies = Partial<Omit<DaemonRuntimeDeps, 'requestRout
     leaseTtlMs?: number;
     /** Settings the daemon's host reads, on top of the isolated defaults. */
     env?: Readonly<Record<string, string>>;
+    /**
+     * Host to set the Linux plugin up with, which serves the Linux family from it. The family answers
+     * every desktop intent through the host its `setup` receives, so this is the seam a Linux scenario
+     * has: the plugin's own inventory, runtime, interactor and tools run on the host named here.
+     */
+    linuxPlatformHost?: PlatformHost;
   };
 
 // The test the harness serves, so a scenario that needs the Swift cache can skip itself from inside a command.
@@ -132,7 +147,7 @@ export async function createProviderScenarioHarness(
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
     HOME: process.env.HOME,
-    AGENT_DEVICE_HOME: path.join(testRoot, 'agent-device-home'),
+    AGENT_DEVICE_HOME: process.env.AGENT_DEVICE_HOME,
     TMPDIR: process.env.TMPDIR,
     // A scenario that seeds claims for its daemon names the directory through the process.
     AGENT_DEVICE_CLAIMS_DIR: process.env.AGENT_DEVICE_CLAIMS_DIR ?? path.join(testRoot, 'claims'),
@@ -156,10 +171,10 @@ export async function createProviderScenarioHarness(
     appleRunnerProvider,
     appleRunnerScreenRecordingTransport,
     appleToolProvider,
-    linuxToolProvider,
     vegaToolProvider,
     webProvider,
     appleSimulatorScreenRecordingTransport,
+    linuxPlatformHost,
     ...dependencyOverrides
   } = deps;
   if (leaseTtlMs !== undefined) env.AGENT_DEVICE_LEASE_TTL_MS = String(leaseTtlMs);
@@ -171,7 +186,31 @@ export async function createProviderScenarioHarness(
     const providerModules =
       platformRuntime?.providerModules ??
       createProviderPlatformRuntimeRegistrations(configuredRuntimes);
+    // A scenario that names a Linux host serves the Linux family through the installed plugin, set up
+    // with that host: the selection is what gives the family its runtime and interactor, and the host
+    // is what the family's desktop tools run through.
+    const linuxSelection = linuxPlatformHost
+      ? linuxSelectionFromPlatformHost(linuxPlatformHost)
+      : undefined;
+    const platforms = composePlatformPlugins(
+      [
+        webSelectionFixture(input.host, input.baseDir, {
+          openWebSessionNames: input.openWebSessionNames,
+          ownedProcessRecords: rootDeps.ownedProcessRecords,
+        }).get(),
+        vegaSelectionFixture(input.host, input.baseDir).get(),
+        ...(linuxSelection ? [linuxSelection.get()] : []),
+      ],
+      [],
+      undefined,
+      // macOS desktop automation is the managed macOS package's, so a macOS scenario runs the
+      // plugin's own implementation.
+      [macOsLeafSelectionFixture(input.host, input.baseDir).get()],
+    );
+    bindPlatformLeaves(platforms);
+    const { web, vega } = platforms;
     const defaultDeviceRuntimeGateway = createPlatformRuntimeGateway({
+      platforms,
       host: input.host,
       assertShutdownAllowed: input.assertShutdownAllowed,
       providerRuntimes: configuredRuntimes,
@@ -207,17 +246,12 @@ export async function createProviderScenarioHarness(
           appleRunnerProvider,
           appleRunnerScreenRecordingTransport,
           appleToolProvider: trackedAppleToolProvider,
-          linuxToolProvider,
           vegaToolProvider,
           webProvider,
           appleSimulatorScreenRecordingTransport,
         },
-        defaultWebProvider: {
-          host: input.host,
-          stateDir: input.baseDir,
-          openWebSessionNames: input.openWebSessionNames,
-          ownedProcessRecords: rootDeps.ownedProcessRecords,
-        },
+        web,
+        vega,
       });
     return Object.freeze({
       ...rootDeps,
@@ -253,7 +287,7 @@ export async function createProviderScenarioHarness(
   const httpPort = runtime.httpPort;
   const baseUrl = `http://127.0.0.1:${httpPort}`;
   // The production client, attached to the daemon this harness started, over its HTTP endpoint.
-  const client = createAgentDeviceClient(
+  const productionClient = createAgentDeviceClient(
     {
       stateDir,
       daemonLifecycle: 'attach',
@@ -262,6 +296,14 @@ export async function createProviderScenarioHarness(
     },
     { host: createTestHostEnvironment({ env }) },
   );
+  // Scenarios script their own captures, so an open composes no snapshot unless a scenario asks.
+  const client: AgentDeviceClient = {
+    ...productionClient,
+    apps: {
+      ...productionClient.apps,
+      open: async (options) => await productionClient.apps.open({ snapshot: false, ...options }),
+    },
+  };
   let closed = false;
 
   return {
@@ -288,7 +330,13 @@ export async function createProviderScenarioHarness(
         );
       }
       const request = await withClientReplayScriptSources(
-        commandRequest(runtime.token, command, positionals, flags, options),
+        commandRequest(
+          runtime.token,
+          command,
+          positionals,
+          command === 'open' ? { snapshot: false, ...flags } : flags,
+          options,
+        ),
       );
       const payload = buildScenarioRpcRequest(request, { includeTokenParam: true });
       const { statusCode, body } = await postProviderScenarioRpc({

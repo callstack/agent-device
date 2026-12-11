@@ -50,14 +50,14 @@ export type DeviceSelectionMetadata = {
 
 export type AppInstallOptions = AgentDeviceRequestOverrides &
   AgentDeviceSelectionOptions &
-  LeaseDeviceSpec & {
+  Omit<LeaseDeviceSpec, 'deviceNeeds'> & {
     app?: string;
     appPath: string;
   };
 
 export type AppDeployOptions = AgentDeviceRequestOverrides &
   AgentDeviceSelectionOptions &
-  LeaseDeviceSpec & {
+  Omit<LeaseDeviceSpec, 'deviceNeeds'> & {
     app: string;
     appPath: string;
   };
@@ -74,7 +74,7 @@ export type AppDeployResult = {
 
 export type AppOpenOptions = AgentDeviceRequestOverrides &
   AgentDeviceSelectionOptions &
-  LeaseDeviceSpec &
+  Omit<LeaseDeviceSpec, 'deviceNeeds'> &
   PostGestureStabilizationOptions & {
     app?: string;
     url?: string;
@@ -86,25 +86,20 @@ export type AppOpenOptions = AgentDeviceRequestOverrides &
     /** Startup budget in milliseconds: bounds the Simulator boot wait on a cold device. */
     timeoutMs?: number;
     /**
-     * Wait up to n milliseconds (100-120000) while another session holds the device, then fail
-     * with DEVICE_IN_USE. A claim held by another workspace fails at once. The wait extends this
-     * command's timeout.
+     * Wait 100-120000 ms for a busy device or expired session cleanup. Return DEVICE_IN_USE if
+     * still busy. Claims from other workspaces fail at once. This extends the command timeout.
      */
     waitMs?: number;
     // Editor documentation for a public type: a `.d.ts` is read where no
     // FlagDefinition resolves, and nothing generates these docs. It is not a second
     // statement of what the option does — it is the option's ONE declaration (the
-    // `--foreground` FlagDefinition's `inputDescription`) verbatim, pinned to it by
+    // `--no-snapshot` FlagDefinition's `inputDescription`) verbatim, pinned to it by
     // `commands/command-input-option-field.test.ts`.
     /**
-     * Include an initial interactive snapshot in a fresh open response. With no
-     * app argument, discover the sole running app on the sole booted iOS
-     * simulator; ambiguous environments fail closed. On HarmonyOS with an app
-     * target, the open fails with details.reason open-not-foreground when the
-     * app never holds the foreground within 5s, or
-     * open-foreground-probe-unreadable when no read succeeds in that budget.
+     * Set false to skip the interactive snapshot that an open with an app, URL, surface, or
+     * relaunch returns. Use it when the caller discards the tree.
      */
-    foreground?: boolean;
+    snapshot?: boolean;
     saveScript?: boolean | string;
     /** #1258: overwrite an existing --save-script target instead of refusing. Alias: --overwrite. */
     force?: boolean;
@@ -140,8 +135,8 @@ type AppOpenResultBase = {
   selection?: DeviceSelectionMetadata;
   device?: AgentDeviceSessionDevice;
   /**
-   * Initial interactive snapshot captured immediately after an open that
-   * requested `foreground`, composed from the same snapshot-runtime dispatch
+   * Initial interactive snapshot captured immediately after an open with an
+   * app, URL, surface, or relaunch (unless `snapshot: false`), composed from the same snapshot-runtime dispatch
    * `agent-device snapshot -i` uses. It stays loosely typed rather than reusing
    * `CaptureSnapshotResult` because the daemon-side composition does not attach
    * client-only fields like `identifiers`.
@@ -150,7 +145,7 @@ type AppOpenResultBase = {
   /** The unit of `snapshot`'s geometry, present when the open asked for `coordinateUnit: 'dp'`. */
   coordinates?: ResponseCoordinates;
   /**
-   * open --foreground: present when the session opened successfully but the
+   * Present when the session opened successfully but the
    * composed initial snapshot capture failed. Carries the FULL daemon error
    * shape (code, message, hint, details, diagnosticId, logPath) so recovery
    * guidance survives to the caller; the session itself is open and usable —
@@ -219,7 +214,7 @@ export type AppPushOptions = DeviceCommandBaseOptions & {
 };
 
 export type AppUninstallOptions = DeviceCommandBaseOptions &
-  LeaseDeviceSpec & {
+  Omit<LeaseDeviceSpec, 'deviceNeeds'> & {
     app: string;
   };
 

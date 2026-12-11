@@ -27,9 +27,11 @@ agent-device proxy --port 4310 --public-origin https://example.trycloudflare.com
 
 The command prints the local proxy URL and a `daemon auth token`. Keep the token secret: anyone who has it can control the daemon behind the proxy.
 
+The token authenticates the machine that connects, not each agent. Every agent that shares the token can reach the proxy, but a leased session accepts only requests that send its lease id. `open` saves that id in the connection `connect proxy` made, so run every command through that connection with the same `--session`. A request that sets only `--tenant` and `--session` fails with `UNAUTHORIZED` and reason `LEASE_SESSION_MISMATCH`. If you put your own host in front of the proxy for several clients, authenticate each client there.
+
 By default the proxy binds `127.0.0.1`. Use `--host 0.0.0.0` only when you want the proxy reachable from the host network.
 
-Reach the proxy from another machine over an `https://` tunnel URL, or forward a local port with `ssh -L 4310:127.0.0.1:4310 <host>` and connect to `http://127.0.0.1:4310`. If the client would send the token over plain HTTP to a host that is not loopback, 0.21.x warns on stderr, and 0.22 refuses with `details.reason: "insecure_credential_transport"`. `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1` in the client's environment allows plain HTTP. See [Remote access](./security-trust.md#remote-access).
+Reach the proxy from another machine over an `https://` tunnel URL, or forward a local port with `ssh -L 4310:127.0.0.1:4310 <host>` and connect to `http://127.0.0.1:4310`. Agent-device 0.22 refuses to send the token over plain HTTP to a non-loopback host and returns `details.reason: "insecure_credential_transport"`. `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1` in the client's environment allows plain HTTP. See [Remote access](./security-trust.md#remote-access).
 
 ## Connect from the agent machine
 
@@ -48,13 +50,15 @@ agent-device disconnect
 
 Every command on a proxy connection that takes a session must name it, with `AGENT_DEVICE_SESSION`, `--session <name>`, or a `session` in your config. The same applies to every device-cloud connection. A command that names none fails with `INVALID_ARGS` and `details.reason: "REMOTE_SESSION_REQUIRED"`, and sends nothing to the proxy. It never falls back to the connection that another agent on the same machine saved last. This includes `connect proxy` and `open --remote-config <file>` with a proxy profile. The client and run that the proxy leases under come from the session name, so two agents with different names never share a lease.
 
+The daemon enforces the same rule for direct RPC callers. An `agent_device.command`, `agent_device.install_from_source`, or `agent_device.lease.*` request that would allocate, use, or release a lease from a lease provider fails with the same reason before anything is allocated or dispatched if it names no session. A request names no session when its `session` param is missing or blank. An `agent_device.command` request also names none when `meta.sessionExplicit` is `false` and no `flags.session` is set, and an `agent_device.lease.*` request when its `sessionExplicit` param is `false`. `agent_device.install_from_source` reads only `session` for this rule. `createAgentDeviceClient` sends that fact when you do not pass `session`. Requests with no lease provider keep their default session. On a leased session, `agent_device.install_from_source` also needs the `leaseId` param.
+
 `--daemon-auth-token <token>` works instead of the environment variable, but it authenticates only the command you pass it to. Later commands need the token again through the environment variable, a `daemonAuthToken` entry in your remote config profile, or the flag on each command.
 
-`connect proxy` stores the proxy profile and client identity. `open` leases the device for you, and the lease expires after five minutes without commands. A lease allocated directly over the RPC without `ttlMs` gets the daemon's one-minute inactivity default instead. Either window starts when allocation completes, not when it was requested. `close` releases the active session and its device lease, unless the lease was allocated with `retainOnClose`; only `leases.release`, expiry, or daemon shutdown ends that one. The reply to any request that closed a session lists the leases it ended in `endedLeases`, as `{ leaseId, outcome: 'released' }`. This covers `close`, a `batch` with a close step, and a `replay` or `test` script that closes, as well as the session cleanup `test` runs after each script. A successful reply has the field in `data`, and a failed one has it in `error.details`. A gateway in front of the daemon reads the lease end from that reply. When the reply names the stored lease, the CLI forgets it, so the next `open` leases a device again. `disconnect` clears local connection state.
+`connect proxy` stores the proxy profile and client identity. `open` leases the device for you, and the lease expires after five minutes without commands. A lease allocated directly over the RPC without `ttlMs` gets the daemon's one-minute inactivity default instead. Either window starts when allocation completes, not when it was requested. `close` releases the active session and its device lease, unless the lease was allocated with `retainOnClose`; only `leases.release`, expiry, or daemon shutdown ends that one. The reply to any request that closed a session lists the leases it ended in `endedLeases`, as `{ leaseId, outcome: 'released' }`. This covers `close`, a `batch` with a close step, and a `replay` or `test` script that closes, as well as the session cleanup `test` runs after each script. A successful reply has the field in `data`, and a failed one has it in `error.details`. A gateway in front of the daemon reads the lease end from that reply. When the reply names the stored lease, the CLI forgets it, so the next `open` leases a device again. It still sends the ended lease id on `artifacts`, so files the daemon kept for that lease stay listed. `disconnect` clears local connection state.
 
 Without `--udid` or `--serial`, `open` does not pick the device on the agent machine: it sends `--platform`, `--target`, and `--device` with the lease request, the daemon behind the proxy picks a matching device, and later commands use the device the lease names. The device therefore does not need to exist before `open`, which lets a service in front of the daemon create or choose it at that point. While that lease is active, an `open` that names a different device is refused instead of running on the leased one; close the session first, or run `connect --force` to start over. An existing lease that names no device, such as one supplied through `leaseId`, is refused with reason `LEASE_SCOPE_MISMATCH` and left active.
 
-`open` names each new lease with an id it makes (32 lowercase hex characters) and sends it with the allocation, so a host in front of the daemon knows the lease id before the daemon allocates. A direct `agent_device.lease.allocate` RPC can pass `leaseId` (16 to 128 hex characters) the same way; repeating the id of a live lease returns that lease when the retry carries the same tenant, run, client, lease backend, and provider, and either names no device or the device the lease binds, so a retry after a lost reply does not allocate a second one. A retry without `ttlMs` keeps the lease's window. A retry that changes any of those fields is refused like any other reused id. The id identifies the lease: one run can hold several leases. Any other id this daemon has already given a lease, active or ended, is refused with `INVALID_ARGS` and reason `LEASE_ID_IN_USE`, and without one the daemon makes the id. Use the id the reply carries: a run that already holds a lease gets that lease back, and an older daemon ignores the requested id.
+`open` names each new lease with an id it makes (32 lowercase hex characters) and sends it with the allocation, so a host in front of the daemon knows the lease id before the daemon allocates. A direct `agent_device.lease.allocate` RPC can pass `leaseId` (32 to 128 random hex characters; a shorter id fails with `INVALID_ARGS` and reason `LEASE_ID_TOO_SHORT`) the same way; repeating the id of a live lease returns that lease when the retry carries the same tenant, run, client, lease backend, and provider, and either names no device or the device the lease binds, so a retry after a lost reply does not allocate a second one. A retry without `ttlMs` keeps the lease's window. A retry that changes any of those fields is refused like any other reused id. The id identifies the lease: one run can hold several leases, and an allocate that repeats the tenant, run, backend, provider, device, and client of a live lease without sending that lease's id is refused with `DEVICE_IN_USE` and reason `DEVICE_LEASE_BUSY`. It returns no lease id. Keep the id the first reply gave you and send it on every retry; an older daemon answers a label-only repeat with that run's lease. Any id this daemon has already given another lease, active or ended, is refused with `INVALID_ARGS` and reason `LEASE_ID_IN_USE`, and without one the daemon makes the id.
 
 Several agents can share one proxy, and one machine, when each names its own session and follows the same `connect proxy`, `open`, commands, `close`, and `disconnect` flow. A busy device error means another agent holds the device until it closes its session or its lease expires.
 
@@ -64,13 +68,14 @@ config, an explicit `--config` file, or protected CI environment variables.
 
 ## Lease by device spec
 
-A service in front of the daemon, such as simlock, can also pick the device by OS version, Android image tag, iOS simulator mode, saved device state (baseline), and physical or virtual class. Pass `--os <version|range>`, `--image-tag <tag>`, `--device-mode <slim|full>`, `--device-baseline <name>`, or `--physical` to `open`, `install`, `reinstall`, or `uninstall`, and the CLI sends them with `--platform`, `--target`, and `--device` on the lease request. A non-blank `osVersion`, `imageTag`, `deviceMode` or `deviceBaseline` and `physical: true` name a spec key and are sent as given. An empty or blank string and `physical: false` name nothing, from the CLI, the SDK, or MCP. A value of another type (for example `physical: "yes"`) fails with `INVALID_ARGS` and `details.reason: "device-spec-invalid"`. The service validates the values themselves (for example, Android `--os` is an API level). `connect proxy` stores the spec keys it names as defaults like `--platform` and `--device`. `install-from-source` also allocates through the proxy, but takes no spec flags. `--target` stays the device class selector.
+A service in front of the daemon, such as simlock, can also pick the device by OS version, Android image tag, iOS simulator mode, saved device state (baseline), required slim simulator features, and physical or virtual class. Pass `--os <version|range>`, `--image-tag <tag>`, `--device-mode <slim|full>`, `--device-baseline <name>`, `--device-needs <feature,...>`, or `--physical` to `open`, `install`, `reinstall`, or `uninstall`, and the CLI sends them with `--platform`, `--target`, and `--device` on the lease request. A non-blank `osVersion`, `imageTag`, `deviceMode` or `deviceBaseline` and `physical: true` name a spec key and are sent as given. An empty or blank string and `physical: false` name nothing, from the CLI, the SDK, or MCP. A value of another type (for example `physical: "yes"`) fails with `INVALID_ARGS` and `details.reason: "device-spec-invalid"`. The service validates the values themselves (for example, Android `--os` is an API level). `connect proxy` stores the spec keys it names as defaults like `--platform` and `--device`. `install-from-source` also allocates through the proxy, but takes no spec flags. `--target` stays the device class selector.
 
 ```bash
 agent-device open MyApp --platform ios --device "iPhone 17 Pro" --os ">=26"
 agent-device open MyApp --platform android --os 34 --image-tag google_apis_playstore
 agent-device open MyApp --platform ios --physical --os 18.6.2
 agent-device open MyApp --platform ios --device-mode full
+agent-device open MyApp --platform ios --device-needs push,contacts
 agent-device open MyApp --platform ios --device-baseline logged-in
 ```
 
@@ -80,7 +85,10 @@ agent-device open MyApp --platform ios --device-baseline logged-in
 | `--image-tag <tag>` | `imageTag` | string |
 | `--device-mode <slim\|full>` | `deviceMode` | string |
 | `--device-baseline <name>` | `deviceBaseline` | string |
+| `--device-needs <feature,...>` | `deviceNeeds` | array of strings |
 | `--physical` | `physical` | `true` |
+
+With `--device-needs push,contacts`, the CLI sends `["push", "contacts"]` so a slim simulator keeps those services running. The backend validates the feature names. An empty list requests no features. The order of the names does not affect lease reuse.
 
 With `--physical`, the service leases one of the real phones enrolled with it instead of a simulator or emulator.
 
@@ -88,7 +96,7 @@ A service that honours the spec returns the granted device on the lease as `leas
 
 `--device-baseline <name>` asks the service to restore a saved, prepared device state on the leased device. It is unrelated to `diff screenshot --baseline <file>`. The service reports the restored state as `lease.device.baseline` (`name` and a positive integer `version`). A new lease whose `baseline.name` is not the requested name fails the command with reason `device-spec-unsupported`, and is released unless the daemon explicitly reported `created:false` (reuse).
 
-The daemon itself cannot pick a device by these keys, so it refuses a named key instead of ignoring it. A local daemon, or one behind a plain `agent-device proxy`, fails such a request with `UNSUPPORTED_OPERATION`, `details.reason: "device-spec-unsupported"`, and `details.keys` naming the keys it got, and records no lease. When a service returns a lease without `lease.device`, the service did not understand the spec. The CLI discards that allocate response and fails with `UNSUPPORTED_OPERATION` and `details.reason: "device-spec-unsupported"`. It releases a discarded lease unless the daemon explicitly reported `created:false` (reuse). This also applies when a grant conflicts with `--udid` or `--serial`, or when a keyless lease is replaced by the locally selected device. `details.released`, when present, reports whether the lease was released. If release throws while discarding a refused or conflicting allocation and the daemon confirmed `created:true`, the command retries that release once. A retry that releases the lease records `released:true`. Keyless fallback stops if discarding the replaced lease throws, to avoid leaving an unnamed lease while allocating another. A failed discard or rollback uses one `details.leaseRollback` shape: it names the lease and carries `released: false`, reason `LEASE_RELEASE_FAILED`, and the release error alongside the original command error. An older daemon that omits creation evidence still has refused or replaced leases released. Once its grant is bound, a later preparation failure leaves that unrecorded lease until expiry because rollback requires `created:true`. While a lease is active, a later command that names a different value for any of the five keys fails with reason `CONNECTION_DEVICE_CONFLICT`; a key the command leaves out keeps the lease's value. Run `connect --force` to lease by another spec.
+The daemon itself cannot pick a device by these keys, so it refuses a named key instead of ignoring it. A local daemon, or one behind a plain `agent-device proxy`, fails such a request with `UNSUPPORTED_OPERATION`, `details.reason: "device-spec-unsupported"`, and `details.keys` naming the keys it got, and records no lease. When a service returns a lease without `lease.device`, the service did not understand the spec. The CLI discards that allocate response and fails with `UNSUPPORTED_OPERATION` and `details.reason: "device-spec-unsupported"`. It releases a discarded lease unless the daemon explicitly reported `created:false` (reuse). This also applies when a grant conflicts with `--udid` or `--serial`, or when a keyless lease is replaced by the locally selected device. `details.released`, when present, reports whether the lease was released. If release throws while discarding a refused or conflicting allocation and the daemon confirmed `created:true`, the command retries that release once. A retry that releases the lease records `released:true`. Keyless fallback stops if discarding the replaced lease throws, to avoid leaving an unnamed lease while allocating another. A failed discard or rollback uses one `details.leaseRollback` shape: it names the lease and carries `released: false`, reason `LEASE_RELEASE_FAILED`, and the release error alongside the original command error. An older daemon that omits creation evidence still has refused or replaced leases released. Once its grant is bound, a later preparation failure leaves that unrecorded lease until expiry because rollback requires `created:true`. While a lease is active, a later command that names a different value for any spec key fails with reason `CONNECTION_DEVICE_CONFLICT`; a key the command leaves out keeps the lease's value. Run `connect --force` to lease by another spec.
 
 ## Download captures
 
@@ -96,8 +104,26 @@ Remote screenshots, recordings, performance captures, and trace logs use generat
 the daemon. When you specify an output path through the CLI, SDK, or MCP, it selects the download
 destination on your machine. A recording is different: it downloads to the path named by the
 `record stop` request, or otherwise to the working directory with a warning. The directory of a
-`record start` path does not carry over; the working-directory fallback keeps only its file name. Direct RPC callers receive artifact IDs and download each result with
-`GET /artifacts/<id>` using the same authentication.
+`record start` path does not carry over; the working-directory fallback keeps only its file name. A `trace stop <path>` or `perf ... stop --out <path>` download uses its own path; the path of the earlier `start` does not carry over, and without one the file goes to the working directory under a generated `trace-<uuid>` or `perf-<uuid>` name. A trace gets `.log`. A perf download gets a suffix only when the command names it: `.json` for a CPU profile report, `.tar.gz` for an xctrace capture, or `.perfetto-trace`, `.perf.data`, `.hprof`, or `.memgraph` for an explicit `--kind`; otherwise the file has no extension. Direct RPC callers receive artifact IDs and download each result with
+`GET /artifacts/<id>` using the same authentication. For an artifact from a leased session, also
+send the lease id in the `x-agent-device-lease-id` header: without it, `GET /artifacts` does not
+list the artifact and the download fails with `UNAUTHORIZED` and reason `LEASE_OUTPUT_MISMATCH`.
+The same header is required to read the diagnostics record of a request on a leased session.
+This holds after the session closes, for as long as the daemon keeps the file.
+An artifact belongs to the tenant and lease of the request that produced it. For a capture that a
+later request stops, such as a trace or a performance capture, that is the request that started it.
+Use the same tenant and lease to stop, report, and download a capture. Another lease gets
+`UNAUTHORIZED` and reason `LEASE_OUTPUT_MISMATCH`. Another tenant gets `UNAUTHORIZED` and reason
+`TENANT_OUTPUT_MISMATCH`. An artifact or upload made without a tenant is
+available only to a request without a tenant.
+Each tenant can hold at most 32 uploads that no command has used yet. All uploads made without a
+tenant share one limit of 32. Another upload fails with reason `UPLOAD_LIMIT_REACHED` until one is
+used or expires.
+
+Stop and download remote recordings before restarting or upgrading the daemon.
+The download IDs expire when the daemon stops.
+If `record stop` returns `LEASE_OUTPUT_MISMATCH` for a recording started before an upgrade or
+completed during recovery, check the daemon host for the finished files.
 
 By default, artifacts leave the inventory after download or after 15 minutes.
 `AGENT_DEVICE_RETAIN_ARTIFACTS` keeps downloaded artifacts in inventory until expiry. Downloads already in progress
@@ -143,7 +169,7 @@ derive delivery from step results.
 Remote requests ignore `meta.cwd`. They refuse host tooling paths and `--launch-console`
 with reason `REMOTE_HOST_INPUT_DENIED`. They also refuse daemon host paths as `install`
 and `reinstall` binaries, `push` payload files, and xctrace template files. `open` targets and launch
-URLs cannot use the `file:` scheme. Serve local web content over HTTP(S) instead. Upload binaries with the
+URLs cannot use the `file:` scheme. Remote web browser use is refused, so run web sessions locally. Upload binaries with the
 client, send `push` payloads as inline JSON, and name xctrace templates. Omit these inputs, or use a local daemon for
 host tooling. Test suite artifacts also use a daemon-chosen output root.
 
@@ -318,7 +344,9 @@ AGENT_DEVICE_DAEMON_POLICY=./policy.json agent-device proxy
   stay denied. Some client-side tools reach the daemon through internal commands: allow `runtime` for
   Maestro flows, and `install-from-source` for remote installs.
 - `capabilities.deny: ["device-shutdown"]` blocks `shutdown`, `close --shutdown`, and any other path
-  that would shut the device down.
+  that would shut the device down. A plain `close` whose own `open` booted a local simulator or
+  emulator skips that implicit stop, succeeds, and warns that the local device is still running.
+  Explicit `close --shutdown` fails with `UNAUTHORIZED` and `details.reason: DAEMON_POLICY_DENIED`.
 - `leases.require: "macos-app"` (the only accepted value) refuses every request that is not made
   under a `macos-app` lease or that its allow list does not cover, including requests that name no
   lease and inventory commands such as `doctor` and `session list`.
@@ -330,7 +358,7 @@ stop that daemon first. A denied request fails with `UNAUTHORIZED` and
 
 ## What the proxy exposes
 
-The proxy serves only the daemon HTTP contract: `/health`, `/rpc`, `/rpc/checked` (which requires the `x-agent-device-rpc-protocol` header), `/upload` plus resumable `/upload/*` routes, and `/artifacts/*`, with the same routes also available under `/agent-device/*`. Health checks are unauthenticated; command, upload, and artifact routes require the bearer token. `GET /artifacts` lists the caller tenant's downloadable artifacts. An entry has `sessionName` when the daemon registered it outside a request reply, for example a recording kept when its leased session ended.
+The proxy serves only the daemon HTTP contract: `/health`, `/rpc`, `/rpc/checked` (which requires the `x-agent-device-rpc-protocol` header), `/upload` plus resumable `/upload/*` routes, and `/artifacts/*`, with the same routes also available under `/agent-device/*`. Health checks are unauthenticated; command, upload, and artifact routes require the bearer token. `GET /artifacts` lists the caller tenant's downloadable artifacts. An entry has `sessionName` when the daemon registered it outside a request reply, for example a recording kept when its leased session ended. `session list` shows a leased session only to a request that sends its lease ID. Without tenant isolation, the proxy lists only sessions whose lease ID you send. See [session visibility](/docs/sessions#session-visibility).
 
 The proxy passes the daemon's HTTP status through. Most failed upload and artifact requests answer
 a JSON body `{ "ok": false, "error": "...", "code": "..." }`. When the daemon writes this body, it
@@ -347,6 +375,8 @@ daemon and the proxy share error codes. Read `code` and `reason` to interpret an
 them to tell whether the daemon or the proxy answered.
 
 The proxy checks the client token and forwards authorized requests with the local daemon token. Remote clients never see the daemon token.
+
+Send the token in the `authorization` or `x-agent-device-token` header. The proxy then refuses a wrong token with `401` before it reads the request body. An `/rpc` caller that sends no token header, or a proxy with `authenticate`, must finish the body and authentication within 30 seconds. Otherwise the request fails with `401`. When the proxy's Node HTTP adapter answers before the body is complete, it closes the connection. The daemon closes an `/rpc` connection that has not passed authentication after 30 seconds. A daemon without an auth hook skips this limit when the header carries the daemon token. The daemon and the proxy each hold at most 16 unauthenticated `/rpc` callers at once. They answer another such caller with `503` and the retryable reason `remote_preauth_busy`. The daemon and the proxy's Node HTTP adapter then close the connection. Retry it after a short delay.
 
 The proxy does not forward `/admin/*`, including human-control holds. A caller on the device host
 must use the daemon's loopback port and local daemon token.
@@ -391,6 +421,8 @@ daemons omit it.
 ```json
 {"ok":true,"service":"agent-device-proxy","version":"0.21.39-dev","rpcProtocolVersion":3,"instanceId":"5f0c2d7e-8a41-4b7e-9c3a-2e6d1f4b8a90","hostArch":"arm64","upstream":{"ok":true,"service":"agent-device-daemon","version":"0.21.39-dev","rpcProtocolVersion":3,"instanceId":"b3e9a6c1-4d2f-4f8e-a0b7-7c5d9e1f2a34","hostArch":"arm64"}}
 ```
+
+A remote request cannot use the managed browser on the daemon host, because that browser could reach the host's private network. A remote command that would use it returns `UNSUPPORTED_OPERATION` with `details.reason: "REMOTE_WEB_PUBLIC_NETWORK_UNENFORCED"`. `close` stays allowed. Automating public sites through a remote managed browser is intentionally disabled.
 
 ## Clean up
 

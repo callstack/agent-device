@@ -22,7 +22,7 @@ import type { ExecBackgroundResult } from '@agent-device/host-kit/command';
 import { holdRunnerTreeForLaunch } from './runner-lease.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { classifyRunnerStartupFailure } from './runner-error-classification.ts';
-import { logChunk } from './runner-io.ts';
+import { bindRunnerTraceOutput, logChunk } from './runner-io.ts';
 import {
   runnerLaunchLogClassificationDetails,
   runnerSimulatorSetFailureDetails,
@@ -809,11 +809,7 @@ async function tryReuseExistingXctestrun(
   }
 }
 
-// Cache probe for preflight surfaces (doctor): runs the same no-build reuse
-// evaluation as the ensure path (cache metadata + content-manifest validation),
-// so a partial, restored, or tampered cache never reports as ready. It reads the
-// runner source fingerprint (a checkout every call, an installed package once per
-// process) and tool versions, and digests the products, but never builds.
+// Doctor checks cache metadata and product digests without building. Installed source fingerprints are read once per process.
 export async function hasCachedAppleRunnerArtifact(device: DeviceInfo): Promise<boolean> {
   try {
     const projectRoot = findProjectRoot();
@@ -852,8 +848,9 @@ async function buildRunnerXctestrun(
   const performanceBuildSettings = resolveRunnerPerformanceBuildSettings();
   const archBuildSettings = resolveRunnerArchBuildSettings(env);
   const sandboxBuildArgs = resolveRunnerSandboxBuildArgs(env);
+  const writeTrace = bindRunnerTraceOutput(options.traceLogPath);
   const logBuildChunk = (chunk: string) =>
-    logChunk(chunk, options.logPath, options.traceLogPath, options.verbose);
+    logChunk(chunk, options.logPath, writeTrace, options.verbose);
   try {
     await runCmdStreaming(
       'xcodebuild',

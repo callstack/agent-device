@@ -37,7 +37,11 @@ export async function recoverRemoteDaemonHealth(params: {
   const { info, recovery, deadline, hint } = params;
   let attempts = 1;
   let probe = params.failedProbe;
-  while (recovery && isTransientHealthFailure(probe) && !recovery.signal?.aborted) {
+  while (
+    recovery?.budgetMs !== undefined &&
+    isTransientHealthFailure(probe) &&
+    !recovery.signal?.aborted
+  ) {
     const remainingMs = deadline - performance.now();
     if (remainingMs <= 0) {
       throw remoteDaemonUnavailableError({

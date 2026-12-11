@@ -1,5 +1,6 @@
 import type { RuntimeOwnerRef } from '@agent-device/contracts/platform-runtime';
 import Limrun from '@limrun/api';
+import { randomUUID } from 'node:crypto';
 import type { Interactor, RunnerContext } from '@agent-device/contracts/interactor-types';
 import type {
   DeviceInventoryProvider,
@@ -44,13 +45,16 @@ import type { LimrunAppLogDescriptor } from './app-log-descriptor.ts';
 import type { LimrunAppLogReader } from './app-log-runtime.ts';
 import {
   deleteLimrunInstance,
-  LIMRUN_CLIENT_ID,
+  LIMRUN_ORG_CLIENT_LOGGING,
   limrunUserAgent,
+  readLimrunTerminationReason,
   requireLimrunOrgClient,
 } from './client-options.ts';
-import { resolveLimrunRuntimeInstance } from './runtime-instance.ts';
+import {
+  resolveLimrunRentalRecoveryPrincipal,
+  resolveLimrunRuntimeInstance,
+} from './runtime-instance.ts';
 import type { LimrunRequestOperationDrain } from './request-cancellation.ts';
-import type { LimrunAppAsset } from './app-catalog.ts';
 import type { LimrunInstanceAccess } from './instance-access.ts';
 import type {
   CloudArtifactProvider,
@@ -76,7 +80,6 @@ const LIMRUN_RUNTIME_REASONS = {
   runtimeShutDown: { reason: 'limrun_runtime_shut_down' },
 } as const satisfies ReasonTable<'limrun provider'>;
 
-const HEARTBEAT_PROBE_BUDGET_MS = 2_000;
 const KEEP_ALIVE_INTERVAL_MS = 30_000;
 
 export type LimrunRuntimeOptions = {
@@ -104,7 +107,9 @@ export type LimrunRuntime = ProviderDeviceRuntime & {
 };
 
 export type LimrunRuntimeRegistration = Readonly<{
-  runtime: LimrunRuntime;
+  runtime: LimrunRuntime & {
+    prepareRentalRecovery(): Promise<void>;
+  };
   platformModule: PlatformRuntimeProviderModule;
 }>;
 
@@ -156,11 +161,24 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
   private readonly options: LimrunRuntimeOptions;
   private readonly dependencies: LimrunRuntimeDependencies;
   readonly provider = LIMRUN_PROVIDER;
+  rentalRecoveryPrincipal?: string;
 
   readonly leaseLifecycle: LeaseLifecycleProvider = {
     allocate: async (lease, context) => await this.allocate(lease, context),
+    recoverRental: async (lease, identity, recordInstance) => {
+      if (lease.leaseProvider !== this.provider) return false;
+      const { recoverLimrunRental } = await import('./lease-release.ts');
+      return await recoverLimrunRental(this.limrun, lease, identity, recordInstance);
+    },
     heartbeat: async (lease, context) => await this.heartbeat(lease, context),
-    release: async (lease) => await this.release(lease),
+    release: async (lease) => {
+      if (lease.leaseProvider !== this.provider) return undefined;
+      try {
+        return { release: 'confirmed', provider: await this.release(lease) };
+      } catch (error) {
+        return { release: 'unknown', error };
+      }
+    },
   };
 
   readonly appCatalog: ProviderAppCatalogHandler = async (query, signal) => {
@@ -181,7 +199,7 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
         leaseBackend: lease.backend,
       });
     }
-    await this.release(lease);
+    await this.release(lease, true);
   };
 
   readonly deviceInventoryProvider: DeviceInventoryProvider = async (request) => {
@@ -204,8 +222,16 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
       ? new Limrun({
           apiKey: options.apiKey,
           userAgent: limrunUserAgent(dependencies.clientVersion),
+          ...LIMRUN_ORG_CLIENT_LOGGING,
         })
       : undefined;
+  }
+
+  async prepareRentalRecovery(): Promise<void> {
+    if (!this.limrun) return;
+    this.rentalRecoveryPrincipal = await resolveLimrunRentalRecoveryPrincipal(this.limrun).catch(
+      () => undefined,
+    );
   }
 
   /**
@@ -437,14 +463,13 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
       return;
     }
     if (create.status === 'refused_caller') throw create.error;
-    // A create that failed has no release coming for it, so this call is the only route left to end an
-    // instance it made before failing. What it came to outranks why the create did not finish: an instance
-    // Limrun is still billing is the caller's problem first.
     const outcome = await this.settleFailedCreate(owner);
     if (outcome?.cleanup === 'uncertain') {
       const { createLeftInstanceRunning } = await import('./lease-release.ts');
       throw createLeftInstanceRunning(owner.lease, outcome, create.error);
     }
+    if (outcome && create.error instanceof AppError)
+      create.error.details = { ...create.error.details, releaseStatus: 'confirmed' };
     throw create.error;
   }
 
@@ -536,6 +561,7 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
         allocateLimrunAndroidSession,
         allocateLimrunIosSession,
         rejectRefusedLimrunProfileFields,
+        limrunRentalMetadata,
         resolvePreinstalledAppId,
         resolveRequestedLimrunAppAsset,
       } = await import('./session-allocation.ts');
@@ -558,13 +584,29 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
       }
       const limrun = this.orgClient('Creating an instance');
       const requestedAsset = await resolveRequestedLimrunAppAsset(limrun, platform, context);
-      const params = this.sessionAllocationParams(limrun, owner.lease, requestedAsset);
+      const rental = context?.rental;
+      const rentalKey = rental && randomUUID();
+      const params = {
+        limrun,
+        lease: owner.lease,
+        metadata: limrunRentalMetadata(owner.lease, rentalKey),
+        region: this.options.region,
+        iosModel: this.options.iosModel,
+        app: requestedAsset,
+        dependencies: this.dependencies,
+      };
       const rent = (instanceId: string): void => {
         owner.rentedInstanceId = instanceId;
+        rental?.rented(instanceId);
       };
-      // The session is recorded in the step that answers for it, so every later step of this allocation
-      // fails with its handles still owned: the instance client and the host ADB endpoint are released by
-      // whoever ends this lease, whether or not the allocation ever answered.
+      if (rental && rentalKey) {
+        rental.beforeCreate(rentalKey);
+        owner.rental = {
+          reconciliationKey: rentalKey,
+          recordInstance: (instanceId) => rental.rented(instanceId),
+        };
+      }
+      owner.createSubmitted = true;
       const session =
         platform === 'ios'
           ? await allocateLimrunIosSession(params, rent)
@@ -576,6 +618,9 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
       };
       return { status: 'ready', session, appAlias };
     } catch (error) {
+      const status = error instanceof AppError ? error.details?.status : undefined;
+      if (typeof status === 'number' && status >= 400 && status < 500 && status !== 408)
+        delete owner.createSubmitted;
       return { status: 'failed', error };
     }
   }
@@ -597,12 +642,6 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
     if (this.options.keepAlive) this.startKeepAlive(owner, session);
   }
 
-  /**
-   * Closes an owner whose create made nothing, and ends the instance one that made an instance before it
-   * failed. A create that failed has no release coming for it — its caller is being refused — so this is
-   * the route that ends what it left running, through the same take every other teardown goes through.
-   * The outcome is reported to that caller, which is the only one left to hear it.
-   */
   private async settleFailedCreate(
     owner: LimrunLeaseOwner,
   ): Promise<LimrunDisposalOutcome | undefined> {
@@ -661,19 +700,21 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
     return disposal;
   }
 
-  /**
-   * Hands one taken owner to the module that ends what it stands for. The disposal may ask only two things of
-   * this runtime — delete one instance and end one lease's capture — so it never reaches back into the routes
-   * that allocate and read one, and the lease is still given back by the take that started this disposal.
-   */
   private async disposeOwner(owner: LimrunLeaseOwner): Promise<LimrunDisposalOutcome> {
-    const { disposeLimrunLeaseOwner } = await import('./lease-release.ts');
-    return await disposeLimrunLeaseOwner(this.disposalHost, owner);
+    const { disposeLimrunLeaseOwner, releaseLimrunLease } = await import('./lease-release.ts');
+    const outcome = await disposeLimrunLeaseOwner(this.disposalHost, owner);
+    if (outcome.cleanup !== 'none' || !owner.createSubmitted) return outcome;
+    await releaseLimrunLease(this.limrun, owner.lease, undefined, true);
+    return { ...outcome, cleanup: 'confirmed' };
   }
 
   private readonly disposalHost: LimrunDisposalHost = {
     deleteInstance: async (platform, instanceId) =>
       await this.deleteCreatedInstance(platform, instanceId),
+    findRentalInstance: async (platform, reconciliationKey) => {
+      const { findLimrunRentalInstance } = await import('./lease-release.ts');
+      return await findLimrunRentalInstance(this.limrun, platform, reconciliationKey);
+    },
     endCapture: async (owner) => await this.capturesInstance?.end(owner),
   };
 
@@ -750,31 +791,6 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
     );
   }
 
-  private sessionAllocationParams(limrun: Limrun, lease: DeviceLease, app?: LimrunAppAsset) {
-    return {
-      limrun,
-      lease,
-      metadata: this.buildInstanceMetadata(lease),
-      region: this.options.region,
-      iosModel: this.options.iosModel,
-      app,
-      dependencies: this.dependencies,
-    };
-  }
-
-  private buildInstanceMetadata(lease: DeviceLease) {
-    return {
-      displayName: `agent-device-${lease.tenantId}-${lease.runId}`,
-      labels: {
-        tenantId: lease.tenantId,
-        runId: lease.runId,
-        leaseId: lease.leaseId,
-        provider: lease.leaseProvider ?? LIMRUN_PROVIDER,
-        source: LIMRUN_CLIENT_ID,
-      },
-    };
-  }
-
   private async heartbeat(
     lease: DeviceLease,
     context?: LeaseLifecycleContext,
@@ -797,13 +813,15 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
     });
   }
 
-  private async release(lease: DeviceLease): Promise<Record<string, unknown> | undefined> {
-    // The take happens in this step, before anything is loaded: the release owns the lease from here, and no
-    // await in between can let the allocation still waiting on its create answer ahead of it.
+  private async release(
+    lease: DeviceLease,
+    requireEvidence = false,
+  ): Promise<Record<string, unknown> | undefined> {
+    // Take this lease before importing the release module.
     const owner = this.leases.get(lease.leaseId);
     const disposal = owner === undefined ? undefined : this.take(owner, 'release');
     const { releaseLimrunLease } = await import('./lease-release.ts');
-    return await releaseLimrunLease(this.limrun, lease, disposal);
+    return await releaseLimrunLease(this.limrun, lease, disposal, requireEvidence);
   }
 
   private orgClient(operation: string, hint?: string): Limrun {
@@ -894,7 +912,11 @@ async function loadLimrunPlatformRuntime(
   host: PlatformRuntimeHost,
 ): Promise<PlatformRuntimeOwner> {
   const { createLimrunPlatformRuntimeOwner } = await import('./app-log-runtime.ts');
+  const { loadProviderAndroidInteractionFacts } =
+    await import('@agent-device/capture-kit/provider-interaction');
+  const androidInteractionFacts = await loadProviderAndroidInteractionFacts();
   return createLimrunPlatformRuntimeOwner({
+    androidInteractionFacts,
     host,
     runtimeInstance,
     ownsDevice: (device) => runtime.ownsDevice(device),
@@ -957,32 +979,4 @@ function allocationRefusedAfterShutdown(lease: DeviceLease): never {
   );
 }
 
-/**
- * The termination reason of a created instance whose connection dropped, or `undefined` when the
- * instance is not terminated or the probe cannot tell. The budget only stops waiting, so the probe
- * aborts its own GET when the budget expires.
- */
-async function readLimrunTerminationReason(
-  limrun: Limrun,
-  session: Pick<LimrunRuntimeSession, 'platform' | 'instanceId'>,
-  requestSignal: AbortSignal | undefined,
-): Promise<string | undefined> {
-  const expiry = new AbortController();
-  const signal = requestSignal ? AbortSignal.any([requestSignal, expiry.signal]) : expiry.signal;
-  try {
-    const { awaitLimrunWithinBudget } = await import('./lifecycle-budget.ts');
-    const request =
-      session.platform === 'ios'
-        ? limrun.iosInstances.get(session.instanceId, { signal })
-        : limrun.androidInstances.get(session.instanceId, { signal });
-    const answer = await awaitLimrunWithinBudget(request, HEARTBEAT_PROBE_BUDGET_MS);
-    if (!answer.ok) {
-      if ('expired' in answer) expiry.abort();
-      return undefined;
-    }
-    if (answer.value.status.state !== 'terminated') return undefined;
-    return answer.value.status.terminationReason ?? 'Unknown';
-  } catch {
-    return undefined;
-  }
-}
+export type { LimrunRuntimeDependencies } from './runtime-dependencies.ts';

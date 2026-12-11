@@ -11,6 +11,7 @@ import type { AppStateRuntimeResult } from '@agent-device/contracts/app-state-ru
 import type { DeviceShutdownRuntimeDependencies } from '@agent-device/contracts/device-shutdown-runtime';
 import {
   type ComposedDeviceInventoryGateways,
+  type InventoryPlatformModule,
   createPlatformModuleRegistry,
 } from '@agent-device/contracts/platform-module';
 import type { DeviceRuntimeGateway } from '@agent-device/contracts/platform-runtime';
@@ -35,23 +36,7 @@ import {
   readAndroidAppStateWithExecutor,
   loadShutdownRuntime as loadAndroidShutdownRuntime,
 } from '@agent-device/platform-android';
-import {
-  createHarmonyInventoryModule,
-  runtimeModule as harmonyosRuntimeModule,
-} from '@agent-device/platform-harmonyos';
-import {
-  inventoryModule as vegaInventoryModule,
-  runtimeModule as vegaRuntimeModule,
-} from '@agent-device/platform-vega';
-import {
-  captureLinuxSurfaceSnapshot,
-  inventoryModule as linuxInventoryModule,
-  runtimeModule as linuxRuntimeModule,
-} from '@agent-device/platform-linux';
-import {
-  inventoryModule as webInventoryModule,
-  runtimeModule as webRuntimeModule,
-} from '@agent-device/platform-web';
+import type { PlatformModuleSelection } from '@agent-device/contracts/platform-plugin';
 import {
   createComposedPlatformRuntimeGateway,
   type PlatformRuntimeProviderRegistration,
@@ -87,29 +72,28 @@ const shutdownLoaders = Object.freeze({
 
 export function createPlatformModuleRegistryForHost(
   env: Readonly<Record<string, string | undefined>>,
+  platforms?: PlatformModuleSelection,
 ) {
-  return createPlatformModuleRegistry([
-    appleInventoryModule,
-    createAndroidInventoryModule({
-      sdkRoots: configuredValues(env.ANDROID_SDK_ROOT, env.ANDROID_HOME),
-    }),
-    createHarmonyInventoryModule({
-      hdcSdkPath: env.HDC_SDK_PATH,
-      devecoSdkHome: env.DEVECO_SDK_HOME,
-      commandLineToolsHome: env.HARMONYOS_COMMAND_LINE_TOOLS,
-    }),
-    vegaInventoryModule,
-    linuxInventoryModule,
-    webInventoryModule,
-  ]);
+  return createPlatformModuleRegistry<InventoryPlatformModule>(
+    [
+      appleInventoryModule,
+      createAndroidInventoryModule({
+        sdkRoots: configuredValues(env.ANDROID_SDK_ROOT, env.ANDROID_HOME),
+      }),
+      ...(platforms?.inventoryModules ?? []),
+    ],
+    platforms?.reportAbsent,
+    platforms?.assertSelectionCurrent,
+  );
 }
 
 export async function createPlatformDeviceInventoryGateways(
   host: HostEnvironment,
   provider?: ProviderDeviceInventorySource,
+  platforms?: PlatformModuleSelection,
 ): Promise<ComposedDeviceInventoryGateways> {
   return await attachAppleSelectionProbes({
-    registry: createPlatformModuleRegistryForHost(host.env),
+    registry: createPlatformModuleRegistryForHost(host.env, platforms),
     loadHost: async () => {
       const { createDeviceInventoryHost } = await import('./platform-runtime-host.ts');
       return createDeviceInventoryHost(host);
@@ -126,24 +110,19 @@ const androidRuntimeModule = createAndroidRuntimeModule({
   },
 });
 
-/** The root composition registry the platform runtime gateway reads. */
-const platformRuntimeModules: ReadonlyMap<Platform, PlatformRuntimeModule> = new Map<
-  Platform,
-  PlatformRuntimeModule
->([
-  ['apple', appleRuntimeModule],
-  ['android', androidRuntimeModule],
-  ['harmonyos', harmonyosRuntimeModule],
-  ['vega', vegaRuntimeModule],
-  ['linux', linuxRuntimeModule],
-  ['web', webRuntimeModule],
-]);
-
-type Platform = PlatformRuntimeModule['family'];
+function createPlatformRuntimeModuleRegistry(platforms: PlatformModuleSelection) {
+  return createPlatformModuleRegistry<PlatformRuntimeModule>(
+    [appleRuntimeModule, androidRuntimeModule, ...platforms.runtimeModules],
+    platforms.reportAbsent,
+    platforms.assertSelectionCurrent,
+  );
+}
 
 export function createPlatformRuntimeGateway(
   options: Readonly<{
     host: HostEnvironment;
+    /** The process's one platform selection: it carries the optional families and their absence. */
+    platforms: PlatformModuleSelection;
     providerRuntimes?: readonly ProviderDeviceRuntime[];
     providerModules?: readonly PlatformRuntimeProviderRegistration[];
     resolveSessionArtifacts(sessionId: string): AppLogSessionArtifacts;
@@ -154,19 +133,20 @@ export function createPlatformRuntimeGateway(
   }>,
 ): DeviceRuntimeGateway<PlatformRuntimeOperations> {
   return createComposedPlatformRuntimeGateway({
-    modules: platformRuntimeModules,
+    modules: createPlatformRuntimeModuleRegistry(options.platforms),
     loadHost: async () => {
       const { createPlatformRuntimeHost, createSnapshotRuntimeHost, loadMacOsSurfaceSnapshot } =
         await import('./platform-runtime-operation-host.ts');
       return createPlatformRuntimeHost({
         host: options.host,
         stateDir: options.stateDir,
+        web: options.platforms.web,
+        interactors: options.platforms.interactors,
         sessionsDir: options.sessionsDir,
         resolveSessionArtifacts: options.resolveSessionArtifacts,
         shutdownLoaders,
         assertShutdownAllowed: options.assertShutdownAllowed,
         snapshot: createSnapshotRuntimeHost({
-          linux: (snapshotOptions, signal) => captureLinuxSurfaceSnapshot(snapshotOptions, signal),
           macos: (snapshotOptions, signal) =>
             loadMacOsSurfaceSnapshot(snapshotOptions, signal, options.host.env),
         }),

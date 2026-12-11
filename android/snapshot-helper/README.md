@@ -219,7 +219,7 @@ Each XML chunk is sent with:
 The final instrumentation result for the default `snapshot` mode includes:
 
 - `ok=true`
-- `helperApiVersion=2`
+- `helperApiVersion=3` (the helper wire version; 3 plans the `doubleTap` touch kind)
 - `waitForIdleTimeoutMs`
 - `waitForIdleQuietMs`
 - `timeoutMs`
@@ -240,7 +240,9 @@ Failures return `ok=false`, `errorType`, and `message` in the final result.
 
 The release manifest is a stable provider contract for the current helper protocol. Providers should
 resolve the APK from `apkUrl`, verify `sha256`, install it with `adb install -r <apk>`, and run
-`instrumentationRunner`. Manifests up to 0.21.3 also carried an `installArgs` array; it only ever
+`instrumentationRunner`. The manifest's `helperApiVersion` mirrors `HELPER_API_VERSION` in
+`HelperProtocol`; the host refuses a `doubleTap` plan against an artifact below API 3 before it
+dispatches anything, so a provider that pins its own helper artifact must rebuild it for API 3. Manifests up to 0.21.3 also carried an `installArgs` array; it only ever
 spelled `install -r` (plus `-t` while the helper was `testOnly`), so consumers can ignore it.
 
 Capture metadata reports `cacheInvalidated` when the capture cleared the platform node cache through `UiAutomation.clearCache()`. A complete capture with that evidence need not change routes after a control press. A press or click opens no freshness window when its `--settle` converged, stored its final capture as the session snapshot, and that capture is complete with that evidence, so the next command reads without freshness recovery. Incomplete captures and captures without that evidence retain freshness recovery.

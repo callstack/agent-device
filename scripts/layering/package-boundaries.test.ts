@@ -511,6 +511,7 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/capture-kit/png-worker-client',
     '@agent-device/capture-kit/post-gesture-stability',
     '@agent-device/capture-kit/provider-app-log',
+    '@agent-device/capture-kit/provider-interaction',
     '@agent-device/capture-kit/quality-warnings',
     '@agent-device/capture-kit/react-native-overlay',
     '@agent-device/capture-kit/recording-artifact-fixtures',
@@ -615,14 +616,17 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/host-kit/diagnostics',
     '@agent-device/host-kit/display-density-scope',
     '@agent-device/host-kit/doctor-lines',
+    '@agent-device/host-kit/environment',
     '@agent-device/host-kit/file',
     '@agent-device/host-kit/gzip-tar',
     '@agent-device/host-kit/host-file',
     '@agent-device/host-kit/interaction-outcome',
     '@agent-device/host-kit/local-artifact-adapter',
+    '@agent-device/host-kit/path-resolution',
     '@agent-device/host-kit/process',
     '@agent-device/host-kit/project-runtime',
     '@agent-device/host-kit/request',
+    '@agent-device/host-kit/response-body',
     '@agent-device/host-kit/retry',
     '@agent-device/host-kit/runtime-slots',
     '@agent-device/host-kit/runtime-transport-hints',
@@ -645,9 +649,11 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/platform-apple/debug-symbols',
     '@agent-device/platform-apple/doctor',
     '@agent-device/platform-apple/install-artifact',
-    '@agent-device/platform-apple/macos',
+    '@agent-device/platform-apple/macos-desktop',
+    '@agent-device/platform-apple/macos-leaf',
     '@agent-device/platform-apple/perf',
     '@agent-device/platform-apple/physical-device',
+    '@agent-device/platform-apple/plist',
     '@agent-device/platform-apple/runner-owner',
     '@agent-device/platform-apple/runner/operations',
     '@agent-device/platform-apple/session-observation',
@@ -682,13 +688,9 @@ test('the real tree parses, declares, and passes R11', () => {
   ]);
   const maestroPackage = packages.find((pkg) => pkg.name === '@agent-device/maestro');
   assert.ok(maestroPackage, 'maestro package must exist');
-  // Locks the export surface: `.` (the engine), the replay backend plugin (#3377) with its
-  // engine-free declaration, and the runScript HTTP helper. The eager-closure budget gate
-  // (scripts/__tests__/eager-closure-budgets.test.ts) is what keeps the plugin off `.`.
   assert.deepEqual([...maestroPackage.exportTargets.keys()].sort(), [
     '@agent-device/maestro',
-    '@agent-device/maestro/replay-backend',
-    '@agent-device/maestro/replay-backend-declaration',
+    '@agent-device/maestro/agent-device',
     '@agent-device/maestro/run-script-http',
   ]);
   assert.deepEqual([...maestroPackage.workspaceDependencies].sort(), [
@@ -698,8 +700,11 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/gestures',
     '@agent-device/host-kit',
     '@agent-device/kernel',
+    '@agent-device/plugins',
     '@agent-device/provision-kit',
     '@agent-device/selectors',
+    '@agent-device/test-kit',
+    'agent-device',
   ]);
   const adScriptPackage = packages.find((pkg) => pkg.name === '@agent-device/ad-script');
   assert.ok(adScriptPackage, 'ad-script package must exist');
@@ -712,57 +717,19 @@ test('the real tree parses, declares, and passes R11', () => {
   ]);
   const adReplayPackage = packages.find((pkg) => pkg.name === '@agent-device/ad-replay');
   assert.ok(adReplayPackage, 'ad-replay package must exist');
-  // Locks the export surface: `.` (the engine) and `./divergence` (the
-  // divergence report/sanitization vocabulary, off the engine entry so CLI/MCP
-  // surfaces don't load the step loop). Any other subpath widens this key
-  // list and fails the assertion.
-  assert.deepEqual(
-    [...adReplayPackage.exportTargets.keys()],
-    ['@agent-device/ad-replay', '@agent-device/ad-replay/divergence'],
-  );
+  assert.deepEqual([...adReplayPackage.exportTargets.keys()], ['@agent-device/ad-replay']);
   assert.deepEqual([...adReplayPackage.workspaceDependencies].sort(), [
     '@agent-device/ad-script',
     '@agent-device/contracts',
     '@agent-device/kernel',
     '@agent-device/selectors',
   ]);
-  // #1555 review P1 ("add the reviewer-required exact exported-symbol
-  // gate"; second pass, "enforce the accepted two-entrypoint facade"; the
-  // structural-quality review, "typed façade replaces the zero-type rule"):
-  // the exports-subpath assertion above only proves the package exposes one
-  // `.` entry point — it says nothing about what that entry point actually
-  // NAMES. This pins the exact symbol list `packages/ad-replay/src/index.ts`
-  // exports: the binding design's two VALUE entrypoints, `inspectAdReplay`
-  // and `runAdReplay` (never a third value), plus the neutral vocabulary
-  // their signatures are built from, named explicitly instead of every root
-  // consumer hand-deriving `Parameters<...>`/`ReturnType<...>` off them (the
-  // shim `src/daemon/ad-replay-facade-types.ts` used to centralize — since
-  // deleted). `formatReplaySuccessMessage` (presentation, not engine policy)
-  // stays out on purpose — it sits daemon-side beside its one caller. A
-  // stray export — intentional or not, including a form `readNamedExports`
-  // cannot enumerate a name for (`export *`, `export default` — see the
-  // rejection tests below) — must edit this list too, not just slip through
-  // the exports-subpath check.
+  // The engine exports two value entrypoints. Shared port vocabulary belongs to contracts.
   assert.deepEqual(
     readNamedExports(
       fs.readFileSync(path.join(repoRoot, 'packages/ad-replay/src/index.ts'), 'utf8'),
     ),
-    [
-      'AdReplayDispatchGuard',
-      'AdReplayDispatchOutcome',
-      'AdReplayGuardMismatchEvidence',
-      'AdReplayLandmarkMismatchEvidence',
-      'AdReplayManifest',
-      'AdReplayScrubValue',
-      'AdReplayStepFailure',
-      'AdReplayStepRuntime',
-      'AdReplayTargetBindingEvidence',
-      'AdReplayTargetClassification',
-      'AdReplayVarSources',
-      'AdReplayVerificationEntry',
-      'inspectAdReplay',
-      'runAdReplay',
-    ],
+    ['inspectAdReplay', 'runAdReplay'],
   );
   const selectorsPackage = packages.find((pkg) => pkg.name === '@agent-device/selectors');
   assert.ok(selectorsPackage, 'selectors package must exist');
@@ -853,9 +820,7 @@ test('the real tree parses, declares, and passes R11', () => {
   );
   assert.ok(providerWebDriverPackage, 'provider-webdriver package must exist');
   assert.deepEqual([...providerWebDriverPackage.exportTargets.keys()].sort(), [
-    '@agent-device/provider-webdriver',
     '@agent-device/provider-webdriver/android-snapshot',
-    '@agent-device/provider-webdriver/connection-verification',
     '@agent-device/provider-webdriver/plugin',
     '@agent-device/provider-webdriver/providers',
   ]);
@@ -866,23 +831,36 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/kernel',
     '@agent-device/xml',
   ]);
-  const providerLimrunPackage = packages.find(
-    (pkg) => pkg.name === '@agent-device/provider-limrun',
-  );
+  const providerLimrunPackage = packages.find((pkg) => pkg.name === '@agent-device/limrun');
   assert.ok(providerLimrunPackage, 'provider-limrun package must exist');
   assert.deepEqual(
     [...providerLimrunPackage.exportTargets.keys()],
-    ['@agent-device/provider-limrun'],
+    [
+      '@agent-device/limrun',
+      '@agent-device/limrun/agent-device',
+      '@agent-device/limrun/runtime',
+      '@agent-device/limrun/host',
+      '@agent-device/limrun/package.json',
+    ],
   );
   assert.deepEqual([...providerLimrunPackage.workspaceDependencies].sort(), [
     '@agent-device/capture-kit',
     '@agent-device/contracts',
+    '@agent-device/host-kit',
     '@agent-device/kernel',
     '@agent-device/platform-android',
+    '@agent-device/platform-apple',
+    '@agent-device/test-kit',
+    '@agent-device/xml',
+    'agent-device',
   ]);
   const rootExternalDependencies = rootExternalDependencyRanges(repoRoot);
   for (const pkg of packages) {
     for (const [name, range] of pkg.externalDependencies) {
+      // A package that publishes its own artifact installs its own dependencies, so the root
+      // matches only the ranges it also declares.
+      if (pkg.workspaceDependencyField === 'devDependencies' && !rootExternalDependencies.has(name))
+        continue;
       assert.equal(
         rootExternalDependencies.get(name),
         range,
@@ -890,6 +868,10 @@ test('the real tree parses, declares, and passes R11', () => {
       );
     }
   }
+  assert.ok(
+    !rootExternalDependencies.has('@limrun/api'),
+    'core must not depend on the Limrun SDK; the Limrun plugin bundles it',
+  );
   const xmlPackage = packages.find((pkg) => pkg.name === '@agent-device/xml');
   assert.ok(xmlPackage, 'xml package must exist');
   assert.deepEqual([...xmlPackage.exportTargets.keys()], ['@agent-device/xml']);
@@ -907,28 +889,29 @@ test('the real tree parses, declares, and passes R11', () => {
     'root must declare the contracts workspace dependency',
   );
   assert.ok(
-    rootWorkspaceDependencyNames(repoRoot).has('@agent-device/maestro'),
-    'root must declare the maestro workspace dependency',
+    !rootWorkspaceDependencyNames(repoRoot).has('@agent-device/maestro'),
+    'core must not depend on the optional Maestro plugin',
   );
   assert.ok(
     rootWorkspaceDependencyNames(repoRoot).has('@agent-device/ad-script'),
     'root must declare the ad-script workspace dependency',
   );
   assert.ok(
-    rootWorkspaceDependencyNames(repoRoot).has('@agent-device/ad-replay'),
-    'root must declare the ad-replay workspace dependency',
+    !rootWorkspaceDependencyNames(repoRoot).has('@agent-device/ad-replay') &&
+      !rootWorkspaceDependencyNames(repoRoot).has('@agent-device/replay-test'),
+    'core must not depend on the optional native execution engines',
   );
   assert.ok(
     rootWorkspaceDependencyNames(repoRoot).has('@agent-device/selectors'),
     'root must declare the selectors workspace dependency',
   );
   assert.ok(
-    rootWorkspaceDependencyNames(repoRoot).has('@agent-device/provider-webdriver'),
-    'root must declare the provider-webdriver workspace dependency',
+    !rootWorkspaceDependencyNames(repoRoot).has('@agent-device/provider-webdriver'),
+    'core must not depend on the provider-webdriver engine',
   );
   assert.ok(
-    rootWorkspaceDependencyNames(repoRoot).has('@agent-device/provider-limrun'),
-    'root must declare the provider-limrun workspace dependency',
+    rootWorkspaceDependencyNames(repoRoot).has('@agent-device/limrun'),
+    'root must declare the Limrun plugin workspace dependency for its own suites',
   );
   assert.ok(
     rootWorkspaceDependencyNames(repoRoot).has('@agent-device/xml'),

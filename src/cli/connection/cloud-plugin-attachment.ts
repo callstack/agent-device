@@ -1,0 +1,132 @@
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import type { AttachmentInput } from '@agent-device/contracts/hosted-attachment';
+import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
+import { AppError, cloudPluginRequiredError, type ReasonTable } from '@agent-device/kernel/errors';
+import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import { lstatIfPresent } from '@agent-device/host-kit/file';
+import { pluginInstallCommand } from '@agent-device/contracts/plugin-installation';
+import { readVersion } from '@agent-device/host-kit/version';
+import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
+import type { CloudSessionBinding } from '@agent-device/remote/remote-connection-state';
+import { cloudConnectionDir, type ConnectionLocation } from './cloud-connection-record.ts';
+
+const CLOUD_PLUGIN_REASONS = {
+  // The client could not confirm its attachment daemon stopped.
+  daemonStopUnconfirmed: { reason: 'cloud_attachment_daemon_stop_unconfirmed' },
+} as const satisfies ReasonTable<'cloud sessions'>;
+
+async function primedPluginConnections(env: EnvMap) {
+  const connection = await import('@agent-device/plugins/connection');
+  await connection.primePluginConnections(env);
+  return connection;
+}
+
+/**
+ * The installed packages, sorted, that can drive a cloud-booked session: each declares exactly one
+ * provider with hosted attachment support. Publication in a release catalog plays no part.
+ */
+export async function installedHostedPlugins(env: EnvMap): Promise<string[]> {
+  return (await primedPluginConnections(env)).hostedAttachmentPackages(env);
+}
+
+export async function requireHostedPlugin(plugin: string, env: EnvMap) {
+  const claim = (await primedPluginConnections(env)).hostedAttachmentClaim(plugin, env);
+  if (claim) return claim;
+  throw hostedPluginRequiredError(plugin, true);
+}
+
+/** The plugin-required refusal, naming the install command that matches this CLI. */
+export function hostedPluginRequiredError(plugin: string, booked: boolean): AppError {
+  return cloudPluginRequiredError(
+    plugin,
+    booked,
+    pluginInstallCommand({ package: plugin }, readVersion()),
+  );
+}
+
+/**
+ * The provider id, target and assignment that the installed plugin reads from a validated
+ * attachment. Core keeps only a hash of the assignment.
+ */
+export async function inspectHostedAttachment(
+  plugin: string,
+  input: AttachmentInput,
+  env: EnvMap,
+): Promise<{ provider: string; target: 'mobile' | 'tv'; assignment: string }> {
+  const claim = await requireHostedPlugin(plugin, env);
+  const { target, assignment } = claim.support.inspect(input);
+  if ((target !== 'mobile' && target !== 'tv') || typeof assignment !== 'string' || !assignment)
+    throw new AppError('COMMAND_FAILED', 'The installed plugin returned an invalid attachment.');
+  return {
+    provider: claim.provider,
+    target,
+    assignment: createHash('sha256').update(assignment).digest('hex'),
+  };
+}
+
+export function hostedPluginDaemonDir(
+  location: ConnectionLocation,
+  binding: Pick<CloudSessionBinding, 'generation'>,
+): string {
+  const key = createHash('sha256').update(binding.generation).digest('hex');
+  return path.join(cloudConnectionDir(location), 'daemon-' + key.slice(0, 20));
+}
+
+export function hasHostedPluginDaemonRegistration(
+  location: ConnectionLocation,
+  generation: string,
+  host: HostEnvironment,
+): boolean {
+  const paths = resolveDaemonPaths(hostedPluginDaemonDir(location, { generation }), host);
+  try {
+    return Boolean(lstatIfPresent(paths.infoPath) || lstatIfPresent(paths.lockPath));
+  } catch {
+    return true;
+  }
+}
+
+export async function stopHostedPluginDaemon(
+  location: ConnectionLocation,
+  generation: string | undefined,
+  host: HostEnvironment,
+): Promise<void> {
+  if (!generation) return;
+  const paths = resolveDaemonPaths(hostedPluginDaemonDir(location, { generation }), host);
+  try {
+    const { stopRecordedDaemon } = await import('@agent-device/daemon-client');
+    const { readDaemonStopIdentity } =
+      await import('@agent-device/daemon-contracts/daemon-registration');
+    const expected = { session: location.session, generation };
+    let identity = readDaemonStopIdentity(paths.infoPath, expected);
+    if (identity.ownership === 'absent' && lstatIfPresent(paths.lockPath)) {
+      const { recoverAbandonedDaemonRegistration } =
+        await import('@agent-device/daemon-contracts/daemon-registration-owner');
+      const retirement = await recoverAbandonedDaemonRegistration({ paths, observed: null });
+      identity = readDaemonStopIdentity(paths.infoPath, expected);
+      if (identity.ownership === 'absent' && retirement.status !== 'absent')
+        throw new Error('Hosted daemon startup ownership is unresolved.');
+    }
+    if (identity.ownership === 'unreadable')
+      throw new Error('Hosted daemon registration is unverified.');
+    if (identity.ownership !== 'absent') await stopRecordedDaemon(identity, { paths, host });
+  } catch (error) {
+    const reason = CLOUD_PLUGIN_REASONS.daemonStopUnconfirmed.reason;
+    const hint = 'Run agent-device disconnect again to finish closing this session.';
+    const failure =
+      error instanceof AppError ? error.code : error instanceof Error ? error.name : 'unknown';
+    emitDiagnostic({
+      level: 'warn',
+      phase: reason,
+      data: { session: location.session, failure, hint },
+    });
+    throw new AppError(
+      'COMMAND_FAILED',
+      'Could not confirm the hosted attachment daemon stopped.',
+      {
+        reason,
+        hint,
+      },
+    );
+  }
+}

@@ -1,3 +1,4 @@
+import { AsyncResource } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
@@ -6,8 +7,11 @@ import type {
   ProviderExpiredLeaseRecovery,
 } from '@agent-device/contracts/device';
 import { publishFileSync } from '@agent-device/host-kit/file';
+import type { ProviderRentalJournal } from '../resources/provider-rental-journal.ts';
+import type { ReleaseUnknownReason } from '../resources/lease-registry-scope.ts';
 import { releaseExpiredProviderLease } from '../sessions/lease-lifecycle.ts';
 import { emitDiagnostic, type ResourceDiagnostic } from '@agent-device/host-kit/diagnostics';
+import { leaseProviderRequiringRuntime } from '@agent-device/contracts/lease-scope';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 
 const DEFAULT_RETRY_DELAY_MS = 1_000;
@@ -48,10 +52,8 @@ type ReleaseRefusalReason = 'closed' | 'provider-runtime-unavailable';
  * What one `release` call did with the lease it was given.
  *
  * `released` means this daemon ended the lease with its provider. `retrying` means this daemon still
- * owns the lease and will attempt it again. `not-required` means no provider ever held it. `refused`
- * means this daemon will not end this lease: `reason` says why, and `durable` says whether a lease
- * record now names it for the next daemon. A refused lease whose `durable` is false is a device no
- * daemon will end, so every caller reports it.
+ * owns the lease and will retry release or journal retirement. `not-required` means no provider ever
+ * held it. `refused` gives the reason and whether a durable record preserves the scope for restart.
  */
 export type ProviderLeaseReleaseOutcome =
   | { status: 'released' }
@@ -70,10 +72,14 @@ export type ExpiredProviderLeaseReleaser = {
   /**
    * Ends one lease. Admits it while this releaser runs or is draining, and answers with what it did.
    * Once closed it refuses: no provider attempt starts and no pending work is admitted, because the
-   * providers may already be disposed. A recoverable lease is still made durable for the next daemon,
-   * which is what the outcome's `durable` answers.
+   * providers may already be disposed. The outcome's `durable` reports whether a record already exists.
    */
-  release: (lease: DeviceLease) => Promise<ProviderLeaseReleaseOutcome>;
+  release: (
+    lease: DeviceLease,
+    afterSessionCleanup?: Promise<void>,
+  ) => Promise<ProviderLeaseReleaseOutcome>;
+  /** Records a request-owned stop and retries journal retirement while registration is held. */
+  confirmRelease: (lease: DeviceLease) => void;
   /** Journals the registry's live provider leases, so a daemon killed while holding them recovers them. */
   recordLiveLeases: (leases: readonly DeviceLease[]) => void;
   /**
@@ -104,21 +110,36 @@ export function createExpiredProviderLeaseReleaser(options: {
   providerRuntimeIds?: readonly string[];
   recoverExpiredLease?: ProviderExpiredLeaseRecovery;
   stateDir?: string;
+  providerRentals?: ProviderRentalJournal;
   recoverableProviderIds?: readonly string[];
   retryDelayMs?: number;
+  onRecovered?: (lease: DeviceLease) => void;
+  needsProviderRelease?: (lease: DeviceLease) => boolean;
+  /** Returns false if the confirmed release still needs journal retirement. */
+  onReleased?: (lease: DeviceLease) => boolean | void;
+  onReleaseUnknown?: (lease: DeviceLease, reason: ReleaseUnknownReason) => void;
   /** Gives a timer-driven retry, which runs outside any request, a diagnostics scope. */
   withinDiagnosticsScope?: (run: () => Promise<void>) => Promise<void>;
 }): ExpiredProviderLeaseReleaser {
   const pendingLiveLeases = new Map<string, DeviceLease>();
   const pendingRecoveryLeases = new Map<string, DeviceLease>();
+  const pendingRetirements = new Map<string, DeviceLease>();
+  const inheritedRentalIds = new Set<string>();
   const persistedRecoveryLeaseIds = new Set<string>();
   let retirementWrite: 'clean' | 'pending' | 'retry-attempted' = 'clean';
   let persistenceClosed = false;
+  let persistedLiveLeaseIds = new Set<string>();
+  const hasRentalRecord = (lease: DeviceLease) =>
+    options.providerRentals?.identity(lease) !== undefined;
   let inherited = false;
   const retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
   let retryTimer: Timer | undefined;
+  let nextRetryDelayMs = retryDelayMs;
   const activeReleaseAttempts = new Map<string, Promise<void>>();
+  const releaseContext = new AsyncResource('ProviderLeaseExpiry');
+  const sessionCleanup = new Map<string, Promise<void>>();
   let phase: ReleaserPhase = 'running';
+  const isClosed = () => phase === 'closed';
   /** The releases this drain window observed; replaced at each window so one window's set is never another's. */
   let drainReleasedLeases = new Map<string, DeviceLease>();
   const runScoped = (run: () => Promise<void>): void => {
@@ -145,10 +166,17 @@ export function createExpiredProviderLeaseReleaser(options: {
     if (PHASE_RANK[next] > PHASE_RANK[phase]) phase = next;
   };
 
-  const recordReleasedLease = (lease: DeviceLease): void => {
+  const confirmProviderRelease = (
+    lease: DeviceLease,
+    status: 'released' | 'not-required' = 'released',
+  ): boolean => {
+    if (options.onReleased?.(lease) === false) return false;
+    if (status === 'not-required') return true;
     // The drain window is the only period that reports releases, so the phase is the tracker and the
     // set cannot grow outside it.
+    nextRetryDelayMs = retryDelayMs;
     if (phase === 'draining') drainReleasedLeases.set(lease.leaseId, lease);
+    return true;
   };
 
   const persistPendingLeases = (): boolean => {
@@ -161,9 +189,11 @@ export function createExpiredProviderLeaseReleaser(options: {
       return false;
     }
     try {
-      writeLeaseRecord(options.stateDir, PENDING_RELEASES_FILE, [
-        ...pendingRecoveryLeases.values(),
-      ]);
+      writeLeaseRecord(
+        options.stateDir,
+        PENDING_RELEASES_FILE,
+        [...pendingRecoveryLeases.values()].filter((lease) => !hasRentalRecord(lease)),
+      );
       retirementWrite = 'clean';
       persistedRecoveryLeaseIds.clear();
       for (const leaseId of pendingRecoveryLeases.keys()) {
@@ -183,7 +213,8 @@ export function createExpiredProviderLeaseReleaser(options: {
     const orphaned = loadLeaseRecord(options.stateDir, LIVE_LEASES_FILE, onDiagnostic);
     if (orphaned.size === 0) return;
     for (const [leaseId, lease] of orphaned) {
-      if (!pendingRecoveryLeases.has(leaseId)) pendingRecoveryLeases.set(leaseId, lease);
+      if (!pendingRecoveryLeases.has(leaseId) && !hasRentalRecord(lease))
+        pendingRecoveryLeases.set(leaseId, lease);
     }
     // The journal is dropped only once its leases are in the pending record, so a crash in between
     // leaves them in one file or the other.
@@ -218,17 +249,18 @@ export function createExpiredProviderLeaseReleaser(options: {
     // `release` admits only recoverable leases to `pendingRecoveryLeases`, so both sources are already
     // recoverable. The recovery copy is spread last: for a lease in both, the expired one is current.
     const journal = new Map(
-      [...liveLeases, ...unpersisted].map((lease) => [lease.leaseId, lease] as const),
+      [
+        ...liveLeases.filter((lease) => !persistedRecoveryLeaseIds.has(lease.leaseId)),
+        ...unpersisted,
+      ].map((lease) => [lease.leaseId, lease] as const),
     );
     try {
       writeLeaseRecord(options.stateDir, LIVE_LEASES_FILE, [...journal.values()]);
+      persistedLiveLeaseIds = new Set(journal.keys());
       if (journalRetryTimer) clearTimeout(journalRetryTimer);
       journalRetryTimer = undefined;
     } catch (error) {
       emitJournalFailure('provider_lease_journal_write_failed', journal.size, error);
-      // The retry timer is not armed once closed: it could fire after this daemon released its
-      // registration, and writes made then belong to the daemon that holds it.
-      if (phase === 'closed') return;
       journalRetryTimer ??= setTimeout(() => {
         journalRetryTimer = undefined;
         runScoped(async () => writeJournal());
@@ -236,10 +268,63 @@ export function createExpiredProviderLeaseReleaser(options: {
       journalRetryTimer.unref?.();
     }
   };
+  const inheritedRental = (lease: DeviceLease) =>
+    inheritedRentalIds.has(lease.leaseId) ? options.providerRentals : undefined;
+
+  const canRecover = (lease: DeviceLease): boolean => {
+    if (options.needsProviderRelease?.(lease) === false) return true;
+    const rental = inheritedRental(lease);
+    if (!rental) return isRecoverableProviderAvailable(lease, options.recoverableProviderIds);
+    if (
+      !rental.hasMatchingRecoveryPrincipal(lease) ||
+      !isProviderRuntimeAvailable(lease, options.providerRuntimeIds)
+    )
+      return false;
+    if (rental.legacyLeaseId(lease))
+      return (
+        !!options.recoverExpiredLease &&
+        isRecoverableProviderAvailable(lease, options.recoverableProviderIds)
+      );
+    const identity = rental.identity(lease);
+    return (
+      !!(identity?.instanceId || identity?.reconciliationKey) &&
+      !!options.leaseLifecycleProvider?.recoverRental
+    );
+  };
+
+  const reportUnavailableRecovery = (
+    lease: DeviceLease,
+    onDiagnostic: ((diagnostic: ResourceDiagnostic) => void) | undefined,
+  ): void => {
+    const rental = inheritedRental(lease);
+    const reason =
+      rental && isProviderRuntimeAvailable(lease, options.providerRuntimeIds)
+        ? 'provider-release-unconfirmed'
+        : 'provider-runtime-unavailable';
+    options.onReleaseUnknown?.(lease, reason);
+    onDiagnostic?.({
+      phase: 'provider_lease_release_refused',
+      resourcePath:
+        rental?.path ??
+        (options.stateDir
+          ? leaseRecordPath(options.stateDir, PENDING_RELEASES_FILE)
+          : PENDING_RELEASES_FILE),
+      data: {
+        leaseId: lease.leaseId,
+        provider: lease.leaseProvider,
+        releaseStatus: 'unknown',
+        reason,
+        ...(rental?.hasMatchingRecoveryPrincipal(lease) === false
+          ? { recoveryPrincipalUnverified: true }
+          : {}),
+      },
+    });
+  };
+
   const recoverInherited = async (
     onDiagnostic?: (diagnostic: ResourceDiagnostic) => void,
   ): Promise<void> => {
-    if (inherited) return;
+    if (isClosed() || inherited) return;
     inherited = true;
     // Everything in the expired record is durable by definition, which is what the persisted ids track.
     for (const [leaseId, lease] of loadLeaseRecord(
@@ -247,15 +332,28 @@ export function createExpiredProviderLeaseReleaser(options: {
       PENDING_RELEASES_FILE,
       onDiagnostic,
     )) {
-      pendingRecoveryLeases.set(leaseId, lease);
+      if (!hasRentalRecord(lease)) pendingRecoveryLeases.set(leaseId, lease);
+    }
+    for (const lease of options.providerRentals?.inheritedLeases() ?? []) {
+      pendingRecoveryLeases.set(lease.leaseId, lease);
+      inheritedRentalIds.add(lease.leaseId);
     }
     for (const leaseId of pendingRecoveryLeases.keys()) persistedRecoveryLeaseIds.add(leaseId);
     adoptOrphanedLeases(onDiagnostic);
+    for (const lease of pendingRecoveryLeases.values()) {
+      options.onRecovered?.(lease);
+      if (
+        !canRecover(lease) ||
+        (!inheritedRentalIds.has(lease.leaseId) && !options.recoverExpiredLease)
+      ) {
+        reportUnavailableRecovery(lease, onDiagnostic);
+      }
+    }
     await retryPending();
   };
   const recordLiveLeases = (leases: readonly DeviceLease[]): void => {
-    liveLeases = leases.filter((lease) =>
-      isRecoverableProviderAvailable(lease, options.recoverableProviderIds),
+    liveLeases = leases.filter(
+      (lease) => leaseProviderRequiringRuntime(lease) !== undefined && !hasRentalRecord(lease),
     );
     writeJournal();
   };
@@ -267,25 +365,43 @@ export function createExpiredProviderLeaseReleaser(options: {
       phase === 'closed' ||
       retryTimer ||
       (retirementWrite !== 'pending' &&
-        !hasRetryableLiveLease(pendingLiveLeases, options.providerRuntimeIds) &&
-        !hasRetryableRecoveryLease(pendingRecoveryLeases, options.recoverableProviderIds))
+        pendingRetirements.size === 0 &&
+        ![...pendingLiveLeases.values()].some(canAttemptLiveRelease) &&
+        ![...pendingRecoveryLeases.values()].some(canRecover))
     ) {
       return;
     }
     retryTimer = setTimeout(() => {
       retryTimer = undefined;
+      nextRetryDelayMs = Math.min(nextRetryDelayMs * 2, 60_000);
       runScoped(retryPending);
-    }, retryDelayMs);
+    }, nextRetryDelayMs);
     retryTimer.unref?.();
     emitDiagnostic({
       level: 'warn',
       phase: 'provider_lease_expiry_retry_scheduled',
       data: {
+        pendingRetirementCount: pendingRetirements.size,
         pendingLiveLeaseCount: pendingLiveLeases.size,
         pendingRecoveryLeaseCount: pendingRecoveryLeases.size,
-        retryDelayMs,
+        retryDelayMs: nextRetryDelayMs,
       },
     });
+  };
+
+  const retireConfirmedRelease = (lease: DeviceLease): void => {
+    if (isClosed()) return;
+    if (!confirmProviderRelease(lease)) {
+      pendingRetirements.set(lease.leaseId, lease);
+      scheduleRetry();
+      return;
+    }
+    pendingRetirements.delete(lease.leaseId);
+    pendingLiveLeases.delete(lease.leaseId);
+    if (pendingRecoveryLeases.delete(lease.leaseId)) {
+      inheritedRentalIds.delete(lease.leaseId);
+      if (!persistPendingLeases()) retirementWrite = 'pending';
+    }
   };
 
   const trackReleaseAttempt = (key: string, attempt: Promise<void>): Promise<void> => {
@@ -293,10 +409,11 @@ export function createExpiredProviderLeaseReleaser(options: {
     const finish = (): void => {
       if (activeReleaseAttempts.get(key) === attempt) activeReleaseAttempts.delete(key);
       if (
-        retryTimer &&
         retirementWrite !== 'pending' &&
+        pendingRetirements.size === 0 &&
         pendingLiveLeases.size === 0 &&
-        pendingRecoveryLeases.size === 0
+        pendingRecoveryLeases.size === 0 &&
+        retryTimer
       ) {
         clearTimeout(retryTimer);
         retryTimer = undefined;
@@ -308,36 +425,92 @@ export function createExpiredProviderLeaseReleaser(options: {
     return attempt;
   };
 
-  const ensureLiveReleaseAttempt = (lease: DeviceLease): Promise<void> | undefined => {
-    if (phase === 'closed') return undefined;
-    if (!isProviderRuntimeAvailable(lease, options.providerRuntimeIds)) return undefined;
-    const key = `live:${lease.leaseId}`;
-    const activeAttempt = activeReleaseAttempts.get(key);
-    if (activeAttempt) return activeAttempt;
-    const attempt = (async (): Promise<void> => {
-      if (await releaseLiveProviderLease(options.leaseLifecycleProvider, lease)) {
-        pendingLiveLeases.delete(lease.leaseId);
-        recordReleasedLease(lease);
-      }
-    })();
+  const startReleaseAttempt = (leaseId: string, key: string, run: () => Promise<void>) => {
+    const after = sessionCleanup.get(leaseId);
+    const runIfOpen = async () => {
+      if (!isClosed()) await run();
+    };
+    const attempt = after
+      ? releaseContext.runInAsyncScope(async () => {
+          await after;
+          if (!isClosed()) await (options.withinDiagnosticsScope?.(runIfOpen) ?? runIfOpen());
+        })
+      : runIfOpen();
     return trackReleaseAttempt(key, attempt);
   };
 
+  const canAttemptLiveRelease = (lease: DeviceLease): boolean =>
+    options.needsProviderRelease?.(lease) === false ||
+    (!!options.leaseLifecycleProvider?.release &&
+      isProviderRuntimeAvailable(lease, options.providerRuntimeIds));
+
+  const usesLegacyRelease = (lease: DeviceLease): boolean =>
+    isRecoverableProviderAvailable(lease, options.recoverableProviderIds) &&
+    (!hasRentalRecord(lease) || options.providerRentals?.legacyLeaseId(lease) !== undefined);
+
+  const ensureLiveReleaseAttempt = (lease: DeviceLease): Promise<void> | undefined => {
+    if (isClosed() || pendingRetirements.has(lease.leaseId) || !canAttemptLiveRelease(lease))
+      return undefined;
+    const key = `live:${lease.leaseId}`;
+    const activeAttempt = activeReleaseAttempts.get(key);
+    if (activeAttempt) return activeAttempt;
+    return startReleaseAttempt(lease.leaseId, key, async () => {
+      let released = options.needsProviderRelease?.(lease) === false;
+      if (!released) {
+        options.providerRentals?.retryPendingInstance(lease);
+        released = await releaseLiveProviderLease(options.leaseLifecycleProvider, lease);
+      }
+      if (isClosed()) return;
+      if (released) retireConfirmedRelease(lease);
+      else options.onReleaseUnknown?.(lease, 'provider-release-unconfirmed');
+    });
+  };
+
   const ensureRecoveryReleaseAttempt = (lease: DeviceLease): Promise<void> | undefined => {
-    if (phase === 'closed') return undefined;
-    if (!isRecoverableProviderAvailable(lease, options.recoverableProviderIds)) return undefined;
+    if (isClosed() || pendingRetirements.has(lease.leaseId) || !canRecover(lease)) return undefined;
     if (!persistedRecoveryLeaseIds.has(lease.leaseId) && !persistPendingLeases()) return undefined;
     const key = `recovery:${lease.leaseId}`;
     const activeAttempt = activeReleaseAttempts.get(key);
     if (activeAttempt) return activeAttempt;
-    const attempt = (async (): Promise<void> => {
-      if (await releaseExpiredProviderLease(options.recoverExpiredLease, lease)) {
-        pendingRecoveryLeases.delete(lease.leaseId);
-        recordReleasedLease(lease);
-        if (!persistenceClosed && !persistPendingLeases()) retirementWrite = 'pending';
+    const recoverRental = options.leaseLifecycleProvider?.recoverRental;
+    const rental = inheritedRental(lease);
+    const identity = rental?.identity(lease);
+    const legacyLeaseId = rental?.legacyLeaseId(lease);
+    const recoverLegacy = options.recoverExpiredLease;
+    const recordInstance = (instanceId: string) => rental?.recordInstance(lease, instanceId);
+    const recover =
+      rental && !legacyLeaseId
+        ? identity && recoverRental && (() => recoverRental(lease, identity, recordInstance))
+        : recoverLegacy &&
+          (() => recoverLegacy(legacyLeaseId ? { ...lease, leaseId: legacyLeaseId } : lease));
+    return startReleaseAttempt(lease.leaseId, key, async () => {
+      options.providerRentals?.retryPendingInstance(lease);
+      const released =
+        options.needsProviderRelease?.(lease) === false ||
+        (await releaseExpiredProviderLease(recover, lease));
+      if (isClosed()) {
+        if (released && !hasRentalRecord(lease)) {
+          pendingRecoveryLeases.delete(lease.leaseId);
+          if (!persistenceClosed && !persistPendingLeases()) retirementWrite = 'pending';
+        }
+        return;
       }
-    })();
-    return trackReleaseAttempt(key, attempt);
+      if (released) {
+        retireConfirmedRelease(lease);
+      } else {
+        options.onReleaseUnknown?.(lease, 'provider-release-unconfirmed');
+        if (identity)
+          emitDiagnostic({
+            level: 'warn',
+            phase: 'provider_rental_release_unknown',
+            data: { rentalId: lease.leaseId, provider: lease.leaseProvider, ...identity },
+          });
+      }
+    });
+  };
+
+  const retryRetirements = (): void => {
+    for (const lease of pendingRetirements.values()) retireConfirmedRelease(lease);
   };
 
   const retryPending = async (): Promise<void> => {
@@ -346,6 +519,7 @@ export function createExpiredProviderLeaseReleaser(options: {
       retirementWrite = 'retry-attempted';
       persistPendingLeases();
     }
+    retryRetirements();
     const attempts = [
       ...[...pendingLiveLeases.values()].map(ensureLiveReleaseAttempt),
       ...[...pendingRecoveryLeases.values()].map(ensureRecoveryReleaseAttempt),
@@ -357,40 +531,30 @@ export function createExpiredProviderLeaseReleaser(options: {
     await Promise.all(attempts);
   };
 
-  /**
-   * Refuses a lease that arrives once this releaser is closed. Nothing is awaited and no attempt is
-   * tracked, because that work belongs to the daemon that now owns the state directory. A recoverable
-   * lease is still written out: `pendingRecoveryLeases` is the content of its lease record, so writing
-   * through the map is what makes the handoff durable, and the outcome says so.
-   */
-  const refuseClosedRelease = (lease: DeviceLease): ProviderLeaseReleaseOutcome => {
-    if (!isRecoverableProviderAvailable(lease, options.recoverableProviderIds)) {
-      return { status: 'refused', reason: 'closed', durable: false };
-    }
-    pendingRecoveryLeases.set(lease.leaseId, lease);
-    return { status: 'refused', reason: 'closed', durable: persistPendingLeases() };
-  };
+  const refuseClosedRelease = (lease: DeviceLease): ProviderLeaseReleaseOutcome => ({
+    status: 'refused',
+    reason: 'closed',
+    durable:
+      hasRentalRecord(lease) ||
+      persistedLiveLeaseIds.has(lease.leaseId) ||
+      persistedRecoveryLeaseIds.has(lease.leaseId),
+  });
 
-  /** What the attempt this release started came to. The pending entry is the provider's answer: it is removed only when the provider confirmed the end. */
+  /** A lease stays pending until provider release and rental retirement are complete. */
   const releaseOutcomeFor = (
     lease: DeviceLease,
     pendingLeases: ReadonlyMap<string, DeviceLease>,
   ): ProviderLeaseReleaseOutcome => {
     if (!pendingLeases.has(lease.leaseId)) return { status: 'released' };
     // The releaser closed while the provider call was in flight, so nothing here will attempt it again.
-    if (phase === 'closed') {
-      return {
-        status: 'refused',
-        reason: 'closed',
-        durable: persistedRecoveryLeaseIds.has(lease.leaseId),
-      };
-    }
+    if (isClosed()) return refuseClosedRelease(lease);
     return { status: 'retrying' };
   };
 
   const shutdown = (): void => {
     if (phase === 'closed') return;
     advancePhase('closed');
+    options.providerRentals?.close();
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = undefined;
     const journalWriteOwed = journalRetryTimer !== undefined;
@@ -405,25 +569,37 @@ export function createExpiredProviderLeaseReleaser(options: {
       advancePhase('draining');
       drainReleasedLeases = new Map();
     },
-    release: async (lease) => {
-      if (!lease.leaseProvider) return { status: 'not-required' };
-      if (phase === 'closed') return refuseClosedRelease(lease);
-      if (isRecoverableProviderAvailable(lease, options.recoverableProviderIds)) {
+    release: async (lease, afterSessionCleanup) => {
+      if (!leaseProviderRequiringRuntime(lease)) {
+        if (!isClosed()) confirmProviderRelease(lease, 'not-required');
+        return { status: 'not-required' };
+      }
+      if (isClosed()) return refuseClosedRelease(lease);
+      if (pendingRetirements.has(lease.leaseId)) return { status: 'retrying' };
+      if (afterSessionCleanup) {
+        sessionCleanup.set(lease.leaseId, afterSessionCleanup);
+        const forget = () => {
+          sessionCleanup.delete(lease.leaseId);
+        };
+        void afterSessionCleanup.then(forget, forget);
+      }
+      if (usesLegacyRelease(lease)) {
         // Set before the first await: the registry journals right after `onLeaseExpired` returns, and the
         // journal keeps this lease only while it is pending here and not yet durable.
         pendingRecoveryLeases.set(lease.leaseId, lease);
-        if (persistPendingLeases()) {
-          await ensureRecoveryReleaseAttempt(lease);
-        } else {
-          scheduleRetry();
-        }
+        if (hasRentalRecord(lease)) persistedRecoveryLeaseIds.add(lease.leaseId);
+        const attempt = ensureRecoveryReleaseAttempt(lease);
+        if (attempt) await attempt;
+        else scheduleRetry();
         return releaseOutcomeFor(lease, pendingRecoveryLeases);
       }
-      if (!isProviderRuntimeAvailable(lease, options.providerRuntimeIds)) {
-        return { status: 'refused', reason: 'provider-runtime-unavailable', durable: false };
-      }
-      if (!options.leaseLifecycleProvider?.release) {
-        return { status: 'refused', reason: 'provider-runtime-unavailable', durable: false };
+      if (!canAttemptLiveRelease(lease)) {
+        options.onReleaseUnknown?.(lease, 'provider-runtime-unavailable');
+        return {
+          status: 'refused',
+          reason: 'provider-runtime-unavailable',
+          durable: hasRentalRecord(lease),
+        };
       }
       pendingLiveLeases.set(lease.leaseId, lease);
       await ensureLiveReleaseAttempt(lease);
@@ -431,6 +607,7 @@ export function createExpiredProviderLeaseReleaser(options: {
       if (outcome.status === 'retrying') scheduleRetry();
       return outcome;
     },
+    confirmRelease: retireConfirmedRelease,
     recordLiveLeases,
     recoverInherited,
     retryPending,
@@ -440,8 +617,15 @@ export function createExpiredProviderLeaseReleaser(options: {
       // A release that fails inside the budget is still a pending release: the
       // drain reports it, it never throws past the bounded window.
       await settleWithin(() => retryPending(), Math.max(0, timeoutMs)).catch(() => undefined);
+      retryRetirements();
       const result = {
-        pending: [...pendingLiveLeases.values(), ...pendingRecoveryLeases.values()],
+        pending: [
+          ...new Map([
+            ...pendingLiveLeases,
+            ...pendingRecoveryLeases,
+            ...pendingRetirements,
+          ]).values(),
+        ],
         unknown: [
           ...[...pendingLiveLeases.values()].filter((lease) =>
             activeReleaseAttempts.has(`live:${lease.leaseId}`),
@@ -449,7 +633,7 @@ export function createExpiredProviderLeaseReleaser(options: {
           ...[...pendingRecoveryLeases.values()].filter((lease) =>
             activeReleaseAttempts.has(`recovery:${lease.leaseId}`),
           ),
-        ],
+        ].filter((lease) => !pendingRetirements.has(lease.leaseId)),
         released: [...drainReleasedLeases.values()],
       };
       drainReleasedLeases = new Map();
@@ -503,28 +687,12 @@ async function releaseLiveProviderLease(
   return await releaseExpiredProviderLease(
     leaseLifecycleProvider?.release
       ? async (expiredLease) => {
-          await leaseLifecycleProvider.release?.(expiredLease);
+          const result = await leaseLifecycleProvider.release?.(expiredLease);
+          if (result?.release === 'unknown' && result.error) throw result.error;
+          return result?.release === 'confirmed';
         }
       : undefined,
     lease,
-  );
-}
-
-function hasRetryableLiveLease(
-  pendingLeases: ReadonlyMap<string, DeviceLease>,
-  providerRuntimeIds: readonly string[] | undefined,
-): boolean {
-  return [...pendingLeases.values()].some((lease) =>
-    isProviderRuntimeAvailable(lease, providerRuntimeIds),
-  );
-}
-
-function hasRetryableRecoveryLease(
-  pendingLeases: ReadonlyMap<string, DeviceLease>,
-  recoverableProviderIds: readonly string[] | undefined,
-): boolean {
-  return [...pendingLeases.values()].some((lease) =>
-    isRecoverableProviderAvailable(lease, recoverableProviderIds),
   );
 }
 

@@ -101,6 +101,16 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     recorded: false,
   },
   {
+    key: 'deviceNeeds',
+    names: ['--device-needs'],
+    type: 'stringList',
+    usageLabel: '--device-needs <feature,...>',
+    usageDescription:
+      'Proxy lease: slim simulator features to keep running, for example push,contacts; refused without such a backend',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
     key: 'physical',
     names: ['--physical'],
     type: 'boolean',
@@ -217,7 +227,8 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     type: 'enum',
     enumValues: ['auto', 'react-native', 'expo', 'repack'],
     usageLabel: '--metro-kind auto|react-native|expo|repack',
-    usageDescription: 'metro prepare: detect or force the React Native dev-server launcher kind',
+    usageDescription:
+      'connect: detect or force the React Native dev-server launcher kind for deferred Metro preparation. `metro prepare` reads --kind instead',
     projectConfig: false,
     recorded: false,
   },

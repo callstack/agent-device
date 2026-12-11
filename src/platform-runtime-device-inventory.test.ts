@@ -3,6 +3,7 @@ import {
   type InventoryPlatformModule,
   createPlatformModuleRegistry,
 } from '@agent-device/contracts/platform-module';
+import { missingOptionalPlatformError } from '@agent-device/contracts/plugin-installation';
 import {
   testInventoryHost,
   testRequestScope,
@@ -12,6 +13,15 @@ import { withDeviceInventoryContext } from '@agent-device/device-selection/devic
 import { PLATFORMS, type DeviceInfo } from '@agent-device/kernel/device';
 import { describe, expect, test, vi } from 'vitest';
 import { attachAppleSelectionProbes } from './platform-runtime-device-inventory.ts';
+
+// A core version no release channel pins, so an absent family's install hint names the bare package.
+import { macOsPlatformCompositionFixture } from './platform-runtime-macos-leaf.fixtures.ts';
+
+const CORE_VERSION = '0.0.0-test';
+
+// macOS desktop automation is the managed macOS package's: composing it binds the leaf to the
+// bundled Apple owner, as the daemon's composition does.
+macOsPlatformCompositionFixture();
 
 const simctl = vi.hoisted(() => ({
   listapps: [] as Array<{ deviceId: string; apps: Record<string, unknown> }>,
@@ -51,7 +61,9 @@ describe('production device inventory composition', () => {
         source(family === 'apple' ? [simulator('sim-a'), simulator('sim-b')] : []),
     }));
     const gateways = await attachAppleSelectionProbes({
-      registry: createPlatformModuleRegistry(modules),
+      registry: createPlatformModuleRegistry(modules, (family) =>
+        missingOptionalPlatformError(family, CORE_VERSION),
+      ),
       loadHost: async () => testInventoryHost,
       env: {},
     });
@@ -111,7 +123,9 @@ describe('production device inventory composition', () => {
         loadInventory: async () => source(family === 'apple' ? [mac] : []),
       }));
       const gateways = await attachAppleSelectionProbes({
-        registry: createPlatformModuleRegistry(modules),
+        registry: createPlatformModuleRegistry(modules, (family) =>
+          missingOptionalPlatformError(family, CORE_VERSION),
+        ),
         loadHost: async () => testInventoryHost,
         env: { AGENT_DEVICE_MACOS_APP_BACKEND: backend },
       });

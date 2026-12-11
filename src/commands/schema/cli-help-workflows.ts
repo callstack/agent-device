@@ -1,3 +1,8 @@
+import {
+  MACOS_PLATFORM_PLUGIN_DECLARATION,
+  pluginInstallCommand,
+} from '@agent-device/contracts/plugin-installation';
+
 export const WAIT_FAILURE_CONTRACT = `Wait failure contract:
   Read --json error.details.reason.
   wait_target_absent: readable capture, no match.
@@ -29,7 +34,7 @@ Loop:
   4. Treat a settled:true diff as the next observation. Do not add wait stable or another snapshot when the diff already shows the next target or expected result.
   5. If --settle prints not settled, follow its hint before the next ref-based action.
   6. Verify named expectations with wait text/selector/absent, get, is, find text "..." exists, or the settled diff. Bare find clicks. A bare screenshot/snapshot is not verification for a named expectation.
-  7. Close the session when the script ends. If your session booted a local simulator or emulator, use close --shutdown, unless the user asks to keep it running.
+  7. Close the session when the script ends. Plain close stops a local simulator or emulator this session's open booted unless daemon policy denies device-shutdown; inspect warnings for a local device kept running. When the emulator process its own open launched is gone or cannot be verified, or the session's first open selected a stopped Apple simulator that something else booted before that open's own boot step (boot-owner-unverified), plain close leaves the device running and reports why. A device that was already running when the session first opened it, and that the session has not since booted, keeps running on plain close without a boot-ownership warning; a reopen of the same device keeps an earlier boot-ownership warning until a later open of the session records that it booted the simulator, and a reopen that selects a different device clears it.
 
 Command shapes:
   agent-device open com.example.app --relaunch
@@ -65,7 +70,7 @@ ${WAIT_FAILURE_CONTRACT}`,
 export const debuggingHelpTopics = {
   debugging: {
     summary: 'Targeted failure evidence without dumping stale context',
-    body: `agent-device help debugging
+    body: (coreVersion: string) => `agent-device help debugging
 
 Use this when behavior fails, hangs, times out, throws alerts, or needs runtime evidence.
 
@@ -88,10 +93,11 @@ Network:
     agent-device network dump --include headers
     agent-device network dump 20 --include all
   Use this instead of logs path when the question is request/response metadata.
+  On iOS, network dump reads what the app writes to Unified Logging, which holds no response bodies unless the app logs them. To see the response a React Native screen received, read the screen's props and state: help react-devtools.
   network log is a supported alias, but network dump --include headers is the clearest plan form. Do not write network log headers.
 
 Events:
-  Use events for a compact session timeline without dumping full app logs.
+  Use events to read the active session's timeline. Start with a fresh cursor after you close and reopen it.
     agent-device events
     agent-device events 50 100
   Events preserve command names, status, durations, bounded device/app inventory previews, lifecycle outcomes, artifact basenames, and structural action details such as scroll distance/direction, safe refs, and coordinates. User-entered text, clipboard contents, push/event payloads, selector values, free-form flags/messages/paths, and raw unknown command arguments are omitted or replaced with content-free placeholders. --no-record suppresses action.recorded entries, but request start/finish entries still record command, status, and timing.
@@ -108,7 +114,7 @@ Audio:
     agent-device audio probe start 10 1000 --platform android
   audio probe start uses duration seconds first, then bucket milliseconds. Results are compact rmsDbfs and peakDbfs arrays so agents can correlate audible moments with screenshots, actions, network entries, or frame samples.
   On web, audio probe samples HTML media elements and URL-backed media may be routed through the probe AudioContext while observed.
-  On macOS hosts, audio probe samples host system audio through ScreenCaptureKit for macOS sessions, iOS simulators, and Android emulators. It requires Screen Recording permission and is system-audio evidence, not app-instrumented audio. Physical iOS and Android devices are not supported.
+  On macOS hosts, audio probe samples host system audio through ScreenCaptureKit for macOS sessions, iOS simulators, and Android emulators. The sampler is the macOS plugin's, so every one of those sessions needs it installed: ${pluginInstallCommand(MACOS_PLATFORM_PLUGIN_DECLARATION, coreVersion)}. It requires Screen Recording permission and is system-audio evidence, not app-instrumented audio. Physical iOS and Android devices are not supported.
 
 Crash symbolication:
   Crash routing:
@@ -135,14 +141,14 @@ Alerts:
   Do not use settings permission to answer a dialog already on screen. Reserve settings permission for setup/resetting permission state before a flow.
 
 Diagnostics and traces:
-  A failed command prints one summary line first and again last on stderr: Error (CODE), the message, whether the action reached the device when that is known, and a Next step. Follow the Next step. Live progress and --debug output can print before the first copy; the last line is always the summary.
+  When stderr is not a terminal, a failed command prints one summary line first and again last on stderr: Error (CODE), the message, whether the action reached the device when that is known, and a Next step. Follow the Next step. Live progress and --debug output can print before the first copy; the last line is always the summary. In a terminal, the error prints once as separate lines: a blank line, Error, Code, the dispatch fact when known, Next (each link on its own line), and Log last. An agent that runs the CLI in a terminal should read --json.
   "May have reached the device" means the action can already have run. Run snapshot to check the screen before you retry it. "Not dispatched" means a retry is safe. A summary with neither does not prove the action did not run; check the screen before you retry an action.
-  The Log line between the two summary lines names the failing request's diagnostics file. Use --json to read hint, logPath, and details.dispatched.
+  The Log line names the failing request's diagnostics file. Use --json to read hint, logPath, and details.dispatched.
   Use --debug for the raw error details and the daemon log tail.
   Use AGENT_DEVICE_EXEC_TRACE=1 when you need host-tool spawn timing without full debug streaming; it flushes the full request diagnostics file on successful requests that spawn host tools.
   Open output includes Session state; JSON also includes runnerLogPath and requestLogPath.
   For open timing under --debug, run open --debug --json and inspect requestLogPath for the open_timing event.
-  Session requests/<request-id>.ndjson holds daemon request diagnostics; session runner.log holds Apple runner/xcodebuild output.
+  Session request-records/<record-id>.ndjson holds daemon request diagnostics, one file per request, named by the daemon (a failed command prints its path; each line carries the request id); session runner.log holds Apple runner/xcodebuild output.
   Against a remote daemon the Log path is always local: the failing request's record is fetched to <state-dir>/remote-diagnostics/, and if it cannot be fetched the line reads "Log: unavailable" with the reason instead of a daemon-host path.
   daemon.log is global daemon lifecycle evidence, not the primary per-run log.
   Use trace for low-level session diagnostics around one repro:
@@ -159,10 +165,10 @@ Diagnostics and traces:
   perf xctrace keeps the .trace artifact on disk; CPU report returns a bounded weighted top-function summary. Do not dump .trace contents into context.
   For Android native CPU/trace evidence, use perf artifacts instead of raw adb/simpleperf/perfetto output:
     agent-device perf cpu profile start --kind simpleperf --out /tmp/cpu.perf.data
-    agent-device perf cpu profile stop --kind simpleperf
+    agent-device perf cpu profile stop --kind simpleperf --out /tmp/cpu.perf.data
     agent-device perf cpu profile report --kind simpleperf --out /tmp/cpu-report.json
     agent-device perf trace start --kind perfetto --out /tmp/app.perfetto-trace
-    agent-device perf trace stop --kind perfetto
+    agent-device perf trace stop --kind perfetto --out /tmp/app.perfetto-trace
   Treat native perf output as the agent evidence: for example, state=stopped, outPath=/tmp/app.perfetto-trace, sizeBytes=5392410, method=adb-shell-perfetto. The 5.3 MB raw trace stays in the artifact.
   Keep the saved Simpleperf profile at its stop output path until you generate the report.
   CPU reports return at most ten top functions in structured data and print five in default CLI output.
@@ -196,7 +202,8 @@ Text-entry quirks:
   iOS accessibility-driven fill types the replacement once and never clears and retypes a read-back mismatch. Exact settled text confirms the entry. Nonempty replacements wait until the confirmation deadline before reporting TEXT_ENTRY_MISMATCH. A value containing only characters in order from the post-clear value plus the request fails with TEXT_ENTRY_MISMATCH, including plain dropped characters and unchanged values; legitimate trimming or masks can also hit this limit ("5" into "$0.00" displaying "$0.05"). Other settled values return verification: "unconfirmed" with requested/before/after/target evidence, including grouping ("00 062 91 77" for "000629177"), currency ("$10.00" for "1000"), and OTP summaries. Missing, reordered, duplicated or stale text can also be unconfirmed, so assert the expected value with a value selector, get/is, or the resulting screen before continuing. For single-line fills ending in a submit key, any non-matching value observed on the same target succeeds unverified, including partial or cleared text; this exception skips dropped-character checks because the submit may change the field. Assert the resulting screen. Multiline fields compare newlines as content. Unreadable or removed fields remain unverified. The coordinate-driven fill route still requires an exact match. After TEXT_ENTRY_MISMATCH, inspect the field and retry fill only if it needs correction, using the --delay-ms value from the error hint. When the field reads back empty, the hint names an overlay that may have taken the tap; close it before retrying.
 
 React Native internals:
-  If the question is about React component props, state, hooks, the component tree, performance, render causes, slow components, or rerenders, use help react-devtools instead of inferring from screenshots or logs.`,
+  If the question is about React component props, state, hooks, the component tree, performance, render causes, slow components, or rerenders, use help react-devtools instead of inferring from screenshots or logs.
+  If a React Native screen shows a wrong value, inspect the screen component with react-devtools inspect: its props and state show the value it received.`,
   },
 } as const;
 
@@ -348,7 +355,7 @@ Loop:
   3. Use snapshot -i and press/fill/click/longpress --settle for UI-driving steps.
   4. Use the settled diff as evidence when it shows the changed behavior; otherwise verify with wait/get/is, find text "..." exists, screenshot, logs, network, perf, or trace based on the claim.
   5. Record timings, token/output size, screenshots/videos, logs, or perf artifacts only when they answer the validation question.
-  6. Close sessions and release leases before finishing. If your session booted a local simulator or emulator, use close --shutdown, unless the user asks to keep it running.
+  6. Close sessions and release leases before finishing. Plain close stops a local simulator or emulator this session's open booted unless daemon policy denies device-shutdown; inspect warnings for a local device kept running. When the emulator process its own open launched is gone or cannot be verified, or the session's first open selected a stopped Apple simulator that something else booted before that open's own boot step (boot-owner-unverified), plain close leaves the device running and reports why. A device that was already running when the session first opened it, and that the session has not since booted, keeps running on plain close without a boot-ownership warning; a reopen of the same device keeps an earlier boot-ownership warning until a later open of the session records that it booted the simulator, and a reopen that selects a different device clears it.
 
 Evidence:
   CLI/runtime freshness: pnpm build, pnpm clean:daemon, then agent-device --version or the command under test.

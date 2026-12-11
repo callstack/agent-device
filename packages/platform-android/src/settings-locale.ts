@@ -19,13 +19,6 @@ const ANDROID_LOCALE_REASONS = {
 /** The helper class that runs as the shell user through `app_process`; see its Javadoc. */
 const SYSTEM_LOCALE_COMMAND = 'com.callstack.agentdevice.snapshothelper.SystemLocaleCommand';
 
-/**
- * The latest locale refusal of the helper APK, by snapshot-helper device key. The next locale
- * command there inspects the install instead of trusting the shared install memo, which other
- * helper commands keep using.
- */
-const refusedLocaleInstalls = new Map<string, symbol>();
-
 /** Android 8.0 gives each install a random directory, so a verified base APK path names one APK. */
 const LOCALE_MIN_SDK = 26;
 
@@ -44,17 +37,7 @@ export async function setAndroidLocale(
   await requireLocaleApiLevel(device, signal);
   const requested = state === SETTING_RESET_STATE ? await readAndroidDefaultLocale(device) : state;
   const { prepareAndroidAutomationHelper } = await import('./automation-helper-artifact.ts');
-  const { getAndroidSnapshotHelperSessionDeviceKey } =
-    await import('./snapshot-helper-retirement.ts');
-  const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
-  const refusal = refusedLocaleInstalls.get(deviceKey);
-  const prepared = await prepareAndroidAutomationHelper(device, signal, {
-    inspectInstalled: refusal !== undefined,
-  });
-  // Only the inspected refusal is answered: a newer one keeps its recheck.
-  if (refusal !== undefined && refusedLocaleInstalls.get(deviceKey) === refusal) {
-    refusedLocaleInstalls.delete(deviceKey);
-  }
+  const prepared = await prepareAndroidAutomationHelper(device, signal);
   const apkPath = await readVerifiedHelperApkPath(device, prepared, signal);
   signal?.throwIfAborted();
   const result = await runAndroidShell(
@@ -120,9 +103,9 @@ async function requireLocaleApiLevel(device: DeviceInfo, signal?: AbortSignal): 
 
 /**
  * The helper's base APK, which `app_process` loads as the shell user. The install step may trust
- * a cached decision or a higher installed versionCode, so this path proves its own bytes: the file
- * that runs is the one whose SHA-256 matches the trusted manifest. Every failure here precedes the
- * locale write, so it states `dispatched: no` and names a helper install that preparation completed.
+ * a cached decision, so this path proves its own bytes: the file that runs is the one whose
+ * SHA-256 matches the trusted manifest. Every failure here precedes the locale write, so it states
+ * `dispatched: no` and names a helper install that preparation completed.
  */
 async function readVerifiedHelperApkPath(
   device: DeviceInfo,
@@ -134,6 +117,7 @@ async function readVerifiedHelperApkPath(
 ): Promise<string> {
   const { readBaseApkPath, readAndroidDeviceFileSha256 } =
     await import('./helper-package-install.ts');
+  const { forgetAndroidSnapshotHelperInstall } = await import('./snapshot-helper-install.ts');
   const { packageName, sha256: expectedSha256 } = prepared.artifact.manifest;
   const notDispatched = (error: unknown): unknown => {
     if (!(error instanceof AppError)) return error;
@@ -147,14 +131,19 @@ async function readVerifiedHelperApkPath(
     return discloseDispatch(error, 'no');
   };
   const refuse = (message: string, details: Record<string, unknown>): unknown => {
-    refusedLocaleInstalls.set(prepared.deviceKey, Symbol('locale helper refusal'));
+    // The next command inspects the install instead of trusting the memo.
+    forgetAndroidSnapshotHelperInstall({
+      deviceKey: prepared.deviceKey,
+      packageName,
+      versionCode: prepared.artifact.manifest.versionCode,
+    });
     return notDispatched(
       new AppError('COMMAND_FAILED', message, {
         ...details,
         deviceId: device.id,
         packageName,
         reason: ANDROID_LOCALE_REASONS.helperApkUnverified.reason,
-        hint: `Retry the command so agent-device inspects and reinstalls its helper. If the device keeps a newer helper build, uninstall ${packageName} first.`,
+        hint: 'Retry the command so agent-device inspects and reinstalls its helper.',
       }),
     );
   };

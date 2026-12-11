@@ -7,6 +7,7 @@ import {
   type InventoryPlatformModule,
   createPlatformModuleRegistry,
 } from '@agent-device/contracts/platform-module';
+import { missingOptionalPlatformError } from '@agent-device/contracts/plugin-installation';
 import type {
   DeviceInventoryHost,
   PlatformRequestScope,
@@ -16,6 +17,9 @@ import { withDeviceInventoryContext } from '../device-inventory-context.ts';
 import { PLATFORMS, type DeviceInfo, type Platform } from '@agent-device/kernel/device';
 import { describe, expect, test, vi } from 'vitest';
 import { createComposedDeviceInventoryGateways } from '../composed-inventory-gateways.ts';
+
+// A core version no release channel pins, so an absent family's install hint names the bare package.
+const CORE_VERSION = '0.0.0-test';
 
 const scope: PlatformRequestScope = Object.freeze({
   signal: new AbortController().signal,
@@ -239,7 +243,64 @@ describe('composed device inventory gateway', () => {
 
     const devices = await gateways.localOnly.discover({}, scope);
     expect(devices.map(({ platform }) => platform)).toEqual(['android', 'apple', 'vega', 'linux']);
-    expect(local.sourceLoads()).toEqual(['android', 'harmonyos', 'apple', 'vega', 'linux']);
+    // Every local family's source is loaded exactly once. The failed family is loaded too, and its
+    // failure is what makes it contribute no devices.
+    expect(sortedFamilies(local.sourceLoads())).toEqual(
+      sortedFamilies(['android', 'harmonyos', 'apple', 'vega', 'linux']),
+    );
+  });
+
+  test('an absent optional family is skipped by unfiltered discovery and refused with plugin-not-installed on explicit request', async () => {
+    const loaded: Platform[] = [];
+    const modules: InventoryPlatformModule[] = PLATFORMS.filter((family) => family !== 'vega').map(
+      (family) => ({
+        family,
+        loadInventory: async () => {
+          loaded.push(family);
+          return source([device(family)]);
+        },
+      }),
+    );
+    const registry = createPlatformModuleRegistry(modules, (family) =>
+      missingOptionalPlatformError(family, CORE_VERSION),
+    );
+    const gateways = createComposedDeviceInventoryGateways({
+      registry,
+      loadHost: async () => host,
+    });
+
+    // `devices` without a platform skips the absent optional family silently: its source is
+    // never loaded and no error surfaces.
+    const devices = await gateways.localOnly.discover({}, scope);
+    expect(devices.map(({ platform }) => platform)).toEqual([
+      'android',
+      'harmonyos',
+      'apple',
+      'linux',
+    ]);
+    expect(sortedFamilies(loaded)).toEqual(
+      sortedFamilies(['android', 'harmonyos', 'apple', 'linux']),
+    );
+
+    // An explicit request for the absent family fails with the typed plugin-not-installed
+    // outcome and its install hint, before any source load or device binding.
+    loaded.length = 0;
+    await expect(gateways.localOnly.discover({ platform: 'vega' }, scope)).rejects.toMatchObject({
+      code: 'UNSUPPORTED_PLATFORM',
+      details: {
+        reason: 'plugin-not-installed',
+        family: 'vega',
+        package: '@agent-device/vega',
+        installCommand: 'agent-device plugins add @agent-device/vega',
+      },
+    });
+    const failure = await gateways.localOnly
+      .discover({ platform: 'vega' }, scope)
+      .catch((error: unknown) => error);
+    expect(String((failure as { details?: { hint?: string } }).details?.hint)).toContain(
+      'agent-device plugins add @agent-device/vega',
+    );
+    expect(loaded).toEqual([]);
   });
 
   test('explicit local failures propagate and family sources cannot return another family', async () => {
@@ -296,6 +357,15 @@ describe('composed device inventory gateway', () => {
   });
 });
 
+/**
+ * The families whose sources were loaded, sorted. Unfiltered discovery loads the sources
+ * concurrently, and the HarmonyOS plugin needs no core inventory host, so which source resolves
+ * first is a scheduling fact rather than a contract. The contract is that each loads exactly once.
+ */
+function sortedFamilies(families: readonly Platform[]): string[] {
+  return [...families].sort();
+}
+
 function inventoryWorld(
   overrides: Partial<Record<Platform, () => Promise<DeviceInventorySource>>> = {},
 ) {
@@ -309,7 +379,9 @@ function inventoryWorld(
     },
   }));
   return {
-    registry: createPlatformModuleRegistry(modules),
+    registry: createPlatformModuleRegistry(modules, (family) =>
+      missingOptionalPlatformError(family, CORE_VERSION),
+    ),
     loadHost: async () => {
       hosts += 1;
       return host;

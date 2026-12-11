@@ -1,5 +1,5 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { execFailureDetails, type ExecResult } from '@agent-device/host-kit/command';
 import type {
   IosDeveloperDiskImageState,
@@ -16,6 +16,15 @@ import {
   runIosDevicectl,
   runIosDevicectlJsonRequest,
 } from './devicectl.ts';
+/** Why a radio change refuses before it reaches the iPhone Settings surface. */
+const IOS_RADIO_CONNECTION_REASONS = {
+  // CoreDevice did not report a wired USB connection, so changing radios is refused to avoid losing control.
+  wiredConnectionRequired: {
+    reason: 'ios-wired-connection-required',
+    commands: ['settings'],
+  },
+} as const satisfies ReasonTable<'settings'>;
+
 import {
   IOS_DEVICE_READY_COMMAND_TIMEOUT_BUFFER_MS,
   IOS_DEVICE_READY_TIMEOUT_MS,
@@ -155,6 +164,38 @@ export async function resolveCoreDeviceTunnelIp(
   return details?.tunnelIp ?? null;
 }
 
+/** A radio change can disconnect a wireless control session before it can read the result. */
+export async function requireWiredIosConnection(
+  device: DeviceInfo,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (device.iosPhysicalDeviceBackend === 'xctest') {
+    // Kept lazy: the shared runtime reasons module is outside this file's eager closure.
+    const { PLATFORM_RUNTIME_REASONS } = await import('@agent-device/contracts/platform-runtime');
+    throw new AppError(
+      'UNSUPPORTED_OPERATION',
+      'The iPhone must be connected through Xcode (CoreDevice) to change its radios.',
+      {
+        reason: PLATFORM_RUNTIME_REASONS.unsupportedDeviceBackend.reason,
+        deviceId: device.id,
+      },
+    );
+  }
+  const details = await readIosDeviceDetails(device, IOS_RUNNER_DEVICE_INFO_TIMEOUT_MS, signal);
+  signal?.throwIfAborted();
+  if (details?.transportType !== 'wired') {
+    throw new AppError(
+      'UNSUPPORTED_OPERATION',
+      'Changing iPhone radios requires a USB connection.',
+      {
+        reason: IOS_RADIO_CONNECTION_REASONS.wiredConnectionRequired.reason,
+        deviceId: device.id,
+        transportType: details?.transportType ?? 'unknown',
+      },
+    );
+  }
+}
+
 /**
  * The device's own report, or `null` when CoreDevice could not answer it. Callers that need a
  * verdict out of these fields read it here rather than re-running the tool: this is the one place
@@ -229,6 +270,7 @@ async function runCoreDeviceDetails(
  */
 export type IosDeviceDetails = {
   outcome?: string;
+  transportType?: string;
   tunnelState?: string;
   tunnelIp?: string;
   /** `deviceProperties.developerModeStatus`, spelled as CoreDevice spells it. */
@@ -299,6 +341,7 @@ export function parseIosDeviceDetailsPayload(payload: unknown): IosDeviceDetails
       readNonEmptyString((payload as { info?: { outcome?: unknown } })?.info?.outcome),
     ),
     ...withValue('tunnelState', readNonEmptyString(connectionProperties?.tunnelState)),
+    ...withValue('transportType', readNonEmptyString(connectionProperties?.transportType)),
     ...withValue('tunnelIp', readNonEmptyString(connectionProperties?.tunnelIPAddress)),
     ...withValue('developerModeStatus', readNonEmptyString(deviceProperties?.developerModeStatus)),
     ...withValue(

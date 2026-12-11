@@ -29,6 +29,16 @@ export type ImportEdge = {
    * dynamic imports that do not destructure named bindings.
    */
   symbols: readonly string[];
+  /** A module namespace binding, an unqualified import type, or a wildcard re-export. */
+  wholeModule?: true;
+  /**
+   * The `symbols` written with a per-specifier `type` marker (`import { type A, b } from …`). Those
+   * names are erased at runtime, so a rule that polices what an import loads judges the rest. An edge
+   * whose every name is like this is reported as `typeOnly`, and `symbols` still lists them: that list
+   * is what the name is called, not what is loaded. A caller that builds an edge by hand leaves it
+   * empty.
+   */
+  typeSymbols?: readonly string[];
 };
 
 export type ResolvedImportEdge = ImportEdge & {
@@ -55,6 +65,7 @@ export type BackEdgeMap = Record<string, string[]>;
 // ranked here or listed as unranked — `unclassifiedZones` and `model.test.ts` guard
 // that no zone is silently unclassified.
 const TARGET_DAG_RANK = new Map([
+  ['build-config', 1],
   ['ad-replay', 1],
   ['ad-script', 1],
   ['command-registry', 1],
@@ -63,6 +74,7 @@ const TARGET_DAG_RANK = new Map([
   ['gestures', 1],
   ['maestro', 1],
   ['replay-port', 1],
+  ['replay', 1],
   ['replay-test', 1],
   ['selectors', 1],
   ['session-journal', 1],
@@ -120,12 +132,19 @@ export const UNRANKED_ZONES: ReadonlySet<string> = new Set([
   // The Apple-family runner engine: composed by platform-apple, below it in the package graph.
   'apple-runner',
   ...PLATFORMS.map((family) => `platform-${family}`),
+  // The managed macOS leaf of the Apple family: a platform package that holds no family.
+  'platform-macos',
   'provider-webdriver',
+  'provider-aws-device-farm',
+  'provider-browserstack',
+  'provider-adc',
   'provider-limrun',
   'provider-revyl',
   'provider-testmu',
   'provider-webos',
   'provider-tizen',
+  // The DeviceRouter package: it only collects the vendor plugin packages above.
+  'router',
   'tv-cdp',
   'proxy',
   'react-native',
@@ -181,30 +200,32 @@ function literalSpecifier(node: unknown): string | undefined {
 
 type LocatedImportEdge = { edge: ImportEdge; start: number };
 
-function importedName(node: unknown): string | undefined {
-  if (node === null || typeof node !== 'object') return undefined;
-  const record = node as Record<string, unknown>;
-  return record.type === 'Identifier' && typeof record.name === 'string' ? record.name : undefined;
-}
-
+/** The named symbols of an import or re-export, and the subset marked `type` per specifier. */
 function namedSymbols(
   specifiers: readonly Record<string, unknown>[],
   importedField: 'imported' | 'local',
-): string[] {
-  const symbols = specifiers.flatMap((specifier) => {
-    const name = importedName(specifier[importedField]);
-    return specifier.type ===
-      (importedField === 'imported' ? 'ImportSpecifier' : 'ExportSpecifier') && name !== undefined
-      ? [name]
+): Readonly<{ symbols: string[]; typeSymbols: string[] }> {
+  const kindField = importedField === 'imported' ? 'importKind' : 'exportKind';
+  const names = specifiers.flatMap((specifier) => {
+    const name = propertyName(specifier[importedField]);
+    const isNamed =
+      specifier.type === (importedField === 'imported' ? 'ImportSpecifier' : 'ExportSpecifier');
+    return isNamed && name !== undefined
+      ? [{ name, typeOnly: specifier[kindField] === 'type' }]
       : [];
   });
-  return [...new Set(symbols)];
+  const symbols = [...new Set(names.map(({ name }) => name))];
+  const valueSymbols = new Set(names.filter(({ typeOnly }) => !typeOnly).map(({ name }) => name));
+  return {
+    symbols,
+    typeSymbols: symbols.filter((name) => !valueSymbols.has(name)),
+  };
 }
 
 function importTypeSourceName(qualifier: unknown): string | undefined {
   if (qualifier === null || typeof qualifier !== 'object') return undefined;
   const record = qualifier as Record<string, unknown>;
-  if (record.type === 'Identifier') return importedName(qualifier);
+  if (record.type === 'Identifier') return propertyName(qualifier);
   return record.type === 'TSQualifiedName' ? importTypeSourceName(record.left) : undefined;
 }
 
@@ -222,7 +243,8 @@ function staticImportEdge(
   node: Record<string, unknown>,
   specifierNode: unknown,
   typeOnly: boolean,
-  symbols: string[],
+  names: Readonly<{ symbols: string[]; typeSymbols: string[] }>,
+  wholeModule = false,
 ): ImportEdge | null {
   const spec = literalSpecifier(specifierNode);
   if (spec === undefined) return null;
@@ -232,7 +254,9 @@ function staticImportEdge(
     dynamic: false,
     typeOnly,
     line: sourceLine(source, start),
-    symbols,
+    symbols: names.symbols,
+    typeSymbols: names.typeSymbols,
+    ...(wholeModule ? { wholeModule: true } : {}),
   };
 }
 
@@ -260,6 +284,7 @@ export function parseImports(source: string): ImportEdge[] {
           typeOnly: false,
           line: sourceLine(source, start),
           symbols: capture ? [...capture.symbols] : [],
+          typeSymbols: [],
         },
       });
       return;
@@ -276,6 +301,7 @@ export function parseImports(source: string): ImportEdge[] {
         node.source,
         specifierTypeOnly(node, specifiers, 'importKind'),
         namedSymbols(specifiers, 'imported'),
+        specifiers.some((specifier) => specifier.type === 'ImportNamespaceSpecifier'),
       );
     } else if (node.type === 'ExportNamedDeclaration' && node.source) {
       const specifiers = Array.isArray(node.specifiers)
@@ -289,15 +315,24 @@ export function parseImports(source: string): ImportEdge[] {
         namedSymbols(specifiers, 'local'),
       );
     } else if (node.type === 'ExportAllDeclaration') {
-      edge = staticImportEdge(source, node, node.source, node.exportKind === 'type', []);
+      edge = staticImportEdge(
+        source,
+        node,
+        node.source,
+        node.exportKind === 'type',
+        { symbols: [], typeSymbols: [] },
+        true,
+      );
     } else if (node.type === 'TSImportType') {
       const sourceName = importTypeSourceName(node.qualifier);
+      const symbols = sourceName === undefined ? [] : [sourceName];
       edge = staticImportEdge(
         source,
         node,
         node.source,
         true,
-        sourceName === undefined ? [] : [sourceName],
+        { symbols, typeSymbols: symbols },
+        node.qualifier == null,
       );
     }
     if (edge) located.push({ edge, start });

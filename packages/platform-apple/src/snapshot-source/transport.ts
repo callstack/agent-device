@@ -2,7 +2,6 @@ import { asSnapshotSourceError, snapshotSourceError } from './errors.ts';
 import { remainingSnapshotSourceMs, type SnapshotSourceDeadline } from './deadline.ts';
 import { bridgeProcessExited } from './process.ts';
 import {
-  acceptSnapshotBridgeEnvelope,
   parseSnapshotBridgeEnvelope,
   SnapshotBridgeFrameDecoder,
   type SnapshotBridgeEnvelope,
@@ -56,22 +55,21 @@ function startBridgeExitWatch(bridgeProcess: SnapshotSourceProcess): Set<BridgeE
   return watchers;
 }
 
-export async function roundTripSnapshotBridge(
+export async function roundTripSnapshotBridge<Reply = SnapshotBridgeEnvelope>(
   input: Readonly<{
     process: SnapshotSourceProcess;
     socket: SnapshotSourceSocket;
     frame: Buffer;
-    requestId: string;
     deadline: SnapshotSourceDeadline;
     limits: SnapshotSourceLimits;
-    expectedPid: number;
-    expectedGeneration: string;
     host: SnapshotSourceHost;
+    /** Accepts the reply for this request, or throws its typed failure. */
+    accept(envelope: SnapshotBridgeEnvelope): Reply;
   }>,
-): Promise<SnapshotBridgeEnvelope> {
+): Promise<Reply> {
   const decoder = new SnapshotBridgeFrameDecoder(input.limits.maxResponseBytes - 4);
   const timeoutMs = remainingSnapshotSourceMs(input.deadline, 'bridge-request-deadline');
-  return await new Promise<SnapshotBridgeEnvelope>((resolve, reject) => {
+  return await new Promise<Reply>((resolve, reject) => {
     let settled = false;
     let bridgeRequestSent = false;
     const timer = setTimeout(() => {
@@ -90,12 +88,7 @@ export async function roundTripSnapshotBridge(
           throw snapshotSourceError('transport-failure', 'bridge-data-invalid');
         const body = decoder.push(chunk);
         if (body) {
-          const envelope = acceptSnapshotBridgeEnvelope(parseSnapshotBridgeEnvelope(body), {
-            requestId: input.requestId,
-            pid: input.expectedPid,
-            generation: input.expectedGeneration,
-          });
-          finishResolve(envelope);
+          finishResolve(input.accept(parseSnapshotBridgeEnvelope(body)));
           return;
         }
       } catch (error) {
@@ -119,7 +112,7 @@ export async function roundTripSnapshotBridge(
       },
       onError,
     });
-    const finishResolve = (value: SnapshotBridgeEnvelope) => finish(() => resolve(value));
+    const finishResolve = (value: Reply) => finish(() => resolve(value));
     const finishReject = (error: unknown) => finish(() => reject(error));
     const finish = (action: () => void) => {
       if (settled) return;

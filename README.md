@@ -19,7 +19,7 @@
 
 Let your coding agent verify its changes in the running app. `agent-device` lets agents inspect, control, debug, and verify apps on iOS, Android, and HarmonyOS (simulators, emulators, and physical devices), plus tvOS, Android TV, Fire TV (Fire OS), Amazon Vega OS TV (Vega Virtual Device), web, macOS, and Linux. Agents read token-efficient accessibility snapshots instead of reasoning over screenshots alone, act through refs and selectors, and save evidence for review. It also coordinates device access across parallel agent worktrees and connects to remote device clouds.
 
-Works with Claude Code, Codex, Cursor, Windsurf, Cline, Goose, and any agent that can run a CLI or connect over MCP, or as the runtime under agents you build with the [AI SDK](https://agent-device.dev/docs/ai-sdk) or [Eve](https://agent-device.dev/docs/eve). Developers at [Expensify](https://www.callstack.com/blog/how-expensify-uses-agent-device-for-mobile-bug-evidence-and-profiling), [Shopify](https://x.com/mustafa01ali/status/2036577353178943826), and [others](#who-uses-agent-device) use it to verify their apps.
+Works with Claude Code, Codex, Cursor, Windsurf, Cline, Goose, and any agent that can run a CLI or connect over MCP, or as the runtime under agents you build with the [Node.js API](https://agent-device.dev/docs/client-api) or [Eve](https://agent-device.dev/docs/eve). Developers at [Expensify](https://www.callstack.com/blog/how-expensify-uses-agent-device-for-mobile-bug-evidence-and-profiling), [Shopify](https://x.com/mustafa01ali/status/2036577353178943826), and [others](#who-uses-agent-device) use it to verify their apps.
 
 <p>
   agent-device powers mobile automation in
@@ -37,7 +37,7 @@ Works with Claude Code, Codex, Cursor, Windsurf, Cline, Goose, and any agent tha
 Install the CLI and check setup. It requires Node.js 22.12 or newer; web automation requires Node.js 24 or newer. See [Installation](https://agent-device.dev/docs/installation) for target requirements.
 
 ```bash
-npm install -g agent-device@latest
+npm install -g agent-device@nightly-0.22
 agent-device doctor
 agent-device help workflow
 ```
@@ -51,9 +51,7 @@ Add a contact in the built-in iOS Contacts app:
 ```bash
 # Start a session.
 agent-device open Contacts --platform ios
-
-# Inspect the screen. The example below shows the output; refs vary.
-agent-device snapshot -i
+# Prints the first interactive snapshot; refs vary.
 # @e2 [button] "Add"
 
 # Use the ref and wait for the UI to settle.
@@ -98,8 +96,9 @@ See [AI agent setup](https://agent-device.dev/docs/agent-setup) for per-client s
 `createAgentDeviceClient()` gives Node.js code typed access to the same commands, as model tools in your own agent or from orchestration code:
 
 ```ts
-import { createAgentDeviceClient } from 'agent-device';
+import { createAgentDeviceClient, ensureDaemon, isAgentDeviceError } from 'agent-device';
 
+await ensureDaemon();
 const client = createAgentDeviceClient({ session: 'qa-run' });
 try {
   await client.apps.open({ app: 'com.apple.Preferences', platform: 'ios' });
@@ -107,11 +106,15 @@ try {
   const button = snapshot.nodes.find((node) => node.role === 'button');
   if (button) await client.interactions.press({ ref: button.ref });
 } finally {
-  await client.sessions.close();
+  await client.sessions.close().catch((error) => {
+    if (isAgentDeviceError(error) && error.code === 'SESSION_NOT_FOUND') return;
+    console.error('Session cleanup failed:', error);
+    process.exitCode = 1;
+  });
 }
 ```
 
-See the [Node.js API](https://agent-device.dev/docs/client-api), the [runnable examples](https://github.com/callstack/agent-device/tree/main/examples/sdk), and the [AI SDK](https://agent-device.dev/docs/ai-sdk) and [Eve](https://agent-device.dev/docs/eve) integration guides.
+See the [Node.js API](https://agent-device.dev/docs/client-api), the [runnable examples](https://github.com/callstack/agent-device/tree/main/examples/sdk), and the [Eve integration guide](https://agent-device.dev/docs/eve).
 
 ## What agents can do
 
@@ -148,7 +151,25 @@ The same session and evidence model works at every step: the agent explores the 
 | --- | --- | --- |
 | Local | Trying commands and debugging apps on simulators, emulators, physical devices, macOS, and Linux. | Follow the Quick Start. |
 | CI/CD | Automated pull request and merge validation with replay scripts and captured artifacts. | Try the [EAS workflow template](https://github.com/callstackincubator/eas-agent-device/blob/main/.eas/workflows/agent-qa-mobile.yml). |
-| Cloud / remote | Linux runners, managed devices, and remote jobs. | Set up a [remote proxy](https://agent-device.dev/docs/remote-proxy), connect a [device cloud](https://agent-device.dev/docs/device-clouds) (BrowserStack, AWS Device Farm, TestMu AI, Limrun), or [contact Callstack](mailto:hello@callstack.com) for team QA. |
+| Cloud / remote | Linux runners, managed devices, and remote jobs. | Book a hosted iOS or Android device with [DeviceRouter](#cloud-devices-with-devicerouter), set up a [remote proxy](https://agent-device.dev/docs/remote-proxy), connect a [device cloud](https://agent-device.dev/docs/device-clouds) (BrowserStack, AWS Device Farm, TestMu AI, and Limrun through `agent-device plugins add`), or [contact Callstack](mailto:hello@callstack.com) for team QA. |
+
+## Cloud devices with DeviceRouter
+
+**One endpoint. Every simulator.** [DeviceRouter by Callstack](https://agent-device.dev/router) gives AI agents a wide variety of hosted iOS and Android devices from the same CLI.
+
+- **Many providers, one booking:** `connect cloud` picks a provider by price, availability, and capabilities (`--device`, `--os`, `--needs`).
+- **One API key, one prepaid balance:** each session costs the provider's list price per minute, with no markup. [See pricing](https://agent-device.dev/router).
+- **Spending caps built in:** `--max-minutes` limits how long a session runs, and `--max-usd` caps what it can charge.
+- **Virtual devices only:** every device is a simulator or an emulator. Capabilities differ by provider; see [Device clouds](https://agent-device.dev/docs/device-clouds#devicerouter).
+
+```bash
+npm install -g agent-device@latest
+agent-device auth login
+agent-device connect cloud --platform ios --max-minutes 10 --max-usd 0.50 --session quickstart
+agent-device disconnect --session quickstart
+```
+
+Out of the box, `connect cloud` routes to providers agent-device supports natively. `connect cloud` installs and keeps `@agent-device/router`, which adds the ADC, Limrun, Revyl and run.cloud plugins. If that install fails, run the command it prints. Always run `disconnect`: a session that isn't disconnected bills until its time limit, and it settles on a confirmed `disconnect`. See [Device clouds](https://agent-device.dev/docs/device-clouds#devicerouter) for the full workflow. DeviceRouter is in paid Early Access for business use. [Join the waitlist](https://agent-device.dev/router).
 
 ## How it works
 
@@ -180,7 +201,7 @@ The MCP server is one entry point to the same runtime used by the CLI and typed 
 
 ### Can I build my own agent or QA product on agent-device?
 
-Yes. The typed Node.js client is a public surface over that same runtime, so an agent you build inherits everything above. Start from the [Node.js API](https://agent-device.dev/docs/client-api), [AI SDK](https://agent-device.dev/docs/ai-sdk), or [Eve](https://agent-device.dev/docs/eve) guides.
+Yes. The typed Node.js client is a public surface over that same runtime, so an agent you build inherits everything above. Start from the [Node.js API](https://agent-device.dev/docs/client-api) or [Eve](https://agent-device.dev/docs/eve) guide.
 
 ### How is it different from Appium, Detox, or Maestro?
 

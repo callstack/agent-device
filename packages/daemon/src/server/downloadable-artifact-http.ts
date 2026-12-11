@@ -3,11 +3,13 @@ import { once } from 'node:events';
 import { Transform } from 'node:stream';
 import { finished, pipeline } from 'node:stream/promises';
 import { AppError, normalizeError, type ReasonTable } from '@agent-device/kernel/errors';
+import { DAEMON_HTTP_LEASE_HEADER } from '@agent-device/contracts/daemon-http';
 import type { DaemonRequest } from '../core/daemon-request.ts';
 import {
   cleanupDownloadableArtifact,
   listDownloadableArtifacts,
   openDownloadableArtifact,
+  type DownloadableArtifactReader,
 } from '../resources/artifact-tracking.ts';
 import { failStreamedHttpResponse, sendRestJsonError } from './http-errors.ts';
 import { decodeUriSegment } from './http-request-target.ts';
@@ -104,7 +106,7 @@ async function handleArtifactDownload(
 
     const artifact = await openDownloadableArtifact(
       artifactId,
-      auth.tenantId,
+      artifactReader(req, auth),
       options.hostEnv,
       signal,
     );
@@ -118,10 +120,7 @@ async function handleArtifactDownload(
       res.setHeader('content-type', artifact.mimeType);
       res.setHeader('content-length', String(artifact.sizeBytes));
       if (artifact.fileName) {
-        res.setHeader(
-          'content-disposition',
-          `attachment; filename="${artifact.fileName.replace(/"/g, '')}"`,
-        );
+        res.setHeader('content-disposition', attachmentDisposition(artifact.fileName));
       }
       let bytesRead = 0;
       const checked = new Transform({
@@ -158,6 +157,21 @@ async function handleArtifactDownload(
   }
 }
 
+// `setHeader` throws on control characters and code points above U+00FF, so a name outside
+// printable ASCII goes in `filename*` (RFC 6266), with an ASCII `filename` fallback.
+function attachmentDisposition(fileName: string): string {
+  const quotable = fileName.replace(/"/g, '');
+  const fallback = quotable.replace(/[^ -~]/gu, '_');
+  const disposition = `attachment; filename="${fallback}"`;
+  if (fallback === quotable) return disposition;
+  // The UTF-8 round trip replaces lone surrogates, which `encodeURIComponent` rejects.
+  const encoded = encodeURIComponent(Buffer.from(quotable).toString()).replace(
+    /['()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `${disposition}; filename*=UTF-8''${encoded}`;
+}
+
 async function handleArtifactInventory(
   req: http.IncomingMessage,
   res: http.ServerResponse,
@@ -179,12 +193,20 @@ async function handleArtifactInventory(
     res.setHeader('content-type', 'application/json');
     res.end(
       JSON.stringify({
-        artifacts: await listDownloadableArtifacts(auth.tenantId, options.hostEnv),
+        artifacts: await listDownloadableArtifacts(artifactReader(req, auth), options.hostEnv),
       }),
     );
   } catch (error) {
     sendRestJsonError(res, normalizeError(error));
   }
+}
+
+function artifactReader(
+  req: http.IncomingMessage,
+  auth: { tenantId?: string },
+): DownloadableArtifactReader {
+  const leaseId = req.headers[DAEMON_HTTP_LEASE_HEADER];
+  return { tenantId: auth.tenantId, ...(typeof leaseId === 'string' ? { leaseId } : {}) };
 }
 
 function readArtifactId(pathname: string): string {

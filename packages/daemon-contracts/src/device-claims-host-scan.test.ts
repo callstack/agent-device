@@ -105,6 +105,7 @@ async function seedForeignClaim(
   fs.writeFileSync(file, JSON.stringify({ ...stored, ...owner }));
   return {
     fileName: path.basename(file),
+    filePath: file,
     deviceKey,
     claim: { ...stored, ...owner },
     classification,

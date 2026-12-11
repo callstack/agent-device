@@ -136,6 +136,15 @@ describe('parseSourceValue enum flags with setValue', () => {
   });
 });
 
+test.each(['int', 'number'] as const)('%s config values require an explicit number', (type) => {
+  const definition = { type, min: 0 };
+  for (const blank of ['', ' \t ']) {
+    expectInvalidArgs(() => parse(definition, blank), 'Invalid value for "someKey" in config file');
+  }
+  expect(parse(definition, 0)).toBe(0);
+  expect(parse(definition, ' 0 ')).toBe(0);
+});
+
 describe('parseSourceValue integers', () => {
   test('accepts numbers and numeric strings', () => {
     expect(parse({ type: 'int' }, 12)).toBe(12);

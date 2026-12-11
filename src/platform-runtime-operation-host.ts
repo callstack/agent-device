@@ -1,3 +1,7 @@
+import type {
+  PlatformPluginSet,
+  WebPlatformSelection,
+} from '@agent-device/contracts/platform-plugin';
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
 import type { AppLogSessionArtifacts } from '@agent-device/contracts/app-log-runtime';
 import type { DeviceShutdownRuntimeLoaders } from '@agent-device/contracts/device-shutdown-runtime';
@@ -46,13 +50,15 @@ export async function loadMacOsSurfaceSnapshot(
   if (!surface) {
     throw new TypeError('Apple surface capture requires a helper-routed macOS surface');
   }
-  const { captureMacOsSurfaceSnapshot } = await import('@agent-device/platform-apple/macos');
-  return await captureMacOsSurfaceSnapshot({ ...options, surface }, signal, env);
+  const { macOsDesktop } = await import('@agent-device/platform-apple/macos-desktop');
+  return await (await macOsDesktop()).captureSurfaceSnapshot({ ...options, surface }, signal, env);
 }
 
 export function createPlatformRuntimeHost(options: {
   host: HostEnvironment;
   stateDir: string;
+  web?: WebPlatformSelection;
+  interactors?: PlatformPluginSet;
   sessionsDir: string;
   resolveSessionArtifacts(sessionId: string): AppLogSessionArtifacts;
   shutdownLoaders: DeviceShutdownRuntimeLoaders;
@@ -73,7 +79,7 @@ export function createPlatformRuntimeHost(options: {
       if (device.platform !== 'web') return Object.freeze({ mode: 'local' as const });
       const { resolveWebNetworkTransport } =
         await import('./platform-runtime-network-web-transport.ts');
-      return await resolveWebNetworkTransport(device);
+      return await resolveWebNetworkTransport(device, options.web);
     },
   });
   const appleApplications = createAppleApplicationTools(env);
@@ -115,7 +121,7 @@ export function createPlatformRuntimeHost(options: {
     deviceReadiness: Object.freeze({
       applePhysical: createApplePhysicalReadinessHost(),
       appleAutomation: createAppleAutomationKeepHotHost(),
-      androidEmulator: createAndroidEmulatorHost(),
+      androidEmulator: createAndroidEmulatorHost(process.platform, options.assertShutdownAllowed),
     }),
     deviceShutdown: createDeviceShutdownRuntimeHost(
       { appleTools, commands, stateDir: options.stateDir },
@@ -125,11 +131,16 @@ export function createPlatformRuntimeHost(options: {
     screenRecording: createScreenRecordingRuntimeHost({
       ownedProcesses: options.ownedProcesses,
       host,
+      web: options.web,
     }),
-    audioProbe: createAudioProbeRuntimeHost({ ownedProcesses: options.ownedProcesses, host }),
+    audioProbe: createAudioProbeRuntimeHost({
+      ownedProcesses: options.ownedProcesses,
+      host,
+      web: options.web,
+    }),
     perf: createPerfRuntimeHost(),
     snapshot: options.snapshot,
-    localInteractors: createLocalApplicationInteractorHost(host),
+    localInteractors: createLocalApplicationInteractorHost(host, options.interactors),
     appleApplications,
     androidApplications,
     applicationResources: createApplicationResourceLifecycle({

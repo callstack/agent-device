@@ -61,13 +61,17 @@ function request(command: DaemonRequest['command']): DaemonRequest {
   };
 }
 
-async function run(command: DaemonRequest['command']): Promise<DaemonResponse | null> {
+async function run(
+  command: DaemonRequest['command'],
+  deviceShutdownDenied?: boolean,
+): Promise<DaemonResponse | null> {
   return await handleSessionCommands({
     requestScope: platformRequestScopeFixture(),
     host: createTestHostEnvironment(),
     createCommandSurface: fakeCreateCommandSurface,
     platformServices: daemonPlatformServicesFixture(),
     req: request(command),
+    deviceShutdownDenied,
     sessionName: 'default',
     logPath: '/tmp/agent-device-session-lifecycle-route.log',
     sessionStore: makeSessionStore('agent-device-session-lifecycle-route-'),
@@ -114,59 +118,70 @@ test('inventory commands retain their route responses and typed failures', async
   }
 });
 
-test('open routes only its lifecycle input through its owner', async () => {
-  const expected: DaemonResponse = { ok: true, data: { session: 'default' } };
-  mockHandleSessionOpenCommands.mockImplementationOnce(async () => expected);
+test.each([true, false])(
+  'open routes only its lifecycle input through its owner (shutdown denied: %s)',
+  async (deviceShutdownDenied) => {
+    const expected: DaemonResponse = { ok: true, data: { session: 'default' } };
+    mockHandleSessionOpenCommands.mockImplementationOnce(async () => expected);
 
-  await expect(run('open')).resolves.toEqual(expected);
+    await expect(run('open', deviceShutdownDenied)).resolves.toEqual(expected);
 
-  const forwarded = mockHandleSessionOpenCommands.mock.calls.at(-1)?.[0];
-  expect(Object.keys(forwarded ?? {}).sort()).toEqual(
-    [
-      'bindDevice',
-      'host',
-      'createCommandSurface',
-      'inspectFacts',
-      'logPath',
-      'platformServices',
-      'reconcileOrphanedDeviceClaim',
-      'req',
-      'sessionName',
-      'sessionStore',
-    ].sort(),
-  );
-  expect(forwarded).toMatchObject({
-    req: expect.objectContaining({ command: 'open' }),
-    sessionName: 'default',
-    logPath: '/tmp/agent-device-session-lifecycle-route.log',
-  });
-});
+    const forwarded = mockHandleSessionOpenCommands.mock.calls.at(-1)?.[0];
+    expect(Object.keys(forwarded ?? {}).sort()).toEqual(
+      [
+        'bindDevice',
+        'deviceShutdownDenied',
+        'host',
+        'createCommandSurface',
+        'inspectFacts',
+        'logPath',
+        'platformServices',
+        'reconcileOrphanedDeviceClaim',
+        'req',
+        'sessionName',
+        'sessionStore',
+      ].sort(),
+    );
+    expect(forwarded).toMatchObject({
+      // A denied policy is what keeps a failed open from stopping the emulator it launched.
+      deviceShutdownDenied,
+      req: expect.objectContaining({ command: 'open' }),
+      sessionName: 'default',
+      logPath: '/tmp/agent-device-session-lifecycle-route.log',
+    });
+  },
+);
 
-test('close routes only its lifecycle input through its owner', async () => {
-  const expected: DaemonResponse = { ok: true, data: { session: 'default' } };
-  mockHandleSessionCloseCommands.mockImplementationOnce(async () => expected);
+test.each([true, false])(
+  'close routes only its lifecycle input through its owner (shutdown denied: %s)',
+  async (deviceShutdownDenied) => {
+    const expected: DaemonResponse = { ok: true, data: { session: 'default' } };
+    mockHandleSessionCloseCommands.mockImplementationOnce(async () => expected);
 
-  await expect(run('close')).resolves.toEqual(expected);
+    await expect(run('close', deviceShutdownDenied)).resolves.toEqual(expected);
 
-  const forwarded = mockHandleSessionCloseCommands.mock.calls.at(-1)?.[0];
-  expect(Object.keys(forwarded ?? {}).sort()).toEqual(
-    [
-      'bindDevice',
-      'host',
-      'inspectFacts',
-      'leaseLifecycleProvider',
-      'leaseRegistry',
-      'logPath',
-      'platformResourceCleanup',
-      'platformServices',
-      'req',
-      'sessionName',
-      'sessionStore',
-    ].sort(),
-  );
-  expect(forwarded).toMatchObject({
-    req: expect.objectContaining({ command: 'close' }),
-    sessionName: 'default',
-    logPath: '/tmp/agent-device-session-lifecycle-route.log',
-  });
-});
+    const forwarded = mockHandleSessionCloseCommands.mock.calls.at(-1)?.[0];
+    expect(Object.keys(forwarded ?? {}).sort()).toEqual(
+      [
+        'bindDevice',
+        'deviceShutdownDenied',
+        'host',
+        'inspectFacts',
+        'leaseLifecycleProvider',
+        'leaseRegistry',
+        'logPath',
+        'platformResourceCleanup',
+        'platformServices',
+        'req',
+        'sessionName',
+        'sessionStore',
+      ].sort(),
+    );
+    expect(forwarded).toMatchObject({
+      deviceShutdownDenied,
+      req: expect.objectContaining({ command: 'close' }),
+      sessionName: 'default',
+      logPath: '/tmp/agent-device-session-lifecycle-route.log',
+    });
+  },
+);

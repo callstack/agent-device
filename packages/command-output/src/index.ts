@@ -14,7 +14,13 @@ export {
 } from './output-common.ts';
 export { colorize, supportsColor } from './output/color.ts';
 export type { ColorStream } from './output/color.ts';
-export { formatHumanError } from './output/error.ts';
+export {
+  formatHumanError,
+  formatTerminalError,
+  isRecoveryLink,
+  registerRecoveryLink,
+  styleTerminalLine,
+} from './output/error.ts';
 export { formatDeliveredArtifactLines, serializeDevice } from './output/result-serialization.ts';
 
 /** Renders a command's result through the family formatters; the formatter tables load on first call. */

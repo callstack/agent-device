@@ -77,7 +77,8 @@ extension RunnerTests {
     x: Double,
     y: Double,
     context: SynthesizedCoordinateContext? = nil,
-    deadline: Date? = nil
+    deadline: Date? = nil,
+    continuesSeries: Bool = false
   ) throws -> RunnerInteractionOutcome? {
 #if os(iOS)
     guard x.isFinite, y.isFinite else {
@@ -105,7 +106,13 @@ extension RunnerTests {
       orientation: orientation
     )
 #if targetEnvironment(simulator)
-    return try simulatorHIDTap(app: app, point: point, resolvedWindow: resolvedWindow, deadline: deadline)
+    return try simulatorHIDTap(
+      app: app,
+      point: point,
+      resolvedWindow: resolvedWindow,
+      deadline: deadline,
+      continuesSeries: continuesSeries
+    )
 #else
     var message: NSString?
     let status = RunnerSynthesizedGesture.synthesizeTap(
@@ -574,7 +581,7 @@ extension RunnerTests {
   /// Taps `point` (native portrait points) with one touchscreen HID contact from inside the
   /// simulator, its only tap route. XCTest event synthesis spends about 280 ms per tap waiting on its
   /// own round trip; this contact returns once the finger lifts. A contact that cannot be prepared,
-  /// or that never went down, sent nothing: it throws `RunnerGestureNotSent`, because
+  /// or that never went down, sent nothing: it throws a gesture-not-sent refusal, because
   /// that is a broken simulator runtime, which no XCTest gesture may hide. A contact that went down
   /// and then failed may have reached the app, so it throws `RunnerGestureOutcomeUnknown` and nothing
   /// repeats it. Nil: the deadline passed before the contact.
@@ -583,7 +590,8 @@ extension RunnerTests {
     app: XCUIApplication,
     point: CGPoint,
     resolvedWindow: XCUIElement?,
-    deadline: Date?
+    deadline: Date?,
+    continuesSeries: Bool
   ) throws -> RunnerInteractionOutcome? {
     let startedAt = Date()
     var failure: NSString?
@@ -597,13 +605,23 @@ extension RunnerTests {
     if let deadline, deadline.timeIntervalSinceNow <= 0 { return nil }
     let preparedAt = Date()
     var touchDown: ObjCBool = false
-    let message = touch.dispatchTap(at: point, screenSize: screenSize, touchDown: &touchDown)
+    var missedDeadline: ObjCBool = false
+    let message = touch.dispatchTap(
+      at: point,
+      screenSize: screenSize,
+      continuesSeries: continuesSeries,
+      deadline: deadline,
+      missedDeadline: &missedDeadline,
+      touchDown: &touchDown
+    )
     NSLog(
       "AGENT_DEVICE_RUNNER_SIMULATOR_HID_TAP outcome=%@ prepareMs=%.1f dispatchMs=%.1f",
-      message == nil ? "performed" : (touchDown.boolValue ? "interrupted" : "not-sent"),
+      message == nil ? "performed" : (missedDeadline.boolValue ? "deadline" : (touchDown.boolValue ? "interrupted" : "not-sent")),
       preparedAt.timeIntervalSince(startedAt) * 1000,
       Date().timeIntervalSince(preparedAt) * 1000
     )
+    // Past its deadline the contact sent nothing, which is the no-activation outcome.
+    if missedDeadline.boolValue { return nil }
     guard let message else { return .performed }
     guard touchDown.boolValue else { throw Self.simulatorHIDTapRefusal(reason: message) }
     throw RunnerGestureOutcomeUnknown(
@@ -617,8 +635,9 @@ extension RunnerTests {
   static let simulatorHIDRefusalHint =
     "Restart the simulator. If the failure persists, rebuild the runner."
 
-  static func simulatorHIDTapRefusal(reason: String) -> RunnerGestureNotSent {
-    RunnerGestureNotSent(
+  static func simulatorHIDTapRefusal(reason: String) -> RunnerUnsupportedOperationRefusal {
+    RunnerUnsupportedOperationRefusal(
+      kind: .gestureNotSent,
       message: "simulator tap could not send a touchscreen HID contact: \(reason)",
       hint: simulatorHIDRefusalHint
     )

@@ -1,6 +1,7 @@
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import {
   ensureAppLogPath,
+  redactAppLogText,
+  resolveAppLogRedactionPatterns,
   resolveAppLogRotationConfig,
   rotateAppLogIfNeeded,
 } from '@agent-device/capture-kit/app-log-files';
@@ -16,7 +17,7 @@ export async function openAppLogOutput(
   host: HostEnvironment,
 ): Promise<AppLogOutputSink> {
   pathname = requireManagedOutputPath(sessionsDir, pathname);
-  const patterns = redactionPatterns(host.env);
+  const patterns = resolveAppLogRedactionPatterns(host.env);
   ensureAppLogPath(pathname, host.env);
   const rotation = resolveAppLogRotationConfig(host.env);
   let output = openAppendOutput(pathname);
@@ -43,7 +44,10 @@ export async function openAppLogOutput(
     const combined = `${pending}${text}`;
     const lines = combined.split('\n');
     pending = lines.pop() ?? '';
-    await writeOutput(output, lines.map((line) => redact(`${line}\n`, patterns)).join(''));
+    await writeOutput(
+      output,
+      lines.map((line) => redactAppLogText(`${line}\n`, patterns)).join(''),
+    );
     await rotateIfNeeded();
   };
   return {
@@ -51,7 +55,7 @@ export async function openAppLogOutput(
     [Symbol.asyncDispose]: async () => {
       disposal ??= enqueue(async () => {
         if (pending) {
-          await writeOutput(output, redact(pending, patterns));
+          await writeOutput(output, redactAppLogText(pending, patterns));
           pending = '';
         }
         await closeOutput(output);
@@ -143,60 +147,6 @@ function requireManagedOutputPath(sessionsDir: string, pathname: string): string
     basename: 'app.log',
     label: 'App-log output',
   });
-}
-
-// Why the app-log output refuses to open or read a session's `app.log`.
-const APP_LOG_OUTPUT_REASONS = {
-  // A redaction pattern in `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` does not compile; `details.patternIndex` names the field and the pattern text is not echoed.
-  redactPatternInvalid: { reason: 'app_log_redact_pattern_invalid' },
-} as const satisfies ReasonTable<'logs'>;
-
-/**
- * Splits `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` on commas outside groups, character classes, and
- * `{m,n}` quantifiers. Write `\,` for any other literal comma.
- */
-function redactionPatterns(env: NodeJS.ProcessEnv): RegExp[] {
-  // `patternIndex` is the field's position in the variable, empty fields included.
-  return splitTopLevelPatternList(env.AGENT_DEVICE_APP_LOG_REDACT_PATTERNS ?? '')
-    .map((part, patternIndex) => ({ pattern: part.trim(), patternIndex }))
-    .filter(({ pattern }) => pattern.length > 0)
-    .map(({ pattern, patternIndex }) => {
-      try {
-        return new RegExp(pattern, 'gi');
-      } catch {
-        // The pattern text and the engine's message can quote the secret the rule protects.
-        throw new AppError(
-          'INVALID_ARGS',
-          `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS entry ${patternIndex + 1} is not a valid regular expression`,
-          { reason: APP_LOG_OUTPUT_REASONS.redactPatternInvalid.reason, patternIndex },
-        );
-      }
-    });
-}
-
-/**
- * One regex token: an escape, a whole character class, a `{m}`/`{m,}`/`{m,n}` quantifier, or one
- * other character. Only parentheses nest; a brace that is not a quantifier is a literal.
- */
-const PATTERN_TOKEN_RE = /\\[\s\S]?|\[(?:\\[\s\S]|[^\]\\])*\]?|\{\d+(?:,\d*)?\}|[\s\S]/g;
-
-function splitTopLevelPatternList(value: string): string[] {
-  const parts: string[] = [''];
-  let depth = 0;
-  for (const [token] of value.matchAll(PATTERN_TOKEN_RE)) {
-    if (token === ',' && depth === 0) {
-      parts.push('');
-      continue;
-    }
-    if (token === '(') depth += 1;
-    else if (token === ')') depth = Math.max(0, depth - 1);
-    parts[parts.length - 1] += token;
-  }
-  return parts;
-}
-
-function redact(chunk: string, patterns: readonly RegExp[]): string {
-  return patterns.reduce((output, pattern) => output.replace(pattern, '[REDACTED]'), chunk);
 }
 
 function decodeAppLogChunk(chunk: string | Uint8Array): string {

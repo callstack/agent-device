@@ -15,6 +15,12 @@ import {
   withRequestDeadline,
 } from '@agent-device/host-kit/request';
 import { screenRecordingResourceStore } from '@agent-device/capture-kit/screen-recording-resource-store';
+import { createScreenRecordingRecoveryControl } from '@agent-device/capture-kit/screen-recording-recovery';
+import { screenRecordingDurableResource } from '@agent-device/capture-kit/screen-recording-session-resource';
+import { screenRecordingRecoveryUse } from '@agent-device/contracts/screen-recording-runtime-plan';
+import { LeaseRegistry } from '../../../resources/lease-registry.ts';
+import { leaseVerifier } from '../../../resources/artifact-tracking.ts';
+import { captureOutputOwner } from '../../../core/capture-output-ownership.ts';
 import {
   expectDecodedCompletedRecording,
   makeRecordRuntimeHarness,
@@ -103,6 +109,70 @@ test('record stop after a daemon restart replays the completed export for the na
     expect.objectContaining({ serial: 'emulator-5554' }),
     expect.objectContaining({ env: process.env }),
   );
+});
+
+async function completeLeasedRecording(prefix: string) {
+  const lease = new LeaseRegistry().allocateLease({
+    tenantId: 'tenant-a',
+    runId: 'run-a',
+    leaseBackend: 'android-instance',
+  });
+  const harness = makeRecordRuntimeHarness(prefix);
+  const outPath = path.join(mkdtempForTestSync(`${prefix}output-`), 'capture.mp4');
+  fs.writeFileSync(outPath, 'mp4');
+  await harness.run(['start', outPath], undefined, undefined, { admittedLease: lease });
+  await harness.run(['stop'], undefined, undefined, { admittedLease: lease });
+  const ref = harness.sessionStore.lookup(harness.sessionName);
+  if (!ref) throw new Error('Expected the stopped recording session');
+  harness.sessionStore.retire(ref);
+  const replay = async (leaseId?: string) =>
+    await harness.run(['stop'], { sessionExplicit: true, ...(leaseId ? { leaseId } : {}) });
+  return { harness, leaseId: lease.leaseId, outPath, replay };
+}
+
+const LEASE_OUTPUT_REFUSAL = {
+  ok: false,
+  error: { code: 'UNAUTHORIZED', details: { reason: 'LEASE_OUTPUT_MISMATCH', field: 'leaseId' } },
+};
+
+test('a completed leased export replays to the lease id that started it, with no active lease', async () => {
+  const { harness, leaseId, outPath, replay } = await completeLeasedRecording(
+    'record-runtime-replay-lease-',
+  );
+  const manifest = fs.readFileSync(
+    recordingResourcePath(harness.sessionStore, harness.sessionName),
+    'utf8',
+  );
+  expect(manifest).not.toContain(leaseId);
+
+  expect(await replay('f'.repeat(32))).toMatchObject(LEASE_OUTPUT_REFUSAL);
+  expect(await replay()).toMatchObject(LEASE_OUTPUT_REFUSAL);
+
+  // The lease ended with its session. The replay names it, and no request is admitted under it.
+  const replayed = await replay(leaseId.toUpperCase());
+  expect(replayed).toMatchObject({ ok: true, data: { recording: 'stopped', outPath } });
+  // The export stays with the lease of the manifest when the response is registered.
+  expect(replayed.ok && captureOutputOwner(replayed.data!)?.leaseVerifier).toBe(
+    leaseVerifier(leaseId),
+  );
+});
+
+test('a completed remote export whose manifest names no owner is not replayed', async () => {
+  const { harness, leaseId, replay } = await completeLeasedRecording(
+    'record-runtime-replay-legacy-',
+  );
+  const resourcePath = recordingResourcePath(harness.sessionStore, harness.sessionName);
+  const record = screenRecordingResourceStore.read(resourcePath);
+  if (record.status !== 'decoded') throw new Error('Expected decoded recording manifest');
+  // A manifest as an earlier release wrote it: a remote export, and no lease or its absence.
+  const { remoteCaptureLease: _owner, ...metadata } = record.envelope.metadata ?? {};
+  screenRecordingResourceStore.write(resourcePath, {
+    ...record.envelope,
+    metadata: { ...metadata, remoteCaptureOutput: true },
+  });
+
+  expect(await replay(leaseId)).toMatchObject(LEASE_OUTPUT_REFUSAL);
+  expect(await replay()).toMatchObject(LEASE_OUTPUT_REFUSAL);
 });
 
 test('record stop recovery after a daemon restart keeps the request host-scoping selectors', async () => {
@@ -195,7 +265,7 @@ test('record stop recovery carries the request lease and discovery context', asy
   );
   fs.writeFileSync(outPath, 'mp4');
   const leaseFlags = {
-    leaseId: 'lease-1',
+    leaseId: 'a'.repeat(32),
     leaseProvider: 'proxy',
     deviceKey: 'android:mobile:emulator-5554',
     clientId: 'client-1',
@@ -420,7 +490,11 @@ test('record stop after daemon-state loss reattaches only through the persisted 
   expect(harness.runtime.finish).toHaveBeenCalledOnce();
 });
 
-test('record stop terminalizes cleanup-only exact recovery without starting a replacement', async () => {
+/**
+ * A user stop never disposes of a recording it could not reattach: the record stays open for a retry,
+ * and only a dead owner's recovery, such as the next start's, may discard it.
+ */
+test('record stop keeps a recording it cannot reattach and starts no replacement', async () => {
   const harness = makeRecordRuntimeHarness('record-runtime-cleanup-only-stop-', {
     recordOnlySession: true,
     runtime: { reattachUnreattachable: true },
@@ -438,11 +512,19 @@ test('record stop terminalizes cleanup-only exact recovery without starting a re
 
   expect(stopped).toMatchObject({
     ok: false,
-    error: { code: 'COMMAND_FAILED', details: { reason: 'transport-not-reattachable' } },
+    error: {
+      code: 'COMMAND_FAILED',
+      details: { reason: 'transport-not-reattachable' },
+      // A refusal the runtime gives no next step for keeps the retry hint.
+      hint: expect.stringContaining('retry stop'),
+    },
   });
-  expect(harness.runtime.cleanup).toHaveBeenCalledOnce();
-  expectDecodedCompletedRecording(harness.sessionStore, harness.sessionName);
-  expect(harness.sessionStore.get(harness.sessionName)).toBeUndefined();
+  expect(harness.runtime.cleanup).not.toHaveBeenCalled();
+  expect(
+    screenRecordingResourceStore.read(
+      recordingResourcePath(harness.sessionStore, harness.sessionName),
+    ),
+  ).toMatchObject({ status: 'decoded', envelope: { lifecycle: 'open' } });
   expect(harness.runtime.start).toHaveBeenCalledOnce();
 });
 
@@ -559,10 +641,10 @@ test('live record stop writes its action under the captured scoped address after
   await harness.sessionStore.flushEvents();
   expect(
     harness.sessionStore
-      .readEvents(harness.sessionName)
+      .readEvents(harness.sessionStore.lookup(harness.sessionName)!)
       .events.filter((event) => event.kind === 'action.recorded'),
   ).toHaveLength(2);
-  expect(harness.sessionStore.readEvents('default').events).toEqual([]);
+  expect(harness.sessionStore.lookup('default')).toBeUndefined();
 });
 
 test('a sessionless web record start resolves the session device of its request, never the host', async () => {
@@ -702,3 +784,104 @@ test.each([false, true])(
     }
   },
 );
+
+const BOOT_ENDED_STOP = {
+  ok: true,
+  data: {
+    recording: 'stopped',
+    reason: 'boot-ended',
+    recorder: 'confirmed',
+    artifactStatus: 'unavailable',
+    artifacts: [],
+    warning:
+      'The Android device rebooted and ended the recording. No video was exported. Start a new recording if you still need video.',
+  },
+};
+
+async function startThenLoseLiveHandle(
+  harness: ReturnType<typeof makeRecordRuntimeHarness>,
+  prefix: string,
+) {
+  await harness.run(['start', path.join(mkdtempForTestSync(prefix), 'capture.mp4')]);
+  const ref = harness.sessionStore.lookup(harness.sessionName);
+  if (!ref) throw new Error('Expected adopted recording session');
+  harness.sessionStore.update(ref, { screenRecording: undefined });
+}
+
+test('record stop succeeds without a video when a device reboot ended the recording', async () => {
+  const harness = makeRecordRuntimeHarness('record-runtime-boot-ended-stop-', {
+    runtime: { reattachEnded: true },
+  });
+  await startThenLoseLiveHandle(harness, 'record-runtime-boot-ended-output-');
+
+  await expect(harness.run(['stop'])).resolves.toStrictEqual(BOOT_ENDED_STOP);
+  expect(harness.runtime.finish).not.toHaveBeenCalled();
+  expect(harness.runtime.forceCleanup).not.toHaveBeenCalled();
+  expect(harness.runtime.cleanup).not.toHaveBeenCalled();
+  expectDecodedCompletedRecording(harness.sessionStore, harness.sessionName);
+
+  await expect(harness.run(['stop'])).resolves.toStrictEqual(BOOT_ENDED_STOP);
+  expect(harness.runtime.reattach).toHaveBeenCalledOnce();
+});
+
+test.each([
+  { settled: 'a reboot that recovery proved', reattachEnded: true, expected: BOOT_ENDED_STOP },
+  {
+    settled: 'a loss nobody proved',
+    reattachEnded: false,
+    expected: { ok: false, error: { code: 'INVALID_ARGS', message: 'no active recording' } },
+  },
+])('record stop after recovery settled $settled', async ({ reattachEnded, expected }) => {
+  const harness = makeRecordRuntimeHarness('record-runtime-boot-ended-recovered-', {
+    runtime: { reattachEnded },
+  });
+  await startThenLoseLiveHandle(harness, 'record-runtime-boot-ended-recovered-output-');
+  const resourcePath = recordingResourcePath(harness.sessionStore, harness.sessionName);
+  const scope = {
+    signal: new AbortController().signal,
+    diagnostics: { emit: () => {} },
+    progress: { report: () => {} },
+  };
+  await expect(
+    screenRecordingDurableResource.recoverOne(
+      {
+        sessionsDir: path.dirname(harness.sessionStore.resolveSessionDir(harness.sessionName)),
+        scope,
+        acquireControl: async (envelope, recoveryScope) =>
+          createScreenRecordingRecoveryControl({
+            runtime: await harness.runtime.bindExactDevice(
+              harness.session.device,
+              envelope.owner,
+              envelope.fence,
+              screenRecordingRecoveryUse,
+              recoveryScope,
+            ),
+            dispose: async () => {},
+          }),
+      },
+      resourcePath,
+    ),
+  ).resolves.toBe('recovered');
+  harness.runtime.bindExactDeviceCalls.mockClear();
+
+  await expect(harness.run(['stop'])).resolves.toMatchObject(expected);
+  expect(harness.runtime.bindExactDeviceCalls).not.toHaveBeenCalled();
+});
+
+/**
+ * A recording whose native resource is missing without a cause is cleared by the next start's
+ * recovery, so the stop names a start that works without an app session.
+ */
+test('record stop on a missing recording names a start that clears it', async () => {
+  const harness = makeRecordRuntimeHarness('record-runtime-missing-hint-');
+  await startThenLoseLiveHandle(harness, 'record-runtime-missing-hint-output-');
+
+  await expect(harness.run(['stop'])).resolves.toMatchObject({
+    ok: false,
+    error: {
+      code: 'COMMAND_FAILED',
+      details: { reason: 'resource-missing' },
+      hint: expect.stringContaining('--scope device'),
+    },
+  });
+});

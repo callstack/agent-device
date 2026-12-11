@@ -1,7 +1,13 @@
 import { expect, test } from 'vitest';
-import { matchesMaestroTypedSelector } from '../runtime-target-policy.ts';
+import { compileMaestroSelector, matchesMaestroTypedSelector } from '../runtime-target-policy.ts';
+import type { MaestroFlatSelector } from '../runtime-target-policy.ts';
 import type { MaestroSelector } from '../program-ir.ts';
 import { makeSnapshot } from './runtime-target-fixtures.ts';
+
+const matches = (
+  node: Parameters<typeof matchesMaestroTypedSelector>[0],
+  selector: MaestroFlatSelector,
+) => matchesMaestroTypedSelector(node, compileMaestroSelector(selector));
 
 test('typed Maestro text selectors match visible text and state without expression strings', () => {
   const node = makeSnapshot([
@@ -14,10 +20,8 @@ test('typed Maestro text selectors match visible text and state without expressi
     },
   ]).nodes[0]!;
 
-  expect(
-    matchesMaestroTypedSelector(node, { text: '^Subtotal.*', enabled: true, selected: true }),
-  ).toBe(true);
-  expect(matchesMaestroTypedSelector(node, { text: 'Subtotal', selected: false })).toBe(false);
+  expect(matches(node, { text: '^Subtotal.*', enabled: true, selected: true })).toBe(true);
+  expect(matches(node, { text: 'Subtotal', selected: false })).toBe(false);
 });
 
 test('typed Maestro id and text selectors keep their primary field semantics', () => {
@@ -30,9 +34,9 @@ test('typed Maestro id and text selectors keep their primary field semantics', (
     },
   ]).nodes[0]!;
 
-  expect(matchesMaestroTypedSelector(node, { id: 'checkout-submit' })).toBe(true);
-  expect(matchesMaestroTypedSelector(node, { text: 'Submit' })).toBe(false);
-  expect(matchesMaestroTypedSelector(node, { text: '^Submit.*' })).toBe(true);
+  expect(matches(node, { id: 'checkout-submit' })).toBe(true);
+  expect(matches(node, { text: 'Submit' })).toBe(false);
+  expect(matches(node, { text: '^Submit.*' })).toBe(true);
 });
 
 test('intersects every field in a compound Maestro selector', () => {
@@ -47,15 +51,13 @@ test('intersects every field in a compound Maestro selector', () => {
   ]).nodes[0]!;
 
   expect(
-    matchesMaestroTypedSelector(node, {
+    matches(node, {
       id: 'checkout-submit',
       text: 'Submit order',
       enabled: true,
     }),
   ).toBe(true);
-  expect(matchesMaestroTypedSelector(node, { id: 'checkout-submit', text: 'Cancel order' })).toBe(
-    false,
-  );
+  expect(matches(node, { id: 'checkout-submit', text: 'Cancel order' })).toBe(false);
 });
 
 test('treats selector values as full Maestro regex without punctuation inference', () => {
@@ -67,9 +69,9 @@ test('treats selector values as full Maestro regex without punctuation inference
     },
   ]).nodes[0]!;
 
-  expect(matchesMaestroTypedSelector(node, { text: 'item \\d{2} \\[ready' })).toBe(true);
-  expect(matchesMaestroTypedSelector(node, { text: 'Item 2' })).toBe(false);
-  expect(matchesMaestroTypedSelector(node, { text: 'Item 22 [ready' })).toBe(true);
+  expect(matches(node, { text: 'item \\d{2} \\[ready' })).toBe(true);
+  expect(matches(node, { text: 'Item 2' })).toBe(false);
+  expect(matches(node, { text: 'Item 22 [ready' })).toBe(true);
 });
 
 test('the node-only matcher rejects full selectors at the type boundary', () => {
@@ -78,7 +80,7 @@ test('the node-only matcher rejects full selectors at the type boundary', () => 
 
   void (() => {
     // @ts-expect-error Recursive selectors require snapshot-aware resolution.
-    matchesMaestroTypedSelector(node, recursiveSelector);
+    compileMaestroSelector(recursiveSelector);
   });
   expect(node.label).toBe('Save');
 });

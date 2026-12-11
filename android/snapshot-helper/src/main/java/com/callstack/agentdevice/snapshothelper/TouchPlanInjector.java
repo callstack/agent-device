@@ -3,12 +3,16 @@ package com.callstack.agentdevice.snapshothelper;
 import android.app.UiAutomation;
 import android.os.SystemClock;
 import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 
 /** Injects a validated touch plan through UiAutomation with real-time sample pacing. */
 final class TouchPlanInjector {
+  private static final long DOUBLE_TAP_GAP_MS = 75;
+
   private TouchPlanInjector() {}
 
   static int inject(UiAutomation automation, TouchPlan plan) {
+    if (TouchPlan.DOUBLE_TAP.equals(plan.kind)) return injectDoubleTap(automation, plan);
     long downTime = SystemClock.uptimeMillis();
     long eventTime = downTime;
     PointerState active = pointerStateAt(plan, 0).firstN(1);
@@ -28,6 +32,36 @@ final class TouchPlanInjector {
       return count;
     } catch (RuntimeException error) {
       if (count > 0) injectCancel(automation, downTime, SystemClock.uptimeMillis(), active);
+      throw error;
+    }
+  }
+
+  private static int injectDoubleTap(UiAutomation automation, TouchPlan plan) {
+    PointerState pointer = pointerStateAt(plan, 0);
+    long firstUp = injectTap(automation, pointer, SystemClock.uptimeMillis(), plan.durationMs, false);
+    // SystemClock.sleep ignores an interrupt and restores the flag, so a canceled request still
+    // lifts the second contact instead of leaving a lone tap behind.
+    sleepUntil(firstUp + DOUBLE_TAP_GAP_MS);
+    long secondDown = SystemClock.uptimeMillis();
+    if (secondDown - firstUp > ViewConfiguration.getDoubleTapTimeout()) {
+      throw new IllegalStateException("The Android double tap window elapsed after the first tap");
+    }
+    injectTap(automation, pointer, secondDown, plan.durationMs, true);
+    return 4;
+  }
+
+  private static long injectTap(
+      UiAutomation automation, PointerState pointer, long downTime, int durationMs,
+      boolean waitForDispatch) {
+    injectEvent(automation, motionEvent(downTime, downTime, MotionEvent.ACTION_DOWN, pointer), false);
+    try {
+      sleepUntil(downTime + durationMs);
+      long upTime = SystemClock.uptimeMillis();
+      injectEvent(automation, motionEvent(downTime, upTime, MotionEvent.ACTION_UP, pointer),
+          waitForDispatch);
+      return upTime;
+    } catch (RuntimeException error) {
+      injectCancel(automation, downTime, SystemClock.uptimeMillis(), pointer);
       throw error;
     }
   }

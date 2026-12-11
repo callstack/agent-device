@@ -33,18 +33,19 @@ private struct RecordedSurfaceDispatch {
 
 #if targetEnvironment(simulator)
 /// Stands in for a prepared `RunnerSimulatorTouch`: records its tap as the probe's dispatch.
-@MainActor
-private final class LitPanelSimulatorTouch: NSObject {
+private final class LitPanelSimulatorTouch: RunnerSimulatorTouchDouble {
   let window: AnyObject?
 
   init(window: AnyObject?) {
     self.window = window
   }
 
-  @objc(dispatchTapAtPoint:screenSize:touchDown:)
-  func dispatchTap(at point: CGPoint, screenSize: CGSize, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
+  override func tap(at point: CGPoint, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
     touchDown.pointee = true
-    LitPanelBookingProbe.record(window: window, orientation: nil, start: point)
+    // The runner dispatches taps on the main thread.
+    MainActor.assumeIsolated {
+      LitPanelBookingProbe.record(window: window, orientation: nil, start: point)
+    }
     return nil
   }
 }
@@ -573,7 +574,7 @@ extension RunnerTests {
       let failureCountBefore = currentXCTestFailureCount()
 
       XCTAssertThrowsError(try resolvedTouchVisualizationFrame(app: app, x: 20, y: 30)) {
-        XCTAssertTrue($0 is RunnerCoordinateRefusal, "\($0)")
+        XCTAssertEqual(($0 as? RunnerUnsupportedOperationRefusal)?.kind, .coordinate, "\($0)")
       }
 
       XCTAssertFalse(didRecordXCTestFailure(since: failureCountBefore))

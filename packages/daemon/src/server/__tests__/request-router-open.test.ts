@@ -146,11 +146,14 @@ test('open returns and creates the session state directory', async () => {
     expect(response.data?.runnerLogPath).toEqual(
       path.join(String(response.data?.sessionStateDir), 'runner.log'),
     );
-    expect(response.data?.requestLogPath).toEqual(
-      path.join(String(response.data?.sessionStateDir), 'requests', 'req-open-state.ndjson'),
+    expect(path.dirname(String(response.data?.requestLogPath))).toEqual(
+      path.join(String(response.data?.sessionStateDir), 'request-records'),
+    );
+    expect(path.basename(String(response.data?.requestLogPath))).toMatch(
+      /^[a-f0-9]{32}-unleased\.ndjson$/,
     );
     expect(response.data?.eventLogPath).toEqual(
-      path.join(String(response.data?.sessionStateDir), 'events.ndjson'),
+      sessionStore.resolveEventLogPath(sessionStore.lookup('session-a')!),
     );
     expect(fs.existsSync(String(response.data?.sessionStateDir))).toBe(true);
     // `open` records the request through `recordEvent`, which queues the event-log
@@ -158,7 +161,7 @@ test('open returns and creates the session state directory', async () => {
     // file exists. Every reader of that log awaits this flush first (see
     // session-store.test.ts); asserting existence without it races the append and
     // only passes when module loading happened to drain the queue in time.
-    await sessionStore.flushEvents('session-a');
+    await sessionStore.flushEvents(sessionStore.lookup('session-a')!);
     expect(fs.existsSync(String(response.data?.eventLogPath))).toBe(true);
   }
   expect(inspectDeviceClaims({ udid: device.id }, process.env)[0]?.claim?.stateDir).toBe(
@@ -226,7 +229,7 @@ test('fresh macOS replay locks only the app device it opens first, so other apps
       meta: { cwd: root },
     },
     sessionName: 'fresh-macos-replay',
-    sessionStore: makeSessionStore('agent-device-router-replay-macos-lock-'),
+    env: makeSessionStore('agent-device-router-replay-macos-lock-').host.env,
   });
 
   // A replay holds these for its whole run; holding the host too would hold every other app's
@@ -263,7 +266,7 @@ test('fresh replay reserves its authored app simulator before any replay step', 
       meta: { cwd: root },
     }),
     sessionName: 'fresh-replay',
-    sessionStore,
+    env: sessionStore.host.env,
   });
 
   expect(keys).toEqual(['session:fresh-replay', 'device:SIM-WITH-APP']);
@@ -294,7 +297,7 @@ test('a fresh open of an app device locks its host too, so opens on one Mac run 
         flags: { platform: 'macos', ...(surface ? { surface } : {}) },
       },
       sessionName: 'fresh-app',
-      sessionStore,
+      env: sessionStore.host.env,
     });
 
   expect((await plan(['com.example.one'])).keys).toEqual([
@@ -327,7 +330,7 @@ test('fresh replay leaves a first deep-link open unbound when a later app target
       meta: { cwd: root },
     },
     sessionName: 'fresh-replay-deep-link',
-    sessionStore,
+    env: sessionStore.host.env,
   });
 
   expect(keys).toEqual(['session:fresh-replay-deep-link']);
@@ -355,7 +358,7 @@ test('fresh replay preserves an authored Android platform before advisory lockin
       meta: { cwd: root },
     },
     sessionName: 'fresh-replay-android',
-    sessionStore,
+    env: sessionStore.host.env,
   });
 
   expect(keys).toEqual(['session:fresh-replay-android', 'device:ANDROID-EMULATOR']);
@@ -436,11 +439,10 @@ test('open stores admitted lease metadata on the session', async () => {
     leaseId: lease.leaseId,
     tenantId: 'tenant-a',
     runId: 'run-1',
-    leaseBackend: 'ios-simulator',
+    backend: 'ios-simulator',
     leaseProvider: 'proxy',
     clientId: 'client-a',
     deviceKey: 'ios:SIM-LEASED',
-    expiresAt: 61_000,
   });
 });
 
@@ -486,7 +488,7 @@ test.each([
       leaseId: lease.leaseId,
       tenantId: lease.tenantId,
       runId: lease.runId,
-      leaseBackend: lease.backend,
+      backend: lease.backend,
       clientId: 'client-a',
     },
   });
@@ -497,7 +499,7 @@ test.each([
     session: 'default',
     command: 'close',
     positionals: [],
-    meta: { requestId: 'req-close-lease' },
+    meta: { requestId: 'req-close-lease', leaseId: lease.leaseId },
   });
 
   expect(response.ok).toBe(true);
@@ -526,7 +528,7 @@ test.each([
       leaseId: lease.leaseId,
       tenantId: lease.tenantId,
       runId: lease.runId,
-      leaseBackend: lease.backend,
+      backend: lease.backend,
       clientId: 'client-a',
     },
   });
@@ -537,7 +539,7 @@ test.each([
     session: 'default',
     command: 'close',
     positionals,
-    meta: { requestId: 'req-close-retain-lease' },
+    meta: { requestId: 'req-close-retain-lease', leaseId: lease.leaseId },
   });
 
   expect(response.ok).toBe(true);
@@ -570,7 +572,7 @@ test('close rejects a different client before cleanup', async () => {
       leaseId: lease.leaseId,
       tenantId: lease.tenantId,
       runId: lease.runId,
-      leaseBackend: lease.backend,
+      backend: lease.backend,
       clientId: 'client-a',
     },
   });
@@ -897,7 +899,7 @@ test('web sessions open side by side on one host, each holding a device of its o
         openRequest('web-a', { platform: 'web' }, 'req-plan-web-a', {}, ['about:blank']),
       ),
       sessionName: 'web-a',
-      sessionStore,
+      env: sessionStore.host.env,
     });
     expect(keys).toEqual(['session:web-a', `device:${WEB_DESKTOP_DEVICE.id}:session:p_web-a`]);
 

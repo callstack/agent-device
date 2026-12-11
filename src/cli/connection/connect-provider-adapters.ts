@@ -1,33 +1,33 @@
+import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
 import type { CliFlags } from '@agent-device/contracts/command';
-import { requireResolvedProfilePlatform } from '@agent-device/contracts/provider-profile-fields';
-import type { ProviderConnectionVerification } from '@agent-device/contracts/remote';
-import { verifyLimrunConnection } from '@agent-device/provider-limrun';
-import { readVersion } from '@agent-device/host-kit/version';
-import { leaseBackendForPlatform } from '@agent-device/kernel/contracts';
+import type {
+  ProviderConnectionResource,
+  ProviderConnectionVerification,
+} from '@agent-device/contracts/remote';
+import { canonicalLeaseProvider, leaseBackendForPlatform } from '@agent-device/kernel/contracts';
 import { AppError } from '@agent-device/kernel/errors';
 import { resolveRemoteConfigProfile } from '@agent-device/remote/remote-config';
-import { type EnvMap } from '@agent-device/kernel/source-value';
+import { type EnvMap, type HostEnvironment } from '@agent-device/kernel/source-value';
 
-import { resolveCloudConnectProfile } from './cloud-profile.ts';
-import { resolveLimrunConnectProfile } from './limrun-profile.ts';
-import { readLimrunCredentials } from '../../provider-limrun-credentials.ts';
 import { resolveProxyConnectProfile } from './proxy-profile.ts';
 import { profileToCliFlags } from '../remote-config-flags.ts';
 import {
+  admitProviderForRoute,
   isConnectProviderName,
-  primeProviderConnection,
+  providerRouteForConnection,
   type ConnectProvider,
 } from './provider-policy.ts';
-import { BUILTIN_PROVIDER_IDS } from '../../builtin-provider-ids.ts';
-import { bundledCloudWebDriverConnection } from '../../provider-webdriver.ts';
 import { withPluginConnection } from '@agent-device/plugins/load';
 import type { PluginConnectionCallbacks } from '@agent-device/plugins/connection';
 import { readMetroProfileFields } from './profile-fields.ts';
-import { buildConnectClientId } from './client-id.ts';
-import { persistAndResolveGeneratedProfile } from './generated-config.ts';
+import { buildConnectClientId, buildSessionClientId } from './client-id.ts';
+import { persistAndResolveGeneratedProfile, requireConnectionTarget } from './generated-config.ts';
+import { inspectHostedAttachment } from './cloud-plugin-attachment.ts';
+import { attachmentInput, type PluginCloudAttachment } from './cloud-attachment-schema.ts';
+import type { CreatedCloudSession } from './cloud-session-api.ts';
 
 type ConnectProfile = { flags: CliFlags; remoteConfigPath: string };
-type ResolvedConnectProfile = ConnectProfile & { provider?: ConnectProvider };
+export type ResolvedConnectProfile = ConnectProfile & { provider?: ConnectProvider };
 
 export type ConfiguredConnectionVerification = {
   service: string;
@@ -36,7 +36,7 @@ export type ConfiguredConnectionVerification = {
   provider?: never;
   project?: never;
   device?: never;
-  app?: never;
+  app?: ProviderConnectionResource;
 };
 
 export type ConnectVerification = ProviderConnectionVerification | ConfiguredConnectionVerification;
@@ -53,18 +53,12 @@ type ConnectProviderAdapter = {
   verify(context: Pick<AdapterContext, 'flags' | 'env'>): Promise<ConnectVerification>;
 };
 
-/** Providers whose profile the CLI composes itself; every other provider supplies connection callbacks. */
-const CONNECT_PROVIDER_ADAPTERS: Readonly<
-  Record<'cloud' | 'proxy' | 'limrun', ConnectProviderAdapter>
-> = {
-  cloud: {
-    resolve: resolveCloudConnectProfile,
-    verify: async () => ({
-      service: 'the configured cloud service',
-      status: 'verified',
-      verificationMessage: 'Credentials and connection profile verified.',
-    }),
-  },
+/**
+ * The profiles the CLI composes itself: the routing identities answer with a saved connection's
+ * settings, not a provider's callbacks. Every provider is an installed plugin and answers `resolve`
+ * and `verify` through its connection callbacks.
+ */
+const CONNECT_PROVIDER_ADAPTERS: Readonly<Record<'proxy', ConnectProviderAdapter>> = {
   proxy: {
     resolve: resolveProxyConnectProfile,
     verify: async () => ({
@@ -74,10 +68,6 @@ const CONNECT_PROVIDER_ADAPTERS: Readonly<
         'Proxy configuration saved. Access is checked by the first remote command.',
     }),
   },
-  limrun: {
-    resolve: resolveLimrunConnectProfile,
-    verify: verifyLimrun,
-  },
 };
 
 function builtinConnectAdapter(provider: string): ConnectProviderAdapter | undefined {
@@ -86,16 +76,115 @@ function builtinConnectAdapter(provider: string): ConnectProviderAdapter | undef
     : undefined;
 }
 
-/** Runs a provider's connection callbacks: a bundled provider in-process, otherwise its installed plugin. */
-async function withProviderConnection<T>(
+/** The connection callbacks one `connect` call runs: an installed plugin's, through the registry. */
+async function providerConnection(
   provider: string,
-  env: EnvMap,
-  run: (connection: PluginConnectionCallbacks) => Promise<T>,
-): Promise<T> {
-  const bundled = bundledCloudWebDriverConnection(provider, env);
-  return bundled
-    ? await run(bundled)
-    : await withPluginConnection(provider, BUILTIN_PROVIDER_IDS, env, run);
+  host: HostEnvironment,
+): Promise<PluginConnectionCallbacks> {
+  return await withPluginConnection(provider, [], host.env, async (connection) => connection);
+}
+
+export function selectCloudSessionPath(
+  rawProvider: ConnectProvider | undefined,
+  flags: CliFlags,
+): boolean {
+  const provider = canonicalLeaseProvider(rawProvider);
+  const cloud =
+    provider === 'cloud' ||
+    (!provider &&
+      !flags.remoteConfig &&
+      !shouldUseProxyConnectShortcut(flags) &&
+      !flags.daemonBaseUrl);
+  if (
+    !cloud &&
+    (flags.vendor !== undefined ||
+      flags.maxMinutes !== undefined ||
+      flags.maxUsd !== undefined ||
+      flags.appUrl !== undefined ||
+      flags.needs !== undefined ||
+      flags.showViewer)
+  ) {
+    throw new AppError(
+      'INVALID_ARGS',
+      '--vendor, --max-minutes, --max-usd, --app-url, --needs and --show-viewer require connect cloud.',
+    );
+  }
+  return cloud;
+}
+
+export async function resolveCloudSessionProfile(
+  context: AdapterContext,
+  session: CreatedCloudSession,
+): Promise<ResolvedConnectProfile> {
+  const { binding, attachment } = session;
+  const clientId = buildConnectClientId(['cloud', binding.baseUrl, binding.id]);
+  const flags = {
+    ...context.flags,
+    daemonBaseUrl: undefined,
+    daemonAuthToken: undefined,
+    daemonServerMode: undefined,
+    leaseId: undefined,
+    leaseBackend: undefined,
+    tenant: 'cloud',
+    runId: `cloud-${clientId}`,
+  };
+  const profile =
+    attachment.kind === 'agent-device-daemon'
+      ? {
+          runId: flags.runId,
+          platform: flags.platform,
+          target: attachment.target ?? 'mobile',
+        }
+      : await resolveHostedPluginProfile({ ...context, flags }, session, attachment);
+  // The attachment decides the target: `--target` only confirms it.
+  requireConnectionTarget(context.flags, profile.target);
+  return {
+    ...persistAndResolveGeneratedProfile({
+      ...context,
+      flags: { ...flags, target: profile.target },
+      provider: 'cloud',
+      profile: {
+        ...profile,
+        tenant: flags.tenant,
+        session: flags.session,
+        clientId,
+        // A proxy front leases its device like `connect proxy`: the same lease flow and refusals.
+        ...(attachment.kind === 'agent-device-daemon' && attachment.leasing === 'proxy-front'
+          ? { leaseProvider: 'proxy' }
+          : {}),
+      },
+    }),
+    provider: 'cloud',
+  };
+}
+
+/**
+ * The local-daemon profile of a plugin attachment. Core builds it from the validated booking and
+ * the plugin's provider id; the plugin supplies only the target it reads from its own data.
+ */
+async function resolveHostedPluginProfile(
+  context: AdapterContext,
+  session: CreatedCloudSession,
+  attachment: PluginCloudAttachment,
+) {
+  const platform = context.flags.platform;
+  const input =
+    platform === 'ios' || platform === 'android'
+      ? attachmentInput(attachment, { ...session.binding, platform })
+      : undefined;
+  if (!input || (platform !== 'ios' && platform !== 'android')) {
+    throw new AppError('COMMAND_FAILED', 'Cloud session API returned an invalid session.');
+  }
+  const { provider, target } = await inspectHostedAttachment(attachment.plugin, input, context.env);
+  return {
+    daemonTransport: 'auto' as const,
+    sessionIsolation: 'tenant' as const,
+    runId: context.flags.runId,
+    leaseBackend: leaseBackendForPlatform(platform),
+    leaseProvider: provider,
+    platform,
+    target,
+  };
 }
 
 export async function resolveConnectProviderProfile(options: {
@@ -112,35 +201,68 @@ export async function resolveConnectProviderProfile(options: {
       cwd,
       env,
     });
+    requireConnectionTarget(options.flags, resolved.profile.target);
     const leaseProvider = resolved.profile.leaseProvider;
-    await primeProviderConnection(leaseProvider, env);
-    return {
-      flags: {
-        ...profileToCliFlags(resolved.profile),
-        ...options.flags,
-        remoteConfig: resolved.resolvedPath,
-      },
-      remoteConfigPath: resolved.resolvedPath,
-      ...(isConnectProviderName(leaseProvider, env) ? { provider: leaseProvider } : {}),
+    const flags = {
+      ...profileToCliFlags(resolved.profile),
+      ...options.flags,
+      remoteConfig: resolved.resolvedPath,
     };
+    const route = providerRouteForConnection({ daemonBaseUrl: flags.daemonBaseUrl, env });
+    if (leaseProvider === 'cloud' && route === 'drives-connection') {
+      throw new AppError(
+        'INVALID_ARGS',
+        'Use connect cloud --platform ios or android to allocate a hosted session.',
+      );
+    }
+    await admitProviderForRoute(leaseProvider, route, env);
+    const provider =
+      isConnectProviderName(leaseProvider, env) &&
+      (route === 'drives-connection' || builtinConnectAdapter(leaseProvider))
+        ? leaseProvider
+        : undefined;
+    return { flags, remoteConfigPath: resolved.resolvedPath, provider };
   }
+  const context = { flags: options.flags, stateDir: options.stateDir, cwd, env };
   const provider =
-    options.provider ?? (shouldUseProxyConnectShortcut(options.flags) ? 'proxy' : 'cloud');
-  const context = {
-    flags: options.flags,
-    stateDir: options.stateDir,
-    cwd,
-    env,
-  };
+    options.provider ?? (shouldUseProxyConnectShortcut(options.flags) ? 'proxy' : undefined);
+  if (!provider && options.flags.daemonBaseUrl)
+    return resolveConfiguredDaemon(context, options.flags.daemonBaseUrl);
+  if (!provider)
+    throw new AppError('INVALID_ARGS', 'Use connect cloud or supply a daemon endpoint.');
   const adapter = builtinConnectAdapter(provider);
   const profile = adapter
     ? await adapter.resolve(context)
-    : await withProviderConnection(
+    : await resolveProviderConnectionProfile(
         provider,
-        env,
-        async (connection) => await resolveProviderConnectionProfile(provider, connection, context),
+        await providerConnection(provider, { env, cwd }),
+        context,
       );
   return { ...profile, provider };
+}
+
+function resolveConfiguredDaemon(context: AdapterContext, daemonBaseUrl: string): ConnectProfile {
+  const { flags } = context;
+  const clientId = buildSessionClientId(context, [context.stateDir, daemonBaseUrl, flags.session]);
+  return persistAndResolveGeneratedProfile({
+    ...context,
+    provider: 'daemon',
+    profile: {
+      daemonBaseUrl,
+      daemonTransport: flags.daemonTransport ?? 'http',
+      daemonServerMode: flags.daemonServerMode,
+      tenant: flags.tenant ?? 'daemon',
+      runId: flags.runId ?? `daemon-${clientId}`,
+      leaseId: flags.leaseId,
+      leaseBackend: flags.leaseBackend,
+      sessionIsolation: flags.sessionIsolation,
+      platform: flags.platform,
+      target: flags.target,
+      session: flags.session,
+      clientId,
+      ...readMetroProfileFields(flags),
+    },
+  });
 }
 
 /**
@@ -152,17 +274,23 @@ async function resolveProviderConnectionProfile(
   connection: PluginConnectionCallbacks,
   context: AdapterContext,
 ): Promise<ConnectProfile> {
-  const resolved = await connection.resolve(context);
+  const { flags, stateDir } = context;
+  const previous =
+    flags.force || flags.session === undefined
+      ? null
+      : readRemoteConnectionState({ stateDir, session: flags.session });
+  const resolved = await connection.resolve({
+    ...context,
+    previousRunId: previous?.leaseProvider === provider ? previous.runId : undefined,
+  });
   if (resolved.profile.leaseProvider !== provider)
     throw new AppError(
       'INVALID_ARGS',
       `Provider connection profile must select its declared provider: ${provider}`,
     );
   const clientId = buildConnectClientId(
-    provider,
-    context.stateDir,
-    context.flags.session,
-    resolved.profile.device,
+    [provider, stateDir, flags.session, resolved.profile.device],
+    previous?.clientId,
   );
   return persistAndResolveGeneratedProfile({
     ...context,
@@ -173,7 +301,7 @@ async function resolveProviderConnectionProfile(
       sessionIsolation: context.flags.sessionIsolation ?? 'tenant',
       runId: context.flags.runId ?? `${provider}-${clientId}`,
       clientId,
-      target: context.flags.target ?? 'mobile',
+      target: 'mobile',
       session: context.flags.session,
       stateDir: context.stateDir,
       leaseBackend:
@@ -186,7 +314,7 @@ async function resolveProviderConnectionProfile(
 
 export async function verifyResolvedConnectProvider(
   resolved: ResolvedConnectProfile,
-  env: EnvMap,
+  host: HostEnvironment,
 ): Promise<ConnectVerification> {
   if (!resolved.provider) {
     return {
@@ -198,26 +326,13 @@ export async function verifyResolvedConnectProvider(
   }
   const context = {
     flags: resolved.flags,
-    env,
+    env: host.env,
+    cwd: host.cwd,
   };
   const adapter = builtinConnectAdapter(resolved.provider);
-  return adapter
-    ? await adapter.verify(context)
-    : await withProviderConnection(
-        resolved.provider,
-        context.env,
-        async (connection) => await connection.verify(context),
-      );
-}
-
-async function verifyLimrun(
-  context: Pick<AdapterContext, 'flags' | 'env'>,
-): Promise<ConnectVerification> {
-  return await verifyLimrunConnection({
-    ...readLimrunCredentials(context.env),
-    clientVersion: readVersion(),
-    platform: requireResolvedProfilePlatform(context.flags.platform, 'Limrun'),
-  });
+  if (adapter) return await adapter.verify(context);
+  const connection = await providerConnection(resolved.provider, host);
+  return await connection.verify(context);
 }
 
 function shouldUseProxyConnectShortcut(flags: CliFlags): boolean {

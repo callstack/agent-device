@@ -190,13 +190,14 @@ function parseAndroidImeHelperManifest(value: unknown): AndroidImeHelperManifest
   };
 }
 
-const installedImeHelpers = new Set<string>();
+const installedImeHelpers = new Map<string, string>();
 
 export async function ensureAndroidImeHelper(options: {
   adb: AndroidAdbExecutor;
   adbProvider: AndroidAdbProvider;
   artifact: AndroidImeHelperArtifact;
   deviceKey: string;
+  beforeInstall?: () => Promise<void>;
 }): Promise<AndroidHelperInstallDecision> {
   const decision = await requireAndroidAdbHost().ensureHelperInstalled(
     {

@@ -410,15 +410,17 @@ export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     recorded: true,
   },
   {
-    key: 'foreground',
-    names: ['--foreground'],
+    key: 'snapshot',
+    names: ['--no-snapshot'],
     type: 'boolean',
-    usageLabel: '--foreground',
+    setValue: false,
+    usageLabel: '--no-snapshot',
     usageDescription:
-      'open: keep normal app/device selection and return an initial snapshot of the first screen (a local iOS simulator waits up to 10s for it); without an app, resolve the sole running app on the sole booted iOS simulator; on HarmonyOS with an app target, fail when the launched app does not hold the foreground within 5s',
+      'open: skip the interactive snapshot that an open with an app, URL, surface, or relaunch returns',
     inputDescription:
-      'Include an initial interactive snapshot in a fresh open response. With no app argument, discover the sole running app on the sole booted iOS simulator; ambiguous environments fail closed. On HarmonyOS with an app target, the open fails with details.reason open-not-foreground when the app never holds the foreground within 5s, or open-foreground-probe-unreadable when no read succeeds in that budget.',
+      'Set false to skip the interactive snapshot that an open with an app, URL, surface, or relaunch returns. Use it when the caller discards the tree.',
     projectConfig: false,
+    // Replay adds the opt-out itself; a recorded step never carries it.
     recorded: false,
   },
   {

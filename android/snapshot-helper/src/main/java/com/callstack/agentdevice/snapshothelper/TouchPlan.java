@@ -8,6 +8,8 @@ import org.json.JSONObject;
 /** Validated planned-touch payload: one, two, or (for a tap) up to five pointer trajectories. */
 final class TouchPlan {
   static final String PAYLOAD_PROTOCOL = "android-touch-plan-v1";
+  static final String DOUBLE_TAP = "doubleTap";
+  private static final int DOUBLE_TAP_CONTACT_MS = 40;
   /** Mirrors GESTURE_MAX_CONTACTS in packages/contracts/src/gesture-plan-types.ts. */
   static final int MAX_CONTACTS = 5;
   private static final int MIN_DURATION_MS = 0;
@@ -35,6 +37,18 @@ final class TouchPlan {
       throw new IllegalArgumentException("Unsupported protocol: " + protocol);
     }
     String kind = payload.getString("kind");
+    if (DOUBLE_TAP.equals(kind)) {
+      double x = payload.getDouble("x");
+      double y = payload.getDouble("y");
+      if (!finite(x) || !finite(y) || x < 0 || y < 0 || x > Float.MAX_VALUE || y > Float.MAX_VALUE) {
+        throw new IllegalArgumentException("Invalid double tap coordinates");
+      }
+      PointerPath pointer = new PointerPath(new PointerSample[] {
+        new PointerSample(0, (float) x, (float) y),
+        new PointerSample(DOUBLE_TAP_CONTACT_MS, (float) x, (float) y),
+      });
+      return new TouchPlan(kind, DOUBLE_TAP_CONTACT_MS, new PointerPath[] {pointer});
+    }
     if (!"swipe".equals(kind) && !"transform".equals(kind) && !"tap".equals(kind)) {
       throw new IllegalArgumentException("Unsupported kind: " + kind);
     }

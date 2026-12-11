@@ -1,5 +1,9 @@
-import type { DeviceLease } from '@agent-device/contracts/device';
-import { LEASE_REASONS, normalizeLeaseId } from '@agent-device/contracts/lease-scope';
+import type { DeviceLease, ProviderLeaseRelease } from '@agent-device/contracts/device';
+import {
+  LEASE_REASONS,
+  leaseProviderRequiringRuntime,
+  normalizeLeaseId,
+} from '@agent-device/contracts/lease-scope';
 import type { HumanControlHold, HumanControlHoldScope } from '@agent-device/contracts/client';
 import type { LeaseBackend } from '@agent-device/kernel/contracts';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
@@ -9,6 +13,7 @@ import {
 } from './provider-session-ownership.ts';
 import {
   type AdmissionRequest,
+  type ReleaseUnknownReason,
   type AllocateLeaseRequest,
   type HeartbeatLeaseRequest,
   type ReleaseLeaseRequest,
@@ -16,6 +21,7 @@ import {
   type NormalizedAllocateLeaseRequest,
   createLeaseTtlResolver,
   normalizeAllocateLeaseRequest,
+  normalizeCallerChosenLeaseId,
   createDeviceLease,
   deviceLeaseBusyError,
   DEVICE_LEASE_REASONS,
@@ -44,19 +50,57 @@ import {
 } from './human-control-contract.ts';
 
 const LEASE_REGISTRY_REASONS = {
-  // The requested lease id already names a lease that this daemon issued.
-  idInUse: { reason: 'LEASE_ID_IN_USE' },
   // Every iOS simulator lease slot is taken; retry after another lease is released.
   capacityExceeded: { reason: 'LEASE_CAPACITY_EXCEEDED' },
 } as const satisfies ReasonTable<'leases'>;
 
+type LeaseEnd = {
+  lease: DeviceLease;
+  sessionsSettled: boolean;
+  providerRelease: 'pending' | 'retiring' | 'confirmed';
+  claimReleaseUnknown?: true;
+  providerReleaseUnknown?: ReleaseUnknownReason;
+  providerEnded?: true;
+  requestRelease?: 'release' | 'close';
+  releaseAttempt?: Promise<ProviderLeaseRelease>;
+};
+
+function releaseReason(end: LeaseEnd): ReleaseUnknownReason | undefined {
+  if (end.claimReleaseUnknown) return 'device-claim-release-unconfirmed';
+  if (end.providerRelease === 'pending')
+    return end.providerReleaseUnknown ?? 'provider-release-unconfirmed';
+  return undefined;
+}
+
+function leaseEndBusyError(end: LeaseEnd, lease?: DeviceLease): AppError {
+  const reason = releaseReason(end);
+  return reason
+    ? deviceLeaseBusyError(lease, reason)
+    : deviceLeaseBusyError(
+        lease,
+        undefined,
+        end.providerRelease === 'retiring'
+          ? DEVICE_LEASE_REASONS.rentalRetirementPending.reason
+          : DEVICE_LEASE_REASONS.sessionCleanupPending.reason,
+      );
+}
+
 type OwnedHumanControlHold = { hold: HumanControlHold; ownerLeaseId?: string };
+
+function requireActiveLease(lease: DeviceLease | undefined): DeviceLease {
+  if (lease) return lease;
+  throw new AppError('UNAUTHORIZED', 'Lease is not active', {
+    reason: LEASE_REASONS.notFound.reason,
+  });
+}
 
 export class LeaseRegistry {
   private readonly holdsByDevice = new Map<string, Map<string, OwnedHumanControlHold>>();
   private readonly mutations = new DeviceMutationDrain();
   private readonly inFlightWork = new LeaseInFlightWorkRegistry();
   private readonly leases = new Map<string, DeviceLease>();
+  private readonly allocating = new Set<string>();
+  private readonly ending = new Map<string, LeaseEnd>();
   /**
    * Every id this daemon has given a lease. Provider release retries and provider-session ownership
    * stay keyed by a lease id after the lease ends, so a caller-chosen id must never name one again.
@@ -72,9 +116,11 @@ export class LeaseRegistry {
   private readonly now: () => number;
   private readonly onLeaseExpired?: (
     lease: DeviceLease,
-    reason?: 'PROVIDER_INSTANCE_ENDED',
+    reason?: 'PROVIDER_INSTANCE_ENDED' | 'LEASE_RELEASED',
   ) => void;
+  private readonly onProviderReleaseConfirmed: LeaseRegistryOptions['onProviderReleaseConfirmed'];
   private readonly onProviderLeasesChanged?: (leases: readonly DeviceLease[]) => void;
+  private readonly providerRentals: LeaseRegistryOptions['providerRentals'];
   private readonly providerSessionOwnership: ProviderSessionOwnershipRegistry;
 
   constructor(options: LeaseRegistryOptions = {}) {
@@ -85,27 +131,35 @@ export class LeaseRegistry {
     this.now = options.now ?? (() => Date.now());
     this.onLeaseExpired = options.onLeaseExpired;
     this.onProviderLeasesChanged = options.onProviderLeasesChanged;
+    this.onProviderReleaseConfirmed = options.onProviderReleaseConfirmed;
+    this.providerRentals = options.providerRentals;
     this.providerSessionOwnership = new ProviderSessionOwnershipRegistry({
       now: this.now,
       retentionMs: options.providerSessionRetentionMs,
     });
   }
 
-  allocateLease(request: AllocateLeaseRequest): DeviceLease {
+  allocateLease(request: AllocateLeaseRequest, providerAllocating = false): DeviceLease {
     const { chosenLeaseId, normalized, leaseTtlMs } = this.prepareAllocation(request);
     const requestedLease = this.refreshRequestedLease(chosenLeaseId, normalized, leaseTtlMs);
     if (requestedLease) return requestedLease;
+    this.assertNoEndingLease(chosenLeaseId);
     if (chosenLeaseId && this.issuedLeaseIds.has(chosenLeaseId)) {
       throw new AppError('INVALID_ARGS', 'Lease id already names a lease this daemon issued.', {
-        reason: LEASE_REGISTRY_REASONS.idInUse.reason,
+        reason: LEASE_REASONS.idInUse.reason,
+        settled: !this.leases.has(chosenLeaseId),
       });
     }
+    if (chosenLeaseId) this.providerRentals?.assertLeaseIdAvailable(chosenLeaseId);
     this.assertHumanControlAdmission(normalized);
-    const existingLease = this.refreshExistingRunBinding(normalized, leaseTtlMs);
-    if (existingLease) return existingLease;
     this.assertDeviceAvailable(normalized);
+    this.assertNoRunBindingLease(normalized);
     this.enforceCapacity(normalized.backend);
     const lease = createDeviceLease(normalized, leaseTtlMs, this.now(), chosenLeaseId);
+    if (providerAllocating) {
+      this.providerRentals?.reserve(lease);
+      this.allocating.add(lease.leaseId);
+    }
     this.issueLease(lease);
     return { ...lease };
   }
@@ -130,10 +184,12 @@ export class LeaseRegistry {
       this.hostTtlMsByLeaseId.set(id, leaseTtlMs);
       return this.refreshLease(existing, leaseTtlMs);
     }
+    this.assertNoEndingLease(id);
     this.assertHumanControlAdmission(normalized);
     this.assertDeviceAvailable(normalized);
     if (normalized.backend === 'macos-app') this.macOsAppTenantIds.add(normalized.tenantId);
-    if (this.runBindings.has(leaseRunBindingKey(normalized))) {
+    const runBinding = this.runBindings.get(leaseRunBindingKey(normalized));
+    if (runBinding) {
       throw new AppError('DEVICE_IN_USE', 'This tenant run already holds a lease for the device.', {
         reason: DEVICE_LEASE_REASONS.busy.reason,
       });
@@ -162,7 +218,7 @@ export class LeaseRegistry {
     leaseTtlMs: number;
   } {
     const chosenLeaseId =
-      request.leaseId === undefined ? undefined : normalizeRequiredLeaseId(request.leaseId);
+      request.leaseId === undefined ? undefined : normalizeCallerChosenLeaseId(request.leaseId);
     const normalized = normalizeAllocateLeaseRequest(request);
     this.cleanupExpiredLeases();
     return { chosenLeaseId, normalized, leaseTtlMs: this.resolveLeaseTtlMs(normalized.ttlMs) };
@@ -178,8 +234,9 @@ export class LeaseRegistry {
     const scope = { ...request, deviceKey: request.deviceKey ?? lease.deviceKey };
     if (!hasAllocatedScope(lease, scope)) return undefined;
     this.assertHumanControlAdmission(lease);
+    if (request.retainOnClose) lease.retainOnClose = true;
     return this.refreshLease(
-      request.retainOnClose ? { ...lease, retainOnClose: true } : lease,
+      lease,
       request.ttlMs === undefined ? leaseOwnTtlMs(lease) : leaseTtlMs,
     );
   }
@@ -194,35 +251,36 @@ export class LeaseRegistry {
   private reportProviderLeases(changed: DeviceLease): void {
     if (!changed.leaseProvider || !this.onProviderLeasesChanged) return;
     this.onProviderLeasesChanged(
-      [...this.leases.values()]
+      [
+        ...this.leases.values(),
+        ...[...this.ending.values()]
+          .filter((end) => end.providerRelease !== 'confirmed')
+          .map((end) => end.lease),
+      ]
         .filter((lease) => lease.leaseProvider)
         .map((lease) => ({ ...lease })),
     );
   }
 
-  private refreshExistingRunBinding(
-    request: NormalizedAllocateLeaseRequest,
-    leaseTtlMs: number,
-  ): DeviceLease | undefined {
+  /**
+   * An allocation that repeats the labels of a live run binding without that binding's lease id
+   * claims a lease it cannot prove it owns, so it is refused like any other contention. The lease id
+   * is the credential, and labels a caller can guess are not one (#4909). For a device-less live
+   * lease, a label that disagrees stays the scope mismatch the daemon already refused. A repeat of a
+   * device-keyed binding is busy whatever its client id says.
+   */
+  private assertNoRunBindingLease(request: NormalizedAllocateLeaseRequest): void {
     const bindingKey = leaseRunBindingKey(request);
     const existingId = this.runBindings.get(bindingKey);
-    if (!existingId) return undefined;
+    if (!existingId) return;
+    this.assertNoEndingLease(existingId);
     const existingLease = this.leases.get(existingId);
     if (!existingLease) {
       this.runBindings.delete(bindingKey);
-      return undefined;
+      return;
     }
-    if (existingLease.clientId === request.clientId) {
-      return this.refreshLease(
-        request.retainOnClose ? { ...existingLease, retainOnClose: true } : existingLease,
-        leaseTtlMs,
-      );
-    }
-    if (existingLease.deviceKey) {
-      throw deviceLeaseBusyError(existingLease);
-    }
-    assertLeaseScopeMatch(existingLease, request);
-    return this.refreshLease(existingLease, leaseTtlMs);
+    if (!existingLease.deviceKey) assertLeaseScopeMatch(existingLease, request);
+    throw deviceLeaseBusyError(existingLease);
   }
 
   /**
@@ -236,11 +294,15 @@ export class LeaseRegistry {
     const leaseId = normalizeRequiredLeaseId(request.leaseId);
     this.cleanupExpiredLeases();
     const lease = this.getActiveLease(leaseId);
+    return this.refreshLease(lease, this.resolveHeartbeatTtlMs(lease, request));
+  }
+
+  private resolveHeartbeatTtlMs(lease: DeviceLease, request: HeartbeatLeaseRequest): number {
     assertLeaseOwnerScope(lease, request);
     assertLeaseScopeMatch(lease, request);
-    const requestedTtlMs =
-      request.ttlMs === undefined ? leaseOwnTtlMs(lease) : this.resolveLeaseTtlMs(request.ttlMs);
-    return this.refreshLease(lease, requestedTtlMs);
+    return request.ttlMs === undefined
+      ? leaseOwnTtlMs(lease)
+      : this.resolveLeaseTtlMs(request.ttlMs);
   }
 
   /**
@@ -264,63 +326,152 @@ export class LeaseRegistry {
     };
   }
 
-  releaseLease(request: ReleaseLeaseRequest): { released: boolean; lease?: DeviceLease } {
-    const lease = this.getLease(request);
-    if (!lease) {
-      return { released: false };
+  beginLeaseEnd(
+    lease: DeviceLease,
+    options: {
+      sessionsSettled: boolean;
+      providerRelease: LeaseEnd['providerRelease'];
+      requestRelease?: LeaseEnd['requestRelease'];
+      releasedAt?: number;
+    },
+  ): boolean {
+    const { leaseId } = lease;
+    if (this.ending.has(leaseId)) return false;
+    const active = this.leases.get(leaseId);
+    if (active ? active.createdAt !== lease.createdAt : this.issuedLeaseIds.has(leaseId))
+      return false;
+    this.ending.set(leaseId, { ...options, lease: active ?? lease });
+    this.issuedLeaseIds.add(leaseId);
+    if (active) {
+      this.leases.delete(leaseId);
+      this.unbindLease(active, options.releasedAt);
+      this.inFlightWork.forget(leaseId);
+      this.finishProviderAllocation(leaseId);
+      this.reportProviderLeases(active);
     }
-    this.leases.delete(lease.leaseId);
-    this.unbindLease(lease);
-    this.inFlightWork.forget(lease.leaseId);
-    this.reportProviderLeases(lease);
-    return { released: true, lease };
+    return true;
   }
 
-  endProviderLease(request: ReleaseLeaseRequest): void {
-    const lease = this.getLease(request);
-    if (!lease) return;
-    this.leases.delete(lease.leaseId);
-    this.unbindLease(lease);
-    this.inFlightWork.forget(lease.leaseId);
-    this.onLeaseExpired?.(lease, 'PROVIDER_INSTANCE_ENDED');
-    this.reportProviderLeases(lease);
+  providerRentalContext(lease: DeviceLease) {
+    return this.providerRentals?.context(lease);
   }
 
-  /**
-   * Reads a releasable lease without committing its removal. Callers with an
-   * external provider use this to release the remote resource first, so a
-   * transient provider failure leaves the local lease available for retry.
-   */
-  getLease(request: ReleaseLeaseRequest): DeviceLease | undefined {
+  persistProviderRentalInstance(lease: DeviceLease): void {
+    this.providerRentals?.persistPendingInstance(lease);
+  }
+
+  finishProviderAllocation(leaseId: string): void {
+    this.allocating.delete(leaseId);
+  }
+
+  joinProviderRelease(leaseId: string, release: () => Promise<ProviderLeaseRelease>) {
+    const end = this.ending.get(leaseId);
+    if (!end || end.providerRelease !== 'pending')
+      return Promise.resolve<ProviderLeaseRelease>({ release: 'confirmed' });
+    return (end.releaseAttempt ??= Promise.resolve()
+      .then(release)
+      .finally(() => {
+        delete end.releaseAttempt;
+      }));
+  }
+
+  canRetryClose(leaseId: string): boolean {
+    return this.ending.get(leaseId)?.requestRelease === 'close';
+  }
+
+  isLeaseEndPending(leaseId: string): boolean {
+    return this.ending.has(leaseId);
+  }
+
+  pendingRequestedLeaseEnds(): DeviceLease[] {
+    return [...this.ending.values()]
+      .filter((end) => end.requestRelease && end.providerRelease !== 'confirmed')
+      .map(({ lease }) => lease);
+  }
+
+  retryProviderLeaseEnd(lease: DeviceLease): void {
+    this.onLeaseExpired?.(lease, 'LEASE_RELEASED');
+  }
+
+  /** Captures a heartbeat's issuance so its end result can also confirm a lease the sweep took. */
+  pinProviderLeaseEnd(leaseId: string): () => boolean {
+    const lease = this.leases.get(leaseId);
+    return () => {
+      if (!lease) return false;
+      const active = this.leases.get(leaseId) === lease;
+      if (active) this.beginLeaseEnd(lease, { sessionsSettled: false, providerRelease: 'pending' });
+      const end = this.ending.get(leaseId);
+      if (end?.lease === lease) end.providerEnded = true;
+      if (active) this.onLeaseExpired?.(lease, 'PROVIDER_INSTANCE_ENDED');
+      return active;
+    };
+  }
+
+  providerInstanceEnded(leaseId: string): boolean {
+    return this.ending.get(leaseId)?.providerEnded === true;
+  }
+
+  /** Include an authenticated request-initiated end when explicitly retrying release. */
+  getLease(request: ReleaseLeaseRequest, explicit = false): DeviceLease | undefined {
     const leaseId = normalizeRequiredLeaseId(request.leaseId);
     this.cleanupExpiredLeases();
-    const lease = this.leases.get(leaseId);
+    const end = this.ending.get(leaseId);
+    const lease =
+      this.leases.get(leaseId) ?? (explicit && end?.requestRelease ? end.lease : undefined);
     if (!lease) return undefined;
     assertLeaseOwnerScope(lease, request);
     assertLeaseScopeMatch(lease, request);
     return { ...lease };
   }
 
+  /** Only the authenticated host-admin listener may look up leases without tenant scope. */
+  getHostLease(leaseId: string): DeviceLease | undefined {
+    this.cleanupExpiredLeases();
+    const end = this.ending.get(leaseId);
+    return this.leases.get(leaseId) ?? (end?.requestRelease ? end.lease : undefined);
+  }
+
   /** Mirrors close ownership and expiry checks without consuming any lease. */
   inspectLeaseForClose(request: ReleaseLeaseRequest): DeviceLease | undefined {
     const leaseId = normalizeRequiredLeaseId(request.leaseId);
-    const lease = this.leases.get(leaseId);
-    if (!lease || this.wouldConsumeExpiredLease(lease, this.now())) return undefined;
+    const lease =
+      this.leases.get(leaseId) ??
+      (this.canRetryClose(leaseId) ? this.ending.get(leaseId)?.lease : undefined);
+    if (
+      !lease ||
+      (!this.canRetryClose(leaseId) && this.wouldConsumeExpiredLease(lease, this.now()))
+    )
+      return undefined;
     assertLeaseOwnerScope(lease, request);
     assertLeaseScopeMatch(lease, request);
     return { ...lease };
-  }
-
-  /** Refuses a lease the registry does not hold, whatever its scope. */
-  assertLeaseActive(leaseId: string): void {
-    this.cleanupExpiredLeases();
-    this.getActiveLease(normalizeLeaseId(leaseId) ?? leaseId);
   }
 
   assertLeaseAdmission(request: AdmissionRequest): void {
     const scope = normalizeLeaseAdmissionRequest(request);
     this.cleanupExpiredLeases();
     assertLeaseScopeMatch(this.getActiveLease(scope.leaseId), scope);
+  }
+
+  inspectCloseRetryAdmission(request: HeartbeatLeaseRequest): DeviceLease | undefined {
+    const scope = normalizeLeaseAdmissionRequest(request);
+    if (!this.canRetryClose(scope.leaseId)) return undefined;
+    return this.inspectLeaseForClose(request);
+  }
+
+  /** Checks request admission and renewal without sweeping or refreshing any lease. */
+  inspectLeaseAdmission(request: HeartbeatLeaseRequest): DeviceLease {
+    return this.checkLeaseAdmission(request).lease;
+  }
+
+  private checkLeaseAdmission(request: HeartbeatLeaseRequest): {
+    lease: DeviceLease;
+    ttlMs: number;
+  } {
+    const scope = normalizeLeaseAdmissionRequest(request);
+    const lease = requireActiveLease(this.inspectActiveLease(scope.leaseId));
+    assertLeaseScopeMatch(lease, scope);
+    return { lease, ttlMs: this.resolveHeartbeatTtlMs(lease, request) };
   }
 
   /** Whether this daemon ever allocated `tenantId` a `macos-app` lease, released or not. */
@@ -330,9 +481,21 @@ export class LeaseRegistry {
 
   /** Read active backend without sweeping another lease or mutating owner state. */
   inspectLeaseBackend(leaseId: string): LeaseBackend | undefined {
+    return this.inspectActiveLease(leaseId)?.backend;
+  }
+
+  /** Checks the same issuance after a wait without renewing it. */
+  pinActiveLease(leaseId: string): () => boolean {
+    const lease = this.leases.get(leaseId);
+    return () =>
+      this.leases.get(leaseId) === lease && this.inspectActiveLease(leaseId) !== undefined;
+  }
+
+  /** Read an active lease without sweeping another lease or mutating owner state. */
+  inspectActiveLease(leaseId: string): DeviceLease | undefined {
     const id = normalizeLeaseId(leaseId);
     const lease = id ? this.leases.get(id) : undefined;
-    return lease && !this.wouldConsumeExpiredLease(lease, this.now()) ? lease.backend : undefined;
+    return lease && !this.wouldConsumeExpiredLease(lease, this.now()) ? { ...lease } : undefined;
   }
 
   /**
@@ -493,13 +656,31 @@ export class LeaseRegistry {
     if (entry) throw humanControlActiveError(entry.hold);
   }
 
-  async runDeviceMutation<T>(lease: DeviceLease | undefined, task: () => Promise<T>): Promise<T> {
+  async runDeviceMutation<T>(
+    lease: DeviceLease | undefined,
+    task: () => Promise<T>,
+    mode: 'active' | 'close-retry' = 'active',
+  ): Promise<T> {
     if (!lease) return await task();
+    if (mode === 'close-retry') {
+      const end = this.ending.get(lease.leaseId);
+      const closingLease =
+        end?.requestRelease === 'close' && end.lease.createdAt === lease.createdAt
+          ? end.lease
+          : undefined;
+      return await this.runLeaseMutation(requireActiveLease(closingLease), task);
+    }
     this.cleanupExpiredLeases();
-    const activeLease = this.getActiveLease(lease.leaseId);
-    this.assertHumanControlAdmission(activeLease);
-    const key = leaseDeviceBindingKey(activeLease);
-    return key === undefined ? await task() : await this.mutations.run(key, task);
+    return await this.runLeaseMutation(this.getActiveLease(lease.leaseId), task);
+  }
+
+  private async runLeaseMutation<T>(lease: DeviceLease, task: () => Promise<T>): Promise<T> {
+    this.assertHumanControlAdmission(lease);
+    return await this.mutations.run(leaseDeviceBindingKey(lease) ?? lease.leaseId, task);
+  }
+
+  async awaitDeviceMutations(lease: DeviceLease): Promise<void> {
+    await this.mutations.wait(leaseDeviceBindingKey(lease) ?? lease.leaseId);
   }
 
   private requireHumanControlLease(leaseId: string): DeviceLease & { deviceKey: string } {
@@ -623,33 +804,33 @@ export class LeaseRegistry {
     const expired: DeviceLease[] = [];
     for (const lease of this.leases.values()) {
       if (this.isLeaseProtected(lease, now)) continue;
-      this.leases.delete(lease.leaseId);
-      this.unbindLease(lease, lease.expiresAt);
-      const expiredLease = { ...lease };
-      expired.push(expiredLease);
-      this.onLeaseExpired?.(expiredLease);
-      this.reportProviderLeases(expiredLease);
+      this.expireLease(lease);
+      expired.push({ ...lease });
     }
     return expired;
   }
 
-  consumeExpiredLease(leaseId: string, beforeConsume?: () => void): DeviceLease | undefined {
+  consumeExpiredLease(leaseId: string): DeviceLease | undefined {
     const normalizedLeaseId = normalizeLeaseId(leaseId);
-    const lease = normalizedLeaseId ? this.leases.get(normalizedLeaseId) : undefined;
     const now = this.now();
-    if (lease && beforeConsume && this.wouldConsumeExpiredLease(lease, now)) beforeConsume();
     this.expireHumanControlHolds(now);
     if (!normalizedLeaseId) return undefined;
     const currentLease = this.leases.get(normalizedLeaseId);
     if (!currentLease || this.isLeaseProtected(currentLease, now)) {
       return undefined;
     }
-    this.leases.delete(currentLease.leaseId);
-    this.unbindLease(currentLease, currentLease.expiresAt);
-    const expiredLease = { ...currentLease };
-    this.onLeaseExpired?.(expiredLease);
-    this.reportProviderLeases(expiredLease);
-    return expiredLease;
+    this.expireLease(currentLease);
+    return { ...currentLease };
+  }
+
+  private expireLease(lease: DeviceLease): void {
+    this.beginLeaseEnd(lease, {
+      sessionsSettled: !this.onLeaseExpired,
+      providerRelease: leaseProviderRequiringRuntime(lease) ? 'pending' : 'confirmed',
+      releasedAt: lease.expiresAt,
+    });
+    if (this.onLeaseExpired) this.onLeaseExpired(lease);
+    else this.confirmLeaseEnd(lease.leaseId, 'providerReleased');
   }
 
   private cleanupExpiredLeases(): void {
@@ -673,24 +854,16 @@ export class LeaseRegistry {
   }
 
   private getActiveLease(leaseId: string): DeviceLease {
-    const lease = this.leases.get(leaseId);
-    if (lease) return lease;
-    throw new AppError('UNAUTHORIZED', 'Lease is not active', {
-      reason: LEASE_REASONS.notFound.reason,
-    });
+    return requireActiveLease(this.leases.get(leaseId));
   }
 
   /** Every renewal route ends here, so a host-pinned lease never outlives the host's window. */
   private refreshLease(lease: DeviceLease, ttlMs: number, now = this.now()): DeviceLease {
     const hostTtlMs = this.hostTtlMsByLeaseId.get(lease.leaseId);
-    const updated: DeviceLease = {
-      ...lease,
-      heartbeatAt: now,
-      expiresAt: now + (hostTtlMs === undefined ? ttlMs : Math.min(ttlMs, hostTtlMs)),
-    };
-    this.leases.set(updated.leaseId, updated);
-    this.bindLease(updated);
-    return { ...updated };
+    lease.heartbeatAt = now;
+    lease.expiresAt = now + (hostTtlMs === undefined ? ttlMs : Math.min(ttlMs, hostTtlMs));
+    this.bindLease(lease);
+    return { ...lease };
   }
 
   private bindLease(lease: DeviceLease): void {
@@ -711,16 +884,83 @@ export class LeaseRegistry {
     this.providerSessionOwnership.markLeaseReleased(lease, releasedAt);
   }
 
-  private assertDeviceAvailable(params: {
-    backend: LeaseBackend;
-    leaseProvider?: string;
-    deviceKey?: string;
-  }): void {
-    const deviceBindingKey = leaseDeviceBindingKey({
-      backend: params.backend,
-      leaseProvider: params.leaseProvider,
-      deviceKey: params.deviceKey,
-    });
+  markLeaseReleaseUnknown(leaseId: string, reason: ReleaseUnknownReason): void {
+    const end = this.ending.get(leaseId);
+    if (!end) return;
+    if (reason === 'device-claim-release-unconfirmed') end.claimReleaseUnknown = true;
+    else end.providerReleaseUnknown = reason;
+  }
+
+  needsProviderRelease(leaseId: string): boolean {
+    return this.ending.get(leaseId)?.providerRelease === 'pending';
+  }
+
+  isProviderRentalRetirementPending(leaseId: string): boolean {
+    return this.ending.get(leaseId)?.providerRelease === 'retiring';
+  }
+
+  confirmRequestProviderRelease(lease: DeviceLease): void {
+    if (leaseProviderRequiringRuntime(lease) && this.onProviderReleaseConfirmed)
+      this.onProviderReleaseConfirmed(lease);
+    else this.confirmLeaseEnd(lease.leaseId, 'providerReleased');
+  }
+
+  leaseEndRefusal(leaseId: string): AppError | undefined {
+    const end = this.ending.get(leaseId);
+    return end && leaseEndBusyError(end);
+  }
+
+  confirmLeaseEnd(leaseId: string, part: 'sessionsSettled' | 'providerReleased'): boolean {
+    const end = this.ending.get(leaseId);
+    if (!end) return true;
+    if (part === 'providerReleased') {
+      if (this.providerRentals?.confirmReleased(end.lease) === false) {
+        end.providerRelease = 'retiring';
+        return false;
+      }
+      end.providerRelease = 'confirmed';
+      this.reportProviderLeases(end.lease);
+    } else {
+      end.sessionsSettled = true;
+      delete end.claimReleaseUnknown;
+    }
+    if (!end.sessionsSettled || end.providerRelease !== 'confirmed') return false;
+    this.ending.delete(leaseId);
+    return true;
+  }
+
+  private assertNoEndingLease(leaseId: string | undefined): void {
+    const end = leaseId && this.ending.get(leaseId);
+    if (end) throw leaseEndBusyError(end, end.lease);
+  }
+
+  assertNoEndingOverlap(request: AllocateLeaseRequest | NormalizedAllocateLeaseRequest): void {
+    const scope = 'backend' in request ? request : normalizeAllocateLeaseRequest(request);
+    for (const end of this.ending.values())
+      if (this.overlaps(scope, end.lease)) throw leaseEndBusyError(end, end.lease);
+  }
+
+  private overlaps(scope: NormalizedAllocateLeaseRequest, lease: DeviceLease): boolean {
+    const key = leaseDeviceBindingKey(scope);
+    return (
+      (key !== undefined && key === leaseDeviceBindingKey(lease)) ||
+      ((!scope.deviceKey || !lease.deviceKey) &&
+        leaseRunBindingKey({ ...lease, deviceKey: undefined }) ===
+          leaseRunBindingKey({ ...scope, deviceKey: undefined }))
+    );
+  }
+
+  private assertDeviceAvailable(scope: NormalizedAllocateLeaseRequest): void {
+    const deviceBindingKey = leaseDeviceBindingKey(scope);
+    this.assertNoEndingOverlap(scope);
+    for (const leaseId of this.allocating) {
+      const lease = this.leases.get(leaseId);
+      if (lease && this.overlaps(scope, lease)) {
+        const error = deviceLeaseBusyError(lease);
+        error.details = { ...error.details, releaseStatus: 'unknown', allocationPhase: 'creating' };
+        throw error;
+      }
+    }
     if (!deviceBindingKey) return;
     const activeLeaseId = this.deviceBindings.get(deviceBindingKey);
     if (!activeLeaseId) return;

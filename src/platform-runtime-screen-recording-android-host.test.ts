@@ -224,12 +224,18 @@ test('finds only exact screenrecord processes for the canonical remote path', as
   const remotePath = '/sdcard/agent-device-recording-123.mp4';
   let candidateExited = false;
   const candidateCalls: string[] = [];
+  // A process whose name is not `screenrecord` is never read.
+  const otherCalls: string[] = [];
   await withAndroidAdbProvider(
     {
       exec: async (args) => {
         const command = args.slice(1).join(' ');
         if (command.includes('/proc/45')) candidateCalls.push(command);
-        if (command === 'ps -A -o pid=') return result('41\n42\n43\n44\n45\n');
+        if (command === 'ps -A -o pid=,name=')
+          return result(
+            '    1 init\n   41 screenrecord\n   42 screenrecord\n   43 sh\n   44 screenrecord\n   45 screenrecord\n',
+          );
+        if (/\/proc\/(1|43)(\/|$)/.test(command)) otherCalls.push(command);
         if (command === 'test -d /proc/45') return result('', '', candidateExited ? 1 : 0);
         if (/^test -d \/proc\/\d+$/.test(command)) return result();
         const pid = /\/proc\/(\d+)\//.exec(command)?.[1];
@@ -270,6 +276,7 @@ test('finds only exact screenrecord processes for the canonical remote path', as
       expect(candidateCalls).toContain('cat /proc/45/cmdline');
       expect(candidateCalls).toContain('cat /proc/45/stat');
       expect(candidateCalls.filter((command) => command === 'test -d /proc/45')).toHaveLength(2);
+      expect(otherCalls).toEqual([]);
     },
   );
 });
@@ -286,14 +293,20 @@ const inconclusiveWriterScans: readonly (readonly [
   },
 ])[] = [
   ['no process table at all', {}, { writers: [], conclusive: false }],
+  // The toolbox `ps` before API 26 ignores `-o` and prints only its own header.
+  [
+    'a process table with no row',
+    { pids: 'USER PID PPID VSIZE RSS WCHAN PC NAME\n' },
+    { writers: [], conclusive: false },
+  ],
   [
     'an unreadable candidate',
-    { pids: '41\n42\n', unreadablePid: '42' },
+    { pids: '41 screenrecord\n42 screenrecord\n', unreadablePid: '42' },
     { writers: [], conclusive: false },
   ],
   [
     'one writer and an unreadable candidate',
-    { pids: '41\n42\n', unreadablePid: '42', writerPid: '41' },
+    { pids: '41 screenrecord\n42\n', unreadablePid: '42', writerPid: '41' },
     {
       writers: [{ pid: '41', remotePath: writerScanRemotePath, startTime: '41' }],
       conclusive: false,
@@ -320,7 +333,7 @@ test.each(inconclusiveWriterScans)(
       {
         exec: async (args) => {
           const command = args.slice(1).join(' ');
-          if (command === 'ps -A -o pid=') {
+          if (command === 'ps -A -o pid=,name=') {
             return device.pids ? result(device.pids) : result('', 'adb: device offline', 1);
           }
           if (/^test -d \/proc\/\d+$/.test(command)) return result();

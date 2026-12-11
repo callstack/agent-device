@@ -31,7 +31,7 @@ import { markDeferredInteractionOutcome } from '../../../core/deferred-interacti
 import { isSessionRecording } from '../../../core/session-script-publication-capability.ts';
 import { recordTouchVisualizationEvent } from '../../../core/recording-gestures.ts';
 import type { SessionStore } from '../../../core/session-store.ts';
-import type { SessionRef } from '../../../core/session-state.ts';
+import type { SessionRef, SessionState } from '../../../core/session-state.ts';
 import type { BoundTouchExecutor } from '../../../core/touch-runtime.ts';
 import type { BoundGestureExecutor } from '../../../core/gesture-runtime.ts';
 import type { BoundSnapshotCapture } from '../../../core/snapshot-runtime-binding.ts';
@@ -87,6 +87,20 @@ export async function createInteractionRuntimeForRoute(
         setSessionSnapshot(current!, record.snapshot);
       },
     }),
+    currentAndroidTraversalTime: (observation) => {
+      const snapshot = params.consumedCapture?.state;
+      if (
+        snapshot?.producer !== 'android-uiautomator' ||
+        !snapshot.freshTraversal ||
+        snapshot.systemSurface ||
+        snapshot.postGestureOutcome ||
+        snapshot.nodes !== observation.nodes ||
+        isOutdatedObservation(snapshot) ||
+        snapshot !== params.sessionStore.requireCurrent(ref).snapshot
+      )
+        return undefined;
+      return snapshot.createdAt;
+    },
     // Exclusion evidence comes only from the observation that measured the tap point, and only
     // while that observation is still the session's current one.
     coordinateTapTextInputEvidence: (point, pointObservation) => {
@@ -125,7 +139,7 @@ function readOffscreenTargetRescue(
     touchExecutor?: BoundTouchExecutor;
     gestures?: BoundGestureExecutor;
   },
-  session: Parameters<typeof confirmIosOffscreenTargetVisible>[0]['session'],
+  session: SessionState,
 ): InteractionRuntimeInput['confirmOffscreenTargetVisible'] {
   const querySelector = params.touchExecutor?.querySelector ?? params.gestures?.querySelector;
   if (!querySelector) return undefined;
@@ -234,6 +248,7 @@ function createInteractionBackend(params: InteractionRuntimeInput): AgentDeviceB
         boundCapture: params.boundCapture,
       }),
     }),
+    currentAndroidTraversalTime: params.currentAndroidTraversalTime,
     ...gestureBackendMembers(params, gestureContext),
     ...(params.confirmOffscreenTargetVisible
       ? {

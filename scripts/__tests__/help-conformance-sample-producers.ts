@@ -1,12 +1,18 @@
 import type { CapturedSample } from '../help-conformance-sample-outputs.mjs';
-import { withCapturedStderrAsync } from '@agent-device/test-kit';
+import {
+  withCapturedStderrAsync,
+  pluginHome,
+  selectPlugin,
+  restoreEnv,
+} from '@agent-device/test-kit';
+import { primePluginConnections } from '@agent-device/plugins/connection';
 import {
   AMBIGUOUS_MATCH_SAMPLE,
   APP_NOT_INSTALLED_SAMPLE,
   BROWSERSTACK_CONNECT_SAMPLE,
   DEVICE_IN_USE_SAMPLE,
   DEVICE_CLAIM_IN_USE_SAMPLE,
-  FOREGROUND_SNAPSHOT_FAILURE_SAMPLE,
+  OPEN_SNAPSHOT_FAILURE_SAMPLE,
   MERGED_CARD_ACTIONS_SAMPLE,
   NOT_SETTLED_SAMPLE,
   OFFSCREEN_TARGET_SNAPSHOT_SAMPLE,
@@ -323,9 +329,9 @@ export const SAMPLE_PRODUCERS: SampleProducer[] = [
     },
   },
   {
-    name: 'FOREGROUND_SNAPSHOT_FAILURE_SAMPLE',
+    name: 'OPEN_SNAPSHOT_FAILURE_SAMPLE',
     producer: 'the open success renderer with a failed composed snapshot',
-    sample: FOREGROUND_SNAPSHOT_FAILURE_SAMPLE,
+    sample: OPEN_SNAPSHOT_FAILURE_SAMPLE,
     render: async () => {
       const warning =
         'The session is open, but the initial interactive snapshot failed (COMMAND_FAILED: capture failed). Run: agent-device snapshot -i';
@@ -449,40 +455,55 @@ export const SAMPLE_PRODUCERS: SampleProducer[] = [
     name: 'BROWSERSTACK_CONNECT_SAMPLE',
     producer: 'the connect success renderer with verified BrowserStack readiness',
     sample: BROWSERSTACK_CONNECT_SAMPLE,
-    render: () => {
-      const state = {
-        version: 1,
-        session: 'adc-browserstack',
-        tenant: 'direct-browserstack',
-        runId: 'run-browserstack',
-        leaseProvider: 'browserstack',
-        platform: 'android',
-        remoteConfigPath: '/tmp/browserstack.json',
-        remoteConfigHash: 'fixture',
-        connectedAt: '2026-08-03T00:00:00.000Z',
-        updatedAt: '2026-08-03T00:00:00.000Z',
-      } satisfies RemoteConnectionState;
-      const facts = {
-        provider: 'browserstack',
-        service: 'BrowserStack',
-        verificationMessage: 'Credentials, device, and uploaded app verified.',
-        device: {
-          status: 'verified',
-          name: 'Google Pixel 8',
+    render: async () => {
+      const { home } = pluginHome();
+      selectPlugin(
+        home,
+        '@agent-device/browserstack',
+        `import browserstack from ${JSON.stringify(import.meta.resolve('@agent-device/browserstack'))}; export default browserstack;`,
+        { selectionOptions: {}, claims: { apiVersion: 3, provider: 'browserstack' } },
+      );
+      const previousHome = process.env.AGENT_DEVICE_HOME;
+      process.env.AGENT_DEVICE_HOME = home;
+      try {
+        await primePluginConnections(process.env);
+        const state = {
+          version: 1,
+          session: 'adc-browserstack',
+          tenant: 'direct-browserstack',
+          runId: 'run-browserstack',
+          leaseProvider: 'browserstack',
           platform: 'android',
-          osVersion: '14.0',
-        },
-        app: {
-          status: 'verified',
-          name: 'sample.apk',
-          reference: 'bs://app-id',
-          version: '1.2.3',
-        },
-      } satisfies ConnectVerification;
-      return renderConnectSuccess({
-        state,
-        readiness: presentConnectReadiness(state, facts),
-      });
+          remoteConfigPath: '/tmp/browserstack.json',
+          remoteConfigHash: 'fixture',
+          connectedAt: '2026-08-03T00:00:00.000Z',
+          updatedAt: '2026-08-03T00:00:00.000Z',
+        } satisfies RemoteConnectionState;
+        const facts = {
+          provider: 'browserstack',
+          service: 'BrowserStack',
+          verificationMessage: 'Credentials, device, and uploaded app verified.',
+          device: {
+            status: 'verified',
+            name: 'Google Pixel 8',
+            platform: 'android',
+            osVersion: '14.0',
+          },
+          app: {
+            status: 'verified',
+            name: 'sample.apk',
+            reference: 'bs://app-id',
+            version: '1.2.3',
+          },
+        } satisfies ConnectVerification;
+        return renderConnectSuccess({
+          state,
+          readiness: presentConnectReadiness(state, facts, process.env),
+          env: process.env,
+        });
+      } finally {
+        restoreEnv('AGENT_DEVICE_HOME', previousHome);
+      }
     },
   },
 ];

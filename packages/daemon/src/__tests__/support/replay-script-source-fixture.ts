@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import type { ReplayScriptSourceBundle } from '@agent-device/contracts/replay';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
-import { resolveUserPath } from '@agent-device/host-kit/file';
+import { resolveUserPath } from '@agent-device/host-kit/path-resolution';
 import { loadReplayScriptSourceBundle } from '@agent-device/replay-port/script-source-bundle';
 import { discoverReplaySourcePaths } from '@agent-device/replay-port/source-discovery';
 
@@ -16,6 +16,7 @@ export async function maestroScriptSourceBundleFor(
   filePath: string,
 ): Promise<ReplayScriptSourceBundle> {
   return await loadReplayScriptSourceBundle({
+    hostEnv: process.env,
     inputPath: filePath,
     cwd: process.cwd(),
     replayBackend: 'maestro',
@@ -48,6 +49,7 @@ export async function withClientReplayScriptSources(
       if (req.flags?.replayScriptSource) return req;
       return withFlags(req, {
         replayScriptSource: await loadReplayScriptSourceBundle({
+          hostEnv: process.env,
           inputPath: entryPath,
           cwd,
           replayBackend,
@@ -59,7 +61,12 @@ export async function withClientReplayScriptSources(
       replayScriptSources: await Promise.all(
         discoverReplaySourcePaths({ inputs, cwd, replayBackend }).map(
           async (inputPath) =>
-            await loadReplayScriptSourceBundle({ inputPath, cwd, replayBackend }),
+            await loadReplayScriptSourceBundle({
+              hostEnv: process.env,
+              inputPath,
+              cwd,
+              replayBackend,
+            }),
         ),
       ),
     });

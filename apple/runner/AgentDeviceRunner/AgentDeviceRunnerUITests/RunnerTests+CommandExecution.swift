@@ -24,9 +24,7 @@ extension RunnerTests {
       )
     } catch let refusal as RunnerAppScreenCaptureFailure {
       return refusal.response
-    } catch let refusal as RunnerCoordinateRefusal {
-      return unsupportedResponse(message: refusal.message, hint: refusal.hint)
-    } catch let refusal as RunnerSimulatorKeyboardUnavailable {
+    } catch let refusal as RunnerUnsupportedOperationRefusal {
       return unsupportedResponse(message: refusal.message, hint: refusal.hint)
     } catch let unknown as RunnerGestureOutcomeUnknown {
       return Response(
@@ -471,7 +469,7 @@ extension RunnerTests {
       // The wait belongs to the raise: only a raised app has an activation animation to settle.
       let screenshotBundleId = command.appBundleId?.trimmedNonEmpty
       if let bundleId = screenshotBundleId {
-        let targetApp = XCUIApplication(bundleIdentifier: bundleId)
+        let targetApp = sessionApplication(bundleId: bundleId)
         if macAppCaptureNeedsRaise(
           fullscreen: command.fullscreen,
           targetState: targetApp.state

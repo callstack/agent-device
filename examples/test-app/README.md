@@ -138,11 +138,11 @@ physical device identifier:
 
 ```bash
 agent-device open com.callstack.agentdevicelab --platform ios --udid "<physical udid>" --session test-app-physical
-agent-device snapshot -i --platform ios --udid "<physical udid>" --session test-app-physical
 ```
 
-The snapshot should show the `Agent Device Tester` home screen, for example the
-`Agent Device Tester` heading and tab bar. An already installed
+The open output should show the `Agent Device Tester` home screen, for example the
+`Agent Device Tester` heading and tab bar. If it reports `initialSnapshotError`
+instead, run `agent-device snapshot -i` with the same flags. An already installed
 `com.callstack.agentdevicelab` is not enough evidence by itself: confirm Metro
 is running for the development build and verify the visible app surface before
 using the session for manual logs, network, replay, or interaction checks. Close
@@ -421,6 +421,11 @@ scale, and rotation values for one simultaneous two-finger gesture.
 It's split out of `gesture-lab.ad` so it can run as an automatic PR-tier check
 (`.github/workflows/apple.yml`) without depending on `gesture-lab.ad`'s multi-touch commands,
 which stay full-tier only.
+
+`press-count.ad` is an iOS PR-tier replay that presses the Settle lab's Increment button in five
+trials: `press --count 3` three times, `--count 2` once, and `--count 3 --interval-ms 300` once.
+It waits for the matching count after each trial and relaunches the app before every trial, so
+each count starts at 0.
 
 To target a specific iOS simulator or an installed Expo development build, run the
 underlying command directly so global flags stay before replay inputs:

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import { listCommandMetadata } from '@agent-device/command-surface';
 import { getFlagDefinitions } from '@agent-device/command-registry/flag-registry';
+import { LEASE_DEVICE_SPEC_KEYS } from '@agent-device/contracts/lease-scope';
 import { walkFiles } from './lib/walk-files.ts';
 
 type CoverageMetricKey = 'statements' | 'branches' | 'functions' | 'lines';
@@ -263,13 +264,26 @@ function summarizeProviderScenarioFlagExclusions() {
     {
       name: 'remote connection and session-lock policy',
       owner: 'connection/runtime/request policy tests',
-      keys: ['force', 'noLogin', 'sessionLock'],
+      keys: [
+        'force',
+        'forget',
+        'noLogin',
+        'sessionLock',
+        'vendor',
+        'maxMinutes',
+        'maxUsd',
+        'appUrl',
+        'needs',
+        'showViewer',
+        'live',
+        'form',
+      ],
     },
     {
       // The device spec is honoured by a backend in front of the daemon; the daemon only refuses it.
       name: 'proxy lease device spec',
       owner: 'proxy allocate-by-spec, request-router refusal, and lease-scope tests',
-      keys: ['osVersion', 'imageTag', 'deviceMode', 'deviceBaseline', 'physical'],
+      keys: LEASE_DEVICE_SPEC_KEYS,
     },
     {
       // `takeover hold` rides the admitted lease RPC, so no provider scenario reaches it.
@@ -386,9 +400,9 @@ function summarizeProviderScenarioFlagExclusions() {
       keys: ['pick'],
     },
     {
-      name: 'open foreground auto-resolution (RFC prototype)',
-      owner: 'daemon session-open-foreground lifecycle unit tests',
-      keys: ['foreground'],
+      name: 'open snapshot opt-out',
+      owner: 'daemon session-open-snapshot lifecycle unit tests',
+      keys: ['snapshot'],
     },
     {
       // Contention is this daemon's session store and this host's device-claim files. A

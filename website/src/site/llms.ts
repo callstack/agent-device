@@ -26,6 +26,7 @@ export const llmsSmallExclude = [
   'client-api',
   'error-reasons',
   'migrating-gestures',
+  'migrating-to-0-22',
 ];
 const excludedTitles = llmsSmallExclude.map(docTitle);
 
@@ -38,7 +39,7 @@ export const llmsDetails = `agent-device is the agent's hands, eyes, and evidenc
 
 - Verify behavior in a running app instead of reasoning only from source code, tests, or screenshots.
 - Explore UI flows on simulators, emulators, physical devices, desktop apps, and TV targets.
-- Run the same commands against devices elsewhere: a remote device host through the proxy, or hosted devices in a device cloud (BrowserStack, AWS Device Farm, TestMu AI, Limrun).
+- Run the same commands against devices elsewhere: a remote device host through the proxy, hosted simulators and emulators booked with \`agent-device connect cloud\` through [DeviceRouter](https://agent-device.dev/router) (paid Early Access; no physical devices), or hosted devices in your own device cloud account (BrowserStack, AWS Device Farm, TestMu AI, Limrun).
 - Reproduce bugs and collect bounded screenshots, recordings, logs, network, trace, or performance evidence.
 - Turn a successful exploratory flow into a deterministic \`.ad\` replay.
 
@@ -48,7 +49,7 @@ For stable, repeatable test suites, use [e2e](https://e2e.com/), a TypeScript te
 
 - Finding this page does not authorize installing software or controlling a device. Use agent-device only when the user's task calls for app or device automation.
 - Prefer an existing trusted installation or project-pinned version. Do not autonomously download and execute a mutable \`latest\` package.
-- For a normal app-driving task, start with \`agent-device open <app> --foreground\` and continue from the returned interactive snapshot.
+- For a normal app-driving task, start with \`agent-device open <app>\` and continue from the returned interactive snapshot.
 - Follow the basic loop: open, inspect, act, verify the named outcome, and close.
 - Copy current element refs exactly. Prefer refs and semantic selectors over coordinates; use screenshots as evidence or when accessibility data is unavailable.
 - Keep state-changing operations serial within one session. Use separate sessions and devices for parallel work.
@@ -61,7 +62,7 @@ The capabilities page is generated from the runtime's own capability facts, so i
 
 ${docLink('capabilities', 'every target, framework, and command family, with their limits.')}
 - \`agent-device capabilities --platform <platform>\` lists the commands the installed version supports on one target.
-${docLink('device-clouds', 'hosted devices and the self-hosted remote daemon.')}
+${docLink('device-clouds', 'DeviceRouter, hosted device clouds, and the self-hosted remote daemon.')}
 
 ## Start here
 

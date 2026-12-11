@@ -36,6 +36,7 @@ import {
   parseNpmPackOutput,
   type NpmPackEntry,
 } from './size-report-package.mjs';
+import { packedCoreAbsenceFailures } from './lib/packed-core-absence.ts';
 import { testOnlyContentFailures, testOnlyPathFailures } from './lib/shipped-test-code.ts';
 import { DAEMON_SOURCE_ENTRY, isSourceCheckoutProjectRoot } from '@agent-device/host-kit/version';
 
@@ -43,6 +44,52 @@ type PackedManifest = PackedDependencies & {
   exports: Record<string, unknown>;
   bin: Record<string, string>;
 };
+
+const EXCLUDED_IMPLEMENTATIONS = [
+  {
+    owner: 'web platform',
+    paths: [/(?:^|\/)platform-web\//, /^dist\/src\/agent-browser-.*\.js$/],
+    markers: [
+      'Managed web backend install produced no runnable entry.',
+      'web_agent_browser_process_reap_failed',
+    ],
+  },
+  {
+    owner: 'vega platform',
+    paths: [/(?:^|\/)platform-vega\//, /^dist\/src\/vega-.*\.js$/],
+    markers: ['vega-adapter-host-unbound', 'Install Vega Developer Tools'],
+  },
+  {
+    owner: 'harmonyos platform',
+    paths: [/(?:^|\/)platform-harmonyos\//],
+    markers: [
+      'Install HarmonyOS Command Line Tools',
+      'hdc not found in PATH',
+      'harmony-screen-recorder',
+    ],
+  },
+  {
+    owner: 'linux platform',
+    paths: [/(?:^|\/)platform-linux\//],
+    markers: [
+      'AT-SPI2 bridge is only available on Linux',
+      'is required for input synthesis on Wayland',
+    ],
+  },
+  {
+    // macOS is a leaf of the bundled Apple family, so the Apple owner stays. What must not ship is
+    // the desktop implementation and its Swift helper. The shared XCTest runner's macOS wire cases
+    // and Swift branches stay in the core by decision (#4675), so no marker names them.
+    owner: 'macos platform',
+    paths: [/(?:^|\/)platform-macos\//, /(?:^|\/)macos-helper(?:\/|$)/],
+    markers: [
+      'agent-device-macos-helper',
+      'AGENT_DEVICE_MACOS_HELPER_BIN',
+      'macos_launch_services_registration_probe_failed',
+      'The native macOS app backend acts through accessibility actions only',
+    ],
+  },
+] as const;
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const packDestinationFlag = '--pack-destination';
@@ -226,7 +273,46 @@ function smokeTestBin(installedRoot: string, manifest: PackedManifest): void {
   const binPath = path.join(installedRoot, manifest.bin['agent-device']!);
   const stateDir = ['--state-dir', path.join(workDir, 'state')];
   const version = run(process.execPath, [binPath, '--version'], consumerDir).trim();
-  run(process.execPath, [binPath, 'help'], consumerDir);
+  const help = run(process.execPath, [binPath, 'help'], consumerDir);
+  const loader = path.join(workDir, 'startup-loader.mjs');
+  fs.writeFileSync(
+    loader,
+    `import { appendFileSync } from 'node:fs';
+export async function load(url, context, nextLoad) {
+  appendFileSync(process.env.AGENT_DEVICE_STARTUP_TRACE, url + '\\n');
+  return nextLoad(url, context);
+}
+`,
+  );
+  for (const [args, expected] of [
+    [['mcp', '--version'], `${version}\n`],
+    [['--help', '--json'], help],
+  ] as const) {
+    const trace = path.join(workDir, `startup-${args[0]}.log`);
+    const result = execFileSync(
+      process.execPath,
+      ['--experimental-loader', loader, binPath, ...args],
+      {
+        cwd: consumerDir,
+        env: { ...process.env, AGENT_DEVICE_STARTUP_TRACE: trace },
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
+    if (result !== expected) throw new Error(`Unexpected startup output for ${args.join(' ')}`);
+    const loaded = fs
+      .readFileSync(trace, 'utf8')
+      .split('\n')
+      .map((url) => path.basename(url));
+    if (!loaded.includes('process-entry.js') || !loaded.includes('resolve-cli-options.js')) {
+      throw new Error(`Startup trace missed parsing for ${args.join(' ')}`);
+    }
+    const forbidden = loaded.filter((name) =>
+      ['cli.js', 'host-process.js', 'exec.js'].includes(name),
+    );
+    if (forbidden.length)
+      throw new Error(`Startup loaded execution modules: ${forbidden.join(', ')}`);
+  }
   try {
     for (const args of [
       ['devices', '--json'],
@@ -248,6 +334,10 @@ try {
     context: `The build packed from ${repoRoot}`,
   });
   const packedPaths = packedEntries.map((file) => file.path);
+  const excluded = packedCoreAbsenceFailures(EXCLUDED_IMPLEMENTATIONS, packedPaths, (packedPath) =>
+    fs.readFileSync(path.join(repoRoot, packedPath), 'utf8'),
+  );
+  if (excluded.length > 0) throw new Error(excluded.join('\n'));
   lintTarball(tarball);
   const installedRoot = installIntoCleanConsumer(tarball);
   // A user's machine is the tree that has to carry the attribution, so the content policy runs again

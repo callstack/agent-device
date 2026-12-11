@@ -24,6 +24,7 @@ import {
   formatUnknownCommandMessage,
   formatUnknownFlagMessage,
   hasSingleCommandSuggestion,
+  JOINED_FLAG_TOKEN_MESSAGE,
   UNKNOWN_COMMAND_POINTER,
 } from './command-suggestions.ts';
 
@@ -58,7 +59,8 @@ export function parseArgs(argv: string[], options?: FinalizeArgsOptions): Parsed
   return finalizeParsedArgs(parseRawArgs(argv), options);
 }
 
-export function parseRawArgs(argv: string[]): RawParsedArgs {
+export function parseRawArgs(inputArgv: string[]): RawParsedArgs {
+  const argv = [...inputArgv];
   const flags: CliFlags = { json: false, help: false, version: false };
   let command: string | null = null;
   let rawCommand: string | null = null;
@@ -86,7 +88,7 @@ export function parseRawArgs(argv: string[]): RawParsedArgs {
     }
     const isLongFlag = arg.startsWith('--');
     const isShortFlag = arg.startsWith('-') && arg.length > 1;
-    if (!isLongFlag && !isShortFlag) {
+    if ((!isLongFlag && !isShortFlag) || isNegativeNumericPositional(command, positionals, arg)) {
       if (!command) {
         rawCommand = arg;
         command = normalizeCommandAlias(arg);
@@ -104,12 +106,9 @@ export function parseRawArgs(argv: string[]): RawParsedArgs {
       continue;
     }
     if (!definition) {
-      if (shouldTreatUnknownDashTokenAsPositional(command, positionals, arg)) {
-        if (!command) command = arg;
-        else positionals.push(arg);
-        continue;
-      }
-      throw new AppError('INVALID_ARGS', formatUnknownFlagMessage(token, command));
+      argv.splice(i, 1, ...splitJoinedFlagTokenOrThrow(arg, token, command));
+      i -= 1;
+      continue;
     }
 
     const parsed = parseFlagValue(definition, token, inlineValue, argv[i + 1]);
@@ -261,6 +260,33 @@ function assertNoConflictingBackModeFlags(parsed: RawParsedArgs): void {
   );
 }
 
+// A shell that does not word-split unquoted variables (zsh) passes
+// `F="--platform ios --udid X"; agent-device snapshot $F` as one argv token.
+// Returns its pieces when every piece parses as a flag this command accepts;
+// otherwise throws the unknown-flag error, or the value error of a known piece.
+function splitJoinedFlagTokenOrThrow(arg: string, token: string, command: string | null): string[] {
+  const unknownFlag = new AppError(
+    'INVALID_ARGS',
+    /\s/.test(arg) ? JOINED_FLAG_TOKEN_MESSAGE : formatUnknownFlagMessage(token, command),
+  );
+  if (!/\s/.test(arg)) throw unknownFlag;
+  const pieces = arg.trim().split(/\s+/);
+  for (let j = 0; j < pieces.length; j += 1) {
+    const piece = pieces[j]!;
+    const [pieceToken, inlineValue] = piece.startsWith('--')
+      ? splitLongFlag(piece)
+      : [piece, undefined];
+    const definition = piece.startsWith('-')
+      ? resolveFlagDefinition(pieceToken, command)
+      : undefined;
+    if (!definition || (command !== null && !isFlagSupportedForCommand(definition.key, command))) {
+      throw unknownFlag;
+    }
+    if (parseFlagValue(definition, pieceToken, inlineValue, pieces[j + 1]).consumeNext) j += 1;
+  }
+  return pieces;
+}
+
 function splitLongFlag(flag: string): [string, string | undefined] {
   const equals = flag.indexOf('=');
   if (equals === -1) return [flag, undefined];
@@ -286,22 +312,7 @@ function parseFlagValue(
     return { value: true, consumeNext: false };
   }
   if (definition.type === 'booleanOrString') {
-    if (inlineValue !== undefined) {
-      if (inlineValue.trim().length === 0) {
-        throw new AppError(
-          'INVALID_ARGS',
-          `Flag ${token} requires a non-empty value when provided.`,
-        );
-      }
-      return { value: inlineValue, consumeNext: false };
-    }
-    if (nextArg === undefined || looksLikeFlagToken(nextArg)) {
-      return { value: true, consumeNext: false };
-    }
-    if (shouldConsumeOptionalPathValue(nextArg)) {
-      return { value: nextArg, consumeNext: true };
-    }
-    return { value: true, consumeNext: false };
+    return parseOptionalPathFlag(token, inlineValue, nextArg);
   }
 
   const value = inlineValue ?? nextArg;
@@ -312,6 +323,9 @@ function parseFlagValue(
     throw new AppError('INVALID_ARGS', `Flag ${token} requires a value.`);
   }
 
+  if (definition.type === 'stringList') {
+    return { value: value === '' ? [] : value.split(','), consumeNext: inlineValue === undefined };
+  }
   if (definition.type === 'string') {
     return { value, consumeNext: inlineValue === undefined };
   }
@@ -321,6 +335,33 @@ function parseFlagValue(
     }
     return { value, consumeNext: inlineValue === undefined };
   }
+  return {
+    value: parseNumericFlagValue(definition, token, value),
+    consumeNext: inlineValue === undefined,
+  };
+}
+
+function parseOptionalPathFlag(
+  token: string,
+  inlineValue: string | undefined,
+  nextArg: string | undefined,
+): { value: string | true; consumeNext: boolean } {
+  if (inlineValue !== undefined) {
+    if (inlineValue.trim().length === 0) {
+      throw new AppError('INVALID_ARGS', `Flag ${token} requires a non-empty value when provided.`);
+    }
+    return { value: inlineValue, consumeNext: false };
+  }
+  if (nextArg === undefined || looksLikeFlagToken(nextArg)) {
+    return { value: true, consumeNext: false };
+  }
+  if (shouldConsumeOptionalPathValue(nextArg)) {
+    return { value: nextArg, consumeNext: true };
+  }
+  return { value: true, consumeNext: false };
+}
+
+function parseNumericFlagValue(definition: FlagDefinition, token: string, value: string): number {
   if (value.trim().length === 0) {
     throw new AppError('INVALID_ARGS', `Flag ${token} requires a value.`);
   }
@@ -333,10 +374,7 @@ function parseFlagValue(
   ) {
     throw invalidFlagValue(definition, token, value);
   }
-  return {
-    value: definition.type === 'int' ? Math.floor(parsed) : parsed,
-    consumeNext: inlineValue === undefined,
-  };
+  return definition.type === 'int' ? Math.floor(parsed) : parsed;
 }
 
 function labelForFlag(token: string): string {
@@ -395,7 +433,7 @@ function shouldConsumeOptionalPathValue(value: string): boolean {
   return false;
 }
 
-function shouldTreatUnknownDashTokenAsPositional(
+function isNegativeNumericPositional(
   command: string | null,
   positionals: string[],
   arg: string,

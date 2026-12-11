@@ -13,6 +13,11 @@
       "permanent": false
     },
     {
+      "source": "/router",
+      "destination": "https://router.agent-device.dev/",
+      "permanent": false
+    },
+    {
       "source": "/templates",
       "destination": "/",
       "permanent": true

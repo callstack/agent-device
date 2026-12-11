@@ -6,12 +6,14 @@ Accepted
 
 ## Rules at a glance
 
+- Load the optional `@agent-device/maestro` engine through the managed version 2 replay-backend plugin contract. Keep help declarations in core. Keep session authority, request cancellation, sensitive-value registration, and device dispatch with the host.
 - Parse supported Maestro YAML into a source-preserving typed program. Execute it directly through a narrow compatibility runtime port.
 - Do not lower the program through `SessionAction`, private command names, positional JSON, or a recursive replay dispatcher.
 - One explicit execution context owns variables and the current observation generation.
 - Every mutating attempt invalidates retained evidence before dispatch, including an attempt whose dispatch reports failure.
 - Keep geometry action-local. Never carry it across command boundaries.
 - Preserve upstream first-match and explicit-index semantics. Do not adopt the unique-match requirement of the public command surface.
+- For iOS `tapOn` selectors, check the resolved dispatch point against the capture's keyboard evidence before granting atomic selector or coordinate dispatch. Use the shared keyboard occlusion policy.
 - Maestro `optional` does not suppress an `AMBIGUOUS_MATCH` from a nested public command.
 - Before another mutating command, settle the pending stabilization boundary. Commands with specialized completion semantics settle inline instead.
 - An authored observation after a mutation skips the pending barrier and polls its own condition immediately.

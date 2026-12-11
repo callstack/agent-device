@@ -64,9 +64,7 @@ export async function admitResolvedTarget(
   if (!node?.rect) return resolved;
   if (params.expectedResolvedTarget || params.preresolvedTarget) return resolved;
   const budget = requestBudget(runtime, options);
-  const screening = await budget.read(() =>
-    screenMotion(runtime, options, node, resolved.preAction),
-  );
+  const screening = await budget.read(() => screenMotion(runtime, options, resolved));
   const admitted =
     screening.kind === 'pass'
       ? resolved
@@ -185,8 +183,12 @@ async function awaitRest(
     MovingTargetObservation,
     Exclude<ReturnType<typeof judgeMotionLook>, { kind: 'wait' }>
   >({
+    initial: wait.initial,
     capture: () =>
-      budget.read((signal) => reObserveTarget(runtime, { ...options, signal }, params), 'deadline'),
+      budget.read(
+        (signal) => reObserveTarget(runtime, { ...options, signal }, params, wait.initial),
+        'deadline',
+      ),
     verdict: (look, previous) => {
       const verdict = judgeMotionLook(look, previous, restingSinceMs, wait.policy);
       if (verdict.kind !== 'wait') return { kind: 'done', result: verdict };

@@ -1,4 +1,5 @@
 [
+  "@agent-device/contracts/ad-replay-execution",
   "@agent-device/contracts/alert-contract",
   "@agent-device/contracts/alert-runtime",
   "@agent-device/contracts/android-clipboard-support",
@@ -58,6 +59,7 @@
   "@agent-device/contracts/gesture-plan-types",
   "@agent-device/contracts/gesture-runtime",
   "@agent-device/contracts/host-diagnostics",
+  "@agent-device/contracts/hosted-attachment",
   "@agent-device/contracts/input-validation",
   "@agent-device/contracts/interaction",
   "@agent-device/contracts/interaction-guarantees",
@@ -74,6 +76,7 @@
   "@agent-device/contracts/local-interactor-operation-set",
   "@agent-device/contracts/logs-runtime-plan",
   "@agent-device/contracts/loopback-host",
+  "@agent-device/contracts/macos-platform-leaf",
   "@agent-device/contracts/managed-web-backend",
   "@agent-device/contracts/navigation",
   "@agent-device/contracts/network-runtime",
@@ -91,8 +94,10 @@
   "@agent-device/contracts/platform-runtime-host",
   "@agent-device/contracts/platform-runtime-operations",
   "@agent-device/contracts/platform-runtime-unavailable",
+  "@agent-device/contracts/plugin-installation",
   "@agent-device/contracts/plugin-inventory",
   "@agent-device/contracts/progress",
+  "@agent-device/contracts/provider-plugin-catalog",
   "@agent-device/contracts/provider-profile-fields",
   "@agent-device/contracts/react-native-overlay",
   "@agent-device/contracts/record-runtime-execution",
@@ -103,6 +108,10 @@
   "@agent-device/contracts/remote",
   "@agent-device/contracts/replay",
   "@agent-device/contracts/replay-backend",
+  "@agent-device/contracts/replay-divergence-data",
+  "@agent-device/contracts/replay-execution",
+  "@agent-device/contracts/replay-script-data",
+  "@agent-device/contracts/replay-test-execution",
   "@agent-device/contracts/runner-lease-context",
   "@agent-device/contracts/runtime-contract",
   "@agent-device/contracts/runtime-contract-error",
@@ -136,6 +145,8 @@
   "@agent-device/contracts/tv-remote-runtime",
   "@agent-device/contracts/type-text-runtime",
   "@agent-device/contracts/unsupported-interactor",
+  "@agent-device/contracts/vega-tool-provider",
   "@agent-device/contracts/viewport-runtime",
-  "@agent-device/contracts/wait"
+  "@agent-device/contracts/wait",
+  "@agent-device/contracts/web-provider"
 ]

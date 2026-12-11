@@ -35,6 +35,7 @@ import {
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
+import type { MacOsAppBackend } from '@agent-device/contracts/session';
 import { withDaemonDiagnosticsScope } from './daemon-diagnostics-scope.ts';
 import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-identity';
 import {
@@ -42,6 +43,7 @@ import {
   resolveDaemonPaths,
   type DaemonCapability,
   type DaemonRuntimeOwnership,
+  type HostedDaemonAttachmentIdentity,
   type DaemonPaths,
   type DaemonServerMode,
   type ObservedDaemonIdentity,
@@ -91,12 +93,15 @@ export type DaemonRegistrationFields = Readonly<{
   codeOrigin: DaemonCodeOrigin;
   codeSignature?: string;
   policyDigest?: string;
+  /** ADR 0031: the backend this daemon's macOS app sessions use; absent off macOS hosts. */
+  macOsAppBackend?: MacOsAppBackend;
   /** What this daemon can do beyond the base RPC contract; absent from daemons that predate it. */
   capabilities?: readonly DaemonCapability[];
   /** The provider plugin inventory, so a client can read what this daemon registered. */
   plugins?: readonly PluginInventoryEntry[];
   /** Who owns this process; see {@link DaemonRuntimeOwnership}. Absent records are detached daemons. */
   ownership?: DaemonRuntimeOwnership;
+  hostedAttachment?: HostedDaemonAttachmentIdentity;
 }>;
 type DaemonRegistrationRemoval =
   | Readonly<{ state: 'removed' }>

@@ -1,3 +1,4 @@
+import type { DeviceClaim } from '@agent-device/daemon-contracts/device-claims';
 import type { CommandFlags, DaemonWireRequest } from '@agent-device/contracts/command';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -12,11 +13,12 @@ import type { DaemonRequest } from '../core/daemon-request.ts';
 import type { SessionRef, SessionState } from '../core/session-state.ts';
 import type { SessionScope } from '@agent-device/contracts/session';
 import { SessionStore } from '../core/session-store.ts';
-import { namesSessionExplicitly } from '@agent-device/kernel/contracts';
+import { namesSessionExplicitly } from '@agent-device/kernel/record';
 import {
   listSessionSelectorConflicts,
   type SessionSelectorConflict,
 } from '../core/session-selector.ts';
+import { compareRequestLeaseClaims } from '../core/lease-context.ts';
 
 const DEFAULT_SESSION_NAME = 'default';
 const IMPLICIT_SESSION_KEY_PREFIX = 'cwd';
@@ -84,10 +86,24 @@ export function resolveSessionScope(req: DaemonWireRequest): SessionScope {
   return scopeRoot ? { kind: 'cwd', id: hashScopeRoot(scopeRoot) } : { kind: 'global-default' };
 }
 
-export function sessionMatchesInventoryScope(
-  session: SessionState,
-  requestScope: SessionScope,
-): boolean {
+/** The device-recovery view can also name an unleased local holder in another workspace. */
+export function createSessionVisibilityPredicate(
+  req: DaemonRequest,
+  mode: 'listed' | 'device-recovery' = 'listed',
+): (session: SessionState) => boolean {
+  const scope = resolveSessionScope(req);
+  const local = isLocalCaller(req, scope);
+  return (session) => {
+    if (!session.lease && local && mode === 'device-recovery') {
+      return session.sessionScope?.kind !== 'tenant';
+    }
+    if (!sessionMatchesInventoryScope(session, scope)) return false;
+    if (session.lease) return compareRequestLeaseClaims(req, session.lease) === undefined;
+    return local || scope.kind === 'tenant';
+  };
+}
+
+function sessionMatchesInventoryScope(session: SessionState, requestScope: SessionScope): boolean {
   const sessionScope = session.sessionScope;
   if (!sessionScope) return false;
   if (requestScope.kind === 'tenant') {
@@ -295,6 +311,7 @@ function buildAmbiguousWorkspaceSessionError(candidates: SessionRef[]): AppError
       platforms,
       hint:
         `Run agent-device session list to inspect them. ` +
+        `A leased session is listed only through the connection that owns it, or with its lease id. ` +
         `Add ${platformSelectors} to run in that platform's session, ` +
         `or pass --session <address> copied from that list.`,
     },
@@ -337,4 +354,29 @@ function findGitWorktreeRoot(startDir: string): string | undefined {
     if (parent === current) return undefined;
     current = parent;
   }
+}
+
+type ClaimOwnerRef = Pick<DeviceClaim, 'session' | 'stateDir' | 'ownerToken' | 'unleasedLocal'>;
+
+function isLocalCaller(req: DaemonRequest, scope = resolveSessionScope(req)): boolean {
+  return !req.internal?.publicNetworkOnly && scope.kind !== 'tenant';
+}
+
+export function isUnleasedLocalClaimRequest(req: DaemonRequest): boolean {
+  return req.internal?.admittedLease === undefined && isLocalCaller(req);
+}
+
+/** A live session proves ownership only when it holds this exact claim. */
+export function claimOwnerVisible(
+  req: DaemonRequest,
+  sessionStore: SessionStore,
+  owner: ClaimOwnerRef,
+): boolean {
+  if (path.resolve(owner.stateDir) === path.resolve(sessionStore.resolveDaemonStateDir())) {
+    const session = sessionStore.lookup(owner.session)?.session;
+    if (session?.deviceClaim?.ownerToken === owner.ownerToken) {
+      return createSessionVisibilityPredicate(req, 'device-recovery')(session);
+    }
+  }
+  return owner.unleasedLocal === true && isLocalCaller(req);
 }

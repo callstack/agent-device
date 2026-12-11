@@ -342,7 +342,47 @@ export const REACT_DEVTOOLS_RUNTIME_SOURCE = String.raw`
     return { ok: true, nodes: nodes, order: childOrder, logs: counts, logsTracked: logsTracked };
   }
 
-  function inspectBackendElement(id) {
+  var EXPANDED_VALUES = 8;
+  var EXPANDABLE = { object: 1, array: 1 };
+
+  function samePath(a, b) {
+    if (a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+
+  /**
+   * The backend cuts values off a few levels deep and leaves a placeholder for each deeper object,
+   * which the DevTools frontend fetches when the user expands it. Fetches each placeholder object or
+   * array once, up to EXPANDED_VALUES, so a nested value such as a parsed response prints its fields.
+   * State and hooks go first: they hold what a screen received, and props often hold navigation
+   * helpers. A hydrated-path answer is only valid right after the full inspection of the element.
+   * The backend roots every path at the element, so the section name leads each cleaned path.
+   */
+  function expandPlaceholders(ri, id, value) {
+    var budget = EXPANDED_VALUES;
+    ['state', 'hooks', 'props', 'context'].forEach(function (section) {
+      var record = value && value[section];
+      if (!record || !Array.isArray(record.cleaned)) return;
+      record.cleaned.slice().forEach(function (path) {
+        if (budget <= 0) return;
+        var parent = record.data;
+        for (var i = 0; parent && i < path.length - 1; i++) parent = parent[path[i]];
+        var placeholder = parent ? parent[path[path.length - 1]] : null;
+        if (!placeholder || !EXPANDABLE[placeholder.type]) return;
+        budget--;
+        var result;
+        try { result = ri.inspectElement(nextRequestID++, id, [section].concat(path), false); } catch (e) { return; }
+        if (!result || result.type !== 'hydrated-path' || !result.value) return;
+        parent[path[path.length - 1]] = result.value.data;
+        var relative = function (paths) { return (paths || []).map(function (p) { return p.slice(1); }); };
+        record.cleaned = record.cleaned.filter(function (p) { return !samePath(p, path); }).concat(relative(result.value.cleaned));
+        record.unserializable = (record.unserializable || []).concat(relative(result.value.unserializable));
+      });
+    });
+  }
+
+  function inspectBackendElement(id, expand) {
     var found = null;
     var failure = null;
     eachRenderer(function (ri) {
@@ -352,6 +392,7 @@ export const REACT_DEVTOOLS_RUNTIME_SOURCE = String.raw`
         result = { type: 'error', message: String(e && e.message || e) };
       }
       if (!result || result.type === 'not-found') return;
+      if (result.type === 'full-data' && expand) expandPlaceholders(ri, id, result.value);
       if (result.type === 'full-data') found = { value: result.value, name: lookupName(ri, id) };
       else {
         failure = { error: result.message || result.type };
@@ -362,7 +403,7 @@ export const REACT_DEVTOOLS_RUNTIME_SOURCE = String.raw`
   }
 
   function inspectOne(id) {
-    var result = inspectBackendElement(id);
+    var result = inspectBackendElement(id, true);
     if (!result.value) return result;
     var value = result.value;
     var known = elements.get(id);

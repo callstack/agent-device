@@ -1,29 +1,30 @@
 import type { ConnectionProviderCapabilities } from '@agent-device/contracts/remote';
-import { resolveUserConfigPath } from '@agent-device/host-kit/file';
+import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
 import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
 import type { PluginConnection, PluginConnectionContext } from './contract.ts';
-import { legacyStoreManifests, storePluginCandidates } from './store.ts';
+import { storePluginCandidates } from './store.ts';
+import type { HostedAttachmentClaim, ResolvedProviderPlugins } from './registry.ts';
 
 /** A plugin's connection as the client calls it: the registry adds the `host` to each context. */
 export type PluginConnectionCallbacks = Readonly<{
   resolve(context: Omit<PluginConnectionContext, 'host'>): ReturnType<PluginConnection['resolve']>;
   verify(
-    context: Omit<Pick<PluginConnectionContext, 'flags' | 'env' | 'host'>, 'host'>,
+    context: Omit<Pick<PluginConnectionContext, 'flags' | 'env' | 'cwd' | 'host'>, 'host'>,
   ): ReturnType<PluginConnection['verify']>;
 }>;
 
 export type RegisteredConnection = PluginConnectionCallbacks &
   Readonly<{ capabilities: PluginConnection['capabilities'] }>;
 
-// Capabilities live in the plugin, so a v2 store plugin answers only once its package has loaded.
-// A client loads the store once per process through primePluginConnections; every synchronous
-// reader below then answers from that registry alone. Before the store is primed, a v1 plugin
-// answers from its manifest.
+// A plugin declares its connection capabilities in code, so a store plugin answers only once its
+// package has loaded. A client loads the store once per process through primePluginConnections;
+// every synchronous reader below then answers from that registry alone.
 export type FailedPlugin = Extract<PluginInventoryEntry, { state: 'failed' }>;
 
 type PrimedStore = Readonly<{
   connections: ReadonlyMap<string, RegisteredConnection>;
   inventory: readonly PluginInventoryEntry[];
+  hostedAttachments: ResolvedProviderPlugins['hostedAttachments'];
 }>;
 const primed = new Map<string, PrimedStore>();
 
@@ -33,7 +34,8 @@ export async function primePluginConnections(
   builtinProviders: readonly string[] = [],
 ): Promise<void> {
   if (primed.has(resolveUserConfigPath(env))) return;
-  const { claimProviderIds, resolveProviderPlugins } = await import('./registry.ts');
+  const { claimProviderIds, resolveProviderPlugins, hostedAttachmentClaimOf } =
+    await import('./registry.ts');
   const resolved = await resolveProviderPlugins([
     ...claimProviderIds(builtinProviders),
     ...(await storePluginCandidates(env)),
@@ -41,7 +43,35 @@ export async function primePluginConnections(
   primed.set(resolveUserConfigPath(env), {
     connections: resolved.connections,
     inventory: resolved.inventory(),
+    hostedAttachments: new Map(
+      [...resolved.hostedAttachments.keys()].flatMap((name) => {
+        const claim = hostedAttachmentClaimOf(resolved.hostedAttachments, name);
+        return claim ? [[name, [claim]] as const] : [];
+      }),
+    ),
   });
+}
+
+/** Drops the primed store, so the next prime reads a plugin set that this process changed. */
+export function forgetPrimedPluginConnections(env: NodeJS.ProcessEnv): void {
+  primed.delete(resolveUserConfigPath(env));
+}
+
+/**
+ * The installed packages, sorted, that each declare exactly one provider able to drive a cloud-booked
+ * session. Read after {@link primePluginConnections}.
+ */
+export function hostedAttachmentPackages(env: NodeJS.ProcessEnv): string[] {
+  const store = primed.get(resolveUserConfigPath(env));
+  return store ? [...store.hostedAttachments.keys()].sort() : [];
+}
+
+/** The hosted attachment claim of one installed package, or undefined when it is not eligible. */
+export function hostedAttachmentClaim(
+  packageName: string,
+  env: NodeJS.ProcessEnv,
+): HostedAttachmentClaim | undefined {
+  return primed.get(resolveUserConfigPath(env))?.hostedAttachments.get(packageName)?.[0];
 }
 
 /** The primed connection of a store plugin, or undefined before priming or for an unknown provider. */
@@ -69,16 +99,10 @@ export function pluginConnectionCapabilities(
   env: NodeJS.ProcessEnv,
 ): ConnectionProviderCapabilities | undefined {
   if (provider === undefined) return undefined;
-  const store = primed.get(resolveUserConfigPath(env));
-  if (store) return store.connections.get(provider)?.capabilities;
-  return legacyStoreManifests(env).find((plugin) => plugin.agentDevicePlugin.provider === provider)
-    ?.agentDevicePlugin.connection;
+  return primed.get(resolveUserConfigPath(env))?.connections.get(provider)?.capabilities;
 }
 
 export function pluginConnectionNames(env: NodeJS.ProcessEnv): string[] {
   const store = primed.get(resolveUserConfigPath(env));
-  if (store) return [...store.connections.keys()];
-  return legacyStoreManifests(env)
-    .filter((plugin) => plugin.agentDevicePlugin.connection)
-    .map((plugin) => plugin.agentDevicePlugin.provider);
+  return store ? [...store.connections.keys()] : [];
 }

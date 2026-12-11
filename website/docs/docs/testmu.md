@@ -135,7 +135,7 @@ agent-device connect testmu \
   --provider-build "$GITHUB_RUN_ID"
 
 agent-device open com.example.app
-agent-device snapshot -i
+# Prints the first interactive snapshot; refs vary.
 agent-device click 'label="Continue"'
 agent-device close
 agent-device artifacts --json
@@ -155,9 +155,11 @@ and releases the lease when a command fails first. Add `providerDeviceType: 'rea
 The daemon reads `LT_USERNAME` and `LT_ACCESS_KEY` from its environment, unless a JavaScript host passes the plugin `testmu({ credentials })` instead. If you change credentials while the daemon runs, see [Change credentials while the daemon runs](/docs/device-clouds#change-credentials-while-the-daemon-runs).
 
 ```ts
-import { createAgentDeviceClient } from 'agent-device';
+import { createAgentDeviceClient, ensureDaemon } from 'agent-device';
 
+await ensureDaemon();
 const scope = {
+  session: 'checkout-ios',
   tenant: 'testmu',
   runId: process.env.GITHUB_RUN_ID ?? 'local-run',
   leaseBackend: 'ios-instance',
@@ -177,8 +179,8 @@ const client = createAgentDeviceClient({ ...scope, leaseId: lease.leaseId });
 
 let providerSessionId: string | undefined;
 try {
+  // The open returns the app's first interactive snapshot in `snapshot`.
   await client.apps.open({ app: 'com.example.app' });
-  await client.capture.snapshot({ interactiveOnly: true });
   await client.interactions.click({ selector: 'label="Continue"' });
   const closed = await client.sessions.close();
   providerSessionId = closed.provider?.providerSessionId;
@@ -205,3 +207,5 @@ app list that `connect` uses to check credentials always comes from
 `https://manual-api.lambdatest.com/app/data`.
 
 To enter text, see [Fill text on hosted WebDriver sessions](/docs/device-clouds#fill-text-on-hosted-webdriver-sessions).
+
+Endpoints that receive credentials must use HTTPS. HTTP is accepted on loopback, or when `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1` is set. Redirects from credentialed requests are refused (`provider_redirect_refused`), so configure each credentialed endpoint with its final HTTPS URL, not a URL that redirects.
