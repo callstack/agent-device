@@ -17,6 +17,20 @@ Today the router picks from these providers:
 | run.cloud | iOS and Android | `@run-cloud/agent-device` |
 | Your own device pool, through Simlock | The devices in your pool | An explicit `--vendor` |
 
+All DeviceRouter devices are virtual: simulators and emulators. There are no physical devices yet. Expo Simulators and Simlock pools need no plugin. Capabilities differ by provider:
+
+| Provider | Platform | Capabilities |
+| --- | --- | --- |
+| Expo Simulators | iOS | `app-install`, `viewer`, `startup-app-url`, `expo-go`, `metro-tunnel` |
+| Expo Simulators | Android | `app-install`, `viewer`, `startup-app-url`, `expo-go`, `google-play-services` |
+| Limrun | iOS | `app-install`, `viewer`, `startup-app-url`, `metro-tunnel` |
+| Limrun | Android | `app-install`, `viewer`, `startup-app-url`, `adb`, `metro-tunnel` |
+| Revyl | iOS and Android | `app-install`; no viewer and no start-time app URL |
+| ADC | Android phones and Android TV | `app-install`, `adb`, `viewer` |
+| run.cloud | iOS and Android | `viewer` |
+
+Use `--needs` with these names to require a capability, for example `--needs adb,viewer`. A Simlock pool declares its own capabilities.
+
 The router offers 30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). Add the provider plugins to let the router pick from all of them.
 
 ```bash
@@ -34,7 +48,16 @@ agent-device disconnect --session quickstart
 
 `--max-minutes` limits how long a session runs, and `--max-usd` caps what it can charge. Always run `disconnect`: a session that isn't disconnected bills until its time limit. A session settles on a confirmed `disconnect`; an unconfirmed stop can leave it running until the router's sweep or its deadline ends it, and the charge stays capped by the session's hold. For CI, put an API key (`dr_live_…`) from the dashboard in `AGENT_DEVICE_CLOUD_API_KEY` instead of running `auth login`.
 
-Each session costs the provider's list price per minute, with no markup. Prepaid balance. [See pricing](https://agent-device.dev/router). Metro and Fast Refresh are supported on some providers. For every `connect cloud` option and failure reason, see [Rent a cloud device](/docs/commands#rent-a-cloud-device).
+Each session costs the provider's list price per minute, with no markup. Prepaid balance. [See pricing](https://agent-device.dev/router). For every `connect cloud` option and failure reason, see [Rent a cloud device](/docs/commands#rent-a-cloud-device).
+
+### Metro hot reload
+
+Metro hot reload runs through the `metro-tunnel` capability:
+
+- **Limrun Android:** verified live with a development client and Metro over `adb reverse`.
+- **Expo Simulators iOS:** verified live. Run the app in Expo Go and start Metro with `expo start --tunnel`.
+- **Limrun iOS:** the catalog lists `metro-tunnel`. It is not verified live.
+- **Expo Simulators Android:** not offered.
 
 ## Bring your own account
 
