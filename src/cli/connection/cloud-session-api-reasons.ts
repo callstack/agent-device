@@ -19,6 +19,14 @@ export const CLOUD_SESSION_API_REASONS = {
   insufficientBalance: { reason: 'insufficient_balance', commands: ['connect'] },
   // The cloud service limits the account for a while, so it cannot start a session until the limit lifts.
   accountThrottled: { reason: 'account_throttled', commands: ['connect'] },
+  // The account already runs its maximum number of cloud sessions.
+  concurrencyLimit: { reason: 'concurrency_limit', commands: ['connect'] },
+  // The account reached its spending cap.
+  accountCapExceeded: { reason: 'account_cap_exceeded', commands: ['connect'] },
+  // The API key reached its spending limit.
+  keyBudgetExceeded: { reason: 'key_budget_exceeded', commands: ['connect'] },
+  // The sponsored budget the session would draw on is used up.
+  sponsoredBudgetExceeded: { reason: 'sponsored_budget_exceeded', commands: ['connect'] },
   // The cloud reported an account blocker this client does not know; details.blockers names it.
   unknownBlocker: { reason: 'unknown_blocker', commands: ['connect'] },
   // The cloud service rate limited session starts for longer than the connect budget allows.

@@ -12,6 +12,15 @@ export const MICROS_PER_USD = 10n ** BigInt(USD_FRACTION_DIGITS);
 const MICRO_USD_PATTERN = new RegExp(`^\\d{1,${MAX_USD_WHOLE_DIGITS + USD_FRACTION_DIGITS}}$`);
 const TOP_UP_URL_PATTERN = /^[!-~]{1,2048}$/;
 export const ACCOUNT_LIMIT_HINT = 'Raise the limit in the dashboard or wait for the next month.';
+/** The message for each spending-limit refusal, shared by session create and the readiness check. */
+export const LIMIT_REFUSAL_MESSAGES = {
+  key_budget_exceeded: 'This API key reached its spending limit, so no session was started.',
+  account_cap_exceeded: 'The account reached its spending cap, so no session was started.',
+  sponsored_budget_exceeded: 'The sponsored budget is used up, so no session was started.',
+} as const;
+/** The message for a refusal while the account runs its maximum number of sessions. */
+export const CONCURRENCY_LIMIT_MESSAGE =
+  'The account already runs its maximum number of cloud sessions.';
 
 /** One thing the account owner does before a session can start, with its link when known. */
 export type AccountStep = { action: string; label: string; url?: string };

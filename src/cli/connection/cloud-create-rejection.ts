@@ -9,15 +9,13 @@ import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
 import { hostedPluginRequiredError } from './cloud-plugin-attachment.ts';
 import {
   ACCOUNT_LIMIT_HINT,
+  CONCURRENCY_LIMIT_MESSAGE,
+  LIMIT_REFUSAL_MESSAGES,
   formatUsdMicros,
   readBalanceRefusal,
   readMicroUsd,
 } from './cloud-account-blockers.ts';
 
-const LIMIT_REFUSAL_MESSAGES = {
-  key_budget_exceeded: 'This API key reached its spending limit, so no session was started.',
-  account_cap_exceeded: 'The account reached its spending cap, so no session was started.',
-} as const;
 export const CREATE_REJECTED_MESSAGE = 'Cloud session API could not create a session.';
 
 /** A refused explicit offering that needs a plugin this client did not offer. */
@@ -53,7 +51,7 @@ export function parseCreateRejection(
   if (status === 429 && reason === 'concurrency_limit') {
     return new AppError(
       'COMMAND_FAILED',
-      'The account already runs its maximum number of cloud sessions. Disconnect one, then try again.',
+      `${CONCURRENCY_LIMIT_MESSAGE} Disconnect one, then try again.`,
       { status, reason },
     );
   }

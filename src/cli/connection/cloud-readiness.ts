@@ -1,6 +1,7 @@
 // The read-only readiness check `connect cloud` runs before a new booking. It names every account
 // blocker at once, so a new account fixes them in one pass instead of one per run. A cloud without
-// the check, or one that cannot answer the first one, leaves the decision to session create.
+// the check, or one that cannot answer the first one, leaves the decision to session create. The
+// check sends the platform and the `accepts` list that create will send, so both agree.
 
 import { AppError } from '@agent-device/kernel/errors';
 import type { EnvMap } from '@agent-device/kernel/source-value';
@@ -15,7 +16,14 @@ import {
   readBoundedCloudJson,
 } from '../cloud-response.ts';
 import { writeStderr, writeStderrRaw } from '../process-exit.ts';
-import { accountNextStep, readBalanceRefusal, type AccountStep } from './cloud-account-blockers.ts';
+import {
+  ACCOUNT_LIMIT_HINT,
+  CONCURRENCY_LIMIT_MESSAGE,
+  LIMIT_REFUSAL_MESSAGES,
+  accountNextStep,
+  readBalanceRefusal,
+  type AccountStep,
+} from './cloud-account-blockers.ts';
 import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
 import { CLOUD_SETUP_REASONS, readSetupUrl } from './cloud-setup-required.ts';
 import { HOSTED_READINESS_REASONS } from './hosted-readiness.ts';
@@ -28,11 +36,20 @@ const POLL_INTERVAL_MS = 5_000;
 const MAX_WAIT_MS = 30 * 60_000;
 const REASON_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const UNKNOWN_REASON = CLOUD_SESSION_API_REASONS.unknownBlocker.reason;
+// The largest encoded `accepts` query parameter the readiness check takes.
+const MAX_ACCEPTS_QUERY_BYTES = 8 * 1024;
+const NO_VENDOR_MATCHES = 'no_vendor_matches';
+const LIMIT_STEP: AccountStep = {
+  action: `${ACCOUNT_LIMIT_HINT.charAt(0).toLowerCase()}${ACCOUNT_LIMIT_HINT.slice(1, -1)}`,
+  label: 'Limit',
+};
 
 type ReadinessBlocker = {
   reason: string;
   /** False for a reason this client does not know, which it still reports. */
   known: boolean;
+  /** A cap or budget that waiting does not lift: connect refuses at once with every blocker. */
+  refuses?: boolean;
   sentence: string;
   step: AccountStep;
   details: Record<string, unknown>;
@@ -42,6 +59,8 @@ type ReadinessBlocker = {
 type Readiness =
   | { kind: 'ready' }
   | { kind: 'blocked'; blockers: ReadinessBlocker[] }
+  // No vendor matches the request, so create reports it with the requested capabilities.
+  | { kind: 'no-match' }
   | { kind: 'unknown' };
 
 type ReadinessAccess = {
@@ -49,7 +68,11 @@ type ReadinessAccess = {
   accessToken: string;
   credentials?: Iterable<string>;
 };
-type ReadinessQuery = { platform?: string; vendor?: string };
+type ReadinessQuery = {
+  platform?: string;
+  vendor?: string;
+  accepts?: readonly unknown[];
+};
 
 const UNKNOWN: Readiness = { kind: 'unknown' };
 
@@ -64,9 +87,7 @@ async function readCloudReadiness(
   query: ReadinessQuery,
   signal: AbortSignal,
 ): Promise<Readiness> {
-  const url = new URL(READINESS_PATH, access.cloudBaseUrl);
-  if (query.platform) url.searchParams.set('platform', query.platform);
-  if (query.vendor) url.searchParams.set('vendor', query.vendor);
+  const url = readinessUrl(access.cloudBaseUrl, query);
   let response: Response;
   try {
     response = await fetchCloudApi(url, {
@@ -87,12 +108,32 @@ async function readCloudReadiness(
   signal.throwIfAborted();
   if (body?.ready === true) return { kind: 'ready' };
   if (body?.ready !== false || !Array.isArray(body.blockers)) return UNKNOWN;
+  if (body.blockers.some((item) => asCloudRecord(item)?.error === NO_VENDOR_MATCHES)) {
+    return { kind: 'no-match' };
+  }
   const credentials = [access.accessToken, ...(access.credentials ?? [])];
   const blockers = body.blockers.flatMap((item) => {
     const blocker = readBlocker(asCloudRecord(item), url.origin, credentials);
     return blocker ? [blocker] : [];
   });
   return blockers.length > 0 ? { kind: 'blocked', blockers } : UNKNOWN;
+}
+
+/**
+ * The check's URL. An `accepts` list too large for the query is left out: the check then answers for
+ * any transport, and create still decides with the full list.
+ */
+function readinessUrl(cloudBaseUrl: string, query: ReadinessQuery): URL {
+  const url = new URL(READINESS_PATH, cloudBaseUrl);
+  if (query.platform) url.searchParams.set('platform', query.platform);
+  if (query.vendor) url.searchParams.set('vendor', query.vendor);
+  if (query.accepts) {
+    const accepts = new URLSearchParams({ accepts: JSON.stringify(query.accepts) }).toString();
+    if (accepts.length <= MAX_ACCEPTS_QUERY_BYTES) {
+      url.search = url.search ? `${url.search}&${accepts}` : `?${accepts}`;
+    }
+  }
+  return url;
 }
 
 /**
@@ -113,6 +154,12 @@ function readBlocker(
       return setupBlocker(fields, origin);
     case CLOUD_SESSION_API_REASONS.insufficientBalance.reason:
       return balanceBlocker(fields, origin);
+    case CLOUD_SESSION_API_REASONS.concurrencyLimit.reason:
+      return concurrencyBlocker();
+    case CLOUD_SESSION_API_REASONS.accountCapExceeded.reason:
+    case CLOUD_SESSION_API_REASONS.keyBudgetExceeded.reason:
+    case CLOUD_SESSION_API_REASONS.sponsoredBudgetExceeded.reason:
+      return limitBlocker(fields.error as keyof typeof LIMIT_REFUSAL_MESSAGES);
     default:
       return unknownBlocker(fields.error, credentials);
   }
@@ -179,6 +226,29 @@ function balanceBlocker(fields: Record<string, unknown>, origin: string): Readin
       ...(balance.details.topUpUrl ? { url: balance.details.topUpUrl } : {}),
     },
     details: balance.details,
+  };
+}
+
+/** A full set of sessions lifts once one ends, so connect waits for it. */
+function concurrencyBlocker(): ReadinessBlocker {
+  return {
+    reason: CLOUD_SESSION_API_REASONS.concurrencyLimit.reason,
+    known: true,
+    sentence: CONCURRENCY_LIMIT_MESSAGE,
+    step: { action: 'disconnect a cloud session or wait for one to end', label: 'Sessions' },
+    details: {},
+  };
+}
+
+/** A spending cap or budget does not lift while connect waits, so connect refuses at once. */
+function limitBlocker(reason: keyof typeof LIMIT_REFUSAL_MESSAGES): ReadinessBlocker {
+  return {
+    reason,
+    known: true,
+    refuses: true,
+    sentence: LIMIT_REFUSAL_MESSAGES[reason],
+    step: LIMIT_STEP,
+    details: {},
   };
 }
 
@@ -269,7 +339,7 @@ export async function awaitCloudReadiness(
   }
   // A first reply with no blocker this client knows is left to create, which explains it.
   if (first.kind !== 'blocked' || !first.blockers.some((blocker) => blocker.known)) return;
-  if (!io.interactive) throw accountBlockersError(first.blockers);
+  if (!io.interactive || refuses(first.blockers)) throw accountBlockersError(first.blockers);
   await waitUntilReady({ access, query, io, cancel, limits }, first.blockers);
 }
 
@@ -306,8 +376,9 @@ async function waitUntilReady(wait: Wait, firstBlockers: ReadinessBlocker[]): Pr
     wait.io.write(
       `Waiting for the account to be ready. Checking every ${Math.round((wait.limits.intervalMs ?? POLL_INTERVAL_MS) / 1000)} seconds for up to ${Math.round(maxWaitMs / 60_000)} minutes. Press Ctrl-C to stop.\n`,
     );
-    await pollUntilReady(wait, state, signal, assertOpen);
-    wait.io.write('The account is ready. Starting the session.\n');
+    if ((await pollUntilReady(wait, state, signal, assertOpen)) === 'ready') {
+      wait.io.write('The account is ready. Starting the session.\n');
+    }
   } catch (error) {
     if (wait.cancel.aborted) throw cancelledWait(state.blockers);
     if (deadline.signal.aborted) throw accountBlockersError(state.blockers);
@@ -322,7 +393,7 @@ async function pollUntilReady(
   state: { blockers: ReadinessBlocker[] },
   signal: AbortSignal,
   assertOpen: () => void,
-): Promise<void> {
+): Promise<'ready' | 'create'> {
   for (;;) {
     assertOpen();
     await wait.io.sleep(nextCheckInMs(state.blockers, wait.limits), signal);
@@ -330,13 +401,19 @@ async function pollUntilReady(
     const next = await readCloudReadiness(wait.access, wait.query, signal);
     // A reply that finished after the deadline, even a ready one, does not count.
     assertOpen();
-    if (next.kind === 'ready') return;
+    if (next.kind === 'ready') return 'ready';
+    if (next.kind === 'no-match') return 'create';
     if (next.kind !== 'blocked') continue;
+    if (refuses(next.blockers)) throw accountBlockersError(next.blockers);
     if (blockerKey(next.blockers) !== blockerKey(state.blockers)) {
       wait.io.write(describeBlockers('Still needed:', next.blockers));
     }
     state.blockers = next.blockers;
   }
+}
+
+function refuses(blockers: ReadinessBlocker[]): boolean {
+  return blockers.some((blocker) => blocker.refuses);
 }
 
 /** The account limit's own delay when it names one, otherwise the poll interval. */

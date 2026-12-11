@@ -191,8 +191,11 @@ type SignedInOptions = {
   vendor?: string;
 };
 
-/** The locked step's answer when it would book before the account readiness check ran. */
-const NEEDS_READINESS = Symbol('needs readiness');
+/**
+ * The locked step's answer when it would book before the account readiness check ran: the `accepts`
+ * list of the create request it built, so the check asks about the same request.
+ */
+type NeedsReadiness = { readonly needsReadiness: CloudSessionRequest['accepts'] };
 
 /**
  * One Ctrl-C signal from here to the booking. A new booking first checks the account outside the
@@ -218,13 +221,17 @@ async function connectSignedIn(
       flags.platform = await inferVendorPlatform(access, options.vendor, budget);
     }
     let connected = await lockedConnect(params, location, options, budget, false);
-    if (connected === NEEDS_READINESS) {
+    if (typeof connected === 'object') {
       // The account check and any wait pause the budget; the booking resumes with what is left.
       const remainingMs = budget.remainingMs();
       budget.dispose();
       await waitForCloudReadiness(
         access,
-        { platform: flags.platform, vendor: flags.vendor?.trim() },
+        {
+          platform: flags.platform,
+          vendor: flags.vendor?.trim(),
+          accepts: connected.needsReadiness,
+        },
         { env: host.env, json: Boolean(flags.json), cancel: interrupt.signal },
       );
       budget = startBudget(remainingMs);
@@ -252,10 +259,10 @@ async function bookHostedConnection(
   options: SignedInOptions,
   booking: { request: CloudSessionRequest; budget: ConnectBudget },
   readinessChecked: boolean,
-): Promise<boolean | typeof NEEDS_READINESS> {
+): Promise<boolean | NeedsReadiness> {
   const replaces = Boolean(connection.record || connection.state?.cloudSession);
   if (replaces) refuseForcedTargetSwitch(params.flags, connection.state);
-  if (!readinessChecked) return NEEDS_READINESS;
+  if (!readinessChecked) return { needsReadiness: booking.request.accepts };
   // A forced hosted replacement ends the previous allocation before it creates the next one.
   if (replaces) {
     warnLeaseReleaseFailure(
@@ -275,7 +282,7 @@ async function lockedConnect(
   options: SignedInOptions,
   budget: ConnectBudget,
   readinessChecked: boolean,
-): Promise<boolean | typeof NEEDS_READINESS> {
+): Promise<boolean | NeedsReadiness> {
   const { flags, host } = params;
   const { access, timings } = options;
   const endLockWait = timings.begin('lock');

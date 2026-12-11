@@ -72,6 +72,86 @@ test('a ready account books at once and the check names the requested target', a
   expect(mocks.write).not.toHaveBeenCalled();
 });
 
+test('the check sends the accepts list create will send, and leaves out one too large for the query', async () => {
+  const accepts = ['agent-device-daemon', { kind: 'plugin', plugin: '@agent-device/limrun' }];
+  const urls = stubReadiness(ready(), ready());
+  const { io } = fakeIo();
+
+  await awaitCloudReadiness(access, { platform: 'ios', accepts }, io, never);
+  const huge = Array.from({ length: 400 }, (_, index) => ({
+    kind: 'plugin',
+    plugin: `@agent-device/plugin-${index}`,
+  }));
+  await awaitCloudReadiness(access, { platform: 'ios', accepts: huge }, io, never);
+
+  expect(urls[0]!.searchParams.get('platform')).toBe('ios');
+  expect(JSON.parse(urls[0]!.searchParams.get('accepts')!)).toEqual(accepts);
+  // Over 8 KB encoded, the check still runs for the platform, and create decides with the full list.
+  expect(new URLSearchParams({ accepts: JSON.stringify(huge) }).toString().length).toBeGreaterThan(
+    8 * 1024,
+  );
+  expect(urls[1]!.searchParams.get('platform')).toBe('ios');
+  expect(urls[1]!.searchParams.has('accepts')).toBe(false);
+});
+
+test('a full set of sessions makes a terminal wait until one ends', async () => {
+  const urls = stubReadiness(blocked({ error: 'concurrency_limit' }), ready());
+  const { io, mocks, output } = fakeIo();
+
+  await awaitCloudReadiness(access, {}, io, never);
+
+  expect(urls).toHaveLength(2);
+  expect(mocks.sleep).toHaveBeenCalledOnce();
+  expect(output()).toContain('  Disconnect a cloud session or wait for one to end');
+  expect(output()).toContain('The account is ready. Starting the session.');
+});
+
+test.each(['account_cap_exceeded', 'key_budget_exceeded', 'sponsored_budget_exceeded'])(
+  'a %s blocker fails at once with every blocker, even in a terminal',
+  async (reason) => {
+    stubReadiness(blocked(setupBlocker, { error: reason }));
+    const { io, mocks } = fakeIo();
+
+    const error = await failure(awaitCloudReadiness(access, {}, io, never));
+
+    expect(error).toMatchObject({
+      code: 'ACCOUNT_ACTION_REQUIRED',
+      details: {
+        reason: 'setup_required',
+        blockers: ['setup_required', reason],
+        hint: `Finish setup and raise the limit in the dashboard or wait for the next month, then run the command again:\nFinish setup: ${setupUrl}`,
+      },
+    });
+    expect(error.message).toContain('so no session was started.');
+    expect(mocks.ask).not.toHaveBeenCalled();
+    expect(mocks.sleep).not.toHaveBeenCalled();
+  },
+);
+
+test('a cap that appears while the terminal waits ends the wait with every blocker', async () => {
+  stubReadiness(
+    blocked(balanceBlocker),
+    blocked(balanceBlocker, { error: 'account_cap_exceeded' }),
+  );
+  const { io, output } = fakeIo({ canOpenBrowser: false });
+
+  const error = await failure(awaitCloudReadiness(access, {}, io, never));
+
+  expect(error.details.blockers).toEqual(['insufficient_balance', 'account_cap_exceeded']);
+  expect(output()).not.toContain('The account is ready');
+});
+
+test('no vendor match is left to create, before and during the wait', async () => {
+  stubReadiness(blocked(setupBlocker, { error: 'no_vendor_matches' }));
+  const { io } = fakeIo({ interactive: false });
+  await expect(awaitCloudReadiness(access, {}, io, never)).resolves.toBeUndefined();
+
+  stubReadiness(blocked(balanceBlocker), blocked({ error: 'no_vendor_matches' }));
+  const waiting = fakeIo({ canOpenBrowser: false });
+  await expect(awaitCloudReadiness(access, {}, waiting.io, never)).resolves.toBeUndefined();
+  expect(waiting.output()).not.toContain('The account is ready');
+});
+
 test('without a terminal, every blocker fails once in one ACCOUNT_ACTION_REQUIRED error', async () => {
   stubReadiness(
     blocked({ error: 'account_throttled', retryAfterSeconds: 30 }, setupBlocker, balanceBlocker),

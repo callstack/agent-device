@@ -28,7 +28,9 @@ test('connect cloud checks readiness after sign-in, then books a ready account',
   const connected = await runCliCapture(connectArgs, { env: cloudEnv() });
 
   expect(connected.code, connected.stdout).toBeNull();
-  expect(calls[0]).toBe('GET /v1/sessions/readiness?platform=ios');
+  expect(calls[0]).toBe(
+    'GET /v1/sessions/readiness?platform=ios&accepts=%5B%22agent-device-daemon%22%5D',
+  );
   expect(calls).toContain('POST /v1/sessions');
 });
 
@@ -67,7 +69,9 @@ test('connect cloud --json fails once with every blocker and books nothing', asy
       topUpUrl: 'https://cloud.example/app/billing#top-up',
     },
   });
-  expect(calls).toEqual(['GET /v1/sessions/readiness?platform=ios']);
+  expect(calls).toEqual([
+    'GET /v1/sessions/readiness?platform=ios&accepts=%5B%22agent-device-daemon%22%5D',
+  ]);
 });
 
 test('connect cloud books through create when the cloud has no readiness check', async () => {
@@ -109,7 +113,9 @@ test('a forced replacement checks readiness before it ends the connection it rep
   const refused = await runCliCapture([...connectArgs, '--force'], { env });
 
   expect(JSON.parse(refused.stdout).error.code).toBe('ACCOUNT_ACTION_REQUIRED');
-  expect(calls).toEqual(['GET /v1/sessions/readiness?platform=ios']);
+  expect(calls).toEqual([
+    'GET /v1/sessions/readiness?platform=ios&accepts=%5B%22agent-device-daemon%22%5D',
+  ]);
 });
 
 test('a forced target switch is refused before the account readiness check', async () => {
@@ -155,4 +161,32 @@ test('the reported ready time includes the account readiness check before the bo
   } finally {
     vi.restoreAllMocks();
   }
+});
+
+test('the readiness check sends the same accepts list as the create request', async () => {
+  const bodies: unknown[] = [];
+  const readinessUrls: URL[] = [];
+  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+    if (init.method === 'GET' && url.pathname === '/v1/sessions/readiness') {
+      readinessUrls.push(url);
+      return Response.json({ ready: true, blockers: [] });
+    }
+    if (init.method === 'POST' && url.pathname.endsWith('/readiness')) {
+      return new Response(null, { status: 204 });
+    }
+    if (init.method === 'POST') {
+      bodies.push(JSON.parse(String(init.body)));
+      return Response.json(hostedDevice, { status: 201 });
+    }
+    if (init.method === 'GET') return Response.json({ id: hostedDevice.id, state: 'running' });
+    return new Response(null, { status: 204 });
+  });
+
+  const connected = await runCliCapture(connectArgs, { env: cloudEnv() });
+
+  expect(connected.code, connected.stdout).toBeNull();
+  const [created] = bodies as Array<{ accepts: unknown; platform: string }>;
+  expect(readinessUrls).toHaveLength(1);
+  expect(JSON.parse(readinessUrls[0]!.searchParams.get('accepts')!)).toEqual(created!.accepts);
+  expect(readinessUrls[0]!.searchParams.get('platform')).toBe(created!.platform);
 });
