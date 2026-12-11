@@ -334,5 +334,7 @@ test('a link outside the cloud API origin is never shown', async () => {
   const error = await failure(awaitCloudReadiness(access, {}, io, never));
 
   expect(JSON.stringify(error)).not.toContain('evil.example');
-  expect(error.details.hint).toBe('Finish setup and top up the balance, then run the command again.');
+  expect(error.details.hint).toBe(
+    'Finish setup and top up the balance, then run the command again.',
+  );
 });
