@@ -18,8 +18,8 @@ export type VegaCommandOptions = Readonly<{
 }>;
 
 /**
- * The Vega host-tool surface the Vega family scopes into a request: the Vega CLI adapter behind
- * inventory, doctor, app lifecycle and TV remote input. Root composition passes a resolved provider
+ * The Vega host-tool surface the Vega family scopes into a request: the Vega CLI and device shell behind
+ * inventory, doctor, app lifecycle, TV remote input, the Automation Toolkit and text entry. Root composition passes a resolved provider
  * back to the Vega plugin without naming its implementation.
  */
 export type VegaToolProvider = Readonly<{
@@ -41,6 +41,38 @@ export type VegaToolProvider = Readonly<{
     deviceId: string,
     key: VegaTvRemoteKey,
     durationMs?: number,
+    options?: VegaCommandOptions,
+  ): Promise<VegaCommandResult>;
+  /**
+   * Deletes backwards from the caret, `repeat` times, in one device command. `KEY_DELETE` is a keyboard key, not
+   * a remote button, and this inputd build rejects the repeat count its own help lists, so the repeat is a loop.
+   */
+  pressDelete(
+    deviceId: string,
+    repeat: number,
+    options?: VegaCommandOptions,
+  ): Promise<VegaCommandResult>;
+  /** Posts one JSON-RPC request to the device's Automation Toolkit; stdout carries its reply. */
+  callToolkit(
+    deviceId: string,
+    request: string,
+    options?: VegaCommandOptions,
+  ): Promise<VegaCommandResult>;
+  /**
+   * Refuses, before any device command runs, when text cannot reach this device without exposing it in a
+   * host process argument. A caller that mutates a field before it types checks this first.
+   */
+  requireTextRoute(deviceId: string, options?: VegaCommandOptions): Promise<void>;
+  /** Types into the focused field; `send_text` types lower case unless Shift is held. */
+  sendText(
+    deviceId: string,
+    text: string,
+    input: Readonly<{ holdShift: boolean; intervalMs?: number }>,
+    options?: VegaCommandOptions,
+  ): Promise<VegaCommandResult>;
+  touch(
+    deviceId: string,
+    point: Readonly<{ x: number; y: number }>,
     options?: VegaCommandOptions,
   ): Promise<VegaCommandResult>;
 }>;

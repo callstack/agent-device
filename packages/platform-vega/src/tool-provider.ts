@@ -1,10 +1,38 @@
 import type { VegaToolProvider } from '@agent-device/contracts/vega-tool-provider';
+import type { VegaTvRemoteKey } from '@agent-device/contracts/tv-remote';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { createScopedProvider } from '@agent-device/kernel/scoped-provider';
-import type { VegaCommandOptions, VegaCommandRunner } from './command-host.ts';
+import type { VegaCommandOptions } from './command-host.ts';
+import { noteSelectPressed } from './read-after-select.ts';
+import type { VegaToolbox } from './toolbox.ts';
 
-/** Every Vega CLI call one request makes, shaped the way the Vega family asks for it. */
-export function createVegaToolProvider(commands: VegaCommandRunner): VegaToolProvider {
+/** inputd-cli's own default holds a key ~340 ms; a navigation press needs no more than this. */
+const REMOTE_PRESS_HOLD_MS = 40;
+
+/**
+ * On the Vega Virtual Device a briefly held Select sends the app to the background instead of activating the
+ * focused item, and inputd's own default hold is not applied in a non-interactive shell, so Select is held as
+ * long as inputd holds it by default.
+ */
+const SELECT_HOLD_MS = 350;
+
+function holdFor(key: VegaTvRemoteKey, durationMs: number | undefined): number {
+  return durationMs ?? (key === 'KEY_ENTER' ? SELECT_HOLD_MS : REMOTE_PRESS_HOLD_MS);
+}
+
+/**
+ * The Automation Toolkit is a system service on every Vega device that listens only on the device
+ * itself, so each JSON-RPC call is a `curl` run in the device shell.
+ */
+const TOOLKIT_URL = 'http://127.0.0.1:8383';
+const TOOLKIT_TIMEOUT_SECONDS = 20;
+
+function quoteForDeviceShell(text: string): string {
+  return `'${text.replaceAll("'", String.raw`'\''`)}'`;
+}
+
+/** Every Vega CLI and device command one request makes, shaped the way the Vega family asks for it. */
+export function createVegaToolProvider({ commands, deviceShell }: VegaToolbox): VegaToolProvider {
   const run = async (args: string[], options?: VegaCommandOptions) =>
     await commands.run(args, options);
   return {
@@ -17,23 +45,43 @@ export function createVegaToolProvider(commands: VegaCommandRunner): VegaToolPro
       await run(['device', 'launch-app', '--device', deviceId, '--appName', appName], options),
     terminateApp: async (deviceId, appName, options) =>
       await run(['device', 'terminate-app', '--device', deviceId, '--appName', appName], options),
-    pressRemote: async (deviceId, key, durationMs, options) =>
-      await run(
-        [
-          'device',
-          'run-cmd',
-          '--device',
-          deviceId,
-          '--command',
-          [
-            'inputd-cli',
-            'button_press',
-            key,
-            ...(durationMs !== undefined ? ['--holdDuration', String(durationMs)] : []),
-          ].join(' '),
-        ],
+    pressRemote: async (deviceId, key, durationMs, options) => {
+      const sentAt = Date.now();
+      const result = await deviceShell.run(
+        deviceId,
+        `inputd-cli button_press ${key} --holdDuration ${holdFor(key, durationMs)}`,
+        options,
+      );
+      if (key === 'KEY_ENTER') noteSelectPressed(deviceId, { sentAt, releasedAt: Date.now() });
+      return result;
+    },
+    pressDelete: async (deviceId, repeat, options) =>
+      await deviceShell.run(
+        deviceId,
+        `for i in $(seq 1 ${repeat}); do inputd-cli button_press KEY_DELETE; done`,
         options,
       ),
+    callToolkit: async (deviceId, request, options) =>
+      await deviceShell.run(
+        deviceId,
+        `curl -s -m ${TOOLKIT_TIMEOUT_SECONDS} -X POST ${TOOLKIT_URL} -d ${quoteForDeviceShell(request)}`,
+        options,
+      ),
+    requireTextRoute: async (deviceId, options) =>
+      await deviceShell.requireTextRoute(deviceId, options),
+    sendText: async (deviceId, text, { holdShift, intervalMs }, options) =>
+      await deviceShell.run(
+        deviceId,
+        [
+          'inputd-cli send_text',
+          quoteForDeviceShell(text),
+          ...(holdShift ? ['--holdShift'] : []),
+          ...(intervalMs === undefined ? [] : ['--interval', String(intervalMs)]),
+        ].join(' '),
+        { ...options, carriesText: true },
+      ),
+    touch: async (deviceId, { x, y }, options) =>
+      await deviceShell.run(deviceId, `inputd-cli touch ${x} ${y}`, options),
   };
 }
 
@@ -62,6 +110,11 @@ function unboundVegaToolProvider(): VegaToolProvider {
     launchApp: refuse,
     terminateApp: refuse,
     pressRemote: refuse,
+    pressDelete: refuse,
+    callToolkit: refuse,
+    requireTextRoute: refuse,
+    sendText: refuse,
+    touch: refuse,
   };
 }
 

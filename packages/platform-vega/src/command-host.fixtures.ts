@@ -3,6 +3,9 @@ import path from 'node:path';
 import { mkdtempForTestSync } from './__tests__/tmp-dir.ts';
 import type { PlatformHost } from 'agent-device/plugins';
 import type { VegaCommandOptions, VegaCommandResult, VegaCommandRunner } from './command-host.ts';
+import type { VegaToolProvider } from '@agent-device/contracts/vega-tool-provider';
+import type { VegaDeviceCommandOptions } from './device-shell.ts';
+import { createVegaToolProvider } from './tool-provider.ts';
 import { createVegaToolbox, type VegaToolbox } from './toolbox.ts';
 
 /** One command the plugin asked its host to run, plus what the host was told about it. */
@@ -12,6 +15,8 @@ export type VegaHostStubCommand = Readonly<{
   timeoutMs: number | undefined;
   allowFailure: boolean | undefined;
   signal: AbortSignal | undefined;
+  /** Present only when the plugin piped input to the command. */
+  stdin?: string;
 }>;
 
 export type VegaHostStub = Readonly<{
@@ -49,6 +54,7 @@ export function createVegaHostStub(
     respond?: (
       executable: string,
       args: readonly string[],
+      stdin: string | undefined,
     ) => Partial<VegaCommandResult> & Readonly<{ stdout?: string }>;
     /** Rejected one command, the way the host rejects a spawn it cannot start. */
     reject?: (executable: string, args: readonly string[]) => Error;
@@ -96,7 +102,12 @@ export function createVegaHostStub(
     runCommand: async (
       executable: string,
       args: string[],
-      options: { timeoutMs?: number; allowFailure?: boolean; signal?: AbortSignal },
+      options: {
+        timeoutMs?: number;
+        allowFailure?: boolean;
+        signal?: AbortSignal;
+        stdin?: string;
+      },
     ): Promise<VegaCommandResult> => {
       commands.push({
         executable,
@@ -104,9 +115,10 @@ export function createVegaHostStub(
         timeoutMs: options.timeoutMs,
         allowFailure: options.allowFailure,
         signal: options.signal,
+        ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
       });
       if (input.reject) throw input.reject(executable, args);
-      if (input.respond) return toResult(input.respond(executable, args));
+      if (input.respond) return toResult(input.respond(executable, args, options.stdin));
       if (input.stdout !== undefined) return toResult({ stdout: input.stdout });
       return answers.shift() ?? NO_ANSWER;
     },
@@ -149,6 +161,54 @@ export function createVegaCommandRunnerStub(
       return queued.shift() ?? { stdout: '', stderr: '', exitCode: 0 };
     },
   };
+}
+
+/** The two routes a Vega tool provider runs on, answered by a test: the Vega CLI and the device shell. */
+export type VegaAdapterStub = Readonly<{
+  isAvailable?: () => Promise<boolean>;
+  run: (args: readonly string[], options?: VegaCommandOptions) => Promise<VegaCommandResult>;
+  runOnDevice: (
+    deviceId: string,
+    command: string,
+    options?: VegaDeviceCommandOptions,
+  ) => Promise<VegaCommandResult>;
+  requireTextRoute?: (deviceId: string, options?: VegaCommandOptions) => Promise<void>;
+}>;
+
+/** The family's real tool provider over test-answered routes, for a test about the commands one module builds. */
+export function createVegaToolProviderStub(adapter: VegaAdapterStub): VegaToolProvider {
+  return createVegaToolProvider({
+    commands: {
+      resolveExecutable: async () =>
+        (await (adapter.isAvailable?.() ?? true)) ? 'vega' : undefined,
+      run: adapter.run,
+    },
+    deviceShell: {
+      run: adapter.runOnDevice,
+      requireTextRoute: adapter.requireTextRoute ?? (async () => undefined),
+    },
+  });
+}
+
+/** The fields an agent-device error carries, as a test asserts on them. */
+export type AgentDeviceErrorFacts = Error &
+  Readonly<{ code: string; details?: Readonly<Record<string, unknown>> }>;
+
+/**
+ * Whether `error` is an agent-device error, read from its shape. Plugin tests assert on what an error
+ * reports, so they read it here rather than each importing the kernel's error module.
+ */
+export function isAgentDeviceError(error: unknown): error is AgentDeviceErrorFacts {
+  return error instanceof Error && typeof (error as { code?: unknown }).code === 'string';
+}
+
+/** Whether `error` is the kernel's request-canceled error. */
+export function isCanceledRequest(error: unknown): boolean {
+  return (
+    isAgentDeviceError(error) &&
+    error.code === 'COMMAND_FAILED' &&
+    error.details?.reason === 'request_canceled'
+  );
 }
 
 /**
