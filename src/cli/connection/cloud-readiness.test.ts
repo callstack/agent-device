@@ -87,7 +87,7 @@ test('without a terminal, every blocker fails once in one ACCOUNT_ACTION_REQUIRE
     details: {
       reason: 'account_throttled',
       blockers: ['account_throttled', 'setup_required', 'insufficient_balance'],
-      hint: `Wait 30 seconds for the account limit to lift, finish setup and top up $0.50, then run the command again:\nSetup: ${setupUrl}\nTop up: ${topUpUrl}`,
+      hint: `Wait 30 seconds for the account limit to lift, finish setup and top up the balance, then run the command again:\nFinish setup: ${setupUrl}\nTop up: ${topUpUrl}`,
       setupBy: 'caller',
       setupUrl,
       requiredUsdMicros: '500000',
@@ -145,12 +145,12 @@ test('in a terminal, it lists the links, opens them, and polls until the account
       '',
       'The cloud account cannot start a session yet:',
       `  Finish setup: ${setupUrl}`,
-      `  Top up $0.50: ${topUpUrl}`,
+      `  Top up: ${topUpUrl}`,
       'Waiting for the account to be ready. Checking every 5 seconds for up to 10 minutes. Press Ctrl-C to stop.',
       '',
       'Still needed:',
       '  Wait 2 seconds for the account limit to lift',
-      `  Top up $0.50: ${topUpUrl}`,
+      `  Top up: ${topUpUrl}`,
       'The account is ready. Starting the session.',
       '',
     ].join('\n'),
@@ -334,5 +334,5 @@ test('a link outside the cloud API origin is never shown', async () => {
   const error = await failure(awaitCloudReadiness(access, {}, io, never));
 
   expect(JSON.stringify(error)).not.toContain('evil.example');
-  expect(error.details.hint).toBe('Finish setup and top up $0.50, then run the command again.');
+  expect(error.details.hint).toBe('Finish setup and top up the balance, then run the command again.');
 });

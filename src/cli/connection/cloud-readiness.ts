@@ -15,12 +15,7 @@ import {
   readBoundedCloudJson,
 } from '../cloud-response.ts';
 import { writeStderr, writeStderrRaw } from '../process-exit.ts';
-import {
-  accountNextStep,
-  formatUsdMicros,
-  readBalanceRefusal,
-  type AccountStep,
-} from './cloud-account-blockers.ts';
+import { accountNextStep, readBalanceRefusal, type AccountStep } from './cloud-account-blockers.ts';
 import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
 import { CLOUD_SETUP_REASONS, readSetupUrl } from './cloud-setup-required.ts';
 import { HOSTED_READINESS_REASONS } from './hosted-readiness.ts';
@@ -154,7 +149,7 @@ function setupBlocker(fields: Record<string, unknown>, origin: string): Readines
       reason,
       known: true,
       sentence: 'The team owner has not finished the account setup.',
-      step: { action: 'ask the team owner to finish setup', label: 'Setup' },
+      step: { action: 'ask the team owner to finish setup', label: 'Finish setup' },
       details: { setupBy: 'team_owner' },
     };
   }
@@ -163,20 +158,23 @@ function setupBlocker(fields: Record<string, unknown>, origin: string): Readines
     reason,
     known: true,
     sentence: 'The account setup is not finished.',
-    step: { action: 'finish setup', label: 'Setup', ...(setupUrl ? { url: setupUrl } : {}) },
+    step: {
+      action: 'finish setup',
+      label: 'Finish setup',
+      ...(setupUrl ? { url: setupUrl } : {}),
+    },
     details: { setupBy: 'caller', ...(setupUrl ? { setupUrl } : {}) },
   };
 }
 
 function balanceBlocker(fields: Record<string, unknown>, origin: string): ReadinessBlocker {
   const balance = readBalanceRefusal(fields, origin);
-  const shortfall = balance.details.shortfallUsdMicros;
   return {
     reason: CLOUD_SESSION_API_REASONS.insufficientBalance.reason,
     known: true,
     sentence: `The balance is too low.${balance.amounts}`,
     step: {
-      action: shortfall ? `top up ${formatUsdMicros(shortfall)}` : 'top up the balance',
+      action: 'top up the balance',
       label: 'Top up',
       ...(balance.details.topUpUrl ? { url: balance.details.topUpUrl } : {}),
     },
@@ -350,10 +348,12 @@ function nextCheckInMs(blockers: ReadinessBlocker[], limits: WaitLimits): number
 }
 
 function describeBlockers(heading: string, blockers: ReadinessBlocker[]): string {
-  const lines = blockers.map(({ step }) => {
-    const action = `${step.action.charAt(0).toUpperCase()}${step.action.slice(1)}`;
-    return `  ${action}${step.url ? `: ${step.url}` : ''}`;
-  });
+  // A linked step reads as its short label and link; any other as its action.
+  const lines = blockers.map(({ step }) =>
+    step.url
+      ? `  ${step.label}: ${step.url}`
+      : `  ${step.action.charAt(0).toUpperCase()}${step.action.slice(1)}`,
+  );
   return `\n${heading}\n${lines.join('\n')}\n`;
 }
 

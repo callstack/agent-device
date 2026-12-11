@@ -58,7 +58,7 @@ test('connect cloud --json fails once with every blocker and books nothing', asy
   expect(refused.code).toBe(1);
   expect(JSON.parse(refused.stdout).error).toMatchObject({
     code: 'ACCOUNT_ACTION_REQUIRED',
-    hint: 'Finish setup and top up $0.50, then run the command again:\nSetup: https://cloud.example/app/settings\nTop up: https://cloud.example/app/billing#top-up',
+    hint: 'Finish setup and top up the balance, then run the command again:\nFinish setup: https://cloud.example/app/settings\nTop up: https://cloud.example/app/billing#top-up',
     details: {
       reason: 'setup_required',
       blockers: ['setup_required', 'insufficient_balance'],
