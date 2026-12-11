@@ -48,19 +48,70 @@ export type Column = Readonly<{
   label: string;
   /** A column no collected facts answer for; every cell prints "unverified". */
   unverified?: true;
+  /** Cell text from the provider's plugin documentation, by row id. Other rows stay unverified. */
+  documented?: Readonly<Record<string, string>>;
 }>;
 
+const PER_DOCS = 'per plugin docs';
+const SNAPSHOT_I = `\`snapshot -i\` works (${PER_DOCS})`;
+const NO_FOLD = `No (${PER_DOCS})`;
+
 /**
- * DeviceRouter providers whose command admission is not collected. The catalog
- * snapshot covers their router capabilities, not the commands on this page, so
- * each cell stays unverified until a collector answers for the provider.
+ * DeviceRouter providers whose command admission is not collected. Their cells
+ * come from the plugin documentation, or from a dated live run where the text
+ * says so. Every other cell stays unverified until a collector answers for the
+ * provider.
  */
 const UNVERIFIED_PROVIDER_COLUMNS: readonly Column[] = [
-  'ADC',
-  'Expo Simulators',
-  'run.cloud',
-  'Simlock pools',
-].map((label) => ({ id: `unverified-${label}`, label, unverified: true }));
+  {
+    id: 'unverified-adc',
+    label: 'ADC',
+    unverified: true,
+    documented: {
+      'snapshot-tree': SNAPSHOT_I,
+      install: `Install: yes (${PER_DOCS})`,
+      settings: `No writes (${PER_DOCS})`,
+      clipboard: `Refused on Android 16 (${PER_DOCS})`,
+      fold: NO_FOLD,
+    },
+  },
+  {
+    id: 'unverified-expo',
+    label: 'Expo Simulators',
+    unverified: true,
+    documented: {
+      'snapshot-tree': SNAPSHOT_I,
+      install: `Install: yes (${PER_DOCS})`,
+      fold: NO_FOLD,
+    },
+  },
+  {
+    id: 'unverified-run-cloud',
+    label: 'run.cloud',
+    unverified: true,
+    documented: {
+      'snapshot-tree': SNAPSHOT_I,
+      gestures: `Up to 2 fingers (${PER_DOCS})`,
+      install: 'Install: yes, verified live 2026-12-11 on iOS; reinstall unverified',
+      record: `Refused by its plugin (${PER_DOCS})`,
+      logs: `Refused by its plugin (${PER_DOCS})`,
+      settings: `Refused by its plugin (${PER_DOCS})`,
+      clipboard: `Yes (${PER_DOCS})`,
+      fold: NO_FOLD,
+    },
+  },
+  {
+    id: 'unverified-simlock',
+    label: 'Simlock pools',
+    unverified: true,
+    documented: {
+      'snapshot-tree': SNAPSHOT_I,
+      install: 'unverified; host paths refused with `REMOTE_HOST_INPUT_DENIED`',
+      'install-source': `\`file:\` URLs and host paths refused with \`REMOTE_HOST_INPUT_DENIED\` (${PER_DOCS})`,
+      fold: NO_FOLD,
+    },
+  },
+];
 
 /**
  * One column per distinct command set. A merged column of one provider's two
@@ -117,7 +168,7 @@ function unsupportedCommands(row: FactRow, supported: ReadonlySet<string>): stri
  * in for a `Yes` only; a `No` column takes no qualification.
  */
 function answer(row: FactRow, column: Column, data: MatrixData): string {
-  if (column.unverified) return 'unverified';
+  if (column.unverified) return column.documented?.[row.id] ?? 'unverified';
   const supported = data.support.get(column.id);
   if (!supported) throw new Error(`No facts collected for column "${column.id}".`);
   const base = unsupportedCommands(row, supported).length === 0 ? 'Yes' : 'No';
@@ -267,6 +318,14 @@ export function renderPage(data: MatrixData): string {
   // Every declared cell must land on a column that renders: when a facts change
   // merges its target into another column, the qualification would silently stop
   // applying, so generation fails until the cell is removed or the split returns.
+  const rowIds = new Set(rows.map((row) => row.id));
+  for (const column of UNVERIFIED_PROVIDER_COLUMNS) {
+    for (const rowId of Object.keys(column.documented ?? {})) {
+      if (!rowIds.has(rowId)) {
+        throw new Error(`Column "${column.id}" documents unknown row "${rowId}".`);
+      }
+    }
+  }
   const rendered = new Set([...columns.values()].flat().map((column) => column.id));
   for (const row of rows) {
     for (const columnId of Object.keys(row.cells ?? {})) {
@@ -300,7 +359,7 @@ export function renderPage(data: MatrixData): string {
     'agent-device capabilities --session my-session --json',
     '```',
     '',
-    'A provider column answers for that provider in its default configuration. Provider credentials, device selection, and artifact retrieval live on the provider pages. A cell marked **unverified** means no command-level check covers that [DeviceRouter](https://agent-device.dev/router) provider yet. The provider router capabilities are listed on [Device clouds](/docs/device-clouds#devicerouter).',
+    'A provider column answers for that provider in its default configuration. Provider credentials, device selection, and artifact retrieval live on the provider pages. For the ADC, Expo Simulators, run.cloud, and Simlock pools columns of [DeviceRouter](https://agent-device.dev/router), a cell reads "per plugin docs" when it comes from the plugin documentation, "verified live" with a date when a live run confirmed it, and **unverified** when no source covers it yet. The provider router capabilities are listed on [Device clouds](/docs/device-clouds#devicerouter).',
     '',
   ];
 
