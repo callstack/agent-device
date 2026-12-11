@@ -80,6 +80,10 @@ function writeTerminalFailure(
  */
 function accountRecoveryStep(normalized: NormalizedError): { next?: string } {
   if (normalized.code !== 'ACCOUNT_ACTION_REQUIRED') return {};
+  // A readiness failure phrased every blocker and its validated link itself.
+  if (Array.isArray(normalized.details?.blockers)) {
+    return normalized.hint ? { next: normalized.hint } : {};
+  }
   const step = accountActionNextStep(normalized.details);
   if (!step) return {};
   return normalized.details?.cleanup === 'unconfirmed' && normalized.hint

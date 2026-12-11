@@ -24,6 +24,7 @@ import {
 } from '../connection/cloud-session-api.ts';
 import { cloudReceiptDevice, type CloudReceiptDevice } from '../connection/cloud-session-labels.ts';
 import { reattachCloudSession } from '../connection/cloud-session-reattach.ts';
+import { waitForCloudReadiness } from '../connection/cloud-readiness.ts';
 import {
   bindOwnedCloudAttachment,
   readSavedCloudAttachment,
@@ -86,7 +87,7 @@ import {
   type ConnectTimings,
 } from '../connection/connect-timings.ts';
 import { resolveCloudSessionProfile } from '../connection/connect-provider-adapters.ts';
-import { catalogVendorPlatforms } from '../connection/cloud-catalog.ts';
+import { inferVendorPlatform } from '../connection/cloud-catalog.ts';
 import {
   removeGeneratedRemoteConfigIfUnused,
   requireConnectionTarget,
@@ -181,96 +182,60 @@ export async function connectHostedCloud(
   }
 }
 
+type SignedInOptions = {
+  save: SaveConnectProfile;
+  writeRevalidated: WriteRevalidated;
+  activeConnectionConflict: (previous: RemoteConnectionState) => AppError;
+  access: HostedCloudAccess;
+  timings: ConnectTimings;
+  vendor?: string;
+};
+
+/** The locked step's answer when it would book before the account readiness check ran. */
+const NEEDS_READINESS = Symbol('needs readiness');
+
 /**
- * Spends one budget on the vendor's platform lookup, the lock, allocation, lease, readiness check
- * and publication.
+ * One Ctrl-C signal from here to the booking. A new booking first checks the account outside the
+ * lock with the budget paused, then the locked step runs again with the rest and checks anew.
  */
 async function connectSignedIn(
   params: ConnectionCommandParams,
   location: ConnectionLocation,
-  options: {
-    save: SaveConnectProfile;
-    writeRevalidated: WriteRevalidated;
-    activeConnectionConflict: (previous: RemoteConnectionState) => AppError;
-    access: HostedCloudAccess;
-    timings: ConnectTimings;
-    vendor?: string;
-  },
+  options: SignedInOptions,
 ): Promise<boolean> {
   const { flags, host } = params;
   const { access, timings } = options;
   const interrupt = new AbortController();
   const onInterrupt = () => interrupt.abort();
   process.once('SIGINT', onInterrupt);
-  const budget = startConnectBudget({
-    totalMs: HOSTED_CONNECT_BUDGET_MS,
-    cancel: interrupt.signal,
-  });
+  // The reported ready time runs from here, across a pause for the account.
+  const origin = performance.now();
+  const startBudget = (totalMs: number) =>
+    startConnectBudget({ totalMs, cancel: interrupt.signal, origin });
+  let budget = startBudget(HOSTED_CONNECT_BUDGET_MS);
   try {
     if (options.vendor) {
       flags.platform = await inferVendorPlatform(access, options.vendor, budget);
     }
-    const endLockWait = timings.begin('lock');
-    const connected = await withConnectionLock(
-      location.stateDir,
-      location.session,
-      async () => {
-        endLockWait();
-        // A direct connection ends with disconnect before a hosted one takes its name.
-        const direct = readRemoteConnectionState(location);
-        if (direct && !direct.cloudSession) {
-          throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.kindConflict.reason);
-        }
-        // Another identity's booking is refused before it is cleaned up, compared or replaced,
-        // even after its broker release. An unbound record still proves its owner to the broker.
-        const existing = readCloudConnectionQuietly(location);
-        const savedOrigin = existing?.origin ?? direct?.cloudSession?.baseUrl;
-        if (savedOrigin) assertCloudConnectionCaller(existing ?? { origin: savedOrigin }, access);
-        // A connect that a crash interrupted is cleaned up, never adopted.
-        await cleanUncommittedGeneration(params, location, access, timings);
-        const previous = readRemoteConnectionState(location);
-        const record = readCloudConnection(location);
-        // The service offers only what this client can drive: the remote daemon and the installed
-        // plugins that support hosted attachments.
-        const plugins = await timings.measure('plugins', () => installedHostedPlugins(host.env));
-        const request = readCloudSessionRequest(flags, [
-          'agent-device-daemon',
-          ...plugins.map((plugin) => ({ kind: 'plugin' as const, plugin })),
-        ]);
-        const connection = { location, record, state: previous, host };
-        if (record && !flags.force) {
-          if (!isSameCommittedIntent(record, previous, request, access)) {
-            throw previous
-              ? options.activeConnectionConflict(previous)
-              : cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.pendingConflict.reason);
-          }
-          return await revalidateHostedConnection(params, connection, budget, options);
-        }
-        // A forced hosted replacement ends the previous allocation before it creates the next one.
-        if (record || previous?.cloudSession) {
-          refuseForcedTargetSwitch(flags, previous);
-          warnLeaseReleaseFailure(
-            await timings.measure('cleanup', () =>
-              releaseCloudConnection({ ...connection, client: params.client }),
-            ),
-            location.session,
-          );
-        }
-        return await connectCloudProfile(params, location, { request, budget, ...options });
-      },
-      () => refuseContendedConnection(location, 'connect'),
-      {
-        timeoutMs: budget.remainingMs(),
-        signal: budget.signal,
-        mapError: (error) => budget.stopError('lock', error) ?? error,
-      },
-    ).finally(endLockWait);
+    let connected = await lockedConnect(params, location, options, budget, false);
+    if (connected === NEEDS_READINESS) {
+      // The account check and any wait pause the budget; the booking resumes with what is left.
+      const remainingMs = budget.remainingMs();
+      budget.dispose();
+      await waitForCloudReadiness(
+        access,
+        { platform: flags.platform, vendor: flags.vendor?.trim() },
+        { env: host.env, json: Boolean(flags.json), cancel: interrupt.signal },
+      );
+      budget = startBudget(remainingMs);
+      connected = await lockedConnect(params, location, options, budget, true);
+    }
     // After the result and outside the lock, within a short cap; a late report stays saved.
     const committed = readCloudConnectionQuietly(location);
     if (committed) {
       await timings.measure('receipt', () => sendReceiptWithin(location, committed, access));
     }
-    return connected;
+    return connected === true;
   } finally {
     process.off('SIGINT', onInterrupt);
     budget.dispose();
@@ -278,34 +243,92 @@ async function connectSignedIn(
 }
 
 /**
- * The one platform a vendor offers that `connect cloud` can book, or a refusal that lists the
- * bookable ones, or says there are none. The catalog read spends the connect budget.
+ * A new booking, a forced replacement included, under the lock. It waits for the account first, so
+ * a blocked account never loses the connection it replaces; a switch of target is refused before.
  */
-async function inferVendorPlatform(
-  access: HostedCloudAccess,
-  vendor: string,
-  budget: ConnectBudget,
-): Promise<'ios' | 'android'> {
-  let platforms: string[];
-  try {
-    platforms = await catalogVendorPlatforms(access, vendor, { signal: budget.signal });
-  } catch (error) {
-    throw budget.stopError('catalog', error) ?? error;
+async function bookHostedConnection(
+  params: ConnectionCommandParams,
+  connection: CloudConnection & { record: CloudConnectionRecord | null },
+  options: SignedInOptions,
+  booking: { request: CloudSessionRequest; budget: ConnectBudget },
+  readinessChecked: boolean,
+): Promise<boolean | typeof NEEDS_READINESS> {
+  const replaces = Boolean(connection.record || connection.state?.cloudSession);
+  if (replaces) refuseForcedTargetSwitch(params.flags, connection.state);
+  if (!readinessChecked) return NEEDS_READINESS;
+  // A forced hosted replacement ends the previous allocation before it creates the next one.
+  if (replaces) {
+    warnLeaseReleaseFailure(
+      await options.timings.measure('cleanup', () =>
+        releaseCloudConnection({ ...connection, client: params.client }),
+      ),
+      connection.location.session,
+    );
   }
-  const bookable = platforms.filter(
-    (platform): platform is 'ios' | 'android' => platform === 'ios' || platform === 'android',
-  );
-  if (bookable.length === 1) return bookable[0]!;
-  throw new AppError('INVALID_ARGS', 'connect cloud requires --platform ios or android.', {
-    vendor,
-    platforms,
-    hint:
-      bookable.length > 0
-        ? `Vendor ${vendor} offers ${bookable.join(', ')}. Pass --platform with one of them.`
-        : platforms.length > 0
-          ? `Vendor ${vendor} offers no platform connect cloud can book (the catalog lists ${platforms.join(', ')}). Run agent-device connect cloud list to see the catalog.`
-          : `The catalog lists no offers from vendor ${vendor}. Run agent-device connect cloud list to see the vendors.`,
-  });
+  return await connectCloudProfile(params, connection.location, { ...booking, ...options });
+}
+
+/** Under the lock: refuses conflicts, cleans up, revalidates, or books once readiness was checked. */
+async function lockedConnect(
+  params: ConnectionCommandParams,
+  location: ConnectionLocation,
+  options: SignedInOptions,
+  budget: ConnectBudget,
+  readinessChecked: boolean,
+): Promise<boolean | typeof NEEDS_READINESS> {
+  const { flags, host } = params;
+  const { access, timings } = options;
+  const endLockWait = timings.begin('lock');
+  return await withConnectionLock(
+    location.stateDir,
+    location.session,
+    async () => {
+      endLockWait();
+      // A direct connection ends with disconnect before a hosted one takes its name.
+      const direct = readRemoteConnectionState(location);
+      if (direct && !direct.cloudSession) {
+        throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.kindConflict.reason);
+      }
+      // Another identity's booking is refused before it is cleaned up, compared or replaced,
+      // even after its broker release. An unbound record still proves its owner to the broker.
+      const existing = readCloudConnectionQuietly(location);
+      const savedOrigin = existing?.origin ?? direct?.cloudSession?.baseUrl;
+      if (savedOrigin) assertCloudConnectionCaller(existing ?? { origin: savedOrigin }, access);
+      // A connect that a crash interrupted is cleaned up, never adopted.
+      await cleanUncommittedGeneration(params, location, access, timings);
+      const previous = readRemoteConnectionState(location);
+      const record = readCloudConnection(location);
+      // The service offers only what this client can drive: the remote daemon and the installed
+      // plugins that support hosted attachments.
+      const plugins = await timings.measure('plugins', () => installedHostedPlugins(host.env));
+      const request = readCloudSessionRequest(flags, [
+        'agent-device-daemon',
+        ...plugins.map((plugin) => ({ kind: 'plugin' as const, plugin })),
+      ]);
+      const connection = { location, record, state: previous, host };
+      if (record && !flags.force) {
+        if (!isSameCommittedIntent(record, previous, request, access)) {
+          throw previous
+            ? options.activeConnectionConflict(previous)
+            : cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.pendingConflict.reason);
+        }
+        return await revalidateHostedConnection(params, connection, budget, options);
+      }
+      return await bookHostedConnection(
+        params,
+        connection,
+        options,
+        { request, budget },
+        readinessChecked,
+      );
+    },
+    () => refuseContendedConnection(location, 'connect'),
+    {
+      timeoutMs: budget.remainingMs(),
+      signal: budget.signal,
+      mapError: (error) => budget.stopError('lock', error) ?? error,
+    },
+  ).finally(endLockWait);
 }
 
 /**
@@ -838,7 +861,7 @@ async function revalidateHostedConnection(
     writeRemoteConnectionState({ stateDir: location.stateDir, state: observed.state });
   }
   return await options.writeRevalidated(params, observed.state, {
-    elapsedMs: budget.elapsedMs(),
+    elapsedMs: budget.connectElapsedMs(),
     ...(observed.device ? { device: observed.device } : {}),
     timings: timings.entries(),
   });

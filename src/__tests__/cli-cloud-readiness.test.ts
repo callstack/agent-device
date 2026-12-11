@@ -16,6 +16,7 @@ import {
   locationOf,
   proxyFrontDevice,
   withLeaseAllocation,
+  withoutAccountReadiness,
 } from './cli-cloud-session.fixtures.ts';
 
 afterEach(() => {
@@ -42,7 +43,7 @@ function stubBroker(
     }
     return new Response(null, { status: 204 });
   });
-  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('fetch', withoutAccountReadiness(fetchMock));
   const calls = () =>
     fetchMock.mock.calls.map(([url, init]) => ({
       method: String(init.method),
@@ -414,7 +415,7 @@ test('a forced hosted replacement whose device fails ends both allocations and k
     }
     return new Response(null, { status: 204 });
   });
-  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('fetch', withoutAccountReadiness(fetchMock));
   expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
   const replaced = await runCliCapture([...connectArgs, '--force'], {
     env,
@@ -499,7 +500,7 @@ function proxyFrontBroker() {
     }
     return new Response(null, { status: 204 });
   });
-  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('fetch', withoutAccountReadiness(fetchMock));
   return fetchMock;
 }
 

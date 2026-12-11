@@ -53,17 +53,32 @@ export function stubCloudApi(
 }
 
 /**
- * Installs `fetchMock` as the broker, except that it accepts every readiness receipt itself, so
- * replies a test queues on the mock reach the session calls they were meant for.
+ * Installs `fetchMock` as the broker, except that it accepts every readiness receipt itself and
+ * answers the account readiness check as an older cloud does (404), so replies a test queues on
+ * the mock reach the session calls they were meant for.
  */
 export function stubFetchWithReceipts(
   fetchMock: (url: URL, init: RequestInit) => Promise<Response>,
 ): void {
-  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) =>
-    init.method === 'POST' && url.pathname.endsWith('/readiness')
-      ? new Response(null, { status: 204 })
-      : await fetchMock(url, init),
-  );
+  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+    if (init.method === 'POST' && url.pathname.endsWith('/readiness')) {
+      return new Response(null, { status: 204 });
+    }
+    return await withoutAccountReadiness(fetchMock)(url, init);
+  });
+}
+
+/**
+ * `fetchMock` behind the account readiness check of an older cloud (404), so a test that lists or
+ * queues the session calls sees only those.
+ */
+export function withoutAccountReadiness(
+  fetchMock: (url: URL, init: RequestInit) => Promise<Response>,
+): (url: URL, init: RequestInit) => Promise<Response> {
+  return async (url, init) =>
+    init.method === 'GET' && url.pathname === '/v1/sessions/readiness'
+      ? Response.json({ error: 'not_found' }, { status: 404 })
+      : await fetchMock(url, init);
 }
 
 export const connectArgs = ['connect', 'cloud', '--platform', 'ios', '--json'];

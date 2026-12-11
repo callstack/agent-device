@@ -14,14 +14,16 @@ const TOP_UP_URL_PATTERN = /^[!-~]{1,2048}$/;
 export const ACCOUNT_LIMIT_HINT = 'Raise the limit in the dashboard or wait for the next month.';
 
 /** One thing the account owner does before a session can start, with its link when known. */
-type AccountStep = { action: string; label: string; url?: string };
+export type AccountStep = { action: string; label: string; url?: string };
 
 /**
  * The Next step for one or more account blockers: one sentence, then each link on its own line,
  * so a terminal can show every link apart from the prose.
  */
-function accountNextStep(steps: AccountStep[]): string {
-  const actions = steps.map((step) => step.action).join(' and ');
+export function accountNextStep(steps: AccountStep[]): string {
+  const names = steps.map((step) => step.action);
+  const actions =
+    names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
   const linked = steps.filter((step) => step.url);
   const sentence = `${actions.charAt(0).toUpperCase()}${actions.slice(1)}, then run the command again${linked.length > 0 ? ':' : '.'}`;
   if (linked.length === 1 && steps.length === 1) return `${sentence}\n${linked[0]!.url}`;
@@ -69,12 +71,12 @@ export function readBalanceRefusal(
 /**
  * The Next step a person reads in a terminal for an `ACCOUNT_ACTION_REQUIRED` refusal, built from its
  * typed details. A link is shown only when this process validated it. Undefined keeps the hint for
- * another reason.
+ * another reason, and for a readiness failure (`details.blockers`), whose hint is phrased already.
  */
 export function accountActionNextStep(
   details: Record<string, unknown> | undefined,
 ): string | undefined {
-  if (!details) return undefined;
+  if (!details || Array.isArray(details.blockers)) return undefined;
   if (details.reason === 'key_budget_exceeded' || details.reason === 'account_cap_exceeded') {
     return ACCOUNT_LIMIT_HINT;
   }

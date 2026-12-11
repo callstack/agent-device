@@ -43,7 +43,7 @@ export function setupRequired(parsed: unknown, origin: string): AppError | undef
 
 // Diagnostics redaction rewrites any URL query, so the link keeps only its origin and path: the
 // printed link is then the link that is followed, and the web falls back to the current account.
-function readSetupUrl(value: unknown, origin: string): string | undefined {
+export function readSetupUrl(value: unknown, origin: string): string | undefined {
   if (typeof value !== 'string' || !SETUP_URL_PATTERN.test(value)) return undefined;
   const url = parseCloudEndpoint(value, 'https:', 'http:');
   if (url?.origin !== origin || url.pathname !== SETUP_PATH) return undefined;
