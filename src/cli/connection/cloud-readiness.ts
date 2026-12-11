@@ -448,8 +448,10 @@ async function readFirstCheck(
     throw error;
   }
   if (!expired()) return first;
-  const known = first.kind === 'blocked' && first.blockers.some((blocker) => blocker.known);
-  throw known ? accountBlockersError(first.blockers) : readinessTimeout();
+  if (first.kind === 'blocked' && first.blockers.some((blocker) => blocker.known)) {
+    throw accountBlockersError(first.blockers);
+  }
+  throw readinessTimeout();
 }
 
 /** The shared account wait ended before a check could answer for the account. */
