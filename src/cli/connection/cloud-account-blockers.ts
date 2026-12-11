@@ -11,6 +11,7 @@ export const MICROS_PER_USD = 10n ** BigInt(USD_FRACTION_DIGITS);
 // Cloud responses may carry any amount as wide as the widest --max-usd cap.
 const MICRO_USD_PATTERN = new RegExp(`^\\d{1,${MAX_USD_WHOLE_DIGITS + USD_FRACTION_DIGITS}}$`);
 const TOP_UP_URL_PATTERN = /^[!-~]{1,2048}$/;
+export const ACCOUNT_LIMIT_ACTION = 'raise the limit in the dashboard or wait for the next month';
 export const ACCOUNT_LIMIT_HINT = 'Raise the limit in the dashboard or wait for the next month.';
 /** The message for each spending-limit refusal, shared by session create and the readiness check. */
 export const LIMIT_REFUSAL_MESSAGES = {

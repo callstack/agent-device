@@ -18,7 +18,7 @@ import {
 } from '../cloud-response.ts';
 import { writeStderr, writeStderrRaw } from '../process-exit.ts';
 import {
-  ACCOUNT_LIMIT_HINT,
+  ACCOUNT_LIMIT_ACTION,
   CONCURRENCY_LIMIT_MESSAGE,
   LIMIT_REFUSAL_MESSAGES,
   accountNextStep,
@@ -41,10 +41,7 @@ const UNKNOWN_REASON = CLOUD_SESSION_API_REASONS.unknownBlocker.reason;
 // The largest encoded `accepts` query parameter the readiness check takes.
 const MAX_ACCEPTS_QUERY_BYTES = 8 * 1024;
 const NO_VENDOR_MATCHES = 'no_vendor_matches';
-const LIMIT_STEP: AccountStep = {
-  action: `${ACCOUNT_LIMIT_HINT.charAt(0).toLowerCase()}${ACCOUNT_LIMIT_HINT.slice(1, -1)}`,
-  label: 'Limit',
-};
+const LIMIT_STEP: AccountStep = { action: ACCOUNT_LIMIT_ACTION, label: 'Limit' };
 
 type ReadinessBlocker = {
   reason: string;
@@ -88,6 +85,7 @@ async function readCloudReadiness(
   access: ReadinessAccess,
   query: ReadinessQuery,
   signal: AbortSignal,
+  replaces = false,
 ): Promise<Readiness> {
   const url = readinessUrl(access.cloudBaseUrl, query);
   let response: Response;
@@ -110,15 +108,39 @@ async function readCloudReadiness(
   signal.throwIfAborted();
   if (body?.ready === true) return { kind: 'ready' };
   if (body?.ready !== false || !Array.isArray(body.blockers)) return UNKNOWN;
-  if (body.blockers.some((item) => asCloudRecord(item)?.error === NO_VENDOR_MATCHES)) {
-    return { kind: 'no-match' };
-  }
   const credentials = [access.accessToken, ...(access.credentials ?? [])];
+  const reply = { noMatch: false, lifted: false };
   const blockers = body.blockers.flatMap((item) => {
-    const blocker = readBlocker(asCloudRecord(item), url.origin, credentials);
+    const fields = asCloudRecord(item);
+    if (fields?.error === NO_VENDOR_MATCHES) {
+      reply.noMatch = true;
+      return [];
+    }
+    // Readiness counts the session a forced replacement ends, which the booking frees, so create
+    // decides on the session limit once the old session is released.
+    if (replaces && fields?.error === CLOUD_SESSION_API_REASONS.concurrencyLimit.reason) {
+      reply.lifted = true;
+      return [];
+    }
+    const blocker = readBlocker(fields, url.origin, credentials);
     return blocker ? [blocker] : [];
   });
-  return blockers.length > 0 ? { kind: 'blocked', blockers } : UNKNOWN;
+  return classifyBlockers(blockers, reply);
+}
+
+/**
+ * Account refusals come first. A vendor mismatch goes to create, which reports it with the requested
+ * capabilities, only when no account blocker is known; a reply blocked only by what the booking
+ * lifts counts as ready.
+ */
+function classifyBlockers(
+  blockers: ReadinessBlocker[],
+  reply: { noMatch: boolean; lifted: boolean },
+): Readiness {
+  if (blockers.some((blocker) => blocker.known)) return { kind: 'blocked', blockers };
+  if (reply.noMatch) return { kind: 'no-match' };
+  if (blockers.length > 0) return { kind: 'blocked', blockers };
+  return reply.lifted ? { kind: 'ready' } : UNKNOWN;
 }
 
 /**
@@ -149,6 +171,19 @@ function readBlocker(
 ): ReadinessBlocker | undefined {
   if (!item) return undefined;
   const fields = containsCloudCredential(item, credentials) ? { error: item.error } : item;
+  const blocker = knownBlocker(fields, origin, credentials);
+  // A reason that is itself a credential keeps its behavior and is reported as unknown.
+  if (blocker && containsCloudCredential(String(fields.error), credentials)) {
+    return { ...blocker, reason: UNKNOWN_REASON };
+  }
+  return blocker ?? unknownBlocker(fields.error, credentials);
+}
+
+function knownBlocker(
+  fields: Record<string, unknown>,
+  origin: string,
+  credentials: string[],
+): ReadinessBlocker | undefined {
   switch (fields.error) {
     case CLOUD_SESSION_API_REASONS.accountThrottled.reason:
       return throttledBlocker(fields);
@@ -159,12 +194,13 @@ function readBlocker(
     case CLOUD_SESSION_API_REASONS.concurrencyLimit.reason:
       return concurrencyBlocker();
     case CLOUD_SESSION_API_REASONS.accountCapExceeded.reason:
+      return limitBlocker(CLOUD_SESSION_API_REASONS.accountCapExceeded.reason);
     case CLOUD_SESSION_API_REASONS.keyBudgetExceeded.reason:
-      return limitBlocker(fields.error as keyof typeof LIMIT_REFUSAL_MESSAGES);
+      return limitBlocker(CLOUD_SESSION_API_REASONS.keyBudgetExceeded.reason);
     case CLOUD_SESSION_API_REASONS.sponsoredBudgetExceeded.reason:
-      return sponsoredBudgetBlocker(fields);
+      return sponsoredBudgetBlocker(fields, credentials);
     default:
-      return unknownBlocker(fields.error, credentials);
+      return undefined;
   }
 }
 
@@ -259,12 +295,19 @@ function limitBlocker(reason: keyof typeof LIMIT_REFUSAL_MESSAGES): ReadinessBlo
  * A sponsored budget resets monthly at `resetsAt` and only support can raise it, so the step names
  * the team owner and the reset. With budget left and no reset date, a shorter session can fit.
  */
-function sponsoredBudgetBlocker(fields: Record<string, unknown>): ReadinessBlocker {
+function sponsoredBudgetBlocker(
+  fields: Record<string, unknown>,
+  credentials: string[],
+): ReadinessBlocker {
   const reason = CLOUD_SESSION_API_REASONS.sponsoredBudgetExceeded.reason;
-  const resetsAt = canonicalCloudTimestamp(fields.resetsAt);
+  const canonical = canonicalCloudTimestamp(fields.resetsAt);
+  const shown = canonical && `${canonical.slice(0, 10)} ${canonical.slice(11, 16)} UTC`;
+  // A reset date whose normalized or shown form is a credential is withheld; the step stays.
+  const resetsAt =
+    canonical && !containsCloudCredential([canonical, shown], credentials) ? canonical : undefined;
   const remaining = readMicroUsd(fields.remainingUsdMicros);
   const alternative = resetsAt
-    ? `, or wait until it resets on ${resetsAt.slice(0, 10)} ${resetsAt.slice(11, 16)} UTC`
+    ? `, or wait until it resets on ${shown}`
     : remaining && BigInt(remaining) > 0n
       ? ', or request a shorter session'
       : '';
@@ -344,7 +387,12 @@ export type ReadinessIo = {
   sleep(ms: number, signal: AbortSignal): Promise<void>;
 };
 
-type WaitLimits = { intervalMs?: number; maxWaitMs?: number };
+type WaitLimits = {
+  intervalMs?: number;
+  maxWaitMs?: number;
+  /** The booking replaces a connection, whose session slot it frees (see `readCloudReadiness`). */
+  replaces?: boolean;
+};
 
 /**
  * Returns once the account can start a session, or when the first check cannot tell, so create
@@ -361,7 +409,7 @@ export async function awaitCloudReadiness(
 ): Promise<void> {
   let first: Readiness;
   try {
-    first = await readCloudReadiness(access, query, cancel);
+    first = await readCloudReadiness(access, query, cancel, limits.replaces);
   } catch (error) {
     if (cancel.aborted) throw cancelledWait([]);
     throw error;
@@ -427,7 +475,7 @@ async function pollUntilReady(
     assertOpen();
     await wait.io.sleep(nextCheckInMs(state.blockers, wait.limits), signal);
     assertOpen();
-    const next = await readCloudReadiness(wait.access, wait.query, signal);
+    const next = await readCloudReadiness(wait.access, wait.query, signal, wait.limits.replaces);
     // A reply that finished after the deadline, even a ready one, does not count.
     assertOpen();
     if (next.kind === 'ready') return 'ready';
@@ -492,7 +540,7 @@ function blockerKey(blockers: ReadinessBlocker[]): string {
 export async function waitForCloudReadiness(
   access: ReadinessAccess,
   query: ReadinessQuery,
-  options: { env: EnvMap; json: boolean; cancel: AbortSignal },
+  options: { env: EnvMap; json: boolean; cancel: AbortSignal; replaces: boolean },
 ): Promise<void> {
   const mode = detectAuthMode(options.env);
   // NO_COLOR keeps links and styling off even when FORCE_COLOR is set.
@@ -514,6 +562,7 @@ export async function waitForCloudReadiness(
       sleep: (ms, signal) => delay(ms, undefined, { signal }),
     },
     options.cancel,
+    { replaces: options.replaces },
   );
 }
 

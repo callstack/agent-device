@@ -190,3 +190,22 @@ test('the readiness check sends the same accepts list as the create request', as
   expect(JSON.parse(readinessUrls[0]!.searchParams.get('accepts')!)).toEqual(created!.accepts);
   expect(readinessUrls[0]!.searchParams.get('platform')).toBe(created!.platform);
 });
+
+test('a forced replacement at the session limit releases the old session, then books', async () => {
+  const env = cloudEnv();
+  stubBroker(Response.json({ ready: true, blockers: [] }));
+  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  const calls = stubBroker(
+    Response.json({ ready: false, blockers: [{ error: 'concurrency_limit' }] }),
+  );
+
+  const replaced = await runCliCapture([...connectArgs, '--force'], { env });
+
+  expect(replaced.code, replaced.stdout).toBeNull();
+  const methods = calls.map((call) => call.split('?')[0]);
+  const released = methods.indexOf(`DELETE /v1/sessions/${hostedDevice.id}`);
+  const booked = methods.indexOf('POST /v1/sessions');
+  expect(methods[0]).toBe('GET /v1/sessions/readiness');
+  expect(released).toBeGreaterThan(0);
+  expect(booked).toBeGreaterThan(released);
+});

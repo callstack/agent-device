@@ -191,11 +191,8 @@ type SignedInOptions = {
   vendor?: string;
 };
 
-/**
- * The locked step's answer when it would book before the account readiness check ran: the `accepts`
- * list of the create request it built, so the check asks about the same request.
- */
-type NeedsReadiness = { readonly needsReadiness: CloudSessionRequest['accepts'] };
+/** Before the readiness check: the request the check and the booking share, and if it replaces one. */
+type NeedsReadiness = { readonly request: CloudSessionRequest; readonly replaces: boolean };
 
 /**
  * One Ctrl-C signal from here to the booking. A new booking first checks the account outside the
@@ -220,22 +217,19 @@ async function connectSignedIn(
     if (options.vendor) {
       flags.platform = await inferVendorPlatform(access, options.vendor, budget);
     }
-    let connected = await lockedConnect(params, location, options, budget, false);
+    let connected = await lockedConnect(params, location, options, budget);
     if (typeof connected === 'object') {
+      const { request, replaces } = connected;
       // The account check and any wait pause the budget; the booking resumes with what is left.
       const remainingMs = budget.remainingMs();
       budget.dispose();
       await waitForCloudReadiness(
         access,
-        {
-          platform: flags.platform,
-          vendor: flags.vendor?.trim(),
-          accepts: connected.needsReadiness,
-        },
-        { env: host.env, json: Boolean(flags.json), cancel: interrupt.signal },
+        { platform: request.platform, vendor: request.vendor, accepts: request.accepts },
+        { env: host.env, json: Boolean(flags.json), cancel: interrupt.signal, replaces },
       );
       budget = startBudget(remainingMs);
-      connected = await lockedConnect(params, location, options, budget, true);
+      connected = await lockedConnect(params, location, options, budget, request);
     }
     // After the result and outside the lock, within a short cap; a late report stays saved.
     const committed = readCloudConnectionQuietly(location);
@@ -247,6 +241,19 @@ async function connectSignedIn(
     process.off('SIGINT', onInterrupt);
     budget.dispose();
   }
+}
+
+/** The create request: it offers the remote daemon and the installed hosted-attachment plugins. */
+async function prepareCloudSessionRequest(
+  flags: CliFlags,
+  host: ConnectionCommandParams['host'],
+  timings: ConnectTimings,
+): Promise<CloudSessionRequest> {
+  const plugins = await timings.measure('plugins', () => installedHostedPlugins(host.env));
+  return readCloudSessionRequest(flags, [
+    'agent-device-daemon',
+    ...plugins.map((plugin) => ({ kind: 'plugin' as const, plugin })),
+  ]);
 }
 
 /**
@@ -262,7 +269,7 @@ async function bookHostedConnection(
 ): Promise<boolean | NeedsReadiness> {
   const replaces = Boolean(connection.record || connection.state?.cloudSession);
   if (replaces) refuseForcedTargetSwitch(params.flags, connection.state);
-  if (!readinessChecked) return { needsReadiness: booking.request.accepts };
+  if (!readinessChecked) return { request: booking.request, replaces };
   // A forced hosted replacement ends the previous allocation before it creates the next one.
   if (replaces) {
     warnLeaseReleaseFailure(
@@ -275,13 +282,16 @@ async function bookHostedConnection(
   return await connectCloudProfile(params, connection.location, { ...booking, ...options });
 }
 
-/** Under the lock: refuses conflicts, cleans up, revalidates, or books once readiness was checked. */
+/**
+ * Under the lock: refuses conflicts, cleans up, revalidates, or books. The checks run again on each
+ * pass; `prepared` is the request the readiness check used, which the booking then sends.
+ */
 async function lockedConnect(
   params: ConnectionCommandParams,
   location: ConnectionLocation,
   options: SignedInOptions,
   budget: ConnectBudget,
-  readinessChecked: boolean,
+  prepared?: CloudSessionRequest,
 ): Promise<boolean | NeedsReadiness> {
   const { flags, host } = params;
   const { access, timings } = options;
@@ -305,13 +315,7 @@ async function lockedConnect(
       await cleanUncommittedGeneration(params, location, access, timings);
       const previous = readRemoteConnectionState(location);
       const record = readCloudConnection(location);
-      // The service offers only what this client can drive: the remote daemon and the installed
-      // plugins that support hosted attachments.
-      const plugins = await timings.measure('plugins', () => installedHostedPlugins(host.env));
-      const request = readCloudSessionRequest(flags, [
-        'agent-device-daemon',
-        ...plugins.map((plugin) => ({ kind: 'plugin' as const, plugin })),
-      ]);
+      const request = prepared ?? (await prepareCloudSessionRequest(flags, host, timings));
       const connection = { location, record, state: previous, host };
       if (record && !flags.force) {
         if (!isSameCommittedIntent(record, previous, request, access)) {
@@ -326,7 +330,7 @@ async function lockedConnect(
         connection,
         options,
         { request, budget },
-        readinessChecked,
+        prepared !== undefined,
       );
     },
     () => refuseContendedConnection(location, 'connect'),

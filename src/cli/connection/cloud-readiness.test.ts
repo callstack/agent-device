@@ -179,15 +179,67 @@ test('a cap that appears while the terminal waits ends the wait with every block
   expect(output()).not.toContain('The account is ready');
 });
 
-test('no vendor match is left to create, before and during the wait', async () => {
-  stubReadiness(blocked(setupBlocker, { error: 'no_vendor_matches' }));
+test('no vendor match is left to create only when no account blocker is reported', async () => {
+  stubReadiness(blocked({ error: 'no_vendor_matches' }));
   const { io } = fakeIo({ interactive: false });
   await expect(awaitCloudReadiness(access, {}, io, never)).resolves.toBeUndefined();
 
-  stubReadiness(blocked(balanceBlocker), blocked({ error: 'no_vendor_matches' }));
+  stubReadiness(blocked(setupBlocker, { error: 'no_vendor_matches' }));
+  const error = await failure(awaitCloudReadiness(access, {}, io, never));
+  expect(error).toMatchObject({
+    code: 'ACCOUNT_ACTION_REQUIRED',
+    details: { reason: 'setup_required', blockers: ['setup_required'] },
+  });
+
+  stubReadiness(
+    blocked(balanceBlocker),
+    blocked(balanceBlocker, { error: 'no_vendor_matches' }),
+    blocked({ error: 'no_vendor_matches' }),
+  );
   const waiting = fakeIo({ canOpenBrowser: false });
   await expect(awaitCloudReadiness(access, {}, waiting.io, never)).resolves.toBeUndefined();
+  expect(waiting.mocks.sleep).toHaveBeenCalledTimes(2);
   expect(waiting.output()).not.toContain('The account is ready');
+});
+
+test('a forced replacement ignores the session limit and keeps every other blocker', async () => {
+  stubReadiness(blocked({ error: 'concurrency_limit' }));
+  const { io, mocks } = fakeIo({ interactive: false });
+  await expect(
+    awaitCloudReadiness(access, {}, io, never, { replaces: true }),
+  ).resolves.toBeUndefined();
+  expect(mocks.sleep).not.toHaveBeenCalled();
+
+  stubReadiness(blocked({ error: 'concurrency_limit' }, setupBlocker));
+  const error = await failure(awaitCloudReadiness(access, {}, io, never, { replaces: true }));
+  expect(error.details.blockers).toEqual(['setup_required']);
+
+  // In a terminal, a later reply blocked only by the session limit ends the wait as ready.
+  stubReadiness(blocked(balanceBlocker), blocked({ error: 'concurrency_limit' }));
+  const waiting = fakeIo({ canOpenBrowser: false });
+  await awaitCloudReadiness(access, {}, waiting.io, never, { replaces: true });
+  expect(waiting.output()).toContain('The account is ready. Starting the session.');
+});
+
+test('a reason or reset date that is a cloud credential is never reported', async () => {
+  const credentialed = {
+    ...access,
+    credentials: ['account_cap_exceeded', '2037-08-14T00'],
+  };
+  stubReadiness(blocked(setupBlocker, { error: 'account_cap_exceeded' }));
+  const { io } = fakeIo({ interactive: false });
+  const capped = await failure(awaitCloudReadiness(credentialed, {}, io, never));
+  expect(capped.details.blockers).toEqual(['setup_required', 'unknown_blocker']);
+  expect(JSON.stringify(capped.details)).not.toContain('account_cap_exceeded');
+
+  stubReadiness(
+    blocked({ error: 'sponsored_budget_exceeded', resetsAt: '2037-08-14T01:23:45+01:00' }),
+  );
+  const sponsored = await failure(awaitCloudReadiness(credentialed, {}, io, never));
+  expect(JSON.stringify(sponsored)).not.toContain('2037-08-14');
+  expect(sponsored.details.hint).toBe(
+    'Ask your team owner to contact support to raise the sponsored budget, then run the command again.',
+  );
 });
 
 test('without a terminal, every blocker fails once in one ACCOUNT_ACTION_REQUIRED error', async () => {
