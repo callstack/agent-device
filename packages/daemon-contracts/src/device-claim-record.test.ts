@@ -129,4 +129,94 @@ test('a record of an unknown schema version or mismatched key reports a concrete
     error:
       'claim deviceKey "local:android:none:other" does not match canonical key "local:android:none:emulator-5554"',
   });
+
+  // Missing or empty location fields identify the exact offending field names.
+  expect(decodeStoredDeviceClaimResult(currentClaim({ session: '', workspace: '' }))).toEqual({
+    ok: false,
+    error: 'claim record is missing required location field(s): session, workspace',
+  });
+  expect(decodeStoredDeviceClaimResult(currentClaim({ stateDir: undefined }))).toEqual({
+    ok: false,
+    error: 'claim record is missing required location field(s): stateDir',
+  });
+
+  // Invalid owner fields identify the exact offending field names.
+  expect(decodeStoredDeviceClaimResult(currentClaim({ ownerPid: 0, ownerStartTime: 123 }))).toEqual(
+    {
+      ok: false,
+      error: 'claim record has invalid owner field(s): ownerPid, ownerStartTime',
+    },
+  );
+  expect(decodeStoredDeviceClaimResult(currentClaim({ ownerToken: '' }))).toEqual({
+    ok: false,
+    error: 'claim record has invalid owner field(s): ownerToken',
+  });
+
+  // Invalid timestamp fields identify the exact offending field names.
+  expect(
+    decodeStoredDeviceClaimResult(currentClaim({ createdAtMs: Number.NaN, abandonedAtMs: 'bad' })),
+  ).toEqual({
+    ok: false,
+    error: 'claim record has invalid timestamp field(s): createdAtMs, abandonedAtMs',
+  });
+
+  // Invalid device objects, missing names, invalid identities, and unsupported legacy platforms.
+  expect(decodeStoredDeviceClaimResult(currentClaim({ device: null }))).toEqual({
+    ok: false,
+    error: 'claim record is missing a valid device object or device name',
+  });
+  expect(
+    decodeStoredDeviceClaimResult(
+      currentClaim({
+        device: { family: 'android', id: 'emulator-5554', name: '', kind: 'emulator' },
+      }),
+    ),
+  ).toEqual({
+    ok: false,
+    error: 'claim record is missing a valid device object or device name',
+  });
+  expect(
+    decodeStoredDeviceClaimResult(
+      currentClaim({
+        device: { family: 'apple', id: 'SIM-1', name: 'iPhone', kind: 'simulator' },
+      }),
+    ),
+  ).toEqual({
+    ok: false,
+    error: 'claim record has an invalid device identity',
+  });
+  expect(decodeStoredDeviceClaimResult(legacyClaim({ device: null }))).toEqual({
+    ok: false,
+    error: 'claim record is missing a valid device object',
+  });
+  expect(
+    decodeStoredDeviceClaimResult(
+      legacyClaim({
+        device: { platform: 'android', id: 'emulator-5554', name: '', kind: 'emulator' },
+      }),
+    ),
+  ).toEqual({
+    ok: false,
+    error: 'claim record is missing a valid device name',
+  });
+  expect(
+    decodeStoredDeviceClaimResult(
+      legacyClaim({
+        device: { platform: 'windows', id: 'win-1', name: 'Win', kind: 'device' },
+      }),
+    ),
+  ).toEqual({
+    ok: false,
+    error: 'unsupported legacy device platform "windows"',
+  });
+  expect(
+    decodeStoredDeviceClaimResult(
+      legacyClaim({
+        device: { platform: 'android', id: 'emulator-5554', name: 'Pixel', kind: 'bogus' },
+      }),
+    ),
+  ).toEqual({
+    ok: false,
+    error: 'claim record has an invalid legacy device identity',
+  });
 });

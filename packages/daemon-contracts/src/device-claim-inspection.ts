@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import {
+  canonicalDeviceId,
   devicesOverlap,
+  hostDeviceIdOf,
   matchesPlatformSelector,
   type PlatformSelector,
 } from '@agent-device/kernel/device';
@@ -135,9 +137,12 @@ function matchesClaimSelectors(
 }
 
 /**
- * Unscoped queries keep every undecodable/unreadable claim visible. Scoped queries exclude
- * undecoded records unless the canonical SHA-256 filename proves the file belongs to the
- * selected device id under the requested platform.
+ * Unscoped queries keep every undecodable/unreadable claim visible. Scoped queries match an
+ * undecoded record when its canonical SHA-256 filename proves it belongs to the selected device
+ * (or, for an app/web-session selector, its host) under the requested platform. Host-level
+ * selectors on platforms that host scoped devices (`macos`, `apple`, `web`) also keep undecodable
+ * files visible because SHA-256 filenames cannot rule out an undecodable `:app:` / `:session:`
+ * claim on that host, matching `devicesOverlap` and fail-closed host acquisition.
  */
 function matchesUndecodedClaimSelectors(
   fileName: string,
@@ -150,7 +155,16 @@ function matchesUndecodedClaimSelectors(
   const expectedId = selectors.udid ?? selectors.serial ?? selectors.device;
   if (!expectedId) return false;
   if (selectors.device && selectors.device !== expectedId) return false;
-  return claimFileNameMatchesDeviceSelector(fileName, expectedId, selectors.platform);
+  if (claimFileNameMatchesDeviceSelector(fileName, expectedId, selectors.platform)) return true;
+  const canonicalId = canonicalDeviceId(expectedId);
+  return (
+    platformSelectorCanHostScopedDevices(selectors.platform) &&
+    hostDeviceIdOf(canonicalId) === canonicalId
+  );
+}
+
+function platformSelectorCanHostScopedDevices(platform: PlatformSelector | undefined): boolean {
+  return platform === 'macos' || platform === 'apple' || platform === 'web';
 }
 
 /** A host selector also matches its app devices' claims, and an app device selector its host's. */

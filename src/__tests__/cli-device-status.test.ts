@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import * as hostProcess from '@agent-device/host-kit/process';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 import { createDurableResourceEnvelope } from '@agent-device/capture-kit';
@@ -752,6 +752,61 @@ test('inconsistent claim reports file path, decode error, and manual recovery no
     assert.match(releaseText.stdout, /unsupported claim schemaVersion 4/);
     assert.match(releaseText.stdout, /No supported automatic repair/);
     assert.equal(fs.existsSync(blockedPath), true);
+  } finally {
+    fs.rmSync(claimsDir, { recursive: true, force: true });
+  }
+});
+
+test('host-level selectors keep undecodable claims visible and unreadable unknown claims surface path and error on release', async () => {
+  const claimsDir = mkdtempForTestSync('agent-device-cli-claims-');
+  try {
+    const appUndecodedPath = path.join(
+      claimsDir,
+      `${cryptoHashForTest('local:apple:macos:host-mac:app:com.example.one')}.json`,
+    );
+    fs.writeFileSync(appUndecodedPath, '{bad json');
+
+    // A macOS host selector retains undecodable claims because SHA-256 filenames cannot rule out
+    // one of the host's `:app:` devices, matching decoded `devicesOverlap` and host acquisition.
+    const hostScoped = await runCliCapture(
+      ['device', 'status', '--platform', 'macos', '--udid', 'host-mac', '--json'],
+      { env: { AGENT_DEVICE_CLAIMS_DIR: claimsDir } },
+    );
+    assert.equal(hostScoped.code, null);
+    const hostClaims = JSON.parse(hostScoped.stdout).data.claims;
+    assert.equal(hostClaims.length, 1);
+    assert.equal(hostClaims[0].filePath, appUndecodedPath);
+    assert.equal(hostClaims[0].classification, 'inconsistent');
+
+    // An unreadable claim file (`unknown` with read error) reports path and error in `device release --stale`.
+    const unreadablePath = path.join(
+      claimsDir,
+      `${cryptoHashForTest('local:android:none:emulator-5554')}.json`,
+    );
+    fs.writeFileSync(unreadablePath, '{}');
+    const originalReadFileSync = fs.readFileSync;
+    const readSpy = vi.spyOn(fs, 'readFileSync').mockImplementation((target, options) => {
+      if (String(target) === unreadablePath) {
+        throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      }
+      return originalReadFileSync(
+        target as Parameters<typeof fs.readFileSync>[0],
+        options as Parameters<typeof fs.readFileSync>[1],
+      );
+    });
+    try {
+      const releaseUnknown = await runCliCapture(
+        ['device', 'release', '--platform', 'android', '--serial', 'emulator-5554', '--stale'],
+        { env: { AGENT_DEVICE_CLAIMS_DIR: claimsDir } },
+      );
+      assert.equal(releaseUnknown.code, null);
+      assert.match(releaseUnknown.stdout, /owner-liveness-unknown \(unknown\)/);
+      assert.ok(releaseUnknown.stdout.includes(`path=${unreadablePath}`));
+      assert.ok(releaseUnknown.stdout.includes('EACCES: permission denied'));
+      assert.match(releaseUnknown.stdout, /only reclaimable owners are released/);
+    } finally {
+      readSpy.mockRestore();
+    }
   } finally {
     fs.rmSync(claimsDir, { recursive: true, force: true });
   }

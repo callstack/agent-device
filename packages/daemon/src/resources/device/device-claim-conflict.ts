@@ -98,11 +98,14 @@ export function deviceClaimConflictError(
             },
           }
         : {}),
-      ...(conflict.classification === 'inconsistent'
+      ...(conflict.classification === 'inconsistent' ||
+      (conflict.classification === 'unknown' && Boolean(conflict.error))
         ? {
             ...(conflict.filePath ? { filePath: conflict.filePath } : {}),
             ...(conflict.error ? { decodeError: conflict.error } : {}),
-            manualRecovery: INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
+            ...(conflict.classification === 'inconsistent'
+              ? { manualRecovery: INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE }
+              : {}),
           }
         : {}),
       recovery: { command: recoveryCommand },
@@ -122,10 +125,19 @@ function buildDeviceClaimConflictHint(
   }
   if (conflict.classification === 'inconsistent') {
     return [
-      `Inspect the claim record with: ${recoveryCommand}.`,
+      `Inspect the claim record with \`${recoveryCommand}\`.`,
       conflict.filePath ? `Claim file: ${conflict.filePath}.` : null,
       conflict.error ? `Decode error: ${conflict.error}.` : null,
       INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
+    ]
+      .filter((part): part is string => Boolean(part))
+      .join(' ');
+  }
+  if (conflict.classification === 'unknown' && conflict.error) {
+    return [
+      `Inspect the claim record with \`${recoveryCommand}\`.`,
+      conflict.filePath ? `Claim path: ${conflict.filePath}.` : null,
+      `Read error: ${conflict.error}.`,
     ]
       .filter((part): part is string => Boolean(part))
       .join(' ');

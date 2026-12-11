@@ -162,6 +162,32 @@ test('unattributed undecodable file outside the device canonical hash routes to 
   });
   assert.match(
     String(response.error.hint),
-    /Inspect the claim record with: agent-device device status\./,
+    /Inspect the claim record with `agent-device device status`\./,
   );
+});
+
+test('unreadable unknown claim conflict surfaces path and read error without manualRecovery note', () => {
+  const filePath = '/tmp/claims';
+  const readError = 'Error: EACCES: permission denied, scandir /tmp/claims';
+  const response = buildDeviceClaimConflictError(
+    device,
+    {
+      fileName: 'claims',
+      filePath,
+      classification: 'unknown',
+      error: readError,
+    },
+    () => true,
+  );
+  assert.equal(response.ok, false);
+  if (response.ok) return;
+  assert.equal(response.error.details?.filePath, filePath);
+  assert.equal(response.error.details?.decodeError, readError);
+  assert.equal(response.error.details?.manualRecovery, undefined);
+  assert.deepEqual(response.error.details?.recovery, {
+    command: 'agent-device device status',
+  });
+  assert.ok(String(response.error.hint).includes('`agent-device device status`.'));
+  assert.ok(String(response.error.hint).includes(filePath));
+  assert.ok(String(response.error.hint).includes(readError));
 });

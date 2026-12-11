@@ -27,6 +27,7 @@ test('the restated path follows the claims directory override like the resolver'
 test('claimFileNameMatchesDeviceSelector matches canonical hashes and excludes unrelated files', () => {
   const androidFile = deviceClaimFileName('local:android:none:emulator-5554');
   const macHostFile = deviceClaimFileName('local:apple:macos:host-mac');
+  const webHostFile = deviceClaimFileName('local:web:none:chrome');
   const iosFile = deviceClaimFileName('local:apple:ios:SIM-1');
 
   expect(claimFileNameMatchesDeviceSelector(androidFile, 'emulator-5554', undefined)).toBe(true);
@@ -41,8 +42,14 @@ test('claimFileNameMatchesDeviceSelector matches canonical hashes and excludes u
   expect(claimFileNameMatchesDeviceSelector(iosFile, 'SIM-1', 'apple')).toBe(true);
   expect(claimFileNameMatchesDeviceSelector(iosFile, 'SIM-1', 'macos')).toBe(false);
 
-  // An undecodable host claim also blocks an app device on that host.
+  // An undecodable host claim also blocks an app or web-session device on that host.
   expect(
     claimFileNameMatchesDeviceSelector(macHostFile, 'host-mac:app:com.Example.App', 'macos'),
   ).toBe(true);
+  expect(claimFileNameMatchesDeviceSelector(webHostFile, 'chrome:session:p_checkout', 'web')).toBe(
+    true,
+  );
+  expect(
+    claimFileNameMatchesDeviceSelector(webHostFile, 'chrome:session:p_checkout', 'macos'),
+  ).toBe(false);
 });

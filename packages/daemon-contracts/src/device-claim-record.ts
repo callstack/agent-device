@@ -194,43 +194,26 @@ function decodeClaimFields(
   claimOwnerKind: DeviceClaimOwnerKind,
 ): StoredDeviceClaimDecodeResult {
   const location = decodeClaimLocation(raw);
-  if (!location) {
-    return {
-      ok: false,
-      error:
-        'claim record is missing required location fields (deviceKey, session, workspace, stateDir)',
-    };
-  }
+  if (!location.ok) return location;
   const owner = decodeClaimOwner(raw);
-  if (!owner) {
-    return {
-      ok: false,
-      error:
-        'claim record has invalid owner identity fields (ownerPid, ownerStartTime, ownerToken)',
-    };
-  }
+  if (!owner.ok) return owner;
   const timestamps = decodeClaimTimestamps(raw);
-  if (!timestamps) {
-    return {
-      ok: false,
-      error: 'claim record has invalid timestamp fields (createdAtMs, updatedAtMs)',
-    };
-  }
+  if (!timestamps.ok) return timestamps;
   const expectedKey = canonicalLocalDeviceKey(identity);
-  if (location.deviceKey !== expectedKey) {
+  if (location.value.deviceKey !== expectedKey) {
     return {
       ok: false,
-      error: `claim deviceKey "${location.deviceKey}" does not match canonical key "${expectedKey}"`,
+      error: `claim deviceKey "${location.value.deviceKey}" does not match canonical key "${expectedKey}"`,
     };
   }
   return {
     ok: true,
     claim: {
       schemaVersion: DEVICE_CLAIM_SCHEMA_VERSION,
-      ...location,
+      ...location.value,
       device: { ...identity, name },
-      ...owner,
-      ...timestamps,
+      ...owner.value,
+      ...timestamps.value,
       claimOwnerKind,
     },
   };
@@ -246,37 +229,76 @@ export function transientDeviceClaimSession(command: string): string {
 
 const TRANSIENT_CLAIM_LABEL_PREFIX = 'transient:';
 
+type FieldDecodeResult<T> = { ok: true; value: T } | { ok: false; error: string };
+
 function decodeClaimLocation(
   raw: Record<string, unknown>,
-): Pick<DeviceClaim, 'deviceKey' | 'session' | 'workspace' | 'stateDir'> | null {
+): FieldDecodeResult<Pick<DeviceClaim, 'deviceKey' | 'session' | 'workspace' | 'stateDir'>> {
+  const missing: string[] = [];
   const deviceKey = readNonEmptyString(raw.deviceKey);
+  if (!deviceKey) missing.push('deviceKey');
   const session = readNonEmptyString(raw.session);
+  if (!session) missing.push('session');
   const workspace = readNonEmptyString(raw.workspace);
+  if (!workspace) missing.push('workspace');
   const stateDir = readNonEmptyString(raw.stateDir);
-  if (!deviceKey || !session || !workspace || !stateDir) return null;
-  return { deviceKey, session, workspace, stateDir };
+  if (!stateDir) missing.push('stateDir');
+  if (!deviceKey || !session || !workspace || !stateDir) {
+    return {
+      ok: false,
+      error: `claim record is missing required location field(s): ${missing.join(', ')}`,
+    };
+  }
+  return { ok: true, value: { deviceKey, session, workspace, stateDir } };
 }
 
 function decodeClaimOwner(
   raw: Record<string, unknown>,
-): Pick<DeviceClaim, 'ownerPid' | 'ownerStartTime' | 'ownerToken'> | null {
+): FieldDecodeResult<Pick<DeviceClaim, 'ownerPid' | 'ownerStartTime' | 'ownerToken'>> {
+  const invalid: string[] = [];
   const { ownerPid, ownerStartTime } = raw;
   const ownerToken = readNonEmptyString(raw.ownerToken);
-  if (!isPositiveInteger(ownerPid) || !ownerToken) return null;
-  if (ownerStartTime !== null && !isNonEmptyString(ownerStartTime)) return null;
-  return { ownerPid, ownerStartTime, ownerToken };
+  if (!isPositiveInteger(ownerPid)) invalid.push('ownerPid');
+  if (ownerStartTime !== null && !isNonEmptyString(ownerStartTime)) invalid.push('ownerStartTime');
+  if (!ownerToken) invalid.push('ownerToken');
+  if (
+    !isPositiveInteger(ownerPid) ||
+    !ownerToken ||
+    (ownerStartTime !== null && !isNonEmptyString(ownerStartTime))
+  ) {
+    return {
+      ok: false,
+      error: `claim record has invalid owner field(s): ${invalid.join(', ')}`,
+    };
+  }
+  return { ok: true, value: { ownerPid, ownerStartTime, ownerToken } };
 }
 
 function decodeClaimTimestamps(
   raw: Record<string, unknown>,
-): Pick<DeviceClaim, 'createdAtMs' | 'updatedAtMs' | 'abandonedAtMs'> | null {
+): FieldDecodeResult<Pick<DeviceClaim, 'createdAtMs' | 'updatedAtMs' | 'abandonedAtMs'>> {
+  const invalid: string[] = [];
   const { createdAtMs, updatedAtMs, abandonedAtMs } = raw;
-  if (!isFiniteNumber(createdAtMs) || !isFiniteNumber(updatedAtMs)) return null;
-  if (abandonedAtMs !== undefined && !isFiniteNumber(abandonedAtMs)) return null;
+  if (!isFiniteNumber(createdAtMs)) invalid.push('createdAtMs');
+  if (!isFiniteNumber(updatedAtMs)) invalid.push('updatedAtMs');
+  if (abandonedAtMs !== undefined && !isFiniteNumber(abandonedAtMs)) invalid.push('abandonedAtMs');
+  if (
+    !isFiniteNumber(createdAtMs) ||
+    !isFiniteNumber(updatedAtMs) ||
+    (abandonedAtMs !== undefined && !isFiniteNumber(abandonedAtMs))
+  ) {
+    return {
+      ok: false,
+      error: `claim record has invalid timestamp field(s): ${invalid.join(', ')}`,
+    };
+  }
   return {
-    createdAtMs,
-    updatedAtMs,
-    ...(isFiniteNumber(abandonedAtMs) ? { abandonedAtMs } : {}),
+    ok: true,
+    value: {
+      createdAtMs,
+      updatedAtMs,
+      ...(isFiniteNumber(abandonedAtMs) ? { abandonedAtMs } : {}),
+    },
   };
 }
 

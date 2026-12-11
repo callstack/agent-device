@@ -242,6 +242,15 @@ function releaseRefusalHint(outcome: DeviceClaimStaleReleaseOutcome): string {
       .filter((part): part is string => Boolean(part))
       .join('; ');
   }
+  if (outcome.classification === 'unknown' && outcome.error) {
+    return [
+      outcome.filePath ? `path=${outcome.filePath}` : null,
+      `error=${outcome.error}`,
+      'only reclaimable owners are released; nothing was changed.',
+    ]
+      .filter((part): part is string => Boolean(part))
+      .join('; ');
+  }
   return 'only reclaimable owners are released; nothing was changed.';
 }
 
