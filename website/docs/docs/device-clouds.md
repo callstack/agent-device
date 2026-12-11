@@ -14,10 +14,10 @@ Today the router picks from these providers:
 | Provider | Platforms | Needs |
 | --- | --- | --- |
 | [Expo Simulators](#expo-simulators) | iOS and Android | Works out of the box |
-| Limrun | iOS and Android | `@agent-device/limrun` |
-| Revyl | iOS and Android | `@agent-device/revyl` |
-| ADC | Android, including Android TV | `@agent-device/adc` |
-| run.cloud | iOS and Android | `@run-cloud/agent-device` |
+| Limrun | iOS and Android | `@agent-device/router` |
+| Revyl | iOS and Android | `@agent-device/router` |
+| ADC | Android, including Android TV | `@agent-device/router` |
+| run.cloud | iOS and Android | `@agent-device/router` |
 | Your own device pool, through Simlock | The devices in your pool | An explicit `--vendor` |
 
 All DeviceRouter devices are virtual: simulators and emulators. There are no physical devices yet. Expo Simulators and Simlock pools need no plugin. Capabilities differ by provider:
@@ -34,16 +34,13 @@ All DeviceRouter devices are virtual: simulators and emulators. There are no phy
 
 Use `--needs` with these names to require a capability, for example `--needs adb,viewer`. A Simlock pool declares its own capabilities.
 
-The router offers 30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). Add the provider plugins to let the router pick from all of them.
+The router offers 30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). `@agent-device/router` adds the Limrun, Revyl, ADC and run.cloud plugins in one step. The plugins from this repository match your agent-device release, and the run.cloud plugin is pinned to a release the maintainers vetted.
+
+`connect cloud` installs `@agent-device/router` and keeps its vendor plugins installed. When one of them is missing, it installs them after sign-in and prints one progress line on stderr. A vendor you already installed keeps its version. Removing a single vendor is not supported: the next `connect cloud` installs it again. If the install fails, for example offline or without npm, `connect cloud` prints the command to run on stderr and books from the providers it already has. Copy that command as printed: a source build adds a release tag to it. The JSON output does not change.
 
 ```bash
 npm install -g agent-device@latest
 agent-device auth login
-# optional, so routing can use every provider:
-agent-device plugins add @agent-device/limrun
-agent-device plugins add @agent-device/revyl
-agent-device plugins add @agent-device/adc
-agent-device plugins add @run-cloud/agent-device
 agent-device connect cloud --platform ios --max-minutes 10 --max-usd 0.50 --session quickstart
 agent-device snapshot -i --session quickstart
 agent-device disconnect --session quickstart

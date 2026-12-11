@@ -8,7 +8,7 @@ import {
   primePluginConnections,
 } from '@agent-device/plugins/connection';
 import {
-  firstPartyPluginVersion,
+  vettedPluginVersion,
   pluginInstallCommand,
   pluginInstallationHint,
   type PluginReleaseDeclaration,
@@ -218,7 +218,7 @@ function registryPluginRecoveryHint(
   selector: string | undefined,
   coreVersion: string,
 ): string {
-  const matchedVersion = firstPartyPluginVersion(coreVersion);
+  const matchedVersion = vettedPluginVersion(declaration.package, coreVersion);
   const update = ` Reinstall it with agent-device plugins update ${declaration.package}`;
   if (selector === undefined) {
     if (matchedVersion) return `${update}.`;

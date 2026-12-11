@@ -506,11 +506,6 @@ export const cloud = {
     script: [
       'npm install -g agent-device@latest',
       'agent-device auth login',
-      '# optional, so routing can use every provider:',
-      'agent-device plugins add @agent-device/limrun',
-      'agent-device plugins add @agent-device/revyl',
-      'agent-device plugins add @agent-device/adc',
-      'agent-device plugins add @run-cloud/agent-device',
       'agent-device connect cloud --platform ios --max-minutes 10 --max-usd 0.50 --session quickstart',
       'agent-device snapshot -i --session quickstart',
       'agent-device disconnect --session quickstart',
@@ -525,10 +520,10 @@ export const cloud = {
   /** The providers the router picks from today. */
   routes: [
     { name: 'Expo Simulators', platforms: 'iOS and Android', needs: 'Works out of the box' },
-    { name: 'Limrun', platforms: 'iOS and Android', needs: '`@agent-device/limrun`' },
-    { name: 'Revyl', platforms: 'iOS and Android', needs: '`@agent-device/revyl`' },
-    { name: 'ADC', platforms: 'Android, including Android TV', needs: '`@agent-device/adc`' },
-    { name: 'run.cloud', platforms: 'iOS and Android', needs: '`@run-cloud/agent-device`' },
+    { name: 'Limrun', platforms: 'iOS and Android', needs: '`@agent-device/router`' },
+    { name: 'Revyl', platforms: 'iOS and Android', needs: '`@agent-device/router`' },
+    { name: 'ADC', platforms: 'Android, including Android TV', needs: '`@agent-device/router`' },
+    { name: 'run.cloud', platforms: 'iOS and Android', needs: '`@agent-device/router`' },
     {
       name: 'Your own pool',
       platforms: 'Through Simlock',
@@ -536,7 +531,7 @@ export const cloud = {
     },
   ],
   profiles:
-    '30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). Add the provider plugins to let the router pick from all of them.',
+    '30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). `connect cloud` installs `@agent-device/router`, which adds the Limrun, Revyl, ADC and run.cloud plugins.',
   anywhere: {
     headline: ['Same commands.', 'Any device, anywhere.'],
     lede: 'Your agent keeps the same agent-device workflow when it leaves your laptop: replay in CI, run from Linux against a Mac that hosts the simulators, or drive hosted devices.',

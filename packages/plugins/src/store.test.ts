@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, test, vi } from 'vitest';
@@ -13,6 +14,7 @@ import {
   storePluginCandidates,
 } from './store.ts';
 import { pluginHome, selectPlugin, pluginSource } from '@agent-device/test-kit';
+import { deviceRouterVendorVersions } from '@agent-device/contracts/plugin-installation';
 
 vi.mock('@agent-device/host-kit/command', () => ({ runCmd: vi.fn() }));
 afterEach(() => vi.mocked(runCmd).mockReset());
@@ -44,22 +46,66 @@ function installFixture(name = packageName, provider = 'example', version = '1.2
     assert.ok(argv.includes('--ignore-scripts'));
     assert.ok(argv.includes('--workspaces=false'));
     assert.ok(argv.includes('--package-lock=true'));
-    const directory = path.join(options!.cwd!, 'node_modules', name);
-    fs.mkdirSync(directory, { recursive: true });
-    fs.writeFileSync(
-      path.join(directory, 'package.json'),
-      JSON.stringify({
-        name,
-        version,
-        type: 'module',
-        engines: { node: '>=22.12' },
-        'agent-device': { apiVersion: 3, provider },
-        exports: { './agent-device': { import: './plugin.mjs' } },
-      }),
-    );
-    fs.writeFileSync(path.join(directory, 'plugin.mjs'), pluginSource(provider));
+    writePluginPackage(options!.cwd!, name, provider, version);
     return { stdout: '', stderr: '', exitCode: 0 };
   });
+}
+
+function writePluginPackage(project: string, name: string, provider: string, version: string) {
+  const directory = path.join(project, 'node_modules', name);
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(
+    path.join(directory, 'package.json'),
+    JSON.stringify({
+      name,
+      version,
+      type: 'module',
+      engines: { node: '>=22.12' },
+      'agent-device': { apiVersion: 3, provider },
+      exports: { './agent-device': { import: './plugin.mjs' } },
+    }),
+  );
+  fs.writeFileSync(path.join(directory, 'plugin.mjs'), pluginSource(provider));
+}
+
+const ROUTER_VENDORS = {
+  '@agent-device/adc': 'adc',
+  '@agent-device/limrun': 'limrun',
+  '@agent-device/revyl': 'revyl',
+  '@run-cloud/agent-device': 'runcloud',
+};
+
+/**
+ * Stands in for npm: `npm view` answers with the router's manifest, and `npm install` writes the
+ * router and its vendor plugins, hoisted.
+ */
+function installRouterFixture(
+  version: string,
+  overrides: {
+    name?: string;
+    dependencies?: Record<string, string>;
+    vendorVersion?: string;
+  } = {},
+) {
+  vi.mocked(runCmd).mockImplementation(async (_command, argv, options) => {
+    const vendors = deviceRouterVendorVersions(version);
+    const dependencies = overrides.dependencies ?? vendors;
+    const manifest = { name: overrides.name ?? '@agent-device/router', version, dependencies };
+    if (argv[0] === 'view') return { stdout: JSON.stringify(manifest), stderr: '', exitCode: 0 };
+    const project = options!.cwd!;
+    const directory = path.join(project, 'node_modules', '@agent-device/router');
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify(manifest));
+    for (const [name, provider] of Object.entries(ROUTER_VENDORS))
+      writePluginPackage(project, name, provider, overrides.vendorVersion ?? vendors[name]!);
+    return { stdout: '', stderr: '', exitCode: 0 };
+  });
+}
+
+const ROUTER_VENDOR_RANGES = deviceRouterVendorVersions('0.22.1');
+
+function writeSelections(home: string, plugins: Record<string, unknown>) {
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ plugins }));
 }
 
 test('add, pinned update and remove preserve flags, options and old installations', async () => {
@@ -119,6 +165,155 @@ test('matching installs follow a CLI upgrade while explicit versions remain pinn
   await changePlugin('add', `${name}@0.22.1`, env, '0.22.2');
   await changePlugin('update', name, env, '0.22.2');
   assert.equal((await listPlugins(env, []))[0]?.version, '0.22.1');
+});
+
+test('adding the router selects the missing vendors and keeps a pinned one as it is', async () => {
+  const { home, env } = pluginHome();
+  installFixture('@agent-device/limrun', 'limrun', '0.22.0');
+  await changePlugin('add', '@agent-device/limrun@0.22.0', env, '0.22.1');
+  const config = readPluginConfig(env);
+  config.plugins['@agent-device/limrun'].options = { region: 'eu' };
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify(config));
+  const pinned = config.plugins['@agent-device/limrun'];
+
+  installRouterFixture('0.22.1');
+  await changePlugin('add', '@agent-device/router', env, '0.22.1');
+
+  const plugins = readPluginConfig(env).plugins;
+  assert.deepEqual(plugins['@agent-device/limrun'], pinned);
+  const { installation } = plugins['@agent-device/adc'];
+  assert.deepEqual(plugins['@agent-device/adc'], { installation });
+  assert.deepEqual(plugins['@agent-device/revyl'], { installation });
+  const argv = vi.mocked(runCmd).mock.calls.at(-1)?.[1] ?? [];
+  assert.ok(argv.includes('--install-strategy=hoisted'));
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(path.join(home, 'plugins', installation, 'package.json'), 'utf8'))
+      .dependencies,
+    { '@agent-device/router': '0.22.1' },
+  );
+  assert.deepEqual(
+    (await listPlugins(env, [])).map(({ name, version }) => ({ name, version })),
+    [
+      { name: '@agent-device/adc', version: '0.22.1' },
+      { name: '@agent-device/limrun', version: '0.22.0' },
+      { name: '@agent-device/revyl', version: '0.22.1' },
+      { name: '@run-cloud/agent-device', version: '0.2.0-next.4' },
+    ],
+  );
+});
+
+test('adding the router keeps a vendor installed from a local archive', async () => {
+  const { home, env } = pluginHome();
+  const archive = {
+    installation: crypto.randomUUID(),
+    artifact: { integrity: `sha512-${'A'.repeat(86)}==`, version: '0.22.0' },
+  };
+  writeSelections(home, { '@agent-device/limrun': archive });
+  installRouterFixture('0.22.1');
+  await changePlugin('add', '@agent-device/router', env, '0.22.1');
+  const plugins = readPluginConfig(env).plugins;
+  assert.deepEqual(plugins['@agent-device/limrun'], archive);
+  assert.deepEqual(Object.keys(plugins).sort(), Object.keys(ROUTER_VENDORS));
+});
+
+test('adding the router with every vendor selected stages nothing', async () => {
+  const { home, env } = pluginHome();
+  const selections = Object.fromEntries(
+    Object.keys(ROUTER_VENDORS).map((name) => [name, { installation: crypto.randomUUID() }]),
+  );
+  writeSelections(home, selections);
+  await changePlugin('add', '@agent-device/router', env, '0.22.1');
+  assert.equal(vi.mocked(runCmd).mock.calls.length, 0);
+  assert.deepEqual(readPluginConfig(env).plugins, selections);
+});
+
+test.each([
+  [
+    'an extra dependency',
+    { dependencies: { ...ROUTER_VENDOR_RANGES, '@agent-device/web': '0.22.1' } },
+  ],
+  ['no dependencies', { dependencies: {} }],
+  ['a missing vendor', { dependencies: { '@agent-device/adc': '0.22.1' } }],
+  [
+    'a range instead of its release',
+    { dependencies: { ...ROUTER_VENDOR_RANGES, '@agent-device/adc': '^0.22.1' } },
+  ],
+  ['another package name', { name: '@agent-device/other' }],
+])('a router package with %s installs and selects nothing', async (_case, overrides) => {
+  const { env } = pluginHome();
+  installRouterFixture('0.22.1', overrides);
+  await assert.rejects(changePlugin('add', '@agent-device/router', env, '0.22.1'), {
+    details: { reason: 'invalid_plugin', package: '@agent-device/router' },
+  });
+  assert.deepEqual(
+    vi.mocked(runCmd).mock.calls.map(([, argv]) => argv[0]),
+    ['view'],
+  );
+  assert.deepEqual(readPluginConfig(env), {});
+});
+
+test('a router whose installed vendor is another release selects nothing', async () => {
+  const { env } = pluginHome();
+  installRouterFixture('0.22.1', { vendorVersion: '0.22.0' });
+  await assert.rejects(changePlugin('add', '@agent-device/router', env, '0.22.1'), {
+    details: { reason: 'invalid_plugin', package: '@agent-device/router' },
+  });
+  assert.deepEqual(readPluginConfig(env), {});
+});
+
+test('the router installs the exact release its viewed manifest names', async () => {
+  const { home, env } = pluginHome();
+  installRouterFixture('0.22.1');
+  await changePlugin('add', '@agent-device/router@nightly-0.22', env, '0.22.1-dev');
+  const [view] = vi.mocked(runCmd).mock.calls;
+  assert.deepEqual(view?.[1].slice(0, 2), ['view', '@agent-device/router@nightly-0.22']);
+  const { installation } = readPluginConfig(env).plugins['@agent-device/adc'];
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(path.join(home, 'plugins', installation, 'package.json'), 'utf8'))
+      .dependencies,
+    { '@agent-device/router': '0.22.1' },
+  );
+});
+
+test('a missing release the user chose gets registry guidance, not an agent-device update', async () => {
+  const { env } = pluginHome();
+  vi.mocked(runCmd).mockRejectedValue(
+    new AppError('COMMAND_FAILED', 'npm failed', {
+      stdout: JSON.stringify({
+        error: { code: 'ETARGET', summary: `No matching version found for ${packageName}@9.9.9.` },
+      }),
+    }),
+  );
+  await assert.rejects(changePlugin('add', `${packageName}@9.9.9`, env, '0.22.1'), {
+    message: `Could not install ${packageName}@9.9.9.`,
+    details: {
+      reason: 'plugin_version_resolution_failed',
+      npmCode: 'ETARGET',
+      package: packageName,
+      version: '9.9.9',
+      hint: 'Check whether this release and its dependencies are available in your npm registry. Use an explicit selector to choose another release.',
+    },
+  });
+});
+
+test('a failed install reports the npm error code and never its output', async () => {
+  const { env } = pluginHome();
+  const leak = 'https://user:secret@registry.example/@example/provider';
+  vi.mocked(runCmd).mockRejectedValue(
+    new AppError('COMMAND_FAILED', `npm failed: ${leak}`, {
+      stdout: JSON.stringify({ error: { code: 'E404', summary: `404 Not Found - GET ${leak}` } }),
+      stderr: `npm error 404 ${leak}`,
+    }),
+  );
+  const failure = await changePlugin('add', `${packageName}@1.2.3`, env).catch(
+    (error: unknown) => error,
+  );
+  assert.ok(failure instanceof AppError);
+  assert.equal(failure.message, `Could not install ${packageName}@1.2.3.`);
+  assert.equal(failure.details?.npmCode, 'E404');
+  assert.equal(failure.details?.reason, 'plugin_version_resolution_failed');
+  assert.ok(!JSON.stringify(failure.details).includes('registry.example'));
+  assert.equal(failure.cause, undefined);
 });
 
 test.each(['0.22.0-dev', '0.0.0'])(
@@ -246,7 +441,9 @@ test('failed npm install and incompatible replacement preserve the active select
   await changePlugin('add', packageName, env);
   const before = fs.readFileSync(path.join(home, 'config.json'), 'utf8');
   vi.mocked(runCmd).mockRejectedValue(new Error('npm failed'));
-  await assert.rejects(changePlugin('update', packageName, env), /npm failed/);
+  await assert.rejects(changePlugin('update', packageName, env), {
+    message: `Could not install ${packageName}.`,
+  });
   assert.equal(fs.readFileSync(path.join(home, 'config.json'), 'utf8'), before);
   // The replacement exports neither ./agent-device nor a root entry, so it is not a plugin package.
   vi.mocked(runCmd).mockImplementation(async (_command, _argv, options) => {
@@ -531,10 +728,10 @@ test('registry staging cleanup failure reports both errors and releases the stor
   assert.equal(failure.details.reason, 'plugin_cleanup_failed');
   assert.equal(
     (failure.details.installationError as { message: string }).message,
-    installError.message,
+    `Could not install ${packageName}.`,
   );
   assert.equal((failure.details.cleanupError as { message: string }).message, cleanupError.message);
-  assert.equal(failure.cause, installError);
+  assert.equal((failure.cause as AppError).code, installError.code);
 });
 
 test('removal does not create or remove a staging project', async () => {

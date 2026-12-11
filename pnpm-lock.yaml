@@ -1353,6 +1353,25 @@ importers:
         specifier: workspace:*
         version: link:../kernel
 
+  packages/router:
+    dependencies:
+      '@agent-device/adc':
+        specifier: workspace:*
+        version: link:../provider-adc
+      '@agent-device/limrun':
+        specifier: workspace:*
+        version: link:../provider-limrun
+      '@agent-device/revyl':
+        specifier: workspace:*
+        version: link:../provider-revyl
+      '@run-cloud/agent-device':
+        specifier: 0.2.0-next.4
+        version: 0.2.0-next.4
+    devDependencies:
+      '@agent-device/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
   packages/selectors:
     dependencies:
       '@agent-device/ad-script':
@@ -3104,6 +3123,10 @@ packages:
 
   '@rolldown/pluginutils@1.0.1':
     resolution: {integrity: sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw==}
+
+  '@run-cloud/agent-device@0.2.0-next.4':
+    resolution: {integrity: sha512-O3jcEGz7sPf6BmM7E3lqrrPx4HNPfzx2f1nyYgTsagLJq4lzrTQolCLT1gI66MXWNydD1I/KxSfs6DlXxmXbkw==}
+    engines: {node: '>=22.12'}
 
   '@sec-ant/readable-stream@0.4.1':
     resolution: {integrity: sha512-831qok9r2t8AlxLko40y2ebgSDhenenCatLVeW/uBtnHPyhHOvG0C7TvfgecV+wHzIm5KUICgzmVpWS+IMEAeg==}
@@ -7548,6 +7571,8 @@ snapshots:
     optional: true
 
   '@rolldown/pluginutils@1.0.1': {}
+
+  '@run-cloud/agent-device@0.2.0-next.4': {}
 
   '@sec-ant/readable-stream@0.4.1': {}
 

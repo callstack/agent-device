@@ -71,6 +71,18 @@ function validatePluginSelection(name: string, selection: PluginSelection): void
   }
 }
 
+/** Whether every DeviceRouter vendor plugin has a selection, read without the store lock. */
+export async function deviceRouterVendorsSelected(env: NodeJS.ProcessEnv): Promise<boolean> {
+  const { DEVICE_ROUTER_VENDOR_PACKAGES } =
+    await import('@agent-device/contracts/plugin-installation');
+  try {
+    const plugins = readPluginConfig(env).plugins ?? {};
+    return DEVICE_ROUTER_VENDOR_PACKAGES.every((name) => Object.hasOwn(plugins, name));
+  } catch {
+    return false;
+  }
+}
+
 /** Read the selection policy for a repair command without loading plugin code. */
 export function readRegistryPluginSelection(
   env: NodeJS.ProcessEnv,
@@ -358,6 +370,8 @@ async function installInProject(
       project,
       '--workspaces=false',
       '--package-lock=true',
+      // The store reads each plugin from the top-level node_modules, whatever the npm config says.
+      '--install-strategy=hoisted',
       ...(reportJson ? ['--json'] : []),
       ...(artifact ? ['--', artifact] : []),
     ],
@@ -436,58 +450,159 @@ async function stagePlugin(
   env: NodeJS.ProcessEnv,
   expectedVersion?: string,
   coreVersion = '0.0.0',
-) {
+): Promise<void> {
   fs.mkdirSync(stage.project, { recursive: true, mode: 0o700 });
+  const { DEVICE_ROUTER_PLUGIN_PACKAGE, deviceRouterVendorVersions } =
+    await import('@agent-device/contracts/plugin-installation');
+  const router = name === DEVICE_ROUTER_PLUGIN_PACKAGE;
+  const selection = { requested, expectedVersion, coreVersion };
+  const spec = expectedVersion ?? requested ?? 'latest';
+  // The router's manifest is checked before npm installs anything it names, and npm then installs
+  // exactly that release.
+  const version = router
+    ? await viewRouterRelease(stage.project, name, spec, env, selection, deviceRouterVendorVersions)
+    : spec;
   fs.writeFileSync(
     path.join(stage.project, 'package.json'),
-    JSON.stringify({
-      private: true,
-      dependencies: { [name]: expectedVersion ?? requested ?? 'latest' },
-    }),
+    JSON.stringify({ private: true, dependencies: { [name]: version } }),
   );
   try {
-    await installInProject(stage.project, env, undefined, expectedVersion !== undefined);
+    await installInProject(stage.project, env, undefined, true);
   } catch (error) {
-    if (!expectedVersion) throw error;
-    throw await pinnedInstallFailure(error, name, expectedVersion, coreVersion);
+    throw await installFailure(error, name, selection);
   }
-  const directory = installationDirectory(stage.home, name, stage.installation);
-  const installation = await describeInstallation(name, directory, {
-    installation: stage.installation,
-  }).catch(async (error: unknown) => {
-    throw await nameResolvedRelease(error, name, directory);
-  });
-  if (expectedVersion && installation.version !== expectedVersion)
+  const { readPackageJson } = await import('./discovery.ts');
+  const manifest = readPackageJson(installationDirectory(stage.home, name, stage.installation));
+  const vendors = router
+    ? routerVendorVersions(manifest, name, deviceRouterVendorVersions)
+    : undefined;
+  const plugins = vendors ? Object.keys(vendors) : [name];
+  const installations: StoreInstallation[] = [];
+  for (const plugin of plugins) {
+    const directory = installationDirectory(stage.home, plugin, stage.installation);
+    installations.push(
+      await describeInstallation(plugin, directory, {
+        installation: stage.installation,
+      }).catch(async (error: unknown) => {
+        throw await nameResolvedRelease(error, plugin, directory);
+      }),
+    );
+  }
+  if (vendors && installations.some(({ name: vendor, version }) => version !== vendors[vendor]))
+    throw invalidRouterPackage(name);
+  if (expectedVersion && manifest.version !== expectedVersion)
     throw new AppError(
       'INVALID_ARGS',
-      `Expected ${name}@${expectedVersion}, installed ${installation.version}.`,
+      `Expected ${name}@${expectedVersion}, installed ${String(manifest.version)}.`,
     );
-  installation.assertCompatibleHost();
+  for (const installation of installations) installation.assertCompatibleHost();
 }
 
-/** A failed install of the release the core pinned, with guidance for a release npm lacks. */
-async function pinnedInstallFailure(
+type InstallSelection = {
+  requested: string | undefined;
+  /** The release the core chose for a bare install, when it chose one. */
+  expectedVersion: string | undefined;
+  coreVersion: string;
+};
+
+/**
+ * The exact DeviceRouter release that `spec` resolves to, after its published manifest passes
+ * {@link routerVendorVersions}. npm reads only the manifest here and installs nothing.
+ */
+async function viewRouterRelease(
+  project: string,
+  name: string,
+  spec: string,
+  env: NodeJS.ProcessEnv,
+  selection: InstallSelection,
+  expected: (routerVersion: string) => Readonly<Record<string, string>>,
+): Promise<string> {
+  let output: string;
+  try {
+    output = (
+      await runCmd(
+        'npm',
+        ['view', `${name}@${spec}`, 'name', 'version', 'dependencies', '--json'],
+        {
+          cwd: project,
+          env,
+          timeoutMs: 60_000,
+        },
+      )
+    ).stdout;
+  } catch (error) {
+    throw await installFailure(error, name, selection);
+  }
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(output);
+  } catch {
+    throw invalidRouterPackage(name);
+  }
+  // A range matches several releases, in ascending order; npm installs the highest.
+  if (Array.isArray(manifest)) manifest = manifest.at(-1);
+  if (!isRecord(manifest)) throw invalidRouterPackage(name);
+  routerVendorVersions(manifest, name, expected);
+  return manifest.version as string;
+}
+
+/**
+ * The vendor versions of the DeviceRouter package, which must be exactly what this core expects
+ * before any vendor is selected: its own name, and each expected vendor at the exact version this
+ * core names for the router's release. The installed vendors are checked against the same versions
+ * after npm resolves them.
+ */
+function routerVendorVersions(
+  manifest: Record<string, unknown>,
+  name: string,
+  expected: (routerVersion: string) => Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> {
+  if (manifest.name !== name || typeof manifest.version !== 'string')
+    throw invalidRouterPackage(name);
+  const vendors = expected(manifest.version);
+  const dependencies = isRecord(manifest.dependencies) ? manifest.dependencies : {};
+  if (canonicalJson(dependencies) !== canonicalJson(vendors)) throw invalidRouterPackage(name);
+  return vendors;
+}
+
+function invalidRouterPackage(name: string): AppError {
+  return new AppError(
+    'INVALID_ARGS',
+    `${name} does not match the vendor plugins this agent-device expects.`,
+    {
+      reason: PLUGIN_REASONS.invalidPlugin.reason,
+      package: name,
+    },
+  );
+}
+
+/**
+ * A failed npm install as typed facts: the npm error code, never npm's output, which can carry
+ * registry URLs and credentials. A missing release gets guidance.
+ */
+async function installFailure(
   error: unknown,
   name: string,
-  expectedVersion: string,
-  coreVersion: string,
+  { requested, expectedVersion, coreVersion }: InstallSelection,
 ): Promise<AppError> {
-  const failure = normalizeError(error);
-  const npmError = readNpmError(failure.details?.stdout) ?? readNpmError(failure.details?.stderr);
+  const failure = error instanceof AppError ? error : undefined;
+  const npmError = readNpmError(failure?.details?.stdout) ?? readNpmError(failure?.details?.stderr);
   const npmCode = npmError?.code;
   const unavailable = npmCode === 'ETARGET' || npmCode === 'E404';
-  // Only a missing target that npm names as the pinned release is this plugin's own; any other is a
-  // dependency of it.
+  const version = expectedVersion ?? requested;
+  const target = version === undefined ? name : `${name}@${version}`;
+  // Only a release the core chose can be the one that matches this agent-device, and only a missing
+  // target that npm names as that release is this plugin's own; any other is a dependency of it.
   const unpublished =
+    expectedVersion !== undefined &&
     npmCode === 'ETARGET' &&
-    npmError?.summary?.trim().replace(/\.$/, '').endsWith(` ${name}@${expectedVersion}`) === true;
+    npmError?.summary?.trim().replace(/\.$/, '').endsWith(` ${target}`) === true;
   return new AppError(
-    failure.code,
+    failure?.code ?? 'COMMAND_FAILED',
     unpublished
-      ? `${name}@${expectedVersion}, the release that matches this agent-device, is not published.`
-      : `Could not install ${name}@${expectedVersion}: ${failure.message}`,
+      ? `${target}, the release that matches this agent-device, is not published.`
+      : `Could not install ${target}.`,
     {
-      ...failure.details,
       ...(unavailable
         ? {
             reason: PLUGIN_STORE_REASONS.versionResolutionFailed.reason,
@@ -496,10 +611,10 @@ async function pinnedInstallFailure(
               : 'Check whether this release and its dependencies are available in your npm registry. Use an explicit selector to choose another release.',
           }
         : {}),
+      ...(npmCode ? { npmCode } : {}),
       package: name,
-      version: expectedVersion,
+      ...(version === undefined ? {} : { version }),
     },
-    error,
   );
 }
 
@@ -553,11 +668,11 @@ async function managedPluginVersion(
   name: string,
   coreVersion: string,
 ): Promise<string | undefined> {
-  const { firstPartyPluginPackages, firstPartyPluginVersion, pluginInstallCommand } =
+  const { firstPartyPluginPackages, vettedPluginVersion, pluginInstallCommand } =
     await import('@agent-device/contracts/plugin-installation');
-  if (!firstPartyPluginPackages().includes(name)) return undefined;
-  const version = firstPartyPluginVersion(coreVersion);
+  const version = vettedPluginVersion(name, coreVersion);
   if (version) return version;
+  if (!firstPartyPluginPackages().includes(name)) return undefined;
 
   const command = pluginInstallCommand({ package: name }, coreVersion);
   throw new AppError(
@@ -575,10 +690,11 @@ async function managedPluginVersion(
 }
 
 /**
- * Installs, updates or removes one plugin selection. Install checks the staged package's identity
- * and version and resolves its entry to a readable file; the factory first runs when the daemon next
- * composes its plugins. A provider-id clash with another plugin or a built-in is the registry's to
- * settle then, by first claim.
+ * Installs, updates or removes one plugin selection. Adding the DeviceRouter package selects each
+ * of its vendor plugins that has no selection yet, all from one installation. Install checks the staged
+ * package's identity and version and resolves its entry to a readable file; the factory first runs
+ * when the daemon next composes its plugins. A provider-id clash with another plugin or a built-in
+ * is the registry's to settle then, by first claim.
  */
 export async function changePlugin(
   action: PluginAction,
@@ -604,24 +720,40 @@ export async function changePlugin(
       const previous = Object.hasOwn(selections, name) ? selections[name] : undefined;
       if (action === 'update' && !Object.hasOwn(selections, name))
         throw new AppError('INVALID_ARGS', `Plugin is not installed: ${name}`);
-      if (previous?.artifact)
-        throw new AppError(
-          'INVALID_ARGS',
-          `Artifact plugin cannot be updated from the registry: ${name}`,
-          { reason: PLUGIN_STORE_REASONS.artifactUpdateRequiresRemove.reason },
-        );
+      if (previous?.artifact) throw artifactUpdateRequiresRemove(name);
+      const { DEVICE_ROUTER_PLUGIN_PACKAGE, DEVICE_ROUTER_VENDOR_PACKAGES } =
+        await import('@agent-device/contracts/plugin-installation');
+      const router = name === DEVICE_ROUTER_PLUGIN_PACKAGE;
+      // The router adds only the vendors that have no selection. A selected vendor keeps its pin,
+      // its installation and a local archive, so nothing is staged when every vendor is selected.
+      const added = router
+        ? DEVICE_ROUTER_VENDOR_PACKAGES.filter((vendor) => !Object.hasOwn(selections, vendor))
+        : [name];
+      if (added.length === 0) return;
       const requested =
         action === 'update' && isVersionSelector(previous?.version) ? previous.version : version;
       const defaultVersion =
         requested === undefined ? await managedPluginVersion(name, coreVersion) : undefined;
       await stagePlugin(stage, name, requested, env, defaultVersion, coreVersion);
-      selections[name] = {
-        installation: stage.installation,
-        version: requested,
-        ...(isRecord(previous?.options) ? { options: previous.options } : {}),
-      };
+      for (const plugin of added) {
+        selections[plugin] = {
+          installation: stage.installation,
+          version: router ? undefined : requested,
+          ...(isRecord(previous?.options) ? { options: previous.options } : {}),
+        };
+      }
     },
   });
+}
+
+function artifactUpdateRequiresRemove(name: string): AppError {
+  return new AppError(
+    'INVALID_ARGS',
+    `Artifact plugin cannot be updated from the registry: ${name}`,
+    {
+      reason: PLUGIN_STORE_REASONS.artifactUpdateRequiresRemove.reason,
+    },
+  );
 }
 
 /** Install immutable local package bytes through the managed store. */
