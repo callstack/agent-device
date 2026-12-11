@@ -410,17 +410,59 @@ export async function awaitCloudReadiness(
   cancel: AbortSignal,
   limits: WaitLimits = {},
 ): Promise<void> {
-  let first: Readiness;
-  try {
-    first = await readCloudReadiness(access, query, cancel, limits.replaces);
-  } catch (error) {
-    if (cancel.aborted) throw cancelledWait([]);
-    throw error;
-  }
+  const first = await readFirstCheck(access, query, cancel, limits);
   // A first reply with no blocker this client knows is left to create, which explains it.
   if (first.kind !== 'blocked' || !first.blockers.some((blocker) => blocker.known)) return;
   if (!io.interactive || refuses(first.blockers)) throw accountBlockersError(first.blockers);
   await waitUntilReady({ access, query, io, cancel, limits }, first.blockers);
+}
+
+/**
+ * The first check of a wait. With a shared deadline, a check that starts or answers after it never
+ * reaches create: it ends with the reply's blockers, or with a typed timeout when none are known.
+ */
+async function readFirstCheck(
+  access: ReadinessAccess,
+  query: ReadinessQuery,
+  cancel: AbortSignal,
+  limits: WaitLimits,
+): Promise<Readiness> {
+  const { endsAt } = limits;
+  const expired = () => endsAt !== undefined && performance.now() >= endsAt;
+  if (expired()) throw readinessTimeout();
+  const deadline =
+    endsAt === undefined
+      ? undefined
+      : AbortSignal.timeout(Math.max(1, Math.ceil(endsAt - performance.now())));
+  let first: Readiness;
+  try {
+    first = await readCloudReadiness(
+      access,
+      query,
+      deadline ? AbortSignal.any([cancel, deadline]) : cancel,
+      limits.replaces,
+    );
+  } catch (error) {
+    if (cancel.aborted) throw cancelledWait([]);
+    if (deadline?.aborted) throw readinessTimeout();
+    throw error;
+  }
+  if (!expired()) return first;
+  const known = first.kind === 'blocked' && first.blockers.some((blocker) => blocker.known);
+  throw known ? accountBlockersError(first.blockers) : readinessTimeout();
+}
+
+/** The shared account wait ended before a check could answer for the account. */
+function readinessTimeout(): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    'The account was not ready before the wait ended, so nothing was booked.',
+    {
+      reason: HOSTED_READINESS_REASONS.timeout.reason,
+      stage: 'readiness',
+      hint: 'Run connect again once the account is ready.',
+    },
+  );
 }
 
 type Wait = {

@@ -480,12 +480,48 @@ test('a recheck after the replaced connection changes shares one 30-minute wait'
     });
     expect(now - start).toBeLessThanOrEqual(30 * 60_000);
 
-    // A recheck that starts after the shared wait ended reports the current blockers at once.
+    // A recheck that starts after the shared wait ended stops at once with the typed timeout.
     stubReadiness(blocked({ error: 'concurrency_limit' }));
     const late = fakeIo();
     const expired = await failure(awaitCloudReadiness(access, {}, late.io, never, { endsAt }));
-    expect(expired.details.blockers).toEqual(['concurrency_limit']);
+    expect(expired.details).toMatchObject({ reason: 'connect_timeout', stage: 'readiness' });
     expect(late.mocks.sleep).not.toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
+test('a recheck near the shared deadline never books on a late reply', async () => {
+  let now = 1_000_000;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const endsAt = now + 1_000;
+  const late = (reply: Response) => async () => {
+    // The reply arrives after the shared deadline, before its timer could fire.
+    now = endsAt + 1;
+    return reply;
+  };
+  const { io } = fakeIo();
+  try {
+    vi.stubGlobal('fetch', late(ready()));
+    const timedOut = await failure(awaitCloudReadiness(access, {}, io, never, { endsAt }));
+    expect(timedOut).toMatchObject({
+      code: 'COMMAND_FAILED',
+      details: { reason: 'connect_timeout', stage: 'readiness' },
+    });
+
+    now = endsAt - 500;
+    vi.stubGlobal('fetch', late(blocked({ error: 'concurrency_limit' })));
+    const blockedLate = await failure(awaitCloudReadiness(access, {}, io, never, { endsAt }));
+    expect(blockedLate).toMatchObject({
+      code: 'ACCOUNT_ACTION_REQUIRED',
+      details: { blockers: ['concurrency_limit'] },
+    });
+
+    const fetchMock = vi.fn(async () => ready());
+    vi.stubGlobal('fetch', fetchMock);
+    const started = await failure(awaitCloudReadiness(access, {}, io, never, { endsAt }));
+    expect(started.details.reason).toBe('connect_timeout');
+    expect(fetchMock).not.toHaveBeenCalled();
   } finally {
     vi.restoreAllMocks();
   }
