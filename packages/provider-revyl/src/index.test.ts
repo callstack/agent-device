@@ -12,7 +12,7 @@ function providerOf<P extends AgentDevicePlugin>(plugin: P) {
 }
 
 import { startRevylFixtureBackend, type RevylFixtureBackend } from './revyl-backend.fixtures.ts';
-import { REVYL_DEFAULT_BACKEND_URL } from './revyl-client.ts';
+import { REVYL_DEFAULT_BACKEND_URL } from './credentials.ts';
 import { resolveRevylRuntimeInstance } from './runtime-instance.ts';
 
 const openBackends: RevylFixtureBackend[] = [];

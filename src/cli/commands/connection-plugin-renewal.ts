@@ -10,6 +10,7 @@ import {
   replacePluginAttachment,
 } from '../connection/cloud-attachment.ts';
 import {
+  hostedPluginAttachMode,
   inspectHostedAttachment,
   stopHostedPluginDaemon,
 } from '../connection/cloud-plugin-attachment.ts';
@@ -30,6 +31,12 @@ import type { ConnectTimings } from '../connection/connect-timings.ts';
 import type { ClientCommandHandler } from './router-types.ts';
 
 type ConnectionCommandParams = Parameters<ClientCommandHandler>[0];
+
+/**
+ * A connect renews a credential that ends this soon before the booking deadline, so the readiness
+ * check and the commands after it do not run into its expiry.
+ */
+const RENEWAL_LEAD_MS = 5 * 60_000;
 
 type PluginRenewal = {
   location: ConnectionLocation;
@@ -58,19 +65,20 @@ function readRenewalRecord({ location, binding }: PluginRenewal): CloudConnectio
 
 /**
  * Brings the plugin attachment to a usable revision before the readiness check, and returns
- * whether it renewed. A credential that expired before the booking deadline is renewed. After an
- * interrupted renewal, a saved replacement that is still valid is verified under the fence; an
- * expired one, or a renewal interrupted before its replacement was saved, is renewed again.
+ * whether it renewed. A credential that ends within the renewal lead, before the booking deadline,
+ * is renewed. After an interrupted renewal, a saved replacement that is still valid is verified
+ * under the fence; an expiring one, or a renewal interrupted before its replacement was saved, is
+ * renewed again.
  */
 export async function settlePluginAttachment(renewal: PluginRenewal): Promise<boolean> {
   const { location, binding } = renewal;
   const record = readRenewalRecord(renewal);
   const saved = readSavedCloudAttachment(location, binding);
-  const expired =
-    saved.attachment.kind === 'plugin' && Date.parse(saved.attachment.expiresAt) <= Date.now();
+  const expiring =
+    saved.attachment.kind === 'plugin' && endsBeforeDeadline(saved.attachment.expiresAt, binding);
   const marker = record.attachmentRefresh;
   const replaced = marker !== undefined && (saved.revision ?? 1) >= marker.revision;
-  if (!expired && (!marker || replaced)) {
+  if (!expiring && (!marker || replaced)) {
     if (marker && !marker.issued)
       writeCloudConnection(location, {
         ...record,
@@ -80,6 +88,12 @@ export async function settlePluginAttachment(renewal: PluginRenewal): Promise<bo
   }
   await renewal.timings.measure('renewal', () => renewPluginAttachment(renewal));
   return true;
+}
+
+/** Whether a credential ends within the renewal lead while the booking runs past it. */
+function endsBeforeDeadline(expiresAt: string, binding: CloudSessionBinding): boolean {
+  const ends = Date.parse(expiresAt);
+  return ends <= Date.now() + RENEWAL_LEAD_MS && ends < Date.parse(binding.deadlineAt);
 }
 
 /**
@@ -94,7 +108,14 @@ export async function renewPluginAttachment(renewal: PluginRenewal): Promise<voi
   const record = readRenewalRecord(renewal);
   if (binding.plugin === undefined || (platform !== 'ios' && platform !== 'android'))
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
-  const revision = (readSavedCloudAttachment(location, binding).revision ?? 1) + 1;
+  const saved = readSavedCloudAttachment(location, binding);
+  // A renewal keeps the attachment form of the booking: a direct answer to a booking on a service
+  // route would name another assignment and keep the fence.
+  const attachMode =
+    saved.attachment.kind === 'plugin' && saved.attachment.proxyPath === undefined
+      ? await hostedPluginAttachMode(binding.plugin, params.host.env)
+      : undefined;
+  const revision = (saved.revision ?? 1) + 1;
   writeCloudConnection(location, { ...record, attachmentRefresh: { revision } });
   await stopHostedPluginDaemon(location, record.generation, params.host);
   const attachment = await reattachCloudSession(
@@ -104,6 +125,7 @@ export async function renewPluginAttachment(renewal: PluginRenewal): Promise<voi
       platform,
       plugin: binding.plugin,
       deadlineAt: binding.deadlineAt,
+      ...(attachMode ? { attachMode } : {}),
     },
     budget.signal,
   ).catch((error: unknown) => {

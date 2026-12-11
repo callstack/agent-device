@@ -349,14 +349,17 @@ function isProbedTarget(value: unknown): boolean {
 function hasValidStoredAccepts(accepts: unknown): boolean {
   return (
     accepts === undefined ||
-    (Array.isArray(accepts) &&
-      accepts.length > 0 &&
-      accepts.every(
-        (accept) =>
-          accept === 'agent-device-daemon' ||
-          (asCloudRecord(accept)?.kind === 'plugin' &&
-            isCanonicalPackageName(asCloudRecord(accept)?.plugin)),
-      ))
+    (Array.isArray(accepts) && accepts.length > 0 && accepts.every(isStoredAccept))
+  );
+}
+
+function isStoredAccept(accept: unknown): boolean {
+  if (accept === 'agent-device-daemon') return true;
+  const entry = asCloudRecord(accept);
+  return (
+    entry?.kind === 'plugin' &&
+    isCanonicalPackageName(entry.plugin) &&
+    (entry.mode === undefined || entry.mode === 'direct')
   );
 }
 

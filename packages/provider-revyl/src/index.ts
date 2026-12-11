@@ -70,6 +70,8 @@ function revyl(options: RevylPluginOptions = {}): ProviderAgentDevicePlugin {
               .verify(context),
         },
         hostedAttachment: {
+          // Device actions go straight to Revyl with a per-session token; the route form stays readable.
+          attachMode: 'direct',
           inspect: (input) => inspectRevylAttachment(input),
           bind: async (host, input) =>
             await (await import('./hosted-attachment.ts')).bindRevylAttachment(host, input),

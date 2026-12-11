@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
+import { REVYL_DEFAULT_BACKEND_URL } from './credentials.ts';
 import {
   createRevylClient,
-  REVYL_DEFAULT_BACKEND_URL,
   revylFailureRefusedTheRequest,
   resolveRevylBackendUrl,
   type RevylClient,

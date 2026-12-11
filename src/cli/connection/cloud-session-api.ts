@@ -11,6 +11,7 @@ import {
   type CloudConnectProgress,
 } from './cloud-connect-progress.ts';
 import {
+  endAttachmentByDeadline,
   exposesAttachmentCredential,
   isCredentialEndpoint,
   isUsablePluginAttachment,
@@ -453,6 +454,22 @@ async function readCreateResponse(
     }
     return RETRY_CREATION;
   }
+  if (status === 503) {
+    const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
+    if (body?.error === CLOUD_SESSION_API_REASONS.vendorUnavailable.reason) {
+      // The service ended the session unclaimed, so a replay under the same key books nothing.
+      throw new AppError(
+        'COMMAND_FAILED',
+        'The cloud service could not start the vendor session.',
+        {
+          status,
+          reason: CLOUD_SESSION_API_REASONS.vendorUnavailable.reason,
+          hint: 'Nothing was booked. Run agent-device connect again, or choose another offering with --vendor.',
+        },
+      );
+    }
+    return RETRY_CREATION;
+  }
   if (status >= 500) {
     await response.body?.cancel();
     return RETRY_CREATION;
@@ -519,6 +536,7 @@ export function isDefinitiveCloudCreateRejection(error: unknown): boolean {
     reason === CLOUD_SESSION_API_REASONS.budgetUnsupported.reason ||
     reason === CLOUD_SESSION_API_REASONS.appSourceUnsupported.reason ||
     reason === CLOUD_SESSION_API_REASONS.appPreloadFailed.reason ||
+    reason === CLOUD_SESSION_API_REASONS.vendorUnavailable.reason ||
     (status === 409 && reason === 'session_not_running')
   );
 }
@@ -669,7 +687,10 @@ function parseCloudSession(
       },
     );
   }
-  const attachment = parseCloudAttachment(record.attach, transport);
+  const attachment = endAttachmentByDeadline(
+    parseCloudAttachment(record.attach, transport),
+    deadlineAt,
+  );
   if (
     !attachment ||
     (platform !== 'ios' && platform !== 'android') ||

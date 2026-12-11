@@ -12,6 +12,7 @@ import {
   readBoundedResponse,
 } from '@agent-device/host-kit/response-body';
 import { uploadRevylArtifact } from './artifact-upload.ts';
+import { REVYL_DEFAULT_BACKEND_URL, type RevylAttachedRoute } from './credentials.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type {
   RevylDeviceSessionStopResponse,
@@ -24,8 +25,6 @@ import type {
   RevylWorkerConnection,
   RevylWorkerHealth,
 } from './revyl-types.ts';
-
-export const REVYL_DEFAULT_BACKEND_URL = 'https://backend.revyl.ai';
 
 /**
  * How agent-device names itself to Revyl: as the client on every request, and as the agent on every
@@ -46,12 +45,6 @@ const DEVICE_PROXY_GET_ACTIONS = new Set([
   'hierarchy',
   'appearance',
 ]);
-
-/**
- * The route of an attached session: device actions go to `<proxyBaseUrl>/<action>` with `token`,
- * which works only on that route for that one session.
- */
-export type RevylAttachedRoute = Readonly<{ proxyBaseUrl: string; token: string }>;
 
 export type RevylClientOptions = Readonly<{
   apiKey: string;
@@ -232,13 +225,15 @@ export function createRevylActionClient(
 }
 
 function createRoutedClient(options: RevylRouteOptions): RevylClient {
-  const { proxy, backendUrl, bearer } = resolveRevylRoute(options);
+  const { attached, backendUrl, bearer } = resolveRevylRoute(options);
   const fetchImpl = options.fetch ?? fetch;
-  const baseHeaders = {
+  const baseHeaders: Record<string, string> = {
     Authorization: `Bearer ${bearer}`,
     Accept: 'application/json',
     'User-Agent': `agent-device/${options.clientVersion}`,
     'X-Revyl-Client': REVYL_ATTRIBUTION,
+    // Revyl attributes every call of a direct attachment to the agent behind it.
+    ...(attached?.kind === 'direct' ? { 'X-Revyl-Agent': REVYL_ATTRIBUTION } : {}),
   };
 
   async function send(request: RevylRequest): Promise<RevylResponse> {
@@ -261,14 +256,14 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
   /** A successful call whose body is JSON, or the typed error its status names. */
   async function json<T>(request: RevylRequest): Promise<T> {
     const response = await send(request);
-    assertSuccess(request, response, proxy !== undefined);
+    assertSuccess(request, response, attached?.kind);
     return parseJson<T>(request, response);
   }
 
   /** A successful call whose body is raw text or bytes; a binary action still reports errors as JSON. */
   async function body(request: RevylRequest): Promise<Uint8Array> {
     const response = await send({ ...request, largeResponse: true });
-    assertSuccess(request, response, proxy !== undefined);
+    assertSuccess(request, response, attached?.kind);
     return response.body;
   }
 
@@ -279,8 +274,8 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
   ): RevylRequest {
     return {
       method: DEVICE_PROXY_GET_ACTIONS.has(action) ? 'GET' : 'POST',
-      // An attached session's route names its own session, so it carries no run id.
-      path: `${proxy?.path ?? `/api/v1/execution/device-proxy/${encodeURIComponent(workflowRunId)}`}/${action}`,
+      // An attached session's action base names its own session, so it carries no run id.
+      path: `${attached?.actionBase ?? `/api/v1/execution/device-proxy/${encodeURIComponent(workflowRunId)}`}/${action}`,
       workerAction: true,
       route: 'session',
       ...(signal === undefined ? {} : { signal }),
@@ -353,9 +348,9 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
       return json<RevylSessionArtifactUpload>({
         method: 'POST',
         path:
-          proxy === undefined
+          attached === undefined
             ? `/api/v1/execution/device-sessions/${encodeURIComponent(sessionId)}/artifacts/upload-url`
-            : `${proxy.path}/artifacts/upload-url`,
+            : attached.uploadUrlPath,
         body: { file_size: fileSize, content_type: contentType },
         route: 'session',
         ...(signal === undefined ? {} : { signal }),
@@ -481,9 +476,13 @@ function requestTimedOut(request: RevylRequest, cause: unknown): AppError {
 }
 
 /** A non-2xx answer becomes the typed error its status names, with Revyl's own detail attached. */
-function assertSuccess(request: RevylRequest, response: RevylResponse, proxied: boolean): void {
+function assertSuccess(
+  request: RevylRequest,
+  response: RevylResponse,
+  attached: RevylAttachedRoute['kind'] | undefined,
+): void {
   if (response.status >= 200 && response.status < 300) return;
-  if (proxied) assertAttachedRouteSuccess(request, response);
+  if (attached !== undefined) assertAttachedRouteSuccess(request, response, attached);
   const detail = responseDetail(response);
   const failure = revylFailure(request.route ?? 'general', response.status);
   const details: Record<string, unknown> = {
@@ -505,11 +504,17 @@ function assertSuccess(request: RevylRequest, response: RevylResponse, proxied: 
 }
 
 /**
- * The route of an attached session answers some failures itself, with its own `error` code. A 401
- * is always the route's, never Revyl's: the session token expired or was replaced. A 409
- * `session_not_running` says the session ended.
+ * An attached session's token is scoped to it, so a 401 says the token expired, was replaced or
+ * revoked, or the session stopped. The service route also answers some failures itself, with its
+ * own `error` code: a 409 `session_not_running` says the session ended. Revyl answers a direct
+ * attachment's 409 and 413 as it answers any other.
  */
-function assertAttachedRouteSuccess(request: RevylRequest, response: RevylResponse): void {
+function assertAttachedRouteSuccess(
+  request: RevylRequest,
+  response: RevylResponse,
+  attached: RevylAttachedRoute['kind'],
+): void {
+  if (attached === 'direct' && response.status !== 401) return;
   const code = parseJsonObject(response)?.error;
   const failure = attachedRouteFailure(response.status, code);
   if (failure === undefined) return;
@@ -773,21 +778,43 @@ export function isRevylSessionGone(error: unknown): boolean {
   );
 }
 
+/** The paths an attached session's client calls: device actions under one base, and its upload URL. */
+type AttachedPaths = Readonly<{
+  kind: RevylAttachedRoute['kind'];
+  actionBase: string;
+  uploadUrlPath: string;
+}>;
+
 /** Where the client sends requests, and the bearer it sends with each one. */
 function resolveRevylRoute(options: RevylRouteOptions): {
-  proxy: { origin: string; path: string } | undefined;
+  attached: AttachedPaths | undefined;
   backendUrl: string;
   bearer: string;
 } {
-  if (options.attached !== undefined) {
-    const proxy = resolveRevylAttachedRoute(options.attached.proxyBaseUrl);
-    return { proxy, backendUrl: proxy.origin, bearer: options.attached.token };
+  if (options.attached === undefined) {
+    return {
+      attached: undefined,
+      backendUrl: resolveRevylBackendUrl(options.backendUrl ?? REVYL_DEFAULT_BACKEND_URL),
+      bearer: options.apiKey,
+    };
   }
-  return {
-    proxy: undefined,
-    backendUrl: resolveRevylBackendUrl(options.backendUrl ?? REVYL_DEFAULT_BACKEND_URL),
-    bearer: options.apiKey,
+  const route = options.attached;
+  if (route.kind === 'route') {
+    const proxy = resolveRevylAttachedRoute(route.proxyBaseUrl);
+    const attached = {
+      kind: route.kind,
+      actionBase: proxy.path,
+      uploadUrlPath: `${proxy.path}/artifacts/upload-url`,
+    };
+    return { attached, backendUrl: proxy.origin, bearer: route.token };
+  }
+  // The plugin admitted both URLs only on the Revyl origin, so their paths alone address them.
+  const attached = {
+    kind: route.kind,
+    actionBase: new URL(route.deviceProxyUrl).pathname,
+    uploadUrlPath: `${new URL(route.deviceSessionUrl).pathname}/artifacts/upload-url`,
   };
+  return { attached, backendUrl: REVYL_DEFAULT_BACKEND_URL, bearer: route.token };
 }
 
 /**

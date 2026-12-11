@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { runCmd } from '@agent-device/host-kit/command';
 import { pluginHome, pluginSource, selectPlugin } from '@agent-device/test-kit';
-import { installedHostedPlugins } from './cloud-plugin-attachment.ts';
+import { hostedPluginAccepts } from './cloud-plugin-attachment.ts';
 import { ensureDeviceRouterPlugins } from './device-router-plugins.ts';
 import { installRouterPackage, hostedVendorSource } from './device-router-plugins.fixtures.ts';
 
@@ -33,10 +33,10 @@ function selections(home: string): Record<string, { installation: string }> {
 test('an empty store gets the router, and the offered plugins include its vendors', async () => {
   const { env } = pluginHome();
   // A prime before the install, as an earlier step of the same process would leave it.
-  expect(await installedHostedPlugins(env)).toEqual([]);
+  expect(await hostedPluginAccepts(env)).toEqual([]);
   vi.mocked(runCmd).mockImplementation(installRouterPackage);
   expect(await ensure(env)).toEqual([INSTALLING]);
-  expect(await installedHostedPlugins(env)).toEqual(VENDORS);
+  expect((await hostedPluginAccepts(env)).map(({ plugin }) => plugin)).toEqual(VENDORS);
 });
 
 test('a missing vendor is added back and the selected ones stay as they are', async () => {

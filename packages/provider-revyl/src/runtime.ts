@@ -28,9 +28,9 @@ import {
   createRevylClient,
   isRevylSessionGone,
   type RevylActionClient,
-  type RevylAttachedRoute,
   type RevylClient,
 } from './revyl-client.ts';
+import { revylRouteIdentity, type RevylAttachedRoute } from './credentials.ts';
 import {
   attachRevylSession,
   keepRevylSessionAlive,
@@ -96,7 +96,7 @@ export type RevylRuntimeOptions = Readonly<
   )
 >;
 
-/** A session another owner started: its id, its route and token, and when the token ends. */
+/** A session another owner started: its id, where its calls go with which token, and when the token ends. */
 export type RevylAttachedSession = Readonly<{
   sessionId: string;
   route: RevylAttachedRoute;
@@ -192,7 +192,7 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
       const { route, sessionId, endsAt } = options.attached;
       this.client = undefined;
       this.rentalRecoveryPrincipal = resolveRevylRuntimeInstance({
-        attachedRoute: route.proxyBaseUrl,
+        attachedRoute: revylRouteIdentity(route),
       });
       const attached = createAttachedRevylLeaseDriver(
         createRevylActionClient(route, options.clientVersion),

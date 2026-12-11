@@ -166,6 +166,24 @@ To use a staging or private Revyl backend, set `REVYL_API_URL` to its origin, fo
 which is what a local fake of the API is for. Build uploads go only to public HTTPS storage, so a
 private or staging backend that returns private storage URLs cannot install local builds.
 
+## Book a Revyl device through DeviceRouter
+
+`agent-device connect cloud` can book a Revyl device through [DeviceRouter](/docs/device-clouds#devicerouter)
+without a Revyl API key. DeviceRouter issues a token that works only for that session, and the plugin
+sends device actions and app uploads straight to Revyl with it. `REVYL_API_KEY` is not used, and
+`disconnect` ends the session through DeviceRouter.
+
+The token can end before the session does. Device commands then fail with
+`cloud_attachment_token_rejected`; run the same `connect cloud` again to renew it for the same
+device. `connect cloud` also renews a token that ends within 5 minutes.
+
+- `provider-attachment-origin-refused`: the session names a Revyl URL that is not on
+  `https://backend.revyl.ai`. The plugin sends nothing; run `disconnect` and book again.
+- `provider-auth-rejected`: Revyl refused the action for this session. Retrying does not help.
+- `vendor_unavailable` from `connect cloud`: DeviceRouter could not issue the token. On a new
+  booking nothing was booked; connect again or pick another `--vendor`. On a renewal the session
+  keeps running; connect again later, or run `disconnect` to end it.
+
 ## Use it from JavaScript
 
 Install and connect the plugin as described above. Use the same shell so the
