@@ -138,7 +138,7 @@ export const WORKFLOW_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     multiple: true,
     usageLabel: '--reporter <name-or-path>',
     usageDescription:
-      'Test: add a replay suite reporter; use default, junit:<path>, or a custom reporter path (repeatable)',
+      'Test: add a replay suite reporter; use default, junit:<path>, or a custom module path such as ./reporter.mjs or an absolute path (repeatable)',
     projectConfig: false,
     recorded: false,
   },

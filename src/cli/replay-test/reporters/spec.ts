@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { AppError } from '@agent-device/kernel/errors';
 
 export type ReplayTestReporterSpec =
@@ -77,6 +78,9 @@ function splitReplayTestReporterSpec(spec: string): { name: string; value?: stri
 
 function isCustomReplayTestReporterName(name: string): boolean {
   return (
-    name.startsWith('.') || name.startsWith('/') || name.startsWith('~') || name.startsWith('file:')
+    name.startsWith('.') ||
+    path.isAbsolute(name) ||
+    name.startsWith('~') ||
+    name.startsWith('file:')
   );
 }
