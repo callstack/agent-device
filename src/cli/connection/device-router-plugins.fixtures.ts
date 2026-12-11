@@ -18,18 +18,16 @@ const PROVIDERS: Readonly<Record<string, string>> = {
 };
 
 /**
- * Stands in for npm in the staged project: `npm view` answers with the router's manifest, and
- * `npm install` writes the router package and its hosted vendor plugins, hoisted, each at the
- * version the router pins.
+ * Stands in for `npm install @agent-device/router` in the staged project: the router package and
+ * its hosted vendor plugins, hoisted, each at the version the router pins.
  */
 export async function installRouterPackage(
   _command: string,
-  argv: readonly string[],
+  _argv: readonly string[],
   options?: { cwd?: string },
 ) {
   const vendors = deviceRouterVendorVersions(VERSION);
   const manifest = { name: '@agent-device/router', version: VERSION, dependencies: vendors };
-  if (argv[0] === 'view') return { stdout: JSON.stringify(manifest), stderr: '', exitCode: 0 };
   const modules = path.join(options!.cwd!, 'node_modules');
   fs.mkdirSync(path.join(modules, '@agent-device', 'router'), { recursive: true });
   fs.writeFileSync(

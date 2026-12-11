@@ -75,10 +75,7 @@ const ROUTER_VENDORS = {
   '@run-cloud/agent-device': 'runcloud',
 };
 
-/**
- * Stands in for npm: `npm view` answers with the router's manifest, and `npm install` writes the
- * router and its vendor plugins, hoisted.
- */
+/** Stands in for `npm install @agent-device/router`: the router and its vendor plugins, hoisted. */
 function installRouterFixture(
   version: string,
   overrides: {
@@ -87,11 +84,10 @@ function installRouterFixture(
     vendorVersion?: string;
   } = {},
 ) {
-  vi.mocked(runCmd).mockImplementation(async (_command, argv, options) => {
+  vi.mocked(runCmd).mockImplementation(async (_command, _argv, options) => {
     const vendors = deviceRouterVendorVersions(version);
     const dependencies = overrides.dependencies ?? vendors;
     const manifest = { name: overrides.name ?? '@agent-device/router', version, dependencies };
-    if (argv[0] === 'view') return { stdout: JSON.stringify(manifest), stderr: '', exitCode: 0 };
     const project = options!.cwd!;
     const directory = path.join(project, 'node_modules', '@agent-device/router');
     fs.mkdirSync(directory, { recursive: true });
@@ -239,16 +235,12 @@ test.each([
     { dependencies: { ...ROUTER_VENDOR_RANGES, '@agent-device/adc': '^0.22.1' } },
   ],
   ['another package name', { name: '@agent-device/other' }],
-])('a router package with %s installs and selects nothing', async (_case, overrides) => {
+])('a router package with %s selects nothing', async (_case, overrides) => {
   const { env } = pluginHome();
   installRouterFixture('0.22.1', overrides);
   await assert.rejects(changePlugin('add', '@agent-device/router', env, '0.22.1'), {
     details: { reason: 'invalid_plugin', package: '@agent-device/router' },
   });
-  assert.deepEqual(
-    vi.mocked(runCmd).mock.calls.map(([, argv]) => argv[0]),
-    ['view'],
-  );
   assert.deepEqual(readPluginConfig(env), {});
 });
 
@@ -259,20 +251,6 @@ test('a router whose installed vendor is another release selects nothing', async
     details: { reason: 'invalid_plugin', package: '@agent-device/router' },
   });
   assert.deepEqual(readPluginConfig(env), {});
-});
-
-test('the router installs the exact release its viewed manifest names', async () => {
-  const { home, env } = pluginHome();
-  installRouterFixture('0.22.1');
-  await changePlugin('add', '@agent-device/router@nightly-0.22', env, '0.22.1-dev');
-  const [view] = vi.mocked(runCmd).mock.calls;
-  assert.deepEqual(view?.[1].slice(0, 2), ['view', '@agent-device/router@nightly-0.22']);
-  const { installation } = readPluginConfig(env).plugins['@agent-device/adc'];
-  assert.deepEqual(
-    JSON.parse(fs.readFileSync(path.join(home, 'plugins', installation, 'package.json'), 'utf8'))
-      .dependencies,
-    { '@agent-device/router': '0.22.1' },
-  );
 });
 
 test('a missing release the user chose gets registry guidance, not an agent-device update', async () => {

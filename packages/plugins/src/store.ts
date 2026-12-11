@@ -456,15 +456,12 @@ async function stagePlugin(
     await import('@agent-device/contracts/plugin-installation');
   const router = name === DEVICE_ROUTER_PLUGIN_PACKAGE;
   const selection = { requested, expectedVersion, coreVersion };
-  const spec = expectedVersion ?? requested ?? 'latest';
-  // The router's manifest is checked before npm installs anything it names, and npm then installs
-  // exactly that release.
-  const version = router
-    ? await viewRouterRelease(stage.project, name, spec, env, selection, deviceRouterVendorVersions)
-    : spec;
   fs.writeFileSync(
     path.join(stage.project, 'package.json'),
-    JSON.stringify({ private: true, dependencies: { [name]: version } }),
+    JSON.stringify({
+      private: true,
+      dependencies: { [name]: expectedVersion ?? requested ?? 'latest' },
+    }),
   );
   try {
     await installInProject(stage.project, env, undefined, true);
@@ -504,47 +501,6 @@ type InstallSelection = {
   expectedVersion: string | undefined;
   coreVersion: string;
 };
-
-/**
- * The exact DeviceRouter release that `spec` resolves to, after its published manifest passes
- * {@link routerVendorVersions}. npm reads only the manifest here and installs nothing.
- */
-async function viewRouterRelease(
-  project: string,
-  name: string,
-  spec: string,
-  env: NodeJS.ProcessEnv,
-  selection: InstallSelection,
-  expected: (routerVersion: string) => Readonly<Record<string, string>>,
-): Promise<string> {
-  let output: string;
-  try {
-    output = (
-      await runCmd(
-        'npm',
-        ['view', `${name}@${spec}`, 'name', 'version', 'dependencies', '--json'],
-        {
-          cwd: project,
-          env,
-          timeoutMs: 60_000,
-        },
-      )
-    ).stdout;
-  } catch (error) {
-    throw await installFailure(error, name, selection);
-  }
-  let manifest: unknown;
-  try {
-    manifest = JSON.parse(output);
-  } catch {
-    throw invalidRouterPackage(name);
-  }
-  // A range matches several releases, in ascending order; npm installs the highest.
-  if (Array.isArray(manifest)) manifest = manifest.at(-1);
-  if (!isRecord(manifest)) throw invalidRouterPackage(name);
-  routerVendorVersions(manifest, name, expected);
-  return manifest.version as string;
-}
 
 /**
  * The vendor versions of the DeviceRouter package, which must be exactly what this core expects
