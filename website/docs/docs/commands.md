@@ -2614,7 +2614,7 @@ Run `proxy` on the machine that can reach the simulator, emulator, or device, an
 
 ## Rent a cloud device
 
-`connect cloud` books a hosted iOS or Android device through [DeviceRouter](https://agent-device.dev/router), which picks a provider by price, availability and capabilities. DeviceRouter is in paid Early Access; see [Device clouds](/docs/device-clouds#devicerouter) for the setup.
+`connect cloud` books a hosted iOS or Android device through [DeviceRouter](https://agent-device.dev/router), which picks a provider by price, availability and capabilities. DeviceRouter is in paid Early Access; see [Device clouds](/docs/device-clouds#devicerouter) for the setup. Every DeviceRouter device is a simulator or an emulator, and each provider offers its own capabilities.
 
 Run `agent-device connect list` to compare prices per minute, capabilities, live view support, and availability by vendor and platform. Add `--json` to get the vendor array in `data`. Sign in with `agent-device auth login` or set your cloud API key first. Rows from a newer server also carry `usdMicrosPerMinute` (integer micro-USD per minute) and `minMinutes` (the shortest session). `available` means the vendor is configured and enabled. It does not check capacity.
 

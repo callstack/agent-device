@@ -519,7 +519,7 @@ export const cloud = {
       'Always run `disconnect`: a session that isn’t disconnected bills until its time limit. A session settles on a confirmed `disconnect`; an unconfirmed stop can leave it running until the router’s sweep or its deadline ends it, and the charge stays capped by the session’s hold.',
       'For CI, put an API key (`dr_live_…`) from the dashboard in `AGENT_DEVICE_CLOUD_API_KEY` instead of running `auth login`.',
       'Each session costs the provider’s list price per minute, with no markup. Prepaid balance. See pricing.',
-      'Metro and Fast Refresh are supported on some providers.',
+      'All devices are simulators and emulators. Metro hot reload works on Limrun Android and, through Expo Go with `expo start --tunnel`, on Expo Simulators iOS.',
     ],
   },
   /** The providers the router picks from today. */

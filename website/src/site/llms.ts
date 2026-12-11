@@ -39,7 +39,7 @@ export const llmsDetails = `agent-device is the agent's hands, eyes, and evidenc
 
 - Verify behavior in a running app instead of reasoning only from source code, tests, or screenshots.
 - Explore UI flows on simulators, emulators, physical devices, desktop apps, and TV targets.
-- Run the same commands against devices elsewhere: a remote device host through the proxy, hosted devices booked with \`agent-device connect cloud\` through [DeviceRouter](https://agent-device.dev/router) (paid Early Access), or hosted devices in your own device cloud account (BrowserStack, AWS Device Farm, TestMu AI, Limrun).
+- Run the same commands against devices elsewhere: a remote device host through the proxy, hosted simulators and emulators booked with \`agent-device connect cloud\` through [DeviceRouter](https://agent-device.dev/router) (paid Early Access; no physical devices), or hosted devices in your own device cloud account (BrowserStack, AWS Device Farm, TestMu AI, Limrun).
 - Reproduce bugs and collect bounded screenshots, recordings, logs, network, trace, or performance evidence.
 - Turn a successful exploratory flow into a deterministic \`.ad\` replay.
 

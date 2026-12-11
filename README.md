@@ -160,6 +160,7 @@ The same session and evidence model works at every step: the agent explores the 
 - **Many providers, one booking:** `connect cloud` picks a provider by price, availability, and capabilities (`--device`, `--os`, `--needs`).
 - **One API key, one prepaid balance:** each session costs the provider's list price per minute, with no markup. [See pricing](https://agent-device.dev/router).
 - **Spending caps built in:** `--max-minutes` limits how long a session runs, and `--max-usd` caps what it can charge.
+- **Virtual devices only:** every device is a simulator or an emulator. Capabilities differ by provider; see [Device clouds](https://agent-device.dev/docs/device-clouds#devicerouter).
 
 ```bash
 npm install -g agent-device@latest
