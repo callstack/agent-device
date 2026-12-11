@@ -138,7 +138,5 @@ async function ensureLocalDaemon(
       },
     },
     host,
-    // Each request's plugin preparation was settled above, before admission.
-    { preparePlugins: false },
   );
 }

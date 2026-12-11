@@ -741,17 +741,27 @@ export async function changePlugin(
       const defaultVersion =
         requested === undefined ? await managedPluginVersion(name, coreVersion) : undefined;
       await stagePlugin(stage, name, requested, env, defaultVersion, coreVersion);
-      for (const plugin of added) {
-        selections[plugin] = {
-          installation: stage.installation,
-          version: router ? undefined : requested,
-          ...(isRecord(previous?.options) ? { options: previous.options } : {}),
-          // The core-release sync moves a router-staged vendor only when the router was bare.
-          ...(router ? { router: requested === undefined ? {} : { version: requested } } : {}),
-        };
-      }
+      for (const plugin of added)
+        selections[plugin] = stagedSelection(stage.installation, requested, router, previous);
     },
   });
+}
+
+function stagedSelection(
+  installation: string,
+  requested: string | undefined,
+  router: boolean,
+  previous: PluginSelection | undefined,
+): PluginSelection {
+  const options = isRecord(previous?.options) ? { options: previous.options } : {};
+  if (!router) return { installation, version: requested, ...options };
+  // The core-release sync moves a router-staged vendor only when the router was bare.
+  return {
+    installation,
+    version: undefined,
+    ...options,
+    router: requested === undefined ? {} : { version: requested },
+  };
 }
 
 function artifactUpdateRequiresRemove(name: string): AppError {

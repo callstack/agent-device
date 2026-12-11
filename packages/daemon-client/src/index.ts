@@ -504,8 +504,12 @@ export { sendDaemonRequest };
  * that only attaches never pays for the startup and replacement machinery.
  */
 export async function ensureDaemon(options?: EnsureDaemonOptions): Promise<DaemonConnection> {
+  const host = captureHostEnvironment(process);
+  // A requestless ensure prepares plugins before it may start a daemon; the CLI and MCP transport
+  // decide per request instead.
+  await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(host);
   const { ensureDaemon: ensure } = await import('./daemon-client-ensure.ts');
-  return await ensure(options);
+  return await ensure(options, host);
 }
 
 /** Stops the daemon a record names, loaded on first call like the rest of the lifecycle. */

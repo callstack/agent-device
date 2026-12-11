@@ -32,7 +32,7 @@ import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/tes
 import { withEnsuredDaemon } from '../daemon-client-ensuring.ts';
 import * as ensureModule from '../daemon-client-ensure.ts';
 import { ensureProxyUpstreamDaemon } from '../daemon-client-proxy-upstream.ts';
-import { createEnsuredDaemonTransport } from '../index.ts';
+import { createEnsuredDaemonTransport, ensureDaemon } from '../index.ts';
 import type { sendToDaemon } from '../index.ts';
 
 afterEach(() => {
@@ -51,8 +51,8 @@ function request(command: string): Parameters<typeof sendToDaemon>[0] {
 }
 
 function ensuringTransport() {
-  vi.spyOn(ensureModule, 'ensureDaemon').mockImplementation(async (_options, _host, launch) => {
-    order.push(launch?.preparePlugins === false ? 'ensure' : 'ensure with preparation');
+  vi.spyOn(ensureModule, 'ensureDaemon').mockImplementation(async () => {
+    order.push('ensure');
     return undefined as never;
   });
   return withEnsuredDaemon(async (req) => {
@@ -85,7 +85,7 @@ test('cancelling during the sync settles the caller and starts no daemon', async
 
 test('a requestless SDK ensure prepares plugins before it starts a daemon', async () => {
   const stateDir = mkdtempForTestSync('plugin-sync-sdk-');
-  await assert.rejects(ensureModule.ensureDaemon({ stateDir }), /launch stopped by the test/);
+  await assert.rejects(ensureDaemon({ stateDir }), /launch stopped by the test/);
   assert.deepEqual(order, ['sync', 'start']);
 });
 

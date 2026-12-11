@@ -1,5 +1,4 @@
 import { inventoryUse } from '@agent-device/contracts/platform-module';
-import { canonicalLeaseProvider } from '@agent-device/kernel/contracts';
 import { HOST_PLATFORM_EXECUTION, NO_PLATFORM_EXECUTION } from '../descriptor-request-policy.ts';
 import { ownerFilesEnabled, type RawCommandDescriptor } from '../descriptor-traits.ts';
 import { DEFAULT_TIMEOUT_POLICY } from '../timeout-policy.ts';
@@ -110,7 +109,7 @@ export const LOCAL_CLI_COMMAND_DESCRIPTORS = [
     name: 'connect',
     deviceClaimPolicy: 'none',
     // Hosted cloud prepares after sign-in, inside its own route; a catalog listing never does.
-    pluginSync: (positionals) => canonicalLeaseProvider(positionals[0]) !== 'cloud',
+    pluginSync: (positionals) => positionals[0]?.trim() !== 'cloud',
     ...(ownerFilesEnabled ? { ownerFiles: ['src/cli/commands/connection.ts'] as const } : {}),
     catalog: { group: 'local-cli' },
     recordsSessionAction: false,
