@@ -5,10 +5,12 @@ import type { AppLogEntry, AppLogEntryLevel } from '@agent-device/contracts/obse
 // carriage return or a Unicode line separator.
 const MARK_LINE = /^\[agent-device\]\[mark\]\[([^\]]+)\] (.*)$/s;
 // `log stream --style compact`: `<date> <time> <type> <process>[<pid>:<tid>] [<subsystem>:<category>] <message>`.
-// The sender image, when the line names one, sits in parentheses before the subsystem. A message
-// can open with its own bracket or parenthesis, so the subsystem needs its colon and neither token
-// holds a space. Each part starts on a character the part before it cannot end on, which keeps a
-// line of several kilobytes from backtracking.
+// The sender image, when the line names one, sits in parentheses before the subsystem (a single-
+// token parenthesized message prefix such as `(retry)` is indistinguishable from a sender image
+// like `(Foundation)` in compact output and is stripped alongside it; `raw` always keeps the full
+// line). A message can open with its own bracket or multi-word parenthesis, so the subsystem needs
+// its colon and neither token holds a space. Each part starts on a character the part before it
+// cannot end on, which keeps a line of several kilobytes from backtracking.
 const APPLE_COMPACT_LINE =
   /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+)\s+([A-Za-z]{1,2})\s+(\S[^[]*?)\[(\d+):[0-9a-f]+\](?:\s+|$)(?:\([^\s)]+\)(?:\s+|$))?(?:\[([^\s\]:]+:[^\s\]]*)\](?:\s+|$))?(.*)$/s;
 // `logcat -v time`: `<month>-<day> <time> <priority>/<tag>(<pid>): <message>`. The tag is padded

@@ -193,6 +193,8 @@ test('ends a page at the byte cap and continues from its next cursor', () => {
 
 test('rejects a cursor no logs command could have returned', () => {
   const logPath = createLog();
+  fs.writeFileSync(logPath, 'one\ntwo\n');
   expect(readError(logPath, { cursor: '12' }).code).toBe('INVALID_ARGS');
+  expect(readError(logPath, { cursor: '0-0-1' }).code).toBe('INVALID_ARGS');
   expect(readError(logPath, { limit: 501 }).code).toBe('INVALID_ARGS');
 });

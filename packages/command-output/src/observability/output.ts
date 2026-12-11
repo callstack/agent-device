@@ -27,7 +27,7 @@ type LogsCliResult = LogsActionFields & {
   endCursor?: string;
   limit?: number;
   /** Present only for `logs read`. */
-  entries?: readonly { raw: string }[];
+  entries?: readonly { raw: string; clipped?: boolean }[];
 };
 
 type EventsCliEntry = {
@@ -98,7 +98,9 @@ function logsCliOutput(data: LogsCliResult): CliOutput {
   return {
     data,
     text: data.entries
-      ? data.entries.map((entry) => entry.raw).join('\n') || 'No app log lines found.'
+      ? data.entries
+          .map((entry) => (entry.clipped ? `${entry.raw} [clipped]` : entry.raw))
+          .join('\n') || 'No app log lines found.'
       : data.path,
     stderr: joinDefinedLines([
       formatKeyValueFields(data, ['active', 'state', 'backend', 'sizeBytes'] as const),

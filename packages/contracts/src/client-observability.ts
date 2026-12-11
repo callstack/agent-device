@@ -28,6 +28,28 @@ export type LogsOptions = AgentDeviceRequestOverrides & {
   cursor?: string;
 };
 
+export type LogsReadOptions = AgentDeviceRequestOverrides & {
+  action: 'read';
+  /** The most entries to return. */
+  limit?: number;
+  /** A cursor an earlier logs command returned. Omit it to read from the oldest line. */
+  cursor?: string;
+};
+
+export type LogsStartOptions = AgentDeviceRequestOverrides & {
+  action: 'start';
+};
+
+export type LogsClearOptions = AgentDeviceRequestOverrides & {
+  action: 'clear';
+  restart?: boolean;
+};
+
+export type LogsMarkOptions = AgentDeviceRequestOverrides & {
+  action: 'mark';
+  message?: string;
+};
+
 export type LogsReadResult = Readonly<{
   path: string;
   active: boolean;

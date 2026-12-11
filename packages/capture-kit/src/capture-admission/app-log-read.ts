@@ -141,16 +141,31 @@ function placeCursor(cursor: AppLogCursor, window: AppLogWindow): AppLogCursor {
   if (cursor.generation < window.earliest.generation) throw expired();
   if (cursor.generation > window.activeGeneration) throw expired();
   const file = window.files.find((candidate) => candidate.generation === cursor.generation);
-  const size = file ? readFileSize(file.path) : 0;
-  if (cursor.offset > size) throw expired();
+  const boundary = file
+    ? readCursorBoundary(file.path, cursor.offset)
+    : { size: 0, onLineStart: cursor.offset === 0 };
+  if (cursor.offset > boundary.size) throw expired();
+  if (!boundary.onLineStart) {
+    throw new AppError(
+      'INVALID_ARGS',
+      'logs read cursor must be a cursor that a logs command returned.',
+    );
+  }
   return cursor;
 }
 
-function readFileSize(filePath: string): number {
+function readCursorBoundary(
+  filePath: string,
+  offset: number,
+): { size: number; onLineStart: boolean } {
   const descriptor = openVerifiedFileForRead(filePath);
-  if (descriptor === undefined) return 0;
+  if (descriptor === undefined) return { size: 0, onLineStart: offset === 0 };
   try {
-    return fs.fstatSync(descriptor).size;
+    const size = fs.fstatSync(descriptor).size;
+    if (offset === 0 || offset > size) return { size, onLineStart: offset === 0 };
+    const previous = Buffer.allocUnsafe(1);
+    const bytesRead = fs.readSync(descriptor, previous, 0, 1, offset - 1);
+    return { size, onLineStart: bytesRead === 1 && previous[0] === NEWLINE };
   } finally {
     fs.closeSync(descriptor);
   }

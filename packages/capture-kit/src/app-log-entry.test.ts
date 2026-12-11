@@ -36,6 +36,8 @@ test('reads an iOS line that names a sender image and no subsystem', () => {
 
 test.each([
   { rest: '(retry 1) connecting', message: '(retry 1) connecting' },
+  // Single-token parenthesized prefixes share compact output's `(SenderImage)` grammar (`raw` keeps it).
+  { rest: '(retry) connecting', message: 'connecting' },
   { rest: '[Auth] token refreshed', message: '[Auth] token refreshed' },
   { rest: '[Error: connection refused]', message: '[Error: connection refused]' },
   { rest: '[com.example:ui] first\rsecond', source: 'com.example:ui', message: 'first\rsecond' },

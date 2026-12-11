@@ -116,5 +116,9 @@ test('observability.logs narrows typed results for read, start, clear, and mark 
   assert.equal(page.entries[0]?.level, 'error');
   assert.equal(page.nextCursor, 'a1-0-106');
   assert.equal(page.endCursor, 'a1-0-106');
+  assert.deepEqual(setup.calls[0]?.positionals, ['start']);
+  assert.deepEqual(setup.calls[1]?.positionals, ['clear']);
+  assert.equal(setup.calls[1]?.flags?.restart, true);
+  assert.deepEqual(setup.calls[2]?.positionals, ['mark', 'before submit']);
   assert.deepEqual(setup.calls[3]?.positionals, ['read', '25', 'a1-0-42']);
 });

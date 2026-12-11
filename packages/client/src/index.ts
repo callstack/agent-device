@@ -23,10 +23,14 @@ import type {
   DaemonLifecycle,
   DeviceSelectionMetadata,
   FlingOptions,
+  LogsClearOptions,
   LogsClearResult,
+  LogsMarkOptions,
   LogsMarkResult,
   LogsOptions,
+  LogsReadOptions,
   LogsReadResult,
+  LogsStartOptions,
   LogsStartResult,
   MaterializationReleaseOptions,
   PanOptions,
@@ -224,10 +228,10 @@ export function createAgentDeviceClient(
   const resolveRequestSession = (options: InternalRequestOptions = {}) =>
     resolveSessionName(mergeClientOptions(config, options).session);
 
-  function executeLogs(options: LogsOptions & { action: 'read' }): Promise<LogsReadResult>;
-  function executeLogs(options: LogsOptions & { action: 'start' }): Promise<LogsStartResult>;
-  function executeLogs(options: LogsOptions & { action: 'clear' }): Promise<LogsClearResult>;
-  function executeLogs(options: LogsOptions & { action: 'mark' }): Promise<LogsMarkResult>;
+  function executeLogs(options: LogsReadOptions): Promise<LogsReadResult>;
+  function executeLogs(options: LogsStartOptions): Promise<LogsStartResult>;
+  function executeLogs(options: LogsClearOptions): Promise<LogsClearResult>;
+  function executeLogs(options: LogsMarkOptions): Promise<LogsMarkResult>;
   function executeLogs(options?: LogsOptions): Promise<CommandRequestResult>;
   async function executeLogs(
     options: LogsOptions = {},

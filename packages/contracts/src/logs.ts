@@ -29,7 +29,7 @@ export type AppLogEntry = Readonly<{
   kind: 'log' | 'mark' | 'raw';
   /** The line as written, after app-log redaction. */
   raw: string;
-  /** The line exceeded the per-line cap; `raw` and `message` hold its start. */
+  /** The line exceeded the per-line cap; `raw` and any parsed `message` hold its start. */
   clipped?: true;
   /** The timestamp as the line carries it. Device log timestamps name no time zone. */
   timestamp?: string;

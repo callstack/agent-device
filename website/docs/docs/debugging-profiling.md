@@ -242,7 +242,7 @@ agent-device logs clear --restart --json   # data.cursor marks where this captur
 agent-device logs read 100 <cursor> --json
 ```
 
-- `logs start`, `logs clear`, and `logs mark` return `cursor`. A read from it returns only the lines written after that command.
+- `logs start`, `logs clear`, and `logs mark` include `cursor` when the app-log window can be verified. Reading from a returned cursor starts after that position.
 - Each page returns up to `limit` entries (default 100, at most 500, and at most 256 KiB), oldest first, with `endCursor` to resume from. `nextCursor` is present only when more lines follow.
 - Each entry has `kind` and `raw`. A `log` entry also has `timestamp`, `nativeLevel`, `pid`, and `message`, `level` when the native level maps to one, `process` on Apple platforms, and `source` when the line names one; a `mark` entry is a `logs mark` line; a `raw` entry is a line in no parsed format, such as stream preamble or the later lines of a stack trace. A line longer than 8 KiB is cut and flagged `clipped`.
 - `source` is the subsystem and category on Apple platforms and the tag on Android. Filter on it rather than on `level`: the OS logs errors of its own under the app's process.
