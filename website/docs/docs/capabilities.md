@@ -18,7 +18,7 @@ agent-device capabilities --platform ios --device "iPhone 17 Pro"
 agent-device capabilities --session my-session --json
 ```
 
-A provider column answers for that provider in its default configuration. Provider credentials, device selection, and artifact retrieval live on the provider pages. For the ADC, Expo Simulators, run.cloud, and Simlock pools columns of [DeviceRouter](https://agent-device.dev/router), a cell reads "per plugin docs" when it comes from the plugin documentation, "verified live" with a date when a live run confirmed it, and **unverified** when no source covers it yet. The provider router capabilities are listed on [Device clouds](/docs/device-clouds#devicerouter).
+A provider column answers for that provider in its default configuration. Provider credentials, device selection, and artifact retrieval live on the provider pages. For the ADC, Expo Simulators, run.cloud, and Simlock pools columns of [DeviceRouter](https://agent-device.dev/router), a cell reads "per plugin docs" when it comes from the plugin documentation, "per the commands reference" and "per the CLI argument check" when it comes from that source, "verified live" with a date when a live run confirmed it, and **unverified** when no source covers it yet. The provider router capabilities are listed on [Device clouds](/docs/device-clouds#devicerouter).
 
 ## Inspect and verify the UI
 
@@ -180,7 +180,7 @@ What a **Yes** does not claim:
 | Capability and reference | BrowserStack Android / TestMu AI Android | BrowserStack iOS / TestMu AI iOS | AWS Device Farm Android | AWS Device Farm iOS | Limrun iOS | Limrun Android | Revyl iOS | Revyl Android | ADC | Expo Simulators | run.cloud | Simlock pools |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Open and close apps, URLs, and deep links](/docs/commands#navigation) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | unverified | unverified | unverified | unverified |
-| [Install and reinstall an app](/docs/commands#app-install-in-place) | Yes | Yes | No | No | Yes | Yes | Install only; reinstall refuses because Revyl cannot uninstall | Install only; reinstall refuses because Revyl cannot uninstall | Install: yes (per plugin docs) | Install: yes (per plugin docs) | Install: yes, verified live 2026-12-11 on iOS; reinstall unverified | unverified; paths on the public daemon host are refused with `REMOTE_HOST_INPUT_DENIED` (per the commands reference) |
+| [Install and reinstall an app](/docs/commands#app-install-in-place) | Yes | Yes | No | No | Yes | Yes | Install only; reinstall refuses because Revyl cannot uninstall | Install only; reinstall refuses because Revyl cannot uninstall | Install: yes (per plugin docs) | Install: yes (per plugin docs) | Install: yes, verified live 2026-12-11 on iOS; reinstall unverified | Simlock refuses worker paths with `INVALID_ARGS` reason `REFUSED_BY_SIMLOCK` and requires an upload (per the Simlock proxy docs); a public agent-device daemon refuses host paths with `REMOTE_HOST_INPUT_DENIED` (per the commands reference); install itself unverified |
 | [Uninstall an app](/docs/commands#app-uninstall) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
 | [Install from a source URL](/docs/commands#app-install-from-source-url) | Yes | Yes | No | No | Yes | Yes | Yes | Yes | unverified | unverified | unverified | Requires an HTTP(S) URL, or the CLI returns `INVALID_ARGS` (per the CLI argument check); URL installation unverified |
 | [Installed app list](/docs/commands#app-state-and-app-lists) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
@@ -313,7 +313,7 @@ What a **Yes** does not claim:
 | [iPhone Action Button](/docs/commands#navigation) | No | No | No | No | Models with an Action Button only | No | No | No | unverified | unverified | unverified | unverified |
 | [Shake](/docs/commands#navigation) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
 | [Lock screen](/docs/commands#navigation) | No | No | No | No | Yes | No | No | No | unverified | unverified | unverified | unverified |
-| [Foldable pose](/docs/commands#navigation) | No | No | No | No | No | No | No | No | No (per plugin docs) | No (per plugin docs) | No (per plugin docs) | No (per plugin docs) |
+| [Foldable pose](/docs/commands#navigation) | No | No | No | No | No | No | No | No | No (per plugin docs) | No (per plugin docs) | No (per plugin docs) | unverified (depends on the pool’s model) |
 | [TV remote keys](/docs/commands#tv-targets) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
 | [System and app settings helpers](/docs/commands#settings-helpers) | No | No | No | No | Yes | Yes | Appearance, location coordinates, permission, clear app state, and reset keychain; no reads | Appearance, location coordinates, permission, and clear app state; no reads | No writes (per plugin docs) | unverified | Refused by its plugin (per plugin docs) | unverified |
 | [Clipboard read and write](/docs/commands#clipboard) | Yes | Yes | Yes | Yes | Yes | Yes | No | No | Refused on Android 16 (per plugin docs) | unverified | Yes (per plugin docs) | unverified |

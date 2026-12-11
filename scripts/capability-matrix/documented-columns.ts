@@ -45,7 +45,10 @@ export const DOCUMENTED_COLUMNS: readonly DocumentedColumn[] = [
     clipboard: perDocs('Yes'),
   }),
   documented('simlock', 'Simlock pools', {
-    install: `unverified; paths on the public daemon host are refused with ${HOST_INPUT_DENIED} (per the commands reference)`,
+    install:
+      'Simlock refuses worker paths with `INVALID_ARGS` reason `REFUSED_BY_SIMLOCK` and requires an upload (per the Simlock proxy docs); a public agent-device daemon refuses host paths with ' +
+      `${HOST_INPUT_DENIED} (per the commands reference); install itself unverified`,
+    fold: 'unverified (depends on the pool’s model)',
     'install-source':
       'Requires an HTTP(S) URL, or the CLI returns `INVALID_ARGS` (per the CLI argument check); URL installation unverified',
   }),

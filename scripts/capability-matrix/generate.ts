@@ -3,7 +3,7 @@
 //
 // Table cells, column sets, and the partial-support notes all come from
 // `collect.ts`; this file adds the labels and links from `annotations.ts`. Columns
-// whose command sets are identical print once. The page carries no version or date,
+// whose command sets are identical print once. The page carries no version, and its dates come only from the documented columns,
 // so it changes only when the facts or the annotations do.
 // Without `--write` the script compares the page on disk against the generated
 // page and fails when they differ, which is what the drift guard runs.
@@ -312,7 +312,7 @@ export function renderPage(data: MatrixData): string {
     'agent-device capabilities --session my-session --json',
     '```',
     '',
-    'A provider column answers for that provider in its default configuration. Provider credentials, device selection, and artifact retrieval live on the provider pages. For the ADC, Expo Simulators, run.cloud, and Simlock pools columns of [DeviceRouter](https://agent-device.dev/router), a cell reads "per plugin docs" when it comes from the plugin documentation, "verified live" with a date when a live run confirmed it, and **unverified** when no source covers it yet. The provider router capabilities are listed on [Device clouds](/docs/device-clouds#devicerouter).',
+    'A provider column answers for that provider in its default configuration. Provider credentials, device selection, and artifact retrieval live on the provider pages. For the ADC, Expo Simulators, run.cloud, and Simlock pools columns of [DeviceRouter](https://agent-device.dev/router), a cell reads "per plugin docs" when it comes from the plugin documentation, "per the commands reference" and "per the CLI argument check" when it comes from that source, "verified live" with a date when a live run confirmed it, and **unverified** when no source covers it yet. The provider router capabilities are listed on [Device clouds](/docs/device-clouds#devicerouter).',
     '',
   ];
 
@@ -362,7 +362,7 @@ export function firstDifference(committed: string, generated: string): string {
 
 /**
  * The drift report between the committed page and the generated one, or null
- * when they agree. The page carries no date or version, so it is compared whole.
+ * when they agree. The page carries no version, so it is compared whole.
  */
 export function driftReport(committed: string, generated: string): string | null {
   if (committed === generated) return null;
