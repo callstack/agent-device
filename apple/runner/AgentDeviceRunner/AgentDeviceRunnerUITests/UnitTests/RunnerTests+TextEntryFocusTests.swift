@@ -111,6 +111,26 @@ extension RunnerTests {
     XCTAssertEqual(neighbour.value as? String, "neighbour")
   }
 
+  /// A contact that returns late still focused the field, so the fill confirms that focus and types.
+  @MainActor
+  func testSimulatorFillConfirmsFocusAfterAContactThatReturnsLate() throws {
+    let field = try launchTextEntryWitness(prefilled: true)
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    XCTAssertFalse(keyboardFocusConfirmed(app: app, element: field))
+    var contacts = 0
+    let restore = try replaceSimulatorTouchPreparation { _, _, _, original in
+      contacts += 1
+      return (original() as? RunnerSimulatorTouch).map(LateReturningSimulatorTouch.init)
+    }
+    defer { restore() }
+
+    let response = try executeWitnessEntry(field, text: "hello")
+
+    XCTAssertTrue(response.ok, String(describing: response.error))
+    XCTAssertEqual(contacts, 1)
+    XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "hello")
+  }
+
   /// A HID clear whose field loses focus after a refused pass stops with the old text in place, so
   /// the fill refuses and types nothing after it.
   @MainActor
@@ -486,3 +506,32 @@ extension RunnerTests {
   }
 #endif
 }
+
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS) && targetEnvironment(simulator)
+/// Sends the real contact, then returns only after a whole readiness window has passed, as a slow
+/// contact on a loaded host does. The runner sends it the same message as a prepared touch.
+private final class LateReturningSimulatorTouch: NSObject {
+  let touch: RunnerSimulatorTouch
+
+  init(_ touch: RunnerSimulatorTouch) {
+    self.touch = touch
+  }
+
+  @objc(dispatchTapAtPoint:screenSize:continuesSeries:deadline:missedDeadline:touchDown:)
+  func dispatchTap(
+    at point: CGPoint,
+    screenSize: CGSize,
+    continuesSeries: Bool,
+    deadline: Date?,
+    missedDeadline: UnsafeMutablePointer<ObjCBool>,
+    touchDown: UnsafeMutablePointer<ObjCBool>
+  ) -> NSString? {
+    let message = touch.dispatchTap(
+      at: point, screenSize: screenSize, continuesSeries: continuesSeries, deadline: deadline,
+      missedDeadline: missedDeadline, touchDown: touchDown
+    )
+    Thread.sleep(forTimeInterval: RunnerTests.TextEntryTiming.readinessTimeout)
+    return message as NSString?
+  }
+}
+#endif
