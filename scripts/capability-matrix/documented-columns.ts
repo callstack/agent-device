@@ -45,8 +45,9 @@ export const DOCUMENTED_COLUMNS: readonly DocumentedColumn[] = [
     clipboard: perDocs('Yes'),
   }),
   documented('simlock', 'Simlock pools', {
-    install: `unverified; host paths refused with ${HOST_INPUT_DENIED}`,
-    'install-source': perDocs(`\`file:\` URLs and host paths refused with ${HOST_INPUT_DENIED}`),
+    install: `unverified; paths on the public daemon host are refused with ${HOST_INPUT_DENIED} (per the commands reference)`,
+    'install-source':
+      'Requires an HTTP(S) URL, or the CLI returns `INVALID_ARGS` (per the CLI argument check); URL installation unverified',
   }),
 ];
 
