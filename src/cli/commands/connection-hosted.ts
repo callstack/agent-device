@@ -87,7 +87,7 @@ import {
   type ConnectTimings,
 } from '../connection/connect-timings.ts';
 import { resolveCloudSessionProfile } from '../connection/connect-provider-adapters.ts';
-import { catalogVendorPlatforms } from '../connection/cloud-catalog.ts';
+import { inferVendorPlatform } from '../connection/cloud-catalog.ts';
 import {
   removeGeneratedRemoteConfigIfUnused,
   requireConnectionTarget,
@@ -208,8 +208,10 @@ async function connectSignedIn(
   const interrupt = new AbortController();
   const onInterrupt = () => interrupt.abort();
   process.once('SIGINT', onInterrupt);
+  // The reported ready time runs from here, across a pause for the account.
+  const origin = performance.now();
   const startBudget = (totalMs: number) =>
-    startConnectBudget({ totalMs, cancel: interrupt.signal });
+    startConnectBudget({ totalMs, cancel: interrupt.signal, origin });
   let budget = startBudget(HOSTED_CONNECT_BUDGET_MS);
   try {
     if (options.vendor) {
@@ -238,6 +240,31 @@ async function connectSignedIn(
     process.off('SIGINT', onInterrupt);
     budget.dispose();
   }
+}
+
+/**
+ * A new booking, a forced replacement included, under the lock. It waits for the account first, so
+ * a blocked account never loses the connection it replaces; a switch of target is refused before.
+ */
+async function bookHostedConnection(
+  params: ConnectionCommandParams,
+  connection: CloudConnection & { record: CloudConnectionRecord | null },
+  options: SignedInOptions,
+  booking: { request: CloudSessionRequest; budget: ConnectBudget },
+  readinessChecked: boolean,
+): Promise<boolean | typeof NEEDS_READINESS> {
+  const replaces = Boolean(connection.record || connection.state?.cloudSession);
+  if (replaces) refuseForcedTargetSwitch(params.flags, connection.state);
+  if (!readinessChecked) return NEEDS_READINESS;
+  // A forced hosted replacement ends the previous allocation before it creates the next one.
+  if (replaces) {
+    const release = releaseCloudConnection({ ...connection, client: params.client });
+    warnLeaseReleaseFailure(
+      await options.timings.measure('cleanup', () => release),
+      connection.location.session,
+    );
+  }
+  return await connectCloudProfile(params, connection.location, { ...booking, ...options });
 }
 
 /** Under the lock: refuses conflicts, cleans up, revalidates, or books once readiness was checked. */
@@ -286,21 +313,13 @@ async function lockedConnect(
         }
         return await revalidateHostedConnection(params, connection, budget, options);
       }
-      const replaces = Boolean(record || previous?.cloudSession);
-      if (replaces) refuseForcedTargetSwitch(flags, previous);
-      // Every new booking, a forced replacement included, waits for the account first, so a
-      // blocked account never loses the connection it replaces.
-      if (!readinessChecked) return NEEDS_READINESS;
-      // A forced hosted replacement ends the previous allocation before it creates the next one.
-      if (replaces) {
-        warnLeaseReleaseFailure(
-          await timings.measure('cleanup', () =>
-            releaseCloudConnection({ ...connection, client: params.client }),
-          ),
-          location.session,
-        );
-      }
-      return await connectCloudProfile(params, location, { request, budget, ...options });
+      return await bookHostedConnection(
+        params,
+        connection,
+        options,
+        { request, budget },
+        readinessChecked,
+      );
     },
     () => refuseContendedConnection(location, 'connect'),
     {
@@ -309,37 +328,6 @@ async function lockedConnect(
       mapError: (error) => budget.stopError('lock', error) ?? error,
     },
   ).finally(endLockWait);
-}
-
-/**
- * The one platform a vendor offers that `connect cloud` can book, or a refusal that lists the
- * bookable ones, or says there are none. The catalog read spends the connect budget.
- */
-async function inferVendorPlatform(
-  access: HostedCloudAccess,
-  vendor: string,
-  budget: ConnectBudget,
-): Promise<'ios' | 'android'> {
-  let platforms: string[];
-  try {
-    platforms = await catalogVendorPlatforms(access, vendor, { signal: budget.signal });
-  } catch (error) {
-    throw budget.stopError('catalog', error) ?? error;
-  }
-  const bookable = platforms.filter(
-    (platform): platform is 'ios' | 'android' => platform === 'ios' || platform === 'android',
-  );
-  if (bookable.length === 1) return bookable[0]!;
-  throw new AppError('INVALID_ARGS', 'connect cloud requires --platform ios or android.', {
-    vendor,
-    platforms,
-    hint:
-      bookable.length > 0
-        ? `Vendor ${vendor} offers ${bookable.join(', ')}. Pass --platform with one of them.`
-        : platforms.length > 0
-          ? `Vendor ${vendor} offers no platform connect cloud can book (the catalog lists ${platforms.join(', ')}). Run agent-device connect cloud list to see the catalog.`
-          : `The catalog lists no offers from vendor ${vendor}. Run agent-device connect cloud list to see the vendors.`,
-  });
 }
 
 /**
@@ -872,7 +860,7 @@ async function revalidateHostedConnection(
     writeRemoteConnectionState({ stateDir: location.stateDir, state: observed.state });
   }
   return await options.writeRevalidated(params, observed.state, {
-    elapsedMs: budget.elapsedMs(),
+    elapsedMs: budget.connectElapsedMs(),
     ...(observed.device ? { device: observed.device } : {}),
     timings: timings.entries(),
   });

@@ -317,3 +317,37 @@ function lastVisibleCell(line: CatalogRow, dataCount: number): number {
 function isTextArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
+
+/**
+ * The one platform a vendor offers that `connect cloud` can book, or a refusal that lists the
+ * bookable ones, or says there are none. The catalog read spends the connect budget.
+ */
+export async function inferVendorPlatform(
+  access: Parameters<typeof catalogVendorPlatforms>[0],
+  vendor: string,
+  budget: {
+    signal: AbortSignal;
+    stopError(stage: 'catalog', cause?: unknown): AppError | undefined;
+  },
+): Promise<'ios' | 'android'> {
+  let platforms: string[];
+  try {
+    platforms = await catalogVendorPlatforms(access, vendor, { signal: budget.signal });
+  } catch (error) {
+    throw budget.stopError('catalog', error) ?? error;
+  }
+  const bookable = platforms.filter(
+    (platform): platform is 'ios' | 'android' => platform === 'ios' || platform === 'android',
+  );
+  if (bookable.length === 1) return bookable[0]!;
+  throw new AppError('INVALID_ARGS', 'connect cloud requires --platform ios or android.', {
+    vendor,
+    platforms,
+    hint:
+      bookable.length > 0
+        ? `Vendor ${vendor} offers ${bookable.join(', ')}. Pass --platform with one of them.`
+        : platforms.length > 0
+          ? `Vendor ${vendor} offers no platform connect cloud can book (the catalog lists ${platforms.join(', ')}). Run agent-device connect cloud list to see the catalog.`
+          : `The catalog lists no offers from vendor ${vendor}. Run agent-device connect cloud list to see the vendors.`,
+  });
+}

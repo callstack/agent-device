@@ -128,3 +128,31 @@ test('a forced target switch is refused before the account readiness check', asy
   });
   expect(calls).toEqual([]);
 });
+
+test('the reported ready time includes the account readiness check before the booking', async () => {
+  const realNow = performance.now.bind(performance);
+  let offsetMs = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => realNow() + offsetMs);
+  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+    if (init.method === 'GET' && url.pathname === '/v1/sessions/readiness') {
+      // The account check takes 5 seconds; the resumed budget must not hide them.
+      offsetMs += 5_000;
+      return Response.json({ ready: true, blockers: [] });
+    }
+    if (init.method === 'POST' && url.pathname.endsWith('/readiness')) {
+      return new Response(null, { status: 204 });
+    }
+    if (init.method === 'POST') return Response.json(hostedDevice, { status: 201 });
+    if (init.method === 'GET') return Response.json({ id: hostedDevice.id, state: 'running' });
+    return new Response(null, { status: 204 });
+  });
+
+  try {
+    const connected = await runCliCapture(connectArgs, { env: cloudEnv() });
+
+    expect(connected.code, connected.stdout).toBeNull();
+    expect(JSON.parse(connected.stdout).data.readyElapsedMs).toBeGreaterThanOrEqual(5_000);
+  } finally {
+    vi.restoreAllMocks();
+  }
+});

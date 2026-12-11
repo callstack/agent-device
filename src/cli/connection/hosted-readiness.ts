@@ -45,6 +45,8 @@ type BudgetStop = { kind: 'deadline' } | { kind: 'cancel' };
 export type ConnectBudget = {
   readonly signal: AbortSignal;
   elapsedMs(): number;
+  /** Time since the connect started (`origin`), across a pause for the account; the reported ready time. */
+  connectElapsedMs(): number;
   remainingMs(): number;
   totalMs(): number;
   /** Shortens the total budget. A longer total has no effect. */
@@ -59,9 +61,12 @@ export type ConnectBudget = {
 export function startConnectBudget(options: {
   totalMs: number;
   cancel?: AbortSignal;
+  /** The monotonic start of the connect, when this budget resumes one after a pause. */
+  origin?: number;
 }): ConnectBudget {
   const now = () => performance.now();
   const startedAt = now();
+  const origin = options.origin ?? startedAt;
   const controller = new AbortController();
   let totalMs = options.totalMs;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -110,6 +115,7 @@ export function startConnectBudget(options: {
   return {
     signal: controller.signal,
     elapsedMs: () => Math.round(now() - startedAt),
+    connectElapsedMs: () => Math.round(now() - origin),
     remainingMs: () => Math.max(0, Math.floor(startedAt + totalMs - now())),
     totalMs: () => totalMs,
     limitTo(next) {
@@ -200,7 +206,7 @@ export function mintReadyTarget(
     transport: binding.transport,
     target: observed.target,
     leaseId: observed.leaseId,
-    elapsedMs: budget.elapsedMs(),
+    elapsedMs: budget.connectElapsedMs(),
   });
 }
 
