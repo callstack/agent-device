@@ -75,45 +75,61 @@ export function deviceClaimConflictError(
     conflict,
     deviceClaimOwnerCannotRelease(conflict.classification) ? 'release' : 'status',
   );
-  const publicPlatform = owner
-    ? publicPlatformString({ platform: owner.device.family, appleOs: owner.device.appleOs })
-    : publicPlatformString(device);
-  return new AppError(
-    'DEVICE_IN_USE',
-    owner
-      ? `${publicPlatform} device ${owner.device.id} is owned by session "${owner.session}" in workspace "${owner.workspace}".`
-      : held
-        ? GENERIC_IN_USE_MESSAGE
-        : `${device.name} has an ownership claim that could not be verified.`,
-    {
-      reason: conflictReason(conflict.classification),
-      classification: conflict.classification,
-      deviceKey: conflict.deviceKey,
-      ...(owner
-        ? {
-            owner: {
-              session: owner.session,
-              workspace: owner.workspace,
-              stateDir: owner.stateDir,
-            },
-          }
-        : {}),
-      ...(conflict.classification === 'inconsistent' ||
-      (conflict.classification === 'unknown' && Boolean(conflict.error))
-        ? {
-            ...(conflict.filePath ? { filePath: conflict.filePath } : {}),
-            ...(conflict.error ? { decodeError: conflict.error } : {}),
-            ...(conflict.classification === 'inconsistent'
-              ? { manualRecovery: INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE }
-              : {}),
-          }
-        : {}),
-      recovery: { command: recoveryCommand },
-      hint: buildDeviceClaimConflictHint(conflict, recoveryCommand),
-      retriable: false,
-      dispatched: 'no',
-    },
-  );
+  return new AppError('DEVICE_IN_USE', buildDeviceClaimConflictMessage(device, owner, held), {
+    reason: conflictReason(conflict.classification),
+    classification: conflict.classification,
+    deviceKey: conflict.deviceKey,
+    ...(owner
+      ? {
+          owner: {
+            session: owner.session,
+            workspace: owner.workspace,
+            stateDir: owner.stateDir,
+          },
+        }
+      : {}),
+    ...buildDeviceClaimDiagnosticDetails(conflict),
+    recovery: { command: recoveryCommand },
+    hint: buildDeviceClaimConflictHint(conflict, recoveryCommand),
+    retriable: false,
+    dispatched: 'no',
+  });
+}
+
+function buildDeviceClaimConflictMessage(
+  device: DeviceInfo,
+  owner: DeviceClaim | undefined,
+  held: DeviceClaim | undefined,
+): string {
+  if (owner) {
+    const publicPlatform = publicPlatformString({
+      platform: owner.device.family,
+      appleOs: owner.device.appleOs,
+    });
+    return `${publicPlatform} device ${owner.device.id} is owned by session "${owner.session}" in workspace "${owner.workspace}".`;
+  }
+  return held
+    ? GENERIC_IN_USE_MESSAGE
+    : `${device.name} has an ownership claim that could not be verified.`;
+}
+
+function buildDeviceClaimDiagnosticDetails(
+  conflict: InspectedDeviceClaim,
+): Record<string, unknown> {
+  if (conflict.classification === 'inconsistent') {
+    return {
+      ...(conflict.filePath ? { filePath: conflict.filePath } : {}),
+      ...(conflict.error ? { decodeError: conflict.error } : {}),
+      manualRecovery: INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
+    };
+  }
+  if (conflict.classification === 'unknown' && conflict.error) {
+    return {
+      ...(conflict.filePath ? { filePath: conflict.filePath } : {}),
+      decodeError: conflict.error,
+    };
+  }
+  return {};
 }
 
 function buildDeviceClaimConflictHint(
