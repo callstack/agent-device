@@ -448,6 +448,49 @@ test('a ready reply that finishes after the deadline does not count', async () =
   }
 });
 
+test('a recheck after the replaced connection changes shares one 30-minute wait', async () => {
+  let now = 1_000_000;
+  const start = now;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const endsAt = start + 30 * 60_000;
+  try {
+    // The first wait, for generation A, runs 29 minutes before the account is ready.
+    stubReadiness(blocked(balanceBlocker), ready());
+    const first = fakeIo({
+      canOpenBrowser: false,
+      sleep: vi.fn(async () => {
+        now += 29 * 60_000;
+      }),
+    });
+    await awaitCloudReadiness(access, {}, first.io, never, { endsAt });
+
+    // Generation A was disconnected, so connect checks again; a competing session holds the slot.
+    stubReadiness(...Array.from({ length: 20 }, () => blocked({ error: 'concurrency_limit' })));
+    const second = fakeIo({
+      sleep: vi.fn(async () => {
+        now += 5_000;
+      }),
+    });
+    const error = await failure(awaitCloudReadiness(access, {}, second.io, never, { endsAt }));
+
+    expect(second.output()).toContain('for up to 1 minute.');
+    expect(error).toMatchObject({
+      code: 'ACCOUNT_ACTION_REQUIRED',
+      details: { blockers: ['concurrency_limit'] },
+    });
+    expect(now - start).toBeLessThanOrEqual(30 * 60_000);
+
+    // A recheck that starts after the shared wait ended reports the current blockers at once.
+    stubReadiness(blocked({ error: 'concurrency_limit' }));
+    const late = fakeIo();
+    const expired = await failure(awaitCloudReadiness(access, {}, late.io, never, { endsAt }));
+    expect(expired.details.blockers).toEqual(['concurrency_limit']);
+    expect(late.mocks.sleep).not.toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
 test('a reason this client does not know is still reported next to a known one', async () => {
   stubReadiness(blocked({ error: 'identity_review' }, setupBlocker, { error: 'Bad Reason!' }));
   const { io } = fakeIo({ interactive: false });

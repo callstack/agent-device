@@ -24,7 +24,7 @@ import {
 } from '../connection/cloud-session-api.ts';
 import { cloudReceiptDevice, type CloudReceiptDevice } from '../connection/cloud-session-labels.ts';
 import { reattachCloudSession } from '../connection/cloud-session-reattach.ts';
-import { waitForCloudReadiness } from '../connection/cloud-readiness.ts';
+import { READINESS_MAX_WAIT_MS, waitForCloudReadiness } from '../connection/cloud-readiness.ts';
 import {
   bindOwnedCloudAttachment,
   readSavedCloudAttachment,
@@ -222,6 +222,8 @@ async function connectSignedIn(
       flags.platform = await inferVendorPlatform(access, options.vendor, budget);
     }
     let connected = await lockedConnect(params, location, options, budget);
+    // One account wait for the whole connect: a recheck after a changed replacement gets the rest.
+    let accountWaitEndsAt: number | undefined;
     for (let round = 0; typeof connected === 'object'; round += 1) {
       // The replaced connection keeps changing between the passes, so no answer holds.
       if (round === MAX_READINESS_ROUNDS) {
@@ -231,9 +233,14 @@ async function connectSignedIn(
       // The account check and any wait pause the budget; the booking resumes with what is left.
       const remainingMs = budget.remainingMs();
       budget.dispose();
-      const replaces = prepared.replaced !== undefined;
-      const wait = { env: host.env, json: Boolean(flags.json), cancel: interrupt.signal, replaces };
-      await waitForCloudReadiness(access, prepared.request, wait);
+      accountWaitEndsAt ??= performance.now() + READINESS_MAX_WAIT_MS;
+      await waitForCloudReadiness(access, prepared.request, {
+        env: host.env,
+        json: Boolean(flags.json),
+        cancel: interrupt.signal,
+        replaces: prepared.replaced !== undefined,
+        endsAt: accountWaitEndsAt,
+      });
       budget = startBudget(remainingMs);
       connected = await lockedConnect(params, location, options, budget, prepared);
     }

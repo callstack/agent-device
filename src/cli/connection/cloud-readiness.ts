@@ -35,7 +35,8 @@ const READINESS_REQUEST_TIMEOUT_MS = 10_000;
 const MAX_READINESS_RESPONSE_BYTES = 64 * 1024;
 const MAX_RETRY_AFTER_SECONDS = 86_400;
 const POLL_INTERVAL_MS = 5_000;
-const MAX_WAIT_MS = 30 * 60_000;
+/** The longest a terminal waits for the account, across every check of one connect. */
+export const READINESS_MAX_WAIT_MS = 30 * 60_000;
 const REASON_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const UNKNOWN_REASON = CLOUD_SESSION_API_REASONS.unknownBlocker.reason;
 // The largest encoded `accepts` query parameter the readiness check takes.
@@ -392,6 +393,8 @@ type WaitLimits = {
   maxWaitMs?: number;
   /** The booking replaces a connection, whose session slot it frees (see `readCloudReadiness`). */
   replaces?: boolean;
+  /** The `performance.now()` time the wait ends, shared by every recheck of one connect. */
+  endsAt?: number;
 };
 
 /**
@@ -435,9 +438,12 @@ type Wait = {
 async function waitUntilReady(wait: Wait, firstBlockers: ReadinessBlocker[]): Promise<void> {
   const state = { blockers: firstBlockers };
   const deadline = new AbortController();
-  const maxWaitMs = wait.limits.maxWaitMs ?? MAX_WAIT_MS;
-  // The absolute deadline decides; the timer only aborts a step that is still in flight.
-  const endsAt = performance.now() + maxWaitMs;
+  // The absolute deadline decides; the timer only aborts a step that is still in flight. A recheck
+  // gets only the time an earlier wait of the same connect left.
+  const endsAt =
+    wait.limits.endsAt ?? performance.now() + (wait.limits.maxWaitMs ?? READINESS_MAX_WAIT_MS);
+  const maxWaitMs = Math.max(0, endsAt - performance.now());
+  if (maxWaitMs === 0) throw accountBlockersError(state.blockers);
   const timer = setTimeout(() => deadline.abort(), maxWaitMs);
   timer.unref?.();
   const signal = AbortSignal.any([wait.cancel, deadline.signal]);
@@ -451,7 +457,7 @@ async function waitUntilReady(wait: Wait, firstBlockers: ReadinessBlocker[]): Pr
     );
     await offerToOpenLinks(state.blockers, wait.io, signal, assertOpen);
     wait.io.write(
-      `Waiting for the account to be ready. Checking every ${Math.round((wait.limits.intervalMs ?? POLL_INTERVAL_MS) / 1000)} seconds for up to ${Math.round(maxWaitMs / 60_000)} minutes. Press Ctrl-C to stop.\n`,
+      `Waiting for the account to be ready. Checking every ${Math.round((wait.limits.intervalMs ?? POLL_INTERVAL_MS) / 1000)} seconds for up to ${minutes(maxWaitMs)}. Press Ctrl-C to stop.\n`,
     );
     if ((await pollUntilReady(wait, state, signal, assertOpen)) === 'ready') {
       wait.io.write('The account is ready. Starting the session.\n');
@@ -529,6 +535,11 @@ async function offerToOpenLinks(
   }
 }
 
+function minutes(ms: number): string {
+  const count = Math.max(1, Math.round(ms / 60_000));
+  return `${count} ${count === 1 ? 'minute' : 'minutes'}`;
+}
+
 function blockerKey(blockers: ReadinessBlocker[]): string {
   return JSON.stringify(blockers.map(({ reason, step }) => [reason, step.action, step.url]));
 }
@@ -540,7 +551,7 @@ function blockerKey(blockers: ReadinessBlocker[]): string {
 export async function waitForCloudReadiness(
   access: ReadinessAccess,
   query: ReadinessQuery,
-  options: { env: EnvMap; json: boolean; cancel: AbortSignal; replaces: boolean },
+  options: { env: EnvMap; json: boolean; cancel: AbortSignal; replaces: boolean; endsAt: number },
 ): Promise<void> {
   const mode = detectAuthMode(options.env);
   // NO_COLOR keeps links and styling off even when FORCE_COLOR is set.
@@ -562,7 +573,7 @@ export async function waitForCloudReadiness(
       sleep: (ms, signal) => delay(ms, undefined, { signal }),
     },
     options.cancel,
-    { replaces: options.replaces },
+    { replaces: options.replaces, endsAt: options.endsAt },
   );
 }
 
