@@ -1,10 +1,24 @@
-import { requireExecSuccess, runCmd, type ExecResult } from '@agent-device/host-kit/command';
-import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import { createRequestCanceledError, type ReasonTable } from '@agent-device/kernel/errors';
-import type { VegaCliAdapter } from './tool-provider.ts';
+import type { PlatformHost } from 'agent-device/plugins';
+import {
+  createRequestCanceledError,
+  requireCommandSuccess,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
+import type { VegaCommandOptions, VegaCommandResult, VegaCommandRunner } from './command-host.ts';
 
 /** Where a device shell for one Vega device opens: the SDK's `vda` and that device's serial in it. */
 export type VdaTarget = Readonly<{ vda: string; serial: string }>;
+
+/** The host ports a lookup uses: the Vega CLI, a `vda` call, and the diagnostic stream. */
+export type VdaLookupHost = Readonly<{
+  commands: VegaCommandRunner;
+  runVda(
+    vda: string,
+    args: readonly string[],
+    options: VegaCommandOptions & Readonly<{ stdin?: string }>,
+  ): Promise<VegaCommandResult>;
+  emitDiagnostic: PlatformHost['emitDiagnostic'];
+}>;
 
 export type VdaTargetResolver = Readonly<{
   /** A cancelled `signal` stops this caller waiting; the shared lookup carries on for the others. */
@@ -45,10 +59,8 @@ type VdaFallback = Readonly<{
  * `vda` or no listed device is the one asked for; the caller then keeps `vega device run-cmd`, and
  * the first such answer for a device emits a `vega_vda_fallback` diagnostic naming the reason.
  */
-export function createVdaTargetResolver(
-  run: VegaCliAdapter['run'],
-  env: NodeJS.ProcessEnv | undefined,
-): VdaTargetResolver {
+export function createVdaTargetResolver(host: VdaLookupHost): VdaTargetResolver {
+  const run = host.commands.run;
   let vdaExecutable: string | undefined;
   const targets = new Map<string, Promise<VdaTarget | undefined>>();
 
@@ -56,7 +68,7 @@ export function createVdaTargetResolver(
     vdaExecutable ??= await resolveVdaExecutable(run);
     const vda = vdaExecutable;
     if (!vda) return { reason: VEGA_VDA_FALLBACK_REASONS.vdaNotFound.reason };
-    const serials = await listVdaSerials(vda, env);
+    const serials = await listVdaSerials(host, vda);
     if (serials.includes(deviceId)) return { vda, serial: deviceId };
     if (serials.length === 0) return { reason: VEGA_VDA_FALLBACK_REASONS.deviceNotListed.reason };
     const lookupOptions = { allowFailure: true, timeoutMs: LOOKUP_TIMEOUT_MS } as const;
@@ -70,12 +82,7 @@ export function createVdaTargetResolver(
     }
     const hostnames = await Promise.all(
       serials.map(async (serial) =>
-        hostnameIn(
-          await runCmd(vda, ['-s', serial, 'shell', 'uname -n'], {
-            ...lookupOptions,
-            ...(env ? { env } : {}),
-          }),
-        ),
+        hostnameIn(await host.runVda(vda, ['-s', serial, 'shell', 'uname -n'], lookupOptions)),
       ),
     );
     const matches = serials.filter((_serial, index) => hostnames[index] === hostname);
@@ -90,7 +97,11 @@ export function createVdaTargetResolver(
       error: error instanceof Error ? error.message : String(error),
     }));
     if ('reason' in outcome) {
-      emitDiagnostic({ level: 'info', phase: 'vega_vda_fallback', data: { deviceId, ...outcome } });
+      host.emitDiagnostic({
+        level: 'info',
+        phase: 'vega_vda_fallback',
+        data: { deviceId, ...outcome },
+      });
       return undefined;
     }
     return outcome;
@@ -127,26 +138,25 @@ async function untilAborted<T>(answer: Promise<T>, signal: AbortSignal | undefin
 }
 
 // A lookup that timed out or could not spawn throws: "no vda" and "could not ask" are different facts.
-async function resolveVdaExecutable(run: VegaCliAdapter['run']): Promise<string | undefined> {
+async function resolveVdaExecutable(run: VegaCommandRunner['run']): Promise<string | undefined> {
   const result = await run(['which', 'vda'], { allowFailure: true, timeoutMs: LOOKUP_TIMEOUT_MS });
   if (result.exitCode !== 0) return undefined;
   return lastLine(result.stdout);
 }
 
-async function listVdaSerials(vda: string, env: NodeJS.ProcessEnv | undefined): Promise<string[]> {
-  const result = await runCmd(vda, ['devices'], {
+async function listVdaSerials(host: VdaLookupHost, vda: string): Promise<string[]> {
+  const result = await host.runVda(vda, ['devices'], {
     allowFailure: true,
     timeoutMs: LOOKUP_TIMEOUT_MS,
-    ...(env ? { env } : {}),
   });
-  requireExecSuccess(result, 'Failed to list devices over vda');
+  requireCommandSuccess(result, 'Failed to list devices over vda');
   return result.stdout
     .split(/\r?\n/)
     .map((line) => /^(\S+)\s+device$/.exec(line.trim())?.[1])
     .filter((serial): serial is string => serial !== undefined);
 }
 
-function hostnameIn(result: ExecResult): string | undefined {
+function hostnameIn(result: VegaCommandResult): string | undefined {
   return result.exitCode === 0 ? lastLine(result.stdout) : undefined;
 }
 

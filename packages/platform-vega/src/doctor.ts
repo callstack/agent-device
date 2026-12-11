@@ -7,7 +7,7 @@ import {
   hasScopedVegaToolProvider,
   resolveVegaToolProvider,
 } from './tool-provider.ts';
-import type { VegaCommandRunner } from './command-host.ts';
+import type { VegaToolbox } from './toolbox.ts';
 import type { VegaToolProvider } from '@agent-device/contracts/vega-tool-provider';
 
 /**
@@ -17,11 +17,11 @@ import type { VegaToolProvider } from '@agent-device/contracts/vega-tool-provide
  */
 export async function vegaToolchainCheck(
   context: HostDiagnosticsContext,
-  commands: VegaCommandRunner,
+  tools: VegaToolbox,
 ): Promise<DoctorCheck> {
   const provider: VegaToolProvider = hasScopedVegaToolProvider()
     ? resolveVegaToolProvider()
-    : createVegaToolProvider(commands);
+    : createVegaToolProvider(tools);
   if (!(await provider.isAvailable())) {
     return {
       id: 'toolchain',

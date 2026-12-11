@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { AppError } from '@agent-device/kernel/errors';
 import { callVegaToolkit } from '../automation-toolkit.ts';
-import { createLocalVegaToolProvider, withVegaToolProvider } from '../tool-provider.ts';
+import { withVegaToolProvider } from '../tool-provider.ts';
+import { createVegaToolProviderStub, isAgentDeviceError } from '../command-host.fixtures.ts';
 
 const DEVICE = { id: 'VirtualDevice' };
 
 function answering(reply: unknown, exitCode = 0) {
   return withVegaToolProvider(
-    createLocalVegaToolProvider({
+    createVegaToolProviderStub({
       isAvailable: async () => true,
       run: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
       runOnDevice: async () => ({
@@ -37,7 +37,7 @@ test('a refused call reports the message the toolkit itself gave', async () => {
   await assert.rejects(
     answering({ id: 1, error: { code: -32601, message: 'METHOD_NOT_FOUND: nope' } }),
     (error: unknown) =>
-      error instanceof AppError &&
+      isAgentDeviceError(error) &&
       error.message.includes('refused click') &&
       error.details?.reason === 'METHOD_NOT_FOUND: nope',
   );
@@ -51,7 +51,7 @@ test('a reply with neither result nor error refuses rather than answering undefi
   await assert.rejects(
     answering({ jsonrpc: '2.0', id: 1 }),
     (error: unknown) =>
-      error instanceof AppError &&
+      isAgentDeviceError(error) &&
       error.code === 'COMMAND_FAILED' &&
       /neither a result nor an error/.test(error.message),
   );
@@ -62,7 +62,7 @@ test('a reply that is not JSON refuses without quoting the device output back', 
   await assert.rejects(
     answering(leaked),
     (error: unknown) =>
-      error instanceof AppError &&
+      isAgentDeviceError(error) &&
       !JSON.stringify(error.details).includes('secret-page-source') &&
       !JSON.stringify(error.details).includes('500 Internal Server Error'),
   );

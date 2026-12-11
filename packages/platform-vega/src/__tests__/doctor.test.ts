@@ -5,13 +5,13 @@ import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import type { DoctorCheck } from '@agent-device/contracts/observability';
 import type { HostDiagnosticsContext } from '@agent-device/contracts/host-diagnostics';
 import type { VegaToolProvider } from '@agent-device/contracts/vega-tool-provider';
-import { createVegaCommandRunnerStub } from '../command-host.fixtures.ts';
+import { createVegaHostStub } from '../command-host.fixtures.ts';
 import { withVegaToolProvider } from '../tool-provider.ts';
 import { vegaToolchainCheck } from '../doctor.ts';
 
 // Doctor runs on the plugin's command route; a scoped test provider still wins.
 function doctorCommands() {
-  return createVegaCommandRunnerStub();
+  return createVegaHostStub().toolbox;
 }
 
 function contextWith(local: () => Promise<readonly DeviceInfo[]>): HostDiagnosticsContext {
@@ -198,6 +198,7 @@ function makeVegaProvider(): VegaToolProvider {
     pressRemote: unexpected,
     pressDelete: unexpected,
     callToolkit: unexpected,
+    requireTextRoute: unexpected,
     sendText: unexpected,
     touch: unexpected,
   };

@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import type { ExecOptions, ExecResult } from '@agent-device/host-kit/command';
+import type {
+  VegaCommandOptions as ExecOptions,
+  VegaCommandResult as ExecResult,
+} from '../command-host.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import { pressVegaTvRemote } from '../input-actions.ts';
-import { createLocalVegaToolProvider, withVegaToolProvider } from '../tool-provider.ts';
+import { withVegaToolProvider } from '../tool-provider.ts';
+import { createVegaToolProviderStub } from '../command-host.fixtures.ts';
 
 type DeviceCall = { deviceId: string; command: string; timeoutMs?: number };
 
 function deviceShellProvider(answer: ExecResult = { exitCode: 0, stdout: '', stderr: '' }) {
   const calls: DeviceCall[] = [];
-  const provider = createLocalVegaToolProvider({
+  const provider = createVegaToolProviderStub({
     isAvailable: async () => true,
     run: async () => {
       throw new Error('a remote press runs on the device shell, not the Vega CLI');

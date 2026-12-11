@@ -1,5 +1,5 @@
 import type { SnapshotOptions } from '@agent-device/contracts/interactor-types';
-import { Deadline, pollUntilSettled } from '@agent-device/host-kit/retry';
+import { pollUntilSettled } from './poll.ts';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import { parseXmlDocumentSync, type XmlNode } from '@agent-device/xml';
@@ -22,7 +22,7 @@ export async function snapshotVega(
   const { settled, value: root } = await pollUntilSettled({
     probe: async () => parseVegaPageSource(await readVegaPageSource(device, options.signal)),
     settled: (read) => !hasWindowlessApp(read),
-    deadline: Deadline.fromTimeoutMs(WINDOWLESS_APP_WAIT_MS),
+    timeoutMs: WINDOWLESS_APP_WAIT_MS,
     intervalMs: WINDOWLESS_APP_RETRY_MS,
     ...(options.signal ? { signal: options.signal } : {}),
   });

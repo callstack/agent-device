@@ -51,6 +51,9 @@ test('Provider-backed Vega TV flow routes lifecycle and every remote control as 
     callToolkit: async () => {
       throw new Error('no toolkit call expected');
     },
+    requireTextRoute: async () => {
+      throw new Error('no text entry expected');
+    },
     sendText: async () => {
       throw new Error('no text entry expected');
     },

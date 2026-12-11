@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test, vi } from 'vitest';
-import { AppError } from '@agent-device/kernel/errors';
 import { closeVegaKeyboard, fillVegaPoint, tapVegaPoint, typeVegaText } from '../text-input.ts';
+import { withVegaToolProvider } from '../tool-provider.ts';
 import {
-  createLocalVegaToolProvider,
-  withVegaToolProvider,
-  type VegaCliAdapter,
-} from '../tool-provider.ts';
+  createVegaHostStub,
+  createVegaToolProviderStub,
+  isAgentDeviceError,
+  type VegaAdapterStub,
+} from '../command-host.fixtures.ts';
 
 const VVD = { id: 'VirtualDevice' };
 
@@ -19,8 +20,8 @@ afterEach(() => {
 });
 
 /** Runs `task` against `adapter`, advancing the fake clock through every poll and wait it schedules. */
-async function onDevice<T>(adapter: VegaCliAdapter, task: () => Promise<T>): Promise<T> {
-  const running = withVegaToolProvider(createLocalVegaToolProvider(adapter), task);
+async function onDevice<T>(adapter: VegaAdapterStub, task: () => Promise<T>): Promise<T> {
+  const running = withVegaToolProvider(createVegaToolProviderStub(adapter), task);
   running.catch(() => undefined);
   await vi.runAllTimersAsync();
   return await running;
@@ -68,7 +69,7 @@ function scriptedDevice(
     focusedId === undefined
       ? xml
       : xml.replace(` id="${focusedId}"`, ` id="${focusedId}" focused="true"`);
-  const adapter: VegaCliAdapter = {
+  const adapter: VegaAdapterStub = {
     isAvailable: async () => true,
     run: async () => {
       throw new Error('text input runs on the device shell, not the Vega CLI');
@@ -148,6 +149,31 @@ test('fill with no text is the clear primitive: it clears and types nothing', as
   assert.deepEqual(rest, [CLEAR_KEY_TOUCH]);
 });
 
+test('fill refuses text no vda shell can carry before it touches the device', async () => {
+  const { adapter } = scriptedDevice([KEYBOARD_OPEN]);
+  const deviceCommands: string[] = [];
+  const hostWithoutVda = createVegaHostStub({
+    respond: (_executable, args) => (args[0] === 'which' ? { exitCode: 1 } : {}),
+  });
+  const noVda: VegaAdapterStub = {
+    ...adapter,
+    runOnDevice: async (deviceId, command, options) => {
+      deviceCommands.push(command);
+      return await adapter.runOnDevice(deviceId, command, options);
+    },
+    requireTextRoute: hostWithoutVda.toolbox.deviceShell.requireTextRoute,
+  };
+
+  await assert.rejects(
+    onDevice(noVda, () => fillVegaPoint(VVD, { x: 400, y: 450 }, 'xyz', 0)),
+    (error: unknown) =>
+      isAgentDeviceError(error) &&
+      error.details?.reason === 'vega-text-needs-vda-shell' &&
+      error.details?.dispatched === 'no',
+  );
+  assert.deepEqual(deviceCommands, []);
+});
+
 test('fill falls back to one delete burst for a keyboard with no Clear key', async () => {
   const { adapter, actions } = scriptedDevice([CLOSED, KEYBOARD_WITHOUT_CLEAR]);
 
@@ -199,7 +225,7 @@ test('fill refuses, typing nothing, when a different field stays at the point', 
       fillVegaPoint(VVD, { x: 400, y: 450 }, 'hi', 0, { identifier: 'name-field' }),
     ),
     (error: unknown) =>
-      error instanceof AppError &&
+      isAgentDeviceError(error) &&
       error.details?.reason === 'vega_fill_target_moved' &&
       error.details?.foundIdentifier === 'other-field' &&
       error.details?.dispatched === 'no',
@@ -269,7 +295,7 @@ test('a tap on no element is one touch at the rounded point', async () => {
 });
 
 test('a failing device command is reported, not swallowed', async () => {
-  const adapter: VegaCliAdapter = {
+  const adapter: VegaAdapterStub = {
     isAvailable: async () => true,
     run: async () => ({ stdout: '', stderr: 'no device', exitCode: 1 }),
     runOnDevice: async () => ({ stdout: '', stderr: 'no device', exitCode: 1 }),

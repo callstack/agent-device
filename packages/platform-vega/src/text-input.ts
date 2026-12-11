@@ -1,14 +1,14 @@
-import {
-  requireExecSuccess,
-  type ExecOptions,
-  type ExecResult,
-} from '@agent-device/host-kit/command';
-import { Deadline, pollUntilSettled } from '@agent-device/host-kit/retry';
+import type {
+  VegaCommandOptions,
+  VegaCommandResult,
+} from '@agent-device/contracts/vega-tool-provider';
+import { pollUntilSettled } from './poll.ts';
 import type { ElementTextTarget } from '@agent-device/contracts/element-text-runtime';
 import {
   AppError,
   createRequestCanceledError,
   discloseDispatch,
+  requireCommandSuccess,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
 import type { XmlNode } from '@agent-device/xml';
@@ -81,7 +81,10 @@ export async function typeVegaText(
   }
 }
 
-/** `fill` with empty text is the clear primitive, so the clear runs even then. */
+/**
+ * `fill` with empty text is the clear primitive, so the clear runs even then. Text that cannot reach the
+ * device is refused before the keyboard, focus or clear touch the field.
+ */
 export async function fillVegaPoint(
   device: VegaDevice,
   point: Point,
@@ -90,6 +93,7 @@ export async function fillVegaPoint(
   target?: ElementTextTarget,
   signal?: AbortSignal,
 ): Promise<void> {
+  if (text.length > 0) await requireVegaTextRoute(device, signal);
   if (await isKeyboardOpen(device, signal)) await closeOpenKeyboard(device, signal);
   const elementId = await waitForFieldAt(device, point, target?.identifier, signal);
   await callVegaToolkit(device, 'setFocus', { id: elementId }, signal);
@@ -233,7 +237,7 @@ async function closeOpenKeyboard(
 }
 
 /** `typingMs` is how long the device itself spends typing: the command waits that on top of its own allowance. */
-function deviceCommandOptions(signal: AbortSignal | undefined, typingMs = 0): ExecOptions {
+function deviceCommandOptions(signal: AbortSignal | undefined, typingMs = 0): VegaCommandOptions {
   return {
     allowFailure: true,
     timeoutMs: VEGA_DEVICE_COMMAND_TIMEOUT_MS + typingMs,
@@ -241,8 +245,23 @@ function deviceCommandOptions(signal: AbortSignal | undefined, typingMs = 0): Ex
   };
 }
 
-function requireDeviceSuccess(result: ExecResult, device: VegaDevice, failure: string): void {
-  requireExecSuccess(result, failure, { deviceId: device.id });
+function requireDeviceSuccess(
+  result: VegaCommandResult,
+  device: VegaDevice,
+  failure: string,
+): void {
+  requireCommandSuccess(result, failure, { deviceId: device.id });
+}
+
+async function requireVegaTextRoute(
+  device: VegaDevice,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  try {
+    await resolveVegaToolProvider().requireTextRoute(device.id, signal ? { signal } : undefined);
+  } catch (error) {
+    throw error instanceof AppError ? discloseDispatch(error, 'no') : error;
+  }
 }
 
 /** Asks for the keyboard's own key rather than reading the whole page source. */
@@ -268,7 +287,7 @@ async function waitForKeyboard(
   const { settled } = await pollUntilSettled({
     probe: async () => await isKeyboardOpen(device, signal),
     settled: (isOpenNow) => isOpenNow === isOpen,
-    deadline: Deadline.fromTimeoutMs(timeoutMs),
+    timeoutMs: timeoutMs,
     intervalMs: POLL_MS,
     ...(signal ? { signal } : {}),
   });
@@ -298,7 +317,7 @@ async function waitForFieldAt(
       }),
     settled: (found) =>
       found !== undefined && (identifier === undefined || found.identifier === identifier),
-    deadline: Deadline.fromTimeoutMs(FIELD_REAPPEARS_MS),
+    timeoutMs: FIELD_REAPPEARS_MS,
     intervalMs: POLL_MS,
     ...(signal ? { signal } : {}),
   });
@@ -342,7 +361,7 @@ async function waitForFocus(
   const { settled } = await pollUntilSettled({
     probe: async () => await isElementFocused(device, elementId, signal),
     settled: (isFocused) => isFocused,
-    deadline: Deadline.fromTimeoutMs(FIELD_REAPPEARS_MS),
+    timeoutMs: FIELD_REAPPEARS_MS,
     intervalMs: POLL_MS,
     ...(signal ? { signal } : {}),
   });

@@ -1,180 +1,119 @@
+import { AppError, requireCommandSuccess, type ReasonTable } from '@agent-device/kernel/errors';
+import type { VegaCommandOptions, VegaCommandResult } from './command-host.ts';
 import {
-  createCommandTimeoutError,
-  runCmdBackground,
-  type ExecOptions,
-  type ExecResult,
-} from '@agent-device/host-kit/command';
-import { createRequestCanceledError } from '@agent-device/kernel/errors';
+  createVdaTargetResolver,
+  type VdaLookupHost,
+  type VdaTarget,
+  type VdaTargetResolver,
+} from './vda-target.ts';
 
 /**
- * One `vda -s <device> shell` kept open per device. A `vega device run-cmd` call starts the Vega CLI
- * each time, about 1.2 s; a command written to an open shell returns in a few milliseconds. The
- * device command's stderr is discarded; a result's stderr only ever names why the shell closed.
- * A command whose caller cancels or whose `timeoutMs` passes rejects, as `runCmd` does; a shell that
- * ends for another reason answers the closed exit code.
+ * `carriesText` marks a command holding typed text: it refuses `vega device run-cmd`, whose `--command`
+ * argument other processes on the host can read, and its failure does not echo the command.
  */
-export type VegaDeviceShell = {
-  run(command: string, options?: Pick<ExecOptions, 'signal' | 'timeoutMs'>): Promise<ExecResult>;
-  readonly isClosed: boolean;
-};
+export type VegaDeviceCommandOptions = VegaCommandOptions & Readonly<{ carriesText?: boolean }>;
 
-const END_MARKER_PATTERN = /__AGENT_DEVICE_VEGA_END_(\d+)__ (\d+)\n/;
+/**
+ * Runs shell commands on a Vega device. Each command is one `vda -s <serial> shell` call that reads the
+ * command from stdin, so typed text never appears in a host process argument. A device `vda` cannot
+ * reach keeps the slower `vega device run-cmd`, which refuses text.
+ */
+export type VegaDeviceShell = Readonly<{
+  run(
+    deviceId: string,
+    command: string,
+    options?: VegaDeviceCommandOptions,
+  ): Promise<VegaCommandResult>;
+  /** Refuses with `vega-text-needs-vda-shell` when no `vda` shell reaches the device. */
+  requireTextRoute(deviceId: string, options?: VegaCommandOptions): Promise<void>;
+}>;
 
-/** The exit code a command reports when the shell closed or was killed before it finished. */
-const CLOSED_SHELL_EXIT_CODE = 255;
+const VEGA_TEXT_ROUTE_REASONS = {
+  // No `vda` shell reaches the device, and `vega device run-cmd` would put the text in a host process argument.
+  textNeedsVdaShell: { reason: 'vega-text-needs-vda-shell' },
+  // The device refused the text. The command's own output is not reported: it can name the typed text.
+  textEntryFailed: { reason: 'vega-text-entry-failed' },
+} as const satisfies ReasonTable<'Vega text entry'>;
 
-type PendingCommand = Readonly<{ settle: (result: ExecResult) => void }>;
+const START_MARKER = '__AGENT_DEVICE_VEGA_START__';
+// why: anchored to whole lines, so a shell that echoes its input never matches the echoed command
+const START_MARKER_PATTERN = new RegExp(`^${START_MARKER}\\r?\\n`, 'm');
+const END_MARKER_PATTERN = /^__AGENT_DEVICE_VEGA_END__ (\d+)\r?$/m;
 
-export function openVegaDeviceShell(
-  vdaExecutable: string,
-  deviceId: string,
-  env?: NodeJS.ProcessEnv,
-): VegaDeviceShell {
-  const { child, wait } = runCmdBackground(vdaExecutable, ['-s', deviceId, 'shell'], {
-    ...(env ? { env } : {}),
-    stdio: ['pipe', 'pipe', 'ignore'],
-    captureOutput: false,
-  });
-  // why: the shell's end is handled through the child's events below; its exit status must not reach the daemon as an unhandled rejection
-  wait.catch(() => undefined);
-  const pending: PendingCommand[] = [];
-  let buffered = '';
-  let nextId = 0;
-  let isClosed = false;
-  let queue: Promise<unknown> = Promise.resolve();
+/** The exit code a command reports when `vda` ended before the device shell answered. */
+const SHELL_UNANSWERED_EXIT_CODE = 255;
 
-  const closeWith = (stderr: string): void => {
-    isClosed = true;
-    for (const command of pending.splice(0)) {
-      command.settle({ stdout: buffered, stderr, exitCode: CLOSED_SHELL_EXIT_CODE });
-    }
-    buffered = '';
-  };
+export function createVegaDeviceShell(host: VdaLookupHost): VegaDeviceShell {
+  const targets: VdaTargetResolver = createVdaTargetResolver(host);
 
-  child.stdout?.setEncoding('utf8');
-  child.stdout?.on('data', (chunk: string) => {
-    buffered += chunk;
-    for (
-      let match = END_MARKER_PATTERN.exec(buffered);
-      match;
-      match = END_MARKER_PATTERN.exec(buffered)
-    ) {
-      const stdout = buffered.slice(0, match.index);
-      buffered = buffered.slice(match.index + match[0].length);
-      const command = pending.shift();
-      command?.settle({ stdout, stderr: '', exitCode: Number(match[2]) });
-    }
-  });
-  child.stdin?.on('error', () => closeWith('vda shell input closed'));
-  child.on('error', (error) => closeWith(error.message));
-  child.on('exit', () => closeWith('vda shell exited'));
-  child.unref();
-
-  // why: the developer-mode shell greets with a banner; a first marker swallows it before any caller's command
-  pending.push({ settle: () => undefined });
-  child.stdin?.write(`echo __AGENT_DEVICE_VEGA_END_${nextId++}__ 0\n`);
-
-  // why: partial output is left out because an interactive shell echoes the line it was given, which may be typed text
-  const timeoutError = (command: string, timeoutMs: number): Error =>
-    createCommandTimeoutError(
-      vdaExecutable,
-      command,
-      ['-s', deviceId, 'shell'],
-      timeoutMs,
-      CLOSED_SHELL_EXIT_CODE,
-      '',
-      '',
-    );
-
-  // why: cancellation and the deadline are watched from the call, not from when the queue releases it, because earlier work can outlive both
-  const run = (command: string, options?: Pick<ExecOptions, 'signal' | 'timeoutMs'>) => {
-    const running = new Promise<ExecResult>((resolve, reject) => {
-      let isWritten = false;
-      let isQueued = true;
-      let isSettled = false;
-      const entry: PendingCommand = {
-        // why: a command still queued when the shell ended never reached the device, so the output the
-        // shell had buffered belongs to an earlier command, not to this one
-        settle: (result) =>
-          settle(
-            isWritten
-              ? result
-              : { stdout: '', stderr: 'vda shell closed', exitCode: CLOSED_SHELL_EXIT_CODE },
-          ),
-      };
-      const removeFromQueue = (): void => {
-        isQueued = false;
-        const slot = pending.indexOf(entry);
-        if (slot >= 0) pending.splice(slot, 1);
-      };
-      const stopWatching = (): void => {
-        options?.signal?.removeEventListener('abort', onAbort);
-        if (deadline !== undefined) clearTimeout(deadline);
-      };
-      const settle = (result: ExecResult): void => {
-        if (isSettled) return;
-        isSettled = true;
-        if (isQueued) removeFromQueue();
-        stopWatching();
-        resolve(result);
-      };
-      const rejectWith = (error: Error, reason: string, wasWritten: boolean): void => {
-        if (isSettled) return;
-        isSettled = true;
-        if (isQueued) removeFromQueue();
-        stopWatching();
-        reject(error);
-        // why: a command cannot be cancelled inside the shell, so ending it ends the shell; the next
-        // call opens a new one. A command still queued never reached the device and needs no kill.
-        if (wasWritten) {
-          closeWith(reason);
-          child.kill();
-        }
-      };
-      function onAbort(): void {
-        rejectWith(createRequestCanceledError(), 'vda shell command aborted', isWritten);
-      }
-      const deadline =
-        options?.timeoutMs === undefined
-          ? undefined
-          : setTimeout(() => {
-              rejectWith(
-                timeoutError(command, options.timeoutMs!),
-                'vda shell command timed out',
-                isWritten,
-              );
-            }, options.timeoutMs);
-      options?.signal?.addEventListener('abort', onAbort, { once: true });
-      if (options?.signal?.aborted) {
-        rejectWith(createRequestCanceledError(), 'vda shell command aborted', false);
-        return;
-      }
-      if (isClosed) {
-        resolve({ stdout: '', stderr: 'vda shell closed', exitCode: CLOSED_SHELL_EXIT_CODE });
-        return;
-      }
-      pending.push(entry);
-      queue.then(() => {
-        if (!isQueued) return;
-        if (isClosed) {
-          settle({ stdout: '', stderr: 'vda shell closed', exitCode: CLOSED_SHELL_EXIT_CODE });
-          return;
-        }
-        isWritten = true;
-        const id = nextId++;
-        child.stdin?.write(`${command} 2>/dev/null; echo __AGENT_DEVICE_VEGA_END_${id}__ $?\n`);
-      });
+  const runOverVda = async (
+    deviceId: string,
+    target: VdaTarget,
+    command: string,
+    options: VegaCommandOptions,
+  ): Promise<VegaCommandResult> => {
+    // why: the developer-mode shell greets with a banner, so the command's output is read between two markers
+    const result = await host.runVda(target.vda, ['-s', target.serial, 'shell'], {
+      ...options,
+      allowFailure: true,
+      stdin: `echo ${START_MARKER}\n${command} 2>/dev/null; echo __AGENT_DEVICE_VEGA_END__ $?\nexit\n`,
     });
-    // why: the shell takes one command at a time, so the next waits for this one's answer, not merely
-    // for its write — two markers in flight would attribute one command's output to the other
-    queue = running.catch(() => undefined);
-    return running;
+    const answer = readMarkedAnswer(result.stdout);
+    if (answer) return answer;
+    // why: an unanswered shell may mean the emulator restarted on another port, so its serial is looked up again
+    targets.forget(deviceId);
+    return { stdout: '', stderr: result.stderr, exitCode: SHELL_UNANSWERED_EXIT_CODE };
   };
 
-  return {
-    run,
-    get isClosed() {
-      return isClosed;
+  return Object.freeze({
+    run: async (deviceId, command, { carriesText = false, ...options } = {}) => {
+      const target = await targets.resolve(deviceId, options.signal);
+      if (!target) {
+        if (carriesText) throw textNeedsVdaShellError(deviceId);
+        return await host.commands.run(
+          ['device', 'run-cmd', '--device', deviceId, '--command', command],
+          options,
+        );
+      }
+      const result = await runOverVda(deviceId, target, command, options);
+      if (carriesText && result.exitCode !== 0) {
+        // why: allowFailure cannot be honored here, because the caller that reports a failure puts stdout and
+        // stderr into the error details, and those can name the typed text
+        throw new AppError('COMMAND_FAILED', 'Vega text entry failed', {
+          reason: VEGA_TEXT_ROUTE_REASONS.textEntryFailed.reason,
+          deviceId,
+          exitCode: result.exitCode,
+        });
+      }
+      return options.allowFailure === true
+        ? result
+        : requireCommandSuccess(result, `Vega device command failed: ${command}`);
     },
-  };
+    requireTextRoute: async (deviceId, options) => {
+      if (!(await targets.resolve(deviceId, options?.signal))) {
+        throw textNeedsVdaShellError(deviceId);
+      }
+    },
+  });
+}
+
+function readMarkedAnswer(stdout: string): VegaCommandResult | undefined {
+  const start = START_MARKER_PATTERN.exec(stdout);
+  if (!start) return undefined;
+  const body = stdout.slice(start.index + start[0].length);
+  const end = END_MARKER_PATTERN.exec(body);
+  if (!end) return undefined;
+  return { stdout: body.slice(0, end.index), stderr: '', exitCode: Number(end[1]) };
+}
+
+function textNeedsVdaShellError(deviceId: string): AppError {
+  return new AppError(
+    'UNSUPPORTED_OPERATION',
+    'Text entry on this Vega device needs a vda shell, and none reaches it.',
+    {
+      reason: VEGA_TEXT_ROUTE_REASONS.textNeedsVdaShell.reason,
+      deviceId,
+      hint: 'Install the Vega SDK so `vega which vda` finds vda, and connect the device with vda connect.',
+    },
+  );
 }

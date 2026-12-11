@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { createLocalVegaToolProvider, type VegaDeviceCommandOptions } from '../tool-provider.ts';
+import { createVegaToolProviderStub } from '../command-host.fixtures.ts';
+import type { VegaDeviceCommandOptions } from '../device-shell.ts';
 
 test('local Vega provider owns CLI argv for each semantic operation', async () => {
   const commands: string[][] = [];
   const deviceCommands: { command: string; options?: VegaDeviceCommandOptions }[] = [];
-  const provider = createLocalVegaToolProvider({
+  const provider = createVegaToolProviderStub({
     isAvailable: async () => true,
     run: async (args) => {
-      commands.push(args);
+      commands.push([...args]);
       return { exitCode: 0, stdout: '', stderr: '' };
     },
     runOnDevice: async (deviceId, command, options) => {

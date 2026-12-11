@@ -1,4 +1,4 @@
-import { sleep } from '@agent-device/host-kit/retry';
+import { sleep } from './poll.ts';
 
 /**
  * On the Vega Virtual Device, a Select pressed soon after a page source read, followed by another read soon

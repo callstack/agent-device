@@ -254,10 +254,9 @@ Vega OS:
   agent-device tv-remote press select --platform vega --target tv --session vega-tv
   agent-device close <component-id> --session vega-tv
   vega virtual-device stop
-  Use a component ID from the app package or Vega SDK tooling; agent-device app inventory is not yet supported.
-  Use --serial VirtualDevice for explicit VVD selection, or --serial <ip>:<port> for hardware.
+  Use a component ID from the app package or Vega SDK tooling (no app inventory yet), and --serial VirtualDevice or --serial <ip>:<port> to pick a device.
   On hardware, the Automation Toolkit starts only once /tmp/automation-toolkit.enable exists: vda -s <serial> shell touch /tmp/automation-toolkit.enable, again after a reboot.
-  Device commands run over one persistent vda shell per device when vda is found (vega which vda); otherwise they fall back to the slower vega device run-cmd and a diagnostic reports the reason.
+  Device commands run over vda shell when vda is found (vega which vda); otherwise they fall back to the slower vega device run-cmd, a diagnostic reports the reason, and text entry is refused.
   The VVD is never booted implicitly; start it with vega virtual-device start.
   snapshot reads the UI tree from the on-device Automation Toolkit. tap and fill act on the element at the point through the toolkit, because TV hardware has no touch screen. type works, and keyboard dismiss presses Back only while the system keyboard dialog is open.
   Screenshot, swipe/scroll, long press, focus-by-point, install, logs, and performance commands remain unsupported.

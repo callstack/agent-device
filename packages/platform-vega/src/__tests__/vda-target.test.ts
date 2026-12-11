@@ -1,19 +1,8 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test, vi } from 'vitest';
-import { isRequestCanceledError } from '@agent-device/kernel/errors';
-import type { ExecResult } from '@agent-device/host-kit/command';
-
-vi.mock('@agent-device/host-kit/command', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@agent-device/host-kit/command')>();
-  return { ...actual, runCmd: vi.fn() };
-});
-
-vi.mock('@agent-device/host-kit/diagnostics', () => ({ emitDiagnostic: vi.fn() }));
-
-import { runCmd } from '@agent-device/host-kit/command';
-import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import { createVdaTargetResolver } from '../vda-target.ts';
-import type { VegaCliAdapter } from '../tool-provider.ts';
+import type { VegaCommandResult as ExecResult, VegaCommandRunner } from '../command-host.ts';
+import { createVdaTargetResolver, type VdaLookupHost } from '../vda-target.ts';
+import { isCanceledRequest } from '../command-host.fixtures.ts';
 
 const VDA = '/sdk/bin/vda';
 const ok = (stdout: string): ExecResult => ({ exitCode: 0, stdout, stderr: '' });
@@ -28,8 +17,16 @@ const VDA_HOSTNAMES: Record<string, string> = {
   '192.168.0.10:5555': 'amazon-tv',
 };
 
-const mockRunCmd = vi.mocked(runCmd);
-const mockEmit = vi.mocked(emitDiagnostic);
+const mockRunCmd = vi.fn<VdaLookupHost['runVda']>();
+const mockEmit = vi.fn<VdaLookupHost['emitDiagnostic']>();
+
+function lookupHost(run: VegaCommandRunner['run']): VdaLookupHost {
+  return {
+    commands: { resolveExecutable: async () => 'vega', run },
+    runVda: mockRunCmd,
+    emitDiagnostic: mockEmit,
+  };
+}
 
 function fallbacks() {
   return mockEmit.mock.calls.map(([event]) => event.data);
@@ -46,8 +43,8 @@ beforeEach(() => {
 });
 
 function vegaCli(hostname = 'amazon-0123456789abcdef', vda: string | null = VDA) {
-  const calls: string[][] = [];
-  const run: VegaCliAdapter['run'] = async (args) => {
+  const calls: (readonly string[])[] = [];
+  const run: VegaCommandRunner['run'] = async (args: readonly string[]) => {
     calls.push(args);
     if (args[0] === 'which') return vda ? ok(`${vda}\n`) : { exitCode: 1, stdout: '', stderr: '' };
     return ok(`${hostname}\n`);
@@ -57,14 +54,14 @@ function vegaCli(hostname = 'amazon-0123456789abcdef', vda: string | null = VDA)
 
 test('the Virtual Device opens on the emulator whose hostname it reports, not the Android one', async () => {
   const { run } = vegaCli();
-  const targets = createVdaTargetResolver(run, undefined);
+  const targets = createVdaTargetResolver(lookupHost(run));
 
   assert.deepEqual(await targets.resolve('VirtualDevice'), { vda: VDA, serial: 'emulator-5556' });
 });
 
 test('a serial vda lists is used as is, without a hostname lookup', async () => {
   const { run, calls } = vegaCli();
-  const targets = createVdaTargetResolver(run, undefined);
+  const targets = createVdaTargetResolver(lookupHost(run));
 
   assert.deepEqual(await targets.resolve('192.168.0.10:5555'), {
     vda: VDA,
@@ -102,13 +99,13 @@ test.each([
   const { run } = vegaCli(hostname);
   arrange();
 
-  assert.equal(await createVdaTargetResolver(run, undefined).resolve('VirtualDevice'), undefined);
+  assert.equal(await createVdaTargetResolver(lookupHost(run)).resolve('VirtualDevice'), undefined);
   assert.deepEqual(fallbacks(), [{ deviceId: 'VirtualDevice', ...data }]);
 });
 
 test('a fallback is reported once per device, and again after the device is forgotten', async () => {
   const { run } = vegaCli(undefined, null);
-  const targets = createVdaTargetResolver(run, undefined);
+  const targets = createVdaTargetResolver(lookupHost(run));
 
   await targets.resolve('VirtualDevice');
   await targets.resolve('VirtualDevice');
@@ -122,17 +119,19 @@ test('a fallback is reported once per device, and again after the device is forg
 test('a host without vda keeps the Vega CLI route', async () => {
   const { run } = vegaCli(undefined, null);
 
-  assert.equal(await createVdaTargetResolver(run, undefined).resolve('VirtualDevice'), undefined);
+  assert.equal(await createVdaTargetResolver(lookupHost(run)).resolve('VirtualDevice'), undefined);
   assert.equal(mockRunCmd.mock.calls.length, 0);
   assert.deepEqual(fallbacks(), [{ deviceId: 'VirtualDevice', reason: 'vega-vda-not-found' }]);
 });
 
 test('a vda probe that could not be answered is not reported as a host with no vda', async () => {
   const { run } = vegaCli();
-  const targets = createVdaTargetResolver(async (args) => {
-    if (args[0] === 'which') throw new Error('vega CLI timed out');
-    return await run(args);
-  }, undefined);
+  const targets = createVdaTargetResolver(
+    lookupHost(async (args: readonly string[]) => {
+      if (args[0] === 'which') throw new Error('vega CLI timed out');
+      return await run(args);
+    }),
+  );
 
   assert.equal(await targets.resolve('VirtualDevice'), undefined);
   assert.deepEqual(fallbacks(), [
@@ -144,7 +143,7 @@ test('a vda listing that failed is not reported as a host that lists no device',
   mockRunCmd.mockResolvedValue({ exitCode: 1, stdout: '', stderr: 'adb: no devices' });
   const { run } = vegaCli();
 
-  assert.equal(await createVdaTargetResolver(run, undefined).resolve('VirtualDevice'), undefined);
+  assert.equal(await createVdaTargetResolver(lookupHost(run)).resolve('VirtualDevice'), undefined);
 
   const [fallback] = fallbacks();
   assert.equal(fallback?.deviceId, 'VirtualDevice');
@@ -155,11 +154,11 @@ test('a vda listing that failed is not reported as a host that lists no device',
 test('a device whose own hostname cannot be read names that reason, not an unmatched one', async () => {
   const { run } = vegaCli();
   const targets = createVdaTargetResolver(
-    async (args) =>
+    lookupHost(async (args: readonly string[]) =>
       args[0] === 'device'
         ? { exitCode: 1, stdout: '', stderr: 'error: device offline' }
         : await run(args),
-    undefined,
+    ),
   );
 
   assert.equal(await targets.resolve('VirtualDevice'), undefined);
@@ -170,7 +169,7 @@ test('a device whose own hostname cannot be read names that reason, not an unmat
 
 test('an answer is kept until it is forgotten', async () => {
   const { run, calls } = vegaCli();
-  const targets = createVdaTargetResolver(run, undefined);
+  const targets = createVdaTargetResolver(lookupHost(run));
 
   await targets.resolve('VirtualDevice');
   await targets.resolve('VirtualDevice');
@@ -186,7 +185,7 @@ test('a fallback is looked up again after 30 s, a found target is not', async ()
   vi.useFakeTimers();
   try {
     const missing = vegaCli(undefined, null);
-    const missingTargets = createVdaTargetResolver(missing.run, undefined);
+    const missingTargets = createVdaTargetResolver(lookupHost(missing.run));
     await missingTargets.resolve('VirtualDevice');
     await vi.advanceTimersByTimeAsync(29_999);
     await missingTargets.resolve('VirtualDevice');
@@ -196,7 +195,7 @@ test('a fallback is looked up again after 30 s, a found target is not', async ()
     assert.equal(missing.calls.length, 2);
 
     const found = vegaCli();
-    const foundTargets = createVdaTargetResolver(found.run, undefined);
+    const foundTargets = createVdaTargetResolver(lookupHost(found.run));
     await foundTargets.resolve('VirtualDevice');
     await vi.advanceTimersByTimeAsync(60_000);
     await foundTargets.resolve('VirtualDevice');
@@ -210,10 +209,12 @@ test('a caller whose signal aborts is canceled while the shared lookup still ans
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
   const { run } = vegaCli();
-  const targets = createVdaTargetResolver(async (args) => {
-    await gate;
-    return await run(args);
-  }, undefined);
+  const targets = createVdaTargetResolver(
+    lookupHost(async (args: readonly string[]) => {
+      await gate;
+      return await run(args);
+    }),
+  );
   const controller = new AbortController();
 
   const canceled = targets.resolve('VirtualDevice', controller.signal);
@@ -221,10 +222,7 @@ test('a caller whose signal aborts is canceled while the shared lookup still ans
   controller.abort();
   release();
 
-  await assert.rejects(canceled, isRequestCanceledError);
+  await assert.rejects(canceled, isCanceledRequest);
   assert.deepEqual(await other, { vda: VDA, serial: 'emulator-5556' });
-  await assert.rejects(
-    targets.resolve('VirtualDevice', AbortSignal.abort()),
-    isRequestCanceledError,
-  );
+  await assert.rejects(targets.resolve('VirtualDevice', AbortSignal.abort()), isCanceledRequest);
 });

@@ -26,6 +26,7 @@ function vegaStubSource(logFile) {
       String.raw`, "ARGS: " + joined + "\nPATH: " + process.env.PATH + "\nHOME: " + process.env.HOME + "\n");`,
     String.raw`const answer = (text) => process.stdout.write(text + "\n");`,
     'if (joined === "--version") answer("0.2.0");',
+    'else if (joined === "which vda") process.exit(1);',
     'else if (joined.includes("device list")) answer("VirtualDevice : running");',
     'else if (joined.includes("is-connected")) answer("VirtualDevice is connected");',
     'else if (joined.includes("launch-app")) answer("Launched");',
@@ -225,11 +226,12 @@ test('packed core discovers vega only after the managed platform is installed', 
     // Each call names itself by its timeout: discovery asks 10s, an app command 30s, and the remote
     // press above 10s plus its hold duration. Discovery runs on the core's own route on any build,
     // so a bare "the request traced a `vega` spawn" would pass while the interactor's own call went
-    // untraced; naming the timeout is what pins the call the plugin itself made.
-    for (const [command, timeoutMs, expected] of [
-      ['open', 30_000, 'device launch-app'],
-      ['tv-remote', 10_120, 'button_press'],
-      ['close', 30_000, 'device terminate-app'],
+    // untraced; naming the timeout is what pins the call the plugin itself made. `open` also reads the
+    // Automation Toolkit's page source after the launch, a device command with the same timeout.
+    for (const [command, timeoutMs, expected, count] of [
+      ['open', 30_000, 'device launch-app and getPageSource', 2],
+      ['tv-remote', 10_120, 'button_press', 1],
+      ['close', 30_000, 'device terminate-app', 1],
     ]) {
       const records = execRecordsOf(openLogPath, command);
       const spawns = records.filter(
@@ -240,17 +242,19 @@ test('packed core discovers vega only after the managed platform is installed', 
       );
       assert.equal(
         spawns.length,
-        1,
+        count,
         `the ${command} request traced ${spawns.length} '${expected}' spawns out of ${records.length} exec records`,
       );
       assert.equal(
         exits.length,
-        1,
+        count,
         `the ${command} request never saw its '${expected}' call exit: ${JSON.stringify(exits)}`,
       );
-      assert.equal(spawns[0].data.command, 'vega');
-      assert.equal(exits[0].data.execId, spawns[0].data.execId);
-      assert.equal(exits[0].data.exitCode, 0);
+      for (const spawn of spawns) {
+        assert.equal(spawn.data.command, 'vega');
+        const exit = exits.find((record) => record.data.execId === spawn.data.execId);
+        assert.equal(exit?.data.exitCode, 0, `the ${command} request's spawn never exited cleanly`);
+      }
     }
   } finally {
     try {

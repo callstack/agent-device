@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import type { VegaTvRemoteKey } from '@agent-device/contracts/tv-remote';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import type { VegaToolProvider } from '@agent-device/platform-vega';
+import type { VegaToolProvider } from '@agent-device/contracts/vega-tool-provider';
+import { AppError } from '@agent-device/kernel/errors';
 import { assertRpcError, assertRpcOk } from './assertions.ts';
 import { createProviderScenarioHarness, withProviderScenarioResource } from './harness.ts';
 
@@ -42,7 +43,7 @@ type VegaIntent =
   | { intent: 'touch'; x: number; y: number };
 
 /** What the device refuses to do, which is what each refusal scenario checks the fill reacts to. */
-type VegaFault = 'none' | 'focus-never-lands' | 'keyboard-never-opens';
+type VegaFault = 'none' | 'focus-never-lands' | 'keyboard-never-opens' | 'no-text-route';
 
 /** How the scripted keyboard answers, so a scenario can withhold one part of it. */
 type VegaScript = Readonly<{
@@ -111,6 +112,14 @@ function scriptedVegaTv(script: VegaScript = {}) {
         if (fault === 'none') isKeyboardOpen = true;
       }
       return ok(JSON.stringify({ jsonrpc: '2.0', id: 1, result: true }));
+    },
+    requireTextRoute: async (deviceId) => {
+      if (fault !== 'no-text-route') return;
+      throw new AppError(
+        'UNSUPPORTED_OPERATION',
+        'Text entry on this Vega device needs a vda shell, and none reaches it.',
+        { reason: 'vega-text-needs-vda-shell', deviceId },
+      );
     },
     sendText: async (_deviceId, text, { holdShift }) => {
       intents.push({ intent: 'sendText', text, holdShift });
@@ -199,6 +208,16 @@ test('fill refuses when the keyboard never opens, and types nothing', async () =
     'fill pressed Select before refusing',
   );
 });
+test('fill refuses text no vda shell can carry before it focuses, clears or types', async () => {
+  const tv = scriptedVegaTv({ fault: 'no-text-route' });
+
+  const response = await fillOnVega(tv);
+
+  const error = assertRpcError(response, 500, 'UNSUPPORTED_OPERATION', /needs a vda shell/);
+  assert.equal((error.details as { dispatched?: unknown } | undefined)?.dispatched, 'no');
+  assert.deepEqual(tv.intents, [], `the field was left untouched: ${JSON.stringify(tv.intents)}`);
+});
+
 test('fill deletes in one burst when the keyboard shows no Clear key', async () => {
   const tv = scriptedVegaTv({ hasClearKey: false });
 

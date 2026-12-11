@@ -1,6 +1,5 @@
-import { requireExecSuccess } from '@agent-device/host-kit/command';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, requireCommandSuccess } from '@agent-device/kernel/errors';
 import { resolveVegaToolProvider } from './tool-provider.ts';
 
 export type VegaDevice = Pick<DeviceInfo, 'id'>;
@@ -26,7 +25,7 @@ export async function callVegaToolkit(
     timeoutMs: VEGA_DEVICE_COMMAND_TIMEOUT_MS,
     ...(signal ? { signal } : {}),
   });
-  requireExecSuccess(result, `The Vega Automation Toolkit failed to ${method}`, {
+  requireCommandSuccess(result, `The Vega Automation Toolkit failed to ${method}`, {
     deviceId: device.id,
   });
   const reply = parseToolkitReply(result.stdout, method, device.id);

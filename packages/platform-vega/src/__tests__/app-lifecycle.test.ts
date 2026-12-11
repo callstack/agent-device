@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { closeVegaApp, openVegaApp, openVegaDevice } from '../app-lifecycle.ts';
-import { createLocalVegaToolProvider, withVegaToolProvider } from '../tool-provider.ts';
+import { withVegaToolProvider } from '../tool-provider.ts';
+import { createVegaToolProviderStub } from '../command-host.fixtures.ts';
 
 test('Vega app lifecycle uses the SDK device commands with an explicit serial', async () => {
   const commands: string[][] = [];
-  const provider = createLocalVegaToolProvider({
+  const provider = createVegaToolProviderStub({
     isAvailable: async () => true,
     run: async (args) => {
-      commands.push(args);
+      commands.push([...args]);
       return { exitCode: 0, stdout: '', stderr: '' };
     },
     runOnDevice: async () => {

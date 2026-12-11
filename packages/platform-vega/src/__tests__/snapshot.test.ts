@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test, vi } from 'vitest';
-import { AppError } from '@agent-device/kernel/errors';
 import { parseVegaPageSource, snapshotVega } from '../snapshot.ts';
 import type { SnapshotOptions } from '@agent-device/contracts/interactor-types';
+import { withVegaToolProvider } from '../tool-provider.ts';
 import {
-  createLocalVegaToolProvider,
-  withVegaToolProvider,
-  type VegaCliAdapter,
-} from '../tool-provider.ts';
+  createVegaToolProviderStub,
+  type VegaAdapterStub,
+  isAgentDeviceError,
+} from '../command-host.fixtures.ts';
 
 const PAGE_SOURCE = `<?xml version="1.0"?>
 <root id="1"><app id="1" appName="com.example.app"><traits><publisherRoot toolkitName="UIToolkit"/></traits>
@@ -22,7 +22,7 @@ const PAGE_SOURCE = `<?xml version="1.0"?>
 
 const VVD = { id: 'VirtualDevice' };
 
-function runnerReplying(stdout: string): VegaCliAdapter {
+function runnerReplying(stdout: string): VegaAdapterStub {
   return {
     isAvailable: async () => true,
     run: async () => {
@@ -34,7 +34,7 @@ function runnerReplying(stdout: string): VegaCliAdapter {
 
 async function snapshotOf(stdout: string, options?: SnapshotOptions) {
   return await withVegaToolProvider(
-    createLocalVegaToolProvider(runnerReplying(stdout)),
+    createVegaToolProviderStub(runnerReplying(stdout)),
     async () => await snapshotVega(VVD, options),
   );
 }
@@ -219,7 +219,7 @@ function answeringInOrder(answers: readonly string[]) {
 test('an app that publishes its window while the capture waits is captured, not reported empty', async () => {
   const snapshot = await capture(
     withVegaToolProvider(
-      createLocalVegaToolProvider(answeringInOrder([reply(WINDOWLESS_APP), WITH_WINDOW])),
+      createVegaToolProviderStub(answeringInOrder([reply(WINDOWLESS_APP), WITH_WINDOW])),
       () => snapshotVega(VVD),
     ),
   );
@@ -231,12 +231,12 @@ test('an app that never publishes a window refuses rather than reporting the scr
   await assert.rejects(
     capture(
       withVegaToolProvider(
-        createLocalVegaToolProvider(answeringInOrder([reply(WINDOWLESS_APP)])),
+        createVegaToolProviderStub(answeringInOrder([reply(WINDOWLESS_APP)])),
         () => snapshotVega(VVD),
       ),
     ),
     (error: unknown) =>
-      error instanceof AppError &&
+      isAgentDeviceError(error) &&
       error.code === 'COMMAND_FAILED' &&
       /no window to read/.test(error.message) &&
       error.details?.reason === 'vega-app-without-window',

@@ -567,7 +567,7 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `vega-text-needs-vda-shell` | No `vda` shell reaches the device, and `vega device run-cmd` would put the text in a host process argument. |
-| `vega-text-entry-failed` | The device refused the text. The command's own output is not reported: it echoes the text back. |
+| `vega-text-entry-failed` | The device refused the text. The command's own output is not reported: it can name the typed text. |
 
 ### Vega vda route
 
