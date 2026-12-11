@@ -371,8 +371,6 @@ test('openAndroidApp default launch uses -p package flag', async () => {
         '-a',
         'android.intent.action.MAIN',
         '-c',
-        'android.intent.category.DEFAULT',
-        '-c',
         'android.intent.category.LAUNCHER',
         '-p',
         'com.example.app',
@@ -443,8 +441,6 @@ test('openAndroidApp appends launchArgs to am start when launching by package', 
         '-a',
         'android.intent.action.MAIN',
         '-c',
-        'android.intent.category.DEFAULT',
-        '-c',
         'android.intent.category.LAUNCHER',
         '-p',
         'com.example.app',
@@ -473,8 +469,6 @@ test('openAndroidApp appends launchArgs to am start when activity override is se
         '-W',
         '-a',
         'android.intent.action.MAIN',
-        '-c',
-        'android.intent.category.DEFAULT',
         '-c',
         'android.intent.category.LAUNCHER',
         '-n',
@@ -616,8 +610,6 @@ test('openAndroidApp shell-quotes launchArgs containing JSON or shell metacharac
         '-a',
         'android.intent.action.MAIN',
         '-c',
-        'android.intent.category.DEFAULT',
-        '-c',
         'android.intent.category.LAUNCHER',
         '-p',
         'com.example.app',
@@ -672,8 +664,6 @@ test('openAndroidApp uses LEANBACK category for Android TV targets', async () =>
           '-a',
           'android.intent.action.MAIN',
           '-c',
-          'android.intent.category.DEFAULT',
-          '-c',
           'android.intent.category.LEANBACK_LAUNCHER',
           '-p',
           'com.example.tvapp',
@@ -691,8 +681,8 @@ test('openAndroidApp fallback resolve-activity includes MAIN/LAUNCHER flags', as
         // First am start (with -p) outputs error but exits 0 (real Android behavior)
         if (args.includes('-p')) {
           return [
-            'Starting: Intent { act=android.intent.action.MAIN cat=[android.intent.category.DEFAULT,android.intent.category.LAUNCHER] pkg=com.microsoft.office.outlook }',
-            'Error: Activity not started, unable to resolve Intent { act=android.intent.action.MAIN cat=[android.intent.category.DEFAULT,android.intent.category.LAUNCHER] flg=0x10000000 pkg=com.microsoft.office.outlook }',
+            'Starting: Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] pkg=com.microsoft.office.outlook }',
+            'Error: Activity not started, unable to resolve Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10000000 pkg=com.microsoft.office.outlook }',
           ].join('\n');
         }
         return 'Status: ok';
@@ -722,8 +712,6 @@ test('openAndroidApp fallback resolve-activity includes MAIN/LAUNCHER flags', as
           '-a',
           'android.intent.action.MAIN',
           '-c',
-          'android.intent.category.DEFAULT',
-          '-c',
           'android.intent.category.LAUNCHER',
           '-p',
           'com.microsoft.office.outlook',
@@ -741,7 +729,7 @@ test('openAndroidApp fallback resolve-activity includes MAIN/LAUNCHER flags', as
           'android.intent.category.LAUNCHER',
           'com.microsoft.office.outlook',
         ],
-        // Fallback launch used the resolved component
+        // Fallback launch used the resolved component without CATEGORY_DEFAULT
         [
           'shell',
           'am',
@@ -750,13 +738,72 @@ test('openAndroidApp fallback resolve-activity includes MAIN/LAUNCHER flags', as
           '-a',
           'android.intent.action.MAIN',
           '-c',
-          'android.intent.category.DEFAULT',
-          '-c',
           'android.intent.category.LAUNCHER',
           '-n',
           'com.microsoft.office.outlook/com.microsoft.office.outlook.ui.miit.MiitLauncherActivity',
         ],
       ]);
+    },
+  );
+});
+
+test('openAndroidApp throws when fallback component am start exits 0 with an Error line', async () => {
+  await withFakeAdb(
+    (args) => {
+      if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start') {
+        if (args.includes('-p')) {
+          return 'Error: Activity not started, unable to resolve Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] pkg=com.example.app }';
+        }
+        return [
+          'Error type 3',
+          'Error: Activity class {com.example.app/com.example.app.MainActivity} does not exist.',
+        ].join('\n');
+      }
+      if (
+        args[0] === 'shell' &&
+        args[1] === 'cmd' &&
+        args[2] === 'package' &&
+        args[3] === 'resolve-activity'
+      ) {
+        return 'com.example.app/com.example.app.MainActivity';
+      }
+      return undefined;
+    },
+    async ({ device }) => {
+      await assert.rejects(openAndroidApp(device, 'com.example.app'), (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.code, 'COMMAND_FAILED');
+        assert.match(String(error.details?.stdout ?? ''), /Activity class/);
+        return true;
+      });
+    },
+  );
+});
+
+test('openAndroidApp throws when activity override am start exits 0 with an Error line', async () => {
+  await withFakeAdb(
+    (args) => {
+      if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start') {
+        return [
+          'Error type 3',
+          'Error: Activity class {com.example.app/.MissingActivity} does not exist.',
+        ].join('\n');
+      }
+      if (args[0] === 'shell' && args[1] === 'pm' && args[2] === 'path') {
+        return 'package:/data/app/com.example.app/base.apk';
+      }
+      return undefined;
+    },
+    async ({ device }) => {
+      await assert.rejects(
+        openAndroidApp(device, 'com.example.app', '.MissingActivity'),
+        (error: unknown) => {
+          assert.ok(error instanceof AppError);
+          assert.equal(error.code, 'COMMAND_FAILED');
+          assert.match(String(error.details?.stdout ?? ''), /Activity class/);
+          return true;
+        },
+      );
     },
   );
 });
@@ -769,8 +816,8 @@ test('openAndroidApp TV fallback carries the resolved LAUNCHER category into the
       if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start') {
         if (args.includes('-p')) {
           return [
-            'Starting: Intent { act=android.intent.action.MAIN cat=[android.intent.category.DEFAULT,android.intent.category.LEANBACK_LAUNCHER] pkg=com.example.tvapp }',
-            'Error: Activity not started, unable to resolve Intent { act=android.intent.action.MAIN cat=[android.intent.category.DEFAULT,android.intent.category.LEANBACK_LAUNCHER] flg=0x10000000 pkg=com.example.tvapp }',
+            'Starting: Intent { act=android.intent.action.MAIN cat=[android.intent.category.LEANBACK_LAUNCHER] pkg=com.example.tvapp }',
+            'Error: Activity not started, unable to resolve Intent { act=android.intent.action.MAIN cat=[android.intent.category.LEANBACK_LAUNCHER] flg=0x10000000 pkg=com.example.tvapp }',
           ].join('\n');
         }
         return 'Status: ok';
@@ -798,8 +845,6 @@ test('openAndroidApp TV fallback carries the resolved LAUNCHER category into the
           '-W',
           '-a',
           'android.intent.action.MAIN',
-          '-c',
-          'android.intent.category.DEFAULT',
           '-c',
           'android.intent.category.LEANBACK_LAUNCHER',
           '-p',
@@ -839,8 +884,6 @@ test('openAndroidApp TV fallback carries the resolved LAUNCHER category into the
           '-W',
           '-a',
           'android.intent.action.MAIN',
-          '-c',
-          'android.intent.category.DEFAULT',
           '-c',
           'android.intent.category.LAUNCHER',
           '-n',

@@ -1053,8 +1053,6 @@ function assertAndroidInstallAndLaunchContract(world: AndroidSettingsWorld): voi
     '-a',
     'android.intent.action.MAIN',
     '-c',
-    'android.intent.category.DEFAULT',
-    '-c',
     'android.intent.category.LAUNCHER',
     '-n',
     'com.example.demo/.MainActivity',
