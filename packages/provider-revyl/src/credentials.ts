@@ -95,24 +95,28 @@ export function readRevylAttachedRoute(input: AttachmentInput): RevylAttachedRou
   return { kind: 'route', proxyBaseUrl: route.href, token: input.token };
 }
 
-const DEVICE_PROXY_PATH = /^\/api\/v1\/execution\/device-proxy\/[A-Za-z0-9_-]{1,128}$/;
-const DEVICE_SESSION_PATH = /^\/api\/v1\/execution\/device-sessions\/[A-Za-z0-9_-]{1,128}$/;
+/**
+ * Revyl's execution API, followed by one or more plain segments. The service names the segments,
+ * so only the prefix is pinned. No segment starts with a dot or holds an escape, so none can leave
+ * the prefix.
+ */
+const EXECUTION_PATH = /^\/api\/v1\/execution(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+$/;
 
 /** A direct attachment: both URLs on the Revyl origin, each exactly as received. */
 function readDirectRoute(input: AttachmentInput): RevylAttachedRoute {
   return {
     kind: 'direct',
-    deviceProxyUrl: readRevylUrl(input.data.deviceProxyUrl, DEVICE_PROXY_PATH),
-    deviceSessionUrl: readRevylUrl(input.data.deviceSessionUrl, DEVICE_SESSION_PATH),
+    deviceProxyUrl: readRevylUrl(input.data.deviceProxyUrl),
+    deviceSessionUrl: readRevylUrl(input.data.deviceSessionUrl),
     token: input.token,
   };
 }
 
 /**
  * The origin is compared after URL parsing, so the scheme, host and port must all match. The URL
- * must also be canonical, so no encoded character or dot segment reaches another path.
+ * must also be canonical, so no dot segment or escape reaches a path outside the execution API.
  */
-function readRevylUrl(raw: unknown, path: RegExp): string {
+function readRevylUrl(raw: unknown): string {
   if (typeof raw !== 'string') throw invalidAttachment();
   const url = URL.parse(raw);
   if (!url || url.origin !== REVYL_DEFAULT_BACKEND_URL || url.username || url.password) {
@@ -120,7 +124,7 @@ function readRevylUrl(raw: unknown, path: RegExp): string {
       reason: REVYL_ATTACHMENT_REASONS.originRefused.reason,
     });
   }
-  if (url.href !== raw || url.search || url.hash || !path.test(url.pathname))
+  if (url.href !== raw || url.search || url.hash || !EXECUTION_PATH.test(url.pathname))
     throw invalidAttachment();
   return url.href;
 }

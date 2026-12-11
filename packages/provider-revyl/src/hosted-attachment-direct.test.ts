@@ -177,15 +177,32 @@ test.each([
   );
 });
 
+test('inspect admits any plain segments under the execution API', () => {
+  const deviceProxyUrl = `${REVYL}/api/v1/execution/workers/wr_FAKE000000/proxy`;
+  const data = { deviceProxyUrl, deviceSessionUrl: `${REVYL}/api/v1/execution/sessions/ds.FAKE` };
+  assert.deepEqual(hosted.inspect(directInput({ data })), {
+    target: 'mobile',
+    assignment: deviceProxyUrl,
+  });
+});
+
+const withSession = (deviceProxyUrl: string) => ({
+  deviceProxyUrl,
+  deviceSessionUrl: `${REVYL}${DEVICE_SESSION}`,
+});
+
 test.each<Record<string, string>>([
   { deviceProxyUrl: `${REVYL}${PROXY}` },
-  { deviceProxyUrl: `${REVYL}${PROXY}`, deviceSessionUrl: `${REVYL}${PROXY}` },
-  {
-    deviceProxyUrl: `${REVYL}/api/v1/execution/device-proxy/../device/sessions/x`,
-    deviceSessionUrl: `${REVYL}${DEVICE_SESSION}`,
-  },
-  { deviceProxyUrl: `${REVYL}${PROXY}?x=1`, deviceSessionUrl: `${REVYL}${DEVICE_SESSION}` },
-  { deviceProxyUrl: `${REVYL}${PROXY}%2Fstop`, deviceSessionUrl: `${REVYL}${DEVICE_SESSION}` },
+  withSession(`${REVYL}/api/v1/execution/device-proxy/../../../entity/users`),
+  withSession(`${REVYL}/api/v1/execution/%2e%2e/entity`),
+  withSession(`${REVYL}/api/v1/execution/device-proxy/wr_FAKE%2F..%2Fstop`),
+  withSession(`${REVYL}/api/v1/execution/.hidden`),
+  withSession(`${REVYL}/api/v1/execution`),
+  withSession(`${REVYL}/api/v1/execution/`),
+  withSession(`${REVYL}/api/v1/entity/users`),
+  withSession(`${REVYL}/api/v1/execution-other/x`),
+  withSession(`${REVYL}${PROXY}?x=1`),
+  withSession(`${REVYL}${PROXY}#x`),
 ])('inspect refuses the direct data %o', (data) => {
   assert.throws(
     () => hosted.inspect(directInput({ data })),
