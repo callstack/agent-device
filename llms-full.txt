@@ -3975,6 +3975,8 @@ Run `proxy` on the machine that can reach the simulator, emulator, or device, an
 
 `connect cloud` books a hosted iOS or Android device through [DeviceRouter](https://agent-device.dev/router), which picks a provider by price, availability and capabilities. DeviceRouter is in paid Early Access; see [Device clouds](/docs/device-clouds#devicerouter) for the setup. Every DeviceRouter device is a simulator or an emulator, and each provider offers its own capabilities.
 
+After sign-in, `connect cloud` installs `@agent-device/router`, which adds the ADC, Limrun, Revyl and run.cloud plugins, whenever one of them is missing, and prints one progress line on stderr. If the install fails, it prints the command to run on stderr and books from the providers agent-device supports natively. Copy that command as printed: a source build adds a release tag to it. The JSON output does not change.
+
 Run `agent-device connect list` to compare prices per minute, capabilities, live view support, and availability by vendor and platform. Add `--json` to get the vendor array in `data`. Sign in with `agent-device auth login` or set your cloud API key first. Rows from a newer server also carry `usdMicrosPerMinute` (integer micro-USD per minute) and `minMinutes` (the shortest session). `available` means the vendor is configured and enabled. It does not check capacity.
 
 Add `--live` to ask for fresh availability, for example `agent-device connect list --live --json`. Each row then has `availability: {state, reason?, checkedAt, scope}`. `state` is `available`, `unavailable` or `unknown`. `reason` is one of `sessions_paused`, `vendor_disabled`, `vendor_unconfigured`, `broker_capacity`, `capacity_unknown` or `live_availability_unsupported`. `scope` is always `broker_vendor`. The signal is advisory: it does not promise stock for a device model, and a session request can still fail. If the server does not support the signal, every row reports `unknown` with `live_availability_unsupported` and a `checkedAt` from the local clock. `--live` works only with `connect list`.
@@ -4795,14 +4797,14 @@ Use a device cloud or farm when an agent needs to drive a hosted mobile device w
 
 Today the router picks from these providers:
 
-| Provider                              | Platforms                     | Needs                     |
-| ------------------------------------- | ----------------------------- | ------------------------- |
-| [Expo Simulators](#expo-simulators)   | iOS and Android               | Works out of the box      |
-| Limrun                                | iOS and Android               | `@agent-device/limrun`    |
-| Revyl                                 | iOS and Android               | `@agent-device/revyl`     |
-| ADC                                   | Android, including Android TV | `@agent-device/adc`       |
-| run.cloud                             | iOS and Android               | `@run-cloud/agent-device` |
-| Your own device pool, through Simlock | The devices in your pool      | An explicit `--vendor`    |
+| Provider                              | Platforms                     | Needs                  |
+| ------------------------------------- | ----------------------------- | ---------------------- |
+| [Expo Simulators](#expo-simulators)   | iOS and Android               | Works out of the box   |
+| Limrun                                | iOS and Android               | `@agent-device/router` |
+| Revyl                                 | iOS and Android               | `@agent-device/router` |
+| ADC                                   | Android, including Android TV | `@agent-device/router` |
+| run.cloud                             | iOS and Android               | `@agent-device/router` |
+| Your own device pool, through Simlock | The devices in your pool      | An explicit `--vendor` |
 
 All DeviceRouter devices are virtual: simulators and emulators. There are no physical devices yet. Expo Simulators and Simlock pools need no plugin. Capabilities differ by provider:
 
@@ -4818,16 +4820,13 @@ All DeviceRouter devices are virtual: simulators and emulators. There are no phy
 
 Use `--needs` with these names to require a capability, for example `--needs adb,viewer`. A Simlock pool declares its own capabilities.
 
-The router offers 30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). Add the provider plugins to let the router pick from all of them.
+The router offers 30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). `@agent-device/router` adds the Limrun, Revyl, ADC and run.cloud plugins in one step. The plugins from this repository match your agent-device release, and the run.cloud plugin is pinned to a release the maintainers vetted.
+
+`connect cloud` installs `@agent-device/router` and keeps its vendor plugins installed. When one of them is missing, it installs them after sign-in and prints one progress line on stderr. A vendor you already installed keeps its version. Removing a single vendor is not supported: the next `connect cloud` installs it again. If the install fails, for example offline or without npm, `connect cloud` prints the command to run on stderr and books from the providers it already has. Copy that command as printed: a source build adds a release tag to it. The JSON output does not change.
 
 ```bash
 npm install -g agent-device@latest
 agent-device auth login
-# optional, so routing can use every provider:
-agent-device plugins add @agent-device/limrun
-agent-device plugins add @agent-device/revyl
-agent-device plugins add @agent-device/adc
-agent-device plugins add @run-cloud/agent-device
 agent-device connect cloud --platform ios --max-minutes 10 --max-usd 0.50 --session quickstart
 agent-device snapshot -i --session quickstart
 agent-device disconnect --session quickstart
