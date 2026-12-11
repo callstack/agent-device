@@ -237,8 +237,12 @@ const GROUPS: ReadonlyArray<{ readonly group: TargetGroup; readonly caption: str
   { group: 'provider', caption: 'hosted provider sessions' },
 ];
 
-export function renderPage(data: MatrixData): string {
-  const rows = MATRIX_SECTIONS.flatMap((section) => section.rows);
+/** Fails generation when the annotations, documented cells, or declared cells no longer fit the page. */
+function assertPageHolds(
+  data: MatrixData,
+  rows: readonly FactRow[],
+  columns: ReadonlyMap<TargetGroup, readonly Column[]>,
+): void {
   const { unrowed, unknown } = annotationSymmetry(data.commands, rows);
   if (unrowed.length > 0 || unknown.length > 0) {
     throw new Error(
@@ -247,19 +251,6 @@ export function renderPage(data: MatrixData): string {
         `Update scripts/capability-matrix/annotations.ts.`,
     );
   }
-
-  const columns = new Map<TargetGroup, Column[]>(
-    GROUPS.map(({ group }) => [
-      group,
-      [
-        ...columnsForGroup(group, data),
-        ...(group === 'provider' ? DOCUMENTED_PROVIDER_COLUMNS : []),
-      ],
-    ]),
-  );
-  // Every declared cell must land on a column that renders: when a facts change
-  // merges its target into another column, the qualification would silently stop
-  // applying, so generation fails until the cell is removed or the split returns.
   const unknownDocumented = unknownDocumentedRows(
     DOCUMENTED_COLUMNS,
     new Set(rows.map((row) => row.id)),
@@ -267,6 +258,9 @@ export function renderPage(data: MatrixData): string {
   if (unknownDocumented.length > 0) {
     throw new Error(`Documented cells name unknown rows: [${unknownDocumented.join(', ')}].`);
   }
+  // Every declared cell must land on a column that renders: when a facts change
+  // merges its target into another column, the qualification would silently stop
+  // applying, so generation fails until the cell is removed or the split returns.
   const rendered = new Set([...columns.values()].flat().map((column) => column.id));
   for (const row of rows) {
     for (const columnId of Object.keys(row.cells ?? {})) {
@@ -278,6 +272,24 @@ export function renderPage(data: MatrixData): string {
       }
     }
   }
+}
+
+function columnsByGroup(data: MatrixData): Map<TargetGroup, Column[]> {
+  return new Map(
+    GROUPS.map(({ group }) => [
+      group,
+      [
+        ...columnsForGroup(group, data),
+        ...(group === 'provider' ? DOCUMENTED_PROVIDER_COLUMNS : []),
+      ],
+    ]),
+  );
+}
+
+export function renderPage(data: MatrixData): string {
+  const rows = MATRIX_SECTIONS.flatMap((section) => section.rows);
+  const columns = columnsByGroup(data);
+  assertPageHolds(data, rows, columns);
 
   const lines: string[] = [
     '---',
