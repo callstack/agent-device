@@ -11,6 +11,7 @@ import { styleTerminalLine, supportsColor } from '@agent-device/command-output';
 import { detectAuthMode } from '../auth-session.ts';
 import {
   asCloudRecord,
+  canonicalCloudTimestamp,
   containsCloudCredential,
   fetchCloudApi,
   readBoundedCloudJson,
@@ -22,6 +23,7 @@ import {
   LIMIT_REFUSAL_MESSAGES,
   accountNextStep,
   readBalanceRefusal,
+  readMicroUsd,
   type AccountStep,
 } from './cloud-account-blockers.ts';
 import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
@@ -158,8 +160,9 @@ function readBlocker(
       return concurrencyBlocker();
     case CLOUD_SESSION_API_REASONS.accountCapExceeded.reason:
     case CLOUD_SESSION_API_REASONS.keyBudgetExceeded.reason:
-    case CLOUD_SESSION_API_REASONS.sponsoredBudgetExceeded.reason:
       return limitBlocker(fields.error as keyof typeof LIMIT_REFUSAL_MESSAGES);
+    case CLOUD_SESSION_API_REASONS.sponsoredBudgetExceeded.reason:
+      return sponsoredBudgetBlocker(fields);
     default:
       return unknownBlocker(fields.error, credentials);
   }
@@ -249,6 +252,32 @@ function limitBlocker(reason: keyof typeof LIMIT_REFUSAL_MESSAGES): ReadinessBlo
     sentence: LIMIT_REFUSAL_MESSAGES[reason],
     step: LIMIT_STEP,
     details: {},
+  };
+}
+
+/**
+ * A sponsored budget resets monthly at `resetsAt` and only support can raise it, so the step names
+ * the team owner and the reset. With budget left and no reset date, a shorter session can fit.
+ */
+function sponsoredBudgetBlocker(fields: Record<string, unknown>): ReadinessBlocker {
+  const reason = CLOUD_SESSION_API_REASONS.sponsoredBudgetExceeded.reason;
+  const resetsAt = canonicalCloudTimestamp(fields.resetsAt);
+  const remaining = readMicroUsd(fields.remainingUsdMicros);
+  const alternative = resetsAt
+    ? `, or wait until it resets on ${resetsAt.slice(0, 10)} ${resetsAt.slice(11, 16)} UTC`
+    : remaining && BigInt(remaining) > 0n
+      ? ', or request a shorter session'
+      : '';
+  return {
+    reason,
+    known: true,
+    refuses: true,
+    sentence: LIMIT_REFUSAL_MESSAGES[reason],
+    step: {
+      action: `ask your team owner to contact support to raise the sponsored budget${alternative}`,
+      label: 'Budget',
+    },
+    details: resetsAt ? { resetsAt } : {},
   };
 }
 

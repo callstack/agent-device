@@ -106,7 +106,7 @@ test('a full set of sessions makes a terminal wait until one ends', async () => 
   expect(output()).toContain('The account is ready. Starting the session.');
 });
 
-test.each(['account_cap_exceeded', 'key_budget_exceeded', 'sponsored_budget_exceeded'])(
+test.each(['account_cap_exceeded', 'key_budget_exceeded'])(
   'a %s blocker fails at once with every blocker, even in a terminal',
   async (reason) => {
     stubReadiness(blocked(setupBlocker, { error: reason }));
@@ -124,6 +124,44 @@ test.each(['account_cap_exceeded', 'key_budget_exceeded', 'sponsored_budget_exce
     });
     expect(error.message).toContain('so no session was started.');
     expect(mocks.ask).not.toHaveBeenCalled();
+    expect(mocks.sleep).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  [
+    'a reset date',
+    { resetsAt: '2027-01-01T00:00:00Z', remainingUsdMicros: '200000' },
+    ', or wait until it resets on 2027-01-01 00:00 UTC',
+  ],
+  [
+    'budget left and no valid reset date',
+    { resetsAt: 'next month', remainingUsdMicros: '200000' },
+    ', or request a shorter session',
+  ],
+  ['neither', { remainingUsdMicros: '0' }, ''],
+])(
+  'a sponsored budget blocker with %s names the team owner and support',
+  async (_name, fields, tail) => {
+    stubReadiness(blocked({ error: 'sponsored_budget_exceeded', ...fields }));
+    const { io, mocks } = fakeIo();
+
+    const error = await failure(awaitCloudReadiness(access, {}, io, never));
+
+    expect(error).toMatchObject({
+      code: 'ACCOUNT_ACTION_REQUIRED',
+      message:
+        'The cloud account cannot start a session yet. The sponsored budget is used up, so no session was started.',
+      details: {
+        reason: 'sponsored_budget_exceeded',
+        hint: `Ask your team owner to contact support to raise the sponsored budget${tail}, then run the command again.`,
+      },
+    });
+    if (fields.resetsAt === '2027-01-01T00:00:00Z') {
+      expect(error.details.resetsAt).toBe('2027-01-01T00:00:00.000Z');
+    } else {
+      expect(error.details).not.toHaveProperty('resetsAt');
+    }
     expect(mocks.sleep).not.toHaveBeenCalled();
   },
 );
