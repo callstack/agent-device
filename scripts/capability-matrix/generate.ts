@@ -46,7 +46,21 @@ export type Column = Readonly<{
   /** Representative target id, whose facts answer for the whole group. */
   id: string;
   label: string;
+  /** A column no collected facts answer for; every cell prints "unverified". */
+  unverified?: true;
 }>;
+
+/**
+ * DeviceRouter providers whose command admission is not collected. The catalog
+ * snapshot covers their router capabilities, not the commands on this page, so
+ * each cell stays unverified until a collector answers for the provider.
+ */
+const UNVERIFIED_PROVIDER_COLUMNS: readonly Column[] = [
+  'ADC',
+  'Expo Simulators',
+  'run.cloud',
+  'Simlock pools',
+].map((label) => ({ id: `unverified-${label}`, label, unverified: true }));
 
 /**
  * One column per distinct command set. A merged column of one provider's two
@@ -103,6 +117,7 @@ function unsupportedCommands(row: FactRow, supported: ReadonlySet<string>): stri
  * in for a `Yes` only; a `No` column takes no qualification.
  */
 function answer(row: FactRow, column: Column, data: MatrixData): string {
+  if (column.unverified) return 'unverified';
   const supported = data.support.get(column.id);
   if (!supported) throw new Error(`No facts collected for column "${column.id}".`);
   const base = unsupportedCommands(row, supported).length === 0 ? 'Yes' : 'No';
@@ -241,7 +256,13 @@ export function renderPage(data: MatrixData): string {
   }
 
   const columns = new Map<TargetGroup, Column[]>(
-    GROUPS.map(({ group }) => [group, columnsForGroup(group, data)]),
+    GROUPS.map(({ group }) => [
+      group,
+      [
+        ...columnsForGroup(group, data),
+        ...(group === 'provider' ? UNVERIFIED_PROVIDER_COLUMNS : []),
+      ],
+    ]),
   );
   // Every declared cell must land on a column that renders: when a facts change
   // merges its target into another column, the qualification would silently stop
@@ -279,7 +300,7 @@ export function renderPage(data: MatrixData): string {
     'agent-device capabilities --session my-session --json',
     '```',
     '',
-    'A provider column answers for that provider in its default configuration. Provider credentials, device selection, and artifact retrieval live on the provider pages.',
+    'A provider column answers for that provider in its default configuration. Provider credentials, device selection, and artifact retrieval live on the provider pages. A cell marked **unverified** means no command-level check covers that [DeviceRouter](https://agent-device.dev/router) provider yet. The provider router capabilities are listed on [Device clouds](/docs/device-clouds#devicerouter).',
     '',
   ];
 
