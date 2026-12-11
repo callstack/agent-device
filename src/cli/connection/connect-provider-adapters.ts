@@ -18,6 +18,7 @@ import {
   type ConnectProvider,
 } from './provider-policy.ts';
 import { withPluginConnection } from '@agent-device/plugins/load';
+import { ROUTING_PROVIDER_IDENTITIES } from '@agent-device/plugins/contract';
 import type { PluginConnectionCallbacks } from '@agent-device/plugins/connection';
 import { readMetroProfileFields } from './profile-fields.ts';
 import { buildConnectClientId, buildSessionClientId } from './client-id.ts';
@@ -215,6 +216,11 @@ export async function resolveConnectProviderProfile(options: {
         'Use connect cloud --platform ios or android to allocate a hosted session.',
       );
     }
+    // A profile's plugin provider is admitted from its installed plugin: prepare it first.
+    if (leaseProvider !== undefined && !ROUTING_PROVIDER_IDENTITIES.includes(leaseProvider))
+      await (
+        await import('@agent-device/plugins/plugin-sync')
+      ).prepareInstalledPlugins({ env, cwd });
     await admitProviderForRoute(leaseProvider, route, env);
     const provider =
       isConnectProviderName(leaseProvider, env) &&

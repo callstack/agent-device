@@ -144,3 +144,20 @@ test('one run reads the stamp once on a hit, and a miss installs', async () => {
   await runCliCapture(['session', 'list', '--json'], { env });
   expect(npmCalls()).toBe(1);
 });
+
+test('a providerless hosted connect refuses access before any plugin install', async () => {
+  const { home, env, previous } = olderLimrunHome();
+
+  const result = await runCliCapture(
+    ['connect', '--platform', 'ios', '--no-login', '--session', 'ci', '--json'],
+    {
+      env,
+    },
+  );
+
+  expect(result.code).not.toBe(0);
+  expect(JSON.parse(result.stdout)).toMatchObject({ success: false });
+  expect(result.stderr).not.toContain(UPDATING);
+  expect(readLimrunInstallation(home)).toBe(previous);
+  expect(npmCalls()).toBe(0);
+});

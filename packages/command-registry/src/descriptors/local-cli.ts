@@ -108,8 +108,9 @@ export const LOCAL_CLI_COMMAND_DESCRIPTORS = [
   {
     name: 'connect',
     deviceClaimPolicy: 'none',
-    // Hosted cloud prepares after sign-in, inside its own route; a catalog listing never does.
-    pluginSync: (positionals) => positionals[0]?.trim() !== 'cloud',
+    // Its routes prepare plugins themselves: a named provider before its admission, hosted cloud
+    // after sign-in, and a catalog listing never.
+    pluginSync: false,
     ...(ownerFilesEnabled ? { ownerFiles: ['src/cli/commands/connection.ts'] as const } : {}),
     catalog: { group: 'local-cli' },
     recordsSessionAction: false,

@@ -72,6 +72,16 @@ export type DaemonStartupProgressProcess = Pick<
  * failed send (launcher gone) writes one stderr line: the callback form keeps it out of the
  * uncaughtException handler, which would otherwise end the daemon.
  */
+/**
+ * Whether a daemon was started on its own host rather than launched by a client. A launched child
+ * reports progress on the channel; a hosted attachment is bound to the booking its launcher made.
+ */
+export function isStandaloneDaemon(env: Readonly<Record<string, string | undefined>>): boolean {
+  return (
+    env[DAEMON_PROGRESS_CHANNEL_ENV] !== '1' && env.AGENT_DEVICE_HOSTED_ATTACHMENT === undefined
+  );
+}
+
 export function openDaemonStartupProgress(
   env: Readonly<Record<string, string | undefined>>,
   proc: DaemonStartupProgressProcess,

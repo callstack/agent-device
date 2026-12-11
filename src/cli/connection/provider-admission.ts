@@ -57,6 +57,7 @@ export async function admitConnectProfileProvider(
   host: HostEnvironment,
 ): Promise<void> {
   if (!requiresOwnProviderAdmission(provider)) return;
+  await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(host);
   await admitProviderForRoute(
     provider,
     providerRouteForConnection({ daemonBaseUrl, env: host.env }),

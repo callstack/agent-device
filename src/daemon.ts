@@ -1,7 +1,7 @@
 import { asAppError } from '@agent-device/kernel/errors';
 import { daemonStartupExitCode, reportDaemonClose, startDaemonRuntime } from '@agent-device/daemon';
 import {
-  DAEMON_PROGRESS_CHANNEL_ENV,
+  isStandaloneDaemon,
   openDaemonStartupProgress,
 } from '@agent-device/daemon-contracts/daemon-startup-phases';
 
@@ -17,7 +17,7 @@ async function runDaemon(): Promise<void> {
   startupProgress.report('modules-loaded');
   // A standalone daemon prepares its own host's plugins before its composition reads the store. A
   // launched or hosted-attachment child uses the committed selections its launcher prepared.
-  if (host.env[DAEMON_PROGRESS_CHANNEL_ENV] !== '1' && !host.env.AGENT_DEVICE_HOSTED_ATTACHMENT)
+  if (isStandaloneDaemon(host.env))
     await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(host);
   const runtime = await startDaemonRuntime({
     host,

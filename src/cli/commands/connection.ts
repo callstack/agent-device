@@ -1,3 +1,4 @@
+import { ROUTING_PROVIDER_IDENTITIES } from '@agent-device/plugins/contract';
 import {
   cloudConnectionUnavailable,
   CLOUD_CONNECTION_REASONS,
@@ -90,6 +91,10 @@ export const connectCommand: ClientCommandHandler = async (input) => {
   const host = { ...input.host, env };
   const params = { ...input, host };
   const stateDir = resolveDaemonPaths(flags.stateDir, host).baseDir;
+  // A named provider is admitted from its installed plugin; hosted cloud prepares after sign-in.
+  const named = positionals[0]?.trim();
+  if (named && !ROUTING_PROVIDER_IDENTITIES.includes(named))
+    await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(host);
   const provider = await readConnectProvider(positionals, host.env);
   assertConnectProviderUsage(provider, flags);
   const cloud = selectCloudSessionPath(provider, flags);

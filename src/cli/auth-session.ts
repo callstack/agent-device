@@ -7,7 +7,7 @@ import type { CliFlags } from '@agent-device/contracts/command';
 import { type EnvMap } from '@agent-device/kernel/source-value';
 import { parseCliSessionRecord, type CliSessionRecord } from './cli-session-format.ts';
 import { readDeviceAuthApproval, type DeviceAuthPollResponse } from './device-auth-approval.ts';
-import { writeStderrBestEffort } from './process-exit.ts';
+import { writeStderrBestEffort } from '@agent-device/host-kit/stderr';
 
 // The transport loads when a request is made, so a command that reads no cloud auth stays off it.
 const postCloudAuthJson: typeof import('./cloud-auth-request.ts').postCloudAuthJson = async (o) =>

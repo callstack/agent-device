@@ -27,7 +27,16 @@ vi.mock('../daemon-client-lifecycle.ts', async (importOriginal) => ({
   }),
 }));
 
+vi.mock('@agent-device/daemon-contracts/daemon-registration-owner', async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import('@agent-device/daemon-contracts/daemon-registration-owner')
+    >();
+  return { ...actual, createOwnedReplayStateDir: vi.fn(actual.createOwnedReplayStateDir) };
+});
+
 import { prepareInstalledPlugins } from '@agent-device/plugins/plugin-sync';
+import { createOwnedReplayStateDir } from '@agent-device/daemon-contracts/daemon-registration-owner';
 import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
 import { withEnsuredDaemon } from '../daemon-client-ensuring.ts';
 import * as ensureModule from '../daemon-client-ensure.ts';
@@ -115,7 +124,12 @@ test('a canceled private replay stops before its state dir or daemon exists', as
   await preparing;
   controller.abort();
 
-  await assert.rejects(sending);
+  await assert.rejects(
+    sending,
+    (error: unknown) =>
+      (error as { details?: { reason?: unknown } }).details?.reason === 'request_canceled',
+  );
+  assert.equal(vi.mocked(createOwnedReplayStateDir).mock.calls.length, 0);
   assert.deepEqual(order, []);
 });
 
