@@ -151,6 +151,60 @@ function interactiveFixtureNodes() {
   return attachRefs(nodes);
 }
 
+test('plain ArkUI captions label their own nodes and preserve identifiers and values', () => {
+  const { nodes } = collectArkUiNodes(
+    {
+      children: [
+        { attributes: { type: 'Text', id: 'counterValue', text: '计数：0' } },
+        { attributes: { type: 'Button', id: 'incrementButton', text: '加一', clickable: 'true' } },
+        { attributes: { type: 'Button', text: 'Next', description: 'Next chapter' } },
+        { attributes: { type: 'Text', originalText: '42' } },
+      ],
+    },
+    { ...UNBOUNDED, maxNodes: 10 },
+  );
+
+  assert.deepEqual(
+    nodes.slice(1).map(({ identifier, label, value }) => [identifier, label, value]),
+    [
+      ['counterValue', '计数：0', '计数：0'],
+      ['incrementButton', '加一', '加一'],
+      [undefined, 'Next chapter', 'Next'],
+      [undefined, '42', '42'],
+    ],
+  );
+});
+
+test('editable, secure and aggregated text do not become own-caption labels', () => {
+  const { nodes } = collectArkUiNodes(
+    {
+      children: [
+        {
+          attributes: { type: 'TextInput', text: 'typed' },
+          children: [{ attributes: { type: 'Text', text: 'typed' } }],
+        },
+        {
+          attributes: { type: 'Row', secure: true },
+          children: [{ attributes: { type: 'Button', text: 'masked' } }],
+        },
+        { attributes: { type: 'TextArea', text: 'typed' } },
+        { attributes: { type: 'Text', text: 'typed', editable: 'true' } },
+        { attributes: { type: 'Text', text: 'masked', password: true } },
+        { attributes: { type: 'Button', text: 'masked', secure: 'true' } },
+        { attributes: { type: 'Text', text: '', originalText: 'hidden' } },
+        {
+          attributes: { type: 'Button', text: 'typed' },
+          children: [{ attributes: { type: 'TextInput', text: 'typed' } }],
+        },
+      ],
+    },
+    { ...UNBOUNDED, maxNodes: 20 },
+  );
+
+  assert.equal(nodes.length, 12);
+  assert.ok(nodes.every((node) => node.label === undefined));
+});
+
 test('collectArkUiNodes labels a control with the words its row renders', () => {
   const toggle = interactiveFixtureNodes().find(
     (node) => node.identifier === 'entry_toggle_usb_debug',
@@ -160,6 +214,20 @@ test('collectArkUiNodes labels a control with the words its row renders', () => 
   // row. The aggregated screen-reader string ("USB debugging, USB debugging summary.") is not used.
   assert.equal(toggle?.label, 'USB debugging');
   assert.equal(toggle?.identifier, 'entry_toggle_usb_debug');
+});
+
+test('collectArkUiNodes keeps a borrowed row label unique in the full snapshot', () => {
+  const { nodes } = collectArkUiNodes(harmonyDeveloperOptionsLayout(), {
+    ...UNBOUNDED,
+    maxNodes: 5_000,
+  });
+
+  const title = 'USB debugging';
+  assert.ok(nodes.some((node) => node.type === 'Text' && node.value === title));
+  assert.deepEqual(
+    nodes.filter((node) => node.label === title).map((node) => node.identifier),
+    ['entry_toggle_usb_debug'],
+  );
 });
 
 test('collectArkUiNodes labels an icon-only control with the title beside it', () => {
@@ -242,14 +310,13 @@ test('collectArkUiNodes gives a lone control on a full-screen page no borrowed l
   assert.equal(fab?.label, undefined);
   assert.equal(fab?.hittable, true);
 
-  // The headline names itself through `value`, and nothing on the page borrows it as a `label`, so a
-  // selector for those words still matches one node.
+  // Only the headline receives its own caption as a label.
   const headline = nodes.find((node) => node.value === 'Account & security');
   assert.notEqual(headline, undefined);
-  assert.equal(headline?.label, undefined);
+  assert.equal(headline?.label, 'Account & security');
   assert.deepEqual(
     nodes.filter((node) => node.label === 'Account & security').map((node) => node.type),
-    [],
+    ['Text'],
   );
 });
 
