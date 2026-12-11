@@ -1,6 +1,8 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { runCliCapture } from './cli-capture.ts';
-import { cloudEnv, connectArgs, hostedDevice } from './cli-cloud-session.fixtures.ts';
+import { removeRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
+import { removeCloudConnection } from '../cli/connection/cloud-connection-record.ts';
+import { cloudEnv, connectArgs, hostedDevice, locationOf } from './cli-cloud-session.fixtures.ts';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -28,7 +30,9 @@ test('connect cloud checks readiness after sign-in, then books a ready account',
   const connected = await runCliCapture(connectArgs, { env: cloudEnv() });
 
   expect(connected.code, connected.stdout).toBeNull();
-  expect(calls[0]).toBe('GET /v1/sessions/readiness?platform=ios');
+  expect(calls[0]).toBe(
+    'GET /v1/sessions/readiness?platform=ios&accepts=%5B%22agent-device-daemon%22%5D',
+  );
   expect(calls).toContain('POST /v1/sessions');
 });
 
@@ -67,7 +71,9 @@ test('connect cloud --json fails once with every blocker and books nothing', asy
       topUpUrl: 'https://cloud.example/app/billing#top-up',
     },
   });
-  expect(calls).toEqual(['GET /v1/sessions/readiness?platform=ios']);
+  expect(calls).toEqual([
+    'GET /v1/sessions/readiness?platform=ios&accepts=%5B%22agent-device-daemon%22%5D',
+  ]);
 });
 
 test('connect cloud books through create when the cloud has no readiness check', async () => {
@@ -109,7 +115,9 @@ test('a forced replacement checks readiness before it ends the connection it rep
   const refused = await runCliCapture([...connectArgs, '--force'], { env });
 
   expect(JSON.parse(refused.stdout).error.code).toBe('ACCOUNT_ACTION_REQUIRED');
-  expect(calls).toEqual(['GET /v1/sessions/readiness?platform=ios']);
+  expect(calls).toEqual([
+    'GET /v1/sessions/readiness?platform=ios&accepts=%5B%22agent-device-daemon%22%5D',
+  ]);
 });
 
 test('a forced target switch is refused before the account readiness check', async () => {
@@ -155,4 +163,81 @@ test('the reported ready time includes the account readiness check before the bo
   } finally {
     vi.restoreAllMocks();
   }
+});
+
+test('the readiness check sends the same accepts list as the create request', async () => {
+  const bodies: unknown[] = [];
+  const readinessUrls: URL[] = [];
+  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+    if (init.method === 'GET' && url.pathname === '/v1/sessions/readiness') {
+      readinessUrls.push(url);
+      return Response.json({ ready: true, blockers: [] });
+    }
+    if (init.method === 'POST' && url.pathname.endsWith('/readiness')) {
+      return new Response(null, { status: 204 });
+    }
+    if (init.method === 'POST') {
+      bodies.push(JSON.parse(String(init.body)));
+      return Response.json(hostedDevice, { status: 201 });
+    }
+    if (init.method === 'GET') return Response.json({ id: hostedDevice.id, state: 'running' });
+    return new Response(null, { status: 204 });
+  });
+
+  const connected = await runCliCapture(connectArgs, { env: cloudEnv() });
+
+  expect(connected.code, connected.stdout).toBeNull();
+  const [created] = bodies as Array<{ accepts: unknown; platform: string }>;
+  expect(readinessUrls).toHaveLength(1);
+  expect(JSON.parse(readinessUrls[0]!.searchParams.get('accepts')!)).toEqual(created!.accepts);
+  expect(readinessUrls[0]!.searchParams.get('platform')).toBe(created!.platform);
+});
+
+test('a forced replacement at the session limit releases the old session, then books', async () => {
+  const env = cloudEnv();
+  stubBroker(Response.json({ ready: true, blockers: [] }));
+  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  const calls = stubBroker(
+    Response.json({ ready: false, blockers: [{ error: 'concurrency_limit' }] }),
+  );
+
+  const replaced = await runCliCapture([...connectArgs, '--force'], { env });
+
+  expect(replaced.code, replaced.stdout).toBeNull();
+  const methods = calls.map((call) => call.split('?')[0]);
+  const released = methods.indexOf(`DELETE /v1/sessions/${hostedDevice.id}`);
+  const booked = methods.indexOf('POST /v1/sessions');
+  expect(methods[0]).toBe('GET /v1/sessions/readiness');
+  expect(released).toBeGreaterThan(0);
+  expect(booked).toBeGreaterThan(released);
+});
+
+test('a replaced connection that disappears between the passes needs a new readiness check', async () => {
+  const env = cloudEnv();
+  stubBroker(Response.json({ ready: true, blockers: [] }));
+  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  let checks = 0;
+  const calls: string[] = [];
+  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+    calls.push(`${init.method} ${url.pathname}`);
+    if (init.method === 'GET' && url.pathname === '/v1/sessions/readiness') {
+      checks += 1;
+      // Another process disconnects the replaced session, and a competing session takes its slot.
+      if (checks === 1) {
+        removeCloudConnection(locationOf(env));
+        removeRemoteConnectionState(locationOf(env));
+      }
+      return Response.json({ ready: false, blockers: [{ error: 'concurrency_limit' }] });
+    }
+    return new Response(null, { status: 204 });
+  });
+
+  const refused = await runCliCapture([...connectArgs, '--force'], { env });
+
+  expect(JSON.parse(refused.stdout).error).toMatchObject({
+    code: 'ACCOUNT_ACTION_REQUIRED',
+    details: { reason: 'concurrency_limit', blockers: ['concurrency_limit'] },
+  });
+  expect(checks).toBe(2);
+  expect(calls).not.toContain('POST /v1/sessions');
 });

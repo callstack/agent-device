@@ -24,7 +24,7 @@ import {
 } from '../connection/cloud-session-api.ts';
 import { cloudReceiptDevice, type CloudReceiptDevice } from '../connection/cloud-session-labels.ts';
 import { reattachCloudSession } from '../connection/cloud-session-reattach.ts';
-import { waitForCloudReadiness } from '../connection/cloud-readiness.ts';
+import { READINESS_MAX_WAIT_MS, waitForCloudReadiness } from '../connection/cloud-readiness.ts';
 import {
   bindOwnedCloudAttachment,
   readSavedCloudAttachment,
@@ -34,7 +34,6 @@ import {
 } from '../connection/cloud-attachment.ts';
 import {
   inspectHostedAttachment,
-  installedHostedPlugins,
   stopHostedPluginDaemon,
 } from '../connection/cloud-plugin-attachment.ts';
 import {
@@ -88,6 +87,7 @@ import {
 } from '../connection/connect-timings.ts';
 import { resolveCloudSessionProfile } from '../connection/connect-provider-adapters.ts';
 import { inferVendorPlatform } from '../connection/cloud-catalog.ts';
+import { prepareCloudSessionRequest } from '../connection/cloud-session-request.ts';
 import {
   removeGeneratedRemoteConfigIfUnused,
   requireConnectionTarget,
@@ -194,8 +194,16 @@ type SignedInOptions = {
   vendor?: string;
 };
 
-/** The locked step's answer when it would book before the account readiness check ran. */
-const NEEDS_READINESS = Symbol('needs readiness');
+/**
+ * Before the readiness check: the request the check and the booking share, and the generation the
+ * booking replaces, whose session the check ignores. A changed generation needs a new check.
+ */
+type NeedsReadiness = {
+  readonly request: CloudSessionRequest;
+  readonly replaces: boolean;
+  readonly replaced?: string;
+};
+const MAX_READINESS_ROUNDS = 3;
 
 /**
  * One Ctrl-C signal from here to the booking. A new booking first checks the account outside the
@@ -220,18 +228,28 @@ async function connectSignedIn(
     if (options.vendor) {
       flags.platform = await inferVendorPlatform(access, options.vendor, budget);
     }
-    let connected = await lockedConnect(params, location, options, budget, false);
-    if (connected === NEEDS_READINESS) {
+    let connected = await lockedConnect(params, location, options, budget);
+    // One account wait for the whole connect: a recheck after a changed replacement gets the rest.
+    let accountWaitEndsAt: number | undefined;
+    for (let round = 0; typeof connected === 'object'; round += 1) {
+      // The replaced connection keeps changing between the passes, so no answer holds.
+      if (round === MAX_READINESS_ROUNDS) {
+        throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+      }
+      const prepared = connected;
       // The account check and any wait pause the budget; the booking resumes with what is left.
       const remainingMs = budget.remainingMs();
       budget.dispose();
-      await waitForCloudReadiness(
-        access,
-        { platform: flags.platform, vendor: flags.vendor?.trim() },
-        { env: host.env, json: Boolean(flags.json), cancel: interrupt.signal },
-      );
+      accountWaitEndsAt ??= performance.now() + READINESS_MAX_WAIT_MS;
+      await waitForCloudReadiness(access, prepared.request, {
+        env: host.env,
+        json: Boolean(flags.json),
+        cancel: interrupt.signal,
+        replaces: prepared.replaces,
+        endsAt: accountWaitEndsAt,
+      });
       budget = startBudget(remainingMs);
-      connected = await lockedConnect(params, location, options, budget, true);
+      connected = await lockedConnect(params, location, options, budget, prepared);
     }
     // After the result and outside the lock, within a short cap; a late report stays saved.
     const committed = readCloudConnectionQuietly(location);
@@ -254,11 +272,15 @@ async function bookHostedConnection(
   connection: CloudConnection & { record: CloudConnectionRecord | null },
   options: SignedInOptions,
   booking: { request: CloudSessionRequest; budget: ConnectBudget },
-  readinessChecked: boolean,
-): Promise<boolean | typeof NEEDS_READINESS> {
+  prepared: NeedsReadiness | undefined,
+): Promise<boolean | NeedsReadiness> {
+  const replaced = connection.record?.generation ?? connection.state?.cloudSession?.generation;
   const replaces = Boolean(connection.record || connection.state?.cloudSession);
   if (replaces) refuseForcedTargetSwitch(params.flags, connection.state);
-  if (!readinessChecked) return NEEDS_READINESS;
+  // A readiness answer holds only for the generation it ignored the session of.
+  if (!prepared || prepared.replaces !== replaces || prepared.replaced !== replaced) {
+    return { request: booking.request, replaces, ...(replaced === undefined ? {} : { replaced }) };
+  }
   // A forced hosted replacement ends the previous allocation before it creates the next one.
   if (replaces) {
     warnLeaseReleaseFailure(
@@ -271,14 +293,17 @@ async function bookHostedConnection(
   return await connectCloudProfile(params, connection.location, { ...booking, ...options });
 }
 
-/** Under the lock: refuses conflicts, cleans up, revalidates, or books once readiness was checked. */
+/**
+ * Under the lock: refuses conflicts, cleans up, revalidates, or books. The checks run again on each
+ * pass; `prepared` is the request the readiness check used, which the booking then sends.
+ */
 async function lockedConnect(
   params: ConnectionCommandParams,
   location: ConnectionLocation,
   options: SignedInOptions,
   budget: ConnectBudget,
-  readinessChecked: boolean,
-): Promise<boolean | typeof NEEDS_READINESS> {
+  prepared?: NeedsReadiness,
+): Promise<boolean | NeedsReadiness> {
   const { flags, host } = params;
   const { access, timings } = options;
   const endLockWait = timings.begin('lock');
@@ -301,13 +326,7 @@ async function lockedConnect(
       await cleanUncommittedGeneration(params, location, access, timings);
       const previous = readRemoteConnectionState(location);
       const record = readCloudConnection(location);
-      // The service offers only what this client can drive: the remote daemon and the installed
-      // plugins that support hosted attachments.
-      const plugins = await timings.measure('plugins', () => installedHostedPlugins(host.env));
-      const request = readCloudSessionRequest(flags, [
-        'agent-device-daemon',
-        ...plugins.map((plugin) => ({ kind: 'plugin' as const, plugin })),
-      ]);
+      const request = prepared?.request ?? (await prepareCloudSessionRequest(flags, host, timings));
       const connection = { location, record, state: previous, host };
       if (record && !flags.force) {
         if (!isSameCommittedIntent(record, previous, request, access)) {
@@ -317,13 +336,7 @@ async function lockedConnect(
         }
         return await revalidateHostedConnection(params, connection, budget, options);
       }
-      return await bookHostedConnection(
-        params,
-        connection,
-        options,
-        { request, budget },
-        readinessChecked,
-      );
+      return await bookHostedConnection(params, connection, options, { request, budget }, prepared);
     },
     () => refuseContendedConnection(location, 'connect'),
     {

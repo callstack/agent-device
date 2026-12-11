@@ -1,6 +1,7 @@
 // The read-only readiness check `connect cloud` runs before a new booking. It names every account
 // blocker at once, so a new account fixes them in one pass instead of one per run. A cloud without
-// the check, or one that cannot answer the first one, leaves the decision to session create.
+// the check, or one that cannot answer the first one, leaves the decision to session create. The
+// check sends the platform and the `accepts` list that create will send, so both agree.
 
 import { AppError } from '@agent-device/kernel/errors';
 import type { EnvMap } from '@agent-device/kernel/source-value';
@@ -10,12 +11,21 @@ import { styleTerminalLine, supportsColor } from '@agent-device/command-output';
 import { detectAuthMode } from '../auth-session.ts';
 import {
   asCloudRecord,
+  canonicalCloudTimestamp,
   containsCloudCredential,
   fetchCloudApi,
   readBoundedCloudJson,
 } from '../cloud-response.ts';
 import { writeStderr, writeStderrRaw } from '../process-exit.ts';
-import { accountNextStep, readBalanceRefusal, type AccountStep } from './cloud-account-blockers.ts';
+import {
+  ACCOUNT_LIMIT_ACTION,
+  CONCURRENCY_LIMIT_MESSAGE,
+  LIMIT_REFUSAL_MESSAGES,
+  accountNextStep,
+  readBalanceRefusal,
+  readMicroUsd,
+  type AccountStep,
+} from './cloud-account-blockers.ts';
 import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
 import { CLOUD_SETUP_REASONS, readSetupUrl } from './cloud-setup-required.ts';
 import { HOSTED_READINESS_REASONS } from './hosted-readiness.ts';
@@ -25,14 +35,21 @@ const READINESS_REQUEST_TIMEOUT_MS = 10_000;
 const MAX_READINESS_RESPONSE_BYTES = 64 * 1024;
 const MAX_RETRY_AFTER_SECONDS = 86_400;
 const POLL_INTERVAL_MS = 5_000;
-const MAX_WAIT_MS = 30 * 60_000;
+/** The longest a terminal waits for the account, across every check of one connect. */
+export const READINESS_MAX_WAIT_MS = 30 * 60_000;
 const REASON_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const UNKNOWN_REASON = CLOUD_SESSION_API_REASONS.unknownBlocker.reason;
+// The largest encoded `accepts` query parameter the readiness check takes.
+const MAX_ACCEPTS_QUERY_BYTES = 8 * 1024;
+const NO_VENDOR_MATCHES = 'no_vendor_matches';
+const LIMIT_STEP: AccountStep = { action: ACCOUNT_LIMIT_ACTION, label: 'Limit' };
 
 type ReadinessBlocker = {
   reason: string;
   /** False for a reason this client does not know, which it still reports. */
   known: boolean;
+  /** A cap or budget that waiting does not lift: connect refuses at once with every blocker. */
+  refuses?: boolean;
   sentence: string;
   step: AccountStep;
   details: Record<string, unknown>;
@@ -42,6 +59,8 @@ type ReadinessBlocker = {
 type Readiness =
   | { kind: 'ready' }
   | { kind: 'blocked'; blockers: ReadinessBlocker[] }
+  // No vendor matches the request, so create reports it with the requested capabilities.
+  | { kind: 'no-match' }
   | { kind: 'unknown' };
 
 type ReadinessAccess = {
@@ -49,7 +68,11 @@ type ReadinessAccess = {
   accessToken: string;
   credentials?: Iterable<string>;
 };
-type ReadinessQuery = { platform?: string; vendor?: string };
+type ReadinessQuery = {
+  platform?: string;
+  vendor?: string;
+  accepts?: readonly unknown[];
+};
 
 const UNKNOWN: Readiness = { kind: 'unknown' };
 
@@ -63,10 +86,9 @@ async function readCloudReadiness(
   access: ReadinessAccess,
   query: ReadinessQuery,
   signal: AbortSignal,
+  replaces = false,
 ): Promise<Readiness> {
-  const url = new URL(READINESS_PATH, access.cloudBaseUrl);
-  if (query.platform) url.searchParams.set('platform', query.platform);
-  if (query.vendor) url.searchParams.set('vendor', query.vendor);
+  const url = readinessUrl(access.cloudBaseUrl, query);
   let response: Response;
   try {
     response = await fetchCloudApi(url, {
@@ -88,11 +110,55 @@ async function readCloudReadiness(
   if (body?.ready === true) return { kind: 'ready' };
   if (body?.ready !== false || !Array.isArray(body.blockers)) return UNKNOWN;
   const credentials = [access.accessToken, ...(access.credentials ?? [])];
+  const reply = { noMatch: false, lifted: false };
   const blockers = body.blockers.flatMap((item) => {
-    const blocker = readBlocker(asCloudRecord(item), url.origin, credentials);
+    const fields = asCloudRecord(item);
+    if (fields?.error === NO_VENDOR_MATCHES) {
+      reply.noMatch = true;
+      return [];
+    }
+    // Readiness counts the session a forced replacement ends, which the booking frees, so create
+    // decides on the session limit once the old session is released.
+    if (replaces && fields?.error === CLOUD_SESSION_API_REASONS.concurrencyLimit.reason) {
+      reply.lifted = true;
+      return [];
+    }
+    const blocker = readBlocker(fields, url.origin, credentials);
     return blocker ? [blocker] : [];
   });
-  return blockers.length > 0 ? { kind: 'blocked', blockers } : UNKNOWN;
+  return classifyBlockers(blockers, reply);
+}
+
+/**
+ * Account refusals come first. A vendor mismatch goes to create, which reports it with the requested
+ * capabilities, only when no account blocker is known; a reply blocked only by what the booking
+ * lifts counts as ready.
+ */
+function classifyBlockers(
+  blockers: ReadinessBlocker[],
+  reply: { noMatch: boolean; lifted: boolean },
+): Readiness {
+  if (blockers.some((blocker) => blocker.known)) return { kind: 'blocked', blockers };
+  if (reply.noMatch) return { kind: 'no-match' };
+  if (blockers.length > 0) return { kind: 'blocked', blockers };
+  return reply.lifted ? { kind: 'ready' } : UNKNOWN;
+}
+
+/**
+ * The check's URL. An `accepts` list too large for the query is left out: the check then answers for
+ * any transport, and create still decides with the full list.
+ */
+function readinessUrl(cloudBaseUrl: string, query: ReadinessQuery): URL {
+  const url = new URL(READINESS_PATH, cloudBaseUrl);
+  if (query.platform) url.searchParams.set('platform', query.platform);
+  if (query.vendor) url.searchParams.set('vendor', query.vendor);
+  if (query.accepts) {
+    const accepts = new URLSearchParams({ accepts: JSON.stringify(query.accepts) }).toString();
+    if (accepts.length <= MAX_ACCEPTS_QUERY_BYTES) {
+      url.search = url.search ? `${url.search}&${accepts}` : `?${accepts}`;
+    }
+  }
+  return url;
 }
 
 /**
@@ -106,6 +172,19 @@ function readBlocker(
 ): ReadinessBlocker | undefined {
   if (!item) return undefined;
   const fields = containsCloudCredential(item, credentials) ? { error: item.error } : item;
+  const blocker = knownBlocker(fields, origin, credentials);
+  // A reason that is itself a credential keeps its behavior and is reported as unknown.
+  if (blocker && containsCloudCredential(String(fields.error), credentials)) {
+    return { ...blocker, reason: UNKNOWN_REASON };
+  }
+  return blocker ?? unknownBlocker(fields.error, credentials);
+}
+
+function knownBlocker(
+  fields: Record<string, unknown>,
+  origin: string,
+  credentials: string[],
+): ReadinessBlocker | undefined {
   switch (fields.error) {
     case CLOUD_SESSION_API_REASONS.accountThrottled.reason:
       return throttledBlocker(fields);
@@ -113,8 +192,16 @@ function readBlocker(
       return setupBlocker(fields, origin);
     case CLOUD_SESSION_API_REASONS.insufficientBalance.reason:
       return balanceBlocker(fields, origin);
+    case CLOUD_SESSION_API_REASONS.concurrencyLimit.reason:
+      return concurrencyBlocker();
+    case CLOUD_SESSION_API_REASONS.accountCapExceeded.reason:
+      return limitBlocker(CLOUD_SESSION_API_REASONS.accountCapExceeded.reason);
+    case CLOUD_SESSION_API_REASONS.keyBudgetExceeded.reason:
+      return limitBlocker(CLOUD_SESSION_API_REASONS.keyBudgetExceeded.reason);
+    case CLOUD_SESSION_API_REASONS.sponsoredBudgetExceeded.reason:
+      return sponsoredBudgetBlocker(fields, credentials);
     default:
-      return unknownBlocker(fields.error, credentials);
+      return undefined;
   }
 }
 
@@ -182,6 +269,62 @@ function balanceBlocker(fields: Record<string, unknown>, origin: string): Readin
   };
 }
 
+/** A full set of sessions lifts once one ends, so connect waits for it. */
+function concurrencyBlocker(): ReadinessBlocker {
+  return {
+    reason: CLOUD_SESSION_API_REASONS.concurrencyLimit.reason,
+    known: true,
+    sentence: CONCURRENCY_LIMIT_MESSAGE,
+    step: { action: 'disconnect a cloud session or wait for one to end', label: 'Sessions' },
+    details: {},
+  };
+}
+
+/** A spending cap or budget does not lift while connect waits, so connect refuses at once. */
+function limitBlocker(reason: keyof typeof LIMIT_REFUSAL_MESSAGES): ReadinessBlocker {
+  return {
+    reason,
+    known: true,
+    refuses: true,
+    sentence: LIMIT_REFUSAL_MESSAGES[reason],
+    step: LIMIT_STEP,
+    details: {},
+  };
+}
+
+/**
+ * A sponsored budget resets monthly at `resetsAt` and only support can raise it, so the step names
+ * the team owner and the reset. With budget left and no reset date, a shorter session can fit.
+ */
+function sponsoredBudgetBlocker(
+  fields: Record<string, unknown>,
+  credentials: string[],
+): ReadinessBlocker {
+  const reason = CLOUD_SESSION_API_REASONS.sponsoredBudgetExceeded.reason;
+  const canonical = canonicalCloudTimestamp(fields.resetsAt);
+  const shown = canonical && `${canonical.slice(0, 10)} ${canonical.slice(11, 16)} UTC`;
+  // A reset date whose normalized or shown form is a credential is withheld; the step stays.
+  const resetsAt =
+    canonical && !containsCloudCredential([canonical, shown], credentials) ? canonical : undefined;
+  const remaining = readMicroUsd(fields.remainingUsdMicros);
+  const alternative = resetsAt
+    ? `, or wait until it resets on ${shown}`
+    : remaining && BigInt(remaining) > 0n
+      ? ', or request a shorter session'
+      : '';
+  return {
+    reason,
+    known: true,
+    refuses: true,
+    sentence: LIMIT_REFUSAL_MESSAGES[reason],
+    step: {
+      action: `ask your team owner to contact support to raise the sponsored budget${alternative}`,
+      label: 'Budget',
+    },
+    details: resetsAt ? { resetsAt } : {},
+  };
+}
+
 function unknownBlocker(error: unknown, credentials: string[]): ReadinessBlocker {
   const reason =
     typeof error === 'string' &&
@@ -245,7 +388,14 @@ export type ReadinessIo = {
   sleep(ms: number, signal: AbortSignal): Promise<void>;
 };
 
-type WaitLimits = { intervalMs?: number; maxWaitMs?: number };
+type WaitLimits = {
+  intervalMs?: number;
+  maxWaitMs?: number;
+  /** The booking replaces a connection, whose session slot it frees (see `readCloudReadiness`). */
+  replaces?: boolean;
+  /** The `performance.now()` time the wait ends, shared by every recheck of one connect. */
+  endsAt?: number;
+};
 
 /**
  * Returns once the account can start a session, or when the first check cannot tell, so create
@@ -260,17 +410,61 @@ export async function awaitCloudReadiness(
   cancel: AbortSignal,
   limits: WaitLimits = {},
 ): Promise<void> {
-  let first: Readiness;
-  try {
-    first = await readCloudReadiness(access, query, cancel);
-  } catch (error) {
-    if (cancel.aborted) throw cancelledWait([]);
-    throw error;
-  }
+  const first = await readFirstCheck(access, query, cancel, limits);
   // A first reply with no blocker this client knows is left to create, which explains it.
   if (first.kind !== 'blocked' || !first.blockers.some((blocker) => blocker.known)) return;
-  if (!io.interactive) throw accountBlockersError(first.blockers);
+  if (!io.interactive || refuses(first.blockers)) throw accountBlockersError(first.blockers);
   await waitUntilReady({ access, query, io, cancel, limits }, first.blockers);
+}
+
+/**
+ * The first check of a wait. With a shared deadline, a check that starts or answers after it never
+ * reaches create: it ends with the reply's blockers, or with a typed timeout when none are known.
+ */
+async function readFirstCheck(
+  access: ReadinessAccess,
+  query: ReadinessQuery,
+  cancel: AbortSignal,
+  limits: WaitLimits,
+): Promise<Readiness> {
+  const { endsAt } = limits;
+  const expired = () => endsAt !== undefined && performance.now() >= endsAt;
+  if (expired()) throw readinessTimeout();
+  const deadline =
+    endsAt === undefined
+      ? undefined
+      : AbortSignal.timeout(Math.max(1, Math.ceil(endsAt - performance.now())));
+  let first: Readiness;
+  try {
+    first = await readCloudReadiness(
+      access,
+      query,
+      deadline ? AbortSignal.any([cancel, deadline]) : cancel,
+      limits.replaces,
+    );
+  } catch (error) {
+    if (cancel.aborted) throw cancelledWait([]);
+    if (deadline?.aborted) throw readinessTimeout();
+    throw error;
+  }
+  if (!expired()) return first;
+  if (first.kind === 'blocked' && first.blockers.some((blocker) => blocker.known)) {
+    throw accountBlockersError(first.blockers);
+  }
+  throw readinessTimeout();
+}
+
+/** The shared account wait ended before a check could answer for the account. */
+function readinessTimeout(): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    'The account was not ready before the wait ended, so nothing was booked.',
+    {
+      reason: HOSTED_READINESS_REASONS.timeout.reason,
+      stage: 'readiness',
+      hint: 'Run connect again once the account is ready.',
+    },
+  );
 }
 
 type Wait = {
@@ -288,9 +482,12 @@ type Wait = {
 async function waitUntilReady(wait: Wait, firstBlockers: ReadinessBlocker[]): Promise<void> {
   const state = { blockers: firstBlockers };
   const deadline = new AbortController();
-  const maxWaitMs = wait.limits.maxWaitMs ?? MAX_WAIT_MS;
-  // The absolute deadline decides; the timer only aborts a step that is still in flight.
-  const endsAt = performance.now() + maxWaitMs;
+  // The absolute deadline decides; the timer only aborts a step that is still in flight. A recheck
+  // gets only the time an earlier wait of the same connect left.
+  const endsAt =
+    wait.limits.endsAt ?? performance.now() + (wait.limits.maxWaitMs ?? READINESS_MAX_WAIT_MS);
+  const maxWaitMs = Math.max(0, endsAt - performance.now());
+  if (maxWaitMs === 0) throw accountBlockersError(state.blockers);
   const timer = setTimeout(() => deadline.abort(), maxWaitMs);
   timer.unref?.();
   const signal = AbortSignal.any([wait.cancel, deadline.signal]);
@@ -304,10 +501,11 @@ async function waitUntilReady(wait: Wait, firstBlockers: ReadinessBlocker[]): Pr
     );
     await offerToOpenLinks(state.blockers, wait.io, signal, assertOpen);
     wait.io.write(
-      `Waiting for the account to be ready. Checking every ${Math.round((wait.limits.intervalMs ?? POLL_INTERVAL_MS) / 1000)} seconds for up to ${Math.round(maxWaitMs / 60_000)} minutes. Press Ctrl-C to stop.\n`,
+      `Waiting for the account to be ready. Checking every ${Math.round((wait.limits.intervalMs ?? POLL_INTERVAL_MS) / 1000)} seconds for up to ${minutes(maxWaitMs)}. Press Ctrl-C to stop.\n`,
     );
-    await pollUntilReady(wait, state, signal, assertOpen);
-    wait.io.write('The account is ready. Starting the session.\n');
+    if ((await pollUntilReady(wait, state, signal, assertOpen)) === 'ready') {
+      wait.io.write('The account is ready. Starting the session.\n');
+    }
   } catch (error) {
     if (wait.cancel.aborted) throw cancelledWait(state.blockers);
     if (deadline.signal.aborted) throw accountBlockersError(state.blockers);
@@ -322,21 +520,27 @@ async function pollUntilReady(
   state: { blockers: ReadinessBlocker[] },
   signal: AbortSignal,
   assertOpen: () => void,
-): Promise<void> {
+): Promise<'ready' | 'create'> {
   for (;;) {
     assertOpen();
     await wait.io.sleep(nextCheckInMs(state.blockers, wait.limits), signal);
     assertOpen();
-    const next = await readCloudReadiness(wait.access, wait.query, signal);
+    const next = await readCloudReadiness(wait.access, wait.query, signal, wait.limits.replaces);
     // A reply that finished after the deadline, even a ready one, does not count.
     assertOpen();
-    if (next.kind === 'ready') return;
+    if (next.kind === 'ready') return 'ready';
+    if (next.kind === 'no-match') return 'create';
     if (next.kind !== 'blocked') continue;
+    if (refuses(next.blockers)) throw accountBlockersError(next.blockers);
     if (blockerKey(next.blockers) !== blockerKey(state.blockers)) {
       wait.io.write(describeBlockers('Still needed:', next.blockers));
     }
     state.blockers = next.blockers;
   }
+}
+
+function refuses(blockers: ReadinessBlocker[]): boolean {
+  return blockers.some((blocker) => blocker.refuses);
 }
 
 /** The account limit's own delay when it names one, otherwise the poll interval. */
@@ -375,6 +579,11 @@ async function offerToOpenLinks(
   }
 }
 
+function minutes(ms: number): string {
+  const count = Math.max(1, Math.round(ms / 60_000));
+  return `${count} ${count === 1 ? 'minute' : 'minutes'}`;
+}
+
 function blockerKey(blockers: ReadinessBlocker[]): string {
   return JSON.stringify(blockers.map(({ reason, step }) => [reason, step.action, step.url]));
 }
@@ -386,7 +595,7 @@ function blockerKey(blockers: ReadinessBlocker[]): string {
 export async function waitForCloudReadiness(
   access: ReadinessAccess,
   query: ReadinessQuery,
-  options: { env: EnvMap; json: boolean; cancel: AbortSignal },
+  options: { env: EnvMap; json: boolean; cancel: AbortSignal; replaces: boolean; endsAt: number },
 ): Promise<void> {
   const mode = detectAuthMode(options.env);
   // NO_COLOR keeps links and styling off even when FORCE_COLOR is set.
@@ -408,6 +617,7 @@ export async function waitForCloudReadiness(
       sleep: (ms, signal) => delay(ms, undefined, { signal }),
     },
     options.cancel,
+    { replaces: options.replaces, endsAt: options.endsAt },
   );
 }
 
