@@ -118,6 +118,8 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `budget_cap_unsupported` | The cloud API has no route that can enforce a spend cap. |
 | `budget_exceeded` | The requested spend cap cannot cover the cost to start the session. |
 | `insufficient_balance` | The account balance cannot cover the cost to start the session. |
+| `account_throttled` | The cloud service limits the account for a while, so it cannot start a session until the limit lifts. |
+| `unknown_blocker` | The cloud reported an account blocker this client does not know; details.blockers names it. |
 | `rate_limited` | The cloud service rate limited session starts for longer than the connect budget allows. |
 | `cloud_transport_unsupported` | The cloud session uses an attachment transport this CLI cannot drive. |
 | `cloud_session_invalid` | The cloud API returned an invalid session response. |
@@ -741,6 +743,8 @@ These reasons can come from more than one command.
 | `budget_cap_unsupported` | The cloud API has no route that can enforce a spend cap. |
 | `budget_exceeded` | The requested spend cap cannot cover the cost to start the session. |
 | `insufficient_balance` | The account balance cannot cover the cost to start the session. |
+| `account_throttled` | The cloud service limits the account for a while, so it cannot start a session until the limit lifts. |
+| `unknown_blocker` | The cloud reported an account blocker this client does not know; details.blockers names it. |
 | `rate_limited` | The cloud service rate limited session starts for longer than the connect budget allows. |
 | `cloud_transport_unsupported` | The cloud session uses an attachment transport this CLI cannot drive. |
 | `cloud_session_invalid` | The cloud API returned an invalid session response. |
