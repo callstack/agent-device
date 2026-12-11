@@ -1,4 +1,4 @@
-import { writeStderrBestEffort } from '../process-exit.ts';
+import { writeStderrBestEffort } from '@agent-device/host-kit/stderr';
 import type { ConnectBudget } from './hosted-readiness.ts';
 
 const PROGRESS_INTERVAL_MS = 5_000;

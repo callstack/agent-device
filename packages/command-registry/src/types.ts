@@ -244,10 +244,10 @@ type CommandDescriptorBase = {
   /**
    * `false` keeps the committed plugin selection: the command never moves installed first-party
    * plugins to this core's release. Plugin management, auth and teardown declare it so they work
-   * offline and on any plugin set. A function decides from the request's positionals. Absent means
-   * the command may load plugins, so its route syncs them first.
+   * offline and on any plugin set; `connect` declares it because its routes prepare plugins
+   * themselves. Absent means the command may load plugins, so its route syncs them first.
    */
-  pluginSync?: false | ((positionals: readonly string[]) => boolean);
+  pluginSync?: false;
   catalog: CommandCatalogFacet;
   /** Required iff `catalog.group === 'public'`; see {@link CommandFrameworkTier}. */
   frameworkTier?: CommandFrameworkTier;

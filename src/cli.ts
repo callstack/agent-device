@@ -143,7 +143,7 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
       updateDiagnosticsScope({ command });
       // Before provider admission, router installation, booking or any daemon launch.
       const { commandSyncsPlugins } = await import('@agent-device/command-registry/registry');
-      if (commandSyncsPlugins(command, positionals))
+      if (commandSyncsPlugins(command))
         await (
           await import('@agent-device/plugins/plugin-sync')
         ).prepareInstalledPlugins(host, version);

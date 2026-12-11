@@ -75,7 +75,7 @@ export function withEnsuredDaemon(
     // plugins prepares them, whatever an earlier request of this transport did. `ensure` checks
     // cancellation again before it starts a daemon.
     const { commandSyncsPlugins } = await import('@agent-device/command-registry/registry');
-    if (commandSyncsPlugins(req.command, req.positionals))
+    if (commandSyncsPlugins(req.command))
       await admissionGuard.guard(
         async () =>
           await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(host),

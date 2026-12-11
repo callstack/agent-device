@@ -757,10 +757,9 @@ export function commandMeetsLeaseAdmission(command: string): boolean {
  * Whether a request for this command moves installed first-party plugins to this core's release
  * before its route loads them. A name outside the registry never does.
  */
-export function commandSyncsPlugins(command: string, positionals: readonly string[] = []): boolean {
-  const policy = COMMAND_DESCRIPTOR_BY_NAME.get(command)?.pluginSync;
-  if (policy === undefined) return COMMAND_DESCRIPTOR_BY_NAME.has(command);
-  return policy !== false && policy(positionals);
+export function commandSyncsPlugins(command: string): boolean {
+  const descriptor = COMMAND_DESCRIPTOR_BY_NAME.get(command);
+  return descriptor !== undefined && descriptor.pluginSync !== false;
 }
 
 export function resolveCommandCompositeResourceTrait(
