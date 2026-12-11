@@ -1,0 +1,63 @@
+// DeviceRouter providers whose command admission is not collected. Their cells
+// come from the plugin documentation, or from a dated live run where the text
+// says so. Every other cell stays unverified until a collector answers for the
+// provider.
+
+export type DocumentedColumn = Readonly<{
+  id: string;
+  label: string;
+  /** Cell text by row id. */
+  cells: Readonly<Record<string, string>>;
+}>;
+
+const perDocs = (text: string): string => `${text} (per plugin docs)`;
+const HOST_INPUT_DENIED = '`REMOTE_HOST_INPUT_DENIED`';
+
+/** What every hosted provider answers the same way. */
+const HOSTED_CELLS = {
+  'snapshot-tree': perDocs('`snapshot -i` works'),
+  fold: perDocs('No'),
+};
+
+function documented(
+  id: string,
+  label: string,
+  cells: Readonly<Record<string, string>>,
+): DocumentedColumn {
+  return { id: `documented-${id}`, label, cells: { ...HOSTED_CELLS, ...cells } };
+}
+
+export const DOCUMENTED_COLUMNS: readonly DocumentedColumn[] = [
+  documented('adc', 'ADC', {
+    install: perDocs('Install: yes'),
+    settings: perDocs('No writes'),
+    clipboard: perDocs('Refused on Android 16'),
+  }),
+  documented('expo', 'Expo Simulators', {
+    install: perDocs('Install: yes'),
+  }),
+  documented('run-cloud', 'run.cloud', {
+    gestures: perDocs('Up to 2 fingers'),
+    install: 'Install: yes, verified live 2026-12-11 on iOS; reinstall unverified',
+    record: perDocs('Refused by its plugin'),
+    logs: perDocs('Refused by its plugin'),
+    settings: perDocs('Refused by its plugin'),
+    clipboard: perDocs('Yes'),
+  }),
+  documented('simlock', 'Simlock pools', {
+    install: `unverified; host paths refused with ${HOST_INPUT_DENIED}`,
+    'install-source': perDocs(`\`file:\` URLs and host paths refused with ${HOST_INPUT_DENIED}`),
+  }),
+];
+
+/** Row ids a column documents that the matrix does not have. */
+export function unknownDocumentedRows(
+  columns: readonly DocumentedColumn[],
+  rowIds: ReadonlySet<string>,
+): string[] {
+  return columns.flatMap((column) =>
+    Object.keys(column.cells)
+      .filter((rowId) => !rowIds.has(rowId))
+      .map((rowId) => `${column.id}: ${rowId}`),
+  );
+}

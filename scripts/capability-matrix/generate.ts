@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { commandRuntimeUseRequirements } from '@agent-device/command-registry/registry';
+import { DOCUMENTED_COLUMNS, unknownDocumentedRows } from './documented-columns.ts';
 import { MATRIX_SECTIONS, SCOPE_ROWS, type FactRow } from './annotations.ts';
 import { collectMatrix } from './run.ts';
 import { groupIdenticalColumns, TARGETS, type Target, type TargetGroup } from './targets.ts';
@@ -46,72 +47,13 @@ export type Column = Readonly<{
   /** Representative target id, whose facts answer for the whole group. */
   id: string;
   label: string;
-  /** A column no collected facts answer for; every cell prints "unverified". */
-  unverified?: true;
-  /** Cell text from the provider's plugin documentation, by row id. Other rows stay unverified. */
+  /** Cell text from the provider's documentation, by row id; other rows read "unverified". */
   documented?: Readonly<Record<string, string>>;
 }>;
 
-const PER_DOCS = 'per plugin docs';
-const SNAPSHOT_I = `\`snapshot -i\` works (${PER_DOCS})`;
-const NO_FOLD = `No (${PER_DOCS})`;
-
-/**
- * DeviceRouter providers whose command admission is not collected. Their cells
- * come from the plugin documentation, or from a dated live run where the text
- * says so. Every other cell stays unverified until a collector answers for the
- * provider.
- */
-const UNVERIFIED_PROVIDER_COLUMNS: readonly Column[] = [
-  {
-    id: 'unverified-adc',
-    label: 'ADC',
-    unverified: true,
-    documented: {
-      'snapshot-tree': SNAPSHOT_I,
-      install: `Install: yes (${PER_DOCS})`,
-      settings: `No writes (${PER_DOCS})`,
-      clipboard: `Refused on Android 16 (${PER_DOCS})`,
-      fold: NO_FOLD,
-    },
-  },
-  {
-    id: 'unverified-expo',
-    label: 'Expo Simulators',
-    unverified: true,
-    documented: {
-      'snapshot-tree': SNAPSHOT_I,
-      install: `Install: yes (${PER_DOCS})`,
-      fold: NO_FOLD,
-    },
-  },
-  {
-    id: 'unverified-run-cloud',
-    label: 'run.cloud',
-    unverified: true,
-    documented: {
-      'snapshot-tree': SNAPSHOT_I,
-      gestures: `Up to 2 fingers (${PER_DOCS})`,
-      install: 'Install: yes, verified live 2026-12-11 on iOS; reinstall unverified',
-      record: `Refused by its plugin (${PER_DOCS})`,
-      logs: `Refused by its plugin (${PER_DOCS})`,
-      settings: `Refused by its plugin (${PER_DOCS})`,
-      clipboard: `Yes (${PER_DOCS})`,
-      fold: NO_FOLD,
-    },
-  },
-  {
-    id: 'unverified-simlock',
-    label: 'Simlock pools',
-    unverified: true,
-    documented: {
-      'snapshot-tree': SNAPSHOT_I,
-      install: 'unverified; host paths refused with `REMOTE_HOST_INPUT_DENIED`',
-      'install-source': `\`file:\` URLs and host paths refused with \`REMOTE_HOST_INPUT_DENIED\` (${PER_DOCS})`,
-      fold: NO_FOLD,
-    },
-  },
-];
+const DOCUMENTED_PROVIDER_COLUMNS: readonly Column[] = DOCUMENTED_COLUMNS.map(
+  ({ id, label, cells }) => ({ id, label, documented: cells }),
+);
 
 /**
  * One column per distinct command set. A merged column of one provider's two
@@ -168,7 +110,7 @@ function unsupportedCommands(row: FactRow, supported: ReadonlySet<string>): stri
  * in for a `Yes` only; a `No` column takes no qualification.
  */
 function answer(row: FactRow, column: Column, data: MatrixData): string {
-  if (column.unverified) return column.documented?.[row.id] ?? 'unverified';
+  if (column.documented) return column.documented[row.id] ?? 'unverified';
   const supported = data.support.get(column.id);
   if (!supported) throw new Error(`No facts collected for column "${column.id}".`);
   const base = unsupportedCommands(row, supported).length === 0 ? 'Yes' : 'No';
@@ -311,20 +253,19 @@ export function renderPage(data: MatrixData): string {
       group,
       [
         ...columnsForGroup(group, data),
-        ...(group === 'provider' ? UNVERIFIED_PROVIDER_COLUMNS : []),
+        ...(group === 'provider' ? DOCUMENTED_PROVIDER_COLUMNS : []),
       ],
     ]),
   );
   // Every declared cell must land on a column that renders: when a facts change
   // merges its target into another column, the qualification would silently stop
   // applying, so generation fails until the cell is removed or the split returns.
-  const rowIds = new Set(rows.map((row) => row.id));
-  for (const column of UNVERIFIED_PROVIDER_COLUMNS) {
-    for (const rowId of Object.keys(column.documented ?? {})) {
-      if (!rowIds.has(rowId)) {
-        throw new Error(`Column "${column.id}" documents unknown row "${rowId}".`);
-      }
-    }
+  const unknownDocumented = unknownDocumentedRows(
+    DOCUMENTED_COLUMNS,
+    new Set(rows.map((row) => row.id)),
+  );
+  if (unknownDocumented.length > 0) {
+    throw new Error(`Documented cells name unknown rows: [${unknownDocumented.join(', ')}].`);
   }
   const rendered = new Set([...columns.values()].flat().map((column) => column.id));
   for (const row of rows) {
