@@ -4022,7 +4022,7 @@ A hosted session can run behind a proxy front, which leases its device the way `
 
 Use `--app-url <url>` to start a hosted session with your app already installed. Use an HTTPS archive URL with ASCII characters only and at most 2048 characters after URL encoding. Characters such as `<` and `>` count as three characters each after encoding. Omit spaces, backslashes, credentials, query strings, and fragments. The service checks the archive and determines which offerings can preload it. You can combine `--app-url` with `--max-usd`; the request requires support for preloading and the cap together. If the service rejects the archive or lacks preload support, connect fails. If you retry a pending connect, pass the same URL and options, or run `disconnect` for that session before changing them.
 
-Connect reports a money failure with a typed reason in `error.details`. `insufficient_balance` (HTTP 402) carries `requiredUsdMicros`, `availableUsdMicros`, `shortfallUsdMicros` and, when the server offers a billing link on the cloud API origin, `topUpUrl`. Add credit at that link, or choose a cheaper eligible configuration. The CLI never opens it. `budget_exceeded` (HTTP 422) carries `maxUsdMicros` and `minimumUsdMicros`. Raise `--max-usd` or choose a cheaper eligible configuration. Amounts are integer micro-USD strings. A server that sends a bare 402 yields `insufficient_balance` with no amounts. If the API already returned a session ID, run `disconnect --session <name>` to clear the pending connection. Name `default` when you connected without `--session`, because a plain `disconnect` can target another connection.
+Connect reports an account that must act before a session can start with the code `ACCOUNT_ACTION_REQUIRED` and a typed reason in `error.details`. `setup_required` (HTTP 403) means the account has not finished setup. It carries `setupUrl` for the account owner; a team member gets no link and must ask the team owner. `insufficient_balance` (HTTP 402) carries `requiredUsdMicros`, `availableUsdMicros`, `shortfallUsdMicros` and, when the server offers a billing link on the cloud API origin, `topUpUrl`. Add credit at that link, or choose a cheaper eligible configuration. The CLI never opens it. `key_budget_exceeded` and `account_cap_exceeded` mean a spending limit was reached. `budget_exceeded` (HTTP 422) is an `INVALID_ARGS` failure and carries `maxUsdMicros` and `minimumUsdMicros`. Raise `--max-usd` or choose a cheaper eligible configuration. Amounts are integer micro-USD strings. A server that sends a bare 402 yields `insufficient_balance` with no amounts. If the API already returned a session ID, run `disconnect --session <name>` to clear the pending connection. Name `default` when you connected without `--session`, because a plain `disconnect` can target another connection.
 
 When the cloud service rate limits a session start (HTTP 429, `rate_limited`), `connect` waits the number of whole seconds in `Retry-After`, and at least 2 seconds. It prints `waiting on rate limit` and sends the same request again. If the wait does not fit in the remaining connect budget, connect fails at once with the reason `rate_limited` and says when to try again. A `concurrency_limit` refusal fails at once.
 
@@ -4607,12 +4607,23 @@ This flow gives you logs, recent network activity, and a quick metrics sample fr
 
 `open` prints `Session state: <path>`. That directory holds the run’s request diagnostics, Apple runner output, and app logs; see [Find a session’s logs and artifacts](/docs/sessions#find-a-sessions-logs-and-artifacts).
 
-When a command fails, stderr starts and ends with the same summary line, so the error stays visible when you keep only the first or the last line of output. Live progress and `--debug` output can print before the first copy, so `tail -1` or `--json` is the reliable way to read the error:
+When a command fails and stderr is not a terminal, such as when an agent or a script reads it, stderr starts and ends with the same summary line, so the error stays visible when you keep only the first or the last line of output. Live progress and `--debug` output can print before the first copy, so `tail -1` or `--json` is the reliable way to read the error:
 
 ```text
 Error (COMMAND_FAILED): tap @e12: runner did not answer within 10s. May have reached the device. Next: Run snapshot to check the screen before you retry. Read the diagnostics log for the failing step.
 Log: /Users/me/.agent-device/sessions/<session>/request-records/<record-id>.ndjson
 Error (COMMAND_FAILED): tap @e12: runner did not answer within 10s. May have reached the device. Next: Run snapshot to check the screen before you retry. Read the diagnostics log for the failing step.
+```
+
+In a terminal, the error prints once, as separate lines, with the log path last. Setup and top-up links are clickable and underlined when colors are on. `NO_COLOR` turns the styling off, even when `FORCE_COLOR` is set:
+
+```text
+Error: tap @e12: runner did not answer within 10s.
+Code: COMMAND_FAILED
+May have reached the device.
+Next: Run snapshot to check the screen before you retry.
+  Read the diagnostics log for the failing step.
+Log: /Users/me/.agent-device/sessions/<session>/request-records/<record-id>.ndjson
 ```
 
 When agent-device knows whether the action reached the device, the summary says so. `May have reached the device` means the action can already have run, so check the screen before you retry it. `Not dispatched` means a retry is safe. A summary with neither does not prove that the action did not run. `Next` is the step to take. The `Log` line names the failing request’s diagnostics file.
