@@ -14,7 +14,7 @@
     },
     {
       "source": "/router",
-      "destination": "https://cloud.agent-device.dev/",
+      "destination": "https://router.agent-device.dev/",
       "permanent": false
     },
     {
