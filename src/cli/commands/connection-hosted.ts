@@ -34,7 +34,6 @@ import {
 } from '../connection/cloud-attachment.ts';
 import {
   inspectHostedAttachment,
-  installedHostedPlugins,
   stopHostedPluginDaemon,
 } from '../connection/cloud-plugin-attachment.ts';
 import {
@@ -88,6 +87,7 @@ import {
 } from '../connection/connect-timings.ts';
 import { resolveCloudSessionProfile } from '../connection/connect-provider-adapters.ts';
 import { inferVendorPlatform } from '../connection/cloud-catalog.ts';
+import { prepareCloudSessionRequest } from '../connection/cloud-session-request.ts';
 import {
   removeGeneratedRemoteConfigIfUnused,
   requireConnectionTarget,
@@ -191,8 +191,12 @@ type SignedInOptions = {
   vendor?: string;
 };
 
-/** Before the readiness check: the request the check and the booking share, and if it replaces one. */
-type NeedsReadiness = { readonly request: CloudSessionRequest; readonly replaces: boolean };
+/**
+ * Before the readiness check: the request the check and the booking share, and the generation the
+ * booking replaces, whose session the check ignores. A changed generation needs a new check.
+ */
+type NeedsReadiness = { readonly request: CloudSessionRequest; readonly replaced?: string };
+const MAX_READINESS_ROUNDS = 3;
 
 /**
  * One Ctrl-C signal from here to the booking. A new booking first checks the account outside the
@@ -218,18 +222,20 @@ async function connectSignedIn(
       flags.platform = await inferVendorPlatform(access, options.vendor, budget);
     }
     let connected = await lockedConnect(params, location, options, budget);
-    if (typeof connected === 'object') {
-      const { request, replaces } = connected;
+    for (let round = 0; typeof connected === 'object'; round += 1) {
+      // The replaced connection keeps changing between the passes, so no answer holds.
+      if (round === MAX_READINESS_ROUNDS) {
+        throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+      }
+      const prepared = connected;
       // The account check and any wait pause the budget; the booking resumes with what is left.
       const remainingMs = budget.remainingMs();
       budget.dispose();
-      await waitForCloudReadiness(
-        access,
-        { platform: request.platform, vendor: request.vendor, accepts: request.accepts },
-        { env: host.env, json: Boolean(flags.json), cancel: interrupt.signal, replaces },
-      );
+      const replaces = prepared.replaced !== undefined;
+      const wait = { env: host.env, json: Boolean(flags.json), cancel: interrupt.signal, replaces };
+      await waitForCloudReadiness(access, prepared.request, wait);
       budget = startBudget(remainingMs);
-      connected = await lockedConnect(params, location, options, budget, request);
+      connected = await lockedConnect(params, location, options, budget, prepared);
     }
     // After the result and outside the lock, within a short cap; a late report stays saved.
     const committed = readCloudConnectionQuietly(location);
@@ -243,19 +249,6 @@ async function connectSignedIn(
   }
 }
 
-/** The create request: it offers the remote daemon and the installed hosted-attachment plugins. */
-async function prepareCloudSessionRequest(
-  flags: CliFlags,
-  host: ConnectionCommandParams['host'],
-  timings: ConnectTimings,
-): Promise<CloudSessionRequest> {
-  const plugins = await timings.measure('plugins', () => installedHostedPlugins(host.env));
-  return readCloudSessionRequest(flags, [
-    'agent-device-daemon',
-    ...plugins.map((plugin) => ({ kind: 'plugin' as const, plugin })),
-  ]);
-}
-
 /**
  * A new booking, a forced replacement included, under the lock. It waits for the account first, so
  * a blocked account never loses the connection it replaces; a switch of target is refused before.
@@ -265,11 +258,15 @@ async function bookHostedConnection(
   connection: CloudConnection & { record: CloudConnectionRecord | null },
   options: SignedInOptions,
   booking: { request: CloudSessionRequest; budget: ConnectBudget },
-  readinessChecked: boolean,
+  prepared: NeedsReadiness | undefined,
 ): Promise<boolean | NeedsReadiness> {
+  const replaced = connection.record?.generation ?? connection.state?.cloudSession?.generation;
   const replaces = Boolean(connection.record || connection.state?.cloudSession);
   if (replaces) refuseForcedTargetSwitch(params.flags, connection.state);
-  if (!readinessChecked) return { request: booking.request, replaces };
+  // A readiness answer holds only for the generation it ignored the session of.
+  if (!prepared || prepared.replaced !== replaced) {
+    return { request: booking.request, ...(replaced === undefined ? {} : { replaced }) };
+  }
   // A forced hosted replacement ends the previous allocation before it creates the next one.
   if (replaces) {
     warnLeaseReleaseFailure(
@@ -291,7 +288,7 @@ async function lockedConnect(
   location: ConnectionLocation,
   options: SignedInOptions,
   budget: ConnectBudget,
-  prepared?: CloudSessionRequest,
+  prepared?: NeedsReadiness,
 ): Promise<boolean | NeedsReadiness> {
   const { flags, host } = params;
   const { access, timings } = options;
@@ -315,7 +312,7 @@ async function lockedConnect(
       await cleanUncommittedGeneration(params, location, access, timings);
       const previous = readRemoteConnectionState(location);
       const record = readCloudConnection(location);
-      const request = prepared ?? (await prepareCloudSessionRequest(flags, host, timings));
+      const request = prepared?.request ?? (await prepareCloudSessionRequest(flags, host, timings));
       const connection = { location, record, state: previous, host };
       if (record && !flags.force) {
         if (!isSameCommittedIntent(record, previous, request, access)) {
@@ -325,13 +322,7 @@ async function lockedConnect(
         }
         return await revalidateHostedConnection(params, connection, budget, options);
       }
-      return await bookHostedConnection(
-        params,
-        connection,
-        options,
-        { request, budget },
-        prepared !== undefined,
-      );
+      return await bookHostedConnection(params, connection, options, { request, budget }, prepared);
     },
     () => refuseContendedConnection(location, 'connect'),
     {

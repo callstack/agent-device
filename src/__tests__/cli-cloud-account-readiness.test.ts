@@ -1,6 +1,8 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { runCliCapture } from './cli-capture.ts';
-import { cloudEnv, connectArgs, hostedDevice } from './cli-cloud-session.fixtures.ts';
+import { removeRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
+import { removeCloudConnection } from '../cli/connection/cloud-connection-record.ts';
+import { cloudEnv, connectArgs, hostedDevice, locationOf } from './cli-cloud-session.fixtures.ts';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -208,4 +210,34 @@ test('a forced replacement at the session limit releases the old session, then b
   expect(methods[0]).toBe('GET /v1/sessions/readiness');
   expect(released).toBeGreaterThan(0);
   expect(booked).toBeGreaterThan(released);
+});
+
+test('a replaced connection that disappears between the passes needs a new readiness check', async () => {
+  const env = cloudEnv();
+  stubBroker(Response.json({ ready: true, blockers: [] }));
+  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  let checks = 0;
+  const calls: string[] = [];
+  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+    calls.push(`${init.method} ${url.pathname}`);
+    if (init.method === 'GET' && url.pathname === '/v1/sessions/readiness') {
+      checks += 1;
+      // Another process disconnects the replaced session, and a competing session takes its slot.
+      if (checks === 1) {
+        removeCloudConnection(locationOf(env));
+        removeRemoteConnectionState(locationOf(env));
+      }
+      return Response.json({ ready: false, blockers: [{ error: 'concurrency_limit' }] });
+    }
+    return new Response(null, { status: 204 });
+  });
+
+  const refused = await runCliCapture([...connectArgs, '--force'], { env });
+
+  expect(JSON.parse(refused.stdout).error).toMatchObject({
+    code: 'ACCOUNT_ACTION_REQUIRED',
+    details: { reason: 'concurrency_limit', blockers: ['concurrency_limit'] },
+  });
+  expect(checks).toBe(2);
+  expect(calls).not.toContain('POST /v1/sessions');
 });
