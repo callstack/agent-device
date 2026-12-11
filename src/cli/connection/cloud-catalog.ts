@@ -106,7 +106,7 @@ export async function fetchCloudCatalogView(
 const CATALOG_PLATFORM_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 
 /** The platforms the catalog offers for one vendor, sorted and without repeats. */
-export async function catalogVendorPlatforms(
+async function catalogVendorPlatforms(
   access: { cloudBaseUrl: string; accessToken: string; credentials?: ReadonlySet<string> },
   vendor: string,
   options: { signal?: AbortSignal } = {},

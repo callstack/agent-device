@@ -258,9 +258,10 @@ async function bookHostedConnection(
   if (!readinessChecked) return NEEDS_READINESS;
   // A forced hosted replacement ends the previous allocation before it creates the next one.
   if (replaces) {
-    const release = releaseCloudConnection({ ...connection, client: params.client });
     warnLeaseReleaseFailure(
-      await options.timings.measure('cleanup', () => release),
+      await options.timings.measure('cleanup', () =>
+        releaseCloudConnection({ ...connection, client: params.client }),
+      ),
       connection.location.session,
     );
   }
