@@ -12,6 +12,7 @@ async function runDaemon(): Promise<void> {
   const host = captureHostEnvironment(process);
   const startupProgress = openDaemonStartupProgress(host.env, process);
   startupProgress.report('modules-loaded');
+  await (await import('./daemon-plugin-sync.ts')).prepareStandaloneDaemonPlugins(host);
   const runtime = await startDaemonRuntime({
     host,
     startupProgress,

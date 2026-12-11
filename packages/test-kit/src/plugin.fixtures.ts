@@ -70,6 +70,22 @@ function recordSelection(
 }
 
 /**
+ * Records that the plugins in `home` already match `coreVersion`, so a test that reports a release
+ * version never reaches the npm registry. Call it after the last change to `config.json`.
+ */
+export function markPluginsSynced(home: string, coreVersion: string) {
+  const stat = fs.statSync(path.join(home, 'config.json'), { bigint: true });
+  fs.writeFileSync(
+    path.join(home, 'plugin-sync.json'),
+    JSON.stringify({
+      core: coreVersion,
+      config: `${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeNs}`,
+      result: 'success',
+    }),
+  );
+}
+
+/**
  * A plugin factory module. `extra` is spliced into the provider contribution, so a test can add
  * `connection` or override `credentials`; `shutdownFile` is written when the runtime shuts down.
  */

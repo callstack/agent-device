@@ -335,7 +335,11 @@ export async function ensureStartedDaemon(
 async function startOrReuseLocalDaemon(settings: DaemonClientSettings): Promise<EnsuredDaemon> {
   const reusable = await readReusableLocalDaemon(settings);
   if (reusable) return { info: reusable, startedByClient: false };
-
+  // A private replay or test daemon prepares plugins before its own launch.
+  if (settings.ownedStateDir) {
+    const { preparePluginsBeforeLaunch } = await import('./daemon-client-plugin-sync.ts');
+    await preparePluginsBeforeLaunch(settings.host);
+  }
   return await startLocalDaemon(settings);
 }
 

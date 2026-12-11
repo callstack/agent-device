@@ -20,6 +20,8 @@ export async function preflightConnect(
   const [first, second] = parsed.positionals;
   const provider = canonicalLeaseProvider(first);
   if (provider === 'cloud' && second === 'list') return parsed;
+  // The preflight reads the plugin store before the ordinary parse; prepare it first.
+  await (await import('../plugin-sync.ts')).prepareRunPlugins('connect', parsed.positionals, host);
   if (provider === 'list') {
     await primeProviderConnection(provider, host.env);
     if (!isConnectProviderName(provider, host.env)) return parsed;

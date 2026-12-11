@@ -58,7 +58,14 @@ type EnsureStep =
 export async function ensureDaemon(
   options: EnsureDaemonOptions = {},
   host: HostEnvironment = captureHostEnvironment(process),
+  // A requestless ensure, such as the SDK's, prepares plugins first. The CLI and MCP transport
+  // decides per request and passes false.
+  launch: { preparePlugins: boolean } = { preparePlugins: true },
 ): Promise<DaemonConnection> {
+  if (launch.preparePlugins) {
+    const { preparePluginsBeforeLaunch } = await import('./daemon-client-plugin-sync.ts');
+    await preparePluginsBeforeLaunch(host);
+  }
   const settings = resolveLocalDaemonSettings(options, host);
   // The budget is one teardown grace of elapsed time: a state directory another process keeps
   // replacing holds this call for the grace, not for a grace of judgements plus what each judgement

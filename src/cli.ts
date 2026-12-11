@@ -139,6 +139,8 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
       });
       // Only a parsed command enters the diagnostic scope; argv[0] may be a rejected value.
       updateDiagnosticsScope({ command });
+      // Before provider admission, router installation, booking or any daemon launch.
+      await (await import('./cli/plugin-sync.ts')).prepareRunPlugins(command, positionals, host);
       if (parsed.flags.appUrl) registerDiagnosticSensitiveValue(parsed.flags.appUrl);
       const debugOutputEnabled = isParsedDebugRequested(command, parsed.providedFlags);
       const ctx = await resolveRunContextOrExit(parsed, {

@@ -1,4 +1,5 @@
 import { inventoryUse } from '@agent-device/contracts/platform-module';
+import { canonicalLeaseProvider } from '@agent-device/kernel/contracts';
 import { HOST_PLATFORM_EXECUTION, NO_PLATFORM_EXECUTION } from '../descriptor-request-policy.ts';
 import { ownerFilesEnabled, type RawCommandDescriptor } from '../descriptor-traits.ts';
 import { DEFAULT_TIMEOUT_POLICY } from '../timeout-policy.ts';
@@ -23,6 +24,7 @@ export const LOCAL_CLI_COMMAND_DESCRIPTORS = [
   {
     name: 'daemon',
     deviceClaimPolicy: 'none',
+    pluginSync: false,
     ...(ownerFilesEnabled ? { ownerFiles: ['src/cli/commands/daemon.ts'] as const } : {}),
     catalog: { group: 'local-cli' },
     recordsSessionAction: false,
@@ -83,6 +85,7 @@ export const LOCAL_CLI_COMMAND_DESCRIPTORS = [
   {
     name: 'auth',
     deviceClaimPolicy: 'none',
+    pluginSync: false,
     ...(ownerFilesEnabled ? { ownerFiles: ['src/cli/commands/auth.ts'] as const } : {}),
     catalog: { group: 'local-cli' },
     recordsSessionAction: false,
@@ -94,6 +97,7 @@ export const LOCAL_CLI_COMMAND_DESCRIPTORS = [
   {
     name: 'plugins',
     deviceClaimPolicy: 'none',
+    pluginSync: false,
     ...(ownerFilesEnabled ? { ownerFiles: ['src/cli/commands/plugins.ts'] as const } : {}),
     catalog: { group: 'local-cli' },
     recordsSessionAction: false,
@@ -105,6 +109,9 @@ export const LOCAL_CLI_COMMAND_DESCRIPTORS = [
   {
     name: 'connect',
     deviceClaimPolicy: 'none',
+    // A catalog listing reads the cloud catalog only.
+    pluginSync: (positionals) =>
+      !(canonicalLeaseProvider(positionals[0]) === 'cloud' && positionals[1] === 'list'),
     ...(ownerFilesEnabled ? { ownerFiles: ['src/cli/commands/connection.ts'] as const } : {}),
     catalog: { group: 'local-cli' },
     recordsSessionAction: false,
@@ -127,6 +134,7 @@ export const LOCAL_CLI_COMMAND_DESCRIPTORS = [
   {
     name: 'disconnect',
     deviceClaimPolicy: 'none',
+    pluginSync: false,
     ...(ownerFilesEnabled ? { ownerFiles: ['src/cli/commands/connection.ts'] as const } : {}),
     catalog: { group: 'local-cli' },
     recordsSessionAction: false,

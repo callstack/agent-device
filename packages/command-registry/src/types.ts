@@ -241,6 +241,13 @@ type CommandDescriptorBase = {
    * Android physical pixels and dp for a `coordinateUnit: 'dp'` request.
    */
   carriesScreenGeometry?: true;
+  /**
+   * `false` keeps the committed plugin selection: the command never moves installed first-party
+   * plugins to this core's release. Plugin management, auth and teardown declare it so they work
+   * offline and on any plugin set. A function decides from the request's positionals. Absent means
+   * the command may load plugins, so its route syncs them first.
+   */
+  pluginSync?: false | ((positionals: readonly string[]) => boolean);
   catalog: CommandCatalogFacet;
   /** Required iff `catalog.group === 'public'`; see {@link CommandFrameworkTier}. */
   frameworkTier?: CommandFrameworkTier;

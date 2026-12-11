@@ -71,6 +71,14 @@ export function withEnsuredDaemon(
       signal: context?.signal,
       requestId: req.meta?.requestId,
     });
+    // Before admission and any launch, under the caller's cancellation: a request that may load
+    // plugins prepares them, whatever an earlier request of this transport did. `ensure` checks
+    // cancellation again before it starts a daemon.
+    const { commandSyncsPlugins } = await import('@agent-device/command-registry/registry');
+    if (commandSyncsPlugins(req.command, req.positionals)) {
+      const { preparePluginsBeforeLaunch } = await import('./daemon-client-plugin-sync.ts');
+      await admissionGuard.guard(() => preparePluginsBeforeLaunch(host));
+    }
     // A finished ensure is kept for the rest of this transport's life. A rejected one is dropped so
     // the next request retries, and one whose daemon has since gone is dropped by the attach below.
     const ensure = async (): Promise<{ relied: Promise<unknown> }> => {
@@ -129,5 +137,7 @@ async function ensureLocalDaemon(
       },
     },
     host,
+    // Each request's plugin preparation was settled above, before admission.
+    { preparePlugins: false },
   );
 }
