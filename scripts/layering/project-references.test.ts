@@ -161,7 +161,7 @@ test('every package tsconfig references exactly its manifest workspace dependenc
     }
     const declared = new Set([...pkg.workspaceDependencies, ...pkg.workspaceDevDependencies]);
     assert.deepEqual(
-      referencedDirs.map((dir) => nameByDir.get(dir)),
+      referencedDirs.map((dir) => nameByDir.get(dir)).sort(),
       [...declared].filter((name) => name !== rootPackageName).sort(),
       `${pkg.dir}/tsconfig.json references must equal its manifest workspace:* dependencies and ` +
         `devDependencies`,

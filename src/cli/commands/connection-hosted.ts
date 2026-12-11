@@ -93,6 +93,7 @@ import {
   requireConnectionTarget,
 } from '../connection/generated-config.ts';
 import { writeStderr } from '../process-exit.ts';
+import { ensureDeviceRouterPlugins } from '../connection/device-router-plugins.ts';
 import { isUnexpectedCloudApiAnswer, showsCloudServerProse } from '../cloud-response.ts';
 import { acquireConnectionLease, createLeaseLedger } from './connection-lease-transaction.ts';
 import { refusedGrantOf } from './hosted-lease-target.ts';
@@ -175,6 +176,8 @@ export async function connectHostedCloud(
         interactive: true,
       }),
     );
+    // After sign-in, so a connect without cloud access never runs npm. The budget starts later.
+    await ensureDeviceRouterPlugins(host.env, writeStderr);
     return await connectSignedIn(params, location, { ...options, access, timings, vendor });
   } finally {
     // A failed connect reports the stages it ran too.

@@ -14,6 +14,11 @@ import { providerPluginHelp, providerPluginInstallCommand } from './provider-plu
 const NIGHTLY_0_22 = '0.22.0-nightly-0-22.20261118.187';
 const MAIN_NIGHTLY_0_22 = '0.22.0-nightly.20261118.186';
 
+/** The rows for plugins this repository publishes; a vetted external plugin pins a release. */
+function inRepoDeclarations() {
+  return providerPluginDeclarations().filter((plugin) => plugin.release === undefined);
+}
+
 function declaration(provider: string) {
   const found = getProviderPluginDeclaration(provider);
   assert.ok(found, `Expected ${provider} in the provider plugin catalog`);
@@ -23,7 +28,7 @@ function declaration(provider: string) {
 test.each([NIGHTLY_0_22, MAIN_NIGHTLY_0_22])(
   '0.22 nightly core %s suggests a CLI-matched install',
   (coreVersion) => {
-    for (const { provider } of providerPluginDeclarations()) {
+    for (const { provider } of inRepoDeclarations()) {
       assert.equal(
         providerPluginInstallCommand(declaration(provider), coreVersion),
         `agent-device plugins add @agent-device/${provider}`,
@@ -31,6 +36,17 @@ test.each([NIGHTLY_0_22, MAIN_NIGHTLY_0_22])(
     }
   },
 );
+
+test('a vetted external plugin installs its pinned release on every core', () => {
+  for (const coreVersion of [NIGHTLY_0_22, MAIN_NIGHTLY_0_22, '0.22.0-dev', '0.22.1', '0.0.0']) {
+    assert.equal(
+      providerPluginInstallCommand(declaration('runcloud'), coreVersion),
+      'agent-device plugins add @run-cloud/agent-device@0.2.0-next.4',
+    );
+  }
+  // It is not published by this repository, so the release install-hint check leaves it out.
+  assert.ok(!firstPartyPluginPackages().includes('@run-cloud/agent-device'));
+});
 
 test('a 0.22 source checkout names the nightly tag', () => {
   assert.equal(
@@ -61,8 +77,8 @@ test('stable cores use the stable provider packages', () => {
 test('the catalog exposes every row, so the release check sees every install hint', () => {
   const declarations = providerPluginDeclarations();
   assert.deepEqual(
-    declarations.map((plugin) => plugin.package),
-    declarations.map((plugin) => `@agent-device/${plugin.provider}`),
+    inRepoDeclarations().map((plugin) => plugin.package),
+    inRepoDeclarations().map((plugin) => `@agent-device/${plugin.provider}`),
   );
   // The release install-hint check reads this list, so a lookup answers for every row it names.
   for (const plugin of declarations) {

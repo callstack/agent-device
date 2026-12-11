@@ -71,6 +71,7 @@
     { "path": "../../packages/replay" },
     { "path": "../../packages/replay-port" },
     { "path": "../../packages/replay-test" },
+    { "path": "../../packages/router" },
     { "path": "../../packages/selectors" },
     { "path": "../../packages/session-journal" },
     { "path": "../../packages/test-kit" },

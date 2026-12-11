@@ -1,0 +1,31 @@
+{
+  "name": "@agent-device/router",
+  "version": "0.22.1-dev",
+  "type": "module",
+  "description": "Every DeviceRouter vendor plugin for agent-device in one package.",
+  "files": [
+    "README.md"
+  ],
+  "dependencies": {
+    "@agent-device/adc": "workspace:*",
+    "@agent-device/limrun": "workspace:*",
+    "@agent-device/revyl": "workspace:*",
+    "@run-cloud/agent-device": "0.2.0-next.4"
+  },
+  "devDependencies": {
+    "@agent-device/contracts": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/callstack/agent-device.git",
+    "directory": "packages/router"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "homepage": "https://agent-device.dev/router"
+}

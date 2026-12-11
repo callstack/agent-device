@@ -143,6 +143,8 @@ export const UNRANKED_ZONES: ReadonlySet<string> = new Set([
   'provider-testmu',
   'provider-webos',
   'provider-tizen',
+  // The DeviceRouter package: it only collects the vendor plugin packages above.
+  'router',
   'tv-cdp',
   'proxy',
   'react-native',

@@ -169,7 +169,7 @@ agent-device connect cloud --platform ios --max-minutes 10 --max-usd 0.50 --sess
 agent-device disconnect --session quickstart
 ```
 
-Out of the box, `connect cloud` routes to providers agent-device supports natively. Add provider plugins, such as `@agent-device/limrun`, to let the router pick from all of them. Always run `disconnect`: a session that isn't disconnected bills until its time limit, and it settles on a confirmed `disconnect`. See [Device clouds](https://agent-device.dev/docs/device-clouds#devicerouter) for the full workflow. DeviceRouter is in paid Early Access for business use. [Join the waitlist](https://agent-device.dev/router).
+Out of the box, `connect cloud` routes to providers agent-device supports natively. `connect cloud` installs and keeps `@agent-device/router`, which adds the ADC, Limrun, Revyl and run.cloud plugins. If that install fails, run the command it prints. Always run `disconnect`: a session that isn't disconnected bills until its time limit, and it settles on a confirmed `disconnect`. See [Device clouds](https://agent-device.dev/docs/device-clouds#devicerouter) for the full workflow. DeviceRouter is in paid Early Access for business use. [Join the waitlist](https://agent-device.dev/router).
 
 ## How it works
 

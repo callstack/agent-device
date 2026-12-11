@@ -52,6 +52,11 @@ export async function primePluginConnections(
   });
 }
 
+/** Drops the primed store, so the next prime reads a plugin set that this process changed. */
+export function forgetPrimedPluginConnections(env: NodeJS.ProcessEnv): void {
+  primed.delete(resolveUserConfigPath(env));
+}
+
 /**
  * The installed packages, sorted, that each declare exactly one provider able to drive a cloud-booked
  * session. Read after {@link primePluginConnections}.
