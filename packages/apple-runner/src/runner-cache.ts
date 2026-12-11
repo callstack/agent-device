@@ -33,15 +33,10 @@ const RUNNER_CACHE_REASONS = {
 export {
   resolveBuildRunnerCacheMetadata,
   resolveExpectedRunnerCacheMetadata,
-  resolveRunnerArchBuildSettings,
   resolveRunnerBuildLocationSettings,
-  resolveRunnerBundleBuildSettings,
   resolveRunnerDerivedPath,
   resolveRunnerMaxConcurrentDestinationsFlag,
-  resolveRunnerPerformanceBuildSettings,
   resolveRunnerProvisioningAuthArgs,
-  resolveRunnerSandboxBuildArgs,
-  resolveRunnerSigningBuildSettings,
   type RunnerXctestrunCacheMetadata,
 } from './runner-cache-metadata.ts';
 export { requireRunnerPhaseRemainingMs, type RunnerPhaseBudget } from './runner-phase-budget.ts';
