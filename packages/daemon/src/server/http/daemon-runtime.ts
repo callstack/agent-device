@@ -269,7 +269,14 @@ async function startDaemonRuntimeOnHost(
     }),
     openWebSessionNames: () => openWebSessionNames(sessionStore),
   });
-  const appLogAdmissionLedger = createAppLogAdmissionLedger();
+  // The host path of a record that refuses `logs start` goes to daemon.log only: the refusal and
+  // this request's fetchable diagnostics record stay generic for remote callers (#1801).
+  const appLogAdmissionLedger = createAppLogAdmissionLedger({
+    onUnreadableStartRecord: (resourcePath) =>
+      void emitDaemonDiagnostic(logPath, 'app_log_start_preflight_record_unreattachable', {
+        resourcePath,
+      }).catch(() => undefined),
+  });
   const audioProbeAdmissionLedger = createAudioProbeAdmissionLedger();
   const perfCaptureAdmissionLedger = createPerfCaptureAdmissionLedger();
   const screenRecordingAdmissionLedger = createScreenRecordingAdmissionLedger();
