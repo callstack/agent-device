@@ -842,10 +842,21 @@ test.each([0, Number.MAX_SAFE_INTEGER])('npm pack retains valid aggregate sizes 
   assert.equal(parsed.unpackedSize, size);
 });
 
-test('npm pack parser shares validated file entries across both output shapes', () => {
-  const pack = { filename: 'fixture.tgz', ...fixturePack };
-  assert.deepEqual(parseNpmPackOutput(JSON.stringify([pack])).files, fixturePack.files);
-  assert.deepEqual(parseNpmPackOutput(JSON.stringify(pack)).files, fixturePack.files);
+test('npm pack accepts one package as a record, a list or a map keyed by package name', () => {
+  const pack = { name: '@example/fixture', filename: 'example-fixture.tgz', ...fixturePack };
+  for (const payload of [pack, [pack], { [pack.name]: pack }]) {
+    const result = parseNpmPackOutput(JSON.stringify(payload));
+    assert.equal(result.filename, pack.filename);
+    assert.deepEqual(result.files, fixturePack.files);
+  }
+});
+
+test('npm pack rejects ambiguous archives', () => {
+  const one = { filename: 'one.tgz', ...fixturePack };
+  const two = { filename: 'two.tgz', ...fixturePack };
+  for (const payload of [[one, two], { one, two }]) {
+    assert.throws(() => parseNpmPackOutput(JSON.stringify(payload)), /exactly one package/);
+  }
 });
 
 test('release compression preserves the complete npm tar and reports final bytes', async () => {

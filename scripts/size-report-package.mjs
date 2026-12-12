@@ -204,7 +204,9 @@ export function assertPublishPackageContents(entries, options = {}) {
 
 export function parseNpmPackOutput(stdout) {
   const parsed = JSON.parse(stdout);
-  const pack = Array.isArray(parsed) ? parsed[0] : parsed;
+  const packages = typeof parsed?.filename === 'string' ? [parsed] : Object.values(parsed ?? {});
+  if (packages.length !== 1) throw new Error('npm pack must describe exactly one package');
+  const [pack] = packages;
   if (!pack || typeof pack.filename !== 'string' || pack.filename.length === 0) {
     throw new Error('npm pack did not return a filename');
   }
