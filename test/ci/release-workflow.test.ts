@@ -247,9 +247,47 @@ test.each([
   expect(readWorkflow(file).jobs[name]?.['cache-mode']).toBe('none');
 });
 
-test('release publication follows the build directly', () => {
+test('release publication follows the build and the Apple runner compile', () => {
   expect(workflow.jobs.build?.needs).toEqual(['plan', 'sign-helpers']);
-  expect(workflow.jobs.publish?.needs).toEqual(['plan', 'build']);
+  expect(workflow.jobs['compile-apple-runners']?.needs).toBe('plan');
+  expect(workflow.jobs.publish?.needs).toEqual(['plan', 'build', 'compile-apple-runners']);
+});
+
+// The release build and the Apple runner compile split `pnpm release:prepare` between them, so
+// nothing the local preview verifies is left out of a release.
+test('the release jobs together run every release:prepare step', () => {
+  const runs = (job: string) => (workflow.jobs[job]?.steps ?? []).map((step) => step.run);
+  expect(runs('build')).toContain('pnpm release:packages');
+  expect(runs('compile-apple-runners')).toContain('pnpm package:xcuitest');
+  const scripts = (
+    JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    }
+  ).scripts;
+  expect(scripts['release:prepare']).toBe('pnpm release:packages && pnpm package:xcuitest');
+});
+
+test('the Apple runner compile runs the planned source on a GitHub-hosted runner without secrets', () => {
+  const job = workflow.jobs['compile-apple-runners'];
+  expect(job?.['runs-on']).toBe('macos-26');
+  expect(job?.['cache-mode']).toBe('none');
+  expect(job?.permissions).toEqual({ contents: 'read' });
+  const checkout = job?.steps?.find((step) => step.uses?.startsWith('actions/checkout@'));
+  expect(checkout?.with?.ref).toBe('${{ needs.plan.outputs.commit }}');
+  const setup = job?.steps?.find((step) => step.uses === './.github/actions/setup-node-pnpm');
+  expect(setup?.with?.['cache-store']).toBe('false');
+});
+
+test('the site redeploy waits on the npm document the site build reads', () => {
+  const site = fs.readFileSync(
+    path.join(repoRoot, 'website/src/pages/.well-known/mcp.json.ts'),
+    'utf8',
+  );
+  expect(site).toContain("'https://registry.npmjs.org/agent-device/latest'");
+  const wait = workflow.jobs['redeploy-site']?.steps?.find((step) =>
+    step.name?.startsWith('Wait for npm'),
+  );
+  expect(wait?.run).toContain('https://registry.npmjs.org/agent-device/latest');
 });
 
 test('the release build uses a GitHub-hosted runner and restores no dependency cache', () => {

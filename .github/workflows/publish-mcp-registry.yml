@@ -27,7 +27,7 @@ jobs:
   publish-mcp-registry:
     name: Publish MCP Registry
     runs-on: blacksmith-4vcpu-ubuntu-2404
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       MCP_PUBLISHER_VERSION: v1.8.1
       MCP_PUBLISHER_ASSET: mcp-publisher_linux_amd64.tar.gz
@@ -74,7 +74,8 @@ jobs:
         shell: bash
 
       # The registry rejects a server whose npm version it cannot see yet, and npm lists a version it
-      # just accepted only after a few minutes. Wait for the version to appear, bounded.
+      # just accepted only after a few minutes (4 to 8 in December 2026). Wait for the version to
+      # appear, bounded.
       - name: Wait for the npm release to be listed
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -82,16 +83,21 @@ jobs:
           set -euo pipefail
           package="$(node -p "require('./package.json').name")"
           version="${RELEASE_TAG#v}"
-          for _ in $(seq 1 40); do
-            if curl --fail --silent --show-error "https://registry.npmjs.org/${package}" \
+          deadline=$((SECONDS + 20 * 60))
+          delay=10
+          while :; do
+            if curl --fail --silent --show-error --max-time 30 "https://registry.npmjs.org/${package}" \
               | node -e 'let s="";process.stdin.on("data",(c)=>(s+=c)).on("end",()=>process.exit(JSON.parse(s).versions?.[process.argv[1]]?0:1))' "$version"; then
               echo "${package}@${version} is listed on npm."
               exit 0
             fi
-            sleep 15
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::${package}@${version} is not listed on npm after 20 minutes."
+              exit 1
+            fi
+            sleep "$delay"
+            delay=$((delay * 2 > 60 ? 60 : delay * 2))
           done
-          echo "::error::${package}@${version} is not listed on npm after 10 minutes."
-          exit 1
         shell: bash
 
       - name: Authenticate to MCP Registry

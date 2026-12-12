@@ -257,8 +257,9 @@ jobs:
       - name: Stamp release version
         run: node .release-tools/scripts/release-version.mjs stamp "$VERSION"
 
+      # The Apple runner compile ships nothing, so it runs beside this job in compile-apple-runners.
       - name: Build and verify every public package
-        run: pnpm release:prepare
+        run: pnpm release:packages
 
       - name: Upload packages
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -269,9 +270,36 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # The package ships the runner source, and each host compiles it into its own cache. This job
+  # proves that the planned source compiles for every supported Apple platform. The products are
+  # removed, so the job uploads nothing, and the publish job waits for it.
+  compile-apple-runners:
+    name: Compile Apple runners
+    needs: plan
+    if: contains(fromJSON('["dry-run", "nightly", "stable"]'), needs.plan.outputs.mode)
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    cache-mode: none
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.commit }}
+
+      - name: Setup toolchain
+        uses: ./.github/actions/setup-node-pnpm
+        with:
+          cache-store: 'false'
+
+      - name: Compile the runner for every Apple platform
+        run: pnpm package:xcuitest
+
   publish:
     name: Publish ${{ needs.plan.outputs.version }} to npm
-    needs: [plan, build]
+    needs: [plan, build, compile-apple-runners]
     if: contains(fromJSON('["nightly", "stable"]'), needs.plan.outputs.mode)
     # npm provenance requires a GitHub-hosted runner.
     runs-on: ubuntu-latest
@@ -451,26 +479,35 @@ jobs:
     needs: [plan, publish]
     if: needs.plan.outputs.mode == 'stable'
     runs-on: blacksmith-4vcpu-ubuntu-2404
-    timeout-minutes: 10
+    timeout-minutes: 25
     permissions: {}
     steps:
       # Any latest at or past this version will do: a newer stable release may already have
-      # moved latest on, and the site only needs the current one.
+      # moved latest on, and the site only needs the current one. The wait reads the document the
+      # site build reads. npm served a new latest 4 to 8 minutes after publish in December 2026.
       - name: Wait for npm to serve this release or a newer one as latest
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          for attempt in $(seq 1 30); do
-            latest="$(npm view agent-device@latest version 2>/dev/null || true)"
+          deadline=$((SECONDS + 20 * 60))
+          delay=10
+          while :; do
+            latest="$(curl --fail --silent --show-error --max-time 10 \
+              https://registry.npmjs.org/agent-device/latest |
+              node -e 'let s="";process.stdin.on("data",(c)=>(s+=c)).on("end",()=>process.stdout.write(JSON.parse(s).version??""))' \
+              2>/dev/null || true)"
             if [ -n "$latest" ] &&
               [ "$(printf '%s\n' "$VERSION" "$latest" | sort -V | head -n 1)" = "$VERSION" ]; then
               echo "npm serves $latest as latest."
               exit 0
             fi
-            sleep 10
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::npm does not serve $VERSION or newer as latest after 20 minutes."
+              exit 1
+            fi
+            sleep "$delay"
+            delay=$((delay * 2 > 60 ? 60 : delay * 2))
           done
-          echo "npm does not serve $VERSION or newer as latest after 5 minutes."
-          exit 1
 
       - name: Trigger the site's production build
         env:

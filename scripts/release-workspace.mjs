@@ -1,6 +1,10 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 const root = process.cwd();
 const [command, ...options] = process.argv.slice(2);
@@ -36,7 +40,7 @@ if (command === 'sync') {
     }
   }
   checkInstallHints();
-  packWorkspacePackages();
+  await packWorkspacePackages();
 }
 
 /**
@@ -71,23 +75,45 @@ function syncVersions() {
   }
 }
 
-function packWorkspacePackages() {
+/**
+ * Each `prepack` builds only its own package, from sources and the root build that are already in
+ * place, so packs run side by side. The bound keeps the builds within the release runner's cores.
+ */
+async function packWorkspacePackages() {
   const destination = path.join(root, '.tmp', 'release');
   fs.mkdirSync(destination, { recursive: true });
-  for (const pkg of publicPackages) {
-    const tarball = path.join(
-      destination,
-      `${pkg.manifest.name.replace('@', '').replace('/', '-')}-${version}.tgz`,
-    );
-    if (pkg.directory !== root) {
-      execFileSync('pnpm', ['pack', '--out', tarball], { cwd: pkg.directory, stdio: 'inherit' });
+  const pending = [...publicPackages];
+  const worker = async () => {
+    for (let pkg = pending.shift(); pkg; pkg = pending.shift()) {
+      await packWorkspacePackage(pkg, destination);
     }
-    const packed = JSON.parse(
-      execFileSync('tar', ['-xOf', tarball, 'package/package.json'], { encoding: 'utf8' }),
-    );
-    checkPackedIdentity(packed, pkg.manifest.name);
-    checkPublishedDependencies(packed);
+  };
+  const concurrency = Math.min(3, os.availableParallelism());
+  await Promise.all(Array.from({ length: concurrency }, worker));
+}
+
+async function packWorkspacePackage(pkg, destination) {
+  const tarball = path.join(
+    destination,
+    `${pkg.manifest.name.replace('@', '').replace('/', '-')}-${version}.tgz`,
+  );
+  if (pkg.directory !== root) {
+    try {
+      const { stdout, stderr } = await execFileAsync('pnpm', ['pack', '--out', tarball], {
+        cwd: pkg.directory,
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      process.stdout.write(`${stdout}${stderr}`);
+    } catch (error) {
+      process.stdout.write(`${error.stdout ?? ''}${error.stderr ?? ''}`);
+      throw new Error(`Packing ${pkg.manifest.name} failed.`, { cause: error });
+    }
   }
+  const packed = JSON.parse(
+    execFileSync('tar', ['-xOf', tarball, 'package/package.json'], { encoding: 'utf8' }),
+  );
+  checkPackedIdentity(packed, pkg.manifest.name);
+  checkPublishedDependencies(packed);
 }
 
 function checkPublishedDependencies(packed) {
