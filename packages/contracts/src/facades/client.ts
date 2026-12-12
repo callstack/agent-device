@@ -30,7 +30,6 @@ export type {
 } from '../client-capture.ts';
 export type {
   AgentDeviceClientConfig,
-  InternalClientConfig,
   AgentDeviceDaemonTransport,
   AgentDeviceDaemonTransportContext,
   AgentDeviceIdentifiers,

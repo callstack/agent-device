@@ -1,5 +1,9 @@
 import type { ReplayBackendResolver } from '@agent-device/contracts/replay-backend';
-import type { CommandFlags, InternalRequestOptions } from '@agent-device/contracts/command';
+import type {
+  CommandFlags,
+  InternalClientConfig,
+  InternalRequestOptions,
+} from '@agent-device/contracts/command';
 import { readPostGestureOutcome } from '@agent-device/contracts/snapshot';
 import {
   readSerializedSnapshotCaptureAnnotations,
@@ -7,7 +11,6 @@ import {
 } from '@agent-device/contracts/capture';
 import type {
   AgentDeviceClientConfig,
-  InternalClientConfig,
   AgentDeviceDaemonTransport,
   AppCloseOptions,
   AppDeployOptions,
@@ -95,6 +98,8 @@ type ClientDependencies = {
   host?: HostEnvironment;
 };
 
+// Narrow the SDK signature only. The CLI and embedded host use the same factory with internal options.
+/** Create an SDK client with optional host and transport overrides. */
 export const createSdkClient: (
   config?: AgentDeviceClientConfig,
   deps?: ClientDependencies,

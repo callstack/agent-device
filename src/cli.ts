@@ -18,7 +18,7 @@ import type { ReplayTestReporterRuntime } from './cli/replay-test/reporting.ts';
 import type { CommandProgressState } from '@agent-device/command-output';
 import { createCommandProgressState } from './commands/command-progress.ts';
 import { createAgentDeviceClient } from '@agent-device/client';
-import type { InternalClientConfig, BatchStep, LeaseDevice } from '@agent-device/contracts/client';
+import type { BatchStep, LeaseDevice } from '@agent-device/contracts/client';
 import { tryRunClientBackedCommand } from './cli/commands/router.ts';
 import type { ClientCommandParams } from './cli/commands/router-types.ts';
 import { runAgentCdpCommand } from './cli/commands/agent-cdp.ts';
@@ -47,7 +47,7 @@ import {
   type RemoteConnectionRequestMetadata,
 } from '@agent-device/remote/remote-connection-state';
 import type { FlagKey } from '@agent-device/command-registry/flag-types';
-import type { CliFlags } from '@agent-device/contracts/command';
+import type { CliFlags, InternalClientConfig } from '@agent-device/contracts/command';
 import type { SessionRuntimeHints } from '@agent-device/kernel/contracts';
 import { isKnownCliCommandName } from '@agent-device/command-registry/catalog';
 import {
