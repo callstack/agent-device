@@ -37,16 +37,7 @@ export function packNpmArchive(root, destination) {
       : ['npm'];
   const stdout = execFileSync(
     command,
-    [
-      ...prefix,
-      'pack',
-      '--ignore-scripts',
-      '--json',
-      '--pack-destination',
-      destination,
-      '--cache',
-      path.join(root, '.tmp', 'npm-cache'),
-    ],
+    [...prefix, 'pack', '--ignore-scripts', '--json', '--pack-destination', destination],
     { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
   );
   const { filename, files, size, unpackedSize } = parseNpmPackOutput(stdout);
@@ -69,8 +60,8 @@ export async function packRelease(root, destination) {
   return { ...pack, size: fs.statSync(pack.tarballPath).size };
 }
 
-export async function collectNpmPack(root) {
-  const pack = await packRelease(root, path.join(root, '.tmp', 'npm-cache'));
+export async function collectNpmPack(root, destination) {
+  const pack = await packRelease(root, destination);
   const entries = pack.files;
   assertPublishPackageContents(entries, {
     noticesRoot: root,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { gunzipSync } from 'node:zlib';
@@ -875,4 +875,6 @@ test('release compression preserves the complete npm tar and reports final bytes
   assert.deepEqual(packed.files, control.files);
   assert.equal(packed.size, published.length);
   assert.ok(published.length < original.length);
+  assert.deepEqual(await readdir(join(temp, 'release')), [packed.filename]);
+  assert.deepEqual((await readdir(root)).sort(), ['node_modules', 'package.json', 'sample.txt']);
 });

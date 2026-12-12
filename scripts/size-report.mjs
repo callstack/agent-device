@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
@@ -137,9 +138,7 @@ async function collectReport(root, options) {
     bundled.gzipBytes += gzipSync(buffer, { level: 9 }).byteLength;
   }
 
-  const npmPackWithArchive = await collectNpmPack(root);
-  const { tarballPath, ...npmPack } = npmPackWithArchive;
-  const cleanInstalled = measureCleanInstalledPackage(tarballPath, packageJson.name);
+  const { npmPack, cleanInstalled } = await measureNpmPackage(root, packageJson.name);
 
   return {
     packageName: packageJson.name,
@@ -152,6 +151,16 @@ async function collectReport(root, options) {
       ? { startup: collectStartupBenchmarks(root, options.startupRuns) }
       : {}),
   };
+}
+
+async function measureNpmPackage(root, packageName) {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-device-size-pack-'));
+  try {
+    const { tarballPath, ...npmPack } = await collectNpmPack(root, scratch);
+    return { npmPack, cleanInstalled: measureCleanInstalledPackage(tarballPath, packageName) };
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 function collectStartupBenchmarks(root, runs) {
