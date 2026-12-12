@@ -173,25 +173,28 @@ private or staging backend that returns private storage URLs cannot install loca
 `agent-device connect cloud` can book a Revyl device through [DeviceRouter](/docs/device-clouds#devicerouter)
 without a Revyl API key. `REVYL_API_KEY` is not used, and `disconnect` ends the session through
 DeviceRouter. DeviceRouter issues a token that works only for that session. The plugin sends device
-actions straight to Revyl with that token. For `install`, it asks DeviceRouter for an upload URL
-with a second token that works only for that request, at `https://api.agent-device.dev`; the app
-then uploads to that URL without either token. Each token goes only to its own destination.
+actions straight to Revyl with that token. For `install`, it asks DeviceRouter at
+`https://api.agent-device.dev` for an upload URL and to start the install, with a second token that
+works only there. The app uploads to the returned URL without either token, and the plugin checks
+the install status on Revyl with the session token. Each token goes only to its own destination.
 DeviceRouter books Revyl only for agent-device 0.22.2 or later.
 
 The token can end before the session does. Device commands then fail with
 `cloud_attachment_token_rejected`; run the same `connect cloud` again to renew it for the same
 device. `connect cloud` also renews a token that ends within 5 minutes.
 
-`install` reports the same reason when DeviceRouter refuses the upload token, and
-`cloud_session_ended` when the session ended. `provider-unreachable` from `install` means DeviceRouter
-could not reach Revyl for an upload URL; the session keeps running, so retry later.
+`install` reports the same reason when DeviceRouter refuses the second token, and
+`cloud_session_ended` when the session ended. `provider-unreachable` from `install` means the plugin
+or DeviceRouter could not reach Revyl. The session keeps running, but the install request may have
+reached Revyl, so check whether the app installed before you retry.
 
 - `provider-attachment-origin-refused`: the session names a Revyl URL that is not on
   `https://backend.revyl.ai`. The plugin sends nothing; run `disconnect` and book again.
 - `provider-auth-rejected`: Revyl refused the action for this session. Retrying does not help.
 - `provider-attachment-invalid`: the saved session has no Revyl URLs, for example a session that an
-  older agent-device booked, or an upload route that is incomplete or not on
-  `https://api.agent-device.dev`. Run `disconnect` and book again.
+  older agent-device booked, or DeviceRouter routes that are incomplete, not on
+  `https://api.agent-device.dev`, or not under this session's `/v1/sessions/<id>/revyl/` path. Run
+  `disconnect` and book again.
 - `client_upgrade_required` from `connect cloud`: this agent-device is too old to book Revyl
   through DeviceRouter. Run `npm install -g agent-device@latest`, then connect again.
 - `vendor_unavailable` from `connect cloud`: DeviceRouter could not issue the token. On a new

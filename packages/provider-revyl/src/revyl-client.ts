@@ -15,7 +15,7 @@ import { uploadRevylArtifact } from './artifact-upload.ts';
 import {
   REVYL_DEFAULT_BACKEND_URL,
   type RevylAttachedRoute,
-  type RevylUploadRoute,
+  type RevylRouterRoute,
 } from './credentials.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type {
@@ -227,7 +227,7 @@ export function createRevylActionClient(
 function createRoutedClient(options: RevylRouteOptions): RevylClient {
   const { attached, backendUrl, bearer } = resolveRevylRoute(options);
   const fetchImpl = options.fetch ?? fetch;
-  const secrets = attached?.upload === undefined ? [bearer] : [bearer, attached.upload.token];
+  const secrets = attached?.router === undefined ? [bearer] : [bearer, attached.router.token];
   // Revyl and the Router are trusted; this only keeps the bearer and upload token out of error text.
   const errorText = (text: unknown) =>
     typeof text === 'string' &&
@@ -286,6 +286,15 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
       path: `${attached?.actionBase ?? `/api/v1/execution/device-proxy/${encodeURIComponent(workflowRunId)}`}/${action}`,
       workerAction: true,
       route: 'session',
+      ...(signal === undefined ? {} : { signal }),
+    };
+  }
+
+  function routerContext(signal: AbortSignal | undefined): RouterContext {
+    return {
+      clientVersion: options.clientVersion,
+      fetchImpl,
+      errorText,
       ...(signal === undefined ? {} : { signal }),
     };
   }
@@ -353,14 +362,13 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
       return response;
     },
     createSessionArtifactUpload(sessionId, fileSize, contentType, signal) {
-      if (attached?.upload !== undefined) {
-        return routerUploadUrl(attached.upload, {
-          clientVersion: options.clientVersion,
-          fetchImpl,
-          body: { file_size: fileSize, content_type: contentType },
-          errorText,
-          ...(signal === undefined ? {} : { signal }),
-        });
+      if (attached?.router !== undefined) {
+        return routerRequest<RevylSessionArtifactUpload>(
+          attached.router.token,
+          attached.router.uploadUrlEndpoint,
+          { file_size: fileSize, content_type: contentType },
+          routerContext(signal),
+        );
       }
       return json<RevylSessionArtifactUpload>({
         method: 'POST',
@@ -377,6 +385,14 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
       return uploadRevylArtifact(uploadUrl, file, contentType, signal);
     },
     startInstall(workflowRunId, body, signal) {
+      if (attached?.router?.installEndpoint !== undefined) {
+        return routerRequest<RevylInstallAccepted>(
+          attached.router.token,
+          attached.router.installEndpoint,
+          body,
+          routerContext(signal),
+        );
+      }
       return json<RevylInstallAccepted>({
         ...workerRequest(workflowRunId, 'install_async', signal),
         body,
@@ -575,45 +591,48 @@ function attachedTokenRejected(request: RevylRequest): AppError {
   });
 }
 
+type RouterContext = Readonly<{
+  clientVersion: string;
+  fetchImpl: typeof fetch;
+  errorText: (text: unknown) => string | undefined;
+  signal?: AbortSignal;
+}>;
+
 /**
- * Asks the Router's upload route for an upload URL. Only the upload token and the two body fields go
- * there: never the device credential, which stays with Revyl. The Router answers with Revyl's own
- * status and body, so a success reads like Revyl's upload URL answer and any other status Revyl
- * chose reads through the same status table.
+ * Sends one request to a Router route that asks Revyl on the session's behalf. Only the upload token
+ * and the body go there: never the device credential, which stays with Revyl. The Router answers
+ * with Revyl's own status and body, so a success reads like Revyl's answer and any other status
+ * Revyl chose reads through the same status table. It is never replayed.
  */
-async function routerUploadUrl(
-  upload: RevylUploadRoute,
-  context: Readonly<{
-    clientVersion: string;
-    fetchImpl: typeof fetch;
-    body: Readonly<{ file_size: number; content_type: string }>;
-    errorText: (text: unknown) => string | undefined;
-    signal?: AbortSignal;
-  }>,
-): Promise<RevylSessionArtifactUpload> {
-  const endpoint = new URL(upload.endpoint);
+async function routerRequest<T>(
+  token: string,
+  endpointUrl: string,
+  body: unknown,
+  context: RouterContext,
+): Promise<T> {
+  const endpoint = new URL(endpointUrl);
   const request: RevylRequest = {
     method: 'POST',
     path: endpoint.pathname,
-    body: context.body,
+    body,
     route: 'session',
     ...(context.signal === undefined ? {} : { signal: context.signal }),
   };
   const headers = {
-    Authorization: `Bearer ${upload.token}`,
+    Authorization: `Bearer ${token}`,
     Accept: 'application/json',
     'User-Agent': `agent-device/${context.clientVersion}`,
   };
   const response = await sendOnce(endpoint.origin, context.fetchImpl, headers, request);
   if (response instanceof Error) throw response;
-  const refusal = routerUploadRefusal(request, response);
+  const refusal = routerRefusal(request, response);
   if (refusal !== undefined) throw refusal;
   assertSuccess(request, response, true, context.errorText);
-  return parseJson<RevylSessionArtifactUpload>(request, response);
+  return parseJson<T>(request, response);
 }
 
-/** The Router's own refusals on its upload route, read from the `error` code, never from text. */
-function routerUploadRefusal(request: RevylRequest, response: RevylResponse): AppError | undefined {
+/** The Router's own refusals on its Revyl routes, read from the `error` code, never from text. */
+function routerRefusal(request: RevylRequest, response: RevylResponse): AppError | undefined {
   const error = parseJsonObject(response)?.error;
   const details = { path: request.path, providerStatus: response.status };
   if (response.status === 401 && error === 'upload_token_revoked') {
@@ -626,17 +645,21 @@ function routerUploadRefusal(request: RevylRequest, response: RevylResponse): Ap
   // `upload_token_expired`, `upload_token_invalid` and `unauthorized`: a reattach issues a new token.
   if (response.status === 401) return attachedTokenRejected(request);
   if (response.status === 403 && error === 'edge_required') {
-    return new AppError('COMMAND_FAILED', 'The Router refused the upload URL request.', {
+    return new AppError('COMMAND_FAILED', `The Router refused ${request.method} ${request.path}.`, {
       ...details,
       reason: REVYL_HTTP_REASONS.requestFailed.reason,
     });
   }
   if (response.status === 503 && error === 'vendor_unavailable') {
-    return new AppError('COMMAND_FAILED', 'The Router could not reach Revyl for an upload URL.', {
-      ...details,
-      reason: REVYL_HTTP_REASONS.unreachable.reason,
-      hint: 'Retry the install later. The session keeps running.',
-    });
+    return new AppError(
+      'COMMAND_FAILED',
+      `The Router could not reach Revyl for ${request.method} ${request.path}.`,
+      {
+        ...details,
+        reason: REVYL_HTTP_REASONS.unreachable.reason,
+        hint: 'The session keeps running. Check whether the app installed before you retry the install.',
+      },
+    );
   }
   return undefined;
 }
@@ -868,12 +891,12 @@ export function isRevylSessionGone(error: unknown): boolean {
 
 /**
  * The paths an attached session's client calls: device actions under one base, and its upload URL
- * on Revyl, or the Router's upload route when the attachment names one.
+ * on Revyl, or the Router's routes when the attachment names them.
  */
 type AttachedPaths = Readonly<{
   actionBase: string;
   uploadUrlPath: string;
-  upload: RevylUploadRoute | undefined;
+  router: RevylRouterRoute | undefined;
 }>;
 
 /** Where the client sends requests, and the bearer it sends with each one. */
@@ -894,7 +917,7 @@ function resolveRevylRoute(options: RevylRouteOptions): {
   const attached = {
     actionBase: new URL(route.deviceProxyUrl).pathname,
     uploadUrlPath: `${new URL(route.deviceSessionUrl).pathname}/artifacts/upload-url`,
-    upload: route.upload,
+    router: route.router,
   };
   return { attached, backendUrl: REVYL_DEFAULT_BACKEND_URL, bearer: route.token };
 }
