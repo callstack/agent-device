@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { gunzipSync } from 'node:zlib';
 import { test } from 'vitest';
 import { mkdtempForTest } from '@agent-device/test-kit';
 import { formatMarkdown } from '../size-report.mjs';
@@ -11,6 +12,8 @@ import {
   assertBundledLicenseNotices,
   assertPublishPackageContents,
   type NpmPackEntry,
+  packNpmArchive,
+  packRelease,
   parseNpmPackOutput,
 } from '../size-report-package.mjs';
 
@@ -843,4 +846,33 @@ test('npm pack parser shares validated file entries across both output shapes', 
   const pack = { filename: 'fixture.tgz', ...fixturePack };
   assert.deepEqual(parseNpmPackOutput(JSON.stringify([pack])).files, fixturePack.files);
   assert.deepEqual(parseNpmPackOutput(JSON.stringify(pack)).files, fixturePack.files);
+});
+
+test('release compression preserves the complete npm tar and reports final bytes', async () => {
+  const temp = await mkdtempForTest('pack-release-');
+  const root = join(temp, 'source');
+  await mkdir(root);
+  await symlink(
+    join(import.meta.dirname, '../../node_modules'),
+    join(root, 'node_modules'),
+    'junction',
+  );
+  await writeFile(
+    join(root, 'package.json'),
+    JSON.stringify({ name: 'compression-test', version: '1.0.0', files: ['sample.txt'] }),
+  );
+  await writeFile(
+    join(root, 'sample.txt'),
+    'a short repeated phrase with runs of letters '.repeat(2000),
+  );
+  const control = packNpmArchive(root, temp);
+  const original = await readFile(control.tarballPath);
+  const packed = await packRelease(root, join(temp, 'release'));
+  const published = await readFile(packed.tarballPath);
+  assert.deepEqual(gunzipSync(published), gunzipSync(original));
+  assert.equal(packed.filename, control.filename);
+  assert.equal(packed.unpackedSize, control.unpackedSize);
+  assert.deepEqual(packed.files, control.files);
+  assert.equal(packed.size, published.length);
+  assert.ok(published.length < original.length);
 });

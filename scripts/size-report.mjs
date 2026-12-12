@@ -45,7 +45,7 @@ async function run() {
     return;
   }
 
-  const report = collectReport(cwd, {
+  const report = await collectReport(cwd, {
     startupRuns: parseNonNegativeInteger(args.startupRuns ?? '0', '--startup-runs'),
   });
   if (args.plugins) report.plugins = measurePluginSizes(cwd, args.plugins);
@@ -122,7 +122,7 @@ function parseNonNegativeInteger(value, flag) {
   return parsed;
 }
 
-function collectReport(root, options) {
+async function collectReport(root, options) {
   const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const jsFiles = walk(path.join(root, 'dist', 'src')).filter((file) => file.endsWith('.js'));
   if (jsFiles.length === 0) {
@@ -137,7 +137,7 @@ function collectReport(root, options) {
     bundled.gzipBytes += gzipSync(buffer, { level: 9 }).byteLength;
   }
 
-  const npmPackWithArchive = collectNpmPack(root);
+  const npmPackWithArchive = await collectNpmPack(root);
   const { tarballPath, ...npmPack } = npmPackWithArchive;
   const cleanInstalled = measureCleanInstalledPackage(tarballPath, packageJson.name);
 
