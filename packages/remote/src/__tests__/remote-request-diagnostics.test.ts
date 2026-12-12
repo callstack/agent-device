@@ -200,6 +200,63 @@ test('a timed-out diagnostics fetch closes its sink and removes the record befor
   }
 });
 
+/**
+ * A remote caller of the unreadable-record refusal: the record the daemon serves names the blocking
+ * record by its two names, so the refusal is actionable there, and the copy lands in the caller's
+ * own state dir with no daemon-host path in it — including no path to the blocking record.
+ */
+const START_PREFLIGHT_RECORD =
+  '{"level":"warn","phase":"app_log_start_preflight_record_unreattachable",' +
+  '"data":{"sessionDirectory":"legacy-run-7","fileName":"app-log.resource.json",' +
+  '"reason":"descriptor-invalid"}}\n';
+
+test('an unreadable-record refusal reaches a remote caller as names, never as a path', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+
+  const stateDir = mkdtempForTestSync('remote-unreadable-record-');
+  const server = http.createServer((_req, res) => {
+    res.statusCode = 200;
+    res.setHeader('content-type', 'application/x-ndjson');
+    res.end(START_PREFLIGHT_RECORD);
+  });
+  try {
+    const port = await listenOnLoopback(server);
+    const localized = await localizeRemoteDaemonError(unreadableRecordRefusal(), {
+      endpoint: { baseUrl: `http://127.0.0.1:${port}`, token: 'daemon-secret' },
+      stateDir,
+    });
+
+    assert.equal(localized.details?.sessionDirectory, 'legacy-run-7');
+    assert.equal(localized.details?.fileName, 'app-log.resource.json');
+    assert.equal(localized.logPath?.startsWith(stateDir), true);
+    const fetched = fs.readFileSync(localized.logPath!, 'utf8');
+    assert.match(fetched, /"sessionDirectory":"legacy-run-7"/);
+    for (const answer of [JSON.stringify(localized), fetched]) {
+      assert.equal(answer.includes(DAEMON_LOG_PATH), false);
+      assert.equal(answer.includes('/Users/daemon-host/'), false);
+    }
+  } finally {
+    await closeLoopbackServer(server);
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+function unreadableRecordRefusal(): DaemonError {
+  return {
+    code: 'COMMAND_FAILED',
+    message: 'An app-log recovery record is unreattachable: Unexpected end of JSON input',
+    hint: 'Retain the corrupt or future-version app-log manifest "app-log.resource.json" of session directory "legacy-run-7" for manual recovery; no replacement capture is safe.',
+    logPath: DAEMON_LOG_PATH,
+    diagnosticsRecord: { session: 'cwd:9f1:default', requestId: 'abc123' },
+    retriable: false,
+    details: {
+      reason: 'descriptor-invalid',
+      sessionDirectory: 'legacy-run-7',
+      fileName: 'app-log.resource.json',
+    },
+  };
+}
+
 test('a daemon that names no record still never surfaces its own path', async () => {
   const stateDir = mkdtempForTestSync('agent-device-remote-diagnostics-');
   try {

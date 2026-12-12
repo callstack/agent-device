@@ -4,9 +4,12 @@ import type { DurableResourceEnvelope } from '@agent-device/contracts/durable-re
 import type { ResourceOwnershipFence } from '@agent-device/contracts/platform-runtime';
 import { deviceIdentity, sameDeviceIdentity, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
+import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import {
   capitalizeDurableCaptureLabel,
+  durableCaptureDiagnosticPrefix,
   type DurableCaptureRecordDefinition,
+  type DurableCaptureResourceRecord,
 } from '../durable-capture/index.ts';
 import type { DurableCaptureAdmissionLedger } from './durable-capture-admission-ledger.ts';
 
@@ -59,15 +62,7 @@ export function listDurableCaptureStartConflicts<K extends string, C>(
   for (const existingPath of definition.store.list(sessionsDir)) {
     const existing = definition.store.read(existingPath);
     if (existing.status === 'unreattachable') {
-      throw new AppError(
-        'COMMAND_FAILED',
-        `${capitalizeDurableCaptureLabel(articleFor(definition.displayName))} ${definition.displayName} recovery record is unreattachable: ${existing.message}`,
-        {
-          reason: existing.reason,
-          retriable: false,
-          hint: `Retain the corrupt or future-version ${definition.displayName} manifest for manual recovery; no replacement capture is safe.`,
-        },
-      );
+      throw unreattachableRecordError(definition, existingPath, existing);
     }
     if (existing.status !== 'decoded' || existing.envelope.lifecycle === 'completed') continue;
     const onStartDevice = sameDeviceIdentity(existing.envelope.device, startDevice);
@@ -76,6 +71,45 @@ export function listDurableCaptureStartConflicts<K extends string, C>(
     }
   }
   return { sessionsDir, records };
+}
+
+/**
+ * The refusal an unreadable record gets, now with the two names that identify it: the record cannot
+ * decode, so it cannot name its own session, and the directory it was listed from is a
+ * `safeSessionName` output that can never itself carry a path. A request's diagnostics record is
+ * fetchable by a remote caller (#1801), so this event and these details carry those two names and
+ * the typed reason, and never the blocking record's path. The refusal itself, its reason, and its
+ * retain-for-manual-recovery hint are unchanged; nothing here terminalizes, quarantines, or removes
+ * the record.
+ */
+function unreattachableRecordError<K extends string, C>(
+  definition: DurableCaptureRecordDefinition<K, C>,
+  blockingPath: string,
+  record: DurableCaptureResourceRecord<K> & { status: 'unreattachable' },
+): AppError {
+  const sessionDirectory = path.basename(path.dirname(blockingPath));
+  const fileName = path.basename(blockingPath);
+  emitDiagnostic({
+    level: 'warn',
+    phase: `${durableCaptureDiagnosticPrefix(definition.resourceKind)}_start_preflight_record_unreattachable`,
+    data: {
+      sessionDirectory,
+      fileName,
+      reason: record.reason,
+      ...(record.version === undefined ? {} : { version: record.version }),
+    },
+  });
+  return new AppError(
+    'COMMAND_FAILED',
+    `${capitalizeDurableCaptureLabel(articleFor(definition.displayName))} ${definition.displayName} recovery record is unreattachable: ${record.message}`,
+    {
+      reason: record.reason,
+      retriable: false,
+      sessionDirectory,
+      fileName,
+      hint: `Retain the corrupt or future-version ${definition.displayName} manifest "${fileName}" of session directory "${sessionDirectory}" for manual recovery; no replacement capture is safe.`,
+    },
+  );
 }
 
 function assertNoConflictingManifest<K extends string, C>(

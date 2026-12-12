@@ -1,6 +1,6 @@
 export { adoptStartedDurableCapture } from './adoption.ts';
 export { finishRecoveredDurableCapture } from './finish-recovered.ts';
-export { capitalizeDurableCaptureLabel } from './labels.ts';
+export { capitalizeDurableCaptureLabel, durableCaptureDiagnosticPrefix } from './labels.ts';
 export {
   recoverDurableCaptureResource,
   recoverDurableCaptureResourcesAfterDaemonLock,
