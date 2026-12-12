@@ -116,7 +116,12 @@ import type { AgentDevicePlugin, AttachmentInput, HostedAttachmentSupport, MacOs
 import maestro from '@agent-device/maestro/agent-device';
 import replay from '@agent-device/replay/agent-device';
 declare const scroll: Awaited<ReturnType<AgentDeviceClient['interactions']['scroll']>>;
+type Movement = 'moved' | 'at-edge' | 'unchanged' | 'unobserved';
+declare const movement: Movement;
+const minimalScroll: typeof scroll = { direction: 'down' };
+const observedScroll: typeof scroll = { direction: 'down', movement };
 scroll.direction satisfies 'up' | 'down' | 'left' | 'right';
+scroll.movement satisfies Movement | undefined;
 scroll.passes satisfies number | undefined;
 scroll.cost?.nodeCount satisfies number | undefined;
 declare const removal: Awaited<ReturnType<AgentDeviceClient['apps']['uninstall']>>;

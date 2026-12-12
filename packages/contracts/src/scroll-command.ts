@@ -164,7 +164,8 @@ export type ScrollCommandResult = {
   message?: string;
   settle?: SettleObservation;
   /**
-   * Optional observation for a directional scroll. Only `moved` confirms a change.
+   * For a directional scroll, `moved` confirms a change. `at-edge` means the content
+   * stayed still with nothing more in that direction.
    * Edge and until scrolls omit it. So do requests with `settle: true` or
    * `postGestureStabilization: false`. Use a capture or `settle` to check the effect separately.
    */
