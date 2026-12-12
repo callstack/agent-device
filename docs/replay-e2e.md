@@ -205,6 +205,8 @@ A custom reporter formats suite output. It runs in the local CLI process, not th
 agent-device test ./workflows --reporter ./scripts/replay-reporter.mjs
 ```
 
+You can also pass an absolute module path on the machine running the CLI. For example, in PowerShell use `--reporter 'C:\work\replay-reporter.mjs'`.
+
 A reporter module can export a reporter object, `reporter`, `createReporter`, or a default factory. Factories receive a load context. Reporter hooks receive replay test objects and an IO context with `stdout` and `stderr` streams:
 
 ```js

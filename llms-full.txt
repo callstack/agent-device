@@ -3001,7 +3001,7 @@ agent-device test <path-or-glob>...
 | `--retries <n>`                 | Test: retry each failed script up to n additional times                                                                                                                                                           |
 | `--record-video`                | Test: record each replay attempt to recording.mp4 in its attempt artifacts                                                                                                                                        |
 | `--artifacts-dir <path>`        | Test: root directory for suite artifacts                                                                                                                                                                          |
-| `--reporter <name-or-path>`     | Test: add a replay suite reporter; use default, junit:\<path>, or a custom reporter path (repeatable)                                                                                                             |
+| `--reporter <name-or-path>`     | Test: add a replay suite reporter; use default, junit:\<path>, or a custom reporter path such as ./reporter.mjs or an absolute path (repeatable)                                                                  |
 | `--report-junit <path>`         | Test: compatibility alias for –reporter junit:\<path>                                                                                                                                                             |
 | `--shard-all <n>`               | Test: run the full suite on each of n devices; combine with –device id1,id2 for explicit connected devices; AD\_SHARD\_INDEX is zero-based                                                                        |
 | `--shard-split <n>`             | Test: split runnable suite entries across n devices; AD\_SHARD\_INDEX is zero-based                                                                                                                               |
@@ -8274,6 +8274,8 @@ A custom reporter formats suite output. It runs in the local CLI process, not th
 ```bash
 agent-device test ./workflows --reporter ./scripts/replay-reporter.mjs
 ```
+
+You can also pass an absolute module path on the machine running the CLI. For example, in PowerShell use `--reporter 'C:\work\replay-reporter.mjs'`.
 
 A reporter module can export a reporter object, `reporter`, `createReporter`, or a default factory. Factories receive a load context. Reporter hooks receive replay test objects and an IO context with `stdout` and `stderr` streams:
 
