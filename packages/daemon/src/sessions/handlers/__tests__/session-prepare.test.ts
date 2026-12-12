@@ -391,6 +391,7 @@ test('prepare ios-runner --build-only accepts the --platform ios the documented 
 
 test.each([
   { names: 'another platform', flags: { prepareBuildOnly: true, platform: 'android' } },
+  { names: 'the Apple platform family', flags: { prepareBuildOnly: true, platform: 'apple' } },
   { names: 'a tv target', flags: { prepareBuildOnly: true, target: 'tv' } },
   { names: 'a device', flags: { prepareBuildOnly: true, udid: IOS_SIMULATOR.id } },
 ])('prepare ios-runner --build-only refuses when the request names $names', async ({ flags }) => {

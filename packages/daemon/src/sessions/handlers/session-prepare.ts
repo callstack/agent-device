@@ -33,8 +33,8 @@ const PREPARE_IOS_RUNNER_TIMING_NOTE =
 
 const PREPARE_HANDLER_REASONS = {
   // `prepare --build-only` was asked for alongside a device it would not build for: a session is
-  // active, a device was named, or `--platform` asks for a platform whose cache this route does not
-  // build. Recovery: drop `--build-only` to prepare that device, or drop the device input to build
+  // active, a device was named, the platform is other than iOS, or the target is other than mobile.
+  // Recovery: drop `--build-only` to prepare that device, or drop the device input to build
   // the iOS simulator cache.
   buildOnlyConflictsWithDevice: {
     reason: 'prepare_build_only_conflicts_with_device',
@@ -168,7 +168,7 @@ function prepareBuildOnlyConflict(
     return buildOnlyConflictResponse(`--target ${flags.target}`);
   }
   const platform = flags.platform;
-  if (platform !== undefined && platform !== 'apple' && platform !== 'ios') {
+  if (platform !== undefined && platform !== 'ios') {
     return buildOnlyConflictResponse(`--platform ${platform}`);
   }
   return null;

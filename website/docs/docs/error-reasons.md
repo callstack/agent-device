@@ -325,7 +325,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | --- | --- |
 | `prepare_deadline_expired` | `prepare ios-runner` ran out of its deadline before the named `details.phase` began. |
 | `prepare_rebuilt_runner_unhealthy` | The cached runner failed its health check, and the rebuilt runner failed it too; `details.rebuiltFailureMessage` says how. |
-| `prepare_build_only_conflicts_with_device` | `prepare --build-only` was asked for alongside a device it would not build for: a session is active, a device was named, or `--platform` asks for a platform whose cache this route does not build. Recovery: drop `--build-only` to prepare that device, or drop the device input to build the iOS simulator cache. |
+| `prepare_build_only_conflicts_with_device` | `prepare --build-only` was asked for alongside a device it would not build for: a session is active, a device was named, the platform is other than iOS, or the target is other than mobile. Recovery: drop `--build-only` to prepare that device, or drop the device input to build the iOS simulator cache. |
 
 ### `press`
 

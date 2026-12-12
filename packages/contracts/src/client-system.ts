@@ -142,8 +142,8 @@ export type PrepareCommandOptions = DeviceCommandBaseOptions & {
   timeoutMs?: number;
   /**
    * Build or reuse the iOS simulator runner cache and stop, without resolving, booting, or claiming
-   * a device. Refuses when a session is active, a device is named, or `--platform` names another
-   * platform. The build is awaited (#5510).
+   * a device. Refuses an active session, an explicit device selector, a platform other than
+   * iOS, or a target other than mobile. The build is awaited (#5510).
    */
   prepareBuildOnly?: boolean;
 };

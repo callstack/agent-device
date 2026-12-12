@@ -9,8 +9,6 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   runCmdStreaming,
-  withKeyedLock,
-  withProcessLock,
   emitDiagnostic,
   emitRequestProgress,
   findProjectRoot,
@@ -33,7 +31,7 @@ import {
   xcodebuildDestinationArgs,
 } from './runner-device-set.ts';
 import {
-  acquireRunnerXctestrunCacheLock,
+  withRunnerXctestrunBuildLock,
   assertSafeDerivedCleanup,
   cleanRunnerDerivedArtifacts,
   cleanRunnerDerivedBeforeEvaluation,
@@ -78,8 +76,6 @@ import { createRunnerPhaseBudget } from './runner-phase-budget.ts';
 import { resolveRunnerCacheKey, resolveRunnerKeyedDerivedPath } from './runner-cache-metadata.ts';
 import { resolveAppleRunnerProjectPath } from './runner-source.ts';
 export { prepareXctestrunWithEnv } from './runner-artifact-env.ts';
-
-const runnerXctestrunBuildLocks = new Map<string, Promise<unknown>>();
 
 /**
  * Why a runner start can no longer prepare its device. `device_teardown` is an explicit teardown
@@ -528,20 +524,16 @@ export async function ensureXctestrunArtifact(
     options.budget,
   );
   const derived = resolveRunnerDerivedPath(device, expectedCacheMetadata);
-  const artifact = await withKeyedLock(runnerXctestrunBuildLocks, derived, async () => {
-    return await withProcessLock({
-      acquire: () => acquireRunnerXctestrunCacheLock(derived),
-      task: () =>
-        ensureXctestrunUnderCacheLock({
-          device,
-          options,
-          projectRoot,
-          expectedCacheMetadata,
-          derived,
-          forceRebuild: options.forceRunnerXctestrunRebuild === true,
-        }),
-    });
-  });
+  const artifact = await withRunnerXctestrunBuildLock(derived, options.budget, () =>
+    ensureXctestrunUnderCacheLock({
+      device,
+      options,
+      projectRoot,
+      expectedCacheMetadata,
+      derived,
+      forceRebuild: options.forceRunnerXctestrunRebuild === true,
+    }),
+  );
   if (artifact.artifact === 'rebuilt' || artifact.cache === 'release') {
     void evictStaleRunnerCachesBestEffort(derived);
   }

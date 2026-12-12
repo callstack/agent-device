@@ -5,7 +5,7 @@ import { afterEach, beforeEach, test, vi } from 'vitest';
 import { resetAllProcessMemosForTests } from '@agent-device/kernel/ttl-memo';
 import type { ExecResult } from '@agent-device/host-kit/command';
 import { appleRunnerTestHost } from '../test-host.ts';
-import { buildAppleRunnerCacheWithoutDevice } from '../runner-artifact.ts';
+import { buildAppleRunnerCacheWithoutDevice, ensureXctestrunArtifact } from '../runner-artifact.ts';
 import { runnerCacheBuildDevice } from '../apple-runner-platform.ts';
 import {
   resolveExpectedRunnerCacheMetadata,
@@ -74,10 +74,36 @@ test('a runner cache build with no device certifies the cache a real simulator s
 
   // The reuse a following start answers with. The leg starts no runner of its own, so the daemon
   // reports no connect or health-check time for it.
-  const reused = await buildAppleRunnerCacheWithoutDevice();
+  const reused = await ensureXctestrunArtifact(IOS_SIMULATOR, {});
   assert.equal(reused.cache, 'exact');
   assert.equal(reused.artifact, 'valid');
   assert.equal(reused.xctestrunPath, built.xctestrunPath);
+  assert.equal(runCmdStreaming.mock.calls.length, 1);
+});
+
+test('a cache build waiting behind another caller stops on its own deadline', async () => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  runCmdStreaming.mockImplementationOnce(async (command, args) => {
+    entered.resolve();
+    await release.promise;
+    return await xcodebuildWritingSimulatorArtifacts(command, args);
+  });
+
+  const first = buildAppleRunnerCacheWithoutDevice();
+  try {
+    await entered.promise;
+    await assert.rejects(buildAppleRunnerCacheWithoutDevice({ timeoutMs: 100 }), {
+      details: {
+        phase: 'runner_xctestrun_cache_lock',
+        reason: 'runner_phase_budget_exhausted',
+        retriable: true,
+      },
+    });
+  } finally {
+    release.resolve();
+    await first;
+  }
   assert.equal(runCmdStreaming.mock.calls.length, 1);
 });
 
