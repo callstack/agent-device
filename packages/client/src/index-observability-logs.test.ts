@@ -24,7 +24,7 @@ test('observability.logs narrows typed results for read, start, clear, and mark 
     if (req.command !== 'logs') throw new Error(`Unexpected command: ${req.command}`);
     const action = req.positionals?.[0];
     if (action === 'start') {
-      return { ok: true, data: { path: '/tmp/app.log', started: true, cursor: '0-0-0' } };
+      return { ok: true, data: { path: '/tmp/app.log', started: true, cursor: 'a1b2c3d4e5f6-0' } };
     }
     if (action === 'clear') {
       return {
@@ -34,12 +34,12 @@ test('observability.logs narrows typed results for read, start, clear, and mark 
           cleared: true,
           removedRotatedFiles: 1,
           restarted: true,
-          cursor: 'a1-0-0',
+          cursor: 'b5aba40e8912-0',
         },
       };
     }
     if (action === 'mark') {
-      return { ok: true, data: { path: '/tmp/app.log', marked: true, cursor: 'a1-0-42' } };
+      return { ok: true, data: { path: '/tmp/app.log', marked: true, cursor: 'b5aba40e8912-42' } };
     }
     if (action === 'read') {
       return {
@@ -49,7 +49,7 @@ test('observability.logs narrows typed results for read, start, clear, and mark 
           active: true,
           state: 'active',
           backend: 'ios-simulator',
-          cursor: 'a1-0-42',
+          cursor: 'b5aba40e8912-42',
           limit: 25,
           entries: [
             {
@@ -64,8 +64,8 @@ test('observability.logs narrows typed results for read, start, clear, and mark 
               message: 'failed',
             },
           ],
-          nextCursor: 'a1-0-106',
-          endCursor: 'a1-0-106',
+          nextCursor: 'b5aba40e8912-106',
+          endCursor: 'b5aba40e8912-106',
         },
       };
     }
@@ -110,15 +110,15 @@ test('observability.logs narrows typed results for read, start, clear, and mark 
       defaultType,
     true,
   );
-  assert.equal(started.cursor, '0-0-0');
-  assert.equal(cleared.cursor, 'a1-0-0');
-  assert.equal(marked.cursor, 'a1-0-42');
+  assert.equal(started.cursor, 'a1b2c3d4e5f6-0');
+  assert.equal(cleared.cursor, 'b5aba40e8912-0');
+  assert.equal(marked.cursor, 'b5aba40e8912-42');
   assert.equal(page.entries[0]?.level, 'error');
-  assert.equal(page.nextCursor, 'a1-0-106');
-  assert.equal(page.endCursor, 'a1-0-106');
+  assert.equal(page.nextCursor, 'b5aba40e8912-106');
+  assert.equal(page.endCursor, 'b5aba40e8912-106');
   assert.deepEqual(setup.calls[0]?.positionals, ['start']);
   assert.deepEqual(setup.calls[1]?.positionals, ['clear']);
   assert.equal(setup.calls[1]?.flags?.restart, true);
   assert.deepEqual(setup.calls[2]?.positionals, ['mark', 'before submit']);
-  assert.deepEqual(setup.calls[3]?.positionals, ['read', '25', 'a1-0-42']);
+  assert.deepEqual(setup.calls[3]?.positionals, ['read', '25', 'b5aba40e8912-42']);
 });
