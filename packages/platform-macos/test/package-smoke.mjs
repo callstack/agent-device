@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { parseNpmPackOutput } from '../../../scripts/size-report-package.mjs';
 import { macosHelperPackFailures } from '../../../scripts/lib/macos-helper-pack.mjs';
 
 const repo = path.resolve(import.meta.dirname, '../../..');
@@ -100,7 +101,7 @@ test('packed core serves macOS desktop automation only after the managed platfor
   try {
     // The packed core carries no macOS desktop implementation and no Swift helper. The shared
     // XCTest runner's macOS parts stay in the core by decision (#4675).
-    const [packed] = JSON.parse(
+    const packed = parseNpmPackOutput(
       exec('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', scratch], repo),
     );
     const corePaths = packed.files.map(({ path: file }) => file);

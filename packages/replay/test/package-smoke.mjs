@@ -54,9 +54,11 @@ test('packed core CLI and SDK run an installed replay plugin through the detache
   try {
     const coreTarball = path.join(
       scratch,
-      JSON.parse(
-        run('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', scratch], root),
-      )[0].filename,
+      run(
+        'npm',
+        ['pack', '--ignore-scripts', '--no-json', '--pack-destination', scratch],
+        root,
+      ).trim(),
     );
     const pluginTarball = path.join(scratch, 'replay.tgz');
     run('pnpm', ['pack', '--out', pluginTarball], path.join(root, 'packages/replay'));

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { parseNpmPackOutput } from '../../../scripts/size-report-package.mjs';
 import { installFakeManagedAgentBrowser } from '@agent-device/test-kit';
 
 const repo = path.resolve(import.meta.dirname, '../../..');
@@ -227,7 +228,7 @@ test('packed core discovers web only after the managed platform is installed', (
     );
   const storeRoot = env.AGENT_DEVICE_STATE_DIR;
   try {
-    const [packed] = JSON.parse(
+    const packed = parseNpmPackOutput(
       exec('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', scratch], repo),
     );
     assert.ok(!packed.files.some(({ path }) => path.includes('/agent-browser-provider.')));

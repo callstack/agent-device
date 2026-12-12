@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { parseNpmPackOutput } from '../../../scripts/size-report-package.mjs';
 
 const repo = path.resolve(import.meta.dirname, '../../..');
 
@@ -108,7 +109,7 @@ test('packed core discovers vega only after the managed platform is installed', 
       { cwd: scratch, env: stubEnv(), encoding: 'utf8', timeout: 120_000 },
     );
   try {
-    const [packed] = JSON.parse(
+    const packed = parseNpmPackOutput(
       exec('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', scratch], repo),
     );
     assert.ok(!packed.files.some(({ path }) => path.includes('/platform-vega/')));

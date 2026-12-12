@@ -20,9 +20,11 @@ test('packed core excludes the engine and the managed plugin works without works
   try {
     const coreTarball = path.join(
       scratch,
-      JSON.parse(
-        run('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', scratch], root),
-      )[0].filename,
+      run(
+        'npm',
+        ['pack', '--ignore-scripts', '--no-json', '--pack-destination', scratch],
+        root,
+      ).trim(),
     );
     const pluginTarball = path.join(scratch, 'maestro.tgz');
     run('pnpm', ['pack', '--out', pluginTarball], path.join(root, 'packages/maestro'));
