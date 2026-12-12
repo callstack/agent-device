@@ -166,8 +166,9 @@ export type ScrollCommandResult = {
   /**
    * For a directional scroll, `moved` confirms a change. `at-edge` means the content
    * stayed still with nothing more in that direction.
-   * Edge and until scrolls omit this field. It is also absent when the runtime cannot read
-   * the screen or you set `settle: true` or `postGestureStabilization: false`.
+   * Edge and until scrolls check each pass and omit this field. It is also absent for
+   * non-swipe scrolling such as the Linux wheel, runtimes without snapshot capture, and
+   * requests with `settle: true` or `postGestureStabilization: false`.
    * Use a capture or `settle` to check the effect separately.
    */
   movement?: ScrollMovementObservation;
