@@ -261,7 +261,7 @@ export async function completeOpenCommand(params: {
   const freshnessBaseline = existingSession?.snapshot;
   const shouldRelaunch = req.flags?.relaunch === true;
   let sessionAppBundleId = appBundleId;
-  const appFromUrlLookup = isAppFromUrlLookup(openTarget, existingSession);
+  const appFromUrlLookup = isAppFromUrlLookup(req.positionals?.[0], existingSession);
   const openCommandStartedAtMs = Date.now();
   const preparedSelection = markSelectionBootOccurred(
     selection,
@@ -472,14 +472,18 @@ function recordPublishedOpen(params: {
 }
 
 /**
- * A deep link names no app: the session app is then the URL's scheme owner, unless an earlier open
- * of this session named one. An app a snapshot attached was never named either.
+ * Whether the session app stays un-named after this open, judged by what the caller passed, not by
+ * the target the open resolved. An open that passes no target, such as a bare `--relaunch`, keeps a
+ * URL-resolved app un-named. A deep link names no app: the session app is then the URL's scheme
+ * owner, unless an earlier open of this session named one. An app a snapshot attached was never
+ * named either.
  */
 function isAppFromUrlLookup(
-  openTarget: string | undefined,
+  requestedTarget: string | undefined,
   existingSession: SessionState | undefined,
 ): boolean {
-  if (!openTarget || !isDeepLinkTarget(openTarget)) return false;
+  if (requestedTarget === undefined) return existingSession?.appProvenance === 'url-lookup';
+  if (!isDeepLinkTarget(requestedTarget)) return false;
   return !existingSession?.appBundleId || existingSession.appProvenance !== undefined;
 }
 
