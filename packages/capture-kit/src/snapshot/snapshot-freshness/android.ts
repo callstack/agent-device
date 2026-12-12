@@ -112,11 +112,14 @@ export function androidFreshnessReason(
 
   if (isLikelyStaleSnapshotDrop(window.baselineCount, attempt.snapshot.nodes.length)) {
     const names = buildSnapshotIdentifiedContent(attempt.snapshot.nodes);
+    // Icon-only destinations can have hittable controls without any names.
+    if (names.length === 0) {
+      return attempt.snapshot.nodes.some((node) => node.hittable === true) ? null : 'sharp-drop';
+    }
     const known = new Set(window.baselineContent);
     if (names.some((name) => !known.has(name))) return null;
     // A tiny tree with only names from the previous screen may be mid-transition (#4105).
     const hasIdentifiedContentAboveFloor =
-      names.length > 0 &&
       attempt.snapshot.nodes.length >= ANDROID_SETTLED_MINIMAL_DESTINATION_MIN_NODES;
     return hasIdentifiedContentAboveFloor ? null : 'sharp-drop';
   }

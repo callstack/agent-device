@@ -152,20 +152,22 @@ test('a sharp drop onto a settled tree of baseline-known names is trusted (scope
   assert.equal(reason, null);
 });
 
-test('a sharp drop with anonymous hittable nodes still reads as stale at the floor', () => {
-  const snapshot = makeSnapshotState(
-    Array.from({ length: 4 }, (_, index) => ({ index, type: 'Button', hittable: true })),
-  );
-  const reason = androidFreshnessReason(
-    { snapshot, rawNodeCount: 4 },
-    freshnessWindow({
-      action: 'back',
-      baselineCount: 21,
-      baselineContent: automationBaselineNames(),
-    }),
-    { interactiveOnly: true },
-  );
-  assert.equal(reason, 'sharp-drop');
+test('a sharp drop onto anonymous hittable controls keeps the fast path', () => {
+  for (const count of [3, 4]) {
+    const snapshot = makeSnapshotState(
+      Array.from({ length: count }, (_, index) => ({ index, type: 'Button', hittable: true })),
+    );
+    const reason = androidFreshnessReason(
+      { snapshot, rawNodeCount: count },
+      freshnessWindow({
+        action: 'back',
+        baselineCount: 21,
+        baselineContent: automationBaselineNames(),
+      }),
+      { interactiveOnly: true },
+    );
+    assert.equal(reason, null);
+  }
 });
 
 function automationBaselineNames(): string[] {
