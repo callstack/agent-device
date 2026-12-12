@@ -23,10 +23,10 @@ export type HarmonyToolchainRootEnv = Readonly<Record<string, string | undefined
 export function harmonyToolchainDirectories(env: HarmonyToolchainRootEnv): readonly string[] {
   const directories = [
     env.HDC_SDK_PATH,
-    env.DEVECO_SDK_HOME
+    env.DEVECO_SDK_HOME?.trim()
       ? path.join(env.DEVECO_SDK_HOME, 'default', 'openharmony', 'toolchains')
       : undefined,
-    env.HARMONYOS_COMMAND_LINE_TOOLS
+    env.HARMONYOS_COMMAND_LINE_TOOLS?.trim()
       ? path.join(env.HARMONYOS_COMMAND_LINE_TOOLS, 'sdk', 'default', 'openharmony', 'toolchains')
       : undefined,
   ];

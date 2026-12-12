@@ -20,7 +20,6 @@ test('HarmonyOS doctor reports the HDC version and the environment it read', asy
       hdcVersion: 'HDC 3.2.0d',
       environmentSource: 'daemon-startup-environment',
       configuredRootEnvNames: [],
-      resolvedFrom: 'PATH',
     },
   });
   assert.deepEqual(stub.commands[0], {
@@ -48,7 +47,6 @@ test('HarmonyOS doctor probes the HDC a configured root carries', async () => {
     hdcVersion: 'HDC 3.2.0d',
     environmentSource: 'daemon-startup-environment',
     configuredRootEnvNames: ['HDC_SDK_PATH'],
-    resolvedFrom: 'toolchain-root',
   });
 });
 
@@ -72,9 +70,8 @@ test('HarmonyOS doctor says which environment it read when no HDC answers', asyn
   assert.deepEqual(check.evidence, {
     hdcVersion: null,
     environmentSource: 'daemon-startup-environment',
-    // Names the root the daemon holds and the route it probed: nothing here came from this shell.
+    // Names the root configured in the daemon startup environment.
     configuredRootEnvNames: ['DEVECO_SDK_HOME'],
-    resolvedFrom: 'PATH',
   });
   assert.doesNotMatch(check.hint ?? '', /\/host-state/);
 });

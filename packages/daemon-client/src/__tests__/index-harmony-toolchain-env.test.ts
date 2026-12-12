@@ -42,19 +42,18 @@ test(
     delete process.env.AGENT_DEVICE_DAEMON_BASE_URL;
     delete process.env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
     const stateDir = mkdtempForTestSync('agent-device-harmony-toolchain-env-');
-    let localMeta: Record<string, unknown> | undefined;
+    let localRequest: unknown;
     const socketDaemon = net.createServer((socket) => {
       socket.setEncoding('utf8');
       let body = '';
       socket.on('data', (chunk) => {
         body += chunk;
         if (!body.includes('\n')) return;
-        const request: { meta?: Record<string, unknown> } = JSON.parse(body.trim());
-        localMeta = request.meta;
+        localRequest = JSON.parse(body.trim());
         socket.end(`${JSON.stringify({ ok: true, data: {} })}\n`);
       });
     });
-    let remoteMeta: Record<string, unknown> | undefined;
+    let remoteRequest: unknown;
     const remoteDaemon = http.createServer((req, res) => {
       let body = '';
       req.setEncoding('utf8');
@@ -66,8 +65,8 @@ test(
           res.end();
           return;
         }
-        const rpc: { id: string; params: { meta?: Record<string, unknown> } } = JSON.parse(body);
-        remoteMeta = rpc.params.meta;
+        const rpc: { id: string; params: unknown } = JSON.parse(body);
+        remoteRequest = rpc.params;
         res.setHeader('content-type', 'application/json');
         res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { ok: true, data: {} } }));
       });
@@ -101,27 +100,16 @@ test(
       restoreEnv('AGENT_DEVICE_DAEMON_AUTH_TOKEN', saved.authToken);
     }
 
-    // The exported roots are named nowhere on either request, so the daemon answers from its own
-    // startup environment no matter what this shell exports.
-    for (const meta of [localMeta, remoteMeta]) {
-      assert.ok(meta, 'the daemon received the request');
-      for (const name of Object.keys(ROOTS)) assert.equal(meta[name], undefined, name);
-      assert.equal(nestedRootMeta(meta), undefined);
+    for (const request of [localRequest, remoteRequest]) {
+      assert.ok(request, 'the daemon received the request');
+      const wire = JSON.stringify(request);
+      for (const [name, root] of Object.entries(ROOTS)) {
+        assert.ok(!wire.includes(name), `${name} leaked on the wire`);
+        assert.ok(!wire.includes(root), `${name} value leaked on the wire`);
+      }
     }
   },
 );
-
-/** A root is not allowed to reach the daemon nested under another meta field either. */
-function nestedRootMeta(meta: Record<string, unknown>): string | undefined {
-  for (const value of Object.values(meta)) {
-    if (typeof value !== 'object' || value === null) continue;
-    const nested = Object.entries(value as Record<string, unknown>).find(
-      ([name, entry]) => name in ROOTS && entry === ROOTS[name as keyof typeof ROOTS],
-    );
-    if (nested) return nested[0];
-  }
-  return undefined;
-}
 
 function writeDaemonInfo(stateDir: string, port: number): void {
   const paths = resolveDaemonPaths(stateDir);
