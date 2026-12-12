@@ -5,7 +5,8 @@ import {
   type KeyedLockHolder,
 } from '@agent-device/kernel/keyed-lock';
 import { hostDeviceIdOf } from '@agent-device/kernel/device';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError, discloseDispatch, type ReasonTable } from '@agent-device/kernel/errors';
+import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { sessionExecutionLockKey, type RequestExecutionLockKey } from './request-binding.ts';
 import type { WithSessionExecutionLock } from '../core/session-store.ts';
 
@@ -13,6 +14,8 @@ const REQUEST_EXECUTION_REASONS = {
   // Another request is using the device while this request holds another device of the same host;
   // run the step as its own request.
   deviceLockBusy: { reason: 'DEVICE_EXECUTION_LOCK_BUSY' },
+  // The request spent its deadline queued behind another request on the same session or device.
+  requestLockTimeout: { reason: 'request_lock_timeout' },
 } as const satisfies ReasonTable<'request execution'>;
 
 export type RequestExecutionLocks = {
@@ -29,8 +32,11 @@ export function createRequestExecutionLocks(params: {
   locks: Map<string, Promise<unknown>>;
   initialKeys: RequestExecutionLockKey[];
   scope?: Readonly<{ signal: AbortSignal }>;
+  /** The request's absolute deadline. A request still queued for a lock then gives up. */
+  waitDeadlineMs?: () => number | undefined;
 }): RequestExecutionLocks {
-  const { locks, initialKeys, scope } = params;
+  const { locks, initialKeys, scope, waitDeadlineMs } = params;
+  const beginWait = () => beginLockWait(scope?.signal, waitDeadlineMs?.());
   let holder: KeyedLockHolder | undefined;
   let running = false;
 
@@ -43,19 +49,32 @@ export function createRequestExecutionLocks(params: {
       // What the requests this one is nested in hold (a batch step runs inside its batch). Its own
       // initial keys are taken in sorted order, waiting for each in turn.
       const heldOutside = heldRequestLockKeys(locks);
+      const wait = beginWait();
       try {
         return await withRequestExecutionLockKeys(
           locks,
           initialKeys,
-          async () =>
-            await withKeyedLockHolder(async (taken) => {
-              holder = taken;
-              return await task();
-            }),
-          scope?.signal,
-          (key) => assertSameHostLockFree(locks, key, heldOutside),
+          async () => {
+            const acquiredAtMs = wait.acquired(initialKeys);
+            try {
+              return await withKeyedLockHolder(async (taken) => {
+                holder = taken;
+                return await task();
+              });
+            } finally {
+              recordLockRelease(initialKeys, acquiredAtMs);
+            }
+          },
+          wait.signal,
+          (key) => {
+            wait.waitingFor(key);
+            assertSameHostLockFree(locks, key, heldOutside);
+          },
         );
+      } catch (error) {
+        throw wait.failure(error);
       } finally {
+        wait.end();
         holder = undefined;
         running = false;
       }
@@ -66,9 +85,101 @@ export function createRequestExecutionLocks(params: {
       }
       const key = `device:${deviceId}` as const;
       assertSameHostLockFree(locks, key, heldRequestLockKeys(locks));
-      await holder.hold(locks, key, scope?.signal);
+      const wait = beginWait();
+      wait.waitingFor(key);
+      try {
+        await holder.hold(locks, key, wait.signal);
+        wait.acquired([key]);
+      } catch (error) {
+        throw wait.failure(error);
+      } finally {
+        wait.end();
+      }
     },
   };
+}
+
+type LockWait = {
+  signal: AbortSignal | undefined;
+  waitingFor(key: RequestExecutionLockKey): void;
+  /** Ends the bounded wait once `keys` are held and records how long it took. */
+  acquired(keys: readonly RequestExecutionLockKey[]): number;
+  /** The typed refusal when the deadline ended the wait, else `error` unchanged. */
+  failure(error: unknown): unknown;
+  end(): void;
+};
+
+/**
+ * Bounds one lock acquisition by the request's absolute deadline. Only a queued waiter gives up:
+ * the timer is cleared once the keys are held, so neither the active holder nor this request's own
+ * work after acquisition is ever interrupted.
+ */
+function beginLockWait(signal: AbortSignal | undefined, deadlineMs: number | undefined): LockWait {
+  const startedAtMs = Date.now();
+  let waitingFor: RequestExecutionLockKey | undefined;
+  const expiry = new AbortController();
+  const expired = Symbol('request lock wait expired');
+  const timer =
+    deadlineMs === undefined || !Number.isFinite(deadlineMs)
+      ? undefined
+      : setTimeout(() => expiry.abort(expired), Math.max(0, deadlineMs - startedAtMs));
+  timer?.unref();
+  const end = () => clearTimeout(timer);
+  return {
+    signal:
+      timer && signal ? AbortSignal.any([signal, expiry.signal]) : timer ? expiry.signal : signal,
+    waitingFor: (key) => (waitingFor = key),
+    acquired: (keys) => {
+      end();
+      const acquiredAtMs = Date.now();
+      if (keys.length > 0) {
+        emitDiagnostic({
+          phase: 'request_lock_acquired',
+          durationMs: acquiredAtMs - startedAtMs,
+          data: { keyKinds: keys.map(lockKeyKind) },
+        });
+      }
+      return acquiredAtMs;
+    },
+    failure: (error) => {
+      if (error !== expired) return error;
+      const waitedMs = Date.now() - startedAtMs;
+      const keyKind = waitingFor ? lockKeyKind(waitingFor) : 'session';
+      emitDiagnostic({
+        level: 'warn',
+        phase: 'request_lock_timeout',
+        durationMs: waitedMs,
+        data: { keyKind },
+      });
+      return requestLockTimeout(keyKind, waitedMs);
+    },
+    end,
+  };
+}
+
+function lockKeyKind(key: RequestExecutionLockKey): 'session' | 'device' {
+  return key.startsWith('device:') ? 'device' : 'session';
+}
+
+function recordLockRelease(keys: readonly RequestExecutionLockKey[], acquiredAtMs: number): void {
+  if (keys.length === 0) return;
+  emitDiagnostic({ phase: 'request_lock_released', durationMs: Date.now() - acquiredAtMs });
+}
+
+function requestLockTimeout(keyKind: 'session' | 'device', waitedMs: number): AppError {
+  return discloseDispatch(
+    new AppError(
+      'DEVICE_IN_USE',
+      `Another request on this ${keyKind} was still running after this request waited ${waitedMs}ms for it.`,
+      {
+        reason: REQUEST_EXECUTION_REASONS.requestLockTimeout.reason,
+        keyKind,
+        waitedMs,
+        hint: 'This request was not sent to the device. Retry it after the other request finishes.',
+      },
+    ),
+    'no',
+  );
 }
 
 function heldRequestLockKeys(locks: Map<string, Promise<unknown>>): RequestExecutionLockKey[] {
