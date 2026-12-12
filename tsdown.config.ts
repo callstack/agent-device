@@ -111,6 +111,16 @@ export default defineConfig({
   shims: true,
   hash: false,
   outputOptions: {
+    // Let Rolldown keep each lazy boundary and number private chunks in the same directory.
+    // SDK declarations reference their named siblings, including the corresponding JS chunks.
+    chunkFileNames({ name }) {
+      if (name.endsWith('.d')) return '[name].d.ts';
+      // The startup trace, JPEG decoder test and platform checks locate these chunks by name.
+      if (/^(process-entry|resolve-cli-options|cli|host-process|exec|screenshot-image)$/.test(name))
+        return '[name].js';
+      if (/^(sdk|agent-browser|vega)-/.test(name)) return '[name].js';
+      return 'c.js';
+    },
     codeSplitting: {
       groups: [
         ...publicSdkChunkGroups.flatMap(([name, dtsTest, jsTest]) => [
