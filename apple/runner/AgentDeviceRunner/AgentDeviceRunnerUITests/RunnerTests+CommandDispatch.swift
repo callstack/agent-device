@@ -590,13 +590,12 @@ extension RunnerTests {
     case .mayLaunch:
 #if os(iOS) && targetEnvironment(simulator)
       // Activating a background session app dismisses the editor before text entry can resolve it.
-      if command.command == .type, let reply = focusedNotificationReply(for: command) {
+      if command.command == .type, command.x == nil, command.y == nil,
+         resolveTextEntryMode(command) == .append, let reply = focusedNotificationReply() {
         return .context(ActiveCommandContext(app: springboard, servesSpringboard: true, notificationReply: reply))
       }
 #endif
       if shouldSkipAppActivationPreflight(command) {
-        // The one request-dependent bypass: a coordinate-only synthesized tap whose cached target is
-        // already foreground needs nothing brought forward.
         return .context(ActiveCommandContext(app: resolveAppWithoutActivation(command: command)))
       }
       if coordinateTapLandsOnSpringboard(command) {
@@ -754,16 +753,10 @@ extension RunnerTests {
     )
   }
 
-  /// The one activation bypass that depends on the request rather than on the command: a tap that
-  /// needs nothing the preflight would bring forward. Commands whose own classification answers
-  /// without the session app's foreground state are handled by their `launchPolicy` (#2890).
+  /// A coordinate-only synthesized tap can use the cached foreground target even when AX fails.
   @MainActor
   func shouldSkipAppActivationPreflight(_ command: Command) -> Bool {
 #if os(iOS)
-    // Coordinate-only synthesized taps can run after an AX-fatal foreground screen because they do not
-    // need app activation, window lookup, keyboard lookup, or element resolution. Selector/text
-    // interactions intentionally stay on the normal AX path because they need an element query.
-    // Scroll/drag/sequence keep the normal foreground guard and stabilization path.
     guard command.text == nil, command.selectorKey == nil else { return false }
     guard hasCachedTargetForActivationSkip(command: command) else { return false }
     return isCoordinateOnlyTap(command)
