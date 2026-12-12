@@ -199,9 +199,12 @@ export type SessionState = {
   /**
    * How `appBundleId` was bound. Absent: a targeted `open` launched or activated it. `attached`: a
    * snapshot-first capture proved the app already owned the screen and bound it without touching
-   * it, so a bare `close` leaves it running. `url-lookup`: a deep-link `open` resolved it from the
-   * URL's scheme owner and no open of the session named an app, so a later bare-URL open never
-   * confirms a launch prompt for it. A later successful targeted `open` of an app clears either.
+   * it, so a bare `close` leaves it running. `url-lookup`: the app was never named, because no open of
+   * the session named one and a URL or attach bound it; a later bare-URL open never confirms a
+   * launch prompt for it, and a bare `close` terminates it. Every successful `open` replaces
+   * `attached`, as it always has. An open that names an app clears the field. An open that names
+   * none, such as a deep link or a bare relaunch, sets `url-lookup` unless an earlier open named the
+   * session app.
    */
   appProvenance?: 'attached' | 'url-lookup';
   snapshot?: SnapshotState;
