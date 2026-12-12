@@ -13,7 +13,7 @@ extension RunnerTests {
     }
   }
 
-  private func textEntryFailureResponse(_ failure: TextEntryFailure) -> Response {
+  func textEntryFailureResponse(_ failure: TextEntryFailure) -> Response {
     Response(ok: false, error: ErrorPayload(code: failure.wireCode, message: failure.message, hint: failure.hint))
   }
 

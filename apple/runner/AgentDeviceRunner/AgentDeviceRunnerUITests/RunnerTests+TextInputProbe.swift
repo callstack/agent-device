@@ -23,12 +23,14 @@ extension RunnerTests {
 #if os(iOS) && targetEnvironment(simulator)
   /// The expanded card and its reply bar can occupy separate SpringBoard windows on one display.
   /// The editor shares its container with the action button, whose title is app-defined.
-  func focusedNotificationReply(for command: Command) -> TextEntryTarget? {
+  func notificationReply(for command: Command) -> Result<TextEntryTarget, TextEntryFocusNotConfirmed>? {
     guard command.command == .type, command.x == nil, command.y == nil,
           resolveTextEntryMode(command) == .append else { return nil }
+    var sawExpandedNotification = false
     let result = containingTextInputProbeIssues(fallback: nil as TextEntryTarget?) { shouldStop in
       let expanded = "notification-expanded-view"
       guard springboard.otherElements.matching(identifier: expanded).firstMatch.exists else { return nil }
+      sawExpandedNotification = true
       let displayID = requestLitPanel?.displayID
       guard let roots = try? elementSearchRoots(root: springboard, litDisplayID: displayID),
             displayID == nil || roots.contains(where: { $0.otherElements[expanded].exists }) else { return nil }
@@ -50,8 +52,9 @@ extension RunnerTests {
       }
       return nil
     }
-    guard case .success(let input) = result else { return nil }
-    return input
+    guard sawExpandedNotification else { return nil }
+    guard case .success(let input?) = result else { return .failure(TextEntryFocusNotConfirmed()) }
+    return .success(input)
   }
 #endif
 
