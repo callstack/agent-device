@@ -60,8 +60,7 @@ export function publishOpenSession(params: {
       appBundleId,
       appName,
       // A targeted open owns the app it opened, so close terminates it again.
-      appProvenance: undefined,
-      appFromUrlLookup: params.appFromUrlLookup ? true : undefined,
+      appProvenance: params.appFromUrlLookup ? 'url-lookup' : undefined,
     });
     if (deviceClaim) session.deviceClaim = deviceClaim;
     clearSessionSnapshot(session);
@@ -74,7 +73,7 @@ export function publishOpenSession(params: {
     surface,
     appBundleId,
     appName,
-    ...(params.appFromUrlLookup ? { appFromUrlLookup: true as const } : {}),
+    ...(params.appFromUrlLookup ? { appProvenance: 'url-lookup' as const } : {}),
     createdAt: Date.now(),
     actions: [],
     deviceClaim,

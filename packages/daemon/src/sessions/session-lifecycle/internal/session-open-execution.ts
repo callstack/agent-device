@@ -261,11 +261,7 @@ export async function completeOpenCommand(params: {
   const freshnessBaseline = existingSession?.snapshot;
   const shouldRelaunch = req.flags?.relaunch === true;
   let sessionAppBundleId = appBundleId;
-  // A deep link names no app: the session app is then the URL's scheme owner, unless an earlier
-  // open of this session named one.
-  const appFromUrlLookup =
-    isDeepLinkTarget(openTarget ?? '') &&
-    (existingSession?.appBundleId === undefined || existingSession.appFromUrlLookup === true);
+  const appFromUrlLookup = isAppFromUrlLookup(openTarget, existingSession);
   const openCommandStartedAtMs = Date.now();
   const preparedSelection = markSelectionBootOccurred(
     selection,
@@ -311,9 +307,7 @@ export async function completeOpenCommand(params: {
       outPath: req.flags?.out,
       runtimeLaunchUrl: runtimeHints?.launchUrl,
       appBundleId: sessionAppBundleId,
-      boundAppBundleId: existingSession?.appFromUrlLookup
-        ? undefined
-        : existingSession?.appBundleId,
+      boundAppBundleId: namedSessionApp(existingSession),
       surface,
       hasExistingSession: existingSession !== undefined,
       relaunch: shouldRelaunch,
@@ -475,6 +469,23 @@ function recordPublishedOpen(params: {
     runtime: req.runtime !== undefined ? runtimeHints : undefined,
     result,
   });
+}
+
+/**
+ * A deep link names no app: the session app is then the URL's scheme owner, unless an earlier open
+ * of this session named one.
+ */
+function isAppFromUrlLookup(
+  openTarget: string | undefined,
+  existingSession: SessionState | undefined,
+): boolean {
+  if (!openTarget || !isDeepLinkTarget(openTarget)) return false;
+  return !existingSession?.appBundleId || existingSession.appProvenance === 'url-lookup';
+}
+
+/** The session app an earlier open named, never one resolved from a URL alone. */
+function namedSessionApp(existingSession: SessionState | undefined): string | undefined {
+  return existingSession?.appProvenance === 'url-lookup' ? undefined : existingSession?.appBundleId;
 }
 
 async function prepareOpenDispatchSession(params: {
