@@ -130,6 +130,12 @@ export type PluginDormantSetup = Readonly<{ dormant: PluginDormancy }>;
  */
 export type HostedAttachmentSupport = Readonly<{
   /**
+   * `direct` asks the cloud service for the attachment that sends this provider's calls straight to
+   * the vendor instead of through the service route. The service may still answer with a route
+   * attachment, so `inspect` and `bind` take both.
+   */
+  attachMode?: 'direct';
+  /**
    * Validates the input without I/O and returns the facts core cannot read from the booking: the
    * target, and `assignment`, a stable identity of the assigned device built from nonsecret `data`.
    * A renewal must answer with the same assignment. Throw a typed error for input this provider

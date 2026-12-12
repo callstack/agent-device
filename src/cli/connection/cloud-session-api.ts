@@ -11,6 +11,7 @@ import {
   type CloudConnectProgress,
 } from './cloud-connect-progress.ts';
 import {
+  endAttachmentByDeadline,
   exposesAttachmentCredential,
   isCredentialEndpoint,
   isUsablePluginAttachment,
@@ -439,24 +440,7 @@ async function readCreateResponse(
   url: URL,
 ): Promise<CreateAnswer> {
   const { status } = response;
-  if (status === 502 && url.pathname === PRELOADED_SESSIONS_PATH) {
-    const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
-    if (body?.error === CLOUD_SESSION_API_REASONS.appPreloadFailed.reason) {
-      throw new AppError(
-        'COMMAND_FAILED',
-        'The cloud provider could not preload the app from --app-url.',
-        {
-          status,
-          reason: CLOUD_SESSION_API_REASONS.appPreloadFailed.reason,
-        },
-      );
-    }
-    return RETRY_CREATION;
-  }
-  if (status >= 500) {
-    await response.body?.cancel();
-    return RETRY_CREATION;
-  }
+  if (status >= 500) return await readCreateServerFailure(response, url);
   if (status === 404 || status === 405) {
     // A plain create route has no typed meaning for these, so its explanation is shown as for any
     // other unclassified refusal.
@@ -484,6 +468,47 @@ async function readCreateResponse(
   );
   if (!body || !isSessionId(body.id)) throw invalidSession();
   return { kind: 'created', id: body.id, body };
+}
+
+/**
+ * A server failure replays the create, except a refusal the service names: a failed app preload,
+ * or a vendor that could not issue its credential.
+ */
+async function readCreateServerFailure(response: Response, url: URL): Promise<CreateAnswer> {
+  const { status } = response;
+  if (status === 502 && url.pathname === PRELOADED_SESSIONS_PATH) {
+    const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
+    if (body?.error === CLOUD_SESSION_API_REASONS.appPreloadFailed.reason) {
+      throw new AppError(
+        'COMMAND_FAILED',
+        'The cloud provider could not preload the app from --app-url.',
+        {
+          status,
+          reason: CLOUD_SESSION_API_REASONS.appPreloadFailed.reason,
+        },
+      );
+    }
+    return RETRY_CREATION;
+  }
+  if (status === 503) {
+    const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
+    if (body?.error === CLOUD_SESSION_API_REASONS.vendorUnavailable.reason) {
+      // The service ended the session unclaimed, so a replay under the same key books nothing.
+      throw new AppError(
+        'COMMAND_FAILED',
+        'The cloud service could not start the vendor session.',
+        {
+          status,
+          reason: CLOUD_SESSION_API_REASONS.vendorUnavailable.reason,
+          retriable: true,
+          hint: 'Nothing was booked. Run agent-device connect again, or choose another offering with --vendor.',
+        },
+      );
+    }
+    return RETRY_CREATION;
+  }
+  await response.body?.cancel();
+  return RETRY_CREATION;
 }
 
 async function readCreateRefusal(
@@ -519,6 +544,7 @@ export function isDefinitiveCloudCreateRejection(error: unknown): boolean {
     reason === CLOUD_SESSION_API_REASONS.budgetUnsupported.reason ||
     reason === CLOUD_SESSION_API_REASONS.appSourceUnsupported.reason ||
     reason === CLOUD_SESSION_API_REASONS.appPreloadFailed.reason ||
+    reason === CLOUD_SESSION_API_REASONS.vendorUnavailable.reason ||
     (status === 409 && reason === 'session_not_running')
   );
 }
@@ -669,7 +695,10 @@ function parseCloudSession(
       },
     );
   }
-  const attachment = parseCloudAttachment(record.attach, transport);
+  const attachment = endAttachmentByDeadline(
+    parseCloudAttachment(record.attach, transport),
+    deadlineAt,
+  );
   if (
     !attachment ||
     (platform !== 'ios' && platform !== 'android') ||

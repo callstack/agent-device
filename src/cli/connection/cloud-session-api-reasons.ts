@@ -35,6 +35,8 @@ export const CLOUD_SESSION_API_REASONS = {
   transportUnsupported: { reason: 'cloud_transport_unsupported', commands: ['connect'] },
   // The cloud API returned an invalid session response.
   invalidSession: { reason: 'cloud_session_invalid', commands: ['connect'] },
+  // The cloud service could not issue the vendor credential. A refused create booked nothing; on a renewal the session keeps running.
+  vendorUnavailable: { reason: 'vendor_unavailable', commands: ['connect'] },
   // The hosted broker could not find the session for the current credential.
   sessionNotFound: { reason: 'cloud_session_not_found', commands: ['disconnect', 'connect'] },
 } as const satisfies ReasonTable<'cloud sessions'>;

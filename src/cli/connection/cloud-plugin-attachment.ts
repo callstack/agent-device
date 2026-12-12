@@ -10,6 +10,7 @@ import { readVersion } from '@agent-device/host-kit/version';
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
 import type { CloudSessionBinding } from '@agent-device/remote/remote-connection-state';
 import { cloudConnectionDir, type ConnectionLocation } from './cloud-connection-record.ts';
+import type { PluginCloudAccept } from './cloud-attachment-schema.ts';
 
 const CLOUD_PLUGIN_REASONS = {
   // The client could not confirm its attachment daemon stopped.
@@ -23,11 +24,26 @@ async function primedPluginConnections(env: EnvMap) {
 }
 
 /**
- * The installed packages, sorted, that can drive a cloud-booked session: each declares exactly one
- * provider with hosted attachment support. Publication in a release catalog plays no part.
+ * The `accepts` entries of the installed packages, sorted, that can drive a cloud-booked session:
+ * each declares exactly one provider with hosted attachment support. Publication in a release catalog
+ * plays no part. A package that declares `attachMode: 'direct'` asks for the direct attachment.
  */
-export async function installedHostedPlugins(env: EnvMap): Promise<string[]> {
-  return (await primedPluginConnections(env)).hostedAttachmentPackages(env);
+export async function hostedPluginAccepts(env: EnvMap): Promise<PluginCloudAccept[]> {
+  const connection = await primedPluginConnections(env);
+  return connection.hostedAttachmentPackages(env).map((plugin): PluginCloudAccept => {
+    const mode = connection.hostedAttachmentClaim(plugin, env)?.support.attachMode;
+    return { kind: 'plugin', plugin, ...(mode === 'direct' ? { mode } : {}) };
+  });
+}
+
+/** The attach mode the installed package asks for on a reattach, if any. */
+export async function hostedPluginAttachMode(
+  plugin: string,
+  env: EnvMap,
+): Promise<'direct' | undefined> {
+  return (await requireHostedPlugin(plugin, env)).support.attachMode === 'direct'
+    ? 'direct'
+    : undefined;
 }
 
 export async function requireHostedPlugin(plugin: string, env: EnvMap) {

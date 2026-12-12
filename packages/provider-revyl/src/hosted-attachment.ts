@@ -1,17 +1,18 @@
 import { AppError, CLOUD_ATTACHMENT_REASONS } from '@agent-device/kernel/errors';
 import type { AttachmentInput, ProviderPluginHost } from 'agent-device/plugins';
-import { inspectRevylAttachment } from './credentials.ts';
+import { readRevylAttachedRoute } from './credentials.ts';
 import type { RevylRuntimeRegistration } from './runtime.ts';
 
 /**
- * The runtime of a booked session. It sends only device actions to the session's route with its
- * scoped token, never starts or stops the session, and keeps the device from idling until expiry.
+ * The runtime of a booked session. It sends only device actions, to the session's route or to Revyl
+ * directly, with the session's token. It never starts or stops the session, and keeps the device from
+ * idling until expiry.
  */
 export async function bindRevylAttachment(
   host: ProviderPluginHost,
   input: AttachmentInput,
 ): Promise<RevylRuntimeRegistration> {
-  const { assignment: proxyBaseUrl } = inspectRevylAttachment(input);
+  const route = readRevylAttachedRoute(input);
   const endsAt = Date.parse(input.expiresAt);
   if (!(endsAt > Date.now())) {
     throw new AppError('COMMAND_FAILED', 'The Revyl session token expired.', {
@@ -20,7 +21,7 @@ export async function bindRevylAttachment(
   }
   const { createRevylRuntime } = await import('./runtime.ts');
   return createRevylRuntime({
-    attached: { sessionId: input.sessionId, route: { proxyBaseUrl, token: input.token }, endsAt },
+    attached: { sessionId: input.sessionId, route, endsAt },
     clientVersion: host.clientVersion,
   });
 }

@@ -1,6 +1,7 @@
 import { providerRuntimeInstance } from '@agent-device/contracts/platform-runtime';
 import { REVYL_PROVIDER } from './device.ts';
-import { REVYL_DEFAULT_BACKEND_URL, resolveRevylBackendUrl } from './revyl-client.ts';
+import { REVYL_DEFAULT_BACKEND_URL } from './credentials.ts';
+import { resolveRevylBackendUrl } from './revyl-client.ts';
 
 /**
  * The stable identity of one Revyl runtime, and so of one owner: one per account and origin. The
@@ -9,7 +10,7 @@ import { REVYL_DEFAULT_BACKEND_URL, resolveRevylBackendUrl } from './revyl-clien
 export function resolveRevylRuntimeInstance(
   options: Readonly<{ apiKey: string; backendUrl?: string } | { attachedRoute: string }>,
 ): string {
-  // An attached runtime drives the one session its route names.
+  // An attached runtime drives the one session its route or device proxy names.
   if ('attachedRoute' in options) {
     return providerRuntimeInstance(REVYL_PROVIDER, [['attachedRoute', options.attachedRoute]]);
   }

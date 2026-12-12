@@ -34,8 +34,14 @@ export type PluginCloudAttachment = {
 
 export type CloudAttachment = DaemonCloudAttachment | PluginCloudAttachment;
 
+/**
+ * One installed package the client can drive. `mode: 'direct'` asks for the attachment that sends
+ * the package's calls straight to its vendor; the service may still answer with a route attachment.
+ */
+export type PluginCloudAccept = { kind: 'plugin'; plugin: string; mode?: 'direct' };
+
 /** One attachment form the client can drive, as the create request offers it. */
-export type CloudAccept = 'agent-device-daemon' | { kind: 'plugin'; plugin: string };
+export type CloudAccept = 'agent-device-daemon' | PluginCloudAccept;
 
 const MAX_ATTACHMENT_BYTES = 64 * 1024;
 const MAX_TOKEN_BYTES = 16 * 1024;
@@ -170,6 +176,20 @@ export function attachmentInput(
     ...(proxyBaseUrl ? { proxyBaseUrl } : {}),
     data: attachment.data,
   };
+}
+
+/**
+ * A plugin credential that outlives its booking ends at the booking deadline, since no command
+ * reaches the session after it. A direct attachment may name a time a few minutes past the deadline.
+ */
+export function endAttachmentByDeadline(
+  attachment: CloudAttachment | undefined,
+  deadlineAt: string | undefined,
+): CloudAttachment | undefined {
+  if (attachment?.kind !== 'plugin' || deadlineAt === undefined) return attachment;
+  return Date.parse(attachment.expiresAt) > Date.parse(deadlineAt)
+    ? { ...attachment, expiresAt: deadlineAt }
+    : attachment;
 }
 
 /**
