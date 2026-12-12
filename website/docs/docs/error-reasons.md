@@ -782,6 +782,8 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
+| `daemon-clean-not-detached` | The record does not prove the process is a daemon of its own, so its process tree may be someone else's work. |
+| `daemon-identity-unproven` | The registered daemon has the connection's pid, but no readable start time proves it is the same lifetime or a successor, so nothing was signaled. |
 | `daemon-not-running` | An attaching client found no daemon to connect to. |
 | `daemon-incompatible` | The running daemon does not match the client; `details.daemon` and `details.client` hold both identities. |
 | `daemon-drain-timeout` | A daemon accepted the request to leave but was still running 60 s later and could not be retired. |
@@ -819,7 +821,6 @@ These reasons can come from more than one command.
 | `repair_evidence_invalid` | The repair tombstone file exists but does not parse into a valid marker. |
 | `daemon_registration_refused` | Another daemon holds this state directory, or its registration could not be proven free, so this daemon did not start; `details.status` says which. |
 | `daemon_listen_denied` | The host refused the daemon's loopback listen with EPERM or EACCES, as a sandbox around the launching command does; `details.code` holds the errno code. |
-| `daemon-clean-not-detached` | The record does not prove the process is a daemon of its own, so its process tree may be someone else's work. |
 
 ### Daemon policy
 

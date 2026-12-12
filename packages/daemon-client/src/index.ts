@@ -1,4 +1,5 @@
 import type { DaemonConnection, EnsureDaemonOptions } from '@agent-device/contracts/client';
+import type { RecordedDaemonStopOptions } from './daemon-client-stop.ts';
 import {
   assertDpCoordinatesCapability,
   assertLeaseAdmissionCapability,
@@ -499,13 +500,22 @@ export async function ensureDaemon(options?: EnsureDaemonOptions): Promise<Daemo
   return await ensure(options, host);
 }
 
+/**
+ * The host an SDK lifecycle call runs on: the caller's, or this process's when it names none, as
+ * `ensureDaemon` resolves it.
+ */
+export function lifecycleHostOf(host: HostEnvironment | undefined): HostEnvironment {
+  return host ?? captureHostEnvironment(process);
+}
+
 /** Stops the daemon a record names, loaded on first call like the rest of the lifecycle. */
 export async function stopRecordedDaemon(
   record: DaemonStopIdentity,
   target: { paths: DaemonPaths; host: HostEnvironment },
+  options?: RecordedDaemonStopOptions,
 ): Promise<DaemonStopResult> {
   const { stopRecordedDaemon: stop } = await import('./daemon-client-stop.ts');
-  return await stop(record, target);
+  return await stop(record, target, options);
 }
 
 /**
