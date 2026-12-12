@@ -256,9 +256,9 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
   }
 
   async function releaseLease(leaseId: string) {
-    const cancelledAllocation = allocations.delete(leaseId);
+    allocations.delete(leaseId);
     const leased = leases.get(leaseId);
-    if (!leased) return cancelledAllocation;
+    if (!leased) return;
     const session = sessions.get(leased.id)!;
     if (!session.releaseAttempt) {
       session.releaseAttempt = Promise.resolve().then(async () => {
@@ -277,11 +277,12 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
       session.retirementAbort.abort();
     }
     await session.releaseAttempt;
-    return true;
   }
 
   async function release(lease: DeviceLease) {
-    return (await releaseLease(lease.leaseId)) ? { release: 'confirmed' as const } : undefined;
+    if (lease.leaseProvider !== provider) return undefined;
+    await releaseLease(lease.leaseId);
+    return { release: 'confirmed' as const };
   }
 
   const runtime = {

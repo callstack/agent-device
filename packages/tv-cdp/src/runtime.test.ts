@@ -254,12 +254,20 @@ const noAttachedApp = (error: unknown) =>
   error instanceof AppError && /No webOS app is attached/.test(error.message);
 
 test('a second lease on a held TV is refused with DEVICE_IN_USE', async () => {
-  const { runtime } = await tvRuntime();
+  const { runtime, device } = await tvRuntime();
 
   await assert.rejects(
     runtime.leaseLifecycle.allocate(lease('lease-b')),
     (error: unknown) => error instanceof AppError && error.code === 'DEVICE_IN_USE',
   );
+  assert.deepEqual(await runtime.leaseLifecycle.release(lease('lease-b')), {
+    release: 'confirmed',
+  });
+  assert.equal(
+    await runtime.leaseLifecycle.release({ ...lease('lease-a'), leaseProvider: 'tizen' }),
+    undefined,
+  );
+  assert.ok(runtime.getInteractor(device));
 });
 
 test('a lease that names the held TV by another alias is refused with DEVICE_IN_USE', async () => {
@@ -436,7 +444,9 @@ test('a failed removal reserves the TV until concurrent release retries finish',
     retry.resolve();
   }
   assert.deepEqual(await releases, [{ release: 'confirmed' }, { release: 'confirmed' }]);
-  assert.equal(await runtime.leaseLifecycle.release(lease('lease-a')), undefined);
+  assert.deepEqual(await runtime.leaseLifecycle.release(lease('lease-a')), {
+    release: 'confirmed',
+  });
   assert.equal(tunnel.closed, 3);
   assert.ok(await runtime.leaseLifecycle.allocate(lease('lease-b')));
   await assert.rejects(interactor.open(APP_ID), /lease ended/);
