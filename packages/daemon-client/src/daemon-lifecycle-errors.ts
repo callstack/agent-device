@@ -101,7 +101,11 @@ async function readClientIdentity(): Promise<Omit<DaemonIdentity, 'pid' | 'proce
 }
 
 /** `ensureDaemon` with a launch host found a running daemon that kept its own environment. */
-export function launchHostUnappliedError(info: DaemonIdentity, stateDir: string): AppError {
+export function launchHostUnappliedError(info: DaemonInfo, stateDir: string): AppError {
+  const stop =
+    info.ownership === 'embedded'
+      ? embeddedCloseHint(info.pid)
+      : `Or stop it with ${daemonStopCommand(stateDir)} and retry.`;
   return new AppError(
     'COMMAND_FAILED',
     'A daemon already runs on this state directory, so the supplied host environment was not applied.',
@@ -109,7 +113,7 @@ export function launchHostUnappliedError(info: DaemonIdentity, stateDir: string)
       reason: DAEMON_UNAVAILABLE_REASONS.launchHostUnapplied.reason,
       stateDir,
       daemon: daemonIdentityOf(info),
-      hint: `Use a fresh state directory for this host, or stop the running daemon (${daemonStopCommand(stateDir)}) and retry. To reuse it with its own environment, call ensureDaemon without host.`,
+      hint: `Use a fresh state directory for this host. ${stop} To reuse it with its own environment, call ensureDaemon without host.`,
     },
   );
 }

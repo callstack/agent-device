@@ -149,13 +149,16 @@ const {
   ...env
 } = process.env;
 const stateDir = './.my-app/lease-1-state';
-const host = { env: { ...env, PROVIDER_API_KEY: apiKey }, cwd: process.cwd() };
+const host = {
+  env: { ...env, PROVIDER_API_KEY: process.env.LEASE_1_API_KEY },
+  cwd: process.cwd(),
+};
 
 await ensureDaemon({ stateDir, host });
 const client = createAgentDeviceClient({ stateDir }, { host });
 ```
 
-The environment applies only when the daemon starts. A running daemon keeps the environment it started with, so `ensureDaemon({ host })` must start the daemon it returns. If a daemon already runs on `stateDir`, it fails with `daemon-launch-host-unapplied` and leaves that daemon alone. Use a fresh state directory for each launch environment.
+The environment applies only when the daemon starts. A running daemon keeps the environment it started with, so `ensureDaemon({ host })` must start the daemon it returns. If a daemon this call would reuse already runs on `stateDir`, it fails with `daemon-launch-host-unapplied` and leaves that daemon alone. An incompatible or unreachable daemon is replaced as usual, and the replacement starts with the host environment. Use a fresh state directory for each launch environment.
 
 The client reads the remote daemon URL, auth token and transport from the host it is given. An explicit `stateDir` does not turn them off. Remove them from the host environment, as above, to keep a client local when your process environment names a remote daemon.
 
