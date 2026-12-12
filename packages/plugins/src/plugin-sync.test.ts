@@ -18,6 +18,12 @@ import {
 import { changePlugin, createPluginSelectionGuard, storePluginCandidates } from './store.ts';
 
 vi.mock('@agent-device/host-kit/command', () => ({ runCmd: vi.fn() }));
+// A cold launch coordinates only on a published core.
+vi.mock('@agent-device/host-kit/version', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@agent-device/host-kit/version')>()),
+  readVersion: () => '0.22.2',
+}));
+
 afterEach(() => {
   vi.mocked(runCmd).mockReset();
   vi.useRealTimers();
@@ -456,4 +462,19 @@ test('a cold launch waits for a sync another process holds, then proceeds', asyn
   if (lock.status === 'acquired') await lock.acquisition.release();
   await launch;
   assert.deepEqual(order, ['sync committed', 'launch']);
+});
+
+test('a launch on a home already synced for this core skips the lock', async () => {
+  const { home, env } = pluginHome();
+  select(home, LIMRUN, CORE);
+  markPluginsSynced(home, CORE);
+  const lock = tryAcquireProcessLock({
+    lockDirPath: path.join(fs.realpathSync(home), 'plugin-sync.lock'),
+    owner: { ...readCurrentOwnerIdentity(), acquiredAtMs: Date.now() },
+  });
+  try {
+    assert.equal(await withPluginLaunchLock(env, async () => 'launched'), 'launched');
+  } finally {
+    if (lock.status === 'acquired') await lock.acquisition.release();
+  }
 });

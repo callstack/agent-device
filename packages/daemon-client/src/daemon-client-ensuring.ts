@@ -58,7 +58,10 @@ export function withEnsuredDaemon(
     });
     // A local request that may load plugins, shared or private, prepares them under the caller's
     // cancellation before admission, a cached ensure or a private state dir. A remote one never does.
-    if (!(req.flags?.daemonBaseUrl ?? host.env.AGENT_DEVICE_DAEMON_BASE_URL)) {
+    if (
+      !context?.signal?.aborted &&
+      !(req.flags?.daemonBaseUrl ?? host.env.AGENT_DEVICE_DAEMON_BASE_URL)
+    ) {
       const { commandSyncsPlugins } = await import('@agent-device/command-registry/registry');
       if (commandSyncsPlugins(req.command))
         await startupGuard.guard(

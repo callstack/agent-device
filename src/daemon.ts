@@ -36,7 +36,7 @@ async function runDaemon(): Promise<void> {
   // A standalone daemon prepares its own host's plugins before its composition reads the store. A
   // launched or hosted-attachment child uses the committed selections its launcher prepared.
   const runtime = isStandaloneDaemon(host.env)
-    ? await (await import('./daemon-standalone.ts')).startStandaloneDaemon(host, start)
+    ? await (await import('@agent-device/plugins/plugin-sync')).startStandaloneDaemon(host, start)
     : await start();
   // Interrupted while it installed plugins: nothing started, so nothing has to close.
   if (!runtime) process.exit(0);

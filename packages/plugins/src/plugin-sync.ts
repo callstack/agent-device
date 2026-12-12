@@ -74,12 +74,64 @@ export function prepareInstalledPlugins(
   return preparation;
 }
 
-/** See `withPluginLaunchLock` in the store; loaded only for a cold launch. */
+/**
+ * Runs a cold daemon launch, holding this home's plugin-sync lock through readiness when a sync
+ * could run: a published core whose record for this config file is not a hit. A synced home and a
+ * source build launch at once, in parallel with other launches.
+ */
 export async function withPluginLaunchLock<T>(
   env: NodeJS.ProcessEnv,
   task: () => Promise<T>,
 ): Promise<T> {
+  let check: SyncCheck;
+  try {
+    check = await checkHome(env);
+  } catch {
+    return await task();
+  }
+  if (check === 'hit') return await task();
   return await (await import('./store-sync.ts')).withPluginLaunchLock(env, task);
+}
+
+/**
+ * Prepares a standalone daemon's plugins, then starts it under the plugin launch lock. SIGINT or
+ * SIGTERM during the preparation stops npm, discards the unpublished stage and skips startup: the
+ * result is then undefined.
+ */
+export async function startStandaloneDaemon<T>(
+  host: Pick<HostEnvironment, 'env'>,
+  start: () => Promise<T>,
+): Promise<T | undefined> {
+  const interrupted = new AbortController();
+  const interrupt = () => interrupted.abort();
+  process.once('SIGINT', interrupt);
+  process.once('SIGTERM', interrupt);
+  try {
+    await prepareInstalledPlugins(host, { signal: interrupted.signal });
+  } finally {
+    process.removeListener('SIGINT', interrupt);
+    process.removeListener('SIGTERM', interrupt);
+  }
+  if (interrupted.signal.aborted) return undefined;
+  return await withPluginLaunchLock(host.env, start);
+}
+
+type SyncCheck = 'hit' | { core: string };
+
+/** A hit costs one config stat and one record read; the file and version modules load lazily. */
+async function checkHome(env: NodeJS.ProcessEnv, core?: string): Promise<SyncCheck> {
+  const [{ firstPartyPluginVersion }, { readFileIdentity }, { readVersion }] = await Promise.all([
+    import('@agent-device/contracts/plugin-installation'),
+    import('@agent-device/host-kit/file'),
+    import('@agent-device/host-kit/version'),
+  ]);
+  const release = core ?? readVersion();
+  if (firstPartyPluginVersion(release) === undefined) return 'hit';
+  const config = readFileIdentity(resolveUserConfigPath(env));
+  if (config === undefined) return 'hit';
+  return decide(readSyncStamp(env), { core: release, config }, Date.now()) === 'hit'
+    ? 'hit'
+    : { core: release };
 }
 
 async function reconcile(
@@ -87,25 +139,15 @@ async function reconcile(
   options: { core?: string; signal?: AbortSignal },
   say: (line: string | undefined) => void,
 ): Promise<SyncResult> {
-  // The store, file and version modules load only once a preparation runs.
-  const [{ firstPartyPluginVersion }, { readFileIdentity }, { readVersion }] = await Promise.all([
-    import('@agent-device/contracts/plugin-installation'),
-    import('@agent-device/host-kit/file'),
-    import('@agent-device/host-kit/version'),
-  ]);
-  const core = options.core ?? readVersion();
-  if (firstPartyPluginVersion(core) === undefined) return CURRENT;
-  let config: string | undefined;
-  let stamp: SyncStamp | undefined;
+  let check: SyncCheck;
   try {
-    config = readFileIdentity(resolveUserConfigPath(env));
-    if (config === undefined) return CURRENT;
-    stamp = readSyncStamp(env);
+    check = await checkHome(env, options.core);
   } catch {
     say(DENIED_LINE);
     return { kind: 'deferred', reason: 'denied' };
   }
-  if (decide(stamp, { core, config }, Date.now()) === 'hit') return CURRENT;
+  if (check === 'hit') return CURRENT;
+  const { core } = check;
   const { syncCoreRelease } = await import('./store-sync.ts');
   const result = await syncCoreRelease(env, core, {
     ...(options.signal ? { signal: options.signal } : {}),

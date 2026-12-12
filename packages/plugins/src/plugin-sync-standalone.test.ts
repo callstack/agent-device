@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test, vi } from 'vitest';
 import { runCmd } from '@agent-device/host-kit/command';
 import { pluginHome } from '@agent-device/test-kit';
-import { startStandaloneDaemon } from '../daemon-standalone.ts';
+import { startStandaloneDaemon } from './plugin-sync.ts';
 
 vi.mock('@agent-device/host-kit/version', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/version')>()),
@@ -41,7 +41,7 @@ test('a signal to a standalone daemon during npm stops it, discards the stage an
   const listeners = process.listenerCount('SIGTERM');
   const start = vi.fn(async () => 'runtime');
 
-  const starting = startStandaloneDaemon({ env, cwd: home }, start);
+  const starting = startStandaloneDaemon({ env }, start);
   await started;
   process.emit('SIGTERM');
 

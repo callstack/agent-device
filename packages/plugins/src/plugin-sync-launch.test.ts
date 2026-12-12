@@ -3,9 +3,14 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import { mkdtempForTestSync, pluginHome } from '@agent-device/test-kit';
 import { withPluginLaunchLock } from './plugin-sync.ts';
+
+vi.mock('@agent-device/host-kit/version', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@agent-device/host-kit/version')>()),
+  readVersion: () => '0.22.2',
+}));
 
 const CORE = '0.22.2';
 const LIMRUN = '@agent-device/limrun';
