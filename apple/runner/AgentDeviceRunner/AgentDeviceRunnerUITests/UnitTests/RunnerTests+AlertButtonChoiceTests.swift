@@ -152,13 +152,14 @@ extension RunnerTests {
 
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS)
 extension RunnerTests {
-  /// The reporter's scenario end to end: `alert dismiss` on the App Tracking Transparency prompt,
-  /// whose affirmative button is the last one. The command's own report was `dismissed` either
-  /// way, so the canary — which button the app actually answered — is the assertion that matters
-  /// (#3627).
+  /// Runs `body` against the decline-choice fixture's resolved alert, then reads which button the
+  /// app answered: `Declined`, `Allowed` or `Unanswered`.
   @MainActor
-  func testAlertDismissAnswersTheTrackingPromptDeclineAndNeverAuthorizes() throws {
-    app.launchArguments = ["--agent-device-alert-decline-choice"]
+  private func answerDeclineChoiceAlert(
+    extraArguments: [String] = [],
+    _ body: @MainActor (RunnerAlert) throws -> Void
+  ) throws -> String {
+    app.launchArguments = ["--agent-device-alert-decline-choice"] + extraArguments
     app.launch()
     defer {
       invalidateCachedTarget(reason: "unit_test_cleanup")
@@ -167,17 +168,24 @@ extension RunnerTests {
     XCTAssertTrue(app.alerts.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout))
     // Resolution is a pure read; a contended hosted simulator can spend far more than the 10 s
     // command timeout on it, so it runs under the sibling fixtures' resolution allowance.
-    let alert = try requireResolvedAlert(within: RunnerTests.alertResolutionAllowance)
-    XCTAssertEqual(alert.actions.map(\.label).last, "Allow", "the fixture keeps the affirmative button last")
+    try body(try requireResolvedAlert(within: RunnerTests.alertResolutionAllowance))
+    return app.staticTexts["agent-device-alert-decline-answer"].label
+  }
 
-    let response = try handleAlert(
-      alert,
-      action: "dismiss",
-      deadline: Date().addingTimeInterval(RunnerTests.alertActivationDeadline)
-    )
+  private var alertTestDeadline: Date { Date().addingTimeInterval(RunnerTests.alertActivationDeadline) }
 
-    XCTAssertTrue(response.ok, String(describing: response.error))
-    XCTAssertEqual(app.staticTexts["agent-device-alert-decline-answer"].label, "Declined")
+  /// The reporter's scenario end to end: `alert dismiss` on the App Tracking Transparency prompt,
+  /// whose affirmative button is the last one. The command's own report was `dismissed` either
+  /// way, so the canary — which button the app actually answered — is the assertion that matters
+  /// (#3627).
+  @MainActor
+  func testAlertDismissAnswersTheTrackingPromptDeclineAndNeverAuthorizes() throws {
+    let answer = try answerDeclineChoiceAlert { alert in
+      XCTAssertEqual(alert.actions.map(\.label).last, "Allow", "the fixture keeps the affirmative button last")
+      let response = try handleAlert(alert, action: "dismiss", deadline: alertTestDeadline)
+      XCTAssertTrue(response.ok, String(describing: response.error))
+    }
+    XCTAssertEqual(answer, "Declined")
   }
 
   /// A prompt carrying no button the decline list recognizes has no decline to name: `dismiss`
@@ -185,49 +193,26 @@ extension RunnerTests {
   /// unanswered (#3627).
   @MainActor
   func testAlertDismissRefusesAnAffirmativeOnlyPromptWithoutActivatingIt() throws {
-    app.launchArguments = ["--agent-device-alert-decline-choice", "--agent-device-alert-affirmative-only"]
-    app.launch()
-    defer {
-      invalidateCachedTarget(reason: "unit_test_cleanup")
-      app.terminate()
+    let answer = try answerDeclineChoiceAlert(extraArguments: ["--agent-device-alert-affirmative-only"]) { alert in
+      let response = try handleAlert(alert, action: "dismiss", deadline: alertTestDeadline)
+      XCTAssertFalse(response.ok)
+      XCTAssertEqual(response.error?.code, "ALERT_BUTTON_NOT_FOUND")
     }
-    XCTAssertTrue(app.alerts.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout))
-    let alert = try requireResolvedAlert(within: RunnerTests.alertResolutionAllowance)
-
-    let response = try handleAlert(
-      alert,
-      action: "dismiss",
-      deadline: Date().addingTimeInterval(RunnerTests.alertActivationDeadline)
-    )
-
-    XCTAssertFalse(response.ok)
-    XCTAssertEqual(response.error?.code, "ALERT_BUTTON_NOT_FOUND")
-    XCTAssertEqual(app.staticTexts["agent-device-alert-decline-answer"].label, "Unanswered")
+    XCTAssertEqual(answer, "Unanswered")
   }
 
   /// An accept limited to the launch confirmation reads the alert it would tap. An app alert is never
   /// that confirmation, even with an affirmative button, so the accept taps nothing.
   @MainActor
   func testLaunchConfirmationAcceptRefusesAnAppAlertWithoutActivatingIt() throws {
-    app.launchArguments = ["--agent-device-alert-decline-choice"]
-    app.launch()
-    defer {
-      invalidateCachedTarget(reason: "unit_test_cleanup")
-      app.terminate()
+    let answer = try answerDeclineChoiceAlert { alert in
+      let response = try handleAlert(
+        alert, action: "accept", deadline: alertTestDeadline, launchConfirmationOnly: true
+      )
+      XCTAssertFalse(response.ok)
+      XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertNotLaunchConfirmation)
     }
-    XCTAssertTrue(app.alerts.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout))
-    let alert = try requireResolvedAlert(within: RunnerTests.alertResolutionAllowance)
-
-    let response = try handleAlert(
-      alert,
-      action: "accept",
-      deadline: Date().addingTimeInterval(RunnerTests.alertActivationDeadline),
-      launchConfirmationOnly: true
-    )
-
-    XCTAssertFalse(response.ok)
-    XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertNotLaunchConfirmation)
-    XCTAssertEqual(app.staticTexts["agent-device-alert-decline-answer"].label, "Unanswered")
+    XCTAssertEqual(answer, "Unanswered")
   }
 }
 #endif

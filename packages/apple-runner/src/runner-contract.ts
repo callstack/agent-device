@@ -234,8 +234,8 @@ export const RUNNER_ERROR_CODES = {
   // action: `dismiss` found no label on its decline list, and tapping anything else could answer an
   // affirmative (#3627). The refusal is made in the button choice, before any activation.
   ALERT_BUTTON_NOT_FOUND: { dispatched: 'no' },
-  // An `accept` limited to the launch confirmation found another alert in its place and tapped
-  // nothing; the host checked the confirmation before an alert replaced it.
+  // An `accept` limited to the launch confirmation found another alert just before activation and
+  // tapped nothing.
   ALERT_NOT_LAUNCH_CONFIRMATION: { dispatched: 'no' },
   // Required alert acquisition failed or exhausted its deadline. It establishes no absence and
   // activates nothing.

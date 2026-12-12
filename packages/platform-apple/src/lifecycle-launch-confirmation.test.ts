@@ -510,17 +510,20 @@ function appDirectedInput(positionals: string[], boundAppBundleId?: string) {
 test.each([
   ['open <app> <url>', ['com.example.app', LAUNCH_URL], undefined],
   ['open <url> on a session bound to the app', [LAUNCH_URL], 'com.example.app'],
-])('%s accepts the confirmation for the app the caller named', async (_name, positionals, bound) => {
-  const { lifecycle, interactor } = launchUrlSimulator(
-    async () => CONFIRMATION,
-    [UNOBSERVABLE, OBSERVABLE],
-  );
+])(
+  '%s accepts the confirmation for the app the caller named',
+  async (_name, positionals, bound) => {
+    const { lifecycle, interactor } = launchUrlSimulator(
+      async () => CONFIRMATION,
+      [UNOBSERVABLE, OBSERVABLE],
+    );
 
-  const outcome = await lifecycle.openApplication(appDirectedInput(positionals, bound));
+    const outcome = await lifecycle.openApplication(appDirectedInput(positionals, bound));
 
-  expect(outcome.launchConfirmation).toBe('accepted');
-  expect(interactor.acceptAlert).toHaveBeenCalledOnce();
-});
+    expect(outcome.launchConfirmation).toBe('accepted');
+    expect(interactor.acceptAlert).toHaveBeenCalledOnce();
+  },
+);
 
 test('open <url> on a fresh session never reads an alert, even for the scheme owner', async () => {
   const { lifecycle, interactor } = launchUrlSimulator(async () => CONFIRMATION, [UNOBSERVABLE]);

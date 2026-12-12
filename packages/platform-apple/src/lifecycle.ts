@@ -598,8 +598,8 @@ function isUnawaitedPhysicalIosOpen(device: DeviceInfo, input: OpenApplicationIn
  * `confirmation`: the custom-scheme launch URL an iOS Simulator hands to SpringBoard for the
  * session app, which may hold the launch behind an `Open in "<App>"?` confirmation. The app comes
  * from the caller: a named app with `--launch-url` or a URL positional, or for a bare URL the app
- * the session was already bound to. It is never the URL's own scheme owner, which is what the
- * confirmation is checked against.
+ * the session was already bound to. It is never resolved from the URL's scheme owner, which is what
+ * the confirmation is checked against.
  */
 type AppleLaunchPlan = Readonly<{
   positionals: readonly string[];

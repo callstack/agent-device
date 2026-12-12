@@ -761,7 +761,7 @@ test('abandoned accepts stop once the request cannot hold another press', async 
   });
 });
 
-test('an alert that replaced the confirmation during the owner lookup is left unanswered', async () => {
+test('an alert that replaced the confirmation before the accept is left unanswered', async () => {
   const acceptAlert = vi.fn(async () => {
     throw new AppError('COMMAND_FAILED', 'alert is not the launch confirmation', {
       runnerErrorCode: 'ALERT_NOT_LAUNCH_CONFIRMATION',
@@ -792,7 +792,11 @@ test('the owner lookup gets at most what is left of the request', async () => {
 
 test('a request with no time left skips the owner lookup and taps nothing', async () => {
   await onFakeClock(async () => {
-    const { port: device, resolveUrlOwner, acceptAlert } = port(async () => CONFIRMATION, {
+    const {
+      port: device,
+      resolveUrlOwner,
+      acceptAlert,
+    } = port(async () => CONFIRMATION, {
       deadlineAtMs: Date.now(),
     });
 

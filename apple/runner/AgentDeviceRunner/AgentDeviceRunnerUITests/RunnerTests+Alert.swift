@@ -86,13 +86,6 @@ extension RunnerTests {
     deadline: Date,
     launchConfirmationOnly: Bool = false
   ) throws -> Response {
-    if action == "accept" && launchConfirmationOnly && !isLaunchConfirmation(alert, deadline: deadline) {
-      return Response(ok: false, error: ErrorPayload(
-        code: RunnerWireErrorCode.alertNotLaunchConfirmation,
-        message: "alert is not the launch confirmation",
-        hint: RunnerTests.alertNoButtonActivatedHint
-      ))
-    }
     if action == "accept" || action == "dismiss" {
       let selectedButton: XCUIElement?
       do {
@@ -133,6 +126,23 @@ extension RunnerTests {
         return alertVerificationResponse(.unconfirmed, action: action, activated: false)
       }
 #endif
+      // Read last, after every wait above, so an alert that replaced the confirmation meanwhile is
+      // not the one tapped.
+      if action == "accept" && launchConfirmationOnly {
+        do {
+          guard try isLaunchConfirmation(alert, deadline: deadline) else {
+            return Response(ok: false, error: ErrorPayload(
+              code: RunnerWireErrorCode.alertNotLaunchConfirmation,
+              message: "alert is not the launch confirmation",
+              hint: RunnerTests.alertNoButtonActivatedHint
+            ))
+          }
+        } catch ModalReadFailure.deadlineExceeded {
+          return alertVerificationResponse(.timedOut, action: action, activated: false)
+        } catch {
+          return alertUnresolvedResponse()
+        }
+      }
       NSLog(
         "AGENT_DEVICE_RUNNER_ALERT_ACTIVATION action=%@ label=%@ frame=(%.1f,%.1f,%.1f,%.1f) point=(%.1f,%.1f)",
         action,
@@ -187,16 +197,12 @@ extension RunnerTests {
   }
 
   /// Reads the alert this command would tap, so an automatic accept cannot answer an alert that
-  /// replaced the confirmation the host checked. An unreadable alert is not the confirmation.
+  /// replaced the confirmation the host checked. A read failure is thrown, not reported as a
+  /// different alert.
   @MainActor
-  func isLaunchConfirmation(_ alert: RunnerAlert, deadline: Date) -> Bool {
-    let items: [String]
-    do {
-      items = try readModalValue(deadline: deadline) {
-        alert.actions.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }
-      }
-    } catch {
-      return false
+  func isLaunchConfirmation(_ alert: RunnerAlert, deadline: Date) throws -> Bool {
+    let items = try readModalValue(deadline: deadline) {
+      alert.actions.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
     let title = safely("ALERT_TITLE", "Alert") { preferredAlertTitle(alert.root, buttons: alert.actions) }
     return marksLaunchConfirmation(alert, title: title, items: items)
