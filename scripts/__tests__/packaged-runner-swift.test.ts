@@ -53,3 +53,14 @@ test('declarations are keyed by their one-based line', () => {
     ],
   );
 });
+
+test('packaged Objective-C can only blank standalone comment lines', () => {
+  const checkout = '  // helper\r\nint helper(void);\r\n';
+  assert.deepEqual(parityFailures('Helper.h', checkout, '\r\nint helper(void);\r\n'), []);
+  assert.deepEqual(parityFailures('Helper.m', checkout, checkout), []);
+  assert.match(
+    parityFailures('Helper.m', checkout, 'int helper(void);\r\n')[0] ?? '',
+    /has 2 lines/,
+  );
+  assert.match(parityFailures('Helper.h', checkout, '\r\n\r\n')[0] ?? '', /Helper\.h:2/);
+});

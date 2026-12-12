@@ -224,21 +224,29 @@ function processFile(sourcePath, outputPath, relativePath, summary, options) {
 
 function copyFile(sourcePath, outputPath, relativePath, summary, options) {
   const extension = path.extname(sourcePath);
-  if (extension !== '.swift') {
+  if (extension === '.swift' && options.validateSwift !== false) {
+    fs.writeFileSync(outputPath, validateSwiftFile(sourcePath, relativePath, summary).contents);
+  } else if (extension === '.m' || extension === '.h') {
+    fs.writeFileSync(
+      outputPath,
+      stripObjectiveCCommentLines(fs.readFileSync(sourcePath, 'utf8'), summary),
+    );
+  } else {
     fs.copyFileSync(sourcePath, outputPath);
-    summary.copiedFiles += 1;
-    return;
   }
-
-  if (options.validateSwift === false) {
-    fs.copyFileSync(sourcePath, outputPath);
-    summary.copiedFiles += 1;
-    return;
-  }
-
-  const stripped = validateSwiftFile(sourcePath, relativePath, summary);
-  fs.writeFileSync(outputPath, stripped.contents);
   summary.copiedFiles += 1;
+}
+
+function stripObjectiveCCommentLines(source, summary) {
+  // Keep the whole file when comments can span lines, line splicing changes tokenization,
+  // or a notice could cover several lines. Blank only complete lines to preserve diagnostics.
+  if (/\/\*|(?:\\|\?\?\/)[ \t\f\v]*[\r\n]|copyright|license|SPDX|\/\/!/i.test(source))
+    return source;
+  return source.replaceAll(/(?<=^|\n)[ \t]*\/\/[^\r\n]*/g, (line) => {
+    summary.strippedComments += 1;
+    summary.strippedCommentBytes += Buffer.byteLength(line);
+    return '';
+  });
 }
 
 function validateFile(sourcePath, relativePath, summary, options) {
