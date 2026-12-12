@@ -89,6 +89,47 @@ extension RunnerTests {
 
 #if targetEnvironment(simulator)
   @MainActor
+  private func typeNowCountingNotificationQueries(bundleId: String) throws -> (Response, Int) {
+    let type = try runnerCommandFixture(
+      #"{"command":"type","appBundleId":"\#(bundleId)","text":"Now","textEntryMode":"append"}"#
+    )
+    let selector = #selector(XCUIElementQuery.matching(identifier:))
+    let method = try XCTUnwrap(class_getInstanceMethod(XCUIElementQuery.self, selector))
+    let original = method_getImplementation(method)
+    typealias Match = @convention(c) (AnyObject, Selector, NSString) -> XCUIElementQuery
+    let match = unsafeBitCast(original, to: Match.self)
+    var queries = 0
+    let counted = imp_implementationWithBlock({ (query: AnyObject, identifier: NSString) -> XCUIElementQuery in
+      if identifier == "notification-expanded-view" { queries += 1 }
+      return match(query, selector, identifier)
+    } as @convention(block) (AnyObject, NSString) -> XCUIElementQuery)
+    method_setImplementation(method, counted)
+    defer {
+      method_setImplementation(method, original)
+      imp_removeBlock(counted)
+    }
+    let response = try executeAccepted(command: type)
+    return (response, queries)
+  }
+
+  @MainActor
+  func testTypeIntoFocusedAppFieldSkipsNotificationQuery() throws {
+    let field = try launchTextEntryWitness()
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let bundleId = "com.callstack.agentdevice.runner"
+    mainOwned.app = app
+    mainOwned.bundleId = bundleId
+    field.tap()
+    XCTAssertTrue(keyboardFocusConfirmed(app: app, element: field))
+    rememberTextEntryTap(field)
+
+    let (typed, queries) = try typeNowCountingNotificationQueries(bundleId: bundleId)
+    XCTAssertTrue(typed.ok, String(describing: typed.error))
+    XCTAssertEqual(queries, 0)
+    XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "Now")
+  }
+
+  @MainActor
   func testTypeReachesTheNotificationReplyAndLeavesTheAppFieldAlone() throws {
     try assertNotificationReply(background: false)
   }
@@ -133,10 +174,8 @@ extension RunnerTests {
     guard input.waitForFixtureExistence(timeout: appExistenceTimeout),
           snapshotHasKeyboardFocus(try input.snapshot()) else { return XCTFail("Reply did not take keyboard focus") }
 
-    let type = try runnerCommandFixture(
-      #"{"command":"type","appBundleId":"\#(bundleId)","text":"Now","textEntryMode":"append"}"#
-    )
-    let typed = try executeAccepted(command: type)
+    let (typed, queries) = try typeNowCountingNotificationQueries(bundleId: bundleId)
+    XCTAssertGreaterThan(queries, 0)
     XCTAssertNil(typed.data?.targetActivation)
     XCTAssertTrue(typed.ok, String(describing: typed.error))
     if background { XCTAssertNotEqual(app.state, .runningForeground) }

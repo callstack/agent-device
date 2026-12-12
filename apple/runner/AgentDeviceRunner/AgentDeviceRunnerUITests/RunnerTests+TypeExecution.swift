@@ -151,7 +151,7 @@ extension RunnerTests {
       repairMode: textEntryMode,
       xCTestUnavailable: xCTestUnavailable,
       synthesizer: PrivateXCTestTextEntrySynthesizer(),
-      commandId: command.commandId
+      command: command
     )
     if let failure = textResult.failure {
       return textEntryFailureResponse(failure)

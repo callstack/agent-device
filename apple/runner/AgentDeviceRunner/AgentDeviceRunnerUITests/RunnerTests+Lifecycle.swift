@@ -397,7 +397,11 @@ extension RunnerTests {
   }
 
   @MainActor
-  func activateTarget(bundleId: String, reason: String) -> XCUIApplication {
+  func activateTarget(
+    bundleId: String,
+    reason: String,
+    beforeActivation: () -> ActiveCommandContext? = { nil }
+  ) -> ActiveCommandContext {
     let target = sessionApplication(bundleId: bundleId)
     let initialState = target.state
     NSLog(
@@ -413,6 +417,8 @@ extension RunnerTests {
         "AGENT_DEVICE_RUNNER_ACTIVATE_SKIPPED bundle=%@ reason=already_foreground",
         bundleId
       )
+    } else if let context = beforeActivation() {
+      return context
     } else {
       // Read the other app's pid before activating: after `activate()` that app is gone from the
       // active set, so the fact would describe the repair instead of the state it repaired (#2682).
@@ -442,7 +448,7 @@ extension RunnerTests {
     if !announcedRelaunchCoversBinding {
       beginFirstInteractionStabilization(origin: .activation)
     }
-    return target
+    return ActiveCommandContext(app: target)
   }
 
   /// Bounds what XCTest waits around one synthesized event instead of letting it spend a command's

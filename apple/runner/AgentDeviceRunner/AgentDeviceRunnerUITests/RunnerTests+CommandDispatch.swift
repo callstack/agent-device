@@ -588,13 +588,6 @@ extension RunnerTests {
 #endif
       return prepareActivatedTarget(command: command)
     case .mayLaunch:
-#if os(iOS) && targetEnvironment(simulator)
-      // Activating a background session app dismisses the editor before text entry can resolve it.
-      if command.command == .type, command.x == nil, command.y == nil,
-         resolveTextEntryMode(command) == .append, let reply = focusedNotificationReply() {
-        return .context(ActiveCommandContext(app: springboard, servesSpringboard: true, notificationReply: reply))
-      }
-#endif
       if shouldSkipAppActivationPreflight(command) {
         return .context(ActiveCommandContext(app: resolveAppWithoutActivation(command: command)))
       }
@@ -629,9 +622,20 @@ extension RunnerTests {
     {
       return .response(notRunning)
     }
+    // Activating the session app would dismiss a focused notification reply.
+    func replyBeforeActivation() -> ActiveCommandContext? {
+#if os(iOS) && targetEnvironment(simulator)
+      if let reply = focusedNotificationReply(for: command) {
+        return ActiveCommandContext(app: springboard, servesSpringboard: true, notificationReply: reply)
+      }
+#endif
+      return nil
+    }
+
     if let bundleId = requestedBundleId {
       if mainOwned.bundleId != bundleId || mainOwned.app == nil {
-        _ = activateTarget(bundleId: bundleId, reason: "bundle_changed")
+        let context = activateTarget(bundleId: bundleId, reason: "bundle_changed", beforeActivation: replyBeforeActivation)
+        if context.servesSpringboard { return .context(context) }
       } else {
         refreshCachedTargetIfProcessChanged(bundleId: bundleId)
       }
@@ -643,8 +647,11 @@ extension RunnerTests {
     // Read back after the bundle resolution above, which is what may have just bound a target.
     var activeApp = mainOwned.app ?? app
     if let bundleId = requestedBundleId, targetNeedsActivation(activeApp) {
-      activeApp = activateTarget(bundleId: bundleId, reason: "stale_target")
+      let context = activateTarget(bundleId: bundleId, reason: "stale_target", beforeActivation: replyBeforeActivation)
+      if context.servesSpringboard { return .context(context) }
+      activeApp = context.app
     } else if requestedBundleId == nil, targetNeedsActivation(activeApp) {
+      if let reply = replyBeforeActivation() { return .context(reply) }
       ensureRunnerHostAppActive(reason: "missing_app_bundle")
       activeApp = app
     }
@@ -655,7 +662,9 @@ extension RunnerTests {
     )
     if !skipExistenceWait && !activeApp.waitForExistence(timeout: appExistenceTimeout) {
       if let bundleId = requestedBundleId {
-        activeApp = activateTarget(bundleId: bundleId, reason: "missing_after_wait")
+        let context = activateTarget(bundleId: bundleId, reason: "missing_after_wait", beforeActivation: replyBeforeActivation)
+        if context.servesSpringboard { return .context(context) }
+        activeApp = context.app
         guard activeApp.waitForExistence(timeout: appExistenceTimeout) else {
           return .response(Response(ok: false, error: .targetAppUnavailable(bundleId: bundleId)))
         }
@@ -666,8 +675,11 @@ extension RunnerTests {
 
     if command.traits.isInteraction {
       if let bundleId = requestedBundleId, activeApp.state != .runningForeground {
-        activeApp = activateTarget(bundleId: bundleId, reason: "interaction_foreground_guard")
+        let context = activateTarget(bundleId: bundleId, reason: "interaction_foreground_guard", beforeActivation: replyBeforeActivation)
+        if context.servesSpringboard { return .context(context) }
+        activeApp = context.app
       } else if requestedBundleId == nil, activeApp.state != .runningForeground {
+        if let reply = replyBeforeActivation() { return .context(reply) }
         ensureRunnerHostAppActive(reason: "interaction_missing_app_bundle")
         activeApp = app
       }
