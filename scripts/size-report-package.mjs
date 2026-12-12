@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { readLicenseNotices } from './size-report-package-notices.mjs';
 export const SNAPSHOT_BRIDGE_ASSET_PATHS = Object.freeze([
   'apple/snapshot-bridge/SnapshotBridge.m',
@@ -23,15 +25,39 @@ export function assertSnapshotBridgeAssets(presentPaths, context) {
   }
 }
 
-export function collectNpmPack(root) {
-  const cachePath = path.join(root, '.tmp', 'npm-cache');
-  fs.mkdirSync(cachePath, { recursive: true });
+export async function packRelease(root, destination) {
+  fs.mkdirSync(destination, { recursive: true });
   const stdout = execFileSync(
     'npm',
-    ['pack', '--ignore-scripts', '--json', '--pack-destination', cachePath, '--cache', cachePath],
-    { cwd: root, encoding: 'utf8' },
+    [
+      'pack',
+      '--ignore-scripts',
+      '--json',
+      '--pack-destination',
+      destination,
+      '--cache',
+      path.join(root, '.tmp', 'npm-cache'),
+    ],
+    { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
   );
-  const pack = parseNpmPackOutput(stdout);
+  const { filename, files, unpackedSize } = parseNpmPackOutput(stdout);
+  const tarballPath = path.join(destination, filename);
+  const original = fs.readFileSync(tarballPath);
+  const tar = gunzipSync(original);
+  // CI copies the reporter outside the checkout. Resolve the measured revision's build dependency.
+  const require = createRequire(path.resolve(root, 'package.json'));
+  const { gzipAsync } = require('@gfx/zopfli');
+  const compressed = await gzipAsync(tar, { numiterations: 5 });
+  if (compressed.length < original.length) {
+    if (!gunzipSync(compressed).equals(tar))
+      throw new Error('Recompression changed the npm archive');
+    fs.writeFileSync(tarballPath, compressed);
+  }
+  return { filename, tarballPath, size: fs.statSync(tarballPath).size, unpackedSize, files };
+}
+
+export async function collectNpmPack(root) {
+  const pack = await packRelease(root, path.join(root, '.tmp', 'npm-cache'));
   const entries = pack.files;
   assertPublishPackageContents(entries, {
     noticesRoot: root,
@@ -40,7 +66,7 @@ export function collectNpmPack(root) {
   });
   return {
     filename: pack.filename,
-    tarballPath: path.join(cachePath, pack.filename),
+    tarballPath: pack.tarballPath,
     tarballBytes: pack.size,
     unpackedBytes: pack.unpackedSize,
     files: entries.length,

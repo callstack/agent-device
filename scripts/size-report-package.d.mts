@@ -16,6 +16,14 @@ export function assertPublishPackageContents(
   }>,
 ): void;
 
+export function packRelease(
+  root: string,
+  destination: string,
+): Promise<{
+  tarballPath: string;
+  size: number;
+  files: readonly NpmPackEntry[];
+}>;
 export function parseNpmPackOutput(stdout: string): Readonly<{
   filename: string;
   size: number;
