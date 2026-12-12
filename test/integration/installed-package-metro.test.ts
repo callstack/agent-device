@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseSync } from 'oxc-parser';
+import { readNamedExports } from '../../scripts/layering/facade-exports.ts';
 import { closeLoopbackServer, listenOnLoopback } from '@agent-device/test-kit';
 import { runCmd, runCmdSync } from '@agent-device/host-kit/command';
 
@@ -95,8 +97,31 @@ async function runNodeModuleJson(cwd: string, args: string[], script: string): P
   return readJson(stdout);
 }
 
+// Compiling a consumer catches removals. Check the reverse direction too, including
+// type-only exports that an import() of the installed JavaScript cannot see.
+function assertSdkImportsCoverDeclarations(installedRoot: string, consumer: string): void {
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(installedRoot, 'package.json'), 'utf8'),
+  ) as {
+    exports: Record<string, { types: string }>;
+  };
+  const { module, errors } = parseSync(consumer, fs.readFileSync(consumer, 'utf8'));
+  assert.deepEqual(errors, []);
+  for (const [subpath, target] of Object.entries(manifest.exports)) {
+    const specifier = path.posix.join('agent-device', subpath);
+    const imported = module.staticImports
+      .filter((entry) => entry.moduleRequest.value === specifier)
+      .flatMap((entry) => entry.entries.map((binding) => binding.importName.name));
+    const declarations = fs.readFileSync(path.join(installedRoot, target.types), 'utf8');
+    assert.deepEqual(readNamedExports(declarations), imported.sort(), specifier);
+  }
+}
+
 /** Compile the retained SDK names and official plugins against packed declarations. */
-async function typeCheckInstalledPluginContract(consumerRoot: string): Promise<void> {
+async function typeCheckInstalledPluginContract(
+  consumerRoot: string,
+  installedRoot: string,
+): Promise<void> {
   for (const name of ['maestro', 'replay']) {
     const tarball = path.join(consumerRoot, `${name}.tgz`);
     runCmdSync('pnpm', ['pack', '--out', tarball], {
@@ -109,15 +134,15 @@ async function typeCheckInstalledPluginContract(consumerRoot: string): Promise<v
   fs.writeFileSync(
     source,
     `import { createAgentDeviceClient, ensureDaemon, stopDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError } from 'agent-device';
-import type { AgentDeviceClient, CaptureScreenshotResult, CaptureSnapshotResult, DaemonStopReport, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode } from 'agent-device';
+import type { AgentDeviceClient, CaptureScreenshotResult, CaptureSnapshotResult, DaemonStopReport, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, StopDaemonOptions } from 'agent-device';
 import { defaultHintForCode } from 'agent-device/contracts';
 import { parseSelectorChain, listSelectorChainMatches } from 'agent-device/selectors';
-import type { AgentDevicePlugin, AttachmentInput, HostedAttachmentSupport, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand } from 'agent-device/plugins';
+import type { AgentDevicePlugin, AttachmentInput, AttachmentJson, HostedAttachmentSupport, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand } from 'agent-device/plugins';
 import maestro from '@agent-device/maestro/agent-device';
 import replay from '@agent-device/replay/agent-device';
 const plugins: AgentDevicePlugin[] = [maestro(), replay()];
 void [plugins, createAgentDeviceClient, ensureDaemon, stopDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError, defaultHintForCode, parseSelectorChain, listSelectorChainMatches];
-type PublicTypes = [AgentDeviceClient, AttachmentInput, HostedAttachmentSupport, CaptureScreenshotResult, CaptureSnapshotResult, DaemonStopReport, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand];
+type PublicTypes = [AgentDeviceClient, AttachmentInput, AttachmentJson, HostedAttachmentSupport, CaptureScreenshotResult, CaptureSnapshotResult, DaemonStopReport, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, StopDaemonOptions, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand];
 export type { PublicTypes };
 `,
   );
@@ -139,6 +164,7 @@ export type { PublicTypes };
     ],
     { cwd: consumerRoot },
   );
+  assertSdkImportsCoverDeclarations(installedRoot, source);
 }
 
 function acceptWebSocket(socket: Duplex, key: string): void {
@@ -294,7 +320,7 @@ test('installed package exposes Node APIs and packaged companion tunnel entrypoi
         new RegExp(`export (?:type )?\\{[^}]*\\b${exported}\\b`),
       );
     }
-    await typeCheckInstalledPluginContract(consumerRoot);
+    await typeCheckInstalledPluginContract(consumerRoot, installedPackageRoot);
     const managedHome = path.join(consumerRoot, 'managed-plugin-home');
     const replayArchive = path.join(consumerRoot, 'replay.tgz');
     const expectedIntegrity = `sha512-${crypto.createHash('sha512').update(fs.readFileSync(replayArchive)).digest('base64')}`;
