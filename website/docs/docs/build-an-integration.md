@@ -59,3 +59,11 @@ For example, `Parameters<AgentDeviceClient['batch']['run']>[0]` gives the batch 
 | `DaemonBinding`, `AgentDeviceHost`, or `StartAgentDeviceOptions` from `agent-device` | Use the detached lifecycle above. The SDK no longer exposes embedded-host creation or its binding types. |
 | `SelectorChain` from `agent-device/selectors` | Use `ReturnType<typeof parseSelectorChain>`. |
 | Other removed types from `agent-device/contracts`, `agent-device/selectors`, or `agent-device/plugins` | Use types inferred from retained APIs where applicable. The [API reference](#api-reference) lists the supported plugin types. Internal wire and selector-diagnostic types have no direct replacement. |
+
+### Client factory options
+
+`createAgentDeviceClient(config, { host, transport })` still accepts an explicit host and a custom transport. The TypeScript interface no longer exposes three internal options.
+
+- For checked remote requests, set `daemonRpc: 'checked'` in `config`. Omit `daemonRpcTarget`. The CLI records that fingerprint when you connect.
+- For CLI and MCP commands, set [`devicePin` in your configuration](/docs/configuration#pin-a-project-to-one-device). A standalone SDK client does not read that pin. If your integration requires a pin, enforce it before dispatch. Ordinary device selectors can be overridden.
+- For replay, [install the replay plugin](/docs/plugins) on the daemon host. The SDK has no public replacement for the embedded host's `resolveReplayBackend` callback.

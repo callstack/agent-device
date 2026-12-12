@@ -7,6 +7,7 @@ import {
 } from '@agent-device/contracts/capture';
 import type {
   AgentDeviceClientConfig,
+  InternalClientConfig,
   AgentDeviceDaemonTransport,
   AppCloseOptions,
   AppDeployOptions,
@@ -89,13 +90,21 @@ import { normalizeScreenshotCaptureResult } from './screenshot-result.ts';
 
 export { pickScreenshotResultData } from './screenshot-result.ts';
 
+type ClientDependencies = {
+  transport?: AgentDeviceDaemonTransport;
+  host?: HostEnvironment;
+};
+
+export const createSdkClient: (
+  config?: AgentDeviceClientConfig,
+  deps?: ClientDependencies,
+) => AgentDeviceClient = createAgentDeviceClient;
+
 export function createAgentDeviceClient(
-  config: AgentDeviceClientConfig = {},
-  deps: {
-    transport?: AgentDeviceDaemonTransport;
+  config: InternalClientConfig = {},
+  deps: ClientDependencies & {
     /** The embedded runtime registry, shared by source preparation and execution. */
     resolveReplayBackend?: ReplayBackendResolver;
-    host?: HostEnvironment;
     /** The operator-configured device selector enforced on every request. */
     devicePin?: DevicePin;
   } = {},

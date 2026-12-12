@@ -119,6 +119,16 @@ const plugins: AgentDevicePlugin[] = [maestro(), replay()];
 void [plugins, createAgentDeviceClient, ensureDaemon, stopDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError, defaultHintForCode, parseSelectorChain, listSelectorChainMatches];
 type PublicTypes = [AgentDeviceClient, AttachmentInput, HostedAttachmentSupport, CaptureScreenshotResult, CaptureSnapshotResult, DaemonStopReport, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand];
 export type { PublicTypes };
+const client: AgentDeviceClient = createAgentDeviceClient({ daemonRpc: 'checked' }, {
+  host: { cwd: '/', env: {} },
+  transport: async () => ({ ok: true, data: {} }),
+});
+// @ts-expect-error The CLI owns the checked connection fingerprint.
+createAgentDeviceClient({ daemonRpcTarget: 'target' });
+// @ts-expect-error Only the CLI and MCP inject a device pin.
+createAgentDeviceClient({}, { devicePin: undefined });
+// @ts-expect-error The embedded host owns replay backend resolution.
+createAgentDeviceClient({}, { resolveReplayBackend: undefined });
 `,
   );
   await execFileText(

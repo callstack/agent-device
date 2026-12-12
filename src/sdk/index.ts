@@ -1,4 +1,4 @@
-export { createAgentDeviceClient } from '@agent-device/client';
+export { createSdkClient as createAgentDeviceClient } from '@agent-device/client';
 export { ensureDaemon } from './ensure-daemon.ts';
 export { stopDaemon, type DaemonStopReport, type StopDaemonOptions } from './stop-daemon.ts';
 export {

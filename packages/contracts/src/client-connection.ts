@@ -14,6 +14,7 @@ import type {
 } from '@agent-device/kernel/contracts';
 import type { DeviceTarget, PlatformSelector } from '@agent-device/kernel/device';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
+import type { CliFlags } from './cli-flags.ts';
 import type {
   CloudProviderProfileFields,
   RemoteConnectionProfileFields,
@@ -129,12 +130,6 @@ export type AgentDeviceClientConfig = RemoteConnectionProfileFields &
      * {@link DaemonBinding}.
      */
     daemonBinding?: DaemonBinding;
-    /**
-     * The fingerprint of the checked RPC target `connect` approved. The CLI sets it from the
-     * connection record, and checked RPC then applies only to that exact target. SDK callers leave it
-     * unset.
-     */
-    daemonRpcTarget?: string;
     session?: string;
     lockPolicy?: DaemonLockPolicy;
     lockPlatform?: PlatformSelector;
@@ -167,6 +162,8 @@ export type AgentDeviceClientConfig = RemoteConnectionProfileFields &
     iosXctestDerivedDataPath?: string;
     iosXctestEnvDir?: string;
   };
+
+export type InternalClientConfig = AgentDeviceClientConfig & Pick<CliFlags, 'daemonRpcTarget'>;
 
 export type AgentDeviceRequestOverrides = Pick<
   AgentDeviceClientConfig,

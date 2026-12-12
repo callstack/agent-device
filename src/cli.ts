@@ -18,11 +18,7 @@ import type { ReplayTestReporterRuntime } from './cli/replay-test/reporting.ts';
 import type { CommandProgressState } from '@agent-device/command-output';
 import { createCommandProgressState } from './commands/command-progress.ts';
 import { createAgentDeviceClient } from '@agent-device/client';
-import type {
-  AgentDeviceClientConfig,
-  BatchStep,
-  LeaseDevice,
-} from '@agent-device/contracts/client';
+import type { InternalClientConfig, BatchStep, LeaseDevice } from '@agent-device/contracts/client';
 import { tryRunClientBackedCommand } from './cli/commands/router.ts';
 import type { ClientCommandParams } from './cli/commands/router-types.ts';
 import { runAgentCdpCommand } from './cli/commands/agent-cdp.ts';
@@ -624,7 +620,7 @@ async function resolveRemoteContext(
   }
 }
 
-function buildClientConfig(ctx: CliRunContext): AgentDeviceClientConfig {
+function buildClientConfig(ctx: CliRunContext): InternalClientConfig {
   const currentFlags = ctx.effectiveFlags;
   const connection = ctx.connectionMetadata;
   return {
