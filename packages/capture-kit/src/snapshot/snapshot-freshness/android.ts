@@ -111,16 +111,14 @@ export function androidFreshnessReason(
   }
 
   if (isLikelyStaleSnapshotDrop(window.baselineCount, attempt.snapshot.nodes.length)) {
-    // A name the baseline never carried means a screen arrived. When every name is one the
-    // baseline already carried, only a tree at or above the minimal-destination floor counts as
-    // settled content: below it, the capture caught the old screen losing its content (#4105:
-    // the 2-node mid-transition dump kept the toolbar's `Navigate up`, a name from the screen
-    // being left, and that lone leftover made the drop look like a genuine minimal destination).
-    if (showsUnseenContent(window.baselineContent, attempt.snapshot)) return null;
-    const isSettledMinimalDestination =
-      hasMeaningfulSnapshotContent(attempt.snapshot) &&
+    const names = buildSnapshotIdentifiedContent(attempt.snapshot.nodes);
+    const known = new Set(window.baselineContent);
+    if (names.some((name) => !known.has(name))) return null;
+    // A tiny tree with only names from the previous screen may be mid-transition (#4105).
+    const hasIdentifiedContentAboveFloor =
+      names.length > 0 &&
       attempt.snapshot.nodes.length >= ANDROID_SETTLED_MINIMAL_DESTINATION_MIN_NODES;
-    return isSettledMinimalDestination ? null : 'sharp-drop';
+    return hasIdentifiedContentAboveFloor ? null : 'sharp-drop';
   }
 
   if (attempt.cacheInvalidated === true) return null;
@@ -146,27 +144,6 @@ export function buildSnapshotIdentifiedContent(nodes: SnapshotState['nodes']): s
     }
   }
   return [...names];
-}
-
-/**
- * Whether the capture names something the baseline never named — the destination's own content
- * arriving. Leftover chrome the baseline already listed proves nothing arrived (#4105: after a
- * `back`, the 21→2 mid-transition dump kept the toolbar's `Navigate up` button, a name from the
- * screen being left, and that lone leftover made the drop look like a genuine minimal destination).
- */
-function showsUnseenContent(baselineContent: string[], snapshot: SnapshotState): boolean {
-  const known = new Set(baselineContent);
-  return buildSnapshotIdentifiedContent(snapshot.nodes).some((name) => !known.has(name));
-}
-
-function hasMeaningfulSnapshotContent(snapshot: SnapshotState): boolean {
-  return snapshot.nodes.some(
-    (node) =>
-      node.hittable === true ||
-      Boolean(node.label?.trim()) ||
-      Boolean(node.value?.trim()) ||
-      Boolean(node.identifier?.trim()),
-  );
 }
 
 export function isLikelySnapshotStuckOnPreviousRoute(

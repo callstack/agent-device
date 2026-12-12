@@ -152,7 +152,22 @@ test('a sharp drop onto a settled tree of baseline-known names is trusted (scope
   assert.equal(reason, null);
 });
 
-/** The 21 labels of the Automation screen the #4105 baseline captured. */
+test('a sharp drop with anonymous hittable nodes still reads as stale at the floor', () => {
+  const snapshot = makeSnapshotState(
+    Array.from({ length: 4 }, (_, index) => ({ index, type: 'Button', hittable: true })),
+  );
+  const reason = androidFreshnessReason(
+    { snapshot, rawNodeCount: 4 },
+    freshnessWindow({
+      action: 'back',
+      baselineCount: 21,
+      baselineContent: automationBaselineNames(),
+    }),
+    { interactiveOnly: true },
+  );
+  assert.equal(reason, 'sharp-drop');
+});
+
 function automationBaselineNames(): string[] {
   return labeledNodes(20, 'automation').map((node) => node.label!);
 }

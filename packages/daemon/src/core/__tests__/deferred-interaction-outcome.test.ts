@@ -659,6 +659,10 @@ test("a back whose first capture is the previous screen's leftover chrome re-cap
   const result = await pendingResult;
 
   assert.equal(calls(), 2, 'the leftover tree must cost one re-capture');
+  assert.equal(
+    result?.snapshot.nodes.some((node) => node.label === 'Delivery'),
+    true,
+  );
   assert.equal(result?.freshness?.retryCount, 1);
   assert.equal(result?.freshness?.staleAfterRetries, false);
   assert.equal(session.androidSnapshotFreshness, undefined);
