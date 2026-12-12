@@ -25,11 +25,20 @@ export function assertSnapshotBridgeAssets(presentPaths, context) {
   }
 }
 
-export async function packRelease(root, destination) {
+export function packNpmArchive(root, destination) {
   fs.mkdirSync(destination, { recursive: true });
+  // Windows ships npm.cmd, which execFileSync cannot launch without a shell.
+  const [command, ...prefix] =
+    process.platform === 'win32'
+      ? [
+          process.execPath,
+          path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js'),
+        ]
+      : ['npm'];
   const stdout = execFileSync(
-    'npm',
+    command,
     [
+      ...prefix,
       'pack',
       '--ignore-scripts',
       '--json',
@@ -40,9 +49,13 @@ export async function packRelease(root, destination) {
     ],
     { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
   );
-  const { filename, files, unpackedSize } = parseNpmPackOutput(stdout);
-  const tarballPath = path.join(destination, filename);
-  const original = fs.readFileSync(tarballPath);
+  const { filename, files, size, unpackedSize } = parseNpmPackOutput(stdout);
+  return { filename, files, size, unpackedSize, tarballPath: path.join(destination, filename) };
+}
+
+export async function packRelease(root, destination) {
+  const pack = packNpmArchive(root, destination);
+  const original = fs.readFileSync(pack.tarballPath);
   const tar = gunzipSync(original);
   // CI copies the reporter outside the checkout. Resolve the measured revision's build dependency.
   const require = createRequire(path.resolve(root, 'package.json'));
@@ -51,9 +64,9 @@ export async function packRelease(root, destination) {
   if (compressed.length < original.length) {
     if (!gunzipSync(compressed).equals(tar))
       throw new Error('Recompression changed the npm archive');
-    fs.writeFileSync(tarballPath, compressed);
+    fs.writeFileSync(pack.tarballPath, compressed);
   }
-  return { filename, tarballPath, size: fs.statSync(tarballPath).size, unpackedSize, files };
+  return { ...pack, size: fs.statSync(pack.tarballPath).size };
 }
 
 export async function collectNpmPack(root) {

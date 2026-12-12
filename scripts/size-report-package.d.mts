@@ -16,17 +16,15 @@ export function assertPublishPackageContents(
   }>,
 ): void;
 
-export function packRelease(
-  root: string,
-  destination: string,
-): Promise<{
-  tarballPath: string;
-  size: number;
-  files: readonly NpmPackEntry[];
-}>;
-export function parseNpmPackOutput(stdout: string): Readonly<{
+type NpmPack = Readonly<{
   filename: string;
   size: number;
   unpackedSize: number;
   files: readonly NpmPackEntry[];
 }>;
+type PackedArchive = NpmPack & { readonly tarballPath: string };
+
+export function parseNpmPackOutput(stdout: string): NpmPack;
+export function packNpmArchive(root: string, destination: string): PackedArchive;
+/** Pack with `--ignore-scripts` to avoid re-entering prepack, then keep the smaller gzip. */
+export function packRelease(root: string, destination: string): Promise<PackedArchive>;

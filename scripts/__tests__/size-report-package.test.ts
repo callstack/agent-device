@@ -12,6 +12,7 @@ import {
   assertBundledLicenseNotices,
   assertPublishPackageContents,
   type NpmPackEntry,
+  packNpmArchive,
   packRelease,
   parseNpmPackOutput,
 } from '../size-report-package.mjs';
@@ -864,15 +865,14 @@ test('release compression preserves the complete npm tar and reports final bytes
     join(root, 'sample.txt'),
     'a short repeated phrase with runs of letters '.repeat(2000),
   );
-  const { stdout } = await execFileAsync(
-    'npm',
-    ['pack', '--ignore-scripts', '--json', '--pack-destination', temp],
-    { cwd: root },
-  );
-  const original = await readFile(join(temp, parseNpmPackOutput(stdout).filename));
+  const control = packNpmArchive(root, temp);
+  const original = await readFile(control.tarballPath);
   const packed = await packRelease(root, join(temp, 'release'));
   const published = await readFile(packed.tarballPath);
   assert.deepEqual(gunzipSync(published), gunzipSync(original));
+  assert.equal(packed.filename, control.filename);
+  assert.equal(packed.unpackedSize, control.unpackedSize);
+  assert.deepEqual(packed.files, control.files);
   assert.equal(packed.size, published.length);
   assert.ok(published.length < original.length);
 });
