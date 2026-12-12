@@ -12,9 +12,11 @@ extension RunnerTests {
     repairMode: TextTypingRepairMode = .none,
     xCTestUnavailable: Bool = false,
     synthesizer: any TextEntrySynthesizing,
-    commandId: String? = nil
+    command: Command? = nil
   ) throws -> TextEntryResult {
+    let commandId = command?.commandId
     let totalStartedAt = Date()
+    var app = app
     let resolve = { (target: TextEntryTarget) in try self.resolveTextEntryInput(app: app, target: target) }
     var reader = TextEntryReader(target: target, resolve: resolve)
     guard !text.isEmpty else {
@@ -87,7 +89,16 @@ extension RunnerTests {
       softwareKeyboardVisible: isKeyboardVisible(app: app)
     )
     let initialResolveStartedAt = Date()
-    let initialTarget = try reader.input()
+    var initialTarget = try reader.input()
+    let keyboardReceiver = initialTarget == nil && reader.target.prefersFocusedElement && isKeyboardVisible(app: app)
+#if os(iOS) && targetEnvironment(simulator)
+    if initialTarget == nil, !keyboardReceiver, let command, let reply = focusedNotificationReply(for: command) {
+      clearRememberedTextEntryTap()
+      app = springboard
+      reader = TextEntryReader(target: reply, resolve: resolve)
+      initialTarget = try reader.input()
+    }
+#endif
     let currentText = editableTextValue(for: initialTarget?.attributes, treatingPlaceholderAsEmpty: true)
     let initialText = repairMode == .append ? currentText : nil
     let expectedText = expectedTextEntryValue(typedText: text, mode: repairMode, initialText: initialText)
@@ -103,7 +114,7 @@ extension RunnerTests {
     // Dispatching text through XCTest without a resolved target or evidence of a focused
     // responder records a test failure. That tears down the long-lived runner and turns a
     // single invalid request into a restart cascade, so fail before entering that channel.
-    guard initialTarget != nil || (reader.target.prefersFocusedElement && isKeyboardVisible(app: app)) else {
+    guard initialTarget != nil || keyboardReceiver else {
       logTextEntryPhase(
         commandId: commandId,
         phase: "total",
