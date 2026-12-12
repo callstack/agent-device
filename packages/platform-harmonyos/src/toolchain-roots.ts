@@ -1,16 +1,16 @@
 import path from 'node:path';
 
-/**
- * The environment names a host points at its HDC toolchains directory with, in resolution order.
- * DevEco's command-line tools do not amend `PATH` for non-interactive processes, so this family reads
- * the roots itself — over the host it was set up with, which is the environment the daemon started
- * with. That is the rule the `hdc`-missing hint in `toolchain-hint.ts` tells the caller about.
- */
-export const HARMONY_TOOLCHAIN_ROOT_ENV_NAMES = Object.freeze([
-  'HDC_SDK_PATH',
-  'DEVECO_SDK_HOME',
-  'HARMONYOS_COMMAND_LINE_TOOLS',
-] as const);
+const HARMONY_TOOLCHAIN_ROOT_LAYOUT = {
+  HDC_SDK_PATH: (root: string) => root,
+  DEVECO_SDK_HOME: (root: string) => path.join(root, 'default', 'openharmony', 'toolchains'),
+  HARMONYOS_COMMAND_LINE_TOOLS: (root: string) =>
+    path.join(root, 'sdk', 'default', 'openharmony', 'toolchains'),
+};
+
+/** Environment variables the daemon reads in order to find HDC outside its startup PATH. */
+export const HARMONY_TOOLCHAIN_ROOT_ENV_NAMES = Object.freeze(
+  Object.keys(HARMONY_TOOLCHAIN_ROOT_LAYOUT),
+);
 
 /** An environment that names — or names no — HarmonyOS toolchain root. */
 export type HarmonyToolchainRootEnv = Readonly<Record<string, string | undefined>>;
@@ -22,16 +22,10 @@ export type HarmonyToolchainRootEnv = Readonly<Record<string, string | undefined
  * `HARMONYOS_COMMAND_LINE_TOOLS` is the command-line tools home with the SDK below it.
  */
 export function harmonyToolchainDirectories(env: HarmonyToolchainRootEnv): readonly string[] {
-  const devecoSdkHome = env.DEVECO_SDK_HOME?.trim();
-  const commandLineToolsHome = env.HARMONYOS_COMMAND_LINE_TOOLS?.trim();
-  const directories = [
-    env.HDC_SDK_PATH?.trim(),
-    devecoSdkHome ? path.join(devecoSdkHome, 'default', 'openharmony', 'toolchains') : undefined,
-    commandLineToolsHome
-      ? path.join(commandLineToolsHome, 'sdk', 'default', 'openharmony', 'toolchains')
-      : undefined,
-  ];
-  return directories.filter((directory): directory is string => Boolean(directory));
+  return Object.entries(HARMONY_TOOLCHAIN_ROOT_LAYOUT).flatMap(([name, resolveDirectory]) => {
+    const root = env[name]?.trim();
+    return root ? [resolveDirectory(root)] : [];
+  });
 }
 
 /** The root names this environment holds, in {@link HARMONY_TOOLCHAIN_ROOT_ENV_NAMES} order. */
@@ -41,6 +35,6 @@ export function harmonyConfiguredToolchainRootEnvNames(env: HarmonyToolchainRoot
 
 /** The root names as one readable list, for prose that must name every one of them. */
 export function harmonyToolchainRootEnvNames(): string {
-  const names: readonly string[] = HARMONY_TOOLCHAIN_ROOT_ENV_NAMES;
+  const names = HARMONY_TOOLCHAIN_ROOT_ENV_NAMES;
   return `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
 }

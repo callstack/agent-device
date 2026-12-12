@@ -4,7 +4,10 @@ import { HARMONY_HDC_MISSING_HINT } from './toolchain-hint.ts';
 
 const HARMONY_TOOLCHAIN_PROBE_TIMEOUT_MS = 3_000;
 
-/** Probe HDC through the same command runner and startup environment used by device commands. */
+/**
+ * Probe the HDC executable the plugin would launch from the daemon's startup environment.
+ * A configured toolchain root can supply that executable even when it is outside PATH.
+ */
 export async function harmonyToolchainCheck(commands: HarmonyCommandRunner): Promise<DoctorCheck> {
   const configuredRootEnvNames = [...commands.configuredToolchainRootEnvNames()];
   const hdc = await commands.resolveHdc();
