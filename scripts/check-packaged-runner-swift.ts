@@ -1,27 +1,6 @@
-// `pnpm check:packaged-runner-swift` — hold the two properties of the Apple runner source the npm
-// package ships that nothing else in this repo can observe.
-//
-// `apple/runner/**` is rewritten on its way into `dist/apple/runner/**`: unit-test `#if` blocks
-// come out, and `scripts/strip-swift-comments.mjs` takes the comments out (#2461). Nothing in the
-// repo compiles, imports or reads the result — the first consumer is a user's `xcodebuild` — so
-// both the Swift staying valid and its line numbers staying meaningful are claims only a check
-// makes. This is that check:
-//
-//   1. Line parity. Every rewritten line is emptied, never deleted, so packaged line N is
-//      checkout line N. An `xcodebuild`/runner failure names the packaged path (it lands in
-//      `runner.log`), and the number it prints is only worth reading if it points at the same
-//      line of `apple/runner/**`. Asserted two ways per file: the line count, and the line every
-//      declaration the packaged file still carries sits on.
-//   2. It parses. `xcrun swiftc -parse` over every packaged Swift file. The scanner throws on a
-//      construct it cannot lex rather than shipping, but a future mis-lex that fails to throw
-//      would ship Swift that does not compile, and no other gate would notice.
-//
-// Packaging runs into a throwaway root over a symlinked `apple/`, so the gate reads the bytes the
-// packager really writes without touching `dist/`.
-//
-// Property 1 needs no toolchain and runs everywhere. Property 2 needs Swift: on a host without it
-// (Linux CI) the parse is reported as skipped rather than failing, which is why the gate is
-// declared on the macOS lane, where it is the half that matters.
+// Pack into a disposable root so the gate sees what xcodebuild receives without touching dist.
+// Runner diagnostics refer to checkout lines. Preserve Swift declaration positions and check
+// every Objective-C line. Only the macOS lane has swiftc to parse the packaged Swift as well.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -58,13 +37,22 @@ export function parityFailures(
   sourceText: string,
   packagedText: string,
 ): string[] {
-  const sourceLines = sourceText.split('\n').length;
-  const packagedLines = packagedText.split('\n').length;
-  if (sourceLines !== packagedLines) {
+  const sourceLines = sourceText.split('\n');
+  const packagedLines = packagedText.split('\n');
+  if (sourceLines.length !== packagedLines.length) {
     return [
-      `${relativePath}: packaged source has ${packagedLines} lines, checkout has ${sourceLines}. ` +
+      `${relativePath}: packaged source has ${packagedLines.length} lines, checkout has ${sourceLines.length}. ` +
         'Packaging must empty a removed line, not delete it.',
     ];
+  }
+  if (/\.(m|h)$/.test(relativePath)) {
+    return sourceLines.flatMap((line, index) => {
+      const packaged = packagedLines[index];
+      if (packaged === line) return [];
+      const emptyLine = line.endsWith('\r') ? '\r' : '';
+      if (packaged === emptyLine && line.trimStart().startsWith('//')) return [];
+      return [`${relativePath}:${index + 1}: only standalone Objective-C comments may be blanked.`];
+    });
   }
   const sourceDeclarations = declarationsByLine(sourceText);
   return [...declarationsByLine(packagedText)]
@@ -76,12 +64,12 @@ export function parityFailures(
     );
 }
 
-function swiftFilesUnder(root: string, relativeDir = ''): string[] {
+function runnerSourceFilesUnder(root: string, relativeDir = ''): string[] {
   const entries = fs.readdirSync(path.join(root, relativeDir), { withFileTypes: true });
   return entries.flatMap((entry) => {
     const relativePath = path.join(relativeDir, entry.name);
-    if (entry.isDirectory()) return swiftFilesUnder(root, relativePath);
-    return entry.isFile() && entry.name.endsWith('.swift') ? [relativePath] : [];
+    if (entry.isDirectory()) return runnerSourceFilesUnder(root, relativePath);
+    return entry.isFile() && /\.(swift|m|h)$/.test(entry.name) ? [relativePath] : [];
   });
 }
 
@@ -188,28 +176,29 @@ function main(): number {
   const scratchRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-device-packaged-swift-'));
   try {
     const packagedRoot = packageIntoScratchRoot(scratchRoot);
-    const relativePaths = swiftFilesUnder(packagedRoot);
+    const relativePaths = runnerSourceFilesUnder(packagedRoot);
+    const swiftPaths = relativePaths.filter((file) => file.endsWith('.swift'));
     const swiftc = findSwiftc();
     const failures = [
       ...sharedHeaderFailures(packagedRoot),
       ...lineParityFailures(packagedRoot, relativePaths),
       ...(swiftc === undefined
         ? []
-        : swiftParseFailures(swiftc, packagedRoot, relativePaths, scratchRoot)),
+        : swiftParseFailures(swiftc, packagedRoot, swiftPaths, scratchRoot)),
     ];
     if (failures.length > 0) {
       process.stderr.write(`${failures.join('\n')}\n`);
       process.stdout.write(
-        `packaged runner Swift: ${failures.length} failure(s) over ${relativePaths.length} files.\n`,
+        `packaged runner: ${failures.length} failure(s) over ${relativePaths.length} files.\n`,
       );
       return 1;
     }
     const parse =
       swiftc === undefined
         ? 'parse skipped, no Swift toolchain on this host'
-        : `all ${relativePaths.length} parse under swiftc -parse`;
+        : `all ${swiftPaths.length} Swift files parse under swiftc -parse`;
     process.stdout.write(
-      `packaged runner Swift: ok — ${relativePaths.length} files keep the checkout's line ` +
+      `packaged runner: ok — ${relativePaths.length} files keep the checkout's line ` +
         `numbering; ${parse}.\n`,
     );
     return 0;
