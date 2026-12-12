@@ -111,17 +111,7 @@ export function androidFreshnessReason(
   }
 
   if (isLikelyStaleSnapshotDrop(window.baselineCount, attempt.snapshot.nodes.length)) {
-    const names = buildSnapshotIdentifiedContent(attempt.snapshot.nodes);
-    // Icon-only destinations can have hittable controls without any names.
-    if (names.length === 0) {
-      return attempt.snapshot.nodes.some((node) => node.hittable === true) ? null : 'sharp-drop';
-    }
-    const known = new Set(window.baselineContent);
-    if (names.some((name) => !known.has(name))) return null;
-    // A tiny tree with only names from the previous screen may be mid-transition (#4105).
-    const hasIdentifiedContentAboveFloor =
-      attempt.snapshot.nodes.length >= ANDROID_SETTLED_MINIMAL_DESTINATION_MIN_NODES;
-    return hasIdentifiedContentAboveFloor ? null : 'sharp-drop';
+    return androidSharpDropReason(attempt.snapshot.nodes, window.baselineContent);
   }
 
   if (attempt.cacheInvalidated === true) return null;
@@ -131,6 +121,21 @@ export function androidFreshnessReason(
     isLikelySnapshotStuckOnPreviousRoute(window.baselineSignatures, attempt.snapshot.nodes)
     ? 'stuck-route'
     : null;
+}
+
+function androidSharpDropReason(
+  nodes: SnapshotState['nodes'],
+  baselineContent: readonly string[],
+): 'sharp-drop' | null {
+  const names = buildSnapshotIdentifiedContent(nodes);
+  // Icon-only destinations can have hittable controls without any names.
+  if (names.length === 0) {
+    return nodes.some((node) => node.hittable === true) ? null : 'sharp-drop';
+  }
+  const known = new Set(baselineContent);
+  if (names.some((name) => !known.has(name))) return null;
+  // A tiny tree with only names from the previous screen may be mid-transition (#4105).
+  return nodes.length >= ANDROID_SETTLED_MINIMAL_DESTINATION_MIN_NODES ? null : 'sharp-drop';
 }
 
 /**
