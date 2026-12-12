@@ -342,7 +342,7 @@ test.each(['open', 'close'] as const)(
     const interactor = runtime.getInteractor(device)!;
     await interactor.open(APP_ID);
     const cancel = new AbortController();
-    const reopening = runtime.getInteractor(device, cancel.signal)!.open(APP_ID);
+    const reopening = runtime.getInteractor(device, { signal: cancel.signal })!.open(APP_ID);
     const cancelled = assert.rejects(reopening, isRequestCanceledError);
 
     try {
@@ -435,7 +435,8 @@ test('a failed removal reserves the TV until concurrent release retries finish',
   } finally {
     retry.resolve();
   }
-  assert.deepEqual(await releases, [{}, {}]);
+  assert.deepEqual(await releases, [{ release: 'confirmed' }, { release: 'confirmed' }]);
+  assert.equal(await runtime.leaseLifecycle.release(lease('lease-a')), undefined);
   assert.equal(tunnel.closed, 3);
   assert.ok(await runtime.leaseLifecycle.allocate(lease('lease-b')));
   await assert.rejects(interactor.open(APP_ID), /lease ended/);
@@ -447,7 +448,7 @@ test('a cancelled open closes the tunnel it opened', async () => {
   cancel.abort();
 
   await assert.rejects(
-    runtime.getInteractor(device, cancel.signal)!.open(APP_ID),
+    runtime.getInteractor(device, { signal: cancel.signal })!.open(APP_ID),
     isRequestCanceledError,
   );
 
@@ -876,7 +877,7 @@ test('close and apps hand the request signal to the TV', async () => {
   const { binding, device, runtime, signals } = await boundTv();
 
   await binding.operations.listApps!({ device, filter: 'user-installed' });
-  await runtime.getInteractor(device, scope.signal)!.close!(APP_ID);
+  await runtime.getInteractor(device, { signal: scope.signal })!.close!(APP_ID);
 
   assert.deepEqual(signals.listApps, [scope.signal]);
   assert.deepEqual(signals.close, [scope.signal]);

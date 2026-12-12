@@ -22,7 +22,7 @@ import {
   bindAdmittedProviderInteractorOperations,
   type InteractorOperationDefinition,
 } from '@agent-device/contracts/interactor-operation-binding';
-import type { Interactor } from '@agent-device/contracts/interactor-types';
+import type { Interactor, RunnerContext } from '@agent-device/contracts/interactor-types';
 import {
   providerRuntimeOwner,
   sameRuntimeOwner,
@@ -201,9 +201,9 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
     const session = ownsDevice(device) ? sessions.get(tvId(device)) : undefined;
     return session?.retirementAbort.signal.aborted ? undefined : session;
   };
-  const getInteractor = (device: DeviceInfo, signal?: AbortSignal): Interactor | undefined => {
+  const getInteractor = (device: DeviceInfo, context?: RunnerContext): Interactor | undefined => {
     const session = sessionFor(device);
-    return session && createPageInteractor(session, platform.remoteKeys, signal);
+    return session && createPageInteractor(session, platform.remoteKeys, context?.signal);
   };
 
   let shuttingDown = false;
@@ -281,7 +281,7 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
   }
 
   async function release(lease: DeviceLease) {
-    return (await releaseLease(lease.leaseId)) ? {} : undefined;
+    return (await releaseLease(lease.leaseId)) ? { release: 'confirmed' as const } : undefined;
   }
 
   const runtime = {
