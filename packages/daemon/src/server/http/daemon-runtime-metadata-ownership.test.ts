@@ -26,6 +26,7 @@ import {
 import { lifecycleDeviceRuntimeGateway } from '../../__tests__/support/test-device-runtime-gateway.ts';
 import { startDaemonRuntime, startInProcessRuntime } from './daemon-runtime.ts';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
+import { resolveDaemonShutdownReportPath } from '@agent-device/daemon-contracts/daemon-shutdown-report';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 
 type DaemonPaths = ReturnType<typeof resolveDaemonPaths>;
@@ -98,15 +99,20 @@ test('an in-process runtime refuses a published state directory and leaves the r
   // Two hosts in one process have the same process identity, but only the publisher owns the record.
   publishDaemonRegistration(paths.baseDir, readCurrentOwnerIdentity());
   const before = fs.readFileSync(paths.infoPath, 'utf8');
+  const report = resolveDaemonShutdownReportPath(stateDir);
+  fs.writeFileSync(report, 'previous shutdown');
+  const composeDeps = vi.fn(daemonRuntimeDepsFixture());
   await expect(
     startInProcessRuntime({
       host: createTestHostEnvironment({ env: { AGENT_DEVICE_STATE_DIR: stateDir } }),
-      composeDeps: daemonRuntimeDepsFixture(),
+      composeDeps,
     }),
   ).rejects.toMatchObject({
     details: { reason: 'daemon_registration_refused', status: 'unproven' },
   });
   expect(fs.readFileSync(paths.infoPath, 'utf8')).toBe(before);
+  expect(fs.readFileSync(report, 'utf8')).toBe('previous shutdown');
+  expect(composeDeps).not.toHaveBeenCalled();
   expect(fs.existsSync(paths.lockPath)).toBe(false);
 });
 
@@ -332,11 +338,11 @@ test('both exits tear the watch down before they touch daemon.json', () => {
     /rollback\.onRollback\(async \(\) => \{\s+await finishDaemonRegistration\(/,
   );
   expect(source).toMatch(/acquireDaemonStartupRegistration\(\{\s*paths: daemonPaths,\s*rollback,/);
-  const attachmentRegistration = source.indexOf(
-    'const attachmentRegistration = options.bindAttachment ? await acquireRegistration() : undefined;',
+  const earlyRegistration = source.search(
+    /const earlyRegistration =\s*options\.bindAttachment \|\| !listener \? await acquireRegistration\(\)/,
   );
   const ordinaryRegistration = source.indexOf(
-    'const registration = attachmentRegistration ?? (await acquireRegistration());',
+    'const registration = earlyRegistration ?? (await acquireRegistration());',
   );
   const rollbackStop = source.search(
     /rollback\.onRollback\(\(\) => \{\s*stopMetadataLossWatch\(\);/,
@@ -348,8 +354,8 @@ test('both exits tear the watch down before they touch daemon.json', () => {
   const closeRelease = source.indexOf('finishDaemonRegistration({', closeStop);
 
   expect(stops).toHaveLength(2);
-  expect(attachmentRegistration).toBeGreaterThan(0);
-  expect(ordinaryRegistration).toBeGreaterThan(attachmentRegistration);
+  expect(earlyRegistration).toBeGreaterThan(0);
+  expect(ordinaryRegistration).toBeGreaterThan(earlyRegistration);
   expect(rollbackStop).toBeGreaterThan(ordinaryRegistration);
   expect(closeStop).toBeGreaterThan(0);
   expect(closeRelease).toBeGreaterThan(closeStop);

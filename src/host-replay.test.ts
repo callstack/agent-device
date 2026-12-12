@@ -238,6 +238,9 @@ test('in-process clients share the host replay backend until the owner closes it
   const host = await startInProcessAgentDevice({ ...f, plugins: [plugin, nativePlugin()] });
   const input = { path: f.entry, platform: 'ios' as const, backend: 'maestro' };
   try {
+    await expect(startInProcessAgentDevice({ ...f, plugins: [plugin] })).rejects.toMatchObject({
+      details: { reason: 'daemon_registration_refused', status: 'busy' },
+    });
     for (const session of ['one', 'two']) {
       const client = host.createClient({ session });
       await expect(client.replay.run(input)).resolves.toMatchObject({ replayed: 1 });

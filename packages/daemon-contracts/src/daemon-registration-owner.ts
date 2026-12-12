@@ -116,9 +116,10 @@ export type DaemonRegistrationOwner = Readonly<{
 
 export async function tryAcquireDaemonRegistration(
   paths: DaemonPaths,
+  options?: { requireUnpublished: boolean },
 ): Promise<
   | Readonly<{ status: 'acquired'; owner: DaemonRegistrationOwner }>
-  | Exclude<ProcessLockAttempt, { status: 'acquired' }>
+  | Readonly<{ status: Exclude<ProcessLockAttempt['status'], 'acquired'> }>
 > {
   const boundPaths = { ...paths };
   const identity = readCurrentOwnerIdentity();
@@ -129,6 +130,14 @@ export async function tryAcquireDaemonRegistration(
   });
   if (attempt.status !== 'acquired') return attempt;
   const { acquisition } = attempt;
+  // A private runtime must leave a published endpoint and its shutdown evidence intact.
+  if (
+    options?.requireUnpublished &&
+    readRegisteredDaemonOwnership(boundPaths.infoPath, null).state !== 'absent'
+  ) {
+    await acquisition.release();
+    return { status: 'unproven' };
+  }
   try {
     acquisition.assertHeld();
     fs.rmSync(resolveDaemonShutdownReportPath(boundPaths.baseDir), { force: true });

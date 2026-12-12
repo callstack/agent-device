@@ -17,7 +17,7 @@ import { unavailableDeviceRuntimeGateway } from '../../__tests__/support/unavail
 test('daemon startup awaits app-log recovery after acquiring the lock and before opening servers', () => {
   const source = fs.readFileSync(new URL('../http/daemon-runtime.ts', import.meta.url), 'utf8');
   const acquiredLock = source.indexOf(
-    'const registration = attachmentRegistration ?? (await acquireRegistration());',
+    'const registration = earlyRegistration ?? (await acquireRegistration());',
   );
   const legacyRecovery = source.indexOf('await deps.ownerLifecycle.recoverLegacyAppLogMarkers(');
   const recovery = source.indexOf('await recoverAppLogResourcesAfterDaemonLock(');
@@ -39,7 +39,7 @@ test('daemon startup configures the Apple runner owner after acquiring the lock,
     'utf8',
   );
   const acquiredLock = source.indexOf(
-    'const registration = attachmentRegistration ?? (await acquireRegistration());',
+    'const registration = earlyRegistration ?? (await acquireRegistration());',
   );
   const runnerOwnerConfigured = source.indexOf('await deps.ownerLifecycle.configureForDaemonLock(');
   const lockFailureExit = registration.indexOf(

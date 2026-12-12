@@ -6,10 +6,7 @@ import {
   tryAcquireDaemonRegistration,
   type DaemonRegistrationOwner,
 } from '@agent-device/daemon-contracts/daemon-registration-owner';
-import {
-  processLockHoldsDaemonIdentity,
-  readRegisteredDaemonOwnership,
-} from '@agent-device/daemon-contracts/daemon-registration';
+import { processLockHoldsDaemonIdentity } from '@agent-device/daemon-contracts/daemon-registration';
 import type { DaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import type { DaemonStartupProgress } from '@agent-device/daemon-contracts/daemon-startup-phases';
 import type { StartupRollback } from './server-shutdown.ts';
@@ -29,7 +26,9 @@ export async function acquireDaemonStartupRegistration(options: {
   inProcess: boolean;
 }): Promise<DaemonRegistrationOwner> {
   const { paths, rollback, progress, requireProcessIdentity } = options;
-  const acquisition = await tryAcquireDaemonRegistration(paths);
+  const acquisition = await tryAcquireDaemonRegistration(paths, {
+    requireUnpublished: options.inProcess,
+  });
   if (acquisition.status !== 'acquired') throw registrationRefused(acquisition.status);
   const registration = acquisition.owner;
   rollback.onRollback(async () => {
@@ -40,11 +39,6 @@ export async function acquireDaemonStartupRegistration(options: {
       close: { retainRegistration: false },
     });
   });
-  // A private runtime never replaces a published endpoint. A stale record could make
-  // other processes treat this host's live device claims as superseded.
-  if (options.inProcess && readRegisteredDaemonOwnership(paths.infoPath, null).state !== 'absent') {
-    throw registrationRefused('unproven');
-  }
   if (
     requireProcessIdentity &&
     !processLockHoldsDaemonIdentity(inspectProcessLock(paths.lockPath), readCurrentOwnerIdentity())

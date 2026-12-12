@@ -209,7 +209,8 @@ async function startRuntime(
       requireProcessIdentity: options.bindAttachment !== undefined,
       inProcess: !listener,
     });
-  const attachmentRegistration = options.bindAttachment ? await acquireRegistration() : undefined;
+  const earlyRegistration =
+    options.bindAttachment || !listener ? await acquireRegistration() : undefined;
   const attachment = await options.bindAttachment?.(baseDir);
   const host = attachment?.host ?? initialHost;
   const { env } = host;
@@ -577,7 +578,7 @@ async function startRuntime(
   rollback.onRollback(async () => {
     await deps.ownerLifecycle.clearDaemonLockConfiguration();
   });
-  const registration = attachmentRegistration ?? (await acquireRegistration());
+  const registration = earlyRegistration ?? (await acquireRegistration());
   rollback.onRollback(() => {
     expiredProviderLeaseReleaser.finishPersistence({ retainRegistration: false });
   });
