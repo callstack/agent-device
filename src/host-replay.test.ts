@@ -153,7 +153,7 @@ function nativePlugin(): AgentDevicePlugin {
   };
 }
 
-function trackedPlugin() {
+function trackedPlugin(beforeReplay?: (signal: AbortSignal | undefined) => Promise<void>) {
   const calls = { setup: 0, create: 0, collect: 0, run: 0, dispose: 0 };
   const contribution: ReplayBackendContribution = {
     kind: 'replay-backend',
@@ -174,6 +174,7 @@ function trackedPlugin() {
               },
               runReplay: async (command) => {
                 calls.run += 1;
+                await beforeReplay?.(host.requestSignal(command.request.meta?.requestId));
                 return await backend.runReplay(command);
               },
             };
@@ -231,6 +232,36 @@ test.each(['replay', 'test', 'batch-test'] as const)(
     }
   },
 );
+
+test('canceling an in-flight SDK call aborts its backend before the handler drains', async () => {
+  const f = fixture();
+  const entered = Promise.withResolvers<AbortSignal | undefined>();
+  const release = Promise.withResolvers<void>();
+  const { plugin } = trackedPlugin(async (signal) => {
+    entered.resolve(signal);
+    await release.promise;
+    signal?.throwIfAborted();
+  });
+  const host = await startInProcessAgentDevice({ ...f, plugins: [plugin, nativePlugin()] });
+  const abort = new AbortController();
+  try {
+    const pending = host.createClient().replay.run({
+      path: f.entry,
+      platform: 'ios',
+      backend: 'maestro',
+      signal: abort.signal,
+    });
+    const signal = await entered.promise;
+    abort.abort();
+    await expect(pending).rejects.toMatchObject({
+      details: { reason: 'request_canceled', dispatched: 'unknown' },
+    });
+    expect(signal?.aborted).toBe(true);
+  } finally {
+    release.resolve();
+    await host.close();
+  }
+});
 
 test('in-process clients share the host replay backend until the owner closes it', async () => {
   const f = fixture();

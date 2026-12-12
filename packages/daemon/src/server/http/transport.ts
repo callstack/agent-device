@@ -1,3 +1,6 @@
+import { resolveCommandTimeoutPolicy } from '@agent-device/command-registry/registry';
+import { resolveCommandRequestTimeoutMs } from '@agent-device/command-registry/timeout-policy';
+import { settleWithin } from '@agent-device/host-kit/settle-within';
 import type { AgentDeviceDaemonTransport } from '@agent-device/contracts/client';
 import type { RequestProgressSink } from '@agent-device/contracts/progress';
 import type { RuntimeStateHandle } from '@agent-device/host-kit/runtime-slots';
@@ -7,11 +10,13 @@ import { readOptionalStringArrayField, type DaemonResponse } from '@agent-device
 import {
   AppError,
   createRequestCanceledError,
+  createRequestDeadlineError,
   malformedRequestDetails,
   normalizeError,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
 import { AsyncResource } from 'node:async_hooks';
+import { addAbortListener } from 'node:events';
 import net from 'node:net';
 import type { Server as HttpServer } from 'node:http';
 import type { DaemonInvokeFn, DaemonRequest } from '../../core/daemon-request.ts';
@@ -59,18 +64,22 @@ async function dispatchLocalRequest(
     readOnly: isReadOnlyRequest(req),
   });
   const signal = source.kind === 'in-process' ? source.signal : undefined;
-  // An AbortSignal fires in the caller's context. The request registry belongs to the host.
-  const cancel = signal && AsyncResource.bind(() => markRequestCanceled(requestId));
+  let cancellation: Disposable | undefined;
   try {
     if (source.kind === 'socket') source.activeRequestIds.add(requestId);
-    if (signal && cancel) signal.addEventListener('abort', cancel, { once: true });
     if (signal?.aborted || isRequestCanceled(requestId)) throw createRequestCanceledError();
+    // An AbortSignal fires in the caller's context. The request registry belongs to the host.
+    if (signal)
+      cancellation = addAbortListener(
+        signal,
+        AsyncResource.bind(() => markRequestCanceled(requestId)),
+      );
     return await withRequestProgressSink(
       source.kind === 'socket' ? source.progress : undefined,
       () => handleRequest(req),
     );
   } finally {
-    if (signal && cancel) signal.removeEventListener('abort', cancel);
+    cancellation?.[Symbol.dispose]();
     if (source.kind === 'socket') source.activeRequestIds.delete(requestId);
     clearRequestAbortRegistration(registration);
   }
@@ -85,11 +94,23 @@ export function createInProcessTransport(
       try {
         // The client and the session store must never share mutable request or response objects.
         const req = readLocalRequest({ ...structuredClone(request), token: runtime.token });
-        const response = await dispatchLocalRequest(req, handleRequest, {
+        const timeoutMs = resolveCommandRequestTimeoutMs(
+          resolveCommandTimeoutPolicy(req.command),
+          req,
+        );
+        const pending = dispatchLocalRequest(req, handleRequest, {
           kind: 'in-process',
           signal: context?.signal,
         });
-        return structuredClone(response);
+        if (timeoutMs === undefined) return structuredClone(await pending);
+        // Keep the registration until the handler drains, even if the caller's deadline wins.
+        const outcome = await settleWithin(() => pending, timeoutMs);
+        if (outcome.kind === 'deadline') {
+          const requestId = req.meta?.requestId;
+          markRequestCanceled(requestId);
+          throw createRequestDeadlineError({ requestId, timeoutMs, daemonRequestSent: true });
+        }
+        return structuredClone(outcome.value);
       } catch (error) {
         return { ok: false, error: normalizeError(error) };
       }

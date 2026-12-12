@@ -156,14 +156,17 @@ export async function startDaemonRuntime(
 
 /** Owns the same session and resource lifecycle, without a published endpoint. */
 export async function startInProcessRuntime(
-  options: Pick<DaemonRuntimeOptions, 'host' | 'composeDeps' | 'stderr'>,
+  options: Pick<DaemonRuntimeOptions, 'host' | 'composeDeps' | 'stderr' | 'shutdownBudgets'>,
 ) {
   const { createInProcessTransport } = await import('./transport.ts');
-  const { controller, handleRequest } = await withRuntimeStartup(options.host, (startup) =>
+  const { host } = options;
+  const { controller, handleRequest } = await withRuntimeStartup(host, (startup) =>
     startRuntime({ ...options, ownership: 'embedded' }, startup, null),
   );
+  const dispatch: DaemonInvokeFn = (req) =>
+    withCommandHost({ host, requestEnv: undefined }, () => handleRequest(req));
   return {
-    transport: createInProcessTransport(controller, handleRequest),
+    transport: createInProcessTransport(controller, dispatch),
     close: controller.close,
   };
 }
@@ -523,8 +526,6 @@ async function startRuntime(
   // Reaps this daemon process when it sits fully idle (no open sessions, no
   // in-flight requests, no active recording) past AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS.
   const inFlightRequests = new Set<ReturnType<DaemonInvokeFn>>();
-  // Who owns this process decides what it publishes and which lifecycle request it answers. A host
-  // that starts the runtime passes `embedded`; the daemon executable leaves it detached.
   const idleReap = createDaemonIdleReap({
     sessionStore,
     getInFlightRequestCount: () => inFlightRequests.size,

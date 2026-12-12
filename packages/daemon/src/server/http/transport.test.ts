@@ -3,7 +3,7 @@ import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
-import { test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import {
   createInProcessTransport,
   createSocketServer,
@@ -58,6 +58,42 @@ test('in-process dispatch isolates caller and runtime data and derives internal 
     );
   } finally {
     state.dispose();
+  }
+});
+
+test('the in-process envelope cancels stalled commands but tracks them until they finish', async () => {
+  vi.useFakeTimers();
+  const state = createRuntimeStateHandle();
+  const stalled = Promise.withResolvers<DaemonResponse>();
+  const send = createInProcessTransport(
+    { run: state.run, token: 'private' },
+    () => stalled.promise,
+  );
+  const request = { command: 'snapshot', positionals: [], meta: { requestId: 'stalled' } };
+  try {
+    const bounded = send(request);
+    const unbounded = send({ ...request, command: 'test', meta: { requestId: 'test' } });
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(state.run(() => getRequestSignal('stalled')?.aborted)).toBe(true);
+    expect(state.run(() => getRequestSignal('test')?.aborted)).toBe(false);
+    expect(await bounded).toMatchObject({
+      ok: false,
+      error: {
+        details: {
+          reason: 'daemon_request_timeout',
+          requestId: 'stalled',
+          timeoutMs: 90_000,
+          daemonRequestSent: true,
+        },
+      },
+    });
+    stalled.resolve({ ok: true });
+    expect(await unbounded).toEqual({ ok: true });
+    expect(state.run(() => getRequestSignal('stalled'))).toBeUndefined();
+  } finally {
+    stalled.resolve({ ok: true });
+    state.dispose();
+    vi.useRealTimers();
   }
 });
 

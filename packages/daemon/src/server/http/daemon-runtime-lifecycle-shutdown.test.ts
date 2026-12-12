@@ -91,6 +91,8 @@ vi.mock('../provider-lease-expiry.ts', async (importOriginal) => {
   };
 });
 
+import { commandHostEnvironment } from '@agent-device/host-kit/command';
+import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { acquireDeviceClaim } from '@agent-device/daemon-contracts/device-claims';
 import {
   isolatedDeviceClaimStores,
@@ -114,6 +116,24 @@ afterEach(() => {
   shutdownProbe.finalize.mockReset();
   leaseProbe.registries.length = 0;
   leaseProbe.released.length = 0;
+});
+
+test('in-process dispatch binds the runtime host outside the router for idle cleanup', async () => {
+  const host = createTestHostEnvironment({
+    env: { ...process.env, AGENT_DEVICE_STATE_DIR: mkdtempForTestSync('agent-device-direct-') },
+  });
+  const runtime = await startInProcessRuntime({ host, composeDeps: daemonRuntimeDepsFixture() });
+  shutdownProbe.dispatch = async () => {
+    expect(commandHostEnvironment()).toBe(host);
+    return { ok: true };
+  };
+  try {
+    expect(await runtime.transport({ command: 'session_list', positionals: [] })).toEqual({
+      ok: true,
+    });
+  } finally {
+    await runtime.close();
+  }
 });
 
 test('in-process cancellation and shutdown only drain work in the owning runtime', async () => {
@@ -168,6 +188,34 @@ test('in-process cancellation and shutdown only drain work in the owning runtime
   } finally {
     release.resolve();
     await Promise.all([first.close(), second.close()]);
+  }
+});
+
+test('an in-process host retains its private lock after abandoning a handler', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-direct-abandoned-');
+  const { lockPath, infoPath } = resolveDaemonPaths(stateDir);
+  const options = {
+    host: createTestHostEnvironment({ env: { ...process.env, AGENT_DEVICE_STATE_DIR: stateDir } }),
+    composeDeps: daemonRuntimeDepsFixture(),
+    shutdownBudgets: { requestDrainMs: 1 },
+  };
+  const runtime = await startInProcessRuntime(options);
+  const release = Promise.withResolvers<void>();
+  shutdownProbe.dispatch = async () => {
+    await release.promise;
+    return { ok: true };
+  };
+  const pending = runtime.transport({ command: 'snapshot', positionals: [] });
+  try {
+    expect((await runtime.close()).requests.abandoned).toBe(1);
+    expect(fs.existsSync(lockPath)).toBe(true);
+    expect(fs.existsSync(infoPath)).toBe(false);
+    await expect(startInProcessRuntime(options)).rejects.toMatchObject({
+      details: { reason: 'daemon_registration_refused', status: 'busy' },
+    });
+  } finally {
+    release.resolve();
+    await pending;
   }
 });
 

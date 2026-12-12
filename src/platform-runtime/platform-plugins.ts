@@ -170,12 +170,7 @@ export function composePlatformPlugins(
   };
 }
 
-/**
- * Binds a process's platform selection to the bundled owners that delegate to a leaf. The Apple
- * owner reaches the macOS leaf through its own port, because its entry points take a device rather
- * than a composition. Only the composition that is the process's whole selection calls this: a
- * composition narrowed to one family names no leaf, and must not unbind the one a process has.
- */
+/** Only a runtime's full platform selection can bind its leaves. */
 export function bindPlatformLeaves(platforms: PlatformModuleSelection): void {
   bindMacOsLeaf(platforms.macos);
 }

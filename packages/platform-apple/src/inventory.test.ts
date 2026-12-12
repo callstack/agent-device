@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
+import { createRuntimeStateHandle } from '@agent-device/host-kit/runtime-slots';
+import { isMacOsLeafInstalled } from './macos-leaf.ts';
 import { createAppleInventorySource } from './inventory.ts';
 import { commandResult, createInventoryHost, inventoryScope } from './inventory.fixtures.ts';
 import { inventoryModule } from './index.ts';
@@ -8,6 +10,20 @@ import {
   bindAbsentMacOsLeafFixture,
   bindMacOsLeafFixture,
 } from './__tests__/macos-leaf.fixtures.ts';
+
+test('concurrent hosts keep independent macOS plugin selections', () => {
+  const first = createRuntimeStateHandle();
+  const second = createRuntimeStateHandle();
+  try {
+    first.run(() => bindMacOsLeafFixture());
+    second.run(bindAbsentMacOsLeafFixture);
+    assert.equal(first.run(isMacOsLeafInstalled), true);
+    assert.equal(second.run(isMacOsLeafInstalled), false);
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+});
 
 test('Apple inventory projects the host Mac without loading native tools', async () => {
   bindMacOsLeafFixture();
