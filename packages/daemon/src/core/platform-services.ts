@@ -1,4 +1,5 @@
 import type { AppleSessionObservation } from '@agent-device/contracts/apple-session-observation';
+import type { PrepareAppleRunnerCacheWithoutDevice } from '@agent-device/contracts/command';
 import type {
   DeviceBootObservationService,
   LaunchedDeviceProcessService,
@@ -42,4 +43,11 @@ export type DaemonPlatformServices = Readonly<{
     openTarget: string | undefined,
     currentAppBundleId: string | undefined,
   ): Promise<string | undefined>;
+  /**
+   * Builds or reuses the generic iOS simulator runner cache on this host, awaiting the build.
+   * `prepare ios-runner --build-only` with no session and no device selector asks for it, and it
+   * names no device runtime operation because it binds none: the cache identity is a host fact,
+   * so no owner's facts can admit or refuse it and no device is claimed for it (#5510).
+   */
+  prepareAppleRunnerCacheWithoutDevice: PrepareAppleRunnerCacheWithoutDevice;
 }>;

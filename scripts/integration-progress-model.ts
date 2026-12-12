@@ -346,6 +346,11 @@ function summarizeProviderScenarioFlagExclusions() {
       ],
     },
     {
+      name: 'host-only iOS simulator runner cache preparation',
+      owner: 'runner artifact, prepare handler, and fresh request lock-planning tests',
+      keys: ['prepareBuildOnly'],
+    },
+    {
       name: 'Apple launch and perf artifact options',
       owner: 'iOS platform, observability command, and parser tests',
       keys: [

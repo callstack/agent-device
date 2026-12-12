@@ -6,6 +6,7 @@ import {
   resolveSessionAppBundleIdForTarget,
   validateOpenRelaunchTarget,
 } from './platform-runtime-open-target.ts';
+import { prepareAppleRunnerCacheWithoutDevice } from './platform-runtime-apple-runner-cache.ts';
 import type { DaemonPlatformServices } from '@agent-device/daemon';
 import { loadAndroidMechanics } from './platform-runtime-android-mechanics.ts';
 
@@ -28,5 +29,6 @@ export function createDaemonPlatformServices(): DaemonPlatformServices {
     resolveRequestedOpenSurface,
     validateOpenRelaunchTarget,
     resolveSessionAppBundleIdForTarget,
+    prepareAppleRunnerCacheWithoutDevice,
   });
 }

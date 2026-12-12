@@ -1,12 +1,20 @@
 import { withDiagnosticTimer } from '@agent-device/host-kit/diagnostics';
+import { getRequestSignal } from '@agent-device/host-kit/request';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../../core/platform-services.ts';
 import { prepareAppleRunnerRuntimeUse } from '@agent-device/contracts/application-lifecycle-runtime-plan';
+import type {
+  CommandFlags,
+  PrepareCommandResult,
+  PrepareIosRunnerTiming,
+} from '@agent-device/contracts/command';
 import type { BoundDeviceRuntime } from '@agent-device/contracts/platform-runtime';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import { PREPARE_STARTUP_BUDGET_MS } from '@agent-device/command-registry/timeout-policy';
 import { publicPlatformString, type DeviceInfo } from '@agent-device/kernel/device';
+import type { ReasonTable } from '@agent-device/kernel/errors';
 import { resolveRunnerLogicalLeaseContext } from '../../core/lease-context.ts';
+import { hasExplicitDeviceSelector } from '../../core/device/device-selector-intent.ts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import { SessionStore } from '../../core/session-store.ts';
 import type {
@@ -22,6 +30,17 @@ import { errorResponse } from '@agent-device/kernel/contracts';
 
 const PREPARE_IOS_RUNNER_TIMING_NOTE =
   'Top-level prepare timing fields are diagnostic and may overlap; use timing.additiveParts for additive wall-clock phases.';
+
+const PREPARE_HANDLER_REASONS = {
+  // `prepare --build-only` was asked for alongside a device it would not build for: a session is
+  // active, a device was named, the platform is other than iOS, or the target is other than mobile.
+  // Recovery: drop `--build-only` to prepare that device, or drop the device input to build
+  // the iOS simulator cache.
+  buildOnlyConflictsWithDevice: {
+    reason: 'prepare_build_only_conflicts_with_device',
+    commands: ['prepare'],
+  },
+} as const satisfies ReasonTable<'prepare'>;
 
 type PrepareRuntime = BoundDeviceRuntime<typeof prepareAppleRunnerRuntimeUse>;
 
@@ -57,6 +76,15 @@ export async function handlePrepareCommand(params: {
 
   const session = sessionStore.get(sessionName);
   const flags = req.flags ?? {};
+  // `--build-only` is the cache-only leg: it resolves no device, admits no device runtime, and claims
+  // no device, so it runs ahead of every device demand below. It builds the iOS simulator cache and
+  // nothing else, so anything else in scope is a conflict rather than a silently ignored request.
+  if (flags.prepareBuildOnly === true) {
+    const conflict = prepareBuildOnlyConflict(session?.name, flags);
+    if (conflict) return conflict;
+    return await prepareRunnerCacheWithoutDevice(req, params.platformServices, logPath);
+  }
+
   const guard = requireSessionOrExplicitSelector(PUBLIC_COMMANDS.prepare, session, flags);
   if (guard) return guard;
 
@@ -116,6 +144,93 @@ function readPrepareIosRunnerTimeoutMs(req: DaemonRequest): number {
     : PREPARE_STARTUP_BUDGET_MS;
 }
 
+/**
+ * The refusal for `prepare ios-runner --build-only` when the request also names something this leg
+ * cannot build a cache for, or `null` when the request really does name no device.
+ *
+ * `--platform ios` and `--target mobile` are accepted because they restate the one cache this route
+ * builds rather than naming another target: `prepare`'s documented usage carries `--platform`, so a
+ * lane that passes it must still get its build. Every other device input names a device whose runner
+ * a device prepare would service, and this leg deliberately has no device to service, so it refuses
+ * rather than silently doing something else than asked.
+ */
+function prepareBuildOnlyConflict(
+  sessionName: string | undefined,
+  flags: CommandFlags,
+): DaemonResponse | null {
+  if (sessionName !== undefined) {
+    return buildOnlyConflictResponse(`session "${sessionName}" is active`);
+  }
+  if (hasExplicitDeviceSelector(flags)) {
+    return buildOnlyConflictResponse('a device was named');
+  }
+  if (flags.target !== undefined && flags.target !== 'mobile') {
+    return buildOnlyConflictResponse(`--target ${flags.target}`);
+  }
+  const platform = flags.platform;
+  if (platform !== undefined && platform !== 'ios') {
+    return buildOnlyConflictResponse(`--platform ${platform}`);
+  }
+  return null;
+}
+
+function buildOnlyConflictResponse(namesConflict: string): DaemonResponse {
+  return errorResponse(
+    'INVALID_ARGS',
+    `prepare ios-runner --build-only builds the iOS simulator runner cache, which needs no device, but ${namesConflict}.`,
+    { reason: PREPARE_HANDLER_REASONS.buildOnlyConflictsWithDevice.reason },
+    {
+      hint: 'Drop --build-only to prepare that device, or drop the device input to build the cache.',
+    },
+  );
+}
+
+/**
+ * The cache-only leg of `prepare ios-runner --build-only`: one awaited build or reuse of the iOS
+ * simulator runner cache, asked of the host through the neutral platform-services port (#5510).
+ *
+ * It binds no device runtime, so no owner's facts admit it and no device is claimed for it: the
+ * cache identity is a host fact, and the certification the build leaves is the same one a simulator's
+ * start requires before it trusts a cached tree. That is what makes this leg safe to run with an
+ * empty device set — a cache it reports is certified is a cache a later start reuses rather than
+ * rebuilds. `connectMs` and `healthCheckMs` are `0` because this leg starts no runner.
+ */
+async function prepareRunnerCacheWithoutDevice(
+  req: DaemonRequest,
+  platformServices: DaemonPlatformServices,
+  logPath: string,
+): Promise<DaemonResponse> {
+  const startedAtMs = Date.now();
+  const result = await platformServices.prepareAppleRunnerCacheWithoutDevice({
+    timeoutMs: readPrepareIosRunnerTimeoutMs(req),
+    signal: getRequestSignal(req.meta?.requestId),
+    logPath,
+    verbose: req.flags?.verbose,
+  });
+  const durationMs = Math.max(0, Date.now() - startedAtMs);
+  const { buildIdentity, ...cache } = result;
+  const data: PrepareCommandResult = {
+    action: 'ios-runner',
+    platform: buildIdentity.platform,
+    deviceId: buildIdentity.deviceId,
+    deviceName: buildIdentity.deviceName,
+    kind: buildIdentity.kind,
+    durationMs,
+    runner: {},
+    ...cache,
+    connectMs: 0,
+    healthCheckMs: 0,
+    buildOnly: true,
+    timing: prepareIosRunnerTiming(durationMs, {
+      buildMs: result.buildMs,
+      connectMs: 0,
+      healthCheckMs: 0,
+    }),
+    message: `Built or reused the Apple runner cache: ${result.cache}`,
+  };
+  return { ok: true, data };
+}
+
 function prepareIosRunnerResponseData(
   action: string,
   device: DeviceInfo,
@@ -137,8 +252,8 @@ function prepareIosRunnerResponseData(
 
 function prepareIosRunnerTiming(
   durationMs: number,
-  result: Awaited<ReturnType<PrepareRuntime['operations']['prepareAppleRunner']>>,
-): Record<string, unknown> {
+  result: { buildMs?: number; connectMs: number; healthCheckMs: number },
+): PrepareIosRunnerTiming {
   const buildMs = normalizeOptionalTimingMs(result.buildMs);
   const connectMs = normalizeTimingMs(result.connectMs);
   const healthCheckMs = normalizeTimingMs(result.healthCheckMs);

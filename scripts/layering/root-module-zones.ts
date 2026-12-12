@@ -32,6 +32,7 @@ export const ROOT_MODULE_ZONES: Readonly<Record<string, readonly string[]>> = {
     'src/platform-runtime-android-mechanics.ts',
     'src/platform-runtime-android-observation-host.ts',
     'src/platform-runtime-apple-resources.ts',
+    'src/platform-runtime-apple-runner-cache.ts',
     'src/platform-runtime-apple-runner-owner.ts',
     'src/platform-runtime-claim-recovery.ts',
     'src/platform-runtime-daemon-lifecycle.ts',
