@@ -33,11 +33,7 @@ import {
 } from './lib/shipped-imports.ts';
 import { assertInstalledSnapshotBridge } from './size-report-install.mjs';
 import { assertBundledLicenseNotices, packRelease } from './size-report-package.mjs';
-import {
-  PACKAGED_RUNNER_DIR,
-  RUNNER_SOURCE_FILE,
-  runnerSourceFailures,
-} from './lib/packaged-runner-source.ts';
+import { PACKAGED_RUNNER_DIR, runnerSourceFailures } from './lib/packaged-runner-source.ts';
 import { packedCoreAbsenceFailures } from './lib/packed-core-absence.ts';
 import { testOnlyContentFailures, testOnlyPathFailures } from './lib/shipped-test-code.ts';
 import { DAEMON_SOURCE_ENTRY, isSourceCheckoutProjectRoot } from '@agent-device/host-kit/version';
@@ -187,20 +183,15 @@ function assertPackedSources(installedRoot: string, packedPaths: string[]): void
   const runnerFiles = packedPaths
     .filter((file) => file.startsWith(PACKAGED_RUNNER_DIR + '/'))
     // npm may drop a packed file such as .gitignore during installation.
-    .filter(
-      (file) => RUNNER_SOURCE_FILE.test(file) || fs.existsSync(path.join(installedRoot, file)),
-    )
+    .filter((file) => fs.existsSync(path.join(installedRoot, file)))
     .map((file) => ({
       path: file,
       contents: fs.readFileSync(path.join(installedRoot, file), 'utf8'),
     }));
-  const failures = [
-    ...testOnlyPathFailures(packedPaths),
-    ...testOnlyContentFailures(runnerFiles),
-    ...runnerFiles
-      .filter((file) => RUNNER_SOURCE_FILE.test(file.path))
-      .flatMap((file) => runnerSourceFailures(repoRoot, file.path, file.contents)),
-  ];
+  const failures = [...testOnlyPathFailures(packedPaths), ...testOnlyContentFailures(runnerFiles)];
+  if (runnerFiles.length > 0 || fs.existsSync(path.join(repoRoot, PACKAGED_RUNNER_DIR))) {
+    failures.push(...runnerSourceFailures(repoRoot, runnerFiles));
+  }
   if (failures.length > 0) {
     throw new Error(`Invalid packed sources:\n${failures.join('\n')}`);
   }

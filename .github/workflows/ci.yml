@@ -122,6 +122,9 @@ jobs:
         uses: ./.github/actions/run-gate
         with: { gate: package }
 
+      - name: Stage the Apple runner sources for the clean install
+        run: pnpm package:apple-runner:npm
+
       # The build runs on the development floor and the package is verified on the minimum
       # supported Node, so this job covers what a user on `engines.node` floor actually installs.
       - name: Setup Node.js 22.12

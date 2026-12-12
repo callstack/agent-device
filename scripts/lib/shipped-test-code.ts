@@ -12,7 +12,7 @@
  * human-readable violations come out.
  */
 
-import { PACKAGED_RUNNER_DIR } from './packaged-runner-source.ts';
+import { PACKAGED_RUNNER_DIR, type PackedFile } from './packaged-runner-source.ts';
 import { UNIT_TEST_CONDITION } from '../package-apple-runner-source.mjs';
 
 /** Test-only directory names. Any packed path carrying one of these segments is test code. */
@@ -35,12 +35,6 @@ const RUNNER_HOST_APP_TARGET = [...RUNNER_SOURCE_ROOT, 'AgentDeviceRunner', 'Age
  * file lives in the host app target and is full of these literals.
  */
 const FIXTURE_LAUNCH_ARGUMENT = /"--agent-device-[^"]*"/;
-
-/** One packed file: the `package.json`-relative path and the bytes the tarball carries. */
-export type PackedFile = {
-  readonly path: string;
-  readonly contents: string;
-};
 
 // `npm pack --json` declares paths with forward slashes on every platform, the only caller's input.
 function segments(packedPath: string): string[] {

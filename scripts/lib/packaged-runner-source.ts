@@ -1,11 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { canStripObjectiveCCommentLines } from '../package-apple-runner-source.mjs';
+import {
+  canStripObjectiveCCommentLines,
+  shouldSkipRunnerEntry,
+} from '../package-apple-runner-source.mjs';
 import { stripSwiftComments } from '../strip-swift-comments.mjs';
 
 const SOURCE_DIR = path.join('apple', 'runner');
 export const PACKAGED_RUNNER_DIR = 'dist/apple/runner';
-export const RUNNER_SOURCE_FILE = /\.(swift|m|h)$/;
+const RUNNER_SOURCE_FILE = /\.(swift|m|h)$/;
 
 /**
  * A Swift declaration and its name. Matched per line and used as a line-number anchor, so it is
@@ -63,15 +66,38 @@ export function parityFailures(
     );
 }
 
-export function runnerSourceFailures(
-  repoRoot: string,
-  packedPath: string,
-  contents: string,
-): string[] {
-  const relativePath = path.relative(PACKAGED_RUNNER_DIR, packedPath);
-  const sourcePath = path.join(repoRoot, SOURCE_DIR, relativePath);
-  if (!fs.existsSync(sourcePath)) {
-    return [`${packedPath} has no counterpart in ${SOURCE_DIR}.`];
+export function runnerSourceFilesUnder(root: string, checkout = false, relativeDir = ''): string[] {
+  const entries = fs.readdirSync(path.join(root, relativeDir), { withFileTypes: true });
+  return entries.flatMap((entry) => {
+    const relativePath = path.join(relativeDir, entry.name);
+    if (checkout && shouldSkipRunnerEntry(entry, relativePath)) return [];
+    if (entry.isDirectory()) return runnerSourceFilesUnder(root, checkout, relativePath);
+    return entry.isFile() && RUNNER_SOURCE_FILE.test(entry.name) ? [relativePath] : [];
+  });
+}
+
+/** One packed file: the `package.json`-relative path and the bytes the tarball carries. */
+export type PackedFile = {
+  readonly path: string;
+  readonly contents: string;
+};
+
+export function runnerSourceFailures(repoRoot: string, files: readonly PackedFile[]): string[] {
+  const checkout = path.join(repoRoot, SOURCE_DIR);
+  const missing = new Set(runnerSourceFilesUnder(checkout, true));
+  const failures: string[] = [];
+  for (const file of files) {
+    if (!RUNNER_SOURCE_FILE.test(file.path)) continue;
+    const relativePath = path.relative(PACKAGED_RUNNER_DIR, file.path);
+    if (!missing.delete(relativePath)) {
+      failures.push(file.path + ': no production runner source in the checkout.');
+      continue;
+    }
+    const source = fs.readFileSync(path.join(checkout, relativePath), 'utf8');
+    failures.push(...parityFailures(file.path, source, file.contents));
   }
-  return parityFailures(packedPath, fs.readFileSync(sourcePath, 'utf8'), contents);
+  for (const file of missing) {
+    failures.push(path.join(PACKAGED_RUNNER_DIR, file) + ': missing packaged runner source.');
+  }
+  return failures;
 }

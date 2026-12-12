@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'vitest';
-import { declarationsByLine, parityFailures } from '../lib/packaged-runner-source.ts';
+import { mkdtempForTestSync } from '@agent-device/test-kit';
+import {
+  declarationsByLine,
+  parityFailures,
+  runnerSourceFailures,
+} from '../lib/packaged-runner-source.ts';
 
 function swift(...lines: string[]): string {
   return `${lines.join('\n')}\n`;
@@ -92,4 +99,17 @@ test('packaged Objective-C keeps inline comments and files that cannot be stripp
     assert.deepEqual(parityFailures('Bridge.m', original, original), []);
     assert.match(parityFailures('Bridge.m', original, prefix + '\n')[0] ?? '', /protected/);
   }
+});
+
+test('the package must contain every production runner source, excluding test fixtures', () => {
+  const root = mkdtempForTestSync('runner-source-parity-');
+  const checkout = path.join(root, 'apple/runner');
+  fs.mkdirSync(path.join(checkout, 'UnitTests'), { recursive: true });
+  fs.writeFileSync(path.join(checkout, 'UnitTests/Fixture.m'), '');
+  fs.writeFileSync(path.join(checkout, 'Bridge.h'), '// docs\n');
+  const file = { path: 'dist/apple/runner/Bridge.h', contents: '\n' };
+  assert.deepEqual(runnerSourceFailures(root, [file]), []);
+  assert.match(runnerSourceFailures(root, [])[0] ?? '', /Bridge\.h: missing/);
+  const extra = { path: 'dist/apple/runner/Obsolete.m', contents: '' };
+  assert.match(runnerSourceFailures(root, [file, extra])[0] ?? '', /Obsolete\.m: no production/);
 });

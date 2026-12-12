@@ -10,21 +10,12 @@ import { runCmdSync } from '@agent-device/host-kit/command';
 import { SHARED_SNAPSHOT_BRIDGE_READER_FILENAMES } from '@agent-device/apple-runner';
 import {
   PACKAGED_RUNNER_DIR,
-  RUNNER_SOURCE_FILE,
+  runnerSourceFilesUnder,
   runnerSourceFailures,
 } from './lib/packaged-runner-source.ts';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const packageAppleRunnerScript = path.join(repoRoot, 'scripts/package-apple-runner-source.mjs');
-
-function runnerSourceFilesUnder(root: string, relativeDir = ''): string[] {
-  const entries = fs.readdirSync(path.join(root, relativeDir), { withFileTypes: true });
-  return entries.flatMap((entry) => {
-    const relativePath = path.join(relativeDir, entry.name);
-    if (entry.isDirectory()) return runnerSourceFilesUnder(root, relativePath);
-    return entry.isFile() && RUNNER_SOURCE_FILE.test(entry.name) ? [relativePath] : [];
-  });
-}
 
 /**
  * Packages the runner into a disposable root. `apple/` is symlinked rather than copied: the
@@ -38,12 +29,12 @@ function packageIntoScratchRoot(scratchRoot: string): string {
 }
 
 function lineParityFailures(packagedRoot: string, relativePaths: readonly string[]): string[] {
-  return relativePaths.flatMap((relativePath) =>
-    runnerSourceFailures(
-      repoRoot,
-      path.join(PACKAGED_RUNNER_DIR, relativePath),
-      fs.readFileSync(path.join(packagedRoot, relativePath), 'utf8'),
-    ),
+  return runnerSourceFailures(
+    repoRoot,
+    relativePaths.map((relativePath) => ({
+      path: path.join(PACKAGED_RUNNER_DIR, relativePath),
+      contents: fs.readFileSync(path.join(packagedRoot, relativePath), 'utf8'),
+    })),
   );
 }
 
