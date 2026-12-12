@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'vitest';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
+import { stripRunnerUnitTestBlocks } from '../package-apple-runner-source.mjs';
 import { parityFailures, runnerSourceFailures } from '../lib/packaged-runner-source.ts';
 
 function swift(...lines: string[]): string {
@@ -135,4 +136,14 @@ test('Swift statements survive comment and unit-test removal on their original l
       /Example\.swift:5/,
     );
   }
+});
+
+test('runner test blocks cannot hide a production branch', () => {
+  const start = '#if AGENT_DEVICE_RUNNER_UNIT_TESTS';
+  for (const alternate of ['#else', '#elseif os(iOS)']) {
+    const mixed = swift(start, 'fake.start()', alternate, 'real.start()', '#endif');
+    assert.throws(() => stripRunnerUnitTestBlocks(mixed, 'App.swift'), /App\.swift:3/);
+  }
+  const tests = swift(start, '#if os(iOS)', 'a()', '#else', 'b()', '#endif', '#endif');
+  assert.equal(stripRunnerUnitTestBlocks(tests).contents, '\n'.repeat(7));
 });

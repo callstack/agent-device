@@ -135,7 +135,12 @@ export function stripRunnerUnitTestBlocks(source, filePath = '<swift source>') {
     skippedDepth: 0,
   };
 
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
+    if (state.skippedDepth === 1 && /^\s*#else(?:if)?\b/.test(line)) {
+      throw new Error(
+        `${filePath}:${index + 1}: move production branches outside the stripped ${UNIT_TEST_CONDITION} block.`,
+      );
+    }
     consumeSwiftLine(state, line);
   }
 

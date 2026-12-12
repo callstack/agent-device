@@ -51,14 +51,13 @@ export function parityFailures(
   }
   const production = stripRunnerUnitTestBlocks(sourceText, relativePath);
   const expected = stripSwiftComments(production.contents, relativePath).contents.split('\n');
-  for (const [index, line] of packagedLines.entries()) {
-    if (line !== expected[index] || !comesFromSameLine(sourceLines[index]!, line)) {
-      return [
-        `${relativePath}:${index + 1}: packaged Swift must preserve code after removing comments and unit-test blocks.`,
-      ];
-    }
-  }
-  return [];
+  const changed = packagedLines.findIndex(
+    (line, index) => line !== expected[index] || !comesFromSameLine(sourceLines[index]!, line),
+  );
+  if (changed === -1) return [];
+  return [
+    `${relativePath}:${changed + 1}: packaged Swift must preserve code after removing comments and unit-test blocks.`,
+  ];
 }
 
 export function runnerSourceFilesUnder(root: string, checkout = false, relativeDir = ''): string[] {
