@@ -124,7 +124,7 @@ export default defineConfig({
       const owner = moduleIds[0]?.match(/[\\/]packages[\\/]([^\\/]+)[\\/]src[\\/]/)?.[1] ?? '';
       let group = groups.get(owner);
       if (!group) {
-        group = { prefix: groups.size.toString(36), next: 0 };
+        group = { prefix: groups.size.toString(36).padStart(2, '0'), next: 0 };
         groups.set(owner, group);
       }
       return `c${group.prefix}${(group.next++).toString(36).padStart(2, '0')}.js`;
