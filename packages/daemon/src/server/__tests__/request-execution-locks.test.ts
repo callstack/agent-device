@@ -269,6 +269,11 @@ test('a nested request whose initial key its parent retained re-enters it instea
   expect(locks.size).toBe(0);
 });
 
+/** The lock wait's margin before the request deadline, plus `waitMs`. */
+function deadlineAfter(waitMs: number): number {
+  return Date.now() + 250 + waitMs;
+}
+
 function holdLock(locks: Map<string, Promise<unknown>>, keys: RequestExecutionLockKey[]) {
   const { promise: released, resolve: release } = Promise.withResolvers<void>();
   const { promise: entered, resolve: enter } = Promise.withResolvers<void>();
@@ -292,7 +297,7 @@ test.each([
     const queued = createRequestExecutionLocks({
       locks,
       initialKeys: [...initialKeys],
-      waitDeadlineMs: () => Date.now() + 20,
+      waitDeadlineMs: () => deadlineAfter(20),
     }).run(async () => deviceWork());
 
     const error: unknown = await queued.catch((error: unknown) => error);
@@ -321,18 +326,24 @@ test('a retained device lock waits only for what is left of the request deadline
   const locks = new Map<string, Promise<unknown>>();
   const holder = holdLock(locks, ['device:SIM-001']);
   await holder.entered;
-  const deadline = Date.now() + 20;
+  const deadline = deadlineAfter(60);
   const replayLocks = createRequestExecutionLocks({
     locks,
     initialKeys: ['session:replay'],
     waitDeadlineMs: () => deadline,
   });
-  await expect(
-    replayLocks.run(async () => await replayLocks.retainDevice('SIM-001')),
-  ).rejects.toMatchObject({
+  const error: unknown = await replayLocks
+    .run(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      await replayLocks.retainDevice('SIM-001');
+    })
+    .catch((error: unknown) => error);
+  expect(error).toMatchObject({
     code: 'DEVICE_IN_USE',
     details: { reason: 'request_lock_timeout', keyKind: 'device', dispatched: 'no' },
   });
+  // The 40 ms spent before the retain came out of the same 60 ms budget.
+  expect((error as { details: { waitedMs: number } }).details.waitedMs).toBeLessThan(45);
   holder.release();
   await holder.finished;
   expect(locks.size).toBe(0);
@@ -343,7 +354,7 @@ test('a request that acquired its locks runs past its deadline uninterrupted', a
   const result = await createRequestExecutionLocks({
     locks,
     initialKeys: ['session:slow', 'device:SIM-001'],
-    waitDeadlineMs: () => Date.now() + 5,
+    waitDeadlineMs: () => deadlineAfter(5),
   }).run(async () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     return 'done';

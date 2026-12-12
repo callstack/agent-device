@@ -14,9 +14,18 @@ const REQUEST_EXECUTION_REASONS = {
   // Another request is using the device while this request holds another device of the same host;
   // run the step as its own request.
   deviceLockBusy: { reason: 'DEVICE_EXECUTION_LOCK_BUSY' },
-  // The request spent its deadline queued behind another request on the same session or device.
+  // The request waited until just before its deadline for an earlier request on the same session or
+  // device, which was still running. Nothing was sent to the device. `details.keyKind` is `session`
+  // or `device` and `details.waitedMs` is the time spent waiting. The earlier request keeps running;
+  // retry after it finishes.
   requestLockTimeout: { reason: 'request_lock_timeout' },
 } as const satisfies ReasonTable<'request execution'>;
+
+/**
+ * How long before the request deadline a queued request gives up. The typed refusal must settle
+ * before the request's own deadline fires, which would replace it with a bare deadline error.
+ */
+const LOCK_WAIT_DEADLINE_MARGIN_MS = 250;
 
 export type RequestExecutionLocks = {
   run<T>(task: () => Promise<T>): Promise<T>;
@@ -39,6 +48,7 @@ export function createRequestExecutionLocks(params: {
   const beginWait = () => beginLockWait(scope?.signal, waitDeadlineMs?.());
   let holder: KeyedLockHolder | undefined;
   let running = false;
+  const retained: Array<Readonly<{ key: RequestExecutionLockKey; acquiredAtMs: number }>> = [];
 
   return {
     run: async (task) => {
@@ -63,6 +73,8 @@ export function createRequestExecutionLocks(params: {
               });
             } finally {
               recordLockRelease(initialKeys, acquiredAtMs);
+              for (const hold of retained.splice(0))
+                recordLockRelease([hold.key], hold.acquiredAtMs);
             }
           },
           wait.signal,
@@ -88,8 +100,10 @@ export function createRequestExecutionLocks(params: {
       const wait = beginWait();
       wait.waitingFor(key);
       try {
+        const alreadyHeld = heldRequestLockKeys(locks).includes(key);
         await holder.hold(locks, key, wait.signal);
-        wait.acquired([key]);
+        const acquiredAtMs = wait.acquired(alreadyHeld ? [] : [key]);
+        if (!alreadyHeld) retained.push({ key, acquiredAtMs });
       } catch (error) {
         throw wait.failure(error);
       } finally {
@@ -110,9 +124,10 @@ type LockWait = {
 };
 
 /**
- * Bounds one lock acquisition by the request's absolute deadline. Only a queued waiter gives up:
- * the timer is cleared once the keys are held, so neither the active holder nor this request's own
- * work after acquisition is ever interrupted.
+ * Bounds one lock acquisition by the request's absolute deadline, less
+ * {@link LOCK_WAIT_DEADLINE_MARGIN_MS}. Only a queued waiter gives up: a free or re-entered lock is
+ * taken before the timer can fire, and the timer is cleared once the keys are held, so neither the
+ * active holder nor this request's own work after acquisition is ever interrupted.
  */
 function beginLockWait(signal: AbortSignal | undefined, deadlineMs: number | undefined): LockWait {
   const startedAtMs = Date.now();
@@ -122,7 +137,10 @@ function beginLockWait(signal: AbortSignal | undefined, deadlineMs: number | und
   const timer =
     deadlineMs === undefined || !Number.isFinite(deadlineMs)
       ? undefined
-      : setTimeout(() => expiry.abort(expired), Math.max(0, deadlineMs - startedAtMs));
+      : setTimeout(
+          () => expiry.abort(expired),
+          Math.max(0, deadlineMs - LOCK_WAIT_DEADLINE_MARGIN_MS - startedAtMs),
+        );
   timer?.unref();
   const end = () => clearTimeout(timer);
   return {
