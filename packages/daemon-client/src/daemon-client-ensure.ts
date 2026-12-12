@@ -33,6 +33,7 @@ import {
   daemonDrainTimeoutError,
   daemonIncompatibleError,
   daemonRetirementUnconfirmedError,
+  launchHostUnappliedError,
 } from './daemon-lifecycle-errors.ts';
 
 // A racing `ensureDaemon` in another process can retire or replace the daemon this call judged, or
@@ -54,10 +55,13 @@ type EnsureStep =
  * A daemon that answers nothing is retired after repeated failed liveness probes. A remote
  * connection has no local daemon to ensure, so this takes no remote option and reads no remote
  * environment.
+ *
+ * A caller's `options.host` is a launch environment, so this call must start the daemon it returns.
+ * The internal `host` argument only resolves settings, and reuses a running daemon.
  */
 export async function ensureDaemon(
   options: EnsureDaemonOptions = {},
-  host: HostEnvironment = captureHostEnvironment(process),
+  host: HostEnvironment = options.host ?? captureHostEnvironment(process),
 ): Promise<DaemonConnection> {
   const settings = resolveLocalDaemonSettings(options, host);
   // The budget is one teardown grace of elapsed time: a state directory another process keeps
@@ -70,6 +74,9 @@ export async function ensureDaemon(
   for (let waits = 0; ; waits += 1) {
     const step = await ensureOnce(settings, options.onStart);
     if (step.kind === 'connected') {
+      if (options.host && !step.started) {
+        throw launchHostUnappliedError(step.daemon.info, settings.paths.baseDir);
+      }
       await assertDaemonPolicyMatches(step.daemon.info, settings.paths.baseDir, host);
       return {
         stateDir: settings.paths.baseDir,

@@ -13,6 +13,7 @@ import type {
   SessionRuntimeHints,
 } from '@agent-device/kernel/contracts';
 import type { DeviceTarget, PlatformSelector } from '@agent-device/kernel/device';
+import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type {
   CloudProviderProfileFields,
   RemoteConnectionProfileFields,
@@ -69,6 +70,15 @@ export type EnsureDaemonOptions = {
   stateDir?: string;
   daemonTransport?: DaemonTransportPreference;
   daemonServerMode?: DaemonServerMode;
+  /**
+   * The environment and working directory to resolve settings with and to launch a daemon with,
+   * instead of this process's own. Pass the same host to `createAgentDeviceClient(config, { host })`.
+   *
+   * It applies only at launch: a running daemon keeps the environment it started with. So a call
+   * with `host` that would reuse a daemon it did not start fails with
+   * `details.reason: 'daemon-launch-host-unapplied'` and leaves that daemon alone.
+   */
+  host?: HostEnvironment;
   /**
    * Called when this call started a daemon, before `ensureDaemon` returns. `missing` means no
    * usable daemon was registered; `incompatible` means a daemon this client cannot use was
