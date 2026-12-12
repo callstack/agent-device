@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { declarationsByLine, parityFailures } from '../check-packaged-runner-swift.ts';
+import { declarationsByLine, parityFailures } from '../lib/packaged-runner-source.ts';
 
 function swift(...lines: string[]): string {
   return `${lines.join('\n')}\n`;
@@ -54,13 +54,42 @@ test('declarations are keyed by their one-based line', () => {
   );
 });
 
-test('packaged Objective-C can only blank standalone comment lines', () => {
+test('packaged Swift drops comments but keeps comment markers in literals', () => {
+  const url = 'let url = "https://example.com"\n';
+  assert.deepEqual(parityFailures('URL.swift', url, url), []);
+  assert.match(parityFailures('Fixture.swift', source, source)[0] ?? '', /still contains comments/);
+});
+
+test('packaged Objective-C must blank standalone comment lines and keep line endings', () => {
   const checkout = '  // helper\r\nint helper(void);\r\n';
   assert.deepEqual(parityFailures('Helper.h', checkout, '\r\nint helper(void);\r\n'), []);
-  assert.deepEqual(parityFailures('Helper.m', checkout, checkout), []);
+  assert.match(
+    parityFailures('Helper.m', checkout, checkout)[0] ?? '',
+    /Helper\.m:1: .*must blank/,
+  );
+  assert.match(
+    parityFailures('Helper.h', checkout, '\nint helper(void);\r\n')[0] ?? '',
+    /line ending/,
+  );
+  assert.deepEqual(parityFailures('Helper.h', '\t/// docs', ''), []);
   assert.match(
     parityFailures('Helper.m', checkout, 'int helper(void);\r\n')[0] ?? '',
     /has 2 lines/,
   );
   assert.match(parityFailures('Helper.h', checkout, '\r\n\r\n')[0] ?? '', /Helper\.h:2/);
+});
+
+test('packaged Objective-C keeps inline comments and files that cannot be stripped safely', () => {
+  for (const prefix of [
+    '// SPDX-License-Identifier: MIT\n',
+    '//! notice\n',
+    '/* block */\n',
+    '#define VALUE \\\n',
+    '#define VALUE ??/\n',
+    'NSString *url = @"https://host"; ',
+  ]) {
+    const original = prefix + '// retained\n';
+    assert.deepEqual(parityFailures('Bridge.m', original, original), []);
+    assert.match(parityFailures('Bridge.m', original, prefix + '\n')[0] ?? '', /protected/);
+  }
 });

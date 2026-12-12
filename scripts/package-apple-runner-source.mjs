@@ -205,16 +205,6 @@ function processIncludedEntry(entry, sourceDir, outputDir, relativePath, summary
   if (!entry.isFile()) {
     return;
   }
-  processFile(sourcePath, outputPath, relativePath, summary, options);
-}
-
-function processFile(sourcePath, outputPath, relativePath, summary, options) {
-  if (
-    options.trackNativeSources &&
-    (path.extname(sourcePath) === '.m' || path.extname(sourcePath) === '.h')
-  ) {
-    summary.packagedNativeSourcePaths.push(outputPath ?? sourcePath);
-  }
   if (outputPath) {
     copyFile(sourcePath, outputPath, relativePath, summary, options);
     return;
@@ -237,11 +227,14 @@ function copyFile(sourcePath, outputPath, relativePath, summary, options) {
   summary.copiedFiles += 1;
 }
 
+// Block comments and line splices can change what looks like a standalone comment.
+// A notice can cover several lines. In each case keep the whole file intact.
+export function canStripObjectiveCCommentLines(source) {
+  return !/\/\*|(?:\\|\?\?\/)[ \t\f\v]*[\r\n]|copyright|license|SPDX|\/\/!/i.test(source);
+}
+
 function stripObjectiveCCommentLines(source, summary) {
-  // Keep the whole file when comments can span lines, line splicing changes tokenization,
-  // or a notice could cover several lines. Blank only complete lines to preserve diagnostics.
-  if (/\/\*|(?:\\|\?\?\/)[ \t\f\v]*[\r\n]|copyright|license|SPDX|\/\/!/i.test(source))
-    return source;
+  if (!canStripObjectiveCCommentLines(source)) return source;
   return source.replaceAll(/(?<=^|\n)[ \t]*\/\/[^\r\n]*/g, (line) => {
     summary.strippedComments += 1;
     summary.strippedCommentBytes += Buffer.byteLength(line);
