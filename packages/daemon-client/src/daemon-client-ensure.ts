@@ -4,7 +4,6 @@ import type {
   EnsureDaemonOptions,
 } from '@agent-device/contracts/client';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
-import { captureHostEnvironment } from '@agent-device/host-kit/environment';
 import {
   DAEMON_TEARDOWN_GRACE_MS,
   waitForDaemonExit,
@@ -56,12 +55,13 @@ type EnsureStep =
  * connection has no local daemon to ensure, so this takes no remote option and reads no remote
  * environment.
  *
- * A caller's `options.host` is a launch environment, so this call must start the daemon it returns.
- * The internal `host` argument only resolves settings, and reuses a running daemon.
+ * `host` is the one environment this call resolves settings from and launches with. A caller that
+ * sets `options.host` passes that same host here, and names a launch environment: this call must
+ * then start the daemon it returns.
  */
 export async function ensureDaemon(
-  options: EnsureDaemonOptions = {},
-  host: HostEnvironment = options.host ?? captureHostEnvironment(process),
+  options: EnsureDaemonOptions,
+  host: HostEnvironment,
 ): Promise<DaemonConnection> {
   const settings = resolveLocalDaemonSettings(options, host);
   // The budget is one teardown grace of elapsed time: a state directory another process keeps

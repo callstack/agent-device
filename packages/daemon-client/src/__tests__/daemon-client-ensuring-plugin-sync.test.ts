@@ -35,7 +35,9 @@ vi.mock('@agent-device/daemon-contracts/daemon-registration-owner', async (impor
   return { ...actual, createOwnedReplayStateDir: vi.fn(actual.createOwnedReplayStateDir) };
 });
 
+import path from 'node:path';
 import { prepareInstalledPlugins } from '@agent-device/plugins/plugin-sync';
+import { startLocalDaemon } from '../daemon-client-startup.ts';
 import { createOwnedReplayStateDir } from '@agent-device/daemon-contracts/daemon-registration-owner';
 import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
 import { withEnsuredDaemon } from '../daemon-client-ensuring.ts';
@@ -47,6 +49,7 @@ import type { sendToDaemon } from '../index.ts';
 afterEach(() => {
   order.length = 0;
   vi.mocked(prepareInstalledPlugins).mockClear();
+  vi.mocked(startLocalDaemon).mockClear();
   vi.restoreAllMocks();
 });
 
@@ -96,6 +99,21 @@ test('a requestless SDK ensure prepares plugins before it starts a daemon', asyn
   const stateDir = mkdtempForTestSync('plugin-sync-sdk-');
   await assert.rejects(ensureDaemon({ stateDir }), /launch stopped by the test/);
   assert.deepEqual(order, ['sync', 'start']);
+});
+
+test("a requestless SDK ensure prepares plugins and launches on the caller's host", async () => {
+  const stateDir = mkdtempForTestSync('plugin-sync-sdk-host-');
+  const host = createTestHostEnvironment({
+    env: { HOME: path.dirname(stateDir), AGENT_DEVICE_TEST_LAUNCH_MARKER: 'lease-1' },
+    cwd: path.dirname(stateDir),
+  });
+  await assert.rejects(ensureDaemon({ stateDir, host }), /launch stopped by the test/);
+
+  assert.equal(process.env.AGENT_DEVICE_TEST_LAUNCH_MARKER, undefined);
+  assert.equal(vi.mocked(prepareInstalledPlugins).mock.calls[0]?.[0], host);
+  const launched = vi.mocked(startLocalDaemon).mock.calls[0]?.[0];
+  assert.equal(launched?.host, host);
+  assert.equal(launched?.host.env.AGENT_DEVICE_TEST_LAUNCH_MARKER, 'lease-1');
 });
 
 test('an earlier exempt request does not suppress the next eligible one', async () => {

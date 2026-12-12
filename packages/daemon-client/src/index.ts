@@ -491,8 +491,8 @@ export { sendDaemonRequest };
  * Starts the local daemon on a state directory if none is usable. Loaded on first call: a client
  * that only attaches never pays for the startup and replacement machinery.
  */
-export async function ensureDaemon(options?: EnsureDaemonOptions): Promise<DaemonConnection> {
-  const host = captureHostEnvironment(process);
+export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<DaemonConnection> {
+  const host = lifecycleHostOf(options.host);
   // A requestless ensure prepares plugins before it may start a daemon; the CLI and MCP transport
   // decide per request instead.
   await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(host);

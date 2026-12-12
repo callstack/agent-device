@@ -43,6 +43,7 @@ import { settleWithin } from '@agent-device/host-kit/settle-within';
 import * as transport from '../daemon-client-transport.ts';
 import * as daemonClient from '../index.ts';
 import * as daemonEnsure from '../daemon-client-ensure.ts';
+import type { EnsureDaemonOptions } from '@agent-device/contracts/client';
 
 // The explicit lifecycle: what an attach client may never do, and what `ensureDaemon` may do only
 // through the daemon's own answer. Daemons here are loopback stand-ins registered by real children,
@@ -81,7 +82,9 @@ function trackedClientCall<A extends readonly unknown[], R>(
 }
 
 const sendToDaemon = trackedClientCall(daemonClient.sendToDaemon);
-const ensureDaemon = trackedClientCall(daemonEnsure.ensureDaemon);
+const ensureDaemon = trackedClientCall((options: EnsureDaemonOptions) =>
+  daemonEnsure.ensureDaemon(options, daemonClient.lifecycleHostOf(options.host)),
+);
 
 /**
  * Waits for the client calls that outlived their case, so every launch they make is spent on the
