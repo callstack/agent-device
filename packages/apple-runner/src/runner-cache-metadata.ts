@@ -13,6 +13,7 @@ import {
 } from './host.ts';
 import {
   resolveRunnerBuildDestinationFamily,
+  resolveRunnerDestination,
   resolveRunnerDerivedBaseName,
   resolveRunnerDerivedOverride,
   resolveRunnerPlatformName,
@@ -39,6 +40,7 @@ const RUNNER_SIGNING_AUTH_REASONS = {
 
 const DEFAULT_IOS_RUNNER_APP_BUNDLE_ID = 'com.callstack.agentdevice.runner';
 const RUNNER_DERIVED_ROOT = path.join(os.homedir(), '.agent-device', 'apple-runner');
+export const RUNNER_REGISTRATION_CACHE_DIR = 'device-registration';
 export const RUNNER_CACHE_METADATA_FILE = '.agent-device-runner-cache.json';
 const RUNNER_CACHE_SCHEMA_VERSION = 3;
 const RUNNER_CACHE_METADATA_VALUE_MAX_LENGTH = 300;
@@ -73,6 +75,7 @@ export type RunnerXctestrunCacheMetadata = RunnerToolchainFingerprint & {
   deviceKind: DeviceInfo['kind'];
   target: NonNullable<DeviceInfo['target']>;
   buildDestinationFamily: string;
+  deviceRegistrationDestination?: string;
   runnerBundleBuildSettings: string[];
   runnerSigningBuildSettings: string[];
   runnerPerformanceBuildSettings: string[];
@@ -151,6 +154,15 @@ export function resolveExpectedRunnerCacheMetadata(
 ): RunnerXctestrunCacheMetadata {
   const platformName = resolveRunnerPlatformName(device);
   const { env } = hostEnvironment();
+  const runnerSigningBuildSettings = resolveRunnerSigningBuildSettings(
+    env,
+    device.kind === 'device',
+    device,
+  );
+  const registerDevice =
+    env.AGENT_DEVICE_IOS_ALLOW_DEVICE_REGISTRATION === '1' &&
+    platformName === 'iOS' &&
+    runnerSigningBuildSettings.includes('CODE_SIGN_STYLE=Automatic');
   return {
     schemaVersion: RUNNER_CACHE_SCHEMA_VERSION,
     packageVersion: readVersion(projectRoot),
@@ -163,12 +175,9 @@ export function resolveExpectedRunnerCacheMetadata(
     deviceKind: device.kind,
     target: device.target ?? 'mobile',
     buildDestinationFamily: resolveRunnerBuildDestinationFamily(device),
+    ...(registerDevice && { deviceRegistrationDestination: resolveRunnerDestination(device) }),
     runnerBundleBuildSettings: resolveRunnerBundleBuildSettings(env),
-    runnerSigningBuildSettings: resolveRunnerSigningBuildSettings(
-      env,
-      device.kind === 'device',
-      device,
-    ),
+    runnerSigningBuildSettings,
     runnerPerformanceBuildSettings: resolveRunnerPerformanceBuildSettings(),
     runnerArchBuildSettings: resolveRunnerArchBuildSettings(env),
     runnerSandboxBuildArgs: resolveRunnerSandboxBuildArgs(env),
@@ -209,10 +218,11 @@ export function resolveRunnerDerivedPath(
   device: DeviceInfo,
   metadata: RunnerXctestrunCacheMetadata,
 ): string {
-  return (
-    resolveRunnerDerivedOverride(hostEnvironment().env) ??
-    resolveRunnerKeyedDerivedPath(device, metadata)
-  );
+  const override = resolveRunnerDerivedOverride(hostEnvironment().env);
+  if (!override) return resolveRunnerKeyedDerivedPath(device, metadata);
+  return metadata.deviceRegistrationDestination
+    ? path.join(override, RUNNER_REGISTRATION_CACHE_DIR, resolveRunnerCacheKey(metadata))
+    : override;
 }
 
 export function resolveRunnerKeyedDerivedPath(

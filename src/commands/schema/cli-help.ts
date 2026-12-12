@@ -455,6 +455,7 @@ App Store Connect API key for headless hosts (iOS):
     AGENT_DEVICE_IOS_AUTH_KEY_ID=<key id from App Store Connect>
     AGENT_DEVICE_IOS_AUTH_KEY_ISSUER_ID=<issuer id from App Store Connect>
   Set all three or none. A partial set fails the build before it starts with details.reason signing_auth_key_incomplete. The key path must name a readable regular file; otherwise the build fails before it starts with details.reason signing_auth_key_invalid_path, naming the variable instead of the path.
+  To let automatic signing register the selected iPhone or iPad, set AGENT_DEVICE_IOS_ALLOW_DEVICE_REGISTRATION=1 on the daemon host and restart the daemon. The signing account or App Store Connect key must have permission to register devices. Registration is off by default and each newly registered device counts toward the team's annual quota.
 
 Runner and daemon lifecycle (applies to simulators too):
   open without --relaunch is idempotent-foreground for an already-running app, except native macOS app opens keep it in the background (help macos); neither restarts the process. open --relaunch restarts the app; on iOS simulators this collapses to one simctl launch --terminate-running-process call instead of a separate terminate-then-launch.
