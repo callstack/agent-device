@@ -1,24 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { HARMONY_TOOLCHAIN_ROOT_ENV_NAMES } from '../toolchain-roots.ts';
-import { harmonyHdcMissingHint } from '../toolchain-hint.ts';
-
-const HINT = harmonyHdcMissingHint('/state dir');
+import { HARMONY_HDC_MISSING_HINT } from '../toolchain-hint.ts';
 
 test('the hdc-missing hint names every root and the startup-environment rule', () => {
   for (const name of HARMONY_TOOLCHAIN_ROOT_ENV_NAMES) {
-    assert.ok(HINT.includes(name), `${name} missing from: ${HINT}`);
+    assert.ok(
+      HARMONY_HDC_MISSING_HINT.includes(name),
+      `${name} missing from: ${HARMONY_HDC_MISSING_HINT}`,
+    );
   }
   // The rule a caller cannot infer: the daemon already running read its environment at startup.
-  assert.match(HINT, /environment it started with/);
-  assert.match(HINT, /exporting them afterwards does not\s+reach that daemon/);
+  assert.match(HARMONY_HDC_MISSING_HINT, /environment it started with/);
 });
 
-test('the hdc-missing hint prints the stop pinned to the answering daemon and says where it runs', () => {
-  // The state directory is quoted: a path with a space is still one argument to the shell.
-  assert.ok(
-    HINT.includes("agent-device daemon stop --state-dir '/state dir'"),
-    `stop missing from: ${HINT}`,
-  );
-  assert.match(HINT, /on the host that runs it/);
+test('the hdc-missing hint tells the operator where to stop the daemon', () => {
+  assert.match(HARMONY_HDC_MISSING_HINT, /On the daemon host/);
+  assert.match(HARMONY_HDC_MISSING_HINT, /agent-device daemon stop/);
+  assert.match(HARMONY_HDC_MISSING_HINT, /same `--state-dir` if you used one/);
 });

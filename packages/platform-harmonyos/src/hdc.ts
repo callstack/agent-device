@@ -11,7 +11,7 @@ import type {
   HarmonyCommandRunner,
   HarmonyRunOptions,
 } from './command-host.ts';
-import { harmonyHdcMissingHint } from './toolchain-hint.ts';
+import { HARMONY_HDC_MISSING_HINT } from './toolchain-hint.ts';
 
 export const DEFAULT_HARMONY_HDC_TIMEOUT_MS = 15_000;
 
@@ -48,14 +48,8 @@ export type HarmonyHdcRunner = Readonly<{
  * host's typed `TOOL_MISSING` rejection, which every HDC command here answers with the curated
  * missing-toolchain error. That error's hint is the family's one answer (`toolchain-hint.ts`), so
  * discovery, app logs and interaction all state the same startup-environment rule and the same stop.
- *
- * `daemonStateDir` is the setup host's: the hint has to name the daemon that is answering, not a
- * directory the caller has to look up.
  */
-export function createHarmonyHdcRunner(
-  commands: HarmonyCommandRunner,
-  daemonStateDir: string,
-): HarmonyHdcRunner {
+export function createHarmonyHdcRunner(commands: HarmonyCommandRunner): HarmonyHdcRunner {
   const spawn = async (args: readonly string[], options?: HarmonyHdcOptions) => {
     const executable = await commands.resolveHdc();
     try {
@@ -64,7 +58,7 @@ export function createHarmonyHdcRunner(
         ...options,
       });
     } catch (error) {
-      throw missingHdcError(executable, error, daemonStateDir);
+      throw missingHdcError(executable, error);
     }
   };
   return Object.freeze({
@@ -83,14 +77,14 @@ export function createHarmonyHdcRunner(
  * (the host rejects a spawn it cannot start rather than reporting an unusable exit code). Any other
  * failure passes through untouched, so a canceled or timed-out command keeps its own verdict.
  */
-function missingHdcError(executable: string, error: unknown, daemonStateDir: string): unknown {
+function missingHdcError(executable: string, error: unknown): unknown {
   const failure = asAppError(error);
   if (failure.code !== 'TOOL_MISSING') return error;
   const location = path.isAbsolute(executable) ? `at ${executable}` : 'in PATH';
   return new AppError(
     'TOOL_MISSING',
     `hdc not found ${location}`,
-    { hint: harmonyHdcMissingHint(daemonStateDir) },
+    { hint: HARMONY_HDC_MISSING_HINT },
     error,
   );
 }

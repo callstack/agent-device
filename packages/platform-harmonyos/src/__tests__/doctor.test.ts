@@ -3,14 +3,14 @@ import { test } from 'vitest';
 import type { DoctorCheck } from '@agent-device/contracts/observability';
 import path from 'node:path';
 import { createHarmonyHostStub, createHarmonyToolchainRoot } from '../toolbox.fixtures.ts';
-import { harmonyHdcMissingHint } from '../toolchain-hint.ts';
+import { HARMONY_HDC_MISSING_HINT } from '../toolchain-hint.ts';
 import { harmonyToolchainCheck } from '../doctor.ts';
 
 test('HarmonyOS doctor reports the HDC version and the environment it read', async () => {
   const stub = createHarmonyHostStub();
   stub.answer({ stdout: 'HDC 3.2.0d\n' });
 
-  const check: DoctorCheck = await harmonyToolchainCheck(stub.toolbox.commands, '/host-state');
+  const check: DoctorCheck = await harmonyToolchainCheck(stub.toolbox.commands);
 
   assert.deepEqual(check, {
     id: 'toolchain',
@@ -38,7 +38,7 @@ test('HarmonyOS doctor probes the HDC a configured root carries', async () => {
   const stub = createHarmonyHostStub({ env: { HDC_SDK_PATH: root, PATH: '/usr/bin' } });
   stub.answer({ stdout: 'HDC 3.2.0d\n' });
 
-  const check = await harmonyToolchainCheck(stub.toolbox.commands, '/host-state');
+  const check = await harmonyToolchainCheck(stub.toolbox.commands);
 
   // A root outside the host PATH still answers its own version, because the probe names it, and the
   // evidence says the daemon's own startup environment is what holds that root.
@@ -55,10 +55,10 @@ test('HarmonyOS doctor probes the HDC a configured root carries', async () => {
 test('HarmonyOS doctor reports an unusable toolchain as info with the install hint', async () => {
   const stub = createHarmonyHostStub();
 
-  const check = await harmonyToolchainCheck(stub.toolbox.commands, '/host-state');
+  const check = await harmonyToolchainCheck(stub.toolbox.commands);
 
   assert.equal(check.status, 'info');
-  assert.equal(check.hint, harmonyHdcMissingHint('/host-state'));
+  assert.equal(check.hint, HARMONY_HDC_MISSING_HINT);
 });
 
 test('HarmonyOS doctor says which environment it read when no HDC answers', async () => {
@@ -66,7 +66,7 @@ test('HarmonyOS doctor says which environment it read when no HDC answers', asyn
   // environment it actually probed rather than leave `hdcVersion: null` to be guessed at.
   const stub = createHarmonyHostStub({ env: { DEVECO_SDK_HOME: '/deveco', PATH: '/usr/bin' } });
 
-  const check = await harmonyToolchainCheck(stub.toolbox.commands, '/host-state');
+  const check = await harmonyToolchainCheck(stub.toolbox.commands);
 
   assert.equal(check.status, 'info');
   assert.deepEqual(check.evidence, {
@@ -76,6 +76,5 @@ test('HarmonyOS doctor says which environment it read when no HDC answers', asyn
     configuredRootEnvNames: ['DEVECO_SDK_HOME'],
     resolvedFrom: 'PATH',
   });
-  // The hint is the same answer every other HDC surface gives, stop included.
-  assert.match(check.hint ?? '', /agent-device daemon stop --state-dir \/host-state/);
+  assert.doesNotMatch(check.hint ?? '', /\/host-state/);
 });

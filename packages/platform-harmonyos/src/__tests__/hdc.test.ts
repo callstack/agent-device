@@ -28,7 +28,7 @@ import {
   harmonyCommandPath,
 } from '../toolbox.fixtures.ts';
 import { createHarmonyCommandRunner } from '../command-host.ts';
-import { harmonyHdcMissingHint } from '../toolchain-hint.ts';
+import { HARMONY_HDC_MISSING_HINT } from '../toolchain-hint.ts';
 import { DEFAULT_HARMONY_HDC_TIMEOUT_MS } from '../hdc.ts';
 
 const DEVICE = { id: 'target-1' };
@@ -142,8 +142,7 @@ test('the HDC route answers a host spawn refusal with the curated toolchain erro
       const failure = asAppError(error);
       assert.equal(failure.code, 'TOOL_MISSING');
       assert.equal(failure.message, 'hdc not found in PATH');
-      // One hint owner for the whole family, naming the daemon that answered.
-      assert.equal(failure.details?.hint, harmonyHdcMissingHint('/host-state'));
+      assert.equal(failure.details?.hint, HARMONY_HDC_MISSING_HINT);
       return true;
     },
   );

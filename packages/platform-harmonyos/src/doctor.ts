@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type { DoctorCheck } from '@agent-device/contracts/observability';
 import type { HarmonyCommandRunner } from './command-host.ts';
-import { harmonyHdcMissingHint } from './toolchain-hint.ts';
+import { HARMONY_HDC_MISSING_HINT } from './toolchain-hint.ts';
 
 const HARMONY_TOOLCHAIN_PROBE_TIMEOUT_MS = 3_000;
 
@@ -19,10 +19,7 @@ type HarmonyHdcSource = 'toolchain-root' | 'PATH';
  * shell therefore sees why `hdcVersion` stays null while their own `hdc` resolves, and the hint names
  * the stop that starts a daemon which sees the export.
  */
-export async function harmonyToolchainCheck(
-  commands: HarmonyCommandRunner,
-  daemonStateDir: string,
-): Promise<DoctorCheck> {
+export async function harmonyToolchainCheck(commands: HarmonyCommandRunner): Promise<DoctorCheck> {
   const configuredRootEnvNames = [...commands.configuredToolchainRootEnvNames()];
   const hdc = await commands.resolveHdc();
   // The route resolves an absolute path only from a configured root, so the answer names its source.
@@ -36,7 +33,7 @@ export async function harmonyToolchainCheck(
       id: 'toolchain',
       status: 'info',
       summary: 'HarmonyOS toolchain: hdc not found or version check failed.',
-      hint: harmonyHdcMissingHint(daemonStateDir),
+      hint: HARMONY_HDC_MISSING_HINT,
       command: 'hdc -v',
       evidence: {
         hdcVersion: null,

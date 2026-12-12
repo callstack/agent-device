@@ -11,7 +11,7 @@ import {
 } from '../toolbox.fixtures.ts';
 import { createHarmonyAppLogEnvelope, harmonyAppLogDescriptorCodec } from './descriptor.ts';
 import { createHarmonyAppLogRuntime } from './runtime.ts';
-import { harmonyHdcMissingHint } from '../toolchain-hint.ts';
+import { HARMONY_HDC_MISSING_HINT } from '../toolchain-hint.ts';
 
 const device: DeviceInfo = {
   platform: 'harmonyos',
@@ -28,8 +28,6 @@ const scope: PlatformRequestScope = {
 };
 
 const MISSING_HDC = 'hdc not found in PATH';
-// The same hint every other HDC surface answers with, pinned to the stub host's state directory.
-const MISSING_HDC_HINT = harmonyHdcMissingHint('/host-state');
 
 /** The app-scoped `logs start` input every start test uses. */
 const startInput = {
@@ -126,7 +124,7 @@ test('rejects a missing HDC tool before opening output or starting a process', a
     code: 'TOOL_MISSING',
     message: MISSING_HDC,
     details: {
-      hint: MISSING_HDC_HINT,
+      hint: HARMONY_HDC_MISSING_HINT,
     },
   });
   expect(fixture.outputOpens()).toBe(0);
