@@ -26,6 +26,7 @@ import type {
   AppSwitcherCommandOptions,
   AppTriggerEventOptions,
   AppUninstallOptions,
+  AppUninstallResponse,
   AudioOptions,
   BackCommandOptions,
   BatchRunOptions,
@@ -172,7 +173,9 @@ export type AgentDeviceClient = {
   apps: {
     install: (options: AppInstallOptions) => Promise<AppDeployResult>;
     reinstall: (options: AppDeployOptions) => Promise<AppDeployResult>;
-    uninstall: (options: AppUninstallOptions) => Promise<CommandResult<'uninstall'>>;
+    uninstall: (
+      options: AppUninstallOptions,
+    ) => Promise<AppUninstallResponse & CommandRequestResult>;
     installFromSource: (
       options: AppInstallFromSourceOptions,
     ) => Promise<AppInstallFromSourceResult>;
@@ -225,7 +228,7 @@ export type AgentDeviceClient = {
     focus: (options: FocusOptions) => Promise<CommandRequestResult>;
     type: (options: TypeTextOptions) => Promise<CommandRequestResult>;
     fill: (options: FillOptions) => Promise<CommandResult<'fill'>>;
-    scroll: (options: ScrollOptions) => Promise<CommandRequestResult>;
+    scroll: (options: ScrollOptions) => Promise<CommandResult<'scroll'> & CommandRequestResult>;
     pinch: (options: PinchOptions) => Promise<CommandRequestResult>;
     rotateGesture: (options: RotateGestureOptions) => Promise<CommandRequestResult>;
     transformGesture: (options: TransformGestureOptions) => Promise<CommandRequestResult>;

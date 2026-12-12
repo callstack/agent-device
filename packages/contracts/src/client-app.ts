@@ -218,6 +218,13 @@ export type AppUninstallOptions = DeviceCommandBaseOptions &
     app: string;
   };
 
+/** A missing package or bundle ID yields `wasInstalled: false`. An unknown display name can fail. */
+export type AppUninstallResponse = {
+  platform: PublicPlatform;
+  app: string;
+  message?: string;
+} & ({ wasInstalled: true; appId: string } | { wasInstalled: false; appId?: never });
+
 export type AppTriggerEventOptions = DeviceCommandBaseOptions & {
   event: string;
   payload?: JsonObject;

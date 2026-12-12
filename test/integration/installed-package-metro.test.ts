@@ -115,6 +115,14 @@ import { parseSelectorChain, listSelectorChainMatches } from 'agent-device/selec
 import type { AgentDevicePlugin, AttachmentInput, HostedAttachmentSupport, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand } from 'agent-device/plugins';
 import maestro from '@agent-device/maestro/agent-device';
 import replay from '@agent-device/replay/agent-device';
+declare const scroll: Awaited<ReturnType<AgentDeviceClient['interactions']['scroll']>>;
+scroll.direction satisfies 'up' | 'down' | 'left' | 'right';
+scroll.passes satisfies number | undefined;
+scroll.cost?.nodeCount satisfies number | undefined;
+declare const removal: Awaited<ReturnType<AgentDeviceClient['apps']['uninstall']>>;
+removal.wasInstalled satisfies boolean;
+if (removal.wasInstalled) removal.appId satisfies string;
+else removal.appId satisfies undefined;
 const plugins: AgentDevicePlugin[] = [maestro(), replay()];
 void [plugins, createAgentDeviceClient, ensureDaemon, stopDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError, defaultHintForCode, parseSelectorChain, listSelectorChainMatches];
 type PublicTypes = [AgentDeviceClient, AttachmentInput, HostedAttachmentSupport, CaptureScreenshotResult, CaptureSnapshotResult, DaemonStopReport, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand];
