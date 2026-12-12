@@ -5,6 +5,7 @@ import {
   DAEMON_STARTUP_EXIT_CODES,
   tryAcquireDaemonRegistration,
   type DaemonRegistrationOwner,
+  type DaemonRegistrationRefusal,
 } from '@agent-device/daemon-contracts/daemon-registration-owner';
 import { processLockHoldsDaemonIdentity } from '@agent-device/daemon-contracts/daemon-registration';
 import type { DaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
@@ -50,13 +51,13 @@ export async function acquireDaemonStartupRegistration(options: {
 }
 
 function registrationRefused(
-  status: keyof typeof DAEMON_STARTUP_EXIT_CODES,
+  status: DaemonRegistrationRefusal,
   privatePaths?: DaemonPaths,
 ): AppError {
   return new AppError('COMMAND_FAILED', `Daemon registration ${status}.`, {
     reason: DAEMON_REGISTRATION_REASONS.refused.reason,
     status,
-    exitCode: DAEMON_STARTUP_EXIT_CODES[status],
+    exitCode: DAEMON_STARTUP_EXIT_CODES[status === 'busy' ? 'busy' : 'unproven'],
     ...(privatePaths && {
       stateDir: privatePaths.baseDir,
       infoPath: privatePaths.infoPath,

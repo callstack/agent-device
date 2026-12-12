@@ -40,6 +40,8 @@ import { withDaemonDiagnosticsScope } from './daemon-diagnostics-scope.ts';
 import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-identity';
 import {
   admitDaemonStateRoot,
+  readDaemonRecord,
+  type DaemonRecordRead,
   resolveDaemonPaths,
   type DaemonCapability,
   type DaemonRuntimeOwnership,
@@ -116,12 +118,17 @@ export type DaemonRegistrationOwner = Readonly<{
 
 export const IN_PROCESS_LOCK_PURPOSE = 'agent-device-in-process';
 
+/** Why startup could not take ownership of the directory. */
+export type DaemonRegistrationRefusal =
+  | Exclude<ProcessLockAttempt['status'], 'acquired'>
+  | Exclude<DaemonRecordRead['status'], 'absent' | 'present'>;
+
 export async function tryAcquireDaemonRegistration(
   paths: DaemonPaths,
   options?: { requireUnpublished: boolean },
 ): Promise<
   | Readonly<{ status: 'acquired'; owner: DaemonRegistrationOwner }>
-  | Readonly<{ status: Exclude<ProcessLockAttempt['status'], 'acquired'> }>
+  | Readonly<{ status: DaemonRegistrationRefusal }>
 > {
   const boundPaths = { ...paths };
   const identity = readCurrentOwnerIdentity();
@@ -137,12 +144,12 @@ export async function tryAcquireDaemonRegistration(
   if (attempt.status !== 'acquired') return attempt;
   const { acquisition } = attempt;
   // A private runtime must leave a published endpoint and its shutdown evidence intact.
-  if (
-    options?.requireUnpublished &&
-    readRegisteredDaemonOwnership(boundPaths.infoPath, null).state !== 'absent'
-  ) {
-    await acquisition.release();
-    return { status: 'unproven' };
+  if (options?.requireUnpublished) {
+    const { status } = readDaemonRecord(boundPaths.infoPath);
+    if (status !== 'absent') {
+      await acquisition.release();
+      return { status: status === 'present' ? 'unproven' : status };
+    }
   }
   try {
     acquisition.assertHeld();

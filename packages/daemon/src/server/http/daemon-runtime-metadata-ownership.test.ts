@@ -122,6 +122,30 @@ test('an in-process runtime refuses a published state directory and leaves the r
   expect(fs.existsSync(paths.lockPath)).toBe(false);
 });
 
+test.each([
+  ['invalid', '{'],
+  ['invalid', '[]'],
+  ['unreadable', undefined],
+] as const)('private startup preserves an %s daemon record (%s)', async (status, contents) => {
+  const stateDir = mkdtempForTestSync('agent-device-direct-record-');
+  const paths = resolveDaemonPaths(stateDir);
+  if (contents === undefined) fs.mkdirSync(paths.infoPath);
+  else fs.writeFileSync(paths.infoPath, contents);
+  const composeDeps = vi.fn(daemonRuntimeDepsFixture());
+  await expect(
+    startInProcessRuntime({
+      host: createTestHostEnvironment({ env: { AGENT_DEVICE_STATE_DIR: stateDir } }),
+      composeDeps,
+    }),
+  ).rejects.toMatchObject({
+    details: { reason: 'daemon_registration_refused', status, infoPath: paths.infoPath },
+  });
+  if (contents === undefined) expect(fs.statSync(paths.infoPath).isDirectory()).toBe(true);
+  else expect(fs.readFileSync(paths.infoPath, 'utf8')).toBe(contents);
+  expect(fs.existsSync(paths.lockPath)).toBe(false);
+  expect(composeDeps).not.toHaveBeenCalled();
+});
+
 test('a shutdown whose daemon.json names a successor keeps the file and logs the decline', async () => {
   // #3087: the exiting daemon used to unlink whatever daemon.json was present, deleting the serving
   // daemon's metadata and leaving every later client failing with hasInfo:false + retainedLockProcess.
