@@ -40,7 +40,9 @@ export function parseCreateRejection(
   if (status === 422 && reason === CLOUD_ATTACHMENT_REASONS.pluginRequired.reason) {
     return pluginRequiredRejection(body?.requiredPackage, status);
   }
-  if (status === 422 && isClientUpgradeRequired(body)) return clientUpgradeRequired(status, body);
+  // The create request withholds credential echoes for every refusal it reads.
+  if (status === 422 && isClientUpgradeRequired(body))
+    return clientUpgradeRequired(status, body, []);
   if (status === 422) return eligibilityRejection(body, needs);
   if (status === 402)
     return accountLimitRejection(reason, status) ?? insufficientBalance(body, origin);

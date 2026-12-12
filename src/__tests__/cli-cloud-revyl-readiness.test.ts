@@ -1,10 +1,14 @@
+import fs from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
 import { startDaemonRuntime, type DaemonRuntimeController } from '@agent-device/daemon';
 import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
 import type { DaemonResponse } from '@agent-device/daemon-client';
 import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
 import { bindHostedDaemon } from '../cli/connection/cloud-attachment.ts';
-import { readCloudConnection } from '../cli/connection/cloud-connection-record.ts';
+import {
+  cloudAttachmentPath,
+  readCloudConnection,
+} from '../cli/connection/cloud-connection-record.ts';
 import { hostedPluginDaemonDir } from '../cli/connection/cloud-plugin-attachment.ts';
 import { createDaemonRuntimeDeps } from '../daemon-composition.ts';
 import { runCliCapture, type CapturedDaemonRequest } from './cli-capture.ts';
@@ -50,53 +54,50 @@ const IOS_HIERARCHY = JSON.stringify([
   },
 ]);
 
-/**
- * The cloud API and Revyl: a create that books the session as a direct plugin attachment for the
- * Revyl package, and Revyl's device proxy that answers its device actions.
- */
+/** Revyl's device proxy: the health and screen reads a readiness check makes. */
+function answerRevyl(platform: 'ios' | 'android', action: string): Response {
+  if (action === 'health')
+    return Response.json({ device_connected: true, screen_width: 1080, screen_height: 2400 });
+  if (action !== 'hierarchy') return Response.json({ success: true });
+  return new Response(platform === 'android' ? ANDROID_HIERARCHY : IOS_HIERARCHY, {
+    headers: { 'content-type': platform === 'android' ? 'application/xml' : 'application/json' },
+  });
+}
+
+/** The cloud API: a create that books the session as a direct attachment for the Revyl package. */
+function answerCloud(platform: 'ios' | 'android', init: RequestInit): Response {
+  if (init.method === 'POST') {
+    const data = {
+      deviceProxyUrl: `${REVYL}${route}`,
+      deviceSessionUrl: `${REVYL}${deviceSession}`,
+    };
+    const attach = {
+      kind: 'plugin',
+      plugin: '@agent-device/revyl',
+      token,
+      expiresAt: hostedDevice.deadlineAt,
+      data,
+    };
+    const session = { ...hostedDevice, vendor: 'revyl', transport: 'plugin', platform, attach };
+    return Response.json(session, { status: 201 });
+  }
+  if (init.method === 'GET') return Response.json({ id: hostedDevice.id, state: 'running' });
+  return new Response(null, { status: 204 });
+}
+
+/** The cloud API and Revyl's device proxy, recording each device action Revyl receives. */
 function stubCloudAndRevyl(platform: 'ios' | 'android') {
   const routed: { path: string; authorization: string | null }[] = [];
   stubFetchWithReceipts(async (url: URL, init: RequestInit) => {
     if (url.hostname === '127.0.0.1') return await realFetch(url, init);
-    if (url.origin === REVYL && url.pathname.startsWith(`${route}/`)) {
-      const action = url.pathname.slice(route.length + 1);
-      routed.push({
-        path: `${init.method ?? 'GET'} ${action}`,
-        authorization: new Headers(init.headers).get('authorization'),
-      });
-      if (action === 'health')
-        return Response.json({ device_connected: true, screen_width: 1080, screen_height: 2400 });
-      if (action === 'hierarchy')
-        return new Response(platform === 'android' ? ANDROID_HIERARCHY : IOS_HIERARCHY, {
-          headers: {
-            'content-type': platform === 'android' ? 'application/xml' : 'application/json',
-          },
-        });
-      return Response.json({ success: true });
-    }
-    if (init.method === 'POST') {
-      return Response.json(
-        {
-          ...hostedDevice,
-          vendor: 'revyl',
-          transport: 'plugin',
-          platform,
-          attach: {
-            kind: 'plugin',
-            plugin: '@agent-device/revyl',
-            token,
-            expiresAt: hostedDevice.deadlineAt,
-            data: {
-              deviceProxyUrl: `${REVYL}${route}`,
-              deviceSessionUrl: `${REVYL}${deviceSession}`,
-            },
-          },
-        },
-        { status: 201 },
-      );
-    }
-    if (init.method === 'GET') return Response.json({ id: hostedDevice.id, state: 'running' });
-    return new Response(null, { status: 204 });
+    if (url.origin !== REVYL || !url.pathname.startsWith(`${route}/`))
+      return answerCloud(platform, init);
+    const action = url.pathname.slice(route.length + 1);
+    routed.push({
+      path: `${init.method ?? 'GET'} ${action}`,
+      authorization: new Headers(init.headers).get('authorization'),
+    });
+    return answerRevyl(platform, action);
   });
   return routed;
 }
@@ -195,3 +196,37 @@ test.each(['ios', 'android'] as const)(
     expect(connected.stdout + connected.stderr).not.toContain(token);
   },
 );
+
+test('a saved Revyl attachment without Revyl URLs is refused with its hint before any daemon or renewal', async () => {
+  const env = {
+    ...cloudEnv(),
+    AGENT_DEVICE_HOME: mkdtempForTestSync('hosted-revyl-home-'),
+  };
+  stubCloudAndRevyl('android');
+  const connected = await runCliCapture(['connect', 'cloud', '--platform', 'android', '--json'], {
+    env,
+    sendToDaemon: attachmentDaemon(env),
+    hostedReadiness: false,
+  });
+  expect(connected.code, connected.stdout).toBeNull();
+  const sidecarPath = cloudAttachmentPath(locationOf(env));
+  const sidecar = JSON.parse(fs.readFileSync(sidecarPath, 'utf8'));
+  fs.writeFileSync(
+    sidecarPath,
+    JSON.stringify({ ...sidecar, attach: { ...sidecar.attach, data: {} } }),
+  );
+  const daemon = vi.fn();
+
+  for (const argv of [
+    ['snapshot', '--json'],
+    ['connect', 'cloud', '--platform', 'android', '--json'],
+  ]) {
+    const refused = await runCliCapture(argv, { env, sendToDaemon: daemon });
+    expect(refused.code, argv.join(' ')).toBe(1);
+    expect(JSON.parse(refused.stdout).error).toMatchObject({
+      details: { reason: 'provider-attachment-invalid' },
+      hint: 'Run agent-device disconnect in this session, then connect again.',
+    });
+  }
+  expect(daemon).not.toHaveBeenCalled();
+});

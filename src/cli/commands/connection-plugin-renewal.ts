@@ -65,8 +65,8 @@ function readRenewalRecord({ location, binding }: PluginRenewal): CloudConnectio
 }
 
 /**
- * What a connect's renewal check did: nothing, a renewal, or a reattach the service refused with
- * `vendor_unavailable`. Each of the last two is the connect's one reattach.
+ * What a connect's renewal check did: nothing, a renewal, or a reattach the service refused without
+ * issuing a credential. Each of the last two is the connect's one reattach.
  */
 export type PluginSettlement = 'current' | 'renewed' | Readonly<{ refusal: unknown }>;
 
@@ -81,6 +81,14 @@ export async function settlePluginAttachment(renewal: PluginRenewal): Promise<Pl
   const { location, binding } = renewal;
   const record = readRenewalRecord(renewal);
   const saved = readSavedCloudAttachment(location, binding);
+  // An attachment the plugin cannot drive is refused with its hint before any renewal or fence.
+  if (saved.attachment.kind === 'plugin')
+    await inspectPluginAttachment(
+      renewal.params.host.env,
+      binding,
+      saved.attachment,
+      renewal.state.platform,
+    );
   const expiring =
     saved.attachment.kind === 'plugin' && endsBeforeDeadline(saved.attachment.expiresAt, binding);
   const marker = record.attachmentRefresh;
@@ -99,7 +107,7 @@ export async function settlePluginAttachment(renewal: PluginRenewal): Promise<Pl
     await renewal.timings.measure('renewal', () => renewPluginAttachment(renewal));
   } catch (error) {
     // The service issued nothing, so the saved credential stays in use until it is renewed later.
-    if (marker || !stillValid || !isVendorUnavailable(error)) throw error;
+    if (marker || !stillValid || !issuedNothing(error)) throw error;
     clearRefreshFence(location, binding.generation);
     return { refusal: error };
   }
@@ -126,10 +134,12 @@ export async function observeRenewingOnce<T>(
   }
 }
 
-function isVendorUnavailable(error: unknown): boolean {
+/** A reattach the service refused before it issued a credential, so the saved one still works. */
+function issuedNothing(error: unknown): boolean {
+  const reason = error instanceof AppError ? error.details?.reason : undefined;
   return (
-    error instanceof AppError &&
-    error.details?.reason === CLOUD_SESSION_API_REASONS.vendorUnavailable.reason
+    reason === CLOUD_SESSION_API_REASONS.vendorUnavailable.reason ||
+    reason === CLOUD_SESSION_API_REASONS.clientUpgradeRequired.reason
   );
 }
 

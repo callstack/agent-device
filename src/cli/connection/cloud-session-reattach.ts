@@ -61,7 +61,10 @@ export async function reattachCloudSession(
       classifyRejectedBody: (parsed) => {
         const refusal = asCloudRecord(parsed);
         if (response.status === 422 && isClientUpgradeRequired(refusal))
-          return clientUpgradeRequired(response.status, refusal);
+          return clientUpgradeRequired(response.status, refusal, [
+            access.accessToken,
+            ...(access.credentials ?? []),
+          ]);
         if (
           response.status === 503 &&
           refusal?.error === CLOUD_SESSION_API_REASONS.vendorUnavailable.reason

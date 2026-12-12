@@ -189,6 +189,17 @@ test.each([
   );
 });
 
+test('inspect refuses a device session URL off the Revyl origin', () => {
+  const data = {
+    deviceProxyUrl: `${REVYL}${PROXY}`,
+    deviceSessionUrl: `https://attacker.example${DEVICE_SESSION}`,
+  };
+  assert.throws(
+    () => hosted.inspect(directInput({ data })),
+    (error: unknown) => details(error).reason === 'provider-attachment-origin-refused',
+  );
+});
+
 test('inspect admits any plain segments under the execution API', () => {
   const deviceProxyUrl = `${REVYL}/api/v1/execution/workers/wr_FAKE000000/proxy`;
   const data = { deviceProxyUrl, deviceSessionUrl: `${REVYL}/api/v1/execution/sessions/ds.FAKE` };
@@ -217,6 +228,8 @@ test.each<Record<string, string>>([
   withSession(`${REVYL}/api/v1/execution-other/x`),
   withSession(`${REVYL}${PROXY}?x=1`),
   withSession(`${REVYL}${PROXY}#x`),
+  { deviceProxyUrl: `${REVYL}${PROXY}`, deviceSessionUrl: `${REVYL}/api/v1/entity/users` },
+  { deviceProxyUrl: `${REVYL}${PROXY}`, deviceSessionUrl: 'not a url' },
   // The empty data of an attachment saved before the service sent only Revyl URLs.
   {},
   { apiUrl: 'https://elsewhere.example' },

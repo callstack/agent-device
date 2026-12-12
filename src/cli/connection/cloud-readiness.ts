@@ -106,7 +106,8 @@ async function readCloudReadiness(
       await readBoundedCloudJson(response, MAX_READINESS_RESPONSE_BYTES),
     );
     signal.throwIfAborted();
-    if (isClientUpgradeRequired(refusal)) throw clientUpgradeRequired(response.status, refusal);
+    if (isClientUpgradeRequired(refusal))
+      throw clientUpgradeRequired(response.status, refusal, readinessCredentials(access));
     return UNKNOWN;
   }
   if (!response.ok) {
@@ -118,7 +119,7 @@ async function readCloudReadiness(
   signal.throwIfAborted();
   if (body?.ready === true) return { kind: 'ready' };
   if (body?.ready !== false || !Array.isArray(body.blockers)) return UNKNOWN;
-  const credentials = [access.accessToken, ...(access.credentials ?? [])];
+  const credentials = readinessCredentials(access);
   const reply = { noMatch: false, lifted: false };
   const blockers = body.blockers.flatMap((item) => {
     const fields = asCloudRecord(item);
@@ -136,6 +137,10 @@ async function readCloudReadiness(
     return blocker ? [blocker] : [];
   });
   return classifyBlockers(blockers, reply);
+}
+
+function readinessCredentials(access: ReadinessAccess): string[] {
+  return [access.accessToken, ...(access.credentials ?? [])];
 }
 
 /**
