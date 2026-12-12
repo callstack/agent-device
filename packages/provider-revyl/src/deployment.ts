@@ -193,9 +193,10 @@ async function installAndWait(
   );
   const installId = accepted.install_id?.trim();
   if (accepted.status !== 'accepted' || !installId) {
+    const detail = session.client.errorText(accepted.status);
     throw new AppError('COMMAND_FAILED', 'Revyl did not accept the app install.', {
       reason: REVYL_OUTCOME_REASONS.refused.reason,
-      ...(accepted.status === undefined ? {} : { providerDetail: accepted.status }),
+      ...(detail === undefined ? {} : { providerDetail: detail }),
     });
   }
   const { settled, value } = await pollUntilSettled({
@@ -210,7 +211,11 @@ async function installAndWait(
     return requireInstalled(value.status, value.result ?? undefined, session.client.errorText);
   }
   const shown = session.client.errorText(value.status);
-  throw new AppError('COMMAND_FAILED', `Revyl reported install status "${shown ?? 'unknown'}".`, {
+  const message =
+    shown === undefined
+      ? 'Revyl reported an install status agent-device cannot read.'
+      : `Revyl reported install status "${shown}".`;
+  throw new AppError('COMMAND_FAILED', message, {
     reason: REVYL_OUTCOME_REASONS.refused.reason,
     installId,
   });
@@ -219,13 +224,13 @@ async function installAndWait(
 function requireInstalled(
   status: string,
   result: RevylWorkerActionResponse | undefined,
-  errorText: (text: string | undefined) => string | undefined,
+  errorText: (text: unknown) => string | undefined,
 ): RevylWorkerActionResponse {
   const named = typeof result?.error === 'string' && result.error !== '';
   const succeeded = result?.success ?? result?.Success;
   // A completed install without a result is still installed; the build supplies the identity.
   if (status === 'completed' && succeeded !== false && !named) return result ?? {};
-  const error = errorText(named ? (result?.error as string) : undefined);
+  const error = errorText(result?.error);
   throw new AppError(
     'COMMAND_FAILED',
     `Revyl could not install the app${error === undefined ? '' : `: ${error}`}`,

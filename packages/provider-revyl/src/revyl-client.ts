@@ -190,8 +190,8 @@ export type RevylClient = Readonly<{
   ): Promise<RevylInstallStatus>;
   /** Cheap enough to run on every `connect`: it authenticates without starting a device. */
   verifyCredentials(signal?: AbortSignal): Promise<void>;
-  /** Revyl's text for an error, or nothing when it repeats this client's bearer. */
-  errorText(text: string | undefined): string | undefined;
+  /** Revyl's text for an error: nothing when it is not a string or repeats this client's bearer. */
+  errorText(text: unknown): string | undefined;
 }>;
 
 /** The device actions of one session, without the calls that start, end or authenticate one. */
@@ -231,8 +231,8 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
   const { attached, backendUrl, bearer } = resolveRevylRoute(options);
   const fetchImpl = options.fetch ?? fetch;
   // Revyl and the service route are trusted; this only keeps the bearer out of error text.
-  const errorText = (text: string | undefined) =>
-    text !== undefined && repeatsSecret(text, bearer) ? undefined : text;
+  const errorText = (text: unknown) =>
+    typeof text === 'string' && text !== '' && !repeatsSecret(text, bearer) ? text : undefined;
   const baseHeaders: Record<string, string> = {
     Authorization: `Bearer ${bearer}`,
     Accept: 'application/json',
@@ -474,13 +474,26 @@ function invalidInstallId(): AppError {
   );
 }
 
-/** Whether text repeats a secret, as is or percent-decoded. */
+/**
+ * Whether text repeats a secret, as is or after decoding its valid percent-escape runs up to three
+ * times, so a stray `%` or double encoding does not hide it.
+ */
 function repeatsSecret(text: string, secret: string): boolean {
-  if (text.includes(secret)) return true;
+  let current = text;
+  for (let round = 0; round < 4; round += 1) {
+    if (current.includes(secret)) return true;
+    const next = current.replaceAll(/(?:%[0-9A-Fa-f]{2})+/g, decodeEscapeRun);
+    if (next === current) return false;
+    current = next;
+  }
+  return false;
+}
+
+function decodeEscapeRun(run: string): string {
   try {
-    return decodeURIComponent(text).includes(secret);
+    return decodeURIComponent(run);
   } catch {
-    return false;
+    return run;
   }
 }
 
@@ -513,7 +526,7 @@ function assertSuccess(
   request: RevylRequest,
   response: RevylResponse,
   attached: RevylAttachedRoute['kind'] | undefined,
-  errorText: (text: string | undefined) => string | undefined,
+  errorText: (text: unknown) => string | undefined,
 ): void {
   if (response.status >= 200 && response.status < 300) return;
   // A status that decides alone is read first, and its error carries no body text.
@@ -624,12 +637,12 @@ function assertLifecycleAccepted(
 function assertWorkerActionSuccess(
   request: RevylRequest,
   response: RevylWorkerActionResponse,
-  errorText: (text: string | undefined) => string | undefined,
+  errorText: (text: unknown) => string | undefined,
 ): void {
   const named = typeof response.error === 'string' && response.error !== '';
   const succeeded = response.success ?? response.Success;
   if (succeeded !== false && !named) return;
-  const error = errorText(named ? (response.error as string) : undefined);
+  const error = errorText(response.error);
   throw new AppError(
     'COMMAND_FAILED',
     `Revyl rejected the ${lastPathSegment(request.path)} action${

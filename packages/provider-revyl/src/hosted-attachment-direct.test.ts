@@ -327,6 +327,18 @@ test.each([
     body: { success: false, error: `bad ${TOKEN}` },
     reason: 'provider-refused',
   },
+  {
+    name: 'a stray % beside an escaped token',
+    status: 400,
+    body: { detail: `100% failed for %72${TOKEN.slice(1)}` },
+    reason: 'provider-request-failed',
+  },
+  {
+    name: 'a double-encoded token',
+    status: 400,
+    body: { detail: `%2572${TOKEN.slice(1)}` },
+    reason: 'provider-request-failed',
+  },
   // The status decides a 401 alone, so the renewal still fires whatever its body says.
   {
     name: 'a 401 body',
@@ -371,3 +383,50 @@ test.each(['..', '.', '.hidden', 'a/b'])(
     );
   },
 );
+
+async function deployWith(respond: Record<string, Answer>) {
+  await fakeRevyl(respond);
+  const runtime = await directRuntime();
+  const session = runtime.getDeploymentSession(await liveDevice(runtime));
+  assert.ok(session);
+  const apk = path.join(mkdtempForTestSync('revyl-direct-deploy-'), 'app.apk');
+  fs.writeFileSync(apk, 'apk-bytes');
+  return await deployRevylApp(session, apk, {}, new AbortController().signal);
+}
+
+test('an install refusal whose status repeats the token carries no provider detail', async () => {
+  await assert.rejects(
+    async () =>
+      await deployWith({
+        [`POST ${PROXY}/install_async`]: { body: { status: `refused %72${TOKEN.slice(1)}` } },
+      }),
+    (error: unknown) => {
+      assert.equal(details(error).reason, 'provider-refused');
+      assert.equal(
+        (error as { details?: Record<string, unknown> }).details?.providerDetail,
+        undefined,
+      );
+      assert.doesNotMatch(shown(error), new RegExp(TOKEN.slice(4)));
+      return true;
+    },
+  );
+});
+
+test('a numeric install status fails as a refusal with a fixed message', async () => {
+  await assert.rejects(
+    async () =>
+      await deployWith({
+        [`GET ${PROXY}/install_status/install-1`]: {
+          body: { install_id: 'install-1', status: 17 },
+        },
+      }),
+    (error: unknown) => {
+      assert.equal(details(error).reason, 'provider-refused');
+      assert.equal(
+        (error as Error).message,
+        'Revyl reported an install status agent-device cannot read.',
+      );
+      return true;
+    },
+  );
+});
