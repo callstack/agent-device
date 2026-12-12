@@ -392,7 +392,7 @@ Domain client methods:
 - `client.recording.record()` and `client.recording.trace()`
 - `client.settings.update()`
 
-`client.apps.uninstall({ app })` returns `wasInstalled: false` for a missing Android package ID or iOS bundle ID. An unknown display name can still fail with `APP_NOT_INSTALLED`. Check `wasInstalled` before reading `appId`, which identifies the app that was removed.
+`client.apps.uninstall({ app })` returns `wasInstalled: false` when the specified package name or bundle ID is absent. An unknown display name can still fail with `APP_NOT_INSTALLED`. Check `wasInstalled` before reading `appId`, which identifies the app that was removed.
 
 `client.interactions.scroll()` reports the resolved `direction`. Edge and selector scrolls report the number of `passes`. A directional scroll can also report `movement`.
 
