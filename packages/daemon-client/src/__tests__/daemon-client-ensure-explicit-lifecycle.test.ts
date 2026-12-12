@@ -319,6 +319,39 @@ test('ensureDaemon starts a missing daemon and reports why', async (t) => {
   }
 });
 
+test('ensureDaemon launches with a supplied host and refuses to reuse a daemon it did not start', async (t) => {
+  if (!(await withLoopback(t))) return;
+  const { stateDir, paths } = stateDirAndPaths();
+  const fresh = await startScriptedDaemon(okResult({}));
+  launchesFreshDaemonAt(paths, fresh.port);
+  const host = {
+    env: { ...process.env, AGENT_DEVICE_TEST_LAUNCH_MARKER: 'lease-1' },
+    cwd: path.dirname(stateDir),
+  };
+
+  try {
+    const connection = await ensureDaemon({ stateDir, daemonTransport: 'http', host });
+    assert.equal(connection.started, true);
+    assert.equal(spawn.mock.calls.length, 1);
+    const launch = spawn.mock.calls[0]?.[2];
+    assert.equal(launch?.env?.AGENT_DEVICE_TEST_LAUNCH_MARKER, 'lease-1');
+    assert.equal(launch?.cwd, host.cwd);
+
+    const refusal = await failureOf(ensureDaemon({ stateDir, daemonTransport: 'http', host }));
+    assert.equal(refusal.details?.reason, 'daemon-launch-host-unapplied');
+    assert.equal(
+      (refusal.details?.daemon as { pid?: number } | undefined)?.pid,
+      connection.daemon.pid,
+    );
+    assert.equal(spawn.mock.calls.length, 1, 'the running daemon is left alone');
+
+    const reused = await ensureDaemon({ stateDir, daemonTransport: 'http' });
+    assert.equal(reused.started, false, 'a call without host reuses it');
+  } finally {
+    await closeLoopbackServer(fresh.server);
+  }
+});
+
 test('ensureDaemon ignores a remote base URL in the environment', async (t) => {
   if (!(await withLoopback(t))) return;
   const { stateDir, paths } = stateDirAndPaths();

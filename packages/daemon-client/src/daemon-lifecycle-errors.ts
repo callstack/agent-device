@@ -46,6 +46,9 @@ export const DAEMON_UNAVAILABLE_REASONS = {
   // A client pinned to one daemon instance reached a state directory registering another one, or
   // none it can read as an address; `details.bound` and `details.registered` hold both.
   bindingMismatch: { reason: 'daemon-binding-mismatch' },
+  // `ensureDaemon` was given a launch host but found a daemon it did not start, which keeps the
+  // environment it started with; `details.daemon` names the daemon left alone.
+  launchHostUnapplied: { reason: 'daemon-launch-host-unapplied' },
   // The running daemon enforces a different daemon policy than `AGENT_DEVICE_DAEMON_POLICY` names.
   policyMismatch: { reason: 'DAEMON_POLICY_MISMATCH' },
   // The daemon process ended before it registered a reachable endpoint, for a cause other than a
@@ -95,6 +98,20 @@ async function readClientIdentity(): Promise<Omit<DaemonIdentity, 'pid' | 'proce
     codeOrigin: code.origin,
     ...(code.origin === 'checkout' ? { codeSignature: code.codeSignature } : {}),
   };
+}
+
+/** `ensureDaemon` with a launch host found a running daemon that kept its own environment. */
+export function launchHostUnappliedError(info: DaemonIdentity, stateDir: string): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    'A daemon already runs on this state directory, so the supplied host environment was not applied.',
+    {
+      reason: DAEMON_UNAVAILABLE_REASONS.launchHostUnapplied.reason,
+      stateDir,
+      daemon: daemonIdentityOf(info),
+      hint: `Use a fresh state directory for this host, or stop the running daemon (${daemonStopCommand(stateDir)}) and retry. To reuse it with its own environment, call ensureDaemon without host.`,
+    },
+  );
 }
 
 /** The command that ends a daemon deliberately; the one recovery every surface can name. */

@@ -131,7 +131,33 @@ These failures carry a typed `error.details.reason`:
 | `daemon-drain-timeout` | A daemon accepted the request to leave but was still running 60 s later and could not be force-retired, either because it still answers or because its process cannot be proven to be a detached daemon. It was not signaled. Retry once it has exited, or stop it with `agent-device daemon stop --state-dir <path>`. |
 | `daemon-owner-embedded` | A live host process owns the daemon on `stateDir`, so this client neither replaced it nor retired it, and signaled nothing. A daemon that matches the client is still usable. Ask the host operator to shut down the runtime, or choose another state directory for your detached daemon. |
 | `daemon-owner-unrecognized` | The record on `stateDir` states an owner this version cannot read, so this client replaced nothing and signaled nothing. Update agent-device if the record comes from a newer build. Otherwise check what owns that process: a host that started it closes it with its own close, and otherwise remove `daemon.json` once that process is gone. |
+| `daemon-launch-host-unapplied` | `ensureDaemon({ host })` found a daemon on `stateDir` that this call did not start, so the supplied environment was not applied. `details.daemon` names the daemon, which was left alone. Use a fresh state directory, stop the daemon and retry, or call `ensureDaemon()` without `host` to reuse it as it is. |
 | `daemon-binding-mismatch` | A client pinned to one daemon instance reached another one instead. `details.mismatch` says which: `replaced`, `absent`, or `unaddressable`. Nothing was dispatched, started, or signaled. Take a fresh config from the host that owns the daemon, or start a host of your own. |
+
+### Launch environment and local-only clients
+
+By default `ensureDaemon()` and `createAgentDeviceClient()` read `process.env` and `process.cwd()`. Pass `host: { env, cwd }` to use another environment, for example provider credentials or a plugin home for one state directory, without changing your own process. Give the client the same host:
+
+```ts
+import { createAgentDeviceClient, ensureDaemon } from 'agent-device';
+
+const {
+  AGENT_DEVICE_DAEMON_BASE_URL,
+  AGENT_DEVICE_DAEMON_AUTH_TOKEN,
+  AGENT_DEVICE_DAEMON_TRANSPORT,
+  AGENT_DEVICE_DAEMON_SERVER_MODE,
+  ...env
+} = process.env;
+const stateDir = './.my-app/lease-1-state';
+const host = { env: { ...env, PROVIDER_API_KEY: apiKey }, cwd: process.cwd() };
+
+await ensureDaemon({ stateDir, host });
+const client = createAgentDeviceClient({ stateDir }, { host });
+```
+
+The environment applies only when the daemon starts. A running daemon keeps the environment it started with, so `ensureDaemon({ host })` must start the daemon it returns. If a daemon already runs on `stateDir`, it fails with `daemon-launch-host-unapplied` and leaves that daemon alone. Use a fresh state directory for each launch environment.
+
+The client reads the remote daemon URL, auth token and transport from the host it is given. An explicit `stateDir` does not turn them off. Remove them from the host environment, as above, to keep a client local when your process environment names a remote daemon.
 
 `ensureDaemon()` only ever manages the local daemon on `stateDir`. A client with `daemonBaseUrl` connects to the remote daemon and does not start or stop a local daemon.
 
