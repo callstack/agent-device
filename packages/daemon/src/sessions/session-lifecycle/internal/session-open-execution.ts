@@ -473,8 +473,8 @@ function recordPublishedOpen(params: {
 
 /**
  * Whether the session app stays un-named after this open, judged by what the caller passed, not by
- * the target the open resolved. An open that passes no target, such as a bare `--relaunch`, keeps a
- * URL-resolved app un-named. A deep link names no app: the session app is then the URL's scheme
+ * the target the open resolved. An open that passes no target, such as a bare `--relaunch`, never
+ * names the session app: an attached or URL-resolved app stays un-named. A deep link names no app: the session app is then the URL's scheme
  * owner, unless an earlier open of this session named one. An app a snapshot attached was never
  * named either.
  */
@@ -482,7 +482,7 @@ function isAppFromUrlLookup(
   requestedTarget: string | undefined,
   existingSession: SessionState | undefined,
 ): boolean {
-  if (requestedTarget === undefined) return existingSession?.appProvenance === 'url-lookup';
+  if (requestedTarget === undefined) return existingSession?.appProvenance !== undefined;
   if (!isDeepLinkTarget(requestedTarget)) return false;
   return !existingSession?.appBundleId || existingSession.appProvenance !== undefined;
 }

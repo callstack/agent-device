@@ -109,8 +109,11 @@ test('a bare URL open hands the lifecycle the session app only when an open name
   sessionStore.publish('attached', {
     ...makeSession('attached', attachedDevice),
     appBundleId: 'com.example.attached',
+    appName: 'com.example.attached',
     appProvenance: 'attached',
   });
+  // A relaunch that passes no app does not name the attached one either.
+  await open('attached', [], { relaunch: true });
   expect(await open('attached', ['demo://first'])).toBeUndefined();
   expect(await open('attached', ['demo://second'])).toBeUndefined();
 });
