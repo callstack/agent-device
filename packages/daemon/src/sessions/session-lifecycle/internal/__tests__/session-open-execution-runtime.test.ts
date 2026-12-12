@@ -980,4 +980,16 @@ test('a bare URL open hands the lifecycle the session app only when an open name
   expect(await open('url-only', ['demo://second'])).toBeUndefined();
   await open('url-only', ['com.example.owner']);
   expect(await open('url-only', ['demo://third'])).toBe('com.example.owner');
+
+  // A snapshot attach bound the app without naming it, so neither URL is confirmed for it.
+  sessionStore = makeSessionStore();
+  const attachedDevice = makeAppleSimulator('sim-3');
+  mockResolveTargetDevice.mockResolvedValue(attachedDevice);
+  sessionStore.publish('attached', {
+    ...makeSession('attached', attachedDevice),
+    appBundleId: 'com.example.attached',
+    appProvenance: 'attached',
+  });
+  expect(await open('attached', ['demo://first'])).toBeUndefined();
+  expect(await open('attached', ['demo://second'])).toBeUndefined();
 });

@@ -473,19 +473,19 @@ function recordPublishedOpen(params: {
 
 /**
  * A deep link names no app: the session app is then the URL's scheme owner, unless an earlier open
- * of this session named one.
+ * of this session named one. An app a snapshot attached was never named either.
  */
 function isAppFromUrlLookup(
   openTarget: string | undefined,
   existingSession: SessionState | undefined,
 ): boolean {
   if (!openTarget || !isDeepLinkTarget(openTarget)) return false;
-  return !existingSession?.appBundleId || existingSession.appProvenance === 'url-lookup';
+  return !existingSession?.appBundleId || existingSession.appProvenance !== undefined;
 }
 
-/** The session app an earlier open named, never one resolved from a URL alone. */
+/** The session app an earlier open named, never one a URL or a snapshot attach bound. */
 function namedSessionApp(existingSession: SessionState | undefined): string | undefined {
-  return existingSession?.appProvenance === 'url-lookup' ? undefined : existingSession?.appBundleId;
+  return existingSession?.appProvenance === undefined ? existingSession?.appBundleId : undefined;
 }
 
 async function prepareOpenDispatchSession(params: {
