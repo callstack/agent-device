@@ -4,25 +4,18 @@ import {
 } from '@agent-device/contracts/plugin-inventory';
 import { isMacOsAppBackend, type MacOsAppBackend } from '@agent-device/contracts/session';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
-import type { DaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import {
   isUnusableRecord,
   readDaemonStatus,
-  readDaemonStopIdentity,
-  readStopCleanupOwner,
   type DaemonStatus,
-  type DaemonStopIdentity,
 } from '@agent-device/daemon-contracts/daemon-registration';
-import { ownerRefusal, type DaemonStopResult } from '@agent-device/daemon-contracts/daemon-stop';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
+import type { DaemonStopResult } from '@agent-device/daemon-contracts/daemon-stop';
+import { AppError } from '@agent-device/kernel/errors';
 import { writeCommandOutput } from './shared.ts';
 import type { ClientCommandHandler } from './router-types.ts';
-import { createDaemonOwnerCleanup } from '../../platform-runtime-daemon-owner-cleanup.ts';
-import { stopRecordedDaemon } from '@agent-device/daemon-client';
+import { stopLocalDaemon } from '../../daemon-stop.ts';
 
 export const daemonCommand: ClientCommandHandler = async ({ positionals, flags, host }) => {
-  const daemonOwnerCleanup = createDaemonOwnerCleanup(host);
   const subcommand = positionals[0];
   if ((subcommand !== 'stop' && subcommand !== 'status') || positionals.length !== 1) {
     throw new AppError('INVALID_ARGS', 'daemon accepts only: stop, status');
@@ -43,63 +36,10 @@ export const daemonCommand: ClientCommandHandler = async ({ positionals, flags, 
     await writeCommandOutput(flags, shown, () => renderDaemonStatus(shown));
     return true;
   }
-  // One read decides every route below, so routing, retirement, and a `--clean` walk judge the same
-  // record rather than three snapshots of a file another process may be rewriting.
-  const record = readDaemonStopIdentity(paths.infoPath);
-  // Cleanup may walk only a detached daemon's process tree; a host may own unrelated work.
-  if (flags.clean === true && record.ownership !== 'absent' && record.ownership !== 'detached') {
-    throw daemonCleanRefusedForUnprovenOwner(paths, record);
-  }
-  const result = await stopRecordedDaemon(record, { paths, host });
-  const cleanupOwner = readStopCleanupOwner(record);
-  const shouldClean = flags.clean === true && cleanupOwner !== null && result.stopped;
-  if (shouldClean) {
-    await daemonOwnerCleanup.cleanup({
-      pid: cleanupOwner.pid,
-      startTime: cleanupOwner.processStartTime,
-    });
-  }
-  const data = { ...result, clean: shouldClean };
+  const data = await stopLocalDaemon({ paths, host, clean: flags.clean === true });
   await writeCommandOutput(flags, data, () => renderDaemonStop(data, paths.baseDir));
   return true;
 };
-
-// Why `daemon stop --clean` refuses to walk a process tree it cannot prove belongs to a daemon.
-const DAEMON_STOP_CLEAN_REASONS = {
-  // The record does not prove the process is a daemon of its own, so its process tree may be someone else's work.
-  ownerUnproven: { reason: 'daemon-clean-not-detached' },
-} as const satisfies ReasonTable<'daemon lifecycle'>;
-
-/** Refuses process-tree cleanup unless the record proves detached ownership. */
-function daemonCleanRefusedForUnprovenOwner(
-  paths: DaemonPaths,
-  record: DaemonStopIdentity,
-): AppError {
-  return new AppError(
-    'COMMAND_FAILED',
-    'This daemon record does not prove the process is a daemon of its own, so its retained-runner cleanup cannot be run from here.',
-    {
-      reason: DAEMON_STOP_CLEAN_REASONS.ownerUnproven.reason,
-      stateDir: paths.baseDir,
-      ownership: record.ownership,
-      hint: daemonCleanRefusalHint(paths, record),
-    },
-  );
-}
-
-/**
- * Directs host-owned and unrecognized records to their owner's remedy. Only a registration whose
- * host has provably exited can be retired by a plain stop. Unreadable records need repair first.
- */
-function daemonCleanRefusalHint(paths: DaemonPaths, record: DaemonStopIdentity): string {
-  if (record.ownership === 'unreadable') {
-    return `Nothing was signaled. Check what owns that process, then repair the record: stop it by its own means and remove ${shellQuoteIfNeeded(`${paths.baseDir}/daemon.json`)} so a daemon can register again.`;
-  }
-  return ownerRefusal(
-    record.ownership === 'embedded' ? 'embedded-owner' : 'owner-unproven',
-    record.identity?.pid,
-  ).hint;
-}
 
 function renderDaemonStop(
   result: Pick<DaemonStopResult, 'stopped' | 'mode' | 'warnings'> & {

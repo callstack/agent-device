@@ -108,16 +108,16 @@ async function typeCheckInstalledPluginContract(consumerRoot: string): Promise<v
   const source = path.join(consumerRoot, 'plugin-contract-smoke.ts');
   fs.writeFileSync(
     source,
-    `import { createAgentDeviceClient, ensureDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError } from 'agent-device';
-import type { AgentDeviceClient, CaptureScreenshotResult, CaptureSnapshotResult, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode } from 'agent-device';
+    `import { createAgentDeviceClient, ensureDaemon, stopDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError } from 'agent-device';
+import type { AgentDeviceClient, CaptureScreenshotResult, CaptureSnapshotResult, DaemonStopReport, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode } from 'agent-device';
 import { defaultHintForCode } from 'agent-device/contracts';
 import { parseSelectorChain, listSelectorChainMatches } from 'agent-device/selectors';
 import type { AgentDevicePlugin, AttachmentInput, HostedAttachmentSupport, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand } from 'agent-device/plugins';
 import maestro from '@agent-device/maestro/agent-device';
 import replay from '@agent-device/replay/agent-device';
 const plugins: AgentDevicePlugin[] = [maestro(), replay()];
-void [plugins, createAgentDeviceClient, ensureDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError, defaultHintForCode, parseSelectorChain, listSelectorChainMatches];
-type PublicTypes = [AgentDeviceClient, AttachmentInput, HostedAttachmentSupport, CaptureScreenshotResult, CaptureSnapshotResult, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand];
+void [plugins, createAgentDeviceClient, ensureDaemon, stopDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError, defaultHintForCode, parseSelectorChain, listSelectorChainMatches];
+type PublicTypes = [AgentDeviceClient, AttachmentInput, HostedAttachmentSupport, CaptureScreenshotResult, CaptureSnapshotResult, DaemonStopReport, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand];
 export type { PublicTypes };
 `,
   );
@@ -397,6 +397,7 @@ test('installed package exposes Node APIs and packaged companion tunnel entrypoi
         'formatPinnedRef',
         'isAgentDeviceError',
         'normalizeAgentDeviceError',
+        'stopDaemon',
       ],
       ['defaultHintForCode'],
       ['listSelectorChainMatches', 'parseSelectorChain'],

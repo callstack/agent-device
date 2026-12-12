@@ -9,10 +9,10 @@ Connect an agent through the [MCP server](/docs/agent-setup#mcp-server) or use t
 ## API reference
 
 - `agent-device`
-  - `createAgentDeviceClient(options?)`, `ensureDaemon(options?)`
+  - `createAgentDeviceClient(options?)`, `ensureDaemon(options?)`, `stopDaemon(connection, options?)`
   - `AppError`, `isAgentDeviceError(error)`, `normalizeAgentDeviceError(error)`
   - `formatPinnedRef(ref, generation)` pairs a plain capture ref with its `refsGeneration`.
-  - types: `AgentDeviceClient`, `CaptureScreenshotResult`, `CaptureSnapshotResult`, `DeviceBootOptions`, `LeaseAllocateOptions`, `LeaseScopedOptions`, `PressOptions`, `SnapshotNode`
+  - types: `AgentDeviceClient`, `CaptureScreenshotResult`, `CaptureSnapshotResult`, `DaemonStopReport`, `DeviceBootOptions`, `LeaseAllocateOptions`, `LeaseScopedOptions`, `PressOptions`, `SnapshotNode`
 
 ## Basic usage
 
@@ -132,6 +132,14 @@ These failures carry a typed `error.details.reason`:
 | `daemon-owner-embedded` | A live host process owns the daemon on `stateDir`, so this client neither replaced it nor retired it, and signaled nothing. A daemon that matches the client is still usable. Ask the host operator to shut down the runtime, or choose another state directory for your detached daemon. |
 | `daemon-owner-unrecognized` | The record on `stateDir` states an owner this version cannot read, so this client replaced nothing and signaled nothing. Update agent-device if the record comes from a newer build. Otherwise check what owns that process: a host that started it closes it with its own close, and otherwise remove `daemon.json` once that process is gone. |
 | `daemon-binding-mismatch` | A client pinned to one daemon instance reached another one instead. `details.mismatch` says which: `replaced`, `absent`, or `unaddressable`. Nothing was dispatched, started, or signaled. Take a fresh config from the host that owns the daemon, or start a host of your own. |
+
+### Stopping a daemon you started
+
+`stopDaemon(connection, { clean?, host?, signal? })` stops the daemon that `ensureDaemon()` returned, like `agent-device daemon stop --state-dir <path>`. `clean: true` also cleans up its retained runners, like `--clean`. It stops only that daemon, identified by pid and process start time. If another daemon now runs on `stateDir`, that daemon is left alone and the result reports `mode: 'not-running'` with a warning.
+
+The result is the same report `daemon stop --json` prints: `stopped`, `mode`, `cleanupConfidence`, the claim lists, `providerReleases`, `warnings` and `clean`. Treat a provider allocation as ended only when `providerReleases.released` lists it. A forced stop reports `providerReleases.status: 'unknown'`. A daemon that was not running reports empty lists, which prove nothing about an earlier allocation.
+
+Pass `signal` to bound the wait, for example `AbortSignal.timeout(15_000)`. When it aborts, the call rejects with `request_canceled` and `details.outcome: 'unconfirmed'`, and the stop keeps running in your process. Nothing about the daemon's exit or its provider releases is known then.
 
 `ensureDaemon()` only ever manages the local daemon on `stateDir`. A client with `daemonBaseUrl` connects to the remote daemon and does not start or stop a local daemon.
 
