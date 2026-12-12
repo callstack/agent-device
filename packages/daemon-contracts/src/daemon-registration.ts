@@ -101,7 +101,8 @@ function parseRegistration(parsed: {
 export type RegisteredDaemonOwnership =
   | Readonly<{ state: 'match' }>
   | Readonly<{ state: 'replaced'; identity: OwnerIdentity }>
-  | Readonly<{ state: 'unproven' | 'absent' | 'unreadable' | 'ownerless' }>;
+  | Readonly<{ state: 'absent' }>
+  | Readonly<{ state: 'unproven' | 'unreadable' | 'ownerless' }>;
 
 export function readRegisteredDaemonOwnership(
   infoPath: string,

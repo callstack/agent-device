@@ -52,16 +52,8 @@ export async function stopRecordedDaemon(
   options: RecordedDaemonStopOptions = {},
 ): Promise<DaemonStopResult> {
   const expected = options.expected ? expectedLifetime(options.expected) : undefined;
-  if (expected && record.ownership !== 'unreadable') {
-    const judged: RegisteredDaemonOwnership =
-      record.ownership === 'absent'
-        ? { state: 'absent' }
-        : judgeRegisteredOwnership(record.identity, expected);
-    if (judged.state === 'absent' || judged.state === 'replaced') {
-      return lifetimeGone(expected, target.paths, judged);
-    }
-    if (judged.state !== 'match') throw identityUnprovenError(target.paths, options.expected!);
-  }
+  const gone = expected && judgeExpectedLifetime(record, expected, target.paths, options.expected!);
+  if (gone) return gone;
   if (options.clean && record.ownership !== 'absent' && record.ownership !== 'detached') {
     throw daemonCleanRefusedForUnprovenOwner(target.paths, record);
   }
@@ -73,12 +65,9 @@ export async function stopRecordedDaemon(
       observed: observedDaemonIdentityOfRegistration(record),
     });
   } catch (error) {
-    if (!expected || !exitedButRetirementContended(error)) throw error;
-    // The expected lifetime exited, and a successor holds the registration lock. A read-only
-    // observation confirms the successor; anything less keeps the typed retirement failure.
-    const observed = readRegisteredDaemonOwnership(target.paths.infoPath, expected);
-    if (observed.state !== 'absent' && observed.state !== 'replaced') throw error;
-    return lifetimeGone(expected, target.paths, observed);
+    const successor = expected && confirmedSuccessor(error, expected, target.paths);
+    if (!successor) throw error;
+    return successor;
   }
   return mergeDaemonShutdownReport(
     stopped,
@@ -86,8 +75,46 @@ export async function stopRecordedDaemon(
   );
 }
 
+/**
+ * Routes a connection-scoped stop on the record read: the not-running result when the expected
+ * lifetime no longer owns it, nothing when it still does, and a refusal when neither is proven. An
+ * unreadable record names no lifetime to compare, so the stop refuses it with its own reason.
+ */
+function judgeExpectedLifetime(
+  record: DaemonStopIdentity,
+  expected: OwnerIdentity,
+  paths: DaemonPaths,
+  connection: DaemonIdentity,
+): DaemonStopResult | undefined {
+  if (record.ownership === 'unreadable') return undefined;
+  const judged: RegisteredDaemonOwnership =
+    record.ownership === 'absent'
+      ? { state: 'absent' }
+      : judgeRegisteredOwnership(record.identity, expected);
+  if (judged.state === 'absent' || judged.state === 'replaced') {
+    return lifetimeGone(expected, paths, judged);
+  }
+  if (judged.state !== 'match') throw identityUnprovenError(paths, connection);
+  return undefined;
+}
+
 function expectedLifetime(identity: DaemonIdentity): OwnerIdentity {
   return { pid: identity.pid, startTime: readableStartTime(identity.processStartTime) };
+}
+
+/**
+ * The expected lifetime exited, and a successor holds the registration lock. A read-only observation
+ * confirms the successor; anything less leaves the caller to raise the typed retirement failure.
+ */
+function confirmedSuccessor(
+  error: unknown,
+  expected: OwnerIdentity,
+  paths: DaemonPaths,
+): DaemonStopResult | undefined {
+  if (!exitedButRetirementContended(error)) return undefined;
+  const observed = readRegisteredDaemonOwnership(paths.infoPath, expected);
+  if (observed.state !== 'absent' && observed.state !== 'replaced') return undefined;
+  return lifetimeGone(expected, paths, observed);
 }
 
 function exitedButRetirementContended(error: unknown): boolean {

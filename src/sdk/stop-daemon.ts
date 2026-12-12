@@ -1,6 +1,6 @@
 import type { DaemonConnection } from '@agent-device/contracts/client';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
-import { captureHostEnvironment } from '@agent-device/host-kit/environment';
+import { lifecycleHostOf } from '@agent-device/daemon-client';
 import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import { createRequestCanceledError } from '@agent-device/kernel/errors';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
@@ -39,7 +39,7 @@ export async function stopDaemon(
       { stateDir: connection.stateDir, daemon: connection.daemon, outcome: 'unconfirmed' },
       signal?.reason,
     );
-  const host = options.host ?? captureHostEnvironment(process);
+  const host = lifecycleHostOf(options.host);
   const { stopLocalDaemon } = await awaitWithSignal(
     import('../client/daemon-stop.ts'),
     signal,
