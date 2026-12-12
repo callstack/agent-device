@@ -18,7 +18,7 @@ agent-device capabilities --platform ios --device "iPhone 17 Pro"
 agent-device capabilities --session my-session --json
 ```
 
-A provider column answers for that provider in its default configuration. Provider credentials, device selection, and artifact retrieval live on the provider pages.
+A provider column answers for that provider in its default configuration. Provider credentials, device selection, and artifact retrieval live on the provider pages. For the ADC, Expo Simulators, run.cloud, and Simlock pools columns of [DeviceRouter](https://agent-device.dev/router), a cell reads "per plugin docs" when it comes from the plugin documentation, "per the commands reference" and "per the CLI argument check" when it comes from that source, "verified live" with a date when a live run confirmed it, and **unverified** when no source covers it yet. The provider router capabilities are listed on [Device clouds](/docs/device-clouds#devicerouter).
 
 ## Inspect and verify the UI
 
@@ -51,12 +51,12 @@ A provider column answers for that provider in its default configuration. Provid
 
 ### Inspect and verify the UI: hosted provider sessions
 
-| Capability and reference | BrowserStack Android / TestMu AI Android | BrowserStack iOS / TestMu AI iOS | AWS Device Farm Android | AWS Device Farm iOS | Limrun iOS | Limrun Android | Revyl iOS | Revyl Android |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Accessibility snapshot, snapshot diff, and audit](/docs/snapshots) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| [Refs, selectors, element lookup, and attribute reads](/docs/selectors) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| [Screenshots](/docs/commands#media-and-logs) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| [Wait for text, selectors, and timeouts](/docs/commands#wait-and-alerts) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| Capability and reference | BrowserStack Android / TestMu AI Android | BrowserStack iOS / TestMu AI iOS | AWS Device Farm Android | AWS Device Farm iOS | Limrun iOS | Limrun Android | Revyl iOS | Revyl Android | ADC | Expo Simulators | run.cloud | Simlock pools |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [Accessibility snapshot, snapshot diff, and audit](/docs/snapshots) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | `snapshot -i` works (per plugin docs) | `snapshot -i` works (per plugin docs) | `snapshot -i` works (per plugin docs) | `snapshot -i` works (per plugin docs) |
+| [Refs, selectors, element lookup, and attribute reads](/docs/selectors) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | unverified | unverified | unverified | unverified |
+| [Screenshots](/docs/commands#media-and-logs) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | unverified | unverified | unverified | unverified |
+| [Wait for text, selectors, and timeouts](/docs/commands#wait-and-alerts) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | unverified | unverified | unverified | unverified |
 
 What a **Yes** does not claim:
 
@@ -108,17 +108,17 @@ What a **Yes** does not claim:
 
 ### Interact with the app: hosted provider sessions
 
-| Capability and reference | BrowserStack Android / TestMu AI Android | BrowserStack iOS / TestMu AI iOS | AWS Device Farm Android | AWS Device Farm iOS | Limrun iOS | Limrun Android | Revyl iOS | Revyl Android |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Tap, press, and fill](/docs/commands#interactions) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| [Type into the focused field](/docs/commands#interactions) | Yes | Yes | Yes | Yes | Yes | Yes | No | No |
-| [Long press](/docs/commands#interactions) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| [Scroll](/docs/commands#scroll) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| [Gesture plans and swipes](/docs/commands#pointer-and-gestures) | Yes | Yes | Yes | Yes | Yes | Yes | One-finger only, on a worker that reports drag duration | One-finger only, on a worker that reports drag duration |
-| [Hover and viewport size](/docs/commands#web-automation) | No | No | No | No | No | No | No | No |
-| [Read, accept, and dismiss system alerts](/docs/commands#wait-and-alerts) | No | No | No | No | Yes | Yes | No | No |
-| [Keyboard dismiss, enter, and status](/docs/commands#keyboard) | Yes | Dismiss only; status and enter unsupported | Yes | Dismiss only; status and enter unsupported | Yes | Yes | No | No |
-| [React Native overlay dismissal](/docs/commands#react-native-overlays) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| Capability and reference | BrowserStack Android / TestMu AI Android | BrowserStack iOS / TestMu AI iOS | AWS Device Farm Android | AWS Device Farm iOS | Limrun iOS | Limrun Android | Revyl iOS | Revyl Android | ADC | Expo Simulators | run.cloud | Simlock pools |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [Tap, press, and fill](/docs/commands#interactions) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | unverified | unverified | unverified | unverified |
+| [Type into the focused field](/docs/commands#interactions) | Yes | Yes | Yes | Yes | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
+| [Long press](/docs/commands#interactions) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | unverified | unverified | unverified | unverified |
+| [Scroll](/docs/commands#scroll) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | unverified | unverified | unverified | unverified |
+| [Gesture plans and swipes](/docs/commands#pointer-and-gestures) | Yes | Yes | Yes | Yes | Yes | Yes | One-finger only, on a worker that reports drag duration | One-finger only, on a worker that reports drag duration | unverified | unverified | Up to 2 fingers (per plugin docs) | unverified |
+| [Hover and viewport size](/docs/commands#web-automation) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
+| [Read, accept, and dismiss system alerts](/docs/commands#wait-and-alerts) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
+| [Keyboard dismiss, enter, and status](/docs/commands#keyboard) | Yes | Dismiss only; status and enter unsupported | Yes | Dismiss only; status and enter unsupported | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
+| [React Native overlay dismissal](/docs/commands#react-native-overlays) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | unverified | unverified | unverified | unverified |
 
 What a **Yes** does not claim:
 
@@ -177,18 +177,18 @@ What a **Yes** does not claim:
 
 ### Apps and devices: hosted provider sessions
 
-| Capability and reference | BrowserStack Android / TestMu AI Android | BrowserStack iOS / TestMu AI iOS | AWS Device Farm Android | AWS Device Farm iOS | Limrun iOS | Limrun Android | Revyl iOS | Revyl Android |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Open and close apps, URLs, and deep links](/docs/commands#navigation) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| [Install and reinstall an app](/docs/commands#app-install-in-place) | Yes | Yes | No | No | Yes | Yes | Install only; reinstall refuses because Revyl cannot uninstall | Install only; reinstall refuses because Revyl cannot uninstall |
-| [Uninstall an app](/docs/commands#app-uninstall) | No | No | No | No | Yes | Yes | No | No |
-| [Install from a source URL](/docs/commands#app-install-from-source-url) | Yes | Yes | No | No | Yes | Yes | Yes | Yes |
-| [Installed app list](/docs/commands#app-state-and-app-lists) | No | No | No | No | Yes | Yes | No | No |
-| [Foreground app state](/docs/commands#app-state-and-app-lists) | No | No | No | No | XCTest foreground state; without runner state, checks the instance and returns session identity only | Yes | No | No |
-| [App switcher](/docs/commands#navigation) | Yes | Yes | Yes | Yes | Yes | Yes | No | No |
-| [Get the device ready and boot simulators and emulators](/docs/commands#navigation) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| [Shut down a simulator or emulator](/docs/commands#navigation) | No | No | No | No | Deletes a created instance; detaches from an existing instance | Deletes a created instance; detaches from an existing instance | No | No |
-| [Prepare the Apple runner](/docs/commands#prepare-apple-runner) | No | No | No | No | Yes | No | No | No |
+| Capability and reference | BrowserStack Android / TestMu AI Android | BrowserStack iOS / TestMu AI iOS | AWS Device Farm Android | AWS Device Farm iOS | Limrun iOS | Limrun Android | Revyl iOS | Revyl Android | ADC | Expo Simulators | run.cloud | Simlock pools |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [Open and close apps, URLs, and deep links](/docs/commands#navigation) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | unverified | unverified | unverified | unverified |
+| [Install and reinstall an app](/docs/commands#app-install-in-place) | Yes | Yes | No | No | Yes | Yes | Install only; reinstall refuses because Revyl cannot uninstall | Install only; reinstall refuses because Revyl cannot uninstall | Install: yes (per plugin docs) | Install: yes (per plugin docs) | Install: yes, verified live 2026-12-11 on iOS; reinstall unverified | Simlock refuses worker paths with `INVALID_ARGS` reason `REFUSED_BY_SIMLOCK` and requires an upload (per the Simlock proxy docs); a public agent-device daemon refuses host paths with `REMOTE_HOST_INPUT_DENIED` (per the commands reference); install itself unverified |
+| [Uninstall an app](/docs/commands#app-uninstall) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
+| [Install from a source URL](/docs/commands#app-install-from-source-url) | Yes | Yes | No | No | Yes | Yes | Yes | Yes | unverified | unverified | unverified | Requires an HTTP(S) URL, or the CLI returns `INVALID_ARGS` (per the CLI argument check); URL installation unverified |
+| [Installed app list](/docs/commands#app-state-and-app-lists) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
+| [Foreground app state](/docs/commands#app-state-and-app-lists) | No | No | No | No | XCTest foreground state; without runner state, checks the instance and returns session identity only | Yes | No | No | unverified | unverified | unverified | unverified |
+| [App switcher](/docs/commands#navigation) | Yes | Yes | Yes | Yes | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
+| [Get the device ready and boot simulators and emulators](/docs/commands#navigation) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | unverified | unverified | unverified | unverified |
+| [Shut down a simulator or emulator](/docs/commands#navigation) | No | No | No | No | Deletes a created instance; detaches from an existing instance | Deletes a created instance; detaches from an existing instance | No | No | unverified | unverified | unverified | unverified |
+| [Prepare the Apple runner](/docs/commands#prepare-apple-runner) | No | No | No | No | Yes | No | No | No | unverified | unverified | unverified | unverified |
 
 What a **Yes** does not claim:
 
@@ -229,13 +229,13 @@ What a **Yes** does not claim:
 
 ### Evidence and diagnostics: hosted provider sessions
 
-| Capability and reference | BrowserStack Android / TestMu AI Android | BrowserStack iOS / TestMu AI iOS | AWS Device Farm Android | AWS Device Farm iOS | Limrun iOS | Limrun Android | Revyl iOS | Revyl Android |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Screen recording](/docs/commands#media-and-logs) | No | No | No | No | Yes | Yes | No | No |
-| [App logs](/docs/debugging-profiling#logs) | No | No | No | No | Yes | Yes | No | No |
-| [HTTP(S) request inspection](/docs/debugging-profiling#network-inspection) | No | No | No | No | Yes | Yes | No | No |
-| [Performance samples (frames, memory, CPU profiles)](/docs/debugging-profiling#performance-snapshots) | No | No | No | No | No | Frame and memory samples and HPROF heap snapshots; native captures and CPU profiles are unavailable | No | No |
-| [Audio probe](/docs/debugging-profiling#audio-probes) | No | No | No | No | No | No | No | No |
+| Capability and reference | BrowserStack Android / TestMu AI Android | BrowserStack iOS / TestMu AI iOS | AWS Device Farm Android | AWS Device Farm iOS | Limrun iOS | Limrun Android | Revyl iOS | Revyl Android | ADC | Expo Simulators | run.cloud | Simlock pools |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [Screen recording](/docs/commands#media-and-logs) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | Refused by its plugin (per plugin docs) | unverified |
+| [App logs](/docs/debugging-profiling#logs) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | Refused by its plugin (per plugin docs) | unverified |
+| [HTTP(S) request inspection](/docs/debugging-profiling#network-inspection) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
+| [Performance samples (frames, memory, CPU profiles)](/docs/debugging-profiling#performance-snapshots) | No | No | No | No | No | Frame and memory samples and HPROF heap snapshots; native captures and CPU profiles are unavailable | No | No | unverified | unverified | unverified | unverified |
+| [Audio probe](/docs/debugging-profiling#audio-probes) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
 
 What a **Yes** does not claim:
 
@@ -304,22 +304,22 @@ What a **Yes** does not claim:
 
 ### System and hardware: hosted provider sessions
 
-| Capability and reference | BrowserStack Android / TestMu AI Android | BrowserStack iOS / TestMu AI iOS | AWS Device Farm Android | AWS Device Farm iOS | Limrun iOS | Limrun Android | Revyl iOS | Revyl Android |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Back](/docs/commands#navigation) | Yes | Yes | Yes | Yes | Yes | Yes | No | Yes |
-| [Home](/docs/commands#navigation) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| [Set screen orientation](/docs/commands#navigation) | Set only; unlock unsupported | Set only; unlock unsupported | Set only; unlock unsupported | Set only; unlock unsupported | Set only; unlock unsupported | Yes | Portrait and landscape-left only; unlock unsupported | Set only; unlock unsupported |
-| [Phone hardware buttons](/docs/commands#navigation) | Yes | Yes | Yes | Yes | No | Yes | No | No |
-| [iPhone Action Button](/docs/commands#navigation) | No | No | No | No | Models with an Action Button only | No | No | No |
-| [Shake](/docs/commands#navigation) | No | No | No | No | No | No | No | No |
-| [Lock screen](/docs/commands#navigation) | No | No | No | No | Yes | No | No | No |
-| [Foldable pose](/docs/commands#navigation) | No | No | No | No | No | No | No | No |
-| [TV remote keys](/docs/commands#tv-targets) | No | No | No | No | No | No | No | No |
-| [System and app settings helpers](/docs/commands#settings-helpers) | No | No | No | No | Yes | Yes | Appearance, location coordinates, permission, clear app state, and reset keychain; no reads | Appearance, location coordinates, permission, and clear app state; no reads |
-| [Clipboard read and write](/docs/commands#clipboard) | Yes | Yes | Yes | Yes | Yes | Yes | No | No |
-| [Push notification simulation](/docs/commands#push-notification-simulation) | No | No | No | No | Yes | No | No | No |
-| [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes | Yes | Yes | Yes | Yes | Yes | No | No |
-| [Call and SMS simulation](/docs/commands#navigation) | No | No | No | No | No | No | No | No |
+| Capability and reference | BrowserStack Android / TestMu AI Android | BrowserStack iOS / TestMu AI iOS | AWS Device Farm Android | AWS Device Farm iOS | Limrun iOS | Limrun Android | Revyl iOS | Revyl Android | ADC | Expo Simulators | run.cloud | Simlock pools |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [Back](/docs/commands#navigation) | Yes | Yes | Yes | Yes | Yes | Yes | No | Yes | unverified | unverified | unverified | unverified |
+| [Home](/docs/commands#navigation) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | unverified | unverified | unverified | unverified |
+| [Set screen orientation](/docs/commands#navigation) | Set only; unlock unsupported | Set only; unlock unsupported | Set only; unlock unsupported | Set only; unlock unsupported | Set only; unlock unsupported | Yes | Portrait and landscape-left only; unlock unsupported | Set only; unlock unsupported | unverified | unverified | unverified | unverified |
+| [Phone hardware buttons](/docs/commands#navigation) | Yes | Yes | Yes | Yes | No | Yes | No | No | unverified | unverified | unverified | unverified |
+| [iPhone Action Button](/docs/commands#navigation) | No | No | No | No | Models with an Action Button only | No | No | No | unverified | unverified | unverified | unverified |
+| [Shake](/docs/commands#navigation) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
+| [Lock screen](/docs/commands#navigation) | No | No | No | No | Yes | No | No | No | unverified | unverified | unverified | unverified |
+| [Foldable pose](/docs/commands#navigation) | No | No | No | No | No | No | No | No | No (per plugin docs) | No (per plugin docs) | No (per plugin docs) | unverified (depends on the pool’s model) |
+| [TV remote keys](/docs/commands#tv-targets) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
+| [System and app settings helpers](/docs/commands#settings-helpers) | No | No | No | No | Yes | Yes | Appearance, location coordinates, permission, clear app state, and reset keychain; no reads | Appearance, location coordinates, permission, and clear app state; no reads | No writes (per plugin docs) | unverified | Refused by its plugin (per plugin docs) | unverified |
+| [Clipboard read and write](/docs/commands#clipboard) | Yes | Yes | Yes | Yes | Yes | Yes | No | No | Refused on Android 16 (per plugin docs) | unverified | Yes (per plugin docs) | unverified |
+| [Push notification simulation](/docs/commands#push-notification-simulation) | No | No | No | No | Yes | No | No | No | unverified | unverified | unverified | unverified |
+| [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes | Yes | Yes | Yes | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
+| [Call and SMS simulation](/docs/commands#navigation) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
 
 What a **Yes** does not claim:
 
