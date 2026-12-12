@@ -21,7 +21,7 @@ import {
   UNINFORMATIVE_OWNER_RECORDS,
   failUnlinkForPath,
   listReclaimSiblings,
-  onFirstGuardOpen,
+  onFirstGuardPublish,
   stampDirectoryAbandoned,
   writeDeadLockFixture,
   writeLockOwnerFixture,
@@ -380,7 +380,7 @@ test('a contender that claims the path during a reclaim keeps its lock', async (
   // The moment a contender is admitted to judging this lock, another process clears the dead
   // claim and publishes its own. Nothing is removed: the record re-read under the mutex names a
   // claim token the dead one cannot answer to, and the judge walks away from the path.
-  const guard = onFirstGuardOpen(mutexPath, () => {
+  const guard = onFirstGuardPublish(mutexPath, () => {
     fs.rmSync(lockDirPath, { recursive: true, force: true });
     fs.mkdirSync(lockDirPath);
     fs.writeFileSync(
@@ -436,7 +436,7 @@ test('a claim published while a reclaim holds the mutex outlives the empty direc
 
   // Writing the record is also what re-dates the directory, which is the fact the reclaim re-asks
   // for under its mutex before it removes anything.
-  const guard = onFirstGuardOpen(mutexPath, () => {
+  const guard = onFirstGuardPublish(mutexPath, () => {
     fs.writeFileSync(
       ownerFilePath,
       // See the contender above: another process's claim names another pid.
@@ -481,7 +481,7 @@ test('a lock directory made anew while a reclaim holds the mutex is not the one 
 
   // A replacement directory has a new identity and a fresh age.
   let refilledAtMs = 0;
-  const guard = onFirstGuardOpen(mutexPath, () => {
+  const guard = onFirstGuardPublish(mutexPath, () => {
     fs.rmSync(lockDirPath, { recursive: true, force: true });
     fs.mkdirSync(lockDirPath);
     refilledAtMs = fs.statSync(lockDirPath).mtimeMs;
@@ -522,15 +522,14 @@ test('a reclaim mutex another contender holds leaves the abandoned lock standing
   fs.mkdirSync(path.join(tmpDir, 'judged-by-another.reclaim.lock'));
 
   let lockAttempts = 0;
-  const realOpen = fs.openSync;
-  const guardSpy = vi.spyOn(fs, 'openSync').mockImplementation(((
-    target: fs.PathLike,
-    flags: fs.OpenMode,
-    mode?: fs.Mode,
+  const realLink = fs.linkSync;
+  const guardSpy = vi.spyOn(fs, 'linkSync').mockImplementation(((
+    existingPath: fs.PathLike,
+    newPath: fs.PathLike,
   ) => {
-    if (String(target) === path.join(tmpDir, 'judged-by-another.reclaim.lock')) lockAttempts += 1;
-    return realOpen(target, flags, mode);
-  }) as typeof fs.openSync);
+    if (String(newPath) === path.join(tmpDir, 'judged-by-another.reclaim.lock')) lockAttempts += 1;
+    return realLink(existingPath, newPath);
+  }) as typeof fs.linkSync);
 
   try {
     await assert.rejects(
