@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Private host-mechanics package: each export is one narrow capability port over the host machine \u2014 running commands, observing and owning processes, diagnostics, retry/deadline, archive extraction, durable files and locks, request-scoped plumbing, and the installed version.",
+  "description": "Private host-mechanics package: each export is one narrow capability port over the host machine — running commands, observing and owning processes, diagnostics, retry/deadline, archive extraction, durable files and locks, request-scoped plumbing, and the installed version.",
   "dependencies": {
     "@agent-device/contracts": "workspace:*",
     "@agent-device/kernel": "workspace:*"
@@ -115,6 +115,10 @@
     "./settle-within": {
       "types": "./src/settle-within.ts",
       "default": "./src/settle-within.ts"
+    },
+    "./stderr": {
+      "types": "./src/stderr.ts",
+      "default": "./src/stderr.ts"
     },
     "./status-markers": {
       "types": "./src/status-markers.ts",

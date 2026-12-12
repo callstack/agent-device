@@ -65,6 +65,19 @@ export function connectionLeaseProvider(
 }
 
 /**
+ * Prepares installed plugins before a named or profile plugin provider is primed and admitted, so
+ * its admission reads the release that matches this core. Routing providers, catalog probes and
+ * teardown never call it.
+ */
+export async function preparePluginProvider(
+  provider: string | undefined,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  if (provider === undefined || ROUTING_PROVIDER_IDENTITIES.includes(provider)) return;
+  await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins({ env });
+}
+
+/**
  * Loads the plugin store before the first synchronous capability lookup for a provider, because a
  * plugin declares its capabilities in code, not in its manifest. A provider this host has no working
  * plugin for refuses here: only the loaded plugin can drive a connection, and the catalog's copy of

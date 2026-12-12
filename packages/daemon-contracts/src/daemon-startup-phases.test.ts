@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import {
   DAEMON_PROGRESS_CHANNEL_ENV,
+  isStandaloneDaemon,
   openDaemonStartupProgress,
   parseDaemonStartupProgressMessage,
   type DaemonStartupProgressProcess,
@@ -97,4 +98,12 @@ test.each([
   ['a non-string phase', { type: 'daemon-startup-phase', phase: 7 }],
 ])('parsing ignores %s', (_name, message) => {
   expect(parseDaemonStartupProgressMessage(message)).toBeNull();
+});
+
+test.each([
+  ['a daemon started on its own host', {}, true],
+  ['a daemon a client launched', marked, false],
+  ['a hosted-attachment daemon', { AGENT_DEVICE_HOSTED_ATTACHMENT: 'attachment' }, false],
+])('%s is standalone: %s', (_label, env, standalone) => {
+  expect(isStandaloneDaemon(env)).toBe(standalone);
 });

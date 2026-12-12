@@ -106,7 +106,7 @@ export {
   trackLoopbackSockets,
   waitForHttpOk,
 } from './loopback.ts';
-export { pluginHome, selectPlugin, pluginSource } from './plugin.fixtures.ts';
+export { markPluginsSynced, pluginHome, pluginSource, selectPlugin } from './plugin.fixtures.ts';
 export {
   formatRef,
   type GeneratedRef,
