@@ -819,6 +819,7 @@ These reasons can come from more than one command.
 | `daemon_registration_refused` | Another daemon holds this state directory, or its registration could not be proven free, so this daemon did not start; `details.status` says which. |
 | `daemon_listen_denied` | The host refused the daemon's loopback listen with EPERM or EACCES, as a sandbox around the launching command does; `details.code` holds the errno code. |
 | `daemon-clean-not-detached` | The record does not prove the process is a daemon of its own, so its process tree may be someone else's work. |
+| `daemon-connection-lifetime-unknown` | The connection names no process start time, so its daemon cannot be told from a successor on the same pid. |
 
 ### Daemon policy
 

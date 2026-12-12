@@ -32,6 +32,9 @@ export async function stopLocalDaemon(input: {
   expected?: DaemonIdentity;
 }): Promise<LocalDaemonStopResult> {
   const { paths, host, clean, expected } = input;
+  if (expected && expected.processStartTime === undefined) {
+    throw connectionLifetimeUnknownError(paths, expected);
+  }
   const record = readDaemonStopIdentity(paths.infoPath);
   // An unreadable record names no lifetime to compare; the stop below refuses it with its own reason.
   if (expected && record.ownership !== 'unreadable' && !namesLifetime(record, expected)) {
@@ -57,7 +60,6 @@ export async function stopLocalDaemon(input: {
 function namesLifetime(record: DaemonStopIdentity, expected: DaemonIdentity): boolean {
   return (
     record.identity !== null &&
-    expected.processStartTime !== undefined &&
     record.identity.pid === expected.pid &&
     record.identity.startTime === expected.processStartTime
   );
@@ -89,11 +91,27 @@ function successorLeftAlone(
   };
 }
 
-// Why `daemon stop --clean` refuses to walk a process tree it cannot prove belongs to a daemon.
-const DAEMON_STOP_CLEAN_REASONS = {
+// Why a stop refuses before it judges the record.
+const DAEMON_STOP_REFUSAL_REASONS = {
   // The record does not prove the process is a daemon of its own, so its process tree may be someone else's work.
   ownerUnproven: { reason: 'daemon-clean-not-detached' },
+  // The connection names no process start time, so its daemon cannot be told from a successor on the same pid.
+  connectionLifetimeUnknown: { reason: 'daemon-connection-lifetime-unknown' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
+
+/** Refuses a stop for a connection whose daemon lifetime cannot be matched against the record. */
+function connectionLifetimeUnknownError(paths: DaemonPaths, expected: DaemonIdentity): AppError {
+  return new AppError(
+    'INVALID_ARGS',
+    'The connection names no daemon process start time, so the daemon it started cannot be identified.',
+    {
+      reason: DAEMON_STOP_REFUSAL_REASONS.connectionLifetimeUnknown.reason,
+      stateDir: paths.baseDir,
+      daemon: expected,
+      hint: 'Pass the connection ensureDaemon returned, unchanged. Nothing was signaled.',
+    },
+  );
+}
 
 /** Refuses process-tree cleanup unless the record proves detached ownership. */
 function daemonCleanRefusedForUnprovenOwner(
@@ -104,7 +122,7 @@ function daemonCleanRefusedForUnprovenOwner(
     'COMMAND_FAILED',
     'This daemon record does not prove the process is a daemon of its own, so its retained-runner cleanup cannot be run from here.',
     {
-      reason: DAEMON_STOP_CLEAN_REASONS.ownerUnproven.reason,
+      reason: DAEMON_STOP_REFUSAL_REASONS.ownerUnproven.reason,
       stateDir: paths.baseDir,
       ownership: record.ownership,
       hint: daemonCleanRefusalHint(paths, record),

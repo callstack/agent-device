@@ -135,7 +135,7 @@ These failures carry a typed `error.details.reason`:
 
 ### Stopping a daemon you started
 
-`stopDaemon(connection, { clean?, host?, signal? })` stops the daemon that `ensureDaemon()` returned, like `agent-device daemon stop --state-dir <path>`. `clean: true` also cleans up its retained runners, like `--clean`. It stops only that daemon, identified by pid and process start time. If another daemon now runs on `stateDir`, that daemon is left alone and the result reports `mode: 'not-running'` with a warning.
+`stopDaemon(connection, { clean?, host?, signal? })` stops the daemon that `ensureDaemon()` returned, like `agent-device daemon stop --state-dir <path>`. `clean: true` also cleans up its retained runners, like `--clean`. It stops only that daemon, identified by pid and process start time. If another daemon now runs on `stateDir`, that daemon is left alone and the result reports `mode: 'not-running'` with a warning. A connection without `daemon.processStartTime` is refused with `daemon-connection-lifetime-unknown`, and nothing is signaled.
 
 The result is the same report `daemon stop --json` prints: `stopped`, `mode`, `cleanupConfidence`, the claim lists, `providerReleases`, `warnings` and `clean`. Treat a provider allocation as ended only when `providerReleases.released` lists it. A forced stop reports `providerReleases.status: 'unknown'`. A daemon that was not running reports empty lists, which prove nothing about an earlier allocation.
 

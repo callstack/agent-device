@@ -9,6 +9,10 @@ import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/tes
 const mocks = vi.hoisted(() => ({
   cleanupDaemonOwner: vi.fn(async () => undefined),
   stopDaemon: vi.fn(),
+  readDaemonShutdownReport: vi.fn((_stateDir: string) => ({
+    providerReleases: { released: [{ leaseId: 'grant-1' }], pending: [] },
+    claims: { released: [], orphaned: [], superseded: [], unattributable: [] },
+  })),
 }));
 
 vi.mock('@agent-device/daemon-contracts/daemon-stop', async (importOriginal) => ({
@@ -16,10 +20,7 @@ vi.mock('@agent-device/daemon-contracts/daemon-stop', async (importOriginal) => 
   stopDaemon: mocks.stopDaemon,
 }));
 vi.mock('@agent-device/daemon-contracts/daemon-shutdown-report', () => ({
-  readDaemonShutdownReport: () => ({
-    providerReleases: { released: [{ leaseId: 'grant-1' }], pending: [] },
-    claims: { released: [], orphaned: [], superseded: [], unattributable: [] },
-  }),
+  readDaemonShutdownReport: mocks.readDaemonShutdownReport,
 }));
 vi.mock('../platform-runtime-daemon-owner-cleanup.ts', () => ({
   createDaemonOwnerCleanup: () => ({ cleanup: mocks.cleanupDaemonOwner }),
@@ -43,12 +44,14 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function connectionWithRecord(recorded: { pid: number; processStartTime: string }): {
+function connectionWithRecord(recorded: { pid: number; processStartTime: string } | null): {
   connection: DaemonConnection;
   host: ReturnType<typeof createTestHostEnvironment>;
 } {
   const stateDir = mkdtempForTestSync('agent-device-sdk-stop-');
-  fs.writeFileSync(`${stateDir}/daemon.json`, JSON.stringify(recorded), { mode: 0o600 });
+  if (recorded) {
+    fs.writeFileSync(`${stateDir}/daemon.json`, JSON.stringify(recorded), { mode: 0o600 });
+  }
   return {
     connection: {
       stateDir,
@@ -68,6 +71,10 @@ test('stops the daemon the connection names, merges its report and cleans its ru
   assert.equal(report.stopped, true);
   assert.deepEqual(report.providerReleases.released, [{ leaseId: 'grant-1' }]);
   assert.equal(report.clean, true);
+  assert.equal(
+    fs.realpathSync(String(mocks.readDaemonShutdownReport.mock.calls[0]?.[0])),
+    fs.realpathSync(connection.stateDir),
+  );
   assert.deepEqual(mocks.stopDaemon.mock.calls[0]?.[0].observed, {
     pid: 123,
     startTime: 'start-1',
@@ -90,6 +97,29 @@ test.for([
   assert.equal(report.mode, 'not-running');
   assert.equal(report.clean, false);
   assert.match(report.warnings.join('\n'), new RegExp(`pid ${recorded.pid}\\) was left alone`));
+});
+
+test('an empty state directory reports not-running and stops nothing', async () => {
+  const { connection, host } = connectionWithRecord(null);
+
+  const report = await stopDaemon(connection, { clean: true, host });
+
+  assert.equal(report.stopped, false);
+  assert.equal(report.mode, 'not-running');
+  assert.equal(mocks.stopDaemon.mock.calls.length, 0);
+  assert.equal(mocks.cleanupDaemonOwner.mock.calls.length, 0);
+  assert.match(report.warnings.join('\n'), /No daemon is registered there now/);
+});
+
+test('a connection without a process start time is refused before anything is read or signaled', async () => {
+  const { connection, host } = connectionWithRecord({ pid: 123, processStartTime: 'start-1' });
+
+  await assert.rejects(
+    stopDaemon({ ...connection, daemon: { pid: 123 } }, { host }),
+    (error: unknown) =>
+      error instanceof AppError && error.details?.reason === 'daemon-connection-lifetime-unknown',
+  );
+  assert.equal(mocks.stopDaemon.mock.calls.length, 0);
 });
 
 test('an abort while the stop runs rejects as unconfirmed, never as released', async () => {

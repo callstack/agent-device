@@ -36,8 +36,9 @@ export async function stopDaemon(
       { stateDir: connection.stateDir, daemon: connection.daemon, outcome: 'unconfirmed' },
       signal?.reason,
     );
-  if (signal?.aborted) throw unconfirmed();
   const { stopLocalDaemon } = await import('../daemon-stop.ts');
+  // Checked after the last await: from here to the listener below nothing yields.
+  if (signal?.aborted) throw unconfirmed();
   const stop = stopLocalDaemon({
     paths: resolveDaemonPaths(connection.stateDir, host),
     host,
