@@ -152,12 +152,7 @@ export async function renewPluginAttachment(renewal: PluginRenewal): Promise<voi
   if (binding.plugin === undefined || (platform !== 'ios' && platform !== 'android'))
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
   const saved = readSavedCloudAttachment(location, binding);
-  // A renewal keeps the attachment form of the booking: a direct answer to a booking on a service
-  // route would name another assignment and keep the fence.
-  const attachMode =
-    saved.attachment.kind === 'plugin' && saved.attachment.proxyPath === undefined
-      ? await hostedPluginAttachMode(binding.plugin, params.host.env)
-      : undefined;
+  const attachMode = await hostedPluginAttachMode(binding.plugin, params.host.env);
   const revision = (saved.revision ?? 1) + 1;
   writeCloudConnection(location, { ...record, attachmentRefresh: { revision } });
   await stopHostedPluginDaemon(location, record.generation, params.host);
@@ -199,12 +194,13 @@ export async function inspectPluginAttachment(
   attachment: PluginCloudAttachment,
   platform: RemoteConnectionState['platform'],
 ) {
-  const input =
-    platform === 'ios' || platform === 'android'
-      ? attachmentInput(attachment, { ...binding, platform })
-      : undefined;
-  if (!input) throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
-  return await inspectHostedAttachment(attachment.plugin, input, env);
+  if (platform !== 'ios' && platform !== 'android')
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+  return await inspectHostedAttachment(
+    attachment.plugin,
+    attachmentInput(attachment, { ...binding, platform }),
+    env,
+  );
 }
 
 /** Lifts the renewal fence once the readiness check verified the device on the new revision. */

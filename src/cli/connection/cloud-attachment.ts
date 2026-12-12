@@ -372,7 +372,6 @@ export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) 
   const attachment = resolveCloudAttachment(location, binding);
   if (attachment.kind !== 'plugin') throw refuse();
   const input = attachmentInput(attachment, { ...binding, platform: scope.platform });
-  if (!input) throw refuse();
   const assertCurrent = () => {
     const current = readCurrentCloudConnection(location, generation, 'staged').record.hostedLeaseId;
     if (!current) throw refuse();

@@ -27,6 +27,7 @@ import {
   type AccountStep,
 } from './cloud-account-blockers.ts';
 import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
+import { clientUpgradeRequired, isClientUpgradeRequired } from './cloud-client-upgrade.ts';
 import { CLOUD_SETUP_REASONS, readSetupUrl } from './cloud-setup-required.ts';
 import { HOSTED_READINESS_REASONS } from './hosted-readiness.ts';
 
@@ -98,6 +99,14 @@ async function readCloudReadiness(
     });
   } catch {
     signal.throwIfAborted();
+    return UNKNOWN;
+  }
+  if (response.status === 422) {
+    const refusal = asCloudRecord(
+      await readBoundedCloudJson(response, MAX_READINESS_RESPONSE_BYTES),
+    );
+    signal.throwIfAborted();
+    if (isClientUpgradeRequired(refusal)) throw clientUpgradeRequired(response.status, refusal);
     return UNKNOWN;
   }
   if (!response.ok) {

@@ -89,7 +89,7 @@ export type RevylRuntimeOptions = Readonly<
     | {
         /**
          * Attached mode: a session that another owner started and ends. The runtime binds the lease
-         * to it and sends only device actions, on the session's own route.
+         * to it and sends only device actions, straight to Revyl.
          */
         attached: RevylAttachedSession;
       }

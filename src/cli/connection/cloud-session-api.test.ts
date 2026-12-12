@@ -944,7 +944,6 @@ test.each([
   { expiresAt: new Date(Date.now() - 1000).toISOString() },
   { expiresAt: undefined },
   { data: 'text' },
-  { proxyPath: '/v1/sessions/other-session/adb' },
 ])('refuses an invalid scoped plugin attachment %o', async (overrides) => {
   const observeId = vi.fn();
   vi.stubGlobal(

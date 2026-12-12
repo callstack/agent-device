@@ -37,6 +37,8 @@ export const CLOUD_SESSION_API_REASONS = {
   invalidSession: { reason: 'cloud_session_invalid', commands: ['connect'] },
   // The cloud service could not issue the vendor credential. A refused create booked nothing; on a renewal the session keeps running.
   vendorUnavailable: { reason: 'vendor_unavailable', commands: ['connect'] },
+  // The cloud service refuses this agent-device version for the request; upgrade agent-device and retry.
+  clientUpgradeRequired: { reason: 'client_upgrade_required', commands: ['connect'] },
   // The hosted broker could not find the session for the current credential.
   sessionNotFound: { reason: 'cloud_session_not_found', commands: ['disconnect', 'connect'] },
 } as const satisfies ReasonTable<'cloud sessions'>;

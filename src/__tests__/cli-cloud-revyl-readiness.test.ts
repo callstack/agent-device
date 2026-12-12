@@ -36,7 +36,9 @@ afterEach(async () => {
 });
 
 const token = 'fixture-booked-revyl-token';
-const route = `/v1/sessions/${hostedDevice.id}/revyl`;
+const REVYL = 'https://backend.revyl.ai';
+const route = '/api/v1/execution/device-proxy/wr_FAKE000000';
+const deviceSession = '/api/v1/execution/device-sessions/ds_FAKE000000';
 const ANDROID_HIERARCHY =
   '<hierarchy rotation="0"><android.widget.FrameLayout class="android.widget.FrameLayout" package="com.android.launcher" bounds="[0,0][1080,2400]"><android.widget.TextView class="android.widget.TextView" package="com.android.launcher" text="Phone" bounds="[40,1200][300,1300]" displayed="true" enabled="true" /></android.widget.FrameLayout></hierarchy>';
 const IOS_HIERARCHY = JSON.stringify([
@@ -49,14 +51,14 @@ const IOS_HIERARCHY = JSON.stringify([
 ]);
 
 /**
- * The cloud API and the booked session's route on one origin: a create that books the session as a
- * plugin attachment for the Revyl package, and the route that answers its device actions.
+ * The cloud API and Revyl: a create that books the session as a direct plugin attachment for the
+ * Revyl package, and Revyl's device proxy that answers its device actions.
  */
-function stubCloudAndRoute(platform: 'ios' | 'android') {
+function stubCloudAndRevyl(platform: 'ios' | 'android') {
   const routed: { path: string; authorization: string | null }[] = [];
   stubFetchWithReceipts(async (url: URL, init: RequestInit) => {
     if (url.hostname === '127.0.0.1') return await realFetch(url, init);
-    if (url.pathname.startsWith(`${route}/`)) {
+    if (url.origin === REVYL && url.pathname.startsWith(`${route}/`)) {
       const action = url.pathname.slice(route.length + 1);
       routed.push({
         path: `${init.method ?? 'GET'} ${action}`,
@@ -84,8 +86,10 @@ function stubCloudAndRoute(platform: 'ios' | 'android') {
             plugin: '@agent-device/revyl',
             token,
             expiresAt: hostedDevice.deadlineAt,
-            proxyPath: route,
-            data: {},
+            data: {
+              deviceProxyUrl: `${REVYL}${route}`,
+              deviceSessionUrl: `${REVYL}${deviceSession}`,
+            },
           },
         },
         { status: 201 },
@@ -167,7 +171,7 @@ test.each(['ios', 'android'] as const)(
       AGENT_DEVICE_HOME: mkdtempForTestSync('hosted-revyl-home-'),
       REVYL_API_KEY: 'fixture-own-revyl-key',
     };
-    const routed = stubCloudAndRoute(platform);
+    const routed = stubCloudAndRevyl(platform);
 
     const connected = await runCliCapture(['connect', 'cloud', '--platform', platform, '--json'], {
       env,

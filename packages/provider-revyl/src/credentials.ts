@@ -13,18 +13,19 @@ export const REVYL_DEFAULT_BACKEND_URL = 'https://backend.revyl.ai';
 const REVYL_ATTACHMENT_REASONS = {
   // The booked session's attachment has a shape this plugin cannot drive.
   invalid: { reason: 'provider-attachment-invalid' },
-  // A direct attachment names a Revyl URL whose origin is not https://backend.revyl.ai.
+  // The attachment names a Revyl URL whose origin is not https://backend.revyl.ai.
   originRefused: { reason: 'provider-attachment-origin-refused' },
 } as const satisfies ReasonTable<'revyl provider'>;
 
 /**
- * Where an attached session's calls go, with the token they carry. `route` is the service route of
- * the booking. `direct` is Revyl itself: device actions under `deviceProxyUrl`, and the upload URL
- * under `deviceSessionUrl`.
+ * Where an attached session's calls go on Revyl, with the token they carry: device actions under
+ * `deviceProxyUrl`, and the upload URL under `deviceSessionUrl`.
  */
-export type RevylAttachedRoute =
-  | Readonly<{ kind: 'route'; proxyBaseUrl: string; token: string }>
-  | Readonly<{ kind: 'direct'; deviceProxyUrl: string; deviceSessionUrl: string; token: string }>;
+export type RevylAttachedRoute = Readonly<{
+  deviceProxyUrl: string;
+  deviceSessionUrl: string;
+  token: string;
+}>;
 
 export type RevylCredentials = Readonly<{
   apiKey: string;
@@ -51,11 +52,6 @@ export function requireRevylCredentials(
   });
 }
 
-/** The route of one attached session: exactly `/v1/sessions/<booked id>/revyl`. */
-function attachedRoutePath(sessionId: string): string {
-  return `/v1/sessions/${sessionId}/revyl`;
-}
-
 /**
  * Checks a booked session's input without I/O. The URL that addresses the assigned session's device
  * identifies it across renewals, so it is the assignment.
@@ -67,32 +63,24 @@ export function inspectRevylAttachment(input: AttachmentInput): {
   return { target: 'mobile', assignment: revylRouteIdentity(readRevylAttachedRoute(input)) };
 }
 
-/** The URL that addresses the session's device: the service route, or Revyl's device proxy. */
+/** The URL that addresses the session's device: Revyl's device proxy. */
 export function revylRouteIdentity(route: RevylAttachedRoute): string {
-  return route.kind === 'route' ? route.proxyBaseUrl : route.deviceProxyUrl;
+  return route.deviceProxyUrl;
 }
 
 /**
- * Reads where a booked session's calls go: a mobile platform, and either a service route that names
- * this booking's Revyl path with no plugin data, or no route and both Revyl URLs in `data`.
+ * Reads where a booked session's calls go: a mobile platform and both Revyl URLs in `data`, each on
+ * the Revyl origin and exactly as received.
  */
 export function readRevylAttachedRoute(input: AttachmentInput): RevylAttachedRoute {
   if (input.platform !== 'ios' && input.platform !== 'android') throw invalidAttachment();
   // The same shape the client admits, so no input passes here and fails only at bind.
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(input.sessionId)) throw invalidAttachment();
-  if (input.proxyBaseUrl === undefined) return readDirectRoute(input);
-  if (Object.keys(input.data).length > 0) throw invalidAttachment();
-  const route = URL.parse(input.proxyBaseUrl);
-  if (
-    !route ||
-    route.username ||
-    route.password ||
-    route.search ||
-    route.hash ||
-    route.pathname !== attachedRoutePath(input.sessionId)
-  )
-    throw invalidAttachment();
-  return { kind: 'route', proxyBaseUrl: route.href, token: input.token };
+  return {
+    deviceProxyUrl: readRevylUrl(input.data.deviceProxyUrl),
+    deviceSessionUrl: readRevylUrl(input.data.deviceSessionUrl),
+    token: input.token,
+  };
 }
 
 /**
@@ -101,16 +89,6 @@ export function readRevylAttachedRoute(input: AttachmentInput): RevylAttachedRou
  * the prefix.
  */
 const EXECUTION_PATH = /^\/api\/v1\/execution(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+$/;
-
-/** A direct attachment: both URLs on the Revyl origin, each exactly as received. */
-function readDirectRoute(input: AttachmentInput): RevylAttachedRoute {
-  return {
-    kind: 'direct',
-    deviceProxyUrl: readRevylUrl(input.data.deviceProxyUrl),
-    deviceSessionUrl: readRevylUrl(input.data.deviceSessionUrl),
-    token: input.token,
-  };
-}
 
 /**
  * The origin is compared after URL parsing, so the scheme, host and port must all match. The URL
@@ -133,5 +111,6 @@ function readRevylUrl(raw: unknown): string {
 function invalidAttachment(): AppError {
   return new AppError('COMMAND_FAILED', 'Invalid Revyl attachment.', {
     reason: REVYL_ATTACHMENT_REASONS.invalid.reason,
+    hint: 'Run agent-device disconnect in this session, then connect again.',
   });
 }

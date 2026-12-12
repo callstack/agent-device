@@ -131,6 +131,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `cloud_transport_unsupported` | The cloud session uses an attachment transport this CLI cannot drive. |
 | `cloud_session_invalid` | The cloud API returned an invalid session response. |
 | `vendor_unavailable` | The cloud service could not issue the vendor credential. A refused create booked nothing; on a renewal the session keeps running. |
+| `client_upgrade_required` | The cloud service refuses this agent-device version for the request; upgrade agent-device and retry. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
 | `setup_required` | The cloud account has not finished setup, so it cannot start a session yet. |
 | `connect_timeout` | The hosted session was not allocated, leased, or ready before the budget ran out; `details.stage` names the step. |
@@ -761,6 +762,7 @@ These reasons can come from more than one command.
 | `cloud_transport_unsupported` | The cloud session uses an attachment transport this CLI cannot drive. |
 | `cloud_session_invalid` | The cloud API returned an invalid session response. |
 | `vendor_unavailable` | The cloud service could not issue the vendor credential. A refused create booked nothing; on a renewal the session keeps running. |
+| `client_upgrade_required` | The cloud service refuses this agent-device version for the request; upgrade agent-device and retry. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
 | `setup_required` | The cloud account has not finished setup, so it cannot start a session yet. |
 
@@ -1216,7 +1218,7 @@ These reasons can come from more than one command.
 | `invalid_provider_app` | Revyl installs the app from a URL, so `--provider-app` cannot name a local file. |
 | `unsupported_platform` | Revyl rents an iOS simulator or an Android emulator, and the request names neither. |
 | `provider-attachment-invalid` | The booked session's attachment has a shape this plugin cannot drive. |
-| `provider-attachment-origin-refused` | A direct attachment names a Revyl URL whose origin is not https://backend.revyl.ai. |
+| `provider-attachment-origin-refused` | The attachment names a Revyl URL whose origin is not https://backend.revyl.ai. |
 | `unsupported_app_artifact` | Revyl installs an iOS simulator build or an Android .apk, and the build is neither. |
 | `provider-app-not-launched` | The session runs no app, so a close or setting that names one has nothing to act on. |
 | `provider-viewport-unavailable` | The session reports no viewport, so a scroll distance or screenshot density has nothing to scale by. |
@@ -1231,7 +1233,6 @@ These reasons can come from more than one command.
 | `provider-request-failed` | Revyl refused a request it never routed, with a status that settles the failure. |
 | `request_timeout` | Revyl gave no response before the request's own deadline passed. |
 | `invalid_provider_url` | `REVYL_API_URL` is not an origin Revyl's API can be addressed at. |
-| `provider-request-too-large` | The request body is larger than the attached session's route accepts. |
 | `provider-session-identity-mismatch` | Revyl started a session under an identity agent-device did not issue for the lease. |
 | `provider-start-refused` | Revyl refused to start the device and named why in its start answer. |
 | `provider-start-failed` | Revyl's worker connection ended in a state that never serves the device. |

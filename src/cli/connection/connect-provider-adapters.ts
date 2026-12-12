@@ -168,14 +168,14 @@ async function resolveHostedPluginProfile(
   attachment: PluginCloudAttachment,
 ) {
   const platform = context.flags.platform;
-  const input =
-    platform === 'ios' || platform === 'android'
-      ? attachmentInput(attachment, { ...session.binding, platform })
-      : undefined;
-  if (!input || (platform !== 'ios' && platform !== 'android')) {
+  if (platform !== 'ios' && platform !== 'android') {
     throw new AppError('COMMAND_FAILED', 'Cloud session API returned an invalid session.');
   }
-  const { provider, target } = await inspectHostedAttachment(attachment.plugin, input, context.env);
+  const { provider, target } = await inspectHostedAttachment(
+    attachment.plugin,
+    attachmentInput(attachment, { ...session.binding, platform }),
+    context.env,
+  );
   return {
     daemonTransport: 'auto' as const,
     sessionIsolation: 'tenant' as const,

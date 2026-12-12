@@ -86,15 +86,6 @@ function directSession(credential = token, expiresAt?: string) {
   };
 }
 
-/** The same booking in the route form an older service answers with. */
-function routeSession(credential = token) {
-  const session = directSession(credential, hostedDevice.deadlineAt);
-  return {
-    ...session,
-    attach: { ...session.attach, proxyPath: `/v1/sessions/${hostedDevice.id}/fixture`, data: {} },
-  };
-}
-
 type Reply = Response | (() => Response | Promise<Response>);
 type Call = { method: string; url: URL; body?: unknown };
 
@@ -357,23 +348,6 @@ test('a connect that waits on a running renewal keeps the newest token and reatt
   expect(saved(env)).toMatchObject({ revision: 2, attach: { token: newestToken } });
 });
 
-test('a booking the service answered in the route form renews in that form', async () => {
-  const env = fixtureEnv();
-  const cloud = stubCloud(
-    () => Response.json(routeSession(), { status: 201 }),
-    [Response.json(routeSession(renewedToken))],
-  );
-  const connected = await runCliCapture(connect, { env });
-  expect(connected.code, connected.stdout).toBeNull();
-  expect(saved(env).attach.proxyPath).toBe(`/v1/sessions/${hostedDevice.id}/fixture`);
-
-  const retried = await connectRejectedOnce(env);
-
-  expect(retried.code, retried.stdout).toBeNull();
-  expect(cloud.reattaches().map(({ url }) => url.search)).toEqual(['?attach=1']);
-  expect(saved(env)).toMatchObject({ revision: 2, attach: { token: renewedToken } });
-});
-
 test.each([
   [{ error: 'session_not_running' }, 'cloud_session_ended'],
   [{ error: 'session_not_running', id: hostedDevice.id, state: 'settled' }, 'cloud_session_ended'],
@@ -426,4 +400,71 @@ test('a create the vendor cannot serve fails once with vendor_unavailable', asyn
   expect(
     cloud.calls.filter(({ method, url }) => method === 'POST' && url.pathname === '/v1/sessions'),
   ).toHaveLength(1);
+});
+
+const UPGRADE_MESSAGE = 'Revyl needs a newer client: upgrade agent-device to 0.22.2 or later.';
+const upgradeRequired = (message?: string) =>
+  Response.json(
+    {
+      error: 'client_upgrade_required',
+      requiredPackage: '@agent-device/revyl',
+      ...(message === undefined ? {} : { message }),
+    },
+    { status: 422 },
+  );
+
+function expectUpgradeRequired(stdout: string, hint: RegExp) {
+  expect(JSON.parse(stdout).error).toMatchObject({
+    details: { reason: 'client_upgrade_required', requiredPackage: '@agent-device/revyl' },
+    hint: expect.stringMatching(hint),
+  });
+}
+
+test.each([
+  [UPGRADE_MESSAGE, /^Revyl needs a newer client: .* Run npm install -g agent-device@latest\.$/],
+  [
+    undefined,
+    /^Upgrade agent-device to the latest version\. Run npm install -g agent-device@latest\.$/,
+  ],
+])(
+  'a create refused with client_upgrade_required and message %o names the upgrade',
+  async (message, hint) => {
+    const env = fixtureEnv();
+    stubCloud(() => upgradeRequired(message));
+
+    const refused = await runCliCapture(connect, { env });
+
+    expect(refused.code).toBe(1);
+    expectUpgradeRequired(refused.stdout, hint);
+  },
+);
+
+test('a readiness check refused with client_upgrade_required fails before any booking', async () => {
+  const env = fixtureEnv();
+  const calls: { method: string; url: URL }[] = [];
+  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+    calls.push({ method: init.method ?? 'GET', url });
+    if (url.pathname === '/v1/sessions/readiness') return upgradeRequired(UPGRADE_MESSAGE);
+    return new Response(null, { status: 204 });
+  });
+
+  const refused = await runCliCapture(connect, { env });
+
+  expect(refused.code).toBe(1);
+  expectUpgradeRequired(refused.stdout, /^Revyl needs a newer client: /);
+  expect(calls.some(({ method }) => method === 'POST')).toBe(false);
+});
+
+test('a reattach refused with client_upgrade_required names the upgrade', async () => {
+  const env = fixtureEnv();
+  stubCloud(
+    () => Response.json(directSession(), { status: 201 }),
+    [upgradeRequired(UPGRADE_MESSAGE)],
+  );
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+
+  const refused = await connectRejectedOnce(env);
+
+  expect(refused.code).toBe(1);
+  expectUpgradeRequired(refused.stdout, /^Revyl needs a newer client: /);
 });
