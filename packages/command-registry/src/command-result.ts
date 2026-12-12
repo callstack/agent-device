@@ -40,8 +40,8 @@ import type { RecordingCommandResult, TraceCommandResult } from '@agent-device/c
 import type { ReplayCommandResult, ReplaySuiteResult } from '@agent-device/contracts/replay';
 
 /**
- * Commands with a closed result shape. Commands that return dynamic data use the fallback in
- * {@link CommandResult}.
+ * A subset of commands with closed result types. Unlisted commands fall back to
+ * `Record<string, unknown>` in {@link CommandResult}.
  */
 export interface CommandResultMap {
   'action-button': ActionButtonCommandResult;
@@ -82,8 +82,7 @@ export interface CommandResultMap {
 }
 
 /**
- * Use the result declared in {@link CommandResultMap}, or `Record<string, unknown>` for a command
- * without a closed result type.
+ * The result declared in {@link CommandResultMap}, or `Record<string, unknown>` for other commands.
  */
 export type CommandResult<N extends string> = N extends keyof CommandResultMap
   ? CommandResultMap[N]

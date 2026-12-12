@@ -12,10 +12,9 @@ export type SnapshotQualityTiming = {
   presentationMs: number;
 };
 
-/**
- * The capture plan reports one of these states. Use its verdict instead of inferring quality from
- * node shapes.
- */
+// This set and the runner's SnapshotQualityState.allCases must both match
+// contracts/fixtures/ios-snapshot-quality-states.json.
+/** Use the capture plan's verdict instead of inferring quality from node shapes. */
 export const SNAPSHOT_QUALITY_STATES = ['healthy', 'recovered', 'sparse'] as const;
 
 export type SnapshotQualityState = (typeof SNAPSHOT_QUALITY_STATES)[number];
@@ -415,9 +414,10 @@ export type SnapshotKeyboardBandFact =
   | { kind: 'unmeasurable'; reason: string };
 
 /**
- * Modal state across all captured windows, measured before filtering, scoping, or limiting depth.
- * `absent` requires a complete reading with only each window's own presentation container. Missing
- * UIKit classes, unexplained containers, or truncation give `unknown`.
+ * Modal state of the captured app content before filtering or scoping. Positive evidence gives
+ * `presented` even in a partial tree. Only a complete reading that rules out a modal gives
+ * `absent`. Without positive evidence, a depth limit that cuts off the tree, missing UIKit
+ * classes or incomplete window information give `unknown`.
  */
 export type PresentedSurface = 'presented' | 'absent' | 'unknown';
 
@@ -558,6 +558,7 @@ export function formatRole(type: string): string {
   return lookupRoleLabel(normalized) || normalized || 'element';
 }
 
+// Keep these reasons in sync with the runner's activateTarget(bundleId:reason:) calls.
 /** Why the Apple runner reactivated the session app during a command. */
 export const IOS_TARGET_ACTIVATION_REASONS = [
   'bundle_changed',

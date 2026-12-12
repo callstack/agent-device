@@ -40,6 +40,7 @@ export type CaptureSnapshotOptions = AgentDeviceRequestOverrides &
      */
     customActions?: SnapshotCommandOptionFields['customActions'];
     timeoutMs?: number;
+    /** Exclude this snapshot from recording. Mutually exclusive with `record`. */
     noRecord?: boolean;
     /**
      * Include this snapshot in a repair recording. Snapshots are excluded by default.
@@ -63,8 +64,9 @@ export type CaptureSnapshotResult = {
   unchanged?: SnapshotUnchanged;
   snapshotDiagnostics?: SnapshotDiagnosticsSummary;
   /**
-   * Measured keyboard band in node coordinates. A `tap_keyboard_occludes_target` refusal uses this
-   * band or, if absent, one inferred from the tree.
+   * Only `visible` and `derived` carry a frame in node coordinates. A `visibility-only` reading
+   * has no geometry. An omitted field gives no evidence of absence. The `absent` kind does.
+   * A `tap_keyboard_occludes_target` refusal can use a measured or tree-derived frame.
    */
   keyboard?: SnapshotKeyboardBandFact;
   /**

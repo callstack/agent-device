@@ -1,8 +1,9 @@
 /**
- * `action-failure` reports a failed step. Other kinds block the action before dispatch.
- * `selector-miss` means nothing matched. `identity-mismatch` means the match differs from the
- * recorded target or resolution chose a different candidate. `identity-unverifiable` means the
- * recording lacks a reliable identity or matching candidates remain ambiguous.
+ * `action-failure` reports a failed step. Target checks can stop a step before dispatch.
+ * `selector-miss` means nothing matched. `identity-unverifiable` means the recorded identity
+ * is unreliable or candidates remain ambiguous. `identity-mismatch` means the match differs
+ * from the recorded target. It can also report a target guard or wait landmark refusal
+ * returned by dispatch after resolution.
  */
 export type ReplayDivergenceKind =
   | 'action-failure'
@@ -95,15 +96,17 @@ export type ReplayDivergenceSuggestion = {
  * If `allowed`, pass the 1-based `from` to `--from`. Otherwise report `reason`. `planDigest` is
  * the SHA-256 digest of the canonical expanded plan.
  *
- * For a failure at step N, `record-and-heal` resumes at N + 1 after recording a correction. Other
- * hints retry N. With `caution` or `manual`, use `--no-record` to fix state and retry N. Only when
- * `alternateFrom` is supplied can you record a correction and resume at N + 1 instead.
+ * After a failure at step N, every `record-and-heal` continuation requires a new corrective
+ * action recorded in the same session on the same device target. Resume at N + 1. Other hints
+ * retry N. With `caution` or `manual`, use `--no-record` to fix state and retry N, or use
+ * `alternateFrom` when supplied to record a correction and continue at N + 1.
  *
- * One step past the end completes the plan without executing another action. This requires a new
- * corrective action for the same session and device target that reported the divergence.
+ * If N was the final step, N + 1 completes the plan without another action. This also requires
+ * a recorded correction in that session on that target.
  *
- * `repairSessionHeld` is true on a `--save-script` divergence even when resuming is blocked. The
- * session remains available for corrections and `close`. Ordinary replays omit it.
+ * `repairSessionHeld` is true while a repair transaction remains open, even if resume is blocked
+ * or a continuation omits `--save-script`. The session remains available for corrections and
+ * `close`. Ordinary replays omit this field.
  */
 export type ReplayDivergenceResume =
   | {

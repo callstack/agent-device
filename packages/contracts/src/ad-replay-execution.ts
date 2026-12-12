@@ -143,8 +143,9 @@ export type AdReplayDispatchGuard = Readonly<
 >;
 
 /**
- * A rejected identity guard or wait landmark carries typed mismatch evidence and the original
- * `plainFailure`. The engine uses that failure when no recorded identity matches the marker.
+ * On a guard or landmark mismatch, supply typed evidence and the original `plainFailure`.
+ * The engine classifies the mismatch from the evidence. It falls back to `plainFailure` only
+ * if the refusal unexpectedly lacks a matching guard or recorded target binding.
  */
 export type AdReplayDispatchOutcome = Readonly<
   | { readonly status: 'ok'; readonly artifactPaths: readonly string[] }
@@ -193,9 +194,10 @@ export type AdReplayStepRuntime = Readonly<{
   }): Promise<AdReplayTargetObservation>;
   /**
    * Send `resolvedAction` with any identity guard. Keep `action` for decisions that need the
-   * original text, such as detecting recorded input variables. Report guard and wait landmark
-   * refusals separately. Accept the cumulative `artifactPaths` before this step and return the
-   * updated list on every outcome.
+   * original text, such as detecting recorded input variables. Return `guard-mismatch` or
+   * `landmark-mismatch` only for a failed dispatch that reports the corresponding post-resolution
+   * refusal. Accept the cumulative `artifactPaths` before this step and return the updated list
+   * on every outcome.
    */
   dispatchStep(
     action: SessionAction,
@@ -344,8 +346,9 @@ export type AdReplayManifest = Readonly<{
 export type AdReplayDigestFlags = Readonly<{ platform?: string; target?: string }>;
 
 /**
- * Authorizes resuming one step past the plan after a recorded repair. Applies to `record-and-heal`
- * and the `caution` or `manual` alternate, leaving their normal `from` unchanged.
+ * At `expectedFrom`, require a new action since divergence. This guards `record-and-heal`
+ * both within the plan and one step past its end. For `caution` or `manual`, only the final
+ * step's alternate continuation uses this check. The normal `from` still retries that step.
  */
 export type PendingRecordAndHeal = Readonly<{
   expectedFrom: number;

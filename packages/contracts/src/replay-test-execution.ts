@@ -32,7 +32,10 @@ export type ReplayTestSuiteRequest = Readonly<{
   shard?: Readonly<{ mode: ReplayTestShardMode; count: number }>;
 }>;
 
-/** Invalid input and discovery errors resolve to `failed` with the public error fields. */
+/**
+ * The suite runner resolves errors as `failed` with a code and message. It does not throw.
+ * A completed suite can contain failed tests.
+ */
 export type ReplayTestSuiteOutcome =
   | Readonly<{ status: 'completed'; data: ReplaySuiteResult }>
   | Readonly<{ status: 'failed'; error: Readonly<{ code: string; message: string }> }>;

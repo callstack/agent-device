@@ -503,8 +503,8 @@ export type HoverCommandResult = ResolvedInteractionTarget & {
 
 /**
  * The `find` action determines which fields appear. Read-only actions can issue refs pinned to
- * `refsGeneration`. For `click`, `fill`, `focus`, and `type`, `ref` describes the pre-action
- * target and the generation is omitted.
+ * `refsGeneration`. For `click`, `fill`, `focus`, and `type`, the pre-action `ref` is diagnostic
+ * only. It has no generation and cannot be used as an `@ref` target.
  */
 export type FindCommandResponseData = {
   ref?: string;
