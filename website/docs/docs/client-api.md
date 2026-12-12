@@ -2,17 +2,17 @@
 title: Node.js API
 ---
 
-This page is for developers who drive devices from their own Node.js code. Use `createAgentDeviceClient()` for typed, deterministic device automation instead of shelling out to the CLI.
+This page is for developers who drive devices from their own Node.js code. Use [an in-process runtime](#run-in-process) for a single application or test worker. Use [a daemon](#daemon-lifecycle) to share sessions across processes or reach another machine.
 
 Connect an agent through the [MCP server](/docs/agent-setup#mcp-server) or use the [Eve integration](/docs/eve). Building a bridge, remote daemon, or device-cloud backend that owns device access or command dispatch? See [Build an integration](/docs/build-an-integration).
 
 ## API reference
 
 - `agent-device`
-  - `createAgentDeviceClient(options?)`, `ensureDaemon(options?)`
+  - `startInProcessAgentDevice(options)`, `createAgentDeviceClient(options?)`, `ensureDaemon(options?)`
   - `AppError`, `isAgentDeviceError(error)`, `normalizeAgentDeviceError(error)`
   - `formatPinnedRef(ref, generation)` pairs a plain capture ref with its `refsGeneration`.
-  - types: `AgentDeviceClient`, `CaptureScreenshotResult`, `CaptureSnapshotResult`, `DeviceBootOptions`, `LeaseAllocateOptions`, `LeaseScopedOptions`, `PressOptions`, `SnapshotNode`
+  - types: `AgentDeviceClient`, `CaptureScreenshotResult`, `CaptureSnapshotResult`, `DeviceBootOptions`, `InProcessAgentDevice`, `LeaseAllocateOptions`, `LeaseScopedOptions`, `PressOptions`, `SnapshotNode`, `StartInProcessAgentDeviceOptions`
 
 ## Basic usage
 
@@ -99,13 +99,28 @@ Each request finds its own density, and nothing carries over to the next request
 
 So a `fold`, a reboot, another emulator on the same serial, or a `wm density` change takes effect on the next request. A `coordinateDensity` you pass is used only when the device answers no read, and it stays as you sent it, so take it from a recent label. A daemon that supports dp advertises the `android-dp-coordinates` capability. The client refuses a dp request to a daemon that does not advertise it with `dp_coordinates_unsupported`, before anything is sent.
 
+## Run in process
+
+`startInProcessAgentDevice({ stateDir })` runs commands in the calling Node.js process. It starts no agent-device daemon, opens no command server, and publishes no connection credentials. Platform tools such as ADB and the XCTest runner still run when a command needs them.
+
+```ts file="<root>/../examples/sdk/host-runtime.ts"
+```
+
+Start one host per test worker. Give each host a private state directory for its sessions, diagnostics, and artifacts. The path is required and resolves against the host's working directory. Startup refuses a directory with an active lock or an existing `daemon.json` record. A worker in another process needs its own host and directory.
+
+Call `host.createClient({ session })` for each named session. Clients share the host's session table and device claims. Use `client.sessions.close()` to end one session while the host stays open. Pass an `AbortSignal` to cancel an individual call. The host always dispatches locally, even when the environment names a remote daemon.
+
+The host captures the current environment and working directory at startup. To supply your own, pass `host: { env, cwd }` in the startup options. To load plugins, pass imported plugin objects in `plugins`. The runtime registers these after the built-ins and skips the managed plugin store.
+
+Always await `host.close()` in a `finally` block. It stops accepting commands, requests cancellation of outstanding work, and tears down sessions and platform resources. Repeated calls share the same shutdown promise. If requests were abandoned or platform cleanup is pending or failed, the state lock remains held until the process exits. Keep the directory for diagnosis.
+
 ## Daemon lifecycle
 
-Client calls attach to the local daemon for their state directory without starting, replacing or stopping it, including after a timeout. This includes `client.replay.run()` and `client.replay.test()`. Only CLI/MCP one-shot replay/test operations start and clean up a private daemon. A missing daemon reports `daemon-not-running`; an incompatible daemon reports `daemon-incompatible`.
+Clients from `createAgentDeviceClient()` attach to the local daemon for their state directory without starting, replacing or stopping it, including after a timeout. This includes `client.replay.run()` and `client.replay.test()`. Only CLI/MCP one-shot replay/test operations start and clean up a private daemon. A missing daemon reports `daemon-not-running`; an incompatible daemon reports `daemon-incompatible`.
 
 To migrate from `daemonLifecycle: 'managed'`, remove that option and call `ensureDaemon({ stateDir })` with the same `stateDir` as the client before creating it, including clients used only for replay/test. The in-process `startAgentDevice()` SDK export was removed in 0.22. CLI and MCP commands continue to ensure the local daemon when needed.
 
-The public SDK starts detached daemons. Embedded runtimes are created through an internal entry. `agent-device daemon stop --state-dir <path>` refuses a live embedded runtime with `daemon-owner-embedded`. If the recorded host lifetime has provably exited, it retires the abandoned registration. A record with live unrecognized ownership is also refused, with `daemon-owner-unrecognized`.
+An internal host can also publish a daemon from inside its own process. `agent-device daemon stop --state-dir <path>` refuses a live embedded runtime with `daemon-owner-embedded`. If the recorded host lifetime has provably exited, it retires the abandoned registration. A record with live unrecognized ownership is also refused, with `daemon-owner-unrecognized`.
 
 ```ts
 import { createAgentDeviceClient, ensureDaemon } from 'agent-device';
@@ -209,20 +224,20 @@ without request or response bodies.
 
 ## Command methods
 
-Use `client.command.<method>()` for command-level device actions. These calls go through the same daemon transport as the higher-level client methods, so they carry session metadata and tenant/run/lease fields, return normalized daemon errors, and handle remote artifacts.
+Use `client.command.<method>()` for command-level device actions. These calls use the same transport as the higher-level client methods, so they carry session metadata and tenant/run/lease fields, return normalized daemon errors, and handle remote artifacts.
 
 Results are daemon-shaped objects with typed known fields and follow the CLI's command semantics.
 
 A failed interaction rejects with the same error the CLI prints. Read `error.details.dispatched` before you retry; [Retry after a failed command](/docs/commands#retry-after-a-failed-command) explains the values.
 
-Every client call that dispatches to the daemon accepts `signal?: AbortSignal` to cancel that one call:
+Pass `signal?: AbortSignal` to cancel one command on either transport.
 
 ```ts
 const controller = new AbortController();
 await client.interactions.press({ ref: '@e12', signal: controller.signal });
 ```
 
-With the built-in transport, a signal that is already aborted rejects the call without sending anything (`error.details.dispatched: 'no'`). Aborting while the request is in flight closes that request's connection, the daemon marks the request canceled, and the promise rejects with the typed canceled-request error (`error.details.reason: 'request_canceled'`, `error.details.dispatched: 'unknown'`). A custom transport receives the signal on its context and may cancel differently. The daemon and the session stay alive for other requests. On iOS, a command that already reached the device keeps running there, so the daemon holds the session while the device reports it running. Your promise still rejects at once. The hold ends when the device reports the command finished, when the command's own timeout runs out, or when the device cannot confirm the command (it never received it, or the status check fails). Only in the first case is the canceled work known to be over before the session's next request starts. An abort is not a timeout: it never triggers the runner cleanup or daemon reset that a timeout does. Cancellation covers only the daemon request, so a response-artifact download already underway is not stopped.
+With the daemon transport, a signal that is already aborted rejects the call without sending anything (`error.details.dispatched: 'no'`). Aborting while the request is in flight closes that request's connection, the daemon marks the request canceled, and the promise rejects with the typed canceled-request error (`error.details.reason: 'request_canceled'`, `error.details.dispatched: 'unknown'`). A custom transport receives the signal on its context and may cancel differently. The daemon and the session stay alive for other requests. On iOS, a command that already reached the device keeps running there, so the daemon holds the session while the device reports it running. Your promise still rejects at once. The hold ends when the device reports the command finished, when the command's own timeout runs out, or when the device cannot confirm the command (it never received it, or the status check fails). Only in the first case is the canceled work known to be over before the session's next request starts. An abort is not a timeout: it never triggers the runner cleanup or daemon reset that a timeout does. Cancellation covers only the daemon request, so a response-artifact download already underway is not stopped.
 
 ```ts
 await client.command.wait({

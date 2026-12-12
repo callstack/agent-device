@@ -29,10 +29,10 @@ list the public imports for 0.22. The methods on `AgentDeviceClient` remain avai
 
 | Previous import | What to use in 0.22 |
 | --- | --- |
-| `startAgentDevice` from `agent-device` | Start a detached daemon with `ensureDaemon({ stateDir })`, then create a client for that same state directory. See [Daemon lifecycle](/docs/client-api#daemon-lifecycle). |
+| `startAgentDevice` from `agent-device` | Use [`startInProcessAgentDevice({ stateDir })`](/docs/client-api#run-in-process) for one process. To share a daemon across processes, call [`ensureDaemon({ stateDir })`](/docs/client-api#daemon-lifecycle). |
 | `addPluginArtifact` from `agent-device/plugins` | Run [`agent-device plugins add ./plugin.tgz`](/docs/plugins#install-a-local-plugin-artifact) on the host that needs the plugin. |
 | `agent-device/ai-sdk` | Connect through the [MCP server](/docs/agent-setup#mcp-server) or build tools with the [Node.js API](/docs/client-api). |
-| `agent-device/batch` | Send a batch to the daemon with [`client.batch.run({ steps })`](/docs/client-api#command-methods) or the [CLI](/docs/batching). For custom in-process dispatch, keep orchestration in your integration. |
+| `agent-device/batch` | Run a batch with [`client.batch.run({ steps })`](/docs/client-api#command-methods) or the [CLI](/docs/batching). For custom in-process dispatch, keep orchestration in your integration. |
 | `agent-device/finders` | Query the active session with `client.interactions.find()`. For a detached snapshot, use `parseSelectorChain()` and `listSelectorChainMatches()` from `agent-device/selectors`. |
 | `agent-device/metro` | Use `client.metro.prepare()` and `client.metro.reload()` for session Metro operations. |
 | `agent-device/remote-config` | Configure the remote daemon URL and transport in your integration. See [Remote proxy](/docs/remote-proxy). |
@@ -56,6 +56,6 @@ For example, `Parameters<AgentDeviceClient['batch']['run']>[0]` gives the batch 
 | `AgentDeviceClientConfig` or `EnsureDaemonOptions` from `agent-device` | Derive the options with `NonNullable<Parameters<typeof createAgentDeviceClient>[0]>` or `NonNullable<Parameters<typeof ensureDaemon>[0]>`. |
 | `AgentDeviceDevice` from `agent-device` | Derive the result item with `Awaited<ReturnType<AgentDeviceClient['devices']['list']>>[number]`. |
 | `AppErrorCode` from `agent-device` | Derive the code type with `ConstructorParameters<typeof AppError>[0]`. |
-| `DaemonBinding`, `AgentDeviceHost`, or `StartAgentDeviceOptions` from `agent-device` | Use the detached lifecycle above. The SDK no longer exposes embedded-host creation or its binding types. |
+| `DaemonBinding`, `AgentDeviceHost`, or `StartAgentDeviceOptions` from `agent-device` | Use `InProcessAgentDevice` and `StartInProcessAgentDeviceOptions` for local ownership. An in-process host has no attach configuration. |
 | `SelectorChain` from `agent-device/selectors` | Use `ReturnType<typeof parseSelectorChain>`. |
 | Other removed types from `agent-device/contracts`, `agent-device/selectors`, or `agent-device/plugins` | Use types inferred from retained APIs where applicable. The [API reference](#api-reference) lists the supported plugin types. Internal wire and selector-diagnostic types have no direct replacement. |

@@ -6,7 +6,7 @@ import {
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { DaemonServerMode } from '@agent-device/kernel/contracts';
 import type { EnvMap } from '@agent-device/kernel/source-value';
-import { createDaemonHttpServer } from './http-server.ts';
+import type { createDaemonHttpServer } from './http-server.ts';
 import { closeDaemonServers, type StartupRollback } from './server-shutdown.ts';
 import {
   createSocketServer,
@@ -31,6 +31,7 @@ export async function openDaemonServers(
     socketPort = await listenNetServer(server);
   }
   if (mode !== 'socket') {
+    const { createDaemonHttpServer } = await import('./http-server.ts');
     const server = await createDaemonHttpServer(httpOptions);
     servers.push(server);
     httpPort = await listenHttpServer(server);

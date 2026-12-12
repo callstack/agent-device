@@ -5,7 +5,12 @@ import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolu
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { AgentDeviceClientConfig } from '@agent-device/contracts/client';
 import type { PluginCandidate } from '@agent-device/plugins/registry';
-import type { AgentDeviceHost, StartAgentDeviceOptions } from './sdk/host-types.ts';
+import type { ComposeDaemonRuntimeDeps } from '@agent-device/daemon';
+import type {
+  AgentDeviceHost,
+  InProcessAgentDevice,
+  StartAgentDeviceOptions,
+} from './sdk/host-types.ts';
 
 // Why an embedded host refuses to hand out a client that pins its runtime.
 const HOST_INSTANCE_REASONS = {
@@ -13,51 +18,86 @@ const HOST_INSTANCE_REASONS = {
   instanceUnreadable: { reason: 'host_instance_unreadable' },
 } as const satisfies ReasonTable<'host runtime'>;
 
-/** Starts an embedded runtime and returns its pinned client and close handle. */
-export async function startAgentDevice(options: StartAgentDeviceOptions): Promise<AgentDeviceHost> {
-  const sourceHost = options.host ?? captureHostEnvironment(process);
-  const host = { env: { ...sourceHost.env }, cwd: sourceHost.cwd };
-  if (typeof options.stateDir !== 'string' || options.stateDir.trim().length === 0) {
-    throw new AppError('INVALID_ARGS', 'startAgentDevice requires a stateDir.', {
-      hint: 'Pass an explicit stateDir to startAgentDevice({ stateDir }).',
+/** The public SDK selects direct dispatch. The internal socket host returns a pinned connection. */
+export function startAgentDevice(
+  options: StartAgentDeviceOptions,
+  transport: 'in-process',
+): Promise<InProcessAgentDevice>;
+export function startAgentDevice(options: StartAgentDeviceOptions): Promise<AgentDeviceHost>;
+export async function startAgentDevice(
+  options: StartAgentDeviceOptions,
+  transport: 'socket' | 'in-process' = 'socket',
+): Promise<AgentDeviceHost | InProcessAgentDevice> {
+  const setup = prepareHost(options, transport);
+  return transport === 'in-process' ? startInProcessHost(setup) : startSocketHost(setup);
+}
+
+function prepareHost(options: StartAgentDeviceOptions, transport: 'socket' | 'in-process') {
+  if (typeof options?.stateDir !== 'string' || options.stateDir.trim().length === 0) {
+    const entry = transport === 'in-process' ? 'startInProcessAgentDevice' : 'startAgentDevice';
+    throw new AppError('INVALID_ARGS', `${entry} requires a stateDir.`, {
+      hint: `Pass an explicit stateDir to ${entry}({ stateDir }).`,
     });
   }
+  const sourceHost = options.host ?? captureHostEnvironment(process);
+  const host = { env: { ...sourceHost.env }, cwd: sourceHost.cwd };
   const candidates: PluginCandidate[] = (options.plugins ?? []).map((plugin) => ({
     source: 'embedder',
     load: () => plugin,
   }));
+  const stateDir = resolveDaemonPaths(options.stateDir, host).baseDir;
   const runtimeHost: HostEnvironment = {
-    env: {
-      ...host.env,
-      AGENT_DEVICE_STATE_DIR: options.stateDir,
-      AGENT_DEVICE_DAEMON_SERVER_MODE: 'socket',
-    },
+    env: { ...host.env, AGENT_DEVICE_STATE_DIR: stateDir },
     cwd: host.cwd,
   };
-  const stateDir = resolveDaemonPaths(options.stateDir, {
-    env: runtimeHost.env,
-    cwd: runtimeHost.cwd,
-  }).baseDir;
-  const [{ startDaemonRuntime }, { composeDaemonRuntimeDeps }, { resolveLocalDaemonCodeIdentity }] =
-    await Promise.all([
-      import('@agent-device/daemon'),
-      import('./daemon-composition.ts'),
-      import('@agent-device/daemon-client'),
-    ]);
+  const clientDeps: NonNullable<Parameters<typeof createAgentDeviceClient>[1]> = { host };
+  const composeDeps: ComposeDaemonRuntimeDeps = async (input) => {
+    const { composeDaemonRuntimeDeps } = await import('./daemon-composition.ts');
+    const deps = await composeDaemonRuntimeDeps(input, candidates);
+    clientDeps.resolveReplayBackend = deps.resolveReplayBackend;
+    return deps;
+  };
+  return { host, runtimeHost, stateDir, clientDeps, composeDeps };
+}
+
+async function startInProcessHost(
+  setup: ReturnType<typeof prepareHost>,
+): Promise<InProcessAgentDevice> {
+  const { host, runtimeHost, stateDir, clientDeps, composeDeps } = setup;
+  const { startInProcessRuntime } = await import('@agent-device/daemon');
+  const runtime = await startInProcessRuntime({
+    host: runtimeHost,
+    stderr: { write: () => {} },
+    composeDeps,
+  });
+  return Object.freeze<InProcessAgentDevice>({
+    createClient: (config = {}) =>
+      createAgentDeviceClient(
+        { cwd: host.cwd, ...config, stateDir, daemonBaseUrl: '' },
+        { ...clientDeps, transport: runtime.transport },
+      ),
+    close: () => runtime.close(),
+  });
+}
+
+async function startSocketHost(setup: ReturnType<typeof prepareHost>): Promise<AgentDeviceHost> {
+  const { host, runtimeHost, stateDir, clientDeps, composeDeps } = setup;
+  const [{ startDaemonRuntime }, { resolveLocalDaemonCodeIdentity }] = await Promise.all([
+    import('@agent-device/daemon'),
+    import('@agent-device/daemon-client'),
+  ]);
   const codeIdentity = await resolveLocalDaemonCodeIdentity();
   const output = { write: () => {} };
-  const clientDeps: NonNullable<Parameters<typeof createAgentDeviceClient>[1]> = { host };
   const runtime = await startDaemonRuntime({
-    host: runtimeHost,
+    host: {
+      ...runtimeHost,
+      env: { ...runtimeHost.env, AGENT_DEVICE_DAEMON_SERVER_MODE: 'socket' },
+    },
     stdout: output,
     stderr: output,
     ownership: 'embedded',
     codeIdentity,
-    composeDeps: async (input) => {
-      const deps = await composeDaemonRuntimeDeps(input, candidates);
-      clientDeps.resolveReplayBackend = deps.resolveReplayBackend;
-      return deps;
-    },
+    composeDeps,
   });
   try {
     const identity = runtime.identity;

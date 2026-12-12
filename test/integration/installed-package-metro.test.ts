@@ -108,14 +108,23 @@ async function typeCheckInstalledPluginContract(consumerRoot: string): Promise<v
   const source = path.join(consumerRoot, 'plugin-contract-smoke.ts');
   fs.writeFileSync(
     source,
-    `import { createAgentDeviceClient, ensureDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError } from 'agent-device';
-import type { AgentDeviceClient, CaptureScreenshotResult, CaptureSnapshotResult, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode } from 'agent-device';
+    `import { createAgentDeviceClient, ensureDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError, startInProcessAgentDevice } from 'agent-device';
+import type { AgentDeviceClient, CaptureScreenshotResult, CaptureSnapshotResult, DeviceBootOptions, InProcessAgentDevice, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, StartInProcessAgentDeviceOptions } from 'agent-device';
 import { defaultHintForCode } from 'agent-device/contracts';
 import { parseSelectorChain, listSelectorChainMatches } from 'agent-device/selectors';
 import type { AgentDevicePlugin, AttachmentInput, HostedAttachmentSupport, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand } from 'agent-device/plugins';
 import maestro from '@agent-device/maestro/agent-device';
 import replay from '@agent-device/replay/agent-device';
 const plugins: AgentDevicePlugin[] = [maestro(), replay()];
+const options: StartInProcessAgentDeviceOptions = { stateDir: './local', plugins };
+const host: InProcessAgentDevice = await startInProcessAgentDevice(options);
+const local: AgentDeviceClient = host.createClient({ session: 'worker' });
+// @ts-expect-error The host owns the state directory.
+host.createClient({ stateDir: './other' });
+// @ts-expect-error A local client cannot be redirected to a remote daemon.
+host.createClient({ daemonBaseUrl: 'https://example.invalid' });
+await local.sessions.list();
+await host.close();
 void [plugins, createAgentDeviceClient, ensureDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError, defaultHintForCode, parseSelectorChain, listSelectorChainMatches];
 type PublicTypes = [AgentDeviceClient, AttachmentInput, HostedAttachmentSupport, CaptureScreenshotResult, CaptureSnapshotResult, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand];
 export type { PublicTypes };
@@ -385,8 +394,14 @@ test('installed package exposes Node APIs and packaged companion tunnel entrypoi
         try { await import('agent-device/' + entry); return false; }
         catch (error) { return error.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED'; }
       }));
-      const { formatPinnedRef } = await import('agent-device');
-      console.log(JSON.stringify({ exports, denied, pinnedRef: formatPinnedRef('@e4', 7) }));
+      const { formatPinnedRef, startInProcessAgentDevice } = await import('agent-device');
+      const { default: replay } = await import('@agent-device/replay/agent-device');
+      const { Server } = await import('node:net');
+      Server.prototype.listen = () => { throw new Error('unexpected server'); };
+      const host = await startInProcessAgentDevice({ stateDir: './local', plugins: [replay()] });
+      const sessions = await host.createClient({ session: 'worker' }).sessions.list();
+      const report = await host.close();
+      console.log(JSON.stringify({ exports, denied, pinnedRef: formatPinnedRef('@e4', 7), sessions, report }));
     `,
     );
     assert.deepEqual(imports.exports, [
@@ -397,6 +412,7 @@ test('installed package exposes Node APIs and packaged companion tunnel entrypoi
         'formatPinnedRef',
         'isAgentDeviceError',
         'normalizeAgentDeviceError',
+        'startInProcessAgentDevice',
       ],
       ['defaultHintForCode'],
       ['listSelectorChainMatches', 'parseSelectorChain'],
@@ -404,6 +420,8 @@ test('installed package exposes Node APIs and packaged companion tunnel entrypoi
     ]);
     assert.ok(imports.denied.every(Boolean));
     assert.equal(imports.pinnedRef, '@e4-s7');
+    assert.deepEqual(imports.sessions, []);
+    assert.equal(imports.report.platformOwners, 'closed');
     const cliStdout = await execFileText(
       process.execPath,
       [

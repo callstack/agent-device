@@ -25,3 +25,13 @@ export type AgentDeviceHost = Readonly<{
    */
   close: () => Promise<ShutdownReport>;
 }>;
+
+/** A local runtime owned by the calling process. Clients share sessions and device ownership. */
+export type InProcessAgentDevice = Readonly<{
+  /** Bind a client to this runtime. No connection settings or credentials are needed. */
+  createClient(
+    config?: Omit<AgentDeviceClientConfig, 'stateDir' | `daemon${string}`>,
+  ): AgentDeviceClient;
+  /** Stop accepting work, cancel outstanding requests and release resources. Repeated calls share one close. */
+  close(): Promise<ShutdownReport>;
+}>;

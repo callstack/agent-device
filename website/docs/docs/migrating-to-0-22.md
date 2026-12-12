@@ -120,7 +120,7 @@ If your network already encrypts the route, such as a WireGuard or Tailscale add
 
 Affects: Node.js code that relied on the client starting, replacing, or retiring the daemon, including `client.replay.run()` and `client.replay.test()`.
 
-A client now attaches to the daemon for its state directory and never starts or stops one. Remove `daemonLifecycle`, and call `ensureDaemon()` with the same `stateDir` before you create the client:
+A client from `createAgentDeviceClient()` now attaches to the daemon for its state directory and never starts or stops one. Remove `daemonLifecycle`, and call `ensureDaemon()` with the same `stateDir` before you create the client:
 
 ```ts
 // 0.21
@@ -133,7 +133,7 @@ await ensureDaemon({ stateDir });
 const client = createAgentDeviceClient({ stateDir });
 ```
 
-Without a daemon, calls fail with `daemon-not-running`. `startAgentDevice()` and its `AgentDeviceHost`, `StartAgentDeviceOptions`, and `DaemonBinding` types are no longer exported. Code that ran the daemon inside its own process starts a detached daemon with `ensureDaemon()` instead. The CLI and MCP server still start their daemon when needed. See [Daemon lifecycle](/docs/client-api#daemon-lifecycle).
+Without a daemon, calls on that client fail with `daemon-not-running`. `startAgentDevice()` and its `AgentDeviceHost`, `StartAgentDeviceOptions`, and `DaemonBinding` types are no longer exported. To run commands within one process, start [an in-process host](/docs/client-api#run-in-process) with `startInProcessAgentDevice({ stateDir })`, use `host.createClient()`, and await `host.close()` when done. The CLI and MCP server still start their daemon when needed. See [Daemon lifecycle](/docs/client-api#daemon-lifecycle).
 
 ## Removed SDK entry points and exports
 

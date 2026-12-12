@@ -101,7 +101,8 @@ import {
   daemonRuntimeDepsFixture,
 } from '../../__tests__/support/daemon-runtime-deps-fixture.ts';
 import { lifecycleDeviceRuntimeGateway } from '../../__tests__/support/test-device-runtime-gateway.ts';
-import { startDaemonRuntime } from './daemon-runtime.ts';
+import { getRequestReadOnlyDeadlineMs, getRequestSignal } from '@agent-device/host-kit/request';
+import { startDaemonRuntime, startInProcessRuntime } from './daemon-runtime.ts';
 import { makeIosSession } from '../../__tests__/support/session-factories.ts';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
 
@@ -113,6 +114,61 @@ afterEach(() => {
   shutdownProbe.finalize.mockReset();
   leaseProbe.registries.length = 0;
   leaseProbe.released.length = 0;
+});
+
+test('in-process cancellation and shutdown only drain work in the owning runtime', async () => {
+  const start = () =>
+    startInProcessRuntime({
+      host: createTestHostEnvironment({
+        env: { ...process.env, AGENT_DEVICE_STATE_DIR: mkdtempForTestSync('agent-device-direct-') },
+      }),
+      composeDeps: daemonRuntimeDepsFixture(),
+    });
+  const first = await start();
+  const second = await start();
+  const release = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  const signals: AbortSignal[] = [];
+  const deadlines: (number | undefined)[] = [];
+  shutdownProbe.dispatch = async (req) => {
+    const id = req.meta?.requestId;
+    signals.push(getRequestSignal(id)!);
+    deadlines.push(getRequestReadOnlyDeadlineMs(id));
+    if (signals.length === 2) entered.resolve();
+    await release.promise;
+    getRequestSignal(id)?.throwIfAborted();
+    return { ok: true };
+  };
+  const request = { command: 'snapshot', positionals: [], meta: { requestId: 'shared-id' } };
+  const abort = new AbortController();
+  try {
+    const a = first.transport(request, { signal: abort.signal });
+    const b = second.transport(request);
+    await entered.promise;
+    expect(deadlines).toEqual([expect.any(Number), expect.any(Number)]);
+    expect(getRequestSignal('shared-id')).toBeUndefined();
+    expect(await first.transport(request)).toMatchObject({
+      ok: false,
+      error: { details: { reason: 'duplicate_request_id' } },
+    });
+    abort.abort();
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+    const closing = second.close();
+    expect(signals[1]?.aborted).toBe(true);
+    release.resolve();
+    for (const result of await Promise.all([a, b])) {
+      expect(result).toMatchObject({
+        ok: false,
+        error: { details: { reason: 'request_canceled' } },
+      });
+    }
+    expect((await closing).requests).toEqual({ drained: 1, abandoned: 0 });
+    expect(await first.transport(request)).toEqual({ ok: true });
+  } finally {
+    release.resolve();
+    await Promise.all([first.close(), second.close()]);
+  }
 });
 
 test('daemon shutdown detaches before session teardown and force-finalizes only after gateway resources', async () => {

@@ -12,6 +12,7 @@ import { storePluginCandidates } from '@agent-device/plugins/store';
 import { createRuntimeStateHandle } from '@agent-device/host-kit/runtime-slots';
 import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
 import { startAgentDevice } from './host.ts';
+import { startInProcessAgentDevice } from './sdk/index.ts';
 
 async function trackSourceRegistries() {
   const pluginRegistry = await import('@agent-device/plugins/registry');
@@ -230,6 +231,23 @@ test.each(['replay', 'test', 'batch-test'] as const)(
     }
   },
 );
+
+test('in-process clients share the host replay backend until the owner closes it', async () => {
+  const f = fixture();
+  const { plugin, calls } = trackedPlugin();
+  const host = await startInProcessAgentDevice({ ...f, plugins: [plugin, nativePlugin()] });
+  const input = { path: f.entry, platform: 'ios' as const, backend: 'maestro' };
+  try {
+    for (const session of ['one', 'two']) {
+      const client = host.createClient({ session });
+      await expect(client.replay.run(input)).resolves.toMatchObject({ replayed: 1 });
+    }
+    expect(calls).toEqual({ setup: 1, create: 1, collect: 2, run: 2, dispose: 0 });
+  } finally {
+    await host.close();
+  }
+  expect(calls.dispose).toBe(1);
+});
 
 test('isolated embedded clients ignore a conflicting store and never borrow another runtime backend', async () => {
   const f = fixture();

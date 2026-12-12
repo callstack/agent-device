@@ -3,9 +3,16 @@ import {
   type DaemonCodeIdentity,
 } from '@agent-device/host-kit/code-identity';
 import { findProjectRoot } from '@agent-device/host-kit/version';
-import type { EnvMap } from '@agent-device/kernel/source-value';
-import { asAppError } from '@agent-device/kernel/errors';
+import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
+import { AppError, asAppError } from '@agent-device/kernel/errors';
 import { describeMacOsAppBackend, type MacOsAppBackend } from '@agent-device/contracts/session';
+import { DAEMON_LIFECYCLE_REASONS } from '@agent-device/daemon-contracts/daemon-resolution';
+import { withCommandHost } from '@agent-device/host-kit/command';
+import {
+  createRuntimeStateHandle,
+  type RuntimeStateHandle,
+} from '@agent-device/host-kit/runtime-slots';
+import { createStartupRollback, type StartupRollback } from './server-shutdown.ts';
 
 export { readVersion } from '@agent-device/host-kit/version';
 
@@ -42,4 +49,45 @@ export function publishedMacOsAppBackend(
 export function daemonStartupExitCode(error: unknown): number {
   const exitCode = asAppError(error).details?.exitCode;
   return typeof exitCode === 'number' ? exitCode : 1;
+}
+
+export type RuntimeStartup = {
+  rollback: StartupRollback;
+  runtimeState: RuntimeStateHandle;
+  startupRecovered: Promise<void>;
+};
+
+/** Keep startup, its asynchronous resources and rollback inside one runtime's host and state. */
+export async function withRuntimeStartup<T>(
+  host: HostEnvironment,
+  start: (startup: RuntimeStartup) => Promise<T>,
+): Promise<T> {
+  const runtimeState = createRuntimeStateHandle();
+  return await runtimeState.run(
+    async () =>
+      await withCommandHost({ host, requestEnv: undefined }, async () => {
+        const rollback = createStartupRollback();
+        rollback.onRollback(() => runtimeState.dispose());
+        const recovery = Promise.withResolvers<void>();
+        void recovery.promise.catch(() => {});
+
+        try {
+          const runtime = await start({
+            rollback,
+            runtimeState,
+            startupRecovered: recovery.promise,
+          });
+          recovery.resolve();
+          return runtime;
+        } catch (error) {
+          recovery.reject(
+            new AppError('COMMAND_FAILED', 'Daemon startup failed.', {
+              reason: DAEMON_LIFECYCLE_REASONS.startupFailed.reason,
+            }),
+          );
+          await rollback.run();
+          throw error;
+        }
+      }),
+  );
 }

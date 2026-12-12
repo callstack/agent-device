@@ -1,3 +1,6 @@
+import type { AgentDeviceDaemonTransport } from '@agent-device/contracts/client';
+import type { RequestProgressSink } from '@agent-device/contracts/progress';
+import type { RuntimeStateHandle } from '@agent-device/host-kit/runtime-slots';
 import { readDevicePin } from '@agent-device/contracts/device';
 import { isRecord } from '@agent-device/kernel/record';
 import { readOptionalStringArrayField, type DaemonResponse } from '@agent-device/kernel/contracts';
@@ -39,6 +42,59 @@ import {
 export type DaemonServer = (net.Server | HttpServer) & {
   destroyConnections?: () => void;
 };
+
+type LocalRequestSource =
+  | { kind: 'socket'; activeRequestIds: Set<string>; progress?: RequestProgressSink }
+  | { kind: 'in-process'; signal?: AbortSignal };
+
+async function dispatchLocalRequest(
+  req: DaemonRequest,
+  handleRequest: DaemonInvokeFn,
+  source: LocalRequestSource,
+): Promise<DaemonResponse> {
+  const requestId = resolveRequestTrackingId(req.meta?.requestId, source.kind);
+  req.meta = { ...req.meta, requestId };
+  const registration = registerRequestAbort(requestId, undefined, {
+    resultDeadlineMs: resolveDaemonRequestResultDeadlineMs(req),
+    readOnly: isReadOnlyRequest(req),
+  });
+  const signal = source.kind === 'in-process' ? source.signal : undefined;
+  // An AbortSignal fires in the caller's context. The request registry belongs to the host.
+  const cancel = signal && AsyncResource.bind(() => markRequestCanceled(requestId));
+  try {
+    if (source.kind === 'socket') source.activeRequestIds.add(requestId);
+    if (signal && cancel) signal.addEventListener('abort', cancel, { once: true });
+    if (signal?.aborted || isRequestCanceled(requestId)) throw createRequestCanceledError();
+    return await withRequestProgressSink(
+      source.kind === 'socket' ? source.progress : undefined,
+      () => handleRequest(req),
+    );
+  } finally {
+    if (signal && cancel) signal.removeEventListener('abort', cancel);
+    if (source.kind === 'socket') source.activeRequestIds.delete(requestId);
+    clearRequestAbortRegistration(registration);
+  }
+}
+
+export function createInProcessTransport(
+  runtime: Pick<RuntimeStateHandle, 'run'> & { token: string },
+  handleRequest: DaemonInvokeFn,
+): AgentDeviceDaemonTransport {
+  return (request, context) =>
+    runtime.run(async () => {
+      try {
+        // The client and the session store must never share mutable request or response objects.
+        const req = readLocalRequest({ ...structuredClone(request), token: runtime.token });
+        const response = await dispatchLocalRequest(req, handleRequest, {
+          kind: 'in-process',
+          signal: context?.signal,
+        });
+        return structuredClone(response);
+      } catch (error) {
+        return { ok: false, error: normalizeError(error) };
+      }
+    });
+}
 
 export function createSocketServer(handleRequest: DaemonInvokeFn): DaemonServer {
   const sockets = new Set<net.Socket>();
@@ -84,43 +140,23 @@ export function createSocketServer(handleRequest: DaemonInvokeFn): DaemonServer 
     const answerSocketRequest = async (line: string): Promise<void> => {
       let response: DaemonResponse;
       inFlightRequests += 1;
-      let requestIdForCleanup: string | undefined;
-      let requestAbortRegistration: ReturnType<typeof registerRequestAbort>;
       let streamProgress = false;
       try {
-        const req = parseSocketDaemonRequest(line);
+        const req = readLocalRequest(JSON.parse(line));
         streamProgress = shouldStreamRequestProgress(req);
-        requestIdForCleanup = resolveRequestTrackingId(req.meta?.requestId, 'socket');
-        req.meta = {
-          ...req.meta,
-          requestId: requestIdForCleanup,
-        };
-        requestAbortRegistration = registerRequestAbort(requestIdForCleanup, undefined, {
-          resultDeadlineMs: resolveDaemonRequestResultDeadlineMs(req),
-          readOnly: isReadOnlyRequest(req),
-        });
-        activeRequestIds.add(requestIdForCleanup);
-        if (isRequestCanceled(requestIdForCleanup)) {
-          throw createRequestCanceledError();
-        }
-        response = await withRequestProgressSink(
-          streamProgress
+        response = await dispatchLocalRequest(req, handleRequest, {
+          kind: 'socket',
+          activeRequestIds,
+          progress: streamProgress
             ? (event) => {
-                if (!socket.destroyed) {
-                  socket.write(serializeDaemonProgressEnvelope(event));
-                }
+                if (!socket.destroyed) socket.write(serializeDaemonProgressEnvelope(event));
               }
             : undefined,
-          async () => await handleRequest(req),
-        );
+        });
       } catch (error) {
         response = { ok: false, error: normalizeError(error) };
       } finally {
         inFlightRequests -= 1;
-        if (requestAbortRegistration) {
-          activeRequestIds.delete(requestAbortRegistration.requestId);
-        }
-        clearRequestAbortRegistration(requestAbortRegistration);
       }
       if (!socket.destroyed) {
         socket.write(
@@ -198,15 +234,11 @@ function refuseOversizedSocketRequest(socket: net.Socket): void {
   socket.end(`${JSON.stringify(response)}\n`);
 }
 
-function parseSocketDaemonRequest(line: string): DaemonRequest {
-  const parsed = JSON.parse(line) as unknown;
+function readLocalRequest(parsed: unknown): DaemonRequest {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return parsed as DaemonRequest;
   }
-  // `internal` carries daemon-issued capabilities and provenance. The socket is
-  // a public transport like HTTP, so a token-bearing client must not be able to
-  // forge those semantics even though the legacy socket request otherwise
-  // preserves its existing raw wire shape.
+  // Only the runtime can issue internal capabilities and provenance.
   const { internal: _internal, ...request } = parsed as Record<string, unknown>;
   // Handlers join positionals into text, so a null or non-string element would reach them as
   // "" or "null". Refuse it here, with the same element check HTTP applies.

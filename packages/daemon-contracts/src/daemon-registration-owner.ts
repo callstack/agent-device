@@ -172,7 +172,11 @@ export async function tryAcquireDaemonRegistration(
           acquisition.assertHeld();
           removal = close?.retainRegistration
             ? { state: 'retained' }
-            : removeRegistrationUnderLock(boundPaths.infoPath, identity, acquisition);
+            : removeRegistrationUnderLock(
+                boundPaths.infoPath,
+                published ? identity : null,
+                acquisition,
+              );
         } catch (error) {
           await writeShutdownReport(outcome);
           if (published?.ownership === 'embedded') throw error;

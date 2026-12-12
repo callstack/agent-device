@@ -4,7 +4,13 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
 import { test } from 'vitest';
-import { createSocketServer, listenHttpServer, listenNetServer } from './transport.ts';
+import {
+  createInProcessTransport,
+  createSocketServer,
+  listenHttpServer,
+  listenNetServer,
+} from './transport.ts';
+import { createRuntimeStateHandle } from '@agent-device/host-kit/runtime-slots';
 import { daemonStartupExitCode } from './server-lifecycle.ts';
 import { DAEMON_REQUEST_MAX_BYTES } from '@agent-device/contracts/daemon-http';
 import {
@@ -16,6 +22,44 @@ import { applicationLifecycleExecutionFromRequest } from '../../sessions/applica
 import { closeLoopbackServer, skipWhenLoopbackUnavailable } from '@agent-device/test-kit';
 import { AppError } from '@agent-device/kernel/errors';
 import { DAEMON_STARTUP_EXIT_CODES } from '@agent-device/daemon-contracts/daemon-registration-owner';
+
+test('in-process dispatch isolates caller and runtime data and derives internal fields at intake', async () => {
+  const state = createRuntimeStateHandle();
+  const session = { name: 'active' };
+  const observed: DaemonRequest[] = [];
+  const send = createInProcessTransport({ run: state.run, token: 'private' }, async (req) => {
+    observed.push(req);
+    req.positionals.push('runtime');
+    return { ok: true, data: { session } };
+  });
+  const request = {
+    command: 'session_list',
+    token: 'forged',
+    internal: { observationOnly: true },
+    positionals: ['caller'],
+    meta: { requestId: 'one' },
+  };
+  try {
+    const response = await send(request);
+    assert.deepEqual(request.positionals, ['caller']);
+    assert.equal(observed[0]?.token, 'private');
+    assert.equal(observed[0]?.session, 'default');
+    assert.deepEqual(observed[0]?.internal, { sessionOmitted: true });
+    assert.ok(response.ok);
+    session.name = 'changed';
+    assert.deepEqual(response.data, { session: { name: 'active' } });
+    const canceled = await send(request, { signal: AbortSignal.abort() });
+    assert.ok(!canceled.ok);
+    assert.equal(canceled.error.details?.reason, 'request_canceled');
+    assert.equal(observed.length, 1);
+    assert.equal(
+      state.run(() => getRequestSignal('one')),
+      undefined,
+    );
+  } finally {
+    state.dispose();
+  }
+});
 
 test('Provider-backed integration daemon socket transport frames requests and normalizes malformed input', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) {

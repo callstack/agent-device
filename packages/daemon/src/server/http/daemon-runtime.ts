@@ -12,7 +12,6 @@ import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { SessionStore } from '../../core/session-store.ts';
 import {
   DAEMON_CAPABILITIES,
-  DAEMON_LIFECYCLE_REASONS,
   admitDaemonStateRoot,
   resolveDaemonPaths,
   resolveDaemonServerMode,
@@ -45,9 +44,7 @@ import {
   teardownDaemonSessions,
   type WritableOutput,
   createPluginClose,
-  createStartupRollback,
   type ShutdownReport,
-  type StartupRollback,
 } from './server-shutdown.ts';
 import type { DaemonInvokeFn } from '../../core/daemon-request.ts';
 import type { SessionRef } from '../../core/session-state.ts';
@@ -66,10 +63,6 @@ import { createPerfCaptureAdmissionLedger } from '@agent-device/capture-kit/perf
 import { createScreenRecordingAdmissionLedger } from '@agent-device/capture-kit/screen-recording-admission-ledger';
 import { withCommandHost } from '@agent-device/host-kit/command';
 import { cancelAllRequests } from '@agent-device/host-kit/request';
-import {
-  createRuntimeStateHandle,
-  type RuntimeStateHandle,
-} from '@agent-device/host-kit/runtime-slots';
 import { emitDiagnostic, type ResourceDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { DaemonCodeIdentity } from '@agent-device/host-kit/code-identity';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
@@ -85,6 +78,8 @@ import {
   publishedMacOsAppBackend,
   readVersion,
   resolveRunningDaemonCodeIdentity,
+  withRuntimeStartup,
+  type RuntimeStartup,
 } from './server-lifecycle.ts';
 import type { DaemonRegistrationOwner } from '@agent-device/daemon-contracts/daemon-registration-owner';
 import type { DaemonStartupProgress } from '@agent-device/daemon-contracts/daemon-startup-phases';
@@ -149,53 +144,28 @@ export type DaemonRuntimeController = {
   token: string;
 };
 
-/**
- * Starts one daemon runtime: the single entered runtime-state store, the command host, then the
- * composition and servers built inside both. Every read of per-runtime state (requests, close,
- * timers the startup spawns) runs within this handle, so two runtimes in one process never share
- * it and no module exposes a store of its own (#3794).
- */
 export async function startDaemonRuntime(
   options: DaemonRuntimeOptions,
 ): Promise<DaemonRuntimeController> {
-  const runtimeOptions = {
-    ...options,
-    codeIdentity: options.codeIdentity ?? (await resolveRunningDaemonCodeIdentity()),
-  };
-  const runtimeState = createRuntimeStateHandle();
-  return await runtimeState.run(
-    async () =>
-      await withCommandHost({ host: options.host, requestEnv: undefined }, async () => {
-        const rollback = createStartupRollback();
-        rollback.onRollback(() => runtimeState.dispose());
-        let recovered!: () => void;
-        let failRecovery!: (error: AppError) => void;
-        const startupRecovered = new Promise<void>((resolve, reject) => {
-          recovered = resolve;
-          failRecovery = reject;
-        });
-        void startupRecovered.catch(() => {});
-
-        try {
-          const runtime = await startDaemonRuntimeOnHost(
-            runtimeOptions,
-            rollback,
-            runtimeState,
-            startupRecovered,
-          );
-          recovered();
-          return runtime;
-        } catch (error) {
-          failRecovery(
-            new AppError('COMMAND_FAILED', 'Daemon startup failed.', {
-              reason: DAEMON_LIFECYCLE_REASONS.startupFailed.reason,
-            }),
-          );
-          await rollback.run();
-          throw error;
-        }
-      }),
+  const codeIdentity = options.codeIdentity ?? (await resolveRunningDaemonCodeIdentity());
+  const { controller } = await withRuntimeStartup(options.host, (startup) =>
+    startRuntime(options, startup, { codeIdentity }),
   );
+  return controller;
+}
+
+/** Owns the same session and resource lifecycle, without a published endpoint. */
+export async function startInProcessRuntime(
+  options: Pick<DaemonRuntimeOptions, 'host' | 'composeDeps' | 'stderr'>,
+) {
+  const { createInProcessTransport } = await import('./transport.ts');
+  const { controller, handleRequest } = await withRuntimeStartup(options.host, (startup) =>
+    startRuntime({ ...options, ownership: 'embedded' }, startup, null),
+  );
+  return {
+    transport: createInProcessTransport(controller, handleRequest),
+    close: controller.close,
+  };
 }
 
 async function resolveHostedAttachmentAdmission(attachment?: HostedAttachmentScope) {
@@ -208,17 +178,17 @@ async function resolveHostedAttachmentAdmission(attachment?: HostedAttachmentSco
   };
 }
 
-async function startDaemonRuntimeOnHost(
-  options: DaemonRuntimeOptions & {
-    codeIdentity: NonNullable<DaemonRuntimeOptions['codeIdentity']>;
-  },
-  rollback: StartupRollback,
-  runtimeState: RuntimeStateHandle,
-  startupRecovered: Promise<void>,
-): Promise<DaemonRuntimeController> {
-  const initialHost = options.host;
-  const stdout = options.stdout ?? process.stdout;
-  const stderr = options.stderr ?? process.stderr;
+async function startRuntime(
+  options: DaemonRuntimeOptions,
+  { rollback, runtimeState, startupRecovered }: RuntimeStartup,
+  listener: { codeIdentity: DaemonCodeIdentity } | null,
+): Promise<{ controller: DaemonRuntimeController; handleRequest: DaemonInvokeFn }> {
+  const {
+    host: initialHost,
+    stdout = process.stdout,
+    stderr = process.stderr,
+    ownership = 'detached',
+  } = options;
   // Function-scoped import: these helpers stay out of the daemon entry's eager closure (ADR 0019).
   const {
     armDaemonMetadataLossWatch,
@@ -237,13 +207,13 @@ async function startDaemonRuntimeOnHost(
       rollback,
       progress: options.startupProgress,
       requireProcessIdentity: options.bindAttachment !== undefined,
+      inProcess: !listener,
     });
   const attachmentRegistration = options.bindAttachment ? await acquireRegistration() : undefined;
   const attachment = await options.bindAttachment?.(baseDir);
   const host = attachment?.host ?? initialHost;
   const { env } = host;
   const { admitAttachment, admitAuxiliary } = await resolveHostedAttachmentAdmission(attachment);
-  const daemonServerMode = resolveDaemonServerMode(env.AGENT_DEVICE_DAEMON_SERVER_MODE);
   const retainArtifacts = isEnvTruthy(env.AGENT_DEVICE_RETAIN_ARTIFACTS);
   // ADR 0029: a policy that cannot be read or validated stops startup; the daemon never runs
   // with a weaker policy than its operator named. The server loads it before composing any
@@ -273,10 +243,8 @@ async function startDaemonRuntimeOnHost(
   const audioProbeAdmissionLedger = createAudioProbeAdmissionLedger();
   const perfCaptureAdmissionLedger = createPerfCaptureAdmissionLedger();
   const screenRecordingAdmissionLedger = createScreenRecordingAdmissionLedger();
-  const version = readVersion();
   const token = crypto.randomBytes(24).toString('hex');
   const daemonIdentity = readCurrentOwnerIdentity();
-  const { codeIdentity } = options;
   const requestDrainTimeoutMs =
     options.shutdownBudgets?.requestDrainMs ?? DAEMON_REQUEST_DRAIN_TIMEOUT_MS;
   // The registry is the one plugin cleanup owner: closing it shuts each runtime down, then disposes
@@ -556,7 +524,6 @@ async function startDaemonRuntimeOnHost(
   const inFlightRequests = new Set<ReturnType<DaemonInvokeFn>>();
   // Who owns this process decides what it publishes and which lifecycle request it answers. A host
   // that starts the runtime passes `embedded`; the daemon executable leaves it detached.
-  const ownership = options.ownership ?? 'detached';
   const idleReap = createDaemonIdleReap({
     sessionStore,
     getInFlightRequestCount: () => inFlightRequests.size,
@@ -606,29 +573,6 @@ async function startDaemonRuntimeOnHost(
       sessionIdleExpiry.noteSessionsChanged();
     }
   });
-
-  const publishDaemonInfo = (socketPort: number | undefined, httpPort: number | undefined) => {
-    attachment?.assertCurrent();
-    registration.publish({
-      socketPort,
-      httpPort,
-      token,
-      version,
-      codeOrigin: codeIdentity.origin,
-      codeSignature: codeIdentity.codeSignature,
-      policyDigest: daemonPolicy?.digest,
-      macOsAppBackend: publishedMacOsAppBackend(host.env, process.platform),
-      capabilities: DAEMON_CAPABILITIES,
-      plugins: deps.pluginInventory,
-      ownership,
-      hostedAttachment: attachment && {
-        session: attachment.session,
-        generation: attachment.generation,
-      },
-    });
-    if (socketPort) stdout.write(`AGENT_DEVICE_DAEMON_PORT=${socketPort}\n`);
-    if (httpPort) stdout.write(`AGENT_DEVICE_DAEMON_HTTP_PORT=${httpPort}\n`);
-  };
 
   rollback.onRollback(async () => {
     await deps.ownerLifecycle.clearDaemonLockConfiguration();
@@ -700,45 +644,71 @@ async function startDaemonRuntimeOnHost(
   const { openDaemonServers, reconcileDeviceClaimsForDaemonStartup } =
     await import('./server-startup.ts');
   options.startupProgress?.report('recovery-finished');
-  const { servers, socketPort, httpPort } = await openDaemonServers(
-    daemonServerMode,
-    {
-      handleRequest,
-      startupRecovered,
-      hostAdminEnabled: !attachment,
-      admitAuxiliary,
-      leaseLifecycleProvider: deps.leaseLifecycleProvider,
-      leaseRegistry,
-      endSessionsForLease: async (leaseId) => await endSessionsForLease(leaseId, 'LEASE_RELEASED'),
-      token,
-      retainArtifacts,
-      env,
-      cwd: host.cwd,
-      onUnownedRequestFailure: (failure) => {
-        // Log before writing to the injected stream, which can throw.
-        void emitDaemonDiagnostic(logPath, 'daemon_rpc_request_flow_failed', {
-          code: failure.code,
-          message: failure.message,
-        }).catch(() => {});
-        stderr.write(`Daemon error: ${failure.message}\n`);
+  const startListeners = async (): ReturnType<typeof openDaemonServers> => {
+    if (!listener) return { servers: [] };
+    const endpoints = await openDaemonServers(
+      resolveDaemonServerMode(env.AGENT_DEVICE_DAEMON_SERVER_MODE),
+      {
+        handleRequest,
+        startupRecovered,
+        hostAdminEnabled: !attachment,
+        admitAuxiliary,
+        leaseLifecycleProvider: deps.leaseLifecycleProvider,
+        leaseRegistry,
+        endSessionsForLease: async (leaseId) =>
+          await endSessionsForLease(leaseId, 'LEASE_RELEASED'),
+        token,
+        retainArtifacts,
+        env,
+        cwd: host.cwd,
+        onUnownedRequestFailure: (failure) => {
+          // Log before writing to the injected stream, which can throw.
+          void emitDaemonDiagnostic(logPath, 'daemon_rpc_request_flow_failed', {
+            code: failure.code,
+            message: failure.message,
+          }).catch(() => {});
+          stderr.write(`Daemon error: ${failure.message}\n`);
+        },
+        // #1801: the same record `DaemonError.logPath` names, addressed by its
+        // locator so a remote caller can fetch what it cannot read by path.
+        resolveRequestDiagnosticsPath: daemonPolicy?.requiredLeaseBackend
+          ? undefined
+          : (ref, directory) =>
+              resolveSessionRequestLogPath(
+                sessionStore.resolveSessionDir(ref.session),
+                ref.requestId,
+                directory,
+              ),
       },
-      // #1801: the same record `DaemonError.logPath` names, addressed by its
-      // locator so a remote caller can fetch what it cannot read by path.
-      resolveRequestDiagnosticsPath: daemonPolicy?.requiredLeaseBackend
-        ? undefined
-        : (ref, directory) =>
-            resolveSessionRequestLogPath(
-              sessionStore.resolveSessionDir(ref.session),
-              ref.requestId,
-              directory,
-            ),
-    },
-    rollback,
-  );
-  options.startupProgress?.report('listening');
-  publishDaemonInfo(socketPort, httpPort);
-  options.startupProgress?.report('registered');
-  options.startupProgress?.close();
+      rollback,
+    );
+    const { socketPort, httpPort } = endpoints;
+    options.startupProgress?.report('listening');
+    attachment?.assertCurrent();
+    registration.publish({
+      socketPort,
+      httpPort,
+      token,
+      version: readVersion(),
+      codeOrigin: listener.codeIdentity.origin,
+      codeSignature: listener.codeIdentity.codeSignature,
+      policyDigest: daemonPolicy?.digest,
+      macOsAppBackend: publishedMacOsAppBackend(host.env, process.platform),
+      capabilities: DAEMON_CAPABILITIES,
+      plugins: deps.pluginInventory,
+      ownership,
+      hostedAttachment: attachment && {
+        session: attachment.session,
+        generation: attachment.generation,
+      },
+    });
+    if (socketPort) stdout.write(`AGENT_DEVICE_DAEMON_PORT=${socketPort}\n`);
+    if (httpPort) stdout.write(`AGENT_DEVICE_DAEMON_HTTP_PORT=${httpPort}\n`);
+    options.startupProgress?.report('registered');
+    options.startupProgress?.close();
+    return endpoints;
+  };
+  const { servers, socketPort, httpPort } = await startListeners();
   await flushDaemonStartupDiagnostics(logPath, startupDiagnostics);
   await reportPluginStartupFailures(logPath, deps.pluginInventory);
   // Publication truncates the log. Recover claims afterward to retain their diagnostics.
@@ -967,25 +937,30 @@ async function startDaemonRuntimeOnHost(
     return closing;
   };
 
-  stopMetadataLossWatch = armDaemonMetadataLossWatch(
-    baseDir,
-    infoPath,
-    logPath,
-    daemonIdentity,
-    () => {
-      if (ownership === 'detached') void close();
-    },
-  );
+  if (listener) {
+    stopMetadataLossWatch = armDaemonMetadataLossWatch(
+      baseDir,
+      infoPath,
+      logPath,
+      daemonIdentity,
+      () => {
+        if (ownership === 'detached') void close();
+      },
+    );
+  }
 
   startingUp = false;
 
   return {
-    httpPort,
-    close,
-    closed,
-    run: runtimeState.run,
-    socketPort,
-    token,
-    identity: Object.freeze({ ...daemonIdentity }),
+    handleRequest,
+    controller: {
+      httpPort,
+      close,
+      closed,
+      run: runtimeState.run,
+      socketPort,
+      token,
+      identity: Object.freeze({ ...daemonIdentity }),
+    },
   };
 }

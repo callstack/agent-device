@@ -24,8 +24,9 @@ import {
   platformOwnerLifecycleFixture,
 } from '../../__tests__/support/daemon-runtime-deps-fixture.ts';
 import { lifecycleDeviceRuntimeGateway } from '../../__tests__/support/test-device-runtime-gateway.ts';
-import { startDaemonRuntime } from './daemon-runtime.ts';
+import { startDaemonRuntime, startInProcessRuntime } from './daemon-runtime.ts';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
+import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 
 type DaemonPaths = ReturnType<typeof resolveDaemonPaths>;
 
@@ -89,6 +90,24 @@ afterEach(() => {
   providerComposition.inventory = [];
   providerComposition.cleanup = [];
   vi.restoreAllMocks();
+});
+
+test('an in-process runtime refuses a published state directory and leaves the record untouched', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-direct-ownership-');
+  const paths = resolveDaemonPaths(stateDir);
+  // Two hosts in one process have the same process identity, but only the publisher owns the record.
+  publishDaemonRegistration(paths.baseDir, readCurrentOwnerIdentity());
+  const before = fs.readFileSync(paths.infoPath, 'utf8');
+  await expect(
+    startInProcessRuntime({
+      host: createTestHostEnvironment({ env: { AGENT_DEVICE_STATE_DIR: stateDir } }),
+      composeDeps: daemonRuntimeDepsFixture(),
+    }),
+  ).rejects.toMatchObject({
+    details: { reason: 'daemon_registration_refused', status: 'unproven' },
+  });
+  expect(fs.readFileSync(paths.infoPath, 'utf8')).toBe(before);
+  expect(fs.existsSync(paths.lockPath)).toBe(false);
 });
 
 test('a shutdown whose daemon.json names a successor keeps the file and logs the decline', async () => {
@@ -289,7 +308,7 @@ test('the loss watch is armed only after this daemon publishes its own record', 
   // Arming before publication would report a predecessor's record as a takeover of something this
   // daemon never owned. Ordering is the invariant, the same way the startup-ordering guards read it.
   const source = fs.readFileSync(new URL('./daemon-runtime.ts', import.meta.url), 'utf8');
-  const published = source.indexOf('publishDaemonInfo(socketPort, httpPort);');
+  const published = source.indexOf('registration.publish({');
   const armed = source.indexOf('stopMetadataLossWatch = armDaemonMetadataLossWatch(');
 
   expect(published).toBeGreaterThanOrEqual(0);

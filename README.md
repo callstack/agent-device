@@ -114,6 +114,8 @@ try {
 }
 ```
 
+To run inside one Node.js process without an agent-device daemon, use [`startInProcessAgentDevice({ stateDir })`](https://agent-device.dev/docs/client-api#run-in-process). Create clients with `host.createClient({ session })` and await `host.close()` on teardown.
+
 See the [Node.js API](https://agent-device.dev/docs/client-api), the [runnable examples](https://github.com/callstack/agent-device/tree/main/examples/sdk), and the [Eve integration guide](https://agent-device.dev/docs/eve).
 
 ## What agents can do
