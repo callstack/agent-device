@@ -20,6 +20,13 @@ export const ANDROID_COMPARISON_BASELINE_MAX_AGE_MS = 5_000;
 export const ANDROID_FRESHNESS_RETRY_BUDGET_MS = 1_500;
 export const ANDROID_FRESHNESS_RETRY_DELAYS_MS = [250, 400, 600] as const;
 
+// The smallest tree that can count as a settled destination while naming only names the baseline
+// already carried. A narrower capture of the SAME screen legitimately drops below the count ratio
+// and keeps only known names (the interactive filter hides the text a broad baseline kept), and at
+// the 20% ratio upward it clears this floor, so steady-state captures keep paying no retries. The
+// mid-transition dumps #4105 caught (2 nodes) sit far below both bounds.
+const ANDROID_SETTLED_MINIMAL_DESTINATION_MIN_NODES = 4;
+
 /**
  * Whether the helper proved this capture a complete read of the current hierarchy: it cleared the
  * platform node cache first, read a root, truncated nothing, and serialized every listed window
@@ -104,7 +111,7 @@ export function androidFreshnessReason(
   }
 
   if (isLikelyStaleSnapshotDrop(window.baselineCount, attempt.snapshot.nodes.length)) {
-    return !hasMeaningfulSnapshotContent(attempt.snapshot) ? 'sharp-drop' : null;
+    return androidSharpDropReason(attempt.snapshot.nodes, window.baselineContent);
   }
 
   if (attempt.cacheInvalidated === true) return null;
@@ -116,14 +123,35 @@ export function androidFreshnessReason(
     : null;
 }
 
-function hasMeaningfulSnapshotContent(snapshot: SnapshotState): boolean {
-  return snapshot.nodes.some(
-    (node) =>
-      node.hittable === true ||
-      Boolean(node.label?.trim()) ||
-      Boolean(node.value?.trim()) ||
-      Boolean(node.identifier?.trim()),
-  );
+function androidSharpDropReason(
+  nodes: SnapshotState['nodes'],
+  baselineContent: readonly string[],
+): 'sharp-drop' | null {
+  const names = buildSnapshotIdentifiedContent(nodes);
+  // Icon-only destinations can have hittable controls without any names.
+  if (names.length === 0) {
+    return nodes.some((node) => node.hittable === true) ? null : 'sharp-drop';
+  }
+  const known = new Set(baselineContent);
+  if (names.some((name) => !known.has(name))) return null;
+  // A tiny tree with only names from the previous screen may be mid-transition (#4105).
+  return nodes.length >= ANDROID_SETTLED_MINIMAL_DESTINATION_MIN_NODES ? null : 'sharp-drop';
+}
+
+/**
+ * The names a tree carries: every node's trimmed label, value, and identifier. A capture's
+ * content is judged against a baseline's names by set membership, never by position or state,
+ * so the same control in a new place is the same name.
+ */
+export function buildSnapshotIdentifiedContent(nodes: SnapshotState['nodes']): string[] {
+  const names = new Set<string>();
+  for (const node of nodes) {
+    for (const name of [node.label, node.value, node.identifier]) {
+      const trimmed = typeof name === 'string' ? name.trim() : '';
+      if (trimmed) names.add(trimmed);
+    }
+  }
+  return [...names];
 }
 
 export function isLikelySnapshotStuckOnPreviousRoute(

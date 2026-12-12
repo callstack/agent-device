@@ -5,6 +5,7 @@ import {
   ANDROID_FRESHNESS_RETRY_DELAYS_MS,
   ANDROID_FRESHNESS_WINDOW_MS,
   androidFreshnessReason,
+  buildSnapshotIdentifiedContent,
   buildSnapshotSignatures,
   captureFreshnessRecoveredAttempt,
   provesFreshAndroidTraversal,
@@ -34,10 +35,14 @@ export function markAndroidSnapshotFreshness(
   // shape. Interactive/scoped/depth-limited snapshots are still useful for users, but they are
   // too pruned to serve as a reliable "same route vs new route" baseline.
   const routeComparable = comparisonBaseline?.comparisonSafe === true;
+  // The drop check judges against the SAME tree the count came from: a name either side holds
+  // only because the other side never had it can say a new screen arrived (#4105).
+  const countTree = (comparisonBaseline ?? baseline)?.nodes ?? [];
   session.androidSnapshotFreshness = {
     action,
     markedAt: Date.now(),
-    baselineCount: (comparisonBaseline ?? baseline)?.nodes.length ?? 0,
+    baselineCount: countTree.length,
+    baselineContent: buildSnapshotIdentifiedContent(countTree),
     baselineSignatures: routeComparable
       ? buildSnapshotSignatures(comparisonBaseline?.nodes ?? [])
       : undefined,

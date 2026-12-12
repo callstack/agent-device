@@ -29,6 +29,7 @@ function freshnessWindow(
     action: 'click',
     markedAt: Date.now(),
     baselineCount: 50,
+    baselineContent: [],
     routeComparable: false,
     ...overrides,
   };
@@ -86,6 +87,92 @@ test('a sharp drop onto a screen with real content is trusted (deliberately mini
   );
   assert.equal(reason, null);
 });
+
+// #4105: after a bare `back`, Android caught the Automation screen mid-transition as a 2-node
+// tree: the scroll area plus the toolbar button "Navigate up", which the 21-node baseline already
+// showed. Its label is chrome carried over from the screen being left, not the destination's
+// content, so the drop must still read as stale.
+test('a sharp drop onto leftover baseline chrome with nothing new reads as stale', () => {
+  const midTransition = makeSnapshotState([
+    { index: 0, type: 'ScrollView' },
+    { index: 1, type: 'ImageButton', label: 'Navigate up', hittable: true },
+  ]);
+  const reason = androidFreshnessReason(
+    { snapshot: midTransition, rawNodeCount: 2 },
+    freshnessWindow({
+      action: 'back',
+      baselineCount: 21,
+      baselineContent: [...automationBaselineNames(), 'Navigate up'],
+    }),
+    { interactiveOnly: true },
+  );
+  assert.equal(reason, 'sharp-drop');
+});
+
+test('a sharp drop onto a destination that shows content the baseline lacked is trusted', () => {
+  const destination = makeSnapshotState([
+    { index: 0, type: 'ScrollView' },
+    { index: 1, type: 'ImageButton', label: 'Navigate up', hittable: true },
+    { index: 2, type: 'TextView', label: 'Settings' },
+  ]);
+  const reason = androidFreshnessReason(
+    { snapshot: destination, rawNodeCount: 3 },
+    freshnessWindow({
+      action: 'back',
+      baselineCount: 21,
+      baselineContent: [...automationBaselineNames(), 'Navigate up'],
+    }),
+    { interactiveOnly: true },
+  );
+  assert.equal(reason, null);
+});
+
+// A narrower capture of the SAME screen legitimately drops below the ratio with every name the
+// baseline already carried (the interactive filter hides the text the broad baseline kept). Past
+// the minimal-destination floor such a tree stays trusted, so steady-state captures pay no retries.
+test('a sharp drop onto a settled tree of baseline-known names is trusted (scope drift)', () => {
+  const names = automationBaselineNames();
+  const narrower = makeSnapshotState(
+    names.slice(0, 4).map((label, index) => ({
+      index,
+      type: 'Button',
+      label,
+      hittable: true,
+    })),
+  );
+  const reason = androidFreshnessReason(
+    { snapshot: narrower, rawNodeCount: 4 },
+    freshnessWindow({
+      action: 'back',
+      baselineCount: 21,
+      baselineContent: names,
+    }),
+    { interactiveOnly: true },
+  );
+  assert.equal(reason, null);
+});
+
+test('a sharp drop onto anonymous hittable controls keeps the fast path', () => {
+  for (const count of [3, 4]) {
+    const snapshot = makeSnapshotState(
+      Array.from({ length: count }, (_, index) => ({ index, type: 'Button', hittable: true })),
+    );
+    const reason = androidFreshnessReason(
+      { snapshot, rawNodeCount: count },
+      freshnessWindow({
+        action: 'back',
+        baselineCount: 21,
+        baselineContent: automationBaselineNames(),
+      }),
+      { interactiveOnly: true },
+    );
+    assert.equal(reason, null);
+  }
+});
+
+function automationBaselineNames(): string[] {
+  return labeledNodes(20, 'automation').map((node) => node.label!);
+}
 
 test('a near-identical tree after a navigation-sensitive action reads as stuck on the previous route', () => {
   const nodes = labeledNodes(20);
