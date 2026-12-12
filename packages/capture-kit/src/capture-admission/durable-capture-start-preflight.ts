@@ -8,7 +8,10 @@ import {
   capitalizeDurableCaptureLabel,
   type DurableCaptureRecordDefinition,
 } from '../durable-capture/index.ts';
-import type { DurableCaptureAdmissionLedger } from './durable-capture-admission-ledger.ts';
+import type {
+  DurableCaptureAdmissionLedger,
+  DurableCaptureStartRefusalReport,
+} from './durable-capture-admission-ledger.ts';
 
 export function createNextDurableCaptureFence<K extends string, C>(
   definition: DurableCaptureRecordDefinition<K, C>,
@@ -19,7 +22,12 @@ export function createNextDurableCaptureFence<K extends string, C>(
   },
 ): ResourceOwnershipFence {
   params.admissionLedger.assertStartAllowed(params.device);
-  assertNoConflictingManifest(definition, params.resourcePath, params.device);
+  assertNoConflictingManifest(
+    definition,
+    params.resourcePath,
+    params.device,
+    params.admissionLedger.onUnreadableStartRecord,
+  );
   const current = definition.store.read(params.resourcePath);
   return Object.freeze({
     token: crypto.randomUUID(),
@@ -46,12 +54,15 @@ type DurableCaptureStartConflict<K extends string> = Readonly<{
  * The records a start at `resourcePath` on `device` must wait for: every non-completed record
  * at that path or on that device. The start refusal and the start-time settle both read this
  * list, so what a start settles is exactly what it would refuse on. An unreattachable record
- * throws, because no replacement capture is safe beside it.
+ * throws, because no replacement capture is safe beside it. A caller with an operator-log sink
+ * passes `onUnreadableRecord`, which runs on that record's host path just before the refusal;
+ * the refusal itself stays generic, and the path never joins it.
  */
 export function listDurableCaptureStartConflicts<K extends string, C>(
   definition: DurableCaptureRecordDefinition<K, C>,
   resourcePath: string,
   device: DeviceInfo,
+  onUnreadableRecord?: DurableCaptureStartRefusalReport,
 ): DurableCaptureStartConflicts<K> {
   const startDevice = deviceIdentity(device);
   const sessionsDir = path.dirname(path.dirname(resourcePath));
@@ -59,6 +70,7 @@ export function listDurableCaptureStartConflicts<K extends string, C>(
   for (const existingPath of definition.store.list(sessionsDir)) {
     const existing = definition.store.read(existingPath);
     if (existing.status === 'unreattachable') {
+      onUnreadableRecord?.(existingPath);
       throw new AppError(
         'COMMAND_FAILED',
         `${capitalizeDurableCaptureLabel(articleFor(definition.displayName))} ${definition.displayName} recovery record is unreattachable: ${existing.message}`,
@@ -82,8 +94,14 @@ function assertNoConflictingManifest<K extends string, C>(
   definition: DurableCaptureRecordDefinition<K, C>,
   resourcePath: string,
   device: DeviceInfo,
+  onUnreadableRecord?: DurableCaptureStartRefusalReport,
 ): void {
-  const [conflict] = listDurableCaptureStartConflicts(definition, resourcePath, device).records;
+  const [conflict] = listDurableCaptureStartConflicts(
+    definition,
+    resourcePath,
+    device,
+    onUnreadableRecord,
+  ).records;
   if (!conflict) return;
   const session = conflict.envelope.sessionId;
   const otherDevice = conflict.onStartDevice ? undefined : conflict.envelope.device.id;

@@ -8,10 +8,18 @@ import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors'
 
 const DEFAULT_UNDURABLE_CLEANUP_TTL_MS = 5 * 60_000;
 
+/** The host path of the unreadable record that made a start preflight refuse, for the operator log only. */
+export type DurableCaptureStartRefusalReport = (blockingResourcePath: string) => void;
+
 export type DurableCaptureAdmissionLedger = Readonly<{
   blockUndurableCleanup(device: DeviceInfo, reason: string): void;
   clearUndurableCleanup(device: DeviceInfo): void;
   assertStartAllowed(device: DeviceInfo): void;
+  /**
+   * The report a start preflight gives the unreadable record it refuses with. Absent on a ledger
+   * whose owner has no operator-log sink, and then the refusal carries only what it always did.
+   */
+  onUnreadableStartRecord?: DurableCaptureStartRefusalReport;
 }>;
 
 export function createDurableCaptureAdmissionLedger(
@@ -22,6 +30,7 @@ export function createDurableCaptureAdmissionLedger(
     onUndurableCleanupExpired?: (
       block: Readonly<{ device: DeviceIdentity; reason: string }>,
     ) => void;
+    onUnreadableStartRecord?: DurableCaptureStartRefusalReport;
   }>,
 ): DurableCaptureAdmissionLedger {
   const now = options.now ?? Date.now;
@@ -31,6 +40,9 @@ export function createDurableCaptureAdmissionLedger(
     Readonly<{ device: DeviceIdentity; reason: string; expiresAt: number }>
   >();
   return Object.freeze({
+    ...(options.onUnreadableStartRecord
+      ? { onUnreadableStartRecord: options.onUnreadableStartRecord }
+      : {}),
     blockUndurableCleanup(device: DeviceInfo, reason: string): void {
       const identity = deviceIdentity(device);
       blocks.set(deviceIdentityKey(identity), {
