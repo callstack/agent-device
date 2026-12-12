@@ -940,3 +940,44 @@ test('a fresh iOS open that observed its app still leaves the next capture to wa
     readiness: 'first-screen',
   });
 });
+
+test('a bare URL open hands the lifecycle the session app only when an open named it', async () => {
+  mockResolveTargetDevice.mockResolvedValue(makeAppleSimulator());
+  // The real rule: a deep link keeps the session app, else resolves to the URL's scheme owner.
+  mockResolveOpenTarget.mockImplementation(async (_device, _direct, input) => ({
+    appBundleId: input.target?.includes('://')
+      ? (input.currentAppBundleId ?? 'com.example.owner')
+      : input.target,
+  }));
+  const openApplication = vi.fn<ApplicationLifecycleRuntimeOperations['openApplication']>(
+    async () => ({ timing: {} }),
+  );
+  const { loader } = lifecycleOperationsSpy({ openApplication });
+  let sessionStore = makeSessionStore();
+  const open = async (sessionName: string, positionals: string[]) => {
+    const response = await handleSessionCommands({
+      host: createTestHostEnvironment(),
+      createCommandSurface: fakeCreateCommandSurface,
+      platformServices: daemonPlatformServicesFixture(),
+      lifecycleOperationsLoader: loader,
+      req: { token: 't', session: sessionName, command: 'open', positionals, flags: {} },
+      sessionName,
+      logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
+      sessionStore,
+      invoke: noopInvoke,
+    });
+    expect(response?.ok, JSON.stringify(response)).toBe(true);
+    return openApplication.mock.lastCall?.[0].boundAppBundleId;
+  };
+
+  await open('named', ['com.example.app']);
+  expect(await open('named', ['demo://pair'])).toBe('com.example.app');
+
+  sessionStore = makeSessionStore();
+  mockResolveTargetDevice.mockResolvedValue(makeAppleSimulator('sim-2'));
+  expect(await open('url-only', ['demo://first'])).toBeUndefined();
+  // The session app came from the first URL's lookup, so the second URL cannot be confirmed for it.
+  expect(await open('url-only', ['demo://second'])).toBeUndefined();
+  await open('url-only', ['com.example.owner']);
+  expect(await open('url-only', ['demo://third'])).toBe('com.example.owner');
+});

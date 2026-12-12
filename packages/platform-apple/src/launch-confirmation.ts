@@ -1,4 +1,7 @@
-import { DEFAULT_ALERT_TIMEOUT_MS } from '@agent-device/contracts/alert-contract';
+import {
+  ALERT_NOT_LAUNCH_CONFIRMATION_RUNNER_CODE,
+  DEFAULT_ALERT_TIMEOUT_MS,
+} from '@agent-device/contracts/alert-contract';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
 import { invalidRuntimeContract } from '@agent-device/contracts/runtime-contract-error';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
@@ -159,7 +162,7 @@ async function acceptConfirmation(
 function isReplacedConfirmation(error: unknown): boolean {
   return (
     error instanceof AppError &&
-    error.details?.['runnerErrorCode'] === 'ALERT_NOT_LAUNCH_CONFIRMATION'
+    error.details?.['runnerErrorCode'] === ALERT_NOT_LAUNCH_CONFIRMATION_RUNNER_CODE
   );
 }
 

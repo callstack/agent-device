@@ -1,6 +1,9 @@
 import { expect, test, vi } from 'vitest';
 import { setTimeout as realDelay } from 'node:timers/promises';
-import { DEFAULT_ALERT_TIMEOUT_MS } from '@agent-device/contracts/alert-contract';
+import {
+  ALERT_NOT_LAUNCH_CONFIRMATION_RUNNER_CODE,
+  DEFAULT_ALERT_TIMEOUT_MS,
+} from '@agent-device/contracts/alert-contract';
 import { awaitAppleAlert, readAppleAlert } from './alert.ts';
 import { runAppleRunnerCommand } from './core/runner-client.ts';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
@@ -764,7 +767,7 @@ test('abandoned accepts stop once the request cannot hold another press', async 
 test('an alert that replaced the confirmation before the accept is left unanswered', async () => {
   const acceptAlert = vi.fn(async () => {
     throw new AppError('COMMAND_FAILED', 'alert is not the launch confirmation', {
-      runnerErrorCode: 'ALERT_NOT_LAUNCH_CONFIRMATION',
+      runnerErrorCode: ALERT_NOT_LAUNCH_CONFIRMATION_RUNNER_CODE,
     });
   });
   const { port: device } = port(async () => CONFIRMATION, {

@@ -34,6 +34,8 @@ export function publishOpenSession(params: {
   surface: SessionSurface;
   appBundleId?: string;
   appName?: string;
+  /** Whether `appBundleId` came only from a deep link's scheme owner. */
+  appFromUrlLookup?: boolean;
   deviceClaim?: DeviceClaimSessionOwnership;
   /** #4162: who owns stopping this device, and what close must say when nobody proved a boot. */
   bootOwnership: CloseBootOwnership;
@@ -59,6 +61,7 @@ export function publishOpenSession(params: {
       appName,
       // A targeted open owns the app it opened, so close terminates it again.
       appProvenance: undefined,
+      appFromUrlLookup: params.appFromUrlLookup ? true : undefined,
     });
     if (deviceClaim) session.deviceClaim = deviceClaim;
     clearSessionSnapshot(session);
@@ -71,6 +74,7 @@ export function publishOpenSession(params: {
     surface,
     appBundleId,
     appName,
+    ...(params.appFromUrlLookup ? { appFromUrlLookup: true as const } : {}),
     createdAt: Date.now(),
     actions: [],
     deviceClaim,

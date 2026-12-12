@@ -202,6 +202,12 @@ export type SessionState = {
    * it, so a bare `close` leaves it running. A later successful targeted `open` clears it.
    */
   appProvenance?: 'attached';
+  /**
+   * Set when `appBundleId` came only from a deep link's scheme owner, because no open of this
+   * session named an app. A later bare-URL open never confirms a launch prompt for it. An open that
+   * names an app clears it.
+   */
+  appFromUrlLookup?: true;
   snapshot?: SnapshotState;
   /**
    * Monotonically increasing generation of the stored session snapshot (#1076

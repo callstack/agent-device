@@ -1,3 +1,4 @@
+import { isDeepLinkTarget } from '@agent-device/contracts/command';
 import type { AndroidEmulatorLaunchIdentity } from '@agent-device/contracts/device-readiness-runtime';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
@@ -260,6 +261,11 @@ export async function completeOpenCommand(params: {
   const freshnessBaseline = existingSession?.snapshot;
   const shouldRelaunch = req.flags?.relaunch === true;
   let sessionAppBundleId = appBundleId;
+  // A deep link names no app: the session app is then the URL's scheme owner, unless an earlier
+  // open of this session named one.
+  const appFromUrlLookup =
+    isDeepLinkTarget(openTarget ?? '') &&
+    (existingSession?.appBundleId === undefined || existingSession.appFromUrlLookup === true);
   const openCommandStartedAtMs = Date.now();
   const preparedSelection = markSelectionBootOccurred(
     selection,
@@ -281,6 +287,7 @@ export async function completeOpenCommand(params: {
     surface,
     sessionAppBundleId,
     appName,
+    appFromUrlLookup,
     existingRef,
     bootOwnership,
     androidLaunchIdentity: params.androidLaunchIdentity,
@@ -304,7 +311,9 @@ export async function completeOpenCommand(params: {
       outPath: req.flags?.out,
       runtimeLaunchUrl: runtimeHints?.launchUrl,
       appBundleId: sessionAppBundleId,
-      boundAppBundleId: existingSession?.appBundleId,
+      boundAppBundleId: existingSession?.appFromUrlLookup
+        ? undefined
+        : existingSession?.appBundleId,
       surface,
       hasExistingSession: existingSession !== undefined,
       relaunch: shouldRelaunch,
@@ -377,6 +386,7 @@ export async function completeOpenCommand(params: {
     surface,
     appBundleId: sessionAppBundleId,
     appName,
+    appFromUrlLookup,
     deviceClaim,
     bootOwnership,
     androidLaunchIdentity: params.androidLaunchIdentity,
@@ -475,6 +485,7 @@ async function prepareOpenDispatchSession(params: {
   surface: SessionSurface;
   sessionAppBundleId: string | undefined;
   appName: string | undefined;
+  appFromUrlLookup: boolean;
   existingRef: SessionRef | undefined;
   bootOwnership: CloseBootOwnership;
   androidLaunchIdentity?: AndroidEmulatorLaunchIdentity;
@@ -502,6 +513,7 @@ async function prepareOpenDispatchSession(params: {
     surface: params.surface,
     appBundleId: params.sessionAppBundleId,
     appName: params.appName,
+    appFromUrlLookup: params.appFromUrlLookup,
     bootOwnership: params.bootOwnership,
     androidLaunchIdentity: params.androidLaunchIdentity,
   });
