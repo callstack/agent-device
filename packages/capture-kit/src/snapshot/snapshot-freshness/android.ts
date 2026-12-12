@@ -20,6 +20,13 @@ export const ANDROID_COMPARISON_BASELINE_MAX_AGE_MS = 5_000;
 export const ANDROID_FRESHNESS_RETRY_BUDGET_MS = 1_500;
 export const ANDROID_FRESHNESS_RETRY_DELAYS_MS = [250, 400, 600] as const;
 
+// The smallest tree that can count as a settled destination while naming only names the baseline
+// already carried. A narrower capture of the SAME screen legitimately drops below the count ratio
+// and keeps only known names (the interactive filter hides the text a broad baseline kept), and at
+// the 20% ratio upward it clears this floor, so steady-state captures keep paying no retries. The
+// mid-transition dumps #4105 caught (2 nodes) sit far below both bounds.
+const ANDROID_SETTLED_MINIMAL_DESTINATION_MIN_NODES = 4;
+
 /**
  * Whether the helper proved this capture a complete read of the current hierarchy: it cleared the
  * platform node cache first, read a root, truncated nothing, and serialized every listed window
@@ -104,7 +111,16 @@ export function androidFreshnessReason(
   }
 
   if (isLikelyStaleSnapshotDrop(window.baselineCount, attempt.snapshot.nodes.length)) {
-    return !hasMeaningfulSnapshotContent(attempt.snapshot) ? 'sharp-drop' : null;
+    // A name the baseline never carried means a screen arrived. When every name is one the
+    // baseline already carried, only a tree at or above the minimal-destination floor counts as
+    // settled content: below it, the capture caught the old screen losing its content (#4105:
+    // the 2-node mid-transition dump kept the toolbar's `Navigate up`, a name from the screen
+    // being left, and that lone leftover made the drop look like a genuine minimal destination).
+    if (showsUnseenContent(window.baselineContent, attempt.snapshot)) return null;
+    const isSettledMinimalDestination =
+      hasMeaningfulSnapshotContent(attempt.snapshot) &&
+      attempt.snapshot.nodes.length >= ANDROID_SETTLED_MINIMAL_DESTINATION_MIN_NODES;
+    return isSettledMinimalDestination ? null : 'sharp-drop';
   }
 
   if (attempt.cacheInvalidated === true) return null;
@@ -114,6 +130,33 @@ export function androidFreshnessReason(
     isLikelySnapshotStuckOnPreviousRoute(window.baselineSignatures, attempt.snapshot.nodes)
     ? 'stuck-route'
     : null;
+}
+
+/**
+ * The names a tree carries: every node's trimmed label, value, and identifier. A capture's
+ * content is judged against a baseline's names by set membership, never by position or state,
+ * so the same control in a new place is the same name.
+ */
+export function buildSnapshotIdentifiedContent(nodes: SnapshotState['nodes']): string[] {
+  const names = new Set<string>();
+  for (const node of nodes) {
+    for (const name of [node.label, node.value, node.identifier]) {
+      const trimmed = typeof name === 'string' ? name.trim() : '';
+      if (trimmed) names.add(trimmed);
+    }
+  }
+  return [...names];
+}
+
+/**
+ * Whether the capture names something the baseline never named — the destination's own content
+ * arriving. Leftover chrome the baseline already listed proves nothing arrived (#4105: after a
+ * `back`, the 21→2 mid-transition dump kept the toolbar's `Navigate up` button, a name from the
+ * screen being left, and that lone leftover made the drop look like a genuine minimal destination).
+ */
+function showsUnseenContent(baselineContent: string[], snapshot: SnapshotState): boolean {
+  const known = new Set(baselineContent);
+  return buildSnapshotIdentifiedContent(snapshot.nodes).some((name) => !known.has(name));
 }
 
 function hasMeaningfulSnapshotContent(snapshot: SnapshotState): boolean {

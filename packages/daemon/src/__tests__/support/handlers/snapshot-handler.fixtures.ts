@@ -6,7 +6,10 @@ import {
 } from '@agent-device/test-kit';
 import type { ProviderDeviceRuntime } from '@agent-device/contracts/device';
 import type { RawSnapshotNode, SnapshotNode } from '@agent-device/kernel/snapshot';
-import { buildSnapshotSignatures } from '@agent-device/capture-kit/snapshot-freshness';
+import {
+  buildSnapshotIdentifiedContent,
+  buildSnapshotSignatures,
+} from '@agent-device/capture-kit/snapshot-freshness';
 import type {
   BindDeviceRuntime,
   InspectDeviceRuntimeFacts,
@@ -162,6 +165,7 @@ export function makeAndroidFreshnessSession(
     action,
     markedAt: Date.now(),
     baselineCount: baselineNodes.length,
+    baselineContent: buildSnapshotIdentifiedContent(baselineNodes),
     baselineSignatures: buildSnapshotSignatures(baselineNodes),
     routeComparable: true,
   };

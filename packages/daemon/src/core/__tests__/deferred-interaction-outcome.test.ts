@@ -617,6 +617,53 @@ test('android freshness recovery re-captures past a stale dump and clears the wi
   assert.equal(session.androidSnapshotFreshness, undefined);
 });
 
+// #4105: the failed CI shape end-to-end. A bare `back` from the Automation screen stores a
+// 21-node comparison-safe baseline that already lists the toolbar's `Navigate up`. The first
+// capture is the 2-node mid-transition dump — the scroll area plus that leftover button — and
+// must be distrusted, so the loop re-captures and delivers the Settings screen.
+test("a back whose first capture is the previous screen's leftover chrome re-captures the destination", async () => {
+  vi.useFakeTimers();
+  const session = makeSession('android');
+  const baseline = pickupSnapshot();
+  baseline.nodes = [
+    ...Array.from({ length: 20 }, (_, index) => ({
+      ref: `e${index}`,
+      index,
+      type: 'Button',
+      label: `automation-${index}`,
+    })),
+    { ref: 'e20', index: 20, type: 'Button', label: 'Navigate up' },
+  ];
+  baseline.comparisonSafe = true;
+  session.snapshot = baseline;
+  markDeferredInteractionOutcome({
+    session,
+    command: 'back',
+    positionals: [],
+    flags: undefined,
+  });
+  const midTransition = pickupSnapshot();
+  midTransition.nodes = [
+    { ref: 'e0', index: 0, type: 'ScrollView' },
+    { ref: 'e1', index: 1, type: 'Button', label: 'Navigate up', hittable: true },
+  ];
+  const { capture, calls } = scriptedCapture([midTransition, deliverySnapshot()]);
+
+  const pendingResult = resolveDeferredInteractionOutcome({
+    ...resolveParams(session, capture),
+    interactiveOnly: true,
+  });
+  for (let step = 0; step < 10; step += 1) {
+    await vi.advanceTimersByTimeAsync(250);
+  }
+  const result = await pendingResult;
+
+  assert.equal(calls(), 2, 'the leftover tree must cost one re-capture');
+  assert.equal(result?.freshness?.retryCount, 1);
+  assert.equal(result?.freshness?.staleAfterRetries, false);
+  assert.equal(session.androidSnapshotFreshness, undefined);
+});
+
 test('stripInternalInteractionFlags removes internal interaction controls', () => {
   assert.deepEqual(
     stripInternalInteractionFlags({

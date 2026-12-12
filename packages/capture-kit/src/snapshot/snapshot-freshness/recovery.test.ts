@@ -15,7 +15,13 @@ function attempt(): Attempt {
 }
 
 function windowMarkedAt(markedAt: number): SnapshotFreshnessWindow {
-  return { action: 'click', markedAt, baselineCount: 50, routeComparable: false };
+  return {
+    action: 'click',
+    markedAt,
+    baselineCount: 50,
+    baselineContent: [],
+    routeComparable: false,
+  };
 }
 
 /** Classifies the first `suspiciousCount` attempts as stale, then reports trustworthy. */

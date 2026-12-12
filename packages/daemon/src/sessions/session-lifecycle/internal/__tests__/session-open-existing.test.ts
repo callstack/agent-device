@@ -1,7 +1,10 @@
 import { daemonPlatformServicesFixture } from '../../../../__tests__/support/platform-services-fixture.ts';
 import { test, expect, vi } from 'vitest';
 import * as path from 'node:path';
-import { buildSnapshotSignatures } from '@agent-device/capture-kit/snapshot-freshness';
+import {
+  buildSnapshotIdentifiedContent,
+  buildSnapshotSignatures,
+} from '@agent-device/capture-kit/snapshot-freshness';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   mockLifecycleDispatch as mockDispatch,
@@ -143,6 +146,7 @@ test('open on existing Android session preserves a comparable freshness baseline
     action: 'open',
     markedAt: expect.any(Number),
     baselineCount: baselineNodes.length,
+    baselineContent: buildSnapshotIdentifiedContent(baselineNodes),
     baselineSignatures: buildSnapshotSignatures(baselineNodes),
     routeComparable: true,
   });
