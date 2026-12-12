@@ -2269,8 +2269,12 @@ agent-device doctor --remote --json
 Pre-warm platform helpers before automation.
 
 ```bash
-agent-device prepare ios-runner --platform ios|macos [--timeout <ms>]
+agent-device prepare ios-runner (--platform ios|macos | --build-only [--platform ios]) [--timeout <ms>]
 ```
+
+| Option         | What it does                                                                                                                                                                                                              |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--build-only` | Prepare ios-runner: build or reuse the iOS simulator runner cache and stop, without a device. Waits for the build. Use without a session or a named device. The optional scope flags are –platform ios and –target mobile |
 
 Also accepts: [common options](#common-options): `--timeout <ms>`.
 
@@ -5333,10 +5337,11 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 ### `prepare`
 
-| Reason                             | Meaning                                                                                                                    |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `prepare_deadline_expired`         | `prepare ios-runner` ran out of its deadline before the named `details.phase` began.                                       |
-| `prepare_rebuilt_runner_unhealthy` | The cached runner failed its health check, and the rebuilt runner failed it too; `details.rebuiltFailureMessage` says how. |
+| Reason                                     | Meaning                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `prepare_deadline_expired`                 | `prepare ios-runner` ran out of its deadline before the named `details.phase` began.                                                                                                                                                                                                                          |
+| `prepare_rebuilt_runner_unhealthy`         | The cached runner failed its health check, and the rebuilt runner failed it too; `details.rebuiltFailureMessage` says how.                                                                                                                                                                                    |
+| `prepare_build_only_conflicts_with_device` | `prepare --build-only` was asked for alongside a device it would not build for: a session is active, a device was named, the platform is other than iOS, or the target is other than mobile. Recovery: drop `--build-only` to prepare that device, or drop the device input to build the iOS simulator cache. |
 
 ### `press`
 
