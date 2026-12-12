@@ -13,6 +13,7 @@ import { resolveProxyConnectProfile } from './proxy-profile.ts';
 import { profileToCliFlags } from '../remote-config-flags.ts';
 import {
   admitProviderForRoute,
+  preparePluginProvider,
   isConnectProviderName,
   providerRouteForConnection,
   type ConnectProvider,
@@ -215,6 +216,7 @@ export async function resolveConnectProviderProfile(options: {
         'Use connect cloud --platform ios or android to allocate a hosted session.',
       );
     }
+    await preparePluginProvider(leaseProvider, env);
     await admitProviderForRoute(leaseProvider, route, env);
     const provider =
       isConnectProviderName(leaseProvider, env) &&

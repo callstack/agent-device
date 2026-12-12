@@ -52,14 +52,25 @@ export function withEnsuredDaemon(
       ? { ...context, dispatch: (send) => admit(send, 'dispatch', req) }
       : context;
     const target = resolveEnsurableDaemon(req, host);
+    const startupGuard = createStartupWaitGuard({
+      signal: context?.signal,
+      requestId: req.meta?.requestId,
+    });
+    // A local request that may load plugins, shared or private, prepares them under the caller's
+    // cancellation before admission, a cached ensure or a private state dir. A remote one never does.
+    if (!(req.flags?.daemonBaseUrl ?? host.env.AGENT_DEVICE_DAEMON_BASE_URL)) {
+      const { commandSyncsPlugins } = await import('@agent-device/command-registry/registry');
+      if (commandSyncsPlugins(req.command))
+        await startupGuard.guard(
+          async () =>
+            await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(host),
+        );
+    }
     if (!target) {
-      if (admit) {
-        const guard = createStartupWaitGuard({
-          signal: context?.signal,
-          requestId: req.meta?.requestId,
-        });
-        await guard.guard(() => admit(async () => guard.refuseIfAborted(), 'startup', req));
-      }
+      if (admit)
+        await startupGuard.guard(() =>
+          admit(async () => startupGuard.refuseIfAborted(), 'startup', req),
+        );
       return await transport(req, transportContext);
     }
     const stateDir = resolveDaemonPaths(target.stateDir, { env: host.env, cwd: host.cwd }).baseDir;
@@ -67,14 +78,10 @@ export function withEnsuredDaemon(
     if (context?.signal?.aborted) {
       return await transport(req, context);
     }
-    const admissionGuard = createStartupWaitGuard({
-      signal: context?.signal,
-      requestId: req.meta?.requestId,
-    });
     // A finished ensure is kept for the rest of this transport's life. A rejected one is dropped so
     // the next request retries, and one whose daemon has since gone is dropped by the attach below.
     const ensure = async (): Promise<{ relied: Promise<unknown> }> => {
-      admissionGuard.refuseIfAborted();
+      startupGuard.refuseIfAborted();
       let pending = ensured.get(stateDir);
       if (!pending) {
         const started = ensureLocalDaemon(target, stateDir, host, options);
@@ -90,7 +97,7 @@ export function withEnsuredDaemon(
     // Cancellation ends the caller's wait. A startup already in progress must finish before
     // admission releases the connection lock.
     const admitAndEnsure = () =>
-      admissionGuard.guard(() => (admit ? admit(ensure, 'startup', req) : ensure()));
+      startupGuard.guard(() => (admit ? admit(ensure, 'startup', req) : ensure()));
     const { relied } = await admitAndEnsure();
     const attach = async () => await transport(req, transportContext);
     try {

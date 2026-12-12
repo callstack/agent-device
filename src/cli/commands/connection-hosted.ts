@@ -175,6 +175,7 @@ export async function connectHostedCloud(
       }),
     );
     // After sign-in, so a connect without cloud access never runs npm. The budget starts later.
+    await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(host);
     await ensureDeviceRouterPlugins(host.env, writeStderr);
     return await connectSignedIn(params, location, { ...options, access, timings, vendor });
   } finally {

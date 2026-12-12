@@ -1,0 +1,177 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import fs from 'node:fs';
+import path from 'node:path';
+import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
+import { writeStderrBestEffort } from '@agent-device/host-kit/stderr';
+import { isRecord } from '@agent-device/kernel/record';
+import type { HostEnvironment } from '@agent-device/kernel/source-value';
+import type { SyncFailure, SyncResult } from './store-sync.ts';
+
+const RETRY_AFTER_MS = 5 * 60_000;
+const FAILURES: readonly unknown[] = [
+  'offline',
+  'release unavailable',
+  'validation failed',
+  'install failed',
+] satisfies SyncFailure[];
+
+/** What a plugin home last recorded for one core release and one config file. */
+export type SyncStamp = SyncKey &
+  ({ result: 'success' } | { result: 'failed'; failure: SyncFailure; expiresAt: number });
+
+/** The running core's release and the identity of the config file it reads. */
+export type SyncKey = { core: string; config: string };
+
+/**
+ * Whether a home needs inspecting. A record for this core and this config file that succeeded,
+ * or failed less than five minutes ago, is a hit; anything else, including another core in either
+ * direction or a replaced config, is inspected.
+ */
+export function decide(stamp: SyncStamp | undefined, key: SyncKey, now: number): 'hit' | 'inspect' {
+  if (stamp?.core !== key.core || stamp.config !== key.config) return 'inspect';
+  return stamp.result === 'success' || now < stamp.expiresAt ? 'hit' : 'inspect';
+}
+
+const CURRENT: SyncResult = { kind: 'current' };
+const invocation = new AsyncLocalStorage<Map<string, Promise<SyncResult>>>();
+
+/**
+ * Runs `task` as one invocation: each plugin home is prepared at most once inside it, whichever
+ * route or transport asks first, whatever host object it carries.
+ */
+export function withPluginPreparation<T>(task: () => Promise<T>): Promise<T> {
+  return invocation.run(new Map(), task);
+}
+
+/**
+ * Moves the installed bare first-party plugins of this host's plugin home to the releases of the
+ * running core. Advisory: it never rejects, and it reports through bounded stderr lines only.
+ */
+export function prepareInstalledPlugins(
+  host: Pick<HostEnvironment, 'env'>,
+  options: { core?: string; signal?: AbortSignal; write?: (text: string) => void } = {},
+): Promise<SyncResult> {
+  let configPath: string;
+  try {
+    configPath = resolveUserConfigPath(host.env);
+  } catch {
+    // An unresolvable plugin home has nothing to prepare; the command reports it if it needs one.
+    return Promise.resolve({ kind: 'deferred', reason: 'denied' });
+  }
+  const prepared = invocation.getStore();
+  const existing = prepared?.get(configPath);
+  if (existing) return existing;
+  const write = options.write ?? writeStderrBestEffort;
+  const say = (line: string | undefined) => {
+    try {
+      if (line) write(`${line}\n`);
+    } catch {
+      // A notice that cannot be written never ends the command.
+    }
+  };
+  const preparation = reconcile(host.env, options, say).catch(() => CURRENT);
+  prepared?.set(configPath, preparation);
+  return preparation;
+}
+
+/** See `withPluginLaunchLock` in the store; loaded only for a cold launch. */
+export async function withPluginLaunchLock<T>(
+  env: NodeJS.ProcessEnv,
+  task: () => Promise<T>,
+): Promise<T> {
+  return await (await import('./store-sync.ts')).withPluginLaunchLock(env, task);
+}
+
+async function reconcile(
+  env: NodeJS.ProcessEnv,
+  options: { core?: string; signal?: AbortSignal },
+  say: (line: string | undefined) => void,
+): Promise<SyncResult> {
+  // The store, file and version modules load only once a preparation runs.
+  const [{ firstPartyPluginVersion }, { readFileIdentity }, { readVersion }] = await Promise.all([
+    import('@agent-device/contracts/plugin-installation'),
+    import('@agent-device/host-kit/file'),
+    import('@agent-device/host-kit/version'),
+  ]);
+  const core = options.core ?? readVersion();
+  if (firstPartyPluginVersion(core) === undefined) return CURRENT;
+  let config: string | undefined;
+  let stamp: SyncStamp | undefined;
+  try {
+    config = readFileIdentity(resolveUserConfigPath(env));
+    if (config === undefined) return CURRENT;
+    stamp = readSyncStamp(env);
+  } catch {
+    say(DENIED_LINE);
+    return { kind: 'deferred', reason: 'denied' };
+  }
+  if (decide(stamp, { core, config }, Date.now()) === 'hit') return CURRENT;
+  const { syncCoreRelease } = await import('./store-sync.ts');
+  const result = await syncCoreRelease(env, core, {
+    ...(options.signal ? { signal: options.signal } : {}),
+    onStaging: () => say(`Updating installed first-party plugins for agent-device ${core}.`),
+  });
+  try {
+    await record(env, core, result);
+  } catch {
+    // Records are best effort: a missing one only repeats the inspection on next use.
+  }
+  say(lineFor(result));
+  return result;
+}
+
+async function record(env: NodeJS.ProcessEnv, core: string, result: SyncResult): Promise<void> {
+  if (result.kind === 'deferred' || result.config === undefined) return;
+  const stamp: SyncStamp =
+    result.kind === 'failed'
+      ? {
+          core,
+          config: result.config,
+          result: 'failed',
+          failure: result.failure,
+          expiresAt: Date.now() + RETRY_AFTER_MS,
+        }
+      : { core, config: result.config, result: 'success' };
+  const { publishFileSync } = await import('@agent-device/host-kit/file');
+  publishFileSync({
+    destination: stampPath(env),
+    contents: `${JSON.stringify(stamp)}\n`,
+    mode: 0o600,
+  });
+}
+
+const DENIED_LINE = 'Cannot access the plugin home for synchronization. Check its permissions.';
+
+function lineFor(result: SyncResult): string | undefined {
+  if (result.kind === 'failed')
+    return `Plugin update failed (${result.failure}). Retrying on first use after five minutes.`;
+  if (result.kind !== 'deferred') return undefined;
+  if (result.reason === 'busy')
+    return 'Plugin update in progress. Continuing with the installed plugins.';
+  // A config edit made while npm ran wins silently, and a canceled caller is already leaving.
+  return result.reason === 'denied' ? DENIED_LINE : undefined;
+}
+
+function stampPath(env: NodeJS.ProcessEnv): string {
+  return path.join(path.dirname(resolveUserConfigPath(env)), 'plugin-sync.json');
+}
+
+/** A record that is not JSON, or not valid for its result, reads as no record. */
+function readSyncStamp(env: NodeJS.ProcessEnv): SyncStamp | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(fs.readFileSync(stampPath(env), 'utf8'));
+  } catch (error) {
+    if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT')
+      return undefined;
+    throw error;
+  }
+  if (!isRecord(value) || typeof value.core !== 'string' || typeof value.config !== 'string')
+    return undefined;
+  const valid =
+    value.result === 'success' ||
+    (value.result === 'failed' &&
+      FAILURES.includes(value.failure) &&
+      Number.isFinite(value.expiresAt));
+  return valid ? (value as SyncStamp) : undefined;
+}
