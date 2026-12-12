@@ -127,7 +127,7 @@ function prepareOutput(root, outputRoot, checkOnly) {
   }
 }
 
-function stripRunnerUnitTestBlocks(source, filePath = '<swift source>') {
+export function stripRunnerUnitTestBlocks(source, filePath = '<swift source>') {
   const lines = source.match(/[^\n]*\n|[^\n]+/g) ?? [];
   const state = {
     output: [],

@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   canStripObjectiveCCommentLines,
   shouldSkipRunnerEntry,
+  stripRunnerUnitTestBlocks,
 } from '../package-apple-runner-source.mjs';
 import { stripSwiftComments } from '../strip-swift-comments.mjs';
 
@@ -10,21 +11,16 @@ const SOURCE_DIR = path.join('apple', 'runner');
 export const PACKAGED_RUNNER_DIR = 'dist/apple/runner';
 const RUNNER_SOURCE_FILE = /\.(swift|m|h)$/;
 
-/**
- * A Swift declaration and its name. Matched per line and used as a line-number anchor, so it is
- * deliberately independent of the rewrite: it reads the name out of whatever the line still holds
- * rather than comparing the two lines, which a removed trailing comment would break.
- */
-const DECLARATION = /\b(actor|class|enum|extension|func|protocol|struct)\s+([A-Za-z_]\w*)/;
-
-/** The declaration each line declares, keyed by 1-based line number. */
-export function declarationsByLine(text: string): Map<number, string> {
-  const declarations = new Map<number, string>();
-  for (const [index, line] of text.split('\n').entries()) {
-    const match = DECLARATION.exec(line);
-    if (match) declarations.set(index + 1, `${match[1]} ${match[2]}`);
+// Check line position independently of the rewriter. Block comments can become spaces,
+// but each surviving run of non-whitespace must come from this checkout line, in order.
+function comesFromSameLine(source: string, packaged: string): boolean {
+  let offset = 0;
+  for (const part of packaged.match(/\S+/g) ?? []) {
+    const start = source.indexOf(part, offset);
+    if (start === -1) return false;
+    offset = start + part.length;
   }
-  return declarations;
+  return true;
 }
 
 export function parityFailures(
@@ -53,17 +49,16 @@ export function parityFailures(
     }
     return [];
   }
-  if (stripSwiftComments(packagedText, relativePath).removedComments > 0) {
-    return [`${relativePath}: packaged Swift still contains comments.`];
+  const production = stripRunnerUnitTestBlocks(sourceText, relativePath);
+  const expected = stripSwiftComments(production.contents, relativePath).contents.split('\n');
+  for (const [index, line] of packagedLines.entries()) {
+    if (line !== expected[index] || !comesFromSameLine(sourceLines[index]!, line)) {
+      return [
+        `${relativePath}:${index + 1}: packaged Swift must preserve code after removing comments and unit-test blocks.`,
+      ];
+    }
   }
-  const sourceDeclarations = declarationsByLine(sourceText);
-  return [...declarationsByLine(packagedText)]
-    .filter(([line, declaration]) => sourceDeclarations.get(line) !== declaration)
-    .map(
-      ([line, declaration]) =>
-        `${relativePath}:${line}: packaged \`${declaration}\` is \`` +
-        `${sourceDeclarations.get(line) ?? '(blank)'}\` at the same line of the checkout.`,
-    );
+  return [];
 }
 
 export function runnerSourceFilesUnder(root: string, checkout = false, relativeDir = ''): string[] {

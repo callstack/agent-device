@@ -178,7 +178,7 @@ function assertInstalledTreeIsNotASourceCheckout(installedRoot: string): void {
   step('Confirmed the installed tree carries no daemon source, so its version pins its code.');
 }
 
-// Development builds can omit native assets. Check every runner source the tarball ships.
+// Development builds can omit native assets. Release tarballs and staged builds must ship the runner.
 function assertPackedSources(installedRoot: string, packedPaths: string[]): void {
   const runnerFiles = packedPaths
     .filter((file) => file.startsWith(PACKAGED_RUNNER_DIR + '/'))
@@ -189,7 +189,12 @@ function assertPackedSources(installedRoot: string, packedPaths: string[]): void
       contents: fs.readFileSync(path.join(installedRoot, file), 'utf8'),
     }));
   const failures = [...testOnlyPathFailures(packedPaths), ...testOnlyContentFailures(runnerFiles)];
-  if (runnerFiles.length > 0 || fs.existsSync(path.join(repoRoot, PACKAGED_RUNNER_DIR))) {
+  const requireRunner = suppliedPackDestination || process.argv.includes('--require-apple-runner');
+  if (
+    requireRunner ||
+    runnerFiles.length > 0 ||
+    fs.existsSync(path.join(repoRoot, PACKAGED_RUNNER_DIR))
+  ) {
     failures.push(...runnerSourceFailures(repoRoot, runnerFiles));
   }
   if (failures.length > 0) {

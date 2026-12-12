@@ -6,3 +6,7 @@ export function shouldSkipRunnerEntry(
   entry: import('node:fs').Dirent,
   relativePath: string,
 ): boolean;
+export function stripRunnerUnitTestBlocks(
+  source: string,
+  filePath?: string,
+): { contents: string; strippedBlocks: number };

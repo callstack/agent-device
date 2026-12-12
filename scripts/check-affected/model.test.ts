@@ -186,6 +186,8 @@ test('runner sources and their packaging scripts select the packaged-source chec
     'apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerAXSnapshotBridge.h',
     'scripts/package-apple-runner-source.mjs',
     'scripts/strip-swift-comments.mjs',
+    'scripts/lib/packaged-runner-source.ts',
+    'scripts/lib/shipped-test-code.ts',
   ]) {
     assert.ok(ids([file]).includes('packaged-runner-swift'), file);
   }

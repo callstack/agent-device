@@ -1,6 +1,6 @@
 // Pack into a disposable root so the gate sees what xcodebuild receives without touching dist.
-// Runner diagnostics refer to checkout lines. Preserve Swift declaration positions and check
-// every Objective-C line. Only the macOS lane has swiftc to parse the packaged Swift as well.
+// Runner diagnostics refer to checkout lines. Compare every Swift and Objective-C line.
+// Only the macOS lane has swiftc to parse the packaged Swift as well.
 
 import fs from 'node:fs';
 import os from 'node:os';

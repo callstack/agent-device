@@ -3,11 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'vitest';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
-import {
-  declarationsByLine,
-  parityFailures,
-  runnerSourceFailures,
-} from '../lib/packaged-runner-source.ts';
+import { parityFailures, runnerSourceFailures } from '../lib/packaged-runner-source.ts';
 
 function swift(...lines: string[]): string {
   return `${lines.join('\n')}\n`;
@@ -43,28 +39,31 @@ test('a declaration that moved while the line count held is named with its line'
 
   const failures = parityFailures('Fixture.swift', source, packaged);
   assert.equal(failures.length, 1);
-  assert.match(failures[0] ?? '', /Fixture\.swift:3: packaged `func helper`/);
-  assert.match(failures[0] ?? '', /is `\(blank\)` at the same line of the checkout/);
+  assert.match(failures[0] ?? '', /Fixture\.swift:3: packaged Swift/);
 });
 
-test('declarations are keyed by their one-based line', () => {
-  assert.deepEqual(
-    [
-      ...declarationsByLine(
-        swift('import XCTest', 'final class RunnerTests: XCTestCase {', '  func testCommand() {}'),
-      ),
-    ],
-    [
-      [2, 'class RunnerTests'],
-      [3, 'func testCommand'],
-    ],
-  );
+test('missing class and method declarations are reported at their one-based checkout lines', () => {
+  const lines = [
+    'import XCTest',
+    'final class RunnerTests: XCTestCase {',
+    '  func testCommand() {}',
+    '}',
+  ];
+  for (const index of [1, 2]) {
+    const packaged = [...lines];
+    packaged[index] = '';
+    const failures = parityFailures('Tests.swift', swift(...lines), swift(...packaged));
+    assert.ok(failures[0]?.startsWith('Tests.swift:' + (index + 1) + ':'));
+  }
 });
 
 test('packaged Swift drops comments but keeps comment markers in literals', () => {
   const url = 'let url = "https://example.com"\n';
   assert.deepEqual(parityFailures('URL.swift', url, url), []);
-  assert.match(parityFailures('Fixture.swift', source, source)[0] ?? '', /still contains comments/);
+  assert.match(
+    parityFailures('Fixture.swift', source, source)[0] ?? '',
+    /Fixture\.swift:1: .*comments/,
+  );
 });
 
 test('packaged Objective-C must blank standalone comment lines and keep line endings', () => {
@@ -112,4 +111,28 @@ test('the package must contain every production runner source, excluding test fi
   assert.match(runnerSourceFailures(root, [])[0] ?? '', /Bridge\.h: missing/);
   const extra = { path: 'dist/apple/runner/Obsolete.m', contents: '' };
   assert.match(runnerSourceFailures(root, [file, extra])[0] ?? '', /Obsolete\.m: no production/);
+});
+
+test('a Swift block comment cannot masquerade as the following declaration', () => {
+  const checkout = swift('/* class Decoy */ struct Example {}');
+  assert.deepEqual(parityFailures('Example.swift', checkout, swift('  struct Example {}')), []);
+});
+
+test('Swift statements survive comment and unit-test removal on their original lines', () => {
+  const checkout = swift(
+    'func helper() -> Int {',
+    '  #if AGENT_DEVICE_RUNNER_UNIT_TESTS',
+    '  verify()',
+    '  #endif',
+    '  return 42 // the answer',
+    '}',
+  );
+  const packaged = (line: string) => swift('func helper() -> Int {', '', '', '', line, '}');
+  assert.deepEqual(parityFailures('Example.swift', checkout, packaged('  return 42')), []);
+  for (const edited of ['', '  return 7']) {
+    assert.match(
+      parityFailures('Example.swift', checkout, packaged(edited))[0] ?? '',
+      /Example\.swift:5/,
+    );
+  }
 });
