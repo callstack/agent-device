@@ -253,18 +253,37 @@ test('release publication follows the build and the Apple runner compile', () =>
   expect(workflow.jobs.publish?.needs).toEqual(['plan', 'build', 'compile-apple-runners']);
 });
 
-// The release build and the Apple runner compile split `pnpm release:prepare` between them, so
-// nothing the local preview verifies is left out of a release.
-test('the release jobs together run every release:prepare step', () => {
-  const runs = (job: string) => (workflow.jobs[job]?.steps ?? []).map((step) => step.run);
-  expect(runs('build')).toContain('pnpm release:packages');
-  expect(runs('compile-apple-runners')).toContain('pnpm package:xcuitest');
+// Build and the Apple runner compile run scripts from the planned source, which can be the 0.22
+// branch, while this release.yml comes from main. They may call only package scripts that every
+// supported source branch declares. A new name here first has to land on each of those branches.
+const CROSS_BRANCH_PACKAGE_SCRIPTS = ['release:prepare', 'package:xcuitest'];
+
+test('planned-source jobs call only package scripts every source branch declares', () => {
+  const pnpmScripts = (job: string) =>
+    (workflow.jobs[job]?.steps ?? []).flatMap((step) =>
+      [...(step.run ?? '').matchAll(/\bpnpm (?:run )?([\w:-]+)/g)].map(([, name]) => name),
+    );
+  expect(pnpmScripts('build')).toEqual(['release:prepare']);
+  expect(pnpmScripts('compile-apple-runners')).toEqual(['package:xcuitest']);
+  for (const name of [...pnpmScripts('build'), ...pnpmScripts('compile-apple-runners')]) {
+    expect(CROSS_BRANCH_PACKAGE_SCRIPTS).toContain(name);
+  }
+});
+
+// On main the two jobs split what `build:package` compiles, so a release still compiles the Apple
+// runner and builds every package.
+test('main splits the package build between Build and the Apple runner compile', () => {
   const scripts = (
     JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
       scripts: Record<string, string>;
     }
   ).scripts;
-  expect(scripts['release:prepare']).toBe('pnpm release:packages && pnpm package:xcuitest');
+  for (const name of CROSS_BRANCH_PACKAGE_SCRIPTS) expect(scripts[name]).toBeTruthy();
+  const prepare = scripts['release:prepare']!.split(' && ');
+  expect(prepare).not.toContain('pnpm package:xcuitest');
+  for (const step of scripts['build:package']!.split(' && ')) {
+    if (step !== 'pnpm package:xcuitest') expect(prepare).toContain(step);
+  }
 });
 
 test('the Apple runner compile runs the planned source on a GitHub-hosted runner without secrets', () => {
@@ -272,6 +291,8 @@ test('the Apple runner compile runs the planned source on a GitHub-hosted runner
   expect(job?.['runs-on']).toBe('macos-26');
   expect(job?.['cache-mode']).toBe('none');
   expect(job?.permissions).toEqual({ contents: 'read' });
+  expect(job?.environment).toBeUndefined();
+  expect(secretsOf(job ?? {})).toEqual([]);
   const checkout = job?.steps?.find((step) => step.uses?.startsWith('actions/checkout@'));
   expect(checkout?.with?.ref).toBe('${{ needs.plan.outputs.commit }}');
   const setup = job?.steps?.find((step) => step.uses === './.github/actions/setup-node-pnpm');

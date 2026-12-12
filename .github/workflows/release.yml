@@ -257,9 +257,11 @@ jobs:
       - name: Stamp release version
         run: node .release-tools/scripts/release-version.mjs stamp "$VERSION"
 
-      # The Apple runner compile ships nothing, so it runs beside this job in compile-apple-runners.
+      # The planned source can be the 0.22 branch, so this job and compile-apple-runners call only
+      # scripts that every supported branch declares. On main, release:prepare leaves the Apple
+      # runner compile to compile-apple-runners, because that compile ships nothing.
       - name: Build and verify every public package
-        run: pnpm release:packages
+        run: pnpm release:prepare
 
       - name: Upload packages
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -489,25 +491,26 @@ jobs:
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
+          # Every request, sleep and accepted answer fits inside the 20-minute budget.
           deadline=$((SECONDS + 20 * 60))
           delay=10
-          while :; do
-            latest="$(curl --fail --silent --show-error --max-time 10 \
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            remaining=$((deadline - SECONDS))
+            latest="$(curl --fail --silent --show-error --max-time "$((remaining < 10 ? remaining : 10))" \
               https://registry.npmjs.org/agent-device/latest |
               node -e 'let s="";process.stdin.on("data",(c)=>(s+=c)).on("end",()=>process.stdout.write(JSON.parse(s).version??""))' \
               2>/dev/null || true)"
-            if [ -n "$latest" ] &&
+            if [ "$SECONDS" -lt "$deadline" ] && [ -n "$latest" ] &&
               [ "$(printf '%s\n' "$VERSION" "$latest" | sort -V | head -n 1)" = "$VERSION" ]; then
               echo "npm serves $latest as latest."
               exit 0
             fi
-            if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "::error::npm does not serve $VERSION or newer as latest after 20 minutes."
-              exit 1
-            fi
-            sleep "$delay"
+            remaining=$((deadline - SECONDS))
+            if [ "$remaining" -gt 0 ]; then sleep "$((delay < remaining ? delay : remaining))"; fi
             delay=$((delay * 2 > 60 ? 60 : delay * 2))
           done
+          echo "::error::npm does not serve $VERSION or newer as latest after 20 minutes."
+          exit 1
 
       - name: Trigger the site's production build
         env:

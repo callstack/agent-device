@@ -1,10 +1,8 @@
-import { execFile, execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
-
-const execFileAsync = promisify(execFile);
+import readline from 'node:readline';
 
 const root = process.cwd();
 const [command, ...options] = process.argv.slice(2);
@@ -89,7 +87,11 @@ async function packWorkspacePackages() {
     }
   };
   const concurrency = Math.min(3, os.availableParallelism());
-  await Promise.all(Array.from({ length: concurrency }, worker));
+  // A failed pack stops its worker only; the others finish their current pack before the failure
+  // is reported, so no build is still writing when this process exits.
+  const results = await Promise.allSettled(Array.from({ length: concurrency }, worker));
+  const failure = results.find((result) => result.status === 'rejected');
+  if (failure) throw failure.reason;
 }
 
 async function packWorkspacePackage(pkg, destination) {
@@ -98,22 +100,33 @@ async function packWorkspacePackage(pkg, destination) {
     `${pkg.manifest.name.replace('@', '').replace('/', '-')}-${version}.tgz`,
   );
   if (pkg.directory !== root) {
-    try {
-      const { stdout, stderr } = await execFileAsync('pnpm', ['pack', '--out', tarball], {
-        cwd: pkg.directory,
-        maxBuffer: 64 * 1024 * 1024,
-      });
-      process.stdout.write(`${stdout}${stderr}`);
-    } catch (error) {
-      process.stdout.write(`${error.stdout ?? ''}${error.stderr ?? ''}`);
-      throw new Error(`Packing ${pkg.manifest.name} failed.`, { cause: error });
-    }
+    await runPrefixed(pkg.manifest.name, 'pnpm', ['pack', '--out', tarball], pkg.directory);
   }
   const packed = JSON.parse(
     execFileSync('tar', ['-xOf', tarball, 'package/package.json'], { encoding: 'utf8' }),
   );
   checkPackedIdentity(packed, pkg.manifest.name);
   checkPublishedDependencies(packed);
+}
+
+/** Streams each output line as it arrives, labeled with the package, to the stream it came on. */
+function runPrefixed(label, command, args, cwd) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    for (const [source, sink] of [
+      [child.stdout, process.stdout],
+      [child.stderr, process.stderr],
+    ]) {
+      readline
+        .createInterface({ input: source, crlfDelay: Infinity })
+        .on('line', (line) => sink.write(`[${label}] ${line}\n`));
+    }
+    child.once('error', reject);
+    child.once('close', (code, signal) => {
+      if (code === 0) resolve();
+      else reject(new Error(`Packing ${label} failed (${signal ?? `exit ${code}`}).`));
+    });
+  });
 }
 
 function checkPublishedDependencies(packed) {

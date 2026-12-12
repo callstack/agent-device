@@ -83,21 +83,24 @@ jobs:
           set -euo pipefail
           package="$(node -p "require('./package.json').name")"
           version="${RELEASE_TAG#v}"
+          # Every request, sleep and accepted answer fits inside the 20-minute budget.
           deadline=$((SECONDS + 20 * 60))
           delay=10
-          while :; do
-            if curl --fail --silent --show-error --max-time 30 "https://registry.npmjs.org/${package}" \
-              | node -e 'let s="";process.stdin.on("data",(c)=>(s+=c)).on("end",()=>process.exit(JSON.parse(s).versions?.[process.argv[1]]?0:1))' "$version"; then
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            remaining=$((deadline - SECONDS))
+            if curl --fail --silent --show-error --max-time "$((remaining < 30 ? remaining : 30))" \
+              "https://registry.npmjs.org/${package}" \
+              | node -e 'let s="";process.stdin.on("data",(c)=>(s+=c)).on("end",()=>process.exit(JSON.parse(s).versions?.[process.argv[1]]?0:1))' "$version" &&
+              [ "$SECONDS" -lt "$deadline" ]; then
               echo "${package}@${version} is listed on npm."
               exit 0
             fi
-            if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "::error::${package}@${version} is not listed on npm after 20 minutes."
-              exit 1
-            fi
-            sleep "$delay"
+            remaining=$((deadline - SECONDS))
+            if [ "$remaining" -gt 0 ]; then sleep "$((delay < remaining ? delay : remaining))"; fi
             delay=$((delay * 2 > 60 ? 60 : delay * 2))
           done
+          echo "::error::${package}@${version} is not listed on npm after 20 minutes."
+          exit 1
         shell: bash
 
       - name: Authenticate to MCP Registry
