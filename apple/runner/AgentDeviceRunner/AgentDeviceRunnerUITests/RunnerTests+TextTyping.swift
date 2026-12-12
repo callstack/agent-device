@@ -92,10 +92,11 @@ extension RunnerTests {
     var initialTarget = try reader.input()
     let keyboardReceiver = initialTarget == nil && reader.target.prefersFocusedElement && isKeyboardVisible(app: app)
 #if os(iOS) && targetEnvironment(simulator)
-    if initialTarget == nil, !keyboardReceiver, let command, let reply = focusedNotificationReply(for: command) {
+    let tapLostFocus = reader.target.fromTapWitness && initialTarget?.snapshot.flatMap(keyboardFocus(of:)) == false
+    if initialTarget == nil || tapLostFocus, !keyboardReceiver, let command, let reply = notificationReply(for: command) {
       clearRememberedTextEntryTap()
       app = springboard
-      reader = TextEntryReader(target: reply, resolve: resolve)
+      reader = TextEntryReader(target: try reply.get(), resolve: resolve)
       initialTarget = try reader.input()
     }
 #endif

@@ -1,7 +1,6 @@
 import XCTest
 
-/// The focus step tapped, but no input under the point was shown to take focus from that tap, so
-/// nothing was typed.
+/// The runner could not confirm keyboard focus on the intended input, so it typed nothing.
 struct TextEntryFocusNotConfirmed: Error {}
 
 extension RunnerTests {

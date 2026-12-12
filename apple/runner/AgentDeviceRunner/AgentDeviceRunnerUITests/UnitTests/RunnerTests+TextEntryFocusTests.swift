@@ -200,16 +200,29 @@ extension RunnerTests {
 
   @MainActor
   func testTypeReachesTheNotificationReplyAndLeavesTheAppFieldAlone() throws {
-    try assertNotificationReply(background: false)
+    try assertNotificationReply(.foreground)
+  }
+
+  @MainActor
+  func testNotificationReplyTakesPrecedenceOverAnUnfocusedAppTap() throws {
+    try assertNotificationReply(.staleTap)
   }
 
   @MainActor
   func testNotificationReplyDoesNotActivateTheBackgroundSessionApp() throws {
-    try assertNotificationReply(background: true)
+    try assertNotificationReply(.background)
   }
 
   @MainActor
-  private func assertNotificationReply(background: Bool) throws {
+  func testUnreadableNotificationReplyDoesNotActivateOrEditTheApp() throws {
+    try assertNotificationReply(.unreadableWindows)
+  }
+
+  private enum ReplyScenario { case foreground, staleTap, background, unreadableWindows }
+
+  @MainActor
+  private func assertNotificationReply(_ scenario: ReplyScenario) throws {
+    let background = scenario == .background || scenario == .unreadableWindows
     let flags = ["--agent-device-text-entry-notification"] + (background ? ["--background-reply"] : [])
     let field = try launchTextEntryWitness(extra: flags)
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
@@ -231,6 +244,10 @@ extension RunnerTests {
     }
     guard ready.exists else { return XCTFail("The reply fixture did not start") }
     XCTAssertEqual(field.value as? String, "draft")
+    if scenario == .staleTap {
+      field.tap()
+      rememberTextEntryTap(field)
+    }
     if background {
       XCUIDevice.shared.press(.home)
       XCTAssertTrue(app.wait(for: .runningBackground, timeout: appExistenceTimeout))
@@ -240,8 +257,35 @@ extension RunnerTests {
     let reply = springboard.buttons["Reply"]
     if reply.exists { reply.tap() }
     let input = springboard.windows.containing(.button, identifier: "Send").textViews.element
-    guard input.waitForFixtureExistence(timeout: appExistenceTimeout),
-          snapshotHasKeyboardFocus(try input.snapshot()) else { return XCTFail("Reply did not take keyboard focus") }
+    let focusDeadline = Date().addingTimeInterval(appExistenceTimeout)
+    while true {
+      if input.exists, let snapshot = try? input.snapshot(), snapshotHasKeyboardFocus(snapshot) { break }
+      guard Date() < focusDeadline else { return XCTFail("Reply did not take keyboard focus") }
+      sleepFor(TextEntryTiming.pollInterval)
+    }
+    if scenario == .staleTap {
+      XCTAssertEqual(keyboardFocus(of: try field.snapshot()), false)
+    }
+    XCTAssertEqual(app.state == .runningForeground, !background)
+
+    if scenario == .unreadableWindows {
+      let type = try runnerCommandFixture(
+        #"{"command":"type","appBundleId":"\#(bundleId)","text":"Now","textEntryMode":"append","litPanel":{"displayId":1,"widthPt":393,"heightPt":852}}"#
+      )
+      let before = input.value as? String
+      litPanelWindowWalkIssueForTesting = true
+      defer { litPanelWindowWalkIssueForTesting = false }
+      let response = try executeAccepted(command: type)
+      XCTAssertFalse(response.ok)
+      XCTAssertEqual(response.error?.code, TextEntryFailure.notFocused.wireCode)
+      XCTAssertNil(response.data?.targetActivation)
+      XCTAssertNotEqual(app.state, .runningForeground)
+      XCTAssertTrue(input.exists)
+      if input.exists { XCTAssertEqual(input.value as? String, before) }
+      app.activate()
+      XCTAssertEqual(field.value as? String, "draft")
+      return
+    }
 
     let (typed, queries) = try typeNowCountingNotificationQueries(bundleId: bundleId)
     XCTAssertGreaterThan(queries, 0)

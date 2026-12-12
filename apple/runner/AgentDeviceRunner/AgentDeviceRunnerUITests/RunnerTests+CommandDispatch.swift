@@ -118,7 +118,7 @@ extension RunnerTests {
     var observation: SnapshotObservationPayload? = nil
     /// Set when SpringBoard serves a tap or a notification reply in place (iOS only).
     var servesSpringboard = false
-    var notificationReply: TextEntryTarget? = nil
+    var notificationReply: Result<TextEntryTarget, TextEntryFocusNotConfirmed>? = nil
   }
 
   enum ActiveCommandPreparation {
@@ -419,7 +419,12 @@ extension RunnerTests {
       return response
     case .context(let context):
       activeApp = context.app
-      notificationReply = context.notificationReply
+      do {
+        notificationReply = try context.notificationReply?.get()
+      } catch {
+        clearRememberedTextEntryTap()
+        return textEntryFailureResponse(.notFocused)
+      }
       activeAppBundleId = context.servesSpringboard
         ? Self.springboardBundleId
         : context.systemSurface?.bundleId ?? mainOwned.bundleId
@@ -660,7 +665,7 @@ extension RunnerTests {
     // Activating the session app would dismiss a focused notification reply.
     func replyBeforeActivation() -> ActiveCommandContext? {
 #if os(iOS) && targetEnvironment(simulator)
-      if let reply = focusedNotificationReply(for: command) {
+      if let reply = notificationReply(for: command) {
         return ActiveCommandContext(app: springboard, servesSpringboard: true, notificationReply: reply)
       }
 #endif
