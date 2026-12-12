@@ -85,13 +85,19 @@ function answerCloud(platform: 'ios' | 'android', init: RequestInit): Response {
   return new Response(null, { status: 204 });
 }
 
-/** The cloud API and Revyl's device proxy, recording each device action Revyl receives. */
+/**
+ * The cloud API and Revyl's device proxy, recording each device action Revyl receives and each
+ * cloud API call.
+ */
 function stubCloudAndRevyl(platform: 'ios' | 'android') {
   const routed: { path: string; authorization: string | null }[] = [];
+  const cloudCalls: URL[] = [];
   stubFetchWithReceipts(async (url: URL, init: RequestInit) => {
     if (url.hostname === '127.0.0.1') return await realFetch(url, init);
-    if (url.origin !== REVYL || !url.pathname.startsWith(`${route}/`))
+    if (url.origin !== REVYL || !url.pathname.startsWith(`${route}/`)) {
+      cloudCalls.push(url);
       return answerCloud(platform, init);
+    }
     const action = url.pathname.slice(route.length + 1);
     routed.push({
       path: `${init.method ?? 'GET'} ${action}`,
@@ -99,7 +105,8 @@ function stubCloudAndRevyl(platform: 'ios' | 'android') {
     });
     return answerRevyl(platform, action);
   });
-  return routed;
+  const reattaches = () => cloudCalls.filter((url) => url.searchParams.get('attach') === '1');
+  return { routed, reattaches };
 }
 
 /**
@@ -172,7 +179,7 @@ test.each(['ios', 'android'] as const)(
       AGENT_DEVICE_HOME: mkdtempForTestSync('hosted-revyl-home-'),
       REVYL_API_KEY: 'fixture-own-revyl-key',
     };
-    const routed = stubCloudAndRevyl(platform);
+    const { routed } = stubCloudAndRevyl(platform);
 
     const connected = await runCliCapture(['connect', 'cloud', '--platform', platform, '--json'], {
       env,
@@ -202,7 +209,7 @@ test('a saved Revyl attachment without Revyl URLs is refused with its hint befor
     ...cloudEnv(),
     AGENT_DEVICE_HOME: mkdtempForTestSync('hosted-revyl-home-'),
   };
-  stubCloudAndRevyl('android');
+  const { reattaches } = stubCloudAndRevyl('android');
   const connected = await runCliCapture(['connect', 'cloud', '--platform', 'android', '--json'], {
     env,
     sendToDaemon: attachmentDaemon(env),
@@ -211,10 +218,10 @@ test('a saved Revyl attachment without Revyl URLs is refused with its hint befor
   expect(connected.code, connected.stdout).toBeNull();
   const sidecarPath = cloudAttachmentPath(locationOf(env));
   const sidecar = JSON.parse(fs.readFileSync(sidecarPath, 'utf8'));
-  fs.writeFileSync(
-    sidecarPath,
-    JSON.stringify({ ...sidecar, attach: { ...sidecar.attach, data: {} } }),
-  );
+  // The credential ends within the renewal lead, so only the inspection keeps connect from renewing.
+  const soon = new Date(Date.now() + 60_000).toISOString();
+  const attach = { ...sidecar.attach, expiresAt: soon, data: {} };
+  fs.writeFileSync(sidecarPath, JSON.stringify({ ...sidecar, attach }));
   const daemon = vi.fn();
 
   for (const argv of [
@@ -229,4 +236,6 @@ test('a saved Revyl attachment without Revyl URLs is refused with its hint befor
     });
   }
   expect(daemon).not.toHaveBeenCalled();
+  expect(reattaches()).toHaveLength(0);
+  expect(readCloudConnection(locationOf(env))?.attachmentRefresh).toBeUndefined();
 });

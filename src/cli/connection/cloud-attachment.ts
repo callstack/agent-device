@@ -14,7 +14,11 @@ import type {
 } from '@agent-device/remote/remote-connection-state';
 import type { HostedConnectionLease } from '../commands/connection-lease-policy.ts';
 import { isLegacyCloudProfile } from './active-connection.ts';
-import { hostedPluginDaemonDir, requireHostedPlugin } from './cloud-plugin-attachment.ts';
+import {
+  hostedPluginDaemonDir,
+  inspectSavedPluginAttachment,
+  requireHostedPlugin,
+} from './cloud-plugin-attachment.ts';
 import {
   attachmentInput,
   parseCloudAttachment,
@@ -229,10 +233,7 @@ function bindAttachmentFlags(
     ? hostedLeaseFor(location, session.generation, record, owner)
     : undefined;
   if (attachment.kind === 'plugin') {
-    // The plugin refuses an attachment it cannot drive, with its own hint, before a daemon starts.
-    if (!plugin || (scope.platform !== 'ios' && scope.platform !== 'android'))
-      throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
-    plugin.support.inspect(attachmentInput(attachment, { ...session, platform: scope.platform }));
+    inspectSavedPluginAttachment(plugin, attachment, session, scope.platform);
     delete env.AGENT_DEVICE_CLOUD_API_KEY;
     delete env.AGENT_DEVICE_CLOUD_API_KEY_ORIGIN;
     // The attached daemon holds no account credential of the provider, only the attachment.
