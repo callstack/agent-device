@@ -2,7 +2,7 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { randomUUID } from 'node:crypto';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { Deadline, emitDiagnostic } from './host.ts';
-import { disposeRunnerSession, waitForRunnerLaunchExit } from './runner-disposal.ts';
+import { waitForRunnerLaunchExit } from './runner-disposal.ts';
 import { mintRunnerToken } from './runner-contract.ts';
 import {
   bindRunnerTraceOutput,
@@ -149,12 +149,13 @@ export async function launchRunnerSession(
       });
     });
   });
+  // Let the output reader report an immediately rejected first read before publication.
+  await Promise.resolve();
   return session;
 }
 
-export async function refuseFailedRunnerPublication(session: RunnerSession): Promise<void> {
+export function assertRunnerLaunchHealthy(session: RunnerSession): void {
   if (session.state !== 'draining') return;
-  await disposeRunnerSession(session, { graceful: false });
   throw new AppError(
     'COMMAND_FAILED',
     'Runner output failed during startup',
