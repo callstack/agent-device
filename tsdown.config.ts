@@ -110,18 +110,26 @@ export default defineConfig({
   },
   shims: true,
   hash: false,
-  outputOptions: {
-    // Let Rolldown keep each lazy boundary and number private chunks in the same directory.
-    // SDK declarations reference their named siblings, including the corresponding JS chunks.
-    chunkFileNames({ name }) {
+  outputOptions(options) {
+    // npm sorts paths before packing. Keep related chunks next to each other in gzip's window
+    // without changing Rolldown's lazy boundaries or moving files relative to import.meta.url.
+    const groups = new Map<string, { prefix: string; next: number }>();
+    options.chunkFileNames = ({ name, moduleIds }) => {
+      // SDK declarations reference their named siblings, including the corresponding JS chunks.
       if (name.endsWith('.d')) return '[name].d.ts';
       // The startup trace, JPEG decoder test and platform checks locate these chunks by name.
       if (/^(process-entry|resolve-cli-options|cli|host-process|exec|screenshot-image)$/.test(name))
         return '[name].js';
       if (/^(sdk|agent-browser|vega)-/.test(name)) return '[name].js';
-      return 'c.js';
-    },
-    codeSplitting: {
+      const owner = moduleIds[0]?.match(/[\\/]packages[\\/]([^\\/]+)[\\/]src[\\/]/)?.[1] ?? '';
+      let group = groups.get(owner);
+      if (!group) {
+        group = { prefix: groups.size.toString(36), next: 0 };
+        groups.set(owner, group);
+      }
+      return `c${group.prefix}${(group.next++).toString(36).padStart(2, '0')}.js`;
+    };
+    options.codeSplitting = {
       groups: [
         ...publicSdkChunkGroups.flatMap(([name, dtsTest, jsTest]) => [
           { test: dtsTest, name: `${name}.d` },
@@ -136,7 +144,7 @@ export default defineConfig({
           name: 'sdk-replay-backend.d',
         },
       ],
-    },
+    };
   },
   outExtensions: () => ({ js: '.js', dts: '.d.ts' }),
   minify: true,
