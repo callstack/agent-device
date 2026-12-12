@@ -70,7 +70,11 @@ import {
   createSessionExecutionLock,
   withRequestExecutionLockKeys,
 } from './request-execution-locks.ts';
-import { isRequestCanceled, throwIfRequestCanceled } from '@agent-device/host-kit/request';
+import {
+  getRequestDeadlineMs,
+  isRequestCanceled,
+  throwIfRequestCanceled,
+} from '@agent-device/host-kit/request';
 import {
   assertSameOpenOwner,
   SessionCoordinator,
@@ -535,6 +539,7 @@ export async function createRequestExecutionScope(params: {
         locks: executionLocks,
         initialKeys: lockPlan.keys,
         scope: params.platformRequestScope,
+        waitDeadlineMs: () => getRequestDeadlineMs(scopedReq.meta?.requestId),
       });
       const run = () => runLockPlan(lockPlan, task, successorIsCurrent, expired);
       return openWait

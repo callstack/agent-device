@@ -1207,6 +1207,7 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `DEVICE_EXECUTION_LOCK_BUSY` | Another request is using the device while this request holds another device of the same host; run the step as its own request. |
+| `request_lock_timeout` | The request waited until shortly before its deadline for an earlier request on the same session or device, which was still running. Nothing was sent to the device. `details.keyKind` is `session` or `device` and `details.waitedMs` is the time spent waiting. The earlier request keeps running; retry after it finishes. |
 
 ### Revyl provider
 
