@@ -98,11 +98,13 @@ export type ReplayDivergenceSuggestion = {
  *
  * After a failure at step N, every `record-and-heal` continuation requires a new corrective
  * action recorded in the same session on the same device target. Resume at N + 1. Other hints
- * retry N. With `caution` or `manual`, use `--no-record` to fix state and retry N, or use
- * `alternateFrom` when supplied to record a correction and continue at N + 1.
+ * retry N. With `caution` or `manual`, use `--no-record` to fix state and retry N. If supplied,
+ * `alternateFrom` continues at N + 1. For these two hints, a mid-plan continuation can skip N
+ * without a recorded correction.
  *
- * If N was the final step, N + 1 completes the plan without another action. This also requires
- * a recorded correction in that session on that target.
+ * If N was the final step, N + 1 completes the plan without replaying another action. This
+ * requires a new corrective action recorded in the session and on the device target that
+ * produced the divergence.
  *
  * `repairSessionHeld` is true while a repair transaction remains open, even if resume is blocked
  * or a continuation omits `--save-script`. The session remains available for corrections and

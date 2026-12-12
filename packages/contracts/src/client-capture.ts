@@ -65,7 +65,8 @@ export type CaptureSnapshotResult = {
   snapshotDiagnostics?: SnapshotDiagnosticsSummary;
   /**
    * Only `visible` and `derived` carry a frame in node coordinates. A `visibility-only` reading
-   * has no geometry. An omitted field gives no evidence of absence. The `absent` kind does.
+   * has no geometry. `absent` reports no keyboard for this observation. `treeBound` ties the
+   * reading to the captured tree. Omission and partial trees alone cannot establish absence.
    * A `tap_keyboard_occludes_target` refusal can use a measured or tree-derived frame.
    */
   keyboard?: SnapshotKeyboardBandFact;
