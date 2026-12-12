@@ -73,5 +73,5 @@ test('HarmonyOS doctor says which environment it read when no HDC answers', asyn
     // Names the root configured in the daemon startup environment.
     configuredRootEnvNames: ['DEVECO_SDK_HOME'],
   });
-  assert.doesNotMatch(check.hint ?? '', /\/host-state/);
+  assert.doesNotMatch(JSON.stringify(check), /\/host-state/);
 });

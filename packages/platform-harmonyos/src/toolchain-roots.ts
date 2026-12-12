@@ -16,21 +16,22 @@ export const HARMONY_TOOLCHAIN_ROOT_ENV_NAMES = Object.freeze([
 export type HarmonyToolchainRootEnv = Readonly<Record<string, string | undefined>>;
 
 /**
- * The toolchain directories the given environment names, in resolution order, blank roots dropped:
+ * The toolchain directories the given environment names, in resolution order. Surrounding
+ * whitespace is removed and blank roots are dropped.
  * `HDC_SDK_PATH` is the directory itself, `DEVECO_SDK_HOME` is the SDK home, and
  * `HARMONYOS_COMMAND_LINE_TOOLS` is the command-line tools home with the SDK below it.
  */
 export function harmonyToolchainDirectories(env: HarmonyToolchainRootEnv): readonly string[] {
+  const devecoSdkHome = env.DEVECO_SDK_HOME?.trim();
+  const commandLineToolsHome = env.HARMONYOS_COMMAND_LINE_TOOLS?.trim();
   const directories = [
-    env.HDC_SDK_PATH,
-    env.DEVECO_SDK_HOME?.trim()
-      ? path.join(env.DEVECO_SDK_HOME, 'default', 'openharmony', 'toolchains')
-      : undefined,
-    env.HARMONYOS_COMMAND_LINE_TOOLS?.trim()
-      ? path.join(env.HARMONYOS_COMMAND_LINE_TOOLS, 'sdk', 'default', 'openharmony', 'toolchains')
+    env.HDC_SDK_PATH?.trim(),
+    devecoSdkHome ? path.join(devecoSdkHome, 'default', 'openharmony', 'toolchains') : undefined,
+    commandLineToolsHome
+      ? path.join(commandLineToolsHome, 'sdk', 'default', 'openharmony', 'toolchains')
       : undefined,
   ];
-  return directories.filter((directory): directory is string => Boolean(directory?.trim()));
+  return directories.filter((directory): directory is string => Boolean(directory));
 }
 
 /** The root names this environment holds, in {@link HARMONY_TOOLCHAIN_ROOT_ENV_NAMES} order. */

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { test } from 'vitest';
 import {
   HARMONY_TOOLCHAIN_ROOT_ENV_NAMES,
@@ -31,5 +32,20 @@ test('whitespace-only roots do not produce toolchain directories', () => {
       HARMONYOS_COMMAND_LINE_TOOLS: ' ',
     }),
     [],
+  );
+});
+
+test('toolchain roots trim surrounding whitespace and preserve internal spaces', () => {
+  assert.deepEqual(
+    harmonyToolchainDirectories({
+      HDC_SDK_PATH: '  hdc sdk  ',
+      DEVECO_SDK_HOME: '  dev eco  ',
+      HARMONYOS_COMMAND_LINE_TOOLS: '  command line tools  ',
+    }),
+    [
+      'hdc sdk',
+      path.join('dev eco', 'default', 'openharmony', 'toolchains'),
+      path.join('command line tools', 'sdk', 'default', 'openharmony', 'toolchains'),
+    ],
   );
 });
