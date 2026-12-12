@@ -8,6 +8,11 @@ import type { AttachmentInput } from 'agent-device/plugins';
 export const REVYL_API_KEY_VARIABLE = 'REVYL_API_KEY';
 export const REVYL_API_URL_VARIABLE = 'REVYL_API_URL';
 export const REVYL_DEFAULT_BACKEND_URL = 'https://backend.revyl.ai';
+/**
+ * The DeviceRouter API origin that answers a direct attachment's upload URL request. The Router
+ * names this one origin for every session, so it is pinned like the Revyl origin.
+ */
+export const REVYL_UPLOAD_ROUTER_ORIGIN = 'https://api.agent-device.dev';
 
 /** Why a booked session's attachment is refused before any request. */
 const REVYL_ATTACHMENT_REASONS = {
@@ -18,14 +23,19 @@ const REVYL_ATTACHMENT_REASONS = {
 } as const satisfies ReasonTable<'revyl provider'>;
 
 /**
- * Where an attached session's calls go on Revyl, with the token they carry: device actions under
- * `deviceProxyUrl`, and the upload URL under `deviceSessionUrl`.
+ * Where an attached session's calls go, with the token they carry: device actions under
+ * `deviceProxyUrl` on Revyl. The upload URL request goes to the Router's `upload.endpoint` with
+ * `upload.token` when the attachment names one, and under `deviceSessionUrl` on Revyl otherwise.
  */
 export type RevylAttachedRoute = Readonly<{
   deviceProxyUrl: string;
   deviceSessionUrl: string;
   token: string;
+  upload?: RevylUploadRoute;
 }>;
+
+/** The Router route that asks Revyl for an upload URL, and the only token it accepts. */
+export type RevylUploadRoute = Readonly<{ endpoint: string; token: string }>;
 
 export type RevylCredentials = Readonly<{
   apiKey: string;
@@ -76,11 +86,30 @@ export function readRevylAttachedRoute(input: AttachmentInput): RevylAttachedRou
   if (input.platform !== 'ios' && input.platform !== 'android') throw invalidAttachment();
   // The same shape the client admits, so no input passes here and fails only at bind.
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(input.sessionId)) throw invalidAttachment();
+  const upload = readUploadRoute(input);
   return {
     deviceProxyUrl: readRevylUrl(input.data.deviceProxyUrl),
     deviceSessionUrl: readRevylUrl(input.data.deviceSessionUrl),
     token: input.token,
+    ...(upload === undefined ? {} : { upload }),
   };
+}
+
+const UPLOAD_TOKEN = /^rut_[A-Za-z0-9_-]{43}$/;
+
+/**
+ * Reads `uploadUrlEndpoint` and `uploadToken` as one pair: both present and well formed, or both
+ * absent, which keeps the upload URL request on Revyl. The endpoint must be the Router's route for
+ * this session exactly, so the upload token reaches no other session's route and no other origin.
+ */
+function readUploadRoute(input: AttachmentInput): RevylUploadRoute | undefined {
+  const { uploadUrlEndpoint: endpoint, uploadToken: token } = input.data;
+  if (endpoint === undefined && token === undefined) return undefined;
+  if (typeof endpoint !== 'string' || typeof token !== 'string' || !UPLOAD_TOKEN.test(token))
+    throw invalidAttachment();
+  const expected = `${REVYL_UPLOAD_ROUTER_ORIGIN}/v1/sessions/${input.sessionId}/revyl/upload-url`;
+  if (endpoint !== expected || token === input.token) throw invalidAttachment();
+  return { endpoint, token };
 }
 
 /**

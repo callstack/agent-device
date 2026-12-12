@@ -12,7 +12,11 @@ import {
   readBoundedResponse,
 } from '@agent-device/host-kit/response-body';
 import { uploadRevylArtifact } from './artifact-upload.ts';
-import { REVYL_DEFAULT_BACKEND_URL, type RevylAttachedRoute } from './credentials.ts';
+import {
+  REVYL_DEFAULT_BACKEND_URL,
+  type RevylAttachedRoute,
+  type RevylUploadRoute,
+} from './credentials.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type {
   RevylDeviceSessionStopResponse,
@@ -223,9 +227,14 @@ export function createRevylActionClient(
 function createRoutedClient(options: RevylRouteOptions): RevylClient {
   const { attached, backendUrl, bearer } = resolveRevylRoute(options);
   const fetchImpl = options.fetch ?? fetch;
-  // Revyl is trusted; this only keeps the bearer out of error text.
+  const secrets = attached?.upload === undefined ? [bearer] : [bearer, attached.upload.token];
+  // Revyl and the Router are trusted; this only keeps the bearer and upload token out of error text.
   const errorText = (text: unknown) =>
-    typeof text === 'string' && text !== '' && !repeatsSecret(text, bearer) ? text : undefined;
+    typeof text === 'string' &&
+    text !== '' &&
+    !secrets.some((secret) => repeatsSecret(text, secret))
+      ? text
+      : undefined;
   const baseHeaders: Record<string, string> = {
     Authorization: `Bearer ${bearer}`,
     Accept: 'application/json',
@@ -344,6 +353,15 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
       return response;
     },
     createSessionArtifactUpload(sessionId, fileSize, contentType, signal) {
+      if (attached?.upload !== undefined) {
+        return routerUploadUrl(attached.upload, {
+          clientVersion: options.clientVersion,
+          fetchImpl,
+          body: { file_size: fileSize, content_type: contentType },
+          errorText,
+          ...(signal === undefined ? {} : { signal }),
+        });
+      }
       return json<RevylSessionArtifactUpload>({
         method: 'POST',
         path:
@@ -555,6 +573,72 @@ function attachedTokenRejected(request: RevylRequest): AppError {
     providerStatus: 401,
     hint: 'Run agent-device connect cloud again with the same options to renew it.',
   });
+}
+
+/**
+ * Asks the Router's upload route for an upload URL. Only the upload token and the two body fields go
+ * there: never the device credential, which stays with Revyl. The Router answers with Revyl's own
+ * status and body, so a success reads like Revyl's upload URL answer and any other status Revyl
+ * chose reads through the same status table.
+ */
+async function routerUploadUrl(
+  upload: RevylUploadRoute,
+  context: Readonly<{
+    clientVersion: string;
+    fetchImpl: typeof fetch;
+    body: Readonly<{ file_size: number; content_type: string }>;
+    errorText: (text: unknown) => string | undefined;
+    signal?: AbortSignal;
+  }>,
+): Promise<RevylSessionArtifactUpload> {
+  const endpoint = new URL(upload.endpoint);
+  const request: RevylRequest = {
+    method: 'POST',
+    path: endpoint.pathname,
+    body: context.body,
+    route: 'session',
+    ...(context.signal === undefined ? {} : { signal: context.signal }),
+  };
+  const headers = {
+    Authorization: `Bearer ${upload.token}`,
+    Accept: 'application/json',
+    'User-Agent': `agent-device/${context.clientVersion}`,
+  };
+  const response = await sendOnce(endpoint.origin, context.fetchImpl, headers, request);
+  if (response instanceof Error) throw response;
+  const refusal = routerUploadRefusal(request, response);
+  if (refusal !== undefined) throw refusal;
+  assertSuccess(request, response, true, context.errorText);
+  return parseJson<RevylSessionArtifactUpload>(request, response);
+}
+
+/** The Router's own refusals on its upload route, read from the `error` code, never from text. */
+function routerUploadRefusal(request: RevylRequest, response: RevylResponse): AppError | undefined {
+  const error = parseJsonObject(response)?.error;
+  const details = { path: request.path, providerStatus: response.status };
+  if (response.status === 401 && error === 'upload_token_revoked') {
+    return new AppError('COMMAND_FAILED', 'The cloud session of this Revyl device ended.', {
+      ...details,
+      reason: CLOUD_ATTACHMENT_REASONS.sessionEnded.reason,
+      hint: 'Run agent-device disconnect in this session, then connect again to book a new one.',
+    });
+  }
+  // `upload_token_expired`, `upload_token_invalid` and `unauthorized`: a reattach issues a new token.
+  if (response.status === 401) return attachedTokenRejected(request);
+  if (response.status === 403 && error === 'edge_required') {
+    return new AppError('COMMAND_FAILED', 'The Router refused the upload URL request.', {
+      ...details,
+      reason: REVYL_HTTP_REASONS.requestFailed.reason,
+    });
+  }
+  if (response.status === 503 && error === 'vendor_unavailable') {
+    return new AppError('COMMAND_FAILED', 'The Router could not reach Revyl for an upload URL.', {
+      ...details,
+      reason: REVYL_HTTP_REASONS.unreachable.reason,
+      hint: 'Retry the install later. The session keeps running.',
+    });
+  }
+  return undefined;
 }
 
 /**
@@ -782,10 +866,14 @@ export function isRevylSessionGone(error: unknown): boolean {
   );
 }
 
-/** The paths an attached session's client calls: device actions under one base, and its upload URL. */
+/**
+ * The paths an attached session's client calls: device actions under one base, and its upload URL
+ * on Revyl, or the Router's upload route when the attachment names one.
+ */
 type AttachedPaths = Readonly<{
   actionBase: string;
   uploadUrlPath: string;
+  upload: RevylUploadRoute | undefined;
 }>;
 
 /** Where the client sends requests, and the bearer it sends with each one. */
@@ -806,6 +894,7 @@ function resolveRevylRoute(options: RevylRouteOptions): {
   const attached = {
     actionBase: new URL(route.deviceProxyUrl).pathname,
     uploadUrlPath: `${new URL(route.deviceSessionUrl).pathname}/artifacts/upload-url`,
+    upload: route.upload,
   };
   return { attached, backendUrl: REVYL_DEFAULT_BACKEND_URL, bearer: route.token };
 }
