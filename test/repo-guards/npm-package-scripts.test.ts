@@ -66,7 +66,8 @@ test('the npm package build covers every package-owned output before verificatio
 test('the package checker can retain the tarball it verifies for publishing', () => {
   const gate = fs.readFileSync(path.join(repoRoot, 'scripts', 'check-package.ts'), 'utf8');
   assert.match(gate, /--pack-destination/);
-  assert.match(gate, /await packRelease\(\s*repoRoot,\s*packDestination,?\s*\)/);
+  assert.ok(gate.includes("const npmCache = path.join(workDir, 'npm-cache')"));
+  assert.match(gate, /await packRelease\(\s*repoRoot,\s*packDestination,\s*npmCache,?\s*\)/);
   assert.match(gate, /fs\.rmSync\(workDir, \{ recursive: true, force: true \}\)/);
 });
 
