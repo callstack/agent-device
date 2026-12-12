@@ -16,6 +16,7 @@ const DEFAULT_LINE_LIMIT = 100;
 const MAX_LINE_LIMIT = 500;
 const MAX_LINE_BYTES = 8 * 1024;
 const MAX_PAGE_BYTES = 256 * 1024;
+const MAX_SCAN_BYTES = 512 * 1024;
 const READ_CHUNK_BYTES = 64 * 1024;
 const NEWLINE = 0x0a;
 
@@ -23,9 +24,9 @@ export type AppLogPage = Readonly<{
   cursor: string;
   limit: number;
   entries: readonly AppLogEntry[];
-  /** Present only when more complete lines follow this page. */
+  /** Present only when more log data follows this page. */
   nextCursor?: string;
-  /** The position after the last line this page covered; a tailing reader resumes from it. */
+  /** The position after the last log data this page covered; a tailing reader resumes from it. */
   endCursor: string;
 }>;
 
@@ -36,12 +37,21 @@ type ScannedLine = Readonly<{
   endOffset: number;
   terminated: boolean;
 }>;
+type PageProgress = {
+  /** Serialized UTF-8 byte length of the `entries` JSON array, starting at 2 for `[]`. */
+  bytes: number;
+  position: AppLogCursor;
+  nextCursor?: AppLogCursor;
+};
+type ScanBudget = { remaining: number };
 
 /**
- * One bounded page of complete `app.log` lines after `cursor`, oldest first, across the retained
- * rotated files. A line longer than the per-line cap is cut and its entry flagged `clipped`. The
- * last line of the active file is left for a later page until its newline arrives, since the
- * stream may still be writing it.
+ * One bounded page of `app.log` lines after `cursor`, oldest first, across the retained rotated
+ * files. Response size is capped on serialized JSON entry bytes and file reading is capped on raw
+ * scanned bytes, returning a resumable `nextCursor` when either budget stops a page early. A line
+ * longer than the per-line cap is cut and its entry flagged `clipped`. Short trailing lines on the
+ * active file are left for a later page until their newline arrives, since the stream may still be
+ * writing them.
  */
 export function readAppLogPage(logPath: string, options: ReadAppLogPageOptions = {}): AppLogPage {
   try {
@@ -60,32 +70,35 @@ function readPage(logPath: string, options: ReadAppLogPageOptions): AppLogPage {
     : window.earliest;
 
   const entries: AppLogEntry[] = [];
-  const page: { bytes: number; position: AppLogCursor; nextCursor?: AppLogCursor } = {
-    bytes: 0,
-    position: start,
+  const page: PageProgress = { bytes: 2, position: start };
+  const budget: ScanBudget = { remaining: MAX_SCAN_BYTES };
+  const startFileIndex = window.files.findIndex((file) => file.fileId === start.fileId);
+
+  const context: PageScanContext = {
+    start,
+    limit,
+    entries,
+    page,
+    budget,
   };
 
-  for (const file of window.files) {
-    if (file.generation < start.generation) continue;
-    const isActive = file.generation === window.activeGeneration;
-    scanLines(file.path, file.generation === start.generation ? start.offset : 0, (line) => {
-      if (!line.terminated && isActive) return false;
-      const text = decodeLine(line);
-      if (text.trim().length > 0) {
-        const full = entries.length >= limit || page.bytes + line.bytes.length > MAX_PAGE_BYTES;
-        if (full && entries.length > 0) {
-          page.nextCursor = page.position;
-          return false;
-        }
-        entries.push(parseAppLogLine(line.clipped ? { text, clipped: true } : { text }));
-        page.bytes += line.bytes.length;
-      }
-      page.position = { ...start, generation: file.generation, offset: line.endOffset };
-      return true;
-    });
-    if (page.nextCursor) break;
-    // A rotated file gains no more lines, so the position moves to the generation after it.
-    if (!isActive) page.position = { ...start, generation: file.generation + 1, offset: 0 };
+  for (let index = startFileIndex; index >= 0 && index < window.files.length; index += 1) {
+    const file = window.files[index];
+    if (!file) continue;
+    const isActive = file.fileId === window.activeFileId;
+    const fileStart =
+      file.fileId === start.fileId
+        ? { offset: start.offset, skipLineTail: Boolean(start.skipLineTail) }
+        : { offset: 0, skipLineTail: false };
+
+    const outcome = scanFile(file, fileStart, isActive, context);
+    if (outcome === 'stopped') break;
+
+    // A rotated file gains no more lines, so the position moves to the next file.
+    if (!isActive) {
+      const nextFileId = window.files[index + 1]?.fileId ?? window.activeFileId;
+      page.position = { fileId: nextFileId, offset: 0 };
+    }
   }
 
   return {
@@ -99,37 +112,42 @@ function readPage(logPath: string, options: ReadAppLogPageOptions): AppLogPage {
 
 /**
  * The position after the last complete line written so far, for a caller that wants to read only
- * what a later capture window adds. Undefined when the window cannot be verified or the file cannot
- * be read, so a command that only reports the cursor does not fail on it after doing its work.
+ * what a later capture window adds. Undefined when the file cannot be read or no newline falls
+ * within the backwards scan cap, so a command that only reports the cursor does not fail on it.
  */
 export function readAppLogEndCursor(logPath: string): string | undefined {
   try {
     const window = readAppLogWindow(logPath);
-    return formatAppLogCursor({
-      epoch: window.epoch,
-      generation: window.activeGeneration,
-      offset: readLastLineEnd(logPath),
-    });
+    const offset = readLastLineEnd(logPath);
+    if (offset === undefined) return undefined;
+    return formatAppLogCursor({ fileId: window.activeFileId, offset });
   } catch {
     return undefined;
   }
 }
 
-/** The offset after the file's last newline, found from the end so a large log is not scanned. */
-function readLastLineEnd(filePath: string): number {
+/**
+ * The offset after the file's last newline within the backwards scan cap, or undefined when the
+ * tail contains no newline within that cap.
+ */
+function readLastLineEnd(filePath: string): number | undefined {
   const descriptor = openVerifiedFileForRead(filePath);
   if (descriptor === undefined) return 0;
   try {
     const chunk = Buffer.allocUnsafe(READ_CHUNK_BYTES);
-    let end = fs.fstatSync(descriptor).size;
-    while (end > 0) {
-      const start = Math.max(0, end - chunk.length);
+    const size = fs.fstatSync(descriptor).size;
+    if (size === 0) return 0;
+    const floor = Math.max(0, size - MAX_SCAN_BYTES);
+    let end = size;
+    while (end > floor) {
+      const start = Math.max(floor, end - chunk.length);
       const bytesRead = fs.readSync(descriptor, chunk, 0, end - start, start);
+      if (bytesRead === 0) break;
       const newline = chunk.subarray(0, bytesRead).lastIndexOf(NEWLINE);
       if (newline !== -1) return start + newline + 1;
       end = start;
     }
-    return 0;
+    return floor === 0 ? 0 : undefined;
   } finally {
     fs.closeSync(descriptor);
   }
@@ -137,15 +155,14 @@ function readLastLineEnd(filePath: string): number {
 
 function placeCursor(cursor: AppLogCursor, window: AppLogWindow): AppLogCursor {
   const expired = () => appLogCursorExpiredError(cursor, window.earliest);
-  if (cursor.epoch !== window.epoch) throw expired();
-  if (cursor.generation < window.earliest.generation) throw expired();
-  if (cursor.generation > window.activeGeneration) throw expired();
-  const file = window.files.find((candidate) => candidate.generation === cursor.generation);
+  const file = window.files.find((candidate) => candidate.fileId === cursor.fileId);
+  if (!file && cursor.fileId !== window.activeFileId) throw expired();
   const boundary = file
     ? readCursorBoundary(file.path, cursor.offset)
     : { size: 0, onLineStart: cursor.offset === 0 };
   if (cursor.offset > boundary.size) throw expired();
-  if (!boundary.onLineStart) {
+  const validPosition = cursor.skipLineTail ? !boundary.onLineStart : boundary.onLineStart;
+  if (!validPosition) {
     throw new AppError(
       'INVALID_ARGS',
       'logs read cursor must be a cursor that a logs command returned.',
@@ -171,62 +188,198 @@ function readCursorBoundary(
   }
 }
 
-/**
- * Visit each line of one file from a byte offset. `endOffset` is the offset after the line's
- * newline. Bytes past the per-line cap are counted and dropped, so one unbroken multi-megabyte
- * line costs no more memory than the cap. Return false from `onLine` to stop.
- */
-function scanLines(
-  filePath: string,
-  startOffset: number,
-  onLine: (line: ScannedLine) => boolean,
-): void {
-  const descriptor = openVerifiedFileForRead(filePath);
-  if (descriptor === undefined) return;
-  try {
-    const chunk = Buffer.allocUnsafe(READ_CHUNK_BYTES);
-    let kept: Buffer[] = [];
-    let keptBytes = 0;
-    let lineBytes = 0;
-    let offset = startOffset;
-    const keep = (part: Buffer) => {
-      lineBytes += part.length;
-      const room = MAX_LINE_BYTES - keptBytes;
-      if (room <= 0 || part.length === 0) return;
-      const copy = Buffer.from(part.subarray(0, room));
-      kept.push(copy);
-      keptBytes += copy.length;
-    };
-    const emit = (endOffset: number, terminated: boolean) => {
-      const line = {
-        bytes: Buffer.concat(kept),
-        clipped: lineBytes > keptBytes,
-        endOffset,
-        terminated,
-      };
-      kept = [];
-      keptBytes = 0;
-      lineBytes = 0;
-      return onLine(line);
-    };
-    for (;;) {
-      const bytesRead = fs.readSync(descriptor, chunk, 0, chunk.length, offset);
-      if (bytesRead === 0) break;
-      const view = chunk.subarray(0, bytesRead);
-      let lineStart = 0;
-      for (
-        let newline = view.indexOf(NEWLINE);
-        newline !== -1;
-        newline = view.indexOf(NEWLINE, lineStart)
-      ) {
-        keep(view.subarray(lineStart, newline));
-        if (!emit(offset + newline + 1, true)) return;
-        lineStart = newline + 1;
-      }
-      keep(view.subarray(lineStart));
-      offset += bytesRead;
+type PageScanContext = Readonly<{
+  start: AppLogCursor;
+  limit: number;
+  entries: AppLogEntry[];
+  page: PageProgress;
+  budget: ScanBudget;
+}>;
+
+type FileScanState = {
+  offset: number;
+  skippingTail: boolean;
+  kept: Buffer[];
+  keptBytes: number;
+  lineBytes: number;
+};
+
+function appendEntryOrStop(line: ScannedLine, context: PageScanContext): boolean {
+  const text = decodeLine(line);
+  if (text.trim().length === 0) return true;
+  const entry = parseAppLogLine(line.clipped ? { text, clipped: true } : { text });
+  const entryBytes =
+    Buffer.byteLength(JSON.stringify(entry), 'utf8') + (context.entries.length > 0 ? 1 : 0);
+  const full =
+    context.entries.length >= context.limit || context.page.bytes + entryBytes > MAX_PAGE_BYTES;
+  if (full && context.entries.length > 0) {
+    context.page.nextCursor = context.page.position;
+    return false;
+  }
+  context.entries.push(entry);
+  context.page.bytes += entryBytes;
+  return true;
+}
+
+function hasSamePosition(a: AppLogCursor, b: AppLogCursor): boolean {
+  return (
+    a.fileId === b.fileId &&
+    a.offset === b.offset &&
+    Boolean(a.skipLineTail) === Boolean(b.skipLineTail)
+  );
+}
+
+function keepLinePart(state: FileScanState, part: Buffer): void {
+  state.lineBytes += part.length;
+  const room = MAX_LINE_BYTES - state.keptBytes;
+  if (room <= 0 || part.length === 0) return;
+  const copy = Buffer.from(part.subarray(0, room));
+  state.kept.push(copy);
+  state.keptBytes += copy.length;
+}
+
+function takeScannedLine(
+  state: FileScanState,
+  endOffset: number,
+  terminated: boolean,
+): ScannedLine {
+  const line = {
+    bytes: Buffer.concat(state.kept),
+    clipped: state.lineBytes > state.keptBytes,
+    endOffset,
+    terminated,
+  };
+  state.kept = [];
+  state.keptBytes = 0;
+  state.lineBytes = 0;
+  return line;
+}
+
+function consumeChunk(
+  fileId: string,
+  view: Buffer,
+  state: FileScanState,
+  context: PageScanContext,
+): boolean {
+  let pos = 0;
+  if (state.skippingTail) {
+    const newline = view.indexOf(NEWLINE);
+    if (newline === -1) {
+      state.offset += view.length;
+      context.page.position = { fileId, offset: state.offset, skipLineTail: true };
+      return true;
     }
-    if (lineBytes > 0) emit(offset, false);
+    pos = newline + 1;
+    state.skippingTail = false;
+    context.page.position = { fileId, offset: state.offset + pos };
+  }
+
+  for (
+    let newline = view.indexOf(NEWLINE, pos);
+    newline !== -1;
+    newline = view.indexOf(NEWLINE, pos)
+  ) {
+    keepLinePart(state, view.subarray(pos, newline));
+    const endOffset = state.offset + newline + 1;
+    if (!appendEntryOrStop(takeScannedLine(state, endOffset, true), context)) {
+      return false;
+    }
+    context.page.position = { fileId, offset: endOffset };
+    pos = newline + 1;
+  }
+
+  keepLinePart(state, view.subarray(pos));
+  state.offset += view.length;
+  return true;
+}
+
+function settleFileScan(
+  fileId: string,
+  fileSize: number,
+  isActive: boolean,
+  state: FileScanState,
+  context: PageScanContext,
+): 'completed' | 'stopped' {
+  if (state.skippingTail) {
+    if (state.offset < fileSize) {
+      context.page.nextCursor = context.page.position;
+      return 'stopped';
+    }
+    return 'completed';
+  }
+
+  if (state.offset < fileSize) {
+    const stalledOnSingleLine =
+      state.lineBytes > 0 &&
+      hasSamePosition(context.page.position, context.start) &&
+      context.entries.length === 0;
+    if (stalledOnSingleLine) {
+      // One unbroken line consumed the whole scan budget; its MAX_LINE_BYTES prefix is already
+      // immutable on disk, so emit the clipped entry once and skip the rest of the line tail.
+      appendEntryOrStop(takeScannedLine(state, state.offset, false), context);
+      context.page.position = { fileId, offset: state.offset, skipLineTail: true };
+    }
+    context.page.nextCursor = context.page.position;
+    return 'stopped';
+  }
+
+  if (state.lineBytes === 0) return 'completed';
+  if (!isActive) {
+    if (!appendEntryOrStop(takeScannedLine(state, state.offset, false), context)) {
+      return 'stopped';
+    }
+    context.page.position = { fileId, offset: state.offset };
+    return 'completed';
+  }
+  if (state.lineBytes >= MAX_SCAN_BYTES) {
+    // Active file ended with an unterminated line at least MAX_SCAN_BYTES long; emit its
+    // clipped prefix now so subsequent polls resume at EOF without re-scanning it.
+    appendEntryOrStop(takeScannedLine(state, state.offset, false), context);
+    context.page.position = { fileId, offset: state.offset, skipLineTail: true };
+  }
+  return 'completed';
+}
+
+/**
+ * Scan one retained file within the shared raw-byte budget. Bytes past `MAX_LINE_BYTES` are counted
+ * and dropped, so one unbroken multi-megabyte line costs no more memory than the cap.
+ */
+function scanFile(
+  file: Readonly<{ fileId: string; path: string }>,
+  fileStart: Readonly<{ offset: number; skipLineTail: boolean }>,
+  isActive: boolean,
+  context: PageScanContext,
+): 'completed' | 'stopped' {
+  const descriptor = openVerifiedFileForRead(file.path);
+  if (descriptor === undefined) return 'completed';
+  try {
+    const fileSize = fs.fstatSync(descriptor).size;
+    if (fileStart.offset >= fileSize) return 'completed';
+    if (context.budget.remaining <= 0) {
+      context.page.nextCursor = context.page.position;
+      return 'stopped';
+    }
+
+    const chunk = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+    const state: FileScanState = {
+      offset: fileStart.offset,
+      skippingTail: fileStart.skipLineTail,
+      kept: [],
+      keptBytes: 0,
+      lineBytes: 0,
+    };
+
+    while (state.offset < fileSize && context.budget.remaining > 0) {
+      const toRead = Math.min(chunk.length, context.budget.remaining, fileSize - state.offset);
+      const bytesRead = fs.readSync(descriptor, chunk, 0, toRead, state.offset);
+      if (bytesRead === 0) break;
+      context.budget.remaining -= bytesRead;
+      if (!consumeChunk(file.fileId, chunk.subarray(0, bytesRead), state, context)) {
+        return 'stopped';
+      }
+    }
+
+    return settleFileScan(file.fileId, fileSize, isActive, state, context);
   } finally {
     fs.closeSync(descriptor);
   }

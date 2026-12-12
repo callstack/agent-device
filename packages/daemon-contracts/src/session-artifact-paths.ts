@@ -83,6 +83,23 @@ export function resolveSessionAppLogPidPath(sessionsDir: string, address: string
   return path.join(resolveSessionDir(sessionsDir, address), 'app-log.pid');
 }
 
+/**
+ * Per-session-lifetime directory under `sessionsDir` for app-log artifacts. Uses a 2-level path
+ * (`lifetimes/<lifetimeId>`) that no sanitized session name can produce, so reopened sessions and
+ * colliding sanitized addresses never share retained app logs.
+ */
+export function resolveLifetimeAppLogDir(sessionsDir: string, lifetimeId: string): string {
+  return path.join(sessionsDir, 'lifetimes', lifetimeId);
+}
+
+export function resolveLifetimeAppLogPath(sessionsDir: string, lifetimeId: string): string {
+  return path.join(resolveLifetimeAppLogDir(sessionsDir, lifetimeId), 'app.log');
+}
+
+export function resolveLifetimeAppLogPidPath(sessionsDir: string, lifetimeId: string): string {
+  return path.join(resolveLifetimeAppLogDir(sessionsDir, lifetimeId), 'app-log.pid');
+}
+
 type ManagedSessionArtifactPath = Readonly<{
   sessionsDir: string;
   pathname: string;

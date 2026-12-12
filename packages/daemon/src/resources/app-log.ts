@@ -1,4 +1,8 @@
-import { startAppLogWindowEpoch } from '@agent-device/capture-kit/app-log-files';
+import {
+  redactCompleteAppLogText,
+  resetAppLogIdentity,
+  resolveAppLogRedactionPatterns,
+} from '@agent-device/capture-kit/app-log-files';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -31,9 +35,15 @@ export function getAppLogPathMetadata(outPath: string): {
  * it as it writes; a rotation from here would leave that stream writing its next lines into the
  * rotated file, after a reader had moved past it.
  */
-export function appendAppLogMarker(outPath: string, marker: string): void {
+export function appendAppLogMarker(
+  outPath: string,
+  marker: string,
+  env: NodeJS.ProcessEnv = {},
+): void {
+  const patterns = resolveAppLogRedactionPatterns(env);
+  const rawLine = `[agent-device][mark][${new Date().toISOString()}] ${marker.trim() || 'marker'}\n`;
+  const line = patterns.length > 0 ? redactCompleteAppLogText(rawLine, patterns) : rawLine;
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  const line = `[agent-device][mark][${new Date().toISOString()}] ${marker.trim() || 'marker'}\n`;
   const descriptor = openVerifiedFileForAppend(outPath);
   try {
     fs.writeFileSync(descriptor, line, 'utf8');
@@ -51,7 +61,7 @@ export function clearAppLogFiles(outPath: string): {
   const base = path.basename(outPath);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   // Before the files go, so a cursor issued for them never resolves into what is written next.
-  startAppLogWindowEpoch(outPath);
+  resetAppLogIdentity(outPath);
   const descriptor = openVerifiedFileForTruncate(outPath);
   try {
     fs.fsyncSync(descriptor);

@@ -122,7 +122,7 @@ export function clearStoppedSessionAppLog(params: { ref: SessionRef; sessionStor
       'logs clear requires logs to be stopped first; run logs stop',
     );
   }
-  const cleared = clearAppLogFiles(params.sessionStore.resolveAppLogPath(params.ref.address));
+  const cleared = clearAppLogFiles(params.sessionStore.resolveAppLogPath(params.ref));
   params.sessionStore.update(params.ref, { appLogFailure: undefined });
   return cleared;
 }

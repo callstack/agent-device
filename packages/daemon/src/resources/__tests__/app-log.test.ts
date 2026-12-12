@@ -46,6 +46,34 @@ test('clear expires a cursor taken before it, so it cannot resolve into the next
   ]);
 });
 
+test('marker writes apply AGENT_DEVICE_APP_LOG_REDACT_PATTERNS and fail before writing on invalid patterns', () => {
+  const root = mkdtempForTestSync('agent-device-app-log-redact-mark-');
+  const outPath = path.join(root, 'session', 'app.log');
+
+  appendAppLogMarker(outPath, 'token=secret-123 before checkout', {
+    AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: 'token=\\S+',
+  });
+  expect(readAppLogPage(outPath).entries).toMatchObject([
+    { kind: 'mark', message: '[REDACTED] before checkout' },
+  ]);
+
+  const invalidPath = path.join(root, 'invalid', 'app.log');
+  expect(() =>
+    appendAppLogMarker(invalidPath, 'token=secret-123', {
+      AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '[unterminated',
+    }),
+  ).toThrow(
+    expect.objectContaining({
+      code: 'INVALID_ARGS',
+      details: expect.objectContaining({
+        reason: 'app_log_redact_pattern_invalid',
+        patternIndex: 0,
+      }),
+    }),
+  );
+  expect(fs.existsSync(invalidPath)).toBe(false);
+});
+
 test.each(['metadata', 'mark', 'clear'] as const)(
   'rejects a final app.log symlink before %s touches its target',
   (operation) => {

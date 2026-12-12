@@ -75,15 +75,13 @@ export const debuggingHelpTopics = {
 Use this when behavior fails, hangs, times out, throws alerts, or needs runtime evidence.
 
 Logs:
-  Keep log windows small. Prefer clear, mark, reproduce, then path.
-    agent-device logs clear --restart
+  Keep log windows small. Prefer clear, mark, reproduce, then read:
+    agent-device logs clear --restart --json
     agent-device logs mark "before diagnostics retry"
     agent-device press 'id="load-diagnostics"'
-    agent-device logs path
-  Do not cat a full stale log into agent context. Open or grep only the relevant window when needed.
-  logs path names a file on the daemon's machine. When the daemon is remote, or a program consumes the log, page it with logs read:
     agent-device logs read 100 <cursor> --json
-  logs start, logs clear, and logs mark return a cursor when the app-log window can be verified. Pass it to logs read to get only the lines written after that command, then pass each page's endCursor to continue. Entries always carry kind (log, mark, raw) and raw; log entries add level, source, and message when parsed. logs read starts and stops nothing.
+  logs start, logs clear, and logs mark return a cursor when the app-log file can be read. Pass it to logs read to get only the lines written after that command, then pass each page's endCursor to continue. Entries always carry kind (log, mark, raw) and raw; log entries add level, source, and message when parsed. logs read starts and stops nothing.
+  Do not cat a full stale log into agent context. When the daemon is local and you want to grep the file directly, run logs path to print the daemon-side file path.
   logs clear --restart is the compact command to clear old logs and start a fresh capture; do not split it into logs stop, logs clear, logs start.
   On iOS simulators, logs scope by bundle id and resolved app executable, so use this instead of raw simctl log stream predicates.
   On iOS physical devices, logs start and logs clear --restart relaunch the session app through devicectl process launch --console so stdout/stderr can be captured; logs start reports relaunched: true. logs stop ends the app.

@@ -93,10 +93,29 @@ test('retirement removes empty session directories and preserves artifacts', () 
   store.ensureSessionDir(ADDRESS);
   assert.equal(store.retire(empty), false);
   assert.equal(fs.existsSync(directory), true);
-  const logPath = store.resolveAppLogPath(ADDRESS);
+  const logPath = store.resolveAppLogPath(successor);
+  fs.mkdirSync(path.dirname(logPath), { recursive: true });
   fs.writeFileSync(logPath, 'retained log');
   assert.equal(store.retire(successor), true);
   assert.equal(fs.readFileSync(logPath, 'utf8'), 'retained log');
+});
+
+test('app-log paths are isolated per session lifetime and across colliding sanitized addresses', () => {
+  const store = makeSessionStore();
+  const collision = 'cwd_worktree_default';
+  const first = store.publish(ADDRESS, makeSession('default'));
+  const firstLog = store.resolveAppLogPath(first);
+  const colliding = store.publish(collision, makeSession('default'));
+  const collidingLog = store.resolveAppLogPath(colliding);
+  assert.equal(store.resolveSessionDir(ADDRESS), store.resolveSessionDir(collision));
+  assert.notEqual(firstLog, collidingLog);
+  assert.equal(store.resolveAppLogPath(ADDRESS), firstLog);
+  assert.equal(store.resolveAppLogPath(collision), collidingLog);
+
+  assert.equal(store.retire(first), true);
+  const reopened = store.publish(ADDRESS, makeSession('default'));
+  assert.notEqual(store.resolveAppLogPath(reopened), firstLog);
+  assert.equal(store.resolveAppLogPath(ADDRESS), store.resolveAppLogPath(reopened));
 });
 
 test.each(['callback exit', 'cancellation'])('session authority revokes on %s', (reason) => {
