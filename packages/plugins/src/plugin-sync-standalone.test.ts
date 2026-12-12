@@ -18,7 +18,7 @@ vi.mock('@agent-device/host-kit/command', async (importOriginal) => ({
 
 const LIMRUN = '@agent-device/limrun';
 
-test('a signal to a standalone daemon during npm stops it, discards the stage and skips startup', async () => {
+test('an abort during a standalone daemon npm install stops it, discards the stage and skips startup', async () => {
   const { home, env } = pluginHome();
   const installation = crypto.randomUUID();
   const directory = path.join(home, 'plugins', installation, 'node_modules', LIMRUN);
@@ -38,15 +38,14 @@ test('a signal to a standalone daemon during npm stops it, discards the stage an
         options?.signal?.addEventListener('abort', () => reject(new Error('npm stopped')));
       }),
   );
-  const listeners = process.listenerCount('SIGTERM');
   const start = vi.fn(async () => 'runtime');
+  const interrupted = new AbortController();
 
-  const starting = startStandaloneDaemon({ env }, start);
+  const starting = startStandaloneDaemon({ env }, start, interrupted.signal);
   await started;
-  process.emit('SIGTERM');
+  interrupted.abort();
 
   assert.equal(await starting, undefined);
   assert.equal(start.mock.calls.length, 0);
   assert.deepEqual(fs.readdirSync(path.join(home, 'plugins')), [installation]);
-  assert.equal(process.listenerCount('SIGTERM'), listeners);
 });

@@ -35,9 +35,7 @@ async function runDaemon(): Promise<void> {
     });
   // A standalone daemon prepares its own host's plugins before its composition reads the store. A
   // launched or hosted-attachment child uses the committed selections its launcher prepared.
-  const runtime = isStandaloneDaemon(host.env)
-    ? await (await import('@agent-device/plugins/plugin-sync')).startStandaloneDaemon(host, start)
-    : await start();
+  const runtime = isStandaloneDaemon(host.env) ? await startStandalone(host, start) : await start();
   // Interrupted while it installed plugins: nothing started, so nothing has to close.
   if (!runtime) process.exit(0);
   let exitCode = 0;
@@ -63,6 +61,37 @@ async function runDaemon(): Promise<void> {
     exitCode = 1;
   }
   process.exit(exitCode);
+}
+
+/**
+ * A standalone daemon prepares its plugins first. SIGINT or SIGTERM meanwhile stops npm and skips
+ * startup; these handlers end where the runtime starts, before the entry's own take over.
+ */
+async function startStandalone<T>(
+  host: { env: NodeJS.ProcessEnv },
+  start: () => Promise<T>,
+): Promise<T | undefined> {
+  const interrupted = new AbortController();
+  const interrupt = () => interrupted.abort();
+  const stopListening = () => {
+    process.removeListener('SIGINT', interrupt);
+    process.removeListener('SIGTERM', interrupt);
+  };
+  process.once('SIGINT', interrupt);
+  process.once('SIGTERM', interrupt);
+  try {
+    const { startStandaloneDaemon } = await import('@agent-device/plugins/plugin-sync');
+    return await startStandaloneDaemon(
+      host,
+      () => {
+        stopListening();
+        return start();
+      },
+      interrupted.signal,
+    );
+  } finally {
+    stopListening();
+  }
 }
 
 runDaemon().catch((error) => {

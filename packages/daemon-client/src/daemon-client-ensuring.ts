@@ -38,6 +38,25 @@ export type EnsuringTransportOptions = {
  * A request that attaches to a daemon that has since gone ensures it again and runs once more; it
  * never reached a daemon, so nothing can run twice.
  */
+/**
+ * A local request that may load plugins, shared or private, prepares them under the caller's
+ * cancellation before admission, a cached ensure or a private state dir. A remote one never does,
+ * and one already canceled is refused by the transport instead.
+ */
+async function prepareLocalPlugins(
+  req: Parameters<DaemonTransport>[0],
+  host: HostEnvironment,
+  context: Parameters<DaemonTransport>[1],
+  guard: ReturnType<typeof createStartupWaitGuard>,
+): Promise<void> {
+  if (context?.signal?.aborted) return;
+  if (req.flags?.daemonBaseUrl ?? host.env.AGENT_DEVICE_DAEMON_BASE_URL) return;
+  const { commandSyncsPlugins } = await import('@agent-device/command-registry/registry');
+  if (!commandSyncsPlugins(req.command)) return;
+  const { prepareInstalledPlugins } = await import('@agent-device/plugins/plugin-sync');
+  await guard.guard(async () => await prepareInstalledPlugins(host));
+}
+
 export function withEnsuredDaemon(
   transport: DaemonTransport,
   options: EnsuringTransportOptions = {},
@@ -56,19 +75,7 @@ export function withEnsuredDaemon(
       signal: context?.signal,
       requestId: req.meta?.requestId,
     });
-    // A local request that may load plugins, shared or private, prepares them under the caller's
-    // cancellation before admission, a cached ensure or a private state dir. A remote one never does.
-    if (
-      !context?.signal?.aborted &&
-      !(req.flags?.daemonBaseUrl ?? host.env.AGENT_DEVICE_DAEMON_BASE_URL)
-    ) {
-      const { commandSyncsPlugins } = await import('@agent-device/command-registry/registry');
-      if (commandSyncsPlugins(req.command))
-        await startupGuard.guard(
-          async () =>
-            await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(host),
-        );
-    }
+    await prepareLocalPlugins(req, host, context, startupGuard);
     if (!target) {
       if (admit)
         await startupGuard.guard(() =>

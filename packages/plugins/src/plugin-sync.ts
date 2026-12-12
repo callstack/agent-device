@@ -94,25 +94,17 @@ export async function withPluginLaunchLock<T>(
 }
 
 /**
- * Prepares a standalone daemon's plugins, then starts it under the plugin launch lock. SIGINT or
- * SIGTERM during the preparation stops npm, discards the unpublished stage and skips startup: the
- * result is then undefined.
+ * Prepares a standalone daemon's plugins, then starts it under the plugin launch lock. An abort
+ * during the preparation, such as the entry's SIGINT or SIGTERM, stops npm, discards the
+ * unpublished stage and skips startup: the result is then undefined.
  */
 export async function startStandaloneDaemon<T>(
   host: Pick<HostEnvironment, 'env'>,
   start: () => Promise<T>,
+  signal: AbortSignal,
 ): Promise<T | undefined> {
-  const interrupted = new AbortController();
-  const interrupt = () => interrupted.abort();
-  process.once('SIGINT', interrupt);
-  process.once('SIGTERM', interrupt);
-  try {
-    await prepareInstalledPlugins(host, { signal: interrupted.signal });
-  } finally {
-    process.removeListener('SIGINT', interrupt);
-    process.removeListener('SIGTERM', interrupt);
-  }
-  if (interrupted.signal.aborted) return undefined;
+  await prepareInstalledPlugins(host, { signal });
+  if (signal.aborted) return undefined;
   return await withPluginLaunchLock(host.env, start);
 }
 
