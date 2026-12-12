@@ -5,9 +5,9 @@ extension RunnerTests {
   /// Runs a `type` command. A focus step that could not confirm its input typed nothing, so it
   /// answers as `TEXT_INPUT_NOT_FOCUSED`.
   @MainActor
-  func executeTypeCommand(activeApp: XCUIApplication, command: Command) throws -> Response {
+  func executeTypeCommand(activeApp: XCUIApplication, command: Command, notificationReply: TextEntryTarget? = nil) throws -> Response {
     do {
-      return try typeCommandResponse(activeApp: activeApp, command: command)
+      return try typeCommandResponse(activeApp: activeApp, command: command, notificationReply: notificationReply)
     } catch is TextEntryFocusNotConfirmed {
       return textEntryFailureResponse(.notFocused)
     }
@@ -18,7 +18,7 @@ extension RunnerTests {
   }
 
   @MainActor
-  private func typeCommandResponse(activeApp: XCUIApplication, command: Command) throws -> Response {
+  private func typeCommandResponse(activeApp: XCUIApplication, command: Command, notificationReply: TextEntryTarget?) throws -> Response {
     guard let text = command.text else {
       return Response(ok: false, error: ErrorPayload(message: "type requires text"))
     }
@@ -36,27 +36,10 @@ extension RunnerTests {
       ? true
       : nil
     let focusStartedAt = Date()
-    var textEntryApp = activeApp
 #if os(iOS)
     let xCTestChannelPenalized = isSnapshotXCTestChannelPenalized(bundleId: mainOwned.bundleId)
-    var resolvedTarget: TextEntryTarget?
-#if targetEnvironment(simulator)
-    if let reply = try focusedNotificationReply() {
-      clearRememberedTextEntryTap()
-      var point: CGPoint?
-      if let x = command.x, let y = command.y {
-        let requested = CGPoint(x: x, y: y)
-        guard reply.frameOnScreen?.contains(requested) == true else { return noTextInputAtPointResponse() }
-        point = requested
-      }
-      textEntryApp = springboard
-      resolvedTarget = TextEntryTarget(
-        element: reply.element, refreshPoint: point, prefersFocusedElement: false,
-        contentTranslation: reply.contentTranslation, reusesCurrentFocus: true,
-        boundIdentity: reply.identity, postFocusRead: reply
-      )
-    }
-#endif
+    var resolvedTarget = notificationReply
+    if notificationReply != nil { clearRememberedTextEntryTap() }
     // The penalty clock lapses while a tree stays unreadable to XCTest, so a coordinate replacement
     // reads the tree's windows itself, once: the XCTest focus route taps through an XCUICoordinate,
     // which needs the application snapshot. Every later step of this command reuses that read.
@@ -159,7 +142,7 @@ extension RunnerTests {
       }
     }
     let textResult = try typeTextReliably(
-      app: textEntryApp,
+      app: activeApp,
       target: target,
       text: text,
       delaySeconds: delaySeconds,
@@ -189,7 +172,7 @@ extension RunnerTests {
       frame = resolvedCoordinateContext.geometry.windowOnScreen.rect
     } else if point != nil {
       // The text is already typed, so a frame that does not read leaves the reference size out.
-      frame = heldAppFrame(app: textEntryApp) ?? .zero
+      frame = heldAppFrame(app: activeApp) ?? .zero
     } else {
       // Bare `type` has no coordinate response to normalize. Avoid serializing the
       // application AX tree only to emit unused reference dimensions.
@@ -212,7 +195,7 @@ extension RunnerTests {
       data.target = TextEntryVerificationTargetPayload(
         resourceId: unconfirmed.target.identifier,
         className: unconfirmed.target.elementType,
-        packageName: command.appBundleId,
+        packageName: notificationReply == nil ? command.appBundleId : Self.springboardBundleId,
         rect: SnapshotRect(unconfirmed.target.frame)
       )
     }

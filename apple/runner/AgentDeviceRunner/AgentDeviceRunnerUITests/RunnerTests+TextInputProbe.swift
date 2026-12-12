@@ -21,17 +21,38 @@ enum TextInputProbeOutcome {
 
 extension RunnerTests {
 #if os(iOS) && targetEnvironment(simulator)
-  /// SpringBoard presents the expanded notification and its reply editor in separate windows.
-  func focusedNotificationReply() throws -> ResolvedTextEntryInput? {
-    let roots = try elementSearchRoots(root: springboard, litDisplayID: requestLitPanel?.displayID)
-    let result = containingTextInputProbeIssues(fallback: nil as ResolvedTextEntryInput?) { _ in
-      guard roots.contains(where: { $0.otherElements["notification-expanded-view"].exists }) else { return nil }
+  /// The expanded card and its reply bar can occupy separate SpringBoard windows on one display.
+  /// The editor shares its container with the action button, whose title is app-defined.
+  func focusedNotificationReply(for command: Command) -> TextEntryTarget? {
+    let point: CGPoint?
+    switch (command.x, command.y) {
+    case (nil, nil) where resolveTextEntryMode(command) != .replacement: point = nil
+    case let (x?, y?): point = CGPoint(x: x, y: y)
+    default: return nil
+    }
+    let result = containingTextInputProbeIssues(fallback: nil as TextEntryTarget?) { shouldStop in
+      let expanded = "notification-expanded-view"
+      guard springboard.otherElements.matching(identifier: expanded).firstMatch.exists else { return nil }
+      let displayID = requestLitPanel?.displayID
+      guard let roots = try? elementSearchRoots(root: springboard, litDisplayID: displayID),
+            displayID == nil || roots.contains(where: { $0.otherElements[expanded].exists }) else { return nil }
+      let editors = roots.flatMap {
+        $0.otherElements.containing(.button, identifier: nil).children(matching: .textView)
+          .allElementsBoundByAccessibilityElement
+      }
+      guard !editors.isEmpty, !shouldStop() else { return nil }
       let translation = liveContentTranslation(app: springboard)
-      for root in roots {
-        guard let input = ResolvedTextEntryInput(reading: root.textViews.firstMatch, contentTranslation: translation),
+      if case .unknown = translation { return nil }
+      for editor in editors {
+        guard let input = ResolvedTextEntryInput(readingListed: editor, contentTranslation: translation),
               let snapshot = input.snapshot, snapshot.isEnabled, snapshotHasKeyboardFocus(snapshot),
-              isUncoveredTextInput(input) else { continue }
-        return input
+              let frame = input.frameOnScreen, !frame.isEmpty,
+              point.map(frame.contains) ?? true, editor.isHittable else { continue }
+        return TextEntryTarget(
+          element: editor, refreshPoint: point, prefersFocusedElement: false,
+          contentTranslation: translation, reusesCurrentFocus: true,
+          boundIdentity: input.identity, postFocusRead: input
+        )
       }
       return nil
     }

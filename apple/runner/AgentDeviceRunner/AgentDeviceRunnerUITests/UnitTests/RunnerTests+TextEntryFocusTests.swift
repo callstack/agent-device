@@ -90,11 +90,28 @@ extension RunnerTests {
 #if targetEnvironment(simulator)
   @MainActor
   func testTypeAndFillReachTheNotificationReplyAndLeaveTheAppFieldAlone() throws {
-    let field = try launchTextEntryWitness(extra: ["--agent-device-text-entry-notification"])
+    try assertNotificationReply(background: false)
+  }
+
+  @MainActor
+  func testNotificationReplyDoesNotActivateTheBackgroundSessionApp() throws {
+    try assertNotificationReply(background: true)
+  }
+
+  @MainActor
+  private func assertNotificationReply(background: Bool) throws {
+    let flags = ["--agent-device-text-entry-notification"] + (background ? ["--background-reply"] : [])
+    let field = try launchTextEntryWitness(extra: flags)
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
-    let banner = springboard.descendants(matching: .any)["NotificationShortLookView"]
+    let bundleId = "com.callstack.agentdevice.runner"
+    mainOwned.app = app
+    mainOwned.bundleId = bundleId
+    let banner = springboard.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "NotificationShortLookView", "Reply test")
+    ).firstMatch
     let deadline = Date().addingTimeInterval(appExistenceTimeout)
-    while Date() < deadline, !banner.exists {
+    let ready = background ? app.staticTexts["Ready to background"] : banner
+    while Date() < deadline, !ready.exists {
       if springboard.alerts.firstMatch.exists {
         let alert = try requireResolvedAlert(deadline: deadline)
         let response = try handleAlert(alert, action: "accept", deadline: deadline)
@@ -102,20 +119,42 @@ extension RunnerTests {
       }
       sleepFor(TextEntryTiming.pollInterval)
     }
+    guard ready.exists else { return XCTFail("The reply fixture did not start") }
     XCTAssertEqual(field.value as? String, "draft")
-    XCTAssertTrue(banner.exists)
+    if background {
+      XCUIDevice.shared.press(.home)
+      XCTAssertTrue(app.wait(for: .runningBackground, timeout: appExistenceTimeout))
+    }
+    guard banner.waitForFixtureExistence(timeout: appExistenceTimeout) else { return XCTFail("Missing Reply test banner") }
     banner.press(forDuration: 1)
-    let input = springboard.textViews.firstMatch
-    XCTAssertTrue(input.waitForFixtureExistence(timeout: appExistenceTimeout))
+    let reply = springboard.buttons["Reply"]
+    if reply.exists { reply.tap() }
+    let input = springboard.windows.containing(.button, identifier: "Send").textViews.element
+    guard input.waitForFixtureExistence(timeout: appExistenceTimeout),
+          snapshotHasKeyboardFocus(try input.snapshot()) else { return XCTFail("Reply did not take keyboard focus") }
 
-    let type = try runnerCommandFixture(#"{"command":"type","text":"Later","textEntryMode":"append"}"#)
-    let typed = try executeTypeCommand(activeApp: app, command: type)
+    let type = try runnerCommandFixture(
+      #"{"command":"type","appBundleId":"\#(bundleId)","text":"Later","textEntryMode":"append"}"#
+    )
+    let typed = try executeAccepted(command: type)
+    XCTAssertNil(typed.data?.targetActivation)
     XCTAssertTrue(typed.ok, String(describing: typed.error))
+    if background { XCTAssertNotEqual(app.state, .runningForeground) }
+    guard input.exists else { return XCTFail("The reply closed during type") }
     XCTAssertEqual(input.value as? String, "Later")
-    let filled = try executeWitnessEntry(input, text: "Now")
+    let focused = try input.snapshot()
+    guard snapshotHasKeyboardFocus(focused) else { return XCTFail("Reply lost keyboard focus before fill") }
+    let fill = try runnerCommandFixture(
+      #"{"command":"type","appBundleId":"\#(bundleId)","text":"Now","textEntryMode":"replace","x":\#(focused.frame.midX),"y":\#(focused.frame.midY)}"#
+    )
+    let filled = try executeAccepted(command: fill)
+    XCTAssertNil(filled.data?.targetActivation)
     XCTAssertTrue(filled.ok, String(describing: filled.error))
+    if background { XCTAssertNotEqual(app.state, .runningForeground) }
     guard filled.ok else { return }
+    XCTAssertEqual(input.value as? String, "Now")
     springboard.buttons["Send"].tap()
+    if background { app.activate() }
     XCTAssertTrue(app.staticTexts["Reply: Now"].waitForFixtureExistence(timeout: appExistenceTimeout))
     XCTAssertEqual(field.value as? String, "draft")
   }
