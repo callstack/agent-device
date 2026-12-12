@@ -17,6 +17,11 @@ export type HarmonyToolbox = Readonly<{
   commands: HarmonyCommandRunner;
   /** The HDC route: one launcher, scoped to one target per call. */
   hdc: HarmonyHdcRunner;
+  /**
+   * The state directory of the daemon this toolbox serves, straight from the setup host. A
+   * missing-toolchain answer names it so the stop it prints is the one that retires that daemon.
+   */
+  daemonStateDir: string;
   /** Timings and traces for this family's operations, in the request's diagnostic store. */
   withDiagnosticTimer: PlatformHost['withDiagnosticTimer'];
 }>;
@@ -25,7 +30,8 @@ export function createHarmonyToolbox(host: PlatformHost): HarmonyToolbox {
   const commands = createHarmonyCommandRunner(host);
   return Object.freeze({
     commands,
-    hdc: createHarmonyHdcRunner(commands),
+    hdc: createHarmonyHdcRunner(commands, host.stateDir),
+    daemonStateDir: host.stateDir,
     withDiagnosticTimer: host.withDiagnosticTimer,
   });
 }

@@ -11,6 +11,7 @@ import {
 } from '../toolbox.fixtures.ts';
 import { createHarmonyAppLogEnvelope, harmonyAppLogDescriptorCodec } from './descriptor.ts';
 import { createHarmonyAppLogRuntime } from './runtime.ts';
+import { harmonyHdcMissingHint } from '../toolchain-hint.ts';
 
 const device: DeviceInfo = {
   platform: 'harmonyos',
@@ -27,8 +28,8 @@ const scope: PlatformRequestScope = {
 };
 
 const MISSING_HDC = 'hdc not found in PATH';
-const MISSING_HDC_HINT =
-  'Install HarmonyOS Command Line Tools, then add its sdk/default/openharmony/toolchains directory to PATH or set HDC_SDK_PATH.';
+// The same hint every other HDC surface answers with, pinned to the stub host's state directory.
+const MISSING_HDC_HINT = harmonyHdcMissingHint('/host-state');
 
 /** The app-scoped `logs start` input every start test uses. */
 const startInput = {

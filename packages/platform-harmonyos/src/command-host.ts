@@ -4,6 +4,10 @@ import type {
   PlatformHost,
   PlatformOutputSink,
 } from 'agent-device/plugins';
+import {
+  harmonyConfiguredToolchainRootEnvNames,
+  harmonyToolchainDirectories,
+} from './toolchain-roots.ts';
 
 /** What the host answered a command: its streams and its exit code. */
 export type HarmonyCommandResult = Awaited<ReturnType<PlatformHost['runCommand']>>;
@@ -64,6 +68,12 @@ export type HarmonyCommandRunner = Readonly<{
   resolveHdc(): Promise<string>;
   /** True when a documented root carries an executable HDC, so no `PATH` lookup is needed. */
   toolchainHdc(): Promise<string | undefined>;
+  /**
+   * The documented root names this host's environment holds, in resolution order. Empty when the
+   * environment the host started with names none of them — which is what a caller who exported a root
+   * in a later shell needs to hear, because this runner cannot see that export.
+   */
+  configuredToolchainRootEnvNames(): readonly string[];
 }>;
 
 /**
@@ -96,6 +106,7 @@ export function createHarmonyCommandRunner(host: PlatformHost): HarmonyCommandRu
       ),
     resolveHdc: async () => (await harmonyToolchainHdc(env, isExecutable)) ?? 'hdc',
     toolchainHdc: async () => await harmonyToolchainHdc(env, isExecutable),
+    configuredToolchainRootEnvNames: () => harmonyConfiguredToolchainRootEnvNames(env),
   });
 }
 
@@ -133,22 +144,15 @@ async function harmonyToolchainHdc(
 
 /**
  * The first documented root holding an executable HDC, checked in the documented order so
- * `HDC_SDK_PATH` wins over `DEVECO_SDK_HOME`, which wins over the command-line tools home.
+ * `HDC_SDK_PATH` wins over `DEVECO_SDK_HOME`, which wins over the command-line tools home. The order
+ * and the directory layout come from `toolchain-roots.ts`, the same list the hint and the doctor's
+ * evidence name, so a probe cannot report a root the prose does not.
  */
 async function harmonyToolchainRoot(
   env: Readonly<Record<string, string | undefined>>,
   isExecutable: (candidate: string) => Promise<boolean>,
 ): Promise<string | undefined> {
-  const roots = [
-    env.HDC_SDK_PATH,
-    env.DEVECO_SDK_HOME
-      ? path.join(env.DEVECO_SDK_HOME, 'default', 'openharmony', 'toolchains')
-      : undefined,
-    env.HARMONYOS_COMMAND_LINE_TOOLS
-      ? path.join(env.HARMONYOS_COMMAND_LINE_TOOLS, 'sdk', 'default', 'openharmony', 'toolchains')
-      : undefined,
-  ].filter((value): value is string => Boolean(value?.trim()));
-  for (const root of roots) {
+  for (const root of harmonyToolchainDirectories(env)) {
     if (await isExecutable(path.join(root, 'hdc'))) return root;
   }
   return undefined;

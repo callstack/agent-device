@@ -72,11 +72,10 @@ function harmonyPlatformPlugin() {
             },
             operations: {
               toolchainCheck: async () => {
-                const [{ harmonyToolchainCheck }, { commands }] = await Promise.all([
-                  import('./doctor.ts'),
-                  toolbox(),
-                ]);
-                return await harmonyToolchainCheck(commands);
+                const [{ harmonyToolchainCheck }, { commands, daemonStateDir }] = await Promise.all(
+                  [import('./doctor.ts'), toolbox()],
+                );
+                return await harmonyToolchainCheck(commands, daemonStateDir);
               },
             } satisfies HarmonyPlatformOperations,
           };
