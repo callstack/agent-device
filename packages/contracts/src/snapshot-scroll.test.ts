@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { formatRole } from '@agent-device/kernel/snapshot';
+import { resolveSnapshotRole } from '@agent-device/kernel/snapshot';
 import type { RawSnapshotNode, SnapshotNode } from '@agent-device/kernel/snapshot';
 import { isScrollableNodeLike, isScrollableType } from './snapshot-scroll.ts';
 
 function node(input: RawSnapshotNode): SnapshotNode {
-  return { ...input, ref: `@e${input.index}`, kind: formatRole(input.type ?? 'Element') };
+  return {
+    ...input,
+    ref: `@e${input.index}`,
+    kind: resolveSnapshotRole({ type: input.type ?? 'Element' }),
+  };
 }
 
 test('snapshot scroll semantics classify scrollable types and node-like roles', () => {

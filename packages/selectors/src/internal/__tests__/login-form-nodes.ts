@@ -1,4 +1,4 @@
-import { formatRole } from '@agent-device/kernel/snapshot';
+import { resolveSnapshotRole } from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 
 /**
@@ -42,5 +42,5 @@ const rawLoginFormNodes = [
 
 export const loginFormNodes: SnapshotState['nodes'] = rawLoginFormNodes.map((node) => ({
   ...node,
-  kind: formatRole(node.type),
+  kind: resolveSnapshotRole({ type: node.type }),
 }));

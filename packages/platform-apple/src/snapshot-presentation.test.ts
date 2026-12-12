@@ -2,7 +2,7 @@ import { IOS_SIMULATOR, MACOS_DEVICE, TVOS_SIMULATOR } from './__tests__/device-
 import { AppError } from '@agent-device/kernel/errors';
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
+import { attachRefs, type RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import type { IosSystemSurfaceProvenance } from '@agent-device/contracts/ios-system-surface';
 import type { AppleRunnerSnapshotResult } from './snapshot-presentation.ts';
 import { presentAppleRunnerSnapshot, readAppleSnapshotResult } from './snapshot-presentation.ts';
@@ -71,6 +71,32 @@ test.each([
     );
   },
 );
+
+test('a scoped runner payload keeps the tab ownership the runner proved before scoping', () => {
+  // #3531: `snapshot -s Home` leaves only the item; the runner carries the TabBar it removed.
+  const rect = { x: 0, y: 0, width: 390, height: 844 };
+  const read = readAppleSnapshotResult(
+    {
+      snapshotViewport: { kind: 'reported', rect },
+      nodes: [
+        {
+          index: 0,
+          type: 'Button',
+          label: 'Home',
+          rect: { x: 0, y: 780, width: 97, height: 49 },
+          hittable: true,
+          roleContext: { tabOwner: 'tab-bar' },
+        },
+      ],
+    },
+    IOS_SIMULATOR,
+  );
+  const presented = presentAppleRunnerSnapshot(IOS_SIMULATOR, { scope: 'Home' }, read);
+  assert.deepEqual(
+    attachRefs(presented.nodes, 'dense', 'apple').map((node) => [node.kind, node.roleContext]),
+    [['tab', { tabOwner: 'tab-bar' }]],
+  );
+});
 
 test('reported runner viewport retains screen authority through the wire reader and presenter', async () => {
   const rect = { x: 241, y: 224, width: 551, height: 813 };

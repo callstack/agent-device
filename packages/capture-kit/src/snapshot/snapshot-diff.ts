@@ -1,9 +1,8 @@
 import type { SnapshotDiffLine, SnapshotDiffSummary } from '@agent-device/contracts/capture';
-import type { SnapshotNode } from '@agent-device/kernel/snapshot';
+import { snapshotNodeKind, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import {
   buildSnapshotDisplayLines,
   displayLabel,
-  formatRole,
   formatSnapshotLine,
   stateMarkers,
   valueMarker,
@@ -27,7 +26,7 @@ type SnapshotComparableLine = {
 };
 
 function snapshotNodeToComparableLine(node: SnapshotNode, depthOverride?: number): string {
-  const role = formatRole(node.type ?? 'Element');
+  const role = snapshotNodeKind(node);
   const textPart = displayLabel(node, role);
   // The states the rendered line prints are the states the key compares, from one function, so a
   // fact the diff weighs is always visible in the line it prints.

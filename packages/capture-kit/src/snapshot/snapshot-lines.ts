@@ -1,17 +1,12 @@
 import { isSystemScrollIndicatorLabel } from '@agent-device/kernel/scroll-indicator';
 import { isScrollIndicatorNode } from '@agent-device/contracts/snapshot';
-import { formatRole } from '@agent-device/kernel/snapshot';
-import type { SnapshotNode } from '@agent-device/kernel/snapshot';
+import { snapshotNodeKind, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { ElementMatchCandidateDetails } from '@agent-device/kernel/errors';
 import {
   buildTextPreview,
   describeTextSurface,
   trimText,
 } from './snapshot-presentation/text-surface.ts';
-
-// `formatRole` is owned by kernel now (`attachRefs` publishes its answer as every node's `kind`,
-// #2656); re-exported here so this module's existing callers are unaffected.
-export { formatRole };
 
 type SnapshotDisplayLine = {
   node: SnapshotNode;
@@ -33,7 +28,7 @@ export function buildSnapshotDisplayLines(
   for (const node of nodes) {
     const depth = node.depth ?? 0;
     const label = node.label?.trim() || node.value?.trim() || node.identifier?.trim() || '';
-    const type = formatRole(node.type ?? 'Element');
+    const type = snapshotNodeKind(node);
     const hasInheritedLabel = node.inheritsLabel === true || node.inheritsIdentifier === true;
     if (type === 'group' && !label && !hasInheritedLabel) {
       continue;
@@ -60,7 +55,7 @@ export function formatSnapshotLine(
   normalizedType?: string,
   options: SnapshotLineFormatOptions = {},
 ): string {
-  const type = normalizedType ?? formatRole(node.type ?? 'Element');
+  const type = normalizedType ?? snapshotNodeKind(node);
   const textSurface = describeTextSurface(node, type);
   const label = resolveDisplayLabel(node, type, options, textSurface);
   const indent = '  '.repeat(depth);

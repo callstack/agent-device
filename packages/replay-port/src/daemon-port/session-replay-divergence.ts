@@ -3,10 +3,10 @@ import type { CommandFlags } from '@agent-device/contracts/command';
 import { sleep } from '@agent-device/host-kit/retry';
 import { isUnreadableCaptureContentError } from '@agent-device/contracts/android-snapshot-quality';
 import { isSparseSnapshotQualityVerdict } from '@agent-device/capture-kit/snapshot-quality-verdict';
-import { displayLabel, formatRole } from '@agent-device/capture-kit/snapshot-lines';
+import { displayLabel } from '@agent-device/capture-kit/snapshot-lines';
 import type { ResponseLevel } from '@agent-device/kernel/contracts';
 import { BOUNDED_COMPOSITE_REASONS, type DaemonError } from '@agent-device/kernel/errors';
-import type { SnapshotNode } from '@agent-device/kernel/snapshot';
+import { snapshotNodeKind, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import { collectReplaySelectorCandidates } from '@agent-device/replay-port/session-replay-heal';
 import { buildSelectorCandidates, resolveReplaySuggestionCandidate } from '@agent-device/selectors';
 import { collectSettleChromeRefs } from '@agent-device/capture-kit/snapshot-chrome';
@@ -428,7 +428,7 @@ const SCREEN_REF_CAPTURE_LIMIT = 20;
  * app content the excluded status/nav chrome just freed room for).
  */
 function isMeaningfulDivergenceTarget(node: SnapshotNode): boolean {
-  return Boolean(displayLabel(node, formatRole(node.type ?? 'Element'))) || node.hittable === true;
+  return Boolean(displayLabel(node, snapshotNodeKind(node))) || node.hittable === true;
 }
 
 /**
@@ -519,7 +519,7 @@ function buildReplayDivergenceScreenRefs(
 } {
   const { nodes: selected, truncated } = selectDivergenceScreenRefNodes(nodes, appBundleId);
   const refs = selected.map((node) => {
-    const role = formatRole(node.type ?? 'Element');
+    const role = snapshotNodeKind(node);
     const label = displayLabel(node, role);
     return {
       ref: node.ref!,
@@ -660,7 +660,7 @@ export function buildReplayDivergenceSuggestionForNode(params: {
       action.command === 'fill' ? 'fill' : isTouchTargetCommand(action.command) ? 'click' : 'get',
     nodes,
   });
-  const role = formatRole(node.type ?? 'Element');
+  const role = snapshotNodeKind(node);
   const label = displayLabel(node, role);
   return {
     selector: sanitize(selectorChain.join(' || ')),

@@ -13,7 +13,12 @@ import { readSnapshotClickabilityEvidence } from '@agent-device/contracts/snapsh
 import { isNativeIosSnapshotBarNode, normalizeType } from '@agent-device/contracts/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
-import { formatRole, type Rect, type SnapshotNode } from '@agent-device/kernel/snapshot';
+import {
+  isStaticTextNode,
+  snapshotNodeKind,
+  type Rect,
+  type SnapshotNode,
+} from '@agent-device/kernel/snapshot';
 import {
   buildChildrenByParent,
   collectDescendants,
@@ -375,8 +380,7 @@ function isInlineLink(node: SnapshotNode, role: string, scan: AuditFacts): boole
 }
 
 function isTextNode(node: SnapshotNode): boolean {
-  const role = formatRole(node.type ?? '');
-  return role === 'text' || role === 'text-view';
+  return isStaticTextNode(node) || snapshotNodeKind(node) === 'text-view';
 }
 
 function resolveSizeRule(context: AuditContext): SizeRule {
@@ -603,7 +607,7 @@ export function matchNativeAuditFindings(
     );
     const node = matches.length === 1 ? matches[0] : undefined;
     if (!node) return finding;
-    const role = formatRole(node.type ?? 'Element');
+    const role = snapshotNodeKind(node);
     const label = accessibleName(node, role, facts);
     return { ...finding, ref: `@${node.ref}`, role, ...(label ? { label } : {}) };
   });

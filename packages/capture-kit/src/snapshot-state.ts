@@ -27,6 +27,7 @@ import {
 import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import {
   snapshotRefMinting,
+  snapshotRoleDialect,
   type SnapshotBackend,
   type SnapshotCaptureProvenance,
   snapshotStateProvenance,
@@ -106,6 +107,7 @@ export function buildSnapshotState(
       : normalizedNodes;
   const annotations = snapshotCaptureAnnotationsFrom(data);
   const presentation = snapshotPresentationOptionsFromFlags(flags);
+  const roleDialect = snapshotRoleDialect(data?.backend);
   const nodes = attachRefs(
     snapshotRaw
       ? scopedNodes
@@ -113,9 +115,11 @@ export function buildSnapshotState(
           annotateCoveredSnapshotNodes(scopedNodes, {
             ...overlayOptionsForBackend(data?.backend),
             producer: data?.producer,
+            roleDialect,
           }),
         ),
     snapshotRefMinting(data),
+    roleDialect,
   );
   const textInputGeometry = readSnapshotTextInputGeometry(data.nodes);
   if (textInputGeometry) attachSnapshotTextInputGeometry(nodes, textInputGeometry);

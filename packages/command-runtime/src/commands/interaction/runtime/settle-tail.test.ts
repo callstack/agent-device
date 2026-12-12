@@ -379,19 +379,22 @@ test('truncated diff with zero unchanged nodes does not emit truncated added tex
   assert.equal(settle.tailTruncated, undefined);
 });
 
-const TARGET_ROLE_CASES: ReadonlyArray<readonly [type: string, label: string, hittable?: boolean]> =
-  [
-    ['Button', 'Confirm', true],
-    ['Other', 'All', true],
-    ['android.view.ViewGroup', 'Filter card', true],
-    ['TextField', 'Email', true],
-    ['android.widget.EditText', 'Search', true],
-    // Android publishes hittable only for clickable or focusable views: pressable text.
-    ['android.widget.TextView', 'Resend code', true],
-  ];
+const TARGET_ROLE_CASES: ReadonlyArray<
+  readonly [type: string, label: string, hittable?: boolean, heading?: true]
+> = [
+  ['Button', 'Confirm', true],
+  // #3531: a header trait makes a button's kind `heading`; it is still a control, not copy.
+  ['Button', 'Section toggle', true, true],
+  ['Other', 'All', true],
+  ['android.view.ViewGroup', 'Filter card', true],
+  ['TextField', 'Email', true],
+  ['android.widget.EditText', 'Search', true],
+  // Android publishes hittable only for clickable or focusable views: pressable text.
+  ['android.widget.TextView', 'Resend code', true],
+];
 
-for (const [type, label, hittable] of TARGET_ROLE_CASES) {
-  test(`target role ${type} suppresses the tail when added and ranks ahead of text`, async () => {
+for (const [type, label, hittable, heading] of TARGET_ROLE_CASES) {
+  test(`target role ${type}${heading ? ' (heading)' : ''} suppresses the tail when added and ranks ahead of text`, async () => {
     const before = makeSnapshotState([
       {
         index: 0,
@@ -410,6 +413,7 @@ for (const [type, label, hittable] of TARGET_ROLE_CASES) {
         label,
         rect: { x: 16, y: 120, width: 200, height: 44 },
         hittable,
+        ...(heading ? { heading } : {}),
       },
       {
         index: 1,
@@ -440,6 +444,7 @@ for (const [type, label, hittable] of TARGET_ROLE_CASES) {
           label,
           rect: { x: 16, y: 80, width: 200, height: 44 },
           hittable,
+          ...(heading ? { heading } : {}),
         },
       ]).nodes,
       new Set(),
@@ -449,9 +454,11 @@ for (const [type, label, hittable] of TARGET_ROLE_CASES) {
 }
 
 const NON_TARGET_ROLE_CASES: ReadonlyArray<
-  readonly [type: string, label: string, hittable?: boolean]
+  readonly [type: string, label: string, hittable?: boolean, heading?: true]
 > = [
   ['StaticText', 'Banner copy'],
+  // #3531: a heading-flagged copy line publishes kind `heading`, and it is still static copy.
+  ['android.widget.TextView', 'Section title', undefined, true],
   // iOS reports every visible StaticText as hittable, so hittable says nothing there.
   ['StaticText', 'Visible copy', true],
   ['android.widget.TextView', 'Android copy'],
@@ -462,8 +469,8 @@ const NON_TARGET_ROLE_CASES: ReadonlyArray<
   ['Table', 'Settings table'],
 ];
 
-for (const [type, label, hittable] of NON_TARGET_ROLE_CASES) {
-  test(`non-target role ${type}${hittable ? ' (hittable)' : ''} does not suppress the tail when added and ranks after controls`, async () => {
+for (const [type, label, hittable, heading] of NON_TARGET_ROLE_CASES) {
+  test(`non-target role ${type}${hittable ? ' (hittable)' : ''}${heading ? ' (heading)' : ''} does not suppress the tail when added and ranks after controls`, async () => {
     const before = makeSnapshotState([
       {
         index: 0,
@@ -475,7 +482,15 @@ for (const [type, label, hittable] of NON_TARGET_ROLE_CASES) {
       },
     ]);
     const after = makeSnapshotState([
-      { index: 0, depth: 0, type, label, rect: { x: 16, y: 80, width: 200, height: 44 }, hittable },
+      {
+        index: 0,
+        depth: 0,
+        type,
+        label,
+        rect: { x: 16, y: 80, width: 200, height: 44 },
+        hittable,
+        ...(heading ? { heading } : {}),
+      },
       {
         index: 1,
         depth: 0,

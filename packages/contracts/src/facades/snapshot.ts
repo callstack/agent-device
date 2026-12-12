@@ -20,6 +20,7 @@ export {
   isPostGestureRestUnproven,
   readPostGestureOutcome,
   snapshotRefMinting,
+  snapshotRoleDialect,
   buildSnapshotNodeMap,
   findSnapshotAncestor,
   findNearestAncestor,

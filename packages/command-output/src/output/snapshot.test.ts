@@ -1,13 +1,14 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { formatSnapshotText } from './snapshot.ts';
-import { formatRole, formatSnapshotLine } from '@agent-device/capture-kit/snapshot-lines';
+import { formatSnapshotLine } from '@agent-device/capture-kit/snapshot-lines';
+import { resolveSnapshotRole } from '@agent-device/kernel/snapshot';
 import { withNoColor } from '@agent-device/test-kit';
 
-test('formatRole falls back for object prototype role names', () => {
-  assert.equal(formatRole('constructor'), 'constructor');
-  assert.equal(formatRole('__proto__'), '__proto__');
-  assert.equal(formatRole('com.android.constructor'), 'constructor');
+test('resolveSnapshotRole falls back for object prototype role names', () => {
+  assert.equal(resolveSnapshotRole({ type: 'constructor' }), 'constructor');
+  assert.equal(resolveSnapshotRole({ type: '__proto__' }), '__proto__');
+  assert.equal(resolveSnapshotRole({ type: 'com.android.constructor' }), 'constructor');
 });
 
 test('formatSnapshotText summarizes large text surfaces with preview metadata', () => {
