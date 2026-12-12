@@ -4,9 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { parseNpmPackOutput } from '../../../scripts/size-report-package.mjs';
-
-const repo = path.resolve(import.meta.dirname, '../../..');
+import { preparePlatformPackage } from '../../../scripts/lib/platform-package-smoke.mjs';
 
 /**
  * A stand-in for the HarmonyOS HDC toolchain, installed into a directory that is the only
@@ -111,23 +109,8 @@ test('packed core discovers harmonyos only after the managed platform is install
   };
   const runCli = (expectedExit, ...args) => runCliWith(cliEnv, expectedExit, ...args);
   try {
-    const packed = parseNpmPackOutput(
-      exec('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', scratch], repo),
-    );
-    assert.ok(!packed.files.some(({ path }) => path.includes('/platform-harmonyos/')));
-    exec(
-      'pnpm',
-      ['pack', '--out', path.join(scratch, 'harmonyos.tgz')],
-      path.join(repo, 'packages/platform-harmonyos'),
-    );
-    fs.writeFileSync(path.join(scratch, 'package.json'), '{"private":true}');
-    exec('npm', [
-      'install',
-      '--ignore-scripts',
-      '--no-audit',
-      '--no-fund',
-      path.join(scratch, packed.filename),
-    ]);
+    const coreFiles = preparePlatformPackage('harmonyos', scratch, env);
+    assert.ok(!coreFiles.some(({ path }) => path.includes('/platform-harmonyos/')));
 
     // Without the plugin: a request that names the family answers the typed outcome with the
     // install command, an unfiltered request skips the family silently, and help still renders.

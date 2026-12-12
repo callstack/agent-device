@@ -4,9 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { parseNpmPackOutput } from '../../../scripts/size-report-package.mjs';
-
-const repo = path.resolve(import.meta.dirname, '../../..');
+import { preparePlatformPackage } from '../../../scripts/lib/platform-package-smoke.mjs';
 
 /**
  * A stand-in for the Vega SDK CLI, written into a directory that is on the host `PATH` the CLI and
@@ -109,23 +107,8 @@ test('packed core discovers vega only after the managed platform is installed', 
       { cwd: scratch, env: stubEnv(), encoding: 'utf8', timeout: 120_000 },
     );
   try {
-    const packed = parseNpmPackOutput(
-      exec('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', scratch], repo),
-    );
-    assert.ok(!packed.files.some(({ path }) => path.includes('/platform-vega/')));
-    exec(
-      'pnpm',
-      ['pack', '--out', path.join(scratch, 'vega.tgz')],
-      path.join(repo, 'packages/platform-vega'),
-    );
-    fs.writeFileSync(path.join(scratch, 'package.json'), '{"private":true}');
-    exec('npm', [
-      'install',
-      '--ignore-scripts',
-      '--no-audit',
-      '--no-fund',
-      path.join(scratch, packed.filename),
-    ]);
+    const coreFiles = preparePlatformPackage('vega', scratch, env);
+    assert.ok(!coreFiles.some(({ path }) => path.includes('/platform-vega/')));
     assert.match(cli('help', 'tv'), /agent-device plugins add @agent-device\/vega/);
 
     const { error } = runCli(1, 'devices', '--platform', 'vega');

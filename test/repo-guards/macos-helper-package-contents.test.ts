@@ -12,6 +12,7 @@ import {
 } from '../../scripts/lib/macos-helper-pack.mjs';
 import {
   assertSnapshotBridgeAssets,
+  packageManagerCommand,
   parseNpmPackOutput,
 } from '../../scripts/size-report-package.mjs';
 
@@ -40,12 +41,15 @@ function declaredTargetNames(manifest: string, kind: 'target' | 'executableTarge
 }
 
 function packedPaths(root: string): string[] {
-  // runCmdSync resolves `npm` through the PATH extensions a Windows checkout needs; a bare
-  // execFileSync('npm', ...) there dies on ENOENT for npm.cmd.
-  const result = runCmdSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
-    cwd: root,
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  const [command, ...prefix] = packageManagerCommand('npm');
+  const result = runCmdSync(
+    command,
+    [...prefix, 'pack', '--dry-run', '--json', '--ignore-scripts'],
+    {
+      cwd: root,
+      maxBuffer: 64 * 1024 * 1024,
+    },
+  );
   return parseNpmPackOutput(result.stdout).files.map((entry) => entry.path);
 }
 

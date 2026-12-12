@@ -12,6 +12,7 @@ import {
   assertBundledLicenseNotices,
   assertPublishPackageContents,
   type NpmPackEntry,
+  packageManagerCommand,
   packNpmArchive,
   packRelease,
   parseNpmPackOutput,
@@ -840,6 +841,28 @@ test.each([0, Number.MAX_SAFE_INTEGER])('npm pack retains valid aggregate sizes 
   );
   assert.equal(parsed.size, size);
   assert.equal(parsed.unpackedSize, size);
+});
+
+test('Windows package checks run npm and pnpm scripts with Node, even on paths with spaces', () => {
+  const node = String.raw`C:\Program Files\nodejs\node.exe`;
+  const pnpm = String.raw`C:\User Name\pnpm\bin\pnpm.cjs`;
+  const runtime = { platform: 'win32' as const, execPath: node, env: { npm_execpath: pnpm } };
+  assert.deepEqual(packageManagerCommand('npm', runtime), [
+    node,
+    String.raw`C:\Program Files\nodejs\node_modules\npm\bin\npm-cli.js`,
+  ]);
+  assert.deepEqual(packageManagerCommand('pnpm', runtime), [node, pnpm]);
+  const native = String.raw`C:\User Name\pnpm.exe`;
+  runtime.env.npm_execpath = native;
+  assert.deepEqual(packageManagerCommand('pnpm', runtime), [native]);
+});
+
+test('package checks retain PATH lookup on POSIX and do not mistake npm for pnpm', () => {
+  const env = { npm_execpath: String.raw`C:\nodejs\npm-cli.js` };
+  const runtime = { platform: 'linux' as const, execPath: '/usr/bin/node', env };
+  assert.deepEqual(packageManagerCommand('npm', runtime), ['npm']);
+  assert.deepEqual(packageManagerCommand('pnpm', runtime), ['pnpm']);
+  assert.deepEqual(packageManagerCommand('pnpm', { ...runtime, platform: 'win32' }), ['pnpm']);
 });
 
 test('npm pack accepts one package as a record, a list or a map keyed by package name', () => {
