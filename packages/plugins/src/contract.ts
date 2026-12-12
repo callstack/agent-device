@@ -131,8 +131,7 @@ export type PluginDormantSetup = Readonly<{ dormant: PluginDormancy }>;
 export type HostedAttachmentSupport = Readonly<{
   /**
    * `direct` asks the cloud service for the attachment that sends this provider's calls straight to
-   * the vendor instead of through the service route. The service may still answer with a route
-   * attachment, so `inspect` and `bind` take both.
+   * the vendor, with the vendor URLs in `data`.
    */
   attachMode?: 'direct';
   /**

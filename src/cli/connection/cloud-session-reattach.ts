@@ -12,6 +12,7 @@ import {
   parseCloudAttachment,
   type PluginCloudAttachment,
 } from './cloud-attachment-schema.ts';
+import { clientUpgradeRequired, isClientUpgradeRequired } from './cloud-client-upgrade.ts';
 import {
   assertSafeAllocationId,
   fetchCloudRelease,
@@ -59,6 +60,11 @@ export async function reattachCloudSession(
       // Only the documented answer for this booking ends it; any other refusal stays retriable.
       classifyRejectedBody: (parsed) => {
         const refusal = asCloudRecord(parsed);
+        if (response.status === 422 && isClientUpgradeRequired(refusal))
+          return clientUpgradeRequired(response.status, refusal, [
+            access.accessToken,
+            ...(access.credentials ?? []),
+          ]);
         if (
           response.status === 503 &&
           refusal?.error === CLOUD_SESSION_API_REASONS.vendorUnavailable.reason
@@ -84,7 +90,7 @@ export async function reattachCloudSession(
     attachment?.kind !== 'plugin' ||
     attachment.plugin !== booking.plugin ||
     exposesAttachmentCredential(attachment, [access.accessToken, ...(access.credentials ?? [])]) ||
-    !isUsablePluginAttachment(attachment, { ...booking, baseUrl: access.cloudBaseUrl, deadlineAt })
+    !isUsablePluginAttachment(attachment, deadlineAt)
   )
     throw invalidSession();
   return attachment;

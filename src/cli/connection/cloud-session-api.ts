@@ -707,13 +707,7 @@ function parseCloudSession(
     (request.vendor && vendor !== request.vendor) ||
     !deadlineAt ||
     (viewerUrl !== undefined && !isCredentialEndpoint(viewerUrl)) ||
-    (attachment.kind === 'plugin' &&
-      !isUsablePluginAttachment(attachment, {
-        id,
-        platform,
-        baseUrl: access.cloudBaseUrl,
-        deadlineAt,
-      }))
+    (attachment.kind === 'plugin' && !isUsablePluginAttachment(attachment, deadlineAt))
   ) {
     throw invalidSession();
   }

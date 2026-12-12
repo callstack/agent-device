@@ -1,10 +1,14 @@
+import fs from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
 import { startDaemonRuntime, type DaemonRuntimeController } from '@agent-device/daemon';
 import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
 import type { DaemonResponse } from '@agent-device/daemon-client';
 import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
 import { bindHostedDaemon } from '../cli/connection/cloud-attachment.ts';
-import { readCloudConnection } from '../cli/connection/cloud-connection-record.ts';
+import {
+  cloudAttachmentPath,
+  readCloudConnection,
+} from '../cli/connection/cloud-connection-record.ts';
 import { hostedPluginDaemonDir } from '../cli/connection/cloud-plugin-attachment.ts';
 import { createDaemonRuntimeDeps } from '../daemon-composition.ts';
 import { runCliCapture, type CapturedDaemonRequest } from './cli-capture.ts';
@@ -36,7 +40,9 @@ afterEach(async () => {
 });
 
 const token = 'fixture-booked-revyl-token';
-const route = `/v1/sessions/${hostedDevice.id}/revyl`;
+const REVYL = 'https://backend.revyl.ai';
+const route = '/api/v1/execution/device-proxy/wr_FAKE000000';
+const deviceSession = '/api/v1/execution/device-sessions/ds_FAKE000000';
 const ANDROID_HIERARCHY =
   '<hierarchy rotation="0"><android.widget.FrameLayout class="android.widget.FrameLayout" package="com.android.launcher" bounds="[0,0][1080,2400]"><android.widget.TextView class="android.widget.TextView" package="com.android.launcher" text="Phone" bounds="[40,1200][300,1300]" displayed="true" enabled="true" /></android.widget.FrameLayout></hierarchy>';
 const IOS_HIERARCHY = JSON.stringify([
@@ -48,53 +54,59 @@ const IOS_HIERARCHY = JSON.stringify([
   },
 ]);
 
+/** Revyl's device proxy: the health and screen reads a readiness check makes. */
+function answerRevyl(platform: 'ios' | 'android', action: string): Response {
+  if (action === 'health')
+    return Response.json({ device_connected: true, screen_width: 1080, screen_height: 2400 });
+  if (action !== 'hierarchy') return Response.json({ success: true });
+  return new Response(platform === 'android' ? ANDROID_HIERARCHY : IOS_HIERARCHY, {
+    headers: { 'content-type': platform === 'android' ? 'application/xml' : 'application/json' },
+  });
+}
+
+/** The cloud API: a create that books the session as a direct attachment for the Revyl package. */
+function answerCloud(platform: 'ios' | 'android', init: RequestInit): Response {
+  if (init.method === 'POST') {
+    const data = {
+      deviceProxyUrl: `${REVYL}${route}`,
+      deviceSessionUrl: `${REVYL}${deviceSession}`,
+    };
+    const attach = {
+      kind: 'plugin',
+      plugin: '@agent-device/revyl',
+      token,
+      expiresAt: hostedDevice.deadlineAt,
+      data,
+    };
+    const session = { ...hostedDevice, vendor: 'revyl', transport: 'plugin', platform, attach };
+    return Response.json(session, { status: 201 });
+  }
+  if (init.method === 'GET') return Response.json({ id: hostedDevice.id, state: 'running' });
+  return new Response(null, { status: 204 });
+}
+
 /**
- * The cloud API and the booked session's route on one origin: a create that books the session as a
- * plugin attachment for the Revyl package, and the route that answers its device actions.
+ * The cloud API and Revyl's device proxy, recording each device action Revyl receives and each
+ * cloud API call.
  */
-function stubCloudAndRoute(platform: 'ios' | 'android') {
+function stubCloudAndRevyl(platform: 'ios' | 'android') {
   const routed: { path: string; authorization: string | null }[] = [];
+  const cloudCalls: URL[] = [];
   stubFetchWithReceipts(async (url: URL, init: RequestInit) => {
     if (url.hostname === '127.0.0.1') return await realFetch(url, init);
-    if (url.pathname.startsWith(`${route}/`)) {
-      const action = url.pathname.slice(route.length + 1);
-      routed.push({
-        path: `${init.method ?? 'GET'} ${action}`,
-        authorization: new Headers(init.headers).get('authorization'),
-      });
-      if (action === 'health')
-        return Response.json({ device_connected: true, screen_width: 1080, screen_height: 2400 });
-      if (action === 'hierarchy')
-        return new Response(platform === 'android' ? ANDROID_HIERARCHY : IOS_HIERARCHY, {
-          headers: {
-            'content-type': platform === 'android' ? 'application/xml' : 'application/json',
-          },
-        });
-      return Response.json({ success: true });
+    if (url.origin !== REVYL || !url.pathname.startsWith(`${route}/`)) {
+      cloudCalls.push(url);
+      return answerCloud(platform, init);
     }
-    if (init.method === 'POST') {
-      return Response.json(
-        {
-          ...hostedDevice,
-          vendor: 'revyl',
-          transport: 'plugin',
-          platform,
-          attach: {
-            kind: 'plugin',
-            plugin: '@agent-device/revyl',
-            token,
-            expiresAt: hostedDevice.deadlineAt,
-            proxyPath: route,
-            data: {},
-          },
-        },
-        { status: 201 },
-      );
-    }
-    if (init.method === 'GET') return Response.json({ id: hostedDevice.id, state: 'running' });
-    return new Response(null, { status: 204 });
+    const action = url.pathname.slice(route.length + 1);
+    routed.push({
+      path: `${init.method ?? 'GET'} ${action}`,
+      authorization: new Headers(init.headers).get('authorization'),
+    });
+    return answerRevyl(platform, action);
   });
-  return routed;
+  const reattaches = () => cloudCalls.filter((url) => url.searchParams.get('attach') === '1');
+  return { routed, reattaches };
 }
 
 /**
@@ -167,7 +179,7 @@ test.each(['ios', 'android'] as const)(
       AGENT_DEVICE_HOME: mkdtempForTestSync('hosted-revyl-home-'),
       REVYL_API_KEY: 'fixture-own-revyl-key',
     };
-    const routed = stubCloudAndRoute(platform);
+    const { routed } = stubCloudAndRevyl(platform);
 
     const connected = await runCliCapture(['connect', 'cloud', '--platform', platform, '--json'], {
       env,
@@ -191,3 +203,39 @@ test.each(['ios', 'android'] as const)(
     expect(connected.stdout + connected.stderr).not.toContain(token);
   },
 );
+
+test('a saved Revyl attachment without Revyl URLs is refused with its hint before any daemon or renewal', async () => {
+  const env = {
+    ...cloudEnv(),
+    AGENT_DEVICE_HOME: mkdtempForTestSync('hosted-revyl-home-'),
+  };
+  const { reattaches } = stubCloudAndRevyl('android');
+  const connected = await runCliCapture(['connect', 'cloud', '--platform', 'android', '--json'], {
+    env,
+    sendToDaemon: attachmentDaemon(env),
+    hostedReadiness: false,
+  });
+  expect(connected.code, connected.stdout).toBeNull();
+  const sidecarPath = cloudAttachmentPath(locationOf(env));
+  const sidecar = JSON.parse(fs.readFileSync(sidecarPath, 'utf8'));
+  // The credential ends within the renewal lead, so only the inspection keeps connect from renewing.
+  const soon = new Date(Date.now() + 60_000).toISOString();
+  const attach = { ...sidecar.attach, expiresAt: soon, data: {} };
+  fs.writeFileSync(sidecarPath, JSON.stringify({ ...sidecar, attach }));
+  const daemon = vi.fn();
+
+  for (const argv of [
+    ['snapshot', '--json'],
+    ['connect', 'cloud', '--platform', 'android', '--json'],
+  ]) {
+    const refused = await runCliCapture(argv, { env, sendToDaemon: daemon });
+    expect(refused.code, argv.join(' ')).toBe(1);
+    expect(JSON.parse(refused.stdout).error).toMatchObject({
+      details: { reason: 'provider-attachment-invalid' },
+      hint: 'Run agent-device disconnect in this session, then connect again.',
+    });
+  }
+  expect(daemon).not.toHaveBeenCalled();
+  expect(reattaches()).toHaveLength(0);
+  expect(readCloudConnection(locationOf(env))?.attachmentRefresh).toBeUndefined();
+});

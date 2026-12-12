@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterEach, test, vi } from 'vitest';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
+import type { AppError } from '@agent-device/kernel/errors';
 import type { AttachmentInput, ProviderPluginHost } from 'agent-device/plugins';
 import { revylLease } from './revyl-backend.fixtures.ts';
 import revyl from './index.ts';
@@ -12,22 +13,18 @@ import type { RevylRuntime } from './runtime.ts';
 import { deployRevylApp } from './deployment.ts';
 import { routeStorageTo } from './upload-storage.fixtures.ts';
 
+// A booked session's attachment: both Revyl URLs in `data`. All values are fake.
 const SESSION = '00000000-0000-4000-8000-000000000001';
-const ROUTE = `/v1/sessions/${SESSION}/revyl`;
+const TOKEN = 'rdt_FAKE0000000000000000000000000000';
+const REVYL = 'https://backend.revyl.ai';
+const PROXY = '/api/v1/execution/device-proxy/wr_FAKE000000';
+const DEVICE_SESSION = '/api/v1/execution/device-sessions/ds_FAKE000000';
 const UPLOAD_PATH = '/storage/put';
 
 type Answer = { status?: number; body?: unknown };
-type Seen = { method: string; path: string; authorization: string | undefined };
+type Seen = { method: string; url: string; authorization?: string; agent?: string };
 
 const servers: http.Server[] = [];
-
-/** The typed fields of a refusal: its code, reason and hint. */
-function refusal(error: unknown): { code?: string; reason?: unknown; hint?: unknown } {
-  const typed = error as { code?: string; details?: { reason?: unknown; hint?: unknown } };
-  return { code: typed.code, reason: typed.details?.reason, hint: typed.details?.hint };
-}
-
-/** Every runtime a test bound, shut down after it even when an assertion failed. */
 const runtimes: RevylRuntime[] = [];
 
 afterEach(async () => {
@@ -39,25 +36,44 @@ afterEach(async () => {
   }
 });
 
-/** A stand-in for a booked session's route: it answers only that route's actions. */
-async function fakeRoute(respond: Record<string, Answer | (() => Answer)> = {}) {
+const hosted = (() => {
+  const [contribution] = revyl().contributes;
+  if (contribution?.kind !== 'provider' || !contribution.hostedAttachment)
+    throw new Error('Revyl declares hostedAttachment');
+  return contribution.hostedAttachment;
+})();
+
+function directInput(change: Partial<AttachmentInput> = {}): AttachmentInput {
+  return {
+    sessionId: SESSION,
+    platform: 'android',
+    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    token: TOKEN,
+    data: { deviceProxyUrl: `${REVYL}${PROXY}`, deviceSessionUrl: `${REVYL}${DEVICE_SESSION}` },
+    ...change,
+  };
+}
+
+/**
+ * Revyl as the direct attachment reaches it: every fetch to the Revyl origin is answered here, and
+ * the storage upload reaches the same fixture server.
+ */
+async function fakeRevyl(respond: Record<string, Answer> = {}) {
   const seen: Seen[] = [];
-  let origin = '';
-  const answers: Record<string, Answer | (() => Answer)> = {
-    [`GET ${ROUTE}/health`]: {
+  const answers: Record<string, Answer> = {
+    [`GET ${PROXY}/health`]: {
       body: { device_connected: true, screen_width: 1080, screen_height: 2400 },
     },
-    [`POST ${ROUTE}/tap`]: { body: { success: true } },
-    [`GET ${ROUTE}/appearance`]: { body: { success: true, appearance: 'light' } },
-    [`POST ${ROUTE}/artifacts/upload-url`]: () => ({
+    [`POST ${PROXY}/tap`]: { body: { success: true } },
+    [`GET ${PROXY}/appearance`]: { body: { success: true, appearance: 'light' } },
+    [`POST ${DEVICE_SESSION}/artifacts/upload-url`]: {
       body: {
         upload_url: `https://storage.test${UPLOAD_PATH}`,
         download_url: 'https://storage.test/build',
       },
-    }),
-    [`PUT ${UPLOAD_PATH}`]: { body: {} },
-    [`POST ${ROUTE}/install_async`]: { body: { install_id: 'install-1', status: 'accepted' } },
-    [`GET ${ROUTE}/install_status/install-1`]: {
+    },
+    [`POST ${PROXY}/install_async`]: { body: { install_id: 'install-1', status: 'accepted' } },
+    [`GET ${PROXY}/install_status/install-1`]: {
       body: {
         install_id: 'install-1',
         status: 'completed',
@@ -66,70 +82,44 @@ async function fakeRoute(respond: Record<string, Answer | (() => Answer)> = {}) 
     },
     ...respond,
   };
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = new URL(String(input));
+    const headers = new Headers(init?.headers);
+    seen.push({
+      method: init?.method ?? 'GET',
+      url: url.href,
+      authorization: headers.get('authorization') ?? undefined,
+      agent: headers.get('x-revyl-agent') ?? undefined,
+    });
+    assert.equal(init?.redirect, 'error');
+    const answer = answers[`${init?.method ?? 'GET'} ${url.pathname}`] ?? { status: 404 };
+    return Response.json(answer.body ?? { detail: 'not found' }, { status: answer.status ?? 200 });
+  });
   const server = http.createServer((request, response) => {
     request.resume();
     request.on('end', () => {
-      const key = `${request.method} ${request.url}`;
       seen.push({
         method: request.method ?? '',
-        path: request.url ?? '',
+        url: `storage${request.url}`,
         authorization: request.headers.authorization,
       });
-      const entry = answers[key];
-      const answer = typeof entry === 'function' ? entry() : (entry ?? { status: 404 });
-      response.writeHead(answer.status ?? 200, { 'content-type': 'application/json' });
-      response.end(JSON.stringify(answer.body ?? { error: 'not_found' }));
+      response.writeHead(200).end('{}');
     });
   });
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { origin, seen, paths: () => seen.map((entry) => `${entry.method} ${entry.path}`) };
+  routeStorageTo(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  return { seen, calls: () => seen.map(({ method, url }) => `${method} ${url}`) };
 }
 
-const TOKEN = 'booked-session-token';
-
-const hosted = (() => {
-  const [contribution] = revyl().contributes;
-  if (contribution?.kind !== 'provider' || !contribution.hostedAttachment)
-    throw new Error('Revyl declares hostedAttachment');
-  return contribution.hostedAttachment;
-})();
-
-function pluginHost(env: Record<string, string | undefined> = {}): ProviderPluginHost {
-  return { env, clientVersion: '0.0.0-test' } as unknown as ProviderPluginHost;
-}
-
-function attachmentInput(origin: string, change: Partial<AttachmentInput> = {}): AttachmentInput {
-  return {
-    sessionId: SESSION,
-    platform: 'android',
-    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-    token: TOKEN,
-    proxyBaseUrl: `${origin}${ROUTE}`,
-    data: {},
-    ...change,
-  };
-}
-
-/** The runtime core binds for a booked session, with no Revyl key in sight. */
-async function attachedRuntime(
-  origin: string,
+async function directRuntime(
   change: Partial<AttachmentInput> = {},
   env: Record<string, string | undefined> = {},
 ) {
-  const { runtime } = await hosted.bind(pluginHost(env), attachmentInput(origin, change));
+  const host = { env, clientVersion: '0.0.0-test' } as unknown as ProviderPluginHost;
+  const { runtime } = await hosted.bind(host, directInput(change));
   runtimes.push(runtime as RevylRuntime);
-  return { runtime: runtime as RevylRuntime };
-}
-
-/** Waits, in real time, until the route has seen `count` requests for `path`. */
-async function untilSeen(route: { paths(): string[] }, path: string, count: number) {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    if (route.paths().filter((entry) => entry === path).length >= count) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  throw new Error(`Expected ${count} requests for ${path}.`);
+  return runtime as RevylRuntime;
 }
 
 async function liveDevice(runtime: RevylRuntime) {
@@ -145,57 +135,140 @@ async function liveDevice(runtime: RevylRuntime) {
   return device;
 }
 
-test('inspect names the booked route as the assignment', () => {
-  const input = attachmentInput('https://service.example');
-  assert.deepEqual(hosted.inspect(input), {
+function details(error: unknown): { code?: string; reason?: unknown } {
+  const typed = error as { code?: string; details?: { reason?: unknown } };
+  return { code: typed.code, reason: typed.details?.reason };
+}
+
+/** Waits, in real time, until Revyl has seen `count` calls that end with `suffix`. */
+async function untilSeen(calls: () => string[], suffix: string, count: number) {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (calls().filter((call) => call.endsWith(suffix)).length >= count) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error(`Expected ${count} calls ending with ${suffix}.`);
+}
+
+/** Everything an error shows: its message, its details, and its cause chain. */
+function shown(error: unknown): string {
+  const typed = error as { message?: string; details?: unknown; cause?: unknown };
+  return JSON.stringify({
+    message: typed.message,
+    details: typed.details,
+    cause: String(typed.cause),
+  });
+}
+
+test('the plugin asks for the direct attachment', () => {
+  assert.equal(hosted.attachMode, 'direct');
+});
+
+test('inspect names the device proxy URL as the assignment of a direct attachment', () => {
+  assert.deepEqual(hosted.inspect(directInput()), {
     target: 'mobile',
-    assignment: `https://service.example${ROUTE}`,
+    assignment: `${REVYL}${PROXY}`,
   });
 });
 
 test.each([
-  { proxyBaseUrl: undefined },
-  {
-    proxyBaseUrl: 'https://service.example/v1/sessions/00000000-0000-4000-8000-000000000002/revyl',
-  },
-  { proxyBaseUrl: `https://service.example/v1/sessions/${SESSION}/limrun` },
-  { data: { apiUrl: 'https://elsewhere.example' } },
-  { proxyBaseUrl: `https://user:pass@service.example${ROUTE}` },
-  { proxyBaseUrl: `https://service.example${ROUTE}?token=x` },
-  { proxyBaseUrl: `https://service.example${ROUTE}#x` },
-  { sessionId: 'a b', proxyBaseUrl: 'https://service.example/v1/sessions/a%20b/revyl' },
-  { platform: 'tvos' as never },
-])('inspect refuses %o', (change) => {
-  assert.throws(() => hosted.inspect(attachmentInput('https://service.example', change)));
+  `http://backend.revyl.ai${PROXY}`,
+  `https://backend.revyl.ai:8443${PROXY}`,
+  `https://backend.revyl.ai.attacker.example${PROXY}`,
+  `https://attacker.example${PROXY}`,
+])('inspect refuses the device proxy URL %s by its origin', (deviceProxyUrl) => {
+  const input = directInput({
+    data: { deviceProxyUrl, deviceSessionUrl: `${REVYL}${DEVICE_SESSION}` },
+  });
+  assert.throws(
+    () => hosted.inspect(input),
+    (error: unknown) => {
+      assert.equal(details(error).reason, 'provider-attachment-origin-refused');
+      assert.doesNotMatch(shown(error), new RegExp(TOKEN));
+      return true;
+    },
+  );
+});
+
+test('inspect refuses a device session URL off the Revyl origin', () => {
+  const data = {
+    deviceProxyUrl: `${REVYL}${PROXY}`,
+    deviceSessionUrl: `https://attacker.example${DEVICE_SESSION}`,
+  };
+  assert.throws(
+    () => hosted.inspect(directInput({ data })),
+    (error: unknown) => details(error).reason === 'provider-attachment-origin-refused',
+  );
+});
+
+test('inspect admits any plain segments under the execution API', () => {
+  const deviceProxyUrl = `${REVYL}/api/v1/execution/workers/wr_FAKE000000/proxy`;
+  const data = { deviceProxyUrl, deviceSessionUrl: `${REVYL}/api/v1/execution/sessions/ds.FAKE` };
+  assert.deepEqual(hosted.inspect(directInput({ data })), {
+    target: 'mobile',
+    assignment: deviceProxyUrl,
+  });
+});
+
+const withSession = (deviceProxyUrl: string) => ({
+  deviceProxyUrl,
+  deviceSessionUrl: `${REVYL}${DEVICE_SESSION}`,
+});
+
+test.each<Record<string, string>>([
+  { deviceProxyUrl: `${REVYL}${PROXY}` },
+  withSession(`https://user:pass@backend.revyl.ai${PROXY}`),
+  withSession('not a url'),
+  withSession(`${REVYL}/api/v1/execution/device-proxy/../../../entity/users`),
+  withSession(`${REVYL}/api/v1/execution/%2e%2e/entity`),
+  withSession(`${REVYL}/api/v1/execution/device-proxy/wr_FAKE%2F..%2Fstop`),
+  withSession(`${REVYL}/api/v1/execution/.hidden`),
+  withSession(`${REVYL}/api/v1/execution`),
+  withSession(`${REVYL}/api/v1/execution/`),
+  withSession(`${REVYL}/api/v1/entity/users`),
+  withSession(`${REVYL}/api/v1/execution-other/x`),
+  withSession(`${REVYL}${PROXY}?x=1`),
+  withSession(`${REVYL}${PROXY}#x`),
+  { deviceProxyUrl: `${REVYL}${PROXY}`, deviceSessionUrl: `${REVYL}/api/v1/entity/users` },
+  { deviceProxyUrl: `${REVYL}${PROXY}`, deviceSessionUrl: 'not a url' },
+  // The empty data of an attachment saved before the service sent only Revyl URLs.
+  {},
+  { apiUrl: 'https://elsewhere.example' },
+])('inspect refuses the data %o and asks for a reconnect', (data) => {
+  assert.throws(
+    () => hosted.inspect(directInput({ data })),
+    (error: unknown) => {
+      assert.equal(details(error).reason, 'provider-attachment-invalid');
+      assert.match(String((error as AppError).details?.hint), /disconnect .* connect again/);
+      return true;
+    },
+  );
+});
+
+test.each([{ platform: 'tvos' as never }, { sessionId: 'a b' }])('inspect refuses %o', (change) => {
+  assert.throws(
+    () => hosted.inspect(directInput(change)),
+    (error: unknown) => details(error).reason === 'provider-attachment-invalid',
+  );
 });
 
 test('bind refuses an expired token with the shared reason', async () => {
   await assert.rejects(
-    async () =>
-      await attachedRuntime('https://service.example', {
-        expiresAt: new Date(Date.now() - 1_000).toISOString(),
-      }),
-    (error: unknown) => refusal(error).reason === 'cloud_attachment_token_rejected',
+    async () => await directRuntime({ expiresAt: new Date(Date.now() - 1_000).toISOString() }),
+    (error: unknown) => details(error).reason === 'cloud_attachment_token_rejected',
   );
 });
 
-test('a bound lease sends only device actions to the route, with the session token', async () => {
-  const route = await fakeRoute();
-  // An ambient Revyl key never applies to a booked session.
-  const { runtime } = await attachedRuntime(route.origin, {}, { REVYL_API_KEY: 'own-account-key' });
-
+test('a bound runtime ignores an ambient Revyl key and has no call that rents a session', async () => {
+  const revylBackend = await fakeRevyl();
+  const runtime = await directRuntime({}, { REVYL_API_KEY: 'own-account-key' });
   const device = await liveDevice(runtime);
-  await runtime.getInteractor(device)?.tap(100, 200);
   const client = runtime.getDeploymentSession(device)?.client;
-  await runtime.leaseLifecycle?.release?.(revylLease('android'));
 
   assert.equal(device.name, `Revyl android ${SESSION}`);
-  assert.deepEqual(route.paths(), [`GET ${ROUTE}/health`, `POST ${ROUTE}/tap`]);
   assert.deepEqual(
-    route.seen.map((entry) => entry.authorization),
-    [`Bearer ${TOKEN}`, `Bearer ${TOKEN}`],
+    revylBackend.seen.map(({ authorization }) => authorization),
+    [`Bearer ${TOKEN}`],
   );
-  // The bound client has no call that starts, stops or authenticates a session.
   for (const rental of [
     'startDevice',
     'getWorkerConnection',
@@ -205,122 +278,21 @@ test('a bound lease sends only device actions to the route, with the session tok
     assert.equal(rental in (client ?? {}), false, rental);
 });
 
-test('the idle-clock refresh outlives the lease and stops when the token expires', async () => {
-  const route = await fakeRoute();
-  // Only the refresh interval is faked; the expiry below runs on a real timer.
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-  try {
-    const { runtime } = await attachedRuntime(route.origin, {
-      expiresAt: new Date(Date.now() + 300).toISOString(),
-    });
-    await liveDevice(runtime);
-    await runtime.leaseLifecycle?.release?.(revylLease('android'));
-
-    vi.advanceTimersByTime(60_000);
-    await untilSeen(route, `GET ${ROUTE}/appearance`, 1);
-
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    vi.advanceTimersByTime(180_000);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.equal(route.paths().filter((entry) => entry.endsWith('/appearance')).length, 1);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-test("an install uploads through the route's upload URL", async () => {
-  const route = await fakeRoute();
-  routeStorageTo(route.origin);
-  const { runtime } = await attachedRuntime(route.origin);
-  const device = await liveDevice(runtime);
-  const session = runtime.getDeploymentSession(device);
-  assert.ok(session);
-  const apk = path.join(mkdtempForTestSync('revyl-attached-apk-'), 'app.apk');
-  fs.writeFileSync(apk, 'apk-bytes');
-
-  const result = await deployRevylApp(session, apk, {}, new AbortController().signal);
-
-  assert.deepEqual(result, { packageName: 'com.example.app', launchTarget: 'com.example.app' });
-  assert.deepEqual(route.paths().slice(1), [
-    `POST ${ROUTE}/artifacts/upload-url`,
-    `PUT ${UPLOAD_PATH}`,
-    `POST ${ROUTE}/install_async`,
-    `GET ${ROUTE}/install_status/install-1`,
-  ]);
-  // The presigned URL carries its own authorization; the session token stays on the route.
-  assert.equal(route.seen[2]?.authorization, undefined);
-});
-
-test.each([
-  {
-    status: 401,
-    body: { error: 'unauthorized' },
-    code: 'UNAUTHORIZED',
-    reason: 'cloud_attachment_token_rejected',
-  },
-  {
-    status: 409,
-    body: { error: 'session_not_running', state: 'settled' },
-    code: 'SESSION_NOT_FOUND',
-    reason: 'cloud_session_ended',
-  },
-  {
-    status: 413,
-    body: { error: 'payload_too_large' },
-    code: 'INVALID_ARGS',
-    reason: 'provider-request-too-large',
-  },
-  {
-    status: 409,
-    body: { detail: 'worker busy' },
-    code: 'COMMAND_FAILED',
-    reason: 'provider-conflict',
-    // Revyl's own conflict carries no hint of the route's.
-    hinted: false,
-  },
-])(
-  'a route answer of $status $body fails the action with $reason',
-  async ({ status, body, code, reason, hinted = true }) => {
-    const route = await fakeRoute({ [`POST ${ROUTE}/tap`]: { status, body } });
-    const { runtime } = await attachedRuntime(route.origin);
-    const device = await liveDevice(runtime);
-
-    await assert.rejects(
-      async () => await runtime.getInteractor(device)?.tap(100, 200),
-      (error: unknown) => {
-        const failure = refusal(error);
-        return (
-          failure.code === code &&
-          failure.reason === reason &&
-          (typeof failure.hint === 'string') === hinted
-        );
-      },
-    );
-  },
-);
-
 test('a second lease cannot take a session another lease holds', async () => {
-  const route = await fakeRoute();
-  const { runtime } = await attachedRuntime(route.origin);
+  const revylBackend = await fakeRevyl();
+  const runtime = await directRuntime();
   await liveDevice(runtime);
 
   await assert.rejects(
     async () => await runtime.leaseLifecycle?.allocate?.(revylLease('android', 'lease-2')),
-    (error: unknown) => refusal(error).code === 'DEVICE_IN_USE',
+    (error: unknown) => details(error).code === 'DEVICE_IN_USE',
   );
-  assert.deepEqual(route.paths(), [`GET ${ROUTE}/health`]);
-});
-
-test.each([`http://service.example${ROUTE}`])('bind refuses the route %s', async (proxyBaseUrl) => {
-  await assert.rejects(
-    async () => await attachedRuntime('', { proxyBaseUrl }),
-    (error: unknown) => refusal(error).reason === 'invalid_provider_url',
-  );
+  assert.deepEqual(revylBackend.calls(), [`GET ${REVYL}${PROXY}/health`]);
 });
 
 test('two leases that start at once cannot both take the session', async () => {
-  const route = await fakeRoute();
-  const { runtime } = await attachedRuntime(route.origin);
+  await fakeRevyl();
+  const runtime = await directRuntime();
 
   const outcomes = await Promise.allSettled([
     runtime.leaseLifecycle?.allocate?.(revylLease('android', 'lease-1')),
@@ -329,55 +301,276 @@ test('two leases that start at once cannot both take the session', async () => {
 
   assert.equal(outcomes.filter((outcome) => outcome.status === 'fulfilled').length, 1);
   const refused = outcomes.find((outcome) => outcome.status === 'rejected');
-  assert.equal(refusal(refused?.reason).code, 'DEVICE_IN_USE');
+  assert.equal(details(refused?.reason).code, 'DEVICE_IN_USE');
 });
 
 test('a session whose device is not connected is not bound', async () => {
-  const route = await fakeRoute({ [`GET ${ROUTE}/health`]: { body: { device_connected: false } } });
-  const { runtime } = await attachedRuntime(route.origin);
+  await fakeRevyl({ [`GET ${PROXY}/health`]: { body: { device_connected: false } } });
+  const runtime = await directRuntime();
 
   await assert.rejects(
     async () => await runtime.leaseLifecycle?.allocate?.(revylLease('android')),
-    (error: unknown) => refusal(error).reason === 'provider-not-ready',
+    (error: unknown) => details(error).reason === 'provider-not-ready',
   );
 });
 
-test.each([
-  { status: 409, body: { error: 'session_not_running' } },
-  { status: 401, body: { error: 'unauthorized' } },
-])('the idle-clock refresh stops after a $status from the route', async (answer) => {
-  const route = await fakeRoute({ [`GET ${ROUTE}/appearance`]: answer });
+test('a direct attachment sends device actions and the upload straight to Revyl with the token', async () => {
+  const revylBackend = await fakeRevyl();
+  const runtime = await directRuntime();
+  const device = await liveDevice(runtime);
+  await runtime.getInteractor(device)?.tap(100, 200);
+  const session = runtime.getDeploymentSession(device);
+  assert.ok(session);
+  const apk = path.join(mkdtempForTestSync('revyl-direct-apk-'), 'app.apk');
+  fs.writeFileSync(apk, 'apk-bytes');
+
+  await deployRevylApp(session, apk, {}, new AbortController().signal);
+
+  assert.deepEqual(revylBackend.calls(), [
+    `GET ${REVYL}${PROXY}/health`,
+    `POST ${REVYL}${PROXY}/tap`,
+    `POST ${REVYL}${DEVICE_SESSION}/artifacts/upload-url`,
+    `PUT storage${UPLOAD_PATH}`,
+    `POST ${REVYL}${PROXY}/install_async`,
+    `GET ${REVYL}${PROXY}/install_status/install-1`,
+  ]);
+  for (const call of revylBackend.seen.filter(({ url }) => URL.parse(url)?.origin === REVYL)) {
+    assert.equal(call.authorization, `Bearer ${TOKEN}`, call.url);
+    assert.equal(call.agent, 'agent-device', call.url);
+  }
+  // The presigned upload carries its own authorization, never the session token.
+  assert.equal(revylBackend.seen[3]?.authorization, undefined);
+});
+
+test('the idle-clock refresh reaches Revyl through the device proxy', async () => {
+  const revylBackend = await fakeRevyl();
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   try {
-    const { runtime } = await attachedRuntime(route.origin);
+    const runtime = await directRuntime();
     await liveDevice(runtime);
+    vi.advanceTimersByTime(60_000);
+    for (let attempt = 0; attempt < 100 && revylBackend.seen.length < 2; attempt += 1)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+  } finally {
+    vi.useRealTimers();
+  }
+  assert.deepEqual(revylBackend.calls(), [
+    `GET ${REVYL}${PROXY}/health`,
+    `GET ${REVYL}${PROXY}/appearance`,
+  ]);
+});
+
+test.each([
+  { status: 401, code: 'UNAUTHORIZED', reason: 'cloud_attachment_token_rejected' },
+  { status: 403, code: 'UNAUTHORIZED', reason: 'provider-auth-rejected' },
+  { status: 404, code: 'SESSION_NOT_FOUND', reason: 'provider-session-gone' },
+])(
+  'a Revyl $status fails the action once with $reason and never shows the token',
+  async ({ status, code, reason }) => {
+    const revylBackend = await fakeRevyl({
+      [`POST ${PROXY}/tap`]: { status, body: { detail: 'refused' } },
+    });
+    const runtime = await directRuntime();
+    const device = await liveDevice(runtime);
+
+    await assert.rejects(
+      async () => await runtime.getInteractor(device)?.tap(100, 200),
+      (error: unknown) => {
+        assert.deepEqual(details(error), { code, reason });
+        assert.doesNotMatch(shown(error), new RegExp(TOKEN));
+        return true;
+      },
+    );
+    // A refusal is never replayed: a 401 renews through connect, a 403 or 404 is final.
+    assert.equal(revylBackend.calls().filter((call) => call.endsWith('/tap')).length, 1);
+  },
+);
+
+test('the idle-clock refresh outlives the lease and stops when the token expires', async () => {
+  const revylBackend = await fakeRevyl();
+  // Only the refresh interval is faked; the expiry below runs on a real timer.
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    const runtime = await directRuntime({ expiresAt: new Date(Date.now() + 300).toISOString() });
+    await liveDevice(runtime);
+    await runtime.leaseLifecycle?.release?.(revylLease('android'));
 
     vi.advanceTimersByTime(60_000);
-    await untilSeen(route, `GET ${ROUTE}/appearance`, 1);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await untilSeen(revylBackend.calls, '/appearance', 1);
+
+    await new Promise((resolve) => setTimeout(resolve, 400));
     vi.advanceTimersByTime(180_000);
     await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.equal(route.paths().filter((entry) => entry.endsWith('/appearance')).length, 1);
+    assert.equal(revylBackend.calls().filter((call) => call.endsWith('/appearance')).length, 1);
   } finally {
     vi.useRealTimers();
   }
 });
 
-test('an install on the service route keeps an opaque install id, encoded', async () => {
-  const route = await fakeRoute({
-    [`POST ${ROUTE}/install_async`]: { body: { install_id: 'job:42', status: 'accepted' } },
-    [`GET ${ROUTE}/install_status/job%3A42`]: {
-      body: { install_id: 'job:42', status: 'completed', result: { success: true } },
-    },
+test('the idle-clock refresh stops after a 401 from Revyl', async () => {
+  const revylBackend = await fakeRevyl({
+    [`GET ${PROXY}/appearance`]: { status: 401, body: { detail: 'unauthorized' } },
   });
-  routeStorageTo(route.origin);
-  const { runtime } = await attachedRuntime(route.origin);
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    const runtime = await directRuntime();
+    await liveDevice(runtime);
+
+    vi.advanceTimersByTime(60_000);
+    await untilSeen(revylBackend.calls, '/appearance', 1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    vi.advanceTimersByTime(180_000);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(revylBackend.calls().filter((call) => call.endsWith('/appearance')).length, 1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('a Revyl 409 on a direct attachment is a Revyl conflict, not a session end', async () => {
+  await fakeRevyl({
+    [`POST ${PROXY}/tap`]: { status: 409, body: { error: 'session_not_running' } },
+  });
+  const runtime = await directRuntime();
+  const device = await liveDevice(runtime);
+
+  await assert.rejects(
+    async () => await runtime.getInteractor(device)?.tap(100, 200),
+    (error: unknown) => details(error).reason === 'provider-conflict',
+  );
+});
+
+test('a released and shut down direct runtime never asks Revyl to stop the session', async () => {
+  const revylBackend = await fakeRevyl();
+  const runtime = await directRuntime();
+  await liveDevice(runtime);
+
+  await runtime.leaseLifecycle?.release?.(revylLease('android'));
+  runtimes.splice(runtimes.indexOf(runtime), 1);
+  await runtime.shutdown();
+
+  assert.deepEqual(revylBackend.calls(), [`GET ${REVYL}${PROXY}/health`]);
+});
+
+test.each([
+  {
+    name: 'a refusal detail',
+    status: 400,
+    body: { detail: TOKEN },
+    reason: 'provider-request-failed',
+  },
+  {
+    name: 'a percent-encoded refusal detail',
+    status: 400,
+    body: { detail: encodeURIComponent(`${TOKEN}/`) },
+    reason: 'provider-request-failed',
+  },
+  {
+    name: 'a 200 refusal',
+    status: 200,
+    body: { success: false, error: `bad ${TOKEN}` },
+    reason: 'provider-refused',
+  },
+  {
+    name: 'a stray % beside an escaped token',
+    status: 400,
+    body: { detail: `100% failed for %72${TOKEN.slice(1)}` },
+    reason: 'provider-request-failed',
+  },
+  {
+    name: 'a double-encoded token',
+    status: 400,
+    body: { detail: `%2572${TOKEN.slice(1)}` },
+    reason: 'provider-request-failed',
+  },
+  // The status decides a 401 alone, so the renewal still fires whatever its body says.
+  {
+    name: 'a 401 body',
+    status: 401,
+    body: { detail: TOKEN },
+    reason: 'cloud_attachment_token_rejected',
+  },
+])('an error never repeats the token from $name', async ({ status, body, reason }) => {
+  await fakeRevyl({ [`POST ${PROXY}/tap`]: { status, body } });
+  const runtime = await directRuntime();
+  const device = await liveDevice(runtime);
+
+  await assert.rejects(
+    async () => await runtime.getInteractor(device)?.tap(100, 200),
+    (error: unknown) => {
+      assert.equal(details(error).reason, reason);
+      assert.doesNotMatch(shown(error), new RegExp(TOKEN.slice(4)));
+      return true;
+    },
+  );
+});
+
+test.each(['..', '.', '.hidden', 'a/b'])(
+  'an install id %s never builds an install status request',
+  async (installId) => {
+    const revylBackend = await fakeRevyl({
+      [`POST ${PROXY}/install_async`]: { body: { install_id: installId, status: 'accepted' } },
+    });
+    const runtime = await directRuntime();
+    const session = runtime.getDeploymentSession(await liveDevice(runtime));
+    assert.ok(session);
+    const apk = path.join(mkdtempForTestSync('revyl-direct-install-'), 'app.apk');
+    fs.writeFileSync(apk, 'apk-bytes');
+
+    await assert.rejects(
+      async () => await deployRevylApp(session, apk, {}, new AbortController().signal),
+      (error: unknown) => details(error).reason === 'provider-response-invalid',
+    );
+    assert.equal(
+      revylBackend.calls().some((call) => call.includes('install_status')),
+      false,
+    );
+  },
+);
+
+async function deployWith(respond: Record<string, Answer>) {
+  await fakeRevyl(respond);
+  const runtime = await directRuntime();
   const session = runtime.getDeploymentSession(await liveDevice(runtime));
   assert.ok(session);
-  const apk = path.join(mkdtempForTestSync('revyl-attached-opaque-'), 'app.apk');
+  const apk = path.join(mkdtempForTestSync('revyl-direct-deploy-'), 'app.apk');
   fs.writeFileSync(apk, 'apk-bytes');
+  return await deployRevylApp(session, apk, {}, new AbortController().signal);
+}
 
-  await deployRevylApp(session, apk, {}, new AbortController().signal);
+test('an install refusal whose status repeats the token carries no provider detail', async () => {
+  await assert.rejects(
+    async () =>
+      await deployWith({
+        [`POST ${PROXY}/install_async`]: { body: { status: `refused %72${TOKEN.slice(1)}` } },
+      }),
+    (error: unknown) => {
+      assert.equal(details(error).reason, 'provider-refused');
+      assert.equal(
+        (error as { details?: Record<string, unknown> }).details?.providerDetail,
+        undefined,
+      );
+      assert.doesNotMatch(shown(error), new RegExp(TOKEN.slice(4)));
+      return true;
+    },
+  );
+});
 
-  assert.ok(route.paths().includes(`GET ${ROUTE}/install_status/job%3A42`));
+test('a numeric install status fails as a refusal with a fixed message', async () => {
+  await assert.rejects(
+    async () =>
+      await deployWith({
+        [`GET ${PROXY}/install_status/install-1`]: {
+          body: { install_id: 'install-1', status: 17 },
+        },
+      }),
+    (error: unknown) => {
+      assert.equal(details(error).reason, 'provider-refused');
+      assert.equal(
+        (error as Error).message,
+        'Revyl reported an install status agent-device cannot read.',
+      );
+      return true;
+    },
+  );
 });

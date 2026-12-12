@@ -9,7 +9,7 @@ export type AttachmentJson =
 
 /**
  * The validated input that core passes to the plugin that drives a cloud-booked session. Core checks
- * the booking id, platform, expiry, scoped token and service path. The plugin owns `data`.
+ * the booking id, platform, expiry and scoped token. The plugin owns `data`.
  */
 export type AttachmentInput = Readonly<{
   /** The booking id that the cloud service issued. */
@@ -19,8 +19,6 @@ export type AttachmentInput = Readonly<{
   expiresAt: string;
   /** The scoped bearer for this booking. It works only for this session. */
   token: string;
-  /** The service route for this booking, built by core from the pinned cloud origin. */
-  proxyBaseUrl?: string;
   data: Readonly<Record<string, AttachmentJson>>;
 }>;
 

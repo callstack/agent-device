@@ -27,8 +27,6 @@ export type PluginCloudAttachment = {
   plugin: string;
   token: string;
   expiresAt: string;
-  /** The service route for this booking: `/v1/sessions/<id>/<segment>...` on the cloud origin. */
-  proxyPath?: string;
   data: { [key: string]: AttachmentJson };
 };
 
@@ -36,7 +34,7 @@ export type CloudAttachment = DaemonCloudAttachment | PluginCloudAttachment;
 
 /**
  * One installed package the client can drive. `mode: 'direct'` asks for the attachment that sends
- * the package's calls straight to its vendor; the service may still answer with a route attachment.
+ * the package's calls straight to its vendor.
  */
 export type PluginCloudAccept = { kind: 'plugin'; plugin: string; mode?: 'direct' };
 
@@ -45,7 +43,6 @@ export type CloudAccept = 'agent-device-daemon' | PluginCloudAccept;
 
 const MAX_ATTACHMENT_BYTES = 64 * 1024;
 const MAX_TOKEN_BYTES = 16 * 1024;
-const MAX_URL_BYTES = 2 * 1024;
 const MAX_JSON_DEPTH = 16;
 
 export function parseCloudAttachment(
@@ -62,7 +59,7 @@ export function parseCloudAttachment(
 function parsePluginAttachment(
   entry: Record<string, unknown> | undefined,
 ): PluginCloudAttachment | undefined {
-  const { plugin, expiresAt, proxyPath, data } = entry ?? {};
+  const { plugin, expiresAt, data } = entry ?? {};
   const token = readScopedToken(entry, true);
   const expiry = canonicalCloudTimestamp(expiresAt);
   if (
@@ -70,8 +67,6 @@ function parsePluginAttachment(
     !token ||
     utf8Length(token) > MAX_TOKEN_BYTES ||
     !expiry ||
-    (proxyPath !== undefined &&
-      (typeof proxyPath !== 'string' || proxyPath.length > MAX_URL_BYTES)) ||
     !isJsonObject(data, 1) ||
     utf8Length(JSON.stringify(entry)) > MAX_ATTACHMENT_BYTES
   )
@@ -81,7 +76,6 @@ function parsePluginAttachment(
     plugin,
     token,
     expiresAt: expiry,
-    ...(proxyPath === undefined ? {} : { proxyPath }),
     data,
   };
 }
@@ -106,26 +100,6 @@ function isJson(value: unknown, depth: number): value is AttachmentJson {
 
 function utf8Length(value: string): number {
   return Buffer.byteLength(value, 'utf8');
-}
-
-/**
- * The service route of a booking, checked on the raw path before any URL normalization: exactly
- * `/v1/sessions/<id>/` and one or more ASCII letter, digit, underscore or hyphen segments. The URL is
- * then built on the pinned cloud origin and checked again.
- */
-function resolveProxyBaseUrl(
-  proxyPath: string,
-  sessionId: string,
-  cloudBaseUrl: string,
-): string | undefined {
-  const prefix = `/v1/sessions/${sessionId}/`;
-  if (!proxyPath.startsWith(prefix)) return undefined;
-  if (!/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(proxyPath.slice(prefix.length))) return;
-  const origin = parseCloudEndpoint(cloudBaseUrl, 'https:', 'http:');
-  if (!origin) return undefined;
-  const url = new URL(proxyPath, origin.origin);
-  if (url.origin !== origin.origin || url.pathname !== proxyPath || url.search || url.hash) return;
-  return url.href;
 }
 
 /**
@@ -161,19 +135,13 @@ function collectStrings(value: unknown): string[] {
 /** The input a plugin receives for a validated attachment of one booking. */
 export function attachmentInput(
   attachment: PluginCloudAttachment,
-  booking: { id: string; platform: 'ios' | 'android'; baseUrl: string },
-): AttachmentInput | undefined {
-  const proxyBaseUrl =
-    attachment.proxyPath === undefined
-      ? undefined
-      : resolveProxyBaseUrl(attachment.proxyPath, booking.id, booking.baseUrl);
-  if (attachment.proxyPath !== undefined && !proxyBaseUrl) return undefined;
+  booking: { id: string; platform: 'ios' | 'android' },
+): AttachmentInput {
   return {
     sessionId: booking.id,
     platform: booking.platform,
     expiresAt: attachment.expiresAt,
     token: attachment.token,
-    ...(proxyBaseUrl ? { proxyBaseUrl } : {}),
     data: attachment.data,
   };
 }
@@ -192,21 +160,14 @@ export function endAttachmentByDeadline(
     : attachment;
 }
 
-/**
- * Whether a plugin attachment is usable for its booking now: a pinned service route, if any, and an
- * expiry in the future but no later than the booking deadline.
- */
+/** Whether a plugin attachment is usable now: an expiry in the future but no later than the deadline. */
 export function isUsablePluginAttachment(
   attachment: PluginCloudAttachment,
-  booking: { id: string; platform: 'ios' | 'android'; baseUrl: string; deadlineAt: string },
+  deadlineAt: string,
   now = Date.now(),
 ): boolean {
   const expiresAt = Date.parse(attachment.expiresAt);
-  return (
-    expiresAt > now &&
-    expiresAt <= Date.parse(booking.deadlineAt) &&
-    attachmentInput(attachment, booking) !== undefined
-  );
+  return expiresAt > now && expiresAt <= Date.parse(deadlineAt);
 }
 
 function parseDaemonAttachment(
