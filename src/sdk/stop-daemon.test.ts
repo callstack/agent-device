@@ -102,13 +102,13 @@ test('an abort while the stop runs rejects as unconfirmed, never as released', a
   await vi.waitFor(() => assert.equal(mocks.stopDaemon.mock.calls.length, 1));
   controller.abort();
 
-  const error = await stopping.then(
-    () => assert.fail('an aborted stop must not resolve'),
-    (caught: unknown) => caught,
+  await assert.rejects(
+    stopping,
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.details?.reason === 'request_canceled' &&
+      error.details.outcome === 'unconfirmed',
   );
-  assert.ok(error instanceof AppError);
-  assert.equal(error.details?.reason, 'request_canceled');
-  assert.equal(error.details?.outcome, 'unconfirmed');
   finish(GRACEFUL);
 });
 
