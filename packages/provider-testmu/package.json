@@ -1,6 +1,6 @@
 {
   "name": "@agent-device/testmu",
-  "version": "0.22.2-dev",
+  "version": "0.22.3-dev",
   "engines": {
     "node": ">=22.12"
   },

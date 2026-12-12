@@ -1,6 +1,6 @@
 {
   "name": "@agent-device/router",
-  "version": "0.22.2-dev",
+  "version": "0.22.3-dev",
   "type": "module",
   "description": "Every DeviceRouter vendor plugin for agent-device in one package.",
   "files": [
