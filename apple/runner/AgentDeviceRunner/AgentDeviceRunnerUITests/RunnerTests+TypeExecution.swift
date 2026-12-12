@@ -38,13 +38,12 @@ extension RunnerTests {
     let focusStartedAt = Date()
 #if os(iOS)
     let xCTestChannelPenalized = isSnapshotXCTestChannelPenalized(bundleId: mainOwned.bundleId)
-    var resolvedTarget = notificationReply
-    if notificationReply != nil { clearRememberedTextEntryTap() }
+    var resolvedCoordinateTarget: TextEntryTarget?
     // The penalty clock lapses while a tree stays unreadable to XCTest, so a coordinate replacement
     // reads the tree's windows itself, once: the XCTest focus route taps through an XCUICoordinate,
     // which needs the application snapshot. Every later step of this command reuses that read.
     let treeContext: SynthesizedCoordinateContext?
-    if resolvedTarget == nil && textEntryMode == .replacement && command.x != nil && command.y != nil {
+    if textEntryMode == .replacement && command.x != nil && command.y != nil {
       treeContext = try synthesizedCoordinateContext(app: activeApp)
     } else {
       treeContext = nil
@@ -52,7 +51,7 @@ extension RunnerTests {
     // One value per command decides every XCTest-dependent step of the text entry: the route, the
     // replacement guard, and the typing, so a refusal never follows a dispatched tap.
     let xCTestUnavailable = xCTestChannelPenalized || treeContext?.treeUnreadable == true
-    if resolvedTarget == nil, Self.shouldUseResolvedCoordinateTextEntryRoute(
+    if Self.shouldUseResolvedCoordinateTextEntryRoute(
       repairMode: textEntryMode,
       hasX: command.x != nil,
       hasY: command.y != nil,
@@ -88,7 +87,7 @@ extension RunnerTests {
           reached = (inputAtPoint, nil)
         }
         resolvedCoordinateContext = context
-        resolvedTarget = TextEntryTarget(
+        resolvedCoordinateTarget = TextEntryTarget(
           element: nil,
           refreshPoint: CGPoint(x: x, y: y),
           prefersFocusedElement: false,
@@ -103,11 +102,14 @@ extension RunnerTests {
 #else
     let xCTestUnavailable = false
     let treeContext: SynthesizedCoordinateContext? = nil
-    let resolvedTarget: TextEntryTarget? = nil
+    let resolvedCoordinateTarget: TextEntryTarget? = nil
 #endif
     var keyboardUpAtFocus = false
-    if let resolvedTarget {
-      target = resolvedTarget
+    if let resolvedCoordinateTarget {
+      target = resolvedCoordinateTarget
+    } else if let notificationReply {
+      clearRememberedTextEntryTap()
+      target = notificationReply
     } else {
       target = try focusTextInputForTextEntry(
         app: activeApp,
@@ -217,7 +219,7 @@ extension RunnerTests {
       data.target = TextEntryVerificationTargetPayload(
         resourceId: unconfirmed.target.identifier,
         className: unconfirmed.target.elementType,
-        packageName: notificationReply == nil ? command.appBundleId : Self.springboardBundleId,
+        packageName: command.appBundleId,
         rect: SnapshotRect(unconfirmed.target.frame)
       )
     }

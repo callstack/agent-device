@@ -158,7 +158,7 @@ extension RunnerTests {
   }
 
   @MainActor
-  func testTypeAndFillReachTheNotificationReplyAndLeaveTheAppFieldAlone() throws {
+  func testTypeReachesTheNotificationReplyAndLeavesTheAppFieldAlone() throws {
     try assertNotificationReply(background: false)
   }
 
@@ -203,27 +203,19 @@ extension RunnerTests {
           snapshotHasKeyboardFocus(try input.snapshot()) else { return XCTFail("Reply did not take keyboard focus") }
 
     let type = try runnerCommandFixture(
-      #"{"command":"type","appBundleId":"\#(bundleId)","text":"Later","textEntryMode":"append"}"#
+      #"{"command":"type","appBundleId":"\#(bundleId)","text":"Now","textEntryMode":"append"}"#
     )
     let typed = try executeAccepted(command: type)
     XCTAssertNil(typed.data?.targetActivation)
     XCTAssertTrue(typed.ok, String(describing: typed.error))
     if background { XCTAssertNotEqual(app.state, .runningForeground) }
-    guard input.exists else { return XCTFail("The reply closed during type") }
-    XCTAssertEqual(input.value as? String, "Later")
-    let focused = try input.snapshot()
-    guard snapshotHasKeyboardFocus(focused) else { return XCTFail("Reply lost keyboard focus before fill") }
-    let fill = try runnerCommandFixture(
-      #"{"command":"type","appBundleId":"\#(bundleId)","text":"Now","textEntryMode":"replace","x":\#(focused.frame.midX),"y":\#(focused.frame.midY)}"#
-    )
-    let filled = try executeAccepted(command: fill)
-    XCTAssertNil(filled.data?.targetActivation)
-    XCTAssertTrue(filled.ok, String(describing: filled.error))
-    if background { XCTAssertNotEqual(app.state, .runningForeground) }
-    guard filled.ok else { return }
+    guard typed.ok else { return }
     XCTAssertEqual(input.value as? String, "Now")
     springboard.buttons["Send"].tap()
-    if background { app.activate() }
+    if background {
+      XCTAssertNotEqual(app.state, .runningForeground)
+      app.activate()
+    }
     XCTAssertTrue(app.staticTexts["Reply: Now"].waitForFixtureExistence(timeout: appExistenceTimeout))
     XCTAssertEqual(field.value as? String, "draft")
   }

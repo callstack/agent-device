@@ -23,13 +23,7 @@ extension RunnerTests {
 #if os(iOS) && targetEnvironment(simulator)
   /// The expanded card and its reply bar can occupy separate SpringBoard windows on one display.
   /// The editor shares its container with the action button, whose title is app-defined.
-  func focusedNotificationReply(for command: Command) -> TextEntryTarget? {
-    let point: CGPoint?
-    switch (command.x, command.y) {
-    case (nil, nil) where resolveTextEntryMode(command) != .replacement: point = nil
-    case let (x?, y?): point = CGPoint(x: x, y: y)
-    default: return nil
-    }
+  func focusedNotificationReply() -> TextEntryTarget? {
     let result = containingTextInputProbeIssues(fallback: nil as TextEntryTarget?) { shouldStop in
       let expanded = "notification-expanded-view"
       guard springboard.otherElements.matching(identifier: expanded).firstMatch.exists else { return nil }
@@ -46,12 +40,10 @@ extension RunnerTests {
       for editor in editors {
         guard let input = ResolvedTextEntryInput(readingListed: editor, contentTranslation: translation),
               let snapshot = input.snapshot, snapshot.isEnabled, snapshotHasKeyboardFocus(snapshot),
-              let frame = input.frameOnScreen, !frame.isEmpty,
-              point.map(frame.contains) ?? true, editor.isHittable else { continue }
+              editor.isHittable else { continue }
         return TextEntryTarget(
-          element: editor, refreshPoint: point, prefersFocusedElement: false,
-          contentTranslation: translation, reusesCurrentFocus: true,
-          boundIdentity: input.identity, postFocusRead: input
+          element: editor, refreshPoint: nil, prefersFocusedElement: false,
+          contentTranslation: translation, boundIdentity: input.identity, postFocusRead: input
         )
       }
       return nil
