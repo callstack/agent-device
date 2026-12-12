@@ -25,6 +25,10 @@ type NpmPack = Readonly<{
 type PackedArchive = NpmPack & { readonly tarballPath: string };
 
 export function parseNpmPackOutput(stdout: string): NpmPack;
-export function packNpmArchive(root: string, destination: string): PackedArchive;
+export function packNpmArchive(root: string, destination: string, npmCache: string): PackedArchive;
 /** Pack with `--ignore-scripts` to avoid re-entering prepack, then keep the smaller gzip. */
-export function packRelease(root: string, destination: string): Promise<PackedArchive>;
+export function packRelease(
+  root: string,
+  destination: string,
+  npmCache: string,
+): Promise<PackedArchive>;

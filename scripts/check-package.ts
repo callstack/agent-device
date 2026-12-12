@@ -105,6 +105,7 @@ const packDestination = suppliedPackDestination
   ? path.resolve(repoRoot, suppliedPackDestination)
   : workDir;
 const consumerDir = path.join(workDir, 'consumer');
+const npmCache = path.join(workDir, 'npm-cache');
 
 /** Stdout is captured for the callers that parse it; stderr passes through so failures are readable. */
 function run(command: string, args: string[], cwd: string): string {
@@ -156,7 +157,11 @@ function installIntoCleanConsumer(tarball: string): string {
     path.join(consumerDir, 'package.json'),
     `${JSON.stringify({ name: 'agent-device-package-check', private: true, type: 'module' }, null, 2)}\n`,
   );
-  run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', tarball], consumerDir);
+  run(
+    'npm',
+    ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--cache', npmCache, tarball],
+    consumerDir,
+  );
   return path.join(consumerDir, 'node_modules', 'agent-device');
 }
 
@@ -307,6 +312,7 @@ try {
   const { tarballPath: tarball, files: packedEntries } = await packRelease(
     repoRoot,
     packDestination,
+    npmCache,
   );
   assertBundledLicenseNotices(packedEntries, {
     noticesRoot: repoRoot,

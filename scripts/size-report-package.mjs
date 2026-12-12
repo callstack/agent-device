@@ -25,7 +25,7 @@ export function assertSnapshotBridgeAssets(presentPaths, context) {
   }
 }
 
-export function packNpmArchive(root, destination) {
+export function packNpmArchive(root, destination, npmCache) {
   fs.mkdirSync(destination, { recursive: true });
   // Windows ships npm.cmd, which execFileSync cannot launch without a shell.
   const [command, ...prefix] =
@@ -37,15 +37,24 @@ export function packNpmArchive(root, destination) {
       : ['npm'];
   const stdout = execFileSync(
     command,
-    [...prefix, 'pack', '--ignore-scripts', '--json', '--pack-destination', destination],
+    [
+      ...prefix,
+      'pack',
+      '--ignore-scripts',
+      '--json',
+      '--pack-destination',
+      destination,
+      '--cache',
+      npmCache,
+    ],
     { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
   );
   const { filename, files, size, unpackedSize } = parseNpmPackOutput(stdout);
   return { filename, files, size, unpackedSize, tarballPath: path.join(destination, filename) };
 }
 
-export async function packRelease(root, destination) {
-  const pack = packNpmArchive(root, destination);
+export async function packRelease(root, destination, npmCache) {
+  const pack = packNpmArchive(root, destination, npmCache);
   const original = fs.readFileSync(pack.tarballPath);
   const tar = gunzipSync(original);
   // CI copies the reporter outside the checkout. Resolve the measured revision's build dependency.
@@ -60,8 +69,8 @@ export async function packRelease(root, destination) {
   return { ...pack, size: fs.statSync(pack.tarballPath).size };
 }
 
-export async function collectNpmPack(root, destination) {
-  const pack = await packRelease(root, destination);
+export async function collectNpmPack(root, scratch) {
+  const pack = await packRelease(root, scratch, path.join(scratch, 'npm-cache'));
   const entries = pack.files;
   assertPublishPackageContents(entries, {
     noticesRoot: root,
