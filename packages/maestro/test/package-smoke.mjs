@@ -37,10 +37,18 @@ test('packed core excludes the engine and the managed plugin works without works
     run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', coreTarball], consumer);
     const core = path.join(consumer, 'node_modules/agent-device');
     const cli = path.join(core, 'bin/agent-device.mjs');
+    // The replay below names `--platform ios`, so request admission reads the host's Apple device
+    // inventory (simctl, xctrace, devicectl) for its lock before the flow runs. The flow needs no
+    // device. On a cold macOS runner that inventory took the whole 60 s replay deadline. A failing
+    // `xcrun` keeps this package check off the host's Xcode tools.
+    const stubBin = path.join(scratch, 'stub-bin');
+    fs.mkdirSync(stubBin, { recursive: true });
+    fs.writeFileSync(path.join(stubBin, 'xcrun'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
     const env = {
       ...Object.fromEntries(
         Object.entries(process.env).filter(([name]) => !name.startsWith('AGENT_DEVICE_')),
       ),
+      PATH: [stubBin, process.env.PATH].join(path.delimiter),
       HOME: path.join(scratch, 'user-home'),
       AGENT_DEVICE_CLAIMS_DIR: path.join(scratch, 'claims'),
       AGENT_DEVICE_HOME: home,
