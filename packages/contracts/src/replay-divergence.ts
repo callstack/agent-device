@@ -1,17 +1,8 @@
 /**
- * ADR 0012 migration steps 2 + 4: structured replay divergence report.
- *
- * `kind` is `'action-failure'` for an ordinary failed step (step 2), or one
- * of decision 3's three target-binding classes when pre-action verification
- * (step 4, `session-replay-target-verification.ts`) blocks a resolved-target
- * action before it is sent: `selector-miss` (the recorded selector/ref no
- * longer matches anything), `identity-mismatch` (something matches, but not
- * the recorded identity — or a unique/isolated identity-set member differs
- * from the resolution winner), or `identity-unverifiable` (the recording
- * itself carries no trustworthy identity, or several candidates share the
- * recorded identity and neither disambiguation signal isolates one). A
- * target-binding `kind` always carries `targetBinding` with
- * `targetBinding.classification === kind`.
+ * `action-failure` reports a failed step. Other kinds block the action before dispatch.
+ * `selector-miss` means nothing matched. `identity-mismatch` means the match differs from the
+ * recorded target or resolution chose a different candidate. `identity-unverifiable` means the
+ * recording lacks a reliable identity or matching candidates remain ambiguous.
  */
 export type ReplayDivergenceKind =
   | 'action-failure'
@@ -21,7 +12,7 @@ export type ReplayDivergenceKind =
 
 export type ReplayDivergenceTargetBindingKind = Exclude<ReplayDivergenceKind, 'action-failure'>;
 
-/** The identity tier of a `target-v1` annotation (decision 3), as reported on the wire. */
+/** Identity recorded by a `target-v1` annotation. */
 export type ReplayDivergenceTargetIdentity = {
   id?: string;
   role: string;
@@ -35,12 +26,8 @@ export type ReplayDivergenceTargetCandidate = {
 };
 
 /**
- * ADR 0012 decision 4: the `targetBinding` object attached to a
- * target-binding divergence. `matchCount` follows decision 3's conditional
- * presence rule exactly — present (0..N) on every path that performs
- * resolution, absent (key omitted, never `null`) only when
- * `classification === 'identity-unverifiable'` was reached through path 1
- * (a recorded-`unverifiable` annotation, before any resolution).
+ * After resolution, `matchCount` is the number of matches, including zero. Only a recording
+ * marked unverifiable before resolution omits this field.
  */
 export type ReplayDivergenceTargetBinding = {
   classification: ReplayDivergenceTargetBindingKind;
@@ -105,63 +92,18 @@ export type ReplayDivergenceSuggestion = {
 };
 
 /**
- * ADR 0012 decision 4 / migration step 5, refined by decision 6, R2, and
- * #1262. `from` is the 1-based plan ordinal the caller should actually pass
- * to `--from` — NOT always the failed step's own index. It depends on the
- * divergence's `repairHint` (`ReplayRepairHint`, below): for
- * `record-and-heal`, the agent performs the diverged step manually before
- * this report is acted on, so `from` is the failed step's index **+ 1**
- * (resuming AT the failed step would re-diverge on the exact step just
- * repaired); for every other hint (`state-repair`, `caution`, `manual`, and a
- * plain `action-failure`), `from` equals the failed step's index unchanged —
- * and, per #1262, this is UNCONDITIONAL for `caution`/`manual`: `from`
- * (`N`) is never made illegal for these hints, since a `--no-record`
- * app-state fix re-runs the unchanged step. When the diverged step was the
- * plan's LAST step, a `record-and-heal` `from` can equal `actions.length + 1`
- * — a legal EMPTY-TAIL resume (there is nothing left to replay; the runtime
- * executes zero steps and reaches the normal end-of-plan completion path),
- * not an out-of-range error. `caution`/`manual` are genuinely dual-path: they
- * ALSO have a record-and-heal-shaped alternate repair (the agent performs the
- * diverged step's intent as a recorded action instead), resumed at a DIFFERENT
- * ordinal than their own reported `from` — carried as `alternateFrom` (below),
- * never as `resume.from` itself. At the last step that alternate rides the
- * SAME empty-tail authorization `record-and-heal` uses. Every one-past-the-end
- * ordinal is authorized ONLY for the exact session + target that produced it
- * (the daemon tracks a per-session watermark, `session.pendingRecordAndHeal`)
- * and only once a new action proves the corrective press actually happened —
- * never a general "one past the end is fine" for any session.
+ * If `allowed`, pass the 1-based `from` to `--from`. Otherwise report `reason`. `planDigest` is
+ * the SHA-256 digest of the canonical expanded plan.
  *
- * `planDigest` is the SHA-256 digest of the canonical fully expanded plan
- * (`computeReplayPlanDigest`) that produced this report — always present.
- * `allowed` reports whether the daemon can resume AT `from`; `reason` is
- * present only when `allowed` is `false`. This must agree with the
- * `repairHint` text guidance rendered by `formatReplayDivergenceReport`
- * (below) — both are derived from the same computed `from`, and when
- * `allowed` is `false` the text guidance never renders a `--from` command,
- * surfacing `reason` instead.
+ * For a failure at step N, `record-and-heal` resumes at N + 1 after recording a correction. Other
+ * hints retry N. With `caution` or `manual`, use `--no-record` to fix state and retry N. Only when
+ * `alternateFrom` is supplied can you record a correction and resume at N + 1 instead.
  *
- * `alternateFrom` (#1262) is the `caution`/`manual` dual-path's SECOND
- * ordinal: their `from` (`N`) is the app-state-fix continuation, and
- * `alternateFrom` (`N + 1`) is the record-and-heal-shaped alternate — the
- * agent performs the diverged step's intent as a recorded action, then
- * resumes PAST it. It is present ONLY when a `--from N + 1` request for THIS
- * divergence would actually be accepted by the daemon. Generic `.ad` plans
- * have no runtime variable producers or control wrappers, so only the
- * empty-tail session requirement can make this alternate unavailable. Absent
- * for every other hint (`record-and-heal`'s
- * `from` already IS the `N + 1` continuation; `state-repair` has no
- * recorded-action alternate). The text guidance
- * (`buildRepairHintGuidance`, below) renders the `N + 1` command iff
- * this field is present — it never re-derives resumability, so text and the
- * structured wire never disagree on the advertised next command.
+ * One step past the end completes the plan without executing another action. This requires a new
+ * corrective action in the session that reported the divergence, on the same target.
  *
- * `repairSessionHeld` is decision 6, R7's repair-transaction liveness signal
- * (C1): set `true` by the daemon on ANY divergence from a repair-armed
- * (`--save-script`) replay — independent of `allowed`, which only reports
- * plan-resumability. It is the distinct wire signal that the owning
- * daemon/session was KEPT LIVE and remains addressable for the agent's
- * corrective actions + `replay --from`/`close`. Absent (never `false`) on a
- * plain, non-repair divergence, which gets no keep-alive.
+ * `repairSessionHeld` is true on a `--save-script` divergence even when resuming is blocked. The
+ * session remains available for corrections and `close`. Ordinary replays omit it.
  */
 export type ReplayDivergenceResume =
   | {
@@ -179,12 +121,8 @@ export type ReplayDivergenceOverflow = {
 };
 
 /**
- * ADR 0012 decision 6, R3: the daemon-computed repair routing hint. Always
- * defined (never absent/null) — the mapping in
- * `packages/replay-port/src/daemon-port/repair-hint.ts` is total, defaulting
- * to `manual` whenever no safer routing can be proven. A small fixed token,
- * so it is carried at every response level (including `--level digest`) and
- * every projection (text, JSON, client `AppError`, MCP `structuredContent`).
+ * Repair guidance present at every response level, including digest. The daemon defaults to
+ * `manual` if it cannot establish a safer action.
  */
 export type ReplayRepairHint = 'record-and-heal' | 'state-repair' | 'caution' | 'manual';
 

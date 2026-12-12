@@ -41,9 +41,8 @@ export type CaptureSnapshotOptions = AgentDeviceRequestOverrides &
     customActions?: SnapshotCommandOptionFields['customActions'];
     timeoutMs?: number;
     /**
-     * #1271 stage 2 (ADR 0012 amendment): `snapshot` is observation-only and
-     * excluded from a repair-armed heal by default; `record` forces it
-     * through. Mutually exclusive with `noRecord`.
+     * Record this observation during a repair. Snapshots are excluded by default. Mutually
+     * exclusive with `noRecord`.
      */
     noRecord?: boolean;
     record?: boolean;
@@ -64,10 +63,8 @@ export type CaptureSnapshotResult = {
   unchanged?: SnapshotUnchanged;
   snapshotDiagnostics?: SnapshotDiagnosticsSummary;
   /**
-   * The keyboard band this capture's producer measured (#2660), in the same orientation space as the
-   * node rects. The acting commands read it off the session state they act with; it is published so a
-   * caller can see the band a `tap_keyboard_occludes_target` refusal measured against. Absent means
-   * the producer measured no band and the tap guard derived one from the tree.
+   * Measured keyboard band in node coordinates. A `tap_keyboard_occludes_target` refusal uses this
+   * band or, if absent, one inferred from the tree.
    */
   keyboard?: SnapshotKeyboardBandFact;
   /**
@@ -83,23 +80,14 @@ export type CaptureSnapshotResult = {
    */
   keyboardDismissServed?: true;
   /**
-   * The box the node rects are measured in, as the producer measured it (#3182). Same coordinate
-   * space and orientation as the rects beside it, so a consumer scales and clips against the screen
-   * it is being shown instead of inferring it from the largest rect on screen.
-   *
-   * Which surface it names is the producer's answer, not always the physical panel: the app window
-   * for iOS (so iPad Split View and a foldable panel do not inflate it), the screen the bounds were
-   * measured on for Android and Apple TV. Absent means the producer measured no box — a desktop
-   * capture whose rects are absolute in window space, a backend that reads a tree without reading a
-   * screen, or a raw projection nothing validated a box against — and never a zero. This is the full
-   * screen size only; content-safe gesture bounds stay with #1821.
+   * Use these dimensions to scale and clip node rects in the captured orientation. See {@link
+   * SnapshotViewportSize} for platform units. Omitted if no viewport was measured. Gesture bounds
+   * can be smaller.
    */
   viewport?: SnapshotViewportSize;
   /**
-   * iOS: whether the capture read a modal presentation over the app (#3565), decided on the acquired
-   * tree before interactive filtering, compaction, depth, or scope. `'absent'` is a positive reading;
-   * a capture whose producer could not decide — or did not speak — reports `'unknown'`, and absence
-   * of the field means a non-iOS producer or an older runner published nothing.
+   * iOS modal state before filtering the tree. `absent` means every captured window was checked.
+   * Treat `unknown` as inconclusive. An omitted field means the producer supplied no reading.
    */
   presentedSurface?: PresentedSurface;
   /**
@@ -115,9 +103,8 @@ export type CaptureSnapshotResult = {
   fallbackScreenshotPath?: string;
   identifiers: AgentDeviceIdentifiers;
   /**
-   * ADR 0014: the response-level ref-frame epoch the plain node refs were minted
-   * from. A ref-issuing snapshot carries it ONCE (nodes stay plain `@e12` for the
-   * token budget); pair a ref with it (`@e12-s<refsGeneration>`) before a mutation.
+   * Generation shared by the snapshot’s refs. Pin a ref as `@e12-s<refsGeneration>` before a
+   * mutation.
    */
   refsGeneration?: number;
   /**
@@ -127,8 +114,8 @@ export type CaptureSnapshotResult = {
    */
   refs?: Array<{ ref: string; label?: string }>;
   /**
-   * ADR 0016 (#4564): a remote recording's script version this capture recorded was not delivered.
-   * The capture kept its success, so the caller file may hold an older version.
+   * The capture succeeded, but delivery of the recorded script failed. The local file may be
+   * stale.
    */
   scriptDeliveryFailure?: ScriptDeliveryFailure;
   /** The unit of the rects, viewport, and keyboard frame, present when the call asked for `dp`. */
@@ -159,8 +146,8 @@ export type CaptureScreenshotResult = ScreenshotResultData & {
    */
   coordinates?: ResponseCoordinates;
   /**
-   * ADR 0016 (#4564): a remote recording's script version this capture recorded was not delivered.
-   * The capture kept its success, so the caller file may hold an older version.
+   * The capture succeeded, but delivery of the recorded script failed. The local file may be
+   * stale.
    */
   scriptDeliveryFailure?: ScriptDeliveryFailure;
   identifiers: AgentDeviceIdentifiers;

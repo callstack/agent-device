@@ -11,18 +11,6 @@ import type {
 } from './target-annotation.ts';
 import type { ReplayVarSources, ReplayScriptMetadata } from './replay-script-data.ts';
 
-/**
- * #1478 P5 stage C2b (split out of `step-loop.ts` by the #1555 structural-
- * quality review, "split step-loop.ts per the maestro precedent it cites"):
- * the boundary vocabulary between the engine and the daemon —
- * `AdReplayStepRuntime` (the injected capability bag) and every plain-value
- * type its signatures reference. Modeled on `packages/maestro`'s own
- * `runtime-port-types.ts` (`MaestroRuntimeOperations` and its neutral
- * vocabulary). Nothing here is `DaemonRequest`, `DaemonError`,
- * `DaemonResponse`, or `SessionStore` — see `../index.ts`'s header for the
- * full boundary rationale.
- */
-
 /** Host-provided variable sources; the engine resolves each action once. */
 export type AdReplayVarSources = ReplayVarSources;
 
@@ -155,20 +143,8 @@ export type AdReplayDispatchGuard = Readonly<
 >;
 
 /**
- * `dispatchStep`'s result: ok, an ordinary failure, or one of the two
- * post-resolution identity-refusal markers. The mismatch variants still
- * carry a `plainFailure` — the ordinary neutral failure the dispatch itself
- * produced — so the orchestrator can fall back to it unconverted on the
- * "marker fired without recorded evidence" invariant-violation path, exactly
- * like the daemon code this replaces.
- *
- * #1555 review P1 (second pass, "translate wire failures before the engine
- * boundary"): each mismatch variant carries its OWN typed `evidence` —
- * `AdReplayGuardMismatchEvidence`/`AdReplayLandmarkMismatchEvidence` — never
- * a generic `details: Record<string, unknown>` wire-response bag. The daemon
- * adapter narrows the wire response into one of these two shapes before
- * returning it here, so this outcome never carries an untyped value across
- * the engine boundary.
+ * A rejected identity guard or wait landmark carries typed mismatch evidence. If the recording
+ * lacks the evidence needed to classify the refusal, report `plainFailure` unchanged.
  */
 export type AdReplayDispatchOutcome = Readonly<
   | { readonly status: 'ok'; readonly artifactPaths: readonly string[] }
@@ -187,15 +163,7 @@ export type AdReplayDispatchOutcome = Readonly<
     }
 >;
 
-/**
- * The injected capability bag `runAdReplay` threads the step loop through —
- * narrow execute/capture/observe/stamp daemon capabilities, modeled on what
- * the loop actually consumes (`MaestroRuntimeOperations`,
- * `packages/maestro/src/internal/runtime-port-types.ts`, is the precedent).
- * Never `DaemonRequest`, `DaemonError`, `SessionStore`, or a reporter/event
- * stream — and, as of the #1555 review pass, never a `DaemonResponse`
- * either.
- */
+/** The host operations `runAdReplay` uses to capture, dispatch, and record a step. */
 export type AdReplayStepRuntime = Readonly<{
   /**
    * Routes one step's recorded target evidence to its verification phase —
@@ -214,12 +182,9 @@ export type AdReplayStepRuntime = Readonly<{
     targetRole?: 'source' | 'destination',
   ): AdReplayVerificationEntry;
   /**
-   * Captures a fresh snapshot (with the #1385 launch-race retry) and resolves
-   * the recorded target against it using the SAME lookup/matching a real
-   * dispatch would — daemon authority (`SessionStore`, the capture pipeline,
-   * tree helpers and the selectors package engine). A missing target is
-   * refused after this observation; scripts wait explicitly for loading
-   * screens. The capture is the divergence's `screen`.
+   * Capture a fresh screen, retrying a launch race, and resolve the target as dispatch would. A
+   * miss fails the step and the report uses this screen. Scripts must wait explicitly for loading
+   * content.
    */
   observeTarget(params: {
     action: SessionAction;
@@ -227,19 +192,10 @@ export type AdReplayStepRuntime = Readonly<{
     token: string;
   }): Promise<AdReplayTargetObservation>;
   /**
-   * Dispatches the action, optionally carrying a pre-action identity guard,
-   * and detects the guard-mismatch / wait-landmark-mismatch post-resolution
-   * refusal markers on failure — daemon authority (the single `invoke`
-   * dispatch site). `resolvedAction` (see `beginTargetVerification`) is what
-   * actually gets sent; `action` is threaded alongside it only for
-   * daemon-owned, non-interpolation decisions (e.g. a recorded-input
-   * variable heuristic read off the ORIGINAL fill text).
-   *
-   * Sole writer of the run's artifact ledger, and the reason the engine keeps
-   * no accumulator of its own: the incoming `artifactPaths` is the PRE-step
-   * ledger, and every returned `artifactPaths` is the ledger AFTER this
-   * step's entries were recorded — cumulative for the run, not just this
-   * step's (#1478 P5 follow-up; see `./step-loop.ts`'s header).
+   * Send `resolvedAction` with any identity guard. Keep `action` for decisions that need the
+   * original text, such as detecting recorded input variables. Report guard and wait landmark
+   * refusals separately. Accept the cumulative `artifactPaths` before this step and return the
+   * updated list on every outcome.
    */
   dispatchStep(
     action: SessionAction,
@@ -278,13 +234,8 @@ export type AdReplayStepRuntime = Readonly<{
     scrubVars: readonly AdReplayScrubValue[],
   ): Promise<AdReplayStepFailure>;
   /**
-   * Builds a target-binding divergence from `evidence` after a FRESH
-   * post-dispatch capture (the screen may have changed since dispatch) —
-   * daemon authority. `artifactPaths` is the PRE-STEP snapshot passed to
-   * `dispatchStep`, not the just-failed dispatch's own artifacts — mirrors
-   * the pre-#1555-R3 daemon orchestrator exactly (a target-binding
-   * divergence's wire `artifactPaths` never included the triggering
-   * dispatch's own); `scrubVars` as above.
+   * Capture the screen again after dispatch and build the divergence from `evidence`. Use the
+   * artifact list from before the failed step and redact `scrubVars`.
    */
   buildPostDispatchTargetBindingFailure(
     action: SessionAction,
@@ -325,13 +276,8 @@ export type AdReplayRunRequest = Readonly<{
   /** 0-based loop entry index — already resolved from `--from`/`--plan-digest` daemon-side. */
   readonly entryIndex: number;
   /**
-   * #1554: `replay --keep-session` — suppress exactly the plan's terminal
-   * close among executable actions (see `resolveSuppressedTerminalCloseIndex`,
-   * `step-loop.ts`) so the session survives completion instead of tearing
-   * down. Unifies with the pre-existing repair-armed terminal-close
-   * suppression: both modes share the SAME structural "terminal among
-   * executable actions" resolution, one OR'd into the single suppression
-   * check `runAdReplay` makes.
+   * `--keep-session` skips a close only if it is the last executable action. A replay armed for
+   * repair uses the same rule.
    */
   readonly keepSession: boolean;
   /**
@@ -344,13 +290,7 @@ export type AdReplayRunRequest = Readonly<{
   readonly actionLines: readonly number[];
   /** The resolved `.ad` file path every step's interpolation-error location names. */
   readonly resolvedPath: string;
-  /**
-   * `${VAR}` scope inputs — plain data the daemon reads from the request/
-   * process (builtins, file/shell/cli env). `runAdReplay` builds the scope
-   * from this and performs every `${VAR}` resolution itself (#1555 review
-   * P1, "move variable semantics/planning behind the replay entrypoint") —
-   * the daemon never resolves an action or builds a scope of its own.
-   */
+  /** The engine resolves `${VAR}` from these built-in, file, shell, and CLI values. */
   readonly varSources: AdReplayVarSources;
 }>;
 
@@ -404,10 +344,8 @@ export type AdReplayManifest = Readonly<{
 export type AdReplayDigestFlags = Readonly<{ platform?: string; target?: string }>;
 
 /**
- * The session-side state that gates an EMPTY-TAIL resume (`--from actionCount
- * + 1`). Stamped for `record-and-heal`, and per #1262 also for
- * `caution`/`manual`'s record-and-heal-shaped alternate repair (their own
- * unshifted `resume.from` is unaffected by this watermark).
+ * Authorizes resuming one step past the plan after a recorded repair. Applies to `record-and-heal`
+ * and the `caution` or `manual` alternate, leaving their normal `from` unchanged.
  */
 export type PendingRecordAndHeal = Readonly<{
   expectedFrom: number;
