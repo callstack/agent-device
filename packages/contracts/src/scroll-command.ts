@@ -164,8 +164,10 @@ export type ScrollCommandResult = {
   message?: string;
   settle?: SettleObservation;
   /**
-   * For a directional scroll, `moved` confirms a change. `at-edge` means the content
-   * stayed still with nothing more in that direction.
+   * `amount`, `pixels` and `durationMs` describe the gesture. They cannot tell you how far
+   * the content moved. Only `moved` confirms a change. `at-edge` means the content stayed
+   * still and no more content was detected in that direction. `unchanged` leaves the edge
+   * uncertain. An absent or `unobserved` value gives no evidence of movement.
    * Edge and until scrolls check each pass and omit this field. It is also absent for
    * non-swipe scrolling such as the Linux wheel, runtimes without snapshot capture, and
    * requests with `settle: true` or `postGestureStabilization: false`.
