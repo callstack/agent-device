@@ -2,10 +2,46 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'vitest';
-import { parseIntegerEnv, publishedMacOsAppBackend } from './server-lifecycle.ts';
+import { commandHostEnvironment } from '@agent-device/host-kit/command';
+import {
+  parseIntegerEnv,
+  publishedMacOsAppBackend,
+  withRuntimeStartup,
+} from './server-lifecycle.ts';
 import { tryAcquireDaemonRegistration } from '@agent-device/daemon-contracts/daemon-registration-owner';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
-import { mkdtempForTestSync } from '@agent-device/test-kit';
+import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
+
+test.each(['bind', 'start'])(
+  'startup rollback uses the host active at %s failure',
+  async (phase) => {
+    const initial = createTestHostEnvironment({
+      env: { AGENT_DEVICE_HOSTED_ATTACHMENT: 'launch' },
+    });
+    const bound = createTestHostEnvironment({ env: {} });
+    const failure = new Error(phase);
+    let cleanupHost: ReturnType<typeof commandHostEnvironment> | undefined;
+    await assert.rejects(
+      withRuntimeStartup(
+        initial,
+        async (rollback) => {
+          assert.equal(commandHostEnvironment(), initial);
+          rollback.onRollback(() => {
+            cleanupHost = commandHostEnvironment();
+          });
+          if (phase === 'bind') throw failure;
+          return { host: bound };
+        },
+        async () => {
+          assert.equal(commandHostEnvironment(), bound);
+          throw failure;
+        },
+      ),
+      (error) => error === failure,
+    );
+    assert.equal(cleanupHost, phase === 'bind' ? initial : bound);
+  },
+);
 
 test('Provider-backed integration daemon lifecycle writes metadata and protects acquisitions', async () => {
   const root = mkdtempForTestSync('agent-device-daemon-lifecycle-');

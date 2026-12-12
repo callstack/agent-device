@@ -148,9 +148,7 @@ export async function startDaemonRuntime(
   options: DaemonRuntimeOptions,
 ): Promise<DaemonRuntimeController> {
   const codeIdentity = options.codeIdentity ?? (await resolveRunningDaemonCodeIdentity());
-  const { controller } = await withRuntimeStartup(options.host, (startup) =>
-    startRuntime(options, startup, { codeIdentity }),
-  );
+  const { controller } = await startRuntime(options, { codeIdentity });
   return controller;
 }
 
@@ -160,8 +158,9 @@ export async function startInProcessRuntime(
 ) {
   const { createInProcessTransport } = await import('./transport.ts');
   const { host } = options;
-  const { controller, handleRequest } = await withRuntimeStartup(host, (startup) =>
-    startRuntime({ ...options, ownership: 'embedded' }, startup, null),
+  const { controller, handleRequest } = await startRuntime(
+    { ...options, ownership: 'embedded' },
+    null,
   );
   const dispatch: DaemonInvokeFn = (req) =>
     withCommandHost({ host, requestEnv: undefined }, () => handleRequest(req));
@@ -181,27 +180,23 @@ async function resolveHostedAttachmentAdmission(attachment?: HostedAttachmentSco
   };
 }
 
-async function startRuntime(
+type RuntimeListener = { codeIdentity: DaemonCodeIdentity } | null;
+
+function startRuntime(options: DaemonRuntimeOptions, listener: RuntimeListener) {
+  return withRuntimeStartup(
+    options.host,
+    (rollback) => bindRuntime(options, listener, rollback),
+    (binding, startup) => startBoundRuntime(options, listener, binding, startup),
+  );
+}
+
+async function bindRuntime(
   options: DaemonRuntimeOptions,
-  { rollback, runtimeState, startupRecovered }: RuntimeStartup,
-  listener: { codeIdentity: DaemonCodeIdentity } | null,
-): Promise<{ controller: DaemonRuntimeController; handleRequest: DaemonInvokeFn }> {
-  const {
-    host: initialHost,
-    stdout = process.stdout,
-    stderr = process.stderr,
-    ownership = 'detached',
-  } = options;
-  // Function-scoped import: these helpers stay out of the daemon entry's eager closure (ADR 0019).
-  const {
-    armDaemonMetadataLossWatch,
-    emitDaemonDiagnostic,
-    finishDaemonRegistration,
-    flushDaemonStartupDiagnostics,
-    reportPluginStartupFailures,
-  } = await import('./daemon-startup-diagnostics.ts');
+  listener: RuntimeListener,
+  rollback: RuntimeStartup['rollback'],
+) {
+  const { host: initialHost } = options;
   const daemonPaths = resolveDaemonPaths(initialHost.env.AGENT_DEVICE_STATE_DIR, initialHost);
-  const { baseDir, infoPath, logPath, sessionsDir } = daemonPaths;
   // A daemon from another build, or embedded, reaches the root without the launcher's admission.
   admitDaemonStateRoot({ paths: daemonPaths, mode: 'establish' });
   const acquireRegistration = async () =>
@@ -214,8 +209,33 @@ async function startRuntime(
     });
   const earlyRegistration =
     options.bindAttachment || !listener ? await acquireRegistration() : undefined;
-  const attachment = await options.bindAttachment?.(baseDir);
+  const attachment = await options.bindAttachment?.(daemonPaths.baseDir);
   const host = attachment?.host ?? initialHost;
+  return { host, attachment, daemonPaths, earlyRegistration, acquireRegistration };
+}
+
+async function startBoundRuntime(
+  options: DaemonRuntimeOptions,
+  listener: RuntimeListener,
+  {
+    host,
+    attachment,
+    daemonPaths,
+    earlyRegistration,
+    acquireRegistration,
+  }: Awaited<ReturnType<typeof bindRuntime>>,
+  { rollback, runtimeState, startupRecovered }: RuntimeStartup,
+): Promise<{ controller: DaemonRuntimeController; handleRequest: DaemonInvokeFn }> {
+  const { stdout = process.stdout, stderr = process.stderr, ownership = 'detached' } = options;
+  const { baseDir, infoPath, logPath, sessionsDir } = daemonPaths;
+  // Function-scoped import: these helpers stay out of the daemon entry's eager closure (ADR 0019).
+  const {
+    armDaemonMetadataLossWatch,
+    emitDaemonDiagnostic,
+    finishDaemonRegistration,
+    flushDaemonStartupDiagnostics,
+    reportPluginStartupFailures,
+  } = await import('./daemon-startup-diagnostics.ts');
   const { env } = host;
   const { admitAttachment, admitAuxiliary } = await resolveHostedAttachmentAdmission(attachment);
   const retainArtifacts = isEnvTruthy(env.AGENT_DEVICE_RETAIN_ARTIFACTS);

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
+import { commandHostEnvironment } from '@agent-device/host-kit/command';
 import { startDaemonRuntime } from '@agent-device/daemon';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { getProviderPluginDeclaration } from '@agent-device/contracts/provider-plugin-catalog';
@@ -210,6 +211,8 @@ test('connects through an installed package the catalog never lists and keeps it
     bindAttachment: async (directory) => bindHostedDaemon(host, directory),
     ownership: 'embedded',
     composeDeps: async (params) => {
+      expect(commandHostEnvironment()).toBe(params.host);
+      expect(commandHostEnvironment().env.AGENT_DEVICE_HOSTED_ATTACHMENT).toBeUndefined();
       const deps = await createDaemonRuntimeDeps(params);
       providers = deps.providerRuntimeIds;
       return deps;

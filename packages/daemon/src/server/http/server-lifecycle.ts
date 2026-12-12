@@ -57,37 +57,35 @@ export type RuntimeStartup = {
   startupRecovered: Promise<void>;
 };
 
-/** Keep startup, its asynchronous resources and rollback inside one runtime's host and state. */
-export async function withRuntimeStartup<T>(
-  host: HostEnvironment,
-  start: (startup: RuntimeStartup) => Promise<T>,
+/** Bind under the launch host, then run startup and rollback under the host the binding returned. */
+export async function withRuntimeStartup<Binding extends { host: HostEnvironment }, T>(
+  initialHost: HostEnvironment,
+  bind: (rollback: StartupRollback) => Promise<Binding>,
+  start: (binding: Binding, startup: RuntimeStartup) => Promise<T>,
 ): Promise<T> {
   const runtimeState = createRuntimeStateHandle();
-  return await runtimeState.run(
-    async () =>
-      await withCommandHost({ host, requestEnv: undefined }, async () => {
-        const rollback = createStartupRollback();
-        rollback.onRollback(() => runtimeState.dispose());
-        const recovery = Promise.withResolvers<void>();
-        void recovery.promise.catch(() => {});
-
-        try {
-          const runtime = await start({
-            rollback,
-            runtimeState,
-            startupRecovered: recovery.promise,
-          });
-          recovery.resolve();
-          return runtime;
-        } catch (error) {
-          recovery.reject(
-            new AppError('COMMAND_FAILED', 'Daemon startup failed.', {
-              reason: DAEMON_LIFECYCLE_REASONS.startupFailed.reason,
-            }),
-          );
-          await rollback.run();
-          throw error;
-        }
-      }),
-  );
+  return await runtimeState.run(async () => {
+    const rollback = createStartupRollback();
+    rollback.onRollback(() => runtimeState.dispose());
+    const recovery = Promise.withResolvers<void>();
+    void recovery.promise.catch(() => {});
+    let host = initialHost;
+    try {
+      const binding = await withCommandHost({ host, requestEnv: undefined }, () => bind(rollback));
+      host = binding.host;
+      const runtime = await withCommandHost({ host, requestEnv: undefined }, () =>
+        start(binding, { rollback, runtimeState, startupRecovered: recovery.promise }),
+      );
+      recovery.resolve();
+      return runtime;
+    } catch (error) {
+      recovery.reject(
+        new AppError('COMMAND_FAILED', 'Daemon startup failed.', {
+          reason: DAEMON_LIFECYCLE_REASONS.startupFailed.reason,
+        }),
+      );
+      await withCommandHost({ host, requestEnv: undefined }, () => rollback.run());
+      throw error;
+    }
+  });
 }
