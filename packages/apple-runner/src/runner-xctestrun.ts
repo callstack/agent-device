@@ -16,8 +16,6 @@ export {
   retireAllRunnerStartAdmissions,
   runnerPrepProcessChildren,
   runnerPrepProcessChildrenWithoutLiveOwner,
-  runnerStartAdmitsPreparation,
-  runnerStartRetiredError,
   type RunnerStartAdmission,
   type RunnerXctestrunArtifact,
   type RunnerXctestrunArtifactState,

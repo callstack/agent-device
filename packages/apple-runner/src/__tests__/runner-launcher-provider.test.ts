@@ -413,3 +413,41 @@ for (const operation of ['abort', 'stop'] as const) {
     }
   });
 }
+
+for (const timing of ['during output', 'before output failure'] as const) {
+  test(`stop ${timing} prevents publication of the retired generation`, async () => {
+    const { promise: exited, resolve: finish } = Promise.withResolvers<void>();
+    let stopping: Promise<void> | undefined;
+    const terminate = vi.fn(async () => finish());
+    const provider = createLaunchedAppleRunnerProvider(
+      IOS_SIMULATOR,
+      {
+        endpoint: { port: 8100, http: { url: 'https://instance.invalid/command' } },
+        async launch() {
+          if (timing === 'before output failure') stopping = provider.stop();
+          return {
+            exited,
+            output: (async function* () {
+              if (timing === 'before output failure') throw new Error('output closed');
+              yield 'starting';
+              stopping = provider.stop();
+              await exited;
+            })(),
+            terminate,
+          };
+        },
+      },
+      {},
+    );
+    try {
+      await expect(provider.ensure({})).rejects.toMatchObject({
+        details: { runnerStartRetired: true, runnerStartRetirementReason: 'device_teardown' },
+      });
+      await stopping;
+      expect(terminate).toHaveBeenCalledTimes(1);
+      expect(provider.isStarted()).toBe(false);
+    } finally {
+      await (stopping ?? provider.stop());
+    }
+  });
+}
