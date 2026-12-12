@@ -158,13 +158,24 @@ export async function verifyTypes({ consumer, run, root }) {
   fs.writeFileSync(
     path.join(consumer, 'consumer.mts'),
     `
-import type { PluginConnection, ProviderAgentDevicePlugin } from 'agent-device/plugins';
+import type { ProviderAgentDevicePlugin, ProviderPluginHost } from 'agent-device/plugins';
 import awsDeviceFarm from '@agent-device/aws-device-farm/agent-device';
 const plugin: ProviderAgentDevicePlugin = awsDeviceFarm();
-declare const context: Parameters<PluginConnection['verify']>[0];
+declare const host: ProviderPluginHost;
 const connection = plugin.contributes[0].connection;
 if (!connection) throw new Error('AWS connection is missing');
-await connection.verify(context);
+await connection.verify({
+  flags: {
+    platform: 'android',
+    awsProjectArn: 'project',
+    awsDeviceArn: 'device',
+    help: false,
+    version: false,
+    json: false,
+  },
+  env: host.env,
+  host,
+});
 `,
   );
   await run(
