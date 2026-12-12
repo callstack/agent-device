@@ -60,10 +60,10 @@ For example, `Parameters<AgentDeviceClient['batch']['run']>[0]` gives the batch 
 | `SelectorChain` from `agent-device/selectors` | Use `ReturnType<typeof parseSelectorChain>`. |
 | Other removed types from `agent-device/contracts`, `agent-device/selectors`, or `agent-device/plugins` | Use types inferred from retained APIs where applicable. The [API reference](#api-reference) lists the supported plugin types. Internal wire and selector-diagnostic types have no direct replacement. |
 
-### Client factory options
+## Updating client factory options
 
 `createAgentDeviceClient(config, { host, transport })` still accepts an explicit host and a custom transport. The TypeScript interface no longer exposes three internal options.
 
 - For checked remote requests, set `daemonRpc: 'checked'` in `config`. Omit `daemonRpcTarget`. The CLI records that fingerprint when you connect.
 - For CLI and MCP commands, set [`devicePin` in your configuration](/docs/configuration#pin-a-project-to-one-device). A standalone SDK client does not read that pin. If your integration requires a pin, enforce it before dispatch. Ordinary device selectors can be overridden.
-- For replay, [install the replay plugin](/docs/plugins) on the daemon host. The SDK has no public replacement for the embedded host's `resolveReplayBackend` callback.
+- Replace the embedded host's `resolveReplayBackend` callback with [installed plugins](/docs/plugins#install-replay-and-test-support). Maestro YAML replay needs `@agent-device/maestro` on both the client and the daemon. Native `.ad` scripts and test suites need `@agent-device/replay` on the daemon. Maestro suites need both.
