@@ -7,7 +7,16 @@ try {
   console.log(devices);
 } finally {
   const report = await host.close();
-  if (report.requests.abandoned || report.platformOwners !== 'closed') {
+  if (
+    report.requests.abandoned ||
+    report.sessions.failed ||
+    report.leaseCleanupFailures?.length ||
+    report.providerReleases.pending.length ||
+    report.providerReleases.unknown.length ||
+    report.platformOwners !== 'closed' ||
+    report.plugins.failed.length ||
+    report.plugins.pending.length
+  ) {
     console.error('Incomplete device cleanup', report);
     process.exitCode = 1;
   }

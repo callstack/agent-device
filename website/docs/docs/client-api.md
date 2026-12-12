@@ -106,13 +106,15 @@ So a `fold`, a reboot, another emulator on the same serial, or a `wm density` ch
 ```ts file="<root>/../examples/sdk/host-runtime.ts"
 ```
 
-Start one host per test worker. Give each host a private state directory for its sessions, diagnostics, and artifacts. The path is required and resolves against the host's working directory. Startup refuses a directory with an active lock or an existing `daemon.json` record. A worker in another process needs its own host and directory. If you point the CLI or `ensureDaemon()` at a live host's directory, daemon startup fails with `daemon-in-process`.
+Start one host per test worker. Give each host a private state directory for its sessions, diagnostics, and artifacts. The path is required and resolves against the host's working directory. Startup refuses a directory with an active lock or an existing `daemon.json` record. A `daemon_registration_refused` error includes the record path and a `details.status` of `busy` for a held lock, `unreadable` for a read failure, `invalid` for malformed data, or `unproven` for a published record or uncertain lock ownership. Startup leaves existing records intact.
+
+A worker in another process needs its own host and directory. If you point the CLI or `ensureDaemon()` at a live host's directory, daemon startup fails with `daemon-in-process`.
 
 Call `host.createClient({ session })` for each named session. Clients share the host's session table and device claims. Use `client.sessions.close()` to end one session while the host stays open. Pass an `AbortSignal` to cancel an individual call. The host always dispatches locally, even when the environment names a remote daemon.
 
 The host captures the current environment and working directory at startup. To supply your own, pass `host: { env, cwd }` in the startup options. To load plugins, pass imported plugin objects in `plugins`. The runtime registers these after the built-ins and skips the managed plugin store.
 
-Always await `host.close()` in a `finally` block. It stops accepting commands, requests cancellation of outstanding work, and tears down sessions and platform resources. Repeated calls share the same shutdown promise. If requests were abandoned or platform cleanup is pending or failed, the state lock remains held until the process exits. Keep the directory for diagnosis.
+Always await `host.close()` in a `finally` block. It stops accepting commands, requests cancellation of outstanding work, and tears down sessions and platform resources. Repeated calls share the same shutdown promise. Check the report for failed sessions, lease cleanup failures, pending or unknown provider releases, and failed or pending plugins. If requests were abandoned or platform cleanup is pending or failed, the state lock remains held until the process exits. Keep the directory for diagnosis.
 
 ## Daemon lifecycle
 
