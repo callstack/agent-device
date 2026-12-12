@@ -171,8 +171,8 @@ private or staging backend that returns private storage URLs cannot install loca
 without a Revyl API key. `REVYL_API_KEY` is not used, and `disconnect` ends the session through
 DeviceRouter. DeviceRouter issues a token that works only for that session. The plugin sends device
 actions straight to Revyl with that token, and uses it to ask Revyl for an upload URL; the app then
-uploads to that URL without the token. Sessions that an older DeviceRouter booked send device
-actions through DeviceRouter instead.
+uploads to that URL without the token. DeviceRouter books Revyl only for agent-device 0.22.2 or
+later.
 
 The token can end before the session does. Device commands then fail with
 `cloud_attachment_token_rejected`; run the same `connect cloud` again to renew it for the same
@@ -181,6 +181,10 @@ device. `connect cloud` also renews a token that ends within 5 minutes.
 - `provider-attachment-origin-refused`: the session names a Revyl URL that is not on
   `https://backend.revyl.ai`. The plugin sends nothing; run `disconnect` and book again.
 - `provider-auth-rejected`: Revyl refused the action for this session. Retrying does not help.
+- `provider-attachment-invalid`: the saved session has no Revyl URLs, for example a session that an
+  older agent-device booked. Run `disconnect` and book again.
+- `client_upgrade_required` from `connect cloud`: this agent-device is too old to book Revyl
+  through DeviceRouter. Run `npm install -g agent-device@latest`, then connect again.
 - `vendor_unavailable` from `connect cloud`: DeviceRouter could not issue the token. On a new
   booking nothing was booked; connect again or pick another `--vendor`. On a renewal the session
   keeps running; connect again later, or run `disconnect` to end it.

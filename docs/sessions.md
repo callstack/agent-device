@@ -194,6 +194,11 @@ If the session at the address has an expired lease, `open` with your own valid l
 cleanup within the request deadline. Use `--wait` to cap that wait. Your lease must still be valid
 when cleanup ends.
 
+Commands on one session or device run one at a time. A command that waits its whole request deadline
+for an earlier command to finish fails with `DEVICE_IN_USE` and `details.reason: request_lock_timeout`
+instead of timing out on the client. Nothing was sent to the device, and the earlier command keeps
+running. Retry after it finishes.
+
 If a running Android device selected for a new session disappears or stays offline before `open` can use it,
 `open` returns `DEVICE_NOT_FOUND`. Check `adb devices` before retrying.
 

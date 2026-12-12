@@ -4042,7 +4042,7 @@ Use `AGENT_DEVICE_CLOUD_BASE_URL` for a custom cloud session API endpoint. Cloud
 
 An installed plugin package can drive a cloud session when its provider declares hosted attachment support. `connect cloud` offers the cloud API each such package, so automatic selection never picks a session the CLI cannot drive. The session runs in its own local daemon, which loads only the package the session names and gives it only the session’s scoped credential. If the package is missing, inactive, or incompatible, `connect` fails with `cloud_plugin_required` and names the package in `error.details.package`. Install or update the package and retry. `disconnect` ends the cloud session even when the package is no longer installed.
 
-The scoped credential ends at its expiry time, or earlier if its issuer rejects it. Device commands then fail with `cloud_attachment_token_rejected`. Run the same `connect` again: it stops the session’s local daemon, renews the credential for the same device, and checks the device again. It never books a second device. `connect` also renews a credential that ends within 5 minutes, before the session deadline. Device commands stay blocked from the renewal until that check passes. If the check fails or the renewal is interrupted, they stay blocked until a later `connect` completes it. `vendor_unavailable` means the cloud service could not issue the vendor credential. After a new booking nothing was booked: connect again, or choose another `--vendor`. After a renewal the session keeps running: connect again later, or run `disconnect` to end it. `cloud_session_ended` means the cloud session ended or its deadline passed; run `disconnect --session <name>`, then `connect` to book a new session. Name `default` when you connected without `--session`.
+The scoped credential ends at its expiry time, or earlier if its issuer rejects it. Device commands then fail with `cloud_attachment_token_rejected`. Run the same `connect` again: it stops the session’s local daemon, renews the credential for the same device, and checks the device again. It never books a second device. `connect` also renews a credential that ends within 5 minutes, before the session deadline. Device commands stay blocked from the renewal until that check passes. If the check fails or the renewal is interrupted, they stay blocked until a later `connect` completes it. `vendor_unavailable` means the cloud service could not issue the vendor credential. After a new booking nothing was booked: connect again, or choose another `--vendor`. After a renewal the session keeps running: connect again later, or run `disconnect` to end it. `client_upgrade_required` means the cloud service needs a newer agent-device for the request. The hint shows the server’s explanation, or a generic one when the server sends none, followed by the upgrade command, `npm install -g agent-device@latest`. `cloud_session_ended` means the cloud session ended or its deadline passed; run `disconnect --session <name>`, then `connect` to book a new session. Name `default` when you connected without `--session`.
 
 Use the CLI with the session name to control the rental. MCP returns `cloud_connection_owns_session` for device commands that name a cloud-owned session.
 
@@ -5094,6 +5094,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `cloud_transport_unsupported`       | The cloud session uses an attachment transport this CLI cannot drive.                                                                                                                                                                                                                                       |
 | `cloud_session_invalid`             | The cloud API returned an invalid session response.                                                                                                                                                                                                                                                         |
 | `vendor_unavailable`                | The cloud service could not issue the vendor credential. A refused create booked nothing; on a renewal the session keeps running.                                                                                                                                                                           |
+| `client_upgrade_required`           | The cloud service refuses this agent-device version for the request; upgrade agent-device and retry.                                                                                                                                                                                                        |
 | `cloud_session_not_found`           | The hosted broker could not find the session for the current credential.                                                                                                                                                                                                                                    |
 | `setup_required`                    | The cloud account has not finished setup, so it cannot start a session yet.                                                                                                                                                                                                                                 |
 | `connect_timeout`                   | The hosted session was not allocated, leased, or ready before the budget ran out; `details.stage` names the step.                                                                                                                                                                                           |
@@ -5724,6 +5725,7 @@ These reasons can come from more than one command.
 | `cloud_transport_unsupported`              | The cloud session uses an attachment transport this CLI cannot drive.                                                                                                                                                                                                                                       |
 | `cloud_session_invalid`                    | The cloud API returned an invalid session response.                                                                                                                                                                                                                                                         |
 | `vendor_unavailable`                       | The cloud service could not issue the vendor credential. A refused create booked nothing; on a renewal the session keeps running.                                                                                                                                                                           |
+| `client_upgrade_required`                  | The cloud service refuses this agent-device version for the request; upgrade agent-device and retry.                                                                                                                                                                                                        |
 | `cloud_session_not_found`                  | The hosted broker could not find the session for the current credential.                                                                                                                                                                                                                                    |
 | `setup_required`                           | The cloud account has not finished setup, so it cannot start a session yet.                                                                                                                                                                                                                                 |
 
@@ -6165,9 +6167,10 @@ These reasons can come from more than one command.
 
 ### Request execution
 
-| Reason                       | Meaning                                                                                                                        |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `DEVICE_EXECUTION_LOCK_BUSY` | Another request is using the device while this request holds another device of the same host; run the step as its own request. |
+| Reason                       | Meaning                                                                                                                                                                                                                                                                                                                      |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DEVICE_EXECUTION_LOCK_BUSY` | Another request is using the device while this request holds another device of the same host; run the step as its own request.                                                                                                                                                                                               |
+| `request_lock_timeout`       | The request waited until shortly before its deadline for an earlier request on the same session or device, which was still running. Nothing was sent to the device. `details.keyKind` is `session` or `device` and `details.waitedMs` is the time spent waiting. The earlier request keeps running; retry after it finishes. |
 
 ### Revyl provider
 
@@ -6179,7 +6182,7 @@ These reasons can come from more than one command.
 | `invalid_provider_app`               | Revyl installs the app from a URL, so `--provider-app` cannot name a local file.                              |
 | `unsupported_platform`               | Revyl rents an iOS simulator or an Android emulator, and the request names neither.                           |
 | `provider-attachment-invalid`        | The booked session’s attachment has a shape this plugin cannot drive.                                         |
-| `provider-attachment-origin-refused` | A direct attachment names a Revyl URL whose origin is not <https://backend.revyl.ai>.                         |
+| `provider-attachment-origin-refused` | The attachment names a Revyl URL whose origin is not <https://backend.revyl.ai>.                              |
 | `unsupported_app_artifact`           | Revyl installs an iOS simulator build or an Android .apk, and the build is neither.                           |
 | `provider-app-not-launched`          | The session runs no app, so a close or setting that names one has nothing to act on.                          |
 | `provider-viewport-unavailable`      | The session reports no viewport, so a scroll distance or screenshot density has nothing to scale by.          |
@@ -6194,7 +6197,6 @@ These reasons can come from more than one command.
 | `provider-request-failed`            | Revyl refused a request it never routed, with a status that settles the failure.                              |
 | `request_timeout`                    | Revyl gave no response before the request’s own deadline passed.                                              |
 | `invalid_provider_url`               | `REVYL_API_URL` is not an origin Revyl’s API can be addressed at.                                             |
-| `provider-request-too-large`         | The request body is larger than the attached session’s route accepts.                                         |
 | `provider-session-identity-mismatch` | Revyl started a session under an identity agent-device did not issue for the lease.                           |
 | `provider-start-refused`             | Revyl refused to start the device and named why in its start answer.                                          |
 | `provider-start-failed`              | Revyl’s worker connection ended in a state that never serves the device.                                      |
@@ -8642,12 +8644,14 @@ To use a staging or private Revyl backend, set `REVYL_API_URL` to its origin, fo
 
 ## Book a Revyl device through DeviceRouter
 
-`agent-device connect cloud` can book a Revyl device through [DeviceRouter](/docs/device-clouds#devicerouter) without a Revyl API key. `REVYL_API_KEY` is not used, and `disconnect` ends the session through DeviceRouter. DeviceRouter issues a token that works only for that session. The plugin sends device actions straight to Revyl with that token, and uses it to ask Revyl for an upload URL; the app then uploads to that URL without the token. Sessions that an older DeviceRouter booked send device actions through DeviceRouter instead.
+`agent-device connect cloud` can book a Revyl device through [DeviceRouter](/docs/device-clouds#devicerouter) without a Revyl API key. `REVYL_API_KEY` is not used, and `disconnect` ends the session through DeviceRouter. DeviceRouter issues a token that works only for that session. The plugin sends device actions straight to Revyl with that token, and uses it to ask Revyl for an upload URL; the app then uploads to that URL without the token. DeviceRouter books Revyl only for agent-device 0.22.2 or later.
 
 The token can end before the session does. Device commands then fail with `cloud_attachment_token_rejected`; run the same `connect cloud` again to renew it for the same device. `connect cloud` also renews a token that ends within 5 minutes.
 
 * `provider-attachment-origin-refused`: the session names a Revyl URL that is not on `https://backend.revyl.ai`. The plugin sends nothing; run `disconnect` and book again.
 * `provider-auth-rejected`: Revyl refused the action for this session. Retrying does not help.
+* `provider-attachment-invalid`: the saved session has no Revyl URLs, for example a session that an older agent-device booked. Run `disconnect` and book again.
+* `client_upgrade_required` from `connect cloud`: this agent-device is too old to book Revyl through DeviceRouter. Run `npm install -g agent-device@latest`, then connect again.
 * `vendor_unavailable` from `connect cloud`: DeviceRouter could not issue the token. On a new booking nothing was booked; connect again or pick another `--vendor`. On a renewal the session keeps running; connect again later, or run `disconnect` to end it.
 
 ## Use it from JavaScript
@@ -9094,6 +9098,8 @@ agent-device open Demo --platform android --wait 60000
 If the wait runs out while the device is still busy, `open` fails with `DEVICE_IN_USE`. If the reply names the holder, its owner can run `close --session <address>` to release the device. Each waiting `open` has its own budget. If another waiter gets the device first, the rest keep waiting for the time left in their budgets.
 
 If the session at the address has an expired lease, `open` with your own valid lease waits for cleanup within the request deadline. Use `--wait` to cap that wait. Your lease must still be valid when cleanup ends.
+
+Commands on one session or device run one at a time. A command that waits its whole request deadline for an earlier command to finish fails with `DEVICE_IN_USE` and `details.reason: request_lock_timeout` instead of timing out on the client. Nothing was sent to the device, and the earlier command keeps running. Retry after it finishes.
 
 If a running Android device selected for a new session disappears or stays offline before `open` can use it, `open` returns `DEVICE_NOT_FOUND`. Check `adb devices` before retrying.
 
