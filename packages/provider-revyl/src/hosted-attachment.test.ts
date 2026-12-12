@@ -636,6 +636,8 @@ test.each<Record<string, string>>([
     installEndpoint: `${ROUTER}/v1/sessions/00000000-0000-4000-8000-000000000002/revyl/install`,
   }),
   withUpload({ installEndpoint: `${ROUTER}/v1/sessions/${SESSION}/stop` }),
+  withUpload({ installEndpoint: `${ROUTER}/v1/sessions/${SESSION}/revyl/install/x` }),
+  withUpload({ installEndpoint: `${ROUTER}/v1/sessions/${SESSION}/revyl/upload-url` }),
 ])('inspect refuses the upload pair in %o and asks for a reconnect', (data) => {
   assert.throws(
     () => hosted.inspect(directInput({ data })),

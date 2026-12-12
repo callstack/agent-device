@@ -106,8 +106,7 @@ const UPLOAD_TOKEN = /^rut_[A-Za-z0-9_-]{43}$/;
 /**
  * Reads the Router routes. `uploadUrlEndpoint` and `uploadToken` are one pair: both present and well
  * formed, or both absent, which keeps every request on Revyl. `installEndpoint` comes only with that
- * pair. The upload endpoint must be the Router's route for this session exactly; the install endpoint
- * must be a canonical route under this session's Revyl routes on the same origin. So the upload token
+ * pair. Each endpoint must be the Router's route for this session exactly, so the upload token
  * reaches no other session's route and no other origin.
  */
 function readRouterRoute(input: AttachmentInput): RevylRouterRoute | undefined {
@@ -124,20 +123,8 @@ function readRouterRoute(input: AttachmentInput): RevylRouterRoute | undefined {
   const sessionRoutes = `${REVYL_UPLOAD_ROUTER_ORIGIN}/v1/sessions/${input.sessionId}/revyl/`;
   if (uploadUrlEndpoint !== `${sessionRoutes}upload-url`) throw invalidAttachment();
   if (installEndpoint === undefined) return { token, uploadUrlEndpoint };
-  if (typeof installEndpoint !== 'string' || !isSessionRoute(installEndpoint, sessionRoutes))
-    throw invalidAttachment();
+  if (installEndpoint !== `${sessionRoutes}install`) throw invalidAttachment();
   return { token, uploadUrlEndpoint, installEndpoint };
-}
-
-/** Plain segments under the session's Router routes, as a canonical URL: no dot segment or escape. */
-function isSessionRoute(raw: string, sessionRoutes: string): boolean {
-  const url = URL.parse(raw);
-  return (
-    url !== null &&
-    url.href === raw &&
-    raw.startsWith(sessionRoutes) &&
-    /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(raw.slice(sessionRoutes.length))
-  );
 }
 
 /**
