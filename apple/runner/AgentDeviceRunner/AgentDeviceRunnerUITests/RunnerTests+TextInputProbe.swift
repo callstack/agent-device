@@ -20,6 +20,26 @@ enum TextInputProbeOutcome {
 }
 
 extension RunnerTests {
+#if os(iOS) && targetEnvironment(simulator)
+  /// SpringBoard presents the expanded notification and its reply editor in separate windows.
+  func focusedNotificationReply() throws -> ResolvedTextEntryInput? {
+    let roots = try elementSearchRoots(root: springboard, litDisplayID: requestLitPanel?.displayID)
+    let result = containingTextInputProbeIssues(fallback: nil as ResolvedTextEntryInput?) { _ in
+      guard roots.contains(where: { $0.otherElements["notification-expanded-view"].exists }) else { return nil }
+      let translation = liveContentTranslation(app: springboard)
+      for root in roots {
+        guard let input = ResolvedTextEntryInput(reading: root.textViews.firstMatch, contentTranslation: translation),
+              let snapshot = input.snapshot, snapshot.isEnabled, snapshotHasKeyboardFocus(snapshot),
+              isUncoveredTextInput(input) else { continue }
+        return input
+      }
+      return nil
+    }
+    guard case .success(let input) = result else { return nil }
+    return input
+  }
+#endif
+
   func textInputCandidatesAt(app: XCUIApplication, point: CGPoint, contentTranslation: TextEntryContentTranslation) throws -> [ResolvedTextEntryInput] {
     let queries = try textInputQueries(app: app)
     return safely("TEXT_INPUT_AT_POINT", []) {

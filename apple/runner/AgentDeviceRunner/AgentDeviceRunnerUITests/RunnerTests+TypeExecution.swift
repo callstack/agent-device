@@ -36,14 +36,32 @@ extension RunnerTests {
       ? true
       : nil
     let focusStartedAt = Date()
+    var textEntryApp = activeApp
 #if os(iOS)
     let xCTestChannelPenalized = isSnapshotXCTestChannelPenalized(bundleId: mainOwned.bundleId)
-    var resolvedCoordinateTarget: TextEntryTarget?
+    var resolvedTarget: TextEntryTarget?
+#if targetEnvironment(simulator)
+    if let reply = try focusedNotificationReply() {
+      clearRememberedTextEntryTap()
+      var point: CGPoint?
+      if let x = command.x, let y = command.y {
+        let requested = CGPoint(x: x, y: y)
+        guard reply.frameOnScreen?.contains(requested) == true else { return noTextInputAtPointResponse() }
+        point = requested
+      }
+      textEntryApp = springboard
+      resolvedTarget = TextEntryTarget(
+        element: reply.element, refreshPoint: point, prefersFocusedElement: false,
+        contentTranslation: reply.contentTranslation, reusesCurrentFocus: true,
+        boundIdentity: reply.identity, postFocusRead: reply
+      )
+    }
+#endif
     // The penalty clock lapses while a tree stays unreadable to XCTest, so a coordinate replacement
     // reads the tree's windows itself, once: the XCTest focus route taps through an XCUICoordinate,
     // which needs the application snapshot. Every later step of this command reuses that read.
     let treeContext: SynthesizedCoordinateContext?
-    if textEntryMode == .replacement && command.x != nil && command.y != nil {
+    if resolvedTarget == nil && textEntryMode == .replacement && command.x != nil && command.y != nil {
       treeContext = try synthesizedCoordinateContext(app: activeApp)
     } else {
       treeContext = nil
@@ -51,7 +69,7 @@ extension RunnerTests {
     // One value per command decides every XCTest-dependent step of the text entry: the route, the
     // replacement guard, and the typing, so a refusal never follows a dispatched tap.
     let xCTestUnavailable = xCTestChannelPenalized || treeContext?.treeUnreadable == true
-    if Self.shouldUseResolvedCoordinateTextEntryRoute(
+    if resolvedTarget == nil, Self.shouldUseResolvedCoordinateTextEntryRoute(
       repairMode: textEntryMode,
       hasX: command.x != nil,
       hasY: command.y != nil,
@@ -87,7 +105,7 @@ extension RunnerTests {
           reached = (inputAtPoint, nil)
         }
         resolvedCoordinateContext = context
-        resolvedCoordinateTarget = TextEntryTarget(
+        resolvedTarget = TextEntryTarget(
           element: nil,
           refreshPoint: CGPoint(x: x, y: y),
           prefersFocusedElement: false,
@@ -102,11 +120,11 @@ extension RunnerTests {
 #else
     let xCTestUnavailable = false
     let treeContext: SynthesizedCoordinateContext? = nil
-    let resolvedCoordinateTarget: TextEntryTarget? = nil
+    let resolvedTarget: TextEntryTarget? = nil
 #endif
     var keyboardUpAtFocus = false
-    if let resolvedCoordinateTarget {
-      target = resolvedCoordinateTarget
+    if let resolvedTarget {
+      target = resolvedTarget
     } else {
       target = try focusTextInputForTextEntry(
         app: activeApp,
@@ -153,7 +171,7 @@ extension RunnerTests {
     }
 #endif
     let textResult = try typeTextReliably(
-      app: activeApp,
+      app: textEntryApp,
       target: target,
       text: text,
       delaySeconds: delaySeconds,
@@ -193,7 +211,7 @@ extension RunnerTests {
       frame = resolvedCoordinateContext.geometry.windowOnScreen.rect
     } else if point != nil {
       // The text is already typed, so a frame that does not read leaves the reference size out.
-      frame = heldAppFrame(app: activeApp) ?? .zero
+      frame = heldAppFrame(app: textEntryApp) ?? .zero
     } else {
       // Bare `type` has no coordinate response to normalize. Avoid serializing the
       // application AX tree only to emit unused reference dimensions.

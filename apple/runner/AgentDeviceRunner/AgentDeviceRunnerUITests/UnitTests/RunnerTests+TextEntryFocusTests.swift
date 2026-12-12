@@ -158,6 +158,38 @@ extension RunnerTests {
   }
 
   @MainActor
+  func testTypeAndFillReachTheNotificationReplyAndLeaveTheAppFieldAlone() throws {
+    let field = try launchTextEntryWitness(extra: ["--agent-device-text-entry-notification"])
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let banner = springboard.descendants(matching: .any)["NotificationShortLookView"]
+    let deadline = Date().addingTimeInterval(appExistenceTimeout)
+    while Date() < deadline, !banner.exists {
+      if springboard.alerts.firstMatch.exists {
+        let alert = try requireResolvedAlert(deadline: deadline)
+        let response = try handleAlert(alert, action: "accept", deadline: deadline)
+        XCTAssertTrue(response.ok, String(describing: response.error))
+      }
+      sleepFor(TextEntryTiming.pollInterval)
+    }
+    XCTAssertEqual(field.value as? String, "draft")
+    XCTAssertTrue(banner.exists)
+    banner.press(forDuration: 1)
+    let input = springboard.textViews.firstMatch
+    XCTAssertTrue(input.waitForFixtureExistence(timeout: appExistenceTimeout))
+
+    let type = try runnerCommandFixture(#"{"command":"type","text":"Later","textEntryMode":"append"}"#)
+    let typed = try executeTypeCommand(activeApp: app, command: type)
+    XCTAssertTrue(typed.ok, String(describing: typed.error))
+    XCTAssertEqual(input.value as? String, "Later")
+    let filled = try executeWitnessEntry(input, text: "Now")
+    XCTAssertTrue(filled.ok, String(describing: filled.error))
+    guard filled.ok else { return }
+    springboard.buttons["Send"].tap()
+    XCTAssertTrue(app.staticTexts["Reply: Now"].waitForFixtureExistence(timeout: appExistenceTimeout))
+    XCTAssertEqual(field.value as? String, "draft")
+  }
+
+  @MainActor
   func testSimulatorFillWhoseTouchLeavesTheNeighbourFocusedDoesNotEdit() throws {
     let field = try launchTextEntryWitness(extra: ["--agent-device-text-entry-moves-on-focus"])
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
