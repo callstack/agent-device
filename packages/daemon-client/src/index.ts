@@ -1,4 +1,5 @@
 import type { DaemonConnection, EnsureDaemonOptions } from '@agent-device/contracts/client';
+import type { RecordedDaemonStopOptions } from './daemon-client-stop.ts';
 import {
   assertDpCoordinatesCapability,
   assertLeaseAdmissionCapability,
@@ -499,9 +500,10 @@ export async function ensureDaemon(options?: EnsureDaemonOptions): Promise<Daemo
 export async function stopRecordedDaemon(
   record: DaemonStopIdentity,
   target: { paths: DaemonPaths; host: HostEnvironment },
+  options?: RecordedDaemonStopOptions,
 ): Promise<DaemonStopResult> {
   const { stopRecordedDaemon: stop } = await import('./daemon-client-stop.ts');
-  return await stop(record, target);
+  return await stop(record, target, options);
 }
 
 /**
