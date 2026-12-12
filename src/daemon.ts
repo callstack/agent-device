@@ -35,7 +35,10 @@ async function runDaemon(): Promise<void> {
     });
   // A standalone daemon prepares its own host's plugins before its composition reads the store. A
   // launched or hosted-attachment child uses the committed selections its launcher prepared.
-  const runtime = isStandaloneDaemon(host.env) ? await startStandalone(host, start) : await start();
+  const startup = isStandaloneDaemon(host.env)
+    ? await startStandalone(host, start)
+    : { runtime: await start(), signaled: false };
+  const { runtime } = startup;
   // Interrupted while it installed plugins: nothing started, so nothing has to close.
   if (!runtime) process.exit(0);
   let exitCode = 0;
@@ -51,6 +54,8 @@ async function runDaemon(): Promise<void> {
   process.on('SIGINT', () => closeAndExit(0));
   process.on('SIGTERM', () => closeAndExit(0));
   process.on('SIGHUP', () => closeAndExit(0));
+  // A signal a standalone daemon received while its runtime started closes that runtime now.
+  if (startup.signaled) closeAndExit(0);
   process.on('uncaughtException', failFatally);
   process.on('unhandledRejection', (reason) =>
     failFatally(reason instanceof Error ? reason : new Error(String(reason))),
@@ -64,33 +69,26 @@ async function runDaemon(): Promise<void> {
 }
 
 /**
- * A standalone daemon prepares its plugins first. SIGINT or SIGTERM meanwhile stops npm and skips
- * startup; these handlers end where the runtime starts, before the entry's own take over.
+ * A standalone daemon prepares its plugins first. SIGINT or SIGTERM during the preparation stops npm
+ * and skips startup. One that arrives while the runtime starts is recorded instead, and the entry
+ * closes that runtime as soon as its own handlers are installed: these handlers stay until the
+ * runtime is returned, and the entry installs its own before any signal can be delivered.
  */
 async function startStandalone<T>(
   host: { env: NodeJS.ProcessEnv },
   start: () => Promise<T>,
-): Promise<T | undefined> {
+): Promise<{ runtime: T | undefined; signaled: boolean }> {
   const interrupted = new AbortController();
   const interrupt = () => interrupted.abort();
-  const stopListening = () => {
-    process.removeListener('SIGINT', interrupt);
-    process.removeListener('SIGTERM', interrupt);
-  };
-  process.once('SIGINT', interrupt);
-  process.once('SIGTERM', interrupt);
+  process.on('SIGINT', interrupt);
+  process.on('SIGTERM', interrupt);
   try {
     const { startStandaloneDaemon } = await import('@agent-device/plugins/plugin-sync');
-    return await startStandaloneDaemon(
-      host,
-      () => {
-        stopListening();
-        return start();
-      },
-      interrupted.signal,
-    );
+    const runtime = await startStandaloneDaemon(host, start, interrupted.signal);
+    return { runtime, signaled: interrupted.signal.aborted };
   } finally {
-    stopListening();
+    process.removeListener('SIGINT', interrupt);
+    process.removeListener('SIGTERM', interrupt);
   }
 }
 

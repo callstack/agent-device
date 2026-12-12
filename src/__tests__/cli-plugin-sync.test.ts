@@ -116,6 +116,7 @@ test.each([
   [['disconnect', '--json']],
   [['auth', 'status', '--json']],
   [['snapshto', '--json']],
+  [['connect', 'bogus', '--session', 'ci', '--json']],
 ])('%j skips the sync', async (argv) => {
   const { home, env, previous } = olderLimrunHome();
 
