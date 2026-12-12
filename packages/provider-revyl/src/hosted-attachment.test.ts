@@ -20,9 +20,20 @@ const REVYL = 'https://backend.revyl.ai';
 const PROXY = '/api/v1/execution/device-proxy/wr_FAKE000000';
 const DEVICE_SESSION = '/api/v1/execution/device-sessions/ds_FAKE000000';
 const UPLOAD_PATH = '/storage/put';
+const ROUTER = 'https://api.agent-device.dev';
+const ROUTER_UPLOAD = `/v1/sessions/${SESSION}/revyl/upload-url`;
+const ROUTER_INSTALL = `/v1/sessions/${SESSION}/revyl/install`;
+const UPLOAD_TOKEN = `rut_${'A'.repeat(43)}`;
+const UPLOAD_DATA = {
+  deviceProxyUrl: `${REVYL}${PROXY}`,
+  deviceSessionUrl: `${REVYL}${DEVICE_SESSION}`,
+  uploadUrlEndpoint: `${ROUTER}${ROUTER_UPLOAD}`,
+  uploadToken: UPLOAD_TOKEN,
+};
+const ROUTER_DATA = { ...UPLOAD_DATA, installEndpoint: `${ROUTER}${ROUTER_INSTALL}` };
 
 type Answer = { status?: number; body?: unknown };
-type Seen = { method: string; url: string; authorization?: string; agent?: string };
+type Seen = { method: string; url: string; authorization?: string; agent?: string; body?: string };
 
 const servers: http.Server[] = [];
 const runtimes: RevylRuntime[] = [];
@@ -54,6 +65,11 @@ function directInput(change: Partial<AttachmentInput> = {}): AttachmentInput {
   };
 }
 
+const UPLOAD_URL_ANSWER = {
+  upload_url: `https://storage.test${UPLOAD_PATH}`,
+  download_url: 'https://storage.test/build',
+};
+
 /**
  * Revyl as the direct attachment reaches it: every fetch to the Revyl origin is answered here, and
  * the storage upload reaches the same fixture server.
@@ -66,12 +82,9 @@ async function fakeRevyl(respond: Record<string, Answer> = {}) {
     },
     [`POST ${PROXY}/tap`]: { body: { success: true } },
     [`GET ${PROXY}/appearance`]: { body: { success: true, appearance: 'light' } },
-    [`POST ${DEVICE_SESSION}/artifacts/upload-url`]: {
-      body: {
-        upload_url: `https://storage.test${UPLOAD_PATH}`,
-        download_url: 'https://storage.test/build',
-      },
-    },
+    [`POST ${DEVICE_SESSION}/artifacts/upload-url`]: { body: UPLOAD_URL_ANSWER },
+    [`POST ${ROUTER_UPLOAD}`]: { body: UPLOAD_URL_ANSWER },
+    [`POST ${ROUTER_INSTALL}`]: { body: { install_id: 'install-1', status: 'accepted' } },
     [`POST ${PROXY}/install_async`]: { body: { install_id: 'install-1', status: 'accepted' } },
     [`GET ${PROXY}/install_status/install-1`]: {
       body: {
@@ -90,6 +103,7 @@ async function fakeRevyl(respond: Record<string, Answer> = {}) {
       url: url.href,
       authorization: headers.get('authorization') ?? undefined,
       agent: headers.get('x-revyl-agent') ?? undefined,
+      ...(typeof init?.body === 'string' ? { body: init.body } : {}),
     });
     assert.equal(init?.redirect, 'error');
     const answer = answers[`${init?.method ?? 'GET'} ${url.pathname}`] ?? { status: 404 };
@@ -573,4 +587,226 @@ test('a numeric install status fails as a refusal with a fixed message', async (
       return true;
     },
   );
+});
+
+test.each([UPLOAD_DATA, ROUTER_DATA])('inspect admits the Router routes in %o', (data) => {
+  assert.deepEqual(hosted.inspect(directInput({ data })), {
+    target: 'mobile',
+    assignment: `${REVYL}${PROXY}`,
+  });
+});
+
+const withUpload = (change: Record<string, string | undefined>) => {
+  const data: Record<string, string> = {};
+  for (const [key, value] of Object.entries({ ...ROUTER_DATA, ...change }))
+    if (value !== undefined) data[key] = value;
+  return data;
+};
+
+test.each<Record<string, string>>([
+  withUpload({ uploadToken: undefined }),
+  withUpload({ uploadUrlEndpoint: undefined }),
+  withUpload({ uploadToken: `rut_${'A'.repeat(42)}` }),
+  withUpload({ uploadToken: `rut_${'A'.repeat(44)}` }),
+  withUpload({ uploadToken: `rdt_${'A'.repeat(43)}` }),
+  withUpload({ uploadToken: `rut_${'A'.repeat(42)}=` }),
+  withUpload({ uploadUrlEndpoint: `http://api.agent-device.dev${ROUTER_UPLOAD}` }),
+  withUpload({ uploadUrlEndpoint: `https://user:pass@api.agent-device.dev${ROUTER_UPLOAD}` }),
+  withUpload({ uploadUrlEndpoint: `https://attacker.example${ROUTER_UPLOAD}` }),
+  withUpload({ uploadUrlEndpoint: `${REVYL}${ROUTER_UPLOAD}` }),
+  withUpload({ uploadUrlEndpoint: `${ROUTER}${ROUTER_UPLOAD}?x=1` }),
+  withUpload({ uploadUrlEndpoint: `${ROUTER}${ROUTER_UPLOAD}#x` }),
+  withUpload({
+    uploadUrlEndpoint: `${ROUTER}/v1/sessions/00000000-0000-4000-8000-000000000002/revyl/upload-url`,
+  }),
+  withUpload({ uploadUrlEndpoint: `${ROUTER}/v1/sessions/${SESSION}/revyl/../stop` }),
+  // The install endpoint comes only with the upload pair, on this session's Router routes.
+  withUpload({ uploadToken: undefined, uploadUrlEndpoint: undefined }),
+  withUpload({ uploadToken: undefined }),
+  withUpload({ installEndpoint: `http://api.agent-device.dev${ROUTER_INSTALL}` }),
+  withUpload({ installEndpoint: `https://user:pass@api.agent-device.dev${ROUTER_INSTALL}` }),
+  withUpload({ installEndpoint: `https://attacker.example${ROUTER_INSTALL}` }),
+  withUpload({ installEndpoint: `${REVYL}${ROUTER_INSTALL}` }),
+  withUpload({ installEndpoint: `${ROUTER}${ROUTER_INSTALL}?x=1` }),
+  withUpload({ installEndpoint: `${ROUTER}${ROUTER_INSTALL}#x` }),
+  withUpload({ installEndpoint: `${ROUTER}${ROUTER_INSTALL}/` }),
+  withUpload({ installEndpoint: `${ROUTER}/v1/sessions/${SESSION}/revyl/` }),
+  withUpload({ installEndpoint: `${ROUTER}/v1/sessions/${SESSION}/revyl/%2e%2e/stop` }),
+  withUpload({
+    installEndpoint: `${ROUTER}/v1/sessions/00000000-0000-4000-8000-000000000002/revyl/install`,
+  }),
+  withUpload({ installEndpoint: `${ROUTER}/v1/sessions/${SESSION}/stop` }),
+  withUpload({ installEndpoint: `${ROUTER}/v1/sessions/${SESSION}/revyl/install/x` }),
+  withUpload({ installEndpoint: `${ROUTER}/v1/sessions/${SESSION}/revyl/upload-url` }),
+])('inspect refuses the upload pair in %o and asks for a reconnect', (data) => {
+  assert.throws(
+    () => hosted.inspect(directInput({ data })),
+    (error: unknown) => {
+      assert.equal(details(error).reason, 'provider-attachment-invalid');
+      assert.match(String((error as AppError).details?.hint), /disconnect .* connect again/);
+      assert.doesNotMatch(shown(error), /rut_/);
+      return true;
+    },
+  );
+});
+
+test('an upload endpoint sends only the upload token and the two body fields to the Router', async () => {
+  const revylBackend = await fakeRevyl();
+  const runtime = await directRuntime({ data: UPLOAD_DATA });
+  const device = await liveDevice(runtime);
+  const session = runtime.getDeploymentSession(device);
+  assert.ok(session);
+  const apk = path.join(mkdtempForTestSync('revyl-direct-apk-'), 'app.apk');
+  fs.writeFileSync(apk, 'apk-bytes');
+
+  await deployRevylApp(session, apk, {}, new AbortController().signal);
+
+  assert.deepEqual(revylBackend.calls(), [
+    `GET ${REVYL}${PROXY}/health`,
+    `POST ${ROUTER}${ROUTER_UPLOAD}`,
+    `PUT storage${UPLOAD_PATH}`,
+    `POST ${REVYL}${PROXY}/install_async`,
+    `GET ${REVYL}${PROXY}/install_status/install-1`,
+  ]);
+  const router = revylBackend.seen.filter(({ url }) => URL.parse(url)?.origin === ROUTER);
+  assert.equal(router.length, 1);
+  assert.equal(router[0]?.authorization, `Bearer ${UPLOAD_TOKEN}`);
+  assert.equal(router[0]?.agent, undefined);
+  assert.deepEqual(Object.keys(JSON.parse(router[0]?.body ?? '{}')).sort(), [
+    'content_type',
+    'file_size',
+  ]);
+  assert.deepEqual(JSON.parse(router[0]?.body ?? '{}'), {
+    file_size: 'apk-bytes'.length,
+    content_type: 'application/vnd.android.package-archive',
+  });
+  // The device credential never reaches the Router, and the upload token never reaches Revyl.
+  assert.doesNotMatch(JSON.stringify(router), /rdt_/);
+  const revylCalls = revylBackend.seen.filter(({ url }) => URL.parse(url)?.origin === REVYL);
+  assert.doesNotMatch(JSON.stringify(revylCalls), /rut_/);
+  for (const call of revylCalls) assert.equal(call.authorization, `Bearer ${TOKEN}`, call.url);
+});
+
+const ROUTER_FAILURES = [
+  { status: 401, error: 'upload_token_expired', reason: 'cloud_attachment_token_rejected' },
+  { status: 401, error: 'upload_token_invalid', reason: 'cloud_attachment_token_rejected' },
+  { status: 401, error: 'unauthorized', reason: 'cloud_attachment_token_rejected' },
+  { status: 401, error: 'upload_token_revoked', reason: 'cloud_session_ended' },
+  { status: 503, error: 'vendor_unavailable', reason: 'provider-unreachable' },
+  { status: 400, error: 'invalid_request', reason: 'provider-request-failed' },
+  { status: 403, error: 'edge_required', reason: 'provider-request-failed' },
+  { status: 413, error: 'payload_too_large', reason: 'provider-request-failed' },
+  // Revyl's own answers pass through the Router and read through the Revyl status table.
+  { status: 404, error: undefined, reason: 'provider-session-gone' },
+  { status: 503, error: undefined, reason: 'provider-unconfirmed' },
+];
+
+test.each(
+  [ROUTER_UPLOAD, ROUTER_INSTALL].flatMap((route) =>
+    ROUTER_FAILURES.map((failure) => ({ route, ...failure })),
+  ),
+)(
+  'a Router answer $status $error on $route fails with $reason',
+  async ({ route, status, error, reason }) => {
+    const revylBackend = await fakeRevyl({
+      [`POST ${route}`]: {
+        status,
+        body: error === undefined ? { detail: `refused ${UPLOAD_TOKEN}` } : { error },
+      },
+    });
+    const runtime = await directRuntime({ data: ROUTER_DATA });
+    const device = await liveDevice(runtime);
+    const session = runtime.getDeploymentSession(device);
+    assert.ok(session);
+    const apk = path.join(mkdtempForTestSync('revyl-direct-apk-'), 'app.apk');
+    fs.writeFileSync(apk, 'apk-bytes');
+
+    await assert.rejects(
+      async () => await deployRevylApp(session, apk, {}, new AbortController().signal),
+      (failure: unknown) => {
+        assert.equal(details(failure).reason, reason);
+        assert.doesNotMatch(shown(failure), /rut_|rdt_/);
+        if (error === 'vendor_unavailable') {
+          // Only an install request may have landed; an upload URL request installs nothing.
+          const hint = String((failure as AppError).details?.hint);
+          if (route === ROUTER_INSTALL) assert.match(hint, /app installed/);
+          else assert.doesNotMatch(hint, /app installed/);
+          assert.match((failure as AppError).message, /^DeviceRouter /);
+        }
+        return true;
+      },
+    );
+    // No retry: the Router is asked once, and nothing follows the refusal.
+    assert.deepEqual(
+      revylBackend.calls(),
+      route === ROUTER_UPLOAD
+        ? [`GET ${REVYL}${PROXY}/health`, `POST ${ROUTER}${ROUTER_UPLOAD}`]
+        : [
+            `GET ${REVYL}${PROXY}/health`,
+            `POST ${ROUTER}${ROUTER_UPLOAD}`,
+            `PUT storage${UPLOAD_PATH}`,
+            `POST ${ROUTER}${ROUTER_INSTALL}`,
+          ],
+    );
+  },
+);
+
+test('an install endpoint sends the install body with only the upload token to the Router', async () => {
+  const revylBackend = await fakeRevyl();
+  const runtime = await directRuntime({ data: ROUTER_DATA });
+  const device = await liveDevice(runtime);
+  const session = runtime.getDeploymentSession(device);
+  assert.ok(session);
+  const apk = path.join(mkdtempForTestSync('revyl-direct-apk-'), 'app.apk');
+  fs.writeFileSync(apk, 'apk-bytes');
+
+  await deployRevylApp(session, apk, {}, new AbortController().signal);
+
+  assert.deepEqual(revylBackend.calls(), [
+    `GET ${REVYL}${PROXY}/health`,
+    `POST ${ROUTER}${ROUTER_UPLOAD}`,
+    `PUT storage${UPLOAD_PATH}`,
+    `POST ${ROUTER}${ROUTER_INSTALL}`,
+    // Status polling stays on the device proxy with the device credential.
+    `GET ${REVYL}${PROXY}/install_status/install-1`,
+  ]);
+  const install = revylBackend.seen.find(({ url }) => url === `${ROUTER}${ROUTER_INSTALL}`);
+  assert.equal(install?.authorization, `Bearer ${UPLOAD_TOKEN}`);
+  assert.equal(install?.agent, undefined);
+  assert.deepEqual(JSON.parse(install?.body ?? '{}'), {
+    app_url: 'https://storage.test/build',
+    platform: 'android',
+  });
+  // The device credential never reaches the Router, and the upload token never reaches Revyl.
+  const router = revylBackend.seen.filter(({ url }) => URL.parse(url)?.origin === ROUTER);
+  assert.doesNotMatch(JSON.stringify(router), /rdt_/);
+  const revylCalls = revylBackend.seen.filter(({ url }) => URL.parse(url)?.origin === REVYL);
+  assert.doesNotMatch(JSON.stringify(revylCalls), /rut_/);
+  for (const call of revylCalls) assert.equal(call.authorization, `Bearer ${TOKEN}`, call.url);
+});
+
+test('a Router route that never answers names DeviceRouter, not Revyl', async () => {
+  const revylBackend = await fakeRevyl();
+  const runtime = await directRuntime({ data: ROUTER_DATA });
+  const device = await liveDevice(runtime);
+  const session = runtime.getDeploymentSession(device);
+  assert.ok(session);
+  const answered = vi.mocked(globalThis.fetch).getMockImplementation();
+  assert.ok(answered);
+  vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+    if (new URL(String(input)).origin === ROUTER) throw new TypeError('fetch failed');
+    return await answered(input, init);
+  });
+  const apk = path.join(mkdtempForTestSync('revyl-direct-apk-'), 'app.apk');
+  fs.writeFileSync(apk, 'apk-bytes');
+
+  await assert.rejects(
+    async () => await deployRevylApp(session, apk, {}, new AbortController().signal),
+    (failure: unknown) => {
+      assert.equal(details(failure).reason, 'provider-unreachable');
+      assert.match((failure as AppError).message, /^DeviceRouter did not answer POST /);
+      return true;
+    },
+  );
+  assert.deepEqual(revylBackend.calls(), [`GET ${REVYL}${PROXY}/health`]);
 });
