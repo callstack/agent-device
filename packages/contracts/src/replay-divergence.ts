@@ -100,7 +100,7 @@ export type ReplayDivergenceSuggestion = {
  * `alternateFrom` is supplied can you record a correction and resume at N + 1 instead.
  *
  * One step past the end completes the plan without executing another action. This requires a new
- * corrective action in the session that reported the divergence, on the same target.
+ * corrective action for the same session and device target that reported the divergence.
  *
  * `repairSessionHeld` is true on a `--save-script` divergence even when resuming is blocked. The
  * session remains available for corrections and `close`. Ordinary replays omit it.

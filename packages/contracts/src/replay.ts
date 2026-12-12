@@ -167,7 +167,7 @@ export type ReplaySuiteResult = ReplaySuiteRecordingArtifacts & {
   failures: ReplaySuiteTestFailed[];
   tests: ReplaySuiteTestResult[];
   /**
-   * Parent of the test artifact directories. A remote run reports the caller’s local path after
+   * Parent of the test artifact directories. A remote run reports the caller's local path after
    * transfer. Absent if no attempt ran.
    */
   artifactsDir?: string;
@@ -258,9 +258,8 @@ export type ReplayDispatchOptions = Readonly<{
    */
   resolvedSessionScope?: SessionScope;
   /**
-   * After verifying an annotated action, pass the target’s normalized identity, document order,
-   * and sibling ordinal as `expectedResolvedTarget`. Refuse dispatch if resolution selects a
-   * different identity or position.
+   * Set only by the replay loop after target verification. Dispatch refuses a target whose
+   * normalized identity, document order, or sibling ordinal differs from the verified target.
    */
   replayTargetGuard?: ReplayTargetGuardDenotation;
   /** Dual-endpoint counterpart of `replayTargetGuard` for target-authored drag. */
@@ -269,9 +268,9 @@ export type ReplayDispatchOptions = Readonly<{
     destination: ReplayTargetGuardDenotation;
   }>;
   /**
-   * For an annotated selector `wait`, pass the recorded `target-v1` identity as
-   * `recordedLandmark`. A match must have that identity. Timing out after rejecting candidates
-   * reports `WAIT_LANDMARK_MISMATCH_REASON` as an identity mismatch.
+   * Set only by the replay loop for an annotated selector `wait`. The match must have the
+   * recorded `target-v1` identity. Timing out after rejecting candidates reports
+   * `WAIT_LANDMARK_MISMATCH_REASON` as an identity mismatch.
    */
   replayLandmarkGuard?: TargetAnnotationV1;
   openLifecycle?: ReplayOpenLifecycle;

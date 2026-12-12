@@ -182,7 +182,7 @@ export type ReplayTestEmitDiagnostic = (event: {
 }) => void;
 
 /**
- * Bind one attempt to the parent request and the scheduler’s absolute deadline. The host registers
+ * Bind one attempt to the parent request and the scheduler's absolute deadline. The host registers
  * the abort, relays cancellation, and removes the registration.
  */
 export type ReplayTestAttemptCancellation = {

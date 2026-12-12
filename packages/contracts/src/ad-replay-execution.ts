@@ -143,8 +143,8 @@ export type AdReplayDispatchGuard = Readonly<
 >;
 
 /**
- * A rejected identity guard or wait landmark carries typed mismatch evidence. If the recording
- * lacks the evidence needed to classify the refusal, report `plainFailure` unchanged.
+ * A rejected identity guard or wait landmark carries typed mismatch evidence and the original
+ * `plainFailure`. The engine uses that failure when no recorded identity matches the marker.
  */
 export type AdReplayDispatchOutcome = Readonly<
   | { readonly status: 'ok'; readonly artifactPaths: readonly string[] }

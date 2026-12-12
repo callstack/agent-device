@@ -40,11 +40,11 @@ export type CaptureSnapshotOptions = AgentDeviceRequestOverrides &
      */
     customActions?: SnapshotCommandOptionFields['customActions'];
     timeoutMs?: number;
-    /**
-     * Record this observation during a repair. Snapshots are excluded by default. Mutually
-     * exclusive with `noRecord`.
-     */
     noRecord?: boolean;
+    /**
+     * Include this snapshot in a repair recording. Snapshots are excluded by default.
+     * Mutually exclusive with `noRecord`.
+     */
     record?: boolean;
   };
 
@@ -80,14 +80,13 @@ export type CaptureSnapshotResult = {
    */
   keyboardDismissServed?: true;
   /**
-   * Use these dimensions to scale and clip node rects in the captured orientation. See {@link
-   * SnapshotViewportSize} for platform units. Omitted if no viewport was measured. Gesture bounds
-   * can be smaller.
+   * Scale and clip node rects in the captured orientation. See {@link SnapshotViewportSize}
+   * for platform units. Omitted if no viewport was measured. Gesture bounds can be smaller.
    */
   viewport?: SnapshotViewportSize;
   /**
-   * iOS modal state before filtering the tree. `absent` means every captured window was checked.
-   * Treat `unknown` as inconclusive. An omitted field means the producer supplied no reading.
+   * iOS modal state before filtering the tree. `absent` means a complete reading found no modal
+   * over the app. Treat `unknown` as inconclusive. An omitted field means there was no reading.
    */
   presentedSurface?: PresentedSurface;
   /**
@@ -103,7 +102,7 @@ export type CaptureSnapshotResult = {
   fallbackScreenshotPath?: string;
   identifiers: AgentDeviceIdentifiers;
   /**
-   * Generation shared by the snapshot’s refs. Pin a ref as `@e12-s<refsGeneration>` before a
+   * Generation shared by the snapshot's refs. Pin a ref as `@e12-s<refsGeneration>` before a
    * mutation.
    */
   refsGeneration?: number;

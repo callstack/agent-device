@@ -60,8 +60,8 @@ export type ResolutionDiagnosticEntry = {
 };
 
 /**
- * How an action resolved its target, including each drag endpoint. This reports existing refs
- * only. `direct-ios` with `not-observed` means XCTest used no daemon tree. `ref` with
+ * How an action resolved its target, including each drag endpoint. Diagnostic refs cannot be
+ * pinned. `direct-ios` with `not-observed` means XCTest used no daemon tree. `ref` with
  * `label-fallback` means preflight recovered a stale ref by the first label match. Native dispatch
  * still uses the original ref. `alternatives` lists up to five other candidates.
  */

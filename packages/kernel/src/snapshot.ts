@@ -73,7 +73,7 @@ export type Point = {
 export type IosSnapshotObservation = {
   mode: 'observe-only';
   activationPerformed: false;
-  /** XCTest’s report alone cannot establish foreground ownership. */
+  /** XCTest's report alone cannot establish foreground ownership. */
   appState: 'runningForeground';
   appStateSource: 'xcuiapplication-state';
 };
@@ -416,7 +416,7 @@ export type SnapshotKeyboardBandFact =
 
 /**
  * Modal state across all captured windows, measured before filtering, scoping, or limiting depth.
- * `absent` requires a complete reading with only each window’s own presentation container. Missing
+ * `absent` requires a complete reading with only each window's own presentation container. Missing
  * UIKit classes, unexplained containers, or truncation give `unknown`.
  */
 export type PresentedSurface = 'presented' | 'absent' | 'unknown';
@@ -468,7 +468,7 @@ export type SnapshotNode = RawSnapshotNode & {
    */
   kind?: string;
   /**
-   * Marks a label or identifier omitted from output because it equals the nearest ancestor’s
+   * Marks a label or identifier omitted from output because it equals the nearest ancestor's
    * value. Selectors, waits, and replay use the original tree.
    */
   inheritsLabel?: true;
@@ -616,7 +616,7 @@ export function isAppleApplicationState(value: unknown): value is AppleApplicati
 }
 
 /**
- * Foreground repair during this command. `priorState` is the app’s state before activation.
+ * Foreground repair during this command. `priorState` is the app's state before activation.
  * `otherActiveApplicationPid` appears only when exactly one other app had an active accessibility
  * session. It establishes neither ordering nor a bundle ID.
  */
