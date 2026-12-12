@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { withCommandHost } from '@agent-device/host-kit/command';
 import { afterEach, expect, test } from 'vitest';
+import { readAppLogPage } from '@agent-device/capture-kit/app-log-read';
 import { openAppLogOutput, readAppLogOutputTail } from './platform-runtime-app-log-output.ts';
 import { readRecentAppLogLines } from './platform-runtime-network-host.ts';
 import {
@@ -208,6 +209,29 @@ test('rotates app.log when an open sink crosses the size cap', async () => {
   expect(current.endsWith(`09 ${'x'.repeat(36)}\n`)).toBe(true);
 });
 
+test('a reader tailing an open sink sees every line once across its rotations', async () => {
+  const root = mkdtempForTestSync('agent-device-app-log-rotate-tail-');
+  roots.push(root);
+  const sessionsDir = path.join(root, 'sessions');
+  const outputPath = path.join(sessionsDir, 'one', 'app.log');
+  const env = { AGENT_DEVICE_APP_LOG_MAX_BYTES: '100' };
+  const written = Array.from({ length: 10 }, (_, index) => `${index} ${'x'.repeat(36)}`);
+
+  const sink = await openAppLogOutput(sessionsDir, outputPath, { env, cwd: root });
+  const read: string[] = [];
+  let cursor: string | undefined;
+  for (const line of written) {
+    await sink.write(`${line}\n`);
+    const page = readAppLogPage(outputPath, { cursor });
+    read.push(...page.entries.map((entry) => entry.raw));
+    cursor = page.endCursor;
+  }
+  await sink[Symbol.asyncDispose]();
+
+  expect(fs.existsSync(`${outputPath}.1`)).toBe(true);
+  expect(read).toEqual(written);
+});
+
 test('counts marker appends from another writer toward the size cap', async () => {
   const root = mkdtempForTestSync('agent-device-app-log-rotate-marker-');
   roots.push(root);
@@ -237,7 +261,9 @@ test('rotates when the final partial line flushed at disposal crosses the cap', 
   await sink.write('p'.repeat(120));
   await sink[Symbol.asyncDispose]();
 
-  expect(fs.readFileSync(`${outputPath}.1`, 'utf8')).toBe('p'.repeat(120));
+  expect(fs.readFileSync(`${outputPath}.1`, 'utf8')).toBe(`${'p'.repeat(120)}\n`);
+  // The stream stopped mid-line; a reader still gets that line.
+  expect(readAppLogPage(outputPath).entries.map((entry) => entry.raw)).toEqual(['p'.repeat(120)]);
   expect(fs.readFileSync(outputPath, 'utf8')).toBe('');
   expect(await readRecentAppLogLines(outputPath, 10)).toEqual({
     path: outputPath,

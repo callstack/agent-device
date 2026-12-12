@@ -2434,7 +2434,7 @@ Exact behavior: `agent-device help record`.
 Manage session app logs.
 
 ```bash
-agent-device logs path | logs start | logs stop | logs clear [--restart] | logs doctor | logs mark [message...]
+agent-device logs path | logs start | logs stop | logs clear [--restart] | logs doctor | logs mark [message...] | logs read [limit] [cursor]
 ```
 
 **`logs path`**
@@ -2460,6 +2460,10 @@ Reads no options.
 Reads no options.
 
 **`logs mark`**
+
+Reads no options.
+
+**`logs read`**
 
 Reads no options.
 

@@ -18,10 +18,20 @@ import type {
   CaptureScreenshotResult,
   CaptureSnapshotOptions,
   CaptureSnapshotResult,
+  CommandRequestResult,
   DaemonBinding,
   DaemonLifecycle,
   DeviceSelectionMetadata,
   FlingOptions,
+  LogsClearOptions,
+  LogsClearResult,
+  LogsMarkOptions,
+  LogsMarkResult,
+  LogsOptions,
+  LogsReadOptions,
+  LogsReadResult,
+  LogsStartOptions,
+  LogsStartResult,
   MaterializationReleaseOptions,
   PanOptions,
   PinchOptions,
@@ -217,6 +227,19 @@ export function createAgentDeviceClient(
 
   const resolveRequestSession = (options: InternalRequestOptions = {}) =>
     resolveSessionName(mergeClientOptions(config, options).session);
+
+  function executeLogs(options: LogsReadOptions): Promise<LogsReadResult>;
+  function executeLogs(options: LogsStartOptions): Promise<LogsStartResult>;
+  function executeLogs(options: LogsClearOptions): Promise<LogsClearResult>;
+  function executeLogs(options: LogsMarkOptions): Promise<LogsMarkResult>;
+  function executeLogs(options?: LogsOptions): Promise<CommandRequestResult>;
+  async function executeLogs(
+    options: LogsOptions = {},
+  ): Promise<
+    LogsReadResult | LogsStartResult | LogsClearResult | LogsMarkResult | CommandRequestResult
+  > {
+    return await executeCommand('logs', options);
+  }
 
   return {
     command: {
@@ -551,7 +574,7 @@ export function createAgentDeviceClient(
     },
     observability: {
       perf: async (options) => await executeCommand('perf', options),
-      logs: async (options = {}) => await executeCommand('logs', options),
+      logs: executeLogs,
       events: async (options = {}) => await executeCommand('events', options),
       network: async (options = {}) => await executeCommand('network', options),
       audio: async (options = {}) => await executeCommand('audio', options),

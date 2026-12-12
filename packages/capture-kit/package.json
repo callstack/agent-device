@@ -31,6 +31,10 @@
       "types": "./src/capture-admission/app-log-files.ts",
       "default": "./src/capture-admission/app-log-files.ts"
     },
+    "./app-log-read": {
+      "types": "./src/capture-admission/app-log-read.ts",
+      "default": "./src/capture-admission/app-log-read.ts"
+    },
     "./app-log-resource-recovery": {
       "types": "./src/capture-admission/app-log-resource-recovery.ts",
       "default": "./src/capture-admission/app-log-resource-recovery.ts"

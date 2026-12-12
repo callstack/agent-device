@@ -476,6 +476,7 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/capture-kit/android-replacement-surface-occlusion',
     '@agent-device/capture-kit/app-log-durable-resource',
     '@agent-device/capture-kit/app-log-files',
+    '@agent-device/capture-kit/app-log-read',
     '@agent-device/capture-kit/app-log-resource-recovery',
     '@agent-device/capture-kit/audio-probe-admission-ledger',
     '@agent-device/capture-kit/audio-probe-descriptor-fixtures',

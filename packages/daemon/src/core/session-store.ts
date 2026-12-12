@@ -1,5 +1,8 @@
 import type { AndroidEmulatorLaunchIdentity } from '@agent-device/contracts/device-readiness-runtime';
 import {
+  resolveLifetimeAppLogDir,
+  resolveLifetimeAppLogPath,
+  resolveLifetimeAppLogPidPath,
   resolveSessionDir,
   resolveSessionAppLogPath,
   resolveSessionAppLogPidPath,
@@ -227,6 +230,8 @@ export class SessionStore {
       });
     }
     this.runtimeHints.delete(ref.address);
+    removeEmptySessionDirectory(resolveLifetimeAppLogDir(this.sessionsDir, ref.lifetime.journalId));
+    removeEmptySessionDirectory(path.join(this.sessionsDir, 'lifetimes'));
     if (isSafeSessionSegment(ref.address)) {
       removeEmptySessionDirectory(this.resolveSessionDir(ref.address));
       removeEmptySessionDirectory(this.sessionsDir);
@@ -655,13 +660,24 @@ export class SessionStore {
     return sessionDir;
   }
 
-  /** Path to session-scoped app log file. Agent can grep this for token-efficient debugging. */
-  resolveAppLogPath(sessionName: string): string {
-    return resolveSessionAppLogPath(this.sessionsDir, sessionName);
+  /** Path to session-lifetime-scoped app log file, isolated from reused or colliding names. */
+  resolveAppLogPath(target: SessionRef | string): string {
+    const lifetimeId = this.resolveAppLogLifetimeId(target);
+    return lifetimeId !== undefined
+      ? resolveLifetimeAppLogPath(this.sessionsDir, lifetimeId)
+      : resolveSessionAppLogPath(this.sessionsDir, target as string);
   }
 
-  resolveAppLogPidPath(sessionName: string): string {
-    return resolveSessionAppLogPidPath(this.sessionsDir, sessionName);
+  resolveAppLogPidPath(target: SessionRef | string): string {
+    const lifetimeId = this.resolveAppLogLifetimeId(target);
+    return lifetimeId !== undefined
+      ? resolveLifetimeAppLogPidPath(this.sessionsDir, lifetimeId)
+      : resolveSessionAppLogPidPath(this.sessionsDir, target as string);
+  }
+
+  private resolveAppLogLifetimeId(target: SessionRef | string): string | undefined {
+    if (typeof target !== 'string') return target.lifetime.journalId;
+    return this.sessions.get(target)?.journalId;
   }
 
   resolveEventLogPath(ref: SessionRef): string {

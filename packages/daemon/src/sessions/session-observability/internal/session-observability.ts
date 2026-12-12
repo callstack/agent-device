@@ -1,5 +1,6 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { appLogResourceStore } from '@agent-device/capture-kit/app-log-durable-resource';
+import { readAppLogEndCursor, readAppLogPage } from '@agent-device/capture-kit/app-log-read';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
 import type { LogBackend } from '@agent-device/contracts/observability';
 import type {
@@ -174,6 +175,8 @@ async function handleLogsCommand(params: ObservabilityInput): Promise<DaemonResp
       action: req.positionals?.[0],
       restart: Boolean(req.flags?.restart),
       marker: req.positionals?.slice(1).join(' '),
+      limit: req.positionals?.[1],
+      cursor: req.positionals?.[2],
     });
     const executablePlan = requireLogsPlanSession(plan, session);
     if ('ok' in executablePlan) return executablePlan;
@@ -208,7 +211,12 @@ async function executeLogsRuntimePlan(
       return await handleLogsStop(params);
     case 'mark':
       await params.bindDevice(params.session.device, plan.use);
-      return handleLogsMark(plan.marker, params.sessionName, params.sessionStore, params.host.env);
+      return handleLogsMark(plan.marker, params.ref, params.sessionStore, params.host.env);
+    case 'read': {
+      const runtime = await params.bindDevice(params.session.device, plan.use);
+      const inspection = await runtime.operations.appLogInspect();
+      return handleLogsRead(params, plan, inspection.backend);
+    }
     case 'clear':
       await params.bindDevice(params.session.device, plan.use);
       return handleLogsClear(params);
@@ -243,8 +251,8 @@ function requireLogsPlanSession(
 }
 
 function handleLogsPath(params: LogsHandlerParams, backend: LogBackend): DaemonResponse {
-  const { session, sessionName, sessionStore } = params;
-  const logPath = sessionStore.resolveAppLogPath(sessionName);
+  const { session, ref, sessionStore } = params;
+  const logPath = sessionStore.resolveAppLogPath(ref);
   const metadata = getAppLogPathMetadata(logPath);
   const status = resolveSessionLogStatus(session, backend);
   return {
@@ -275,8 +283,8 @@ async function handleLogsDoctor(
     notes: readonly string[];
   }>,
 ): Promise<DaemonResponse> {
-  const { session, sessionName, sessionStore } = params;
-  const logPath = sessionStore.resolveAppLogPath(sessionName);
+  const { session, ref, sessionStore } = params;
+  const logPath = sessionStore.resolveAppLogPath(ref);
   const status = resolveSessionLogStatus(session, doctor.backend);
   return {
     ok: true,
@@ -296,17 +304,46 @@ async function handleLogsDoctor(
 
 function handleLogsMark(
   marker: string,
-  sessionName: string,
+  ref: SessionRef,
   sessionStore: SessionStore,
   env: NodeJS.ProcessEnv,
 ): DaemonResponse {
-  const logPath = sessionStore.resolveAppLogPath(sessionName);
+  const logPath = sessionStore.resolveAppLogPath(ref);
   appendAppLogMarker(logPath, marker, env);
-  return { ok: true, data: { path: logPath, marked: true } };
+  return { ok: true, data: { path: logPath, marked: true, ...currentLogCursor(logPath) } };
 }
 
 function handleLogsClear(params: LogsHandlerParams): DaemonResponse {
-  return { ok: true, data: clearStoppedSessionAppLog(params) };
+  const cleared = clearStoppedSessionAppLog(params);
+  return { ok: true, data: { ...cleared, ...currentLogCursor(cleared.path) } };
+}
+
+/** Reads only: it starts no stream, stops none, and works on a stopped stream's log. */
+function handleLogsRead(
+  params: LogsHandlerParams,
+  plan: Extract<ExecutableLogsRuntimePlan, { kind: 'read' }>,
+  backend: LogBackend,
+): DaemonResponse {
+  const { session, ref, sessionStore } = params;
+  const logPath = sessionStore.resolveAppLogPath(ref);
+  const page = readAppLogPage(logPath, { limit: plan.limit, cursor: plan.cursor });
+  const status = resolveSessionLogStatus(session, backend);
+  return {
+    ok: true,
+    data: {
+      path: logPath,
+      active: status.active,
+      state: status.state,
+      backend: status.backend,
+      ...page,
+    },
+  };
+}
+
+/** The position a later `logs read` resumes from to see only what is written after this command. */
+function currentLogCursor(logPath: string): { cursor?: string } {
+  const cursor = readAppLogEndCursor(logPath);
+  return cursor === undefined ? {} : { cursor };
 }
 
 async function handleLogsClearRestart(
@@ -326,8 +363,9 @@ async function handleLogsClearRestart(
     });
   }
   const cleared = clearStoppedSessionAppLog(params);
+  const cursor = currentLogCursor(cleared.path);
   const started = await startSessionAppLog(params, appBundleId, start, owner);
-  return started.ok ? { ok: true, data: { ...cleared, restarted: true } } : started;
+  return started.ok ? { ok: true, data: { ...cleared, restarted: true, ...cursor } } : started;
 }
 
 async function handleLogsStart(
@@ -344,11 +382,11 @@ async function handleLogsStart(
 }
 
 async function handleLogsStop(params: LogsHandlerParams): Promise<DaemonResponse> {
-  const { session, sessionName, sessionStore } = params;
+  const { session, ref, sessionStore } = params;
   if (!session.appLog) {
     return errorResponse('INVALID_ARGS', 'no app log stream active');
   }
-  const outPath = sessionStore.resolveAppLogPath(sessionName);
+  const outPath = sessionStore.resolveAppLogPath(ref);
   await finishSessionAppLog({
     intent: 'capture',
     ref: params.ref,
@@ -363,10 +401,12 @@ async function startSessionAppLog(
   start: AppLogRuntimeOperations['appLogStart'],
   owner: RuntimeOwnerRef,
 ): Promise<DaemonResponse> {
-  const { session, sessionName, sessionStore } = params;
-  const outputPath = sessionStore.resolveAppLogPath(sessionName);
+  const { session, sessionName, ref, sessionStore } = params;
+  const outputPath = sessionStore.resolveAppLogPath(ref);
   const resourcePath = appLogResourceStore.resolvePath(sessionStore.resolveSessionDir(sessionName));
   try {
+    // Taken before the stream starts, so a read from it returns the stream's first line.
+    const cursor = currentLogCursor(outputPath);
     const fence = createNextAppLogFence({
       ledger: params.appLogAdmissionLedger,
       resourcePath,
@@ -377,7 +417,7 @@ async function startSessionAppLog(
       sessionId: sessionName,
       appBundleId,
       outputPath,
-      pidPath: sessionStore.resolveAppLogPidPath(sessionName),
+      pidPath: sessionStore.resolveAppLogPidPath(ref),
       fence,
     });
     await adoptStartedSessionAppLog({
@@ -393,7 +433,12 @@ async function startSessionAppLog(
     });
     return {
       ok: true,
-      data: { path: outputPath, started: true, ...(result.relaunched ? { relaunched: true } : {}) },
+      data: {
+        path: outputPath,
+        started: true,
+        ...(result.relaunched ? { relaunched: true } : {}),
+        ...cursor,
+      },
     };
   } catch (error) {
     const normalized = recordSessionAppLogFailure({
