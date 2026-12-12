@@ -593,8 +593,18 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
     UNMutableNotificationContent *content = [UNMutableNotificationContent new];
     content.title = @"Reply test";
     content.categoryIdentifier = category.identifier;
-    [center addNotificationRequest:[UNNotificationRequest requestWithIdentifier:@"reply" content:content trigger:nil]
-             withCompletionHandler:nil];
+    UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:@"reply" content:content trigger:nil];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--background-reply"]) {
+      [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification
+                                                     object:nil
+                                                      queue:nil
+                                                 usingBlock:^(NSNotification *note) {
+        [center addNotificationRequest:request withCompletionHandler:nil];
+      }];
+      dispatch_async(dispatch_get_main_queue(), ^{ self.label.text = @"Ready to background"; });
+    } else {
+      [center addNotificationRequest:request withCompletionHandler:nil];
+    }
   }];
 }
 

@@ -1287,7 +1287,8 @@ Exact behavior: `agent-device help type`.
 <!-- /generated -->
 
 - `fill` replaces the field value. `type` appends to the focused field: use `fill @ref "text"` to target a field, or `press @ref` then `type "text"`.
-- On an iOS simulator, when a notification reply box has the caret, use `type "Now"` to append or `fill <x> <y> "Now"` inside the box to replace its text. Press Send separately.
+- On an iOS simulator, expand the notification and focus the reply field beside the send button. Use `type "Now"` to append or `fill <x> <y> "Now"` inside the field to replace its text. Both work without bringing the session app forward. Send the reply separately.
+- A ref or selector that resolves to a point inside the focused reply field can also replace the reply. Points outside the field use normal app targeting.
 - Use plain `fill` or `type` first. Add `--delay-ms` only when a debounced or search-as-you-type field misses characters.
 - `fill --text-stdin` keeps a secret out of process arguments. Pipe it with `printf %s`. Output shows the value as `${VAR}` with `--record-as <VAR>`, and as `[REDACTED]` otherwise. While script recording is armed, pass `--record-as <VAR>` or `--no-record`. Batch steps do not accept `--text-stdin`.
 - `--text-stdin` and `--record-as` keep the text out of agent-device's own output and scripts. On iOS, XCTest's own logs and `.xcresult` bundle can still hold typed text, so use test-only credentials. See [Security and trust](/docs/security-trust).

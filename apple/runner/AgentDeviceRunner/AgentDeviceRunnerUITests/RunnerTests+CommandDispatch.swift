@@ -116,8 +116,9 @@ extension RunnerTests {
     /// Set when `app` is a system surface served in place over the still-bound session app (#2438).
     var systemSurface: SystemSurfaceHost? = nil
     var observation: SnapshotObservationPayload? = nil
-    /// Set when `app` is SpringBoard serving a coordinate tap in place (iOS only).
+    /// Set when SpringBoard serves a tap or a notification reply in place (iOS only).
     var servesSpringboard = false
+    var notificationReply: TextEntryTarget? = nil
   }
 
   enum ActiveCommandPreparation {
@@ -412,11 +413,13 @@ extension RunnerTests {
     )
     let activeApp: XCUIApplication
     let activeAppBundleId: String?
+    let notificationReply: TextEntryTarget?
     switch preparation {
     case .response(let response):
       return response
     case .context(let context):
       activeApp = context.app
+      notificationReply = context.notificationReply
       activeAppBundleId = context.servesSpringboard
         ? Self.springboardBundleId
         : context.systemSurface?.bundleId ?? mainOwned.bundleId
@@ -527,6 +530,7 @@ extension RunnerTests {
       command: command,
       activeApp: activeApp,
       activeAppBundleId: activeAppBundleId,
+      notificationReply: notificationReply,
       alertDeadline: alertDeadline
     )
   }
@@ -604,6 +608,12 @@ extension RunnerTests {
 #endif
       return prepareActivatedTarget(command: command)
     case .mayLaunch:
+#if os(iOS) && targetEnvironment(simulator)
+      // Activating a background session app dismisses the editor before text entry can resolve it.
+      if command.command == .type, let reply = focusedNotificationReply(for: command) {
+        return .context(ActiveCommandContext(app: springboard, servesSpringboard: true, notificationReply: reply))
+      }
+#endif
       if shouldSkipAppActivationPreflight(command) {
         // The one request-dependent bypass: a coordinate-only synthesized tap whose cached target is
         // already foreground needs nothing brought forward.
