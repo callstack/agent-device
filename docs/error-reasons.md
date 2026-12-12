@@ -219,6 +219,12 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `home-hid-dispatch-failed` | The fold helper could not send the Home button to the iOS simulator. |
 | `home-hid-dispatch-timed-out` | The fold helper did not finish sending the Home button in time, so the press may have applied. |
 
+### `install`
+
+| Reason | Meaning |
+| --- | --- |
+| `cloud_session_ended` | The cloud session ended or its deadline passed; disconnect to clear it. |
+
 ### `install-from-source`
 
 | Reason | Meaning |
