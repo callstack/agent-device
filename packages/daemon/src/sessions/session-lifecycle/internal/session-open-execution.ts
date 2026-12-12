@@ -304,6 +304,7 @@ export async function completeOpenCommand(params: {
       outPath: req.flags?.out,
       runtimeLaunchUrl: runtimeHints?.launchUrl,
       appBundleId: sessionAppBundleId,
+      boundAppBundleId: existingSession?.appBundleId,
       surface,
       hasExistingSession: existingSession !== undefined,
       relaunch: shouldRelaunch,

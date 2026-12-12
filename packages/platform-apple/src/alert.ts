@@ -66,6 +66,9 @@ function runAppleAlert(
         action,
         appBundleId: options?.appBundleId,
         timeoutMs: alertRunnerBudgetMs(timeoutMs),
+        ...(action === 'accept' && options?.launchConfirmationOnly
+          ? { launchConfirmationOnly: true }
+          : {}),
       },
       runnerOptions,
     );

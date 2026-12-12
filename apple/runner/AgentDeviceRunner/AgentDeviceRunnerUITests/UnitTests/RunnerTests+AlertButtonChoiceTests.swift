@@ -204,5 +204,30 @@ extension RunnerTests {
     XCTAssertEqual(response.error?.code, "ALERT_BUTTON_NOT_FOUND")
     XCTAssertEqual(app.staticTexts["agent-device-alert-decline-answer"].label, "Unanswered")
   }
+
+  /// An accept limited to the launch confirmation reads the alert it would tap. An app alert is never
+  /// that confirmation, even with an affirmative button, so the accept taps nothing.
+  @MainActor
+  func testLaunchConfirmationAcceptRefusesAnAppAlertWithoutActivatingIt() throws {
+    app.launchArguments = ["--agent-device-alert-decline-choice"]
+    app.launch()
+    defer {
+      invalidateCachedTarget(reason: "unit_test_cleanup")
+      app.terminate()
+    }
+    XCTAssertTrue(app.alerts.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout))
+    let alert = try requireResolvedAlert(within: RunnerTests.alertResolutionAllowance)
+
+    let response = try handleAlert(
+      alert,
+      action: "accept",
+      deadline: Date().addingTimeInterval(RunnerTests.alertActivationDeadline),
+      launchConfirmationOnly: true
+    )
+
+    XCTAssertFalse(response.ok)
+    XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertNotLaunchConfirmation)
+    XCTAssertEqual(app.staticTexts["agent-device-alert-decline-answer"].label, "Unanswered")
+  }
 }
 #endif

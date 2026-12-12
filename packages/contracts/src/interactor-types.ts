@@ -607,4 +607,6 @@ export type AlertInteractorOptions = {
   signal?: AbortSignal;
   appBundleId?: string;
   surface?: SessionSurface;
+  /** `acceptAlert` only: the backend taps nothing unless the alert is the marked launch confirmation. */
+  launchConfirmationOnly?: boolean;
 };

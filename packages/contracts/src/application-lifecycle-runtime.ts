@@ -121,6 +121,11 @@ export type OpenApplicationInput = Readonly<{
   outPath?: string;
   runtimeLaunchUrl?: string;
   appBundleId?: string;
+  /**
+   * The app the session was bound to before this open, never resolved from this open's target. A
+   * bare deep link may be confirmed for this app only; an app resolved from the URL proves no intent.
+   */
+  boundAppBundleId?: string;
   surface: SessionSurface;
   hasExistingSession: boolean;
   relaunch: boolean;

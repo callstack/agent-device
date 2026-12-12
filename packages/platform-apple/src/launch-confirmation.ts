@@ -59,17 +59,19 @@ export type LaunchConfirmationTarget = Readonly<{ url: string; appBundleId: stri
 export type LaunchConfirmationPort = Readonly<{
   appBundleId: string;
   /**
-   * When the enclosing request must have its result. It decides only whether `Open` is pressed
-   * again; the first press and every read keep their own runner bounds.
+   * When the enclosing request must have its result. The URL-owner lookup gets at most what is left
+   * of it, and `Open` is pressed again only while another whole press and read still fit. The first
+   * press and every read keep their own runner bounds.
    */
   deadlineAtMs: number | undefined;
   /** Initial presentation wait, or `undefined` when no alert appears within its window. */
   awaitAlert(): Promise<Record<string, unknown> | undefined>;
   /** One presence read after an attempted accept. */
   readAlert(): Promise<Record<string, unknown> | undefined>;
+  /** Accepts only the marked launch confirmation; the runner taps nothing on any other alert. */
   acceptAlert(): Promise<unknown>;
-  /** The installed app that owns the launch URL's scheme, when exactly one does. */
-  resolveUrlOwner(): Promise<string | undefined>;
+  /** The installed app that owns the launch URL's scheme, when exactly one does, within `timeoutMs`. */
+  resolveUrlOwner(timeoutMs: number): Promise<string | undefined>;
 }>;
 
 /**
@@ -133,6 +135,11 @@ async function acceptConfirmation(
       (error: unknown) => ({ error }),
     );
     if (!failure) return accepted();
+    if (isReplacedConfirmation(failure.error)) {
+      // Another alert replaced the confirmation during the owner lookup, and nothing was tapped.
+      reportUnanswered('alert-replaced', {});
+      return { outcome: 'unanswered', reason: 'alert-unrecognized' };
+    }
     const attempt = await verifyFailedAcceptance(port, original, failure.error);
     if (attempt.outcome !== 'unanswered') return attempt;
     const remainingMs = timeLeft(port.deadlineAtMs);
@@ -146,6 +153,14 @@ async function acceptConfirmation(
       data: { reason: 'runner-main-thread-timeout', remainingMs },
     });
   }
+}
+
+/** The runner tapped nothing: the alert it resolved was no longer the launch confirmation. */
+function isReplacedConfirmation(error: unknown): boolean {
+  return (
+    error instanceof AppError &&
+    error.details?.['runnerErrorCode'] === 'ALERT_NOT_LAUNCH_CONFIRMATION'
+  );
 }
 
 function timeLeft(deadlineAtMs: number | undefined): number {
@@ -178,7 +193,14 @@ async function readAlert(
 async function resolveUrlOwner(
   port: LaunchConfirmationPort,
 ): Promise<Readonly<{ owner: string | undefined }> | LaunchConfirmationAttempt> {
-  return await port.resolveUrlOwner().then((owner) => ({ owner }), unreadable('url-owner'));
+  const timeoutMs =
+    port.deadlineAtMs === undefined
+      ? URL_OWNER_LOOKUP_TIMEOUT_MS
+      : Math.min(URL_OWNER_LOOKUP_TIMEOUT_MS, timeLeft(port.deadlineAtMs));
+  if (timeoutMs <= 0) return unreadable('url-owner')(undefined);
+  return await port
+    .resolveUrlOwner(timeoutMs)
+    .then((owner) => ({ owner }), unreadable('url-owner'));
 }
 
 function accepted(): LaunchConfirmationAttempt {
@@ -255,11 +277,8 @@ export function createLaunchConfirmationPort(
         awaitAlert({ ...target, timeoutMs: LAUNCH_CONFIRMATION_PRESENTATION_TIMEOUT_MS }),
       ),
     readAlert: async () => await alertIfPresent(readAlert(target)),
-    acceptAlert: async () => await acceptAlert(target),
-    resolveUrlOwner: async () =>
-      await resolveIosSimulatorDeepLinkBundleId(device, url, {
-        timeoutMs: URL_OWNER_LOOKUP_TIMEOUT_MS,
-        signal,
-      }),
+    acceptAlert: async () => await acceptAlert({ ...target, launchConfirmationOnly: true }),
+    resolveUrlOwner: async (timeoutMs) =>
+      await resolveIosSimulatorDeepLinkBundleId(device, url, { timeoutMs, signal }),
   });
 }

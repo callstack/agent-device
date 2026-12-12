@@ -80,7 +80,19 @@ extension RunnerTests {
   }
 
   @MainActor
-  func handleAlert(_ alert: RunnerAlert, action: String, deadline: Date) throws -> Response {
+  func handleAlert(
+    _ alert: RunnerAlert,
+    action: String,
+    deadline: Date,
+    launchConfirmationOnly: Bool = false
+  ) throws -> Response {
+    if action == "accept" && launchConfirmationOnly && !isLaunchConfirmation(alert, deadline: deadline) {
+      return Response(ok: false, error: ErrorPayload(
+        code: RunnerWireErrorCode.alertNotLaunchConfirmation,
+        message: "alert is not the launch confirmation",
+        hint: RunnerTests.alertNoButtonActivatedHint
+      ))
+    }
     if action == "accept" || action == "dismiss" {
       let selectedButton: XCUIElement?
       do {
@@ -172,6 +184,22 @@ extension RunnerTests {
         launchConfirmationPrompt: marksLaunchConfirmation(alert, title: title, items: items) ? true : nil
       )
     )
+  }
+
+  /// Reads the alert this command would tap, so an automatic accept cannot answer an alert that
+  /// replaced the confirmation the host checked. An unreadable alert is not the confirmation.
+  @MainActor
+  func isLaunchConfirmation(_ alert: RunnerAlert, deadline: Date) -> Bool {
+    let items: [String]
+    do {
+      items = try readModalValue(deadline: deadline) {
+        alert.actions.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }
+      }
+    } catch {
+      return false
+    }
+    let title = safely("ALERT_TITLE", "Alert") { preferredAlertTitle(alert.root, buttons: alert.actions) }
+    return marksLaunchConfirmation(alert, title: title, items: items)
   }
 
   /// The launch confirmation is SpringBoard's own modal. An app alert can carry the same wording

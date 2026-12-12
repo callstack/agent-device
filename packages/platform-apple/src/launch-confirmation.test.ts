@@ -59,7 +59,7 @@ function spawnTimeout(): AppError {
 function port(
   readAlert: () => Promise<Record<string, unknown> | undefined>,
   legs: Readonly<{
-    resolveUrlOwner?: () => Promise<string | undefined>;
+    resolveUrlOwner?: (timeoutMs: number) => Promise<string | undefined>;
     acceptAlert?: () => Promise<unknown>;
     deadlineAtMs?: number;
   }> = {},
@@ -544,12 +544,12 @@ test('the port reads and accepts the alert for the session app and asks the sche
   const target = { appBundleId: 'com.example.app', surface: 'app' };
   expect(awaitAlert).toHaveBeenCalledWith({ ...target, timeoutMs: 3_000 });
   expect(readAlert).toHaveBeenCalledWith(target);
-  expect(acceptAlert).toHaveBeenCalledWith(target);
-  await expect(device.resolveUrlOwner()).resolves.toBe('com.example.app');
+  expect(acceptAlert).toHaveBeenCalledWith({ ...target, launchConfirmationOnly: true });
+  await expect(device.resolveUrlOwner(4_000)).resolves.toBe('com.example.app');
   expect(resolveIosSimulatorDeepLinkBundleId).toHaveBeenCalledWith(
     simulator,
     'example://automation',
-    { timeoutMs: expect.any(Number), signal },
+    { timeoutMs: 4_000, signal },
   );
 });
 
@@ -758,5 +758,49 @@ test('abandoned accepts stop once the request cannot hold another press', async 
 
     await expect(answerLaunchConfirmation(device)).resolves.toEqual(STILL_PRESENT);
     expect(acceptAlert).toHaveBeenCalledTimes(2);
+  });
+});
+
+test('an alert that replaced the confirmation during the owner lookup is left unanswered', async () => {
+  const acceptAlert = vi.fn(async () => {
+    throw new AppError('COMMAND_FAILED', 'alert is not the launch confirmation', {
+      runnerErrorCode: 'ALERT_NOT_LAUNCH_CONFIRMATION',
+    });
+  });
+  const { port: device } = port(async () => CONFIRMATION, {
+    acceptAlert,
+    deadlineAtMs: Date.now() + 60_000,
+  });
+
+  await expect(answerLaunchConfirmation(device)).resolves.toEqual({
+    outcome: 'unanswered',
+    reason: 'alert-unrecognized',
+  });
+  expect(acceptAlert).toHaveBeenCalledOnce();
+});
+
+test('the owner lookup gets at most what is left of the request', async () => {
+  await onFakeClock(async () => {
+    const { port: device, resolveUrlOwner } = port(async () => CONFIRMATION, {
+      deadlineAtMs: Date.now() + 4_000,
+    });
+
+    await expect(answerLaunchConfirmation(device)).resolves.toEqual({ outcome: 'accepted' });
+    expect(resolveUrlOwner).toHaveBeenCalledWith(4_000);
+  });
+});
+
+test('a request with no time left skips the owner lookup and taps nothing', async () => {
+  await onFakeClock(async () => {
+    const { port: device, resolveUrlOwner, acceptAlert } = port(async () => CONFIRMATION, {
+      deadlineAtMs: Date.now(),
+    });
+
+    await expect(answerLaunchConfirmation(device)).resolves.toEqual({
+      outcome: 'unreadable',
+      step: 'url-owner',
+    });
+    expect(resolveUrlOwner).not.toHaveBeenCalled();
+    expect(acceptAlert).not.toHaveBeenCalled();
   });
 });
