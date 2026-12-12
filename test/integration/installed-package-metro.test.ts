@@ -116,6 +116,17 @@ import type { AgentDevicePlugin, AttachmentInput, HostedAttachmentSupport, MacOs
 import maestro from '@agent-device/maestro/agent-device';
 import replay from '@agent-device/replay/agent-device';
 const plugins: AgentDevicePlugin[] = [maestro(), replay()];
+const identity = { provider: 'example', async shutdown() {} };
+const runtime: PluginRuntimeSetup['runtime'] = {
+  ...identity,
+  leaseLifecycle: {},
+  ownsDevice: () => false,
+  getInteractor: () => undefined,
+  deviceInventoryProvider: async () => [],
+};
+// @ts-expect-error Registration requires the provider operations as well as its identity.
+const incomplete: PluginRuntimeSetup['runtime'] = identity;
+void [runtime, incomplete];
 void [plugins, createAgentDeviceClient, ensureDaemon, stopDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError, defaultHintForCode, parseSelectorChain, listSelectorChainMatches];
 type PublicTypes = [AgentDeviceClient, AttachmentInput, HostedAttachmentSupport, CaptureScreenshotResult, CaptureSnapshotResult, DaemonStopReport, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand];
 export type { PublicTypes };

@@ -31,18 +31,23 @@ export type ProviderPortReverseOptions = {
 
 export type ProviderExpiredLeaseRecovery = (lease: DeviceLease) => Promise<void>;
 
-/** Provider adapter contract; root owns active-runtime and request composition. */
-export type ProviderDeviceRuntime = {
+/** Required by plugin registration. Only the daemon needs the full interactor interface. */
+export type ProviderRuntimeFacets<TInteractor extends object> = {
   provider: string;
   /** Non-secret identity of the effective account and API origin that can recover this runtime's rentals. */
   readonly rentalRecoveryPrincipal?: string;
   leaseLifecycle: LeaseLifecycleProvider;
+  deviceInventoryProvider: DeviceInventoryProvider;
+  ownsDevice(device: DeviceInfo): boolean;
+  getInteractor(device: DeviceInfo, runnerContext?: RunnerContext): TInteractor | undefined;
+  shutdown(): Promise<void>;
+};
+
+/** Provider adapter contract. Root owns active-runtime and request composition. */
+export type ProviderDeviceRuntime = ProviderRuntimeFacets<Interactor> & {
   recoverExpiredLease?: ProviderExpiredLeaseRecovery;
   cloudArtifacts?: CloudArtifactProvider;
   appCatalog?: ProviderAppCatalogHandler;
-  deviceInventoryProvider: DeviceInventoryProvider;
-  ownsDevice(device: DeviceInfo): boolean;
-  getInteractor(device: DeviceInfo, runnerContext?: RunnerContext): Interactor | undefined;
   installApp?(
     device: DeviceInfo,
     app: string,
@@ -52,5 +57,4 @@ export type ProviderDeviceRuntime = {
   configurePortReverse?(
     options: ProviderPortReverseOptions,
   ): Promise<Record<string, unknown> | undefined>;
-  shutdown(): Promise<void>;
 };
