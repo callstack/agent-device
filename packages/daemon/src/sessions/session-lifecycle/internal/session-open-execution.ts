@@ -1,3 +1,4 @@
+import { isDeepLinkTarget } from '@agent-device/contracts/command';
 import type { AndroidEmulatorLaunchIdentity } from '@agent-device/contracts/device-readiness-runtime';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
@@ -260,6 +261,7 @@ export async function completeOpenCommand(params: {
   const freshnessBaseline = existingSession?.snapshot;
   const shouldRelaunch = req.flags?.relaunch === true;
   let sessionAppBundleId = appBundleId;
+  const appFromUrlLookup = isAppFromUrlLookup(req.positionals?.[0], existingSession);
   const openCommandStartedAtMs = Date.now();
   const preparedSelection = markSelectionBootOccurred(
     selection,
@@ -281,6 +283,7 @@ export async function completeOpenCommand(params: {
     surface,
     sessionAppBundleId,
     appName,
+    appFromUrlLookup,
     existingRef,
     bootOwnership,
     androidLaunchIdentity: params.androidLaunchIdentity,
@@ -304,6 +307,7 @@ export async function completeOpenCommand(params: {
       outPath: req.flags?.out,
       runtimeLaunchUrl: runtimeHints?.launchUrl,
       appBundleId: sessionAppBundleId,
+      boundAppBundleId: namedSessionApp(existingSession),
       surface,
       hasExistingSession: existingSession !== undefined,
       relaunch: shouldRelaunch,
@@ -376,6 +380,7 @@ export async function completeOpenCommand(params: {
     surface,
     appBundleId: sessionAppBundleId,
     appName,
+    appFromUrlLookup,
     deviceClaim,
     bootOwnership,
     androidLaunchIdentity: params.androidLaunchIdentity,
@@ -466,6 +471,27 @@ function recordPublishedOpen(params: {
   });
 }
 
+/**
+ * Whether the session app stays un-named after this open, judged by what the caller passed, not by
+ * the target the open resolved. An open that passes no target, such as a bare `--relaunch`, never
+ * names the session app: an attached or URL-resolved app stays un-named. A deep link names no app: the session app is then the URL's scheme
+ * owner, unless an earlier open of this session named one. An app a snapshot attached was never
+ * named either.
+ */
+function isAppFromUrlLookup(
+  requestedTarget: string | undefined,
+  existingSession: SessionState | undefined,
+): boolean {
+  if (requestedTarget === undefined) return existingSession?.appProvenance !== undefined;
+  if (!isDeepLinkTarget(requestedTarget)) return false;
+  return !existingSession?.appBundleId || existingSession.appProvenance !== undefined;
+}
+
+/** The session app an earlier open named, never one a URL or a snapshot attach bound. */
+function namedSessionApp(existingSession: SessionState | undefined): string | undefined {
+  return existingSession?.appProvenance === undefined ? existingSession?.appBundleId : undefined;
+}
+
 async function prepareOpenDispatchSession(params: {
   req: SessionOpenRequest;
   sessionName: string;
@@ -474,6 +500,7 @@ async function prepareOpenDispatchSession(params: {
   surface: SessionSurface;
   sessionAppBundleId: string | undefined;
   appName: string | undefined;
+  appFromUrlLookup: boolean;
   existingRef: SessionRef | undefined;
   bootOwnership: CloseBootOwnership;
   androidLaunchIdentity?: AndroidEmulatorLaunchIdentity;
@@ -501,6 +528,7 @@ async function prepareOpenDispatchSession(params: {
     surface: params.surface,
     appBundleId: params.sessionAppBundleId,
     appName: params.appName,
+    appFromUrlLookup: params.appFromUrlLookup,
     bootOwnership: params.bootOwnership,
     androidLaunchIdentity: params.androidLaunchIdentity,
   });

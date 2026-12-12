@@ -162,4 +162,9 @@ test('a first press is sent with its full watchdog even with only 5 s of the ope
   assert.deepEqual(await answer(runner, NOW_MS + 5_000), { outcome: 'accepted' });
   const accept = sentAlerts.find((command) => command.action === 'accept');
   assert.equal(accept?.timeoutMs, DEFAULT_ALERT_TIMEOUT_MS);
+  assert.equal(accept?.launchConfirmationOnly, true);
+  assert.equal(
+    sentAlerts.find((command) => command.action !== 'accept')?.launchConfirmationOnly,
+    undefined,
+  );
 });

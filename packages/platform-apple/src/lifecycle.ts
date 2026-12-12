@@ -596,7 +596,10 @@ function isUnawaitedPhysicalIosOpen(device: DeviceInfo, input: OpenApplicationIn
  * How the open dispatches its app and launch URL. `followUpUrl` is how the URL is dispatched;
  * `confirmation` is whether SpringBoard may hold it, so a direct Simulator launch carries both.
  * `confirmation`: the custom-scheme launch URL an iOS Simulator hands to SpringBoard for the
- * session app, which may hold the launch behind an `Open in "<App>"?` confirmation.
+ * session app, which may hold the launch behind an `Open in "<App>"?` confirmation. The app comes
+ * from the caller: a named app with `--launch-url` or a URL positional, or for a bare URL the app
+ * the session was already bound to. It is never resolved from the URL's scheme owner, which is what
+ * the confirmation is checked against.
  */
 type AppleLaunchPlan = Readonly<{
   positionals: readonly string[];
@@ -611,13 +614,33 @@ function openLaunchPlan(
 ): AppleLaunchPlan {
   const url = input.runtimeLaunchUrl?.trim();
   const target = input.positionals.length === 1 ? input.positionals[0]?.trim() : undefined;
-  if (!url || !target || isDeepLinkTarget(target)) return { positionals: input.positionals };
+  if (!url || !target || isDeepLinkTarget(target)) {
+    const confirmation = appDirectedUrlConfirmation(device, input);
+    return { positionals: input.positionals, ...(confirmation ? { confirmation } : {}) };
+  }
   const confirmation = confirmableLaunchUrl(device, input.appBundleId, url);
   const confirmable = confirmation ? { confirmation } : {};
   if (foldLaunchUrl && !isDirectAppLaunch(input)) {
     return { positionals: [target, url], ...confirmable };
   }
   return { positionals: input.positionals, followUpUrl: url, ...confirmable };
+}
+
+/** `open <app> <url>`, or `open <url>` on a session already bound to an app. */
+function appDirectedUrlConfirmation(
+  device: DeviceInfo,
+  input: OpenApplicationInput,
+): LaunchConfirmationTarget | undefined {
+  const [first, second, ...rest] = input.positionals.map((positional) => positional.trim());
+  if (!first || rest.length > 0) return undefined;
+  if (second === undefined) {
+    return isDeepLinkTarget(first)
+      ? confirmableLaunchUrl(device, input.boundAppBundleId, first)
+      : undefined;
+  }
+  return !isDeepLinkTarget(first) && isDeepLinkTarget(second)
+    ? confirmableLaunchUrl(device, input.appBundleId, second)
+    : undefined;
 }
 
 function confirmableLaunchUrl(

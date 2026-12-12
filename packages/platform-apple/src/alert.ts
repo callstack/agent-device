@@ -9,6 +9,7 @@ import {
   DEFAULT_ALERT_TIMEOUT_MS,
 } from '@agent-device/contracts/alert-contract';
 import type {
+  AcceptAlertInteractorOptions,
   AlertInteractorOptions,
   RunnerCallOptions,
 } from '@agent-device/contracts/interactor-types';
@@ -47,7 +48,7 @@ const ALERT_FALLBACK_HINT =
 function runAppleAlert(
   device: DeviceInfo,
   runnerOptions: RunnerCallOptions,
-  options: AlertInteractorOptions | undefined,
+  options: AcceptAlertInteractorOptions | undefined,
   env: Readonly<EnvMap>,
 ): (action: NativeAlertAction, timeoutMs: number) => Promise<Record<string, unknown>> {
   if (isMacOs(device)) {
@@ -66,6 +67,9 @@ function runAppleAlert(
         action,
         appBundleId: options?.appBundleId,
         timeoutMs: alertRunnerBudgetMs(timeoutMs),
+        ...(action === 'accept' && options?.launchConfirmationOnly
+          ? { launchConfirmationOnly: true }
+          : {}),
       },
       runnerOptions,
     );
@@ -203,7 +207,7 @@ export async function actOnAppleAlert(
   device: DeviceInfo,
   runnerOptions: RunnerCallOptions,
   action: 'accept' | 'dismiss',
-  options: AlertInteractorOptions | undefined,
+  options: AcceptAlertInteractorOptions | undefined,
   env: Readonly<EnvMap>,
 ): Promise<Record<string, unknown>> {
   const runAlert = runAppleAlert(device, runnerOptions, options, env);
