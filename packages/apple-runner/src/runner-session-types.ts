@@ -396,3 +396,24 @@ export function normalizeRunnerStartupTimeoutMs(value: number | undefined): numb
     ? Math.floor(value)
     : undefined;
 }
+
+export function normalizeRunnerLogicalLeaseContext(
+  context: RunnerLogicalLeaseContext | undefined,
+  deviceKey: string,
+): RunnerLogicalLeaseContext | undefined {
+  if (!context) return undefined;
+  const normalized = {
+    leaseId: readOptionalContextString(context.leaseId),
+    clientId: readOptionalContextString(context.clientId),
+    tenantId: readOptionalContextString(context.tenantId),
+    runId: readOptionalContextString(context.runId),
+    leaseProvider: readOptionalContextString(context.leaseProvider),
+    deviceKey: readOptionalContextString(context.deviceKey) ?? deviceKey,
+  };
+  const entries = Object.entries(normalized).filter(([, value]) => value !== undefined);
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
+function readOptionalContextString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+}
