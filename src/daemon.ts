@@ -3,6 +3,7 @@ import { daemonStartupExitCode, reportDaemonClose, startDaemonRuntime } from '@a
 import {
   isStandaloneDaemon,
   openDaemonStartupProgress,
+  ownDaemonStopSignals,
 } from '@agent-device/daemon-contracts/daemon-startup-phases';
 
 // The executable owns the process: signals, fatal-error handlers and the exit code. The runtime
@@ -11,6 +12,8 @@ import {
 // loads it after acquiring registration for a hosted attachment. The import keeps the eager
 // closure of this entry on the operational server (ADR 0019).
 async function runDaemon(): Promise<void> {
+  // Before the first await, so no stop signal ever meets the default action.
+  const signals = ownDaemonStopSignals(process);
   const { captureHostEnvironment } = await import('@agent-device/host-kit/environment');
   const host = captureHostEnvironment(process);
   const startupProgress = openDaemonStartupProgress(host.env, process);
@@ -35,7 +38,11 @@ async function runDaemon(): Promise<void> {
     });
   // A standalone daemon prepares its own host's plugins before its composition reads the store. A
   // launched or hosted-attachment child uses the committed selections its launcher prepared.
-  const runtime = isStandaloneDaemon(host.env) ? await startStandalone(host, start) : await start();
+  const runtime = isStandaloneDaemon(host.env)
+    ? await (
+        await import('@agent-device/plugins/plugin-sync')
+      ).startStandaloneDaemon(host, start, signals.signal)
+    : await start();
   // Interrupted while it installed plugins: nothing started, so nothing has to close.
   if (!runtime) process.exit(0);
   let exitCode = 0;
@@ -48,9 +55,7 @@ async function runDaemon(): Promise<void> {
     process.stderr.write(`Daemon error: ${asAppError(error).message}\n`);
     closeAndExit(1, error);
   };
-  process.on('SIGINT', () => closeAndExit(0));
-  process.on('SIGTERM', () => closeAndExit(0));
-  process.on('SIGHUP', () => closeAndExit(0));
+  signals.started(() => closeAndExit(0));
   process.on('uncaughtException', failFatally);
   process.on('unhandledRejection', (reason) =>
     failFatally(reason instanceof Error ? reason : new Error(String(reason))),
@@ -61,37 +66,6 @@ async function runDaemon(): Promise<void> {
     exitCode = 1;
   }
   process.exit(exitCode);
-}
-
-/**
- * A standalone daemon prepares its plugins first. SIGINT or SIGTERM meanwhile stops npm and skips
- * startup; these handlers end where the runtime starts, before the entry's own take over.
- */
-async function startStandalone<T>(
-  host: { env: NodeJS.ProcessEnv },
-  start: () => Promise<T>,
-): Promise<T | undefined> {
-  const interrupted = new AbortController();
-  const interrupt = () => interrupted.abort();
-  const stopListening = () => {
-    process.removeListener('SIGINT', interrupt);
-    process.removeListener('SIGTERM', interrupt);
-  };
-  process.once('SIGINT', interrupt);
-  process.once('SIGTERM', interrupt);
-  try {
-    const { startStandaloneDaemon } = await import('@agent-device/plugins/plugin-sync');
-    return await startStandaloneDaemon(
-      host,
-      () => {
-        stopListening();
-        return start();
-      },
-      interrupted.signal,
-    );
-  } finally {
-    stopListening();
-  }
 }
 
 runDaemon().catch((error) => {

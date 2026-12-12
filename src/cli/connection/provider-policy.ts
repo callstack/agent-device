@@ -66,14 +66,15 @@ export function connectionLeaseProvider(
 
 /**
  * Prepares installed plugins before a named or profile plugin provider is primed and admitted, so
- * its admission reads the release that matches this core. Routing providers, catalog probes and
- * teardown never call it.
+ * its admission reads the release that matches this core. Routing providers and names the plugin
+ * catalog lacks prepare nothing; catalog probes and teardown never call it.
  */
 export async function preparePluginProvider(
   provider: string | undefined,
   env: NodeJS.ProcessEnv,
 ): Promise<void> {
-  if (provider === undefined || ROUTING_PROVIDER_IDENTITIES.includes(provider)) return;
+  // The sync moves only first-party plugins, so an unknown name fails as unknown before any install.
+  if (provider === undefined || !getProviderPluginDeclaration(provider)) return;
   await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins({ env });
 }
 
