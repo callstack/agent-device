@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { afterEach, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import {
   closeLoopbackServer,
   createTestHostEnvironment,
@@ -18,6 +18,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import { isProcessAlive, readProcessStartTime } from '@agent-device/host-kit/process';
 import { readVersion } from '@agent-device/host-kit/version';
+import { tryAcquireDaemonRegistration } from '@agent-device/daemon-contracts/daemon-registration-owner';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import {
   resolveClientSettings,
@@ -140,6 +141,22 @@ test('a client with a daemon base URL asks for no server mode: it starts no daem
   );
   assert.equal(settings.remoteBaseUrl, 'http://127.0.0.1:9');
   assert.equal(settings.serverMode, 'socket');
+});
+
+test('ensuring a daemon on a private host directory refuses before spawning', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-private-host-');
+  const claim = await tryAcquireDaemonRegistration(resolveDaemonPaths(stateDir), {
+    requireUnpublished: true,
+  });
+  assert.equal(claim.status, 'acquired');
+  try {
+    await expect(ensureDaemon({ stateDir })).rejects.toMatchObject({
+      details: { reason: 'daemon-in-process', stateDir, ownerPid: process.pid },
+    });
+    assert.equal(spawn.mock.calls.length, 0);
+  } finally {
+    await claim.owner.finish();
+  }
 });
 
 test('a pair this client CAN use reaches the monitored-launch mock the refusals count', async () => {

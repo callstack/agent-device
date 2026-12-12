@@ -11,6 +11,7 @@ import { escapeTerminalText } from '@agent-device/kernel/redaction';
 import { type ExecDetachedExit } from '@agent-device/host-kit/command';
 import {
   DAEMON_STARTUP_EXIT_CODES,
+  IN_PROCESS_LOCK_PURPOSE,
   recoverAbandonedDaemonRegistration,
   type DaemonRetirementResult,
   launchDaemonProcess,
@@ -435,6 +436,7 @@ async function attemptLocalDaemonStartup(
   settings: DaemonClientSettings,
   deadline: number,
 ): Promise<{ daemon: EnsuredDaemon } | FailedDaemonStartup> {
+  refuseInProcessHost(settings.paths, inspectProcessLock(settings.paths.lockPath));
   let launch: DaemonStartupLaunch;
   const spawnedAtMs = Date.now();
   try {
@@ -603,6 +605,21 @@ function isLiveLockOwner(inspection: ProcessLockInspection): boolean {
   );
 }
 
+function refuseInProcessHost(paths: DaemonPaths, inspection: ProcessLockInspection): void {
+  if (
+    inspection.state !== 'held' ||
+    inspection.owner.purpose !== IN_PROCESS_LOCK_PURPOSE ||
+    !isLiveLockOwner(inspection)
+  )
+    return;
+  throw new AppError('COMMAND_FAILED', 'An in-process SDK host owns this state directory.', {
+    reason: DAEMON_UNAVAILABLE_REASONS.inProcess.reason,
+    ownerPid: inspection.owner.pid,
+    stateDir: paths.baseDir,
+    hint: 'Use a different state directory or create a client through the owning host.',
+  });
+}
+
 async function judgeExitedDaemonStartup(
   settings: DaemonClientSettings,
   exit: ExecDetachedExit,
@@ -691,6 +708,7 @@ async function observeContendingDaemon(
   if (Date.now() >= deadline) return null;
   if (winner) return { kind: 'ready', daemon: { info: winner, startedByClient: false } };
   const inspection = inspectProcessLock(settings.paths.lockPath);
+  refuseInProcessHost(settings.paths, inspection);
   if (inspection.state === 'unproven')
     return { kind: 'unproven', error: daemonRegistrationUnprovenError(settings.paths, inspection) };
   return isRegistrationAvailable(inspection) ? { kind: 'retry' } : null;

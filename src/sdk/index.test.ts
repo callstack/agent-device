@@ -27,7 +27,8 @@ test('an in-process host requires a private state directory', async () => {
 
 test('an in-process SDK host owns its state without a listener or a discoverable daemon', async () => {
   const stateDir = mkdtempForTestSync('agent-device-in-process-');
-  const { infoPath, lockPath } = resolveDaemonPaths(stateDir);
+  const { infoPath, lockPath, logPath } = resolveDaemonPaths(stateDir);
+  fs.writeFileSync(logPath, 'old host log');
   const options = {
     stateDir,
     host: createTestHostEnvironment({
@@ -46,6 +47,7 @@ test('an in-process SDK host owns its state without a listener or a discoverable
       assert.equal(await client.sessions.stateDir(), stateDir);
       assert.deepEqual(await client.sessions.list(), []);
       assert.ok(fs.existsSync(lockPath));
+      assert.ok(!fs.readFileSync(logPath, 'utf8').includes('old host log'));
       assert.ok(!fs.existsSync(infoPath));
       const other = createAgentDeviceClient({ stateDir, daemonBaseUrl: '' });
       await expect(other.sessions.list()).rejects.toMatchObject({

@@ -29,7 +29,8 @@ export async function acquireDaemonStartupRegistration(options: {
   const acquisition = await tryAcquireDaemonRegistration(paths, {
     requireUnpublished: options.inProcess,
   });
-  if (acquisition.status !== 'acquired') throw registrationRefused(acquisition.status);
+  if (acquisition.status !== 'acquired')
+    throw registrationRefused(acquisition.status, options.inProcess ? paths : undefined);
   const registration = acquisition.owner;
   rollback.onRollback(async () => {
     await finishDaemonRegistration({
@@ -48,10 +49,18 @@ export async function acquireDaemonStartupRegistration(options: {
   return registration;
 }
 
-function registrationRefused(status: keyof typeof DAEMON_STARTUP_EXIT_CODES): AppError {
+function registrationRefused(
+  status: keyof typeof DAEMON_STARTUP_EXIT_CODES,
+  privatePaths?: DaemonPaths,
+): AppError {
   return new AppError('COMMAND_FAILED', `Daemon registration ${status}.`, {
     reason: DAEMON_REGISTRATION_REASONS.refused.reason,
     status,
     exitCode: DAEMON_STARTUP_EXIT_CODES[status],
+    ...(privatePaths && {
+      stateDir: privatePaths.baseDir,
+      infoPath: privatePaths.infoPath,
+      hint: 'Choose a private state directory with no active lock or existing daemon.json.',
+    }),
   });
 }

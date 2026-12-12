@@ -5,6 +5,8 @@ export type ProcessLockOwner = {
   pid: number;
   startTime: string | null;
   acquiredAtMs: number;
+  /** An optional label for contenders. It grants no authority over the lock. */
+  purpose?: string;
 };
 
 /**

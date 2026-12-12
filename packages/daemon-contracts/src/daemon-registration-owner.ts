@@ -114,6 +114,8 @@ export type DaemonRegistrationOwner = Readonly<{
   ): Promise<DaemonRegistrationRemoval | Readonly<{ state: 'retained' }>>;
 }>;
 
+export const IN_PROCESS_LOCK_PURPOSE = 'agent-device-in-process';
+
 export async function tryAcquireDaemonRegistration(
   paths: DaemonPaths,
   options?: { requireUnpublished: boolean },
@@ -125,7 +127,11 @@ export async function tryAcquireDaemonRegistration(
   const identity = readCurrentOwnerIdentity();
   const attempt = tryAcquireProcessLock({
     lockDirPath: boundPaths.lockPath,
-    owner: { ...identity, acquiredAtMs: Date.now() },
+    owner: {
+      ...identity,
+      acquiredAtMs: Date.now(),
+      purpose: options?.requireUnpublished ? IN_PROCESS_LOCK_PURPOSE : undefined,
+    },
     description: 'daemon registration',
   });
   if (attempt.status !== 'acquired') return attempt;
@@ -140,6 +146,7 @@ export async function tryAcquireDaemonRegistration(
   }
   try {
     acquisition.assertHeld();
+    if (options?.requireUnpublished) truncateDaemonLog(boundPaths.logPath);
     fs.rmSync(resolveDaemonShutdownReportPath(boundPaths.baseDir), { force: true });
   } catch (error) {
     await releaseRegistrationAfterFailure(acquisition, error, boundPaths.logPath);

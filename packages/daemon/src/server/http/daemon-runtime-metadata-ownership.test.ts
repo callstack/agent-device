@@ -108,7 +108,13 @@ test('an in-process runtime refuses a published state directory and leaves the r
       composeDeps,
     }),
   ).rejects.toMatchObject({
-    details: { reason: 'daemon_registration_refused', status: 'unproven' },
+    details: {
+      reason: 'daemon_registration_refused',
+      status: 'unproven',
+      stateDir,
+      infoPath: paths.infoPath,
+      hint: expect.stringContaining('private state directory'),
+    },
   });
   expect(fs.readFileSync(paths.infoPath, 'utf8')).toBe(before);
   expect(fs.readFileSync(report, 'utf8')).toBe('previous shutdown');

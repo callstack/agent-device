@@ -133,8 +133,16 @@ export function inspectProcessLock(lockDirPath: string): ProcessLockInspection {
 export function readProcessLock(lockDirPath: string): ProcessLockReading {
   const reading = readProcessLockRecord(lockDirPath);
   if (reading.state !== 'held') return reading;
-  const { pid, startTime, acquiredAtMs } = reading.owner;
-  return { state: 'held', owner: { pid, startTime, acquiredAtMs } };
+  return { state: 'held', owner: publicProcessLockOwner(reading.owner) };
+}
+
+function publicProcessLockOwner({
+  pid,
+  startTime,
+  acquiredAtMs,
+  purpose,
+}: ProcessLockOwner): ProcessLockOwner {
+  return { pid, startTime, acquiredAtMs, ...(purpose !== undefined && { purpose }) };
 }
 
 function inspectProcessLockWith(
@@ -143,10 +151,9 @@ function inspectProcessLockWith(
 ): ProcessLockInspection {
   const reading = readProcessLockRecord(lockDirPath);
   if (reading.state !== 'held') return reading;
-  const { pid, startTime, acquiredAtMs } = reading.owner;
   return {
     state: 'held',
-    owner: { pid, startTime, acquiredAtMs },
+    owner: publicProcessLockOwner(reading.owner),
     liveness: judgeOwner(reading.owner),
   };
 }
@@ -908,6 +915,7 @@ function parseProcessLockOwner(contents: string): ProcessLockOwnerRecord | null 
     pid: record.pid as number,
     startTime: typeof record.startTime === 'string' ? record.startTime : null,
     acquiredAtMs: record.acquiredAtMs as number,
+    purpose: record.purpose as string | undefined,
     // A record written before claims were tokenized names a process without saying which
     // acquisition it was, which no release can match and no reclaim can be blamed for.
     claimToken: typeof record.claimToken === 'string' ? record.claimToken : null,
@@ -918,6 +926,7 @@ function parseProcessLockOwner(contents: string): ProcessLockOwnerRecord | null 
 const PROCESS_LOCK_OWNER_FIELD_SHAPES: Record<keyof ProcessLockOwner, (value: unknown) => boolean> =
   {
     pid: isProcessPid,
+    purpose: (value) => value === undefined || typeof value === 'string',
     acquiredAtMs: (value) => typeof value === 'number' && Number.isFinite(value),
     startTime: (value) => value === undefined || value === null || typeof value === 'string',
   };

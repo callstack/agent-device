@@ -22,6 +22,8 @@ import { resolveLocalDaemonCodeIdentity } from './daemon-launch-spec.ts';
 // The ways an explicit lifecycle stops short of a usable daemon, as this client judges it. A busy
 // daemon answers with its own `DAEMON_LIFECYCLE_REASONS.busy`, which this client carries through.
 export const DAEMON_UNAVAILABLE_REASONS = {
+  // The state directory belongs to an SDK host that never publishes a daemon.
+  inProcess: { reason: 'daemon-in-process' },
   // An attaching client found no daemon to connect to.
   notRunning: { reason: 'daemon-not-running' },
   // The running daemon does not match the client; `details.daemon` and `details.client` hold both

@@ -106,7 +106,7 @@ So a `fold`, a reboot, another emulator on the same serial, or a `wm density` ch
 ```ts file="<root>/../examples/sdk/host-runtime.ts"
 ```
 
-Start one host per test worker. Give each host a private state directory for its sessions, diagnostics, and artifacts. The path is required and resolves against the host's working directory. Startup refuses a directory with an active lock or an existing `daemon.json` record. A worker in another process needs its own host and directory.
+Start one host per test worker. Give each host a private state directory for its sessions, diagnostics, and artifacts. The path is required and resolves against the host's working directory. Startup refuses a directory with an active lock or an existing `daemon.json` record. A worker in another process needs its own host and directory. If you point the CLI or `ensureDaemon()` at a live host's directory, daemon startup fails with `daemon-in-process`.
 
 Call `host.createClient({ session })` for each named session. Clients share the host's session table and device claims. Use `client.sessions.close()` to end one session while the host stays open. Pass an `AbortSignal` to cancel an individual call. The host always dispatches locally, even when the environment names a remote daemon.
 
