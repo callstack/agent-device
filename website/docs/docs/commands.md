@@ -679,8 +679,12 @@ agent-device doctor --remote --json
 Pre-warm platform helpers before automation.
 
 ```bash
-agent-device prepare ios-runner --platform ios|macos [--timeout <ms>]
+agent-device prepare ios-runner --platform ios|macos [--build-only] [--timeout <ms>]
 ```
+
+| Option | What it does |
+| --- | --- |
+| `--build-only` | Prepare ios-runner: build or reuse the iOS simulator runner cache and stop, without a device. Needs no session or device selector; refuses when one is in scope; waits for the build |
 
 Also accepts: [common options](#common-options): `--timeout <ms>`.
 

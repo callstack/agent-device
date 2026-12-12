@@ -140,6 +140,12 @@ export type ReactNativeCommandOptions = DeviceCommandBaseOptions & {
 export type PrepareCommandOptions = DeviceCommandBaseOptions & {
   action: 'ios-runner';
   timeoutMs?: number;
+  /**
+   * Build or reuse the iOS simulator runner cache and stop, without resolving, booting, or claiming
+   * a device. Refuses when a session is active, a device is named, or `--platform` names another
+   * platform. The build is awaited (#5510).
+   */
+  prepareBuildOnly?: boolean;
 };
 
 export type DoctorCommandOptions = DeviceCommandBaseOptions & {

@@ -131,6 +131,7 @@ test('usageForCommand documents prepare ios-runner', async () => {
   const help = await usageForCommand('prepare');
   if (help === null) throw new Error('Expected prepare help text');
   assert.match(help, /Usage:\s+agent-device prepare ios-runner --platform ios\|macos/);
+  assert.match(help, /--build-only/);
   assert.match(help, /Prepare platform helper infrastructure/);
   assert.match(help, /--timeout <ms>/);
   assert.match(help, /XCTest runner/);

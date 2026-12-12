@@ -29,9 +29,13 @@ export {
   resolveIosDeviceDeepLinkBundleId,
 } from '../open-target.ts';
 export type {
+  PrepareAppleRunnerCacheWithoutDevice,
   PrepareCommandResult,
   PrepareIosRunnerArtifactState,
   PrepareIosRunnerCacheKind,
   PrepareIosRunnerTiming,
+  PrepareRunnerCacheBuildIdentity,
+  PrepareRunnerCacheWithoutDeviceInput,
+  PrepareRunnerCacheWithoutDeviceResult,
 } from '../prepare.ts';
 export type { PushCommandResult } from '../push.ts';

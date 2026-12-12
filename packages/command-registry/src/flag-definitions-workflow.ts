@@ -90,6 +90,18 @@ export const WORKFLOW_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     recorded: false,
   },
   {
+    key: 'prepareBuildOnly',
+    names: ['--build-only'],
+    type: 'boolean',
+    usageLabel: '--build-only',
+    usageDescription:
+      'Prepare ios-runner: build or reuse the iOS simulator runner cache and stop, without a device. Needs no session or device selector; refuses when one is in scope; waits for the build',
+    inputDescription:
+      'Build or reuse the iOS simulator runner cache and report it, without resolving, booting, or claiming a device. Refuses when a session is active, a device is named, or --platform names another platform. The build is awaited, so a non-zero exit means the cache is not certified. A cache it certifies is the one a later simulator start reuses (#5510).',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
     key: 'waitMs',
     names: ['--wait'],
     type: 'int',

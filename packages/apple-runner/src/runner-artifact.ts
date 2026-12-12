@@ -19,6 +19,10 @@ import {
   runnerRuntimeSlot,
 } from './host.ts';
 import type { ExecBackgroundResult } from '@agent-device/host-kit/command';
+import type {
+  PrepareRunnerCacheWithoutDeviceInput,
+  PrepareRunnerCacheWithoutDeviceResult,
+} from '@agent-device/contracts/command';
 import { holdRunnerTreeForLaunch } from './runner-lease.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { classifyRunnerStartupFailure } from './runner-error-classification.ts';
@@ -65,7 +69,12 @@ import {
   resolveExistingXctestrunProductPaths,
 } from './runner-xctestrun-products.ts';
 import { applyXctestRunnerAppIcon } from './runner-icon.ts';
-import { resolveRunnerBuildDestination } from './apple-runner-platform.ts';
+import {
+  resolveRunnerBuildDestination,
+  resolveRunnerBuildDestinationFamily,
+  runnerCacheBuildDevice,
+} from './apple-runner-platform.ts';
+import { createRunnerPhaseBudget } from './runner-phase-budget.ts';
 import { resolveRunnerCacheKey, resolveRunnerKeyedDerivedPath } from './runner-cache-metadata.ts';
 import { resolveAppleRunnerProjectPath } from './runner-source.ts';
 export { prepareXctestrunWithEnv } from './runner-artifact-env.ts';
@@ -494,6 +503,13 @@ type RunnerXctestrunBuildOptions = {
    * clock, and the owning request cancels the cache decision and the build (#2422).
    */
   budget?: RunnerPhaseBudget;
+  /**
+   * Builds at this `xcodebuild` destination instead of the one resolved from `device`. Only a build
+   * that names no simulator sets it: such a build identity has no udid, so a destination that named
+   * one would resolve to nothing, and the caller names the generic family its cache identity records
+   * (`generic/platform=iOS Simulator`) — the bytes every simulator of this platform reuses (#5510).
+   */
+  buildDestination?: string;
 };
 
 export async function ensureXctestrunArtifact(
@@ -544,6 +560,49 @@ async function evictStaleRunnerCachesBestEffort(derived: string): Promise<void> 
       data: { derived, error: error instanceof Error ? error.message : String(error) },
     });
   }
+}
+
+/**
+ * Builds or reuses the iOS simulator runner cache for a caller that names no device, and waits for
+ * it (#5510). `prepare ios-runner --build-only` with no session and no device selector runs this so
+ * a CI lane pays the one-time build before any simulator exists.
+ *
+ * The decision, the key lock, and the certification are the device-facing route's own — this is the
+ * same {@link ensureXctestrunArtifact} a simulator's start reaches — so the tree it leaves carries
+ * the manifest a start then trusts, and a start that follows reuses it instead of rebuilding. Two
+ * things differ, both forced by naming no device: the build identity is {@link
+ * runnerCacheBuildDevice}, which is cache-key identical to any simulator on this host, and the build
+ * names the destination family that identity records (`generic/platform=iOS Simulator`) in place of a
+ * destination naming a udid this caller does not have.
+ */
+export async function buildAppleRunnerCacheWithoutDevice(
+  options: PrepareRunnerCacheWithoutDeviceInput = {},
+): Promise<PrepareRunnerCacheWithoutDeviceResult> {
+  const device = runnerCacheBuildDevice();
+  const destinationFamily = resolveRunnerBuildDestinationFamily(device);
+  const artifact = await ensureXctestrunArtifact(device, {
+    budget: createRunnerPhaseBudget(options.timeoutMs, options.signal),
+    logPath: options.logPath,
+    verbose: options.verbose,
+    // The family, not a destination resolved from `device`: the build identity carries no udid, so a
+    // destination that named one would resolve to nothing.
+    buildDestination: destinationFamily,
+  });
+  return {
+    buildIdentity: Object.freeze({
+      platform: 'ios',
+      deviceId: device.id,
+      deviceName: device.name,
+      kind: device.kind,
+    }),
+    cache: artifact.cache,
+    artifact: artifact.artifact,
+    buildMs: artifact.buildMs,
+    ...(artifact.cacheKey === undefined ? {} : { cacheKey: artifact.cacheKey }),
+    xctestrunPath: artifact.xctestrunPath,
+    destinationFamily,
+    runnerArchBuildSettings: resolveRunnerArchBuildSettings(),
+  };
 }
 
 function resolveExternalXctestrunArtifact(
@@ -864,7 +923,10 @@ async function buildRunnerXctestrun(
         'NO',
         resolveRunnerMaxConcurrentDestinationsFlag(device),
         '1',
-        ...xcodebuildDestinationArgs(device, resolveRunnerBuildDestination(device)),
+        ...xcodebuildDestinationArgs(
+          device,
+          options.buildDestination ?? resolveRunnerBuildDestination(device),
+        ),
         '-derivedDataPath',
         derived,
         ...resolveRunnerBuildLocationSettings(derived, productsDir),
