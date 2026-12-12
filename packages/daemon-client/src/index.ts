@@ -99,12 +99,8 @@ async function sendToDaemonOnHost(
   host: HostEnvironment,
   ownOneShot = false,
 ): Promise<DaemonResponse> {
-  const {
-    resolveClientSettings,
-    resolveTimeoutRecovery,
-    attachSessionAddressHints,
-    usesOwnedReplayDaemon,
-  } = await import('./daemon-client-lifecycle.ts');
+  const { resolveClientSettings, resolveTimeoutRecovery, attachSessionAddressHints } =
+    await import('./daemon-client-lifecycle.ts');
   const { connectToDaemon } = await import('./daemon-client-attach.ts');
   const requestId = req.meta?.requestId ?? createRequestId();
   const debug = Boolean(req.meta?.debug || req.flags?.verbose);
@@ -116,18 +112,6 @@ async function sendToDaemonOnHost(
     | undefined;
   const { daemonAuthToken: flagAuthToken, ...flags } = rawFlags ?? {};
   const requestWithoutAuthFlag = rawFlags ? { ...req, flags } : req;
-  // The caller's signal covers every phase of this one request, and the guard turns any phase's
-  // cancellation into the typed canceled-request error — so an abort never borrows a timeout's shape.
-  const cancellation = createRequestGuard({ signal: options.signal, requestId });
-  // A private replay or test daemon prepares plugins before its state dir exists, under the
-  // caller's cancellation, and starts nothing once the caller gave up.
-  if (ownOneShot && usesOwnedReplayDaemon(requestWithoutAuthFlag, host)) {
-    await cancellation.guard(
-      async () =>
-        await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(host),
-    );
-    cancellation.refuseIfAborted();
-  }
   const settings = resolveClientSettings(
     requestWithoutAuthFlag,
     options.authToken ?? flagAuthToken,
@@ -145,6 +129,9 @@ async function sendToDaemonOnHost(
           resolveCommandTimeoutPolicy(requestWithoutAuthFlag.command),
           requestWithoutAuthFlag,
         );
+  // The caller's signal covers every phase of this one request, and the guard turns any phase's
+  // cancellation into the typed canceled-request error — so an abort never borrows a timeout's shape.
+  const cancellation = createRequestGuard({ signal: options.signal, requestId });
   cancellation.refuseIfAborted();
   const daemon = await cancellation.guard(async () => {
     return await withDiagnosticTimer(

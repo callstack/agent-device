@@ -5,6 +5,7 @@ import { parseRawArgs } from '../parser/args.ts';
 import {
   admitProviderForRoute,
   isConnectProviderName,
+  preparePluginProvider,
   primeProviderConnection,
   providerRouteForConnection,
   requiresOwnProviderAdmission,
@@ -36,8 +37,7 @@ export async function preflightConnect(
     parsed.positionals.length <= 1 &&
     requiresOwnProviderAdmission(provider)
   ) {
-    // A provider this host must supply is admitted from its installed plugin: prepare it first.
-    await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(host);
+    await preparePluginProvider(provider, host.env);
     await primeProviderConnection(provider, host.env);
   }
 }
@@ -57,7 +57,7 @@ export async function admitConnectProfileProvider(
   host: HostEnvironment,
 ): Promise<void> {
   if (!requiresOwnProviderAdmission(provider)) return;
-  await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(host);
+  await preparePluginProvider(provider, host.env);
   await admitProviderForRoute(
     provider,
     providerRouteForConnection({ daemonBaseUrl, env: host.env }),

@@ -1,7 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { PROCESS_LOCK_REASONS, readFileIdentity } from '@agent-device/host-kit/file';
+import {
+  acquireProcessLock,
+  PROCESS_LOCK_REASONS,
+  readFileIdentity,
+  withProcessLock,
+} from '@agent-device/host-kit/file';
+import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
+import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 import { AppError } from '@agent-device/kernel/errors';
+import { isRecord } from '@agent-device/kernel/record';
 import {
   acquireStoreLock,
   createStage,
@@ -19,9 +27,6 @@ import {
   type PluginStage,
 } from './store.ts';
 
-/** A bare first-party row the core-release sync moves to `version`. */
-export type SyncTarget = { name: string; version: string };
-
 /** The bounded cause of a failed core-release sync. It never carries npm output. */
 export type SyncFailure =
   | 'offline'
@@ -29,96 +34,148 @@ export type SyncFailure =
   | 'validation failed'
   | 'install failed';
 
-/** A publication's result; `config` names the file it wrote, when that file is still in place. */
-export type SyncPublication =
-  | { kind: 'published'; config?: string }
-  | { kind: 'superseded' }
-  | { kind: 'contended' };
+/** What one core-release sync did; `config` names the config file a record may be bound to. */
+export type SyncResult =
+  | { kind: 'current'; config?: string }
+  | { kind: 'updated'; config?: string }
+  | { kind: 'failed'; failure: SyncFailure; config?: string }
+  | { kind: 'deferred'; reason: 'busy' | 'denied' | 'superseded' | 'canceled' };
+
+type SyncTarget = { name: string; version: string };
+type PluginConfig = ReturnType<typeof readPluginConfig>;
+
+const SYNC_LOCK_WAIT_MS = 2_000;
+const LAUNCH_LOCK_WAIT_MS = 180_000;
+const DENIED_CODES: readonly unknown[] = ['EACCES', 'EPERM', 'EROFS'];
+const OFFLINE_NPM_CODES: readonly unknown[] = [
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ENOTFOUND',
+  'ETIMEDOUT',
+];
 
 /**
- * One config snapshot as the core-release sync's effects use it. Staging runs without the store
- * lock; only `publish` takes it, rechecks the config and writes it once.
+ * Moves the bare first-party rows of this host's plugin home to the releases of `core` in one
+ * prepared batch. The plugin-sync lock is held from the recheck through the commit, so a cold
+ * daemon launch never composes a half-made set. Every stale package stages in one installation
+ * outside `plugins.lock`; that lock is held only to recheck the config and write it once,
+ * replacing installation pointers. Unpublished work is discarded on every other outcome.
  */
-export type SyncSession = {
-  /** The identity of the config file the snapshot was read from. */
-  config: string | undefined;
-  stale(core: string): Promise<SyncTarget[]>;
-  stage(
-    targets: readonly SyncTarget[],
-  ): Promise<{ ok: true } | { ok: false; failure: SyncFailure }>;
-  publish(lockTimeoutMs: number): Promise<SyncPublication>;
-  discard(): void;
-};
-
-/** Opens a config snapshot for the core-release sync. Explicit commands use `transactSelection`. */
-export function openSyncSession(env: NodeJS.ProcessEnv): SyncSession {
-  const { home, configPath } = resolveStoreHome(env);
-  const snapshot = readFileIdentity(configPath);
-  const config = readPluginConfig(env);
+export async function syncCoreRelease(
+  env: NodeJS.ProcessEnv,
+  core: string,
+  options: { signal?: AbortSignal; onStaging: () => void },
+): Promise<SyncResult> {
+  let snapshot: string | undefined;
   let stage: PluginStage | undefined;
-  let staged: readonly SyncTarget[] = [];
-  const session: SyncSession = {
-    config: snapshot,
-    stale: (core) => staleCoreTargets(home, config.plugins ?? {}, core),
-    async stage(targets) {
-      stage = createStage(home);
-      staged = targets;
-      const result = await stageCoreTargets(stage, targets, env).catch(
-        () => ({ ok: false, failure: 'install failed' }) as const,
-      );
-      if (!result.ok) session.discard();
-      return result;
-    },
-    async publish(lockTimeoutMs) {
-      let release: () => Promise<void>;
-      try {
-        release = await acquireStoreLock(home, lockTimeoutMs);
-      } catch (error) {
-        session.discard();
-        if (
-          error instanceof AppError &&
-          error.details?.reason === PROCESS_LOCK_REASONS.timeout.reason
-        )
-          return { kind: 'contended' };
-        throw error;
-      }
-      try {
-        // An explicit change or a hand edit since the snapshot wins; this stage is dropped.
-        if (!stage || readFileIdentity(configPath) !== snapshot) {
-          session.discard();
-          return { kind: 'superseded' };
-        }
-        const selections = { ...config.plugins };
-        for (const { name } of staged)
-          selections[name] = { ...selections[name]!, installation: stage.installation };
-        const contents = publishSelections(configPath, config, selections);
-        stage = undefined;
-        return { kind: 'published', ...publishedIdentity(configPath, contents) };
-      } finally {
-        await release().catch(() => {});
-      }
-    },
-    discard() {
-      if (stage) discardStage(stage, undefined);
-      stage = undefined;
-    },
-  };
-  return session;
-}
-
-/** The identity of the config this transaction wrote, unless another writer already replaced it. */
-function publishedIdentity(configPath: string, contents: string): { config?: string } {
+  let release: (() => Promise<void>) | undefined;
   try {
-    const config = readFileIdentity(configPath);
-    return config && fs.readFileSync(configPath, 'utf8') === contents ? { config } : {};
-  } catch {
-    return {};
+    const { home, configPath } = resolveStoreHome(env);
+    snapshot = readFileIdentity(configPath);
+    let config = readPluginConfig(env);
+    let targets = await staleTargets(home, config, core);
+    if (targets.length === 0) return current(snapshot);
+    release = await acquireSyncLock(home, SYNC_LOCK_WAIT_MS, options.signal);
+    // A sync that held the lock before may have committed: inspect what this lock now protects.
+    if (readFileIdentity(configPath) !== snapshot) {
+      snapshot = readFileIdentity(configPath);
+      config = readPluginConfig(env);
+      targets = await staleTargets(home, config, core);
+      if (targets.length === 0) return current(snapshot);
+    }
+    options.onStaging();
+    stage = createStage(home);
+    const failure = await stageTargets(stage, targets, env, options.signal);
+    if (failure) return { kind: 'failed', failure, ...bound(snapshot) };
+    const published = await publishPointers(configPath, home, config, snapshot, stage, targets);
+    if (published === 'superseded') return { kind: 'deferred', reason: 'superseded' };
+    stage = undefined;
+    return { kind: 'updated', ...bound(published) };
+  } catch (error) {
+    return resultForError(error, options.signal, snapshot);
+  } finally {
+    if (stage) discardStage(stage, undefined);
+    await release?.().catch(() => {});
   }
 }
 
-async function staleCoreTargets(
+/**
+ * Holds this home's plugin-sync lock across a cold daemon launch, through readiness, so the launch
+ * waits for an automatic sync in any process to commit or give up. A home without a config, or one
+ * this user cannot write, has nothing to coordinate.
+ */
+export async function withPluginLaunchLock<T>(
+  env: NodeJS.ProcessEnv,
+  task: () => Promise<T>,
+): Promise<T> {
+  let home: string;
+  try {
+    const configPath = resolveUserConfigPath(env);
+    if (!fs.existsSync(configPath)) return await task();
+    home = fs.realpathSync(path.dirname(configPath));
+    fs.accessSync(home, fs.constants.W_OK);
+  } catch {
+    return await task();
+  }
+  return await withProcessLock({ acquire: () => acquireSyncLock(home, LAUNCH_LOCK_WAIT_MS), task });
+}
+
+function acquireSyncLock(home: string, timeoutMs: number, signal?: AbortSignal) {
+  return acquireProcessLock({
+    lockDirPath: path.join(home, 'plugin-sync.lock'),
+    owner: { ...readCurrentOwnerIdentity(), acquiredAtMs: Date.now() },
+    description: 'plugin core-release sync',
+    timeoutMs,
+    ...(signal ? { signal } : {}),
+  });
+}
+
+const current = (config: string | undefined): SyncResult => ({ kind: 'current', ...bound(config) });
+const bound = (config: string | undefined) => (config === undefined ? {} : { config });
+
+function resultForError(error: unknown, signal: AbortSignal | undefined, snapshot?: string) {
+  if (signal?.aborted) return { kind: 'deferred', reason: 'canceled' } as const;
+  if (error instanceof AppError && error.details?.reason === PROCESS_LOCK_REASONS.timeout.reason)
+    return { kind: 'deferred', reason: 'busy' } as const;
+  for (let cause: unknown = error; cause instanceof Error; cause = cause.cause)
+    if (DENIED_CODES.includes((cause as NodeJS.ErrnoException).code))
+      return { kind: 'deferred', reason: 'denied' } as const;
+  return { kind: 'failed', failure: 'install failed', ...bound(snapshot) } as const;
+}
+
+/** Under `plugins.lock`: the config is still the snapshot, and only installation pointers change. */
+async function publishPointers(
+  configPath: string,
   home: string,
-  selections: Record<string, PluginSelection>,
+  config: PluginConfig,
+  snapshot: string | undefined,
+  stage: PluginStage,
+  targets: readonly SyncTarget[],
+): Promise<string | undefined | 'superseded'> {
+  const releaseStore = await acquireStoreLock(home, SYNC_LOCK_WAIT_MS);
+  try {
+    // An explicit change or a hand edit since the snapshot wins; this stage is dropped.
+    if (readFileIdentity(configPath) !== snapshot) return 'superseded';
+    const selections = { ...config.plugins };
+    for (const { name } of targets)
+      selections[name] = { ...selections[name]!, installation: stage.installation };
+    const contents = publishSelections(configPath, config, selections);
+    try {
+      // Record only the file this transaction wrote, never one another writer already replaced.
+      const published = readFileIdentity(configPath);
+      return published && fs.readFileSync(configPath, 'utf8') === contents ? published : undefined;
+    } catch {
+      return undefined;
+    }
+  } finally {
+    await releaseStore().catch(() => {});
+  }
+}
+
+async function staleTargets(
+  home: string,
+  config: PluginConfig,
   core: string,
 ): Promise<SyncTarget[]> {
   const { DEVICE_ROUTER_VENDOR_PACKAGES, firstPartyPluginPackages, vettedPluginVersion } =
@@ -126,7 +183,7 @@ async function staleCoreTargets(
   // The router is never a selection itself: sync moves its vendors and never expands it.
   const managed = new Set([...firstPartyPluginPackages(), ...DEVICE_ROUTER_VENDOR_PACKAGES]);
   const targets: SyncTarget[] = [];
-  for (const [name, selection] of Object.entries(selections)) {
+  for (const [name, selection] of Object.entries(config.plugins ?? {})) {
     const version = managed.has(name) ? vettedPluginVersion(name, core) : undefined;
     if (version === undefined || !followsCore(name, selection)) continue;
     if (readInstalledVersion(home, name, selection) !== version) targets.push({ name, version });
@@ -152,10 +209,12 @@ function followsCore(name: string, selection: PluginSelection): boolean {
 function readInstalledVersion(home: string, name: string, selection: PluginSelection) {
   const directory = installationDirectory(home, name, selection.installation);
   try {
-    const version: unknown = JSON.parse(
+    const manifest: unknown = JSON.parse(
       fs.readFileSync(path.join(directory, 'package.json'), 'utf8'),
-    )?.version;
-    return typeof version === 'string' ? version : undefined;
+    );
+    return isRecord(manifest) && typeof manifest.version === 'string'
+      ? manifest.version
+      : undefined;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (error instanceof SyntaxError || code === 'ENOENT' || code === 'ENOTDIR') return undefined;
@@ -163,20 +222,13 @@ function readInstalledVersion(home: string, name: string, selection: PluginSelec
   }
 }
 
-const OFFLINE_NPM_CODES = new Set([
-  'EAI_AGAIN',
-  'ECONNREFUSED',
-  'ECONNRESET',
-  'ENOTFOUND',
-  'ETIMEDOUT',
-]);
-
 /** Stages every target as an exact direct dependency in one installation, then validates each. */
-async function stageCoreTargets(
+async function stageTargets(
   stage: PluginStage,
   targets: readonly SyncTarget[],
   env: NodeJS.ProcessEnv,
-): Promise<{ ok: true } | { ok: false; failure: SyncFailure }> {
+  signal: AbortSignal | undefined,
+): Promise<SyncFailure | undefined> {
   fs.mkdirSync(stage.project, { recursive: true, mode: 0o700 });
   fs.writeFileSync(
     path.join(stage.project, 'package.json'),
@@ -186,14 +238,12 @@ async function stageCoreTargets(
     }),
   );
   try {
-    await installInProject(stage.project, env, undefined, true, true);
+    await installInProject(stage.project, env, undefined, true, { signal });
   } catch (error) {
+    if (signal?.aborted) throw error;
     const code = readInstallNpmError(error)?.code;
-    if (isMissingRelease(code)) return { ok: false, failure: 'release unavailable' };
-    return {
-      ok: false,
-      failure: code && OFFLINE_NPM_CODES.has(code) ? 'offline' : 'install failed',
-    };
+    if (isMissingRelease(code)) return 'release unavailable';
+    return OFFLINE_NPM_CODES.includes(code) ? 'offline' : 'install failed';
   }
   try {
     const installed = await describeStagedPlugins(
@@ -201,10 +251,10 @@ async function stageCoreTargets(
       targets.map(({ name }) => name),
     );
     if (installed.some(({ version }, index) => version !== targets[index]!.version))
-      return { ok: false, failure: 'validation failed' };
+      return 'validation failed';
     for (const installation of installed) installation.assertCompatibleHost();
   } catch {
-    return { ok: false, failure: 'validation failed' };
+    return 'validation failed';
   }
-  return { ok: true };
+  return undefined;
 }

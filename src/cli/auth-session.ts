@@ -7,7 +7,7 @@ import type { CliFlags } from '@agent-device/contracts/command';
 import { type EnvMap } from '@agent-device/kernel/source-value';
 import { parseCliSessionRecord, type CliSessionRecord } from './cli-session-format.ts';
 import { readDeviceAuthApproval, type DeviceAuthPollResponse } from './device-auth-approval.ts';
-import { writeStderrBestEffort } from '@agent-device/host-kit/stderr';
+import { writeStderrBestEffort } from './process-exit.ts';
 
 // The transport loads when a request is made, so a command that reads no cloud auth stays off it.
 const postCloudAuthJson: typeof import('./cloud-auth-request.ts').postCloudAuthJson = async (o) =>
@@ -576,47 +576,29 @@ async function exchangeCliSessionAccess(
       }
       return exchangeResult(received, asked, saved);
     }
-    ({ asked, saved, received } = acceptRefresh(refreshed, {
-      stateDir,
-      asked,
-      saved,
-      file,
-      io,
-      catalogCredentials,
-    }));
+    catalogCredentials?.add(refreshed.accessToken);
+    const rotation = readCredentialRotation(refreshed, asked.refreshCredential);
+    if (rotation) {
+      catalogCredentials?.add(rotation.refreshCredential);
+      ({ asked, saved } = storeRotatedCredential({
+        stateDir,
+        asked,
+        saved,
+        file,
+        rotation,
+        io,
+      }));
+    }
+    received = {
+      accessToken: refreshed.accessToken,
+      ...(hasToken(refreshed.expiresAt) ? { expiresAt: refreshed.expiresAt } : {}),
+    };
     const tokenExpired = isExpired(refreshed.expiresAt, io?.now);
     if (!tokenExpired || exchange >= MAX_CLI_SESSION_TOKEN_EXCHANGES) {
       const notLive = strict && (tokenExpired || isExpired(asked.expiresAt, io?.now));
       return notLive ? null : exchangeResult(received, asked, saved);
     }
   }
-}
-
-/** Takes the token one refresh returned, and saves the rotated credential when it carried one. */
-function acceptRefresh(
-  refreshed: Awaited<ReturnType<typeof refreshAgentToken>>,
-  state: {
-    stateDir: string;
-    asked: CliSessionRecord;
-    saved: CliSessionRecord;
-    file: { holds: CliSessionRecord | null };
-    io: CliSessionExchangeOptions['io'];
-    catalogCredentials: CliSessionExchangeOptions['catalogCredentials'];
-  },
-) {
-  const { stateDir, file, io, catalogCredentials } = state;
-  let { asked, saved } = state;
-  catalogCredentials?.add(refreshed.accessToken);
-  const rotation = readCredentialRotation(refreshed, asked.refreshCredential);
-  if (rotation) {
-    catalogCredentials?.add(rotation.refreshCredential);
-    ({ asked, saved } = storeRotatedCredential({ stateDir, asked, saved, file, rotation, io }));
-  }
-  const received: { accessToken: string; expiresAt?: string } = {
-    accessToken: refreshed.accessToken,
-    ...(hasToken(refreshed.expiresAt) ? { expiresAt: refreshed.expiresAt } : {}),
-  };
-  return { asked, saved, received };
 }
 
 /** A rotation this command could not save leaves the file behind what the cloud now accepts. */

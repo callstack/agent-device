@@ -146,7 +146,7 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
       if (commandSyncsPlugins(command))
         await (
           await import('@agent-device/plugins/plugin-sync')
-        ).prepareInstalledPlugins(host, version);
+        ).prepareInstalledPlugins(host, { core: version });
       if (parsed.flags.appUrl) registerDiagnosticSensitiveValue(parsed.flags.appUrl);
       const debugOutputEnabled = isParsedDebugRequested(command, parsed.providedFlags);
       const ctx = await resolveRunContextOrExit(parsed, {

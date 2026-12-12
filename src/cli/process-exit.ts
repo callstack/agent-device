@@ -42,6 +42,8 @@ export function writeStderr(text: string): void {
   process.stderr.write(escapeTerminalText(text));
 }
 
+export { writeStderrBestEffort } from '@agent-device/host-kit/stderr';
+
 export function writeStdoutRaw(text: string): void {
   process.stdout.write(text);
 }

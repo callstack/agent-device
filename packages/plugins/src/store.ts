@@ -362,8 +362,9 @@ export async function installInProject(
   env: NodeJS.ProcessEnv,
   artifact?: string,
   reportJson = false,
-  // The automatic core-release sync keeps npm's own log and timing files out of the user's cache.
-  automatic = false,
+  // The automatic core-release sync keeps npm's own log and timing files out of the user's cache,
+  // and stops npm when its caller is interrupted.
+  automatic?: { signal?: AbortSignal },
 ) {
   await runCmd(
     'npm',
@@ -383,7 +384,12 @@ export async function installInProject(
       ...(automatic ? ['--logs-max=0', '--timing=false'] : []),
       ...(artifact ? ['--', artifact] : []),
     ],
-    { cwd: project, env, timeoutMs: 120_000 },
+    {
+      cwd: project,
+      env,
+      timeoutMs: 120_000,
+      ...(automatic?.signal ? { signal: automatic.signal } : {}),
+    },
   );
 }
 

@@ -303,15 +303,6 @@ function defaultServerModeForRequestedTransport(
   return undefined;
 }
 
-/** Whether this request runs on a private daemon of its own, which it would start and retire. */
-export function usesOwnedReplayDaemon(
-  req: Omit<DaemonWireRequest, 'token'>,
-  host: HostEnvironment,
-) {
-  const rawBaseUrl = req.flags?.daemonBaseUrl ?? host.env.AGENT_DEVICE_DAEMON_BASE_URL;
-  return shouldUseOwnedReplayStateDir(req, resolveExplicitStateDir(req, host.env), rawBaseUrl);
-}
-
 function shouldUseOwnedReplayStateDir(
   req: Omit<DaemonWireRequest, 'token'>,
   explicitStateDir: string | undefined,

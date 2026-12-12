@@ -9,11 +9,10 @@ import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 import { getProviderPluginDeclaration } from '@agent-device/contracts/provider-plugin-catalog';
 import { markPluginsSynced, pluginHome, pluginSource } from '@agent-device/test-kit';
 import {
+  decide,
   prepareInstalledPlugins,
-  transition,
   withPluginPreparation,
-  type SyncEvent,
-  type SyncState,
+  withPluginLaunchLock,
   type SyncStamp,
 } from './plugin-sync.ts';
 import { changePlugin, createPluginSelectionGuard, storePluginCandidates } from './store.ts';
@@ -42,112 +41,23 @@ const LINE = {
 // transition: the pure table
 // ---------------------------------------------------------------------------------------------
 
-const checking: SyncState = { kind: 'checking', core: CORE };
-const checked: SyncState = { kind: 'checking', core: CORE, config: 'c1' };
-const targets = [{ name: LIMRUN, version: CORE }];
-const staging: SyncState = { kind: 'staging', core: CORE, config: 'c1', targets };
+const key = { core: CORE, config: 'c1' };
 const stamp = (record: Partial<SyncStamp>): SyncStamp =>
-  ({ core: CORE, config: 'c1', result: 'success', ...record }) as SyncStamp;
-const observed = (event: Partial<Extract<SyncEvent, { kind: 'observed' }>>): SyncEvent => ({
-  kind: 'observed',
-  supported: true,
-  config: 'c1',
-  now: 1_000,
-  ...event,
-});
-const failedRecord = (failure: string, now: number) => ({
-  kind: 'record',
-  stamp: stamp({ result: 'failed', failure, expiresAt: now + 5 * 60_000 } as Partial<SyncStamp>),
-});
-const inspect = { state: checked, effect: { kind: 'inspect' } };
+  ({ ...key, result: 'success', ...record }) as SyncStamp;
+const failedAt = (expiresAt: number) =>
+  stamp({ result: 'failed', failure: 'offline', expiresAt } as Partial<SyncStamp>);
 
-test.each<[string, SyncState, SyncEvent, unknown]>([
-  ['a source build', checking, observed({ supported: false }), { state: done('current') }],
-  ['no config', checking, observed({ config: undefined }), { state: done('current') }],
-  ['a success hit', checking, observed({ stamp: stamp({}) }), { state: done('current') }],
-  [
-    'a failure inside its cooldown',
-    checking,
-    observed({ stamp: stamp({ result: 'failed', failure: 'offline', expiresAt: 1_001 }) }),
-    { state: done('current') },
-  ],
-  [
-    'an expired failure',
-    checking,
-    observed({ stamp: stamp({ result: 'failed', failure: 'offline', expiresAt: 1_000 }) }),
-    inspect,
-  ],
-  ['another config file', checking, observed({ stamp: stamp({ config: 'c0' }) }), inspect],
-  ['a downgraded core', checking, observed({ stamp: stamp({ core: '0.22.3' }) }), inspect],
-  ['a denied read', checking, { kind: 'denied' }, { state: deferred('denied') }],
-  [
-    'nothing stale',
-    checked,
-    { kind: 'inspected', config: 'c1', targets: [] },
-    { state: done('current'), effect: { kind: 'record', stamp: stamp({}) } },
-  ],
-  [
-    'stale rows',
-    checked,
-    { kind: 'inspected', config: 'c1', targets },
-    { state: staging, effect: { kind: 'stage', targets } },
-  ],
-  [
-    'an unreadable config, recorded so the notice waits five minutes',
-    checked,
-    { kind: 'failed', failure: 'install failed', now: 7 },
-    {
-      state: { kind: 'done', outcome: { kind: 'failed', failure: 'install failed' } },
-      effect: failedRecord('install failed', 7),
-    },
-  ],
-  [
-    'partial staging',
-    staging,
-    { kind: 'failed', failure: 'release unavailable', now: 10 },
-    {
-      state: { kind: 'done', outcome: { kind: 'failed', failure: 'release unavailable' } },
-      effect: failedRecord('release unavailable', 10),
-    },
-  ],
-  [
-    'a validated stage',
-    staging,
-    { kind: 'validated' },
-    { state: staging, effect: { kind: 'publish' } },
-  ],
-  ['contention at publication', staging, { kind: 'contended' }, { state: deferred('busy') }],
-  ['a config change', staging, { kind: 'superseded' }, { state: deferred('superseded') }],
-  [
-    'a publication',
-    staging,
-    { kind: 'published', config: 'c2' },
-    { state: { kind: 'committed' }, effect: { kind: 'record', stamp: stamp({ config: 'c2' }) } },
-  ],
-  [
-    'a publication another writer already replaced',
-    staging,
-    { kind: 'published' },
-    { state: done('updated') },
-  ],
-  ['a recorded commit', { kind: 'committed' }, { kind: 'recorded' }, { state: done('updated') }],
-  [
-    'a commit whose record failed',
-    { kind: 'committed' },
-    { kind: 'denied' },
-    { state: done('updated') },
-  ],
-])('transition: %s', (_label, state, event, expected) => {
-  assert.deepEqual(transition(state, event), expected);
+test.each<[string, SyncStamp | undefined, 'hit' | 'inspect']>([
+  ['no record', undefined, 'inspect'],
+  ['a success for this core and config file', stamp({}), 'hit'],
+  ['a failure inside its cooldown', failedAt(1_001), 'hit'],
+  ['an expired failure', failedAt(1_000), 'inspect'],
+  ['a replaced config file', stamp({ config: 'c0' }), 'inspect'],
+  ['a downgraded core', stamp({ core: '0.22.3' }), 'inspect'],
+  ['an upgraded core', stamp({ core: '0.22.1' }), 'inspect'],
+])('decide: %s', (_label, record, expected) => {
+  assert.equal(decide(record, key, 1_000), expected);
 });
-
-function done(kind: 'current' | 'updated'): SyncState {
-  return { kind: 'done', outcome: { kind } };
-}
-
-function deferred(reason: 'busy' | 'denied' | 'superseded'): SyncState {
-  return { kind: 'done', outcome: { kind: 'deferred', reason } };
-}
 
 // ---------------------------------------------------------------------------------------------
 // The interpreter against a real store, with npm stood in for
@@ -198,9 +108,15 @@ function installations(home: string) {
 }
 
 /** Stands in for npm: installs each staged dependency at its exact version. */
-function npmInstalls(options: { skip?: string; npmCode?: string; during?: () => void } = {}) {
+function npmInstalls(
+  options: { skip?: string; npmCode?: string; during?: () => void; abort?: AbortController } = {},
+) {
   vi.mocked(runCmd).mockImplementation(async (_command, _argv, runOptions) => {
     options.during?.();
+    if (options.abort) {
+      options.abort.abort();
+      throw new Error('npm stopped');
+    }
     if (options.npmCode)
       throw Object.assign(new Error('npm install failed'), {
         details: {
@@ -223,9 +139,12 @@ function installs(): number {
 
 async function prepare(env: NodeJS.ProcessEnv, core = CORE) {
   const lines: string[] = [];
-  const outcome = await prepareInstalledPlugins({ env, cwd: '/' }, core, (text) =>
-    lines.push(text),
+  const result = await prepareInstalledPlugins(
+    { env },
+    { core, write: (text) => lines.push(text) },
   );
+  // The bound config identity is checked through the stamp, not here.
+  const { config: _config, ...outcome } = result as typeof result & { config?: string };
   return { lines, outcome };
 }
 
@@ -370,9 +289,9 @@ test('a home hit costs one stamp read and one config stat, once per invocation',
   const stats = vi.spyOn(fs, 'statSync');
 
   await withPluginPreparation(async () => {
-    await prepareInstalledPlugins(host, CORE, () => {});
+    await prepareInstalledPlugins(host, { core: CORE, write: () => {} });
     // Another host object of the same invocation, as a cloud attachment builds, shares it.
-    await prepareInstalledPlugins({ ...host }, CORE, () => {});
+    await prepareInstalledPlugins({ ...host }, { core: CORE, write: () => {} });
   });
 
   assert.deepEqual(
@@ -418,11 +337,17 @@ test('a writer that throws never ends the preparation', async () => {
   select(home, LIMRUN, '0.22.1');
   npmInstalls();
 
-  const outcome = await prepareInstalledPlugins({ env, cwd: '/' }, CORE, () => {
-    throw new Error('stderr closed');
-  });
+  const outcome = await prepareInstalledPlugins(
+    { env },
+    {
+      core: CORE,
+      write: () => {
+        throw new Error('stderr closed');
+      },
+    },
+  );
 
-  assert.deepEqual(outcome, { kind: 'updated' });
+  assert.equal(outcome.kind, 'updated');
 });
 
 test('a daemon holding the older selection refuses only the changed package', async () => {
@@ -478,4 +403,57 @@ test('the automatic install keeps npm log and timing files off', async () => {
   await prepare(env);
   const argv = vi.mocked(runCmd).mock.calls[0]![1];
   assert.ok(argv.includes('--logs-max=0') && argv.includes('--timing=false'));
+});
+
+test('another sync holding the plugin-sync lock leaves the committed rows in use', async () => {
+  const { home, env } = pluginHome();
+  const installation = select(home, LIMRUN, '0.22.1');
+  npmInstalls();
+  const lock = tryAcquireProcessLock({
+    lockDirPath: path.join(fs.realpathSync(home), 'plugin-sync.lock'),
+    owner: { ...readCurrentOwnerIdentity(), acquiredAtMs: Date.now() },
+  });
+  assert.equal(lock.status, 'acquired');
+  try {
+    assert.deepEqual((await prepare(env)).lines, [LINE.busy]);
+  } finally {
+    if (lock.status === 'acquired') await lock.acquisition.release();
+  }
+  assert.equal(readConfig(home).plugins[LIMRUN].installation, installation);
+  assert.equal(installs(), 0);
+});
+
+test('an interrupted install discards its stage and records nothing', async () => {
+  const { home, env } = pluginHome();
+  const installation = select(home, LIMRUN, '0.22.1');
+  const kept = installations(home);
+  const abort = new AbortController();
+  npmInstalls({ abort });
+
+  const result = await prepareInstalledPlugins(
+    { env },
+    { core: CORE, signal: abort.signal, write: () => {} },
+  );
+
+  assert.deepEqual(result, { kind: 'deferred', reason: 'canceled' });
+  assert.equal(readConfig(home).plugins[LIMRUN].installation, installation);
+  assert.deepEqual(installations(home), kept);
+  assert.equal(fs.existsSync(path.join(home, 'plugin-sync.json')), false);
+});
+
+test('a cold launch waits for a sync another process holds, then proceeds', async () => {
+  const { home, env } = pluginHome();
+  select(home, LIMRUN, '0.22.1');
+  const lock = tryAcquireProcessLock({
+    lockDirPath: path.join(fs.realpathSync(home), 'plugin-sync.lock'),
+    owner: { ...readCurrentOwnerIdentity(), acquiredAtMs: Date.now() },
+  });
+  assert.equal(lock.status, 'acquired');
+  const order: string[] = [];
+  const launch = withPluginLaunchLock(env, async () => order.push('launch'));
+  await new Promise((resolve) => setImmediate(resolve));
+  order.push('sync committed');
+  if (lock.status === 'acquired') await lock.acquisition.release();
+  await launch;
+  assert.deepEqual(order, ['sync committed', 'launch']);
 });

@@ -366,7 +366,16 @@ type FailedDaemonStartup = {
   phases?: StartupPhaseObservation;
 };
 
+/**
+ * Starts a local daemon. A cold launch holds this host's plugin-sync lock through readiness, so it
+ * waits for an automatic plugin sync in any process instead of composing a half-made plugin set.
+ */
 export async function startLocalDaemon(settings: DaemonClientSettings): Promise<EnsuredDaemon> {
+  const { withPluginLaunchLock } = await import('@agent-device/plugins/plugin-sync');
+  return await withPluginLaunchLock(settings.host.env, () => launchLocalDaemon(settings));
+}
+
+async function launchLocalDaemon(settings: DaemonClientSettings): Promise<EnsuredDaemon> {
   // Asked before the first launch: a daemon whose server mode opens no listener this client will call
   // can never be observed as ready over the endpoint it needs, so this client would retire it and
   // report an unavailable endpoint on every later call. Naming a mode that cannot answer the client's

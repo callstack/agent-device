@@ -45,7 +45,7 @@ The update never stops your command. When it can't finish, your command continue
 | `Plugin update failed (offline). Retrying on first use after five minutes.` | Check your network or npm registry. The reason can also be `release unavailable`, `validation failed` or `install failed`. The previous plugins stay selected. Run `plugins update <package>` to retry now. |
 | `Cannot access the plugin home for synchronization. Check its permissions.` | Make `AGENT_DEVICE_HOME` readable and writable by your user. |
 
-A daemon that is already running keeps the plugins it started with. A command that needs a changed plugin returns `daemon-plugin-set-stale`; finish your sessions, restart the daemon on its host, then retry the command.
+A daemon that starts while another agent-device command installs plugins waits for that install to finish, so it starts with the updated set. Interrupting a daemon you started yourself during its update stops npm and leaves the previous plugins selected. A daemon that is already running keeps the plugins it started with. A command that needs a changed plugin returns `daemon-plugin-set-stale`; finish your sessions, restart the daemon on its host, then retry the command.
 
 For a source build, pass an explicit selector such as `@nightly-0.22` or install a local `.tgz`. CLIs using the same `AGENT_DEVICE_HOME` share one selection per plugin. Use separate homes and state directories to keep different versions installed side by side.
 

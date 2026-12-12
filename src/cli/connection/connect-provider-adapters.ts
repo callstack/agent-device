@@ -13,12 +13,12 @@ import { resolveProxyConnectProfile } from './proxy-profile.ts';
 import { profileToCliFlags } from '../remote-config-flags.ts';
 import {
   admitProviderForRoute,
+  preparePluginProvider,
   isConnectProviderName,
   providerRouteForConnection,
   type ConnectProvider,
 } from './provider-policy.ts';
 import { withPluginConnection } from '@agent-device/plugins/load';
-import { ROUTING_PROVIDER_IDENTITIES } from '@agent-device/plugins/contract';
 import type { PluginConnectionCallbacks } from '@agent-device/plugins/connection';
 import { readMetroProfileFields } from './profile-fields.ts';
 import { buildConnectClientId, buildSessionClientId } from './client-id.ts';
@@ -196,13 +196,35 @@ export async function resolveConnectProviderProfile(options: {
   env: EnvMap;
 }): Promise<ResolvedConnectProfile> {
   const { cwd, env } = options;
-  if (options.flags.remoteConfig)
-    return await resolveRemoteConfigConnectProfile(
-      options.flags,
-      options.flags.remoteConfig,
+  if (options.flags.remoteConfig) {
+    const resolved = resolveRemoteConfigProfile({
+      configPath: options.flags.remoteConfig,
       cwd,
       env,
-    );
+    });
+    requireConnectionTarget(options.flags, resolved.profile.target);
+    const leaseProvider = resolved.profile.leaseProvider;
+    const flags = {
+      ...profileToCliFlags(resolved.profile),
+      ...options.flags,
+      remoteConfig: resolved.resolvedPath,
+    };
+    const route = providerRouteForConnection({ daemonBaseUrl: flags.daemonBaseUrl, env });
+    if (leaseProvider === 'cloud' && route === 'drives-connection') {
+      throw new AppError(
+        'INVALID_ARGS',
+        'Use connect cloud --platform ios or android to allocate a hosted session.',
+      );
+    }
+    await preparePluginProvider(leaseProvider, env);
+    await admitProviderForRoute(leaseProvider, route, env);
+    const provider =
+      isConnectProviderName(leaseProvider, env) &&
+      (route === 'drives-connection' || builtinConnectAdapter(leaseProvider))
+        ? leaseProvider
+        : undefined;
+    return { flags, remoteConfigPath: resolved.resolvedPath, provider };
+  }
   const context = { flags: options.flags, stateDir: options.stateDir, cwd, env };
   const provider =
     options.provider ?? (shouldUseProxyConnectShortcut(options.flags) ? 'proxy' : undefined);
@@ -219,44 +241,6 @@ export async function resolveConnectProviderProfile(options: {
         context,
       );
   return { ...profile, provider };
-}
-
-/** A connect from a saved remote config: its profile, admitted through the provider it names. */
-async function resolveRemoteConfigConnectProfile(
-  cliFlags: CliFlags,
-  remoteConfig: string,
-  cwd: string,
-  env: EnvMap,
-): Promise<ResolvedConnectProfile> {
-  const resolved = resolveRemoteConfigProfile({
-    configPath: remoteConfig,
-    cwd,
-    env,
-  });
-  requireConnectionTarget(cliFlags, resolved.profile.target);
-  const leaseProvider = resolved.profile.leaseProvider;
-  const flags = {
-    ...profileToCliFlags(resolved.profile),
-    ...cliFlags,
-    remoteConfig: resolved.resolvedPath,
-  };
-  const route = providerRouteForConnection({ daemonBaseUrl: flags.daemonBaseUrl, env });
-  if (leaseProvider === 'cloud' && route === 'drives-connection') {
-    throw new AppError(
-      'INVALID_ARGS',
-      'Use connect cloud --platform ios or android to allocate a hosted session.',
-    );
-  }
-  // A profile's plugin provider is admitted from its installed plugin: prepare it first.
-  if (leaseProvider !== undefined && !ROUTING_PROVIDER_IDENTITIES.includes(leaseProvider))
-    await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins({ env, cwd });
-  await admitProviderForRoute(leaseProvider, route, env);
-  const provider =
-    isConnectProviderName(leaseProvider, env) &&
-    (route === 'drives-connection' || builtinConnectAdapter(leaseProvider))
-      ? leaseProvider
-      : undefined;
-  return { flags, remoteConfigPath: resolved.resolvedPath, provider };
 }
 
 function resolveConfiguredDaemon(context: AdapterContext, daemonBaseUrl: string): ConnectProfile {

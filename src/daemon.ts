@@ -15,24 +15,31 @@ async function runDaemon(): Promise<void> {
   const host = captureHostEnvironment(process);
   const startupProgress = openDaemonStartupProgress(host.env, process);
   startupProgress.report('modules-loaded');
+  const start = () =>
+    startDaemonRuntime({
+      host,
+      startupProgress,
+      bindAttachment:
+        host.env.AGENT_DEVICE_HOSTED_ATTACHMENT === undefined
+          ? undefined
+          : async (stateDir) =>
+              (await import('./cli/connection/cloud-attachment.ts')).bindHostedDaemon(
+                host,
+                stateDir,
+              ),
+      composeDeps: async (input) => {
+        const deps = await (await import('./daemon-composition.ts')).createDaemonRuntimeDeps(input);
+        startupProgress.report('composition-loaded');
+        return deps;
+      },
+    });
   // A standalone daemon prepares its own host's plugins before its composition reads the store. A
   // launched or hosted-attachment child uses the committed selections its launcher prepared.
-  if (isStandaloneDaemon(host.env))
-    await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(host);
-  const runtime = await startDaemonRuntime({
-    host,
-    startupProgress,
-    bindAttachment:
-      host.env.AGENT_DEVICE_HOSTED_ATTACHMENT === undefined
-        ? undefined
-        : async (stateDir) =>
-            (await import('./cli/connection/cloud-attachment.ts')).bindHostedDaemon(host, stateDir),
-    composeDeps: async (input) => {
-      const deps = await (await import('./daemon-composition.ts')).createDaemonRuntimeDeps(input);
-      startupProgress.report('composition-loaded');
-      return deps;
-    },
-  });
+  const runtime = isStandaloneDaemon(host.env)
+    ? await (await import('./daemon-standalone.ts')).startStandaloneDaemon(host, start)
+    : await start();
+  // Interrupted while it installed plugins: nothing started, so nothing has to close.
+  if (!runtime) process.exit(0);
   let exitCode = 0;
   const closeAndExit = (code: number, cause?: unknown): void => {
     exitCode = Math.max(exitCode, code);
