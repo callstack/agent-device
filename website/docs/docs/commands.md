@@ -1533,7 +1533,7 @@ agent-device test <path-or-glob>...
 | `--retries <n>` | Test: retry each failed script up to n additional times |
 | `--record-video` | Test: record each replay attempt to recording.mp4 in its attempt artifacts |
 | `--artifacts-dir <path>` | Test: root directory for suite artifacts |
-| `--reporter <name-or-path>` | Test: add a replay suite reporter; use default, junit:&lt;path>, or a custom reporter path (repeatable) |
+| `--reporter <name-or-path>` | Test: add a replay suite reporter; use default, junit:&lt;path>, or a custom reporter path such as ./reporter.mjs or an absolute path (repeatable) |
 | `--report-junit <path>` | Test: compatibility alias for --reporter junit:&lt;path> |
 | `--shard-all <n>` | Test: run the full suite on each of n devices; combine with --device id1,id2 for explicit connected devices; AD_SHARD_INDEX is zero-based |
 | `--shard-split <n>` | Test: split runnable suite entries across n devices; AD_SHARD_INDEX is zero-based |
