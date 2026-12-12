@@ -226,6 +226,7 @@ async function resolveFreshSessionDeviceLock(
 ): Promise<FreshSessionDeviceLock | undefined> {
   if (req.command === 'open') return await resolveOpenDeviceLock(req, env);
   if (req.command === 'replay') return await resolveReplayDeviceLock(req, env);
+  if (req.command === 'prepare' && req.flags?.prepareBuildOnly === true) return undefined;
   return resolveExplicitDeviceLock(req, env);
 }
 
