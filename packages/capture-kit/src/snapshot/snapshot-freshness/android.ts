@@ -20,12 +20,13 @@ export const ANDROID_COMPARISON_BASELINE_MAX_AGE_MS = 5_000;
 export const ANDROID_FRESHNESS_RETRY_BUDGET_MS = 1_500;
 export const ANDROID_FRESHNESS_RETRY_DELAYS_MS = [250, 400, 600] as const;
 
-// The smallest tree that can count as a settled destination while naming only names the baseline
-// already carried. A narrower capture of the SAME screen legitimately drops below the count ratio
-// and keeps only known names (the interactive filter hides the text a broad baseline kept), and at
-// the 20% ratio upward it clears this floor, so steady-state captures keep paying no retries. The
-// mid-transition dumps #4105 caught (2 nodes) sit far below both bounds.
-const ANDROID_SETTLED_MINIMAL_DESTINATION_MIN_NODES = 4;
+// The fewest identified nodes (label, value, or identifier) a tree can carry and still count as a
+// settled destination while naming only names the baseline already carried. A narrower capture of
+// the SAME screen legitimately drops below the count ratio and keeps only known names (the
+// interactive filter hides the text a broad baseline kept), and at the 20% ratio upward it clears
+// this floor, so steady-state captures keep paying no retries. The mid-transition dumps #4105
+// caught (one leftover label) sit far below both bounds.
+const ANDROID_SETTLED_MINIMAL_DESTINATION_MIN_IDENTIFIED_NODES = 4;
 
 /**
  * Whether the helper proved this capture a complete read of the current hierarchy: it cleared the
@@ -134,8 +135,14 @@ function androidSharpDropReason(
   }
   const known = new Set(baselineContent);
   if (names.some((name) => !known.has(name))) return null;
-  // A tiny tree with only names from the previous screen may be mid-transition (#4105).
-  return nodes.length >= ANDROID_SETTLED_MINIMAL_DESTINATION_MIN_NODES ? null : 'sharp-drop';
+  // A tree that names too little of itself may be mid-transition (#4105). The floor counts the
+  // nodes that carry a name, not the tree's size: unnamed containers are what a transitioning
+  // hierarchy keeps while it loses its content, so counting them would let one leftover label
+  // plus three empty groups pass as a destination.
+  const identified = nodes.filter((node) => identifiesNode(node)).length;
+  return identified >= ANDROID_SETTLED_MINIMAL_DESTINATION_MIN_IDENTIFIED_NODES
+    ? null
+    : 'sharp-drop';
 }
 
 /**
@@ -146,12 +153,24 @@ function androidSharpDropReason(
 export function buildSnapshotIdentifiedContent(nodes: SnapshotState['nodes']): string[] {
   const names = new Set<string>();
   for (const node of nodes) {
-    for (const name of [node.label, node.value, node.identifier]) {
-      const trimmed = typeof name === 'string' ? name.trim() : '';
-      if (trimmed) names.add(trimmed);
+    for (const name of nodeNames(node)) {
+      if (name) names.add(name);
     }
   }
   return [...names];
+}
+
+/**
+ * The one predicate for "this node carries a name": the same trimmed label, value, or identifier
+ * that {@link buildSnapshotIdentifiedContent} collects. Both the name set and the identified-node
+ * count read it, so they can never disagree about which nodes are identified.
+ */
+function identifiesNode(node: SnapshotState['nodes'][number]): boolean {
+  return nodeNames(node).some((name) => name !== '');
+}
+
+function nodeNames(node: SnapshotState['nodes'][number]): string[] {
+  return [node.label, node.value, node.identifier].map((name) => name?.trim() ?? '');
 }
 
 export function isLikelySnapshotStuckOnPreviousRoute(

@@ -152,6 +152,29 @@ test('a sharp drop onto a settled tree of baseline-known names is trusted (scope
   assert.equal(reason, null);
 });
 
+// #4105 in its narrowest form: the capture kept the ONE name the previous screen's toolbar shared
+// with the baseline, and filled the rest of its 4 nodes with containers that name nothing. Counting
+// the tree's size would call that a minimal destination; counting identified nodes does not.
+test('a sharp drop onto one baseline-known name in unnamed containers reads as stale', () => {
+  const names = automationBaselineNames();
+  const midTransition = makeSnapshotState([
+    { index: 0, type: 'ImageButton', label: names[0]!, hittable: true },
+    { index: 1, type: 'FrameLayout' },
+    { index: 2, type: 'LinearLayout' },
+    { index: 3, type: 'ScrollView' },
+  ]);
+  const reason = androidFreshnessReason(
+    { snapshot: midTransition, rawNodeCount: 4 },
+    freshnessWindow({
+      action: 'back',
+      baselineCount: 21,
+      baselineContent: names,
+    }),
+    { interactiveOnly: true },
+  );
+  assert.equal(reason, 'sharp-drop');
+});
+
 test('a sharp drop onto anonymous hittable controls keeps the fast path', () => {
   for (const count of [3, 4]) {
     const snapshot = makeSnapshotState(
