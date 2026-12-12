@@ -97,7 +97,7 @@ export type PluginConnection = Readonly<{
   ): Promise<ProviderConnectionVerification>;
 }>;
 
-export type PluginProviderRuntime = Readonly<ProviderRuntimeFacets<object>>;
+export type PluginProviderRuntime = Readonly<ProviderRuntimeFacets>;
 
 export type PluginPlatformModule = Readonly<{
   owner: Readonly<{ kind: 'provider-runtime'; provider: string; instance: string }>;

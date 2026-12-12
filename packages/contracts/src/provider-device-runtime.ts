@@ -6,7 +6,7 @@ import type {
   LeaseLifecycleProvider,
   ProviderAppCatalogHandler,
 } from './device-provider.ts';
-import type { Interactor, RunnerContext } from './interactor-types.ts';
+import type { Interactor, InteractorAppActions, RunnerContext } from './interactor-types.ts';
 
 export type ProviderDeviceInstallResult = {
   bundleId?: string;
@@ -32,14 +32,14 @@ export type ProviderPortReverseOptions = {
 export type ProviderExpiredLeaseRecovery = (lease: DeviceLease) => Promise<void>;
 
 /** Required by plugin registration. Only the daemon needs the full interactor interface. */
-export type ProviderRuntimeFacets<TInteractor extends object> = {
+export type ProviderRuntimeFacets<T extends InteractorAppActions = InteractorAppActions> = {
   provider: string;
   /** Non-secret identity of the effective account and API origin that can recover this runtime's rentals. */
   readonly rentalRecoveryPrincipal?: string;
   leaseLifecycle: LeaseLifecycleProvider;
   deviceInventoryProvider: DeviceInventoryProvider;
   ownsDevice(device: DeviceInfo): boolean;
-  getInteractor(device: DeviceInfo, runnerContext?: RunnerContext): TInteractor | undefined;
+  getInteractor(device: DeviceInfo, runnerContext?: RunnerContext): T | undefined;
   shutdown(): Promise<void>;
 };
 

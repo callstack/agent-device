@@ -121,9 +121,14 @@ const runtime: PluginRuntimeSetup['runtime'] = {
   async shutdown() {},
   leaseLifecycle: {},
   ownsDevice: () => false,
-  getInteractor: (_device, context) => ({ signal: context?.signal }),
+  getInteractor(_device, context) {
+    context?.signal satisfies AbortSignal | undefined;
+    return undefined;
+  },
   deviceInventoryProvider: async () => [],
 };
+// @ts-expect-error An active interactor must implement the shared app actions.
+(() => ({})) satisfies typeof runtime.getInteractor;
 runtime satisfies Required<Pick<typeof runtime, 'leaseLifecycle' | 'ownsDevice' | 'getInteractor' | 'deviceInventoryProvider'>>;
 void [plugins, createAgentDeviceClient, ensureDaemon, stopDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError, defaultHintForCode, parseSelectorChain, listSelectorChainMatches];
 type PublicTypes = [AgentDeviceClient, AttachmentInput, HostedAttachmentSupport, CaptureScreenshotResult, CaptureSnapshotResult, DaemonStopReport, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand];
