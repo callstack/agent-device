@@ -147,13 +147,9 @@ function appleKeyboardFact(device: DeviceInfo): RuntimeOperationFact {
   return appleMobileInputEligible(device) ? available : keyboardCellUnavailable;
 }
 /**
- * `status` is the one leg the runner can only serve on iOS and iPadOS: it answers from the key
- * elements `observedKeyboardKeys(in:)` reads, and that read is `#if os(iOS)` code which queries
- * `app.keyboards` and answers nothing elsewhere. On visionOS the same guard makes the visibility read
- * answer `nil`, so a caller would get "keyboard hidden" for a keyboard that may be up. visionOS hears
- * the same refusal as the leaves with no keyboard at all.
+ * The runner reads software keyboard state and sends hardware keypresses on iOS and iPadOS.
  */
-function appleKeyboardStatusFact(device: DeviceInfo): RuntimeOperationFact {
+function appleHandheldKeyboardFact(device: DeviceInfo): RuntimeOperationFact {
   if (!appleMobileInputEligible(device)) return keyboardCellUnavailable;
   return isHandheldAppleDevice(device) ? available : keyboardCellUnavailable;
 }
@@ -252,7 +248,7 @@ function appleVolumeButtonFact(device: DeviceInfo): RuntimeOperationFact {
 
 /**
  * The navigation cells: back, home, app-switcher, action-button, shake, lock-screen, orientation,
- * tv-remote, and keyboard status/dismiss/enter.
+ * tv-remote, and keyboard status/dismiss/enter/press.
  */
 export function appleNavigationFacts(device: DeviceInfo) {
   return Object.freeze({
@@ -285,9 +281,10 @@ export function appleNavigationFacts(device: DeviceInfo) {
     }),
     ...keyboardRuntimeOperationFacts({
       unsupported: keyboardCellUnavailable,
-      status: appleKeyboardStatusFact(device),
+      status: appleHandheldKeyboardFact(device),
       dismiss: appleKeyboardFact(device),
       enter: appleKeyboardFact(device),
+      press: appleHandheldKeyboardFact(device),
     }),
   });
 }

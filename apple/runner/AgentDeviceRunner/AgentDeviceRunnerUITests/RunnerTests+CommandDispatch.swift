@@ -386,6 +386,9 @@ extension RunnerTests {
     alertDeadline: Date?,
     routeToSpringboard: Bool
   ) throws -> Response {
+    if command.command == .keyboardPress && command.appBundleId?.trimmedNonEmpty == nil {
+      return keyboardPressAppUnavailable
+    }
     let preparation = prepareActiveCommandContext(
       command: command,
       routeToSpringboard: routeToSpringboard

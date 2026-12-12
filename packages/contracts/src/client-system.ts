@@ -120,9 +120,11 @@ export type LockScreenCommandOptions = DeviceCommandBaseOptions & {
 
 export type TelephonyCommandOptions = DeviceCommandBaseOptions & TelephonyEventInput;
 
-export type KeyboardCommandOptions = DeviceCommandBaseOptions & {
-  action?: 'status' | 'dismiss' | 'enter' | 'return';
-};
+export type KeyboardCommandOptions = DeviceCommandBaseOptions &
+  (
+    | { action?: 'status' | 'dismiss' | 'enter' | 'return'; key?: never; modifiers?: never }
+    | { action: 'press'; key: string; modifiers?: string }
+  );
 
 export type ClipboardCommandOptions =
   | (DeviceCommandBaseOptions & {

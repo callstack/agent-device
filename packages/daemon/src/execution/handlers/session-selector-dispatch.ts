@@ -3,6 +3,7 @@ import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DaemonPlatformServices } from '../../core/platform-services.ts';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
+import type { ReasonTable } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import { createPlatformRequestScope } from '../../core/platform-request-scope.ts';
@@ -106,6 +107,11 @@ async function runSessionOrSelectorDispatch(params: {
   return { ok: true, data: result ?? {} };
 }
 
+const KEYBOARD_SESSION_REASONS = {
+  // The session does not identify an app to receive the key.
+  pressRequiresApp: { reason: 'keyboard_press_app_session_required' },
+} as const satisfies ReasonTable<'keyboard'>;
+
 /**
  * A dismiss/enter/return sent with no session and no explicit iOS selector would target whatever
  * app happens to be foreground on a later-resolved device, silently. Refuse it up front rather
@@ -116,6 +122,13 @@ function requireForegroundIosKeyboardSession(
   keyboardAction: string | undefined,
   flags: DaemonRequest['flags'],
 ): DaemonResponse | undefined {
+  if (keyboardAction === 'press' && !session?.appBundleId?.trim()) {
+    return errorResponse(
+      'SESSION_NOT_FOUND',
+      'keyboard press requires an app session. Run open <app> first.',
+      { reason: KEYBOARD_SESSION_REASONS.pressRequiresApp.reason, dispatched: 'no' },
+    );
+  }
   const needsForegroundIosApp =
     keyboardAction === 'dismiss' || keyboardAction === 'enter' || keyboardAction === 'return';
   if (session || !needsForegroundIosApp || flags?.platform !== 'ios') return undefined;
@@ -219,7 +232,8 @@ export async function handleKeyboardCommand(
   return await runBoundSessionRoute({
     ...params,
     command: PUBLIC_COMMANDS.keyboard,
-    resolveRuntime: (runtimeParams) => resolveBoundKeyboardRuntime(runtimeParams),
+    resolveRuntime: (runtimeParams) =>
+      resolveBoundKeyboardRuntime({ ...runtimeParams, modifiers: params.req.flags?.modifiers }),
   });
 }
 export async function handleAppEventCommand(

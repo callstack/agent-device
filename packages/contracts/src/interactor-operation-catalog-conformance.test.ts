@@ -32,6 +32,10 @@ const EXPECTATIONS: {
   keyboardStatus: { method: 'keyboardStatus', input: {} },
   keyboardDismiss: { method: 'keyboardDismiss', input: {} },
   keyboardEnter: { method: 'keyboardEnter', input: {} },
+  keyboardPress: {
+    method: 'keyboardPress',
+    input: { key: 'f', modifiers: ['command'] },
+  },
   readClipboard: { method: 'readClipboard', input: {} },
   writeClipboard: { method: 'writeClipboard', input: { text: '' } },
   appSwitcher: { method: 'appSwitcher', input: {} },

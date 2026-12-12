@@ -1,5 +1,59 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 
+export const KEYBOARD_PRESS_MODIFIERS = ['command', 'shift', 'control', 'option'] as const;
+export type KeyboardPressModifier = (typeof KEYBOARD_PRESS_MODIFIERS)[number];
+
+export const KEYBOARD_PRESS_NAMED_KEYS = [
+  'escape',
+  'tab',
+  'return',
+  'space',
+  'delete',
+  'forward-delete',
+  'left',
+  'right',
+  'up',
+  'down',
+  'home',
+  'end',
+  'page-up',
+  'page-down',
+] as const;
+
+export type KeyboardPress = Readonly<{ key: string; modifiers: readonly KeyboardPressModifier[] }>;
+
+export function readKeyboardPress(key: unknown, modifiers: unknown): KeyboardPress {
+  const rawKey = typeof key === 'string' ? key : '';
+  const normalizedKey = rawKey === ' ' ? 'space' : rawKey.trim().toLowerCase();
+  const literal = rawKey.length === 1 && /^[!-~]$/.test(rawKey);
+  if (!literal && !KEYBOARD_PRESS_NAMED_KEYS.some((name) => name === normalizedKey)) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `keyboard press requires one printable ASCII key or a named key: ${KEYBOARD_PRESS_NAMED_KEYS.join(', ')}.`,
+    );
+  }
+  if (modifiers !== undefined && typeof modifiers !== 'string') {
+    throw new AppError(
+      'INVALID_ARGS',
+      'keyboard press modifiers must be a comma-separated string.',
+    );
+  }
+  const values: KeyboardPressModifier[] = [];
+  if (modifiers !== undefined) {
+    for (const value of modifiers.split(',')) {
+      const modifier = KEYBOARD_PRESS_MODIFIERS.find((name) => name === value.trim().toLowerCase());
+      if (!modifier || values.includes(modifier)) {
+        throw new AppError(
+          'INVALID_ARGS',
+          `keyboard press modifiers must be distinct: ${KEYBOARD_PRESS_MODIFIERS.join(', ')}.`,
+        );
+      }
+      values.push(modifier);
+    }
+  }
+  return { key: literal ? rawKey : normalizedKey, modifiers: values };
+}
+
 export function readOptionalInteger(
   record: Record<string, unknown>,
   key: string,

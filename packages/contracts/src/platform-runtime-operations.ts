@@ -141,6 +141,7 @@ export const tvRemoteRuntimeUse = defineUse({ required: ['tvRemote'] });
 export const keyboardStatusUse = defineUse({ required: ['keyboardStatus'] });
 export const keyboardDismissUse = defineUse({ required: ['keyboardDismiss'] });
 export const keyboardEnterUse = defineUse({ required: ['keyboardEnter'] });
+export const keyboardPressUse = defineUse({ required: ['keyboardPress'] });
 export const appSwitcherRuntimeUse = defineUse({ required: ['appSwitcher'] });
 export const actionButtonRuntimeUse = defineUse({ required: ['actionButton'] });
 export const shakeRuntimeUse = defineUse({ required: ['shake'] });
@@ -948,6 +949,7 @@ export const keyboardRuntimePlanUses = Object.freeze([
   keyboardStatusUse,
   keyboardDismissUse,
   keyboardEnterUse,
+  keyboardPressUse,
 ] as const);
 
 export type PlatformRuntimeHost = AppLogRuntimeHost &

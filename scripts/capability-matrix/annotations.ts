@@ -172,8 +172,9 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
         id: 'keyboard',
         label: 'Keyboard dismiss, enter, and status',
         commands: ['keyboard'],
+        advertises: ['keyboardDismiss', 'keyboardEnter', 'keyboardStatus'],
         link: docs('commands', 'keyboard'),
-        note: 'For a visible keyboard, the Apple runner uses a recognized accessibility identifier to report the Return action as `returnKey` and the key\'s localized wording as `returnKeyLabel`. For example, the identifier `Search` gives `returnKey: "search"` even when the label is `"szukaj"`. If the runner cannot identify the action, it reports `unknown`. Only Android can report `none`.',
+        note: 'Use `keyboard press` for hardware shortcuts in a foreground iPhone or iPad app on the native Apple runner. For a visible keyboard, the Apple runner uses a recognized accessibility identifier to report the Return action as `returnKey` and the key\'s localized wording as `returnKeyLabel`. For example, the identifier `Search` gives `returnKey: "search"` even when the label is `"szukaj"`. If the runner cannot identify the action, it reports `unknown`. Only Android can report `none`.',
         cells: {
           'harmonyos-emulator': {
             text: 'Dismiss and enter; status unsupported',

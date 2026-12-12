@@ -4,6 +4,28 @@ import AgentDeviceSnapshotPresentation
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
 extension RunnerTests {
 #if os(iOS)
+  func testKeyboardPressMapsOneKeyAndCombinesModifiers() throws {
+    let shortcut = try XCTUnwrap(
+      RunnerKeyboardPress(key: "z", modifiers: ["command", "shift"]).xctestInput
+    )
+    XCTAssertEqual(shortcut.key, "z")
+    XCTAssertEqual(shortcut.modifiers, [.command, .shift])
+    XCTAssertEqual(
+      RunnerKeyboardPress(key: "escape", modifiers: []).xctestInput?.key,
+      XCUIKeyboardKey.escape.rawValue
+    )
+    XCTAssertEqual(
+      RunnerKeyboardPress(key: "tab", modifiers: []).xctestInput?.key,
+      XCUIKeyboardKey.tab.rawValue
+    )
+  }
+
+  func testKeyboardPressRejectsInvalidRunnerInput() {
+    XCTAssertNil(RunnerKeyboardPress(key: "abc", modifiers: []).xctestInput)
+    XCTAssertNil(RunnerKeyboardPress(key: "f", modifiers: ["command", "command"]).xctestInput)
+    XCTAssertNil(RunnerKeyboardPress(key: "f", modifiers: ["invalid"]).xctestInput)
+  }
+
   /// Keyboard reads stay application-wide on a lit-panel request, so a failed lit-window walk
   /// cannot turn `keyboard dismiss` into a refusal.
   @MainActor

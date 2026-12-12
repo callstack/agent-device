@@ -413,6 +413,8 @@ test('keyboard command usage is documented', async () => {
   const help = await usageForCommand('keyboard');
   if (help === null) throw new Error('Expected command help text');
   assert.match(help, /keyboard \[status\|get\|dismiss\|enter\|return\]/);
+  assert.match(help, /keyboard press <key>/);
+  assert.match(help, /--modifiers <command,shift,control,option>/);
 });
 
 test('orientation command usage is documented', async () => {

@@ -239,6 +239,9 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
+| `keyboard_press_unverified` | XCTest could not confirm whether a hardware key reached the app. |
+| `keyboard_press_app_unavailable` | The app did not own the foreground when the runner was ready to send the key. |
+| `keyboard_press_app_session_required` | The session does not identify an app to receive the key. |
 | `keyboard_dismiss_unavailable` | The keyboard stayed up: the Apple runner leaves a visible keyboard alone and presses nothing, or the Android IME stayed visible after Escape key events, which may have reached the app. `details.dispatched` says which. |
 
 ### `lock-screen`
@@ -662,6 +665,8 @@ These reasons can come from more than one command.
 | `back_swipe_unverified` | The back swipe ran, but the screen was already changing or could not be sampled afterwards. |
 | `back_swipe_not_dispatched` | The back swipe was refused before it reached the device. |
 | `keyboard_return_unavailable` | A Return on the focused input could not be confirmed; a tap on the field may have landed. |
+| `keyboard_press_unverified` | XCTest could not confirm whether a hardware key reached the app. |
+| `keyboard_press_app_unavailable` | The app did not own the foreground when the runner was ready to send the key. |
 | `hardware_control_unavailable` | The target has no such hardware control, such as an Action Button, so nothing was pressed. |
 | `in_app_back_control_unavailable` | On macOS, the app's accessibility tree exposes no in-app back control. |
 | `native_audit_blocked_by_alert` | Apple's audit failed while a system alert covered the app; answer the alert, then retry. |

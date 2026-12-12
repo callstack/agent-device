@@ -76,6 +76,7 @@ const EXPECTED_CELLS = {
   hoverRef: 'mode',
   keyboardDismiss: 'mode',
   keyboardEnter: 'mode',
+  keyboardPress: 'mode',
   keyboardStatus: 'mode',
   listApps: 'mode',
   lockScreen: 'mode',

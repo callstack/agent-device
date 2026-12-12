@@ -424,6 +424,9 @@ export function appendGenericActionScriptArgs(parts: string[], action: SessionAc
       ),
     );
   }
+  if (action.command === 'keyboard' && action.flags.modifiers !== undefined) {
+    parts.push('--modifiers', formatScriptArg(action.flags.modifiers));
+  }
   if (action.command === 'fold' && action.flags.keyframes !== undefined) {
     parts.push('--keyframes', formatScriptArg(action.flags.keyframes));
   }
@@ -496,6 +499,11 @@ export function parseReplaySeriesFlags(
       continue;
     }
     const nextArg = args[index + 1];
+    if (command === 'keyboard' && token === '--modifiers' && nextArg !== undefined) {
+      flags.modifiers = nextArg;
+      index += 1;
+      continue;
+    }
     if (command === 'fold' && token === '--keyframes' && nextArg !== undefined) {
       flags.keyframes = nextArg;
       index += 1;

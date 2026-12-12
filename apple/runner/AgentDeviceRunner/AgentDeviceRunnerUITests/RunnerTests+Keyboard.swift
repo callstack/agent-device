@@ -1,6 +1,41 @@
 import XCTest
 import AgentDeviceSnapshotPresentation
 
+struct RunnerKeyboardPress: Codable {
+  let key: String
+  let modifiers: [String]
+
+#if os(iOS)
+  private static let namedKeys: [String: XCUIKeyboardKey] = [
+    "escape": .escape, "tab": .tab, "return": .return, "space": .space,
+    "delete": .delete, "forward-delete": .forwardDelete,
+    "left": .leftArrow, "right": .rightArrow, "up": .upArrow, "down": .downArrow,
+    "home": .home, "end": .end, "page-up": .pageUp, "page-down": .pageDown,
+  ]
+  private static let modifierFlags: [String: XCUIElement.KeyModifierFlags] = [
+    "command": .command, "shift": .shift, "control": .control, "option": .option,
+  ]
+
+  var xctestInput: (key: String, modifiers: XCUIElement.KeyModifierFlags)? {
+    let resolvedKey: String
+    if let namedKey = Self.namedKeys[key] {
+      resolvedKey = namedKey.rawValue
+    } else if key.utf8.count == 1, let byte = key.utf8.first, (33...126).contains(byte) {
+      resolvedKey = key
+    } else {
+      return nil
+    }
+    var flags: XCUIElement.KeyModifierFlags = []
+    for modifier in modifiers {
+      guard let flag = Self.modifierFlags[modifier], flags.insert(flag).inserted else {
+        return nil
+      }
+    }
+    return (resolvedKey, flags)
+  }
+#endif
+}
+
 /// Keyboard coverage read from the capture's complete pre-projection root snapshot on iOS XCTest.
 /// Visible frames include the input assistant and share the nodes' normalized coordinate space.
 /// A complete scan with no keyboard establishes absence; projected or partial trees never do.
@@ -230,6 +265,52 @@ extension RunnerTests {
     case .send: return "keyboard enter would send this message (Return is Send); run it only to send."
     default: return nil
     }
+  }
+
+  var keyboardPressAppUnavailable: Response {
+    Response(ok: false, error: ErrorPayload(
+      code: RunnerWireErrorCode.keyboardPressAppUnavailable,
+      message: "The bound app is not in the foreground",
+      hint: "Bring the session app to the foreground and try again."
+    ))
+  }
+
+  @MainActor
+  func executeKeyboardPress(
+    command: Command,
+    app: XCUIApplication,
+    appBundleId: String?
+  ) -> Response {
+#if os(iOS)
+    guard let input = command.keyboardPress?.xctestInput else {
+      return Response(ok: false, error: ErrorPayload(
+        code: RunnerWireErrorCode.invalidArgs,
+        message: "keyboardPress requires a supported key and distinct supported modifiers"
+      ))
+    }
+    guard let requestedApp = command.appBundleId?.trimmedNonEmpty,
+      requestedApp == appBundleId, app.state == .runningForeground
+    else {
+      return keyboardPressAppUnavailable
+    }
+    let (issues, exception) = holdingRecordedIssues {
+      app.typeKey(input.key, modifierFlags: input.modifiers)
+    }
+    if let exception { NSLog("AGENT_DEVICE_RUNNER_KEYBOARD_PRESS_EXCEPTION=%@", exception) }
+    for issue in issues {
+      NSLog("AGENT_DEVICE_RUNNER_KEYBOARD_PRESS_ISSUE=%@", issue.compactDescription)
+    }
+    guard issues.isEmpty, exception == nil else {
+      return Response(ok: false, error: ErrorPayload(
+        code: RunnerWireErrorCode.keyboardPressUnverified,
+        message: "Could not confirm the key reached the app",
+        hint: "Check the app before retrying."
+      ))
+    }
+    return Response(ok: true, data: DataPayload(message: "keyboardPress"))
+#else
+    return unsupportedResponse(message: "Hardware key presses require iOS or iPadOS", hint: nil)
+#endif
   }
 
   var keyboardReturnRefusal: ErrorPayload {

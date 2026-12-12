@@ -275,6 +275,7 @@ function providerScenarioRuntimeFacts(
         unsupported: fakeProviderUnavailable,
         dismiss: fakeProviderAvailable,
         enter: fakeProviderAvailable,
+        press: isHandheldAppleDevice(device) ? fakeProviderAvailable : fakeProviderUnavailable,
       }),
       ...touchRuntimeOperationFacts({
         unsupported: fakeProviderUnavailable,

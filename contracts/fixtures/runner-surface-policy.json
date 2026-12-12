@@ -28,6 +28,7 @@
   "unlockScreen": "none",
   "keyboardDismiss": "app-windows",
   "keyboardReturn": "none",
+  "keyboardPress": "none",
   "keyboardStatus": "app-windows",
   "alert": "resolved-modal",
   "sequence": "app-windows",

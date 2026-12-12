@@ -54,6 +54,7 @@ export const RUNTIME_OPERATION_EFFECTS: Readonly<
   hoverRef: 'mutates',
   keyboardDismiss: 'mutates',
   keyboardEnter: 'mutates',
+  keyboardPress: 'mutates',
   keyboardStatus: 'repeatable',
   listApps: 'repeatable',
   lockScreen: 'mutates',

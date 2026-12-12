@@ -30,12 +30,14 @@ test('builds the exact keyboard operation fact catalog for an owner that names e
     reason: 'unsupported-platform-leaf',
   } as const;
   const enter = { available: true } as const;
+  const press = { available: true } as const;
   expect(
-    keyboardRuntimeOperationFacts({ unsupported: familyDenial, status, dismiss, enter }),
+    keyboardRuntimeOperationFacts({ unsupported: familyDenial, status, dismiss, enter, press }),
   ).toEqual({
     keyboardStatus: status,
     keyboardDismiss: dismiss,
     keyboardEnter: enter,
+    keyboardPress: press,
   });
 });
 
@@ -50,6 +52,7 @@ test('an operation the owner never names reports the denial the owner stated for
     keyboardStatus: denial,
     keyboardDismiss: available,
     keyboardEnter: denial,
+    keyboardPress: denial,
   });
 });
 
@@ -65,6 +68,7 @@ test('an owner serving no keyboard operation names the family denial once and st
     keyboardStatus: denial,
     keyboardDismiss: denial,
     keyboardEnter: denial,
+    keyboardPress: denial,
   });
   expect(Object.isFrozen(facts)).toBe(true);
 });
