@@ -782,6 +782,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
+| `daemon-in-process` | The state directory belongs to an SDK host that never publishes a daemon. |
 | `daemon-not-running` | An attaching client found no daemon to connect to. |
 | `daemon-incompatible` | The running daemon does not match the client; `details.daemon` and `details.client` hold both identities. |
 | `daemon-drain-timeout` | A daemon accepted the request to leave but was still running 60 s later and could not be retired. |
