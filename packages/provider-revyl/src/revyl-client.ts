@@ -131,6 +131,8 @@ type RevylRequest = Readonly<{
   workerAction?: boolean;
   /** Defaults to `general`, which never reads a 404 or 410 as a gone session. */
   route?: RevylRoute;
+  /** Who a transport failure names: Revyl, or DeviceRouter for its routes. Defaults to Revyl. */
+  service?: 'Revyl' | 'DeviceRouter';
   signal?: AbortSignal;
 }>;
 
@@ -368,6 +370,7 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
           attached.router.uploadUrlEndpoint,
           { file_size: fileSize, content_type: contentType },
           routerContext(signal),
+          'upload-url',
         );
       }
       return json<RevylSessionArtifactUpload>({
@@ -391,6 +394,7 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
           attached.router.installEndpoint,
           body,
           routerContext(signal),
+          'install',
         );
       }
       return json<RevylInstallAccepted>({
@@ -465,7 +469,7 @@ async function sendOnce(
     if (timeout.aborted) return requestTimedOut(request, error);
     return new AppError(
       'COMMAND_FAILED',
-      `Revyl did not answer ${request.method} ${request.path}.`,
+      `${request.service ?? 'Revyl'} did not answer ${request.method} ${request.path}.`,
       { reason: REVYL_HTTP_REASONS.unreachable.reason, path: request.path },
       error,
     );
@@ -527,7 +531,7 @@ function decodeEscapeRun(run: string): string {
 function requestCanceled(request: RevylRequest, cause: unknown): AppError {
   return new AppError(
     'COMMAND_FAILED',
-    `Revyl request ${request.method} ${request.path} was canceled.`,
+    `${request.service ?? 'Revyl'} request ${request.method} ${request.path} was canceled.`,
     { reason: REQUEST_CANCELED_REASONS.canceled.reason, path: request.path },
     cause,
   );
@@ -536,13 +540,13 @@ function requestCanceled(request: RevylRequest, cause: unknown): AppError {
 function requestTimedOut(request: RevylRequest, cause: unknown): AppError {
   return new AppError(
     'COMMAND_FAILED',
-    `Revyl request ${request.method} ${request.path} got no response within ${
+    `${request.service ?? 'Revyl'} request ${request.method} ${request.path} got no response within ${
       request.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
     } ms.`,
     {
       reason: REVYL_HTTP_REASONS.requestTimeout.reason,
       path: request.path,
-      hint: 'Revyl may have carried out the request. Check the session before retrying it.',
+      hint: `${request.service ?? 'Revyl'} may have carried out the request. Check the session before retrying it.`,
     },
     cause,
   );
@@ -609,6 +613,7 @@ async function routerRequest<T>(
   endpointUrl: string,
   body: unknown,
   context: RouterContext,
+  operation: RouterOperation,
 ): Promise<T> {
   const endpoint = new URL(endpointUrl);
   const request: RevylRequest = {
@@ -616,6 +621,7 @@ async function routerRequest<T>(
     path: endpoint.pathname,
     body,
     route: 'session',
+    service: 'DeviceRouter',
     ...(context.signal === undefined ? {} : { signal: context.signal }),
   };
   const headers = {
@@ -625,14 +631,21 @@ async function routerRequest<T>(
   };
   const response = await sendOnce(endpoint.origin, context.fetchImpl, headers, request);
   if (response instanceof Error) throw response;
-  const refusal = routerRefusal(request, response);
+  const refusal = routerRefusal(request, response, operation);
   if (refusal !== undefined) throw refusal;
   assertSuccess(request, response, true, context.errorText);
   return parseJson<T>(request, response);
 }
 
-/** The Router's own refusals on its Revyl routes, read from the `error` code, never from text. */
-function routerRefusal(request: RevylRequest, response: RevylResponse): AppError | undefined {
+/** Which Router route a request asks: only an install may have landed when Revyl was unreachable. */
+type RouterOperation = 'upload-url' | 'install';
+
+/** DeviceRouter's own refusals on its Revyl routes, read from the `error` code, never from text. */
+function routerRefusal(
+  request: RevylRequest,
+  response: RevylResponse,
+  operation: RouterOperation,
+): AppError | undefined {
   const error = parseJsonObject(response)?.error;
   const details = { path: request.path, providerStatus: response.status };
   if (response.status === 401 && error === 'upload_token_revoked') {
@@ -645,19 +658,26 @@ function routerRefusal(request: RevylRequest, response: RevylResponse): AppError
   // `upload_token_expired`, `upload_token_invalid` and `unauthorized`: a reattach issues a new token.
   if (response.status === 401) return attachedTokenRejected(request);
   if (response.status === 403 && error === 'edge_required') {
-    return new AppError('COMMAND_FAILED', `The Router refused ${request.method} ${request.path}.`, {
-      ...details,
-      reason: REVYL_HTTP_REASONS.requestFailed.reason,
-    });
+    return new AppError(
+      'COMMAND_FAILED',
+      `DeviceRouter refused ${request.method} ${request.path}.`,
+      {
+        ...details,
+        reason: REVYL_HTTP_REASONS.requestFailed.reason,
+      },
+    );
   }
   if (response.status === 503 && error === 'vendor_unavailable') {
     return new AppError(
       'COMMAND_FAILED',
-      `The Router could not reach Revyl for ${request.method} ${request.path}.`,
+      `DeviceRouter could not reach Revyl for ${request.method} ${request.path}.`,
       {
         ...details,
         reason: REVYL_HTTP_REASONS.unreachable.reason,
-        hint: 'The session keeps running. Check whether the app installed before you retry the install.',
+        hint:
+          operation === 'install'
+            ? 'The session keeps running. Check whether the app installed before you retry the install.'
+            : 'The session keeps running. Retry the install later.',
       },
     );
   }

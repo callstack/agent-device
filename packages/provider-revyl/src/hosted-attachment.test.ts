@@ -726,6 +726,13 @@ test.each(
       (failure: unknown) => {
         assert.equal(details(failure).reason, reason);
         assert.doesNotMatch(shown(failure), /rut_|rdt_/);
+        if (error === 'vendor_unavailable') {
+          // Only an install request may have landed; an upload URL request installs nothing.
+          const hint = String((failure as AppError).details?.hint);
+          if (route === ROUTER_INSTALL) assert.match(hint, /app installed/);
+          else assert.doesNotMatch(hint, /app installed/);
+          assert.match((failure as AppError).message, /^DeviceRouter /);
+        }
         return true;
       },
     );
@@ -776,4 +783,30 @@ test('an install endpoint sends the install body with only the upload token to t
   const revylCalls = revylBackend.seen.filter(({ url }) => URL.parse(url)?.origin === REVYL);
   assert.doesNotMatch(JSON.stringify(revylCalls), /rut_/);
   for (const call of revylCalls) assert.equal(call.authorization, `Bearer ${TOKEN}`, call.url);
+});
+
+test('a Router route that never answers names DeviceRouter, not Revyl', async () => {
+  const revylBackend = await fakeRevyl();
+  const runtime = await directRuntime({ data: ROUTER_DATA });
+  const device = await liveDevice(runtime);
+  const session = runtime.getDeploymentSession(device);
+  assert.ok(session);
+  const answered = vi.mocked(globalThis.fetch).getMockImplementation();
+  assert.ok(answered);
+  vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+    if (new URL(String(input)).origin === ROUTER) throw new TypeError('fetch failed');
+    return await answered(input, init);
+  });
+  const apk = path.join(mkdtempForTestSync('revyl-direct-apk-'), 'app.apk');
+  fs.writeFileSync(apk, 'apk-bytes');
+
+  await assert.rejects(
+    async () => await deployRevylApp(session, apk, {}, new AbortController().signal),
+    (failure: unknown) => {
+      assert.equal(details(failure).reason, 'provider-unreachable');
+      assert.match((failure as AppError).message, /^DeviceRouter did not answer POST /);
+      return true;
+    },
+  );
+  assert.deepEqual(revylBackend.calls(), [`GET ${REVYL}${PROXY}/health`]);
 });
