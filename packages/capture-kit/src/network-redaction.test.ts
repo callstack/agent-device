@@ -426,6 +426,26 @@ test(
   ADVERSARIAL_BUDGET_MS,
 );
 
+test(
+  'redaction cost stays linear on runs of bearer schemes and secret keys at the largest cap',
+  () => {
+    const runs = [
+      'Bearer ',
+      'Bearer',
+      "Bearer '",
+      'Bearer a:',
+      'Bearer\t',
+      ' ',
+      "'token':",
+      'token={',
+    ].map((part) => `Bearer ${part.repeat(LARGEST_PAYLOAD_CHARS / part.length)}"`);
+    for (let index = 0; index < HOSTILE_ENTRIES; index += 1) {
+      for (const run of runs) redactNetworkLogText(run, true);
+    }
+  },
+  ADVERSARIAL_BUDGET_MS,
+);
+
 test.each([
   ['in a body', 'refresh with adc_refresh_A1b2C3 now', 'refresh with [REDACTED] now'],
   ['in a URL path', 'GET /v1/adc_live_A1b2C3/items', 'GET /v1/[REDACTED]/items'],
@@ -569,12 +589,84 @@ test.each([
   [
     'after a URL query that names the scheme',
     'GET https://api.example.test/x?auth=Bearer S3CRET ok',
-    'GET https://api.example.test/x?REDACTED [REDACTED] ok',
+    'GET https://api.example.test/x?REDACTED ok',
   ],
   ['in an error', 'refused "Bearer abc/def+ghi="', 'refused "Bearer [REDACTED]"'],
 ])('a standalone bearer token is hidden to its last character %s', (_name, text, expected) => {
   expect(redactNetworkLogText(text)).toBe(expected);
 });
+
+/** Text where two credential shapes overlap, so a rule that rewrote the text would hide one from the next. */
+const OVERLAPPING_CREDENTIALS = [
+  [
+    'a secret quoted key that names the bearer scheme',
+    "{'cookie Bearer metadata': 'S3CRET'}",
+    "{'cookie Bearer [REDACTED]': '[REDACTED]'}",
+  ],
+  [
+    'a URL after the bearer scheme',
+    'Bearer https://h.test/a,b?code=S3CRET',
+    '[REDACTED]://h.test/a,b?REDACTED',
+  ],
+  ['a secret key after the bearer scheme', 'Bearer cookie: S3CRET', 'Bearer [REDACTED] [REDACTED]'],
+  [
+    'a secret assignment after the bearer scheme',
+    'Bearer password=a,S3CRET&n=1',
+    'Bearer [REDACTED]&n=1',
+  ],
+  [
+    'an authorization value after the bearer scheme',
+    'Bearer authorization: Basic S3CRET',
+    'Bearer [REDACTED]',
+  ],
+  ['a bearer token as a bare field value', '{"token": Bearer S3+CRET}', '{"token": [REDACTED]'],
+  [
+    'a bearer token in a quoted field',
+    "{'note': 'Bearer S3+CRET=='}",
+    "{'note': 'Bearer [REDACTED]'}",
+  ],
+  ['a bearer token holding an apostrophe', "Bearer it's+S3CRET ok", 'Bearer [REDACTED] ok'],
+  [
+    'a secret key that ends the value of another',
+    'password=a,cookie: S3CRET ok',
+    'password=[REDACTED] [REDACTED] ok',
+  ],
+  ['a repeated bearer scheme', 'Bearer Bearer ab+S3CRET ok', '[REDACTED] ok'],
+  [
+    'a bearer scheme inside what follows another',
+    'Bearer x=(Bearer ab+S3CRET== ok',
+    'Bearer [REDACTED]Bearer [REDACTED] ok',
+  ],
+] as const;
+
+test.each(OVERLAPPING_CREDENTIALS)(
+  'overlapping credentials are each hidden: %s',
+  (_name, text, expected) => {
+    expect(redactNetworkLogText(text)).toBe(expected);
+  },
+);
+
+test.each(OVERLAPPING_CREDENTIALS)(
+  'a projection hides overlapping credentials in every field: %s',
+  (_name, text, expected) => {
+    expect(
+      projectNetworkProviderEntry(
+        {
+          requestHeaders: { 'X-Debug': text },
+          requestBody: text,
+          responseBody: JSON.stringify({ note: text }),
+          metadata: { error: text },
+        },
+        { include: 'all', maxPayloadChars: MAX_PAYLOAD_CHARS * 4 },
+      ),
+    ).toEqual({
+      requestHeaders: { 'X-Debug': expected },
+      requestBody: expected,
+      responseBody: JSON.stringify({ note: expected }),
+      metadata: { error: expected },
+    });
+  },
+);
 
 test.each([
   ['an apostrophe', "password=it's-S3CRET&next=1", 'password=[REDACTED]&next=1'],

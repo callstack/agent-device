@@ -110,9 +110,9 @@ function redactUrls(value: string): string {
   return value.replace(URL_RE, (url) => redactUrl(url) ?? url);
 }
 
-/** Masks credentials that are recognizable by shape alone: bearer tokens and agent-device `adc_` tokens. */
-export function redactSecretTokens(text: string): string {
-  return text.replace(SECRET_TOKEN_RE, '[REDACTED]');
+/** Finds credentials that are recognizable by shape alone: bearer tokens and agent-device `adc_` tokens. */
+export function matchSecretTokens(text: string): Iterable<RegExpExecArray> {
+  return text.matchAll(SECRET_TOKEN_RE);
 }
 
 function isDocumentedTokenPlaceholder(value: string): boolean {
