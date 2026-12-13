@@ -26,6 +26,8 @@ import {
 } from '@agent-device/host-kit/process';
 import {
   publishFileSync,
+  readFileIdentity,
+  lstatIfPresent,
   readProcessLock,
   tryAcquireProcessLock,
   acquireProcessLockAcquisition,
@@ -40,6 +42,7 @@ import { withDaemonDiagnosticsScope } from './daemon-diagnostics-scope.ts';
 import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-identity';
 import {
   admitDaemonStateRoot,
+  daemonLocalSocketPath,
   resolveDaemonPaths,
   type DaemonCapability,
   type DaemonRuntimeOwnership,
@@ -150,6 +153,12 @@ export async function tryAcquireDaemonRegistration(
           contents: JSON.stringify(
             {
               ...fields,
+              localSocketIdentity:
+                fields.localSocket && socketPort
+                  ? readFileIdentity(
+                      daemonLocalSocketPath(boundPaths.baseDir, identity.pid, socketPort),
+                    )
+                  : undefined,
               port: socketPort,
               httpPort,
               transport,
@@ -216,6 +225,14 @@ function removeRegistrationUnderLock(
   acquisition.assertHeld();
   const ownership = readRegisteredDaemonOwnership(infoPath, identity);
   if (ownership.state !== 'match') return ownership;
+  if (ownership.localSocket) {
+    const { pid, port, identity: expected } = ownership.localSocket;
+    const socket = daemonLocalSocketPath(path.dirname(infoPath), pid, port);
+    if (lstatIfPresent(socket)?.isSocket() && readFileIdentity(socket) === expected) {
+      acquisition.assertHeld();
+      fs.rmSync(socket, { force: true });
+    }
+  }
   acquisition.assertHeld();
   try {
     fs.unlinkSync(infoPath);

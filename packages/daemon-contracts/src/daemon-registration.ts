@@ -9,6 +9,7 @@ import {
 } from '@agent-device/host-kit/process';
 import {
   readDaemonOwnership,
+  readDaemonPort,
   readDaemonRecord,
   readRecordedDaemonTransport,
   resolveDaemonPaths,
@@ -99,7 +100,7 @@ function parseRegistration(parsed: {
  * removed, while a file that is present but unreadable or names no owner is still on disk.
  */
 export type RegisteredDaemonOwnership =
-  | Readonly<{ state: 'match' }>
+  | Readonly<{ state: 'match'; localSocket?: { pid: number; port: number; identity: string } }>
   | Readonly<{ state: 'replaced'; identity: OwnerIdentity }>
   | Readonly<{ state: 'absent' }>
   | Readonly<{ state: 'unproven' | 'unreadable' | 'ownerless' }>;
@@ -111,7 +112,13 @@ export function readRegisteredDaemonOwnership(
   const reading = readDaemonRegistration(infoPath);
   if (reading.status !== 'present')
     return { state: reading.status === 'invalid' ? 'ownerless' : reading.status };
-  return judgeRegisteredOwnership(reading.identity, owner);
+  const verdict = judgeRegisteredOwnership(reading.identity, owner);
+  if (verdict.state !== 'match' || !owner || reading.record.localSocket !== true) return verdict;
+  const port = readDaemonPort(reading.record.port);
+  const identity = reading.record.localSocketIdentity;
+  return port && typeof identity === 'string'
+    ? { ...verdict, localSocket: { pid: owner.pid, port, identity } }
+    : verdict;
 }
 
 /**

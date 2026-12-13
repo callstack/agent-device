@@ -1,4 +1,4 @@
-import path from 'node:path';
+import { daemonLocalSocketPath } from '@agent-device/daemon-contracts/daemon-resolution';
 import { once } from 'node:events';
 import { withLocalSocket } from '../../core/daemon-policy.ts';
 import { withDaemonDiagnosticsScope } from '@agent-device/daemon-contracts/daemon-diagnostics-scope';
@@ -40,7 +40,7 @@ export async function openDaemonServers(
     servers.push(server);
     socketPort = await listenNetServer(server);
     if (stateDir && httpOptions.hostAdminEnabled && process.platform !== 'win32') {
-      const file = path.join(stateDir, 'local-' + process.pid + '-' + socketPort + '.sock');
+      const file = daemonLocalSocketPath(stateDir, process.pid, socketPort);
       if (Buffer.byteLength(file) < 104) {
         const unix = createSocketServer((req) =>
           withLocalSocket(() => httpOptions.handleRequest(req)),

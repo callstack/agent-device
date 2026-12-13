@@ -7,6 +7,7 @@ import {
   readDaemonCapabilities,
   readDaemonOwnership,
   readDaemonRecord,
+  readDaemonPort,
   readRecordedDaemonTransport,
   type DaemonCapability,
   type DaemonOwnership,
@@ -200,12 +201,6 @@ function readDaemonInfoCodeOrigin(value: unknown): DaemonInfo['codeOrigin'] {
 
 function readOptionalString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
-}
-
-function readDaemonPort(value: unknown): number | undefined {
-  return Number.isInteger(value) && Number(value) > 0 && Number(value) <= 65_535
-    ? Number(value)
-    : undefined;
 }
 
 export function isRemoteDaemon(info: DaemonInfo): boolean {

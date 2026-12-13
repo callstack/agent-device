@@ -1,4 +1,3 @@
-import path from 'node:path';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { RequestProgressSink } from '@agent-device/contracts/progress';
@@ -7,6 +6,7 @@ import { AppError, createRequestCanceledError } from '@agent-device/kernel/error
 import { loadNodeHttpRequester, readNodeHttpResponseBody } from '@agent-device/host-kit/transport';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import {
+  daemonLocalSocketPath,
   readDaemonCapabilities,
   type DaemonPaths,
   type DaemonTransportPreference,
@@ -639,7 +639,7 @@ async function sendSocketRequest(
     let settled = false;
     const socket = net.createConnection(
       info.localSocket
-        ? { path: path.join(stateDir, 'local-' + info.pid + '-' + port + '.sock') }
+        ? { path: daemonLocalSocketPath(stateDir, info.pid, port) }
         : { host: '127.0.0.1', port },
       () => {
         void handoff(options.dispatch, () => {
