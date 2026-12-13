@@ -152,9 +152,16 @@ async function sendToDaemonOnHost(
   const info = daemon.info;
   // Read from the `/health` gate this request already passed, so the check adds no round trip.
   if (options.leaseCheckedByAdmission) assertLeaseAdmissionCapability(info.capabilities);
+  const preparationStarted = performance.now();
   const preparedRemoteRequest = await cancellation.guard(() =>
     protectArtifactUploadWithLeaseBeats(info, settings, requestWithoutAuthFlag, options),
   );
+  // An upload has its own preparation deadline outside the RPC envelope (#4441).
+  if (daemon.remoteSendBudget && preparedRemoteRequest.uploadedArtifactId) {
+    const preparationMs = performance.now() - preparationStarted;
+    daemon.remoteSendBudget.deadline += preparationMs;
+    daemon.remoteSendBudget.sendBy += preparationMs;
+  }
   writeInstallInProgressNotice(requestWithoutAuthFlag.command, host.env);
 
   const request = buildTransportRequest(
