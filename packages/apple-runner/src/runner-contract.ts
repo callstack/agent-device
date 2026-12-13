@@ -185,7 +185,7 @@ export const RUNNER_ERROR_REASONS = {
   keyboardReturnUnavailable: { reason: 'keyboard_return_unavailable' },
   // XCTest could not confirm whether a hardware key reached the app.
   keyboardPressUnverified: { reason: 'keyboard_press_unverified', commands: ['keyboard'] },
-  // The app did not own the foreground when the runner was ready to send the key.
+  // The runner could not confirm the app was in front with no blocking system prompt.
   keyboardPressAppUnavailable: { reason: 'keyboard_press_app_unavailable', commands: ['keyboard'] },
   // The target has no such hardware control, such as an Action Button, so nothing was pressed.
   hardwareControlUnavailable: { reason: 'hardware_control_unavailable' },

@@ -54,6 +54,26 @@ extension RunnerTests {
     XCTAssertEqual(try execute(command: valid).error?.code, RunnerWireErrorCode.keyboardPressAppUnavailable)
   }
 
+  @MainActor
+  func testKeyboardPressRefusesBlockedOrUnreadableSystemPromptsBeforeActivation() throws {
+    let press = try runnerCommandFixture(
+      #"{"command":"keyboardPress","appBundleId":"com.example.missing","keyboardPress":{"key":"f","modifiers":["command"]}}"#
+    )
+    defer {
+      blockingSystemModalPresenceOverrideForTesting = nil
+      modalElementsQueryOverrideForTesting = nil
+    }
+    blockingSystemModalPresenceOverrideForTesting = true
+    XCTAssertEqual(try execute(command: press).error?.code, RunnerWireErrorCode.keyboardPressAppUnavailable)
+
+    blockingSystemModalPresenceOverrideForTesting = nil
+    modalElementsQueryOverrideForTesting = {
+      NSException(name: .internalInconsistencyException, reason: "unreadable system windows", userInfo: nil).raise()
+      return []
+    }
+    XCTAssertEqual(try execute(command: press).error?.code, RunnerWireErrorCode.keyboardPressAppUnavailable)
+  }
+
   /// Keyboard reads stay application-wide on a lit-panel request, so a failed lit-window walk
   /// cannot turn `keyboard dismiss` into a refusal.
   @MainActor

@@ -307,7 +307,7 @@ extension RunnerTests {
   /// interruption handler, which waits up to 15 s for a notification banner to leave and taps a
   /// button of its own choosing on any other alert. An alert command answers exactly the alert it
   /// resolved, with the button it chose, before its deadline, so it opts out of both.
-  private func withUIInterruptionHandlingDisabledIfSupported(_ target: XCUIApplication, operation: () -> Void) {
+  func withUIInterruptionHandlingDisabledIfSupported(_ target: XCUIApplication, operation: () -> Void) {
     let key = "doesNotHandleUIInterruptions"
     guard target.responds(to: NSSelectorFromString("setDoesNotHandleUIInterruptions:")) else {
       operation()

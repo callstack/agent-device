@@ -281,8 +281,8 @@ extension RunnerTests {
   var keyboardPressAppUnavailable: Response {
     Response(ok: false, error: ErrorPayload(
       code: RunnerWireErrorCode.keyboardPressAppUnavailable,
-      message: "The bound app is not in the foreground",
-      hint: "Bring the session app to the foreground and try again."
+      message: "Could not confirm the session app can receive the key",
+      hint: "Check for a system prompt and bring the session app to the foreground before retrying."
     ))
   }
 
@@ -301,14 +301,17 @@ extension RunnerTests {
     }
     var verified = false
     withBoundedInteractionIdleTimeoutIfSupported(app, waits: .bothSkipped) {
-      let (issues, exception) = holdingRecordedIssues {
-        app.typeKey(input.key, modifierFlags: input.modifiers)
+      // A prompt may appear after the probe. XCTest must not answer it on our behalf.
+      withUIInterruptionHandlingDisabledIfSupported(app) {
+        let (issues, exception) = holdingRecordedIssues {
+          app.typeKey(input.key, modifierFlags: input.modifiers)
+        }
+        if let exception { NSLog("AGENT_DEVICE_RUNNER_KEYBOARD_PRESS_EXCEPTION=%@", exception) }
+        for issue in issues {
+          NSLog("AGENT_DEVICE_RUNNER_KEYBOARD_PRESS_ISSUE=%@", issue.compactDescription)
+        }
+        verified = issues.isEmpty && exception == nil
       }
-      if let exception { NSLog("AGENT_DEVICE_RUNNER_KEYBOARD_PRESS_EXCEPTION=%@", exception) }
-      for issue in issues {
-        NSLog("AGENT_DEVICE_RUNNER_KEYBOARD_PRESS_ISSUE=%@", issue.compactDescription)
-      }
-      verified = issues.isEmpty && exception == nil
     }
     guard verified else {
       return Response(ok: false, error: ErrorPayload(
