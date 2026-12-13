@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { AppError } from '@agent-device/kernel/errors';
+import { apksimAdbEndpointError } from '@agent-device/contracts/device';
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { createTestDeviceInventoryGateways } from '@agent-device/device-selection/inventory-gateways-fixtures';
@@ -92,16 +92,8 @@ test.each(['devices', 'snapshot', 'open', 'batch'] as const)(
   'public-network %s hides APKSim ADB endpoint diagnostics paths',
   async (command) => {
     const serial = '127.0.0.1:5585';
-    const refused = new AppError(
-      'UNSUPPORTED_OPERATION',
-      'Use the native instance.',
-      {
-        reason: 'android_apksim_adb_endpoint',
-        field: 'serial',
-        retriable: false,
-      },
-      new Error('/private/host/path'),
-    );
+    const refused = apksimAdbEndpointError();
+    refused.cause = new Error('/private/host/path');
     const resolve = getResolveTargetDeviceMock().mockReset().mockRejectedValue(refused);
     const local = vi.fn(async () => {
       throw refused;

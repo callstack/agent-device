@@ -10,7 +10,7 @@ import type {
 } from '@agent-device/contracts/platform-runtime-host';
 import type { DeviceInventorySource } from '@agent-device/contracts/platform-module';
 import {
-  DEVICE_INVENTORY_REFUSAL_REASONS,
+  apksimAdbEndpointError,
   type DeviceInventoryRequest,
 } from '@agent-device/contracts/device';
 import { androidDiscoveryCommandError, attachAndroidDiscoveryTimeout } from './adb-failure.ts';
@@ -178,16 +178,7 @@ async function listDeviceEntries(
       accepted.push(entry);
       continue;
     }
-    if (entry.serial === context.selectedSerial)
-      throw new AppError(
-        'UNSUPPORTED_OPERATION',
-        'Use --serial apksim:<instance> instead of the APKSim ADB endpoint.',
-        {
-          reason: DEVICE_INVENTORY_REFUSAL_REASONS.apksimAdbEndpoint.reason,
-          field: 'serial',
-          retriable: false,
-        },
-      );
+    if (entry.serial === context.selectedSerial) throw apksimAdbEndpointError();
   }
   return accepted;
 }

@@ -21,6 +21,18 @@ export const DEVICE_INVENTORY_REFUSAL_REASONS = {
   invalidDevicePin: { reason: 'invalid_device_pin' },
 } as const satisfies ReasonTable<'device inventory'>;
 
+export function apksimAdbEndpointError(): AppError {
+  return new AppError(
+    'UNSUPPORTED_OPERATION',
+    'Use --serial apksim:<instance> instead of the APKSim ADB endpoint.',
+    {
+      reason: DEVICE_INVENTORY_REFUSAL_REASONS.apksimAdbEndpoint.reason,
+      field: 'serial',
+      retriable: false,
+    },
+  );
+}
+
 export const LOCAL_DEVICE_INVENTORY_PLATFORM_SELECTORS = [
   'android',
   'harmonyos',
