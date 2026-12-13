@@ -13,6 +13,7 @@ import { readCurrentOwnerIdentity, type OwnerIdentity } from '@agent-device/host
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { AppError } from '@agent-device/kernel/errors';
 import {
+  apksimDirectoryExists,
   endpointControl,
   controlUnavailable,
   unavailableControl,
@@ -59,9 +60,7 @@ export function registerApksimOwner(root: string, owner: OwnerIdentity) {
   const dir = path.dirname(link);
   const control = endpointControl(link);
   ensureHostDirectorySync(dir);
-  const stat = lstatIfPresent(dir);
-  if (!stat?.isDirectory() || stat.uid !== lstatIfPresent(root)?.uid || stat.mode & 0o022)
-    throw new AppError('COMMAND_FAILED', 'Invalid APKSim owner directory.');
+  if (!apksimDirectoryExists(dir)) throw unavailableControl();
   // This hard link pins the listener across daemon death and replacement of control.sock.
   linkHostFileSync(path.join(root, 'control.sock'), link);
   return {
@@ -79,14 +78,8 @@ export async function cleanupApksimForOwner(
   if (!home || !owner.startTime) return;
   const storage = path.join(home, '.apksim');
   const dir = ownerDir(storage, owner);
-  const uid = process.getuid?.();
-  if (uid === undefined) return;
-  for (const component of [home, storage, dir]) {
-    const stat = lstatIfPresent(component);
-    if (!stat) return;
-    if (!stat.isDirectory() || stat.uid !== uid || stat.mode & 0o022)
-      throw new AppError('COMMAND_FAILED', 'Untrusted APKSim cleanup directory.');
-  }
+  if (!lstatIfPresent(storage)) return;
+  if (![home, storage, dir].every(apksimDirectoryExists)) return;
   const entries = await readHostDirectory(dir, { withFileTypes: true });
   const results = await Promise.allSettled(
     entries

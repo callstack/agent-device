@@ -2,7 +2,7 @@ import { isApksimSerial } from '@agent-device/kernel/device';
 import net from 'node:net';
 import path from 'node:path';
 import { lstatIfPresent, unixSocketPathFits } from '@agent-device/host-kit/file';
-import { hostHomeDirectory, hostFileLstatSync } from '@agent-device/host-kit/host-file';
+import { hostHomeDirectory } from '@agent-device/host-kit/host-file';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 
 const APKSIM_REASONS = {
@@ -25,15 +25,21 @@ export function apksimInstance(serial: string): string | undefined {
   return name;
 }
 
+export function apksimDirectoryExists(directory: string): boolean {
+  const stat = lstatIfPresent(directory);
+  if (!stat) return false;
+  if (!stat.isDirectory() || stat.uid !== process.getuid?.() || stat.mode & 0o022)
+    throw new AppError('COMMAND_FAILED', 'Untrusted APKSim directory.');
+  return true;
+}
+
 export function instanceRoot(name: string): string {
   const home = hostHomeDirectory();
-  const uid = hostFileLstatSync(home).uid;
+  if (!apksimDirectoryExists(home)) throw new AppError('COMMAND_FAILED', 'Missing APKSim home.');
   let current = home;
   for (const segment of ['.apksim', 'run', name]) {
     current = path.join(current, segment);
-    const stat = lstatIfPresent(current);
-    if (stat && (!stat.isDirectory() || stat.uid !== uid || stat.mode & 0o022))
-      throw new AppError('COMMAND_FAILED', 'Invalid APKSim instance directory.');
+    apksimDirectoryExists(current);
   }
   return current;
 }

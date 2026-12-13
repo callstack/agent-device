@@ -7,6 +7,7 @@ import type {
   HostCommandRequest,
   PlatformRequestScope,
 } from '@agent-device/contracts/platform-runtime-host';
+import { mkdtempForTest } from './__tests__/test-utils/tmp-dir.ts';
 import { createAndroidInventory } from './inventory.ts';
 
 const scope: PlatformRequestScope = {
@@ -122,45 +123,50 @@ test('the APKSim ADB endpoint cannot claim a second identity', async () => {
   assert.deepEqual(await inventory.discover({ androidAvdSelection: 'running-only' }, scope), []);
 });
 
-test('apksim discovery requires an explicit allowed instance and no adb tools', async ({
-  onTestFinished,
-}) => {
-  const mock = vi.spyOn(hostFiles, 'hostHomeDirectory').mockReturnValue('/tmp');
-  onTestFinished(() => {
-    mock.mockRestore();
-  });
-  const base = createHost(async () => {
-    throw new Error('unexpected adb probe');
-  });
-  const inventory = createAndroidInventory({
-    ...base,
-    commands: {
-      ...base.commands,
-      which: async (name) => (name === 'android' ? '/bin/android' : undefined),
-    },
-  });
-  const serial = 'apksim:sample';
-  assert.deepEqual(await inventory.discover({ serial }, scope), [
-    {
-      id: serial,
-      kind: 'simulator',
-      name: 'sample',
-      platform: 'android',
-      target: 'mobile',
-      booted: true,
-    },
-  ]);
-  assert.deepEqual(
-    await inventory.discover({ serial, androidSerialAllowlist: ['elsewhere'] }, scope),
-    [],
-  );
-  await assert.rejects(inventory.discover({ serial: 'apksim:../invalid' }, scope), {
-    code: 'INVALID_ARGS',
-  });
-  await assert.rejects(createAndroidInventory(base).discover({ serial }, scope), {
-    code: 'TOOL_MISSING',
-  });
-});
+test.skipIf(process.platform === 'win32')(
+  'apksim discovery requires an explicit allowed instance and no adb tools',
+  async ({ onTestFinished }) => {
+    const home = await mkdtempForTest('ad-');
+    const mock = vi.spyOn(hostFiles, 'hostHomeDirectory').mockReturnValue(home);
+    onTestFinished(async () => {
+      mock.mockRestore();
+      await hostFiles.removeHostPath(home);
+    });
+    const base = createHost(async () => {
+      throw new Error('unexpected adb probe');
+    });
+    const inventory = createAndroidInventory({
+      ...base,
+      commands: {
+        ...base.commands,
+        which: async (name) => (name === 'android' ? '/bin/android' : undefined),
+      },
+    });
+    const serial = 'apksim:sample';
+    assert.deepEqual(await inventory.discover({ serial }, scope), [
+      {
+        id: serial,
+        kind: 'simulator',
+        name: 'sample',
+        platform: 'android',
+        target: 'mobile',
+        booted: true,
+      },
+    ]);
+    assert.deepEqual(
+      await inventory.discover({ serial, androidSerialAllowlist: ['elsewhere'] }, scope),
+      [],
+    );
+    await assert.rejects(inventory.discover({ serial: 'apksim:../invalid' }, scope), {
+      code: 'INVALID_ARGS',
+    });
+    await assert.rejects(createAndroidInventory(base).discover({ serial }, scope), {
+      code: 'TOOL_MISSING',
+    });
+    await hostFiles.chmodHostFile(home, 0o770);
+    await assert.rejects(inventory.discover({ serial }, scope), { code: 'COMMAND_FAILED' });
+  },
+);
 
 test.each([
   ['include-stopped', true],
