@@ -8,6 +8,7 @@
 import type { LockScreenState } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 
+export { cleanupApksimForOwner } from './apksim/owner.ts';
 export {
   androidAdbHostTarget,
   androidAdbInvocation,
