@@ -1,4 +1,4 @@
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import { isAndroidAppSimulator, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { INTERNAL_COMMANDS } from '@agent-device/command-registry/catalog';
 import { validateAndNormalizeBatchSteps } from '@agent-device/command-registry/batch';
@@ -227,9 +227,16 @@ function remoteHostInputDenied(field: string, hint = REMOTE_HOST_INPUT_HINT): Ap
   });
 }
 
-function assertRemoteWebDeviceAdmitted(request: DaemonRequest, device: DeviceInfo): void {
+function assertRemoteDeviceAdmitted(request: DaemonRequest, device: DeviceInfo): void {
   if (!request.internal?.publicNetworkOnly) return;
-  if (device.platform !== 'web' || request.command === 'close') return;
+  if (request.command === 'close') return;
+  if (isAndroidAppSimulator(device)) {
+    throw remoteHostInputDenied(
+      'serial',
+      'Use a local daemon for apksim. APKs run on the daemon host.',
+    );
+  }
+  if (device.platform !== 'web') return;
   throw new AppError(
     'UNSUPPORTED_OPERATION',
     'The managed web browser cannot enforce public-network-only access for remote requests.',
@@ -237,22 +244,22 @@ function assertRemoteWebDeviceAdmitted(request: DaemonRequest, device: DeviceInf
   );
 }
 
-export function assertRemoteWebSessionAdmitted(req: DaemonRequest, session?: SessionState): void {
+export function assertRemoteSessionAdmitted(req: DaemonRequest, session?: SessionState): void {
   if (!session || !req.internal?.publicNetworkOnly || isDetachedFromSessionDevice(req)) return;
   const selectsOtherDevice =
     shouldPreferExplicitDeviceOverExistingSession(req) &&
     hasExplicitDeviceSelector(req.flags) &&
     listSessionSelectorConflicts(session, req.flags).length > 0;
-  if (!selectsOtherDevice) assertRemoteWebDeviceAdmitted(req, session.device);
+  if (!selectsOtherDevice) assertRemoteDeviceAdmitted(req, session.device);
 }
 
-export function withRemoteWebAdmission(
+export function withRemoteDeviceAdmission(
   request: DaemonRequest,
   admitPin: ((device: DeviceInfo) => void) | undefined,
 ): ((device: DeviceInfo) => void) | undefined {
   if (!request.internal?.publicNetworkOnly) return admitPin;
   return (device) => {
-    assertRemoteWebDeviceAdmitted(request, device);
+    assertRemoteDeviceAdmitted(request, device);
     admitPin?.(device);
   };
 }
