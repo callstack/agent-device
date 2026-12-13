@@ -1,7 +1,8 @@
 import { expect, test, vi } from 'vitest';
 import type { CommandFlags } from '@agent-device/contracts/command';
 import type { ReplaySession, ReplayTestCommand } from './command-types.ts';
-import { runReplayTestCommand } from './test-command.ts';
+import { buildNestedReplayFlags, runReplayTestCommand } from './test-command.ts';
+import { mkdtempForTestSync } from '../tmp-dir.fixtures.ts';
 
 function rejectedTestCommand(flags: CommandFlags) {
   const invoke = vi.fn(async () => ({ ok: true as const, data: {} }));
@@ -65,3 +66,35 @@ test.each([
     expect(createSession).not.toHaveBeenCalled();
   },
 );
+
+// `hideTouches` belongs to the suite's recording. A nested replay that saw it, even as the only
+// suite default, would carry a flag that has nothing to apply to.
+test.each([
+  { label: 'with --record-video', parentFlags: { recordVideo: true, hideTouches: true } },
+  { label: 'as the only suite default', parentFlags: { hideTouches: true } },
+] as const)('test strips hideTouches from nested replays $label', ({ parentFlags }) => {
+  const nested = buildNestedReplayFlags({
+    parentFlags,
+    platform: undefined,
+    target: undefined,
+    artifactsDir: '/suite/artifacts/flow/attempt-1',
+  });
+
+  expect(nested).toEqual({ artifactsDir: '/suite/artifacts/flow/attempt-1' });
+});
+
+// A config or env default puts `hideTouches` on every command. Without `--record-video` it has no
+// effect, so a plain `test` still starts its suite attempt.
+test('test accepts a hideTouches default without --record-video', async () => {
+  const entry = '/suite/flow.ad';
+  const { command, createSession } = rejectedTestCommand({
+    hideTouches: true,
+    artifactsDir: mkdtempForTestSync('agent-device-hide-touches-default-'),
+    replayScriptSources: [{ entry, files: { [entry]: 'home\n' } }],
+  });
+
+  const response = await runReplayTestCommand(command);
+
+  if (!response.ok) expect(response.error.code).not.toBe('INVALID_ARGS');
+  expect(createSession).toHaveBeenCalled();
+});
