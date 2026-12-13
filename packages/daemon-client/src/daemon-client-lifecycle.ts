@@ -37,6 +37,7 @@ import type { DaemonInfo } from './daemon-client-metadata.ts';
 import { attachActiveSessionAddressHint } from './daemon-client-address-hints.ts';
 import { isRemoteDaemon, observedDaemonIdentityOf } from './daemon-client-metadata.ts';
 import type { DaemonDispatch } from './daemon-client-request.ts';
+import type { RemoteSendBudget } from './daemon-client-remote-resend-port.ts';
 import { cachedRemoteDaemonHealth } from './daemon-client-transport.ts';
 import {
   assertDaemonPolicyMatches,
@@ -81,8 +82,7 @@ export type DaemonTakeoverNotice = {
 export type EnsuredDaemon = {
   info: DaemonInfo;
   startedByClient: boolean;
-  /** The part of the request timeout left for the RPC after the remote health check. */
-  remoteSendTimeoutMs?: number;
+  remoteSendBudget?: RemoteSendBudget;
 };
 
 /**
@@ -359,7 +359,7 @@ async function ensureRemoteDaemon(
     }
   }
   const { checkRemoteDaemonHealth } = await import('./daemon-client-remote-health-recovery.ts');
-  const { health, remainingMs } = await checkRemoteDaemonHealth({
+  const { health, sendBudget } = await checkRemoteDaemonHealth({
     daemonBaseUrl: remoteInfo.baseUrl,
     timeoutMs: healthRecovery?.budgetMs,
     signal: healthRecovery?.signal,
@@ -374,7 +374,7 @@ async function ensureRemoteDaemon(
   remoteInfo.capabilities = remoteDaemonCapabilities(health);
   remoteInfo.remoteInstanceId = health.instanceId;
   remoteInfo.remoteUpstreamInstanceId = health.upstream?.instanceId;
-  return { info: remoteInfo, startedByClient: false, remoteSendTimeoutMs: remainingMs };
+  return { info: remoteInfo, startedByClient: false, remoteSendBudget: sendBudget };
 }
 
 /**

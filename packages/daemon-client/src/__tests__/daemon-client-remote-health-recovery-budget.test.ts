@@ -135,6 +135,31 @@ test('a healthy reply cannot release an expired command after the client resumes
   }
 });
 
+test.for([16_000, 90_000])(
+  'a handoff delayed by %i ms cannot send without time to finish',
+  async (delayMs) => {
+    const server = remoteGateway(0);
+    const stopDriving = driveFakeTime();
+    let handoffs = 0;
+    try {
+      await expect(
+        sendToDaemon(remoteSessionList(), {
+          dispatch: async (send) => {
+            if (++handoffs === 2) vi.advanceTimersByTime(delayMs);
+            return await send();
+          },
+        }),
+      ).rejects.toMatchObject({
+        details: { reason: 'remote_daemon_unavailable', dispatched: 'no', attempts: 1 },
+      });
+      assert.equal(handoffs, 2);
+      assert.deepEqual(server.rpcTimes, []);
+    } finally {
+      await stopDriving();
+    }
+  },
+);
+
 test('aborting the request while the gate re-probes stops the probes', async () => {
   const aborting = new AbortController();
   const server = remoteGateway();

@@ -4,9 +4,17 @@ import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonCapability } from '@agent-device/daemon-contracts/daemon-resolution';
 import type { DaemonInfo } from './daemon-client-metadata.ts';
 
+/** Monotonic limits for the RPC, including any wait between the health check and the write. */
+export type RemoteSendBudget = {
+  deadline: number;
+  sendBy: number;
+  unavailable: () => Error;
+};
+
 /** The `/health` facts the resend rules read; the transport's health answer has this shape. */
 export type RemoteResendHealth = {
   reachable: boolean;
+  statusCode?: number;
   timedOut?: true;
   service?: string;
   instanceId?: string;
@@ -24,7 +32,7 @@ export type RemoteResendPort = {
   /** The request relies on admission to check its lease; a replacement must report `lease-admission`. */
   leaseCheckedByAdmission?: true;
   /** Sends the request once more, with `timeoutMs` as its budget. */
-  resend(timeoutMs: number | undefined): Promise<DaemonResponse>;
+  resend(timeoutMs: number | undefined, sendBudget?: RemoteSendBudget): Promise<DaemonResponse>;
   /** A live `/health` read that refuses a skewed protocol. */
   readHealth(probeTimeoutMs: number | undefined): Promise<RemoteResendHealth>;
   invalidateHealth(): Promise<void>;

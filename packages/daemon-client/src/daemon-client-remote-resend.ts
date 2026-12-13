@@ -51,7 +51,7 @@ export async function sendCheckedRpcAfterConnectFailure(
     throw undispatchedWithoutEndpoint(recoveryError);
   }
   port.refuseIfAborted();
-  return await port.resend(recovered.remainingMs);
+  return await port.resend(port.timeoutMs, recovered.sendBudget);
 }
 
 /**

@@ -191,10 +191,10 @@ async function sendToDaemonOnHost(
               sent,
               settings.transportPreference,
               settings.paths,
-              daemon.remoteSendTimeoutMs ?? requestTimeoutMs,
+              requestTimeoutMs,
               {
                 host,
-                requestTimeoutMs,
+                remoteSendBudget: daemon.remoteSendBudget,
                 onProgress: options.onProgress,
                 signal: options.signal,
                 timeoutRecovery: resolveTimeoutRecovery(settings),
