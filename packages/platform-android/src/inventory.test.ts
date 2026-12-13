@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import * as hostFiles from '@agent-device/host-kit/host-file';
 import { test, vi } from 'vitest';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
 import type {
   DeviceInventoryHostFor,
   HostCommandRequest,
@@ -50,7 +50,7 @@ test.each(['apksim:5555', 'emulator-5586'])(
 );
 
 test.each(['timeout', 'failure'])(
-  'isolates an inconclusive droidsim probe on %s',
+  'keeps ordinary AVDs after an inconclusive droidsim probe on %s',
   async (failure) => {
     const inventory = createAndroidInventory(
       createHost(async ({ args }) => {
@@ -58,20 +58,52 @@ test.each(['timeout', 'failure'])(
           return result('emulator-5586 device model:droidsim\nphone device model:Pixel\n');
         if (args.includes('getprop')) {
           if (failure === 'timeout') throw new AppError('COMMAND_FAILED', 'timeout');
-          return result('', 'offline', 1);
+          return result('1', 'offline', 1);
         }
+        if (args.includes(PROPS_PROBE))
+          return result(props(['1', 'Custom', '', 'droidsim', '17', 'phone']));
         return result('');
       }),
     );
     assert.deepEqual(
       (await inventory.discover({ androidAvdSelection: 'running-only' }, scope)).map((d) => d.id),
-      ['phone'],
+      ['emulator-5586', 'phone'],
     );
-    await assert.rejects(inventory.discover({ serial: 'emulator-5586' }, scope), {
-      code: 'COMMAND_FAILED',
-    });
+    const [selected] = await inventory.discover(
+      { serial: 'emulator-5586', androidAvdSelection: 'running-only' },
+      scope,
+    );
+    assert.equal(selected?.name, 'Custom');
+    assert.equal(selected?.target, 'mobile');
+    assert.equal(selected?.booted, true);
   },
 );
+
+test('cancellation during the APKSim identity probe skips ordinary probes', async () => {
+  const controller = new AbortController();
+  const inventory = createAndroidInventory(
+    createHost(async ({ args }) => {
+      if (args[0] === 'devices') return result('emulator-5586 device model:droidsim\n');
+      assert.ok(args.includes('ro.droidsim'));
+      controller.abort();
+      throw controller.signal.reason;
+    }),
+  );
+  await assert.rejects(inventory.discover({}, { ...scope, signal: controller.signal }), {
+    name: 'AbortError',
+  });
+});
+
+test('forwards a typed cancellation from the identity probe', async () => {
+  const canceled = createRequestCanceledError();
+  const inventory = createAndroidInventory(
+    createHost(async ({ args }) => {
+      if (args[0] === 'devices') return result('emulator-5586 device model:droidsim\n');
+      throw canceled;
+    }),
+  );
+  await assert.rejects(inventory.discover({}, scope), (error) => error === canceled);
+});
 
 test('the APKSim ADB endpoint cannot claim a second identity', async () => {
   const inventory = createAndroidInventory(
@@ -85,6 +117,7 @@ test('the APKSim ADB endpoint cannot claim a second identity', async () => {
   );
   await assert.rejects(inventory.discover({ serial: 'emulator-5584' }, scope), {
     code: 'UNSUPPORTED_OPERATION',
+    details: { reason: 'android_apksim_adb_endpoint', field: 'serial', retriable: false },
   });
   assert.deepEqual(await inventory.discover({ androidAvdSelection: 'running-only' }, scope), []);
 });

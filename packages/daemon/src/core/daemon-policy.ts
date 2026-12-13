@@ -235,7 +235,7 @@ export function allowsHostDevice(req: DaemonRequest) {
   );
 }
 
-function refuseHostDevice(): never {
+export function hostDeviceRefusal(): AppError {
   const socket = local.getStore();
   const hint =
     socket === 'path-too-long'
@@ -243,7 +243,7 @@ function refuseHostDevice(): never {
       : socket === 'bind-failed'
         ? 'Use a writable --state-dir on a filesystem that supports Unix sockets.'
         : undefined;
-  throw new AppError(
+  return new AppError(
     'INVALID_ARGS',
     'APKSim requires an unleased local daemon socket. APKs run on the daemon host.',
     {
@@ -256,15 +256,15 @@ function refuseHostDevice(): never {
 }
 
 export function assertLeaseDeviceKey(key?: string) {
-  if (key && isApksimSerial(key.trim().replace(/^android:[^:]+:/, ''))) refuseHostDevice();
+  if (key && isApksimSerial(key.trim().replace(/^android:[^:]+:/, ''))) throw hostDeviceRefusal();
 }
 
 export function assertHostSelector(req: DaemonRequest, serial?: string) {
-  if (isApksimSerial(serial) && !allowsHostDevice(req)) refuseHostDevice();
+  if (isApksimSerial(serial) && !allowsHostDevice(req)) throw hostDeviceRefusal();
 }
 
 export function assertHostDevice(req: DaemonRequest, device: DeviceInfo) {
-  if (isAndroidAppSimulator(device) && !allowsHostDevice(req)) refuseHostDevice();
+  if (isAndroidAppSimulator(device) && !allowsHostDevice(req)) throw hostDeviceRefusal();
 }
 
 export function assertHostRequest(req: DaemonRequest) {

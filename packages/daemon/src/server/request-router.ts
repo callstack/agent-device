@@ -1,4 +1,4 @@
-import { isAndroidAppSimulator } from '@agent-device/kernel/device';
+import { APKSIM_DEVICE_REASONS, isAndroidAppSimulator } from '@agent-device/kernel/device';
 import type { LeaseSessionEnd } from './lease-session-end.ts';
 import type { LeaseEndReason } from '../sessions/lease-lifecycle.ts';
 import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
@@ -129,6 +129,8 @@ import type { DaemonPlatformServices } from '../core/platform-services.ts';
 import type { DaemonProviderCredentials } from '@agent-device/daemon-contracts/provider-credentials';
 import {
   assertHostSelector,
+  hostDeviceRefusal,
+  REMOTE_HOST_INPUT_REASONS,
   allowsHostDevice,
   restrictDeviceInventoryToDaemonPolicy,
   isDaemonPolicyCapabilityDenied,
@@ -306,11 +308,18 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
             error = enrichProviderCatalogError(error, providerRuntimeIds, pluginInventory);
           }
           if (
-            error.details?.reason === 'REMOTE_HOST_INPUT_DENIED' &&
-            error.details.field === 'serial'
+            error.details?.field === 'serial' &&
+            (error.details.reason === REMOTE_HOST_INPUT_REASONS.denied.reason ||
+              (error.details.reason === APKSIM_DEVICE_REASONS.adbEndpoint.reason &&
+                !allowsHostDevice(req)))
           ) {
-            const { logPath: _path, ...safe } = error;
-            error = safe;
+            const dispatched = readDispatchDisclosure(error.details);
+            const refusal = hostDeviceRefusal();
+            error = normalizeError(refusal, {
+              diagnosticId: error.diagnosticId,
+              diagnosticsRecord: error.diagnosticsRecord,
+            });
+            if (dispatched) error.details = { ...error.details, dispatched };
           }
           return {
             ok: false,

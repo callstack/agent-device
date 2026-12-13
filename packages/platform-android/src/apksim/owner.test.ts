@@ -26,6 +26,24 @@ test.skipIf(process.platform === 'win32')(
       server.listen(socketPath);
       await once(server, 'listening');
       const registration = registerApksimOwner(root, owner);
+      const storage = path.join(home, '.apksim');
+      const marker = (await fs.readdir(storage)).find((name) => name.startsWith('.ad-'))!;
+      for (const component of [home, storage, path.join(storage, marker)]) {
+        const mode = (await fs.stat(component)).mode & 0o777;
+        await fs.chmod(component, mode | 0o020);
+        await expect(cleanupApksimForOwner(host, owner)).rejects.toMatchObject({
+          code: 'COMMAND_FAILED',
+        });
+        await fs.chmod(component, mode);
+      }
+      await fs.rename(storage, storage + '.moved');
+      await fs.symlink(storage + '.moved', storage);
+      await expect(cleanupApksimForOwner(host, owner)).rejects.toMatchObject({
+        code: 'COMMAND_FAILED',
+      });
+      await fs.unlink(storage);
+      await fs.rename(storage + '.moved', storage);
+      expect(requests).toEqual([]);
       await cleanupApksimForOwner(host, { ...owner, startTime: 'other' });
       await cleanupApksimForOwner(host, { ...owner, pid: 43 });
       await fs.rename(socketPath, socketPath + '.old');

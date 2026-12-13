@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { AppError } from '@agent-device/kernel/errors';
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { createTestDeviceInventoryGateways } from '@agent-device/device-selection/inventory-gateways-fixtures';
@@ -86,3 +87,70 @@ test.each([
   expect(resolve).not.toHaveBeenCalled();
   expect(store.toArray()).toHaveLength(existing ? 1 : 0);
 });
+
+test.each(['devices', 'snapshot', 'open', 'batch'] as const)(
+  'public-network %s hides APKSim ADB endpoint diagnostics paths',
+  async (command) => {
+    const serial = '127.0.0.1:5585';
+    const refused = new AppError(
+      'UNSUPPORTED_OPERATION',
+      'Use the native instance.',
+      {
+        reason: 'android_apksim_adb_endpoint',
+        field: 'serial',
+        retriable: false,
+      },
+      new Error('/private/host/path'),
+    );
+    const resolve = getResolveTargetDeviceMock().mockReset().mockRejectedValue(refused);
+    const local = vi.fn(async () => {
+      throw refused;
+    });
+    const bind = vi.fn(lifecycleDeviceRuntimeGateway.bind);
+    const handler = createRequestHandler({
+      host: createTestHostEnvironment(),
+      createCommandSurface: fakeCreateCommandSurface,
+      logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
+      token: 'test-token',
+      sessionStore: makeSessionStore('remote-apksim-'),
+      leaseRegistry: new LeaseRegistry(),
+      deviceRuntimeGateway: { ...lifecycleDeviceRuntimeGateway, bind },
+      deviceInventoryGateways: createTestDeviceInventoryGateways({ local }),
+      trackDownloadableArtifact: () => 'artifact-id',
+    });
+    const response = await handler({
+      token: 'test-token',
+      session,
+      command,
+      positionals: command === 'open' ? ['dev.example'] : [],
+      flags:
+        command === 'batch'
+          ? {
+              batchSteps: [
+                {
+                  command: 'open',
+                  positionals: ['dev.example'],
+                  flags: { platform: 'android', serial },
+                },
+              ],
+            }
+          : { platform: 'android', serial },
+      meta: { requestId: 'remote-adb-' + command, sessionExplicit: true },
+      internal: { publicNetworkOnly: true },
+    });
+    expect(response).toMatchObject({
+      ok: false,
+      error: {
+        code: 'INVALID_ARGS',
+        details: { reason: 'REMOTE_HOST_INPUT_DENIED', field: 'serial' },
+        diagnosticsRecord: expect.any(Object),
+      },
+    });
+    if (!response.ok) {
+      expect(response.error.logPath).toBeUndefined();
+      expect(response.error.cause).toBeUndefined();
+    }
+    expect(command === 'devices' ? local : resolve).toHaveBeenCalled();
+    expect(bind).not.toHaveBeenCalled();
+  },
+);

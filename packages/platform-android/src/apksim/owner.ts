@@ -77,8 +77,16 @@ export async function cleanupApksimForOwner(
 ): Promise<void> {
   const home = hostHomeDirectoryFromEnv(host.env);
   if (!home || !owner.startTime) return;
-  const dir = ownerDir(path.join(home, '.apksim'), owner);
-  if (!lstatIfPresent(dir)?.isDirectory()) return;
+  const storage = path.join(home, '.apksim');
+  const dir = ownerDir(storage, owner);
+  const uid = process.getuid?.();
+  if (uid === undefined) return;
+  for (const component of [home, storage, dir]) {
+    const stat = lstatIfPresent(component);
+    if (!stat) return;
+    if (!stat.isDirectory() || stat.uid !== uid || stat.mode & 0o022)
+      throw new AppError('COMMAND_FAILED', 'Untrusted APKSim cleanup directory.');
+  }
   const entries = await readHostDirectory(dir, { withFileTypes: true });
   const results = await Promise.allSettled(
     entries

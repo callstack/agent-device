@@ -1,8 +1,8 @@
 import path from 'node:path';
 import { apksimInstance, instanceRoot, apksimControl } from './apksim/control.ts';
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import { APKSIM_DEVICE_REASONS, type DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv, shellFragment, type ShellWord } from '@agent-device/kernel/device-shell';
-import { AppError, asAppError } from '@agent-device/kernel/errors';
+import { AppError, asAppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import type {
   DeviceInventoryHostFor,
   HostCommandResult,
@@ -141,19 +141,15 @@ async function resolveTool(
   return await host.commands.which(executable);
 }
 
-async function ordinaryAndroidDevice(context: AndroidInventoryContext, serial: string) {
+// Keep this optional identity read separate. A failed target probe is fatal for a selected serial.
+async function isApksimEndpoint(context: AndroidInventoryContext, serial: string) {
   try {
     const result = await runAdbShell(context, serial, ['getprop', 'ro.droidsim']);
-    if (result.exitCode !== 0)
-      throw androidDiscoveryCommandError(
-        'Failed to identify Android device',
-        result,
-        'Check the ADB connection.',
-      );
-    return result.stdout.trim() !== '1';
+    context.scope.signal.throwIfAborted();
+    return result.exitCode === 0 && result.stdout.trim() === '1';
   } catch (error) {
     context.scope.signal.throwIfAborted();
-    if (context.selectedSerial === serial) throw error;
+    if (isRequestCanceledError(error)) throw error;
     return false;
   }
 }
@@ -175,7 +171,7 @@ async function listDeviceEntries(
   const accepted: AndroidDeviceEntry[] = [];
   for (const entry of entries) {
     if (allowlist && !allowlist.has(entry.serial)) continue;
-    if (entry.rawModel !== 'droidsim' || (await ordinaryAndroidDevice(context, entry.serial))) {
+    if (entry.rawModel !== 'droidsim' || !(await isApksimEndpoint(context, entry.serial))) {
       accepted.push(entry);
       continue;
     }
@@ -183,6 +179,7 @@ async function listDeviceEntries(
       throw new AppError(
         'UNSUPPORTED_OPERATION',
         'Use --serial apksim:<instance> instead of the APKSim ADB endpoint.',
+        { reason: APKSIM_DEVICE_REASONS.adbEndpoint.reason, field: 'serial', retriable: false },
       );
   }
   return accepted;
