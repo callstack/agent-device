@@ -415,6 +415,7 @@ async function startSessionAppLog(
     bindSessionAppLog(sessionStore, params.ref).assertAdoptable();
     const result = await start({
       sessionId: sessionName,
+      lifetimeId: ref.lifetime.journalId,
       appBundleId,
       outputPath,
       pidPath: sessionStore.resolveAppLogPidPath(ref),

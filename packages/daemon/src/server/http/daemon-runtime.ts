@@ -1,7 +1,10 @@
 import type { ExpiryProviderSettlement } from '../lease-session-end.ts';
 import type { ComposeDaemonRuntimeDeps } from './daemon-runtime-deps.ts';
 import { recoverAppLogResourcesAfterDaemonLock } from '@agent-device/capture-kit/app-log-resource-recovery';
-import { resolveSessionRequestLogPath } from '@agent-device/daemon-contracts/session-artifact-paths';
+import {
+  resolveAppLogSessionArtifacts,
+  resolveSessionRequestLogPath,
+} from '@agent-device/daemon-contracts/session-artifact-paths';
 import {
   createClaimRecoveryDisposalTracker,
   createOwnerScopedDeviceClaimReconciler,
@@ -263,10 +266,8 @@ async function startDaemonRuntimeOnHost(
     sessionsDir,
     assertShutdownAllowed,
     resolveSessionDir: (sessionId) => sessionStore.resolveSessionDir(sessionId),
-    resolveSessionArtifacts: (sessionId) => ({
-      outputPath: sessionStore.resolveAppLogPath(sessionId),
-      pidPath: sessionStore.resolveAppLogPidPath(sessionId),
-    }),
+    resolveSessionArtifacts: (sessionId, lifetimeId) =>
+      resolveAppLogSessionArtifacts(sessionsDir, sessionId, lifetimeId),
     openWebSessionNames: () => openWebSessionNames(sessionStore),
   });
   // The host path of a record that refuses `logs start` goes to daemon.log only: the refusal and

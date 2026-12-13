@@ -166,7 +166,7 @@ test.each([
 
 test('logs mark appends in place without rotating an app.log that exceeds the size cap', async () => {
   const { sessionStore, sessionName } = openSession();
-  const logPath = sessionStore.resolveAppLogPath(sessionName);
+  const logPath = sessionStore.resolveAppLogPath(sessionStore.lookup(sessionName)!);
   fs.mkdirSync(path.dirname(logPath), { recursive: true });
   fs.writeFileSync(logPath, 'existing line past cap\n');
   const inodeBefore = fs.lstatSync(logPath, { bigint: true }).ino;
@@ -268,7 +268,7 @@ test('logs read isolates retained app logs across session lifetimes and collidin
 
 test('logs read returns parsed entries after the cursor a mark returned, without starting a stream', async () => {
   const { sessionStore, sessionName } = openSession();
-  const logPath = sessionStore.resolveAppLogPath(sessionName);
+  const logPath = sessionStore.resolveAppLogPath(sessionStore.lookup(sessionName)!);
   const first = await runLogs(sessionStore, sessionName, ['mark', 'first'], {}, runtime.bindDevice);
   if (!first?.ok) throw new Error('logs mark failed');
   fs.appendFileSync(logPath, '11-30 17:22:12.286 W/SoLoader( 2234): Initializing SoLoader: 0\n');

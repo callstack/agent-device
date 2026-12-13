@@ -28,6 +28,7 @@ export { appLogCommandSucceeded, bestEffortAppLogCheck } from './app-log-probe.t
 export {
   appLogSessionArtifactsMatch,
   assertAppLogSessionArtifacts,
+  decodeAppLogLifetimeId,
 } from './app-log-session-artifacts.ts';
 export {
   mergeNetworkScans,

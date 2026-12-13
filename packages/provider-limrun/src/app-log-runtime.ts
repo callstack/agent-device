@@ -176,6 +176,7 @@ function bindLimrunAppLogs(
       ownership: reader.ownership,
       appBundleId: target.appBundleId,
       outputPath: target.outputPath,
+      ...(target.lifetimeId === undefined ? {} : { lifetimeId: target.lifetimeId }),
     }),
     matchesDevice: (descriptor) => descriptorMatchesDevice(descriptor, device),
     reconnect: async (descriptor, reconnectSignal) =>

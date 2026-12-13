@@ -2526,8 +2526,9 @@ Exact behavior: `agent-device help network`.
 <!-- /generated -->
 
 ```bash
-agent-device logs path                  # e.g. ~/.agent-device/sessions/default/app.log
+agent-device logs path                  # Print this session's app.log path on the daemon's machine
 agent-device logs start                 # Stream app output to that file (requires open first)
+agent-device logs read 100 <cursor>     # Page app.log through the daemon from a cursor a logs command returned
 agent-device logs clear                 # Truncate app.log and remove rotated app.log.N files (requires a stopped stream)
 agent-device logs mark "before submit"  # Insert a timeline marker into app.log
 agent-device events 50 100              # Page 50 events starting at cursor 100

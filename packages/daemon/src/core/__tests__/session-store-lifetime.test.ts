@@ -109,13 +109,13 @@ test('app-log paths are isolated per session lifetime and across colliding sanit
   const collidingLog = store.resolveAppLogPath(colliding);
   assert.equal(store.resolveSessionDir(ADDRESS), store.resolveSessionDir(collision));
   assert.notEqual(firstLog, collidingLog);
-  assert.equal(store.resolveAppLogPath(ADDRESS), firstLog);
-  assert.equal(store.resolveAppLogPath(collision), collidingLog);
+  assert.equal(store.resolveAppLogPath(store.lookup(ADDRESS)!), firstLog);
+  assert.equal(store.resolveAppLogPath(store.lookup(collision)!), collidingLog);
 
   assert.equal(store.retire(first), true);
   const reopened = store.publish(ADDRESS, makeSession('default'));
   assert.notEqual(store.resolveAppLogPath(reopened), firstLog);
-  assert.equal(store.resolveAppLogPath(ADDRESS), store.resolveAppLogPath(reopened));
+  assert.equal(store.resolveAppLogPath(store.lookup(ADDRESS)!), store.resolveAppLogPath(reopened));
 });
 
 test.each(['callback exit', 'cancellation'])('session authority revokes on %s', (reason) => {

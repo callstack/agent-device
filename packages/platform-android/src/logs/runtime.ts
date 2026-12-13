@@ -37,13 +37,14 @@ export function createAndroidAppLogRuntime(host: AppLogRuntimeHost) {
         options: { allowFailure: true },
       }),
     }),
-    descriptor: ({ artifacts, transport }) =>
+    descriptor: ({ artifacts, lifetimeId, transport }) =>
       ({
         transport:
           transport.mode === 'transport-composed'
             ? 'android-logcat-transport-composed'
             : 'android-logcat-local',
         ...artifacts,
+        lifetimeId,
       }) as const,
     envelope: ({ input, device, owner, descriptor }) =>
       createAndroidAppLogEnvelope({

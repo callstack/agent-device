@@ -135,7 +135,9 @@ async function typeCheckInstalledPluginContract(
     source,
     `import { createAgentDeviceClient, ensureDaemon, stopDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError } from 'agent-device';
 import type { AgentDeviceClient, CaptureScreenshotResult, CaptureSnapshotResult, DaemonStopReport, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, StopDaemonOptions } from 'agent-device';
+import type { AppLogEntry, AppLogEntryLevel, AppLogState, LogAction, LogBackend, LogsClearResult, LogsMarkResult, LogsOptions, LogsReadResult, LogsStartResult } from 'agent-device';
 import { defaultHintForCode } from 'agent-device/contracts';
+import type { AppLogEntry as ContractAppLogEntry, AppLogEntryLevel as ContractAppLogEntryLevel, AppLogState as ContractAppLogState, LogAction as ContractLogAction, LogBackend as ContractLogBackend, LogsClearResult as ContractLogsClearResult, LogsMarkResult as ContractLogsMarkResult, LogsOptions as ContractLogsOptions, LogsReadResult as ContractLogsReadResult, LogsStartResult as ContractLogsStartResult } from 'agent-device/contracts';
 import { parseSelectorChain, listSelectorChainMatches } from 'agent-device/selectors';
 import type { AgentDevicePlugin, AttachmentInput, AttachmentJson, HostedAttachmentSupport, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand } from 'agent-device/plugins';
 import maestro from '@agent-device/maestro/agent-device';
@@ -170,7 +172,8 @@ const runtime: PluginRuntimeSetup['runtime'] = {
 runtime satisfies Required<Pick<typeof runtime, 'leaseLifecycle' | 'ownsDevice' | 'getInteractor' | 'deviceInventoryProvider'>>;
 void [plugins, createAgentDeviceClient, ensureDaemon, stopDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError, defaultHintForCode, parseSelectorChain, listSelectorChainMatches];
 type PublicTypes = [AgentDeviceClient, AttachmentInput, AttachmentJson, HostedAttachmentSupport, CaptureScreenshotResult, CaptureSnapshotResult, DaemonStopReport, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, StopDaemonOptions, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand];
-export type { PublicTypes };
+type LogTypes = [AppLogEntry, AppLogEntryLevel, AppLogState, LogAction, LogBackend, LogsClearResult, LogsMarkResult, LogsOptions, LogsReadResult, LogsStartResult, ContractAppLogEntry, ContractAppLogEntryLevel, ContractAppLogState, ContractLogAction, ContractLogBackend, ContractLogsClearResult, ContractLogsMarkResult, ContractLogsOptions, ContractLogsReadResult, ContractLogsStartResult];
+export type { LogTypes, PublicTypes };
 const client: AgentDeviceClient = createAgentDeviceClient({ daemonRpc: 'checked' }, {
   host: { cwd: '/', env: {} },
   transport: async () => ({ ok: true, data: {} }),

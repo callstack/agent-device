@@ -27,7 +27,7 @@ export async function dumpAppleNetworkTraffic(
   signal: AbortSignal,
 ): Promise<NetworkDumpResult> {
   const backend = backendForAppleDevice(device);
-  const recent = await host.appLogs.readRecent(input.sessionId, input.maxScanLines);
+  const recent = await host.appLogs.readRecent(input, input.maxScanLines);
   let scan = readRecentNetworkTrafficFromText(recent.text, {
     ...input,
     path: recent.path,

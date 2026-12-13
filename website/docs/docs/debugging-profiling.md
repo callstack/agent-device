@@ -135,7 +135,7 @@ agent-device logs path
 
 This flow gives you logs, recent network activity, and a quick metrics sample from the active app session, starting from an empty log.
 
-`open` prints `Session state: <path>`. That directory holds the run's request diagnostics, Apple runner output, and app logs; see [Find a session's logs and artifacts](/docs/sessions#find-a-sessions-logs-and-artifacts).
+`open` prints `Session state: <path>`. That directory holds the run's request diagnostics and Apple runner output; `logs path` names the app log. See [Find a session's logs and artifacts](/docs/sessions#find-a-sessions-logs-and-artifacts).
 
 When a command fails and stderr is not a terminal, such as when an agent or a script reads it, stderr starts and ends with the same summary line, so the error stays visible when you keep only the first or the last line of output. Live progress and `--debug` output can print before the first copy, so `tail -1` or `--json` is the reliable way to read the error:
 
@@ -217,19 +217,19 @@ agent-device logs mark "before submit"
 Run `logs path` to get the log file, then `grep` that path so only matching lines enter agent context:
 
 ```bash
-# Prints the app log path, for example ~/.agent-device/sessions/default/app.log
-agent-device logs path
+# Prints this session's app log path
+LOG="$(agent-device logs path)"
 
 # -n adds line numbers; -E allows | without escaping
-grep -n "Error\|Exception\|Fatal" ~/.agent-device/sessions/default/app.log
-grep -n -E "Error|Exception|Fatal|crash" ~/.agent-device/sessions/default/app.log
-grep -n -E "agent-device.*mark|before submit" ~/.agent-device/sessions/default/app.log
+grep -n "Error\|Exception\|Fatal" "$LOG"
+grep -n -E "Error|Exception|Fatal|crash" "$LOG"
+grep -n -E "agent-device.*mark|before submit" "$LOG"
 
 # Last 50 lines only
-tail -50 ~/.agent-device/sessions/default/app.log
+tail -50 "$LOG"
 ```
 
-- Replace the example path with the one `logs path` prints.
+- The file is on the daemon's machine. When the daemon is remote, use [`logs read`](#read-app-logs-through-the-daemon) instead.
 - Prefer targeted patterns (such as `Error`, `Exception`, or your own log tags) over reading the whole file.
 - `logs mark "before submit"` writes a line prefixed with `[agent-device][mark][...]`, so grep for `agent-device.*mark` to find your timing markers.
 

@@ -3,9 +3,8 @@ import {
   resolveLifetimeAppLogDir,
   resolveLifetimeAppLogPath,
   resolveLifetimeAppLogPidPath,
+  resolveLifetimeAppLogRoot,
   resolveSessionDir,
-  resolveSessionAppLogPath,
-  resolveSessionAppLogPidPath,
 } from '@agent-device/daemon-contracts/session-artifact-paths';
 import { DAEMON_LIFECYCLE_REASONS } from '@agent-device/daemon-contracts/daemon-resolution';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
@@ -231,7 +230,7 @@ export class SessionStore {
     }
     this.runtimeHints.delete(ref.address);
     removeEmptySessionDirectory(resolveLifetimeAppLogDir(this.sessionsDir, ref.lifetime.journalId));
-    removeEmptySessionDirectory(path.join(this.sessionsDir, 'lifetimes'));
+    removeEmptySessionDirectory(resolveLifetimeAppLogRoot(this.sessionsDir));
     if (isSafeSessionSegment(ref.address)) {
       removeEmptySessionDirectory(this.resolveSessionDir(ref.address));
       removeEmptySessionDirectory(this.sessionsDir);
@@ -661,23 +660,12 @@ export class SessionStore {
   }
 
   /** Path to session-lifetime-scoped app log file, isolated from reused or colliding names. */
-  resolveAppLogPath(target: SessionRef | string): string {
-    const lifetimeId = this.resolveAppLogLifetimeId(target);
-    return lifetimeId !== undefined
-      ? resolveLifetimeAppLogPath(this.sessionsDir, lifetimeId)
-      : resolveSessionAppLogPath(this.sessionsDir, target as string);
+  resolveAppLogPath(ref: SessionRef): string {
+    return resolveLifetimeAppLogPath(this.sessionsDir, ref.lifetime.journalId);
   }
 
-  resolveAppLogPidPath(target: SessionRef | string): string {
-    const lifetimeId = this.resolveAppLogLifetimeId(target);
-    return lifetimeId !== undefined
-      ? resolveLifetimeAppLogPidPath(this.sessionsDir, lifetimeId)
-      : resolveSessionAppLogPidPath(this.sessionsDir, target as string);
-  }
-
-  private resolveAppLogLifetimeId(target: SessionRef | string): string | undefined {
-    if (typeof target !== 'string') return target.lifetime.journalId;
-    return this.sessions.get(target)?.journalId;
+  resolveAppLogPidPath(ref: SessionRef): string {
+    return resolveLifetimeAppLogPidPath(this.sessionsDir, ref.lifetime.journalId);
   }
 
   resolveEventLogPath(ref: SessionRef): string {
