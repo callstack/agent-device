@@ -223,8 +223,10 @@ extension RunnerTests {
             deadline: deadline
           )
         ) else { continue }
-        // A named button answers only when its alert is gone; changed content proves nothing about it.
-        let confirmed = buttonLabel != nil && verification == .presentationChanged ? .unconfirmed : verification
+        // A button the caller named answers only when its alert is gone; changed content proves
+        // nothing about it. The launch accept keeps the ranked rule: SpringBoard can show a queued
+        // prompt, such as a permission prompt, in the confirmation's place once it is answered.
+        let confirmed = label != nil && verification == .presentationChanged ? .unconfirmed : verification
         return alertVerificationResponse(confirmed, action: action, activated: true)
       }
     }

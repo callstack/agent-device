@@ -1,4 +1,5 @@
 import XCTest
+import AgentDeviceSnapshotPresentation
 
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS)
 import ObjectiveC.runtime
@@ -363,6 +364,35 @@ extension RunnerTests {
     let alert = try resolveAlertBeforeTheCommand()
 
     try assertions(alert)
+  }
+
+  /// A SpringBoard permission prompt that stands where the launch confirmation was is never the
+  /// confirmation: the launch accept refuses it and taps nothing. The prompt only appears while this
+  /// app's notification permission is undecided, as on a fresh simulator.
+  @MainActor
+  func testLaunchConfirmationAcceptLeavesASpringBoardPermissionPromptUntouched() throws {
+    app.launchArguments = ["--agent-device-alert-replacement-regression", "--agent-device-alert-banner"]
+    app.launch()
+    defer {
+      invalidateCachedTarget(reason: "unit_test_cleanup")
+      app.terminate()
+    }
+    let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    guard prompt.waitForExistence(timeout: appExistenceTimeout) else {
+      throw XCTSkip("notification permission is already decided, so SpringBoard raises no prompt")
+    }
+    let alert = try requireResolvedAlert(within: Self.alertResolutionAllowance)
+    XCTAssertEqual(alert.source, .blockingSystemModal)
+
+    let response = try handleAlert(
+      alert, action: "accept",
+      deadline: Date().addingTimeInterval(Self.alertActivationDeadline),
+      launchConfirmationOnly: true
+    )
+
+    XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertNotLaunchConfirmation)
+    XCTAssertTrue(prompt.exists, "the permission prompt stays unanswered")
+    XCTAssertFalse(app.alerts.firstMatch.exists, "the app presents its alert only once permission is granted")
   }
 
   /// The banner fixture presents its alert only once this app may post notifications; a fresh
