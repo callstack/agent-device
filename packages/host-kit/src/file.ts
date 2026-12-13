@@ -46,7 +46,19 @@ export {
  */
 export function readFileIdentity(filePath: string): string | undefined {
   const stat = fs.statSync(filePath, { bigint: true, throwIfNoEntry: false });
-  return stat && `${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeNs}`;
+  return stat && fileIdentity(stat);
+}
+
+/** Read the socket type, permissions and identity without following links or racing a second stat. */
+export function readSocketIdentity(filePath: string) {
+  // A non-bigint socket stat can break subsequent realpath resolution in Node 24.13.
+  const stat = fs.lstatSync(filePath, { bigint: true, throwIfNoEntry: false });
+  if (!stat?.isSocket()) return undefined;
+  return { identity: fileIdentity(stat), uid: Number(stat.uid), mode: Number(stat.mode) };
+}
+
+function fileIdentity(stat: fs.BigIntStats): string {
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeNs}`;
 }
 
 /** Identifies the current output at a path. Directory identity stays stable as entries change. */

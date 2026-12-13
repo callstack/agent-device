@@ -1,4 +1,4 @@
-import { readFileIdentity, lstatIfPresent } from '@agent-device/host-kit/file';
+import { readSocketIdentity } from '@agent-device/host-kit/file';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { RequestProgressSink } from '@agent-device/contracts/progress';
@@ -622,13 +622,13 @@ async function handoff(dispatch: DaemonDispatch | undefined, send: () => void): 
 }
 
 function assertRegisteredSocket(file: string, identity?: string) {
-  const stat = lstatIfPresent(file);
+  const stat = readSocketIdentity(file);
   if (
     !identity ||
-    !stat?.isSocket() ||
+    !stat ||
     stat.uid !== process.getuid?.() ||
     (stat.mode & 0o777) !== 0o600 ||
-    readFileIdentity(file) !== identity
+    stat.identity !== identity
   ) {
     throw daemonEndpointUnavailableError('socket');
   }

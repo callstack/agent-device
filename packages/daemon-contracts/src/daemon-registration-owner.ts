@@ -26,8 +26,7 @@ import {
 } from '@agent-device/host-kit/process';
 import {
   publishFileSync,
-  readFileIdentity,
-  lstatIfPresent,
+  readSocketIdentity,
   readProcessLock,
   tryAcquireProcessLock,
   acquireProcessLockAcquisition,
@@ -155,9 +154,9 @@ export async function tryAcquireDaemonRegistration(
               ...fields,
               localSocketIdentity:
                 fields.localSocket && socketPort
-                  ? readFileIdentity(
+                  ? readSocketIdentity(
                       daemonLocalSocketPath(boundPaths.baseDir, identity.pid, socketPort),
-                    )
+                    )?.identity
                   : undefined,
               port: socketPort,
               httpPort,
@@ -228,18 +227,22 @@ function removeRegistrationUnderLock(
   if (ownership.localSocket) {
     const { pid, port, identity: expected } = ownership.localSocket;
     const socket = daemonLocalSocketPath(path.dirname(infoPath), pid, port);
-    if (lstatIfPresent(socket)?.isSocket() && readFileIdentity(socket) === expected) {
+    if (readSocketIdentity(socket)?.identity === expected) {
       acquisition.assertHeld();
-      fs.rmSync(socket, { force: true });
+      unlinkIfPresent(socket);
     }
   }
   acquisition.assertHeld();
+  unlinkIfPresent(infoPath);
+  return { state: 'removed' };
+}
+
+function unlinkIfPresent(file: string): void {
   try {
-    fs.unlinkSync(infoPath);
+    fs.unlinkSync(file);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
-  return { state: 'removed' };
 }
 
 async function releaseRegistrationAfterFailure(
