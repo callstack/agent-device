@@ -662,6 +662,28 @@ test.each([device, limrunAndroid])(
   },
 );
 
+test('network dump: a live capture with no requests yet says so and does not read the app log', async () => {
+  const owner = createLimrunPlatformRuntimeOwner(
+    limrunOwnerOptions({ liveNetworkCaptureEntries: () => [] }),
+  );
+  const binding = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
+
+  expect(
+    await binding.operations.networkDump?.({
+      sessionId: 'session',
+      maxEntries: 25,
+      include: 'headers',
+      maxPayloadChars: 2048,
+      maxScanLines: 4000,
+    }),
+  ).toEqual({
+    source: 'provider',
+    backend: 'limrun-tunnel',
+    entries: [],
+    notes: ['No requests have passed through the Limrun network capture yet.'],
+  });
+});
+
 test.each([
   ['a live capture serves its tunnel requests', [harEntry(1)], 'provider'],
   ['no live capture reads the session app log', undefined, 'app-log'],
