@@ -93,20 +93,21 @@ export function parseViews(bytes: Buffer) {
   const { viewport, pixelDensity } = displayMetrics(record(dump.display));
   if (!Array.isArray(dump.windows)) invalidDump();
   const nodes: RawSnapshotNode[] = [];
-  function visit(raw: unknown, depth: number, parentIndex?: number) {
+  function visit(raw: unknown, depth: number, bundleId: string | undefined, parentIndex?: number) {
     if (depth > 512) invalidDump();
     const view = record(raw);
     const index = nodes.length;
-    nodes.push(readView(view, index, depth, parentIndex));
+    nodes.push({ ...readView(view, index, depth, parentIndex), bundleId });
     if (view.children === undefined) return;
     if (!Array.isArray(view.children)) invalidDump();
-    for (const child of view.children) visit(child, depth + 1, index);
+    for (const child of view.children) visit(child, depth + 1, bundleId, index);
   }
   let focusedTitle: string | undefined;
   for (const item of dump.windows) {
     const window = record(item);
     if (window.focused) focusedTitle = string(window.title);
-    if (window.root) visit(window.root, 0);
+    if (window.root)
+      visit(window.root, 0, parseAndroidComponent(string(window.title) ?? '')?.package);
   }
   const snapshot = stampSnapshotIdentity(
     {

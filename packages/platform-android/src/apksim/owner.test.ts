@@ -18,7 +18,7 @@ test.skipIf(process.platform === 'win32')(
     const server = net.createServer((socket) => {
       socket.on('data', (data) => {
         requests.push(data.toString());
-        socket.end('OK 3\nbye');
+        socket.end(requests.length === 1 ? 'ERR 4\nbusy' : 'OK 3\nbye');
       });
     });
     try {
@@ -39,9 +39,12 @@ test.skipIf(process.platform === 'win32')(
       expect(registration.current()).toBe(false);
       await registration.release();
       registerApksimOwner(root, owner);
+      await expect(cleanupApksimForOwner(host, owner)).rejects.toMatchObject({
+        code: 'COMMAND_FAILED',
+      });
       await cleanupApksimForOwner(host, owner);
       await cleanupApksimForOwner(host, owner);
-      expect(requests).toEqual(['quit\n']);
+      expect(requests).toEqual(['quit\n', 'quit\n']);
       expect(await fs.readdir(root)).toEqual(['control.sock']);
     } finally {
       server.close();

@@ -70,9 +70,8 @@ export async function cleanupApksimForOwner(
             'code' in cause &&
             (cause.code === 'ECONNREFUSED' || cause.code === 'ENOENT');
           if (!unreachable) throw error;
-        } finally {
-          await unlinkHostFile(marker).catch(() => undefined);
         }
+        await unlinkHostFile(marker).catch(() => undefined);
       }),
   );
 }

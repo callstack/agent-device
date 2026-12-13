@@ -2,15 +2,24 @@ import { expect, test } from 'vitest';
 import { apksimInteractor } from './interactions.ts';
 
 test('fill uses selection and replacement, preserving Unicode and embedded line breaks', async () => {
+  let value = '';
   const calls: string[] = [];
   const input = apksimInteractor(async (line) => {
     calls.push(line);
+    if (line.startsWith('input text ')) value = JSON.parse(line.slice(11));
     if (line === 'dump-views')
       return Buffer.from(
         JSON.stringify({
           display: { width: 100, height: 100 },
           windows: [
-            { root: { class: 'android.widget.EditText', focused: true, bounds: [0, 0, 20, 20] } },
+            {
+              root: {
+                class: 'android.widget.EditText',
+                text: value,
+                focused: true,
+                bounds: [0, 0, 20, 20],
+              },
+            },
           ],
         }),
       );
@@ -22,10 +31,12 @@ test('fill uses selection and replacement, preserving Unicode and embedded line 
   await input.setOrientation('landscape-left');
   await input.back();
   expect(calls).toEqual([
+    'dump-views',
     'input tap 1 3',
     'dump-views',
     'input key CTRL+A DEL',
     'input text ' + JSON.stringify('π\n"A"'),
+    'dump-views',
     'input down 4 5',
     'input up 4 5',
     'input key ENTER',
@@ -79,25 +90,42 @@ test('dismiss crosses a second editor and ignores a stale visibility request aft
   expect(await input.keyboardStatus?.()).toMatchObject({ visible: false });
 });
 
-test('fill discloses a tap without clearing a different editor', async () => {
+test.each([
+  ['replacement', 0],
+  ['focus loss', 1],
+  ['truncation', 3],
+  ['failed clear', 2],
+] as const)('fill refuses %s and discloses completed input', async (scenario, steps) => {
+  const calls: string[] = [];
+  const input = apksimInteractor(async (line) => {
+    if (line !== 'dump-views') calls.push(line);
+    const root = {
+      class: 'android.widget.EditText',
+      resourceId: scenario === 'replacement' ? 'other' : 'name',
+      focused: scenario !== 'focus loss',
+      text: 'short',
+      bounds: [0, 0, 20, 20],
+    };
+    return Buffer.from(
+      JSON.stringify({ display: { width: 100, height: 100 }, windows: [{ root }] }),
+    );
+  }, new AbortController().signal);
+  await expect(
+    input.fill(2, 3, scenario === 'failed clear' ? '' : 'longer', 0, {
+      target: { identifier: 'name' },
+    }),
+  ).rejects.toMatchObject({ details: steps ? { dispatchedSteps: steps } : { dispatched: 'no' } });
+  expect(calls).toHaveLength(steps);
+});
+
+test('backspaces become delete events', async () => {
   const calls: string[] = [];
   const input = apksimInteractor(async (line) => {
     calls.push(line);
-    return Buffer.from(
-      JSON.stringify({
-        display: { width: 100, height: 100 },
-        windows: [
-          { root: { class: 'android.widget.EditText', focused: true, bounds: [50, 50, 80, 80] } },
-        ],
-      }),
-    );
+    return Buffer.alloc(0);
   }, new AbortController().signal);
-  await expect(input.fill(2, 3, 'replace')).rejects.toMatchObject({
-    details: { dispatchedSteps: 1 },
-  });
-  expect(calls).toEqual(['input tap 2 3', 'dump-views']);
   await input.type('\b\b');
-  expect(calls.at(-1)).toBe('input key DEL DEL');
+  expect(calls).toEqual(['input key DEL DEL']);
 });
 
 test('rejects a multi-sample path before dispatch', async () => {
@@ -123,4 +151,30 @@ test('rejects a multi-sample path before dispatch', async () => {
       ],
     }),
   ).rejects.toMatchObject({ code: 'UNSUPPORTED_OPERATION' });
+});
+
+test('live text uses the resolved target beneath an overlapping label', async () => {
+  const bounds = [0, 0, 20, 20];
+  const root = {
+    bounds,
+    resourceId: 'field',
+    class: 'android.widget.EditText',
+    text: 'Taylor',
+    children: [{ bounds, desc: 'Name', resourceId: 'label' }],
+  };
+  const input = apksimInteractor(
+    async () =>
+      Buffer.from(
+        JSON.stringify({
+          display: { width: 100, height: 100 },
+          windows: [{ title: 'org.example/.Main', root }],
+        }),
+      ),
+    new AbortController().signal,
+  );
+  const read = (identifier: string) =>
+    input.readTextAtPoint?.({ x: 1, y: 2 }, { target: { identifier, bundleId: 'org.example' } });
+  expect(await read('field')).toBe('Taylor');
+  expect(await read('label')).toBe('Name');
+  expect(await read('gone')).toBeUndefined();
 });

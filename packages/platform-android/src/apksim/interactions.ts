@@ -1,3 +1,4 @@
+import type { ElementTextTarget } from '@agent-device/contracts/element-text-runtime';
 import { deviceRotationSurfaceDegrees } from '@agent-device/contracts/device';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
 import { DEFAULT_MOBILE_SCROLL_DURATION_MS } from '@agent-device/contracts/scroll-command';
@@ -75,50 +76,84 @@ async function dismissIme(control: Control, signal: AbortSignal) {
   });
 }
 
+type TextPoint = { x: number; y: number; target?: ElementTextTarget };
+
+function matchesTarget(node: ElementTextTarget, target?: ElementTextTarget) {
+  return (
+    (!target?.identifier || target.identifier === node.identifier) &&
+    (!target?.type || target.type === node.type) &&
+    (!target?.bundleId || target.bundleId === node.bundleId)
+  );
+}
+
+async function readNode(
+  control: Control,
+  signal: AbortSignal,
+  point: TextPoint,
+  editorOnly: boolean,
+) {
+  const { snapshot } = parseViews(await control('dump-views', signal));
+  const candidates = snapshot.nodes
+    .reverse()
+    .filter((n) => n.visibleToUser !== false && n.rect && containsPoint(n.rect, point.x, point.y));
+  if (!editorOnly)
+    return candidates.find((n) => (n.editable || n.label) && matchesTarget(n, point.target));
+  const editor = candidates.find((n) => n.editable);
+  if (!editor || !matchesTarget(editor, point.target))
+    throw new AppError('COMMAND_FAILED', 'The expected APKSim editor no longer covers the point.', {
+      dispatched: 'no',
+    });
+  return editor;
+}
+
 async function enterText(
   control: Control,
   signal: AbortSignal,
   text: string,
   delay = 0,
-  target?: { x: number; y: number },
+  point?: TextPoint,
 ) {
   let sent = 0;
   async function send(line: string) {
     await control(line, signal);
     sent++;
   }
+  const field = point ? await readNode(control, signal, point, true) : undefined;
   try {
-    if (target) {
-      await send('input tap ' + xy(target.x, target.y));
-      const { snapshot } = parseViews(await control('dump-views', signal));
-      const focused = snapshot.nodes.some(
-        (n) =>
-          n.editable &&
-          n.focused &&
-          n.visibleToUser !== false &&
-          n.rect &&
-          containsPoint(n.rect, target.x, target.y),
-      );
-      if (!focused)
+    if (point) {
+      await send('input tap ' + xy(point.x, point.y));
+      const focused = await readNode(control, signal, { ...point, target: field }, true);
+      if (!focused?.focused)
         throw new AppError('COMMAND_FAILED', 'APKSim has no focused editor at the target.');
       await send('input key CTRL+A DEL');
     }
-    if (!text) return;
-    const deleting = !target && text === '\b'.repeat(text.length);
-    const chunks = delay ? Array.from(text) : [text];
-    for (const [index, chunk] of chunks.entries()) {
-      if (index) await sleep(delay, signal);
-      if (deleting) await deleteCharacters(send, chunk.length);
-      else await send('input text ' + JSON.stringify(chunk));
+    if (text) await sendText(send, signal, text, delay, !point);
+    if (point) {
+      const after = await readNode(control, signal, { ...point, target: field }, true);
+      if (after?.value !== text)
+        throw new AppError('COMMAND_FAILED', 'APKSim did not confirm the requested text.');
     }
   } catch (error) {
     throw discloseDispatchAfterSteps(error, sent);
   }
 }
 
-async function deleteCharacters(send: (line: string) => Promise<void>, count: number) {
-  for (let i = 0; i < count; i += 24)
-    await send('input key' + ' DEL'.repeat(Math.min(24, count - i)));
+async function sendText(
+  send: (line: string) => Promise<void>,
+  signal: AbortSignal,
+  text: string,
+  delay: number,
+  allowDelete: boolean,
+) {
+  const deleting = allowDelete && text === '\b'.repeat(text.length);
+  const chunks = delay ? Array.from(text) : [text];
+  for (const [index, chunk] of chunks.entries()) {
+    if (index) await sleep(delay, signal);
+    if (!deleting) await send('input text ' + JSON.stringify(chunk));
+    else
+      for (let i = 0; i < chunk.length; i += 24)
+        await send('input key' + ' DEL'.repeat(Math.min(24, chunk.length - i)));
+  }
 }
 
 export function apksimInteractor(control: Control, signal: AbortSignal): Interactor {
@@ -155,17 +190,15 @@ export function apksimInteractor(control: Control, signal: AbortSignal): Interac
         throw discloseDispatchAfterSteps(error, 1);
       }
     },
-    fill: async (x, y, text, delay) => await enterText(control, signal, text, delay, { x, y }),
-    readTextAtPoint: async ({ x, y }) => {
-      const node = (await views()).snapshot.nodes
-        .reverse()
-        .find(
-          (n) =>
-            n.rect &&
-            containsPoint(n.rect, x, y) &&
-            n.visibleToUser !== false &&
-            (n.editable || n.label),
-        );
+    fill: async (x, y, text, delay, options) =>
+      await enterText(control, signal, text, delay, { x, y, target: options?.target }),
+    readTextAtPoint: async (point, options) => {
+      const node = await readNode(
+        control,
+        options?.signal ?? signal,
+        { ...point, target: options?.target },
+        false,
+      );
       return node?.value ?? node?.label ?? node?.text;
     },
     keyboardStatus: async () => await readIme(control, signal),
