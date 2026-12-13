@@ -1,3 +1,6 @@
+import path from 'node:path';
+import { once } from 'node:events';
+import { withLocalSocket } from '../../core/host-local-device.ts';
 import { withDaemonDiagnosticsScope } from '@agent-device/daemon-contracts/daemon-diagnostics-scope';
 import {
   reconcileOrphanedDeviceClaims,
@@ -20,22 +23,41 @@ export async function openDaemonServers(
   mode: DaemonServerMode,
   httpOptions: Parameters<typeof createDaemonHttpServer>[0],
   rollback: StartupRollback,
-): Promise<{ servers: DaemonServer[]; socketPort?: number; httpPort?: number }> {
+  stateDir?: string,
+): Promise<{
+  servers: DaemonServer[];
+  localSocket?: true;
+  socketPort?: number;
+  httpPort?: number;
+}> {
   const servers: DaemonServer[] = [];
   rollback.onRollback(() => closeDaemonServers(servers));
+  let localSocket: true | undefined;
   let socketPort: number | undefined;
   let httpPort: number | undefined;
   if (mode !== 'http') {
     const server = createSocketServer(httpOptions.handleRequest);
     servers.push(server);
     socketPort = await listenNetServer(server);
+    if (stateDir && process.platform !== 'win32') {
+      const file = path.join(stateDir, 'local-' + process.pid + '-' + socketPort + '.sock');
+      if (Buffer.byteLength(file) < 104) {
+        const unix = createSocketServer((req) =>
+          withLocalSocket(() => httpOptions.handleRequest(req)),
+        );
+        servers.push(unix);
+        unix.listen(file);
+        await once(unix, 'listening');
+        localSocket = true;
+      }
+    }
   }
   if (mode !== 'socket') {
     const server = await createDaemonHttpServer(httpOptions);
     servers.push(server);
     httpPort = await listenHttpServer(server);
   }
-  return { servers, socketPort, httpPort };
+  return { servers, socketPort, httpPort, ...(localSocket && { localSocket }) };
 }
 
 export async function reconcileDeviceClaimsForDaemonStartup(

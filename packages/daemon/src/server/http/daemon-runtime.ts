@@ -617,6 +617,7 @@ async function startDaemonRuntimeOnHost(
   const publishDaemonInfo = (socketPort: number | undefined, httpPort: number | undefined) => {
     attachment?.assertCurrent();
     registration.publish({
+      localSocket,
       socketPort,
       httpPort,
       token,
@@ -707,7 +708,7 @@ async function startDaemonRuntimeOnHost(
   const { openDaemonServers, reconcileDeviceClaimsForDaemonStartup } =
     await import('./server-startup.ts');
   options.startupProgress?.report('recovery-finished');
-  const { servers, socketPort, httpPort } = await openDaemonServers(
+  const { servers, socketPort, httpPort, localSocket } = await openDaemonServers(
     daemonServerMode,
     {
       handleRequest,
@@ -741,6 +742,7 @@ async function startDaemonRuntimeOnHost(
             ),
     },
     rollback,
+    attachment ? undefined : baseDir,
   );
   options.startupProgress?.report('listening');
   publishDaemonInfo(socketPort, httpPort);

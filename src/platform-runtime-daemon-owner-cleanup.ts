@@ -1,3 +1,4 @@
+import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DaemonOwnerCleanup } from '@agent-device/daemon-contracts/daemon-owner-cleanup';
 import { createRuntimeStateHandle } from '@agent-device/host-kit/runtime-slots';
@@ -22,16 +23,17 @@ export function createDaemonOwnerCleanup(host: HostEnvironment): DaemonOwnerClea
             await import('@agent-device/platform-apple/runner/operations');
           const { cleanupApksimForOwner } =
             await import('@agent-device/platform-android/device-boot');
-          const results = await Promise.allSettled([
+          const [apple, android] = await Promise.allSettled([
             cleanupRunnerLeasesForOwner(owner),
             cleanupApksimForOwner(host, { pid: owner.pid, startTime: owner.startTime ?? null }),
           ]);
-          const failures = results
-            .filter((result) => result.status === 'rejected')
-            .map((result) => result.reason);
-          if (failures.length > 1)
-            throw new AggregateError(failures, 'Daemon owner cleanup failed');
-          if (failures.length) throw failures[0];
+          if (android.status === 'rejected')
+            emitDiagnostic({
+              level: 'warn',
+              phase: 'apksim_cleanup_failed',
+              data: { pid: owner.pid },
+            });
+          if (apple.status === 'rejected') throw apple.reason;
         });
       } finally {
         state.dispose();

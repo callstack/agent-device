@@ -9,11 +9,10 @@ import { AppError } from '@agent-device/kernel/errors';
 import type { OpenApplicationInput } from '@agent-device/contracts/application-lifecycle-runtime';
 import { registerApksimOwner } from './owner.ts';
 import { apksimEnv } from './packages.ts';
-import { instanceRoot, type Control } from './control.ts';
+import { instanceRoot, controlUnavailable, type Control } from './control.ts';
 
 type Running = {
   packageName: string;
-  control: Control;
   child: ExecBackgroundResult['child'];
   exited: Promise<void>;
   registration?: ReturnType<typeof registerApksimOwner>;
@@ -67,7 +66,7 @@ export class ApksimProcesses {
       return;
     }
     const quit = new AbortController();
-    void run.control('quit', quit.signal).catch(() => undefined);
+    void run.registration.control('quit', quit.signal).catch(() => undefined);
     const exit = await settleWithin(() => run.exited, 2000);
     quit.abort();
     if (exit.kind === 'settled' || this.running.get(instance) !== run) return;
@@ -89,13 +88,7 @@ export class ApksimProcesses {
     try {
       await control('ping', signal);
     } catch (error) {
-      const cause = error instanceof AppError ? error.cause : undefined;
-      if (
-        cause instanceof Error &&
-        'code' in cause &&
-        (cause.code === 'ECONNREFUSED' || cause.code === 'ENOENT')
-      )
-        return;
+      if (controlUnavailable(error)) return;
       throw error;
     }
     throw new AppError('DEVICE_IN_USE', 'Another process owns this apksim instance.', {
@@ -137,10 +130,10 @@ export class ApksimProcesses {
         idle.reject,
       )
       .then(async () => {
-        if (this.running.get(instance) === run) this.running.delete(instance);
         await run.registration?.release();
+        if (this.running.get(instance) === run) this.running.delete(instance);
       });
-    const run: Running = { child, packageName, control, exited };
+    const run: Running = { child, packageName, exited };
     this.running.set(instance, run);
     const startup = AbortSignal.any([signal, AbortSignal.timeout(60000)]);
     try {

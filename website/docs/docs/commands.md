@@ -120,8 +120,7 @@ Select a device:
 Install Google Android CLI 1.1.17205650 or later on your PATH. Agent Device sets
 `ANDROID_CLI_APKSIM=1` for the experimental simulator. Select a local instance with
 `--platform android --serial apksim:<instance>`. Use the same `serial` value in the Node SDK
-or MCP. Run only APKs you trust. The app executes on the daemon host. Public-network requests
-cannot run an app simulator.
+or MCP. Run only APKs you trust. The app executes on the daemon host. Use the local Unix socket transport and a short state directory. HTTP, TCP and leased requests cannot use APKSim.
 
 ```bash
 agent-device open ./app.apk --platform android --serial apksim:demo --session demo
@@ -132,10 +131,10 @@ agent-device close --session demo
 ```
 
 Each instance keeps its packages and data under `~/.apksim/run`. Use letters, digits, underscores,
-dots and hyphens in its name. Start with a letter, digit or underscore. Discovery requires the
+dots and hyphens in its name. Start with a letter, digit or underscore. Numeric-only suffixes select ADB TCP ports. Discovery hides APKSim ADB endpoints and refuses direct selection of those endpoints. Discovery requires the
 explicit serial. `boot` prepares the package store. The simulator has no home screen and starts
 its process at `open`. Plain `close` stops the process this daemon launched. If the daemon
-has exited and left an orphaned instance, run `ANDROID_CLI_APKSIM=1 android apksim -- ctl demo quit`
+has exited and left an orphaned instance, use `daemon stop --clean` to quit its owned instances. For manual recovery, run `ANDROID_CLI_APKSIM=1 android apksim -- ctl demo quit`
 with your instance name.
 
 Use `install` with a local APK, then `open` with its package name. To reset one app, use

@@ -1,3 +1,5 @@
+import { assertHostSelector, allowsHostDevice } from '../core/host-local-device.ts';
+import { isAndroidAppSimulator } from '@agent-device/kernel/device';
 import type { LeaseSessionEnd } from './lease-session-end.ts';
 import type { LeaseEndReason } from '../sessions/lease-lifecycle.ts';
 import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
@@ -302,6 +304,13 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
               await import('../sessions/provider-runtime-admission.ts');
             error = enrichProviderCatalogError(error, providerRuntimeIds, pluginInventory);
           }
+          if (
+            error.details?.reason === 'REMOTE_HOST_INPUT_DENIED' &&
+            error.details.field === 'serial'
+          ) {
+            const { logPath: _path, ...safe } = error;
+            error = safe;
+          }
           return {
             ok: false,
             error: redactSensitiveFillTextInError(req, enrichDaemonError(error)),
@@ -347,6 +356,8 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
       response = await withDeviceInventoryContext(
         {
           ...deviceInventoryGateways,
+          admitSerial: (serial) => assertHostSelector(req, serial),
+          visible: (device) => !isAndroidAppSimulator(device) || allowsHostDevice(req),
           requestScope: platformRequestScope,
         },
         async () =>

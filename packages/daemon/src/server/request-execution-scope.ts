@@ -1,3 +1,4 @@
+import { assertHostRequest, assertHostDevice } from '../core/host-local-device.ts';
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
 import { thrownBeforeDispatch } from '../execution/request-dispatch-disclosure.ts';
 import * as remoteInput from './remote-host-input-policy.ts';
@@ -238,6 +239,7 @@ export async function createRequestExecutionScope(params: {
     internal: { ...tenantScopedReq.internal, webSession },
   });
 
+  assertHostRequest(scopedReq);
   const command = scopedReq.command;
   const startedAtMs = Date.now();
   const attachesToSession = shouldLockSessionExecution(command);
@@ -306,6 +308,7 @@ export async function createRequestExecutionScope(params: {
           );
     const preflightRef = readAddressed();
     const preflightSession = preflightRef?.session;
+    remoteInput.assertRemoteSessionAdmitted(scopedReq, preflightSession);
     assertProviderLeaseRequestNamesSession(scopedReq, preflightSession);
     assertRequestLeaseAdmissionPreflight(scopedReq, preflightSession);
     // Parse the budget once, before resolving the target device or taking any lock. The lock plan
@@ -671,6 +674,7 @@ export async function createRequestExecutionScope(params: {
                     params.host.env,
                     scope.platformServices,
                   );
+                  assertHostDevice(scopedReq, selected);
                   await scopedReq.internal?.retainDeviceExecutionLock?.(selected.id);
                   return selected;
                 },

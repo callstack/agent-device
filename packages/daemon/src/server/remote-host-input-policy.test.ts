@@ -1,7 +1,8 @@
+import { assertHostRequest, withLocalSocket } from '../core/host-local-device.ts';
 import { expect, test } from 'vitest';
 import { withRemoteDeviceAdmission } from './remote-host-input-policy.ts';
 
-test('public-network requests cannot execute an APK on the daemon host', () => {
+test('public-network requests cannot execute an APK on the daemon host', async () => {
   const device = { platform: 'android', kind: 'simulator', id: 'apksim:lab', name: 'lab' } as const;
   const request = { command: 'open', positionals: [], token: 'test', session: 'demo' };
   const admit = withRemoteDeviceAdmission(
@@ -14,5 +15,27 @@ test('public-network requests cannot execute an APK on the daemon host', () => {
     }),
   );
   expect(() => admit?.({ ...device, kind: 'emulator' })).not.toThrow();
-  expect(withRemoteDeviceAdmission(request, undefined)).toBeUndefined();
+  expect(() => withRemoteDeviceAdmission(request, undefined)?.(device)).toThrow();
+  await withLocalSocket(async () => {
+    expect(withRemoteDeviceAdmission(request, undefined)).toBeUndefined();
+    expect(() =>
+      assertHostRequest({
+        ...request,
+        command: 'lease_allocate',
+        meta: { deviceKey: 'android:mobile:apksim:lab' },
+      }),
+    ).toThrow();
+    expect(() =>
+      assertHostRequest({
+        ...request,
+        command: 'lease_allocate',
+        meta: {
+          devicePin: { selector: { serial: device.id }, source: { kind: 'explicit', path: 'pin' } },
+        },
+      }),
+    ).toThrow();
+    expect(() =>
+      withRemoteDeviceAdmission({ ...request, meta: { leaseId: 'held' } }, undefined)?.(device),
+    ).toThrow();
+  });
 });

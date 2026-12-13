@@ -209,7 +209,8 @@ export function apksimInteractor(control: Control, signal: AbortSignal): Interac
     },
     back: async () => await send('back'),
     gestureViewport: async () => ({ x: 0, y: 0, ...(await readDisplay(control, signal)).viewport }),
-    readDisplayDensity: async () => (await readDisplay(control, signal)).pixelDensity,
+    readDisplayDensity: async (options) =>
+      (await readDisplay(control, options?.signal ?? signal)).pixelDensity,
     performGesture: async (plan) => {
       if (plan.topology !== 'single' || plan.pointers[0].samples.length !== 2 || plan.contactOrigin)
         throw new AppError(

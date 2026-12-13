@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { RequestProgressSink } from '@agent-device/contracts/progress';
@@ -540,7 +541,7 @@ async function sendRequestWithTransport(
 ): Promise<DaemonResponse> {
   return transport === 'http'
     ? await sendHttpRequest(info, req, statePaths, timeoutMs, options)
-    : await sendSocketRequest(info, req, timeoutMs, options);
+    : await sendSocketRequest(info, req, timeoutMs, options, statePaths.baseDir);
 }
 
 function chooseTransport(
@@ -624,6 +625,7 @@ async function sendSocketRequest(
   req: DaemonWireRequest,
   timeoutMs: number | undefined,
   options: SendRequestOptions,
+  stateDir: string,
 ): Promise<DaemonResponse> {
   const port = info.port;
   if (!port) throw daemonEndpointUnavailableError('socket');
@@ -635,14 +637,19 @@ async function sendSocketRequest(
   return new Promise((resolve, reject) => {
     let requestWritten = false;
     let settled = false;
-    const socket = net.createConnection({ host: '127.0.0.1', port }, () => {
-      void handoff(options.dispatch, () => {
-        if (settled) return;
-        refuseAbortedRequest(callerSignal, req.meta?.requestId);
-        requestWritten = true;
-        socket.write(requestLine);
-      }).catch(fail);
-    });
+    const socket = net.createConnection(
+      info.localSocket
+        ? { path: path.join(stateDir, 'local-' + info.pid + '-' + port + '.sock') }
+        : { host: '127.0.0.1', port },
+      () => {
+        void handoff(options.dispatch, () => {
+          if (settled) return;
+          refuseAbortedRequest(callerSignal, req.meta?.requestId);
+          requestWritten = true;
+          socket.write(requestLine);
+        }).catch(fail);
+      },
+    );
     const timeoutHandle =
       typeof timeoutMs === 'number'
         ? setTimeout(() => {

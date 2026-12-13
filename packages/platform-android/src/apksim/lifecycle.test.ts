@@ -13,8 +13,9 @@ vi.mock('@agent-device/host-kit/process', async (original) => ({
   ...(await original<typeof import('@agent-device/host-kit/process')>()),
   signalProcessGroupBestEffort: kill,
 }));
+let pinned: (line: string) => Promise<Buffer>;
 vi.mock('./owner.ts', () => ({
-  registerApksimOwner: () => ({ current: () => true, release: async () => {} }),
+  registerApksimOwner: () => ({ control: pinned, current: () => true, release: async () => {} }),
 }));
 
 function launch(pong = 'pong') {
@@ -28,6 +29,7 @@ function launch(pong = 'pong') {
     if (line === 'quit') end(0);
     return Buffer.from(pong);
   });
+  pinned = control;
   kill.mockReset().mockImplementation(() => end(1));
   const processes = new ApksimProcesses();
   const controller = new AbortController();
@@ -51,6 +53,7 @@ test('launch waits for a complete idle marker and ping, then close stops only th
   await run.started;
   expect(run.control.mock.calls.map(([line]) => line)).toEqual(['ping']);
   await run.processes.stop('other');
+  expect(run.control).toHaveBeenCalledTimes(1);
   await expect(run.processes.stop('demo', 'dev.other')).rejects.toMatchObject({
     code: 'INVALID_ARGS',
   });
@@ -72,6 +75,7 @@ test('startup exit and bad ping do not publish a running app', async () => {
   const bad = launch('wrong');
   bad.stdout.write('DROIDSIM-RUN idle');
   await expect(bad.started).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+  expect(bad.processes.owns('demo', 'dev.example')).toBe(false);
   expect(bad.control.mock.calls.map(([line]) => line)).toEqual(['ping']);
   expect(kill).toHaveBeenCalledWith(12345, 'SIGKILL');
 });

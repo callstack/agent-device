@@ -51,7 +51,9 @@ const everAnswered = new Map<string, Map<string, boolean>>();
 
 function simulatorControl(device: DeviceInfo) {
   const instance = isAndroidAppSimulator(device) && apksimInstance(device.id);
-  return instance ? ownedApksimControl(instanceRoot(instance)) : undefined;
+  if (!instance) return undefined;
+  const control = ownedApksimControl(instanceRoot(instance));
+  return (command: string) => control(command, AbortSignal.timeout(DUMP_OBSERVATION_BUDGET_MS));
 }
 
 export function createAndroidObservationAdapter(

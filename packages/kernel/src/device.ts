@@ -59,12 +59,14 @@ export type DeviceKind = (typeof DEVICE_KINDS)[number];
 export const DEVICE_TARGETS = ['mobile', 'tv', 'desktop'] as const;
 export type DeviceTarget = (typeof DEVICE_TARGETS)[number];
 
+export function isApksimSerial(serial?: string): boolean {
+  return !!serial && /^apksim:(?![0-9]+$)/.test(serial.trim());
+}
+
 export function isAndroidAppSimulator(
   device: Pick<DeviceInfo, 'platform' | 'kind' | 'id'>,
 ): boolean {
-  return (
-    device.platform === 'android' && device.kind === 'simulator' && device.id.startsWith('apksim:')
-  );
+  return device.platform === 'android' && device.kind === 'simulator' && isApksimSerial(device.id);
 }
 
 const HOST_APP_DEVICE_ID_INFIX = ':app:';

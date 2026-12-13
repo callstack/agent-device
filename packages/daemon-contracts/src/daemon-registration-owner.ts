@@ -86,6 +86,7 @@ export const DAEMON_STARTUP_EXIT_CODES = Object.freeze({
   unproven: 78,
 });
 export type DaemonRegistrationFields = Readonly<{
+  localSocket?: true;
   socketPort?: number;
   httpPort?: number;
   token: string;

@@ -44,7 +44,7 @@ function readView(
     parentIndex,
     type,
     label: text ?? desc,
-    value: editable ? (text ?? '') : text,
+    value: editable ? (text ?? '') : undefined,
     text: !text && desc ? '' : undefined,
     contentDescription: text ? desc : undefined,
     identifier:

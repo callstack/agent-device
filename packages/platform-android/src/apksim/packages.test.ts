@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import { expect, test } from 'vitest';
 import { mkdtempForTest } from '../__tests__/test-utils/tmp-dir.ts';
 import { buildStoredZipArchive } from '../manifest.fixtures.ts';
-import { prepareNativeLibraries, resolvePackage } from './packages.ts';
+import { parsePackageList, prepareNativeLibraries, resolvePackage } from './packages.ts';
 
 test.each([
   ['arm64', 'arm64-v8a'],
@@ -44,4 +44,13 @@ test.each([
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
+});
+
+test('package inventory preserves labels and rejects malformed rows', () => {
+  expect(parsePackageList('[{"packageName":"a.b","label":"A"},{"packageName":"c.d"}]')).toEqual([
+    { id: 'a.b', name: 'A' },
+    { id: 'c.d', name: 'c.d' },
+  ]);
+  for (const json of ['{', '{}', '[null]', '[1]', '[{}]', '[{"packageName":1}]'])
+    expect(() => parsePackageList(json)).toThrow();
 });

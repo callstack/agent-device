@@ -21,7 +21,7 @@ import { instanceRoot } from './control.ts';
 export const apksimEnv = { ANDROID_CLI_APKSIM: '1' };
 
 export async function resolvePackage(target: string, signal: AbortSignal): Promise<string> {
-  if (URL.canParse(target))
+  if (!path.isAbsolute(target) && URL.canParse(target))
     throw new AppError(
       'UNSUPPORTED_OPERATION',
       'apksim requires a local APK or installed package.',
@@ -54,6 +54,10 @@ async function manage(instance: string, action: string, args: string[], signal: 
 
 export async function listPackages(instance: string, signal: AbortSignal) {
   const json = await manage(instance, 'list', ['--json'], signal);
+  return parsePackageList(json);
+}
+
+export function parsePackageList(json: string) {
   let result: unknown;
   try {
     result = JSON.parse(json);

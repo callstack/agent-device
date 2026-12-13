@@ -32,6 +32,8 @@ function uploadApk() {
 }
 
 test.each([
+  { command: 'devices', positionals: [] },
+  { command: 'lease_allocate', positionals: [] },
   { command: 'open', positionals: ['./app.apk'] },
   { command: 'install', positionals: ['app.apk'] },
   { command: 'boot', positionals: [] },
@@ -80,6 +82,7 @@ test.each([
     error: { details: { reason: 'REMOTE_HOST_INPUT_DENIED', field: 'serial' } },
   });
   expect(bind).not.toHaveBeenCalled();
-  if (existing) expect(resolve).not.toHaveBeenCalled();
+  if (!result.ok) expect(result.error.logPath).toBeUndefined();
+  expect(resolve).not.toHaveBeenCalled();
   expect(store.toArray()).toHaveLength(existing ? 1 : 0);
 });

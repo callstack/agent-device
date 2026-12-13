@@ -1,4 +1,5 @@
-import { isAndroidAppSimulator, type DeviceInfo } from '@agent-device/kernel/device';
+import { assertHostDevice, allowsHostDevice } from '../core/host-local-device.ts';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { INTERNAL_COMMANDS } from '@agent-device/command-registry/catalog';
 import { validateAndNormalizeBatchSteps } from '@agent-device/command-registry/batch';
@@ -228,13 +229,8 @@ function remoteHostInputDenied(field: string, hint = REMOTE_HOST_INPUT_HINT): Ap
 }
 
 function assertRemoteDeviceAdmitted(request: DaemonRequest, device: DeviceInfo): void {
+  assertHostDevice(request, device);
   if (!request.internal?.publicNetworkOnly) return;
-  if (isAndroidAppSimulator(device)) {
-    throw remoteHostInputDenied(
-      'serial',
-      'Use a local daemon for apksim. APKs run on the daemon host.',
-    );
-  }
   if (request.command === 'close' || device.platform !== 'web') return;
   throw new AppError(
     'UNSUPPORTED_OPERATION',
@@ -244,7 +240,7 @@ function assertRemoteDeviceAdmitted(request: DaemonRequest, device: DeviceInfo):
 }
 
 export function assertRemoteSessionAdmitted(req: DaemonRequest, session?: SessionState): void {
-  if (!session || !req.internal?.publicNetworkOnly || isDetachedFromSessionDevice(req)) return;
+  if (!session || allowsHostDevice(req) || isDetachedFromSessionDevice(req)) return;
   const selectsOtherDevice =
     shouldPreferExplicitDeviceOverExistingSession(req) &&
     hasExplicitDeviceSelector(req.flags) &&
@@ -256,7 +252,7 @@ export function withRemoteDeviceAdmission(
   request: DaemonRequest,
   admitPin: ((device: DeviceInfo) => void) | undefined,
 ): ((device: DeviceInfo) => void) | undefined {
-  if (!request.internal?.publicNetworkOnly) return admitPin;
+  if (allowsHostDevice(request)) return admitPin;
   return (device) => {
     assertRemoteDeviceAdmitted(request, device);
     admitPin?.(device);

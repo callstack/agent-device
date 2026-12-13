@@ -1,3 +1,4 @@
+import { isApksimSerial } from '@agent-device/kernel/device';
 import net from 'node:net';
 import path from 'node:path';
 import { lstatIfPresent } from '@agent-device/host-kit/file';
@@ -13,7 +14,7 @@ const MAX_FRAME_BYTES = 64 * 1024 * 1024;
 const PREFIX = 'apksim:';
 
 export function apksimInstance(serial: string): string | undefined {
-  if (!serial.startsWith(PREFIX)) return undefined;
+  if (!isApksimSerial(serial)) return undefined;
   const name = serial.slice(PREFIX.length);
   if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) {
     throw new AppError(
@@ -49,7 +50,14 @@ export function unavailableControl(cause?: unknown) {
 }
 
 export function apksimControl(root: string): Control {
-  const socketPath = path.join(root, 'control.sock');
+  return endpointControl(path.join(root, 'control.sock'));
+}
+
+export function controlUnavailable(error: unknown): boolean {
+  return error instanceof AppError && error.details?.reason === APKSIM_REASONS.unavailable.reason;
+}
+
+export function endpointControl(socketPath: string): Control {
   if (Buffer.byteLength(socketPath) >= 104) {
     throw new AppError(
       'INVALID_ARGS',
@@ -80,7 +88,7 @@ export function apksimControl(root: string): Control {
       throw new AppError(
         'COMMAND_FAILED',
         'Cannot reach apksim. Open an APK or installed package first.',
-        { socketPath },
+        undefined,
         error,
       );
     } finally {

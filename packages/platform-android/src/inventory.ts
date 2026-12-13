@@ -104,9 +104,7 @@ async function discoverAndroidDevices(
     scope,
   };
   const allowlist = resolveSerialAllowlist(request);
-  const entries = (await listDeviceEntries(context)).filter(
-    (entry) => !allowlist || allowlist.has(entry.serial),
-  );
+  const entries = await listDeviceEntries(context, allowlist);
   const running = await mapWithConcurrency(
     entries,
     3,
@@ -143,7 +141,10 @@ async function resolveTool(
   return await host.commands.which(executable);
 }
 
-async function listDeviceEntries(context: AndroidInventoryContext): Promise<AndroidDeviceEntry[]> {
+async function listDeviceEntries(
+  context: AndroidInventoryContext,
+  allowlist?: ReadonlySet<string>,
+): Promise<AndroidDeviceEntry[]> {
   const result = await run(context, context.adb, ['devices', '-l']);
   if (result.exitCode !== 0) {
     throw androidDiscoveryCommandError(
@@ -152,15 +153,25 @@ async function listDeviceEntries(context: AndroidInventoryContext): Promise<Andr
       'Verify adb is running and the device appears in `adb devices`.',
     );
   }
-  return parseAndroidDeviceEntries(result.stdout).filter((entry) => {
-    if (entry.rawModel !== 'droidsim' || !isAndroidEmulatorSerial(entry.serial)) return true;
+  const entries = parseAndroidDeviceEntries(result.stdout);
+
+  const accepted: AndroidDeviceEntry[] = [];
+  for (const entry of entries) {
+    if (allowlist && !allowlist.has(entry.serial)) continue;
+    if (
+      entry.rawModel !== 'droidsim' ||
+      (await runAdbShell(context, entry.serial, ['getprop', 'ro.droidsim'])).stdout.trim() !== '1'
+    ) {
+      accepted.push(entry);
+      continue;
+    }
     if (entry.serial === context.selectedSerial)
       throw new AppError(
         'UNSUPPORTED_OPERATION',
         'Use --serial apksim:<instance> instead of the APKSim ADB endpoint.',
       );
-    return false;
-  });
+  }
+  return accepted;
 }
 
 /**

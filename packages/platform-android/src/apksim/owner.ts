@@ -1,47 +1,73 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { lstatIfPresent, publishFileSync, readFileIdentity } from '@agent-device/host-kit/file';
+import { lstatIfPresent } from '@agent-device/host-kit/file';
 import {
+  ensureHostDirectorySync,
   hostHomeDirectoryFromEnv,
+  linkHostFileSync,
   readHostDirectory,
+  removeEmptyHostDirectory,
   unlinkHostFile,
 } from '@agent-device/host-kit/host-file';
 import { readCurrentOwnerIdentity, type OwnerIdentity } from '@agent-device/host-kit/process';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { AppError } from '@agent-device/kernel/errors';
-import { apksimControl, unavailableControl, type Control } from './control.ts';
+import {
+  endpointControl,
+  controlUnavailable,
+  unavailableControl,
+  type Control,
+} from './control.ts';
 
-function ownerMarker(root: string, owner: OwnerIdentity): string | undefined {
-  const socket = path.join(root, 'control.sock');
-  if (!owner.startTime || !lstatIfPresent(socket)?.isSocket()) return undefined;
-  const identity = readFileIdentity(socket);
-  if (!identity) return undefined;
-  const token = createHash('sha256')
-    .update(JSON.stringify([owner.pid, owner.startTime, identity]))
-    .digest('hex');
-  return path.join(root, '.agent-device-' + token);
+function ownerDir(base: string, owner: OwnerIdentity) {
+  const id = createHash('sha256')
+    .update(JSON.stringify([owner.pid, owner.startTime]))
+    .digest('hex')
+    .slice(0, 24);
+  return path.join(base, '.ad-' + id);
+}
+
+function endpoint(root: string, owner: OwnerIdentity) {
+  return path.join(ownerDir(path.dirname(path.dirname(root)), owner), path.basename(root));
+}
+
+function sameSocket(root: string, link: string) {
+  const socket = lstatIfPresent(path.join(root, 'control.sock'));
+  const pinned = lstatIfPresent(link);
+  return !!socket?.isSocket() && pinned?.dev === socket.dev && pinned.ino === socket.ino;
 }
 
 export function ownedApksimControl(root: string): Control {
-  const send = apksimControl(root);
-  const owner = readCurrentOwnerIdentity();
+  const link = endpoint(root, readCurrentOwnerIdentity());
+  const send = endpointControl(link);
   return async (command, signal) => {
-    const marker = ownerMarker(root, owner);
-    if (!marker) throw unavailableControl();
-    if (!lstatIfPresent(marker)?.isFile())
+    if (!lstatIfPresent(path.join(root, 'control.sock'))?.isSocket()) throw unavailableControl();
+    if (!sameSocket(root, link))
       throw new AppError('DEVICE_IN_USE', 'Another process owns this APKSim instance.');
     return await send(command, signal);
   };
 }
 
+async function release(link: string) {
+  await unlinkHostFile(link);
+  await removeEmptyHostDirectory(path.dirname(link)).catch(() => undefined);
+}
+
 export function registerApksimOwner(root: string, owner: OwnerIdentity) {
-  const destination = ownerMarker(root, owner);
-  if (!destination) throw new AppError('COMMAND_FAILED', 'Cannot establish apksim ownership.');
-  publishFileSync({ destination, contents: '', mode: 0o600 });
+  if (!owner.startTime) throw new AppError('COMMAND_FAILED', 'Cannot establish apksim ownership.');
+  const link = endpoint(root, owner);
+  const dir = path.dirname(link);
+  const control = endpointControl(link);
+  ensureHostDirectorySync(dir);
+  const stat = lstatIfPresent(dir);
+  if (!stat?.isDirectory() || stat.uid !== lstatIfPresent(root)?.uid || stat.mode & 0o022)
+    throw new AppError('COMMAND_FAILED', 'Invalid APKSim owner directory.');
+  // This hard link pins the listener across daemon death and replacement of control.sock.
+  linkHostFileSync(path.join(root, 'control.sock'), link);
   return {
-    current: () =>
-      ownerMarker(root, owner) === destination && !!lstatIfPresent(destination)?.isFile(),
-    release: async () => await unlinkHostFile(destination).catch(() => undefined),
+    control,
+    current: () => sameSocket(root, link),
+    release: async () => await release(link).catch(() => undefined),
   };
 }
 
@@ -51,27 +77,21 @@ export async function cleanupApksimForOwner(
 ): Promise<void> {
   const home = hostHomeDirectoryFromEnv(host.env);
   if (!home || !owner.startTime) return;
-  const run = path.join(home, '.apksim', 'run');
-  if (!lstatIfPresent(run)?.isDirectory()) return;
-  const instances = await readHostDirectory(run, { withFileTypes: true });
-  await Promise.all(
-    instances
-      .filter((entry) => entry.isDirectory())
+  const dir = ownerDir(path.join(home, '.apksim'), owner);
+  if (!lstatIfPresent(dir)?.isDirectory()) return;
+  const entries = await readHostDirectory(dir, { withFileTypes: true });
+  const results = await Promise.allSettled(
+    entries
+      .filter((entry) => entry.isSocket())
       .map(async (entry) => {
-        const root = path.join(run, entry.name);
-        const marker = ownerMarker(root, owner);
-        if (!marker || !lstatIfPresent(marker)?.isFile()) return;
+        const link = path.join(dir, entry.name);
         try {
-          await apksimControl(root)('quit', AbortSignal.timeout(2000));
+          await endpointControl(link)('quit', AbortSignal.timeout(2000));
         } catch (error) {
-          const cause = error instanceof AppError ? error.cause : undefined;
-          const unreachable =
-            cause instanceof Error &&
-            'code' in cause &&
-            (cause.code === 'ECONNREFUSED' || cause.code === 'ENOENT');
-          if (!unreachable) throw error;
+          if (!controlUnavailable(error)) throw error;
         }
-        await unlinkHostFile(marker).catch(() => undefined);
+        await release(link);
       }),
   );
+  for (const result of results) if (result.status === 'rejected') throw result.reason;
 }

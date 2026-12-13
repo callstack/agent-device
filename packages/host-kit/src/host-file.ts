@@ -1,5 +1,7 @@
 export {
   createHostDirectoryLinkSync,
+  linkHostFileSync,
+  removeEmptyHostDirectory,
   accessHostFile,
   chmodHostFile,
   copyHostFile,

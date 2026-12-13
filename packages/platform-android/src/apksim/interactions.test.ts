@@ -1,3 +1,6 @@
+import path from 'node:path';
+import { promises as fs } from 'node:fs';
+import { mkdtempForTest } from '../__tests__/test-utils/tmp-dir.ts';
 import { expect, test } from 'vitest';
 import { apksimInteractor } from './interactions.ts';
 
@@ -114,7 +117,9 @@ test.each([
     input.fill(2, 3, scenario === 'failed clear' ? '' : 'longer', 0, {
       target: { identifier: 'name' },
     }),
-  ).rejects.toMatchObject({ details: steps ? { dispatchedSteps: steps } : { dispatched: 'no' } });
+  ).rejects.toMatchObject({
+    details: steps ? { dispatchedSteps: steps, dispatched: 'unknown' } : { dispatched: 'no' },
+  });
   expect(calls).toHaveLength(steps);
 });
 
@@ -177,4 +182,30 @@ test('live text uses the resolved target beneath an overlapping label', async ()
   expect(await read('field')).toBe('Taylor');
   expect(await read('label')).toBe('Name');
   expect(await read('gone')).toBeUndefined();
+});
+
+test('capture validates PNG before writing and scroll dispatches the planned swipe', async () => {
+  const dir = await mkdtempForTest('ad-capture-');
+  const out = path.join(dir, 'capture.png');
+  const calls: string[] = [];
+  let png = Buffer.alloc(0);
+  const input = apksimInteractor(async (line) => {
+    calls.push(line);
+    return line === 'display' ? Buffer.from('{"width":1080,"height":2400,"densityDpi":420}') : png;
+  }, new AbortController().signal);
+  try {
+    await expect(input.screenshot(out, { stabilize: true })).rejects.toMatchObject({
+      code: 'UNSUPPORTED_OPERATION',
+    });
+    await expect(input.screenshot(out)).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+    expect(await fs.readdir(dir)).toEqual([]);
+    png = Buffer.from('89504e470d0a1a0a', 'hex');
+    await input.screenshot(out);
+    expect(await fs.readFile(out)).toEqual(png);
+    const plan = await input.scroll('down', { pixels: 200, durationMs: 123 });
+    if (!plan) throw new Error('Missing scroll plan');
+    expect(calls.at(-1)).toBe(['input swipe', plan.x1, plan.y1, plan.x2, plan.y2, 123].join(' '));
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });

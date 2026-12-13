@@ -17,6 +17,7 @@ import {
 } from '@agent-device/daemon-contracts/daemon-resolution';
 
 export type DaemonInfo = {
+  localSocket?: true;
   port?: number;
   httpPort?: number;
   transport?: DaemonServerMode;
@@ -166,6 +167,7 @@ function readDaemonInfoFromRecord(
   return {
     token,
     ...ports,
+    ...(parsed.localSocket === true ? { localSocket: true } : {}),
     transport: readRecordedDaemonTransport(parsed.transport),
     pid,
     version: readOptionalString(parsed.version),

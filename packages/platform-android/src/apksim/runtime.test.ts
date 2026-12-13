@@ -75,6 +75,7 @@ test('request disposal preserves the owned instance and relaunch checks for a fo
     const second = await bindOrdinary(runtime, device);
     const open = second.operations.openApplication!;
     await open({ ...input, relaunch: true });
+    expect(stop.mock.contexts[0]).toBe(owns.mock.contexts[0]);
     expect(prepare).toHaveBeenCalledWith('trial', name, expect.any(AbortSignal), false);
     expect(launch).toHaveBeenCalledTimes(1);
     stopped.mockRejectedValueOnce(new Error('occupied'));

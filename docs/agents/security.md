@@ -20,12 +20,12 @@ Use a local daemon with trusted APKs only.
 
 | Case | Rule |
 | --- | --- |
-| A public-network request selects an Android app simulator or uses its session | Reject the request before runtime binding, including `close` and each batch step. |
+| A request selects an Android app simulator or uses its session | Require the local Unix socket and no lease scope before discovery, locking and binding. Apply this rule to each batch step and to `close`. |
 | A local request names an APK | Resolve the path once from the request working directory. Use that path for the manifest and installation. |
 | A command uses `control.sock` | Validate the instance name. Send one line. Check the response status and byte count. |
 | A foreign instance is running | Refuse launch, installation, input and close. |
 | Startup fails before registration | Stop only the spawned process group. |
-| A stopped daemon owns an instance | Before you send `quit`, match the daemon PID, start time, and socket identity. |
+| A stopped daemon owns an instance | Send `quit` only through the hard link to the registered socket in the directory for that daemon PID and start time. |
 | An APK supplies native libraries | Validate all ZIP entries before selection. Stage only direct `lib/<host ABI>/*.so` files. Check the install directory and its parents. Reject links and other writable owners. Preserve existing libraries. Rename the staged directory into the empty ABI directory. On failure, remove only owned staging. Keep the installation and skip launch. |
 
 ## Proposed in #4669

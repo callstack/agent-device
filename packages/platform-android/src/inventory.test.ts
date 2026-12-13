@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import * as hostFiles from '@agent-device/host-kit/host-file';
+import { test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import type {
   DeviceInventoryHostFor,
@@ -30,9 +31,28 @@ const RUNNING_EMULATOR_PROBES: ReadonlyArray<readonly [string, string]> = [
 
 const isShellProbe = (call: HostCommandRequest) => call.args.includes('shell');
 
+test.each(['apksim:5555', 'emulator-5586'])(
+  'keeps ADB serial %s for a regular droidsim model',
+  async (serial) => {
+    const inventory = createAndroidInventory(
+      createHost(async ({ args }) => {
+        if (args[0] === 'devices') return result(serial + ' device model:droidsim\n');
+        if (args.includes('getprop')) return result('0');
+        if (args.includes(PROPS_PROBE))
+          return result(props(['1', 'Custom', '', 'droidsim', '17', 'phone']));
+        return result('');
+      }),
+    );
+    const rows = await inventory.discover({ serial, androidAvdSelection: 'running-only' }, scope);
+    assert.equal(rows[0]?.id, serial);
+    assert.notEqual(rows[0]?.kind, 'simulator');
+  },
+);
+
 test('the APKSim ADB endpoint cannot claim a second identity', async () => {
   const inventory = createAndroidInventory(
     createHost(async ({ args }) => {
+      if (args.includes('getprop')) return result('1');
       assert.deepEqual(args, ['devices', '-l']);
       return result(
         'emulator-5584 device product:droidsim_x86_64 model:droidsim device:droidsim\n',
@@ -45,7 +65,13 @@ test('the APKSim ADB endpoint cannot claim a second identity', async () => {
   assert.deepEqual(await inventory.discover({ androidAvdSelection: 'running-only' }, scope), []);
 });
 
-test('apksim discovery requires an explicit allowed instance and no adb tools', async () => {
+test('apksim discovery requires an explicit allowed instance and no adb tools', async ({
+  onTestFinished,
+}) => {
+  const mock = vi.spyOn(hostFiles, 'hostHomeDirectory').mockReturnValue('/tmp');
+  onTestFinished(() => {
+    mock.mockRestore();
+  });
   const base = createHost(async () => {
     throw new Error('unexpected adb probe');
   });
