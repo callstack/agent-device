@@ -1,4 +1,8 @@
-import { ensureAppLogPath } from '@agent-device/capture-kit/app-log-files';
+import {
+  ensureAppLogPath,
+  redactCompleteAppLogText,
+  resolveAppLogRedactionPatterns,
+} from '@agent-device/capture-kit/app-log-files';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -27,8 +31,14 @@ export function getAppLogPathMetadata(outPath: string): {
 }
 
 export function appendAppLogMarker(outPath: string, marker: string, env: NodeJS.ProcessEnv): void {
+  // Only the marker text is redactable: the header and record terminator are framing that the
+  // app-log readers depend on. Redaction runs before any file is created or rotated.
+  const body = redactCompleteAppLogText(
+    `${marker.trim() || 'marker'}\n`,
+    resolveAppLogRedactionPatterns(env),
+  ).replace(/\n$/, '');
+  const line = `[agent-device][mark][${new Date().toISOString()}] ${body}\n`;
   ensureAppLogPath(outPath, env);
-  const line = `[agent-device][mark][${new Date().toISOString()}] ${marker.trim() || 'marker'}\n`;
   const descriptor = openVerifiedFileForAppend(outPath);
   try {
     fs.writeFileSync(descriptor, line, 'utf8');
