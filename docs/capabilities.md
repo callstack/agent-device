@@ -72,7 +72,7 @@ What a **Yes** does not claim:
 | [Gesture plans and swipes](/docs/commands#pointer-and-gestures) | Yes | Yes | Yes | Yes | Yes | Yes |
 | [Hover and viewport size](/docs/commands#web-automation) | No | No | No | No | No | No |
 | [Read, accept, and dismiss system alerts](/docs/commands#wait-and-alerts) | Yes | Yes | Yes | Yes | No | No |
-| [Keyboard dismiss, enter, and status](/docs/commands#keyboard) | Yes | Yes | Yes | Yes | Dismiss and enter; status unsupported | Dismiss and enter; status unsupported |
+| [Keyboard dismiss, enter, status, and shortcuts](/docs/commands#keyboard) | Yes | Yes | Dismiss, enter, and status only | Dismiss, enter, and status only | Dismiss and enter only | Dismiss and enter only |
 | [React Native overlay dismissal](/docs/commands#react-native-overlays) | Yes | Yes | Yes | Yes | Yes | Yes |
 
 ### Interact with the app: TV targets
@@ -86,7 +86,7 @@ What a **Yes** does not claim:
 | [Gesture plans and swipes](/docs/commands#pointer-and-gestures) | Yes | Yes | Yes | Yes | No |
 | [Hover and viewport size](/docs/commands#web-automation) | No | No | No | No | No |
 | [Read, accept, and dismiss system alerts](/docs/commands#wait-and-alerts) | Yes | Yes | Yes | No | No |
-| [Keyboard dismiss, enter, and status](/docs/commands#keyboard) | Yes | Yes | No | No | No |
+| [Keyboard dismiss, enter, status, and shortcuts](/docs/commands#keyboard) | Dismiss, enter, and status only | Dismiss, enter, and status only | No | No | No |
 | [React Native overlay dismissal](/docs/commands#react-native-overlays) | Yes | Yes | Yes | Yes | No |
 
 ### Interact with the app: desktop and web targets
@@ -100,7 +100,7 @@ What a **Yes** does not claim:
 | [Gesture plans and swipes](/docs/commands#pointer-and-gestures) | Yes | Yes | Yes | No |
 | [Hover and viewport size](/docs/commands#web-automation) | No | No | No | Yes |
 | [Read, accept, and dismiss system alerts](/docs/commands#wait-and-alerts) | Yes | Yes | No | No |
-| [Keyboard dismiss, enter, and status](/docs/commands#keyboard) | No | No | No | No |
+| [Keyboard dismiss, enter, status, and shortcuts](/docs/commands#keyboard) | No | No | No | No |
 | [React Native overlay dismissal](/docs/commands#react-native-overlays) | Yes | Yes | Yes | Yes |
 
 ### Interact with the app: hosted provider sessions
@@ -114,7 +114,7 @@ What a **Yes** does not claim:
 | [Gesture plans and swipes](/docs/commands#pointer-and-gestures) | Yes | Yes | Yes | Yes | Yes | Yes | One-finger only, on a worker that reports drag duration | One-finger only, on a worker that reports drag duration | unverified | unverified | Up to 2 fingers (per plugin docs) | unverified |
 | [Hover and viewport size](/docs/commands#web-automation) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
 | [Read, accept, and dismiss system alerts](/docs/commands#wait-and-alerts) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
-| [Keyboard dismiss, enter, and status](/docs/commands#keyboard) | Yes | Dismiss only; status and enter unsupported | Yes | Dismiss only; status and enter unsupported | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
+| [Keyboard dismiss, enter, status, and shortcuts](/docs/commands#keyboard) | Dismiss, enter, and status only | Dismiss only | Dismiss, enter, and status only | Dismiss only | Yes | Dismiss, enter, and status only | No | No | unverified | unverified | unverified | unverified |
 | [React Native overlay dismissal](/docs/commands#react-native-overlays) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | unverified | unverified | unverified | unverified |
 
 What a **Yes** does not claim:
@@ -122,7 +122,7 @@ What a **Yes** does not claim:
 - **Tap, press, and fill**: Android types non-ASCII text through the test input method: automatically on emulators, and on physical devices only with `open --test-ime`.
 - **Type into the focused field**: Revyl enters text only at a point, so it refuses `type`; use `fill` on the field instead.
 - **Gesture plans and swipes**: Multi-touch plans are part of `gesture` where the target runs them; a plan using an operation the target lacks fails at that step.
-- **Keyboard dismiss, enter, and status**: For a visible keyboard, the Apple runner uses a recognized accessibility identifier to report the Return action as `returnKey` and the key's localized wording as `returnKeyLabel`. For example, the identifier `Search` gives `returnKey: "search"` even when the label is `"szukaj"`. If the runner cannot identify the action, it reports `unknown`. Only Android can report `none`.
+- **Keyboard dismiss, enter, status, and shortcuts**: Use `keyboard press` for hardware shortcuts in a foreground iPhone or iPad app on the native Apple runner. For a visible keyboard, the Apple runner uses a recognized accessibility identifier to report the Return action as `returnKey` and the key's localized wording as `returnKeyLabel`. For example, the identifier `Search` gives `returnKey: "search"` even when the label is `"szukaj"`. If the runner cannot identify the action, it reports `unknown`. Only Android can report `none`.
 - **React Native overlay dismissal**: The command runs wherever tapping runs; it answers `detected: false` on a surface with no React Native overlay. Only iOS and Android apps present dismissable development overlays.
 
 ## Apps and devices

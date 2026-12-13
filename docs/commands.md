@@ -1993,10 +1993,14 @@ Things to know:
 Inspect, press, or dismiss the device keyboard.
 
 ```bash
-agent-device keyboard [status|get|dismiss|enter|return]
+agent-device keyboard [status|get|dismiss|enter|return] | keyboard press <key> [--modifiers <command,shift,control,option>]
 ```
 
-Supported targets: [Keyboard dismiss, enter, and status](/docs/capabilities#interact-with-the-app).
+| Option | What it does |
+| --- | --- |
+| `--modifiers <command,shift,control,option>` | Keyboard press: comma-separated modifiers to hold while pressing the key |
+
+Supported targets: [Keyboard dismiss, enter, status, and shortcuts](/docs/capabilities#interact-with-the-app).
 
 Exact behavior: `agent-device help keyboard`.
 
@@ -2004,10 +2008,18 @@ Exact behavior: `agent-device help keyboard`.
 
 Things to know:
 
+- `keyboard press <key>` sends one hardware key to the open app on an iPhone or iPad that uses the native runner. Open the app before you press the key. Use one printable ASCII character or a named key such as `escape` or `tab`. For `keyboard_press_app_session_required`, open an app in the same session. For `keyboard_press_app_unavailable`, check for a system prompt with `alert get` and bring the app to the foreground. If you receive `keyboard_press_unverified`, check the app before you retry.
 - `keyboard status` reports whether the software keyboard is visible and, when it can tell, the Return key's action as `returnKey`.
 - `keyboard enter` sends Return to the focused input, so focus the intended field first. The app decides what Return does. If it returns `keyboard_return_unavailable`, check the screen before you retry, because Return may have reached the app.
 - On iOS, `keyboard dismiss` does not close a visible keyboard: it returns `keyboard_dismiss_unavailable` and presses nothing. Press the visible Hide Keyboard key or the app control that ends editing. Text snapshots collapse keyboard keys; `snapshot --json` lists them. If the app supports interactive dismissal, drag down inside the scrollable content with `gesture pan x y 0 dy durationMs` and a positive `dy`.
 - On Android, `keyboard dismiss` returns `keyboard_dismiss_unavailable` when the keyboard stays up.
+
+```bash
+agent-device keyboard press f --modifiers command
+agent-device keyboard press z --modifiers command,shift
+agent-device keyboard press escape
+agent-device keyboard press tab
+```
 
 ## Performance diagnostics
 
