@@ -30,6 +30,40 @@ const RUNNING_EMULATOR_PROBES: ReadonlyArray<readonly [string, string]> = [
 
 const isShellProbe = (call: HostCommandRequest) => call.args.includes('shell');
 
+test('apksim discovery requires an explicit allowed instance and no adb tools', async () => {
+  const base = createHost(async () => {
+    throw new Error('unexpected adb probe');
+  });
+  const inventory = createAndroidInventory({
+    ...base,
+    commands: {
+      ...base.commands,
+      which: async (name) => (name === 'android' ? '/bin/android' : undefined),
+    },
+  });
+  const serial = 'apksim:sample';
+  assert.deepEqual(await inventory.discover({ serial }, scope), [
+    {
+      id: serial,
+      kind: 'simulator',
+      name: 'sample',
+      platform: 'android',
+      target: 'mobile',
+      booted: true,
+    },
+  ]);
+  assert.deepEqual(
+    await inventory.discover({ serial, androidSerialAllowlist: ['elsewhere'] }, scope),
+    [],
+  );
+  await assert.rejects(inventory.discover({ serial: 'apksim:../invalid' }, scope), {
+    code: 'INVALID_ARGS',
+  });
+  await assert.rejects(createAndroidInventory(base).discover({ serial }, scope), {
+    code: 'TOOL_MISSING',
+  });
+});
+
 test.each([
   ['include-stopped', true],
   ['running-only', false],

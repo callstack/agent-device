@@ -1,3 +1,6 @@
+import { apksimInstance } from './apksim/control.ts';
+import { ApksimProcesses } from './apksim/lifecycle.ts';
+import { apksimFacts, bindApksim } from './apksim/runtime.ts';
 import type { EnsureReadyInput } from '@agent-device/contracts/device-readiness-runtime';
 import type { NetworkDumpInput } from '@agent-device/contracts/network-runtime';
 import {
@@ -53,7 +56,7 @@ import { bindLocalInteractorOperationSet } from '@agent-device/contracts/local-i
 import { keyboardRuntimeOperationFacts } from '@agent-device/contracts/keyboard-runtime';
 import { orientationRuntimeOperationFacts } from '@agent-device/contracts/orientation-runtime';
 import { tvRemoteRuntimeOperationFacts } from '@agent-device/contracts/tv-remote-runtime';
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import { isAndroidAppSimulator, type DeviceInfo } from '@agent-device/kernel/device';
 import type { AndroidSetting } from './settings.ts';
 import { createHostAudioProbeCaptureOperations } from '@agent-device/capture-kit';
 import { androidFoldableFacts, createAndroidFoldableOperations } from './foldable/runtime.ts';
@@ -133,7 +136,7 @@ const lockScreenTvUnavailable = unavailableFact(
   'lock-screen is supported on Android phones and tablets only.',
 );
 function androidLockScreenFact(device: DeviceInfo): RuntimeOperationFact {
-  if (device.kind === 'simulator') return lockScreenKindUnavailable;
+  if (isAndroidAppSimulator(device)) return lockScreenKindUnavailable;
   return device.target === 'tv' ? lockScreenTvUnavailable : available;
 }
 const headlessUnavailable = unavailableFact(
@@ -241,17 +244,17 @@ const androidTvDragUnavailable = unavailableFact(
  * one-contact fling or pan (the D-pad adapter executes those).
  */
 function androidTouchTargetFact(device: DeviceInfo, refusal: RuntimeOperationFact) {
-  if (device.kind === 'simulator') return gestureKindUnavailable;
+  if (isAndroidAppSimulator(device)) return gestureKindUnavailable;
   return device.target === 'tv' ? refusal : available;
 }
 
 function androidGestureFact(device: DeviceInfo) {
-  return device.kind === 'simulator' ? gestureKindUnavailable : available;
+  return isAndroidAppSimulator(device) ? gestureKindUnavailable : available;
 }
 
 /** adb drives every interaction cell the same way; only the synthetic `simulator` row lacks a device. */
 function androidTouchFact(device: DeviceInfo) {
-  return device.kind === 'simulator' ? focusKindUnavailable : available;
+  return isAndroidAppSimulator(device) ? focusKindUnavailable : available;
 }
 
 /**
@@ -278,10 +281,11 @@ const tvRemoteUnavailable = unavailableFact(
  * a real non-TV device), so both refuse with the identical hint text.
  */
 function androidTvRemoteFact(device: DeviceInfo): RuntimeOperationFact {
-  return device.kind !== 'simulator' && device.target === 'tv' ? available : tvRemoteUnavailable;
+  return !isAndroidAppSimulator(device) && device.target === 'tv' ? available : tvRemoteUnavailable;
 }
 
 export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): PlatformRuntimeOwner {
+  const processes = new ApksimProcesses();
   const appLogs = createAndroidAppLogRuntime(host);
   /**
    * `cmd clipboard` is not implemented on every Android build. The retired capability bucket
@@ -294,7 +298,7 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
    */
   const clipboardShell = new Map<string, AndroidClipboardShellSupport>();
   const clipboardFact = async (device: DeviceInfo): Promise<RuntimeOperationFact> => {
-    if (device.kind === 'simulator') return clipboardShellUnavailable;
+    if (isAndroidAppSimulator(device)) return clipboardShellUnavailable;
     const support =
       clipboardShell.get(device.id) ?? (await probeClipboardShellSupport(host, device));
     // Only a definitive answer is worth keeping: a build's shell command set cannot change while
@@ -304,6 +308,7 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
     return androidClipboardRuntimeFact(support);
   };
   const inspectFacts = async (device: Parameters<typeof appLogs.inspectFacts>[0]) => {
+    if (isAndroidAppSimulator(device) && apksimInstance(device.id)) return apksimFacts(device);
     const logs = await appLogs.inspectFacts(device);
     const deployment = androidAppDeploymentFacts(device);
     const clipboardCell = await clipboardFact(device);
@@ -312,7 +317,7 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
       operations: {
         ...logs.operations,
         ...deployment,
-        appState: device.kind === 'simulator' ? appStateUnavailable : available,
+        appState: isAndroidAppSimulator(device) ? appStateUnavailable : available,
         networkDump: available,
         screenRecordingStart: available,
         screenRecordingReattach: available,
@@ -321,12 +326,12 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
           PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
         ),
         ...snapshotRuntimeOperationFacts({
-          capture: device.kind === 'simulator' ? snapshotKindUnavailable : available,
+          capture: isAndroidAppSimulator(device) ? snapshotKindUnavailable : available,
           customActions: snapshotCustomActionsUnavailable,
-          withoutActiveApp: device.kind === 'simulator' ? snapshotKindUnavailable : available,
+          withoutActiveApp: isAndroidAppSimulator(device) ? snapshotKindUnavailable : available,
         }),
         ...screenshotRuntimeOperationFacts({
-          capture: device.kind === 'simulator' ? screenshotKindUnavailable : available,
+          capture: isAndroidAppSimulator(device) ? screenshotKindUnavailable : available,
         }),
         // No native text reading: every text wait on this owner polls the canonical tree. No live
         // selector read either: the off-screen guard refuses on the capture's verdict unchanged.
@@ -362,7 +367,7 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
         // uiautomator reads text at a point through the same adb path the snapshot uses, so the
         // synthetic `simulator` row is the only Android kind without a live read.
         ...elementTextRuntimeOperationFacts({
-          readTextAtPoint: device.kind === 'simulator' ? elementTextKindUnavailable : available,
+          readTextAtPoint: isAndroidAppSimulator(device) ? elementTextKindUnavailable : available,
         }),
         ...backRuntimeOperationFacts({ back: androidTouchFact(device) }),
         // `home` and `app-switcher` are one `input keyevent` each, admitted wherever the retired
@@ -459,6 +464,8 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
     ownsDevice: (device) => device.platform === 'android',
     inspectFacts,
     bind: async (request) => {
+      const instance = isAndroidAppSimulator(request.device) && apksimInstance(request.device.id);
+      if (instance) return bindApksim(request, instance, processes);
       const logs = await appLogs.bind(request);
       const facts = await inspectFacts(request.device);
       const recording = await bindAndroidScreenRecordingRuntime({
@@ -574,7 +581,9 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
         [Symbol.asyncDispose]: async () => await logs[Symbol.asyncDispose](),
       }) satisfies DeviceBinding<PlatformRuntimeOperations>;
     },
-    shutdown: async () => await appLogs.shutdown(),
+    shutdown: async () => {
+      await Promise.all([processes.shutdown(), appLogs.shutdown()]);
+    },
   });
 }
 

@@ -115,6 +115,42 @@ Select a device:
 - With no `--device`, `--udid`, or `--serial`, a command that needs one device prefers virtual over physical and booted over offline devices. If several still tie, such as two booted emulators, it fails with `AMBIGUOUS_MATCH` and lists the candidates. Commands inside a session use the session's device.
 - Commands without `--session` use an implicit session for your worktree and platform. For named sessions and `--session-lock`, see [Sessions](/docs/sessions).
 
+#### Run an Android app with apksim (experimental)
+
+Install Google Android CLI 1.1.17205650 or later on your PATH. Agent Device sets
+`ANDROID_CLI_APKSIM=1` for the experimental simulator. Select a local instance with
+`--platform android --serial apksim:<instance>`. Use the same `serial` value in the Node SDK
+or MCP. Run only APKs you trust. The app executes on the daemon host. Public-network requests
+cannot run an app simulator.
+
+```bash
+agent-device open ./app.apk --platform android --serial apksim:demo --session demo
+agent-device snapshot -i --session demo
+agent-device keyboard status --session demo
+agent-device screenshot demo.png --session demo
+agent-device close --session demo
+```
+
+Each instance keeps its packages and data under `~/.apksim/run`. Use letters, digits, underscores,
+dots and hyphens in its name. Start with a letter, digit or underscore. Discovery requires the
+explicit serial. `boot` prepares the package store. The simulator has no home screen and starts
+its process at `open`. Plain `close` stops the process this daemon launched. If the daemon
+has exited and left an orphaned instance, run `ANDROID_CLI_APKSIM=1 android apksim -- ctl demo quit`
+with your instance name.
+
+Use `install` with a local APK, then `open` with its package name. To reset one app, use
+`reinstall <package> <apk>` or add `--launch-args=--fresh` to `open`. Launches default to
+headless. Add `--launch-args=--window` for a window or `--launch-args=--profile=tablet`
+for a built-in profile.
+
+Snapshots include Compose virtual views. Use `press`, `longpress`, `swipe`, `scroll`, `fill`,
+`type`, `back`, `keyboard status`, `keyboard dismiss`, and `keyboard enter` through the control socket.
+Status reports whether the active editor requests the keyboard. Dismiss moves focus with Tab
+up to twice. If an editor still requests the keyboard, dismiss returns `keyboard_dismiss_unavailable`.
+Use `settings appearance light|dark`, `settings location set <lat> <lon>`, and `orientation`
+with a fixed rotation. Device features such as fingerprint simulation and screen recording
+return `UNSUPPORTED_OPERATION`.
+
 Device claims and the daemon:
 
 <!-- generated:command device -->

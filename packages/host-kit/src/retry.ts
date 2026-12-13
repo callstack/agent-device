@@ -10,3 +10,4 @@ export {
   RETRY_PHASE,
   type Scope,
 } from './internal/retry.ts';
+export { settleWithin } from './settle-within.ts';

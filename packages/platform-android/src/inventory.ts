@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { apksimInstance } from './apksim/control.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv, shellFragment, type ShellWord } from '@agent-device/kernel/device-shell';
 import { AppError, asAppError } from '@agent-device/kernel/errors';
@@ -66,6 +67,24 @@ async function discoverAndroidDevices(
   request: Readonly<DeviceInventoryRequest>,
   scope: PlatformRequestScope,
 ): Promise<readonly DeviceInfo[]> {
+  const serial = request.serial?.trim();
+  const instance = serial && apksimInstance(serial);
+  if (serial && instance) {
+    if (request.androidSerialAllowlist && !request.androidSerialAllowlist.includes(serial))
+      return [];
+    if (!(await host.commands.which('android')))
+      throw new AppError('TOOL_MISSING', 'Install the Android CLI with apksim support.');
+    return [
+      {
+        platform: 'android',
+        id: serial,
+        name: instance,
+        kind: 'simulator',
+        target: 'mobile',
+        booted: true,
+      },
+    ];
+  }
   await host.toolchains.prepare('android');
   // The ~/Android/Sdk default root exists only when the host names a home; a host with no home
   // discovers from the configured roots and PATH instead of failing the whole inventory.
