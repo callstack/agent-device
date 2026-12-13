@@ -630,11 +630,16 @@ extension RunnerTests {
       let deadline = alertDeadline ?? Date().addingTimeInterval(
         Self.alertCommandTimeout(timeoutMs: command.timeoutMs)
       )
-      switch resolveAlert(app: activeApp, deadline: deadline) {
+      let label = action == "accept" || action == "dismiss" ? command.text : nil
+      let resolution = label == nil
+        ? resolveAlert(app: activeApp, deadline: deadline)
+        : resolveSystemAlert(deadline: deadline)
+      switch resolution {
       case .resolved(let alert):
         return try handleAlert(
           alert,
           action: action,
+          label: label,
           deadline: deadline,
           launchConfirmationOnly: command.launchConfirmationOnly == true
         )
