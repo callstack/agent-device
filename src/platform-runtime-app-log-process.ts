@@ -10,7 +10,8 @@ import type {
   HostCommandRequest,
   HostCommandResult,
 } from '@agent-device/contracts/platform-runtime-host';
-import { decodeAppLogLifetimeId, decodeAppLogProcessMarker } from '@agent-device/capture-kit';
+import { decodeAppLogProcessMarker } from '@agent-device/capture-kit';
+import { decodeAppLogLifetimeId } from '@agent-device/capture-kit/app-log-lifetime-id';
 import { appLogResourceStore } from '@agent-device/capture-kit/app-log-durable-resource';
 import type { DeviceIdentity } from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';

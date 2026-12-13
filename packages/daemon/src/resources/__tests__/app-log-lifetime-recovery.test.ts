@@ -3,9 +3,9 @@ import { recoverAppLogResourcesAfterDaemonLock } from '@agent-device/capture-kit
 import {
   createDurableResourceEnvelope,
   createPidScopedAppLogRuntimeOwner,
-  decodeAppLogLifetimeId,
   encodeDurableDescriptor,
 } from '@agent-device/capture-kit';
+import { decodeAppLogLifetimeId } from '@agent-device/capture-kit/app-log-lifetime-id';
 import type {
   AppLogProcessMarker,
   AppLogRuntimeHost,

@@ -20,8 +20,6 @@ import {
   appLogSessionArtifactsMatch,
   assertAppLogSessionArtifacts,
 } from './app-log-session-artifacts.ts';
-
-export { decodeAppLogLifetimeId } from './app-log-session-artifacts.ts';
 import {
   createDurableResourceEnvelope,
   encodeDurableDescriptor,

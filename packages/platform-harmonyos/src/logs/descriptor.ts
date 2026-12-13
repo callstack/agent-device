@@ -5,11 +5,8 @@ import type {
 } from '@agent-device/contracts/durable-resource-envelope';
 import type { RuntimeOwnerRef } from '@agent-device/contracts/platform-runtime';
 import { APP_LOG_RESOURCE_KIND } from '@agent-device/contracts/app-log-runtime';
-import {
-  createDurableResourceEnvelope,
-  decodeAppLogLifetimeId,
-  encodeDurableDescriptor,
-} from '@agent-device/capture-kit';
+import { createDurableResourceEnvelope, encodeDurableDescriptor } from '@agent-device/capture-kit';
+import { decodeAppLogLifetimeId } from '@agent-device/capture-kit/app-log-lifetime-id';
 
 export type HarmonyAppLogDescriptor = Readonly<{
   transport: 'harmony-hilog';

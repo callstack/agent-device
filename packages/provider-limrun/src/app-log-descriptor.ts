@@ -1,5 +1,5 @@
 import type { DurableDescriptorCodec } from '@agent-device/contracts/durable-resource-envelope';
-import { decodeAppLogLifetimeId } from '@agent-device/capture-kit/provider-app-log';
+import { decodeAppLogLifetimeId } from '@agent-device/capture-kit/app-log-lifetime-id';
 import { APP_LOG_RESOURCE_KIND } from '@agent-device/contracts/app-log-runtime';
 import type { LimrunInstanceOwnership } from './instance-access.ts';
 
