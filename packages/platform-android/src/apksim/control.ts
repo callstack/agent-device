@@ -1,7 +1,7 @@
 import { isApksimSerial } from '@agent-device/kernel/device';
 import net from 'node:net';
 import path from 'node:path';
-import { lstatIfPresent } from '@agent-device/host-kit/file';
+import { lstatIfPresent, unixSocketPathFits } from '@agent-device/host-kit/file';
 import { hostHomeDirectory, hostFileLstatSync } from '@agent-device/host-kit/host-file';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 
@@ -15,7 +15,7 @@ const PREFIX = 'apksim:';
 
 export function apksimInstance(serial: string): string | undefined {
   if (!isApksimSerial(serial)) return undefined;
-  const name = serial.slice(PREFIX.length);
+  const name = serial.trim().slice(PREFIX.length);
   if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) {
     throw new AppError(
       'INVALID_ARGS',
@@ -58,7 +58,7 @@ export function controlUnavailable(error: unknown): boolean {
 }
 
 export function endpointControl(socketPath: string): Control {
-  if (Buffer.byteLength(socketPath) >= 104) {
+  if (!unixSocketPathFits(socketPath)) {
     throw new AppError(
       'INVALID_ARGS',
       'The apksim socket path is too long. Use a shorter instance name.',

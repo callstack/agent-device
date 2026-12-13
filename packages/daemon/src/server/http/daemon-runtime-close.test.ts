@@ -2,7 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as transport from './transport.ts';
 import { expect, test, vi } from 'vitest';
-import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
+import {
+  daemonLocalSocketPath,
+  resolveDaemonPaths,
+} from '@agent-device/daemon-contracts/daemon-resolution';
 import type { ProviderDeviceRuntime } from '@agent-device/contracts/device';
 import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
 import {
@@ -142,6 +145,30 @@ test('a shutdown step that rejects still releases the registration, lock and pro
   expect(fs.existsSync(paths.lockPath)).toBe(false);
   expect(fs.existsSync(paths.infoPath)).toBe(false);
 });
+
+test.skipIf(process.platform === 'win32')(
+  'local daemon publishes an owner-only Unix socket',
+  async () => {
+    const stateDir = mkdtempForTestSync('ad-');
+    const host = hostFor(stateDir);
+    const runtime = await startDaemonRuntime({
+      host: createTestHostEnvironment({
+        env: { ...host.env, AGENT_DEVICE_DAEMON_SERVER_MODE: 'socket' },
+      }),
+      ...silent,
+      composeDeps: daemonRuntimeDepsFixture(),
+    });
+    try {
+      const record = JSON.parse(fs.readFileSync(resolveDaemonPaths(stateDir).infoPath, 'utf8'));
+      expect(record.localSocket).toBe(true);
+      const socket = fs.lstatSync(daemonLocalSocketPath(stateDir, record.pid, record.port));
+      expect(socket.isSocket()).toBe(true);
+      expect(socket.mode & 0o777).toBe(0o600);
+    } finally {
+      await runtime.close();
+    }
+  },
+);
 
 test('failed HTTP setup rolls back an already listening socket', async () => {
   const stateDir = mkdtempForTestSync('agent-device-daemon-partial-listen-');

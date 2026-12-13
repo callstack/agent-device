@@ -1,4 +1,8 @@
-import { assertHostRequest, withLocalSocket } from '../core/daemon-policy.ts';
+import {
+  assertHostRequest,
+  withLocalSocket,
+  withUnavailableLocalSocket,
+} from '../core/daemon-policy.ts';
 import { expect, test } from 'vitest';
 import { withRemoteDeviceAdmission } from './remote-host-input-policy.ts';
 
@@ -39,3 +43,27 @@ test('public-network requests cannot execute an APK on the daemon host', async (
     ).toThrow();
   });
 });
+
+test.each(['path-too-long', 'bind-failed'] as const)(
+  'reports why APKSim is unavailable over TCP (%s)',
+  async (failure) => {
+    await withUnavailableLocalSocket(failure, async () => {
+      expect(() =>
+        assertHostRequest({
+          command: 'devices',
+          positionals: [],
+          session: 'test',
+          token: 'test',
+          flags: { serial: 'apksim:demo' },
+        }),
+      ).toThrow(
+        expect.objectContaining({
+          details: expect.objectContaining({
+            localSocketFailure: failure,
+            hint: expect.stringContaining('--state-dir'),
+          }),
+        }),
+      );
+    });
+  },
+);

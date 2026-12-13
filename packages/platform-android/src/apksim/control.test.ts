@@ -65,6 +65,8 @@ test.skipIf(process.platform === 'win32')(
 test('rejects path traversal and multiple commands before connecting', async () => {
   for (const name of ['..', '../other', 'a/b', '', '--fresh'])
     expect(() => apksimInstance('apksim:' + name)).toThrow();
+  expect(apksimInstance(' apksim:demo ')).toBe('demo');
+  expect(apksimInstance(' apksim:5555 ')).toBeUndefined();
   expect(apksimInstance('emulator-5554')).toBeUndefined();
   await expect(apksimControl('/tmp/no-socket')('ping\nquit')).rejects.toMatchObject({
     code: 'INVALID_ARGS',

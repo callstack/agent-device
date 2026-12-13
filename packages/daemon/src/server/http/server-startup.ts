@@ -1,6 +1,12 @@
 import { daemonLocalSocketPath } from '@agent-device/daemon-contracts/daemon-resolution';
 import { once } from 'node:events';
-import { withLocalSocket } from '../../core/daemon-policy.ts';
+import { unixSocketPathFits } from '@agent-device/host-kit/file';
+import { chmodHostFile } from '@agent-device/host-kit/host-file';
+import {
+  withLocalSocket,
+  withUnavailableLocalSocket,
+  type LocalSocketFailure,
+} from '../../core/daemon-policy.ts';
 import { withDaemonDiagnosticsScope } from '@agent-device/daemon-contracts/daemon-diagnostics-scope';
 import {
   reconcileOrphanedDeviceClaims,
@@ -36,21 +42,32 @@ export async function openDaemonServers(
   let socketPort: number | undefined;
   let httpPort: number | undefined;
   if (mode !== 'http') {
-    const server = createSocketServer(httpOptions.handleRequest);
+    let unavailable: LocalSocketFailure | undefined;
+    const server = createSocketServer((req) =>
+      unavailable
+        ? withUnavailableLocalSocket(unavailable, () => httpOptions.handleRequest(req))
+        : httpOptions.handleRequest(req),
+    );
     servers.push(server);
     socketPort = await listenNetServer(server);
     if (stateDir && httpOptions.hostAdminEnabled && process.platform !== 'win32') {
       const file = daemonLocalSocketPath(stateDir, process.pid, socketPort);
-      if (Buffer.byteLength(file) < 104) {
+      if (!unixSocketPathFits(file)) unavailable = 'path-too-long';
+      else {
         const unix = createSocketServer((req) =>
-          withLocalSocket(() => httpOptions.handleRequest(req)),
+          localSocket
+            ? withLocalSocket(() => httpOptions.handleRequest(req))
+            : httpOptions.handleRequest(req),
         );
         try {
           unix.listen(file);
           await once(unix, 'listening');
+          await chmodHostFile(file, 0o600);
           servers.push(unix);
           localSocket = true;
         } catch (error) {
+          if (unix.listening) await closeDaemonServers([unix]);
+          unavailable = 'bind-failed';
           emitDiagnostic({
             level: 'warn',
             phase: 'daemon_local_socket_unavailable',

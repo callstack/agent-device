@@ -215,7 +215,12 @@ export const REMOTE_HOST_INPUT_REASONS = {
   webPublicNetworkUnenforced: { reason: 'REMOTE_WEB_PUBLIC_NETWORK_UNENFORCED' },
 } as const satisfies ReasonTable<'remote daemon'>;
 
-const local = new AsyncLocalStorage<true>();
+export type LocalSocketFailure = 'path-too-long' | 'bind-failed';
+const local = new AsyncLocalStorage<true | LocalSocketFailure>();
+export function withUnavailableLocalSocket<T>(failure: LocalSocketFailure, task: () => Promise<T>) {
+  return local.run(failure, task);
+}
+
 export function withLocalSocket<T>(task: () => Promise<T>) {
   return local.run(true, task);
 }
@@ -231,10 +236,22 @@ export function allowsHostDevice(req: DaemonRequest) {
 }
 
 function refuseHostDevice(): never {
+  const socket = local.getStore();
+  const hint =
+    socket === 'path-too-long'
+      ? 'Use a shorter --state-dir for the local Unix socket.'
+      : socket === 'bind-failed'
+        ? 'Use a writable --state-dir on a filesystem that supports Unix sockets.'
+        : undefined;
   throw new AppError(
     'INVALID_ARGS',
     'APKSim requires an unleased local daemon socket. APKs run on the daemon host.',
-    { reason: REMOTE_HOST_INPUT_REASONS.denied.reason, field: 'serial', retriable: false },
+    {
+      reason: REMOTE_HOST_INPUT_REASONS.denied.reason,
+      field: 'serial',
+      retriable: false,
+      ...(hint ? { hint, localSocketFailure: socket } : {}),
+    },
   );
 }
 

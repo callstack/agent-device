@@ -1,3 +1,5 @@
+import { getRequestSignal } from '@agent-device/host-kit/request';
+import { getDiagnosticsMeta } from '@agent-device/host-kit/diagnostics';
 import { ownedApksimControl } from './apksim/owner.ts';
 import { apksimInstance, instanceRoot } from './apksim/control.ts';
 import { parseViews, readApksimState, readDisplay } from './apksim/views.ts';
@@ -53,7 +55,11 @@ function simulatorControl(device: DeviceInfo) {
   const instance = isAndroidAppSimulator(device) && apksimInstance(device.id);
   if (!instance) return undefined;
   const control = ownedApksimControl(instanceRoot(instance));
-  return (command: string) => control(command, AbortSignal.timeout(DUMP_OBSERVATION_BUDGET_MS));
+  const request = getRequestSignal(getDiagnosticsMeta().requestId);
+  return (command: string) => {
+    const timeout = AbortSignal.timeout(DUMP_OBSERVATION_BUDGET_MS);
+    return control(command, request ? AbortSignal.any([request, timeout]) : timeout);
+  };
 }
 
 export function createAndroidObservationAdapter(

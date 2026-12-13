@@ -1,3 +1,4 @@
+import { readFileIdentity, lstatIfPresent } from '@agent-device/host-kit/file';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { RequestProgressSink } from '@agent-device/contracts/progress';
@@ -620,6 +621,19 @@ async function handoff(dispatch: DaemonDispatch | undefined, send: () => void): 
   await dispatchDaemonRequest(dispatch, send);
 }
 
+function assertRegisteredSocket(file: string, identity?: string) {
+  const stat = lstatIfPresent(file);
+  if (
+    !identity ||
+    !stat?.isSocket() ||
+    stat.uid !== process.getuid?.() ||
+    (stat.mode & 0o777) !== 0o600 ||
+    readFileIdentity(file) !== identity
+  ) {
+    throw daemonEndpointUnavailableError('socket');
+  }
+}
+
 async function sendSocketRequest(
   info: DaemonInfo,
   req: DaemonWireRequest,
@@ -634,22 +648,19 @@ async function sendSocketRequest(
   const request = JSON.stringify(req);
   refuseOversizedDaemonRequest(request, req.meta?.requestId);
   const requestLine = `${request}\n`;
+  const file = info.localSocket ? daemonLocalSocketPath(stateDir, info.pid, port) : undefined;
   return new Promise((resolve, reject) => {
     let requestWritten = false;
     let settled = false;
-    const socket = net.createConnection(
-      info.localSocket
-        ? { path: daemonLocalSocketPath(stateDir, info.pid, port) }
-        : { host: '127.0.0.1', port },
-      () => {
-        void handoff(options.dispatch, () => {
-          if (settled) return;
-          refuseAbortedRequest(callerSignal, req.meta?.requestId);
-          requestWritten = true;
-          socket.write(requestLine);
-        }).catch(fail);
-      },
-    );
+    const socket = net.createConnection(file ? { path: file } : { host: '127.0.0.1', port }, () => {
+      void handoff(options.dispatch, () => {
+        if (settled) return;
+        refuseAbortedRequest(callerSignal, req.meta?.requestId);
+        if (file) assertRegisteredSocket(file, info.localSocketIdentity);
+        requestWritten = true;
+        socket.write(requestLine);
+      }).catch(fail);
+    });
     const timeoutHandle =
       typeof timeoutMs === 'number'
         ? setTimeout(() => {

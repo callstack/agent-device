@@ -54,3 +54,8 @@ export function outputFileIdentity(stat: Stats): string {
   const inode = `${stat.dev}:${stat.ino}`;
   return stat.isDirectory() ? inode : `${inode}:${stat.size}:${stat.mtimeMs}`;
 }
+
+/** Darwin's sockaddr_un.sun_path holds 104 bytes including the trailing NUL. */
+export function unixSocketPathFits(file: string): boolean {
+  return Buffer.byteLength(file) < 104;
+}
