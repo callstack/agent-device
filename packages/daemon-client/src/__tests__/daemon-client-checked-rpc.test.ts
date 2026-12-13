@@ -98,6 +98,27 @@ test('with daemonRpc checked a standalone command takes one checked request', as
   }
 });
 
+test('a late initial checked handoff refuses before writing the RPC', async () => {
+  const daemon = await remoteDaemon();
+  vi.useFakeTimers({ toFake: ['performance'] });
+  try {
+    const outcome = await sendToDaemon(sessionList(daemon.baseUrl, { daemonRpc: 'checked' }), {
+      dispatch: async (send) => {
+        vi.advanceTimersByTime(75_000);
+        return await send();
+      },
+    }).catch((error: unknown) => error);
+    expect(outcome).toMatchObject({
+      details: { reason: 'remote_daemon_unavailable', dispatched: 'no' },
+    });
+    expect(outcome).not.toHaveProperty('details.daemonBaseUrl');
+    expect(routes(daemon.seen)).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+    await daemon.close();
+  }
+});
+
 test('a leased command under checked RPC sends no lease beat ahead of its one request', async () => {
   const daemon = await remoteDaemon();
   try {

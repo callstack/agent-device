@@ -42,12 +42,13 @@ import {
 import { handleRequestTimeout } from './daemon-client-timeout.ts';
 import { isRemoteDaemon, type DaemonInfo } from './daemon-client-metadata.ts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
-import type { RemoteResendPort } from './daemon-client-remote-resend-port.ts';
+import type { RemoteResendPort, RemoteSendBudget } from './daemon-client-remote-resend-port.ts';
 import type { DaemonProbeVerdict, LoopbackTransport } from './daemon-client-loopback-probe.ts';
 import type { DaemonDispatch } from './daemon-client-request.ts';
 
 type ResolvedDaemonTransport = LoopbackTransport;
 type SendRequestOptions = {
+  remoteSendBudget?: RemoteSendBudget;
   /** The host whose working directory and environment this request's client-side work reads. */
   host: HostEnvironment;
   leaseCheckedByAdmission?: true;
@@ -460,7 +461,9 @@ async function sendRequestWithResend(
   options: SendRequestOptions,
 ): Promise<DaemonResponse> {
   const transport = chooseTransport(info, preference);
-  const deadline = typeof timeoutMs === 'number' ? performance.now() + timeoutMs : undefined;
+  const deadline =
+    options.remoteSendBudget?.deadline ??
+    (typeof timeoutMs === 'number' ? performance.now() + timeoutMs : undefined);
   // A canceled caller must not open a connection just to lose it, and a remote resend
   // that begins after the abort must not send either — every attempt starts behind this check.
   refuseAbortedRequest(options.signal, req.meta?.requestId);
@@ -497,15 +500,13 @@ function remoteResendPort(
     info,
     timeoutMs,
     deadline,
+    remoteSendBudget: options.remoteSendBudget,
     signal: options.signal,
     leaseCheckedByAdmission: options.leaseCheckedByAdmission,
     resend: async (budgetMs) =>
       await sendRequestWithTransport(info, req, statePaths, budgetMs, transport, options),
     readHealth: async (probeMs) =>
       await readRemoteDaemonHealth(info, probeMs, options.signal, options.dispatch),
-    // Live reads only: another call may refill the cache while recovery waits.
-    probeHealth: async (probeMs, signal) =>
-      await readRemoteDaemonHealth(info, probeMs, signal, options.dispatch),
     invalidateHealth: async () => await invalidateRemoteDaemonHealth(info),
     refuseIfAborted: () => refuseAbortedRequest(options.signal, req.meta?.requestId),
     budgetSpent: () => requestTimeoutError(timeoutMs ?? 0, req.meta?.requestId, false),
@@ -762,9 +763,12 @@ async function sendHttpRequest(
   const transport = await loadNodeHttpRequester(rpcUrl.protocol);
   const callerSignal = options.signal;
   refuseAbortedRequest(callerSignal, req.meta?.requestId);
+  const budget = options.remoteSendBudget;
+  if (budget && performance.now() >= budget.sendBy) throw budget.unavailable();
 
   return await new Promise((resolve, reject) => {
     let settled = false;
+    let handedOff = false;
     // Set when the request was handed to the OS (`finish`), never for a connection that failed first.
     let requestSent = false;
     // Set when a 2xx progress stream opened on `/rpc`, proving the remote URL and auth token.
@@ -869,12 +873,22 @@ async function sendHttpRequest(
     const remote = isRemoteDaemon(info);
     const timeoutHandle =
       typeof timeoutMs === 'number'
-        ? setTimeout(() => {
-            rejectOnce(
-              requestTimeoutError(timeoutMs, req.meta?.requestId, requestSent, responseStarted),
-            );
-            request.destroy();
-          }, timeoutMs)
+        ? setTimeout(
+            () => {
+              rejectOnce(
+                budget && !handedOff
+                  ? budget.unavailable()
+                  : requestTimeoutError(
+                      timeoutMs,
+                      req.meta?.requestId,
+                      requestSent,
+                      responseStarted,
+                    ),
+              );
+              request.destroy();
+            },
+            budget ? budget.deadline - performance.now() : timeoutMs,
+          )
         : undefined;
 
     // Settle before destroying the request so the socket error cannot replace the typed cancellation.
@@ -918,6 +932,8 @@ async function sendHttpRequest(
     });
     void handoff(options.dispatch, () => {
       if (settled) return;
+      if (budget && performance.now() >= budget.sendBy) throw budget.unavailable();
+      handedOff = true;
       request.write(rpcPayload);
       request.end();
     }).catch((error: unknown) => {
