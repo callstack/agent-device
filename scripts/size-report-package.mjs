@@ -27,14 +27,7 @@ export function assertSnapshotBridgeAssets(presentPaths, context) {
 
 export function packNpmArchive(root, destination) {
   fs.mkdirSync(destination, { recursive: true });
-  // Windows ships npm.cmd, which execFileSync cannot launch without a shell.
-  const [command, ...prefix] =
-    process.platform === 'win32'
-      ? [
-          process.execPath,
-          path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js'),
-        ]
-      : ['npm'];
+  const [command, ...prefix] = packageManagerCommand('npm');
   const stdout = execFileSync(
     command,
     [
@@ -202,9 +195,30 @@ export function assertPublishPackageContents(entries, options = {}) {
   }
 }
 
+// Node cannot launch Windows .cmd shims without a shell. Use npm's bundled CLI
+// and the pnpm launcher supplied by the script that runs the package checks.
+export function packageManagerCommand(name, { platform, execPath, env } = process) {
+  if (platform !== 'win32') return [name];
+  if (name === 'npm') {
+    return [
+      execPath,
+      path.win32.join(path.win32.dirname(execPath), 'node_modules/npm/bin/npm-cli.js'),
+    ];
+  }
+  const launcher = env.npm_execpath;
+  if (launcher && path.win32.isAbsolute(launcher)) {
+    const file = path.win32.basename(launcher);
+    if (/^pnpm\.[cm]?js$/i.test(file)) return [execPath, launcher];
+    if (file.toLowerCase() === 'pnpm.exe') return [launcher];
+  }
+  return [name];
+}
+
 export function parseNpmPackOutput(stdout) {
   const parsed = JSON.parse(stdout);
-  const pack = Array.isArray(parsed) ? parsed[0] : parsed;
+  const packages = typeof parsed?.filename === 'string' ? [parsed] : Object.values(parsed ?? {});
+  if (packages.length !== 1) throw new Error('npm pack must describe exactly one package');
+  const [pack] = packages;
   if (!pack || typeof pack.filename !== 'string' || pack.filename.length === 0) {
     throw new Error('npm pack did not return a filename');
   }

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { preparePlatformPackage } from '../../../scripts/lib/platform-package-smoke.mjs';
 import { macosHelperPackFailures } from '../../../scripts/lib/macos-helper-pack.mjs';
 
 const repo = path.resolve(import.meta.dirname, '../../..');
@@ -100,18 +101,11 @@ test('packed core serves macOS desktop automation only after the managed platfor
   try {
     // The packed core carries no macOS desktop implementation and no Swift helper. The shared
     // XCTest runner's macOS parts stay in the core by decision (#4675).
-    const [packed] = JSON.parse(
-      exec('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', scratch], repo),
-    );
-    const corePaths = packed.files.map(({ path: file }) => file);
+    const coreFiles = preparePlatformPackage('macos', scratch, env, 180_000);
+    const corePaths = coreFiles.map(({ path: file }) => file);
     assert.deepEqual(
       corePaths.filter((file) => /(?:^|\/)(?:platform-macos|macos-helper)(?:\/|$)/.test(file)),
       [],
-    );
-    exec(
-      'pnpm',
-      ['pack', '--out', path.join(scratch, 'macos.tgz')],
-      path.join(repo, 'packages/platform-macos'),
     );
     // The Swift helper ships with the plugin as buildable source and is resolved relative to it. A
     // tarball without its manifest, its sources or a test target's pack stub installs and then fails
@@ -131,14 +125,6 @@ test('packed core serves macOS desktop automation only after the managed platfor
       ),
       [],
     );
-    fs.writeFileSync(path.join(scratch, 'package.json'), '{"private":true}');
-    exec('npm', [
-      'install',
-      '--ignore-scripts',
-      '--no-audit',
-      '--no-fund',
-      path.join(scratch, packed.filename),
-    ]);
     // The installed core carries the leaf's absence, not its implementation.
     const installedCore = path.join(scratch, 'node_modules/agent-device');
     assert.equal(fs.existsSync(path.join(installedCore, 'apple/macos-helper')), false);

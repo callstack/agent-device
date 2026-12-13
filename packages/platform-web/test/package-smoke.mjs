@@ -4,9 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { preparePlatformPackage } from '../../../scripts/lib/platform-package-smoke.mjs';
 import { installFakeManagedAgentBrowser } from '@agent-device/test-kit';
-
-const repo = path.resolve(import.meta.dirname, '../../..');
 
 /**
  * A stand-in for the managed web backend, written over the fixture install's own entry script. It
@@ -227,23 +226,8 @@ test('packed core discovers web only after the managed platform is installed', (
     );
   const storeRoot = env.AGENT_DEVICE_STATE_DIR;
   try {
-    const [packed] = JSON.parse(
-      exec('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', scratch], repo),
-    );
-    assert.ok(!packed.files.some(({ path }) => path.includes('/agent-browser-provider.')));
-    exec(
-      'pnpm',
-      ['pack', '--out', path.join(scratch, 'web.tgz')],
-      path.join(repo, 'packages/platform-web'),
-    );
-    fs.writeFileSync(path.join(scratch, 'package.json'), '{"private":true}');
-    exec('npm', [
-      'install',
-      '--ignore-scripts',
-      '--no-audit',
-      '--no-fund',
-      path.join(scratch, packed.filename),
-    ]);
+    const coreFiles = preparePlatformPackage('web', scratch, env);
+    assert.ok(!coreFiles.some(({ path }) => path.includes('/agent-browser-provider.')));
     assert.match(cli('help', 'web'), /agent-device plugins add @agent-device\/web/);
 
     for (const args of [
@@ -401,8 +385,11 @@ test('packed core discovers web only after the managed platform is installed', (
     // query. Read through a bundled host-kit copy instead, each read still succeeds — and the request
     // that owed it traces nothing, which is what the two assertions below refuse to accept.
     const openRecords = requestRecordsOf(openLogPath, 'exec_command', 'open');
+    const processTool = process.platform === 'win32' ? 'powershell.exe' : 'ps';
     assert.ok(
-      openRecords.some((record) => record.data?.event === 'spawn' && record.data.command === 'ps'),
+      openRecords.some(
+        (record) => record.data?.event === 'spawn' && record.data.command === processTool,
+      ),
       `the open request traced no process-table read out of ${openRecords.length} exec records: ${JSON.stringify(
         openRecords.map((record) => record.data),
       )}`,
