@@ -141,6 +141,23 @@ async function resolveTool(
   return await host.commands.which(executable);
 }
 
+async function ordinaryAndroidDevice(context: AndroidInventoryContext, serial: string) {
+  try {
+    const result = await runAdbShell(context, serial, ['getprop', 'ro.droidsim']);
+    if (result.exitCode !== 0)
+      throw androidDiscoveryCommandError(
+        'Failed to identify Android device',
+        result,
+        'Check the ADB connection.',
+      );
+    return result.stdout.trim() !== '1';
+  } catch (error) {
+    context.scope.signal.throwIfAborted();
+    if (context.selectedSerial === serial) throw error;
+    return false;
+  }
+}
+
 async function listDeviceEntries(
   context: AndroidInventoryContext,
   allowlist?: ReadonlySet<string>,
@@ -158,10 +175,7 @@ async function listDeviceEntries(
   const accepted: AndroidDeviceEntry[] = [];
   for (const entry of entries) {
     if (allowlist && !allowlist.has(entry.serial)) continue;
-    if (
-      entry.rawModel !== 'droidsim' ||
-      (await runAdbShell(context, entry.serial, ['getprop', 'ro.droidsim'])).stdout.trim() !== '1'
-    ) {
+    if (entry.rawModel !== 'droidsim' || (await ordinaryAndroidDevice(context, entry.serial))) {
       accepted.push(entry);
       continue;
     }

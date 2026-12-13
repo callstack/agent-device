@@ -80,6 +80,19 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+test('clean uses the recorded lifetime after a detached daemon has exited', async () => {
+  const stateDir = mkdtempForTestSync('ad-dead-');
+  writeDetachedRecord(stateDir);
+  mocks.stopDaemon.mockResolvedValueOnce(NOT_RUNNING_RESULT);
+  await daemonCommand({
+    host: createTestHostEnvironment(),
+    positionals: ['stop'],
+    flags: { clean: true, help: false, json: false, stateDir, version: false },
+    client: {} as never,
+  });
+  expect(mocks.cleanupDaemonOwner).toHaveBeenCalledWith({ pid: 123, startTime: 'start' });
+});
+
 test('accepts only daemon stop and status', async () => {
   await assert.rejects(
     async () =>

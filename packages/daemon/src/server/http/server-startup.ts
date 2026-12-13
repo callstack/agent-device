@@ -39,16 +39,24 @@ export async function openDaemonServers(
     const server = createSocketServer(httpOptions.handleRequest);
     servers.push(server);
     socketPort = await listenNetServer(server);
-    if (stateDir && process.platform !== 'win32') {
+    if (stateDir && httpOptions.hostAdminEnabled && process.platform !== 'win32') {
       const file = path.join(stateDir, 'local-' + process.pid + '-' + socketPort + '.sock');
       if (Buffer.byteLength(file) < 104) {
         const unix = createSocketServer((req) =>
           withLocalSocket(() => httpOptions.handleRequest(req)),
         );
-        servers.push(unix);
-        unix.listen(file);
-        await once(unix, 'listening');
-        localSocket = true;
+        try {
+          unix.listen(file);
+          await once(unix, 'listening');
+          servers.push(unix);
+          localSocket = true;
+        } catch (error) {
+          emitDiagnostic({
+            level: 'warn',
+            phase: 'daemon_local_socket_unavailable',
+            data: { error: String(error) },
+          });
+        }
       }
     }
   }

@@ -49,6 +49,30 @@ test.each(['apksim:5555', 'emulator-5586'])(
   },
 );
 
+test.each(['timeout', 'failure'])(
+  'isolates an inconclusive droidsim probe on %s',
+  async (failure) => {
+    const inventory = createAndroidInventory(
+      createHost(async ({ args }) => {
+        if (args[0] === 'devices')
+          return result('emulator-5586 device model:droidsim\nphone device model:Pixel\n');
+        if (args.includes('getprop')) {
+          if (failure === 'timeout') throw new AppError('COMMAND_FAILED', 'timeout');
+          return result('', 'offline', 1);
+        }
+        return result('');
+      }),
+    );
+    assert.deepEqual(
+      (await inventory.discover({ androidAvdSelection: 'running-only' }, scope)).map((d) => d.id),
+      ['phone'],
+    );
+    await assert.rejects(inventory.discover({ serial: 'emulator-5586' }, scope), {
+      code: 'COMMAND_FAILED',
+    });
+  },
+);
+
 test('the APKSim ADB endpoint cannot claim a second identity', async () => {
   const inventory = createAndroidInventory(
     createHost(async ({ args }) => {

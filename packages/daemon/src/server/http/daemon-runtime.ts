@@ -742,7 +742,7 @@ async function startDaemonRuntimeOnHost(
             ),
     },
     rollback,
-    attachment ? undefined : baseDir,
+    baseDir,
   );
   options.startupProgress?.report('listening');
   publishDaemonInfo(socketPort, httpPort);
