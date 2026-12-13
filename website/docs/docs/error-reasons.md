@@ -130,6 +130,8 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `rate_limited` | The cloud service rate limited session starts for longer than the connect budget allows. |
 | `cloud_transport_unsupported` | The cloud session uses an attachment transport this CLI cannot drive. |
 | `cloud_session_invalid` | The cloud API returned an invalid session response. |
+| `vendor_unavailable` | The cloud service could not issue the vendor credential. A refused create booked nothing; on a renewal the session keeps running. |
+| `client_upgrade_required` | The cloud service refuses this agent-device version for the request; upgrade agent-device and retry. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
 | `setup_required` | The cloud account has not finished setup, so it cannot start a session yet. |
 | `connect_timeout` | The hosted session was not allocated, leased, or ready before the budget ran out; `details.stage` names the step. |
@@ -219,6 +221,12 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | --- | --- |
 | `home-hid-dispatch-failed` | The fold helper could not send the Home button to the iOS simulator. |
 | `home-hid-dispatch-timed-out` | The fold helper did not finish sending the Home button in time, so the press may have applied. |
+
+### `install`
+
+| Reason | Meaning |
+| --- | --- |
+| `cloud_session_ended` | The cloud session ended or its deadline passed; disconnect to clear it. |
 
 ### `install-from-source`
 
@@ -323,6 +331,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | --- | --- |
 | `prepare_deadline_expired` | `prepare ios-runner` ran out of its deadline before the named `details.phase` began. |
 | `prepare_rebuilt_runner_unhealthy` | The cached runner failed its health check, and the rebuilt runner failed it too; `details.rebuiltFailureMessage` says how. |
+| `prepare_build_only_conflicts_with_device` | `prepare --build-only` was asked for alongside a device it would not build for: a session is active, a device was named, the platform is other than iOS, or the target is other than mobile. Recovery: drop `--build-only` to prepare that device, or drop the device input to build the iOS simulator cache. |
 
 ### `press`
 
@@ -759,6 +768,8 @@ These reasons can come from more than one command.
 | `rate_limited` | The cloud service rate limited session starts for longer than the connect budget allows. |
 | `cloud_transport_unsupported` | The cloud session uses an attachment transport this CLI cannot drive. |
 | `cloud_session_invalid` | The cloud API returned an invalid session response. |
+| `vendor_unavailable` | The cloud service could not issue the vendor credential. A refused create booked nothing; on a renewal the session keeps running. |
+| `client_upgrade_required` | The cloud service refuses this agent-device version for the request; upgrade agent-device and retry. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
 | `setup_required` | The cloud account has not finished setup, so it cannot start a session yet. |
 
@@ -778,6 +789,8 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
+| `daemon-clean-not-detached` | The record does not prove the process is a daemon of its own, so its process tree may be someone else's work. |
+| `daemon-identity-unproven` | The registered daemon has the connection's pid, but no readable start time proves it is the same lifetime or a successor, so nothing was signaled. |
 | `daemon-not-running` | An attaching client found no daemon to connect to. |
 | `daemon-incompatible` | The running daemon does not match the client; `details.daemon` and `details.client` hold both identities. |
 | `daemon-drain-timeout` | A daemon accepted the request to leave but was still running 60 s later and could not be retired. |
@@ -787,6 +800,7 @@ These reasons can come from more than one command.
 | `daemon-record-unreadable` | The `daemon.json` of the state directory cannot identify a usable daemon, so nothing was started, replaced, or signaled. |
 | `remote_daemon_unavailable` | The health probe that gates a remote send found no daemon to hand the request to, so `details.dispatched` is `no` and a resend is safe. |
 | `daemon-binding-mismatch` | A client pinned to one daemon instance reached a state directory registering another one, or none it can read as an address; `details.bound` and `details.registered` hold both. |
+| `daemon-launch-host-unapplied` | `ensureDaemon` was given a launch host but found a daemon it did not start, which keeps the environment it started with; `details.daemon` names the daemon left alone. |
 | `DAEMON_POLICY_MISMATCH` | The running daemon enforces a different daemon policy than `AGENT_DEVICE_DAEMON_POLICY` names. |
 | `startup-exited` | The daemon process ended before it registered a reachable endpoint, for a cause other than a denied loopback listen. |
 | `startup-listen-denied` | The daemon process ended because the host refused its loopback listen, as a sandbox around the launching command does. |
@@ -814,7 +828,6 @@ These reasons can come from more than one command.
 | `repair_evidence_invalid` | The repair tombstone file exists but does not parse into a valid marker. |
 | `daemon_registration_refused` | Another daemon holds this state directory, or its registration could not be proven free, so this daemon did not start; `details.status` says which. |
 | `daemon_listen_denied` | The host refused the daemon's loopback listen with EPERM or EACCES, as a sandbox around the launching command does; `details.code` holds the errno code. |
-| `daemon-clean-not-detached` | The record does not prove the process is a daemon of its own, so its process tree may be someone else's work. |
 
 ### Daemon policy
 
@@ -1203,6 +1216,7 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `DEVICE_EXECUTION_LOCK_BUSY` | Another request is using the device while this request holds another device of the same host; run the step as its own request. |
+| `request_lock_timeout` | The request waited until shortly before its deadline for an earlier request on the same session or device, which was still running. Nothing was sent to the device. `details.keyKind` is `session` or `device` and `details.waitedMs` is the time spent waiting. The earlier request keeps running; retry after it finishes. |
 
 ### Revyl provider
 
@@ -1213,6 +1227,8 @@ These reasons can come from more than one command.
 | `revyl_upload_unreachable` | Revyl storage never answered the upload, or the build stream failed or did not hold exactly its stat'ed size. |
 | `invalid_provider_app` | Revyl installs the app from a URL, so `--provider-app` cannot name a local file. |
 | `unsupported_platform` | Revyl rents an iOS simulator or an Android emulator, and the request names neither. |
+| `provider-attachment-invalid` | The booked session's attachment has a shape this plugin cannot drive. |
+| `provider-attachment-origin-refused` | The attachment names a Revyl URL whose origin is not https://backend.revyl.ai. |
 | `unsupported_app_artifact` | Revyl installs an iOS simulator build or an Android .apk, and the build is neither. |
 | `provider-app-not-launched` | The session runs no app, so a close or setting that names one has nothing to act on. |
 | `provider-viewport-unavailable` | The session reports no viewport, so a scroll distance or screenshot density has nothing to scale by. |
@@ -1227,7 +1243,6 @@ These reasons can come from more than one command.
 | `provider-request-failed` | Revyl refused a request it never routed, with a status that settles the failure. |
 | `request_timeout` | Revyl gave no response before the request's own deadline passed. |
 | `invalid_provider_url` | `REVYL_API_URL` is not an origin Revyl's API can be addressed at. |
-| `provider-request-too-large` | The request body is larger than the attached session's route accepts. |
 | `provider-session-identity-mismatch` | Revyl started a session under an identity agent-device did not issue for the lease. |
 | `provider-start-refused` | Revyl refused to start the device and named why in its start answer. |
 | `provider-start-failed` | Revyl's worker connection ended in a state that never serves the device. |

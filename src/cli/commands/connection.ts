@@ -48,6 +48,7 @@ import {
 } from '@agent-device/contracts/lease-scope';
 import {
   admitProviderForRoute,
+  preparePluginProvider,
   connectionProviderCapabilities,
   readConnectProvider,
   type ConnectProvider,
@@ -90,6 +91,8 @@ export const connectCommand: ClientCommandHandler = async (input) => {
   const host = { ...input.host, env };
   const params = { ...input, host };
   const stateDir = resolveDaemonPaths(flags.stateDir, host).baseDir;
+  // Hosted cloud prepares after sign-in instead.
+  await preparePluginProvider(positionals[0]?.trim(), host.env);
   const provider = await readConnectProvider(positionals, host.env);
   assertConnectProviderUsage(provider, flags);
   const cloud = selectCloudSessionPath(provider, flags);

@@ -92,6 +92,7 @@ export type {
   ProviderDeviceInstallOptions,
   ProviderDeviceInstallResult,
   ProviderDeviceRuntime,
+  ProviderRuntimeFacets,
   ProviderExpiredLeaseRecovery,
   ProviderPortReverseOptions,
 } from '../provider-device-runtime.ts';

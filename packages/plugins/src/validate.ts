@@ -577,9 +577,13 @@ function readProviderContribution(value: Record<string, unknown>): string {
     value.hostedAttachment !== undefined &&
     (!isRecord(value.hostedAttachment) ||
       typeof value.hostedAttachment.inspect !== 'function' ||
-      typeof value.hostedAttachment.bind !== 'function')
+      typeof value.hostedAttachment.bind !== 'function' ||
+      (value.hostedAttachment.attachMode !== undefined &&
+        value.hostedAttachment.attachMode !== 'direct'))
   ) {
-    throw invalidPlugin('Plugin hostedAttachment must provide inspect and bind');
+    throw invalidPlugin(
+      'Plugin hostedAttachment must provide inspect and bind, and attachMode may only be "direct"',
+    );
   }
   if (typeof value.setup !== 'function') throw invalidPlugin('Plugin must provide setup(host)');
   return provider;

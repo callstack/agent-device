@@ -6,6 +6,7 @@ import type { DaemonPlatformServices } from '../../core/platform-services.ts';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import fs from 'node:fs';
 import type { AppDeploymentResult } from '@agent-device/contracts/app-deployment-runtime';
+import type { AppUninstallResponse } from '@agent-device/contracts/client';
 import {
   deployAppUse,
   readySendPushNotificationUse,
@@ -226,7 +227,7 @@ export async function handleUninstallCommand(
     : 'bundleId' in result
       ? result.bundleId
       : result.packageName;
-  const data = appId
+  const data: AppUninstallResponse = appId
     ? withSuccessText({ platform, app, wasInstalled: true, appId }, `Uninstalled: ${appId}`)
     : withSuccessText({ platform, app, wasInstalled: false }, `Not installed: ${app}`);
   recordSessionAction(sessionStore, ref, req, 'uninstall', data);

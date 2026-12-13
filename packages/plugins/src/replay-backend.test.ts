@@ -596,7 +596,7 @@ test('close starts activated claims in reverse order with per-step outcomes', as
                 order.push(`${name}-shutdown`);
                 if (failShutdown) throw new Error(`${name} shutdown failed`);
               },
-            } as never,
+            },
             platformModule: {
               owner: { kind: 'provider-runtime', provider: name, instance: 'test' },
               loadRuntime: async () => {

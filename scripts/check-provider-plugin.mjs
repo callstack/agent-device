@@ -43,10 +43,10 @@ async function pack(directory) {
   }
   const { stdout } = await run(
     'npm',
-    ['pack', '--ignore-scripts', '--json', '--pack-destination', scratch],
+    ['pack', '--ignore-scripts', '--no-json', '--pack-destination', scratch],
     directory,
   );
-  return path.join(scratch, JSON.parse(stdout)[0].filename);
+  return path.join(scratch, stdout.trim());
 }
 try {
   await run('pnpm', ['build'], plugin);

@@ -9,10 +9,10 @@ Connect an agent through the [MCP server](/docs/agent-setup#mcp-server) or use t
 ## API reference
 
 - `agent-device`
-  - `createAgentDeviceClient(options?)`, `ensureDaemon(options?)`
+  - `createAgentDeviceClient(options?)`, `ensureDaemon(options?)`, `stopDaemon(connection, options?)`
   - `AppError`, `isAgentDeviceError(error)`, `normalizeAgentDeviceError(error)`
   - `formatPinnedRef(ref, generation)` pairs a plain capture ref with its `refsGeneration`.
-  - types: `AgentDeviceClient`, `CaptureScreenshotResult`, `CaptureSnapshotResult`, `DeviceBootOptions`, `LeaseAllocateOptions`, `LeaseScopedOptions`, `PressOptions`, `SnapshotNode`
+  - types: `AgentDeviceClient`, `CaptureScreenshotResult`, `CaptureSnapshotResult`, `DaemonStopReport`, `DeviceBootOptions`, `LeaseAllocateOptions`, `LeaseScopedOptions`, `PressOptions`, `SnapshotNode`
 
 ## Basic usage
 
@@ -131,7 +131,46 @@ These failures carry a typed `error.details.reason`:
 | `daemon-drain-timeout` | A daemon accepted the request to leave but was still running 60 s later and could not be force-retired, either because it still answers or because its process cannot be proven to be a detached daemon. It was not signaled. Retry once it has exited, or stop it with `agent-device daemon stop --state-dir <path>`. |
 | `daemon-owner-embedded` | A live host process owns the daemon on `stateDir`, so this client neither replaced it nor retired it, and signaled nothing. A daemon that matches the client is still usable. Ask the host operator to shut down the runtime, or choose another state directory for your detached daemon. |
 | `daemon-owner-unrecognized` | The record on `stateDir` states an owner this version cannot read, so this client replaced nothing and signaled nothing. Update agent-device if the record comes from a newer build. Otherwise check what owns that process: a host that started it closes it with its own close, and otherwise remove `daemon.json` once that process is gone. |
+| `daemon-launch-host-unapplied` | `ensureDaemon({ host })` found a daemon on `stateDir` that this call did not start, so the supplied environment was not applied. `details.daemon` names the daemon, which was left alone. Use a fresh state directory, stop the daemon and retry, or call `ensureDaemon()` without `host` to reuse it as it is. |
 | `daemon-binding-mismatch` | A client pinned to one daemon instance reached another one instead. `details.mismatch` says which: `replaced`, `absent`, or `unaddressable`. Nothing was dispatched, started, or signaled. Take a fresh config from the host that owns the daemon, or start a host of your own. |
+
+### Launch environment and local-only clients
+
+By default `ensureDaemon()` and `createAgentDeviceClient()` read `process.env` and `process.cwd()`. Pass `host: { env, cwd }` to use another environment, for example provider credentials or a plugin home for one state directory, without changing your own process. Give the client the same host:
+
+```ts
+import { createAgentDeviceClient, ensureDaemon } from 'agent-device';
+
+const {
+  AGENT_DEVICE_DAEMON_BASE_URL,
+  AGENT_DEVICE_DAEMON_AUTH_TOKEN,
+  AGENT_DEVICE_DAEMON_TRANSPORT,
+  AGENT_DEVICE_DAEMON_SERVER_MODE,
+  ...env
+} = process.env;
+const stateDir = './.my-app/lease-1-state';
+const host = {
+  env: { ...env, PROVIDER_API_KEY: process.env.LEASE_1_API_KEY },
+  cwd: process.cwd(),
+};
+
+await ensureDaemon({ stateDir, host });
+const client = createAgentDeviceClient({ stateDir }, { host });
+```
+
+The environment applies only when the daemon starts. A running daemon keeps the environment it started with, so `ensureDaemon({ host })` must start the daemon it returns. If a daemon this call would reuse already runs on `stateDir`, it fails with `daemon-launch-host-unapplied` and leaves that daemon alone. An incompatible or unreachable daemon is replaced as usual, and the replacement starts with the host environment. Use a fresh state directory for each launch environment.
+
+The client reads the remote daemon URL, auth token and transport from the host it is given. An explicit `stateDir` does not turn them off. Remove them from the host environment, as above, to keep a client local when your process environment names a remote daemon.
+
+### Stopping a daemon you started
+
+`stopDaemon(connection, { clean?, host?, signal? })` stops the detached daemon that `ensureDaemon()` returned, like `agent-device daemon stop --state-dir <path>`. `clean: true` also cleans up its retained runners, like `--clean`. It stops only that daemon, identified by pid and process start time. If another daemon now runs on `stateDir`, or none does, nothing is signaled and the result reports `mode: 'not-running'` with a warning and `cleanupConfidence: 'unknown'`. If the registered daemon has the same pid but no start time proves it is the same one, the call fails with `daemon-identity-unproven` and signals nothing.
+
+`ensureDaemon()` can also return a compatible daemon that a host process embeds (`started: false`). `stopDaemon` refuses it with `daemon-owner-embedded`, and `clean: true` refuses it with `daemon-clean-not-detached`. Close an embedded daemon through the host that owns it.
+
+The result is the same report `daemon stop --json` prints: `stopped`, `mode`, `cleanupConfidence`, the claim lists, `providerReleases`, `warnings` and `clean`. Treat a provider allocation as ended only when `providerReleases.released` lists it. A forced stop reports `providerReleases.status: 'unknown'`. A daemon that was not running reports empty lists, which prove nothing about an earlier allocation.
+
+Pass `signal` to bound the wait, for example `AbortSignal.timeout(15_000)`. When it aborts, the call rejects with `request_canceled` and `details.outcome: 'unconfirmed'`. An abort before the stop is dispatched stops nothing. A stop that was already dispatched keeps running in your process, and nothing about the daemon's exit or its provider releases is known.
 
 `ensureDaemon()` only ever manages the local daemon on `stateDir`. A client with `daemonBaseUrl` connects to the remote daemon and does not start or stop a local daemon.
 
@@ -352,6 +391,10 @@ Domain client methods:
 - `client.debug.symbols()`
 - `client.recording.record()` and `client.recording.trace()`
 - `client.settings.update()`
+
+`client.apps.uninstall({ app })` returns `wasInstalled: false` when the specified package name or bundle ID is absent. An unknown display name can still fail with `APP_NOT_INSTALLED`. Check `wasInstalled` before reading `appId`, which identifies the app that was removed.
+
+`client.interactions.scroll()` reports the resolved `direction`. Edge and selector scrolls report the number of `passes`. A directional scroll can also report `movement`.
 
 Use `client.interactions.gesture()` with a `kind` and the corresponding [gesture inputs](/docs/commands#pointer-and-gestures):
 

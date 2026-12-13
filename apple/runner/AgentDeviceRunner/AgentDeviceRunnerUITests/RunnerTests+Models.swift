@@ -260,6 +260,8 @@ struct Command: Codable {
   let delayMs: Int?
   let textEntryMode: String?
   let action: String?
+  /// `alert accept` only: tap nothing unless the resolved alert is the marked launch confirmation.
+  let launchConfirmationOnly: Bool?
   let includesKeyboard: Bool?
   let displayViewport: Bool?
   let x: Double?

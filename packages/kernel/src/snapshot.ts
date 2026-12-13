@@ -45,15 +45,9 @@ export type {
   SnapshotRoleEvidence,
 } from './snapshot-types.ts';
 
-/**
- * The verdict states a capture plan may stamp. This tuple is the ONE declaration of that
- * vocabulary, and `SnapshotQualityVerdict['state']` is its projection; readers hold exhaustive maps
- * over the union instead of importing this module, because the eager-closure gate freezes their
- * loading shape (#2872). This tuple and the Apple runner's `SnapshotQualityState.allCases` are each
- * pinned as a set to `contracts/fixtures/ios-snapshot-quality-states.json`, so a state one side
- * renames, adds, or deletes without the other goes red there instead of arriving as a verdict the
- * host cannot name — which reads as verdict-absent and drops the disclosure with it.
- */
+// This set and the runner's SnapshotQualityState.allCases must both match
+// contracts/fixtures/ios-snapshot-quality-states.json.
+/** Use the capture plan's verdict instead of inferring quality from node shapes. */
 export const SNAPSHOT_QUALITY_STATES = ['healthy', 'recovered', 'sparse'] as const;
 
 export type SnapshotQualityState = (typeof SNAPSHOT_QUALITY_STATES)[number];
@@ -208,10 +202,8 @@ export function isStaticTextNode(node: RawSnapshotNode & { kind?: string }): boo
   return kind === 'heading' && legacySnapshotRoleSpelling(node.type ?? '') === 'text';
 }
 
-/**
- * Reasons the Apple runner can stamp when serving a command required re-activating the session app
- * (#2682). Mirrors its `activateTarget(bundleId:reason:)` call sites.
- */
+// Keep these reasons in sync with the runner's activateTarget(bundleId:reason:) calls.
+/** Why the Apple runner reactivated the session app during a command. */
 export const IOS_TARGET_ACTIVATION_REASONS = [
   'bundle_changed',
   'stale_target',
@@ -447,11 +439,7 @@ function startsWithPinMarker(token: string): boolean {
 }
 
 /**
- * The kernel's writer of the pinned-ref form: renders `@<body>` plus
- * `REF_PIN_SEPARATOR` and the generation, ready to paste into a command. The
- * body may be passed with or without its `@`. `pinnedRefText` in
- * `packages/command-output/src/output-common.ts` renders the same text for the
- * CLI façade within its eager-closure budget; `output-common.test.ts` binds them.
+ * Pin a ref to its snapshot generation for use in a command. Accepts the body with or without `@`.
  */
 export function formatPinnedRef(ref: string, generation: number): string {
   const body = ref.startsWith('@') ? ref.slice(1) : ref;

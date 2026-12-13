@@ -174,6 +174,12 @@ export type CliFlags = CloudProviderProfileFields &
     record?: boolean;
     retainPaths?: boolean;
     retentionMs?: number;
+    /**
+     * Prepare: build or reuse the iOS simulator runner cache and stop, instead of preparing a
+     * device's runner. Refuses when a session is active, a device is named, or `--platform` names
+     * another platform: this leg has no device (#5510).
+     */
+    prepareBuildOnly?: boolean;
     waitMs?: number;
     replayMaestro?: boolean;
     reporter?: string[];

@@ -166,7 +166,8 @@ function daemonRetirementError(
   );
 }
 
-function daemonNotRunningStopResult(): DaemonStopResult {
+/** The one shape of a stop that found no daemon to stop. */
+export function daemonNotRunningStopResult(): DaemonStopResult {
   return {
     stopped: false,
     mode: 'not-running',

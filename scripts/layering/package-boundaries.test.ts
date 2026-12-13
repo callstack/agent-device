@@ -633,6 +633,7 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/host-kit/session-paths',
     '@agent-device/host-kit/settle-within',
     '@agent-device/host-kit/status-markers',
+    '@agent-device/host-kit/stderr',
     '@agent-device/host-kit/transport',
     '@agent-device/host-kit/version',
   ]);

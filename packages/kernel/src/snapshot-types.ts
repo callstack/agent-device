@@ -12,20 +12,8 @@ import type {
 } from './snapshot.ts';
 
 /**
- * Structured quality verdict computed once by a platform snapshot capture/presentation plan.
- * The daemon renders it; it never re-derives degradation from node shapes.
- *
- * Defined here (the foundational snapshot type module) rather than in
- * capture-kit's snapshot-quality-verdict.ts so SnapshotNode can reference it without a cyclic
- * import. Ownership splits three ways: this module owns the vocabularies below, capture-kit parses
- * an untrusted runner payload into them, and contracts re-hydrates a verdict this repo published.
- */
-/**
- * Which capture STRATEGY produced a snapshot, within one platform's plan —
- * distinct from `SnapshotBackend`, which names the platform channel
- * (`xctest`/`android`/…). A platform plan may change strategy mid-sequence, and two strategies do
- * not return comparable views of one screen (#1569). Android's helper presentation is included
- * here so its quality verdict uses the same typed contract as the iOS strategy chain.
+ * Strategy used for this capture. Even on the same platform, switching strategies can produce
+ * incomparable views of one screen.
  */
 export type SnapshotCaptureBackend = 'tree' | 'queries' | 'private-ax' | 'android-helper';
 
@@ -90,7 +78,7 @@ export type Point = {
 export type IosSnapshotObservation = {
   mode: 'observe-only';
   activationPerformed: false;
-  /** XCTest's report, not proof of foreground ownership (#2696). */
+  /** XCTest's report alone cannot establish foreground ownership. */
   appState: 'runningForeground';
   appStateSource: 'xcuiapplication-state';
 };
@@ -308,43 +296,20 @@ export type SnapshotKeyboardBandFact =
   | { kind: 'unmeasurable'; reason: string };
 
 /**
- * Whether this capture read a modal presentation over the app's own content (#3565).
- *
- * The capture producer owns this: an interactive capture, a full capture, a depth cut, and a scoped
- * capture of ONE screen all answer the same value, because the fact is decided on the acquired tree
- * before any of those projections runs. Settle's dismissal confirmation (#1831) arms on this value
- * instead of reconstructing a presentation from the shape of a tree it happens to hold.
- *
- * `'absent'` is a positive reading, not a default: the producer walked every window it captured and
- * every window showed only its own presentation container. Anything the producer could not read —
- * a tree from a producer that reports no UIKit class facts, an unexplained extra container, a
- * truncated capture — answers `'unknown'`, never `'absent'`.
+ * Modal state of the captured app content before filtering or scoping. Positive evidence gives
+ * `presented` even in a partial tree. Only a complete reading that rules out a modal gives
+ * `absent`. Without positive evidence, a depth limit that cuts off the tree, missing UIKit
+ * classes or incomplete window information give `unknown`.
  */
 export type PresentedSurface = 'presented' | 'absent' | 'unknown';
 
 /**
- * The box a capture's node rects are measured in, published beside them so a reader never has to
- * infer it from the tree (#3182). Two dimensions and no origin: the field answers "how big is the
- * surface these numbers describe", which is the only question a consumer that places points on the
- * tree cannot answer from the tree itself when the tree is empty or sparse.
+ * Positive, finite dimensions of the surface used for node rects. iOS reports the oriented app
+ * window, including in Split View. Android and Apple TV use screen bounds. Tizen and webOS report
+ * the layout viewport in CSS pixels, which can differ from screenshot pixels.
  *
- * It is the box of the surface the producer read, which is not always the physical panel. iOS
- * reports the app window in the app's orientation space (ADR 0004), which is smaller than the panel
- * under iPad Split View and is never the foldable panel `fold` reports (ADR 0025); Android and the
- * Apple TV runner report the screen the bounds were measured on. The Tizen and webOS TV plugins
- * report the page's layout viewport in CSS px, which is not the screenshot size: a webOS app at
- * 1280x720 fills only the top-left 1280x720 of a 1920x1080 capture. A producer that has no box of its
- * own to answer with leaves the field off: the macOS desktop, whose rects are absolute in window
- * space and answer to no single frame, and the web and Linux backends, which read a tree without
- * reading a screen. A consumer that needs a *gesture* band inside those bounds still reads `keyboard`
- * and the app window, which is #1821's remaining scope.
- *
- * Absent means the producer measured no box. Absence is never `0`: `snapshotViewportSizeFrom` from
- * `@agent-device/kernel/rect` is the sole construction path and refuses a box
- * `isPositiveFiniteRect` refuses. The brand makes that invariant part of the type: a plain
- * `{ width, height }` literal — including one with a zero in it — is not assignable here, so only
- * modules that import the brand token from `kernel/rect` can build one, and they build it through
- * the guard.
+ * The field is absent when the producer measures no single surface, as on macOS, web, and Linux.
+ * For gesture bounds, also account for the app window and keyboard.
  */
 export type SnapshotViewportSize = {
   width: number;
@@ -368,40 +333,19 @@ export type SnapshotCaptureScaleBrand = {
 
 export type SnapshotNode = RawSnapshotNode & {
   /**
-   * The ref an agent addresses this node by, or absent when nothing can address it.
-   *
-   * A backend that mints its own refs (web/agent-browser) owns that namespace and can only act on
-   * the refs it minted, so {@link attachRefs} mints nothing into it — a node the backend left
-   * unaddressed stays ref-less in the tree, which is how on-screen-but-not-actionable content
-   * (static text, a status region) reaches a reader without ever being offered as a tap target.
-   * Backends that mint no refs (Apple, Android, Linux) keep dense `e${index}` numbering, so every
-   * node of their trees carries a ref, as before.
-   *
-   * Every consumer that offers a node as an address must read this as an absence rather than print
-   * one: a ref-less node is selectable by text and by `find`/`wait`/`get`, and refused as a target.
-   *
-   * A ref-less node also carries no `rect`. Producers that mint refs measure geometry for the refs
-   * they issued (see `RawSnapshotNode.ref`), and producers that mint none get dense numbering, so
-   * every node a geometry-requiring path can reach — promotion, the touch point, the covered and
-   * keyboard refusals — has a ref. That is why those paths print `node.ref` without a guard.
+   * Address for this node. Apple, Android, and Linux use dense `e${index}` numbering. Web
+   * preserves the refs issued by its backend. A node without a ref has no `rect`. You can still
+   * read it with text selectors, `find`, `wait`, or `get`, but cannot target it for an action.
    */
   ref?: string;
   /**
-   * Canonical role from `resolveSnapshotRole` (./snapshot.ts), which reads the node's typed
-   * facts, declared semantics, native class and carried role context (#3531). `type` stays the raw
-   * platform class; `kind` is the presenter's own answer, published so a `--json` consumer gets the
-   * presented role without re-deriving it (#2656). It is a category, never proof of a state. `attachRefs` is
-   * the one production construction path and always sets it; optional here only so the many
-   * hand-built `SnapshotNode` fixtures across the daemon/selector test suites that predate #2656 and
-   * never route through `attachRefs` do not all need updating for a field their assertions never
-   * read. An absent `ref` is a real answer about the node; an absent `kind` is a fixture shortcut.
+   * Normalized role shown in text output: a category, never proof of a state. `type` keeps the raw
+   * platform class. Captured nodes include `kind` even if they have no ref.
    */
   kind?: string;
   /**
-   * Output-only marker set by client-serialization dedup (see
-   * ../snapshot/snapshot-label-dedup.ts) when `label`/`identifier` was omitted
-   * because it string-equals the nearest ancestor's value in the parent chain.
-   * Never set on the in-daemon session tree used by selectors/wait/replay.
+   * Marks a label or identifier omitted from output because it equals the nearest ancestor's
+   * value. Selectors, waits, and replay use the original tree.
    */
   inheritsLabel?: true;
   inheritsIdentifier?: true;
@@ -410,12 +354,9 @@ export type SnapshotNode = RawSnapshotNode & {
 export type SnapshotAddressableNode = SnapshotNode & { ref: string };
 
 /**
- * Foreground repair the Apple runner performed while serving one command (#2682). `priorState` is
- * the session app's state BEFORE the runner activated it, so the fact describes what was repaired
- * rather than what the repair produced. `otherActiveApplicationPid` is present only when exactly one
- * application other than the session app held an active accessibility session at that moment: a
- * liveness claim and nothing more, since the private AX client reports no ordering of
- * `activeApplications`, resolves pids only, and answers no bundle id for an arbitrary app.
+ * Foreground repair during this command. `priorState` is the app's state before activation.
+ * `otherActiveApplicationPid` appears only when exactly one other app had an active accessibility
+ * session. It establishes neither ordering nor a bundle ID.
  */
 export type IosTargetActivation = Readonly<{
   reason: IosTargetActivationReason;

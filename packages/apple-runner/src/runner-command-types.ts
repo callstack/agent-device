@@ -85,6 +85,8 @@ export type RunnerCommand = {
   delayMs?: number;
   textEntryMode?: 'append' | 'replace';
   action?: 'get' | 'accept' | 'dismiss';
+  /** `alert accept` only: tap nothing unless the resolved alert is the marked launch confirmation. */
+  launchConfirmationOnly?: boolean;
   includesKeyboard?: boolean;
   displayViewport?: boolean;
   x?: number;

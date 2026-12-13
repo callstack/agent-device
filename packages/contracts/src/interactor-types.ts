@@ -592,7 +592,7 @@ export type Interactor = InteractorAppActions & {
    */
   readAlert?(options?: AlertInteractorOptions): Promise<Record<string, unknown>>;
   awaitAlert?(options?: AlertInteractorOptions): Promise<Record<string, unknown>>;
-  acceptAlert?(options?: AlertInteractorOptions): Promise<Record<string, unknown>>;
+  acceptAlert?(options?: AcceptAlertInteractorOptions): Promise<Record<string, unknown>>;
   dismissAlert?(options?: AlertInteractorOptions): Promise<Record<string, unknown>>;
 };
 
@@ -607,4 +607,9 @@ export type AlertInteractorOptions = {
   signal?: AbortSignal;
   appBundleId?: string;
   surface?: SessionSurface;
+};
+
+export type AcceptAlertInteractorOptions = AlertInteractorOptions & {
+  /** The backend taps nothing unless the alert is the marked launch confirmation. */
+  launchConfirmationOnly?: boolean;
 };
