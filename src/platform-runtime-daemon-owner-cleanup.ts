@@ -20,8 +20,7 @@ export function createDaemonOwnerCleanup(
       try {
         await state.run(async () => {
           try {
-            const { cleanupApksimForOwner } =
-              await import('@agent-device/platform-android/device-boot');
+            const { cleanupApksimForOwner } = await import('@agent-device/platform-android');
             await cleanupApksimForOwner(host, {
               pid: owner.pid,
               startTime: owner.startTime ?? null,

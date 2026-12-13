@@ -29,6 +29,7 @@ import {
   listPackages,
   prepareInstalledPackage,
   resolvePackage,
+  stageApk,
 } from './packages.ts';
 
 const owner = localRuntimeOwner('android');
@@ -110,6 +111,7 @@ export function bindApksim(
     await processes.stop(instance, target);
     await processes.requireStopped(instance, startup, signal);
   };
+  let staged: Awaited<ReturnType<typeof stageApk>> | undefined;
   const operations: Partial<PlatformRuntimeOperations> = {
     ...bindLocalInteractorOperationSet({
       ...resolver,
@@ -123,9 +125,15 @@ export function bindApksim(
     bootTarget: ready,
     bootTargetHeadless: ready,
     listApps: async () => await listPackages(instance, signal),
-    resolveOpenTarget: async ({ target, currentAppBundleId }) => ({
-      appBundleId: target ? await resolvePackage(target, signal) : currentAppBundleId,
-    }),
+    resolveOpenTarget: async ({ target, currentAppBundleId }) => {
+      await staged?.dispose();
+      staged = undefined;
+      if (target?.toLowerCase().endsWith('.apk')) {
+        staged = await stageApk(target, signal);
+        return { appBundleId: staged.name };
+      }
+      return { appBundleId: target ? await resolvePackage(target, signal) : currentAppBundleId };
+    },
     prepareApplicationOpen: async () => {
       signal.throwIfAborted();
     },
@@ -145,23 +153,25 @@ export function bindApksim(
       ) {
         return { appBundleId: name, alreadyForeground: true, timing: {} };
       }
+      const apk = staged?.target === input.target && staged.name === name ? staged.apk : undefined;
+      if (!apk && input.target.toLowerCase().endsWith('.apk'))
+        throw new AppError('INVALID_ARGS', 'Open requires the inspected APK.');
       await stop();
-      if (input.target.toLowerCase().endsWith('.apk')) {
-        await installPackage(instance, input.target, name, signal, fresh);
-      } else {
-        await prepareInstalledPackage(instance, name, signal, fresh);
-      }
+      if (apk) await installPackage(instance, apk, name, signal, fresh);
+      else await prepareInstalledPackage(instance, name, signal, fresh);
       await processes.launch(instance, name, args, startup, signal);
       return { appBundleId: name, timing: {} };
     },
     deployApp: async (input) => {
       if (path.extname(input.appPath).toLowerCase() !== '.apk')
         throw new AppError('UNSUPPORTED_OPERATION', 'apksim installs APK files only.');
-      const name = await resolvePackage(input.appPath, signal);
+      await staged?.dispose();
+      staged = await stageApk(input.appPath, signal);
+      const { name, apk } = staged;
       if (input.replaceExisting && input.app !== name)
         throw new AppError('INVALID_ARGS', 'Reinstall requires the APK package name.');
       await stop();
-      await installPackage(instance, input.appPath, name, signal, input.replaceExisting);
+      await installPackage(instance, apk, name, signal, input.replaceExisting);
       return { packageName: name, launchTarget: name };
     },
     closeApplication: async (input) => await stop(input.positionals[0] ?? input.appBundleId),
@@ -172,6 +182,6 @@ export function bindApksim(
     owner,
     facts,
     operations: Object.freeze(operations),
-    [Symbol.asyncDispose]: async () => undefined,
+    [Symbol.asyncDispose]: async () => await staged?.dispose(),
   };
 }

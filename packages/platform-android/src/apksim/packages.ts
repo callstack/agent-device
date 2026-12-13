@@ -20,6 +20,27 @@ import { instanceRoot } from './control.ts';
 
 export const apksimEnv = { ANDROID_CLI_APKSIM: '1' };
 
+export async function stageApk(target: string, signal: AbortSignal) {
+  if (!path.isAbsolute(target) && URL.canParse(target))
+    throw new AppError('UNSUPPORTED_OPERATION', 'apksim requires a local APK.');
+  const directory = await makeHostTemporaryDirectory('agent-apksim-');
+  const apk = path.join(directory, 'base.apk');
+  const dispose = async () => await removeHostPath(directory);
+  try {
+    signal.throwIfAborted();
+    try {
+      await copyHostFile(target, apk);
+    } catch (error) {
+      throw new AppError('INVALID_ARGS', 'APKSim requires a readable local APK.', undefined, error);
+    }
+    const name = await resolvePackage(apk, signal);
+    return { target, apk, name, dispose };
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
+}
+
 export async function resolvePackage(target: string, signal: AbortSignal): Promise<string> {
   if (!path.isAbsolute(target) && URL.canParse(target))
     throw new AppError(
@@ -27,7 +48,7 @@ export async function resolvePackage(target: string, signal: AbortSignal): Promi
       'apksim requires a local APK or installed package.',
     );
   const name = target.toLowerCase().endsWith('.apk')
-    ? await resolveAndroidArchivePackageName(path.resolve(target), signal)
+    ? await resolveAndroidArchivePackageName(target, signal)
     : target;
   if (!name || classifyAndroidAppTarget(name) !== 'package' || name.endsWith('.apk')) {
     throw new AppError(
@@ -89,7 +110,7 @@ export async function installPackage(
   if (replace && (await listPackages(instance, signal)).some((app) => app.id === name)) {
     await manage(instance, 'uninstall', [name], signal);
   }
-  await manage(instance, 'install', [path.resolve(apk)], signal);
+  await manage(instance, 'install', [apk], signal);
   try {
     await prepareNativeLibraries(instanceRoot(instance), name, await readHostCpuArch(), signal);
   } catch (error) {
@@ -115,7 +136,7 @@ function checkInstallPath(root: string, dir: string) {
     if (
       stat.uid !== owner ||
       stat.mode & 0o022 ||
-      !(entry.endsWith('/base.apk') ? stat.isFile() : stat.isDirectory())
+      !(path.basename(entry) === 'base.apk' ? stat.isFile() : stat.isDirectory())
     ) {
       throw new AppError('COMMAND_FAILED', 'Invalid APKSim install path.');
     }

@@ -21,7 +21,7 @@ Use a local daemon with trusted APKs only.
 | Case | Rule |
 | --- | --- |
 | A request selects an Android app simulator or uses its session | Require the local Unix socket and no lease scope before discovery, locking and binding. Apply this rule to each batch step and to `close`. |
-| A local request names an APK | Resolve the path once from the request working directory. Use that path for the manifest and installation. |
+| A local request names an APK | Resolve the path once from the request working directory. Stage one private copy. Read its manifest and install that copy. Remove the copy when the binding closes. |
 | A command uses `control.sock` | Validate the instance name. Send one line. Check the response status and byte count. |
 | A foreign instance is running | Refuse launch, installation, input and close. |
 | Startup fails before registration | Stop only the spawned process group. |

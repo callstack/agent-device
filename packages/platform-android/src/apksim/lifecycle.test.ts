@@ -18,7 +18,7 @@ vi.mock('./owner.ts', () => ({
   registerApksimOwner: () => ({ control: pinned, current: () => true, release: async () => {} }),
 }));
 
-function launch(pong = 'pong') {
+function launch(pong = 'pong', processes = new ApksimProcesses(), instance = 'demo') {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
   const exit = Promise.withResolvers<Awaited<ExecBackgroundResult['wait']>>();
@@ -31,10 +31,9 @@ function launch(pong = 'pong') {
   });
   pinned = control;
   kill.mockReset().mockImplementation(() => end(1));
-  const processes = new ApksimProcesses();
   const controller = new AbortController();
   const started = processes.launch(
-    'demo',
+    instance,
     'dev.example',
     ['--headless'],
     control,
@@ -52,7 +51,13 @@ test('launch waits for a complete idle marker and ping, then close stops only th
   run.stderr.write('RUN idle\n');
   await run.started;
   expect(run.control.mock.calls.map(([line]) => line)).toEqual(['ping']);
+  const other = launch('pong', run.processes, 'other');
+  other.stdout.write('DROIDSIM-RUN idle');
+  await other.started;
+  expect(run.processes.owns('other', 'dev.example')).toBe(true);
   await run.processes.stop('other');
+  expect(other.control.mock.calls.map(([line]) => line)).toEqual(['ping', 'quit']);
+  expect(run.processes.owns('other', 'dev.example')).toBe(false);
   expect(run.control).toHaveBeenCalledTimes(1);
   await expect(run.processes.stop('demo', 'dev.other')).rejects.toMatchObject({
     code: 'INVALID_ARGS',
@@ -94,7 +99,9 @@ test('an occupied instance reports the exact recovery command without stopping i
     new ApksimProcesses().requireStopped('demo', control, new AbortController().signal),
   ).rejects.toMatchObject({
     code: 'DEVICE_IN_USE',
-    details: { hint: expect.stringContaining('android apksim -- ctl demo quit') },
+    details: {
+      hint: 'If the instance is orphaned, run ANDROID_CLI_APKSIM=1 android apksim -- ctl demo quit.',
+    },
   });
   expect(control).toHaveBeenCalledTimes(1);
   expect(control).toHaveBeenCalledWith('ping', expect.any(AbortSignal));

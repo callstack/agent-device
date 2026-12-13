@@ -127,14 +127,6 @@ export async function stopAndroidEmulatorLaunchProcess(
   return stop.status === 'stopped' ? 'stopped' : 'unconfirmed';
 }
 
-export async function cleanupApksimForOwner(
-  host: import('@agent-device/kernel/source-value').HostEnvironment,
-  owner: import('@agent-device/host-kit/process').OwnerIdentity,
-): Promise<void> {
-  const { cleanupApksimForOwner: cleanup } = await import('./apksim/owner.ts');
-  await cleanup(host, owner);
-}
-
 /**
  * Under heavy host load one process-table read took up to 4.2 s. The launch-naming read gets 5 s and
  * a retry because losing it loses the launch; this read is on a close's decision path and answers in

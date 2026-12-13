@@ -1,3 +1,7 @@
+import path from 'node:path';
+import { promises as fs } from 'node:fs';
+import { mkdtempForTest } from '../__tests__/test-utils/tmp-dir.ts';
+import { buildStoredZipArchive } from '../manifest.fixtures.ts';
 import { expect, test, vi } from 'vitest';
 import { androidRuntimeHost, bindOrdinary } from '../runtime.fixtures.ts';
 import { createAndroidPlatformRuntime } from '../runtime.ts';
@@ -78,15 +82,30 @@ test('request disposal preserves the owned instance and relaunch checks for a fo
     expect(stop.mock.contexts[0]).toBe(owns.mock.contexts[0]);
     expect(prepare).toHaveBeenCalledWith('trial', name, expect.any(AbortSignal), false);
     expect(launch).toHaveBeenCalledTimes(1);
+    const dir = await mkdtempForTest('ad-stage-');
+    const target = path.join(dir, 'app.apk');
+    const original = buildStoredZipArchive(
+      new Map([['AndroidManifest.xml', Buffer.from('<manifest package="dev.example"/>')]]),
+    );
+    await fs.writeFile(target, original);
+    expect(await second.operations.resolveOpenTarget?.({ target, surface: 'app' })).toEqual({
+      appBundleId: name,
+    });
+    await fs.writeFile(target, 'changed after inspection');
+    await expect(open({ ...input, target: target + '.apk' })).rejects.toMatchObject({
+      code: 'INVALID_ARGS',
+    });
     stopped.mockRejectedValueOnce(new Error('occupied'));
-    await expect(open({ ...input, target: '/app.apk' })).rejects.toThrow('occupied');
+    await expect(open({ ...input, target })).rejects.toThrow('occupied');
     expect(install).not.toHaveBeenCalled();
     await open({
       ...input,
-      target: '/app.apk',
+      target,
       execution: { launchArgs: ['--fresh', '--window', '--profile=tablet'] },
     });
-    expect(install).toHaveBeenCalledWith('trial', '/app.apk', name, expect.any(AbortSignal), true);
+    const staged = install.mock.calls[0]![1];
+    expect(install).toHaveBeenCalledWith('trial', staged, name, expect.any(AbortSignal), true);
+    expect(await fs.readFile(staged)).toEqual(original);
     expect(launch).toHaveBeenLastCalledWith(
       'trial',
       name,
@@ -99,6 +118,7 @@ test('request disposal preserves the owned instance and relaunch checks for a fo
     });
     expect(stop).toHaveBeenCalledTimes(3);
     await second[Symbol.asyncDispose]();
+    await expect(fs.stat(staged)).rejects.toMatchObject({ code: 'ENOENT' });
   } finally {
     vi.restoreAllMocks();
     await runtime.shutdown();

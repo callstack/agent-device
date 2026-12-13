@@ -1,3 +1,4 @@
+import { androidFieldValue } from '@agent-device/contracts/snapshot';
 import { parseAndroidComponent } from '../app-parsers.ts';
 import type { AppStateRuntimeResult } from '@agent-device/contracts/app-state-runtime';
 import type { Control } from './control.ts';
@@ -37,22 +38,22 @@ function readView(
   const type = string(view.class);
   const text = string(view.text);
   const desc = string(view.desc) ?? string(view.contentDescription);
-  const editable = type?.endsWith('EditText');
+  const value = androidFieldValue({ type, text: text ?? '' });
   return {
     index,
     depth,
     parentIndex,
     type,
     label: text ?? desc,
-    value: editable ? (text ?? '') : undefined,
+    value,
     text: !text && desc ? '' : undefined,
-    contentDescription: text ? desc : undefined,
+    contentDescription: text && desc !== text ? desc : undefined,
     identifier:
       string(view.resourceId) ??
       string(view.id) ??
       (typeof view.id === 'number' && view.id > 0 ? String(view.id) : undefined),
     rect: { x, y, width: right - x, height: bottom - y },
-    editable: editable || undefined,
+    editable: value !== undefined || undefined,
     focusable: bool(view.focusable),
     selected: bool(view.selected),
     enabled: bool(view.enabled),
@@ -63,7 +64,7 @@ function readView(
   };
 }
 
-function displayMetrics({ width, height, densityDpi }: Record<string, unknown>) {
+function displayMetrics({ width, height, densityDpi, rotation }: Record<string, unknown>) {
   if (typeof width !== 'number' || typeof height !== 'number') invalidDump();
   const viewport = snapshotViewportSizeFrom({ x: 0, y: 0, width, height });
   if (!viewport) invalidDump();
@@ -71,7 +72,7 @@ function displayMetrics({ width, height, densityDpi }: Record<string, unknown>) 
     typeof densityDpi === 'number' && Number.isFinite(densityDpi) && densityDpi > 0
       ? densityDpi / 160
       : undefined;
-  return { viewport, pixelDensity };
+  return { viewport, pixelDensity, rotation };
 }
 
 export async function readDisplay(control: Control, signal?: AbortSignal) {
@@ -90,7 +91,7 @@ export function parseViews(bytes: Buffer) {
   } catch {
     invalidDump();
   }
-  const { viewport, pixelDensity } = displayMetrics(record(dump.display));
+  const { viewport, pixelDensity, rotation } = displayMetrics(record(dump.display));
   if (!Array.isArray(dump.windows)) invalidDump();
   const nodes: RawSnapshotNode[] = [];
   function visit(raw: unknown, depth: number, bundleId: string | undefined, parentIndex?: number) {
@@ -117,7 +118,7 @@ export function parseViews(bytes: Buffer) {
     },
     { backend: 'android', producer: 'apksim-views' },
   ) satisfies SnapshotResult;
-  return { snapshot, focusedTitle, viewport, pixelDensity };
+  return { snapshot, focusedTitle, viewport, pixelDensity, rotation };
 }
 
 export async function readApksimState(
@@ -132,4 +133,17 @@ export async function readApksimState(
   } catch {
     throw new AppError('COMMAND_FAILED', 'Invalid APKSim input state.');
   }
+}
+
+export async function captureViews(control: Control, signal: AbortSignal): Promise<SnapshotResult> {
+  const before = await readDisplay(control, signal);
+  const dump = parseViews(await control('dump-views', signal));
+  const after = await readDisplay(control, signal);
+  const stable = [before, after].every(
+    ({ viewport, rotation }) =>
+      viewport.width === dump.viewport.width &&
+      viewport.height === dump.viewport.height &&
+      rotation === dump.rotation,
+  );
+  return stable ? dump.snapshot : { ...dump.snapshot, viewport: undefined };
 }

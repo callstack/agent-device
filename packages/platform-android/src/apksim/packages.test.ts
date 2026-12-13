@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import { expect, test } from 'vitest';
 import { mkdtempForTest } from '../__tests__/test-utils/tmp-dir.ts';
 import { buildStoredZipArchive } from '../manifest.fixtures.ts';
-import { parsePackageList, prepareNativeLibraries, resolvePackage } from './packages.ts';
+import { parsePackageList, prepareNativeLibraries, resolvePackage, stageApk } from './packages.ts';
 
 test.each([
   ['arm64', 'arm64-v8a'],
@@ -53,4 +53,15 @@ test('package inventory preserves labels and rejects malformed rows', () => {
   ]);
   for (const json of ['{', '{}', '[null]', '[1]', '[{}]', '[{"packageName":1}]'])
     expect(() => parsePackageList(json)).toThrow();
+});
+
+test('staging refuses URLs and missing local APKs', async () => {
+  const signal = new AbortController().signal;
+  await expect(stageApk('https://example.com/app.apk', signal)).rejects.toMatchObject({
+    code: 'UNSUPPORTED_OPERATION',
+  });
+  const dir = await mkdtempForTest('ad-missing-');
+  await expect(stageApk(path.join(dir, 'missing.apk'), signal)).rejects.toMatchObject({
+    code: 'INVALID_ARGS',
+  });
 });

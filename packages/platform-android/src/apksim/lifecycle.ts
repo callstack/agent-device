@@ -76,7 +76,7 @@ export class ApksimProcesses {
   private async terminate(run: Running) {
     if (run.child.pid) signalProcessGroupBestEffort(run.child.pid, 'SIGKILL');
     if ((await settleWithin(() => run.exited, 2000)).kind === 'deadline') {
-      throw new AppError('COMMAND_FAILED', 'apksim did not exit after quit.');
+      throw new AppError('COMMAND_FAILED', 'apksim did not exit after SIGKILL.');
     }
   }
 

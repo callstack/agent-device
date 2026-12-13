@@ -14,7 +14,7 @@ import {
 } from '@agent-device/kernel/errors';
 import { containsPoint } from '@agent-device/kernel/rect';
 import type { Control } from './control.ts';
-import { parseViews, readDisplay } from './views.ts';
+import { captureViews, parseViews, readDisplay } from './views.ts';
 
 function xy(x: number, y: number) {
   return Math.round(x) + ' ' + Math.round(y);
@@ -160,14 +160,13 @@ export function apksimInteractor(control: Control, signal: AbortSignal): Interac
   const send = async (line: string) => {
     await control(line, signal);
   };
-  const views = async (readSignal = signal) => parseViews(await control('dump-views', readSignal));
   const tap = async (x: number, y: number) => await send('input tap ' + xy(x, y));
   const swipe = async (x1: number, y1: number, x2: number, y2: number, ms: number) => {
     await send('input swipe ' + xy(x1, y1) + ' ' + xy(x2, y2) + ' ' + Math.round(ms));
   };
   return {
     ...createUnsupportedInteractor('apksim'),
-    snapshot: async (options) => (await views(options?.signal)).snapshot,
+    snapshot: async (options) => await captureViews(control, options?.signal ?? signal),
     screenshot: async (out, options) => {
       if (options?.stabilize || options?.normalizeStatusBar)
         throw new AppError('UNSUPPORTED_OPERATION', 'apksim has no system status bar.');

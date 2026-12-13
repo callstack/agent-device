@@ -1,3 +1,5 @@
+import type { HostEnvironment } from '@agent-device/kernel/source-value';
+import type { OwnerIdentity } from '@agent-device/host-kit/process';
 import type { AppStateRuntimeResult } from '@agent-device/contracts/app-state-runtime';
 import type {
   InventoryPlatformModule,
@@ -16,6 +18,14 @@ const metadata = Object.freeze({
 } satisfies PlatformModuleMetadata);
 
 export type { AndroidInventoryConfig } from './inventory-config.ts';
+
+export async function cleanupApksimForOwner(
+  host: HostEnvironment,
+  owner: OwnerIdentity,
+): Promise<void> {
+  const { cleanupApksimForOwner: cleanup } = await import('./apksim/owner.ts');
+  await cleanup(host, owner);
+}
 
 /** Package-owned Android observation policy, loaded only when a daemon request needs it. */
 export function createAndroidObservationAdapter(

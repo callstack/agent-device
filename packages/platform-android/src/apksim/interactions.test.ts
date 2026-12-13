@@ -118,6 +118,7 @@ test.each([
       target: { identifier: 'name' },
     }),
   ).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
     details: steps ? { dispatchedSteps: steps, dispatched: 'unknown' } : { dispatched: 'no' },
   });
   expect(calls).toHaveLength(steps);
