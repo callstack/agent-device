@@ -17,7 +17,7 @@ test.each([
     'GET /login?password=[REDACTED]&page=1',
   ],
   ['a JSON secret field', '{"token":"abc123","name":"ok"}', '{"token":"[REDACTED]","name":"ok"}'],
-  ['a bearer token', 'auth Bearer abc.def', 'auth [REDACTED]'],
+  ['a bearer token', 'auth Bearer abc.def', 'auth Bearer [REDACTED]'],
   [
     'a JWT',
     'jwt eyJhbGciOiJIUzI1NiJ9xx.eyJzdWIiOiIxMjM0NTY3ODkw.SflKxwRJSMeKKF2QT4fwpM',
@@ -75,7 +75,7 @@ test('a headers projection redacts secret header names and secret header values'
   });
   expect(projected.responseHeaders).toEqual({
     'Set-Cookie': '[REDACTED]',
-    'X-Trace': '[REDACTED]',
+    'X-Trace': 'Bearer [REDACTED]',
   });
   expect(projected).not.toHaveProperty('requestBody');
   expect(projected).not.toHaveProperty('responseBody');
@@ -371,7 +371,7 @@ test.each([
     JSON.stringify({ sessions: { [JWT]: true } }),
     cutBody('{"sessions":{"[REDACTED]":true}}'),
   ],
-  ['a bearer token', JSON.stringify({ 'Bearer S3CRET': 1 }), '{"[REDACTED]":1}'],
+  ['a bearer token', JSON.stringify({ 'Bearer S3CRET': 1 }), '{"Bearer [REDACTED]":1}'],
 ])('a JSON key holding %s is redacted', (_name, body, expected) => {
   expect(projectBody(body)).toBe(expected);
 });
@@ -413,6 +413,19 @@ test(
   ADVERSARIAL_BUDGET_MS,
 );
 
+test(
+  'redaction cost stays linear on runs of URL parts at the largest cap',
+  () => {
+    const runs = ['a:/', 'a://', 'a://b@', "a://b'", 'a', '1', '@', "a:/'", 'a:/b?', '://'].map(
+      (part) => part.repeat(LARGEST_PAYLOAD_CHARS / part.length),
+    );
+    for (let index = 0; index < HOSTILE_ENTRIES; index += 1) {
+      for (const run of runs) redactNetworkLogText(`https://${run}`, true);
+    }
+  },
+  ADVERSARIAL_BUDGET_MS,
+);
+
 test.each([
   ['in a body', 'refresh with adc_refresh_A1b2C3 now', 'refresh with [REDACTED] now'],
   ['in a URL path', 'GET /v1/adc_live_A1b2C3/items', 'GET /v1/[REDACTED]/items'],
@@ -438,6 +451,66 @@ test.each([
     'see https://ada:pa)ss@api.example.test/ ok',
     'see https://REDACTED:REDACTED@api.example.test/ ok',
   ],
+  [
+    'user info with an apostrophe in the password',
+    "see https://ada:pa'ss@api.example.test/x ok",
+    'see https://REDACTED:REDACTED@api.example.test/x ok',
+  ],
+  [
+    'user info with an apostrophe and a comma in the password',
+    "see https://ada:pa',ss@api.example.test/x ok",
+    'see https://REDACTED:REDACTED@api.example.test/x ok',
+  ],
+  [
+    'a custom-scheme OAuth callback with no authority',
+    'Location: com.example.app:/oauth2redirect?code=C0DE&state=s1',
+    'Location: com.example.app:/oauth2redirect?REDACTED',
+  ],
+  [
+    'a custom-scheme OAuth callback with an authority',
+    'Location: myapp://cb?code=C0DE',
+    'Location: myapp://cb?REDACTED',
+  ],
+  [
+    'custom-scheme user info',
+    'dial postgres://ada:S3CRET@db.example.test/app failed',
+    'dial postgres://REDACTED:REDACTED@db.example.test/app failed',
+  ],
+  [
+    'a scheme after characters no scheme starts with',
+    'id=-1https://ada:S3CRET@api.example.test/x',
+    'id=-1https://REDACTED:REDACTED@api.example.test/x',
+  ],
+  [
+    'an extra slash before the authority',
+    'https:///ada:S3CRET@api.example.test/x',
+    'https:///REDACTED:REDACTED@api.example.test/x',
+  ],
+  [
+    'an apostrophe in the path',
+    "https://api.example.test/ada's/cb?code=C0DE",
+    "https://api.example.test/ada's/cb?REDACTED",
+  ],
+  [
+    'an apostrophe in the query',
+    "https://api.example.test/cb?q=it's&code=C0DE",
+    'https://api.example.test/cb?REDACTED',
+  ],
+  [
+    'an apostrophe and a comma in the query',
+    "it's https://api.example.test/cb?q=a',b&code=C0DE",
+    "it's https://api.example.test/cb?REDACTED",
+  ],
+  [
+    'a doubled scheme',
+    'https://https://ada:S3CRET@api.example.test/cb?code=C0DE',
+    'https://https://REDACTED:REDACTED@api.example.test/cb?REDACTED',
+  ],
+  [
+    'a URL nested in the path of another',
+    'a:/proxy/https://ada:S3CRET@api.example.test/cb?code=C0DE',
+    'a:/proxy/https://REDACTED:REDACTED@api.example.test/cb?REDACTED',
+  ],
 ])('an absolute URL hides its whole query and user info: %s', (_name, text, expected) => {
   expect(redactNetworkLogText(text)).toBe(expected);
 });
@@ -450,10 +523,57 @@ test('a URL whose authority the cap cuts is hidden, since its user info may lie 
   ).toBe('https://[REDACTED]...<truncated>');
 });
 
-test('a URL that does not parse and names user info is hidden', () => {
-  expect(redactNetworkLogText('see https://ada:S3CRET@host%zz/ ok')).toBe(
+test.each([
+  ['that names user info', 'see https://ada:S3CRET@host%zz/ ok', 'see https://[REDACTED] ok'],
+  ['whose password holds a slash', 'see https://ada:pa/ss@host/ ok', 'see https://[REDACTED] ok'],
+  ['cut inside its password', "see https://ada:pa'ss", 'see https://[REDACTED]'],
+  ['with a query', 'see https://host%zz/cb?code=C0DE ok', 'see https://[REDACTED] ok'],
+  [
+    'for a client that ends the authority at a backslash',
+    String.raw`see https://ada:\S3CRET@host/ ok`,
     'see https://[REDACTED] ok',
-  );
+  ],
+])('a URL whose authority does not parse is hidden %s', (_name, text, expected) => {
+  expect(redactNetworkLogText(text)).toBe(expected);
+});
+
+test.each([
+  ['a drive path', 'open C:/Users/ada/App.TXT'],
+  ['a URL with no path', 'GET https://example.test'],
+  ['a bare scheme', 'expected an https:// URL'],
+  ['a custom scheme with nothing to hide', 'open MyApp://Items/1#top'],
+])('text with no credential keeps its exact spelling: %s', (_name, text) => {
+  expect(redactNetworkLogText(text)).toBe(text);
+});
+
+test.each([
+  [
+    'query',
+    "{'url':'https://h.test/x?a=1','password':'S3 CRET'}",
+    "{'url':'https://h.test/x?REDACTED','password':'[REDACTED]'}",
+  ],
+  [
+    'authority',
+    "{'url':'https://h.test','password':'S3 CRET'}",
+    "{'url':'https://h.test','password':'[REDACTED]'}",
+  ],
+])(
+  'a single-quoted URL that ends in its %s leaves the fields after it to be redacted',
+  (_name, text, expected) => {
+    expect(redactNetworkLogText(text)).toBe(expected);
+  },
+);
+
+test.each([
+  ['in a body', 'retry Bearer abc+def/ghi== now', 'retry Bearer [REDACTED] now'],
+  [
+    'after a URL query that names the scheme',
+    'GET https://api.example.test/x?auth=Bearer S3CRET ok',
+    'GET https://api.example.test/x?REDACTED [REDACTED] ok',
+  ],
+  ['in an error', 'refused "Bearer abc/def+ghi="', 'refused "Bearer [REDACTED]"'],
+])('a standalone bearer token is hidden to its last character %s', (_name, text, expected) => {
+  expect(redactNetworkLogText(text)).toBe(expected);
 });
 
 test.each([
@@ -519,12 +639,57 @@ test('the included headers of one side share one output budget, names and values
     { requestHeaders, responseHeaders: { 'X-R': 'ok' } },
     { include: 'headers', maxPayloadChars: MAX_PAYLOAD_CHARS },
   );
-  // The name spends its quoted length, and the value is cut to what is left.
-  const valueRoom = MAX_PAYLOAD_CHARS - JSON.stringify('X-H-0').length;
+  // The value is cut to what the braces, the name and the truncation marker leave.
+  const valueRoom = MAX_PAYLOAD_CHARS - JSON.stringify({ 'X-H-0': '...<truncated>' }).length;
   expect(projected.requestHeaders).toEqual({
     'X-H-0': `${'v'.repeat(valueRoom)}...<truncated>`,
   });
   expect(projected.responseHeaders).toEqual({ 'X-R': 'ok' });
+});
+
+const projectHeaders = (requestHeaders: Readonly<Record<string, string>>) =>
+  projectNetworkProviderEntry(
+    { requestHeaders },
+    { include: 'headers', maxPayloadChars: MAX_PAYLOAD_CHARS },
+  ).requestHeaders ?? {};
+const FILLER = { a: 'v'.repeat(MAX_PAYLOAD_CHARS / 2) };
+const OVERSIZED_NAME = 'n'.repeat(MAX_PAYLOAD_CHARS * 2);
+const ROOM_AFTER_FILLER = MAX_PAYLOAD_CHARS - JSON.stringify(FILLER).length;
+/** A name that leaves `room` characters for its serialized value after the filler header. */
+const nameLeaving = (room: number) => 'n'.repeat(ROOM_AFTER_FILLER - ',"":'.length - room);
+
+test.each([
+  ['a name longer than the room left', { ...FILLER, [OVERSIZED_NAME]: 'x' }, FILLER],
+  ['an oversized name before one that fits', { [OVERSIZED_NAME]: 'x', b: 'ok' }, { b: 'ok' }],
+  [
+    'a name that leaves no room for the truncation marker',
+    { ...FILLER, [nameLeaving(15)]: 'v'.repeat(MAX_PAYLOAD_CHARS) },
+    FILLER,
+  ],
+  [
+    'a secret name that leaves no room for the redaction marker',
+    { ...FILLER, [`${nameLeaving(16)}token`]: 'x' },
+    FILLER,
+  ],
+])('a header whose name and least value do not fit is omitted: %s', (_name, headers, expected) => {
+  expect(projectHeaders(headers)).toEqual(expected);
+});
+
+test.each([
+  ['a value that fits exactly', { ...FILLER, [nameLeaving(4)]: 'ok' }],
+  ['a marker that fits exactly', { ...FILLER, [nameLeaving(16)]: 'v'.repeat(MAX_PAYLOAD_CHARS) }],
+  ['quotes', { 'X-Q': '"'.repeat(MAX_PAYLOAD_CHARS) }],
+  ['backslashes', { 'X-Q': '\\'.repeat(MAX_PAYLOAD_CHARS) }],
+  ['control characters', { 'X-Q': '\u0001'.repeat(MAX_PAYLOAD_CHARS) }],
+  ['a quoted name', { ['"'.repeat(8)]: 'v'.repeat(MAX_PAYLOAD_CHARS) }],
+  ['surrogate pairs', { 'X-Q': '\u{1F600}'.repeat(MAX_PAYLOAD_CHARS) }],
+])('the serialized headers of one side fill the cap and never pass it: %s', (_name, headers) => {
+  const projected = projectHeaders(headers);
+  const { length } = JSON.stringify(projected);
+  expect(Object.keys(projected)).toEqual(Object.keys(headers));
+  expect(length).toBeLessThanOrEqual(MAX_PAYLOAD_CHARS);
+  // One more character of the value would not fit; the longest escape here is six characters.
+  expect(length).toBeGreaterThan(MAX_PAYLOAD_CHARS - 6);
 });
 
 test('folding stops once the headers read reach what the cap and its redaction margin can use', () => {

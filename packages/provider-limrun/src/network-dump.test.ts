@@ -149,7 +149,7 @@ test('a body the capture cut is marked as cut', () => {
 test('a body is clipped to the payload cap, and a header to what its name leaves of it', () => {
   const long = 'v'.repeat(MAX_PAYLOAD_CHARS + 1);
   const clipped = `${long.slice(0, MAX_PAYLOAD_CHARS)}...<truncated>`;
-  const headerRoom = MAX_PAYLOAD_CHARS - JSON.stringify('X-Long').length;
+  const headerRoom = MAX_PAYLOAD_CHARS - JSON.stringify({ 'X-Long': '...<truncated>' }).length;
   const entry = harEntry(1, {
     request: {
       ...harEntry(1).request,

@@ -137,8 +137,7 @@ function isSafeSetupUrlAssignment(options: {
   }
 }
 
-/** The URL with its whole query and its user info masked, or null when it does not parse. */
-export function redactUrl(value: string): string | null {
+function redactUrl(value: string): string | null {
   try {
     const parsed = new URL(value);
     if (parsed.search) parsed.search = '?REDACTED';

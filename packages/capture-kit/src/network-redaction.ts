@@ -1,6 +1,6 @@
 import type { NetworkIncludeMode } from '@agent-device/kernel/contracts';
 import type { NetworkProviderEntry } from '@agent-device/contracts/network-runtime';
-import { redactSecretTokens, redactUrl } from '@agent-device/kernel/redaction';
+import { redactSecretTokens } from '@agent-device/kernel/redaction';
 
 const REDACTED = '[REDACTED]';
 const TRUNCATION_SUFFIX = '...<truncated>';
@@ -14,9 +14,24 @@ const REDACTION_MARGIN_CHARS = 512;
 const SECRET_WORD = String.raw`authorization|cookie|token|secret|password|passwd|credential|signature|api[-_]?key|access[-_]?key|private[-_]?key|user[-_]?code|device[-_]?code`;
 /** A field name that holds a secret: one containing a secret word, or the bare `key` and `sig` of signed URLs. */
 const SECRET_KEY = new RegExp(String.raw`(?:${SECRET_WORD})|^(?:key|sig)$`, 'i');
-/** An absolute URL, with every character an authority may legally hold, so user info is read whole. */
-const URL_LIKE = /\b(?:https?|wss?):\/\/[^\s"'<>]+/gi;
-const AUTHORITY_END = /[/?#]/;
+/**
+ * The scheme and slashes that open an absolute URL, whatever the scheme. It starts only where a run of scheme
+ * characters starts, so a long run is read once.
+ */
+const URL_START = /(?<![A-Za-z0-9+.-])[0-9+.-]*([A-Za-z][A-Za-z0-9+.-]*:\/+)/g;
+/** Everything an authority may hold, apostrophes included, so user info is read whole. */
+const URL_AUTHORITY = /[^\s/?#"<>]*/y;
+/** The parts of a URL after its user info, in text where an apostrophe is a URL character like any other. */
+const URL_PARTS = urlParts((delimiters) => String.raw`[^\s"<>${delimiters}]*`);
+/** The same parts inside a single-quoted string, where an apostrophe before a separator closes the string. */
+const QUOTED_URL_PARTS = urlParts((delimiters) => {
+  const chars = String.raw`[^\s"'<>${delimiters}]*`;
+  return String.raw`${chars}(?:'(?![\s,;:)}\]]|$)${chars})*`;
+});
+const WORD_CHAR = /\w/;
+/** The masks the kernel's `redactUrl` shows for user info and a query. */
+const REDACTED_USER_INFO = 'REDACTED:REDACTED@';
+const REDACTED_QUERY = '?REDACTED';
 /** A value in double or single quotes, which may hold escapes or lack its closing quote. */
 const QUOTED_VALUE = String.raw`"(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?`;
 /**
@@ -55,12 +70,14 @@ const MAX_PARSED_PAYLOAD_CHARS = 256 * 1024;
  * `cut` says the text is the head of a longer value, so a URL that reaches its end may continue past it.
  */
 export function redactNetworkLogText(text: string, cut = false): string {
-  const urlsRedacted = text.replaceAll(URL_LIKE, (url: string, offset: number) =>
-    redactNetworkUrl(url, cut && offset + url.length === text.length),
+  // Bearer tokens go first: a URL query may end at the scheme's space, and the kernel's own bearer pattern
+  // stops at the `+`, `/` and `=` a token may hold.
+  const bearerRedacted = text.replaceAll(BEARER_TOKEN, `$1${REDACTED}`);
+  const urlsRedacted = redactNetworkUrls(bearerRedacted, cut);
+  const fieldsRedacted = redactSecretQuotedFields(redactSecretTokens(urlsRedacted)).replaceAll(
+    AUTHORIZATION_VALUE,
+    `$1${REDACTED}`,
   );
-  const fieldsRedacted = redactSecretQuotedFields(redactSecretTokens(urlsRedacted))
-    .replaceAll(BEARER_TOKEN, `$1${REDACTED}`)
-    .replaceAll(AUTHORIZATION_VALUE, `$1${REDACTED}`);
   return redactSecretAssignments(fieldsRedacted).replaceAll(JWT_LIKE, REDACTED);
 }
 
@@ -177,18 +194,80 @@ function quotedEnd(text: string, start: number): number {
   return text.length;
 }
 
+type UrlParts = Readonly<Record<'host' | 'path' | 'query' | 'rest', RegExp>>;
+
+/** A sticky pattern for each part, from `run`, which matches URL characters up to any of the delimiters. */
+function urlParts(run: (delimiters: string) => string): UrlParts {
+  const part = (delimiters: string) => new RegExp(run(delimiters), 'y');
+  return { host: part('/?#'), path: part('?#'), query: part('#'), rest: part('') };
+}
+
+/** Whether the last apostrophe of `text` opens a string, as one after a letter does not. Undefined without one. */
+function opensQuote(text: string): boolean | undefined {
+  const quote = text.lastIndexOf("'");
+  return quote === -1 ? undefined : !WORD_CHAR.test(text[quote - 1] ?? '');
+}
+
+/** Where a run that starts at `start` ends. `run` is sticky and may match nothing. */
+function runEnd(text: string, run: RegExp, start: number): number {
+  run.lastIndex = start;
+  return start + (run.exec(text)?.[0].length ?? 0);
+}
+
 /**
- * The URL with its whole query and user info hidden by the kernel's rule. An authority the text cuts, or one
- * that does not parse and names user info, cannot be shown credential-free, so it is hidden.
+ * Hides the user info and the whole query of each absolute URL, and leaves the rest of it as written. A URL
+ * nested in another's path is read as one of its own. `cut` says the text may continue past its end.
  */
-function redactNetworkUrl(url: string, mayContinue: boolean): string {
-  const scheme = url.slice(0, url.indexOf('://') + 3);
-  const rest = url.slice(scheme.length);
-  if (mayContinue && !AUTHORITY_END.test(rest)) return `${scheme}${REDACTED}`;
-  const redacted = redactUrl(url);
-  if (redacted !== null) return redacted;
-  const authority = rest.split(AUTHORITY_END, 1)[0] ?? '';
-  return authority.includes('@') ? `${scheme}${REDACTED}` : url;
+function redactNetworkUrls(text: string, cut: boolean): string {
+  const starts = [...text.matchAll(URL_START)];
+  let output = '';
+  let cursor = 0;
+  let quoted = false;
+  for (const [index, start] of starts.entries()) {
+    const opened = start.index + start[0].length;
+    if (opened <= cursor) continue;
+    quoted = opensQuote(text.slice(cursor, start.index)) ?? quoted;
+    const parts: UrlParts = quoted ? QUOTED_URL_PARTS : URL_PARTS;
+    const opening = start[1] ?? '';
+    const authority = opening.endsWith('//')
+      ? readAuthority(text, opening, opened, cut, parts)
+      : { shown: '', end: opened };
+    output += `${text.slice(cursor, opened)}${authority.shown}`;
+    cursor = authority.end;
+    // The path is read no further than the next URL, so each character of a run of URLs is read once.
+    const path = text.slice(cursor, starts[index + 1]?.index);
+    const pathEnd = cursor + runEnd(path, parts.path, 0);
+    if (text[pathEnd] !== '?') continue;
+    output += `${text.slice(cursor, pathEnd)}${REDACTED_QUERY}`;
+    cursor = runEnd(text, parts.query, pathEnd);
+  }
+  return `${output}${text.slice(cursor)}`;
+}
+
+/**
+ * The authority at `start` as the dump may show it, and where it ends. Text up to its last `@` is user info.
+ * An authority the text cuts may name user info past the cut, and one that does not parse cannot be told
+ * apart from user info, so either is hidden with the rest of its URL.
+ */
+function readAuthority(
+  text: string,
+  opening: string,
+  start: number,
+  cut: boolean,
+  parts: UrlParts,
+): Readonly<{ shown: string; end: number }> {
+  const end = runEnd(text, URL_AUTHORITY, start);
+  const userInfoLength = text.slice(start, end).lastIndexOf('@') + 1;
+  const userInfo = text.slice(start, start + userInfoLength);
+  const hostEnd = runEnd(text, parts.host, start + userInfoLength);
+  const host = text.slice(start + userInfoLength, hostEnd);
+  const mayContinue = cut && end === text.length;
+  // A client that ends the authority at a backslash would read part of the user info as the path.
+  const parses = !userInfo.includes('\\') && URL.canParse(`${opening}${userInfo}${host}`);
+  if (end > start && (mayContinue || !parses)) {
+    return { shown: REDACTED, end: Math.max(end, runEnd(text, parts.rest, start)) };
+  }
+  return { shown: `${userInfo === '' ? '' : REDACTED_USER_INFO}${host}`, end: hostEnd };
 }
 
 export type NetworkProviderEntryProjection = Readonly<{
@@ -239,28 +318,57 @@ export function projectNetworkProviderEntry(
 }
 
 /**
- * One side's headers, redacted under one output budget of `max` serialized characters that names and values
- * draw down together. A value is cut to what is left, and the headers after the budget is spent are dropped.
+ * One side's headers, redacted so that their serialized map is at most `max` characters, with braces,
+ * separators, escapes and truncation markers counted. A value is cut to the room left, and a header whose
+ * name and least safe value do not fit is left out.
  */
 function redactHeadersWithinBudget(
   headers: Readonly<Record<string, string>>,
   max: number,
 ): Record<string, string> {
-  const budget: OutputBudget = { remaining: max };
+  let remaining = max - serializedLength({});
   const shown = new Map<string, string>();
   for (const [name, value] of Object.entries(headers)) {
-    if (budget.remaining <= 0) break;
-    const shownName = drawDown(budget, capRedacted(name, max, redactNetworkLogText));
-    const room = Math.max(Math.min(max, budget.remaining), 0);
-    shown.set(
-      shownName,
-      drawDown(
-        budget,
-        SECRET_KEY.test(name) ? REDACTED : capRedacted(value, room, redactNetworkLogText),
-      ),
-    );
+    const shownName = capRedacted(name, max, redactNetworkLogText);
+    const separators = shown.size === 0 ? ':'.length : ',:'.length;
+    const room = remaining - separators - serializedLength(shownName);
+    const shownValue = SECRET_KEY.test(name)
+      ? fitSerialized(REDACTED, room)
+      : redactedWithinRoom(value, room);
+    if (shownValue === undefined) continue;
+    shown.set(shownName, shownValue);
+    remaining = room - serializedLength(shownValue);
   }
   return Object.fromEntries(shown);
+}
+
+function serializedLength(value: unknown): number {
+  return JSON.stringify(value).length;
+}
+
+function fitSerialized(value: string, room: number): string | undefined {
+  return serializedLength(value) <= room ? value : undefined;
+}
+
+/**
+ * A redacted value whose serialized form fits `room`, cut and marked when it is longer. Undefined when not
+ * even the truncation marker fits.
+ */
+function redactedWithinRoom(value: string, room: number): string | undefined {
+  const head = value.slice(0, Math.max(room, 0) + REDACTION_MARGIN_CHARS);
+  const cut = head.length < value.length;
+  const redacted = redactNetworkLogText(head, cut);
+  const whole = cut ? undefined : fitSerialized(redacted, room);
+  if (whole !== undefined) return whole;
+  let left = room - serializedLength(TRUNCATION_SUFFIX);
+  if (left < 0) return undefined;
+  let kept = '';
+  for (const char of redacted) {
+    left -= serializedLength(char) - serializedLength('');
+    if (left < 0) break;
+    kept += char;
+  }
+  return `${kept}${TRUNCATION_SUFFIX}`;
 }
 
 /**
