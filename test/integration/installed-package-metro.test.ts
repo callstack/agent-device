@@ -140,6 +140,19 @@ import { parseSelectorChain, listSelectorChainMatches } from 'agent-device/selec
 import type { AgentDevicePlugin, AttachmentInput, AttachmentJson, HostedAttachmentSupport, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand } from 'agent-device/plugins';
 import maestro from '@agent-device/maestro/agent-device';
 import replay from '@agent-device/replay/agent-device';
+declare const scroll: Awaited<ReturnType<AgentDeviceClient['interactions']['scroll']>>;
+type Movement = 'moved' | 'at-edge' | 'unchanged' | 'unobserved';
+declare const movement: Movement;
+const minimalScroll: typeof scroll = { direction: 'down' };
+const observedScroll: typeof scroll = { direction: 'down', movement };
+scroll.direction satisfies 'up' | 'down' | 'left' | 'right';
+scroll.movement satisfies Movement | undefined;
+scroll.passes satisfies number | undefined;
+scroll.cost?.nodeCount satisfies number | undefined;
+declare const removal: Awaited<ReturnType<AgentDeviceClient['apps']['uninstall']>>;
+removal.wasInstalled satisfies boolean;
+if (removal.wasInstalled) removal.appId satisfies string;
+else removal.appId satisfies undefined;
 const plugins: AgentDevicePlugin[] = [maestro(), replay()];
 const runtime: PluginRuntimeSetup['runtime'] = {
   provider: 'example',
