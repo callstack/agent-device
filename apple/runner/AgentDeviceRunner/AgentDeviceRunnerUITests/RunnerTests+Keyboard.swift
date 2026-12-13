@@ -267,6 +267,17 @@ extension RunnerTests {
     }
   }
 
+  var keyboardPressUnsupported: Response {
+    unsupportedResponse(message: "Hardware key presses require iOS or iPadOS", hint: nil)
+  }
+
+  var keyboardPressInvalidArgs: Response {
+    Response(ok: false, error: ErrorPayload(
+      code: RunnerWireErrorCode.invalidArgs,
+      message: "keyboardPress requires a supported key and distinct supported modifiers"
+    ))
+  }
+
   var keyboardPressAppUnavailable: Response {
     Response(ok: false, error: ErrorPayload(
       code: RunnerWireErrorCode.keyboardPressAppUnavailable,
@@ -282,25 +293,24 @@ extension RunnerTests {
     appBundleId: String?
   ) -> Response {
 #if os(iOS)
-    guard let input = command.keyboardPress?.xctestInput else {
-      return Response(ok: false, error: ErrorPayload(
-        code: RunnerWireErrorCode.invalidArgs,
-        message: "keyboardPress requires a supported key and distinct supported modifiers"
-      ))
-    }
+    guard let input = command.keyboardPress?.xctestInput else { return keyboardPressInvalidArgs }
     guard let requestedApp = command.appBundleId?.trimmedNonEmpty,
       requestedApp == appBundleId, app.state == .runningForeground
     else {
       return keyboardPressAppUnavailable
     }
-    let (issues, exception) = holdingRecordedIssues {
-      app.typeKey(input.key, modifierFlags: input.modifiers)
+    var verified = false
+    withBoundedInteractionIdleTimeoutIfSupported(app, waits: .bothSkipped) {
+      let (issues, exception) = holdingRecordedIssues {
+        app.typeKey(input.key, modifierFlags: input.modifiers)
+      }
+      if let exception { NSLog("AGENT_DEVICE_RUNNER_KEYBOARD_PRESS_EXCEPTION=%@", exception) }
+      for issue in issues {
+        NSLog("AGENT_DEVICE_RUNNER_KEYBOARD_PRESS_ISSUE=%@", issue.compactDescription)
+      }
+      verified = issues.isEmpty && exception == nil
     }
-    if let exception { NSLog("AGENT_DEVICE_RUNNER_KEYBOARD_PRESS_EXCEPTION=%@", exception) }
-    for issue in issues {
-      NSLog("AGENT_DEVICE_RUNNER_KEYBOARD_PRESS_ISSUE=%@", issue.compactDescription)
-    }
-    guard issues.isEmpty, exception == nil else {
+    guard verified else {
       return Response(ok: false, error: ErrorPayload(
         code: RunnerWireErrorCode.keyboardPressUnverified,
         message: "Could not confirm the key reached the app",
@@ -309,7 +319,7 @@ extension RunnerTests {
     }
     return Response(ok: true, data: DataPayload(message: "keyboardPress"))
 #else
-    return unsupportedResponse(message: "Hardware key presses require iOS or iPadOS", hint: nil)
+    return keyboardPressUnsupported
 #endif
   }
 

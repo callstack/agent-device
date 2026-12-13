@@ -58,7 +58,12 @@ test('MCP appstate schema accepts the runner-read iOS answer beside the session-
 });
 
 test('MCP keyboard press describes the delivered key and accepted modifiers', () => {
-  const result = { platform: 'ios', action: 'press', key: 'f', modifiers: ['command'] };
+  const result = {
+    platform: 'ios',
+    action: 'press',
+    key: 'f',
+    modifiers: ['command', 'shift', 'control', 'option'],
+  };
   const schema = COMMAND_OUTPUT_SCHEMAS.keyboard;
   assert.deepEqual(validateAgainstSchema(result, schema), []);
   assert.ok(validateAgainstSchema({ ...result, key: 1 }, schema).length);

@@ -386,8 +386,14 @@ extension RunnerTests {
     alertDeadline: Date?,
     routeToSpringboard: Bool
   ) throws -> Response {
-    if command.command == .keyboardPress && command.appBundleId?.trimmedNonEmpty == nil {
-      return keyboardPressAppUnavailable
+    if command.command == .keyboardPress {
+#if os(iOS)
+      // Reject malformed input before target preparation can activate an app.
+      guard command.keyboardPress?.xctestInput != nil else { return keyboardPressInvalidArgs }
+      guard command.appBundleId?.trimmedNonEmpty != nil else { return keyboardPressAppUnavailable }
+#else
+      return keyboardPressUnsupported
+#endif
     }
     let preparation = prepareActiveCommandContext(
       command: command,

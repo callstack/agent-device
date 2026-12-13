@@ -2002,7 +2002,7 @@ agent-device keyboard [status|get|dismiss|enter|return] | keyboard press <key> [
 | --- | --- |
 | `--modifiers <command,shift,control,option>` | Keyboard press: comma-separated modifiers to hold while pressing the key |
 
-Supported targets: [Keyboard dismiss, enter, and status](/docs/capabilities#interact-with-the-app).
+Supported targets: [Keyboard dismiss, enter, status, and shortcuts](/docs/capabilities#interact-with-the-app).
 
 Exact behavior: `agent-device help keyboard`.
 

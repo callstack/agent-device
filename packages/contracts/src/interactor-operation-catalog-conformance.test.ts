@@ -34,7 +34,7 @@ const EXPECTATIONS: {
   keyboardEnter: { method: 'keyboardEnter', input: {} },
   keyboardPress: {
     method: 'keyboardPress',
-    input: { key: 'f', modifiers: ['command'] },
+    input: { key: 'f', modifiers: ['command', 'shift'] },
   },
   readClipboard: { method: 'readClipboard', input: {} },
   writeClipboard: { method: 'writeClipboard', input: { text: '' } },
@@ -119,6 +119,9 @@ test('a provider binding drives its own resolved interactor', async () => {
       signal,
     });
     expect(method, definition.operation).toHaveBeenCalledOnce();
+    if (definition.operation === 'keyboardPress') {
+      expect(method).toHaveBeenCalledWith(EXPECTATIONS.keyboardPress.input);
+    }
   }
 });
 

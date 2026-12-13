@@ -32,26 +32,32 @@ export function readKeyboardPress(key: unknown, modifiers: unknown): KeyboardPre
       `keyboard press requires one printable ASCII key or a named key: ${KEYBOARD_PRESS_NAMED_KEYS.join(', ')}.`,
     );
   }
-  if (modifiers !== undefined && typeof modifiers !== 'string') {
+  return { key: literal ? rawKey : normalizedKey, modifiers: readKeyboardModifiers(modifiers) };
+}
+
+function readKeyboardModifiers(modifiers: unknown): KeyboardPressModifier[] {
+  if (modifiers === undefined) return [];
+  if (typeof modifiers !== 'string') {
     throw new AppError(
       'INVALID_ARGS',
       'keyboard press modifiers must be a comma-separated string.',
     );
   }
   const values: KeyboardPressModifier[] = [];
-  if (modifiers !== undefined) {
-    for (const value of modifiers.split(',')) {
-      const modifier = KEYBOARD_PRESS_MODIFIERS.find((name) => name === value.trim().toLowerCase());
-      if (!modifier || values.includes(modifier)) {
-        throw new AppError(
-          'INVALID_ARGS',
-          `keyboard press modifiers must be distinct: ${KEYBOARD_PRESS_MODIFIERS.join(', ')}.`,
-        );
-      }
-      values.push(modifier);
+  for (const value of modifiers.split(',')) {
+    const modifier = KEYBOARD_PRESS_MODIFIERS.find((name) => name === value.trim().toLowerCase());
+    if (!modifier) {
+      throw new AppError(
+        'INVALID_ARGS',
+        `Unknown keyboard press modifier. The supported modifiers are ${KEYBOARD_PRESS_MODIFIERS.join(', ')}.`,
+      );
     }
+    if (values.includes(modifier)) {
+      throw new AppError('INVALID_ARGS', 'keyboard press modifiers must be distinct.');
+    }
+    values.push(modifier);
   }
-  return { key: literal ? rawKey : normalizedKey, modifiers: values };
+  return values;
 }
 
 export function readOptionalInteger(

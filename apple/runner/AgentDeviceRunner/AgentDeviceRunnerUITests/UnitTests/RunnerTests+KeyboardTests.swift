@@ -3,7 +3,15 @@ import AgentDeviceSnapshotPresentation
 
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
 extension RunnerTests {
-#if os(iOS)
+#if !os(iOS)
+  @MainActor
+  func testKeyboardPressRefusesUnsupportedPlatformsBeforeRequiringAnApp() throws {
+    let command = try runnerCommandFixture(
+      #"{"command":"keyboardPress","keyboardPress":{"key":"a","modifiers":["command"]}}"#
+    )
+    XCTAssertEqual(try execute(command: command).error?.code, "UNSUPPORTED_OPERATION")
+  }
+#else
   func testKeyboardPressMapsOneKeyAndCombinesModifiers() throws {
     let shortcut = try XCTUnwrap(
       RunnerKeyboardPress(key: "z", modifiers: ["command", "shift"]).xctestInput
@@ -24,6 +32,26 @@ extension RunnerTests {
     XCTAssertNil(RunnerKeyboardPress(key: "abc", modifiers: []).xctestInput)
     XCTAssertNil(RunnerKeyboardPress(key: "f", modifiers: ["command", "command"]).xctestInput)
     XCTAssertNil(RunnerKeyboardPress(key: "f", modifiers: ["invalid"]).xctestInput)
+  }
+
+  @MainActor
+  func testKeyboardPressValidatesInputBeforeRequiringAnApp() throws {
+    let invalidKey = try runnerCommandFixture(
+      #"{"command":"keyboardPress","keyboardPress":{"key":"abc","modifiers":[]}}"#
+    )
+    let invalidModifiers = try runnerCommandFixture(
+      #"{"command":"keyboardPress","keyboardPress":{"key":"f","modifiers":["unknown"]}}"#
+    )
+    let invalidWithTarget = try runnerCommandFixture(
+      #"{"command":"keyboardPress","appBundleId":"com.example.missing","keyboardPress":{"key":"abc","modifiers":[]}}"#
+    )
+    let valid = try runnerCommandFixture(
+      #"{"command":"keyboardPress","keyboardPress":{"key":"f","modifiers":["command"]}}"#
+    )
+    XCTAssertEqual(try execute(command: invalidKey).error?.code, RunnerWireErrorCode.invalidArgs)
+    XCTAssertEqual(try execute(command: invalidModifiers).error?.code, RunnerWireErrorCode.invalidArgs)
+    XCTAssertEqual(try execute(command: invalidWithTarget).error?.code, RunnerWireErrorCode.invalidArgs)
+    XCTAssertEqual(try execute(command: valid).error?.code, RunnerWireErrorCode.keyboardPressAppUnavailable)
   }
 
   /// Keyboard reads stay application-wide on a lit-panel request, so a failed lit-window walk
@@ -320,6 +348,22 @@ extension RunnerTests {
   static let keyboardBusyBackstop: TimeInterval = 20
 
   @MainActor
+  func testKeyboardPressSendsShortcutWhileTheAppIsBusy() throws {
+    try withBusyKeyboardField {
+      let bundleId = try XCTUnwrap(mainOwned.bundleId)
+      let command = try runnerCommandFixture(
+        #"{"command":"keyboardPress","appBundleId":"\#(bundleId)","keyboardPress":{"key":"a","modifiers":["shift"]}}"#
+      )
+      let start = ProcessInfo.processInfo.systemUptime
+      let response = try execute(command: command)
+      XCTAssertTrue(response.ok, String(describing: response.error))
+      XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, Self.keyboardBusyBackstop / 2)
+      let field = app.textFields["agent-device-keyboard-busy-input"]
+      XCTAssertEqual(field.value as? String, "A")
+    }
+  }
+
+  @MainActor
   func testKeyboardEnterPressesReturnWhileTheAppIsBusy() throws {
     try withBusyKeyboardField {
       let command = try runnerCommandFixture(#"{"command":"keyboardReturn","commandId":"return-busy"}"#)
@@ -421,7 +465,7 @@ extension RunnerTests {
     let field = app.textFields["agent-device-keyboard-busy-input"]
     XCTAssertTrue(field.waitForFixtureExistence(timeout: appExistenceTimeout))
     mainOwned.app = app
-    mainOwned.bundleId = "com.callstack.agentdevice.runner"
+    mainOwned.bundleId = try XCTUnwrap(app.value(forKey: "bundleID") as? String)
     mainOwned.processIdentifier = try XCTUnwrap(Self.processIdentifier(of: app))
     // Focus starts the busy animation, so this tap must not wait for the app to idle either.
     withBoundedInteractionIdleTimeoutIfSupported(app, waits: .bothSkipped) { field.tap() }

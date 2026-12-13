@@ -188,7 +188,11 @@ describe('system command interface', () => {
   test('keyboard press rejects missing keys and invalid modifier combinations', () => {
     expectInvalidArgs(() => keyboardCliReader(['press'], flags()), 'requires one printable ASCII');
     expectInvalidArgs(
-      () => keyboardCliReader(['press', 'f'], { ...flags(), modifiers: 'command,command' }),
+      () => keyboardCliReader(['press', 'f'], { ...flags(), modifiers: 'command,alt' }),
+      'supported modifiers are command, shift, control, option',
+    );
+    expectInvalidArgs(
+      () => keyboardCliReader(['press', 'f'], { ...flags(), modifiers: 'command,Command' }),
       'modifiers must be distinct',
     );
     expectInvalidArgs(
