@@ -67,7 +67,8 @@ export function outputFileIdentity(stat: Stats): string {
   return stat.isDirectory() ? inode : `${inode}:${stat.size}:${stat.mtimeMs}`;
 }
 
-/** Darwin's sockaddr_un.sun_path holds 104 bytes including the trailing NUL. */
+/** sockaddr_un.sun_path includes the trailing NUL. Linux has 108 bytes, Darwin has 104. */
 export function unixSocketPathFits(file: string): boolean {
-  return Buffer.byteLength(file) < 104;
+  const capacity = process.platform === 'linux' ? 108 : 104;
+  return Buffer.byteLength(file) < capacity;
 }
