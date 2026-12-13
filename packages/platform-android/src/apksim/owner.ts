@@ -9,11 +9,16 @@ import {
   removeEmptyHostDirectory,
   unlinkHostFile,
 } from '@agent-device/host-kit/host-file';
-import { readCurrentOwnerIdentity, type OwnerIdentity } from '@agent-device/host-kit/process';
+import {
+  hostPlatform,
+  readCurrentOwnerIdentity,
+  type OwnerIdentity,
+} from '@agent-device/host-kit/process';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   apksimDirectoryExists,
+  assertApksimHome,
   endpointControl,
   controlUnavailable,
   unavailableControl,
@@ -75,11 +80,11 @@ export async function cleanupApksimForOwner(
   owner: OwnerIdentity,
 ): Promise<void> {
   const home = hostHomeDirectoryFromEnv(host.env);
-  if (!home || !owner.startTime) return;
+  if (!home || !owner.startTime || hostPlatform() === 'win32') return;
+  assertApksimHome(home);
   const storage = path.join(home, '.apksim');
   const dir = ownerDir(storage, owner);
-  if (!lstatIfPresent(storage)) return;
-  if (![home, storage, dir].every(apksimDirectoryExists)) return;
+  if (!apksimDirectoryExists(storage) || !apksimDirectoryExists(dir)) return;
   const entries = await readHostDirectory(dir, { withFileTypes: true });
   const results = await Promise.allSettled(
     entries

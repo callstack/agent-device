@@ -312,10 +312,10 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
             error = enrichProviderCatalogError(error, providerRuntimeIds, pluginInventory);
           }
           if (
-            error.details?.field === 'serial' &&
-            (error.details.reason === REMOTE_HOST_INPUT_REASONS.denied.reason ||
-              (error.details.reason === DEVICE_INVENTORY_REFUSAL_REASONS.apksimAdbEndpoint.reason &&
-                !allowsHostDevice(req)))
+            (error.details?.field === 'serial' &&
+              error.details.reason === REMOTE_HOST_INPUT_REASONS.denied.reason) ||
+            (error.details?.reason === DEVICE_INVENTORY_REFUSAL_REASONS.apksimAdbEndpoint.reason &&
+              !allowsHostDevice(req))
           ) {
             const dispatched = readDispatchDisclosure(error.details);
             const refusal = hostDeviceRefusal();

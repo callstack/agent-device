@@ -118,7 +118,12 @@ test('the APKSim ADB endpoint cannot claim a second identity', async () => {
   );
   await assert.rejects(inventory.discover({ serial: 'emulator-5584' }, scope), {
     code: 'UNSUPPORTED_OPERATION',
-    details: { reason: 'android_apksim_adb_endpoint', field: 'serial', retriable: false },
+    details: {
+      reason: 'android_apksim_adb_endpoint',
+      field: 'serial',
+      retriable: false,
+      dispatched: 'no',
+    },
   });
   assert.deepEqual(await inventory.discover({ androidAvdSelection: 'running-only' }, scope), []);
 });
@@ -126,7 +131,7 @@ test('the APKSim ADB endpoint cannot claim a second identity', async () => {
 test.skipIf(process.platform === 'win32')(
   'apksim discovery requires an explicit allowed instance and no adb tools',
   async ({ onTestFinished }) => {
-    const home = await mkdtempForTest('ad-');
+    const home = hostFiles.realHostPathSync(await mkdtempForTest('ad-'));
     const mock = vi.spyOn(hostFiles, 'hostHomeDirectory').mockReturnValue(home);
     onTestFinished(async () => {
       mock.mockRestore();

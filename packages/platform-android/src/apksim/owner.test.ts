@@ -9,9 +9,10 @@ import { cleanupApksimForOwner, registerApksimOwner } from './owner.ts';
 test.skipIf(process.platform === 'win32')(
   'cleanup requires the same daemon lifetime and the registered socket',
   async () => {
-    const home = await mkdtempForTest('ad-');
+    const base = await fs.realpath(await mkdtempForTest('a'));
+    const home = path.join(base, 'p', 'h');
     const host = { env: { HOME: home }, cwd: home };
-    const root = path.join(home, '.apksim', 'run', 'demo');
+    const root = path.join(home, '.apksim', 'run', 'd');
     const socketPath = path.join(root, 'control.sock');
     const owner = { pid: 42, startTime: 'start' };
     const requests: string[] = [];
@@ -26,9 +27,19 @@ test.skipIf(process.platform === 'win32')(
       server.listen(socketPath);
       await once(server, 'listening');
       const registration = registerApksimOwner(root, owner);
+      const ancestor = path.join(base, 'c');
+      const alias = path.join(base, 'a');
+      await fs.symlink(path.dirname(home), ancestor);
+      await fs.symlink(home, alias);
+      for (const unsafe of [path.join(ancestor, 'h'), alias + '/', 'relative']) {
+        await expect(
+          cleanupApksimForOwner({ ...host, env: { HOME: unsafe } }, owner),
+        ).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+      }
+      expect(requests).toEqual([]);
       const storage = path.join(home, '.apksim');
       const marker = (await fs.readdir(storage)).find((name) => name.startsWith('.ad-'))!;
-      for (const component of [home, storage, path.join(storage, marker)]) {
+      for (const component of [path.dirname(home), home, storage, path.join(storage, marker)]) {
         const mode = (await fs.stat(component)).mode & 0o777;
         await fs.chmod(component, mode | 0o020);
         await expect(cleanupApksimForOwner(host, owner)).rejects.toMatchObject({
@@ -66,7 +77,7 @@ test.skipIf(process.platform === 'win32')(
       expect(await fs.readdir(root)).toEqual(['control.sock']);
     } finally {
       server.close();
-      await fs.rm(home, { recursive: true, force: true });
+      await fs.rm(base, { recursive: true, force: true });
     }
   },
 );

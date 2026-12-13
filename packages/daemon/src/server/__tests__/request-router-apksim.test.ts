@@ -88,7 +88,7 @@ test.each([
   expect(store.toArray()).toHaveLength(existing ? 1 : 0);
 });
 
-test.each(['devices', 'snapshot', 'open', 'batch'] as const)(
+test.each(['devices', 'snapshot', 'open', 'batch', 'replay'] as const)(
   'public-network %s hides APKSim ADB endpoint diagnostics paths',
   async (command) => {
     const serial = '127.0.0.1:5585';
@@ -110,11 +110,17 @@ test.each(['devices', 'snapshot', 'open', 'batch'] as const)(
       deviceInventoryGateways: createTestDeviceInventoryGateways({ local }),
       trackDownloadableArtifact: () => 'artifact-id',
     });
+    const positionals = command === 'open' ? ['dev.example'] : [];
+    if (command === 'replay') {
+      const script = path.join(mkdtempForTestSync('apksim-script-'), 'open.ad');
+      fs.writeFileSync(script, 'open "dev.example"\n');
+      positionals.push(script);
+    }
     const response = await handler({
       token: 'test-token',
       session,
       command,
-      positionals: command === 'open' ? ['dev.example'] : [],
+      positionals,
       flags:
         command === 'batch'
           ? {
@@ -141,6 +147,10 @@ test.each(['devices', 'snapshot', 'open', 'batch'] as const)(
     if (!response.ok) {
       expect(response.error.logPath).toBeUndefined();
       expect(response.error.cause).toBeUndefined();
+    }
+    if (command === 'replay') {
+      expect(response).toMatchObject({ error: { details: { dispatched: 'no' } } });
+      expect(JSON.stringify(response)).not.toContain(positionals[0]);
     }
     expect(command === 'devices' ? local : resolve).toHaveBeenCalled();
     expect(bind).not.toHaveBeenCalled();

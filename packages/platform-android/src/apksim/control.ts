@@ -2,6 +2,7 @@ import { isApksimSerial } from '@agent-device/kernel/device';
 import net from 'node:net';
 import path from 'node:path';
 import {
+  isOwnerControlledDirectoryPath,
   isOwnerControlledDirectory,
   lstatIfPresent,
   unixSocketPathFits,
@@ -37,9 +38,14 @@ export function apksimDirectoryExists(directory: string): boolean {
   return true;
 }
 
+export function assertApksimHome(home: string): void {
+  if (!isOwnerControlledDirectoryPath(home))
+    throw new AppError('COMMAND_FAILED', 'Untrusted APKSim home.');
+}
+
 export function instanceRoot(name: string): string {
   const home = hostHomeDirectory();
-  if (!apksimDirectoryExists(home)) throw new AppError('COMMAND_FAILED', 'Missing APKSim home.');
+  assertApksimHome(home);
   let current = home;
   for (const segment of ['.apksim', 'run', name]) {
     current = path.join(current, segment);

@@ -1,4 +1,5 @@
 import fs, { type Stats } from 'node:fs';
+import { untrustedAncestryExposure } from './internal/script-destination.ts';
 
 export {
   isAtomicPublishTemporaryPath,
@@ -76,4 +77,23 @@ export function unixSocketPathFits(file: string): boolean {
 /** The entry must be a directory owned by this user and writable only by that user. */
 export function isOwnerControlledDirectory(stat: Stats): boolean {
   return stat.isDirectory() && stat.uid === process.getuid?.() && (stat.mode & 0o022) === 0;
+}
+
+/** Walk the spelled POSIX path without following links. The final directory must belong to this user. */
+export function isOwnerControlledDirectoryPath(directory: string): boolean {
+  const uid = process.getuid?.();
+  if (uid === undefined || !directory.startsWith('/')) return false;
+  const trust = { uid, closedToOwnGroup: true };
+  let current = '/';
+  let stat = fs.lstatSync(current);
+  for (const component of directory.split('/')) {
+    if (!component || component === '.') continue;
+    if (component === '..' || untrustedAncestryExposure(stat, trust)) return false;
+    current += component;
+    const child = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (!child?.isDirectory()) return false;
+    stat = child;
+    current += '/';
+  }
+  return isOwnerControlledDirectory(stat);
 }

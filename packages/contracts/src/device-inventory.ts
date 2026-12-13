@@ -27,6 +27,7 @@ export function apksimAdbEndpointError(): AppError {
     'Use --serial apksim:<instance> instead of the APKSim ADB endpoint.',
     {
       reason: DEVICE_INVENTORY_REFUSAL_REASONS.apksimAdbEndpoint.reason,
+      dispatched: 'no',
       field: 'serial',
       retriable: false,
     },
