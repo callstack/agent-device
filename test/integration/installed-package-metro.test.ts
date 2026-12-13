@@ -141,6 +141,20 @@ import type { AgentDevicePlugin, AttachmentInput, AttachmentJson, HostedAttachme
 import maestro from '@agent-device/maestro/agent-device';
 import replay from '@agent-device/replay/agent-device';
 const plugins: AgentDevicePlugin[] = [maestro(), replay()];
+const runtime: PluginRuntimeSetup['runtime'] = {
+  provider: 'example',
+  async shutdown() {},
+  leaseLifecycle: {},
+  ownsDevice: () => false,
+  getInteractor(_device, context) {
+    context?.signal satisfies AbortSignal | undefined;
+    return undefined;
+  },
+  deviceInventoryProvider: async () => [],
+};
+// @ts-expect-error An active interactor must implement the shared app actions.
+(() => ({})) satisfies typeof runtime.getInteractor;
+runtime satisfies Required<Pick<typeof runtime, 'leaseLifecycle' | 'ownsDevice' | 'getInteractor' | 'deviceInventoryProvider'>>;
 void [plugins, createAgentDeviceClient, ensureDaemon, stopDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError, defaultHintForCode, parseSelectorChain, listSelectorChainMatches];
 type PublicTypes = [AgentDeviceClient, AttachmentInput, AttachmentJson, HostedAttachmentSupport, CaptureScreenshotResult, CaptureSnapshotResult, DaemonStopReport, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, StopDaemonOptions, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand];
 export type { PublicTypes };

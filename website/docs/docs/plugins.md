@@ -155,6 +155,8 @@ The host resolves the `./agent-device` export with import conditions. It falls b
 
 `setup(host)` receives a `ProviderPluginHost` with `env`, `options`, `clientVersion`, `runHostCommand`, `diagnostics`, and `createError` for host-recognized errors. Build and return `{ runtime, platformModule, dispose? }` using the [provider runtime](https://github.com/callstack/agent-device/blob/main/packages/contracts/src/provider-device-runtime.ts) and [platform module](https://github.com/callstack/agent-device/blob/main/packages/contracts/src/platform-runtime-operations.ts) contracts. The runtime's `provider` and the module owner's `provider` must equal the plugin's `provider`. The module owner must declare `kind: 'provider-runtime'` and a nonempty `instance`.
 
+Check your setup result against `PluginRuntimeSetup` from `agent-device/plugins`. Alongside `provider` and `shutdown`, the runtime must supply `leaseLifecycle`, `ownsDevice`, `getInteractor`, and `deviceInventoryProvider`. Return `undefined` when the device has no active interactor. Otherwise supply the shared app actions, including `tap`, `fill` and `scroll`. If your interactor supports cancellation, read the signal from the optional second argument to `getInteractor(device, context)` as `context?.signal`.
+
 Provider runtimes must return a typed result from `leaseLifecycle.release`. Return `{ release: 'confirmed' }` when the rental is gone, or `{ release: 'unknown' }` when the provider cannot confirm it. Include optional artifact metadata in `provider`. Plugins built against the previous release hook must update their return value before upgrading the daemon.
 
 
