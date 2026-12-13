@@ -52,28 +52,11 @@ export async function openDaemonServers(
     socketPort = await listenNetServer(server);
     if (stateDir && httpOptions.hostAdminEnabled && process.platform !== 'win32') {
       const file = daemonLocalSocketPath(stateDir, process.pid, socketPort);
-      if (!unixSocketPathFits(file)) unavailable = 'path-too-long';
+      const listener = await openLocalSocket(file, httpOptions.handleRequest);
+      if (typeof listener === 'string') unavailable = listener;
       else {
-        const unix = createSocketServer((req) =>
-          localSocket
-            ? withLocalSocket(() => httpOptions.handleRequest(req))
-            : httpOptions.handleRequest(req),
-        );
-        try {
-          unix.listen(file);
-          await once(unix, 'listening');
-          await chmodHostFile(file, 0o600);
-          servers.push(unix);
-          localSocket = true;
-        } catch (error) {
-          if (unix.listening) await closeDaemonServers([unix]);
-          unavailable = 'bind-failed';
-          emitDiagnostic({
-            level: 'warn',
-            phase: 'daemon_local_socket_unavailable',
-            data: { error: String(error) },
-          });
-        }
+        servers.push(listener);
+        localSocket = true;
       }
     }
   }
@@ -83,6 +66,32 @@ export async function openDaemonServers(
     httpPort = await listenHttpServer(server);
   }
   return { servers, socketPort, httpPort, ...(localSocket && { localSocket }) };
+}
+
+async function openLocalSocket(
+  file: string,
+  handleRequest: Parameters<typeof createSocketServer>[0],
+): Promise<DaemonServer | LocalSocketFailure> {
+  if (!unixSocketPathFits(file)) return 'path-too-long';
+  let ready = false;
+  const unix = createSocketServer((req) =>
+    ready ? withLocalSocket(() => handleRequest(req)) : handleRequest(req),
+  );
+  try {
+    unix.listen(file);
+    await once(unix, 'listening');
+    await chmodHostFile(file, 0o600);
+    ready = true;
+    return unix;
+  } catch (error) {
+    if (unix.listening) await closeDaemonServers([unix]);
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'daemon_local_socket_unavailable',
+      data: { error: String(error) },
+    });
+    return 'bind-failed';
+  }
 }
 
 export async function reconcileDeviceClaimsForDaemonStartup(
