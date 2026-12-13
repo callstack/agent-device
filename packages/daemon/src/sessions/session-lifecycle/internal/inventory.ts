@@ -1,5 +1,4 @@
 import { allowsHostDevice } from '../../../core/host-local-device.ts';
-import { isAndroidAppSimulator } from '@agent-device/kernel/device';
 import { resolveCommandAndroidAvdSelection } from '../../../core/daemon-command-registry.ts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { resolveSessionRunnerLogPath } from '@agent-device/daemon-contracts/session-artifact-paths';
@@ -25,6 +24,7 @@ import {
 import {
   isApplePlatform,
   isIosFamily,
+  isAndroidAppSimulator,
   isMacOs,
   matchesPlatformSelector,
   publicPlatformString,
