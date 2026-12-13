@@ -11,6 +11,8 @@ export type ExtractArchiveOptions = {
   budget?: ArchiveBudget;
   depth?: number;
   signal?: AbortSignal;
+  /** Select ZIP entries after full manifest validation, before opening output files. */
+  selectZipEntry?: (entry: Readonly<ArchiveManifestEntry>) => boolean;
   validateManifest?: (manifest: readonly ArchiveManifestEntry[]) => void | Promise<void>;
 };
 
