@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { once } from 'node:events';
-import { withLocalSocket } from '../../core/host-local-device.ts';
+import { withLocalSocket } from '../../core/daemon-policy.ts';
 import { withDaemonDiagnosticsScope } from '@agent-device/daemon-contracts/daemon-diagnostics-scope';
 import {
   reconcileOrphanedDeviceClaims,

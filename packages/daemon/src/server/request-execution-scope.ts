@@ -1,4 +1,3 @@
-import { assertHostRequest, assertHostDevice } from '../core/host-local-device.ts';
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
 import { thrownBeforeDispatch } from '../execution/request-dispatch-disclosure.ts';
 import * as remoteInput from './remote-host-input-policy.ts';
@@ -117,7 +116,11 @@ import type {
 } from '../core/request-runtime-binding.ts';
 import type { createDeviceClaimAdmission } from '../resources/device/device-claim-admission.ts';
 import type { DaemonPlatformServices } from '../core/platform-services.ts';
-import { assertDaemonPolicyAdmitsRequest } from '../core/daemon-policy.ts';
+import {
+  assertHostRequest,
+  assertHostDevice,
+  assertDaemonPolicyAdmitsRequest,
+} from '../core/daemon-policy.ts';
 import type { DaemonPolicy } from '@agent-device/daemon-contracts/daemon-policy-file';
 import { deviceClaimConflictError } from '../resources/device/device-claim-conflict.ts';
 import { createRequestDeviceAccess } from './request-device-access.ts';

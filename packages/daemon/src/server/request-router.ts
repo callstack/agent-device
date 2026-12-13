@@ -1,4 +1,3 @@
-import { assertHostSelector, allowsHostDevice } from '../core/host-local-device.ts';
 import { isAndroidAppSimulator } from '@agent-device/kernel/device';
 import type { LeaseSessionEnd } from './lease-session-end.ts';
 import type { LeaseEndReason } from '../sessions/lease-lifecycle.ts';
@@ -129,6 +128,8 @@ import type { PlatformResourceCleanup } from '../core/platform-resource-cleanup.
 import type { DaemonPlatformServices } from '../core/platform-services.ts';
 import type { DaemonProviderCredentials } from '@agent-device/daemon-contracts/provider-credentials';
 import {
+  assertHostSelector,
+  allowsHostDevice,
   restrictDeviceInventoryToDaemonPolicy,
   isDaemonPolicyCapabilityDenied,
 } from '../core/daemon-policy.ts';

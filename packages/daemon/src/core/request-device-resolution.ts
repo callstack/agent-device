@@ -1,4 +1,4 @@
-import { assertHostSelector, assertHostDevice } from './host-local-device.ts';
+import { assertHostSelector, assertHostDevice } from './daemon-policy.ts';
 import {
   resolveTargetDevice,
   resolveTargetDeviceSelection,

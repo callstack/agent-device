@@ -1,4 +1,4 @@
-import { assertHostRequest, assertHostDevice } from '../../core/host-local-device.ts';
+import { assertHostRequest, assertHostDevice } from '../../core/daemon-policy.ts';
 import { providerRuntimeAdmissionError } from '../provider-runtime-admission.ts';
 import { recordProviderSession, releaseLease } from '../../resources/lease-release.ts';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';

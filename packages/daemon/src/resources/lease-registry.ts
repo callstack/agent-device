@@ -1,4 +1,4 @@
-import { assertLeaseDeviceKey } from '../core/host-local-device.ts';
+import { assertLeaseDeviceKey } from '../core/daemon-policy.ts';
 import type { DeviceLease, ProviderLeaseRelease } from '@agent-device/contracts/device';
 import {
   LEASE_REASONS,

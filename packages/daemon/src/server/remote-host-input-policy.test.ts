@@ -1,4 +1,4 @@
-import { assertHostRequest, withLocalSocket } from '../core/host-local-device.ts';
+import { assertHostRequest, withLocalSocket } from '../core/daemon-policy.ts';
 import { expect, test } from 'vitest';
 import { withRemoteDeviceAdmission } from './remote-host-input-policy.ts';
 
