@@ -47,7 +47,54 @@ test('mark redacts a multiline marker with a line-anchored pattern', () => {
     AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`^token=\w+`,
   });
 
-  expect(fs.readFileSync(outPath, 'utf8')).not.toContain('abc123');
+  expect(fs.readFileSync(outPath, 'utf8')).toMatch(/\] note\n\[REDACTED\]\n$/);
+});
+
+test('mark applies line-anchored patterns to the first line of the marker text', () => {
+  const root = mkdtempForTestSync('agent-device-app-log-mark-redact-first-line-');
+  const outPath = path.join(root, 'session', 'app.log');
+
+  appendAppLogMarker(outPath, 'token=abc123', {
+    AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`^token=\w+`,
+  });
+
+  expect(fs.readFileSync(outPath, 'utf8')).toMatch(
+    /^\[agent-device\]\[mark\]\[[^\]]+\] \[REDACTED\]\n$/,
+  );
+});
+
+test('mark keeps its header and record terminator out of reach of the patterns', () => {
+  const root = mkdtempForTestSync('agent-device-app-log-mark-redact-framing-');
+  const outPath = path.join(root, 'session', 'app.log');
+
+  appendAppLogMarker(outPath, 'agent-device done', {
+    AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`agent-device,done\n`,
+  });
+
+  expect(fs.readFileSync(outPath, 'utf8')).toMatch(
+    /^\[agent-device\]\[mark\]\[[^\]]+\] \[REDACTED\] \[REDACTED\]\n$/,
+  );
+});
+
+test('mark with an invalid redaction pattern leaves the app-log files untouched', () => {
+  const root = mkdtempForTestSync('agent-device-app-log-mark-redact-invalid-');
+  const outPath = path.join(root, 'session', 'app.log');
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, 'current');
+  fs.writeFileSync(`${outPath}.1`, 'rotated');
+
+  assertThrowsAppError(
+    () =>
+      appendAppLogMarker(outPath, 'checkpoint', {
+        AGENT_DEVICE_APP_LOG_MAX_BYTES: '1',
+        AGENT_DEVICE_APP_LOG_MAX_FILES: '1',
+        AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(',
+      }),
+    { code: 'INVALID_ARGS' },
+  );
+
+  expect(fs.readFileSync(outPath, 'utf8')).toBe('current');
+  expect(fs.readFileSync(`${outPath}.1`, 'utf8')).toBe('rotated');
 });
 
 test.each(['metadata', 'mark', 'clear'] as const)(
