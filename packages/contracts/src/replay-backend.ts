@@ -25,16 +25,6 @@ import type {
 } from './snapshot-diagnostics.ts';
 
 /**
- * The replay backend plugin contract (#3377): what a non-native replay engine implements
- * (`ReplayBackendPlugin`) and the host services the daemon lends it (`ReplayBackendHost`).
- *
- * The replay port owns the registry and builds the host; an engine package owns its plugin and
- * reaches process state, session policy, and daemon dispatch only through `host` and the command
- * it is handed. Everything here is type-only, so an engine can depend on this module without
- * evaluating any host code.
- */
-
-/**
  * The slice of the daemon's live session record replay reads. The daemon passes its full
  * `SessionState`; replay never names the record itself, so the port depends on these fields and
  * nothing else the daemon keeps on a session.
@@ -149,7 +139,7 @@ export type ReplaySourceInspection = Readonly<{
   appTarget: string | undefined;
 }>;
 
-/** Reads one flow file, or reports that it is unavailable (#1802 readers). */
+/** Read a flow file or report that it is unavailable. */
 export type ReplayOptionalSourceReader = (resolvedPath: string) => string | undefined;
 
 export type ReplayBackendExportWarning = Readonly<{
@@ -170,7 +160,7 @@ export type ReplayBackendExportResult = Readonly<{
  */
 export type ReplayBackend<TId extends string = string> = Readonly<{
   id: TId;
-  /** Expands the entry flow's include closure into a path-to-text map (best effort, #1802). */
+  /** Collect the entry flow and its included files as a path-to-text map, best effort. */
   collectSourceFiles(params: {
     entryPath: string;
     entrySource: string;
@@ -260,10 +250,8 @@ export type ReplayBackendHost = Readonly<{
   readScriptSourceFile(bundle: ReplayScriptSourceBundle, resolvedPath: string): string;
   scriptSourceRequiredMessage: string;
   /**
-   * Selects the device a run binds when no session or explicit platform already names one. It
-   * applies the Maestro device-binding rule (the flow's app target steers selection on iOS only),
-   * the same rule `packages/daemon/src/server/replay-device-selection.ts` applies when it
-   * pre-binds a device for the request.
+   * Select a device when neither a session nor an explicit platform specifies one. Only on iOS
+   * does the Maestro app target guide selection.
    */
   resolveTargetDevice(
     flags: CommandFlags,

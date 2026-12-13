@@ -40,7 +40,7 @@ export type ResolvedTarget =
       ref: string;
     };
 
-/** The decisive criterion separating a resolveSelectorChain winner from its strongest runner-up (ADR 0012). */
+/** Criterion that separated the winning selector match from the closest alternative. */
 export type DisambiguationTiebreak =
   | 'visible'
   | 'deepest'
@@ -60,14 +60,10 @@ export type ResolutionDiagnosticEntry = {
 };
 
 /**
- * ADR 0012 decision 2: pre-action disclosure of how the acting path resolved
- * its target, including each endpoint of a target-authored drag. Never ref-issuing.
- * `direct-ios`/`not-observed` = the XCTest fast path has no daemon tree to
- * report from; `ref`/`label-fallback` = a stale `@ref` recovered via
- * first-match label lookup, never exact ref provenance. On the native-ref
- * path the daemon preflight finds that label match, but the backend still
- * dispatches the original ref; `alternatives` holds
- * at most 5 losing candidates, winner excluded.
+ * How an action resolved its target, including each drag endpoint. Diagnostic refs cannot be
+ * pinned. `direct-ios` with `not-observed` means XCTest used no daemon tree. `ref` with
+ * `label-fallback` means preflight recovered a stale ref by the first label match. Native dispatch
+ * still uses the original ref. `alternatives` lists up to five other candidates.
  */
 export type ResolutionDisclosure =
   | { source: 'runtime'; phase: 'pre-action'; kind: 'unique' }
@@ -215,14 +211,9 @@ export type ResolvedInteractionTarget =
     };
 
 /**
- * A post-action capture that describes a DIFFERENT surface than the pre-action baseline (#2438): an
- * in-place iOS system surface (a web sign-in or Apple Pay sheet, hosted out of the app's process)
- * was presented over the app, or left it. `from`/`to` name the two surfaces — a host bundle id, or
- * `APP_SURFACE` (`@agent-device/contracts/ios-system-surface`) for ordinary app content.
- *
- * Its presence IS the refusal of a same-surface claim: the two captures are not one presentation,
- * so `--verify` reports `changedFromBefore` from this transition instead of from a digest
- * comparison across it, and `--settle` attaches no settled diff (and therefore no refs) across it.
+ * A system sheet appeared over the iOS app or disappeared. `from` and `to` name the host bundle or
+ * `APP_SURFACE` for the app. Verification reports a surface change without comparing digests.
+ * Settling omits the diff and its refs.
  */
 export type PostActionSurfaceChange = {
   from: string;
@@ -232,23 +223,10 @@ export type PostActionSurfaceChange = {
 };
 
 /**
- * Opt-in (`--verify`) cheap post-condition evidence for mutating interaction
- * commands (#1047). `digest`/`nodeCount`/`interactiveNodeCount` describe a single
- * capture taken right after the action in the pre-action capture's view (interactive-only
- * by default, #4486); `changedFromBefore` compares that digest against the pre-action
- * capture the resolution path already held, so no extra device round trip is spent beyond
- * the one verify capture.
- * `changedFromBefore: false` is evidence, not failure — the command still
- * succeeded.
- *
- * The field is ABSENT when no pre-action baseline was captured, so "no comparison
- * was made" stays distinguishable from "nothing changed": a missing baseline must
- * not read as an unchanged screen, because a coordinate tap that landed on
- * nothing would otherwise report the same verdict as one that changed nothing.
- *
- * When `surfaceChange` is present the two captures describe different surfaces, so the digest
- * comparison is not made at all: `changedFromBefore` then reports that transition, which replaced
- * the whole observed surface.
+ * `--verify` captures once after a mutation using the same view as before, interactive by default.
+ * `changedFromBefore` compares digests on the same surface or reports a surface transition. An
+ * omitted value means there was no baseline. A value of `false` means the digest stayed the same
+ * and the command succeeded.
  */
 export type InteractionEvidence = {
   foregroundApp?: string;
@@ -322,11 +300,8 @@ export type SettleObservation = {
   quietMs: number;
   timeoutMs: number;
   /**
-   * The session's snapshot generation after the settled tree became the stored
-   * snapshot (#1076 versioned refs). Attached by the daemon response layer
-   * when `diff` is present: added lines carry refs minted from that tree, so
-   * the response is ref-issuing — the MCP layer merges per-ref pins from it
-   * exactly like snapshot/find responses.
+   * Generation of the stored settled snapshot. Use it to pin refs on added lines when `diff` is
+   * present.
    */
   refsGeneration?: number;
   /**
@@ -336,10 +311,8 @@ export type SettleObservation = {
    */
   refs?: Array<{ ref: string }>;
   /**
-   * Present when the settled capture describes a different surface than the pre-action baseline
-   * (#2438). The settled tree then replaced the whole surface rather than changing within one, so
-   * `diff` is omitted: its lines (and their refs) would present a surface replacement as an
-   * in-surface change. `hint` says what to do instead.
+   * The action replaced the observed surface. Use `hint` for the next step. There is no comparable
+   * `diff` or new set of diff refs.
    */
   surfaceChange?: PostActionSurfaceChange;
   /**
@@ -353,22 +326,10 @@ export type SettleObservation = {
     truncated?: boolean;
   };
   /**
-   * Unchanged interactive refs tail: benchmarks (July 2026) showed 27% of
-   * `--settle` actions were followed by a fallback `snapshot -i` because a
-   * change-only diff omits refs for elements that did not change — after a
-   * modal dismiss the diff shows only removals, and the next button to press
-   * (already on screen, untouched) is absent from the response. `tail` lists
-   * the settled tree's remaining uncovered interactive elements (excluding
-   * structural application/window chrome and the keyboard window's chrome)
-   * so the response stays actionable without that extra round trip. Attached
-   * ONLY when `diff` carries zero added-line refs naming a NEW target (the
-   * modal-dismiss/toast-only/fill signature) — a diff whose added refs hand
-   * the next target already pays its way, so the tail would be pure byte
-   * cost. Keyboard-chrome refs and self-echo refs (added lines whose node
-   * contains the action point: the acted-on element re-describing itself,
-   * e.g. a filled field re-labeled with its new value) do not count as new
-   * targets. Refs already present on `diff`'s added lines are excluded.
-   * Capped; `tailTruncated` marks when candidates exceeded the cap.
+   * Uncovered interactive targets that remained on screen. Included only when the diff offers no
+   * new target, such as after a modal closes. Keyboard chrome and a node at the action point
+   * describing itself again do not count as new targets. The list excludes app, window and
+   * keyboard chrome and refs already on added lines. Check `tailTruncated` for omitted entries.
    */
   tail?: SettleTailEntry[];
   tailTruncated?: true;
@@ -376,10 +337,8 @@ export type SettleObservation = {
 };
 
 /**
- * Public daemon response data shared by press/click/fill/longpress.
- * `buildInteractionResponseData` emits this shape (ADR 0011 Layer 2):
- * `targetKind` discriminates the resolved target, identity fields are FLAT
- * (`ref`, `selector`, `x`, `y`), and per-command extras ride alongside.
+ * Press, click, fill, and long press identify the target with `targetKind` and the corresponding
+ * `ref`, `selector`, `x`, or `y` fields.
  */
 type TouchResponseDataBase = {
   message?: string;
@@ -543,12 +502,9 @@ export type HoverCommandResult = ResolvedInteractionTarget & {
 };
 
 /**
- * Daemon response data for the `find` command. Read-only actions (`exists`,
- * `wait`, `get_text`, `get_attrs`) may issue a pinnable ref with
- * `refsGeneration`; mutating actions (`click`, `fill`, `focus`, `type`) carry
- * `ref` as diagnostic pre-action identity and intentionally omit `refsGeneration`
- * (ADR 0014). The shape is intentionally a flat, optional-field record because
- * the action positional changes which fields are present.
+ * The `find` action determines which fields appear. Read-only actions can issue refs pinned to
+ * `refsGeneration`. For `click`, `fill`, `focus`, and `type`, the pre-action `ref` is diagnostic
+ * only. It has no generation and cannot be used as an `@ref` target.
  */
 export type FindCommandResponseData = {
   ref?: string;
@@ -557,8 +513,10 @@ export type FindCommandResponseData = {
   waitedMs?: number;
   text?: string;
   node?: SnapshotNode;
-  /** Every match of the read-only `list` action (#1625), each ref pinnable at `refsGeneration`. A
-   * match on content the capture's producer issued no ref for carries none: readable, not pinnable. */
+  /**
+   * All `list` matches. Pin each supplied ref with `refsGeneration`. A match without a ref remains
+   * readable.
+   */
   matches?: Array<{ ref?: string; node: SnapshotNode }>;
   locator?: string;
   query?: string;
