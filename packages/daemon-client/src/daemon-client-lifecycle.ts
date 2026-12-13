@@ -24,13 +24,17 @@ import {
 } from '@agent-device/daemon-contracts/daemon-resolution';
 import { createHash } from 'node:crypto';
 import { INTERNAL_COMMANDS, PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
+import { REQUEST_TIMEOUT_BUDGET_MARGIN_MS } from '@agent-device/command-registry/timeout-policy';
 import {
   buildDaemonHttpUrl,
   DAEMON_HTTP_CHECKED_RPC_ROUTE,
 } from '@agent-device/contracts/daemon-http';
 import { requestUploadsArtifacts } from '@agent-device/remote/daemon-artifacts';
 import type { DaemonRpcMode } from '@agent-device/contracts/remote';
-import { DAEMON_CLIENT_CONFIG_REASONS } from './daemon-lifecycle-errors.ts';
+import {
+  DAEMON_CLIENT_CONFIG_REASONS,
+  remoteDaemonUnavailableError,
+} from './daemon-lifecycle-errors.ts';
 
 import type { findUnrecoveredRepairCommitFailure } from '@agent-device/daemon-contracts/session-repair-tombstone';
 import type { DaemonInfo } from './daemon-client-metadata.ts';
@@ -82,7 +86,6 @@ export type DaemonTakeoverNotice = {
 export type EnsuredDaemon = {
   info: DaemonInfo;
   startedByClient: boolean;
-  remoteSendBudget?: RemoteSendBudget;
 };
 
 /**
@@ -310,9 +313,27 @@ function shouldUseOwnedReplayStateDir(
   return isOneShotReplayCommand(req.command) && !explicitStateDir && !rawRemoteBaseUrl;
 }
 
+/** Reserve half the result margin at the end of the request for the remote reply. */
+export function createRemoteSendBudget(
+  settings: DaemonClientSettings,
+  timeoutMs: number | undefined,
+): RemoteSendBudget | undefined {
+  if (!settings.remoteBaseUrl || timeoutMs === undefined) return undefined;
+  const deadline = performance.now() + timeoutMs;
+  const daemonBaseUrl = settings.remoteCheckedRpc ? undefined : settings.remoteBaseUrl;
+  return {
+    deadline,
+    sendBy: deadline - Math.min(REQUEST_TIMEOUT_BUDGET_MARGIN_MS, timeoutMs) / 2,
+    attempts: 0,
+    unavailable() {
+      return remoteDaemonUnavailableError({ daemonBaseUrl, attempts: this.attempts });
+    },
+  };
+}
+
 /** The command budget for recovering a remote daemon health probe. */
 export type RemoteHealthRecovery = {
-  budgetMs?: number;
+  budget?: RemoteSendBudget;
   signal: AbortSignal | undefined;
   dispatch?: DaemonDispatch;
 };
@@ -359,9 +380,9 @@ async function ensureRemoteDaemon(
     }
   }
   const { checkRemoteDaemonHealth } = await import('./daemon-client-remote-health-recovery.ts');
-  const { health, sendBudget } = await checkRemoteDaemonHealth({
+  const health = await checkRemoteDaemonHealth({
     daemonBaseUrl: remoteInfo.baseUrl,
-    timeoutMs: healthRecovery?.budgetMs,
+    budget: healthRecovery?.budget,
     signal: healthRecovery?.signal,
     probe: (probeMs) =>
       cachedRemoteDaemonHealth(
@@ -374,7 +395,7 @@ async function ensureRemoteDaemon(
   remoteInfo.capabilities = remoteDaemonCapabilities(health);
   remoteInfo.remoteInstanceId = health.instanceId;
   remoteInfo.remoteUpstreamInstanceId = health.upstream?.instanceId;
-  return { info: remoteInfo, startedByClient: false, remoteSendBudget: sendBudget };
+  return { info: remoteInfo, startedByClient: false };
 }
 
 /**

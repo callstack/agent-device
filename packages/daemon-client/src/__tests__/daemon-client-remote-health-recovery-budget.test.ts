@@ -135,7 +135,27 @@ test('a healthy reply cannot release an expired command after the client resumes
   }
 });
 
-test.for([16_000, 90_000])(
+test('a handoff just before the reply reserve still uses the original deadline', async () => {
+  const server = remoteGateway(0);
+  const stopDriving = driveFakeTime();
+  let handoffs = 0;
+  try {
+    await expect(
+      sendToDaemon(remoteSessionList(), {
+        dispatch: async (send) => {
+          if (++handoffs === 2) vi.advanceTimersByTime(74_999);
+          return await send();
+        },
+      }),
+    ).rejects.toMatchObject({ details: { reason: 'daemon_transport_timeout' } });
+    assert.deepEqual(server.rpcTimes, [74_999]);
+    assert.deepEqual(server.rpcTimeouts, [90_000]);
+  } finally {
+    await stopDriving();
+  }
+});
+
+test.for([75_000, 90_000])(
   'a handoff delayed by %i ms cannot send without time to finish',
   async (delayMs) => {
     const server = remoteGateway(0);

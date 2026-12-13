@@ -34,13 +34,12 @@ export async function sendCheckedRpcAfterConnectFailure(
   }
   // A cached `/health` answer predates this failure, so recovery decides on fresh probes only.
   await port.invalidateHealth();
-  let recovered;
   try {
-    recovered = await checkRemoteDaemonHealth({
+    await checkRemoteDaemonHealth({
       daemonBaseUrl: port.info.baseUrl,
-      timeoutMs: port.timeoutMs,
+      budget: port.remoteSendBudget,
       signal: port.signal,
-      failedConnect: { timedOut: error.timedOut, deadline: port.deadline },
+      failedConnect: error.timedOut ? { reachable: false, timedOut: true } : { reachable: false },
       probe: port.readHealth,
     });
   } catch (recoveryError) {
@@ -51,7 +50,7 @@ export async function sendCheckedRpcAfterConnectFailure(
     throw undispatchedWithoutEndpoint(recoveryError);
   }
   port.refuseIfAborted();
-  return await port.resend(port.timeoutMs, recovered.sendBudget);
+  return await port.resend(port.timeoutMs);
 }
 
 /**

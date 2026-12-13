@@ -500,13 +500,11 @@ function remoteResendPort(
     info,
     timeoutMs,
     deadline,
+    remoteSendBudget: options.remoteSendBudget,
     signal: options.signal,
     leaseCheckedByAdmission: options.leaseCheckedByAdmission,
-    resend: async (budgetMs, remoteSendBudget = options.remoteSendBudget) =>
-      await sendRequestWithTransport(info, req, statePaths, budgetMs, transport, {
-        ...options,
-        remoteSendBudget,
-      }),
+    resend: async (budgetMs) =>
+      await sendRequestWithTransport(info, req, statePaths, budgetMs, transport, options),
     readHealth: async (probeMs) =>
       await readRemoteDaemonHealth(info, probeMs, options.signal, options.dispatch),
     invalidateHealth: async () => await invalidateRemoteDaemonHealth(info),

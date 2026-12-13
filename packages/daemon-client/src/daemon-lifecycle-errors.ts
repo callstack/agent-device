@@ -144,7 +144,7 @@ export function remoteDaemonUnavailableError(params: {
   return new AppError('COMMAND_FAILED', 'Remote daemon is unavailable', {
     reason: DAEMON_UNAVAILABLE_REASONS.remoteUnavailable.reason,
     dispatched: 'no',
-    daemonBaseUrl,
+    ...(daemonBaseUrl !== undefined ? { daemonBaseUrl } : {}),
     attempts,
     ...(healthRecoveryBudgetMs !== undefined ? { healthRecoveryBudgetMs } : {}),
     ...(hint !== undefined ? { hint } : {}),
