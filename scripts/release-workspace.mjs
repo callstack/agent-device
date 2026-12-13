@@ -87,11 +87,15 @@ async function packWorkspacePackages() {
     }
   };
   const concurrency = Math.min(3, os.availableParallelism());
-  // A failed pack stops its worker only; the others finish their current pack before the failure
-  // is reported, so no build is still writing when this process exits.
+  // A failed pack stops its worker only; the others finish their current pack before all failures
+  // are reported together, so no build is still writing when this process exits.
   const results = await Promise.allSettled(Array.from({ length: concurrency }, worker));
-  const failure = results.find((result) => result.status === 'rejected');
-  if (failure) throw failure.reason;
+  const failures = results.filter((result) => result.status === 'rejected');
+  if (failures.length > 0) {
+    throw new Error(failures.map((failure) => String(failure.reason?.message)).join('\n'), {
+      cause: failures.map((failure) => failure.reason),
+    });
+  }
 }
 
 async function packWorkspacePackage(pkg, destination) {
