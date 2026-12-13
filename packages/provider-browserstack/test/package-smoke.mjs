@@ -1,8 +1,5 @@
 export const provider = 'browserstack';
-export const additionalExports = {
-  './connection-verification': { import: './dist/connection-verification.mjs' },
-  './package.json': './package.json',
-};
+export const additionalExports = { './package.json': './package.json' };
 export const args = [
   '--platform',
   'android',
