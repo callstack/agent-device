@@ -59,11 +59,6 @@ export type DeviceKind = (typeof DEVICE_KINDS)[number];
 export const DEVICE_TARGETS = ['mobile', 'tv', 'desktop'] as const;
 export type DeviceTarget = (typeof DEVICE_TARGETS)[number];
 
-export const APKSIM_DEVICE_REASONS = {
-  // ADB lists an APKSim instance that must be selected through its native serial.
-  adbEndpoint: { reason: 'android_apksim_adb_endpoint' },
-} as const satisfies ReasonTable<'device selection'>;
-
 export function isApksimSerial(serial?: string): boolean {
   return !!serial && /^apksim:(?![0-9]+$)/.test(serial.trim());
 }

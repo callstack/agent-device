@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { apksimInstance, instanceRoot, apksimControl } from './apksim/control.ts';
-import { APKSIM_DEVICE_REASONS, type DeviceInfo } from '@agent-device/kernel/device';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv, shellFragment, type ShellWord } from '@agent-device/kernel/device-shell';
 import { AppError, asAppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import type {
@@ -9,7 +9,10 @@ import type {
   PlatformRequestScope,
 } from '@agent-device/contracts/platform-runtime-host';
 import type { DeviceInventorySource } from '@agent-device/contracts/platform-module';
-import type { DeviceInventoryRequest } from '@agent-device/contracts/device';
+import {
+  DEVICE_INVENTORY_REFUSAL_REASONS,
+  type DeviceInventoryRequest,
+} from '@agent-device/contracts/device';
 import { androidDiscoveryCommandError, attachAndroidDiscoveryTimeout } from './adb-failure.ts';
 import type { AndroidInventoryConfig } from './inventory-config.ts';
 import {
@@ -179,7 +182,11 @@ async function listDeviceEntries(
       throw new AppError(
         'UNSUPPORTED_OPERATION',
         'Use --serial apksim:<instance> instead of the APKSim ADB endpoint.',
-        { reason: APKSIM_DEVICE_REASONS.adbEndpoint.reason, field: 'serial', retriable: false },
+        {
+          reason: DEVICE_INVENTORY_REFUSAL_REASONS.apksimAdbEndpoint.reason,
+          field: 'serial',
+          retriable: false,
+        },
       );
   }
   return accepted;

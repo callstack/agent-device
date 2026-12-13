@@ -14,7 +14,9 @@ import {
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 
 /** The refusals this inventory's own input validation and provider-instance lookup answer with. */
-const DEVICE_INVENTORY_REFUSAL_REASONS = {
+export const DEVICE_INVENTORY_REFUSAL_REASONS = {
+  // ADB lists an APKSim instance that must be selected through its native serial.
+  apksimAdbEndpoint: { reason: 'android_apksim_adb_endpoint' },
   // A device-pin selector names a platform, device, udid, or serial the request cannot carry.
   invalidDevicePin: { reason: 'invalid_device_pin' },
 } as const satisfies ReasonTable<'device inventory'>;

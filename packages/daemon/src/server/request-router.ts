@@ -1,4 +1,4 @@
-import { APKSIM_DEVICE_REASONS, isAndroidAppSimulator } from '@agent-device/kernel/device';
+import { isAndroidAppSimulator } from '@agent-device/kernel/device';
 import type { LeaseSessionEnd } from './lease-session-end.ts';
 import type { LeaseEndReason } from '../sessions/lease-lifecycle.ts';
 import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
@@ -8,7 +8,11 @@ import {
 } from '@agent-device/daemon-contracts/device-claim-recovery';
 import { withResolveTargetDeviceCacheScope } from '@agent-device/device-selection/dispatch-resolve';
 import { withDeviceInventoryContext } from '@agent-device/device-selection/device-inventory-context';
-import type { LeaseLifecycleProvider, ProviderAppCatalog } from '@agent-device/contracts/device';
+import {
+  DEVICE_INVENTORY_REFUSAL_REASONS,
+  type LeaseLifecycleProvider,
+  type ProviderAppCatalog,
+} from '@agent-device/contracts/device';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { ComposedDeviceInventoryGateways } from '@agent-device/contracts/platform-module';
 import type { DeviceRuntimeGateway } from '@agent-device/contracts/platform-runtime';
@@ -310,7 +314,7 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
           if (
             error.details?.field === 'serial' &&
             (error.details.reason === REMOTE_HOST_INPUT_REASONS.denied.reason ||
-              (error.details.reason === APKSIM_DEVICE_REASONS.adbEndpoint.reason &&
+              (error.details.reason === DEVICE_INVENTORY_REFUSAL_REASONS.apksimAdbEndpoint.reason &&
                 !allowsHostDevice(req)))
           ) {
             const dispatched = readDispatchDisclosure(error.details);
