@@ -179,17 +179,18 @@ test('each input of the generated runner error-code enums selects the drift chec
   );
 });
 
-test('the scripts that rewrite runner Swift select the packaged-source check', () => {
-  // Every packaged byte comes out of these two, and the rewrite they perform is invisible to
-  // every other gate: no repo target compiles dist/apple/runner/**.
+test('runner sources and their packaging scripts select the packaged-source check', () => {
   for (const file of [
+    'apple/runner/Sources/Runner/Main.swift',
+    'apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerAXSnapshotBridge.m',
+    'apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerAXSnapshotBridge.h',
     'scripts/package-apple-runner-source.mjs',
     'scripts/strip-swift-comments.mjs',
+    'scripts/lib/packaged-runner-source.ts',
+    'scripts/lib/shipped-test-code.ts',
   ]) {
     assert.ok(ids([file]).includes('packaged-runner-swift'), file);
   }
-  // Runner Swift outside the XCTest directory owns it too — the packager rewrites all of it.
-  assert.ok(ids(['apple/runner/Sources/Runner/Main.swift']).includes('packaged-runner-swift'));
 });
 
 test('the shared foreground geometry header selects the Apple runner builds', () => {

@@ -15,6 +15,7 @@
  *     client treat its version as the whole of its code identity (#2458).
  *  6. the installed tree carries no test code, which the shipped Apple runner source makes a
  *     real risk: the package ships the Xcode project a user compiles, test tree and all.
+ *  7. installed runner sources drop eligible comments and keep checkout line numbers.
  *
  * Step 3 is the static half and step 4 the runtime half of the same question: nothing the package
  * imports may depend on workspace linking. Keep both — a specifier reachable only through a lazy
@@ -32,6 +33,7 @@ import {
 } from './lib/shipped-imports.ts';
 import { assertInstalledSnapshotBridge } from './size-report-install.mjs';
 import { assertBundledLicenseNotices, packRelease } from './size-report-package.mjs';
+import { PACKAGED_RUNNER_DIR, runnerSourceFailures } from './lib/packaged-runner-source.ts';
 import { packedCoreAbsenceFailures } from './lib/packed-core-absence.ts';
 import { testOnlyContentFailures, testOnlyPathFailures } from './lib/shipped-test-code.ts';
 import { DAEMON_SOURCE_ENTRY, isSourceCheckoutProjectRoot } from '@agent-device/host-kit/version';
@@ -176,33 +178,31 @@ function assertInstalledTreeIsNotASourceCheckout(installedRoot: string): void {
   step('Confirmed the installed tree carries no daemon source, so its version pins its code.');
 }
 
-/**
- * Test code must not reach a user's machine. The package ships build input, not only binaries —
- * `dist/apple/runner/**` is the Xcode project a user's `xcodebuild` compiles — so the runner's
- * fixture screens and unit-test sources sit one packager omission away from shipping. This is the
- * re-check after the packager's stripping, over the paths the tarball itself declares.
- * scripts/lib/shipped-test-code.ts owns the rule, and the tests it names prove it rejects a
- * test-laden package.
- */
-function assertPackedTreeCarriesNoTestCode(installedRoot: string, packedPaths: string[]): void {
-  const failures = [
-    ...testOnlyPathFailures(packedPaths),
-    ...testOnlyContentFailures(
-      packedPaths
-        .filter((packedPath) => packedPath.startsWith('dist/apple/runner/'))
-        // npm install may drop a packed file (a .gitignore becomes .npmignore); a missing
-        // counterpart is not a test-code finding, and a path finding above already covers it.
-        .filter((packedPath) => fs.existsSync(path.join(installedRoot, packedPath)))
-        .map((packedPath) => ({
-          path: packedPath,
-          contents: fs.readFileSync(path.join(installedRoot, packedPath), 'utf8'),
-        })),
-    ),
-  ];
-  if (failures.length > 0) {
-    throw new Error(`The package ships test code:\n${failures.map((f) => `- ${f}`).join('\n')}`);
+// Development builds can omit native assets. Release tarballs and staged builds must ship the runner.
+function assertPackedSources(installedRoot: string, packedPaths: string[]): void {
+  const runnerFiles = packedPaths
+    .filter((file) => file.startsWith(PACKAGED_RUNNER_DIR + '/'))
+    // npm may drop a packed file such as .gitignore during installation.
+    .filter((file) => fs.existsSync(path.join(installedRoot, file)))
+    .map((file) => ({
+      path: file,
+      contents: fs.readFileSync(path.join(installedRoot, file), 'utf8'),
+    }));
+  const failures = [...testOnlyPathFailures(packedPaths), ...testOnlyContentFailures(runnerFiles)];
+  const requireRunner = suppliedPackDestination || process.argv.includes('--require-apple-runner');
+  if (
+    requireRunner ||
+    runnerFiles.length > 0 ||
+    fs.existsSync(path.join(repoRoot, PACKAGED_RUNNER_DIR))
+  ) {
+    failures.push(...runnerSourceFailures(repoRoot, runnerFiles));
   }
-  step(`Confirmed no test code in the ${packedPaths.length} packed files.`);
+  if (failures.length > 0) {
+    throw new Error(`Invalid packed sources:\n${failures.join('\n')}`);
+  }
+  step(
+    `Checked ${packedPaths.length} packed paths for test code and ${runnerFiles.length} installed runner files.`,
+  );
 }
 
 /** Imports every documented entry point in one process so a failure names the subpath that broke. */ function importEveryExport(
@@ -327,7 +327,7 @@ try {
   });
   assertInstalledSnapshotBridge(installedRoot);
   assertInstalledTreeIsNotASourceCheckout(installedRoot);
-  assertPackedTreeCarriesNoTestCode(installedRoot, packedPaths);
+  assertPackedSources(installedRoot, packedPaths);
   if (verifySnapshotBridgePreparation) {
     if (process.platform !== 'darwin') {
       throw new Error('--verify-snapshot-bridge-preparation requires macOS and Xcode.');

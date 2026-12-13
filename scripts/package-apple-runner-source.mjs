@@ -45,6 +45,10 @@ const SKIPPED_RUNNER_FILE_PATHS = new Set([
   // code never enters the package. scripts/check-package.ts fails if it ever does.
   path.join('AgentDeviceRunner', 'AgentDeviceRunner', 'AgentDeviceRunnerAppFixtures.m'),
 ]);
+const RUNNER_SELECTION = {
+  skipDirectoryNames: SKIPPED_DIR_NAMES,
+  skipFilePaths: SKIPPED_RUNNER_FILE_PATHS,
+};
 // XCTest discovers instance methods named test*; anything matching this that survives stripping
 // would ship to (and compile on) every user's machine. Only the runner's command-loop entrypoint
 // is a legitimate test method in the packaged source.
@@ -74,10 +78,13 @@ function packageAppleRunnerSource(options = {}) {
     strippedCommentBytes: 0,
   };
 
-  processDirectory(sourceRoot, options.checkOnly ? undefined : outputRoot, '', summary, {
-    skipDirectoryNames: SKIPPED_DIR_NAMES,
-    skipFilePaths: SKIPPED_RUNNER_FILE_PATHS,
-  });
+  processDirectory(
+    sourceRoot,
+    options.checkOnly ? undefined : outputRoot,
+    '',
+    summary,
+    RUNNER_SELECTION,
+  );
   packageSnapshotPresentationSource(root, options, summary);
   return summary;
 }
@@ -120,7 +127,7 @@ function prepareOutput(root, outputRoot, checkOnly) {
   }
 }
 
-function stripRunnerUnitTestBlocks(source, filePath = '<swift source>') {
+export function stripRunnerUnitTestBlocks(source, filePath = '<swift source>') {
   const lines = source.match(/[^\n]*\n|[^\n]+/g) ?? [];
   const state = {
     output: [],
@@ -128,7 +135,12 @@ function stripRunnerUnitTestBlocks(source, filePath = '<swift source>') {
     skippedDepth: 0,
   };
 
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
+    if (state.skippedDepth === 1 && /^\s*#else(?:if)?\b/.test(line)) {
+      throw new Error(
+        `${filePath}:${index + 1}: move production branches outside the stripped ${UNIT_TEST_CONDITION} block.`,
+      );
+    }
     consumeSwiftLine(state, line);
   }
 
@@ -205,16 +217,6 @@ function processIncludedEntry(entry, sourceDir, outputDir, relativePath, summary
   if (!entry.isFile()) {
     return;
   }
-  processFile(sourcePath, outputPath, relativePath, summary, options);
-}
-
-function processFile(sourcePath, outputPath, relativePath, summary, options) {
-  if (
-    options.trackNativeSources &&
-    (path.extname(sourcePath) === '.m' || path.extname(sourcePath) === '.h')
-  ) {
-    summary.packagedNativeSourcePaths.push(outputPath ?? sourcePath);
-  }
   if (outputPath) {
     copyFile(sourcePath, outputPath, relativePath, summary, options);
     return;
@@ -237,11 +239,14 @@ function copyFile(sourcePath, outputPath, relativePath, summary, options) {
   summary.copiedFiles += 1;
 }
 
+// Block comments and line splices can change what looks like a standalone comment.
+// A notice can cover several lines. In each case keep the whole file intact.
+export function canStripObjectiveCCommentLines(source) {
+  return !/\/\*|(?:\\|\?\?\/)[ \t\f\v]*[\r\n]|copyright|license|SPDX|\/\/!/i.test(source);
+}
+
 function stripObjectiveCCommentLines(source, summary) {
-  // Keep the whole file when comments can span lines, line splicing changes tokenization,
-  // or a notice could cover several lines. Blank only complete lines to preserve diagnostics.
-  if (/\/\*|(?:\\|\?\?\/)[ \t\f\v]*[\r\n]|copyright|license|SPDX|\/\/!/i.test(source))
-    return source;
+  if (!canStripObjectiveCCommentLines(source)) return source;
   return source.replaceAll(/(?<=^|\n)[ \t]*\/\/[^\r\n]*/g, (line) => {
     summary.strippedComments += 1;
     summary.strippedCommentBytes += Buffer.byteLength(line);
@@ -291,6 +296,10 @@ function assertNoShippedTestMethods(strippedContents, relativePath) {
         `wrap it in #if ${UNIT_TEST_CONDITION}.`,
     );
   }
+}
+
+export function shouldSkipRunnerEntry(entry, relativePath) {
+  return shouldSkipEntry(entry, relativePath, RUNNER_SELECTION);
 }
 
 function shouldSkipEntry(entry, relativePath, options) {
