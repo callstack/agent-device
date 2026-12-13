@@ -434,7 +434,7 @@ export function appendGenericActionScriptArgs(parts: string[], action: SessionAc
     const value = action.command === 'wait' ? stripWaitRefGeneration(token, index) : token;
     parts.push(formatScriptArg(value));
   }
-  for (const [token, key, kind] of RECORDED_SCRIPT_FLAGS[action.command] ?? []) {
+  for (const [token, key, kind] of RECORDED_SCRIPT_FLAGS.get(action.command) ?? []) {
     const value = action.flags[key];
     if (kind === 'boolean' && value === true) parts.push(token);
     if (kind === 'int' && typeof value === 'number') parts.push(token, String(value));
@@ -447,34 +447,41 @@ export function appendGenericActionScriptArgs(parts: string[], action: SessionAc
  * The recorded flags each command's script line carries, written in this order and in the long
  * spelling its parser reads. A boolean writes its bare token when set.
  */
-const RECORDED_SCRIPT_FLAGS: Readonly<
-  Record<
-    string,
-    ReadonlyArray<readonly [string, keyof SessionAction['flags'], ScriptFlagEntry['kind']]>
-  >
-> = {
-  keyboard: [['--modifiers', 'modifiers', 'string']],
-  fold: [['--keyframes', 'keyframes', 'string']],
-  alert: [['--label', 'label', 'string']],
-  scroll: [
-    ['--until', 'until', 'string'],
-    ['--max-passes', 'maxPasses', 'int'],
-    ['--pixels', 'pixels', 'int'],
+const RECORDED_SCRIPT_FLAGS: ReadonlyMap<
+  string,
+  ReadonlyArray<readonly [string, keyof SessionAction['flags'], ScriptFlagEntry['kind']]>
+> = new Map([
+  ['keyboard', [['--modifiers', 'modifiers', 'string']]],
+  ['fold', [['--keyframes', 'keyframes', 'string']]],
+  ['alert', [['--label', 'label', 'string']]],
+  [
+    'scroll',
+    [
+      ['--until', 'until', 'string'],
+      ['--max-passes', 'maxPasses', 'int'],
+      ['--pixels', 'pixels', 'int'],
+    ],
   ],
   // `wait`'s capture-scope flags (`SELECTOR_SNAPSHOT_FLAGS`, all declared recorded).
-  wait: [
-    ['--raw', 'snapshotRaw', 'boolean'],
-    ['--depth', 'snapshotDepth', 'int'],
-    ['--scope', 'snapshotScope', 'string'],
+  [
+    'wait',
+    [
+      ['--raw', 'snapshotRaw', 'boolean'],
+      ['--depth', 'snapshotDepth', 'int'],
+      ['--scope', 'snapshotScope', 'string'],
+    ],
   ],
   // `find`'s flags, in the spelling `FIND_SCRIPT_FLAG_MAP` reads.
-  find: [
-    ['--first', 'findFirst', 'boolean'],
-    ['--last', 'findLast', 'boolean'],
-    ['--raw', 'snapshotRaw', 'boolean'],
-    ['--depth', 'snapshotDepth', 'int'],
+  [
+    'find',
+    [
+      ['--first', 'findFirst', 'boolean'],
+      ['--last', 'findLast', 'boolean'],
+      ['--raw', 'snapshotRaw', 'boolean'],
+      ['--depth', 'snapshotDepth', 'int'],
+    ],
   ],
-};
+]);
 
 // fallow-ignore-next-line complexity
 export function parseReplaySeriesFlags(

@@ -32,3 +32,11 @@ test('alert replay script refuses the inline spelling and a --label without text
     assert.throws(() => parseReplayScriptDetailed(script), { code: 'INVALID_ARGS' }, script);
   }
 });
+
+test('a script line whose command shares a name with an Object member writes and parses', () => {
+  for (const command of ['constructor', 'toString', 'hasOwnProperty']) {
+    const parsed = parseReplayScriptDetailed(`${command}\n`).actions[0];
+    assert.ok(parsed);
+    assert.equal(formatPortableActionLine(parsed), command);
+  }
+});

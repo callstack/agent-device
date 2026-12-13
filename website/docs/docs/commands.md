@@ -2007,7 +2007,7 @@ The `snapshot` response carries `targetActivation` and a warning:
 - Anything captured earlier in the session described the other app. Capture again, or drive the other app in its own session.
 - **Silence is not proof.** A coordinate `press`, a `press @ref`, or a `wait <text>` that passes at once can bring the app back without saying so. When it matters, run `snapshot -i` and read its disclosure.
 - A coordinate `press` on a system surface, such as a notification banner or Control Center, runs in place and does not bring the app back.
-- No read starts a stopped app, because a launch could drop a URL waiting behind an "Open in …?" prompt. Reads fail with `APP_NOT_RUNNING` instead. Answer the prompt with `alert accept`, or relaunch with `open`.
+- No read starts a stopped app, because a launch could drop a URL waiting behind an "Open in …?" prompt. Reads fail with `APP_NOT_RUNNING` instead. Read the prompt's buttons with `alert get`, then answer it with `alert accept --label "<open button>"`, or relaunch with `open`.
 
 ## Clipboard
 
