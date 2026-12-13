@@ -9,7 +9,7 @@ import {
   assertSnapshotScreenOrigin,
   readSnapshotClickabilityEvidence,
 } from '@agent-device/contracts/capture';
-import { formatRole } from '@agent-device/kernel/snapshot';
+import { resolveSnapshotRole } from '@agent-device/kernel/snapshot';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import type { MaestroSourceReader } from '@agent-device/maestro';
@@ -22,7 +22,7 @@ export function makeSnapshot(
     createdAt: 0,
     nodes: nodes.map((node) => ({
       ref: `e${node.index + 1}`,
-      kind: formatRole(node.type ?? 'Element'),
+      kind: resolveSnapshotRole(node),
       ...node,
     })),
   };
