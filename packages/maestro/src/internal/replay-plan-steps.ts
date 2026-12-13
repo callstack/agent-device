@@ -334,7 +334,8 @@ export type MaestroDeviceNeedOptions = Readonly<{
 
 type DeviceNeedState = Readonly<{
   options: MaestroDeviceNeedOptions;
-  context: MaestroExecutionContext;
+  /** An empty context: only literals resolve, so the static decision sees nothing overridable. */
+  literals: MaestroExecutionContext;
   activeIncludePaths: Set<string>;
 }>;
 
@@ -371,9 +372,12 @@ const STEP_NEEDS_DEVICE = {
 
 /**
  * Whether a run of the program can reach a device. It walks what the compiler plans: a `runFlow`
- * that the selected platform or a constant condition omits is skipped, and an include is read
- * from the request's bundled flows. An include that cannot be resolved, read, or parsed counts as
- * a device step.
+ * that the selected platform or a literal condition omits is skipped, and an include is read from
+ * the request's bundled flows. An include that cannot be resolved, read, or parsed counts as a
+ * device step.
+ *
+ * No variable resolves here: request env and runtime defaults override flow env, so a condition
+ * or include path with a variable reference is left to the run and its body counts.
  */
 export function maestroProgramNeedsDevice(
   program: MaestroProgram,
@@ -382,7 +386,7 @@ export function maestroProgramNeedsDevice(
   const rootPath = sourcePathKey(program.source.path);
   return programNeedsDevice(program, program.source.path, {
     options,
-    context: createMaestroExecutionContext(),
+    literals: createMaestroExecutionContext(),
     activeIncludePaths: new Set(rootPath === undefined ? [] : [rootPath]),
   });
 }
@@ -393,16 +397,11 @@ function programNeedsDevice(
   state: DeviceNeedState,
 ): boolean {
   const sourcePath = program.source.path ?? fallbackSourcePath;
-  const leave = state.context.enter(program.config.env);
-  try {
-    return [
-      ...(program.config.onFlowStart ?? []),
-      ...program.commands,
-      ...(program.config.onFlowComplete ?? []),
-    ].some((command) => commandNeedsDevice(command, sourcePath, state));
-  } finally {
-    leave();
-  }
+  return [
+    ...(program.config.onFlowStart ?? []),
+    ...program.commands,
+    ...(program.config.onFlowComplete ?? []),
+  ].some((command) => commandNeedsDevice(command, sourcePath, state));
 }
 
 function commandNeedsDevice(
@@ -438,18 +437,11 @@ function runFlowNeedsDevice(
       ? command.when
         ? 'opaque'
         : 'flatten'
-      : staticRunFlowDecision(command.when, state.context, platform);
+      : staticRunFlowDecision(command.when, state.literals, platform);
   if (decision === 'omit') return false;
   if (decision === 'opaque' && observesScreen(command.when)) return true;
   if (command.include.kind === 'commands') {
-    const leave = state.context.enter(command.env);
-    try {
-      return command.include.commands.some((nested) =>
-        commandNeedsDevice(nested, sourcePath, state),
-      );
-    } finally {
-      leave();
-    }
+    return command.include.commands.some((nested) => commandNeedsDevice(nested, sourcePath, state));
   }
   return includeNeedsDevice(command, command.include.path, sourcePath, state);
 }
@@ -460,10 +452,9 @@ function includeNeedsDevice(
   sourcePath: string | undefined,
   state: DeviceNeedState,
 ): boolean {
-  const resolvedInclude = state.context.resolveDeferred(includePath);
-  if (resolvedInclude.includes('${')) return true;
+  if (includePath.includes('${')) return true;
   const parentPath = command.source.path ?? sourcePath;
-  const resolvedPath = resolveMaestroIncludePath(resolvedInclude, parentPath, parentPath ?? '.');
+  const resolvedPath = resolveMaestroIncludePath(includePath, parentPath, parentPath ?? '.');
   if (state.activeIncludePaths.has(resolvedPath)) return true;
   const source = state.options.readSource?.(resolvedPath);
   if (source === undefined) return true;
@@ -474,11 +465,9 @@ function includeNeedsDevice(
     return true;
   }
   state.activeIncludePaths.add(resolvedPath);
-  const leave = state.context.enter(command.env);
   try {
     return programNeedsDevice(program, resolvedPath, state);
   } finally {
-    leave();
     state.activeIncludePaths.delete(resolvedPath);
   }
 }

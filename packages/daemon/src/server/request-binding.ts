@@ -15,7 +15,11 @@ import {
   isDevicelessReplay,
 } from './replay-device-selection.ts';
 import { type SessionStore, SessionCoordinator } from '../core/session-store.ts';
-import { hostAndDeviceIds, type DeviceInfo } from '@agent-device/kernel/device';
+import {
+  hostAndDeviceIds,
+  publicPlatformString,
+  type DeviceInfo,
+} from '@agent-device/kernel/device';
 import type { DaemonRequest } from '../core/daemon-request.ts';
 import type { SessionRef, SessionState } from '../core/session-state.ts';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
@@ -128,21 +132,23 @@ export type LockedRequestBinding = {
 export function resolveRequestExecutionLockPlan(params: {
   req: DaemonRequest;
   sessionName: string;
-  existingDeviceId?: string;
+  /** The device the addressed session is bound to, which the request runs on. */
+  existingDevice?: DeviceInfo;
   env: EnvMap;
 }): RequestExecutionLockPlan | Promise<RequestExecutionLockPlan> {
-  const { req, sessionName, existingDeviceId, env } = params;
-  if (existingDeviceId !== undefined) {
+  const { req, sessionName, existingDevice, env } = params;
+  if (existingDevice !== undefined) {
     const plan = {
-      keys: existingSessionExecutionLockKeys(sessionName, existingDeviceId),
-      deviceId: existingDeviceId,
+      keys: existingSessionExecutionLockKeys(sessionName, existingDevice.id),
+      deviceId: existingDevice.id,
     };
     if (req.command !== 'replay') return plan;
     // A replay that reaches no device leaves the bound device free. A failure capture takes its
-    // lock on demand through the request's device retention.
-    return isDevicelessReplay(req).then((deviceless) =>
+    // lock on demand through the request's device retention. The run uses the session device's
+    // platform whatever the request names, so that platform decides which branches can run.
+    return isDevicelessReplay(req, publicPlatformString(existingDevice)).then((deviceless) =>
       deviceless
-        ? { keys: [sessionExecutionLockKey(sessionName)], deviceId: existingDeviceId }
+        ? { keys: [sessionExecutionLockKey(sessionName)], deviceId: existingDevice.id }
         : plan,
     );
   }

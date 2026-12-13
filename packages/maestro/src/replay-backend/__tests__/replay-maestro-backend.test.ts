@@ -96,6 +96,26 @@ test.each([
   ],
   ['a bundled include that launches', ['- runFlow: ./login.yaml'], true],
   ['an include the request did not carry', ['- runFlow: ./missing.yaml'], true],
+  [
+    // The request's env overrides flow env, so `RUN_LAUNCH=true` on the replay enables the launch.
+    'a branch whose condition reads a flow-env default the request can override',
+    [
+      'env:',
+      '  RUN_LAUNCH: false',
+      '---',
+      '- runFlow:',
+      '    when:',
+      '      true: ${RUN_LAUNCH}',
+      '    commands:',
+      '      - launchApp',
+    ],
+    true,
+  ],
+  [
+    'an include whose path is a flow-env default the request can override',
+    ['env:', '  FLOW: ./setup.yaml', '---', '- runFlow: ${FLOW}'],
+    true,
+  ],
   ['an include path that does not resolve', ['- runFlow: ${FLOW}.yaml'], true],
   ['a device step in a hook', ['onFlowStart:', '  - launchApp', '---', '- evalScript: ${1}'], true],
 ])('inspectSource reports whether %s needs a device', (_name, lines, needsDevice) => {

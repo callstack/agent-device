@@ -48,7 +48,7 @@ export async function buildReplayTargetDeviceResolution(
   req: DaemonRequest,
   env: EnvMap,
 ): Promise<ReplayTargetDeviceResolution | DevicelessReplay | undefined> {
-  const read = await readReplaySource(req);
+  const read = await readReplaySource(req, req.flags?.platform);
   if (!read) return undefined;
   if (read.format === 'backend' && isDevicelessInspection(read.inspection)) return 'deviceless';
   if (req.flags?.replayFrom !== undefined) return undefined;
@@ -68,8 +68,11 @@ export async function buildReplayTargetDeviceResolution(
 }
 
 /** True when the replay's backend declares that no step of this request's run reaches a device. */
-export async function isDevicelessReplay(req: DaemonRequest): Promise<boolean> {
-  const read = await readReplaySource(req);
+export async function isDevicelessReplay(
+  req: DaemonRequest,
+  platform: CommandFlags['platform'],
+): Promise<boolean> {
+  const read = await readReplaySource(req, platform);
   return read?.format === 'backend' && isDevicelessInspection(read.inspection);
 }
 
@@ -78,7 +81,11 @@ function isDevicelessInspection(inspection: ReplaySourceInspection): boolean {
   return inspection.needsDevice === false;
 }
 
-async function readReplaySource(req: DaemonRequest): Promise<ReplaySourceRead | undefined> {
+/** `platform` is the one the run will use, which decides the branches it can take. */
+async function readReplaySource(
+  req: DaemonRequest,
+  platform: CommandFlags['platform'],
+): Promise<ReplaySourceRead | undefined> {
   if (req.command !== 'replay') return undefined;
   const bundle = req.flags?.replayScriptSource;
   if (!bundle) return undefined;
@@ -88,7 +95,7 @@ async function readReplaySource(req: DaemonRequest): Promise<ReplaySourceRead | 
     if (backendId === 'ad') return { format: 'ad', source };
     return {
       format: 'backend',
-      inspection: await inspectBackendSource(backendId, source, bundle, req.flags?.platform),
+      inspection: await inspectBackendSource(backendId, source, bundle, platform),
     };
   });
 }

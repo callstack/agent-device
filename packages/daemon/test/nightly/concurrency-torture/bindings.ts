@@ -137,7 +137,7 @@ async function resolveExecutionLockPlan(
       await resolveRequestExecutionLockPlan({
         req,
         sessionName,
-        existingDeviceId: sessionStore.get(sessionName)?.device.id,
+        existingDevice: sessionStore.get(sessionName)?.device,
         env: sessionStore.host.env,
       }),
   );

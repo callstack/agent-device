@@ -8,7 +8,7 @@ import { makeIosSession } from '../../__tests__/support/session-factories.ts';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
 import { createReplaySession } from '../../sessions/handlers/session-replay-command.ts';
 import { resolveRequestExecutionLockPlan } from '../request-binding.ts';
-import { makeIosDevice } from './request-router-open-harness.ts';
+import { makeAndroidDevice, makeIosDevice } from './request-router-open-harness.ts';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 
@@ -108,7 +108,7 @@ test('a device-free Maestro replay on a bound session leaves the bound device un
   const plan = await resolveRequestExecutionLockPlan({
     req: await maestroReplay('bound', SCRIPT_ONLY_FLOW),
     sessionName: 'bound',
-    existingDeviceId: 'SIM-BOUND',
+    existingDevice: makeIosDevice('SIM-BOUND'),
     env: {},
   });
 
@@ -120,11 +120,35 @@ test('a Maestro replay with device steps on a bound session locks the bound devi
   const plan = await resolveRequestExecutionLockPlan({
     req: await maestroReplay('bound', LAUNCH_FLOW),
     sessionName: 'bound',
-    existingDeviceId: 'SIM-BOUND',
+    existingDevice: makeIosDevice('SIM-BOUND'),
     env: {},
   });
 
   expect(plan).toEqual({ keys: ['session:bound', 'device:SIM-BOUND'], deviceId: 'SIM-BOUND' });
+});
+
+test('a bound session classifies a replay with its own device platform, not the requested one', async () => {
+  const androidGuardedLaunch = [
+    'appId: com.example.app',
+    '---',
+    '- runFlow:',
+    '    when:',
+    '      platform: Android',
+    '    commands:',
+    '      - launchApp',
+    '- assertTrue: true',
+    '',
+  ].join('\n');
+
+  // Lock policy backfills the session device's platform, so the Android branch runs on this device.
+  const plan = await resolveRequestExecutionLockPlan({
+    req: await maestroReplay('bound', androidGuardedLaunch, { platform: 'ios' }),
+    sessionName: 'bound',
+    existingDevice: makeAndroidDevice('emulator-bound'),
+    env: {},
+  });
+
+  expect(plan.keys).toEqual(['session:bound', 'device:emulator-bound']);
 });
 
 test('a replay capture takes the bound device lock before it reads the screen', async () => {
