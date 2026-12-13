@@ -39,7 +39,46 @@ test('inspectSource reports the flow title and static app target', () => {
     ['appId: com.example.app', 'name: Checkout', '---', '- launchApp'].join('\n'),
     '/flows/checkout.yaml',
   );
-  expect(inspection).toEqual({ title: 'Checkout', appTarget: 'com.example.app' });
+  expect(inspection).toEqual({
+    title: 'Checkout',
+    appTarget: 'com.example.app',
+    needsDevice: true,
+  });
+});
+
+// Request binding locks no device for a flow that declares it needs none, so a device step
+// classified as device-free would run unlocked. Every case keeps a static appId.
+test.each([
+  ['script steps', ['- evalScript: ${output.value = "ok"}', '- runScript: ./setup.js'], false],
+  ['a value assertion', ['- assertTrue: ${true}'], false],
+  [
+    'a platform-conditioned inline flow',
+    ['- runFlow:', '    when:', '      platform: iOS', '    commands:', '      - evalScript: ${1}'],
+    false,
+  ],
+  [
+    'a repeated script',
+    ['- repeat:', '    times: 2', '    commands:', '      - evalScript: ${1}'],
+    false,
+  ],
+  ['a launch', ['- evalScript: ${1}', '- launchApp'], true],
+  ['a nested tap', ['- retry:', '    commands:', '      - tapOn: Buy'], true],
+  [
+    'a visibility condition',
+    ['- runFlow:', '    when:', '      visible: Buy', '    commands:', '      - evalScript: ${1}'],
+    true,
+  ],
+  ['an included file', ['- runFlow: ./login.yaml'], true],
+  ['a device step in a hook', ['onFlowStart:', '  - launchApp', '---', '- evalScript: ${1}'], true],
+])('inspectSource reports whether %s needs a device', (_name, lines, needsDevice) => {
+  const header = lines.includes('---')
+    ? ['appId: com.example.app']
+    : ['appId: com.example.app', '---'];
+  const inspection = maestroBackend.inspectSource(
+    [...header, ...lines].join('\n'),
+    '/flows/flow.yaml',
+  );
+  expect(inspection.needsDevice).toBe(needsDevice);
 });
 
 test('collectSourceFiles expands runFlow includes through the reader it is given', () => {

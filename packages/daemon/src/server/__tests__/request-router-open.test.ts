@@ -7,7 +7,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getResolveTargetDeviceMock } from '../../__tests__/support/request-router-dispatch-mocks.ts';
 
-import { replayScriptSourceBundleFor } from '../../__tests__/support/replay-script-source-fixture.ts';
+import {
+  maestroScriptSourceBundleFor,
+  replayScriptSourceBundleFor,
+} from '../../__tests__/support/replay-script-source-fixture.ts';
 import { fakeCreateCommandSurface } from '../../__tests__/support/command-surface-fake.ts';
 
 vi.mock('../../core/device/device-ready.ts', () => ({ ensureDeviceReady: vi.fn(async () => {}) }));
@@ -257,6 +260,68 @@ test('build-only runner preparation does not resolve or lock a fresh device', as
 
   expect(mockResolveTargetDevice).not.toHaveBeenCalled();
   expect(plan).toEqual({ keys: ['session:prepare-cache'], deviceId: undefined });
+});
+
+test('a fresh Maestro replay whose flow needs no device resolves and locks no device', async () => {
+  const root = mkdtempForTestSync('agent-device-maestro-deviceless-lock-');
+  const flowPath = path.join(root, 'no-device.yaml');
+  fs.writeFileSync(flowPath, 'appId: com.example.app\n---\n- evalScript: ${output.value = "ok"}\n');
+  mockResolveTargetDevice.mockResolvedValue(makeIosDevice('SIM-AVAILABLE'));
+
+  const plan = await resolveRequestExecutionLockPlan({
+    req: {
+      token: 'test-token',
+      session: 'maestro-deviceless',
+      command: 'replay',
+      positionals: [flowPath],
+      flags: {
+        platform: 'ios',
+        replayBackend: 'maestro',
+        replayScriptSource: await maestroScriptSourceBundleFor(flowPath),
+      },
+      meta: { cwd: root },
+    },
+    sessionName: 'maestro-deviceless',
+    env: {},
+  });
+
+  // Device resolution is the only path to the platform inventory (simctl, xctrace, devicectl).
+  expect(mockResolveTargetDevice).not.toHaveBeenCalled();
+  expect(plan).toEqual({ keys: ['session:maestro-deviceless'], deviceId: undefined });
+});
+
+test('a fresh Maestro replay that launches its app resolves and locks that app simulator', async () => {
+  const root = mkdtempForTestSync('agent-device-maestro-device-lock-');
+  const flowPath = path.join(root, 'launch.yaml');
+  fs.writeFileSync(flowPath, 'appId: com.example.app\n---\n- launchApp\n');
+  mockResolveTargetDevice.mockResolvedValue(makeIosDevice('SIM-WITH-APP'));
+
+  const plan = await resolveRequestExecutionLockPlan({
+    req: {
+      token: 'test-token',
+      session: 'maestro-device',
+      command: 'replay',
+      positionals: [flowPath],
+      flags: {
+        platform: 'ios',
+        replayBackend: 'maestro',
+        replayScriptSource: await maestroScriptSourceBundleFor(flowPath),
+      },
+      meta: { cwd: root },
+    },
+    sessionName: 'maestro-device',
+    env: {},
+  });
+
+  expect(mockResolveTargetDevice).toHaveBeenCalledTimes(1);
+  expect(mockResolveTargetDevice).toHaveBeenCalledWith(
+    expect.objectContaining({ platform: 'ios' }),
+    expect.objectContaining({ appleSimulatorAppTarget: 'com.example.app' }),
+  );
+  expect(plan).toEqual({
+    keys: ['session:maestro-device', 'device:SIM-WITH-APP'],
+    deviceId: 'SIM-WITH-APP',
+  });
 });
 
 test('fresh replay reserves its authored app simulator before any replay step', async () => {

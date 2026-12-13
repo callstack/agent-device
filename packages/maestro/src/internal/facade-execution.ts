@@ -11,6 +11,7 @@ import {
   type MaestroRuntimeMetrics,
   type MaestroRuntimePort,
 } from './engine-types.ts';
+import { maestroProgramNeedsDevice } from './flow-device-need.ts';
 import { parseMaestroProgram } from './program-ir-parser.ts';
 import type {
   MaestroCommand,
@@ -38,6 +39,8 @@ export type MaestroFlow = {
   readonly sourcePath: string;
   readonly name?: string;
   readonly appTarget?: string;
+  /** False when no step, hook, or condition of the entry flow can reach a device. */
+  readonly needsDevice: boolean;
   readonly [flowProgram]: MaestroProgram;
 };
 
@@ -124,6 +127,7 @@ export function inspectMaestroFlow(source: string, sourcePath: string): MaestroF
     sourcePath,
     name: program.config.name,
     appTarget: readStaticAppTarget(program),
+    needsDevice: maestroProgramNeedsDevice(program),
     [flowProgram]: program,
   };
 }

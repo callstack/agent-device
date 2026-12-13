@@ -264,7 +264,9 @@ async function resolveOpenDeviceLock(req: DaemonRequest, env: EnvMap): Promise<O
 }
 
 async function resolveReplayDeviceLock(req: DaemonRequest, env: EnvMap) {
-  return (await buildReplayTargetDeviceResolution(req, env)) ?? resolveExplicitDeviceLock(req, env);
+  const resolution = await buildReplayTargetDeviceResolution(req, env);
+  if (resolution === 'deviceless') return undefined;
+  return resolution ?? resolveExplicitDeviceLock(req, env);
 }
 
 function resolveExplicitDeviceLock(req: DaemonRequest, env: EnvMap) {

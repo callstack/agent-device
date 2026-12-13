@@ -22,6 +22,9 @@ export type ReplayTargetDeviceResolution = {
   options: ResolveTargetDeviceOptions | undefined;
 };
 
+/** The source declares that no step can reach a device, so the replay locks only its session. */
+type DevicelessReplay = 'deviceless';
+
 /**
  * Finds a static first app target for fresh replay binding. Request binding
  * must leave a first deep-link or dynamic open to normal device resolution.
@@ -37,7 +40,7 @@ export type ReplayTargetDeviceResolution = {
 export async function buildReplayTargetDeviceResolution(
   req: DaemonRequest,
   env: EnvMap,
-): Promise<ReplayTargetDeviceResolution | undefined> {
+): Promise<ReplayTargetDeviceResolution | DevicelessReplay | undefined> {
   if (req.command !== 'replay' || req.flags?.replayFrom !== undefined) return undefined;
   const bundle = req.flags?.replayScriptSource;
   if (!bundle) return undefined;
@@ -59,16 +62,19 @@ async function readBackendReplayResolution(
   resolvedPath: string,
   flags: DaemonRequest['flags'],
   env: EnvMap,
-): Promise<ReplayTargetDeviceResolution> {
+): Promise<ReplayTargetDeviceResolution | DevicelessReplay> {
   // Function-scoped through the #3377 registry: request binding sits in the daemon's startup
   // closure, and the engine sits one thunk behind the backend.
   const backend: ReplayBackend = await (
     await import('@agent-device/replay-port/replay-backend-registry')
   ).getReplayBackend(backendId);
+  const inspection = backend.inspectSource(source, resolvedPath);
+  // Only an explicit declaration opts out: a plugin built before the field reports none.
+  if (inspection.needsDevice === false) return 'deviceless';
   return {
     flags: flags ?? {},
     options: buildMaestroReplayTargetDeviceResolutionOptions(
-      backend.inspectSource(source, resolvedPath).appTarget,
+      inspection.appTarget,
       flags?.platform,
       env,
     ),
@@ -109,8 +115,8 @@ function adScriptTargetOptions(
 }
 
 async function readAdvisoryResolution(
-  read: () => Promise<ReplayTargetDeviceResolution | undefined>,
-): Promise<ReplayTargetDeviceResolution | undefined> {
+  read: () => Promise<ReplayTargetDeviceResolution | DevicelessReplay | undefined>,
+): Promise<ReplayTargetDeviceResolution | DevicelessReplay | undefined> {
   try {
     return await read();
   } catch {

@@ -26,7 +26,7 @@ function createMaestroReplayBackend(host: ReplayBackendHost): ReplayBackend<'mae
     },
     inspectSource(source, sourcePath) {
       const flow = inspectMaestroFlow(source, sourcePath);
-      return { title: flow.name, appTarget: flow.appTarget };
+      return { title: flow.name, appTarget: flow.appTarget, needsDevice: flow.needsDevice };
     },
     async runReplay(command) {
       return await runTypedMaestroReplay(host, command);

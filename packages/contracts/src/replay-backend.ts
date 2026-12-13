@@ -137,6 +137,8 @@ export type ReplaySourceInspection = Readonly<{
   title: string | undefined;
   /** A static app target the entry resolves to, for advisory device binding. */
   appTarget: string | undefined;
+  /** False when no step of the source can reach a device; request binding then locks none. */
+  needsDevice: boolean;
 }>;
 
 /** Read a flow file or report that it is unavailable. */
