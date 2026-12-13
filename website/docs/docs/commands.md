@@ -143,11 +143,11 @@ Use `install` with a local APK, then `open` with its package name. To reset one 
 headless. Add `--launch-args=--window` for a window or `--launch-args=--profile=tablet`
 for a built-in profile.
 
-Snapshots include Compose virtual views. Use `press`, `longpress`, `swipe`, `scroll`, `fill`,
+Snapshots include virtual views published by APKSim. Use `press`, `longpress`, `swipe`, `scroll`, `fill`,
 `type`, `back`, `keyboard status`, `keyboard dismiss`, and `keyboard enter` through the control socket.
 Status reports whether the active editor requests the keyboard. Dismiss moves focus with Tab
-up to twice. If an editor still requests the keyboard, dismiss returns `keyboard_dismiss_unavailable`.
-Use `settings appearance light|dark`, `settings location set <lat> <lon>`, and `orientation`
+up to twice. If an editor still requests the keyboard, dismiss returns `UNSUPPORTED_OPERATION` with reason `keyboard_dismiss_unavailable`.
+Use `orientation`
 with a fixed rotation. Device features such as fingerprint simulation and screen recording
 return `UNSUPPORTED_OPERATION`.
 

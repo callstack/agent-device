@@ -36,7 +36,7 @@ function readView(
   const [x, y, right, bottom] = bounds as [number, number, number, number];
   const type = string(view.class);
   const text = string(view.text);
-  const desc = string(view.desc);
+  const desc = string(view.desc) ?? string(view.contentDescription);
   const editable = type?.endsWith('EditText');
   return {
     index,
@@ -68,7 +68,9 @@ function displayMetrics({ width, height, densityDpi }: Record<string, unknown>) 
   const viewport = snapshotViewportSizeFrom({ x: 0, y: 0, width, height });
   if (!viewport) invalidDump();
   const pixelDensity =
-    typeof densityDpi === 'number' && densityDpi > 0 ? densityDpi / 160 : undefined;
+    typeof densityDpi === 'number' && Number.isFinite(densityDpi) && densityDpi > 0
+      ? densityDpi / 160
+      : undefined;
   return { viewport, pixelDensity };
 }
 
@@ -121,6 +123,12 @@ export async function readApksimState(
   control: Control,
   signal?: AbortSignal,
 ): Promise<AppStateRuntimeResult> {
-  const { focusedTitle } = parseViews(await control('dump-views', signal));
-  return parseAndroidComponent(focusedTitle ?? '') ?? {};
+  const bytes = await control('input state', signal);
+  try {
+    return (
+      parseAndroidComponent(string(record(JSON.parse(bytes.toString())).focusedTitle) ?? '') ?? {}
+    );
+  } catch {
+    throw new AppError('COMMAND_FAILED', 'Invalid APKSim input state.');
+  }
 }

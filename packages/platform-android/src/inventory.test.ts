@@ -30,6 +30,21 @@ const RUNNING_EMULATOR_PROBES: ReadonlyArray<readonly [string, string]> = [
 
 const isShellProbe = (call: HostCommandRequest) => call.args.includes('shell');
 
+test('the APKSim ADB endpoint cannot claim a second identity', async () => {
+  const inventory = createAndroidInventory(
+    createHost(async ({ args }) => {
+      assert.deepEqual(args, ['devices', '-l']);
+      return result(
+        'emulator-5584 device product:droidsim_x86_64 model:droidsim device:droidsim\n',
+      );
+    }),
+  );
+  await assert.rejects(inventory.discover({ serial: 'emulator-5584' }, scope), {
+    code: 'UNSUPPORTED_OPERATION',
+  });
+  assert.deepEqual(await inventory.discover({ androidAvdSelection: 'running-only' }, scope), []);
+});
+
 test('apksim discovery requires an explicit allowed instance and no adb tools', async () => {
   const base = createHost(async () => {
     throw new Error('unexpected adb probe');

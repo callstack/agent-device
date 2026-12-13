@@ -1,4 +1,5 @@
-import { apksimControl, apksimInstance, instanceRoot } from './apksim/control.ts';
+import { ownedApksimControl } from './apksim/owner.ts';
+import { apksimInstance, instanceRoot } from './apksim/control.ts';
 import { parseViews, readApksimState, readDisplay } from './apksim/views.ts';
 import type {
   AndroidBlockingDialogFocus,
@@ -50,7 +51,7 @@ const everAnswered = new Map<string, Map<string, boolean>>();
 
 function simulatorControl(device: DeviceInfo) {
   const instance = isAndroidAppSimulator(device) && apksimInstance(device.id);
-  return instance ? apksimControl(instanceRoot(instance)) : undefined;
+  return instance ? ownedApksimControl(instanceRoot(instance)) : undefined;
 }
 
 export function createAndroidObservationAdapter(
@@ -63,7 +64,7 @@ export function createAndroidObservationAdapter(
       return await readApksimState(control);
     },
     readBlockingDialog: async (device) =>
-      simulatorControl(device) ? { status: 'clear' } : await observeBlockingDialog(host, device),
+      simulatorControl(device) ? { status: 'unknown' } : await observeBlockingDialog(host, device),
     async readAppFocus(device, appBundleId, options = {}) {
       const control = simulatorControl(device);
       if (control) return (await readApksimState(control)).package === appBundleId;

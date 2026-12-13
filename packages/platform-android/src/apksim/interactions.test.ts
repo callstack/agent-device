@@ -5,31 +5,33 @@ test('fill uses selection and replacement, preserving Unicode and embedded line 
   const calls: string[] = [];
   const input = apksimInteractor(async (line) => {
     calls.push(line);
+    if (line === 'dump-views')
+      return Buffer.from(
+        JSON.stringify({
+          display: { width: 100, height: 100 },
+          windows: [
+            { root: { class: 'android.widget.EditText', focused: true, bounds: [0, 0, 20, 20] } },
+          ],
+        }),
+      );
     return Buffer.alloc(0);
   }, new AbortController().signal);
   await input.fill(1.4, 2.7, 'π\n"A"');
   await input.longPress(4, 5, 1);
   await input.keyboardEnter?.();
   await input.setOrientation('landscape-left');
-  await input.setSetting('appearance', 'light');
-  await input.setSetting('location', 'set', undefined, { latitude: 0, longitude: -1 });
   await input.back();
   expect(calls).toEqual([
     'input tap 1 3',
-    'input key CTRL+A',
-    'input key DEL',
+    'dump-views',
+    'input key CTRL+A DEL',
     'input text ' + JSON.stringify('π\n"A"'),
     'input down 4 5',
     'input up 4 5',
     'input key ENTER',
     'rotate 90',
-    'night no',
-    'location set 0 -1',
     'back',
   ]);
-  await expect(input.setSetting('appearance', 'toggle')).rejects.toMatchObject({
-    code: 'UNSUPPORTED_OPERATION',
-  });
 });
 
 test('display queries do not require the view tree', async () => {
@@ -75,4 +77,50 @@ test('dismiss crosses a second editor and ignores a stale visibility request aft
   }, new AbortController().signal);
   expect(await input.keyboardDismiss?.()).toMatchObject({ attempts: 2, dismissed: true });
   expect(await input.keyboardStatus?.()).toMatchObject({ visible: false });
+});
+
+test('fill discloses a tap without clearing a different editor', async () => {
+  const calls: string[] = [];
+  const input = apksimInteractor(async (line) => {
+    calls.push(line);
+    return Buffer.from(
+      JSON.stringify({
+        display: { width: 100, height: 100 },
+        windows: [
+          { root: { class: 'android.widget.EditText', focused: true, bounds: [50, 50, 80, 80] } },
+        ],
+      }),
+    );
+  }, new AbortController().signal);
+  await expect(input.fill(2, 3, 'replace')).rejects.toMatchObject({
+    details: { dispatchedSteps: 1 },
+  });
+  expect(calls).toEqual(['input tap 2 3', 'dump-views']);
+  await input.type('\b\b');
+  expect(calls.at(-1)).toBe('input key DEL DEL');
+});
+
+test('rejects a multi-sample path before dispatch', async () => {
+  const input = apksimInteractor(async () => {
+    throw new Error('unexpected dispatch');
+  }, new AbortController().signal);
+  await expect(
+    input.performGesture?.({
+      topology: 'single',
+      intent: 'pan',
+      executionProfile: 'timed-pan',
+      durationMs: 600,
+      viewport: { x: 0, y: 0, width: 500, height: 500 },
+      pointers: [
+        {
+          pointerId: 0,
+          samples: [
+            { offsetMs: 0, point: { x: 20, y: 60 } },
+            { offsetMs: 300, point: { x: 15, y: 90 } },
+            { offsetMs: 600, point: { x: 10, y: 30 } },
+          ],
+        },
+      ],
+    }),
+  ).rejects.toMatchObject({ code: 'UNSUPPORTED_OPERATION' });
 });

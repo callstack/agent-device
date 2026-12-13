@@ -59,8 +59,12 @@ export type DeviceKind = (typeof DEVICE_KINDS)[number];
 export const DEVICE_TARGETS = ['mobile', 'tv', 'desktop'] as const;
 export type DeviceTarget = (typeof DEVICE_TARGETS)[number];
 
-export function isAndroidAppSimulator(device: Pick<DeviceInfo, 'platform' | 'kind'>): boolean {
-  return device.platform === 'android' && device.kind === 'simulator';
+export function isAndroidAppSimulator(
+  device: Pick<DeviceInfo, 'platform' | 'kind' | 'id'>,
+): boolean {
+  return (
+    device.platform === 'android' && device.kind === 'simulator' && device.id.startsWith('apksim:')
+  );
 }
 
 const HOST_APP_DEVICE_ID_INFIX = ':app:';

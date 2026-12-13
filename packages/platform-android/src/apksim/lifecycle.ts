@@ -3,7 +3,7 @@ import {
   readCurrentOwnerIdentity,
   signalProcessGroupBestEffort,
 } from '@agent-device/host-kit/process';
-import { settleWithin } from '@agent-device/host-kit/retry';
+import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import { AppError } from '@agent-device/kernel/errors';
 import type { OpenApplicationInput } from '@agent-device/contracts/application-lifecycle-runtime';
@@ -16,6 +16,7 @@ type Running = {
   control: Control;
   child: ExecBackgroundResult['child'];
   exited: Promise<void>;
+  registration?: ReturnType<typeof registerApksimOwner>;
 };
 
 export function launchOptions(input: OpenApplicationInput) {
@@ -49,7 +50,8 @@ export class ApksimProcesses {
   private readonly running = new Map<string, Running>();
 
   owns(instance: string, name: string): boolean {
-    return this.running.get(instance)?.packageName === name;
+    const run = this.running.get(instance);
+    return run?.packageName === name && run.registration?.current() === true;
   }
 
   async stop(instance: string, target?: string): Promise<void> {
@@ -60,11 +62,19 @@ export class ApksimProcesses {
         'INVALID_ARGS',
         'The requested package does not own this apksim instance.',
       );
+    if (!run.registration?.current()) {
+      await this.terminate(run);
+      return;
+    }
     const quit = new AbortController();
     void run.control('quit', quit.signal).catch(() => undefined);
     const exit = await settleWithin(() => run.exited, 2000);
     quit.abort();
     if (exit.kind === 'settled' || this.running.get(instance) !== run) return;
+    await this.terminate(run);
+  }
+
+  private async terminate(run: Running) {
     if (run.child.pid) signalProcessGroupBestEffort(run.child.pid, 'SIGKILL');
     if ((await settleWithin(() => run.exited, 2000)).kind === 'deadline') {
       throw new AppError('COMMAND_FAILED', 'apksim did not exit after quit.');
@@ -112,28 +122,23 @@ export class ApksimProcesses {
       },
     );
     const idle = Promise.withResolvers<void>();
-    let tail = '';
     for (const stream of [child.stdout, child.stderr]) {
       let previous = '';
       stream?.on('data', (chunk: Buffer) => {
         const text = previous + chunk.toString();
         if (text.includes('DROIDSIM-RUN idle')) idle.resolve();
         previous = text.slice(-32);
-        tail = (tail + chunk.toString()).slice(-2048);
       });
     }
-    let release: ReturnType<typeof registerApksimOwner> | undefined;
     const exited = wait
       .then(
         ({ exitCode }) =>
-          idle.reject(
-            new AppError('COMMAND_FAILED', 'apksim exited during launch.', { exitCode, tail }),
-          ),
+          idle.reject(new AppError('COMMAND_FAILED', 'apksim exited during launch.', { exitCode })),
         idle.reject,
       )
       .then(async () => {
         if (this.running.get(instance) === run) this.running.delete(instance);
-        await release?.();
+        await run.registration?.release();
       });
     const run: Running = { child, packageName, control, exited };
     this.running.set(instance, run);
@@ -146,7 +151,7 @@ export class ApksimProcesses {
       }
       if (this.running.get(instance) !== run)
         throw new AppError('COMMAND_FAILED', 'apksim exited before registration.');
-      release = registerApksimOwner(instanceRoot(instance), readCurrentOwnerIdentity());
+      run.registration = registerApksimOwner(instanceRoot(instance), readCurrentOwnerIdentity());
     } catch (error) {
       if (this.running.get(instance) === run) await this.stop(instance);
       signal.throwIfAborted();

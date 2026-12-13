@@ -26,9 +26,7 @@ test('apksim binds only native capabilities without probing adb or the recorder'
   expect(facts.operations.keyboardStatus.available).toBe(true);
   expect(facts.operations.keyboardDismiss.available).toBe(true);
   expect(facts.operations.keyboardEnter.available).toBe(true);
-  expect(facts.operations.setSetting).toMatchObject({
-    subjects: { appearance: { available: true }, location: { available: true } },
-  });
+  expect(facts.operations.setSetting.available).toBe(false);
   await expect(
     binding.operations.resolveOpenTarget?.({ target: 'dev.example', surface: 'app' }),
   ).resolves.toEqual({ appBundleId: 'dev.example' });

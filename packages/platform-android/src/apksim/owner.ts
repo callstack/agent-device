@@ -6,10 +6,10 @@ import {
   readHostDirectory,
   unlinkHostFile,
 } from '@agent-device/host-kit/host-file';
-import type { OwnerIdentity } from '@agent-device/host-kit/process';
+import { readCurrentOwnerIdentity, type OwnerIdentity } from '@agent-device/host-kit/process';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { AppError } from '@agent-device/kernel/errors';
-import { apksimControl } from './control.ts';
+import { apksimControl, unavailableControl, type Control } from './control.ts';
 
 function ownerMarker(root: string, owner: OwnerIdentity): string | undefined {
   const socket = path.join(root, 'control.sock');
@@ -22,11 +22,27 @@ function ownerMarker(root: string, owner: OwnerIdentity): string | undefined {
   return path.join(root, '.agent-device-' + token);
 }
 
+export function ownedApksimControl(root: string): Control {
+  const send = apksimControl(root);
+  const owner = readCurrentOwnerIdentity();
+  return async (command, signal) => {
+    const marker = ownerMarker(root, owner);
+    if (!marker) throw unavailableControl();
+    if (!lstatIfPresent(marker)?.isFile())
+      throw new AppError('DEVICE_IN_USE', 'Another process owns this APKSim instance.');
+    return await send(command, signal);
+  };
+}
+
 export function registerApksimOwner(root: string, owner: OwnerIdentity) {
   const destination = ownerMarker(root, owner);
   if (!destination) throw new AppError('COMMAND_FAILED', 'Cannot establish apksim ownership.');
   publishFileSync({ destination, contents: '', mode: 0o600 });
-  return async () => await unlinkHostFile(destination).catch(() => undefined);
+  return {
+    current: () =>
+      ownerMarker(root, owner) === destination && !!lstatIfPresent(destination)?.isFile(),
+    release: async () => await unlinkHostFile(destination).catch(() => undefined),
+  };
 }
 
 export async function cleanupApksimForOwner(

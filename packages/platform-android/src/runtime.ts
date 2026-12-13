@@ -136,7 +136,7 @@ const lockScreenTvUnavailable = unavailableFact(
   'lock-screen is supported on Android phones and tablets only.',
 );
 function androidLockScreenFact(device: DeviceInfo): RuntimeOperationFact {
-  if (isAndroidAppSimulator(device)) return lockScreenKindUnavailable;
+  if (device.kind === 'simulator') return lockScreenKindUnavailable;
   return device.target === 'tv' ? lockScreenTvUnavailable : available;
 }
 const headlessUnavailable = unavailableFact(
@@ -244,17 +244,17 @@ const androidTvDragUnavailable = unavailableFact(
  * one-contact fling or pan (the D-pad adapter executes those).
  */
 function androidTouchTargetFact(device: DeviceInfo, refusal: RuntimeOperationFact) {
-  if (isAndroidAppSimulator(device)) return gestureKindUnavailable;
+  if (device.kind === 'simulator') return gestureKindUnavailable;
   return device.target === 'tv' ? refusal : available;
 }
 
 function androidGestureFact(device: DeviceInfo) {
-  return isAndroidAppSimulator(device) ? gestureKindUnavailable : available;
+  return device.kind === 'simulator' ? gestureKindUnavailable : available;
 }
 
 /** adb drives every interaction cell the same way; only the synthetic `simulator` row lacks a device. */
 function androidTouchFact(device: DeviceInfo) {
-  return isAndroidAppSimulator(device) ? focusKindUnavailable : available;
+  return device.kind === 'simulator' ? focusKindUnavailable : available;
 }
 
 /**
@@ -281,7 +281,7 @@ const tvRemoteUnavailable = unavailableFact(
  * a real non-TV device), so both refuse with the identical hint text.
  */
 function androidTvRemoteFact(device: DeviceInfo): RuntimeOperationFact {
-  return !isAndroidAppSimulator(device) && device.target === 'tv' ? available : tvRemoteUnavailable;
+  return device.kind !== 'simulator' && device.target === 'tv' ? available : tvRemoteUnavailable;
 }
 
 export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): PlatformRuntimeOwner {
@@ -298,7 +298,7 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
    */
   const clipboardShell = new Map<string, AndroidClipboardShellSupport>();
   const clipboardFact = async (device: DeviceInfo): Promise<RuntimeOperationFact> => {
-    if (isAndroidAppSimulator(device)) return clipboardShellUnavailable;
+    if (device.kind === 'simulator') return clipboardShellUnavailable;
     const support =
       clipboardShell.get(device.id) ?? (await probeClipboardShellSupport(host, device));
     // Only a definitive answer is worth keeping: a build's shell command set cannot change while
@@ -308,7 +308,7 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
     return androidClipboardRuntimeFact(support);
   };
   const inspectFacts = async (device: Parameters<typeof appLogs.inspectFacts>[0]) => {
-    if (isAndroidAppSimulator(device) && apksimInstance(device.id)) return apksimFacts(device);
+    if (isAndroidAppSimulator(device)) return apksimFacts(device);
     const logs = await appLogs.inspectFacts(device);
     const deployment = androidAppDeploymentFacts(device);
     const clipboardCell = await clipboardFact(device);
@@ -317,7 +317,7 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
       operations: {
         ...logs.operations,
         ...deployment,
-        appState: isAndroidAppSimulator(device) ? appStateUnavailable : available,
+        appState: device.kind === 'simulator' ? appStateUnavailable : available,
         networkDump: available,
         screenRecordingStart: available,
         screenRecordingReattach: available,
@@ -326,12 +326,12 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
           PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
         ),
         ...snapshotRuntimeOperationFacts({
-          capture: isAndroidAppSimulator(device) ? snapshotKindUnavailable : available,
+          capture: device.kind === 'simulator' ? snapshotKindUnavailable : available,
           customActions: snapshotCustomActionsUnavailable,
-          withoutActiveApp: isAndroidAppSimulator(device) ? snapshotKindUnavailable : available,
+          withoutActiveApp: device.kind === 'simulator' ? snapshotKindUnavailable : available,
         }),
         ...screenshotRuntimeOperationFacts({
-          capture: isAndroidAppSimulator(device) ? screenshotKindUnavailable : available,
+          capture: device.kind === 'simulator' ? screenshotKindUnavailable : available,
         }),
         // No native text reading: every text wait on this owner polls the canonical tree. No live
         // selector read either: the off-screen guard refuses on the capture's verdict unchanged.
@@ -367,7 +367,7 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
         // uiautomator reads text at a point through the same adb path the snapshot uses, so the
         // synthetic `simulator` row is the only Android kind without a live read.
         ...elementTextRuntimeOperationFacts({
-          readTextAtPoint: isAndroidAppSimulator(device) ? elementTextKindUnavailable : available,
+          readTextAtPoint: device.kind === 'simulator' ? elementTextKindUnavailable : available,
         }),
         ...backRuntimeOperationFacts({ back: androidTouchFact(device) }),
         // `home` and `app-switcher` are one `input keyevent` each, admitted wherever the retired

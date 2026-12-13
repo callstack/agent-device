@@ -33,28 +33,34 @@ async function exchange(chunks: Array<string | Buffer>) {
   }
 }
 
-test('half closes the command and reads a split byte-counted binary frame', async () => {
-  const png = Buffer.from([137, 80, 78, 71, 0, 10, 255]);
-  expect(await exchange(['O', 'K 7', '\n', png.subarray(0, 2), png.subarray(2)])).toEqual(png);
-  expect(await exchange(['OK 0\n'])).toHaveLength(0);
-});
+test.skipIf(process.platform === 'win32')(
+  'half closes the command and reads a split byte-counted binary frame',
+  async () => {
+    const png = Buffer.from([137, 80, 78, 71, 0, 10, 255]);
+    expect(await exchange(['O', 'K 7', '\n', png.subarray(0, 2), png.subarray(2)])).toEqual(png);
+    expect(await exchange(['OK 0\n'])).toHaveLength(0);
+  },
+);
 
-test('reports ERR payloads and bounds malformed or truncated frames', async () => {
-  await expect(exchange(['ERR 3\n', '雪'])).rejects.toMatchObject({
-    code: 'COMMAND_FAILED',
-    details: { message: '雪' },
-  });
-  for (const frame of [
-    'OK 4\nx',
-    'OK 1\nxx',
-    'OK -2\n',
-    'BAD 0\n',
-    'OK 999999999\n',
-    'x'.repeat(64),
-  ]) {
-    await expect(exchange([frame])).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
-  }
-});
+test.skipIf(process.platform === 'win32')(
+  'redacts ERR payloads and bounds malformed or truncated frames',
+  async () => {
+    await expect(exchange(['ERR 3\n', '雪'])).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      details: { dispatched: 'unknown' },
+    });
+    for (const frame of [
+      'OK 4\nx',
+      'OK 1\nxx',
+      'OK -2\n',
+      'BAD 0\n',
+      'OK 999999999\n',
+      'x'.repeat(64),
+    ]) {
+      await expect(exchange([frame])).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+    }
+  },
+);
 
 test('rejects path traversal and multiple commands before connecting', async () => {
   for (const name of ['..', '../other', 'a/b', '', '--fresh'])

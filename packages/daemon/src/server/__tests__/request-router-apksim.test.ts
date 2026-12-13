@@ -37,8 +37,9 @@ test.each([
   { command: 'boot', positionals: [] },
   { command: 'batch', positionals: [] },
   { command: 'snapshot', positionals: [] },
+  { command: 'close', positionals: [] },
 ])('public-network $command cannot bind a host app simulator', async ({ command, positionals }) => {
-  const existing = command === 'snapshot';
+  const existing = command === 'snapshot' || command === 'close';
   const store = makeSessionStore('remote-apksim-');
   if (existing) store.publish(session, makeSession(session, { device }));
   const resolve = getResolveTargetDeviceMock().mockReset().mockResolvedValue(device);

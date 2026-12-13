@@ -1,7 +1,13 @@
 import net from 'node:net';
 import path from 'node:path';
-import { hostHomeDirectory } from '@agent-device/host-kit/host-file';
-import { AppError } from '@agent-device/kernel/errors';
+import { lstatIfPresent } from '@agent-device/host-kit/file';
+import { hostHomeDirectory, hostFileLstatSync } from '@agent-device/host-kit/host-file';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+
+const APKSIM_REASONS = {
+  // The named APKSim instance has no available app control socket.
+  unavailable: { reason: 'android_apksim_control_unavailable' },
+} as const satisfies ReasonTable<'android apksim'>;
 
 const MAX_FRAME_BYTES = 64 * 1024 * 1024;
 const PREFIX = 'apksim:';
@@ -19,10 +25,28 @@ export function apksimInstance(serial: string): string | undefined {
 }
 
 export function instanceRoot(name: string): string {
-  return path.join(hostHomeDirectory(), '.apksim', 'run', name);
+  const home = hostHomeDirectory();
+  const uid = hostFileLstatSync(home).uid;
+  let current = home;
+  for (const segment of ['.apksim', 'run', name]) {
+    current = path.join(current, segment);
+    const stat = lstatIfPresent(current);
+    if (stat && (!stat.isDirectory() || stat.uid !== uid || stat.mode & 0o022))
+      throw new AppError('COMMAND_FAILED', 'Invalid APKSim instance directory.');
+  }
+  return current;
 }
 
 export type Control = (command: string, signal?: AbortSignal) => Promise<Buffer>;
+
+export function unavailableControl(cause?: unknown) {
+  return new AppError(
+    'COMMAND_FAILED',
+    'APKSim control unavailable. Open an app on the named instance.',
+    { reason: APKSIM_REASONS.unavailable.reason, dispatched: 'no' },
+    cause,
+  );
+}
 
 export function apksimControl(root: string): Control {
   const socketPath = path.join(root, 'control.sock');
@@ -46,6 +70,13 @@ export function apksimControl(root: string): Control {
     } catch (error) {
       signal?.throwIfAborted();
       if (error instanceof AppError) throw error;
+      if (
+        error instanceof Error &&
+        'code' in error &&
+        (error.code === 'ENOENT' || error.code === 'ECONNREFUSED')
+      ) {
+        throw unavailableControl(error);
+      }
       throw new AppError(
         'COMMAND_FAILED',
         'Cannot reach apksim. Open an APK or installed package first.',
@@ -90,7 +121,7 @@ async function readFrame(socket: net.Socket): Promise<Buffer> {
   const payload = Buffer.concat(chunks, length);
   if (status === 'ERR')
     throw new AppError('COMMAND_FAILED', 'apksim rejected the command.', {
-      message: payload.subarray(0, 2048).toString(),
+      dispatched: 'unknown',
     });
   return payload;
 }

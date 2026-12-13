@@ -25,6 +25,8 @@ export type ExtractArchiveOptions = {
  */
 export async function extractArchiveSafely(options: ExtractArchiveOptions): Promise<void> {
   options.signal?.throwIfAborted();
+  if (options.selectZipEntry && options.type !== 'zip')
+    throw new TypeError('selectZipEntry requires a ZIP archive');
   const archivePath = path.resolve(options.archivePath);
   const outputRoot = path.resolve(options.outputRoot);
   if (archivePath === outputRoot || archivePath.startsWith(`${outputRoot}${path.sep}`)) {

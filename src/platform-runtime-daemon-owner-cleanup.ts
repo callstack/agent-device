@@ -26,8 +26,12 @@ export function createDaemonOwnerCleanup(host: HostEnvironment): DaemonOwnerClea
             cleanupRunnerLeasesForOwner(owner),
             cleanupApksimForOwner(host, { pid: owner.pid, startTime: owner.startTime ?? null }),
           ]);
-          const failed = results.find((result) => result.status === 'rejected');
-          if (failed?.status === 'rejected') throw failed.reason;
+          const failures = results
+            .filter((result) => result.status === 'rejected')
+            .map((result) => result.reason);
+          if (failures.length > 1)
+            throw new AggregateError(failures, 'Daemon owner cleanup failed');
+          if (failures.length) throw failures[0];
         });
       } finally {
         state.dispose();

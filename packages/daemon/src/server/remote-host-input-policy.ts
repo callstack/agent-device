@@ -229,14 +229,13 @@ function remoteHostInputDenied(field: string, hint = REMOTE_HOST_INPUT_HINT): Ap
 
 function assertRemoteDeviceAdmitted(request: DaemonRequest, device: DeviceInfo): void {
   if (!request.internal?.publicNetworkOnly) return;
-  if (request.command === 'close') return;
   if (isAndroidAppSimulator(device)) {
     throw remoteHostInputDenied(
       'serial',
       'Use a local daemon for apksim. APKs run on the daemon host.',
     );
   }
-  if (device.platform !== 'web') return;
+  if (request.command === 'close' || device.platform !== 'web') return;
   throw new AppError(
     'UNSUPPORTED_OPERATION',
     'The managed web browser cannot enforce public-network-only access for remote requests.',

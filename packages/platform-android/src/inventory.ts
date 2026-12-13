@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { apksimInstance } from './apksim/control.ts';
+import { apksimInstance, instanceRoot, apksimControl } from './apksim/control.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv, shellFragment, type ShellWord } from '@agent-device/kernel/device-shell';
 import { AppError, asAppError } from '@agent-device/kernel/errors';
@@ -72,6 +72,7 @@ async function discoverAndroidDevices(
   if (serial && instance) {
     if (request.androidSerialAllowlist && !request.androidSerialAllowlist.includes(serial))
       return [];
+    apksimControl(instanceRoot(instance));
     if (!(await host.commands.which('android')))
       throw new AppError('TOOL_MISSING', 'Install the Android CLI with apksim support.');
     return [
@@ -151,7 +152,15 @@ async function listDeviceEntries(context: AndroidInventoryContext): Promise<Andr
       'Verify adb is running and the device appears in `adb devices`.',
     );
   }
-  return parseAndroidDeviceEntries(result.stdout);
+  return parseAndroidDeviceEntries(result.stdout).filter((entry) => {
+    if (entry.rawModel !== 'droidsim' || !isAndroidEmulatorSerial(entry.serial)) return true;
+    if (entry.serial === context.selectedSerial)
+      throw new AppError(
+        'UNSUPPORTED_OPERATION',
+        'Use --serial apksim:<instance> instead of the APKSim ADB endpoint.',
+      );
+    return false;
+  });
 }
 
 /**

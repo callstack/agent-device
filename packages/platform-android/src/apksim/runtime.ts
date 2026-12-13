@@ -18,9 +18,9 @@ import { bindLocalInteractorOperationSet } from '@agent-device/contracts/local-i
 import { defaultCaptureOnly } from '@agent-device/contracts/screenshot-runtime';
 import { bindLocalSnapshotInteractor } from '@agent-device/contracts/snapshot-runtime';
 import { keyboardRuntimeOperationFacts } from '@agent-device/contracts/keyboard-runtime';
-import { settingsRuntimeOperationFacts } from '@agent-device/contracts/settings-runtime';
 import { sleep } from '@agent-device/host-kit/retry';
 import { apksimControl, instanceRoot } from './control.ts';
+import { ownedApksimControl } from './owner.ts';
 import { readApksimState } from './views.ts';
 import { apksimInteractor } from './interactions.ts';
 import { type ApksimProcesses, launchOptions } from './lifecycle.ts';
@@ -80,11 +80,6 @@ export function apksimFacts(device: DeviceInfo): RuntimeFacts<PlatformRuntimeOpe
       gestureViewport: available,
       readDisplayDensity: available,
       scrollDirection: available,
-      ...settingsRuntimeOperationFacts({
-        target: available,
-        unsupported,
-        write: { appearance: available, location: available },
-      }),
     },
   };
 }
@@ -99,7 +94,8 @@ export function bindApksim(
     scope: { signal },
   } = request;
   const root = instanceRoot(instance);
-  const control = apksimControl(root);
+  const control = ownedApksimControl(root);
+  const startup = apksimControl(root);
   const facts = apksimFacts(device);
   const resolver = {
     device,
@@ -110,9 +106,9 @@ export function bindApksim(
     await listPackages(instance, signal);
     return { ...device, booted: true };
   };
-  const stop = async () => {
-    await processes.stop(instance);
-    await processes.requireStopped(instance, control, signal);
+  const stop = async (target?: string) => {
+    await processes.stop(instance, target);
+    await processes.requireStopped(instance, startup, signal);
   };
   const operations: Partial<PlatformRuntimeOperations> = {
     ...bindLocalInteractorOperationSet({
@@ -135,7 +131,8 @@ export function bindApksim(
     },
     openApplication: async (input) => {
       const name = input.appBundleId;
-      if (!input.target) return { timing: {} };
+      if (!input.target)
+        throw new AppError('INVALID_ARGS', 'Open a local APK or an installed package on APKSim.');
       if (!name) throw new AppError('INVALID_ARGS', 'Missing apksim package name.');
       const { args, fresh } = launchOptions(input);
       if (
@@ -154,7 +151,7 @@ export function bindApksim(
       } else {
         await prepareInstalledPackage(instance, name, signal, fresh);
       }
-      await processes.launch(instance, name, args, control, signal);
+      await processes.launch(instance, name, args, startup, signal);
       return { appBundleId: name, timing: {} };
     },
     deployApp: async (input) => {
@@ -167,8 +164,7 @@ export function bindApksim(
       await installPackage(instance, input.appPath, name, signal, input.replaceExisting);
       return { packageName: name, launchTarget: name };
     },
-    closeApplication: async (input) =>
-      await processes.stop(instance, input.positionals[0] ?? input.appBundleId),
+    closeApplication: async (input) => await stop(input.positionals[0] ?? input.appBundleId),
     finalizeApplicationClose: async () => await processes.stop(instance),
   };
   return {

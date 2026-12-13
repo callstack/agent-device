@@ -75,6 +75,52 @@ async function dismissIme(control: Control, signal: AbortSignal) {
   });
 }
 
+async function enterText(
+  control: Control,
+  signal: AbortSignal,
+  text: string,
+  delay = 0,
+  target?: { x: number; y: number },
+) {
+  let sent = 0;
+  async function send(line: string) {
+    await control(line, signal);
+    sent++;
+  }
+  try {
+    if (target) {
+      await send('input tap ' + xy(target.x, target.y));
+      const { snapshot } = parseViews(await control('dump-views', signal));
+      const focused = snapshot.nodes.some(
+        (n) =>
+          n.editable &&
+          n.focused &&
+          n.visibleToUser !== false &&
+          n.rect &&
+          containsPoint(n.rect, target.x, target.y),
+      );
+      if (!focused)
+        throw new AppError('COMMAND_FAILED', 'APKSim has no focused editor at the target.');
+      await send('input key CTRL+A DEL');
+    }
+    if (!text) return;
+    const deleting = !target && text === '\b'.repeat(text.length);
+    const chunks = delay ? Array.from(text) : [text];
+    for (const [index, chunk] of chunks.entries()) {
+      if (index) await sleep(delay, signal);
+      if (deleting) await deleteCharacters(send, chunk.length);
+      else await send('input text ' + JSON.stringify(chunk));
+    }
+  } catch (error) {
+    throw discloseDispatchAfterSteps(error, sent);
+  }
+}
+
+async function deleteCharacters(send: (line: string) => Promise<void>, count: number) {
+  for (let i = 0; i < count; i += 24)
+    await send('input key' + ' DEL'.repeat(Math.min(24, count - i)));
+}
+
 export function apksimInteractor(control: Control, signal: AbortSignal): Interactor {
   const send = async (line: string) => {
     await control(line, signal);
@@ -83,15 +129,6 @@ export function apksimInteractor(control: Control, signal: AbortSignal): Interac
   const tap = async (x: number, y: number) => await send('input tap ' + xy(x, y));
   const swipe = async (x1: number, y1: number, x2: number, y2: number, ms: number) => {
     await send('input swipe ' + xy(x1, y1) + ' ' + xy(x2, y2) + ' ' + Math.round(ms));
-  };
-  const type = async (text: string, delay = 0) => {
-    if (!delay) return await send('input text ' + JSON.stringify(text));
-    let first = true;
-    for (const character of text) {
-      if (!first) await sleep(delay, signal);
-      await send('input text ' + JSON.stringify(character));
-      first = false;
-    }
   };
   return {
     ...createUnsupportedInteractor('apksim'),
@@ -106,11 +143,7 @@ export function apksimInteractor(control: Control, signal: AbortSignal): Interac
     },
     tap,
     focus: tap,
-    type,
-    doubleTap: async (x, y) => {
-      await tap(x, y);
-      await tap(x, y);
-    },
+    type: async (text, delay) => await enterText(control, signal, text, delay),
     longPress: async (x, y, ms = 800) => {
       const point = xy(x, y);
       await send('input down ' + point);
@@ -119,15 +152,10 @@ export function apksimInteractor(control: Control, signal: AbortSignal): Interac
         await send('input up ' + point);
       } catch (error) {
         await control('input cancel ' + point).catch(() => undefined);
-        throw error;
+        throw discloseDispatchAfterSteps(error, 1);
       }
     },
-    fill: async (x, y, text, delay) => {
-      await tap(x, y);
-      await send('input key CTRL+A');
-      await send('input key DEL');
-      if (text) await type(text, delay);
-    },
+    fill: async (x, y, text, delay) => await enterText(control, signal, text, delay, { x, y }),
     readTextAtPoint: async ({ x, y }) => {
       const node = (await views()).snapshot.nodes
         .reverse()
@@ -138,7 +166,7 @@ export function apksimInteractor(control: Control, signal: AbortSignal): Interac
             n.visibleToUser !== false &&
             (n.editable || n.label),
         );
-      return node?.text ?? node?.value ?? node?.label;
+      return node?.value ?? node?.label ?? node?.text;
     },
     keyboardStatus: async () => await readIme(control, signal),
     keyboardDismiss: async () => await dismissIme(control, signal),
@@ -150,8 +178,11 @@ export function apksimInteractor(control: Control, signal: AbortSignal): Interac
     gestureViewport: async () => ({ x: 0, y: 0, ...(await readDisplay(control, signal)).viewport }),
     readDisplayDensity: async () => (await readDisplay(control, signal)).pixelDensity,
     performGesture: async (plan) => {
-      if (plan.topology !== 'single')
-        throw new AppError('UNSUPPORTED_OPERATION', 'apksim requires a single contact.');
+      if (plan.topology !== 'single' || plan.pointers[0].samples.length !== 2 || plan.contactOrigin)
+        throw new AppError(
+          'UNSUPPORTED_OPERATION',
+          'APKSim supports only straight single-pointer swipes and stationary long presses.',
+        );
       const { start, end } = singlePointerPlanEndpoints(plan);
       await swipe(start.x, start.y, end.x, end.y, plan.durationMs);
     },
@@ -177,19 +208,6 @@ export function apksimInteractor(control: Control, signal: AbortSignal): Interac
     setOrientation: async (orientation) => {
       await send('rotate ' + deviceRotationSurfaceDegrees(orientation));
       return { orientation };
-    },
-    setSetting: async (setting, state, _app, options) => {
-      if (setting === 'appearance' && (state === 'light' || state === 'dark'))
-        return await send('night ' + (state === 'dark' ? 'yes' : 'no'));
-      if (
-        setting === 'location' &&
-        state === 'set' &&
-        options?.latitude !== undefined &&
-        options.longitude !== undefined
-      ) {
-        return await send('location set ' + options.latitude + ' ' + options.longitude);
-      }
-      throw new AppError('UNSUPPORTED_OPERATION', 'This setting is unavailable on apksim.');
     },
   };
 }

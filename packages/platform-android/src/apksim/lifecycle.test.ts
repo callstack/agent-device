@@ -8,19 +8,27 @@ vi.mock('@agent-device/host-kit/command', async (importOriginal) => ({
   runCmdBackground: vi.fn(),
 }));
 
-vi.mock('./owner.ts', () => ({ registerApksimOwner: () => async () => {} }));
+const { kill } = vi.hoisted(() => ({ kill: vi.fn() }));
+vi.mock('@agent-device/host-kit/process', async (original) => ({
+  ...(await original<typeof import('@agent-device/host-kit/process')>()),
+  signalProcessGroupBestEffort: kill,
+}));
+vi.mock('./owner.ts', () => ({
+  registerApksimOwner: () => ({ current: () => true, release: async () => {} }),
+}));
 
 function launch(pong = 'pong') {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
   const exit = Promise.withResolvers<Awaited<ExecBackgroundResult['wait']>>();
   const end = (exitCode: number) => exit.resolve({ exitCode, stdout: '', stderr: '' });
-  const child = { stdout, stderr } as unknown as ExecBackgroundResult['child'];
+  const child = { stdout, stderr, pid: 12345 } as unknown as ExecBackgroundResult['child'];
   vi.mocked(runCmdBackground).mockReturnValueOnce({ child, wait: exit.promise });
   const control = vi.fn(async (line: string) => {
     if (line === 'quit') end(0);
     return Buffer.from(pong);
   });
+  kill.mockReset().mockImplementation(() => end(1));
   const processes = new ApksimProcesses();
   const controller = new AbortController();
   const started = processes.launch(
@@ -37,6 +45,7 @@ test('launch waits for a complete idle marker and ping, then close stops only th
   const run = launch();
   run.stderr.write('DROIDSIM-');
   run.stdout.write('other stream');
+  await new Promise((resolve) => setImmediate(resolve));
   expect(run.control).not.toHaveBeenCalled();
   run.stderr.write('RUN idle\n');
   await run.started;
@@ -59,17 +68,20 @@ test('startup exit and bad ping do not publish a running app', async () => {
     details: { exitCode: 2 },
   });
   expect(exited.control).not.toHaveBeenCalled();
+  expect(exited.processes.owns('demo', 'dev.example')).toBe(false);
   const bad = launch('wrong');
   bad.stdout.write('DROIDSIM-RUN idle');
   await expect(bad.started).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
-  expect(bad.control.mock.calls.map(([line]) => line)).toEqual(['ping', 'quit']);
+  expect(bad.control.mock.calls.map(([line]) => line)).toEqual(['ping']);
+  expect(kill).toHaveBeenCalledWith(12345, 'SIGKILL');
 });
 
 test('cancellation before idle releases the process', async () => {
   const run = launch();
   run.controller.abort();
   await expect(run.started).rejects.toMatchObject({ name: 'AbortError' });
-  expect(run.control.mock.calls.map(([line]) => line)).toEqual(['quit']);
+  expect(run.control).not.toHaveBeenCalled();
+  expect(kill).toHaveBeenCalledWith(12345, 'SIGKILL');
 });
 
 test('an occupied instance reports the exact recovery command without stopping it', async () => {
