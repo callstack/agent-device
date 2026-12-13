@@ -131,8 +131,8 @@ export function daemonStopCommand(stateDir: string): string {
  * before running it, and the retry is withheld. So `dispatched: 'no'` states that the command did
  * not run — what makes a resend safe, for a UI action as much as for a read — and a caller branches
  * on the reason instead of comparing the message. `attempts` counts the gate's probes, more than
- * one when it re-probed within the command's budget. `healthRecoveryBudgetMs` is present only when
- * that budget ran out, which tells a spent budget from a single failed probe.
+ * one when it re-probed. `healthRecoveryBudgetMs` is present only when the time reserved for
+ * health checks ran out.
  */
 export function remoteDaemonUnavailableError(params: {
   daemonBaseUrl: string | undefined;

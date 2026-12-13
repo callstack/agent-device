@@ -48,6 +48,8 @@ import type { DaemonDispatch } from './daemon-client-request.ts';
 
 type ResolvedDaemonTransport = LoopbackTransport;
 type SendRequestOptions = {
+  /** The original command budget to report when the RPC timer only covers the remaining time. */
+  requestTimeoutMs?: number;
   /** The host whose working directory and environment this request's client-side work reads. */
   host: HostEnvironment;
   leaseCheckedByAdmission?: true;
@@ -503,9 +505,6 @@ function remoteResendPort(
       await sendRequestWithTransport(info, req, statePaths, budgetMs, transport, options),
     readHealth: async (probeMs) =>
       await readRemoteDaemonHealth(info, probeMs, options.signal, options.dispatch),
-    // Live reads only: another call may refill the cache while recovery waits.
-    probeHealth: async (probeMs, signal) =>
-      await readRemoteDaemonHealth(info, probeMs, signal, options.dispatch),
     invalidateHealth: async () => await invalidateRemoteDaemonHealth(info),
     refuseIfAborted: () => refuseAbortedRequest(options.signal, req.meta?.requestId),
     budgetSpent: () => requestTimeoutError(timeoutMs ?? 0, req.meta?.requestId, false),
@@ -871,7 +870,12 @@ async function sendHttpRequest(
       typeof timeoutMs === 'number'
         ? setTimeout(() => {
             rejectOnce(
-              requestTimeoutError(timeoutMs, req.meta?.requestId, requestSent, responseStarted),
+              requestTimeoutError(
+                options.requestTimeoutMs ?? timeoutMs,
+                req.meta?.requestId,
+                requestSent,
+                responseStarted,
+              ),
             );
             request.destroy();
           }, timeoutMs)

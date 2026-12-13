@@ -1,11 +1,12 @@
 import { sleep } from '@agent-device/host-kit/retry';
-import type { RemoteHealthRecovery } from './daemon-client-lifecycle.ts';
-import type { DaemonInfo } from './daemon-client-metadata.ts';
 import type { RemoteDaemonHealth } from './daemon-client-transport.ts';
-import { remoteDaemonUnavailableError } from './daemon-lifecycle-errors.ts';
+import {
+  remoteDaemonUnavailableError,
+  REMOTE_DAEMON_UNREACHABLE_HINT,
+} from './daemon-lifecycle-errors.ts';
 
-/** The pause between `/health` probes while a remote daemon is unavailable. */
 const REMOTE_HEALTH_REPROBE_INTERVAL_MS = 1_000;
+const REMOTE_HEALTH_RECOVERY_MS = 5_000;
 
 /**
  * Whether a failed probe may have reached an endpoint that is coming back: it answered with a server
@@ -16,47 +17,51 @@ function isTransientHealthFailure(health: RemoteDaemonHealth): boolean {
   return health.timedOut === true || health.statusCode !== undefined;
 }
 
-/**
- * Answers a remote `/health` gate whose first probe failed. When the command has a request budget
- * and the endpoint is there but not ready, it re-probes until the daemon answers or that budget
- * ends. The gate stands before the first send, so nothing reached the daemon, and a resend is safe
- * for any command, a UI action included. The wait does not shorten the send's own budget: a command
- * dispatched with too little time left could time out after it reached the device. The typed refusal
- * states every probe it made.
- */
-export async function recoverRemoteDaemonHealth(params: {
-  info: DaemonInfo;
-  failedProbe: RemoteDaemonHealth;
-  recovery: RemoteHealthRecovery | undefined;
-  /** When the command's budget ends, on the `performance.now()` clock: it started with the first probe. */
-  deadline: number;
-  hint: string;
-  /** One `/health` probe within `probeTimeoutMs`. */
-  probe: (probeTimeoutMs: number, signal: AbortSignal | undefined) => Promise<RemoteDaemonHealth>;
-}): Promise<RemoteDaemonHealth> {
-  const { info, recovery, deadline, hint } = params;
+/** Charge every probe to the request and reserve at least half of even a short timeout for the RPC. */
+export async function checkRemoteDaemonHealth(params: {
+  daemonBaseUrl: string | undefined;
+  timeoutMs: number | undefined;
+  signal: AbortSignal | undefined;
+  probe: (probeTimeoutMs: number | undefined) => Promise<RemoteDaemonHealth>;
+  /** A checked RPC that never connected counts as the first probe on its existing deadline. */
+  failedConnect?: { timedOut: boolean; deadline: number | undefined };
+}): Promise<{ health: RemoteDaemonHealth; remainingMs: number | undefined }> {
+  const { daemonBaseUrl, timeoutMs, signal, failedConnect } = params;
+  const started = performance.now();
+  const deadline = failedConnect?.deadline ?? started + (timeoutMs ?? 0);
+  const sendReserveMs = (timeoutMs ?? 0) / 2;
+  const budgetMs = Math.max(
+    0,
+    Math.min(REMOTE_HEALTH_RECOVERY_MS, deadline - started - sendReserveMs),
+  );
+  const healthDeadline = started + budgetMs;
   let attempts = 1;
-  let probe = params.failedProbe;
+  let health: RemoteDaemonHealth = failedConnect
+    ? { reachable: false, ...(failedConnect.timedOut ? { timedOut: true } : {}) }
+    : await params.probe(timeoutMs === undefined ? undefined : budgetMs);
   while (
-    recovery?.budgetMs !== undefined &&
-    isTransientHealthFailure(probe) &&
-    !recovery.signal?.aborted
+    !health.reachable &&
+    timeoutMs !== undefined &&
+    isTransientHealthFailure(health) &&
+    !signal?.aborted
   ) {
-    const remainingMs = deadline - performance.now();
-    if (remainingMs <= 0) {
-      throw remoteDaemonUnavailableError({
-        daemonBaseUrl: info.baseUrl,
-        attempts,
-        healthRecoveryBudgetMs: recovery.budgetMs,
-        hint,
-      });
-    }
-    await sleep(Math.min(REMOTE_HEALTH_REPROBE_INTERVAL_MS, remainingMs), recovery.signal);
-    const probeMs = deadline - performance.now();
-    if (probeMs <= 0 || recovery.signal?.aborted) continue;
+    const remainingMs = healthDeadline - performance.now();
+    if (remainingMs <= 0) break;
+    await sleep(Math.min(REMOTE_HEALTH_REPROBE_INTERVAL_MS, remainingMs), signal);
+    const probeMs = healthDeadline - performance.now();
+    if (probeMs <= 0 || signal?.aborted) break;
     attempts += 1;
-    probe = await params.probe(probeMs, recovery.signal);
-    if (probe.reachable) return probe;
+    health = await params.probe(probeMs);
   }
-  throw remoteDaemonUnavailableError({ daemonBaseUrl: info.baseUrl, attempts, hint });
+  const now = performance.now();
+  const expired = timeoutMs !== undefined && now >= healthDeadline;
+  if (!health.reachable || expired) {
+    throw remoteDaemonUnavailableError({
+      daemonBaseUrl,
+      attempts,
+      healthRecoveryBudgetMs: expired ? budgetMs : undefined,
+      hint: REMOTE_DAEMON_UNREACHABLE_HINT,
+    });
+  }
+  return { health, remainingMs: timeoutMs === undefined ? undefined : Math.floor(deadline - now) };
 }

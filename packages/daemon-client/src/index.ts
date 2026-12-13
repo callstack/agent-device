@@ -137,8 +137,6 @@ async function sendToDaemonOnHost(
   const daemon = await cancellation.guard(async () => {
     return await withDiagnosticTimer(
       'daemon_startup',
-      // A remote `/health` gate sends nothing until it opens, so it may wait out an outage for as
-      // long as this command's own budget.
       async () =>
         await connectToDaemon(settings, {
           budgetMs: requestTimeoutMs,
@@ -193,9 +191,10 @@ async function sendToDaemonOnHost(
               sent,
               settings.transportPreference,
               settings.paths,
-              requestTimeoutMs,
+              daemon.remoteSendTimeoutMs ?? requestTimeoutMs,
               {
                 host,
+                requestTimeoutMs,
                 onProgress: options.onProgress,
                 signal: options.signal,
                 timeoutRecovery: resolveTimeoutRecovery(settings),

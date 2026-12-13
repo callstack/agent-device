@@ -30,10 +30,7 @@ import {
 } from '@agent-device/contracts/daemon-http';
 import { requestUploadsArtifacts } from '@agent-device/remote/daemon-artifacts';
 import type { DaemonRpcMode } from '@agent-device/contracts/remote';
-import {
-  DAEMON_CLIENT_CONFIG_REASONS,
-  REMOTE_DAEMON_UNREACHABLE_HINT,
-} from './daemon-lifecycle-errors.ts';
+import { DAEMON_CLIENT_CONFIG_REASONS } from './daemon-lifecycle-errors.ts';
 
 import type { findUnrecoveredRepairCommitFailure } from '@agent-device/daemon-contracts/session-repair-tombstone';
 import type { DaemonInfo } from './daemon-client-metadata.ts';
@@ -84,6 +81,8 @@ export type DaemonTakeoverNotice = {
 export type EnsuredDaemon = {
   info: DaemonInfo;
   startedByClient: boolean;
+  /** The part of the request timeout left for the RPC after the remote health check. */
+  remoteSendTimeoutMs?: number;
 };
 
 /**
@@ -359,31 +358,23 @@ async function ensureRemoteDaemon(
       return { info: { ...remoteInfo, checkedRpc: true }, startedByClient: false };
     }
   }
-  // The command's budget starts with the first probe, which already runs under it and its signal.
-  const deadline = performance.now() + (healthRecovery?.budgetMs ?? 0);
-  let health = await cachedRemoteDaemonHealth(
-    remoteInfo,
-    healthRecovery?.budgetMs,
-    healthRecovery?.signal,
-    healthRecovery?.dispatch,
-  );
-  if (!health.reachable) {
-    // Loaded on the refusal: this module is not part of what every CLI start pays for.
-    const { recoverRemoteDaemonHealth } = await import('./daemon-client-remote-health-recovery.ts');
-    health = await recoverRemoteDaemonHealth({
-      info: remoteInfo,
-      failedProbe: health,
-      recovery: healthRecovery,
-      deadline,
-      hint: REMOTE_DAEMON_UNREACHABLE_HINT,
-      probe: async (probeMs, signal) =>
-        await cachedRemoteDaemonHealth(remoteInfo, probeMs, signal, healthRecovery?.dispatch),
-    });
-  }
+  const { checkRemoteDaemonHealth } = await import('./daemon-client-remote-health-recovery.ts');
+  const { health, remainingMs } = await checkRemoteDaemonHealth({
+    daemonBaseUrl: remoteInfo.baseUrl,
+    timeoutMs: healthRecovery?.budgetMs,
+    signal: healthRecovery?.signal,
+    probe: (probeMs) =>
+      cachedRemoteDaemonHealth(
+        remoteInfo,
+        probeMs,
+        healthRecovery?.signal,
+        healthRecovery?.dispatch,
+      ),
+  });
   remoteInfo.capabilities = remoteDaemonCapabilities(health);
   remoteInfo.remoteInstanceId = health.instanceId;
   remoteInfo.remoteUpstreamInstanceId = health.upstream?.instanceId;
-  return { info: remoteInfo, startedByClient: false };
+  return { info: remoteInfo, startedByClient: false, remoteSendTimeoutMs: remainingMs };
 }
 
 /**

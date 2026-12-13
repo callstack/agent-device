@@ -1396,7 +1396,7 @@ An Apple runner that returns `COMMAND_ALREADY_FINISHED` cannot replay that comma
 - `session_app_required`: run `open <app>`, or name the app, as in `settings clear-app-state com.example.app`.
 - `app_not_installed`: run `apps --all` for the exact bundle id or package, or install the app.
 - `malformed_request`: fix the client that built the request; resending it unchanged fails the same way.
-- `remote_daemon_unavailable`: the remote daemon did not answer its health check. Make it reachable, or clear `--daemon-base-url` or `AGENT_DEVICE_DAEMON_BASE_URL`. For a saved `connect` connection, run `disconnect` to return to the local daemon.
+- `remote_daemon_unavailable` means the client could not reach the remote daemon in time to send the command. A refused connection fails immediately. If `/health` times out or returns a 5xx response, the client retries within five seconds of the first probe. The check counts toward the command timeout. If time runs out, the client reports `dispatched: no`. Make the daemon reachable, or clear `--daemon-base-url` or `AGENT_DEVICE_DAEMON_BASE_URL`. For a saved `connect` connection, run `disconnect` to return to the local daemon.
 - `webdriver_route_unsupported`: the device cloud's driver does not implement the route. The limit is the driver, not the device.
 - `find` with no match (`COMMAND_FAILED`, no reason): no `find` action ran. Run `snapshot -i` to see the current elements, or scroll first if the element may be off-screen.
 
@@ -2779,7 +2779,7 @@ agent-device connect [cloud] list [--platform ios|android] [--form <form>] [--de
 | Option | What it does |
 | --- | --- |
 | `--remote-config <path>` | Load remote host + Metro workflow settings from a specific profile file |
-| `--daemon-base-url <url>` | Explicit remote HTTP daemon base URL (skip local daemon discovery/startup) |
+| `--daemon-base-url <url>` | Explicit remote HTTP daemon base URL. Skips local daemon startup. Health checks count toward the command timeout. |
 | `--tenant <id>` | Tenant scope identifier for isolated daemon sessions |
 | `--run-id <id>` | Run identifier used for tenant lease admission checks |
 | `--lease-id <id>` | Lease identifier bound to tenant/run admission scope |

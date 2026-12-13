@@ -179,6 +179,28 @@ test('a checked connect timeout runs the /health loop, then sends exactly once m
   }
 });
 
+test('a checked connection timeout gets at most five more seconds to recover before a resend', async () => {
+  const calls = firstCheckedConnectHangs(502);
+  const stopDriving = driveFakeTime();
+  try {
+    const outcome = await sendToDaemon(sessionList('checked'), { authToken: freshToken() }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    const details = (outcome as { details?: Record<string, unknown> }).details;
+    assert.equal(details?.reason, 'remote_daemon_unavailable');
+    assert.equal(details?.dispatched, 'no');
+    assert.equal(details?.healthRecoveryBudgetMs, 5_000);
+    assert.equal(performance.now(), 8_000);
+    assert.deepEqual(
+      calls.map(({ method }) => method),
+      ['POST', 'GET', 'GET', 'GET', 'GET'],
+    );
+  } finally {
+    await stopDriving();
+  }
+});
+
 test('a process holding an instance-pinned /health answer sends the next command fenced on /rpc, with no probe', async () => {
   const calls = firstCheckedConnectHangs();
   const stopDriving = driveFakeTime();
