@@ -1,4 +1,5 @@
 import XCTest
+import AgentDeviceSnapshotPresentation
 
 /// The plan value for a contact that starts as a screen-edge touch. Mirrors
 /// `GestureContactOrigin` in packages/contracts/src/gesture-plan-types.ts.
@@ -40,17 +41,31 @@ extension RunnerTests {
     case .resolved(let resolved): planned = resolved
     case .refused(let outcome): return PreparedTouch(notSent: outcome)
     }
-    guard let portraitSize = simulatorTouchDisplayPortraitSize(), let samples = planned.pointerSamples.first else {
+    guard let samples = planned.pointerSamples.first else {
       return PreparedTouch(notSent: Self.unmeasuredSoleDisplayOutcome(gesture: "edge swipe"))
     }
     let hint = Self.simulatorHIDRefusalHint
     var failure: NSString?
+    var routedScreen: AnyObject?
     guard let touch = RunnerSimulatorTouch.prepare(
       application: app,
       resolvedWindow: planned.context.dispatchWindow,
+      screen: &routedScreen,
       failure: &failure
     ) else {
       return .notSent(message: (failure as String?) ?? "the edge touch could not be prepared", hint: hint)
+    }
+    guard let portraitSize = simulatorTouchDisplayPortraitSize(
+      routedScreen: routedScreen,
+      interfaceOrientation: planned.orientation
+    ) else {
+      // A routed window's own screen refused to measure itself: naming the sole screen here would
+      // point at a display the touch was never going to use.
+      return PreparedTouch(
+        notSent: planned.context.dispatchWindow == nil
+          ? Self.unmeasuredSoleDisplayOutcome(gesture: "edge swipe")
+          : Self.unmeasuredRoutedDisplayOutcome(gesture: "edge swipe")
+      )
     }
     return .ready {
       var touchDown: ObjCBool = false
@@ -77,12 +92,29 @@ extension RunnerTests {
     ))
   }
 
-  /// The portrait size of the display that hosts the app: the request's lit panel on a foldable,
-  /// whose sides swap with the window's turn, else the sole screen.
+  /// The portrait size of the display the contact will dispatch on: the request's lit panel on a
+  /// foldable, whose sides swap with the window's turn; else the size of the screen the touch sender
+  /// was chosen on, which the resolver answers; else the sole screen, as the resolver would. It never
+  /// substitutes another display's size for the routed one, so a host with an attached display cannot
+  /// normalize a phone tap against the wrong box.
+  ///
+  /// The routed box answers a portrait turn only. A turned turn rotates its point against a panel
+  /// basis first (`digitizerGeometry`), and that basis needs the sole screen; a turned gesture whose
+  /// panel basis the host cannot give must keep refusing, because normalizing an unrotated point by
+  /// the routed portrait box would swap its axes and land the contact elsewhere.
   @MainActor
-  func simulatorTouchDisplayPortraitSize() -> CGSize? {
-    guard let panel = requestLitPanel else { return soleDisplayPortraitSize() }
-    return CGSize(width: min(panel.widthPt, panel.heightPt), height: max(panel.widthPt, panel.heightPt))
+  func simulatorTouchDisplayPortraitSize(
+    routedScreen: AnyObject? = nil,
+    interfaceOrientation: Int
+  ) -> CGSize? {
+    if let panel = requestLitPanel {
+      return CGSize(width: min(panel.widthPt, panel.heightPt), height: max(panel.widthPt, panel.heightPt))
+    }
+    if let routedScreen, interfaceOrientation == RunnerInterfaceOrientation.portrait {
+      let size = RunnerScreenPortraitSize(routedScreen)
+      return size.width > 0 && size.height > 0 ? size : nil
+    }
+    return soleDisplayPortraitSize()
   }
 #endif
 }
