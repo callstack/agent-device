@@ -25,7 +25,7 @@ export function assertSnapshotBridgeAssets(presentPaths, context) {
   }
 }
 
-export function packNpmArchive(root, destination) {
+export function packNpmArchive(root, destination, npmCache) {
   fs.mkdirSync(destination, { recursive: true });
   const [command, ...prefix] = packageManagerCommand('npm');
   const stdout = execFileSync(
@@ -38,7 +38,7 @@ export function packNpmArchive(root, destination) {
       '--pack-destination',
       destination,
       '--cache',
-      path.join(root, '.tmp', 'npm-cache'),
+      npmCache,
     ],
     { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
   );
@@ -46,8 +46,8 @@ export function packNpmArchive(root, destination) {
   return { filename, files, size, unpackedSize, tarballPath: path.join(destination, filename) };
 }
 
-export async function packRelease(root, destination) {
-  const pack = packNpmArchive(root, destination);
+export async function packRelease(root, destination, npmCache) {
+  const pack = packNpmArchive(root, destination, npmCache);
   const original = fs.readFileSync(pack.tarballPath);
   const tar = gunzipSync(original);
   // CI copies the reporter outside the checkout. Resolve the measured revision's build dependency.
@@ -62,8 +62,8 @@ export async function packRelease(root, destination) {
   return { ...pack, size: fs.statSync(pack.tarballPath).size };
 }
 
-export async function collectNpmPack(root) {
-  const pack = await packRelease(root, path.join(root, '.tmp', 'npm-cache'));
+export async function collectNpmPack(root, scratch) {
+  const pack = await packRelease(root, scratch, path.join(scratch, 'npm-cache'));
   const entries = pack.files;
   assertPublishPackageContents(entries, {
     noticesRoot: root,

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { gunzipSync } from 'node:zlib';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import { mkdtempForTest } from '@agent-device/test-kit';
 import { formatMarkdown } from '../size-report.mjs';
 import { planPluginSizes } from '../size-report-plugin-plan.mjs';
@@ -899,9 +899,11 @@ test('release compression preserves the complete npm tar and reports final bytes
     join(root, 'sample.txt'),
     'a short repeated phrase with runs of letters '.repeat(2000),
   );
-  const control = packNpmArchive(root, temp);
+  const cache = join(temp, 'npm-cache');
+  vi.stubEnv('npm_config_cache', join(root, 'sample.txt'));
+  const control = packNpmArchive(root, temp, cache);
   const original = await readFile(control.tarballPath);
-  const packed = await packRelease(root, join(temp, 'release'));
+  const packed = await packRelease(root, join(temp, 'release'), cache);
   const published = await readFile(packed.tarballPath);
   assert.deepEqual(gunzipSync(published), gunzipSync(original));
   assert.equal(packed.filename, control.filename);
@@ -909,4 +911,6 @@ test('release compression preserves the complete npm tar and reports final bytes
   assert.deepEqual(packed.files, control.files);
   assert.equal(packed.size, published.length);
   assert.ok(published.length < original.length);
+  assert.deepEqual(await readdir(join(temp, 'release')), [packed.filename]);
+  assert.deepEqual((await readdir(root)).sort(), ['node_modules', 'package.json', 'sample.txt']);
 });
