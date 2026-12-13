@@ -9406,7 +9406,21 @@ With Android Appium, `snapshot --json` includes `viewport: { "width": …, "heig
 Every node in `snapshot --json` output carries `kind`, next to `type` when the platform reports one:
 
 * `type` is the raw platform class, verbatim: `Button` / `StaticText` from XCUI, `android.widget.Button` from the Android hierarchy. It differs by platform for the same UI role.
-* `kind` is the platform-neutral role shown in brackets in text output (`button`, `text-field`, `text`, `switch`, `link`, …). It is the same on every platform and backend, in both `snapshot` and `snapshot -i`, so text and JSON output always agree on a node’s role.
+* `kind` is the platform-neutral role shown in brackets in text output (`button`, `text-field`, `text`, `switch`, `link`, `tab`, …). It is the same on every platform and backend, in both `snapshot` and `snapshot -i`, so text and JSON output always agree on a node’s role.
+
+`kind` is resolved from the node’s evidence, strongest first:
+
+1. `editable: true` makes the node a text input. A text input class keeps its kind (`text-field`, `text-view`, `search`, `combobox`); any other class becomes `text-field`.
+2. `heading: true` makes the node a `heading`.
+3. A recognized `iosValueSemantics.role`, then a recognized `roleDescription` (`Tab`, `Tab List`, `Radio Group`, `Link`, `Menu`, …), names the role the app declared.
+4. The native class, read in the backend’s own vocabulary. On iOS, a `Button` inside a `TabBar` or a `SegmentedControl` is a `tab`, also when a scoped snapshot leaves the owning bar out.
+5. A class with no known role keeps its own lowercase spelling.
+
+The kinds are `activity-indicator`, `alert`, `application`, `audio`, `button`, `cell`, `checkbox`, `collection`, `combobox`, `date-editor`, `dialog`, `document`, `footnote`, `form`, `group`, `heading`, `image`, `key`, `keyboard`, `link`, `list`, `list-item`, `menu`, `menu-bar`, `menu-item`, `navigation-bar`, `note`, `option`, `paragraph`, `picker`, `progress-indicator`, `radio`, `radiogroup`, `row`, `scroll-area`, `scrollbar`, `search`, `segmented-control`, `separator`, `sheet`, `slider`, `spinbutton`, `status`, `switch`, `tab`, `tab-bar`, `table`, `text`, `text-field`, `text-view`, `timer`, `title-bar`, `toolbar`, `tooltip`, `tree`, `tree-item`, `video`, `webview`, and `window`.
+
+An iOS tab item carries `roleContext: { "tabOwner": "tab-bar" }` (or `"segmented-control"`): the control that owns it, recorded before scoping so the item keeps `kind: "tab"` without its bar.
+
+`kind` is the role only. State stays in its own fields (`selected`, `checked`, `enabled`, `focused`), so a selected tab is `kind: "tab"` with `selected: true`.
 
 ```json
 { "ref": "e4", "type": "android.widget.Button", "kind": "button", "label": "Send code" }
@@ -9435,7 +9449,7 @@ A persistent bar publishes `persistentBar: true`. Its `coveredBy.kind` is `tab-b
 
 A `click`/`press`/`fill`/`find ... focus` refused on that node repeats the same description in `error.details.coveredBy` and names it in `error.hint`. For a persistent bar, use a different visible target or inspect with a snapshot or screenshot before retrying. Audit reports covered controls inside scroll containers, except a control or row under a persistent bar marked `scrollCanReveal`. `coveredBy` is diagnostic and has no ref, so the cover is not an actionable target. It is absent when nothing nameable covers — an anonymous container with no accessible name that is not a persistent bar, or a backend policy that reports only the boolean, such as an Android replacement surface — and those refusals say only that the target is covered.
 
-`role=` selectors (and `find role=...`) match the `kind` vocabulary: a node whose `kind` is `text` or `text-field` always matches `role=text` / `role=text-field`, the bracketed word a snapshot shows for that node. The raw leaf classes — `role=statictext`, `role=edittext`, `role=textview`, `role=searchfield`, and the rest of the leaf vocabulary — also match as deprecated aliases, each only on nodes that carried that class (so `role=linearlayout` never matches a `FrameLayout` row the way a shared `group` alias would). Use the `kind` spelling in your selectors.
+`role=` selectors (and `find role=...`) match the `kind` vocabulary: a node whose `kind` is `text` or `text-field` always matches `role=text` / `role=text-field`, the bracketed word a snapshot shows for that node. Two older spellings also match as deprecated aliases, each only on the node that carried it: the raw leaf class (`role=statictext`, `role=edittext`, `role=searchfield`, …) and the bracketed word snapshots showed before evidence-based `kind` (`role=button` on an iOS tab item that now shows `tab`, `role=text` on a heading that now shows `heading`). So `role=linearlayout` never matches a `FrameLayout` row the way a shared `group` alias would. Use the `kind` spelling in your selectors.
 
 ## Scope a snapshot
 
@@ -9533,7 +9547,7 @@ iOS snapshots use XCTest on simulators and physical devices. You can’t pick th
 
 On iOS, React Native controls can report role and state words in `value`, such as `"checkbox, unchecked"`. Snapshot JSON and `get attrs` preserve that value and add `iosValueSemantics` for recognized English encodings from Fabric or Paper. Its `source` is `react-native-ios-value-heuristic`: an anonymous `Other` node with an identical literal value cannot be distinguished from an RN control. Bare words on anonymous nodes, other languages, and native-control values stay uninterpreted.
 
-`iosValueSemantics.role` carries the interpreted role while `type` and native `role` retain their original evidence. Boolean checked state fills a missing `checked` field; an explicit native fact always wins. `iosValueSemantics.checked: "mixed"` never becomes `checked: false`. Read explicit expansion and busy evidence from `iosValueSemantics.expanded` and `.busy`; an absent expansion field means unknown, not collapsed. There is no general `expanded` node field or expansion selector.
+`iosValueSemantics.role` carries the interpreted role while `type` and native `role` retain their original evidence. A recognized `iosValueSemantics.role` sets the node’s `kind`. Boolean checked state fills a missing `checked` field; an explicit native fact always wins. `iosValueSemantics.checked: "mixed"` never becomes `checked: false`. Read explicit expansion and busy evidence from `iosValueSemantics.expanded` and `.busy`; an absent expansion field means unknown, not collapsed. There is no general `expanded` node field or expansion selector.
 
 ## Android node metadata
 
@@ -9569,7 +9583,7 @@ On iOS, the Apple runner publishes native `checked`, `password`, and `editable` 
 * `editable` is the native text-entry capability when available. `is editable` returns false for a disabled node, even when `editable` is true. Otherwise it uses the published fact, including explicit false, and falls back to the platform type only when the fact is absent. Android Appium leaves `editable` absent when the source does not report it.
 * `password` identifies secure text entry. On iOS and the macOS runner, native secure fields report true and ordinary native text-entry fields report false. Android carries the reported native password flag.
 * `heading` is the accessibility heading flag an app sets on a node, the way React Native’s `accessibilityRole="header"` does on a plain `View`. The Android helper publishes true for a heading; Appium preserves an explicit true or false when reported. A backend that does not publish this fact leaves it absent.
-* `roleDescription` is the localized role description an app sets beside the native class, verbatim (React Native writes `Tab`, `Tab List`, `Radio Group`, `Link`, `Menu`), when the class alone would not say what the control is. The `type` stays the class; a consumer maps the description to a role.
+* `roleDescription` is the localized role description an app sets beside the native class, verbatim (React Native writes `Tab`, `Tab List`, `Radio Group`, `Link`, `Menu`), when the class alone would not say what the control is. The `type` stays the class; `kind` uses a recognized description.
 * `value` contains an Android text field’s content, including custom controls that report they are editable. Static labels carry text in `label` and have no `value`. Saved selectors and replay scripts that use `value=` for static labels no longer match; change them to `label=`. `value: ""` means the field reports empty text or `hintShowing: true`; an absent `value` means no field text was reported.
 * `placeholder` carries the hint separately, whether the field is empty or filled. A field showing its hint reports `hintShowing: true` and `value: ""`; a field without a hint omits `placeholder`. With Appium, when hint state is unavailable, reported field text is preserved even when it equals the placeholder, and `hintShowing` stays absent. iOS nodes carry the same fact from the field’s `placeholderValue`, on every producer (the XCTest tree, the Simulator AX bridge, and the runner’s private-AX reader). XCTest reports an empty field’s placeholder as its `value` too, so a `value` equal to `placeholder` is either an empty field or one holding exactly that text; equality alone cannot tell them apart.
 * `selectionStart`/`selectionEnd` are accessibility selection offsets. They are independent of `editable` (read-only selectable text exposes them too), they are not a character count, and they do not prove that a masked or secure value equals expected text.
