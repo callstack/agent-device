@@ -11,7 +11,6 @@ import {
   type MaestroRuntimeMetrics,
   type MaestroRuntimePort,
 } from './engine-types.ts';
-import { maestroProgramNeedsDevice } from './flow-device-need.ts';
 import { parseMaestroProgram } from './program-ir-parser.ts';
 import type {
   MaestroCommand,
@@ -26,6 +25,7 @@ import {
   evaluateMaestroReplayResume,
   resolveMaestroReplayStartIndex,
 } from './replay-plan.ts';
+import { maestroProgramNeedsDevice, type MaestroDeviceNeedOptions } from './replay-plan-steps.ts';
 import type { MaestroReplayPlan } from './replay-plan-types.ts';
 import { compileMaestroSelector, matchesMaestroTypedSelector } from './runtime-target-policy.ts';
 import { rankMaestroCandidates } from './runtime-target-ranking.ts';
@@ -39,8 +39,6 @@ export type MaestroFlow = {
   readonly sourcePath: string;
   readonly name?: string;
   readonly appTarget?: string;
-  /** False when no step, hook, or condition of the entry flow can reach a device. */
-  readonly needsDevice: boolean;
   readonly [flowProgram]: MaestroProgram;
 };
 
@@ -127,9 +125,16 @@ export function inspectMaestroFlow(source: string, sourcePath: string): MaestroF
     sourcePath,
     name: program.config.name,
     appTarget: readStaticAppTarget(program),
-    needsDevice: maestroProgramNeedsDevice(program),
     [flowProgram]: program,
   };
+}
+
+/** Whether a run of the flow, as the request selects it, can reach a device. */
+export function maestroFlowNeedsDevice(
+  flow: MaestroFlow,
+  options: MaestroDeviceNeedOptions,
+): boolean {
+  return maestroProgramNeedsDevice(flow[flowProgram], options);
 }
 
 export async function executeMaestroFlow(

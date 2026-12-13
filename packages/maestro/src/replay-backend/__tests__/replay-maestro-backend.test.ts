@@ -47,13 +47,38 @@ test('inspectSource reports the flow title and static app target', () => {
 });
 
 // Request binding locks no device for a flow that declares it needs none, so a device step
-// classified as device-free would run unlocked. Every case keeps a static appId.
+// classified as device-free would run unlocked. Every case runs as an iOS request whose bundle
+// carries the files below, and keeps a static appId.
+const BUNDLED_FLOWS: Record<string, string> = {
+  '/flows/setup.yaml': 'appId: com.example.app\n---\n- evalScript: ${1}\n',
+  '/flows/login.yaml': 'appId: com.example.app\n---\n- launchApp\n',
+};
+const ANDROID_LAUNCH = [
+  '- runFlow:',
+  '    when:',
+  '      platform: Android',
+  '    commands:',
+  '      - launchApp',
+  '- assertTrue: ${true}',
+];
+
+function inspectFlow(lines: string[], platform: 'ios' | 'android' | undefined) {
+  const header = lines.includes('---')
+    ? ['appId: com.example.app']
+    : ['appId: com.example.app', '---'];
+  return maestroBackend.inspectSource([...header, ...lines].join('\n'), '/flows/flow.yaml', {
+    platform,
+    readSource: (resolvedPath) => BUNDLED_FLOWS[resolvedPath],
+  });
+}
+
 test.each([
   ['script steps', ['- evalScript: ${output.value = "ok"}', '- runScript: ./setup.js'], false],
   ['a value assertion', ['- assertTrue: ${true}'], false],
+  ['a branch another platform omits', ANDROID_LAUNCH, false],
   [
-    'a platform-conditioned inline flow',
-    ['- runFlow:', '    when:', '      platform: iOS', '    commands:', '      - evalScript: ${1}'],
+    'a branch a constant condition omits',
+    ['- runFlow:', '    when:', '      true: false', '    commands:', '      - launchApp'],
     false,
   ],
   [
@@ -61,6 +86,7 @@ test.each([
     ['- repeat:', '    times: 2', '    commands:', '      - evalScript: ${1}'],
     false,
   ],
+  ['a bundled script-only include', ['- runFlow: ./setup.yaml'], false],
   ['a launch', ['- evalScript: ${1}', '- launchApp'], true],
   ['a nested tap', ['- retry:', '    commands:', '      - tapOn: Buy'], true],
   [
@@ -68,17 +94,22 @@ test.each([
     ['- runFlow:', '    when:', '      visible: Buy', '    commands:', '      - evalScript: ${1}'],
     true,
   ],
-  ['an included file', ['- runFlow: ./login.yaml'], true],
+  ['a bundled include that launches', ['- runFlow: ./login.yaml'], true],
+  ['an include the request did not carry', ['- runFlow: ./missing.yaml'], true],
+  ['an include path that does not resolve', ['- runFlow: ${FLOW}.yaml'], true],
   ['a device step in a hook', ['onFlowStart:', '  - launchApp', '---', '- evalScript: ${1}'], true],
 ])('inspectSource reports whether %s needs a device', (_name, lines, needsDevice) => {
-  const header = lines.includes('---')
-    ? ['appId: com.example.app']
-    : ['appId: com.example.app', '---'];
-  const inspection = maestroBackend.inspectSource(
-    [...header, ...lines].join('\n'),
-    '/flows/flow.yaml',
-  );
-  expect(inspection.needsDevice).toBe(needsDevice);
+  expect(inspectFlow(lines, 'ios').needsDevice).toBe(needsDevice);
+});
+
+test('a platform-guarded branch counts on its own platform, and when the platform is unknown', () => {
+  expect(inspectFlow(ANDROID_LAUNCH, 'android').needsDevice).toBe(true);
+  expect(inspectFlow(ANDROID_LAUNCH, undefined).needsDevice).toBe(true);
+});
+
+test('inspectSource without a request counts includes as device steps', () => {
+  const source = ['appId: com.example.app', '---', '- runFlow: ./setup.yaml'].join('\n');
+  expect(maestroBackend.inspectSource(source, '/flows/flow.yaml').needsDevice).toBe(true);
 });
 
 test('collectSourceFiles expands runFlow includes through the reader it is given', () => {

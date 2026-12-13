@@ -10,7 +10,10 @@ import type { EnvMap } from '@agent-device/kernel/source-value';
 import { hasDeviceSelectionInput } from '../core/device/device-selector-intent.ts';
 import { applyRequestLockPolicy } from './request-lock-policy.ts';
 import type { ResolveTargetDeviceOptions } from '@agent-device/device-selection/dispatch-resolve';
-import { buildReplayTargetDeviceResolution } from './replay-device-selection.ts';
+import {
+  buildReplayTargetDeviceResolution,
+  isDevicelessReplay,
+} from './replay-device-selection.ts';
 import { type SessionStore, SessionCoordinator } from '../core/session-store.ts';
 import { hostAndDeviceIds, type DeviceInfo } from '@agent-device/kernel/device';
 import type { DaemonRequest } from '../core/daemon-request.ts';
@@ -107,10 +110,12 @@ export function existingSessionExecutionLockKeys(
 export type RequestExecutionLockPlan = {
   keys: RequestExecutionLockKey[];
   /**
-   * The device {@link RequestExecutionLockPlan.keys} reserves, or `undefined` when the plan locks
-   * only the session. A caller that must look at this device before it holds the lock reads it
-   * here rather than resolving a target of its own, so one request has one answer to "which
-   * device am I waiting for"; the locked request still resolves and binds its device alone.
+   * The device {@link RequestExecutionLockPlan.keys} reserves, or `undefined` when a fresh plan
+   * locks only the session. A caller that must look at this device before it holds the lock reads
+   * it here rather than resolving a target of its own, so one request has one answer to "which
+   * device am I waiting for"; the locked request still resolves and binds its device alone. On a
+   * bound session it is the session's device, also when a device-free replay leaves it unlocked,
+   * so the session identity recheck still sees a rebind.
    */
   deviceId: string | undefined;
 };
@@ -128,10 +133,18 @@ export function resolveRequestExecutionLockPlan(params: {
 }): RequestExecutionLockPlan | Promise<RequestExecutionLockPlan> {
   const { req, sessionName, existingDeviceId, env } = params;
   if (existingDeviceId !== undefined) {
-    return {
+    const plan = {
       keys: existingSessionExecutionLockKeys(sessionName, existingDeviceId),
       deviceId: existingDeviceId,
     };
+    if (req.command !== 'replay') return plan;
+    // A replay that reaches no device leaves the bound device free. A failure capture takes its
+    // lock on demand through the request's device retention.
+    return isDevicelessReplay(req).then((deviceless) =>
+      deviceless
+        ? { keys: [sessionExecutionLockKey(sessionName)], deviceId: existingDeviceId }
+        : plan,
+    );
   }
 
   return resolveFreshSessionDevice(req, env).then((device) => {

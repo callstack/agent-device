@@ -66,6 +66,11 @@ export const replayDaemonDependencies: ReplayDaemonDependencies = { resolveSessi
 export type ReplayCaptureAdmission = Readonly<{
   meta?: DaemonRequest['meta'];
   isActive?: () => boolean;
+  /**
+   * Takes the bound device's execution lock before a capture. A replay whose source reaches no
+   * device runs on a bound session without that lock, so its failure capture takes it here.
+   */
+  retainDeviceExecutionLock?: (deviceId: string) => Promise<void>;
 }> &
   RuntimeAdmissionBindings;
 
@@ -83,6 +88,7 @@ export const handleReplayCommand: SessionCommandHandler = async ({
   inspectFacts,
   bindDevice,
   platformServices,
+  retainDeviceExecutionLock,
 }) =>
   await runReplayCommand({
     ...splitReplayCommandRequest(req),
@@ -93,6 +99,7 @@ export const handleReplayCommand: SessionCommandHandler = async ({
       bindDevice,
       platformServices,
       isActive: req.internal?.sessionAuthorityActive,
+      retainDeviceExecutionLock,
     }),
     invoke: replayInvokeOverDispatch(invokeReplayAction ?? invoke, req),
     dependencies: replayDaemonDependencies,
@@ -434,6 +441,7 @@ export function createReplaySession(
           if (!ref) {
             throw new AppError('NO_ACTIVE_SESSION', `Session "${name}" is no longer active.`);
           }
+          await capture?.retainDeviceExecutionLock?.(ref.session.device.id);
           const captureCurrent = async () => {
             const assertCurrent = () => {
               signal?.throwIfAborted();
