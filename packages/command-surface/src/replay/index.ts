@@ -226,6 +226,9 @@ const testCliSchema = {
     'shardSplit',
     'testIme',
   ],
+  // A config or env `hideTouches` default is for standalone `record`. Only a typed --hide-touches
+  // reaches the suite, so Limrun and web recorders never see a default they refuse.
+  explicitOnlyFlags: ['hideTouches'],
 } as const satisfies CommandSchemaOverride;
 
 export const replayCliReader: CliReader = (positionals, flags) => ({
