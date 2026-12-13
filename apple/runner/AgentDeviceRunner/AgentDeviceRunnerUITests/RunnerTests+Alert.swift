@@ -137,7 +137,8 @@ extension RunnerTests {
         button = chosen
         chosenLabel = chosenAs
       case .refused(let ambiguous, let labels):
-        return alertChoiceRefusal(alert, action: action, label: buttonLabel, ambiguous: ambiguous, labels: labels)
+        let refusal = alertChoiceRefusal(alert, action: action, label: buttonLabel, ambiguous: ambiguous, labels: labels)
+        return launchOnly ? launchOnlyRefusal(refusal, deadline: deadline) : refusal
       }
       guard Date() < deadline else {
         return alertVerificationResponse(.timedOut, action: action, activated: false)
@@ -204,7 +205,8 @@ extension RunnerTests {
           selectionIsCurrent: selectionIsCurrent
         )
       } catch is AlertChangedBeforeTap {
-        return alertChangedBeforeTapResponse(action: action)
+        let refusal = alertChangedBeforeTapResponse(action: action)
+        return launchOnly ? launchOnlyRefusal(refusal, deadline: deadline) : refusal
       }
       guard let outcome = activation else {
         return alertVerificationResponse(.timedOut, action: action, activated: false)
@@ -273,6 +275,26 @@ extension RunnerTests {
   func launchConfirmationOpenLabel(_ alert: RunnerAlert, title: String, items: [String]) -> String? {
     guard alert.source == .blockingSystemModal, alert.ownerApp === springboard else { return nil }
     return RunnerLaunchConfirmationPrompt.system.openLabel(title: title, buttons: items)
+  }
+
+  /// A launch-only accept that tapped nothing because the alert changed reads SpringBoard's current
+  /// modal. When it is a readable alert other than the confirmation, such as a permission prompt that
+  /// replaced it, the refusal is `ALERT_NOT_LAUNCH_CONFIRMATION`, which `open` reads as that alert.
+  /// Otherwise the refusal stays as it was.
+  @MainActor
+  func launchOnlyRefusal(_ refusal: Response, deadline: Date) -> Response {
+#if os(macOS)
+    return refusal
+#else
+    guard case .resolved(let current) = resolveBlockingSystemModal(deadline: deadline) else { return refusal }
+    do {
+      return try launchConfirmationOpenLabel(current, deadline: deadline) == nil
+        ? alertNotLaunchConfirmationResponse()
+        : refusal
+    } catch {
+      return refusal
+    }
+#endif
   }
 
   func alertNotLaunchConfirmationResponse() -> Response {

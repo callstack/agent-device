@@ -391,6 +391,11 @@ extension RunnerTests {
     )
 
     XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertNotLaunchConfirmation)
+    // A launch-only accept that lost its confirmation mid-command reports this prompt the same way.
+    let changed = launchOnlyRefusal(
+      alertChangedBeforeTapResponse(action: "accept"), deadline: Date().addingTimeInterval(Self.alertActivationDeadline)
+    )
+    XCTAssertEqual(changed.error?.code, RunnerWireErrorCode.alertNotLaunchConfirmation)
     XCTAssertTrue(prompt.exists, "the permission prompt stays unanswered")
     XCTAssertFalse(app.alerts.firstMatch.exists, "the app presents its alert only once permission is granted")
   }

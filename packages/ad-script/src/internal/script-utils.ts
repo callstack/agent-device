@@ -434,57 +434,47 @@ export function appendGenericActionScriptArgs(parts: string[], action: SessionAc
     const value = action.command === 'wait' ? stripWaitRefGeneration(token, index) : token;
     parts.push(formatScriptArg(value));
   }
-  if (action.command === 'keyboard' && action.flags.modifiers !== undefined) {
-    parts.push('--modifiers', formatScriptArg(action.flags.modifiers));
-  }
-  if (action.command === 'fold' && action.flags.keyframes !== undefined) {
-    parts.push('--keyframes', formatScriptArg(action.flags.keyframes));
-  }
-  if (action.command === 'alert' && typeof action.flags.label === 'string') {
-    parts.push('--label', formatScriptArg(action.flags.label));
-  }
-  if (action.command === 'scroll' && typeof action.flags.until === 'string') {
-    parts.push('--until', formatScriptArg(action.flags.until));
-  }
-  if (action.command === 'scroll' && typeof action.flags.maxPasses === 'number') {
-    parts.push('--max-passes', String(action.flags.maxPasses));
-  }
-  if (action.command === 'scroll' && typeof action.flags.pixels === 'number') {
-    parts.push('--pixels', String(action.flags.pixels));
-  }
-  if (action.command === 'wait') {
-    appendWaitSnapshotScriptFlags(parts, action.flags);
-  }
-  if (action.command === 'find') {
-    appendFindScriptFlags(parts, action.flags);
+  for (const [token, key, kind] of RECORDED_SCRIPT_FLAGS[action.command] ?? []) {
+    const value = action.flags[key];
+    if (kind === 'boolean' && value === true) parts.push(token);
+    if (kind === 'int' && typeof value === 'number') parts.push(token, String(value));
+    if (kind === 'string' && typeof value === 'string') parts.push(token, formatScriptArg(value));
   }
   appendScriptSeriesFlags(parts, action);
 }
 
 /**
- * `wait`'s capture-scope flags, written back in the long spelling its script
- * parser reads (`SELECTOR_SNAPSHOT_FLAGS`, all declared recorded).
+ * The recorded flags each command's script line carries, written in this order and in the long
+ * spelling its parser reads. A boolean writes its bare token when set.
  */
-function appendWaitSnapshotScriptFlags(
-  parts: string[],
-  flags: SessionAction['flags'] | undefined,
-): void {
-  if (!flags) return;
-  if (flags.snapshotRaw === true) parts.push('--raw');
-  if (typeof flags.snapshotDepth === 'number') parts.push('--depth', String(flags.snapshotDepth));
-  if (typeof flags.snapshotScope === 'string') {
-    parts.push('--scope', formatScriptArg(flags.snapshotScope));
-  }
-}
-
-/** `find`'s recorded flags, written back in the spelling `FIND_SCRIPT_FLAG_MAP` reads. */
-function appendFindScriptFlags(parts: string[], flags: SessionAction['flags'] | undefined): void {
-  if (!flags) return;
-  if (flags.findFirst === true) parts.push('--first');
-  if (flags.findLast === true) parts.push('--last');
-  if (flags.snapshotRaw === true) parts.push('--raw');
-  if (typeof flags.snapshotDepth === 'number') parts.push('--depth', String(flags.snapshotDepth));
-}
+const RECORDED_SCRIPT_FLAGS: Readonly<
+  Record<
+    string,
+    ReadonlyArray<readonly [string, keyof SessionAction['flags'], ScriptFlagEntry['kind']]>
+  >
+> = {
+  keyboard: [['--modifiers', 'modifiers', 'string']],
+  fold: [['--keyframes', 'keyframes', 'string']],
+  alert: [['--label', 'label', 'string']],
+  scroll: [
+    ['--until', 'until', 'string'],
+    ['--max-passes', 'maxPasses', 'int'],
+    ['--pixels', 'pixels', 'int'],
+  ],
+  // `wait`'s capture-scope flags (`SELECTOR_SNAPSHOT_FLAGS`, all declared recorded).
+  wait: [
+    ['--raw', 'snapshotRaw', 'boolean'],
+    ['--depth', 'snapshotDepth', 'int'],
+    ['--scope', 'snapshotScope', 'string'],
+  ],
+  // `find`'s flags, in the spelling `FIND_SCRIPT_FLAG_MAP` reads.
+  find: [
+    ['--first', 'findFirst', 'boolean'],
+    ['--last', 'findLast', 'boolean'],
+    ['--raw', 'snapshotRaw', 'boolean'],
+    ['--depth', 'snapshotDepth', 'int'],
+  ],
+};
 
 // fallow-ignore-next-line complexity
 export function parseReplaySeriesFlags(
