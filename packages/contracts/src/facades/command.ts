@@ -21,7 +21,12 @@ export type { DaemonWireRequest, DaemonWireRequestMeta } from '../daemon-wire-re
 export type { DispatchedCommand } from '../dispatched-command.ts';
 export {
   ANDROID_TEXT_CHANNEL_REASONS,
+  KEYBOARD_PRESS_MODIFIERS,
+  KEYBOARD_PRESS_NAMED_KEYS,
+  type KeyboardPress,
+  type KeyboardPressModifier,
   normalizeBatchCommandName,
+  readKeyboardPress,
   readOptionalInteger,
   readOptionalNumber,
 } from '../input-validation.ts';

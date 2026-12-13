@@ -134,6 +134,7 @@ export type CliFlags = CloudProviderProfileFields &
     textStdin?: boolean;
     durationMs?: number;
     keyframes?: string;
+    modifiers?: string;
     holdMs?: number;
     jitterPx?: number;
     pixels?: number;

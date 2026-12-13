@@ -189,6 +189,10 @@ const INTERACTOR_SITES: Record<string, InteractorDrive> = {
   'tvos.interactor-tv-remote.hold': [TVOS_SIMULATOR, (i) => i.tvRemote!('select', 500)],
   'ios-simulator.interactor-keyboard-dismiss.dismiss': [IOS_SIMULATOR, (i) => i.keyboardDismiss!()],
   'ios-simulator.interactor-keyboard-enter.return': [IOS_SIMULATOR, (i) => i.keyboardEnter!()],
+  'ios-simulator.interactor-keyboard-press.shortcut': [
+    IOS_SIMULATOR,
+    (i) => i.keyboardPress!({ key: 'z', modifiers: ['command', 'shift'] }),
+  ],
   'ios-simulator.interactor-keyboard-status.read': [IOS_SIMULATOR, (i) => i.keyboardStatus!()],
   'ios-simulator.interactor-write-clipboard.text': [
     IOS_SIMULATOR,

@@ -29,6 +29,8 @@ extension RunnerTests {
     static let backSwipeNotDispatched = "BACK_SWIPE_NOT_DISPATCHED"
     static let keyboardDismissUnavailable = "KEYBOARD_DISMISS_UNAVAILABLE"
     static let keyboardReturnUnavailable = "KEYBOARD_RETURN_UNAVAILABLE"
+    static let keyboardPressUnverified = "KEYBOARD_PRESS_UNVERIFIED"
+    static let keyboardPressAppUnavailable = "KEYBOARD_PRESS_APP_UNAVAILABLE"
     static let hardwareControlUnavailable = "HARDWARE_CONTROL_UNAVAILABLE"
     static let lockScreenUnverified = "LOCK_SCREEN_UNVERIFIED"
     static let lockScreenSecure = "LOCK_SCREEN_SECURE"

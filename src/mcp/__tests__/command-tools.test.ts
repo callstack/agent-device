@@ -383,7 +383,7 @@ test('MCP keyboard outputSchema advertises flat contract discriminants', () => {
   assert.equal(keyboard.outputSchema.type, 'object');
   assert.deepEqual(
     (keyboard.outputSchema.properties?.action as { enum?: unknown[] } | undefined)?.enum,
-    ['status', 'dismiss', 'enter'],
+    ['status', 'dismiss', 'enter', 'press'],
   );
   assert.deepEqual(
     (keyboard.outputSchema.properties?.platform as { enum?: unknown[] } | undefined)?.enum,

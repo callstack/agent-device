@@ -47,6 +47,7 @@ export const RUNTIME_OPERATION_NAMES = [
   'hoverRef',
   'keyboardDismiss',
   'keyboardEnter',
+  'keyboardPress',
   'keyboardStatus',
   'listApps',
   'lockScreen',

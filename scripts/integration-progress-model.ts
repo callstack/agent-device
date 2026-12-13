@@ -167,6 +167,7 @@ function summarizeProviderScenarioFlagCoverage(files: readonly string[]) {
     ['retainPaths', 'retained install-source materialization'],
     ['retentionMs', 'install-source materialization TTL'],
     ['count', 'repeated press/click/swipe/gesture tap input'],
+    ['modifiers', 'keyboard shortcut modifiers delivered to the Apple runner'],
     ['pointerCount', 'one- vs two-pointer pan gesture topology'],
     ['fps', 'recording frame-rate request'],
     ['quality', 'recording quality scaling'],

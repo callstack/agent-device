@@ -5,6 +5,16 @@ import type { FlagDefinition } from './flag-types.ts';
 
 export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
   {
+    key: 'modifiers',
+    names: ['--modifiers'],
+    type: 'string',
+    usageLabel: '--modifiers <command,shift,control,option>',
+    usageDescription: 'Keyboard press: comma-separated modifiers to hold while pressing the key',
+    inputDescription: 'Comma-separated command, shift, control, or option for keyboard press.',
+    projectConfig: false,
+    recorded: true,
+  },
+  {
     key: 'keyframes',
     names: ['--keyframes'],
     type: 'string',

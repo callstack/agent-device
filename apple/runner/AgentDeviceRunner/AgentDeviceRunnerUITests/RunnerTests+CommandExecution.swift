@@ -623,6 +623,8 @@ extension RunnerTests {
         return Response(ok: false, error: keyboardReturnRefusal)
       }
       return Response(ok: true, data: result)
+    case .keyboardPress:
+      return executeKeyboardPress(command: command, app: activeApp, appBundleId: activeAppBundleId)
     case .alert:
       let action = (command.action ?? "get").lowercased()
       let deadline = alertDeadline ?? Date().addingTimeInterval(

@@ -58,7 +58,8 @@ Protocol and maintenance references:
 
 ### Busy keyboard regression tests
 
-Run `testKeyboardEnterPressesReturnWhileTheAppIsBusy` with the simulator software keyboard enabled.
+Run `testKeyboardEnterPressesReturnWhileTheAppIsBusy` and
+`testKeyboardPressSendsShortcutWhileTheAppIsBusy` with the simulator software keyboard enabled.
 Before you boot a throwaway simulator, save the current hardware-keyboard preference:
 
 ```sh
@@ -78,7 +79,8 @@ fi
 ```
 
 If the software keyboard does not appear, the tests fail instead of skipping.
-The test asserts successful Return, the fixture's `Return while busy` label, and keyboard visibility after submission.
+The Enter test checks the fixture's `Return while busy` label and keyboard visibility after submission.
+The shortcut test checks that Shift-A types `A` before the busy animation ends.
 
 ## Snapshot Strategy
 
