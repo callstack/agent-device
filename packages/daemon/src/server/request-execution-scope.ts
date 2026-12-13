@@ -521,7 +521,7 @@ export async function createRequestExecutionScope(params: {
           : resolveRequestExecutionLockPlan({
               req: scopedReq,
               sessionName,
-              existingDeviceId: detachedObservationDevice?.id ?? observed?.session.device.id,
+              existingDevice: detachedObservationDevice ?? observed?.session.device,
               env: sessionStore.host.env,
             });
       const lockPlan = plan instanceof Promise ? await plan : plan;

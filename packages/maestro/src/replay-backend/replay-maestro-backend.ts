@@ -8,6 +8,7 @@ import {
   collectMaestroFlowSources,
   exportReplayActionsToMaestro,
   inspectMaestroFlow,
+  maestroFlowNeedsDevice,
   MAESTRO_SELECTOR_PROJECTION,
 } from '@agent-device/maestro';
 import { runTypedMaestroReplay } from './session-replay-maestro-runtime.ts';
@@ -24,9 +25,17 @@ function createMaestroReplayBackend(host: ReplayBackendHost): ReplayBackend<'mae
     collectSourceFiles(params) {
       return collectMaestroFlowSources(params);
     },
-    inspectSource(source, sourcePath) {
+    inspectSource(source, sourcePath, request) {
       const flow = inspectMaestroFlow(source, sourcePath);
-      return { title: flow.name, appTarget: flow.appTarget };
+      const platform = request?.platform;
+      return {
+        title: flow.name,
+        appTarget: flow.appTarget,
+        needsDevice: maestroFlowNeedsDevice(flow, {
+          platform: platform === 'ios' || platform === 'android' ? platform : undefined,
+          readSource: request?.readSource,
+        }),
+      };
     },
     async runReplay(command) {
       return await runTypedMaestroReplay(host, command);

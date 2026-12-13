@@ -29,6 +29,7 @@ test('the runtime registry memoizes the installed backend capabilities', async (
   expect(first.inspectSource('appId: com.example.app\n---\n- launchApp\n', 'flow.yaml')).toEqual({
     title: undefined,
     appTarget: 'com.example.app',
+    needsDevice: true,
   });
 });
 

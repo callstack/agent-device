@@ -137,6 +137,19 @@ export type ReplaySourceInspection = Readonly<{
   title: string | undefined;
   /** A static app target the entry resolves to, for advisory device binding. */
   appTarget: string | undefined;
+  /**
+   * False when no step a run of the source can take reaches a device; request binding then locks
+   * none. Without a request, steps that depend on its platform or bundled includes count.
+   */
+  needsDevice: boolean;
+}>;
+
+/** What request binding knows of a replay before it runs, for a request-aware inspection. */
+export type ReplaySourceInspectionRequest = Readonly<{
+  /** The platform the request selects, when it names one. */
+  platform: CommandFlags['platform'];
+  /** Reads a flow file the request carries, by resolved path. */
+  readSource: ReplayOptionalSourceReader;
 }>;
 
 /** Read a flow file or report that it is unavailable. */
@@ -168,7 +181,11 @@ export type ReplayBackend<TId extends string = string> = Readonly<{
     readSource: ReplayOptionalSourceReader;
   }): Record<string, string>;
   /** Reads title/app-target metadata from one source, without running it. Throws on an invalid flow. */
-  inspectSource(source: string, sourcePath: string): ReplaySourceInspection;
+  inspectSource(
+    source: string,
+    sourcePath: string,
+    request?: ReplaySourceInspectionRequest,
+  ): ReplaySourceInspection;
   /** Runs one replay through the backend's engine, owning no session or wire state. */
   runReplay(command: ReplayBackendCommand): Promise<DaemonResponse>;
   /** Converts a native `.ad` action list into the backend's own script format. */
