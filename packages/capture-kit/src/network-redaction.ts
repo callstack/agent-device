@@ -25,12 +25,20 @@ const URL_START = /(?<![A-Za-z0-9+.-])[0-9+.-]*([A-Za-z][A-Za-z0-9+.-]*:\/+)/g;
 const URL_AUTHORITY = /[^\s/?#"<>]*/y;
 /** The parts of a URL after its user info, in text where an apostrophe is a URL character like any other. */
 const URL_PARTS = urlParts((delimiters) => String.raw`[^\s"<>${delimiters}]*`);
-/** The same parts inside a single-quoted string, where an apostrophe before a separator closes the string. */
+/**
+ * The same parts inside a single-quoted string, up to the apostrophe that closes it: one before a space or the
+ * end, or before punctuation that a space, a quote or the end follows. Any other is read as part of the URL.
+ */
 const QUOTED_URL_PARTS = urlParts((delimiters) => {
   const chars = String.raw`[^\s"'<>${delimiters}]*`;
-  return String.raw`${chars}(?:${INNER_APOSTROPHE}${chars})*`;
+  return String.raw`${chars}(?:'(?!\s|$|[.,;:!(){}[\]]+(?:[\s"']|$))${chars})*`;
 });
-const WORD_CHAR = /\w/;
+/**
+ * The apostrophes that open a string, in the first group, and those that may close one. One opens a string
+ * where a value can start, after a Python prefix such as `b` or not. One inside a word does neither.
+ */
+const STRING_QUOTE =
+  /((?<=(?:^|[\s"([{,:;=<>|])[bfru]{0,2})'(?![\s,;:)}\]']|$))|(?<!\w)'|'(?!\w)/gi;
 /** The masks the kernel's `redactUrl` shows for user info and a query. */
 const REDACTED_USER_INFO = 'REDACTED:REDACTED@';
 const REDACTED_QUERY = '?REDACTED';
@@ -42,8 +50,17 @@ const QUOTED_VALUE = String.raw`"(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?`;
  */
 const QUOTED_KEY_END = /(["'])\s*:\s*/g;
 const QUOTED_FIELD_VALUE = new RegExp(String.raw`${QUOTED_VALUE}|[^\s"',}\]]+`, 'y');
-/** A JSON escape in a key, so a key such as `pass\u0077ord` is read as the word it spells. */
-const KEY_ESCAPE = /\\(?:u([0-9a-fA-F]{4})|([\s\S]))/g;
+/** A JSON escape, so a key such as `pass\u0077ord` is read as the word it spells. */
+const JSON_ESCAPE = /\\(?:u([0-9a-fA-F]{4})|([\s\S]))/g;
+const ESCAPED_CONTROLS: Readonly<Record<string, string>> = {
+  b: '\b',
+  f: '\f',
+  n: '\n',
+  r: '\r',
+  t: '\t',
+};
+/** More layers of escaping than a capped head can hold, since each one doubles the backslashes before a quote. */
+const MAX_ESCAPE_LAYERS = 16;
 /**
  * A bearer credential to its last character. It leaves a URL, a quote that closes the string it is in, and the
  * scheme of another bearer credential, which is matched on its own.
@@ -73,25 +90,84 @@ const MAX_JSON_DEPTH = 64;
 /** The longest payload parsed as JSON; a longer one is redacted as text from its head. */
 const MAX_PARSED_PAYLOAD_CHARS = 256 * 1024;
 
-/** A stretch of the text that is not shown, and what is shown in its place. */
-type Mask = Readonly<{ start: number; end: number; shown: string }>;
+/**
+ * A credential and the words that introduce it: `start` is where those words start, and `hidden` to `end` is
+ * the stretch that is not shown, with `shown` in its place.
+ */
+type Mask = Readonly<{ start: number; hidden: number; end: number; shown: string }>;
+
+/** The text with some layers of escaping undone, and where in the original each of its characters starts. */
+type Reading = Readonly<{ text: string; originalAt: (index: number) => number }>;
 
 /**
  * Redacts the credentials a network log line can carry: secret assignments and authorization values,
  * quoted secret fields, bearer, `adc_` and JWT-like tokens, and the query and user info of absolute URLs.
  * `cut` says the text is the head of a longer value, so a URL that reaches its end may continue past it.
- * Every rule reads the text as it arrived, so none can remove the quote, key or scheme another one needs.
+ * Every rule reads the text as it arrived, so none can remove the quote, key or scheme another one needs. It
+ * also reads the text with each layer of escaping undone, so JSON held as a string inside other JSON hides
+ * what it would hide on its own. Every mask covers a stretch of the original text.
  */
 export function redactNetworkLogText(text: string, cut = false): string {
-  return applyMasks(text, [
-    ...secretQuotedFieldMasks(text),
-    ...secretAssignmentMasks(text),
-    ...credentialMasks(text.matchAll(AUTHORIZATION_VALUE)),
-    ...credentialMasks(text.matchAll(BEARER_TOKEN)),
-    ...credentialMasks(matchSecretTokens(text)),
-    ...credentialMasks(text.matchAll(JWT_LIKE)),
-    ...networkUrlMasks(text, cut),
-  ]);
+  const masks: Mask[] = [];
+  for (const reading of readings(text)) {
+    for (const { start, hidden, end, shown } of networkMasks(reading.text, cut)) {
+      masks.push({
+        start: reading.originalAt(start),
+        hidden: reading.originalAt(hidden),
+        end: reading.originalAt(end),
+        shown,
+      });
+    }
+  }
+  return applyMasks(text, masks);
+}
+
+/** The text as it arrived, then with one more layer of escaping undone each time, until none is left. */
+function* readings(text: string): Generator<Reading> {
+  let reading: Reading = { text, originalAt: (index) => index };
+  yield reading;
+  for (let layer = 0; layer < MAX_ESCAPE_LAYERS; layer += 1) {
+    const next = unescaped(reading);
+    if (next.text === reading.text) return;
+    reading = next;
+    yield reading;
+  }
+}
+
+function unescaped({ text, originalAt }: Reading): Reading {
+  let plain = '';
+  let cursor = 0;
+  const starts: number[] = [];
+  const keepTo = (end: number) => {
+    plain += text.slice(cursor, end);
+    for (let index = cursor; index < end; index += 1) starts.push(originalAt(index));
+  };
+  for (const match of text.matchAll(JSON_ESCAPE)) {
+    keepTo(match.index);
+    plain += escapedChar(match);
+    starts.push(originalAt(match.index));
+    cursor = match.index + match[0].length;
+  }
+  keepTo(text.length);
+  const end = originalAt(text.length);
+  return { text: plain, originalAt: (index) => starts[index] ?? end };
+}
+
+/** The one character a JSON escape spells. An escape JSON does not define spells the character it escapes. */
+function escapedChar([, hex, char = '']: RegExpExecArray): string {
+  return hex === undefined
+    ? (ESCAPED_CONTROLS[char] ?? char)
+    : String.fromCharCode(Number.parseInt(hex, 16));
+}
+
+function* networkMasks(text: string, cut: boolean): Generator<Mask> {
+  yield* secretQuotedFieldMasks(text);
+  yield* secretAssignmentMasks(text);
+  yield* credentialMasks(text.matchAll(AUTHORIZATION_VALUE));
+  yield* credentialMasks(text.matchAll(BEARER_TOKEN));
+  yield* credentialMasks(matchSecretTokens(text));
+  yield* credentialMasks(text.matchAll(JWT_LIKE));
+  yield* networkUrlMasks(text, cut);
 }
 
 /**
@@ -101,8 +177,10 @@ export function redactNetworkLogText(text: string, cut = false): string {
 function applyMasks(text: string, masks: readonly Mask[]): string {
   let output = '';
   let cursor = 0;
-  for (const { start, end, shown } of [...masks].sort((left, right) => left.start - right.start)) {
-    if (start >= cursor) output += `${text.slice(cursor, start)}${shown}`;
+  for (const { start, hidden, end, shown } of [...masks].sort(
+    (left, right) => left.start - right.start,
+  )) {
+    if (start >= cursor) output += `${text.slice(cursor, hidden)}${shown}`;
     cursor = Math.max(cursor, end);
   }
   return `${output}${text.slice(cursor)}`;
@@ -113,8 +191,9 @@ function* credentialMasks(matches: Iterable<RegExpExecArray>): Generator<Mask> {
   for (const match of matches) {
     yield {
       start: match.index,
+      hidden: match.index + (match[1]?.length ?? 0),
       end: match.index + match[0].length,
-      shown: `${match[1] ?? ''}${REDACTED}`,
+      shown: REDACTED,
     };
   }
 }
@@ -153,7 +232,10 @@ function* secretValueMasks(
     const value = values.exec(text)?.[0];
     if (value === undefined) continue;
     cursor = valueEnd(text, start, value);
-    yield { start, end: cursor, shown: redactedValue(value) };
+    const quoted = value.startsWith('"') || value.startsWith("'");
+    const hidden = quoted ? start + 1 : start;
+    const end = quoted && closesQuote(value) ? cursor - 1 : cursor;
+    yield { start: hidden, hidden, end, shown: REDACTED };
   }
 }
 
@@ -182,14 +264,13 @@ function isEscaped(text: string, index: number): boolean {
 }
 
 function decodeKeyEscapes(key: string): string {
-  return key.replaceAll(KEY_ESCAPE, (_escape, hex: string | undefined, char: string | undefined) =>
-    hex === undefined ? (char ?? '') : String.fromCodePoint(Number.parseInt(hex, 16)),
-  );
+  return unescaped({ text: key, originalAt: (index) => index }).text;
 }
 
-function redactedValue(value: string): string {
-  const quote = value[0] === '"' || value[0] === "'" ? value[0] : '';
-  return `${quote}${REDACTED}${quote}`;
+/** Whether a quoted value has its closing quote, as one the text cuts does not. */
+function closesQuote(value: string): boolean {
+  const last = value.length - 1;
+  return last > 0 && value[last] === value[0] && !isEscaped(value, last);
 }
 
 /**
@@ -238,12 +319,6 @@ function urlParts(run: (delimiters: string) => string): UrlParts {
   return { host: part('/?#'), path: part('?#'), query: part('#'), rest: part('') };
 }
 
-/** Whether the last apostrophe of `text` opens a string, as one after a letter does not. Undefined without one. */
-function opensQuote(text: string): boolean | undefined {
-  const quote = text.lastIndexOf("'");
-  return quote === -1 ? undefined : !WORD_CHAR.test(text[quote - 1] ?? '');
-}
-
 /** Where a run that starts at `start` ends. `run` is sticky and may match nothing. */
 function runEnd(text: string, run: RegExp, start: number): number {
   run.lastIndex = start;
@@ -256,13 +331,12 @@ function runEnd(text: string, run: RegExp, start: number): number {
  */
 function* networkUrlMasks(text: string, cut: boolean): Generator<Mask> {
   const starts = [...text.matchAll(URL_START)];
+  const stringOpenAt = stringQuoteReader(text);
   let cursor = 0;
-  let quoted = false;
   for (const [index, match] of starts.entries()) {
     const opened = match.index + match[0].length;
     if (opened <= cursor) continue;
-    quoted = opensQuote(text.slice(cursor, match.index)) ?? quoted;
-    const parts: UrlParts = quoted ? QUOTED_URL_PARTS : URL_PARTS;
+    const parts = stringOpenAt(match.index, cursor) ? QUOTED_URL_PARTS : URL_PARTS;
     const opening = match[1] ?? '';
     cursor = opened;
     if (opening.endsWith('//')) {
@@ -271,11 +345,48 @@ function* networkUrlMasks(text: string, cut: boolean): Generator<Mask> {
       cursor = authority.end;
     }
     // The path is read no further than the next URL, so each character of a run of URLs is read once.
-    const start = cursor + runEnd(text.slice(cursor, starts[index + 1]?.index), parts.path, 0);
-    if (text[start] !== '?') continue;
-    cursor = runEnd(text, parts.query, start);
-    yield { start, end: cursor, shown: REDACTED_QUERY };
+    const query = readQuery(text, cursor, starts[index + 1]?.index, parts);
+    if (query.end > query.start) {
+      yield { start: query.start, hidden: query.start, end: query.end, shown: REDACTED_QUERY };
+    }
+    cursor = query.end;
   }
+}
+
+/**
+ * Says whether a single-quoted string is open at a place in the text, asked from left to right. The quotes are
+ * read in order, so one that closes a string never opens another. Those before `from` belong to a URL already
+ * read, where an apostrophe is not a quote.
+ */
+function stringQuoteReader(text: string): (at: number, from: number) => boolean {
+  const quotes = text.matchAll(STRING_QUOTE);
+  let next = quotes.next();
+  let open = false;
+  return (at, from) => {
+    for (; !next.done && next.value.index < at; next = quotes.next()) {
+      if (next.value.index >= from) open = next.value[1] !== undefined;
+    }
+    return open;
+  };
+}
+
+/**
+ * The query after the path that starts at `start`, empty where the path ends without one. What looks like the
+ * end of a quoted string may be part of the path, so a query past it is read too.
+ */
+function readQuery(
+  text: string,
+  start: number,
+  limit: number | undefined,
+  parts: UrlParts,
+): Readonly<{ start: number; end: number }> {
+  const path = text.slice(start, limit);
+  const pathEnd = start + runEnd(path, parts.path, 0);
+  if (text[pathEnd] === '?') return { start: pathEnd, end: runEnd(text, parts.query, pathEnd) };
+  const wholeEnd = start + runEnd(path, URL_PARTS.path, 0);
+  return text[wholeEnd] === '?'
+    ? { start: wholeEnd, end: runEnd(text, URL_PARTS.query, wholeEnd) }
+    : { start: pathEnd, end: pathEnd };
 }
 
 /**
@@ -296,14 +407,18 @@ function readAuthority(
   const end = runEnd(text, parts.host, userInfoEnd);
   const mayContinue = cut && authorityEnd === text.length;
   // A client that ends the authority at a backslash would read part of the user info as the path.
-  const parses = !userInfo.includes('\\') && URL.canParse(`${opening}${text.slice(start, end)}`);
+  // An apostrophe is no host's first character, though the parser accepts it.
+  const parses =
+    !userInfo.includes('\\') &&
+    text[userInfoEnd] !== "'" &&
+    URL.canParse(`${opening}${text.slice(start, end)}`);
   if (authorityEnd > start && (mayContinue || !parses)) {
     const hiddenEnd = Math.max(authorityEnd, runEnd(text, parts.rest, start));
-    return { mask: { start, end: hiddenEnd, shown: REDACTED }, end: hiddenEnd };
+    return { mask: { start, hidden: start, end: hiddenEnd, shown: REDACTED }, end: hiddenEnd };
   }
   return userInfo === ''
     ? { end }
-    : { mask: { start, end: userInfoEnd, shown: REDACTED_USER_INFO }, end };
+    : { mask: { start, hidden: start, end: userInfoEnd, shown: REDACTED_USER_INFO }, end };
 }
 
 export type NetworkProviderEntryProjection = Readonly<{
