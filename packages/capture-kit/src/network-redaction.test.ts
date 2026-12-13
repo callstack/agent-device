@@ -25,11 +25,77 @@ test.each([
     'see https://api.example.test/v1?REDACTED',
   ],
   ['URL credentials', 'https://user:pass@example.test/', 'https://REDACTED:REDACTED@example.test/'],
+  ['a URL with nothing hidden', 'GET https://example.test/items', 'GET https://example.test/items'],
   [
-    'a URL with no query or user info',
-    'GET https://example.test/items',
-    'GET https://example.test/items',
+    'a GraphQL argument',
+    'mutation { login(password: "S3CRET") }',
+    'mutation { login(password: [REDACTED]',
   ],
+  ['a YAML value', 'password: "S3CRET"\nuser: ada', 'password: [REDACTED]'],
+  ['a TOML value', "api_key = 'S3CRET'", 'api_key = [REDACTED]'],
+  ['a quoted authorization value', 'Authorization: "Basic S3CRET"', 'Authorization: [REDACTED]'],
+  [
+    'a Digest authorization value',
+    'Authorization: Digest username="u", response="S3CRET"\nnext: 1',
+    'Authorization: [REDACTED]\nnext: 1',
+  ],
+  ['a Python repr key', "{'password': 'S3CRET', 'n': 1}", "{'password': [REDACTED]"],
+  ['a suffixed key', 'x_api_key=S3CRET rest', 'x_api_key=[REDACTED]'],
+  [
+    'a cut JSON object',
+    '{"tokens":{"access":"S3CRET","note":"a}b"},"user":"ada"',
+    '{"tokens":[REDACTED]',
+  ],
+  ['an unclosed JSON array', '{"apiKeys":["S3CRET","S3CRET2"', '{"apiKeys":[REDACTED]'],
+  ['a Python repr object', "{'token': {'value': 'S3CRET'}, 'n': 1}", "{'token': [REDACTED]"],
+  ['an assigned object', 'token={"value":"S3CRET"} next=1', 'token=[REDACTED]'],
+  ['a bare value that runs past its bracket', 'password={x}S3CRET next=1', 'password=[REDACTED]'],
+  ['a mismatched closing bracket', 'password={x] hunter2', 'password=[REDACTED]'],
+  ['a JSON value closed by the wrong bracket', '{"token":["a"} S3CRET', '{"token":[REDACTED]'],
+  ['an adc_ token in a body', 'refresh with adc_refresh_A1b2C3 now', 'refresh with [REDACTED] now'],
+  ['an adc_ token in a URL path', 'GET /v1/adc_live_A1b2C3/items', 'GET /v1/[REDACTED]/items'],
+  ['an adc_ token in text', 'agent adc_agent_A1b2C3 was refused', 'agent [REDACTED] was refused'],
+  ['an adc_ token for the CLI', 'cli=adc_cli_A1b2C3', 'cli=[REDACTED]'],
+  ['a bearer token in a body', 'retry Bearer abc+def/ghi== now', 'retry Bearer [REDACTED] now'],
+  [
+    'a bearer token in a query',
+    'GET https://api.example.test/x?auth=Bearer S3CRET ok',
+    'GET https://api.example.test/x?REDACTED ok',
+  ],
+  ['a bearer token in an error', 'refused "Bearer abc/def+ghi="', 'refused "Bearer [REDACTED]'],
+  ['a Basic authorization value', 'Authorization: Basic dXNlcjpwYXNz', 'Authorization: [REDACTED]'],
+  ['a camel-case JSON key', '{"accessToken":"s1","x":"', '{"accessToken":[REDACTED]'],
+  ['a JSON body cut mid-string', '{"access_token":"s1","pad":"xxx', '{"access_token":[REDACTED]'],
+  ['an escaped quote in a value', String.raw`{"password":"ab\"cd","x":`, '{"password":[REDACTED]'],
+  ['a bare JSON secret value', '{"pin_token": 12345, "n": 1', '{"pin_token": [REDACTED]'],
+  ['a private key assignment', 'private_key=k1 rest', 'private_key=[REDACTED]'],
+  ['an API key', 'https://maps.example.test/?key=k1&q=x', 'https://maps.example.test/?REDACTED'],
+  [
+    'a signed URL signature',
+    'https://bucket.example.test/o?X-Amz-Signature=abc&sig=def',
+    'https://bucket.example.test/o?REDACTED',
+  ],
+  [
+    'websocket user info',
+    'wss://user:pass@example.test/socket',
+    'wss://REDACTED:REDACTED@example.test/socket',
+  ],
+  [
+    'a quoted key longer than the key bound, secret word last',
+    `{"${LONG_KEY_PAD}_password":"S3CRET","n":`,
+    `{"${LONG_KEY_PAD}_password":[REDACTED]`,
+  ],
+  [
+    'a quoted key longer than the key bound, secret word first',
+    `{'password_${LONG_KEY_PAD}': 'S3CRET', 'n':`,
+    `{'password_${LONG_KEY_PAD}': [REDACTED]`,
+  ],
+  [
+    'a JSON key spelled with a unicode escape',
+    String.raw`{"pass\u0077ord":"S3CRET","x":`,
+    String.raw`{"pass\u0077ord":[REDACTED]`,
+  ],
+  ['a quote in a key', String.raw`{"x\"token":"S3CRET","x":`, String.raw`{"x\"token":[REDACTED]`],
 ])('redacts %s', (_name, text, expected) => {
   expect(redactNetworkLogText(text)).toBe(expected);
 });
@@ -101,60 +167,6 @@ test('an all projection carries headers and bodies', () => {
 });
 
 test.each([
-  [
-    'a non-Bearer authorization scheme',
-    'Authorization: Basic dXNlcjpwYXNz',
-    'Authorization: [REDACTED]',
-  ],
-  ['a camel-case JSON key', '{"accessToken":"s1","x":"', '{"accessToken":[REDACTED]'],
-  ['a JSON body cut mid-string', '{"access_token":"s1","pad":"xxx', '{"access_token":[REDACTED]'],
-  [
-    'an escaped quote in a JSON value',
-    String.raw`{"password":"ab\"cd","x":`,
-    '{"password":[REDACTED]',
-  ],
-  ['a bare JSON secret value', '{"pin_token": 12345, "n": 1', '{"pin_token": [REDACTED]'],
-  ['a private key assignment', 'private_key=k1 rest', 'private_key=[REDACTED]'],
-  [
-    'an API key query parameter',
-    'https://maps.example.test/?key=k1&q=x',
-    'https://maps.example.test/?REDACTED',
-  ],
-  [
-    'a signed URL signature',
-    'https://bucket.example.test/o?X-Amz-Signature=abc&sig=def',
-    'https://bucket.example.test/o?REDACTED',
-  ],
-  [
-    'websocket user info',
-    'wss://user:pass@example.test/socket',
-    'wss://REDACTED:REDACTED@example.test/socket',
-  ],
-  [
-    'a quoted key longer than the key bound, secret word last',
-    `{"${LONG_KEY_PAD}_password":"S3CRET","n":`,
-    `{"${LONG_KEY_PAD}_password":[REDACTED]`,
-  ],
-  [
-    'a quoted key longer than the key bound, secret word first',
-    `{'password_${LONG_KEY_PAD}': 'S3CRET', 'n':`,
-    `{'password_${LONG_KEY_PAD}': [REDACTED]`,
-  ],
-  [
-    'a JSON key spelled with a unicode escape',
-    String.raw`{"pass\u0077ord":"S3CRET","x":`,
-    String.raw`{"pass\u0077ord":[REDACTED]`,
-  ],
-  [
-    'a JSON key holding an escaped quote',
-    String.raw`{"x\"token":"S3CRET","x":`,
-    String.raw`{"x\"token":[REDACTED]`,
-  ],
-])('redacts %s in text that does not parse as JSON', (_name, text, expected) => {
-  expect(redactNetworkLogText(text)).toBe(expected);
-});
-
-test.each([
   ['a byte order mark before JSON', '\uFEFF{"access_token":"s1"}', '{"access_token":"[REDACTED]"}'],
   [
     'nested secret keys the kernel also names',
@@ -218,26 +230,6 @@ test('a payload cut by the cap still redacts a secret that straddles the cut', (
       { include: 'body', maxPayloadChars: MAX_PAYLOAD_CHARS },
     ).requestBody,
   ).toBe(`${'x'.repeat(MAX_PAYLOAD_CHARS - 10)} password=...<truncated>`);
-});
-
-test.each([
-  [
-    'a GraphQL argument',
-    'mutation { login(password: "S3CRET") }',
-    'mutation { login(password: [REDACTED]',
-  ],
-  ['a YAML value', 'password: "S3CRET"\nuser: ada', 'password: [REDACTED]'],
-  ['a TOML value', "api_key = 'S3CRET'", 'api_key = [REDACTED]'],
-  ['a quoted authorization value', 'Authorization: "Basic S3CRET"', 'Authorization: [REDACTED]'],
-  [
-    'a Digest authorization value',
-    'Authorization: Digest username="u", response="S3CRET"\nnext: 1',
-    'Authorization: [REDACTED]\nnext: 1',
-  ],
-  ['a Python repr key', "{'password': 'S3CRET', 'n': 1}", "{'password': [REDACTED]"],
-  ['a suffixed key', 'x_api_key=S3CRET rest', 'x_api_key=[REDACTED]'],
-])('redacts a quoted value after %s', (_name, text, expected) => {
-  expect(redactNetworkLogText(text)).toBe(expected);
 });
 
 const DUMP_ENTRIES = 200;
@@ -316,22 +308,6 @@ test.each([
   },
 );
 
-test.each([
-  [
-    'a cut JSON object',
-    '{"tokens":{"access":"S3CRET","note":"a}b"},"user":"ada"',
-    '{"tokens":[REDACTED]',
-  ],
-  ['an unclosed JSON array', '{"apiKeys":["S3CRET","S3CRET2"', '{"apiKeys":[REDACTED]'],
-  ['a Python repr object', "{'token': {'value': 'S3CRET'}, 'n': 1}", "{'token': [REDACTED]"],
-  ['an assigned object', 'token={"value":"S3CRET"} next=1', 'token=[REDACTED]'],
-  ['a bare value that runs past its bracket', 'password={x}S3CRET next=1', 'password=[REDACTED]'],
-  ['a mismatched closing bracket', 'password={x] hunter2', 'password=[REDACTED]'],
-  ['a JSON value closed by the wrong bracket', '{"token":["a"} S3CRET', '{"token":[REDACTED]'],
-])('redacts the whole bracketed value after %s', (_name, text, expected) => {
-  expect(redactNetworkLogText(text)).toBe(expected);
-});
-
 test(
   'a full dump of long JSON bodies with many strings stays within the budget',
   () => {
@@ -359,6 +335,50 @@ test.each([
   ['a bearer token', JSON.stringify({ 'Bearer S3CRET': 1 }), '{"Bearer [REDACTED]":1}'],
 ])('a JSON key holding %s is redacted', (_name, body, expected) => {
   expect(projectBody(body)).toBe(expected);
+});
+
+test('a JWT that the cap cuts is hidden in every field', () => {
+  const cap = 2048;
+  const jwt = `eyJhbGciOiJIUzI1NiJ9.${'p'.repeat(cap / 2)}.${'s'.repeat(40)}`;
+  const text = `${'x'.repeat(cap - 200)} ${jwt}`;
+  const shown = `${'x'.repeat(cap - 200)} [REDACTED]`;
+  expect(
+    projectNetworkProviderEntry(
+      {
+        requestHeaders: { 'X-Debug': text },
+        requestBody: text,
+        responseBody: `{"note":"${text}`,
+        metadata: { error: text },
+      },
+      { include: 'all', maxPayloadChars: cap },
+    ),
+  ).toEqual({
+    requestHeaders: { 'X-Debug': `${shown}...<truncated>` },
+    requestBody: `${shown}...<truncated>`,
+    responseBody: `{"note":"${shown}...<truncated>`,
+    metadata: { error: `${shown}...<truncated>` },
+  });
+});
+
+test.each([
+  [
+    'lines of JSON',
+    '{"id":1}\n{"id":2}\n{"password":"S3CRET"}',
+    '{"id":1}\n{"id":2}\n{"password":[REDACTED]',
+  ],
+  ['a bracketed log line', '[2026] ERROR db down\nretrying', '[2026] ERROR db down\nretrying'],
+])('a body that goes on past its first JSON value is read as text: %s', (_name, body, expected) => {
+  expect(
+    projectNetworkProviderEntry(
+      { requestBody: body },
+      { include: 'body', maxPayloadChars: MAX_PAYLOAD_CHARS },
+    ).requestBody,
+  ).toBe(expected);
+});
+
+test('whitespace after a JSON body too long to parse leaves it JSON', () => {
+  const body = `{"password":"S3CRET","user":"ada"}\n${' '.repeat(MAX_PARSED_PAYLOAD_CHARS)}`;
+  expect(projectBody(body)).toBe('{"password":"[REDACTED]","user":"ada"}...<truncated>');
 });
 
 test('metadata keeps every field, each cut to the cap', () => {
@@ -432,15 +452,6 @@ test(
 );
 
 test.each([
-  ['in a body', 'refresh with adc_refresh_A1b2C3 now', 'refresh with [REDACTED] now'],
-  ['in a URL path', 'GET /v1/adc_live_A1b2C3/items', 'GET /v1/[REDACTED]/items'],
-  ['in an error', 'agent adc_agent_A1b2C3 was refused', 'agent [REDACTED] was refused'],
-  ['for the CLI', 'cli=adc_cli_A1b2C3', 'cli=[REDACTED]'],
-])('a standalone agent-device token is redacted by its shape %s', (_name, text, expected) => {
-  expect(redactNetworkLogText(text)).toBe(expected);
-});
-
-test.each([
   [
     'an OAuth callback code',
     'Location: https://app.example.test/callback?code=C0DE&state=s1',
@@ -471,11 +482,7 @@ test.each([
     'Location: com.example.app:/oauth2redirect?code=C0DE&state=s1',
     'Location: com.example.app:/oauth2redirect?REDACTED',
   ],
-  [
-    'a custom-scheme OAuth callback with an authority',
-    'Location: myapp://cb?code=C0DE',
-    'Location: myapp://cb?REDACTED',
-  ],
+  ['an OAuth callback', 'Location: myapp://cb?code=C0DE', 'Location: myapp://cb?REDACTED'],
   [
     'custom-scheme user info',
     'dial postgres://ada:S3CRET@db.example.test/app failed',
@@ -541,15 +548,6 @@ test.each([
 });
 
 test.each([
-  ['a drive path', 'open C:/Users/ada/App.TXT'],
-  ['a URL with no path', 'GET https://example.test'],
-  ['a bare scheme', 'expected an https:// URL'],
-  ['a custom scheme with nothing to hide', 'open MyApp://Items/1#top'],
-])('text with no credential keeps its exact spelling: %s', (_name, text) => {
-  expect(redactNetworkLogText(text)).toBe(text);
-});
-
-test.each([
   [
     'query',
     "{'url':'https://h.test/x?a=1','password':'S3 CRET'}",
@@ -567,65 +565,21 @@ test.each([
   },
 );
 
-test.each([
-  ['in a body', 'retry Bearer abc+def/ghi== now', 'retry Bearer [REDACTED] now'],
-  [
-    'after a URL query that names the scheme',
-    'GET https://api.example.test/x?auth=Bearer S3CRET ok',
-    'GET https://api.example.test/x?REDACTED ok',
-  ],
-  ['in an error', 'refused "Bearer abc/def+ghi="', 'refused "Bearer [REDACTED]'],
-])('a standalone bearer token is hidden to its last character %s', (_name, text, expected) => {
-  expect(redactNetworkLogText(text)).toBe(expected);
-});
-
 /** Text where two credential shapes overlap, so a rule that rewrote the text would hide one from the next. */
 const OVERLAPPING_CREDENTIALS = [
-  [
-    'a secret quoted key that names the bearer scheme',
-    "{'cookie Bearer metadata': 'S3CRET'}",
-    "{'cookie Bearer [REDACTED] [REDACTED]",
-  ],
+  ['a quoted key', "{'cookie Bearer metadata': 'S3CRET'}", "{'cookie Bearer [REDACTED] [REDACTED]"],
   ['a URL after the bearer scheme', 'Bearer https://h.test/a,b?code=S3CRET', 'Bearer [REDACTED]'],
   ['a secret key after the bearer scheme', 'Bearer cookie: S3CRET', 'Bearer [REDACTED] [REDACTED]'],
-  [
-    'a secret assignment after the bearer scheme',
-    'Bearer password=a,S3CRET&n=1',
-    'Bearer [REDACTED]',
-  ],
-  [
-    'an authorization value after the bearer scheme',
-    'Bearer authorization: Basic S3CRET',
-    'Bearer [REDACTED] [REDACTED]',
-  ],
+  ['a secret assignment after a scheme', 'Bearer password=a,S3CRET&n=1', 'Bearer [REDACTED]'],
+  ['a name after a scheme', 'Bearer authorization: Basic S3CRET', 'Bearer [REDACTED] [REDACTED]'],
   ['a bearer token as a bare field value', '{"token": Bearer S3+CRET}', '{"token": [REDACTED]'],
-  [
-    'a bearer token in a quoted field',
-    "{'note': 'Bearer S3+CRET=='}",
-    "{'note': 'Bearer [REDACTED]",
-  ],
+  ['a bearer token after a quote', "{'note': 'Bearer S3+CRET=='}", "{'note': 'Bearer [REDACTED]"],
   ['a bearer token holding an apostrophe', "Bearer it's+S3CRET ok", 'Bearer [REDACTED] ok'],
-  [
-    'a secret key that ends the value of another',
-    'password=a,cookie: S3CRET ok',
-    'password=[REDACTED]',
-  ],
-  [
-    'a secret key that ends the line of another',
-    'password: a, cookie:\n"S3CRET"',
-    'password: [REDACTED][REDACTED]',
-  ],
+  ['a name that ends another value', 'password=a,cookie: S3CRET ok', 'password=[REDACTED]'],
+  ['a name that ends a line', 'password: a, cookie:\n"S3CRET"', 'password: [REDACTED][REDACTED]'],
   ['a repeated bearer scheme', 'Bearer Bearer ab+S3CRET ok', 'Bearer [REDACTED] ok'],
-  [
-    'a bearer scheme inside what follows another',
-    'Bearer x=(Bearer ab+S3CRET== ok',
-    'Bearer [REDACTED] ok',
-  ],
-  [
-    'a bearer scheme in a field after another',
-    "Bearer {'note':'Bearer ab+S3CRET=='} ok",
-    'Bearer [REDACTED] ok',
-  ],
+  ['a scheme within a bearer token', 'Bearer x=(Bearer ab+S3CRET== ok', 'Bearer [REDACTED] ok'],
+  ['a scheme in a later field', "Bearer {'note':'Bearer ab+S3CRET=='} ok", 'Bearer [REDACTED] ok'],
 ] as const;
 
 /** Fields whose value ends where no quote, bracket or comma says so. */
@@ -633,7 +587,7 @@ const OPEN_ENDED_FIELDS = [
   ['a cookie line', 'Cookie: sid=1; session=S3CRET\r\nHost: h', 'Cookie: [REDACTED]\r\nHost: h'],
   ['a folded line', 'token: a\r\n S3CRET\r\nHost: h', 'token: [REDACTED]\r\nHost: h'],
   ['a value with spaces', 'password: correct horse S3CRET', 'password: [REDACTED]'],
-  ['an unescaped quote in a quoted value', `password="a"S3CRET"`, 'password=[REDACTED]'],
+  ['a quote within a value', `password="a"S3CRET"`, 'password=[REDACTED]'],
   ['a value on the next line', 'password:\nS3CRET', 'password:[REDACTED]'],
   ['a YAML block', 'tokens:\n  access: S3CRET', 'tokens:[REDACTED]'],
   ['a PEM value', 'private_key=-----BEGIN KEY-----\nS3CRET', 'private_key=[REDACTED]'],
@@ -641,11 +595,7 @@ const OPEN_ENDED_FIELDS = [
   ['a name written with a space', 'API key: S3CRET', 'API key: [REDACTED]'],
   ['a name with a subscript', 'user[key]=S3CRET', 'user[key]=[REDACTED]'],
   ['an XML element', '<ns:password>S3CRET</ns:password>', '<ns:password>[REDACTED]'],
-  [
-    'an XML element with attributes',
-    '<Token type="x">S3CRET</Token>',
-    '<Token type="x">[REDACTED]',
-  ],
+  ['an XML element, attributes', '<Token type="x">S3CRET</Token>', '<Token type="x">[REDACTED]'],
   [
     'an HTML input',
     '<input name="csrf_token" value="S3CRET">',
@@ -657,6 +607,34 @@ const OPEN_ENDED_FIELDS = [
     'form-data; name="password"\r\n\r\n[REDACTED]',
   ],
   ['a quoted bearer token', 'Bearer "S3CRET" ok', 'Bearer "[REDACTED] ok'],
+  ['an apostrophe in a form value', "password=it's-S3CRET&next=1", 'password=[REDACTED]'],
+  ['a comma in a form value', 'password=a,S3CRET&next=1', 'password=[REDACTED]'],
+  ['a semicolon in a form value', 'token=a;S3CRET&next=1', 'token=[REDACTED]'],
+  ['a marker the text held', 'password=[REDACTED]S3CRET rest', 'password=[REDACTED]'],
+  ['a marker after a name', 'Authorization: [REDACTED]S3CRET', 'Authorization: [REDACTED]'],
+  ['a spaced name of two plain words', 'user code: S3CRET', 'user code: [REDACTED]'],
+  ['hexadecimal quotes', '&#x22;password&#x22;:&#x22;S3CRET', '&#x22;password&#x22;:[REDACTED]'],
+  ['no URL scheme', 'Location: //ada:S3CRET@h.test/x', 'Location: //REDACTED:REDACTED@h.test/x'],
+  ['a number after a name', 'password:8443', 'password:[REDACTED]'],
+  ['a number after a blank', 'token: 443', 'token: [REDACTED]'],
+  ['a number after a two-part name', 'token.example:443', 'token.example:[REDACTED]'],
+  ['a number that text follows', 'a.token.value:12!S3CRET', 'a.token.value:[REDACTED]'],
+  ['a number after a name in a comment', '//password:8443', '//password:[REDACTED]'],
+  ['a quoted `key`', 'data: {"key" : "S3CRET"', 'data: {"key" : [REDACTED]'],
+  [
+    'a URL name',
+    'data: {"password http://h:1/": "S3CRET"',
+    'data: {"password http://h:1/": [REDACTED]',
+  ],
+  ['a host name', 'data: {"token http://h": "S3CRET"', 'data: {"token http://h": [REDACTED]'],
+  ['a hexadecimal name', String.raw`p\x61ssword=S3CRET`, String.raw`p\x61ssword=[REDACTED]`],
+  ['a number after a dotted name', 'user.password:8443', 'user.password:[REDACTED]'],
+  [
+    'a name in a path',
+    'https://h.test/a.b.password:8443',
+    'https://h.test/a.b.password:[REDACTED]',
+  ],
+  ['a session ID in a path', 'GET /a;jsessionid=S3CRET ok', 'GET /a;jsessionid=[REDACTED]'],
 ] as const;
 
 /**
@@ -677,13 +655,6 @@ const projectHolding = (text: string) =>
     include: 'all',
     maxPayloadChars: MAX_PAYLOAD_CHARS * 64,
   });
-
-test.each([...OVERLAPPING_CREDENTIALS, ...OPEN_ENDED_FIELDS])(
-  'a projection hides every credential in every field: %s',
-  (_name, text, expected) => {
-    expect(projectHolding(text)).toEqual(entryHolding(expected));
-  },
-);
 
 test.each([
   [
@@ -727,16 +698,13 @@ test.each([
     'GET https://h.test/a?REDACTED ok',
   ],
   [
-    'its query is in its fragment',
+    'it is in a hash',
     'GET https://h.test/#/cb?code=S3CRET ok',
     'GET https://h.test/#/cb?REDACTED ok',
   ],
-  [
-    'its fragment holds fields',
-    'GET https://h.test/cb#code=S3CRET ok',
-    'GET https://h.test/cb#REDACTED ok',
-  ],
+  ['it is a fragment', 'GET https://h.test/cb#code=S3CRET ok', 'GET https://h.test/cb#REDACTED ok'],
   ['it has no scheme', 'Location: /cb?code=S3CRET ok', 'Location: /cb?REDACTED ok'],
+  ['it holds no field', 'GET /cb?S3CRET ok', 'GET /cb?REDACTED ok'],
   [
     'a path with an apostrophe comes between it and the string',
     "'ok' https://h.test/a',b 'x' https://h.test/a','b?code=S3CRET",
@@ -795,8 +763,8 @@ const ESCAPED_SECRETS: readonly (readonly [name: string, text: string, expected:
   ],
 ];
 
-test.each(ESCAPED_SECRETS)(
-  'a projection hides an escaped secret in every field: %s',
+test.each([...OVERLAPPING_CREDENTIALS, ...OPEN_ENDED_FIELDS, ...ESCAPED_SECRETS])(
+  'a projection hides every credential in every field: %s',
   (_name, text, expected) => {
     expect(projectHolding(text)).toEqual(entryHolding(expected));
   },
@@ -826,11 +794,61 @@ test('a header value that is whole JSON holding JSON as a string hides its secre
 });
 
 test.each([
+  ['a drive path', 'open C:/Users/ada/App.TXT'],
+  ['a URL with no path', 'GET https://example.test'],
+  ['a bare scheme', 'expected an https:// URL'],
+  ['a custom scheme with nothing to hide', 'open MyApp://Items/1#top'],
   ['a Windows path', String.raw`open C:\new\users\ada failed`],
   ['a nested field that is not secret', `data: ${nestedJson('{"user":"ada","n":1}', 2)}`],
   ['a cut escape', String.raw`{"note":"a\u00`],
-])('escaped text with no credential keeps its exact spelling: %s', (_name, text) => {
+  ['a port after a secret word', 'dial tcp token.example.com:443: connect: connection refused'],
+  ['a port in a host header', 'Host: token.example.com:8443\r\nAccept: */*'],
+  ['a port in a URL', 'GET https://auth-token.example.com:8443/v1/items failed'],
+  ['a port after a one-word host', 'GET https://token:8443/v1 failed'],
+  ['a port in an escaped URL', String.raw`{"u":"https:\/\/auth-token.test:8443\/v1","n":`],
+  ['a word that only holds a short name', 'code: 5, pin: 1, pass: 2, potpie: 3'],
+])('text with no credential keeps its exact spelling: %s', (_name, text) => {
   expect(redactNetworkLogText(text)).toBe(text);
+});
+
+test('a port after a secret word keeps the rest of a URL, its user info hidden', () => {
+  const url = 'https://ada:S3CRET@token.example.com:8443/v1/items?x=1';
+  expect(projectHolding(url).url).toBe(
+    'https://REDACTED:REDACTED@token.example.com:8443/v1/items?REDACTED',
+  );
+});
+
+test.each([
+  'passwd',
+  'credentials',
+  'X-Amz-Signature',
+  'user_code',
+  'device_code',
+  'code_verifier',
+  'codeVerifier',
+  'pwd',
+  'otp',
+  'login_otp',
+  'passphrase',
+  'session_id',
+  'session-id',
+  'sessionId',
+  'Ocp-Apim-Subscription-Key',
+  'x-functions-key',
+])('%s names a secret in a header, a JSON body and text', (name) => {
+  const projected = projectNetworkProviderEntry(
+    {
+      requestHeaders: { [name]: 'S3CRET' },
+      requestBody: JSON.stringify({ [name]: 'S3CRET' }),
+      responseBody: `a=1&${name}=S3CRET`,
+    },
+    { include: 'all', maxPayloadChars: MAX_PAYLOAD_CHARS },
+  );
+  expect(projected).toEqual({
+    requestHeaders: { [name]: '[REDACTED]' },
+    requestBody: JSON.stringify({ [name]: '[REDACTED]' }),
+    responseBody: `a=1&${name}=[REDACTED]`,
+  });
 });
 
 test(
@@ -855,24 +873,6 @@ test(
     }
   },
   ADVERSARIAL_BUDGET_MS,
-);
-
-test.each([
-  ['an apostrophe', "password=it's-S3CRET&next=1", 'password=[REDACTED]'],
-  ['a comma', 'password=a,S3CRET&next=1', 'password=[REDACTED]'],
-  ['a semicolon', 'token=a;S3CRET&next=1', 'token=[REDACTED]'],
-])('a form value holding %s is redacted with the fields after it', (_name, text, expected) => {
-  expect(redactNetworkLogText(text)).toBe(expected);
-});
-
-test.each([
-  ['an assignment', 'password=[REDACTED]S3CRET rest', 'password=[REDACTED]'],
-  ['an authorization value', 'Authorization: [REDACTED]S3CRET', 'Authorization: [REDACTED]'],
-])(
-  'a value that only starts with the redaction marker is redacted in %s',
-  (_name, text, expected) => {
-    expect(redactNetworkLogText(text)).toBe(expected);
-  },
 );
 
 /** Wide enough to show a long key and the value after it. */
@@ -941,15 +941,11 @@ test.each([
   ['a name longer than the room left', { ...FILLER, [OVERSIZED_NAME]: 'x' }, FILLER],
   ['an oversized name before one that fits', { [OVERSIZED_NAME]: 'x', b: 'ok' }, { b: 'ok' }],
   [
-    'a name that leaves no room for the truncation marker',
+    'a name too long to cut',
     { ...FILLER, [nameLeaving(15)]: 'v'.repeat(MAX_PAYLOAD_CHARS) },
     FILLER,
   ],
-  [
-    'a secret name that leaves no room for the redaction marker',
-    { ...FILLER, [`${nameLeaving(16)}token`]: 'x' },
-    FILLER,
-  ],
+  ['a secret name with no room to redact', { ...FILLER, [`${nameLeaving(16)}token`]: 'x' }, FILLER],
 ])('a header whose name and least value do not fit is omitted: %s', (_name, headers, expected) => {
   expect(projectHeaders(headers)).toEqual(expected);
 });
