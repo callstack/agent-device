@@ -172,6 +172,10 @@ Probe matching compares `frameOnScreen` when it is present. When it is nil, prob
 The synthesized-gesture route compares the AXRuntime frame of the primary app with the frame of the system app (`RunnerFullScreenEvidenceFromForeground`).
 When XCTest cannot resolve the window, an iPad app that proves it fills its sole screen may use that screen as its gesture reference frame.
 An app that does not prove it still requires a window.
+A window-routed simulator HID contact normalizes its point against the window's own screen, which the resolver answers beside the display ID (`RunnerResolveWindowScreen`).
+An attached display makes the sole-screen read refuse while a resolved window still names its own display, so a resolved tap keeps working there.
+Without a resolved window the contact keeps the cached sole-screen read above, and a turned app takes the routed box only on a portrait turn: a turned point rotates against a panel basis first, so it refuses without one rather than dispatch axes it cannot turn.
+When no read gives a usable box, the contact refuses and sends nothing: it never normalizes against another display's size.
 
 ## Protocol Notes
 

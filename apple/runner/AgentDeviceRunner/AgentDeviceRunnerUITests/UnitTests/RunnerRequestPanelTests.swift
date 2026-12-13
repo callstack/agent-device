@@ -157,8 +157,9 @@ private final class LitPanelBookingProbe: NSObject {
   }
 
 #if targetEnvironment(simulator)
-  @objc(prepareWithApplication:resolvedWindow:failure:)
+  @objc(prepareWithApplication:resolvedWindow:screen:failure:)
   class func prepareSimulatorTouch(_ app: AnyObject, resolvedWindow: AnyObject?,
+                                   screen: AutoreleasingUnsafeMutablePointer<AnyObject?>?,
                                    failure: AutoreleasingUnsafeMutablePointer<NSString?>) -> AnyObject? {
     LitPanelSimulatorTouch(window: resolvedWindow)
   }
@@ -787,8 +788,8 @@ extension RunnerTests {
     ].map { (class_getInstanceMethod(windowClass, $0.0), class_getInstanceMethod(LitPanelBookingProbe.self, $0.1)) }
 #if targetEnvironment(simulator)
     let tapSwaps: [(Method?, Method?)] = [(
-      class_getClassMethod(RunnerSimulatorTouch.self, NSSelectorFromString("prepareWithApplication:resolvedWindow:failure:")),
-      class_getClassMethod(LitPanelBookingProbe.self, #selector(LitPanelBookingProbe.prepareSimulatorTouch(_:resolvedWindow:failure:)))
+      class_getClassMethod(RunnerSimulatorTouch.self, NSSelectorFromString("prepareWithApplication:resolvedWindow:screen:failure:")),
+      class_getClassMethod(LitPanelBookingProbe.self, #selector(LitPanelBookingProbe.prepareSimulatorTouch(_:resolvedWindow:screen:failure:)))
     )]
 #else
     let tapSwaps: [(Method?, Method?)] = []

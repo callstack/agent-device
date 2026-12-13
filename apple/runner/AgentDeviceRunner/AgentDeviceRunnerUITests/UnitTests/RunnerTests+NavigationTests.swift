@@ -572,7 +572,7 @@ extension RunnerTests {
     _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar"])
     defer { endBackFixture() }
     let touch = InterruptedTapSimulatorTouch()
-    let restore = try replaceSimulatorTouchPreparation { _, _, _, _ in touch }
+    let restore = try replaceSimulatorTouchPreparation { _, _, _, _, _ in touch }
     defer { restore() }
 
     XCTAssertThrowsError(try performInAppBack(app: app)) { error in
@@ -602,7 +602,7 @@ extension RunnerTests {
 
   /// Delays resolving the edge touch (display, HID client, touchscreen sender) by `seconds`.
   private func slowEdgeTouchPreparation(by seconds: TimeInterval) throws -> () -> Void {
-    try replaceSimulatorTouchPreparation { _, _, _, original in
+    try replaceSimulatorTouchPreparation { _, _, _, _, original in
       Thread.sleep(forTimeInterval: seconds)
       return original()
     }

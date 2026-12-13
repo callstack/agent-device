@@ -43,16 +43,23 @@ static NSString * _Nullable RunnerResolveTouchscreenSender(
 
 + (nullable instancetype)prepareWithApplication:(id)application
                                  resolvedWindow:(id _Nullable)resolvedWindow
+                                         screen:(id _Nullable * _Nonnull)screen
                                         failure:(NSString * _Nullable __autoreleasing * _Nonnull)failure {
   *failure = nil;
+  *screen = nil;
   NSUInteger displayID = 0;
-  id soleScreen = nil;
+  id resolvedScreen = nil;
   NSString *displayError = resolvedWindow == nil
-    ? RunnerResolveSoleScreen(application, &soleScreen, &displayID)
-    : RunnerResolveWindowDisplayID(resolvedWindow, &displayID);
+    ? RunnerResolveSoleScreen(application, &resolvedScreen, &displayID)
+    : RunnerResolveWindowScreen(resolvedWindow, &resolvedScreen, &displayID);
   if (displayError != nil) {
     *failure = displayError;
     return nil;
+  }
+  // Only the window route hands its screen out. The sole-screen route answers nil, so its caller
+  // keeps the per-command read it already caches for that box.
+  if (resolvedWindow != nil) {
+    *screen = resolvedScreen;
   }
   return [[self alloc] initSelectingSender:^NSString * _Nullable(
     const RunnerHIDFunctions *functions, CFTypeRef client, uint64_t *sender) {
