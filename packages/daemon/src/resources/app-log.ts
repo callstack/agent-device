@@ -35,14 +35,14 @@ export function getAppLogPathMetadata(outPath: string): {
  * it as it writes; a rotation from here would leave that stream writing its next lines into the
  * rotated file, after a reader had moved past it.
  */
-export function appendAppLogMarker(
-  outPath: string,
-  marker: string,
-  env: NodeJS.ProcessEnv = {},
-): void {
-  const patterns = resolveAppLogRedactionPatterns(env);
-  const rawLine = `[agent-device][mark][${new Date().toISOString()}] ${marker.trim() || 'marker'}\n`;
-  const line = patterns.length > 0 ? redactCompleteAppLogText(rawLine, patterns) : rawLine;
+export function appendAppLogMarker(outPath: string, marker: string, env: NodeJS.ProcessEnv): void {
+  // Only the marker text is redactable: the header and record terminator are framing that the
+  // app-log readers depend on. Redaction runs before any directory or file is created.
+  const body = redactCompleteAppLogText(
+    `${marker.trim() || 'marker'}\n`,
+    resolveAppLogRedactionPatterns(env),
+  ).replace(/\n$/, '');
+  const line = `[agent-device][mark][${new Date().toISOString()}] ${body}\n`;
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   const descriptor = openVerifiedFileForAppend(outPath);
   try {

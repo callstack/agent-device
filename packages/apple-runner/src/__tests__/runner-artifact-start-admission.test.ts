@@ -12,7 +12,7 @@ import {
   fenceRunnerStartAdmissionsForTeardown,
   openRunnerStartAdmission,
   runnerStartAdmitsPreparation,
-} from '../runner-xctestrun.ts';
+} from '../runner-artifact.ts';
 import { IOS_SIMULATOR } from './device-fixtures.ts';
 import { seedRunnerProductBundle, writeXctestrunFixture } from './runner-xctestrun.fixtures.ts';
 import { mkdtempForTestSync } from './tmp-dir.ts';

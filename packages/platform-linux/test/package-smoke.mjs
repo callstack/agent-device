@@ -4,8 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-
-const repo = path.resolve(import.meta.dirname, '../../..');
+import { preparePlatformPackage } from '../../../scripts/lib/platform-package-smoke.mjs';
 
 /**
  * A stand-in for one Linux desktop session: the input synthesizer, clipboard, screenshot tool and
@@ -137,28 +136,13 @@ test('packed core serves the Linux desktop only after the managed platform is in
   };
   const runCli = (expectedExit, ...args) => runCliWith(cliEnv, expectedExit, ...args);
   try {
-    const [packed] = JSON.parse(
-      exec('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', scratch], repo),
-    );
-    assert.ok(!packed.files.some(({ path }) => path.includes('/platform-linux/')));
-    exec(
-      'pnpm',
-      ['pack', '--out', path.join(scratch, 'linux.tgz')],
-      path.join(repo, 'packages/platform-linux'),
-    );
+    const coreFiles = preparePlatformPackage('linux', scratch, env);
+    assert.ok(!coreFiles.some(({ path }) => path.includes('/platform-linux/')));
     // The AT-SPI helper ships with the plugin and is resolved relative to it. A tarball without it
     // would install, answer a toolchain report, and then fail on the first capture, so it is checked
     // where it is packed rather than only where it is committed.
     const packedPlugin = exec('tar', ['tzf', path.join(scratch, 'linux.tgz')]);
     assert.match(packedPlugin, /^package\/linux\/atspi-dump\.py$/m, packedPlugin);
-    fs.writeFileSync(path.join(scratch, 'package.json'), '{"private":true}');
-    exec('npm', [
-      'install',
-      '--ignore-scripts',
-      '--no-audit',
-      '--no-fund',
-      path.join(scratch, packed.filename),
-    ]);
 
     // Without the plugin: a request that names the family answers the typed outcome with the install
     // command, an unfiltered request skips the family silently, and help still renders.

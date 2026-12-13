@@ -12,6 +12,7 @@ export type {
   AppPushOptions,
   AppTriggerEventOptions,
   AppUninstallOptions,
+  AppUninstallResponse,
   DeviceSelectionMetadata,
   DeviceSelectionReason,
   DeviceSelectionSource,

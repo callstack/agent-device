@@ -10,13 +10,17 @@ const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf
   exports: Record<string, { import: string; types: string }>;
 };
 
+type OutputOptions = {
+  chunkFileNames?: (chunk: { name: string; moduleIds: string[] }) => string;
+};
+
 // The tsdown build is what actually emits the files package.json points at, so a
 // subpath only reaches the npm tarball when both agree on the same source entry.
 // Loaded via a runtime path so its build-tooling types stay out of the program.
 const tsdownConfig = (await import(
   pathToFileURL(path.join(repoRoot, 'tsdown.config.ts')).href
 )) as {
-  default: { entry?: Record<string, string> };
+  default: { entry?: Record<string, string>; outputOptions(options: OutputOptions): void };
 };
 const buildEntries = tsdownConfig.default.entry ?? {};
 
@@ -49,6 +53,29 @@ function sourcePathFor(subpath: string): string {
 
 test('package exports only supported public subpaths', () => {
   assert.deepEqual(Object.keys(pkg.exports).sort(), [...supportedSubpaths].sort());
+});
+
+test('private chunk names stay short and sort by package across the first base-36 rollover', () => {
+  const options: OutputOptions = {};
+  tsdownConfig.default.outputOptions(options);
+  const nameChunk = options.chunkFileNames;
+  assert.ok(nameChunk);
+
+  // The 37th package gets prefix "10", which used to sort inside the "1" group.
+  const packages = 37;
+  const files = new Map<string, number>();
+  for (const part of ['first', 'second']) {
+    for (let owner = 0; owner < packages; owner++) {
+      const separator = owner % 2 === 0 ? '/' : '\\';
+      const id = ['repo', 'packages', String(owner), 'src', part + '.ts'].join(separator);
+      const file = nameChunk({ name: 'internal', moduleIds: [id] });
+      assert.ok(file.length <= 'c0000.js'.length, `Long private chunk name ${file}`);
+      assert.ok(!files.has(file), `Duplicate private chunk ${file}`);
+      files.set(file, owner);
+    }
+  }
+  const order = [...files.keys()].sort().map((file) => files.get(file));
+  assert.equal(order.filter((owner, index) => owner !== order[index - 1]).length, packages);
 });
 
 test('every public subpath is backed by a configured tsdown build entry', () => {

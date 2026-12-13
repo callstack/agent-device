@@ -1,6 +1,8 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline';
 
 const root = process.cwd();
 const [command, ...options] = process.argv.slice(2);
@@ -36,7 +38,7 @@ if (command === 'sync') {
     }
   }
   checkInstallHints();
-  packWorkspacePackages();
+  await packWorkspacePackages();
 }
 
 /**
@@ -71,23 +73,64 @@ function syncVersions() {
   }
 }
 
-function packWorkspacePackages() {
+/**
+ * Each `prepack` builds only its own package, from sources and the root build that are already in
+ * place, so packs run side by side. The bound keeps the builds within the release runner's cores.
+ */
+async function packWorkspacePackages() {
   const destination = path.join(root, '.tmp', 'release');
   fs.mkdirSync(destination, { recursive: true });
-  for (const pkg of publicPackages) {
-    const tarball = path.join(
-      destination,
-      `${pkg.manifest.name.replace('@', '').replace('/', '-')}-${version}.tgz`,
-    );
-    if (pkg.directory !== root) {
-      execFileSync('pnpm', ['pack', '--out', tarball], { cwd: pkg.directory, stdio: 'inherit' });
+  const pending = [...publicPackages];
+  const worker = async () => {
+    for (let pkg = pending.shift(); pkg; pkg = pending.shift()) {
+      await packWorkspacePackage(pkg, destination);
     }
-    const packed = JSON.parse(
-      execFileSync('tar', ['-xOf', tarball, 'package/package.json'], { encoding: 'utf8' }),
-    );
-    checkPackedIdentity(packed, pkg.manifest.name);
-    checkPublishedDependencies(packed);
+  };
+  const concurrency = Math.min(3, os.availableParallelism());
+  // A failed pack stops its worker only; the others finish their current pack before all failures
+  // are reported together, so no build is still writing when this process exits.
+  const results = await Promise.allSettled(Array.from({ length: concurrency }, worker));
+  const failures = results.filter((result) => result.status === 'rejected');
+  if (failures.length > 0) {
+    throw new Error(failures.map((failure) => String(failure.reason?.message)).join('\n'), {
+      cause: failures.map((failure) => failure.reason),
+    });
   }
+}
+
+async function packWorkspacePackage(pkg, destination) {
+  const tarball = path.join(
+    destination,
+    `${pkg.manifest.name.replace('@', '').replace('/', '-')}-${version}.tgz`,
+  );
+  if (pkg.directory !== root) {
+    await runPrefixed(pkg.manifest.name, 'pnpm', ['pack', '--out', tarball], pkg.directory);
+  }
+  const packed = JSON.parse(
+    execFileSync('tar', ['-xOf', tarball, 'package/package.json'], { encoding: 'utf8' }),
+  );
+  checkPackedIdentity(packed, pkg.manifest.name);
+  checkPublishedDependencies(packed);
+}
+
+/** Streams each output line as it arrives, labeled with the package, to the stream it came on. */
+function runPrefixed(label, command, args, cwd) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    for (const [source, sink] of [
+      [child.stdout, process.stdout],
+      [child.stderr, process.stderr],
+    ]) {
+      readline
+        .createInterface({ input: source, crlfDelay: Infinity })
+        .on('line', (line) => sink.write(`[${label}] ${line}\n`));
+    }
+    child.once('error', reject);
+    child.once('close', (code, signal) => {
+      if (code === 0) resolve();
+      else reject(new Error(`Packing ${label} failed (${signal ?? `exit ${code}`}).`));
+    });
+  });
 }
 
 function checkPublishedDependencies(packed) {

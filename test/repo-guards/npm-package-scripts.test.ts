@@ -55,7 +55,10 @@ test('the npm package build covers every package-owned output before verificatio
     'pnpm prepare:publish-assets',
   ]);
   assert.equal(script('prepare:publish-assets'), 'node scripts/prepare-publish-assets.mjs');
-  assert.equal(script('package:npm'), 'pnpm build:package && pnpm check:package');
+  assert.equal(
+    script('package:npm'),
+    'pnpm build:package && pnpm check:package -- --require-apple-runner',
+  );
 
   assert.deepEqual(script('build:android').split(' && '), [
     'pnpm package:android-snapshot-helper:npm',
@@ -66,8 +69,8 @@ test('the npm package build covers every package-owned output before verificatio
 test('the package checker can retain the tarball it verifies for publishing', () => {
   const gate = fs.readFileSync(path.join(repoRoot, 'scripts', 'check-package.ts'), 'utf8');
   assert.match(gate, /--pack-destination/);
-  assert.match(gate, /packDestination/);
-  assert.match(gate, /fs\.mkdirSync\(packDestination, \{ recursive: true \}\)/);
+  assert.ok(gate.includes("const npmCache = path.join(workDir, 'npm-cache')"));
+  assert.match(gate, /await packRelease\(\s*repoRoot,\s*packDestination,\s*npmCache,?\s*\)/);
   assert.match(gate, /fs\.rmSync\(workDir, \{ recursive: true, force: true \}\)/);
 });
 
@@ -90,7 +93,7 @@ test('the package gate disables the detached update notifier for its smoke probe
 // The gate reads the packed tarball, so `prepack` is the last point where a broken package can still
 // be stopped. Publishing runs it; nothing else guarantees the tarball is ever verified.
 test('publishing cannot skip the package gate', () => {
-  assert.match(script('package:npm'), /pnpm check:package$/);
+  assert.match(script('package:npm'), /pnpm check:package -- --require-apple-runner$/);
   // `pnpm check` runs every locally runnable catalog gate, so the package gate must stay one.
   assert.match(script('check'), /scripts\/check-affected\/run\.ts --run --full$/);
   assert.deepEqual(getCheckSpec('package').kind, { type: 'script', script: 'check:package' });
@@ -104,7 +107,7 @@ test('publishing cannot skip the package gate', () => {
   assert.match(packagedCliWorkflow, /with: \{ gate: package \}/);
   assert.match(
     packagedCliWorkflow,
-    /run: node --experimental-strip-types scripts\/check-package\.ts/,
+    /run: node --experimental-strip-types scripts\/check-package\.ts --require-apple-runner/,
   );
 });
 

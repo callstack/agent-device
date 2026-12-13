@@ -172,6 +172,35 @@ describe('system command interface', () => {
     expectInvalidArgs(() => keyboardCliReader(['wiggle'], flags()), 'keyboard action must be');
   });
 
+  test('keyboard press parses one key and projects normalized modifiers', () => {
+    const input = keyboardCliReader(['press', 'z'], { ...flags(), modifiers: 'Command, shift' });
+    expect(input).toMatchObject({ action: 'press', key: 'z', modifiers: 'command,shift' });
+    expect(keyboardDaemonWriter(input)).toMatchObject({
+      positionals: ['press', 'z'],
+      options: { modifiers: 'command,shift' },
+    });
+    expect(keyboardCliReader(['press', 'Escape'], flags())).toMatchObject({
+      action: 'press',
+      key: 'escape',
+    });
+  });
+
+  test('keyboard press rejects missing keys and invalid modifier combinations', () => {
+    expectInvalidArgs(() => keyboardCliReader(['press'], flags()), 'requires one printable ASCII');
+    expectInvalidArgs(
+      () => keyboardCliReader(['press', 'f'], { ...flags(), modifiers: 'command,alt' }),
+      'supported modifiers are command, shift, control, option',
+    );
+    expectInvalidArgs(
+      () => keyboardCliReader(['press', 'f'], { ...flags(), modifiers: 'command,Command' }),
+      'modifiers must be distinct',
+    );
+    expectInvalidArgs(
+      () => keyboardCliReader(['status'], { ...flags(), modifiers: 'shift' }),
+      '--modifiers requires keyboard press',
+    );
+  });
+
   test('keyboard writer forwards action when present', () => {
     expect(keyboardDaemonWriter({ action: 'dismiss' }).positionals).toEqual(['dismiss']);
     expect(keyboardDaemonWriter({}).positionals).toEqual([]);

@@ -1,4 +1,5 @@
 import type { DaemonConnection, EnsureDaemonOptions } from '@agent-device/contracts/client';
+import type { RecordedDaemonStopOptions } from './daemon-client-stop.ts';
 import {
   assertDpCoordinatesCapability,
   assertLeaseAdmissionCapability,
@@ -490,18 +491,31 @@ export { sendDaemonRequest };
  * Starts the local daemon on a state directory if none is usable. Loaded on first call: a client
  * that only attaches never pays for the startup and replacement machinery.
  */
-export async function ensureDaemon(options?: EnsureDaemonOptions): Promise<DaemonConnection> {
+export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<DaemonConnection> {
+  const host = lifecycleHostOf(options.host);
+  // A requestless ensure prepares plugins before it may start a daemon; the CLI and MCP transport
+  // decide per request instead.
+  await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(host);
   const { ensureDaemon: ensure } = await import('./daemon-client-ensure.ts');
-  return await ensure(options);
+  return await ensure(options, host);
+}
+
+/**
+ * The host an SDK lifecycle call runs on: the caller's, or this process's when it names none, as
+ * `ensureDaemon` resolves it.
+ */
+export function lifecycleHostOf(host: HostEnvironment | undefined): HostEnvironment {
+  return host ?? captureHostEnvironment(process);
 }
 
 /** Stops the daemon a record names, loaded on first call like the rest of the lifecycle. */
 export async function stopRecordedDaemon(
   record: DaemonStopIdentity,
   target: { paths: DaemonPaths; host: HostEnvironment },
+  options?: RecordedDaemonStopOptions,
 ): Promise<DaemonStopResult> {
   const { stopRecordedDaemon: stop } = await import('./daemon-client-stop.ts');
-  return await stop(record, target);
+  return await stop(record, target, options);
 }
 
 /**

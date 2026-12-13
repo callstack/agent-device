@@ -52,6 +52,12 @@ export const ALERT_NOT_FOUND_RUNNER_CODE = 'ALERT_NOT_FOUND';
 export const ALERT_UNRESOLVED_RUNNER_CODE = 'ALERT_UNRESOLVED';
 
 /**
+ * The Apple XCUITest runner refused an `accept` limited to the launch confirmation: the alert it
+ * read just before activation was another alert. Nothing was tapped (`dispatched: no`).
+ */
+export const ALERT_NOT_LAUNCH_CONFIRMATION_RUNNER_CODE = 'ALERT_NOT_LAUNCH_CONFIRMATION';
+
+/**
  * The alert family's refusals. The tree-based acting leg raises most of them through the shared
  * tree driver in `capture-kit/alert-tree-driver.ts`: before anything was pressed (no alert, no
  * candidate, or no single choice), and after a press the confirm window never settled. The

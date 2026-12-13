@@ -13,7 +13,7 @@ test('marker and clear operations keep app-log file ownership in the daemon', ()
   const root = mkdtempForTestSync('agent-device-app-log-files-');
   const outPath = path.join(root, 'session', 'app.log');
 
-  appendAppLogMarker(outPath, 'checkpoint');
+  appendAppLogMarker(outPath, 'checkpoint', process.env);
   fs.writeFileSync(`${outPath}.1`, 'rotated');
 
   expect(fs.readFileSync(outPath, 'utf8')).toMatch(/\[agent-device\]\[mark\].* checkpoint/);
@@ -30,11 +30,11 @@ test('marker and clear operations keep app-log file ownership in the daemon', ()
 test('clear expires a cursor taken before it, so it cannot resolve into the next capture', () => {
   const root = mkdtempForTestSync('agent-device-app-log-clear-cursor-');
   const outPath = path.join(root, 'session', 'app.log');
-  appendAppLogMarker(outPath, 'first capture');
+  appendAppLogMarker(outPath, 'first capture', process.env);
   const beforeClear = readAppLogPage(outPath).endCursor;
 
   clearAppLogFiles(outPath);
-  appendAppLogMarker(outPath, 'second capture');
+  appendAppLogMarker(outPath, 'second capture', process.env);
 
   expect(() => readAppLogPage(outPath, { cursor: beforeClear })).toThrow(
     expect.objectContaining({
@@ -46,32 +46,99 @@ test('clear expires a cursor taken before it, so it cannot resolve into the next
   ]);
 });
 
-test('marker writes apply AGENT_DEVICE_APP_LOG_REDACT_PATTERNS and fail before writing on invalid patterns', () => {
-  const root = mkdtempForTestSync('agent-device-app-log-redact-mark-');
+test('mark redacts the marker text with the configured app-log redaction patterns', () => {
+  const root = mkdtempForTestSync('agent-device-app-log-mark-redact-');
   const outPath = path.join(root, 'session', 'app.log');
 
-  appendAppLogMarker(outPath, 'token=secret-123 before checkout', {
-    AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: 'token=\\S+',
+  appendAppLogMarker(outPath, 'before token=abc123 after', {
+    AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`token=\w+`,
   });
-  expect(readAppLogPage(outPath).entries).toMatchObject([
-    { kind: 'mark', message: '[REDACTED] before checkout' },
-  ]);
 
-  const invalidPath = path.join(root, 'invalid', 'app.log');
-  expect(() =>
-    appendAppLogMarker(invalidPath, 'token=secret-123', {
-      AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '[unterminated',
-    }),
-  ).toThrow(
-    expect.objectContaining({
-      code: 'INVALID_ARGS',
-      details: expect.objectContaining({
-        reason: 'app_log_redact_pattern_invalid',
-        patternIndex: 0,
-      }),
-    }),
+  const written = fs.readFileSync(outPath, 'utf8');
+  expect(written).toContain('before [REDACTED] after');
+  expect(written).not.toContain('abc123');
+});
+
+test('mark redacts a multiline marker with a line-anchored pattern', () => {
+  const root = mkdtempForTestSync('agent-device-app-log-mark-redact-multiline-');
+  const outPath = path.join(root, 'session', 'app.log');
+
+  appendAppLogMarker(outPath, 'note\ntoken=abc123', {
+    AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`^token=\w+`,
+  });
+
+  expect(fs.readFileSync(outPath, 'utf8')).toMatch(/\] note\n\[REDACTED\]\n$/);
+});
+
+test('mark applies line-anchored patterns to the first line of the marker text', () => {
+  const root = mkdtempForTestSync('agent-device-app-log-mark-redact-first-line-');
+  const outPath = path.join(root, 'session', 'app.log');
+
+  appendAppLogMarker(outPath, 'token=abc123', {
+    AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`^token=\w+`,
+  });
+
+  expect(fs.readFileSync(outPath, 'utf8')).toMatch(
+    /^\[agent-device\]\[mark\]\[[^\]]+\] \[REDACTED\]\n$/,
   );
-  expect(fs.existsSync(invalidPath)).toBe(false);
+});
+
+test('logs read returns an anchored marker redacted as one mark entry after the cursor', () => {
+  const root = mkdtempForTestSync('agent-device-app-log-mark-redact-read-');
+  const outPath = path.join(root, 'session', 'app.log');
+  const env = { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`^token=\w+` };
+  appendAppLogMarker(outPath, 'before', env);
+  const cursor = readAppLogPage(outPath).endCursor;
+
+  appendAppLogMarker(outPath, 'token=abc123', env);
+
+  const page = readAppLogPage(outPath, { cursor });
+  expect(page.entries).toEqual([expect.objectContaining({ kind: 'mark', message: '[REDACTED]' })]);
+  expect(page.entries[0]?.raw).not.toContain('abc123');
+  expect(page.nextCursor).toBeUndefined();
+  expect(readAppLogPage(outPath, { cursor: page.endCursor }).entries).toEqual([]);
+});
+
+test('mark keeps its header and record terminator out of reach of the patterns', () => {
+  const root = mkdtempForTestSync('agent-device-app-log-mark-redact-framing-');
+  const outPath = path.join(root, 'session', 'app.log');
+
+  appendAppLogMarker(outPath, 'agent-device done', {
+    AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`agent-device,done\n`,
+  });
+
+  expect(fs.readFileSync(outPath, 'utf8')).toMatch(
+    /^\[agent-device\]\[mark\]\[[^\]]+\] \[REDACTED\] \[REDACTED\]\n$/,
+  );
+});
+
+test('mark with an invalid redaction pattern leaves the app-log files untouched', () => {
+  const root = mkdtempForTestSync('agent-device-app-log-mark-redact-invalid-');
+  const outPath = path.join(root, 'session', 'app.log');
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, 'current');
+  fs.writeFileSync(`${outPath}.1`, 'rotated');
+
+  assertThrowsAppError(
+    () =>
+      appendAppLogMarker(outPath, 'checkpoint', {
+        AGENT_DEVICE_APP_LOG_MAX_BYTES: '1',
+        AGENT_DEVICE_APP_LOG_MAX_FILES: '1',
+        AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(',
+      }),
+    { code: 'INVALID_ARGS' },
+  );
+
+  expect(fs.readFileSync(outPath, 'utf8')).toBe('current');
+  expect(fs.readFileSync(`${outPath}.1`, 'utf8')).toBe('rotated');
+
+  const freshPath = path.join(root, 'fresh-session', 'app.log');
+  assertThrowsAppError(
+    () =>
+      appendAppLogMarker(freshPath, 'checkpoint', { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(' }),
+    { code: 'INVALID_ARGS' },
+  );
+  expect(fs.existsSync(path.dirname(freshPath))).toBe(false);
 });
 
 test.each(['metadata', 'mark', 'clear'] as const)(
@@ -87,7 +154,7 @@ test.each(['metadata', 'mark', 'clear'] as const)(
     assertThrowsAppError(
       () => {
         if (operation === 'metadata') getAppLogPathMetadata(outPath);
-        else if (operation === 'mark') appendAppLogMarker(outPath, 'checkpoint');
+        else if (operation === 'mark') appendAppLogMarker(outPath, 'checkpoint', process.env);
         else clearAppLogFiles(outPath);
       },
       { code: 'COMMAND_FAILED', message: /must be a regular file/, hint: NOT_REGULAR_FILE_HINT },

@@ -80,7 +80,12 @@ extension RunnerTests {
   }
 
   @MainActor
-  func handleAlert(_ alert: RunnerAlert, action: String, deadline: Date) throws -> Response {
+  func handleAlert(
+    _ alert: RunnerAlert,
+    action: String,
+    deadline: Date,
+    launchConfirmationOnly: Bool = false
+  ) throws -> Response {
     if action == "accept" || action == "dismiss" {
       let selectedButton: XCUIElement?
       do {
@@ -121,6 +126,23 @@ extension RunnerTests {
         return alertVerificationResponse(.unconfirmed, action: action, activated: false)
       }
 #endif
+      // Read last, after every wait above, so an alert that replaced the confirmation meanwhile is
+      // not the one tapped.
+      if action == "accept" && launchConfirmationOnly {
+        do {
+          guard try isLaunchConfirmation(alert, deadline: deadline) else {
+            return Response(ok: false, error: ErrorPayload(
+              code: RunnerWireErrorCode.alertNotLaunchConfirmation,
+              message: "alert is not the launch confirmation",
+              hint: RunnerTests.alertNoButtonActivatedHint
+            ))
+          }
+        } catch ModalReadFailure.deadlineExceeded {
+          return alertVerificationResponse(.timedOut, action: action, activated: false)
+        } catch {
+          return alertUnresolvedResponse()
+        }
+      }
       NSLog(
         "AGENT_DEVICE_RUNNER_ALERT_ACTIVATION action=%@ label=%@ frame=(%.1f,%.1f,%.1f,%.1f) point=(%.1f,%.1f)",
         action,
@@ -172,6 +194,18 @@ extension RunnerTests {
         launchConfirmationPrompt: marksLaunchConfirmation(alert, title: title, items: items) ? true : nil
       )
     )
+  }
+
+  /// Reads the alert this command would tap, so an automatic accept cannot answer an alert that
+  /// replaced the confirmation the host checked. A read failure is thrown, not reported as a
+  /// different alert.
+  @MainActor
+  func isLaunchConfirmation(_ alert: RunnerAlert, deadline: Date) throws -> Bool {
+    let items = try readModalValue(deadline: deadline) {
+      alert.actions.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+    let title = safely("ALERT_TITLE", "Alert") { preferredAlertTitle(alert.root, buttons: alert.actions) }
+    return marksLaunchConfirmation(alert, title: title, items: items)
   }
 
   /// The launch confirmation is SpringBoard's own modal. An app alert can carry the same wording
@@ -273,7 +307,7 @@ extension RunnerTests {
   /// interruption handler, which waits up to 15 s for a notification banner to leave and taps a
   /// button of its own choosing on any other alert. An alert command answers exactly the alert it
   /// resolved, with the button it chose, before its deadline, so it opts out of both.
-  private func withUIInterruptionHandlingDisabledIfSupported(_ target: XCUIApplication, operation: () -> Void) {
+  func withUIInterruptionHandlingDisabledIfSupported(_ target: XCUIApplication, operation: () -> Void) {
     let key = "doesNotHandleUIInterruptions"
     guard target.responds(to: NSSelectorFromString("setDoesNotHandleUIInterruptions:")) else {
       operation()

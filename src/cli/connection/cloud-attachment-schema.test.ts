@@ -42,18 +42,12 @@ const plugin = {
   plugin: '@fixture/provider',
   token: 'scoped-lease-token',
   expiresAt: '2030-01-01T00:00:00.000Z',
-  proxyPath: '/v1/sessions/session-1/adb',
   data: { target: 'tv', nested: { ports: [1, 2], on: true, none: null } },
 };
 
-test('a plugin attachment keeps its package, expiry, route and opaque data', () => {
+test('a plugin attachment keeps its package, expiry and opaque data', () => {
   expect(parseCloudAttachment(plugin)).toEqual(plugin);
   expect(parseCloudAttachment(plugin, 'plugin')).toEqual(plugin);
-});
-
-test('a plugin attachment parses without a proxy path', () => {
-  const { proxyPath: _omitted, ...direct } = plugin;
-  expect(parseCloudAttachment(direct)).toEqual(direct);
 });
 
 test.each([

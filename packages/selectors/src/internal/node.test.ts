@@ -1,18 +1,18 @@
-// #3021: the package-owned `role=` vocabulary shared by the `role=` selector
-// term and the `find role=` locator, pinned in `node.ts` where it lives. The
-// canonical spelling is the published `kind` vocabulary; the deprecation
-// window replays `@agent-device/contracts` `normalizeType` — the SAME function
-// `buildSelectorChainForNode` records chains through — so a drift in that
-// owner moves the window and the recorded spelling together instead of
-// silently splitting replay.
+// #3021, #3531: the package-owned `role=` vocabulary shared by the `role=`
+// selector term and the `find role=` locator, pinned in `node.ts` where it
+// lives. The canonical spelling is the published `kind`; the deprecation window
+// replays the node's released type-only kind (kernel
+// `legacySnapshotRoleSpelling`) and `@agent-device/contracts` `normalizeType` —
+// the SAME function `buildSelectorChainForNode` records chains through — so a
+// drift in either owner moves the window with it instead of silently splitting
+// replay.
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { attachRefs, formatRole, type SnapshotNode } from '@agent-device/kernel/snapshot';
-import { normalizeType } from '@agent-device/contracts/snapshot';
+import { attachRefs, resolveSnapshotRole, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import { isNodeEditable, roleSpellingsOfNode } from './node.ts';
 
 function bareNode(type: string): SnapshotNode {
-  return { index: 0, ref: 'e1', type, kind: formatRole(type) };
+  return { index: 0, ref: 'e1', type, kind: resolveSnapshotRole({ type: type }) };
 }
 
 test('roleSpellingsOfNode leads with the kind the capture published', () => {
@@ -26,7 +26,7 @@ test('roleSpellingsOfNode leads with the kind the capture published', () => {
 
 test('roleSpellingsOfNode reads a published kind even when it diverges from the type', () => {
   // Distinguishes kind-reading from type-only matching: a node whose `kind`
-  // is NOT what formatRole(type) would derive must lead with the published
+  // is NOT what resolveSnapshotRole({ type: type }) would derive must lead with the published
   // kind, with the retired spelling riding only as the window. A regression
   // to deriving the canonical spelling from `type` fails here even though the
   // window spelling rides along in both directions.
@@ -36,7 +36,7 @@ test('roleSpellingsOfNode reads a published kind even when it diverges from the 
   ]);
 });
 
-test('roleSpellingsOfNode reuses formatRole for a node that predates kind publication', () => {
+test('roleSpellingsOfNode reuses resolveSnapshotRole for a node that predates kind publication', () => {
   // Fixtures that never route through `attachRefs` carry no `kind`; the reader
   // computes it with the SAME function that publishes it, not a second
   // normalization.
@@ -44,7 +44,10 @@ test('roleSpellingsOfNode reuses formatRole for a node that predates kind public
     roleSpellingsOfNode({ index: 0, ref: 'e1', type: 'android.widget.EditText' })[0],
     'text-field',
   );
-  assert.equal(roleSpellingsOfNode({ index: 0, ref: 'e1' })[0], formatRole('Element'));
+  assert.equal(
+    roleSpellingsOfNode({ index: 0, ref: 'e1' })[0],
+    resolveSnapshotRole({ type: 'Element' }),
+  );
 });
 
 test('a renamed leaf stays windowed on the node that carries it', () => {
@@ -79,7 +82,7 @@ test('the window is node-scoped: sibling leaves of one coarse kind never alias e
 });
 
 test('the context-coarse `textview` leaf stays windowed on both spellings that emitted it', () => {
-  // `formatRole` answers `text-view` for the desktop/iOS spelling and `text`
+  // `resolveSnapshotRole` answers `text-view` for the desktop/iOS spelling and `text`
   // for the Android class; both nodes carried the matchable leaf `textview`.
   assert.deepEqual(roleSpellingsOfNode(bareNode('XCUIElementTypeTextView')), [
     'text-view',
@@ -88,26 +91,29 @@ test('the context-coarse `textview` leaf stays windowed on both spellings that e
   assert.deepEqual(roleSpellingsOfNode(bareNode('android.widget.TextView')), ['text', 'textview']);
 });
 
-test('AX-prefixed class types carry the AX-stripped spelling the old matcher accepted', () => {
-  // The macOS helper's `subrole ?? role` fallback emits raw `AX…` classes
-  // whose canonical kind keeps the prefix while the retired matcher accepted
-  // the AX-stripped spelling; renumbered leaves like `AXStaticText` window to
-  // the leaf instead.
+test('AX-prefixed class types keep both released spellings beside their canonical kind', () => {
+  // The macOS helper's `subrole ?? role` fallback emits raw `AX…` classes. A
+  // recognized one now publishes its canonical kind, and the window keeps the
+  // prefixed kind released before #3531 plus the AX-stripped recorded leaf.
   assert.deepEqual(roleSpellingsOfNode(bareNode('AXFloatingWindow')), [
+    'window',
     'axfloatingwindow',
     'floatingwindow',
   ]);
+  assert.deepEqual(roleSpellingsOfNode(bareNode('AXStaticText')), [
+    'text',
+    'axstatictext',
+    'statictext',
+  ]);
+  // An unrecognized subrole with no AX role beside it keeps its escape spelling.
   assert.deepEqual(roleSpellingsOfNode(bareNode('AXUnknown')), ['axunknown', 'unknown']);
-  // `axstatictext` is NOT a ROLE_LABELS key, so the kind keeps the prefix and
-  // the window carries the AX-stripped leaf.
-  assert.deepEqual(roleSpellingsOfNode(bareNode('AXStaticText')), ['axstatictext', 'statictext']);
 });
 
 test('the window replays the owner normalizer for arbitrary custom class names', () => {
   // `normalizeType` took the last `.`/`/`-separated segment of any class, so a
   // released script could name a custom view class; the window rides that
   // owner's answer directly.
-  // (formatRole keeps the full dotted spelling as the kind for a non-Android
+  // (resolveSnapshotRole keeps the full dotted spelling as the kind for a non-Android
   // class it does not recognize; the last-segment spelling windows beside it.)
   assert.deepEqual(roleSpellingsOfNode(bareNode('io.foo.app.MyButton')), [
     'io.foo.app.mybutton',
@@ -115,43 +121,27 @@ test('the window replays the owner normalizer for arbitrary custom class names',
   ]);
 });
 
-test('a kind that equals its retired spelling carries no window entry', () => {
-  // The nearest-negative for the window itself: `button` and unmapped leaves
-  // like `gridview` are both the retired spelling and the kind, so the window
-  // adds nothing and no vocabulary entry leaks in.
+test('a kind that equals its retired spellings carries no window entry', () => {
+  // The nearest-negative for the window itself: `button` and an unrecognized
+  // class are both the retired spelling and the kind, so the window adds
+  // nothing and no vocabulary entry leaks in.
   assert.deepEqual(roleSpellingsOfNode(bareNode('XCUIElementTypeButton')), ['button']);
-  assert.deepEqual(roleSpellingsOfNode(bareNode('android.widget.GridView')), ['gridview']);
+  assert.deepEqual(roleSpellingsOfNode(bareNode('com.example.RichEditor')), ['richeditor']);
 });
 
-test('the window IS normalizeType: drift in the owner moves the window and the recorded chain together', () => {
-  // The #3021 review rule — one owner for the legacy role spelling: the window
-  // reads `@agent-device/contracts` `normalizeType` directly, the SAME
-  // function `buildSelectorChainForNode` records `role=` chains through. This
-  // pin fails the moment the window grows a private copy: for any backend type
-  // the window's second entry must equal `normalizeType(type)` whenever that
-  // differs from the kind, and equal nothing when it does not.
-  const TYPES = [
-    'XCUIElementTypeStaticText',
-    'XCUIElementTypeButton',
-    'android.widget.TextView',
-    'androidx.recyclerview.widget.RecyclerView',
-    'com.google.android.material.textfield.TextInputEditText',
-    'AXWebArea',
-    'AXUnknown',
-    'StaticText',
-    'a.b/c',
-    'SearchField',
-  ];
-  for (const type of TYPES) {
-    const spellings = roleSpellingsOfNode(bareNode(type));
-    const retired = normalizeType(type);
-    const kind = formatRole(type);
-    if (retired && retired !== kind) {
-      assert.deepEqual(spellings, [kind, retired], `window drifted for ${type}`);
-    } else {
-      assert.deepEqual(spellings, [kind], `spurious window entry for ${type}`);
-    }
-  }
+test.each([
+  ['XCUIElementTypeStaticText', ['text', 'statictext']],
+  ['XCUIElementTypeButton', ['button']],
+  ['android.widget.TextView', ['text', 'textview']],
+  ['androidx.recyclerview.widget.RecyclerView', ['list', 'recyclerview']],
+  ['com.google.android.material.textfield.TextInputEditText', ['text-field', 'textinputedittext']],
+  ['AXWebArea', ['document', 'axwebarea', 'webarea']],
+  ['AXUnknown', ['axunknown', 'unknown']],
+  ['StaticText', ['text', 'statictext']],
+  ['a.b/c', ['a.b/c', 'c']],
+  ['SearchField', ['search', 'searchfield']],
+])('the role window for %s is the kind, then each earlier spelling once', (type, spellings) => {
+  assert.deepEqual(roleSpellingsOfNode(bareNode(type)), spellings);
 });
 
 test('isNodeEditable lets a published editable fact decide over the type', () => {

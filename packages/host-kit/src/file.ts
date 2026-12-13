@@ -1,4 +1,4 @@
-import type { Stats } from 'node:fs';
+import fs, { type Stats } from 'node:fs';
 
 export {
   isAtomicPublishTemporaryPath,
@@ -39,6 +39,15 @@ export {
   type ProcessLockRelease,
   PROCESS_LOCK_REASONS,
 } from './internal/process-lock.ts';
+
+/**
+ * Identifies the file at a path by device, inode, size and nanosecond ctime, so any replacement or
+ * write changes it. Undefined when nothing is there.
+ */
+export function readFileIdentity(filePath: string): string | undefined {
+  const stat = fs.statSync(filePath, { bigint: true, throwIfNoEntry: false });
+  return stat && `${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeNs}`;
+}
 
 /** Identifies the current output at a path. Directory identity stays stable as entries change. */
 export function outputFileIdentity(stat: Stats): string {

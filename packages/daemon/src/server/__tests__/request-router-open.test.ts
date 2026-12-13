@@ -240,6 +240,25 @@ test('fresh macOS replay locks only the app device it opens first, so other apps
   ]);
 });
 
+test('build-only runner preparation does not resolve or lock a fresh device', async () => {
+  mockResolveTargetDevice.mockResolvedValue(makeIosDevice('SIM-AVAILABLE'));
+
+  const plan = await resolveRequestExecutionLockPlan({
+    req: {
+      token: 'test-token',
+      session: 'prepare-cache',
+      command: 'prepare',
+      positionals: ['ios-runner'],
+      flags: { prepareBuildOnly: true, platform: 'ios' },
+    },
+    sessionName: 'prepare-cache',
+    env: {},
+  });
+
+  expect(mockResolveTargetDevice).not.toHaveBeenCalled();
+  expect(plan).toEqual({ keys: ['session:prepare-cache'], deviceId: undefined });
+});
+
 test('fresh replay reserves its authored app simulator before any replay step', async () => {
   const root = mkdtempForTestSync('agent-device-replay-app-lock-');
   const replayPath = path.join(root, 'flow.ad');

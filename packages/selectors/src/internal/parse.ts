@@ -57,11 +57,9 @@ const ALL_KEYS = new Set<SelectorKey>([...TEXT_KEYS, ...BOOLEAN_KEYS]);
 export const SELECTOR_KEY_NAMES: readonly SelectorKey[] = [...ALL_KEYS];
 
 // Role/element-type words that show up as accessibility roles, not selector keys (e.g. the
-// `button` in `button="Push Article"`). Superset of the ROLE_LABELS vocabulary in
-// packages/capture-kit/src/snapshot/snapshot-lines.ts (plus a few common role words like list/tab/alert/dialog/header,
-// minus valid selector keys such as `text`, which ALL_KEYS short-circuits before this set is
-// consulted), kept locally to avoid a selectors -> snapshot layering dependency. Drifts silently
-// if ROLE_LABELS grows; that's fine here since this only sharpens a hint, not validates anything.
+// `button` in `button="Push Article"`): common snapshot kinds and raw class words, minus valid
+// selector keys such as `text`, which ALL_KEYS short-circuits before this set is consulted. The
+// list only sharpens a hint, so it need not track every kind `resolveSnapshotRole` publishes.
 const ROLE_HINT_WORDS = new Set([
   'button',
   'imagebutton',
@@ -107,6 +105,7 @@ const ROLE_HINT_WORDS = new Set([
   'alert',
   'dialog',
   'header',
+  'heading',
 ]);
 
 /** Whether `key` looks like an accessibility role word rather than a selector key. */

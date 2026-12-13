@@ -31,3 +31,10 @@ await ensureDaemon();
 const client = createAgentDeviceClient({ session: 'checkout-android' });
 console.log(await client.sessions.list());
 ```
+
+## Migrating from `connection-verification`
+
+The package no longer exports `@agent-device/browserstack/connection-verification`.
+To verify access and save the connection, run `agent-device connect browserstack` with your connection options.
+To verify only, import the default factory from `@agent-device/browserstack/agent-device` as `factory`.
+Read `const { connection } = factory().contributes[0]` and check that it exists. Then call `await connection.verify({ flags, env, host })` with the resolved flags and plugin host.

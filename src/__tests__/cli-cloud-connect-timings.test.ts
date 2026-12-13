@@ -187,7 +187,6 @@ function pluginSession(token: string) {
       plugin: PLUGIN,
       token,
       expiresAt: hostedDevice.deadlineAt,
-      proxyPath: `/v1/sessions/${hostedDevice.id}/fixture`,
       data: { form: 'mobile' },
     },
   };

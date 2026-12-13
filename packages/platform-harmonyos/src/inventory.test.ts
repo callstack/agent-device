@@ -8,6 +8,7 @@ import {
   createHarmonyToolchainRoot,
   harmonyCommandPath,
 } from './toolbox.fixtures.ts';
+import { HARMONY_HDC_MISSING_HINT } from './toolchain-hint.ts';
 import { createHarmonyInventory, parseHarmonyTargetList } from './inventory.ts';
 
 const scope: PlatformRequestScope = {
@@ -123,10 +124,8 @@ test('Harmony inventory names the toolchain roots when no root or PATH carries H
       const failure = asAppError(error);
       assert.equal(failure.code, 'TOOL_MISSING');
       assert.equal(failure.message, 'hdc not found in PATH');
-      assert.equal(
-        failure.details?.hint,
-        'Install HarmonyOS Command Line Tools, then add its sdk/default/openharmony/toolchains directory to PATH or set HDC_SDK_PATH.',
-      );
+      assert.equal(failure.details?.hint, HARMONY_HDC_MISSING_HINT);
+      assert.doesNotMatch(JSON.stringify(failure.details), /\/host-state/);
       return true;
     },
   );

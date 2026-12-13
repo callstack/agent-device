@@ -10,7 +10,11 @@ import {
   macosHelperPackFailures,
   readMacosHelperTestTargets,
 } from '../../scripts/lib/macos-helper-pack.mjs';
-import { assertSnapshotBridgeAssets } from '../../scripts/size-report-package.mjs';
+import {
+  assertSnapshotBridgeAssets,
+  packageManagerCommand,
+  parseNpmPackOutput,
+} from '../../scripts/size-report-package.mjs';
 
 // The `@agent-device/macos` package ships `macos-helper` and builds it on the user's machine. Its
 // manifest declares the test targets, and `files` ships only each target's PackStub.swift: SwiftPM
@@ -37,15 +41,16 @@ function declaredTargetNames(manifest: string, kind: 'target' | 'executableTarge
 }
 
 function packedPaths(root: string): string[] {
-  // runCmdSync resolves `npm` through the PATH extensions a Windows checkout needs; a bare
-  // execFileSync('npm', ...) there dies on ENOENT for npm.cmd.
-  const result = runCmdSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
-    cwd: root,
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  const parsed = JSON.parse(result.stdout);
-  const pack: { files?: { path?: unknown }[] } = Array.isArray(parsed) ? parsed[0] : parsed;
-  return pack.files?.map((entry) => String(entry.path)) ?? [];
+  const [command, ...prefix] = packageManagerCommand('npm');
+  const result = runCmdSync(
+    command,
+    [...prefix, 'pack', '--dry-run', '--json', '--ignore-scripts'],
+    {
+      cwd: root,
+      maxBuffer: 64 * 1024 * 1024,
+    },
+  );
+  return parseNpmPackOutput(result.stdout).files.map((entry) => entry.path);
 }
 
 test('the shipped macOS helper manifest declares the helper and its test targets', () => {

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readFileIdentity } from '@agent-device/host-kit/file';
 import { mkdtempForTestSync } from './tmp-dir.ts';
 
 export function pluginHome() {
@@ -67,6 +68,18 @@ function recordSelection(
   config.plugins ??= {};
   config.plugins[name] = { installation, options };
   fs.writeFileSync(configPath, JSON.stringify(config));
+}
+
+/**
+ * Records that the plugins in `home` already match `coreVersion`, so a test that reports a release
+ * version never reaches the npm registry. Call it after the last change to `config.json`.
+ */
+export function markPluginsSynced(home: string, coreVersion: string) {
+  const config = readFileIdentity(path.join(home, 'config.json'));
+  fs.writeFileSync(
+    path.join(home, 'plugin-sync.json'),
+    JSON.stringify({ core: coreVersion, config, result: 'success' }),
+  );
 }
 
 /**

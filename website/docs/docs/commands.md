@@ -252,7 +252,9 @@ Exact behavior: `agent-device help close`.
 
 iOS Simulator launch prompt:
 
-- When `open <app> --launch-url <url>` raises an `Open in "<App>"?` prompt for a scheme the session app owns, `open` taps **Open** and returns `launchConfirmation: "accepted"`. It reads the prompt in the Simulator's language.
+- When a URL raises an `Open in "<App>"?` prompt for a scheme the session app owns, `open` taps **Open** and returns `launchConfirmation: "accepted"`. This applies to `open <app> --launch-url <url>`, `open <app> <url>`, and `open <url>` on a session where an earlier `open` named the app. It reads the prompt in the Simulator's language.
+- `open <url>` does not answer the prompt when no earlier `open` named an app, including when an earlier URL open or a snapshot attach bound the session's app. Answer it with `alert accept`.
+- If another alert replaces the prompt before `open` taps it, `open` taps nothing and returns `launchConfirmationReason: alert-unrecognized`.
 - `launchConfirmation: "unanswered"` leaves the prompt on screen. For `launchConfirmationReason: url-owner-unresolved`, answer it with `alert accept`. For `alert-unrecognized`, read it with `alert get` first: it can be the app's own alert, such as a permission prompt.
 - `launchConfirmationProbeFailure` means `open` could not tell whether a prompt is up. Check with `alert get` before you retry.
 - `launch_confirmation_unanswered` means the app did not start after the prompt, or the prompt stayed up. Answer it with `alert accept` or `alert dismiss`.
@@ -533,7 +535,11 @@ Exact behavior: `agent-device help web`.
 
 `--platform web` drives a browser through [agent-browser](https://github.com/vercel-labs/agent-browser) and requires Node 24+. Use it when a browser step belongs inside an `agent-device` session, replay, batch, MCP, or Node.js client flow. For standalone browser automation, use `agent-browser` directly.
 
-To use a browser you already run, set `AGENT_BROWSER_CDP` to its debugging port or WebSocket URL before running `agent-device web setup`. Setup skips the Chrome download. Set `AGENT_BROWSER_CDP` in the environment that starts the daemon too. In this mode, `web doctor` checks the backend executable and the presence of the setting. To add Chrome later, unset the variable and run setup again.
+To use a browser you already run, set `AGENT_BROWSER_CDP` to its debugging port or WebSocket URL before running `agent-device web setup`. Setup skips the Chrome download. Set `AGENT_BROWSER_CDP` in the environment that starts the daemon too.
+
+If a hosted Chromium provider such as [Cloudbrowser](https://cloudbrowser.tv/virtual-browser) supplies a full browser-level WebSocket URL, use it unchanged, including its path and query string. Keep authenticated URLs in the environment, out of command arguments, logs, and shared configuration.
+
+In attach-only mode, `web doctor` checks the backend executable and the presence of the setting. To check the connection, use `open` with a test page reachable from that browser and confirm the expected content in the first snapshot. Use a dedicated test browser because `open` can navigate an existing tab. To add managed Chrome later, unset the variable and run setup again.
 
 Install the web plugin and set up its backend before you open a web session.
 
@@ -677,8 +683,12 @@ agent-device doctor --remote --json
 Pre-warm platform helpers before automation.
 
 ```bash
-agent-device prepare ios-runner --platform ios|macos [--timeout <ms>]
+agent-device prepare ios-runner (--platform ios|macos | --build-only [--platform ios]) [--timeout <ms>]
 ```
+
+| Option | What it does |
+| --- | --- |
+| `--build-only` | Prepare ios-runner: build or reuse the iOS simulator runner cache and stop, without a device. Waits for the build. Use without a session or a named device. The optional scope flags are --platform ios and --target mobile |
 
 Also accepts: [common options](#common-options): `--timeout <ms>`.
 
@@ -1120,7 +1130,7 @@ agent-device diff screenshot --baseline before.png --out diff.png --json
 
 `diff screenshot` ranks the changed regions and writes the tinted diff PNG. Before you retry a coordinate press that produced no change, see [Screenshots](#media-and-logs).
 
-On an iPhone or iPad, simulator or physical, a ref or selector press first checks what a touch at its point would reach. When another element covers the target, the press is not sent and refuses with `target_covered`. The hint names the covering element by its label or identifier. An unnamed cover is given only by its rect. This catches covers that `snapshot -i` does not show, such as an overlay that fades out on its own. When the check cannot tell, the press refuses with `target_receiver_unconfirmed`. Take a new `snapshot -i` and retry. If it refuses again, inspect with `screenshot`. A coordinate press skips this check, so use one only at a point that the screenshot shows uncovered. These presses also skip the check: `find ... click`, replay steps that carry a target guard, Maestro replay taps, and presses in an app whose window is smaller than the screen.
+On an iPhone or iPad, simulator or physical, a ref or selector press first checks what a touch at its point would reach. When another element covers the target, the press is not sent and refuses with `target_covered`. The hint names the covering element by its label or identifier. An unnamed cover is given only by its rect. This catches covers that `snapshot -i` does not show, such as an overlay that fades out on its own. When the check cannot tell, the press refuses with `target_receiver_unconfirmed`. If the hint identifies a possible clipped target at a scroll edge, scroll it fully into view first. Take a new `snapshot -i` and retry. If it refuses again, inspect with `screenshot`. A coordinate press skips this check, so use one only at a point that the screenshot shows uncovered. These presses also skip the check: `find ... click`, replay steps that carry a target guard, Maestro replay taps, and presses in an app whose window is smaller than the screen.
 
 On iOS, a press on a control nested inside a larger touch control, such as a swipe action beside its row, refuses with `target_not_hittable` when a touch at its point would reach another element. Reveal the control, for example by swiping its row, and take a new `snapshot -i`.
 
@@ -1989,10 +1999,14 @@ Things to know:
 Inspect, press, or dismiss the device keyboard.
 
 ```bash
-agent-device keyboard [status|get|dismiss|enter|return]
+agent-device keyboard [status|get|dismiss|enter|return] | keyboard press <key> [--modifiers <command,shift,control,option>]
 ```
 
-Supported targets: [Keyboard dismiss, enter, and status](/docs/capabilities#interact-with-the-app).
+| Option | What it does |
+| --- | --- |
+| `--modifiers <command,shift,control,option>` | Keyboard press: comma-separated modifiers to hold while pressing the key |
+
+Supported targets: [Keyboard dismiss, enter, status, and shortcuts](/docs/capabilities#interact-with-the-app).
 
 Exact behavior: `agent-device help keyboard`.
 
@@ -2000,10 +2014,18 @@ Exact behavior: `agent-device help keyboard`.
 
 Things to know:
 
+- `keyboard press <key>` sends one hardware key to the open app on an iPhone or iPad that uses the native runner. Open the app before you press the key. Use one printable ASCII character or a named key such as `escape` or `tab`. For `keyboard_press_app_session_required`, open an app in the same session. For `keyboard_press_app_unavailable`, check for a system prompt with `alert get` and bring the app to the foreground. If you receive `keyboard_press_unverified`, check the app before you retry.
 - `keyboard status` reports whether the software keyboard is visible and, when it can tell, the Return key's action as `returnKey`.
 - `keyboard enter` sends Return to the focused input, so focus the intended field first. The app decides what Return does. If it returns `keyboard_return_unavailable`, check the screen before you retry, because Return may have reached the app.
 - On iOS, `keyboard dismiss` does not close a visible keyboard: it returns `keyboard_dismiss_unavailable` and presses nothing. Press the visible Hide Keyboard key or the app control that ends editing. Text snapshots collapse keyboard keys; `snapshot --json` lists them. If the app supports interactive dismissal, drag down inside the scrollable content with `gesture pan x y 0 dy durationMs` and a positive `dy`.
 - On Android, `keyboard dismiss` returns `keyboard_dismiss_unavailable` when the keyboard stays up.
+
+```bash
+agent-device keyboard press f --modifiers command
+agent-device keyboard press z --modifiers command,shift
+agent-device keyboard press escape
+agent-device keyboard press tab
+```
 
 ## Performance diagnostics
 
@@ -2687,7 +2709,7 @@ Use `AGENT_DEVICE_CLOUD_BASE_URL` for a custom cloud session API endpoint. Cloud
 
 An installed plugin package can drive a cloud session when its provider declares hosted attachment support. `connect cloud` offers the cloud API each such package, so automatic selection never picks a session the CLI cannot drive. The session runs in its own local daemon, which loads only the package the session names and gives it only the session's scoped credential. If the package is missing, inactive, or incompatible, `connect` fails with `cloud_plugin_required` and names the package in `error.details.package`. Install or update the package and retry. `disconnect` ends the cloud session even when the package is no longer installed.
 
-The scoped credential ends at its expiry time, or earlier if its issuer rejects it. Device commands then fail with `cloud_attachment_token_rejected`. Run the same `connect` again: it stops the session's local daemon, renews the credential for the same device, and checks the device again. It never books a second device. `connect` also renews a credential that ends within 5 minutes, before the session deadline. Device commands stay blocked from the renewal until that check passes. If the check fails or the renewal is interrupted, they stay blocked until a later `connect` completes it. `vendor_unavailable` means the cloud service could not issue the vendor credential. After a new booking nothing was booked: connect again, or choose another `--vendor`. After a renewal the session keeps running: connect again later, or run `disconnect` to end it. `cloud_session_ended` means the cloud session ended or its deadline passed; run `disconnect --session <name>`, then `connect` to book a new session. Name `default` when you connected without `--session`.
+The scoped credential ends at its expiry time, or earlier if its issuer rejects it. Device commands then fail with `cloud_attachment_token_rejected`. Run the same `connect` again: it stops the session's local daemon, renews the credential for the same device, and checks the device again. It never books a second device. `connect` also renews a credential that ends within 5 minutes, before the session deadline. Device commands stay blocked from the renewal until that check passes. If the check fails or the renewal is interrupted, they stay blocked until a later `connect` completes it. `vendor_unavailable` means the cloud service could not issue the vendor credential. After a new booking nothing was booked: connect again, or choose another `--vendor`. After a renewal the session keeps running: connect again later, or run `disconnect` to end it. `client_upgrade_required` means the cloud service needs a newer agent-device for the request. The hint shows the server's explanation, or a generic one when the server sends none, followed by the upgrade command, `npm install -g agent-device@latest`. `cloud_session_ended` means the cloud session ended or its deadline passed; run `disconnect --session <name>`, then `connect` to book a new session. Name `default` when you connected without `--session`.
 
 Use the CLI with the session name to control the rental. MCP returns `cloud_connection_owns_session` for device commands that name a cloud-owned session.
 

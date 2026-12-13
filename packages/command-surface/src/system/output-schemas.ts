@@ -1,3 +1,4 @@
+import { KEYBOARD_PRESS_MODIFIERS } from '@agent-device/contracts/command';
 import { BACK_MODES } from '@agent-device/contracts/back-mode';
 import type { CommandResultMap } from '@agent-device/command-registry/command-result';
 import {
@@ -185,7 +186,9 @@ export const SYSTEM_COMMAND_OUTPUT_SCHEMAS = {
   keyboard: objectSchema(
     {
       platform: enumSchema(['android', 'ios']),
-      action: enumSchema(['status', 'dismiss', 'enter']),
+      action: enumSchema(['status', 'dismiss', 'enter', 'press']),
+      key: stringSchema(),
+      modifiers: { type: 'array', items: enumSchema(KEYBOARD_PRESS_MODIFIERS) },
       visible: booleanSchema(),
       wasVisible: booleanSchema(),
       dismissed: booleanSchema(),

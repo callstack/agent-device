@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { readLicenseNotices } from './size-report-package-notices.mjs';
 export const SNAPSHOT_BRIDGE_ASSET_PATHS = Object.freeze([
   'apple/snapshot-bridge/SnapshotBridge.m',
@@ -23,15 +25,45 @@ export function assertSnapshotBridgeAssets(presentPaths, context) {
   }
 }
 
-export function collectNpmPack(root) {
-  const cachePath = path.join(root, '.tmp', 'npm-cache');
-  fs.mkdirSync(cachePath, { recursive: true });
+export function packNpmArchive(root, destination, npmCache) {
+  fs.mkdirSync(destination, { recursive: true });
+  const [command, ...prefix] = packageManagerCommand('npm');
   const stdout = execFileSync(
-    'npm',
-    ['pack', '--ignore-scripts', '--json', '--pack-destination', cachePath, '--cache', cachePath],
-    { cwd: root, encoding: 'utf8' },
+    command,
+    [
+      ...prefix,
+      'pack',
+      '--ignore-scripts',
+      '--json',
+      '--pack-destination',
+      destination,
+      '--cache',
+      npmCache,
+    ],
+    { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
   );
-  const pack = parseNpmPackOutput(stdout);
+  const { filename, files, size, unpackedSize } = parseNpmPackOutput(stdout);
+  return { filename, files, size, unpackedSize, tarballPath: path.join(destination, filename) };
+}
+
+export async function packRelease(root, destination, npmCache) {
+  const pack = packNpmArchive(root, destination, npmCache);
+  const original = fs.readFileSync(pack.tarballPath);
+  const tar = gunzipSync(original);
+  // CI copies the reporter outside the checkout. Resolve the measured revision's build dependency.
+  const require = createRequire(path.resolve(root, 'package.json'));
+  const { gzipAsync } = require('@gfx/zopfli');
+  const compressed = await gzipAsync(tar, { numiterations: 5 });
+  if (compressed.length < original.length) {
+    if (!gunzipSync(compressed).equals(tar))
+      throw new Error('Recompression changed the npm archive');
+    fs.writeFileSync(pack.tarballPath, compressed);
+  }
+  return { ...pack, size: fs.statSync(pack.tarballPath).size };
+}
+
+export async function collectNpmPack(root, scratch) {
+  const pack = await packRelease(root, scratch, path.join(scratch, 'npm-cache'));
   const entries = pack.files;
   assertPublishPackageContents(entries, {
     noticesRoot: root,
@@ -40,7 +72,7 @@ export function collectNpmPack(root) {
   });
   return {
     filename: pack.filename,
-    tarballPath: path.join(cachePath, pack.filename),
+    tarballPath: pack.tarballPath,
     tarballBytes: pack.size,
     unpackedBytes: pack.unpackedSize,
     files: entries.length,
@@ -163,9 +195,30 @@ export function assertPublishPackageContents(entries, options = {}) {
   }
 }
 
+// Node cannot launch Windows .cmd shims without a shell. Use npm's bundled CLI
+// and the pnpm launcher supplied by the script that runs the package checks.
+export function packageManagerCommand(name, { platform, execPath, env } = process) {
+  if (platform !== 'win32') return [name];
+  if (name === 'npm') {
+    return [
+      execPath,
+      path.win32.join(path.win32.dirname(execPath), 'node_modules/npm/bin/npm-cli.js'),
+    ];
+  }
+  const launcher = env.npm_execpath;
+  if (launcher && path.win32.isAbsolute(launcher)) {
+    const file = path.win32.basename(launcher);
+    if (/^pnpm\.[cm]?js$/i.test(file)) return [execPath, launcher];
+    if (file.toLowerCase() === 'pnpm.exe') return [launcher];
+  }
+  return [name];
+}
+
 export function parseNpmPackOutput(stdout) {
   const parsed = JSON.parse(stdout);
-  const pack = Array.isArray(parsed) ? parsed[0] : parsed;
+  const packages = typeof parsed?.filename === 'string' ? [parsed] : Object.values(parsed ?? {});
+  if (packages.length !== 1) throw new Error('npm pack must describe exactly one package');
+  const [pack] = packages;
   if (!pack || typeof pack.filename !== 'string' || pack.filename.length === 0) {
     throw new Error('npm pack did not return a filename');
   }

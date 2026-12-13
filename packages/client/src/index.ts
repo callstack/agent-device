@@ -1,5 +1,9 @@
 import type { ReplayBackendResolver } from '@agent-device/contracts/replay-backend';
-import type { CommandFlags, InternalRequestOptions } from '@agent-device/contracts/command';
+import type {
+  CommandFlags,
+  InternalClientConfig,
+  InternalRequestOptions,
+} from '@agent-device/contracts/command';
 import { readPostGestureOutcome } from '@agent-device/contracts/snapshot';
 import {
   readSerializedSnapshotCaptureAnnotations,
@@ -99,13 +103,23 @@ import { normalizeScreenshotCaptureResult } from './screenshot-result.ts';
 
 export { pickScreenshotResultData } from './screenshot-result.ts';
 
+type ClientDependencies = {
+  transport?: AgentDeviceDaemonTransport;
+  host?: HostEnvironment;
+};
+
+// Narrow the SDK signature only. The CLI and embedded host use the same factory with internal options.
+/** Create an SDK client with optional host and transport overrides. */
+export const createSdkClient: (
+  config?: AgentDeviceClientConfig,
+  deps?: ClientDependencies,
+) => AgentDeviceClient = createAgentDeviceClient;
+
 export function createAgentDeviceClient(
-  config: AgentDeviceClientConfig = {},
-  deps: {
-    transport?: AgentDeviceDaemonTransport;
+  config: InternalClientConfig = {},
+  deps: ClientDependencies & {
     /** The embedded runtime registry, shared by source preparation and execution. */
     resolveReplayBackend?: ReplayBackendResolver;
-    host?: HostEnvironment;
     /** The operator-configured device selector enforced on every request. */
     devicePin?: DevicePin;
   } = {},
@@ -367,8 +381,7 @@ export function createAgentDeviceClient(
           await executeCommand('reinstall', options),
           resolveRequestSession(options),
         ),
-      uninstall: async (options) =>
-        await executeCommand<CommandResult<'uninstall'>>('uninstall', options),
+      uninstall: async (options) => await executeCommand('uninstall', options),
       installFromSource: async (options: AppInstallFromSourceOptions) =>
         normalizeInstallFromSourceResult(
           await executeCommand('install-from-source', options),

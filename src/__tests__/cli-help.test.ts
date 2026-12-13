@@ -56,7 +56,12 @@ test('prepare help documents iOS runner CI setup', async () => {
   const result = await runCliCapture(['help', 'prepare']);
   assert.equal(result.code, 0);
   assert.equal(result.calls.length, 0);
-  assert.match(result.stdout, /prepare ios-runner --platform ios\|macos/);
+  assert.ok(
+    result.stdout.includes(
+      'prepare ios-runner (--platform ios|macos | --build-only [--platform ios])',
+    ),
+  );
+  assert.match(result.stdout, /run --build-only before boot/);
   assert.match(result.stdout, /health-checks the XCTest runner/);
   assert.match(result.stdout, /after boot\/install and before replay\/test/);
 });

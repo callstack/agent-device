@@ -189,6 +189,10 @@ const INTERACTOR_SITES: Record<string, InteractorDrive> = {
   'tvos.interactor-tv-remote.hold': [TVOS_SIMULATOR, (i) => i.tvRemote!('select', 500)],
   'ios-simulator.interactor-keyboard-dismiss.dismiss': [IOS_SIMULATOR, (i) => i.keyboardDismiss!()],
   'ios-simulator.interactor-keyboard-enter.return': [IOS_SIMULATOR, (i) => i.keyboardEnter!()],
+  'ios-simulator.interactor-keyboard-press.shortcut': [
+    IOS_SIMULATOR,
+    (i) => i.keyboardPress!({ key: 'z', modifiers: ['command', 'shift'] }),
+  ],
   'ios-simulator.interactor-keyboard-status.read': [IOS_SIMULATOR, (i) => i.keyboardStatus!()],
   'ios-simulator.interactor-write-clipboard.text': [
     IOS_SIMULATOR,
@@ -213,6 +217,10 @@ const INTERACTOR_SITES: Record<string, InteractorDrive> = {
   ],
   'ios-simulator.alert.get': [IOS_SIMULATOR, (i) => i.readAlert!({ appBundleId: APP })],
   'ios-simulator.alert.accept': [IOS_SIMULATOR, (i) => i.acceptAlert!({ appBundleId: APP })],
+  'ios-simulator.alert.accept-launch-confirmation': [
+    IOS_SIMULATOR,
+    (i) => i.acceptAlert!({ appBundleId: APP, launchConfirmationOnly: true }),
+  ],
   'ios-simulator.alert.dismiss': [IOS_SIMULATOR, (i) => i.dismissAlert!({ appBundleId: APP })],
 };
 

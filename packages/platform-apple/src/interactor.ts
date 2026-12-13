@@ -270,6 +270,13 @@ export function createAppleInteractor(
         mechanism: readRunnerString(result, 'keyboardDismissMechanism'),
       };
     },
+    keyboardPress: async (press) => {
+      await runAppleRunnerCommand(
+        device,
+        { command: 'keyboardPress', appBundleId: runnerContext.appBundleId, keyboardPress: press },
+        runnerOpts,
+      );
+    },
     keyboardEnter: async () => {
       const result = await runAppleRunnerCommand(
         device,

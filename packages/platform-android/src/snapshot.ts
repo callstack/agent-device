@@ -305,12 +305,9 @@ function applyHiddenContentHintsToInteractiveSnapshot(params: {
     ...params.options,
     interactiveOnly: false,
   });
-  const presentationHints = deriveMobileSnapshotHiddenContentHints(attachRefs(fullSnapshot.nodes));
-  applyHiddenContentHintsToInteractiveNodes(
-    presentationHints,
-    fullSnapshot,
-    params.interactiveSnapshot,
-  );
+  const fullNodes = attachRefs(fullSnapshot.nodes, 'dense', 'android');
+  const hints = deriveMobileSnapshotHiddenContentHints(fullNodes);
+  applyHiddenContentHintsToInteractiveNodes(hints, fullSnapshot, params.interactiveSnapshot);
 }
 
 export async function captureAndroidUiHierarchy(

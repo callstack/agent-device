@@ -236,6 +236,7 @@ export function createUnavailablePlatformRuntimeFacts(
       keyboardStatus: frozen.keyboard,
       keyboardDismiss: frozen.keyboard,
       keyboardEnter: frozen.keyboard,
+      keyboardPress: frozen.keyboard,
       readClipboard: frozen.clipboard,
       writeClipboard: frozen.clipboard,
       home: frozen.systemButton,

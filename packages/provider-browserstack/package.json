@@ -1,6 +1,6 @@
 {
   "name": "@agent-device/browserstack",
-  "version": "0.22.3-dev",
+  "version": "0.22.5-dev",
   "engines": {
     "node": ">=22.12"
   },
@@ -47,9 +47,6 @@
       },
       "./agent-device": {
         "import": "./dist/agent-device.mjs"
-      },
-      "./connection-verification": {
-        "import": "./dist/connection-verification.mjs"
       },
       "./package.json": "./package.json"
     },

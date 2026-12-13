@@ -4,7 +4,6 @@ import type {
   EnsureDaemonOptions,
 } from '@agent-device/contracts/client';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
-import { captureHostEnvironment } from '@agent-device/host-kit/environment';
 import {
   DAEMON_TEARDOWN_GRACE_MS,
   waitForDaemonExit,
@@ -33,6 +32,7 @@ import {
   daemonDrainTimeoutError,
   daemonIncompatibleError,
   daemonRetirementUnconfirmedError,
+  launchHostUnappliedError,
 } from './daemon-lifecycle-errors.ts';
 
 // A racing `ensureDaemon` in another process can retire or replace the daemon this call judged, or
@@ -54,10 +54,14 @@ type EnsureStep =
  * A daemon that answers nothing is retired after repeated failed liveness probes. A remote
  * connection has no local daemon to ensure, so this takes no remote option and reads no remote
  * environment.
+ *
+ * `host` is the one environment this call resolves settings from and launches with. A caller that
+ * sets `options.host` passes that same host here, and names a launch environment: this call must
+ * then start the daemon it returns.
  */
 export async function ensureDaemon(
-  options: EnsureDaemonOptions = {},
-  host: HostEnvironment = captureHostEnvironment(process),
+  options: EnsureDaemonOptions,
+  host: HostEnvironment,
 ): Promise<DaemonConnection> {
   const settings = resolveLocalDaemonSettings(options, host);
   // The budget is one teardown grace of elapsed time: a state directory another process keeps
@@ -70,6 +74,9 @@ export async function ensureDaemon(
   for (let waits = 0; ; waits += 1) {
     const step = await ensureOnce(settings, options.onStart);
     if (step.kind === 'connected') {
+      if (options.host && !step.started) {
+        throw launchHostUnappliedError(step.daemon.info, settings.paths.baseDir);
+      }
       await assertDaemonPolicyMatches(step.daemon.info, settings.paths.baseDir, host);
       return {
         stateDir: settings.paths.baseDir,

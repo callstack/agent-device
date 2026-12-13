@@ -1,6 +1,6 @@
 {
   "name": "@agent-device/aws-device-farm",
-  "version": "0.22.3-dev",
+  "version": "0.22.5-dev",
   "engines": {
     "node": ">=22.12"
   },
@@ -48,10 +48,6 @@
       "./agent-device": {
         "types": "./dist/agent-device.d.mts",
         "import": "./dist/agent-device.mjs"
-      },
-      "./connection-verification": {
-        "types": "./dist/connection-verification.d.mts",
-        "import": "./dist/connection-verification.mjs"
       },
       "./package.json": "./package.json"
     },

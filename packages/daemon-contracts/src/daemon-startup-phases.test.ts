@@ -1,7 +1,10 @@
 import { expect, test, vi } from 'vitest';
 import {
   DAEMON_PROGRESS_CHANNEL_ENV,
+  DAEMON_STOP_SIGNALS,
+  isStandaloneDaemon,
   openDaemonStartupProgress,
+  ownDaemonStopSignals,
   parseDaemonStartupProgressMessage,
   type DaemonStartupProgressProcess,
 } from '@agent-device/daemon-contracts/daemon-startup-phases';
@@ -97,4 +100,59 @@ test.each([
   ['a non-string phase', { type: 'daemon-startup-phase', phase: 7 }],
 ])('parsing ignores %s', (_name, message) => {
   expect(parseDaemonStartupProgressMessage(message)).toBeNull();
+});
+
+test.each([
+  ['a daemon started on its own host', {}, true],
+  ['a daemon a client launched', marked, false],
+  ['a hosted-attachment daemon', { AGENT_DEVICE_HOSTED_ATTACHMENT: 'attachment' }, false],
+])('%s is standalone: %s', (_label, env, standalone) => {
+  expect(isStandaloneDaemon(env)).toBe(standalone);
+});
+
+/** A process stand-in whose signals the test delivers by name. */
+function signalProcess() {
+  const listeners = new Map<string, () => void>();
+  const exits: number[] = [];
+  const proc = {
+    on: (signal: string, listener: () => void) => listeners.set(signal, listener),
+    exit: ((code: number) => exits.push(code)) as (code: number) => never,
+  };
+  return { proc, exits, deliver: (signal: string) => listeners.get(signal)!() };
+}
+
+test('every stop signal has a handler from the start', () => {
+  const { proc, deliver } = signalProcess();
+  const signals = ownDaemonStopSignals(proc);
+  for (const signal of DAEMON_STOP_SIGNALS) expect(() => deliver(signal)).not.toThrow();
+  expect(signals.signal.aborted).toBe(true);
+});
+
+test('a signal during startup aborts it and closes the runtime once it has started', () => {
+  const { proc, deliver, exits } = signalProcess();
+  const signals = ownDaemonStopSignals(proc);
+  deliver('SIGHUP');
+  const close = vi.fn();
+  signals.started(close);
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(exits).toEqual([]);
+});
+
+test('a repeat signal during startup ends the process', () => {
+  const { proc, deliver, exits } = signalProcess();
+  ownDaemonStopSignals(proc);
+  deliver('SIGINT');
+  deliver('SIGTERM');
+  expect(exits).toEqual([130]);
+});
+
+test('after startup a signal closes the runtime', () => {
+  const { proc, deliver, exits } = signalProcess();
+  const signals = ownDaemonStopSignals(proc);
+  const close = vi.fn();
+  signals.started(close);
+  expect(close).not.toHaveBeenCalled();
+  deliver('SIGTERM');
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(exits).toEqual([]);
 });

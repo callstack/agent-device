@@ -178,8 +178,9 @@ test('adding the router selects the missing vendors and keeps a pinned one as it
   const plugins = readPluginConfig(env).plugins;
   assert.deepEqual(plugins['@agent-device/limrun'], pinned);
   const { installation } = plugins['@agent-device/adc'];
-  assert.deepEqual(plugins['@agent-device/adc'], { installation });
-  assert.deepEqual(plugins['@agent-device/revyl'], { installation });
+  // A bare router records no selector, so the core-release sync moves its vendors.
+  assert.deepEqual(plugins['@agent-device/adc'], { installation, router: {} });
+  assert.deepEqual(plugins['@agent-device/revyl'], { installation, router: {} });
   const argv = vi.mocked(runCmd).mock.calls.at(-1)?.[1] ?? [];
   assert.ok(argv.includes('--install-strategy=hoisted'));
   assert.deepEqual(

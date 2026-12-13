@@ -1,5 +1,6 @@
 import type { ReasonTable } from '@agent-device/kernel/errors';
 import type { CliFlags } from '@agent-device/contracts/command';
+import type { ProviderRuntimeFacets } from '@agent-device/contracts/device';
 import type { AttachmentInput } from '@agent-device/contracts/hosted-attachment';
 import type { PluginDormancy } from '@agent-device/contracts/plugin-inventory';
 import type {
@@ -96,16 +97,7 @@ export type PluginConnection = Readonly<{
   ): Promise<ProviderConnectionVerification>;
 }>;
 
-/**
- * The provider runtime a plugin builds. The host also requires `leaseLifecycle`, `ownsDevice`, `getInteractor` and `deviceInventoryProvider` from
- * the provider runtime contract before it registers the runtime.
- */
-export type PluginProviderRuntime = Readonly<{
-  provider: string;
-  /** Non-secret identity of the effective account and API origin that can recover this runtime's rentals. */
-  rentalRecoveryPrincipal?: string;
-  shutdown(): Promise<void>;
-}>;
+export type PluginProviderRuntime = Readonly<ProviderRuntimeFacets>;
 
 export type PluginPlatformModule = Readonly<{
   owner: Readonly<{ kind: 'provider-runtime'; provider: string; instance: string }>;
@@ -131,8 +123,7 @@ export type PluginDormantSetup = Readonly<{ dormant: PluginDormancy }>;
 export type HostedAttachmentSupport = Readonly<{
   /**
    * `direct` asks the cloud service for the attachment that sends this provider's calls straight to
-   * the vendor instead of through the service route. The service may still answer with a route
-   * attachment, so `inspect` and `bind` take both.
+   * the vendor, with the vendor URLs in `data`.
    */
   attachMode?: 'direct';
   /**

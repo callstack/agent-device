@@ -86,15 +86,6 @@ function directSession(credential = token, expiresAt?: string) {
   };
 }
 
-/** The same booking in the route form an older service answers with. */
-function routeSession(credential = token) {
-  const session = directSession(credential, hostedDevice.deadlineAt);
-  return {
-    ...session,
-    attach: { ...session.attach, proxyPath: `/v1/sessions/${hostedDevice.id}/fixture`, data: {} },
-  };
-}
-
 type Reply = Response | (() => Response | Promise<Response>);
 type Call = { method: string; url: URL; body?: unknown };
 
@@ -357,23 +348,6 @@ test('a connect that waits on a running renewal keeps the newest token and reatt
   expect(saved(env)).toMatchObject({ revision: 2, attach: { token: newestToken } });
 });
 
-test('a booking the service answered in the route form renews in that form', async () => {
-  const env = fixtureEnv();
-  const cloud = stubCloud(
-    () => Response.json(routeSession(), { status: 201 }),
-    [Response.json(routeSession(renewedToken))],
-  );
-  const connected = await runCliCapture(connect, { env });
-  expect(connected.code, connected.stdout).toBeNull();
-  expect(saved(env).attach.proxyPath).toBe(`/v1/sessions/${hostedDevice.id}/fixture`);
-
-  const retried = await connectRejectedOnce(env);
-
-  expect(retried.code, retried.stdout).toBeNull();
-  expect(cloud.reattaches().map(({ url }) => url.search)).toEqual(['?attach=1']);
-  expect(saved(env)).toMatchObject({ revision: 2, attach: { token: renewedToken } });
-});
-
 test.each([
   [{ error: 'session_not_running' }, 'cloud_session_ended'],
   [{ error: 'session_not_running', id: hostedDevice.id, state: 'settled' }, 'cloud_session_ended'],
@@ -426,4 +400,132 @@ test('a create the vendor cannot serve fails once with vendor_unavailable', asyn
   expect(
     cloud.calls.filter(({ method, url }) => method === 'POST' && url.pathname === '/v1/sessions'),
   ).toHaveLength(1);
+});
+
+const UPGRADE_MESSAGE = 'Revyl needs a newer client: upgrade agent-device to 0.22.2 or later.';
+const UPGRADE_COMMAND = 'Run npm install -g agent-device@latest.';
+const SERVER_HINT = `${UPGRADE_MESSAGE} ${UPGRADE_COMMAND}`;
+const GENERIC_HINT = `Upgrade agent-device to the latest version. ${UPGRADE_COMMAND}`;
+const REVYL_PACKAGE = '@agent-device/revyl';
+
+function upgradeRequired(fields: { message?: string; requiredPackage?: string } = {}) {
+  const body = { error: 'client_upgrade_required', requiredPackage: REVYL_PACKAGE, ...fields };
+  return Response.json(body, { status: 422 });
+}
+
+function upgradeError(stdout: string) {
+  return JSON.parse(stdout).error as { hint?: string; details: Record<string, unknown> };
+}
+
+function expectUpgradeRequired(stdout: string, hint: string) {
+  expect(upgradeError(stdout)).toMatchObject({
+    details: { reason: 'client_upgrade_required', requiredPackage: REVYL_PACKAGE },
+    hint,
+  });
+}
+
+/** The cloud API whose readiness check answers `readiness`; every other call books nothing. */
+function stubReadiness(readiness: () => Response) {
+  const calls: { method: string; url: URL }[] = [];
+  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+    calls.push({ method: init.method ?? 'GET', url });
+    if (url.pathname === '/v1/sessions/readiness') return readiness();
+    return new Response(null, { status: 204 });
+  });
+  return calls;
+}
+
+test.each([
+  [UPGRADE_MESSAGE, SERVER_HINT],
+  [undefined, GENERIC_HINT],
+])(
+  'a create refused with client_upgrade_required and message %o names the upgrade',
+  async (message, hint) => {
+    const env = fixtureEnv();
+    stubCloud(() => upgradeRequired(message === undefined ? {} : { message }));
+
+    const refused = await runCliCapture(connect, { env });
+
+    expect(refused.code).toBe(1);
+    expectUpgradeRequired(refused.stdout, hint);
+  },
+);
+
+test('a readiness check refused with client_upgrade_required fails before any booking', async () => {
+  const env = fixtureEnv();
+  const calls = stubReadiness(() => upgradeRequired({ message: UPGRADE_MESSAGE }));
+
+  const refused = await runCliCapture(connect, { env });
+
+  expect(refused.code).toBe(1);
+  expectUpgradeRequired(refused.stdout, SERVER_HINT);
+  expect(calls.some(({ method }) => method === 'POST')).toBe(false);
+});
+
+test('a client_upgrade_required refusal that echoes the cloud key shows neither the key nor its text', async () => {
+  const env = fixtureEnv();
+  const key = env.AGENT_DEVICE_CLOUD_API_KEY;
+  stubReadiness(() =>
+    upgradeRequired({ message: `Upgrade the client for key ${key}.`, requiredPackage: key }),
+  );
+
+  const refused = await runCliCapture(connect, { env });
+
+  expect(refused.code).toBe(1);
+  const error = upgradeError(refused.stdout);
+  expect(error).toMatchObject({
+    details: { reason: 'client_upgrade_required' },
+    hint: GENERIC_HINT,
+  });
+  expect(error.details.requiredPackage).toBeUndefined();
+  expect(refused.stdout + refused.stderr).not.toContain(key);
+});
+
+test('a reattach refused with client_upgrade_required names the upgrade', async () => {
+  const env = fixtureEnv();
+  stubCloud(
+    () => Response.json(directSession(), { status: 201 }),
+    [upgradeRequired({ message: UPGRADE_MESSAGE })],
+  );
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+
+  const refused = await connectRejectedOnce(env);
+
+  expect(refused.code).toBe(1);
+  expectUpgradeRequired(refused.stdout, SERVER_HINT);
+});
+
+test('a pre-expiry renewal refused with client_upgrade_required keeps the saved credential in use', async () => {
+  const env = fixtureEnv();
+  const soon = new Date(Date.now() + 60_000).toISOString();
+  const cloud = stubCloud(
+    () => Response.json(directSession(token, soon), { status: 201 }),
+    [upgradeRequired({ message: UPGRADE_MESSAGE })],
+  );
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+
+  const kept = await runCliCapture(connect, { env });
+
+  expect(kept.code, kept.stdout).toBeNull();
+  expect(cloud.reattaches()).toHaveLength(1);
+  expect(saved(env)).toMatchObject({ revision: 1, attach: { token } });
+  expect(readCloudConnection(locationOf(env))?.attachmentRefresh).toBeUndefined();
+});
+
+test('a saved attachment that still carries a service route is refused with the reconnect hint', async () => {
+  const env = fixtureEnv();
+  const cloud = stubCloud(() => Response.json(directSession(), { status: 201 }));
+  expect((await runCliCapture(connect, { env })).code).toBeNull();
+  const sidecar = saved(env);
+  sidecar.attach.proxyPath = `/v1/sessions/${hostedDevice.id}/fixture`;
+  fs.writeFileSync(cloudAttachmentPath(locationOf(env)), JSON.stringify(sidecar));
+
+  const refused = await runCliCapture(connect, { env });
+
+  expect(refused.code).toBe(1);
+  expect(JSON.parse(refused.stdout).error).toMatchObject({
+    details: { reason: 'cloud_attachment_unavailable' },
+    hint: 'Run agent-device disconnect in this session, then reconnect.',
+  });
+  expect(cloud.reattaches()).toHaveLength(0);
 });
