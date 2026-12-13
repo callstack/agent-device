@@ -72,3 +72,8 @@ export function unixSocketPathFits(file: string): boolean {
   const capacity = process.platform === 'linux' ? 108 : 104;
   return Buffer.byteLength(file) < capacity;
 }
+
+/** The entry must be a directory owned by this user and writable only by that user. */
+export function isOwnerControlledDirectory(stat: Stats): boolean {
+  return stat.isDirectory() && stat.uid === process.getuid?.() && (stat.mode & 0o022) === 0;
+}

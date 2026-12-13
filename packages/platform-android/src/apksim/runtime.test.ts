@@ -6,6 +6,11 @@ import { expect, test, vi } from 'vitest';
 import { androidRuntimeHost, bindOrdinary } from '../runtime.fixtures.ts';
 import { createAndroidPlatformRuntime } from '../runtime.ts';
 
+vi.mock(import('./control.ts'), async (original) => ({
+  ...(await original()),
+  instanceRoot: (name: string) => '/test/apksim/' + name,
+}));
+
 test('apksim binds only native capabilities without probing adb or the recorder', async () => {
   const runtime = createAndroidPlatformRuntime(
     androidRuntimeHost({

@@ -3,6 +3,11 @@ import { expect, test, vi } from 'vitest';
 import { runCmdBackground, type ExecBackgroundResult } from '@agent-device/host-kit/command';
 import { ApksimProcesses } from './lifecycle.ts';
 
+vi.mock(import('./control.ts'), async (original) => ({
+  ...(await original()),
+  instanceRoot: (name: string) => '/test/apksim/' + name,
+}));
+
 vi.mock('@agent-device/host-kit/command', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/command')>()),
   runCmdBackground: vi.fn(),
