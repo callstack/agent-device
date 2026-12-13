@@ -219,7 +219,7 @@ function runtimeOwner(resolveSession: ResolveArtifacts, processes: ProcessFixtur
       command: (pid) => ({ kind: 'android-adb', serial: device.id, args: ['logcat', pid] }),
     }),
     descriptor: ({ artifacts, lifetimeId }) => ({
-      transport: 'test-local',
+      transport: 'test-local' as const,
       ...artifacts,
       lifetimeId,
     }),
@@ -247,8 +247,8 @@ function gatewayFor(
 ): DeviceRuntimeGateway<PlatformRuntimeOperations> {
   const owner = runtimeOwner(resolveSession, processes);
   return {
-    inspectFacts: async (selected) => await owner.inspectFacts(selected),
-    bind: async (request) => await owner.bind(request),
+    inspectFacts: async (selected: DeviceInfo) => await owner.inspectFacts(selected),
+    bind: async (request: Parameters<typeof owner.bind>[0]) => await owner.bind(request),
     shutdown: async () => {},
   } as unknown as DeviceRuntimeGateway<PlatformRuntimeOperations>;
 }

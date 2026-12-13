@@ -134,6 +134,7 @@ test('simulator start resolves its app container through appleTools and keeps pl
       appleDevice(),
       {
         sessionId: 'session',
+        lifetimeId: 'lifetime-1',
         appBundleId: 'com.example.app',
         outputPath: '/tmp/app.log',
         fence: { token: 'fence', generation: 1 },
@@ -179,6 +180,7 @@ test('simulator log stream takes the set of the device it streams from', async (
       appleDevice({ simulatorSetPath: '/tmp/scoped-set' }),
       {
         sessionId: 'session',
+        lifetimeId: 'lifetime-1',
         appBundleId: 'com.example.app',
         outputPath: '/tmp/app.log',
         fence: { token: 'fence', generation: 1 },
@@ -325,6 +327,7 @@ test('simulator start does not report relaunched', async () => {
 function startInput() {
   return {
     sessionId: 'session',
+    lifetimeId: 'lifetime-1',
     appBundleId: 'com.example.app',
     outputPath: '/tmp/app.log',
     fence: { token: 'fence', generation: 1 },
