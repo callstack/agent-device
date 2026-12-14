@@ -17,6 +17,7 @@ import {
 } from './app-log-runtime.fixtures.ts';
 import { createLimrunPlatformRuntimeOwner } from './app-log-runtime.ts';
 import { testIosRunner } from './ios-runner.fixtures.ts';
+import { harEntry } from './network-dump.fixtures.ts';
 
 test('bindings for one Limrun runner pass the same host snapshot presenter', async () => {
   const host = unusedHost();
@@ -666,3 +667,53 @@ test.each([device, limrunAndroid])(
     await binding[Symbol.asyncDispose]();
   },
 );
+
+test('network dump: a live capture with no requests yet says so and does not read the app log', async () => {
+  const owner = createLimrunPlatformRuntimeOwner(
+    limrunOwnerOptions({ liveNetworkCaptureEntries: () => [] }),
+  );
+  const binding = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
+
+  expect(
+    await binding.operations.networkDump?.({
+      sessionId: 'session',
+      maxEntries: 25,
+      include: 'headers',
+      maxPayloadChars: 2048,
+      maxScanLines: 4000,
+    }),
+  ).toEqual({
+    source: 'provider',
+    backend: 'limrun-tunnel',
+    entries: [],
+    notes: ['No requests have passed through the Limrun network capture yet.'],
+  });
+});
+
+test.each([
+  ['a live capture serves its tunnel requests', [harEntry(1)], 'provider'],
+  ['no live capture reads the session app log', undefined, 'app-log'],
+] as const)('network dump: %s', async (_name, captured, source) => {
+  const liveNetworkCaptureEntries = vi.fn(() => captured);
+  const owner = createLimrunPlatformRuntimeOwner(limrunOwnerOptions({ liveNetworkCaptureEntries }));
+  const binding = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
+
+  const result = await binding.operations.networkDump?.({
+    sessionId: 'session',
+    maxEntries: 25,
+    include: 'headers',
+    maxPayloadChars: 2048,
+    maxScanLines: 4000,
+  });
+
+  expect(liveNetworkCaptureEntries).toHaveBeenCalledWith(device);
+  expect(result?.source).toBe(source);
+  if (result?.source === 'provider') {
+    expect(result.entries).toEqual([
+      expect.objectContaining({
+        url: 'https://api.example.test/items/1?REDACTED',
+        requestHeaders: expect.objectContaining({ Authorization: '[REDACTED]' }),
+      }),
+    ]);
+  }
+});

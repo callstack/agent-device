@@ -1,8 +1,11 @@
 import { test, vi, expect } from 'vitest';
 import fs from 'node:fs';
 import type { DeviceLease } from '@agent-device/contracts/device';
+import type { Interactor } from '@agent-device/contracts/interactor-types';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import { createLimrunRuntime } from './runtime.ts';
 import { stubLimrunRuntimeDependencies } from './runtime-dependencies.fixtures.ts';
+import { limrunRuntimeScope, unusedLimrunRuntimeHost } from './runtime.fixtures.ts';
 import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
 import type { LimrunRuntimeDependencies } from './runtime-dependencies.ts';
 import { watchUnhandledRejections } from './lifecycle.fixtures.ts';
@@ -31,6 +34,7 @@ const state = vi.hoisted(() => ({
   disconnects: 0,
   /** Made to throw by the case whose session disconnect refuses while its delete is still owed. */
   disconnectThrows: false,
+  onInspectionEvent: undefined as ((event: unknown) => void) | undefined,
   captureCloses: 0,
   /** Made to throw by the case whose capture tunnel close refuses as the release writes its record. */
   captureCloseThrows: false,
@@ -97,14 +101,17 @@ vi.mock('@limrun/api/instance-client', () => ({
         address: { address: '127.0.0.1', port: 62001 },
         close: () => {},
       })),
-      startTunnel: vi.fn(async () => ({
-        tunnelId: 't1',
-        selectors: [],
-        close: () => {
-          state.captureCloses += 1;
-          if (state.captureCloseThrows) throw new Error('capture tunnel refused to close');
-        },
-      })),
+      startTunnel: vi.fn(async (options: { onInspectionEvent: (event: unknown) => void }) => {
+        state.onInspectionEvent = options.onInspectionEvent;
+        return {
+          tunnelId: 't1',
+          selectors: [],
+          close: () => {
+            state.captureCloses += 1;
+            if (state.captureCloseThrows) throw new Error('capture tunnel refused to close');
+          },
+        };
+      }),
       getTunnelStatus: vi.fn(async () => ({})),
     };
   }),
@@ -530,5 +537,126 @@ test('Limrun recovery tracks concurrent rentals sharing one public lease label s
     state.listInstances = undefined;
     state.autoDelete = false;
     await runtime.shutdown();
+  }
+});
+
+test('network dump serves the live capture of its lease until the lease is released', async () => {
+  const stub = testDependencies();
+  const lease = androidLease('lease-capture-dump');
+  const registration = createLimrunRuntime(
+    {
+      apiKey: 'lim_test_key',
+      runtimeInstance: 'test-instance',
+      networkHarDir: mkdtempForTestSync('limrun-har-dump-'),
+    },
+    { ...stub, android: { ...stub.android, createInteractor: () => ({}) as Interactor } },
+    { includePlatformModule: true },
+  );
+  const { runtime } = registration;
+  const owner = await registration.platformModule.loadRuntime(unusedLimrunRuntimeHost());
+  const bind = async (device: DeviceInfo) =>
+    await owner.bind({
+      device,
+      intent: { kind: 'exact-owner', owner: owner.owner, fence: { token: 'fence', generation: 1 } },
+      scope: limrunRuntimeScope,
+    });
+  const dumpSource = async (binding: Awaited<ReturnType<typeof bind>>) => {
+    const result = await binding.operations.networkDump?.({
+      sessionId: 'session',
+      maxEntries: 25,
+      include: 'summary',
+      maxPayloadChars: 2048,
+      maxScanLines: 4000,
+    });
+    return result?.source === 'provider'
+      ? result.entries.map((entry) => entry.url)
+      : result?.source;
+  };
+  state.autoDelete = true;
+  try {
+    const device = (await runtime.leaseLifecycle.allocate?.(lease))?.device as DeviceInfo;
+    // Before a capture is asked for, the dump reads the session app log.
+    const binding = await bind(device);
+    expect(await dumpSource(binding)).toBe('app-log');
+
+    await runtime.leaseLifecycle.allocate?.(lease, { flags: { providerNetworkLogs: true } });
+    state.onInspectionEvent?.({
+      type: 'complete',
+      sequence: 1,
+      requestId: 'r1',
+      data: {
+        startedDateTime: new Date(0).toISOString(),
+        time: 0,
+        request: {
+          method: 'GET',
+          url: 'https://api.example.com/items?token=t1',
+          httpVersion: 'HTTP/1.1',
+          headers: [],
+          cookies: [],
+          queryString: [{ name: 'token', value: 't1' }],
+          headersSize: -1,
+          bodySize: 0,
+        },
+        response: {
+          status: 200,
+          statusText: 'OK',
+          httpVersion: 'HTTP/1.1',
+          headers: [],
+          cookies: [],
+          content: { size: 0, mimeType: 'application/json' },
+          redirectURL: '',
+          headersSize: -1,
+          bodySize: 0,
+        },
+        cache: {},
+        timings: { send: 0, wait: 0, receive: 0 },
+        _limrun: { tunnelId: 't1', selectorId: 's1' },
+      },
+    });
+    expect(await dumpSource(binding)).toEqual(['https://api.example.com/items?REDACTED']);
+
+    const released = runtime.leaseLifecycle.release?.(lease);
+    // The release has taken the lease but not yet ended its capture, which is no longer the dump's to read.
+    expect(await dumpSource(binding)).toBe('app-log');
+    await released;
+    // A released lease binds recovery operations only, so no dump reads a capture that has ended.
+    expect(await dumpSource(await bind(device))).toBeUndefined();
+  } finally {
+    await runtime.shutdown();
+    state.autoDelete = false;
+  }
+});
+
+test('network dump reads the app log of a live lease whose capture could not start', async () => {
+  const { android } = testDependencies();
+  // Without a HAR directory the capture is recorded as unavailable.
+  const registration = createLimrunRuntime(
+    { apiKey: 'lim_test_key', runtimeInstance: 'test-instance' },
+    { ...testDependencies(), android: { ...android, createInteractor: () => ({}) as Interactor } },
+    { includePlatformModule: true },
+  );
+  const { runtime } = registration;
+  const owner = await registration.platformModule.loadRuntime(unusedLimrunRuntimeHost());
+  state.autoDelete = true;
+  try {
+    const allocated = await runtime.leaseLifecycle.allocate?.(androidLease('lease-no-capture'), {
+      flags: { providerNetworkLogs: true },
+    });
+    const binding = await owner.bind({
+      device: allocated?.device as DeviceInfo,
+      intent: { kind: 'exact-owner', owner: owner.owner, fence: { token: 'fence', generation: 1 } },
+      scope: limrunRuntimeScope,
+    });
+    const result = await binding.operations.networkDump?.({
+      sessionId: 'session',
+      maxEntries: 25,
+      include: 'summary',
+      maxPayloadChars: 2048,
+      maxScanLines: 4000,
+    });
+    expect(result?.source).toBe('app-log');
+  } finally {
+    await runtime.shutdown();
+    state.autoDelete = false;
   }
 });
