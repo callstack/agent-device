@@ -179,9 +179,13 @@ test('a daemon clears the outputs an earlier one left, and only once it holds th
   fs.mkdirSync(outputsDir);
   const abandoned = path.join(outputsDir, 'abandoned.har');
   fs.writeFileSync(abandoned, 'left by a crash');
+  const foreign = path.join(stateDir, 'outputs', 'mine.txt');
+  fs.mkdirSync(path.dirname(foreign));
+  fs.writeFileSync(foreign, 'of the user');
   const runtime = await startRuntime(stateDir);
   try {
     expect(fs.existsSync(abandoned)).toBe(false);
+    expect(fs.existsSync(foreign)).toBe(true);
 
     fs.mkdirSync(outputsDir, { recursive: true });
     const held = path.join(outputsDir, 'held.har');

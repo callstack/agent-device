@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { createDaemonHttpServer } from '../http/http-server.ts';
 import {
@@ -17,6 +18,10 @@ import {
   skipWhenLoopbackUnavailable,
 } from '@agent-device/test-kit';
 import { trackTestArtifact } from '../../__tests__/support/track-test-artifact.ts';
+
+/** More than a socket takes while its client reads nothing, and little enough that the daemon reads it all. */
+const STALLED_DOWNLOAD_BYTES = 600_000;
+const STALLED_LIFETIME_MS = 500;
 
 type ArtifactInventoryResponse = {
   artifacts: Array<{
@@ -380,6 +385,40 @@ test('daemon artifact downloads can be forced retained by server option', async 
     cleanupDownloadableArtifact(artifactId);
     await closeLoopbackServer(server);
     fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('a single-use output leaves the disk at its deadline while its client never reads', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+
+  const artifactPath = path.join(mkdtempForTestSync('agent-device-artifacts-stalled-'), 'a.har');
+  fs.writeFileSync(artifactPath, Buffer.alloc(STALLED_DOWNLOAD_BYTES));
+  const artifactId = trackTestArtifact({
+    artifactPath,
+    artifactType: 'network-har',
+    fileName: 'network.har',
+    singleUse: { lifetimeMs: STALLED_LIFETIME_MS },
+  });
+  const server = await createDaemonHttpServer({
+    token: 'daemon-secret',
+    handleRequest: async (): Promise<DaemonResponse> => ({ ok: true, data: {} }),
+    env: process.env,
+    cwd: process.cwd(),
+  });
+  const client = net.connect({ host: '127.0.0.1', port: await listenOnLoopback(server) });
+  client.on('error', () => {});
+  client.pause();
+  try {
+    client.write(
+      `GET /artifacts/${artifactId} HTTP/1.1\r\nhost: daemon\r\nauthorization: Bearer daemon-secret\r\n\r\n`,
+    );
+    await expect
+      .poll(() => fs.existsSync(artifactPath), { timeout: STALLED_LIFETIME_MS * 5 })
+      .toBe(false);
+  } finally {
+    client.destroy();
+    cleanupDownloadableArtifact(artifactId);
+    await closeLoopbackServer(server);
   }
 });
 

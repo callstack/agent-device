@@ -25,7 +25,7 @@ import {
 
 /** Holds provider outputs only. The daemon clears it at every start, because no id survives a restart. */
 export function leaseOutputsDir(stateDir: string): string {
-  return path.join(stateDir, 'outputs');
+  return path.join(stateDir, 'lease-outputs');
 }
 
 /** How many snapshots one lease keeps on disk. An `artifacts` read of a network capture commits one. */

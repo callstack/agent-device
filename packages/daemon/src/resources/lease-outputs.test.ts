@@ -9,6 +9,7 @@ import {
 } from '@agent-device/host-kit/runtime-slots';
 import type { DeviceLease, OutputReservation } from '@agent-device/contracts/device';
 import {
+  cleanupDownloadableArtifact,
   endLeaseOutputs,
   listDownloadableArtifacts,
   listExpiredArtifacts,
@@ -114,6 +115,12 @@ inDaemon(
   },
 );
 
+inDaemon('a directory that others can read is closed before a producer writes to it', async () => {
+  fs.mkdirSync(leaseOutputsDir(stateDir), { mode: 0o755 });
+  reserve();
+  expect(fs.statSync(leaseOutputsDir(stateDir)).mode & 0o777).toBe(0o700);
+});
+
 inDaemon(
   'the disk never holds more than the retained snapshots, also under open downloads',
   async () => {
@@ -143,6 +150,23 @@ inDaemon('commits at once still respect the snapshot bound', async () => {
   expect(filesOnDisk()).toHaveLength(RETAINED_SNAPSHOTS);
 });
 
+inDaemon('a commit waits for the one before it to free its place on the disk', async () => {
+  const writer = reserve();
+  const oldest = await commit(writer, 'oldest');
+  for (let index = 1; index < RETAINED_SNAPSHOTS; index += 1) await commit(writer);
+  const opened = await openDownloadableArtifact(oldest.artifactId, OWNER, process.env);
+  opened.stream.on('error', () => {});
+
+  const committedOnDisk = await Promise.all(
+    [reserve(), reserve()].map(async (reservation) => {
+      await commit(reservation);
+      return filesOnDisk().filter((file) => !file.endsWith('.partial')).length;
+    }),
+  );
+
+  expect(committedOnDisk).toEqual([RETAINED_SNAPSHOTS, RETAINED_SNAPSHOTS]);
+});
+
 inDaemon('a snapshot leaves the disk at its age limit, also under an open download', async () => {
   vi.useFakeTimers();
   const { artifactId, path: file } = await commit(reserve());
@@ -156,6 +180,38 @@ inDaemon('a snapshot leaves the disk at its age limit, also under an open downlo
 
   await vi.waitFor(() => expect(fs.existsSync(file)).toBe(false));
   expect(opened.stream.destroyed).toBe(true);
+});
+
+test.each([
+  ['a client that stalls after the last byte was read', 1],
+  ['a second download while the first one completes', 2],
+])('a delivered output leaves the disk at its deadline under %s', async (_case, downloads) => {
+  await runtime.run(async () => {
+    vi.useFakeTimers();
+    const reservation = reserve();
+    endLeaseOutputs(LEASE.leaseId);
+    const { artifactId, path: file } = await deliver(reservation);
+    // Opened halfway, so the download's own deadline comes after the output's.
+    await vi.advanceTimersByTimeAsync(DELIVERY_LIFETIME_MS / 2);
+    const open = await Promise.all(
+      Array.from({ length: downloads }, () =>
+        openDownloadableArtifact(artifactId, OWNER, process.env),
+      ),
+    );
+    const stalled = open.pop()!;
+    stalled.stream.on('error', () => {});
+    // The HTTP route asks for the cleanup once it has read the last byte of any download.
+    cleanupDownloadableArtifact(artifactId);
+    for (const { release } of open) release();
+
+    await vi.advanceTimersByTimeAsync(DELIVERY_LIFETIME_MS / 2 - 1);
+    expect(stalled.signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    vi.useRealTimers();
+
+    expect(stalled.signal.aborted).toBe(true);
+    await vi.waitFor(() => expect(fs.existsSync(file)).toBe(false));
+  });
 });
 
 inDaemon(

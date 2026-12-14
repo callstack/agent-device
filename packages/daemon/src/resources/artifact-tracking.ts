@@ -884,8 +884,9 @@ function requestArtifactCleanup(
 ): void {
   if (!entry.cleanupRequested) entry.receipts?.add(entryOwner(entry), artifactId, entry.fileName);
   entry.cleanupRequested = true;
-  clearTimeout(entry.timer);
+  // The deadline stands until the last download ends, so one that stalls cannot keep the output.
   if (entry.activeDownloads.size > 0 || artifacts.get(artifactId) !== entry) return;
+  clearTimeout(entry.timer);
   if (entry.directoryArchiveBuild) {
     entry.directoryArchiveBuild.controller.abort(
       expiredTenantOwnedEntryError(DOWNLOADABLE_ARTIFACT_RESOURCE, artifactId),
