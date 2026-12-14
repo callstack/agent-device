@@ -170,6 +170,26 @@ test.each<[ScrollDirection, string, Rect]>([
   },
 );
 
+test.each<[ScrollDirection, Rect]>([
+  ['up', { x: 120, y: 200, width: 3, height: 200 }],
+  ['down', { x: 120, y: 200, width: 3, height: 200 }],
+  ['left', { x: 100, y: 200, width: 200, height: 3 }],
+  ['right', { x: 100, y: 200, width: 200, height: 3 }],
+])(
+  'a %s swipe still clamps its scroll axis when the cross-axis inset is empty',
+  (direction, container) => {
+    const original = buildScrollGesturePlan({ direction, ...FRAME });
+    const plan = buildScrollGesturePlan({ direction, ...FRAME, container });
+    const vertical = direction === 'up' || direction === 'down';
+    const [start, end] = vertical ? [plan.y1, plan.y2] : [plan.x1, plan.x2];
+    const min = vertical ? container.y : container.x;
+    const max = min + (vertical ? container.height : container.width);
+    assert.ok(start > min && start < max && end > min && end < max, JSON.stringify(plan));
+    assert.equal(vertical ? plan.x1 : plan.y1, vertical ? original.x1 : original.y1);
+    assert.equal(plan.pixels, Math.abs(end - start));
+  },
+);
+
 test('a zero reference origin matches a plan that omits it', () => {
   const omitted = buildScrollGesturePlan({
     direction: 'down',

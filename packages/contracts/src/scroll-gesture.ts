@@ -278,10 +278,12 @@ function keepSwipeInContainer(
   const crossBand =
     insetContainerRange(crossStart, crossSize, padded.cross) ??
     insetContainerRange(crossStart, crossSize, padded.crossFrame);
-  if (!band || !crossBand) return lane;
+  if (!band) return lane;
 
+  // An extremely narrow cross-axis band may have no inset points. Preserve the padded
+  // cross coordinate in that case, but still constrain travel on the scrolling axis.
   const cross =
-    lane.cross >= crossBand.min && lane.cross <= crossBand.max
+    !crossBand || (lane.cross >= crossBand.min && lane.cross <= crossBand.max)
       ? lane.cross
       : Math.round((crossBand.min + crossBand.max) / 2);
   const length = lane.axisEnd - lane.axisStart;

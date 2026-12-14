@@ -136,7 +136,10 @@ test('HarmonyOS scroll keeps an inset list swipe inside the container and report
   readHarmonyGestureViewport.mockResolvedValue(PHONE);
   const unclamped = await scrollHarmony(hdc, DEVICE, 'down', { amount: 0.75 });
   const outside = dispatchedSwipe(0);
-  const result = await scrollHarmony(hdc, DEVICE, 'down', { amount: 0.75, containerRect: INSET_LIST });
+  const result = await scrollHarmony(hdc, DEVICE, 'down', {
+    amount: 0.75,
+    containerRect: INSET_LIST,
+  });
   const swipe = dispatchedSwipe(1);
 
   assert.equal(
