@@ -28,6 +28,7 @@ export type BrowserStackDeviceFeatureFields = Pick<
   | 'providerNetworkProfile'
   | 'providerCustomNetwork'
   | 'providerNoResignApp'
+  | 'providerNetworkLogs'
 >;
 
 type BrowserStackDeviceFeatureSpec = {
@@ -41,7 +42,7 @@ type BrowserStackDeviceFeatureSpec = {
    * `negated-boolean` is a flag whose presence means "turn the capability off" — BrowserStack
    * defaults `resignApp` to true, so the only useful instruction is the opt-out.
    */
-  type: 'string' | 'enum' | 'negated-boolean';
+  type: 'string' | 'enum' | 'negated-boolean' | 'boolean';
   enumValues?: readonly string[];
   /** Platform the capability applies to; absent means both. */
   platform?: CloudWebDriverPlatform;
@@ -99,6 +100,12 @@ const BROWSERSTACK_DEVICE_FEATURE_ROWS: readonly Omit<BrowserStackDeviceFeatureS
     type: 'negated-boolean',
     platform: 'ios',
   },
+  {
+    // Records a HAR with response content. BrowserStack omits content unless this option is set.
+    field: 'providerNetworkLogs',
+    capability: 'networkLogs',
+    type: 'boolean',
+  },
 ];
 
 export const BROWSERSTACK_DEVICE_FEATURE_SPECS: readonly BrowserStackDeviceFeatureSpec[] =
@@ -125,6 +132,9 @@ export function buildBrowserStackDeviceFeatureCapabilities(
     requireSupportedPlatform(spec, platform);
     capabilities[spec.capability] = spec.type === 'negated-boolean' ? false : value;
   }
+  if (fields.providerNetworkLogs) {
+    capabilities.networkLogsOptions = { captureContent: true };
+  }
   return capabilities;
 }
 
@@ -145,6 +155,10 @@ export function readBrowserStackDeviceFeatureFields(
       if (value === true) fields.providerNoResignApp = true;
       continue;
     }
+    if (spec.type === 'boolean') {
+      if (value === true) assignBooleanField(fields, spec);
+      continue;
+    }
     if (typeof value !== 'string' || value.length === 0) continue;
     assignStringField(fields, spec, value);
   }
@@ -160,8 +174,22 @@ function assignStringField(
     fields.providerDeviceOrientation = requireProviderDeviceOrientation(spec, value);
     return;
   }
+  // Boolean fields never carry a string value; skip them so the string assignment below stays typed.
   if (spec.field === 'providerNoResignApp') return;
+  if (spec.field === 'providerNetworkLogs') return;
   fields[spec.field] = value;
+}
+
+/**
+ * Sets a boolean device-feature field from a `type: 'boolean'` spec.
+ *
+ * Table-driven: a new boolean spec row needs a case here, not a branch in the reader loop.
+ */
+function assignBooleanField(
+  fields: BrowserStackDeviceFeatureFields,
+  spec: BrowserStackDeviceFeatureSpec,
+): void {
+  if (spec.field === 'providerNetworkLogs') fields.providerNetworkLogs = true;
 }
 
 function requireSupportedPlatform(

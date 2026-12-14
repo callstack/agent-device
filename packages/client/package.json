@@ -14,6 +14,7 @@
     "@agent-device/host-kit": "workspace:*",
     "@agent-device/kernel": "workspace:*",
     "@agent-device/platform-apple": "workspace:*",
+    "@agent-device/plugins": "workspace:*",
     "@agent-device/react-native": "workspace:*"
   },
   "exports": {

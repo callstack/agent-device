@@ -624,6 +624,11 @@ function assertConnection(connection: unknown): void {
   ) {
     throw invalidPlugin('Plugin connection must provide capabilities, resolve and verify');
   }
+  if (
+    connection.exportNetworkLogs !== undefined &&
+    typeof connection.exportNetworkLogs !== 'function'
+  )
+    throw invalidPlugin('Plugin connection exportNetworkLogs must be a function');
   assertLocalConnectionCapabilities(connection.capabilities as ConnectionProviderCapabilities);
 }
 

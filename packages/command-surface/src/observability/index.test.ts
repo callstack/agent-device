@@ -106,6 +106,19 @@ describe('observability command interface', () => {
     });
   });
 
+  test('reads network export target and output path', () => {
+    expect(
+      networkCliReader(['export'], {
+        out: '/tmp/session.har',
+        providerSessionId: 'wd-1',
+      } as CliFlags),
+    ).toMatchObject({
+      action: 'export',
+      out: '/tmp/session.har',
+      providerSessionId: 'wd-1',
+    });
+  });
+
   test('writes network include as daemon flag', () => {
     expect(networkDaemonWriter({ action: 'dump', limit: 25, include: 'body' })).toMatchObject({
       command: 'network',

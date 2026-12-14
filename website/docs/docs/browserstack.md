@@ -74,6 +74,22 @@ agent-device sends these values to BrowserStack as `bstack:options` capabilities
 - `--provider-network-profile` and `--provider-custom-network` are mutually exclusive.
 - `--provider-no-resign-app` applies to iOS only. BrowserStack re-signs uploaded iOS apps with its provisioning profile, which strips entitlements. Pass this flag when you test features that need entitlements, such as push notifications.
 
+## Export network traffic
+
+Install the updated BrowserStack plugin. Pass `--provider-network-logs` to
+`agent-device connect browserstack` to capture a HAR with response bodies.
+Save the provider session ID before closing the app. BrowserStack may take
+a few seconds to finish the file after the session ends.
+
+```bash
+agent-device network export --provider browserstack --provider-session <id> --out session.har
+```
+
+An active lease supplies the provider and session ID when omitted. For an explicit
+session ID, you can omit the provider if only one installed plugin supports export.
+The plugin reads its configured credentials on the caller. The file can contain
+tokens, headers and response bodies. Keep it private.
+
 ## Run a session from the CLI
 
 ```bash

@@ -661,6 +661,15 @@ function withConnectionHost(
 ): RegisteredConnection {
   return {
     capabilities: connection.capabilities,
+    ...(connection.exportNetworkLogs
+      ? {
+          exportNetworkLogs: async ({ env, cwd, providerSessionId }) =>
+            connection.exportNetworkLogs!({
+              providerSessionId,
+              host: await createPluginHost({ env, cwd }, hostOptions),
+            }),
+        }
+      : {}),
     resolve: async (context) =>
       await connection.resolve({
         ...context,

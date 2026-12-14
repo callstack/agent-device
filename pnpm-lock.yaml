@@ -365,6 +365,9 @@ importers:
       '@agent-device/platform-apple':
         specifier: workspace:*
         version: link:../platform-apple
+      '@agent-device/plugins':
+        specifier: workspace:*
+        version: link:../plugins
       '@agent-device/react-native':
         specifier: workspace:*
         version: link:../react-native

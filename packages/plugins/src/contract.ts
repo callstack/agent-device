@@ -89,6 +89,11 @@ export type PluginConnectionResolution = {
 export type PluginConnection = Readonly<{
   /** Local provider capabilities; `requiresRemoteDaemon` must be false. */
   capabilities: ConnectionProviderCapabilities;
+  /** Fetch a session HAR on the caller without starting a provider runtime. */
+  exportNetworkLogs?(context: {
+    host: ProviderPluginHost;
+    providerSessionId: string;
+  }): Promise<{ har: unknown; entryCount: number; url: string }>;
   resolve(
     context: PluginConnectionContext,
   ): Promise<PluginConnectionResolution> | PluginConnectionResolution;
