@@ -87,7 +87,7 @@ export function createRequestDeviceAccess(params: {
       scope: platformRequestScope,
       dispatchLedger: params.dispatchLedger,
       admitDeviceClaim: claimAdmission.admit,
-      admitDevice: remoteInput.withRemoteWebAdmission(
+      admitDevice: remoteInput.withRemoteDeviceAdmission(
         params.req,
         params.admitDevicePin ||
           daemonPolicy ||

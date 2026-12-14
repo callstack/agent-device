@@ -111,6 +111,7 @@ test('rejects cross-session paths before reconnecting or opening a provider read
   await expect(
     binding.operations.appLogStart?.({
       sessionId: 'one',
+      lifetimeId: 'lifetime-1',
       appBundleId: 'com.example.app',
       outputPath: '/sessions/two/app.log',
       fence: { token: 'fence', generation: 1 },
@@ -263,6 +264,7 @@ test('serves provider-owned network from the canonical session app log without l
   await expect(
     binding.operations.networkDump?.({
       sessionId: 'session',
+      lifetimeId: 'lifetime-1',
       maxEntries: 25,
       include: 'summary',
       maxPayloadChars: 2048,
@@ -530,6 +532,7 @@ test('an iOS limrun dump bounded to one entry reports unnamed traffic without it
 
   const result = await binding.operations.networkDump?.({
     sessionId: 'session',
+    lifetimeId: 'lifetime-1',
     maxEntries: 1,
     include: 'summary',
     maxPayloadChars: 2048,
@@ -601,6 +604,7 @@ test.each([
     });
     const started = await binding.operations.appLogStart?.({
       sessionId: 'session',
+      lifetimeId: 'lifetime-1',
       appBundleId: 'com.example.app',
       outputPath: '/sessions/session/app.log',
       fence: { token: 'fence', generation: 1 },
@@ -613,6 +617,7 @@ test.each([
       ownership: 'attached',
       appBundleId: 'com.example.app',
       outputPath: '/sessions/session/app.log',
+      lifetimeId: 'lifetime-1',
     });
     await expect(started?.pendingHandle.transfer().finish()).resolves.toMatchObject({
       status: 'completed',
@@ -631,6 +636,7 @@ test('refuses to start Limrun app logs without an active instance', async () => 
   await expect(
     binding.operations.appLogStart?.({
       sessionId: 'session',
+      lifetimeId: 'lifetime-1',
       appBundleId: 'com.example.app',
       outputPath: '/sessions/session/app.log',
       fence: { token: 'fence', generation: 1 },
@@ -671,6 +677,7 @@ test('network dump: a live capture with no requests yet says so and does not rea
   expect(
     await binding.operations.networkDump?.({
       sessionId: 'session',
+      lifetimeId: 'lifetime-1',
       maxEntries: 25,
       include: 'headers',
       maxPayloadChars: 2048,
@@ -694,6 +701,7 @@ test.each([
 
   const result = await binding.operations.networkDump?.({
     sessionId: 'session',
+    lifetimeId: 'lifetime-1',
     maxEntries: 25,
     include: 'headers',
     maxPayloadChars: 2048,

@@ -232,3 +232,23 @@ test('commands that do not support --remote-config reject it before reading the 
     );
   }
 });
+
+// A `hideTouches` default serves standalone `record`. Limrun and web recorders refuse it, so `test
+// --record-video` takes it only when the command line types --hide-touches, while `record` keeps it.
+test('test takes --hide-touches only from the command line', () => {
+  const env = isolatedEnv({ AGENT_DEVICE_HIDE_TOUCHES: 'true' });
+  const defaulted = resolveCliOptions(['test', './flow.ad', '--record-video'], {
+    cwd: process.cwd(),
+    env,
+  });
+  assert.equal(defaulted.flags.hideTouches, undefined);
+
+  const typed = resolveCliOptions(['test', './flow.ad', '--record-video', '--hide-touches'], {
+    cwd: process.cwd(),
+    env,
+  });
+  assert.equal(typed.flags.hideTouches, true);
+
+  const record = resolveCliOptions(['record', 'start', './out.mp4'], { cwd: process.cwd(), env });
+  assert.equal(record.flags.hideTouches, true);
+});

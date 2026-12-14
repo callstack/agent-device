@@ -1,3 +1,4 @@
+import { assertHostRequest, assertHostDevice } from '../../core/daemon-policy.ts';
 import { providerRuntimeAdmissionError } from '../provider-runtime-admission.ts';
 import { recordProviderSession, releaseLease } from '../../resources/lease-release.ts';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
@@ -104,6 +105,7 @@ export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<Daemo
     cloudArtifactProvider,
     endSessionsForLease,
   } = args;
+  assertHostRequest(req);
   const leaseScope = resolveLeaseScope(req);
   switch (req.command) {
     case PUBLIC_COMMANDS.artifacts: {
@@ -324,6 +326,7 @@ async function pickProxyLeaseDeviceKey(
     },
     { env },
   );
+  assertHostDevice(req, device);
   if (pin && pinPolicy) pinPolicy.assertDeviceHonorsPin(pin, device, flags);
   return leaseDeviceKey({
     platform: publicPlatformString(device),

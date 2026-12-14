@@ -13,6 +13,21 @@ ADR 0016 judges caller-named script destinations on POSIX against the writing pr
 Both script publishers commit in the judged directory.
 Remote script delivery caps in-memory bytes and error answers.
 
+## Android app simulator
+
+An APK on `apksim` executes on the daemon host.
+Use a local daemon with trusted APKs only.
+
+| Case | Rule |
+| --- | --- |
+| A request selects an Android app simulator or uses its session | Require the local Unix socket and no lease scope before discovery, locking and binding. Apply this rule to each batch step and to `close`. |
+| A local request names an APK | Resolve the path once from the request working directory. Stage one private copy. Read its manifest and install that copy. Remove the copy when the binding closes. |
+| A command uses `control.sock` | Validate the instance name. Send one line. Check the response status and byte count. |
+| A foreign instance is running | Refuse launch, installation, input and close. |
+| Startup fails before registration | Stop only the spawned process group. |
+| A stopped daemon owns an instance | Check the absolute home path from the root. Reject links and replaceable ancestors before storage access. Verify that the home, APKSim storage and owner directories belong to the process user and reject links and group or world write access. Send `quit` only through the hard link to the registered socket in the directory for that daemon PID and start time. |
+| An APK supplies native libraries | Validate all ZIP entries before selection. Stage only direct `lib/<host ABI>/*.so` files. Check the install directory and its parents. Reject links and other writable owners. Preserve existing libraries. Rename the staged directory into the empty ABI directory. On failure, remove only owned staging. Keep the installation and skip launch. |
+
 ## Proposed in #4669
 
 #4669 proposes private writes for credentials, client state, and daemon state (#4649): create each under a verified state root, and never write through a link at the final name.

@@ -342,6 +342,7 @@ function expectLifecycleFacts(
 function input() {
   return {
     sessionId: 'one',
+    lifetimeId: 'lifetime-1',
     maxEntries: 25,
     include: 'summary' as const,
     maxPayloadChars: 2048,

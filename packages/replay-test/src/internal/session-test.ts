@@ -129,8 +129,11 @@ export async function runReplayTestSuite(
     );
     return { status: 'completed', data };
   } catch (error) {
-    const appErr = asAppError(error);
-    return { status: 'failed', error: { code: appErr.code, message: appErr.message } };
+    const { code, message, details } = asAppError(error);
+    return {
+      status: 'failed',
+      error: { code, message, ...(details?.reason ? { reason: details.reason } : {}) },
+    };
   }
 }
 

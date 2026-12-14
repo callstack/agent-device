@@ -104,6 +104,7 @@ const EXPECTED_STATE_DIR_ENTRIES: readonly RegExp[] = [
   /^sessions\/[^/]+\/events\.ndjson$/,
   /^sessions\/[^/]+\/(?:request-records|requests(?:-unleased)?)\/[^/]+\.ndjson$/,
   /^sessions\/[^/]+\/(?:app|runner)\.log$/,
+  /^sessions\/lifetimes\/[0-9a-f-]{36}\/app\.log(?:\.\d+)?$/,
   /^sessions\/[^/]+\/repair-tombstone\.json$/,
   /^sessions\/[^/]+\/artifacts\/.+$/,
   /^device-claims\/.+$/,

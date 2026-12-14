@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { DiagnosticsRecordRef } from '@agent-device/kernel/errors';
 import { AppError } from '@agent-device/kernel/errors';
-import { isSafeSessionSegment, safeSessionName } from '@agent-device/host-kit/session-paths';
+import {
+  isCanonicalSessionSegment,
+  isSafeSessionSegment,
+  safeSessionName,
+} from '@agent-device/host-kit/session-paths';
+import type { AppLogSessionArtifacts } from '@agent-device/contracts/app-log-runtime';
 
 /** Path to session-scoped platform subprocess output, such as Apple runner xcodebuild logs. */
 export function resolveSessionRunnerLogPath(sessionDir: string): string {
@@ -75,12 +80,59 @@ export function resolveSessionDir(sessionsDir: string, sessionName: string): str
   return path.join(sessionsDir, safeSessionName(sessionName));
 }
 
-export function resolveSessionAppLogPath(sessionsDir: string, address: string): string {
+function resolveSessionAppLogPath(sessionsDir: string, address: string): string {
   return path.join(resolveSessionDir(sessionsDir, address), 'app.log');
 }
 
-export function resolveSessionAppLogPidPath(sessionsDir: string, address: string): string {
+function resolveSessionAppLogPidPath(sessionsDir: string, address: string): string {
   return path.join(resolveSessionDir(sessionsDir, address), 'app-log.pid');
+}
+
+/**
+ * Per-session-lifetime directory under `sessionsDir` for app-log artifacts. Uses a 2-level path
+ * (`lifetimes/<lifetimeId>`) that no sanitized session name can produce, so reopened sessions and
+ * colliding sanitized addresses never share retained app logs.
+ */
+export function resolveLifetimeAppLogDir(sessionsDir: string, lifetimeId: string): string {
+  if (!isCanonicalSessionSegment(lifetimeId)) {
+    throw new AppError('INVALID_ARGS', 'An app-log lifetime id must name one directory.');
+  }
+  return path.join(resolveLifetimeAppLogRoot(sessionsDir), lifetimeId);
+}
+
+/** The directory that holds every lifetime's app-log directory. */
+export function resolveLifetimeAppLogRoot(sessionsDir: string): string {
+  return path.join(sessionsDir, 'lifetimes');
+}
+
+export function resolveLifetimeAppLogPath(sessionsDir: string, lifetimeId: string): string {
+  return path.join(resolveLifetimeAppLogDir(sessionsDir, lifetimeId), 'app.log');
+}
+
+export function resolveLifetimeAppLogPidPath(sessionsDir: string, lifetimeId: string): string {
+  return path.join(resolveLifetimeAppLogDir(sessionsDir, lifetimeId), 'app-log.pid');
+}
+
+/**
+ * The one derivation of a session's app-log artifacts, shared by the live store, daemon startup
+ * recovery and owner-scoped claim recovery. It reads only data a durable app-log record holds, so
+ * recovery after a crash derives the same paths the live session wrote. `lifetimeId` is undefined
+ * only for a record written before app logs were scoped to a session lifetime.
+ */
+export function resolveAppLogSessionArtifacts(
+  sessionsDir: string,
+  sessionId: string,
+  lifetimeId: string | undefined,
+): AppLogSessionArtifacts {
+  return lifetimeId === undefined
+    ? {
+        outputPath: resolveSessionAppLogPath(sessionsDir, sessionId),
+        pidPath: resolveSessionAppLogPidPath(sessionsDir, sessionId),
+      }
+    : {
+        outputPath: resolveLifetimeAppLogPath(sessionsDir, lifetimeId),
+        pidPath: resolveLifetimeAppLogPidPath(sessionsDir, lifetimeId),
+      };
 }
 
 type ManagedSessionArtifactPath = Readonly<{

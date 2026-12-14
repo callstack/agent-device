@@ -179,9 +179,10 @@ test('the server derives the policy gate and session callbacks and hands them to
       composed.resolveSessionDir('web-assembly'),
       store.resolveSessionDir('web-assembly'),
     );
-    assert.deepEqual(composed.resolveSessionArtifacts('web-assembly'), {
-      outputPath: store.resolveAppLogPath('web-assembly'),
-      pidPath: store.resolveAppLogPidPath('web-assembly'),
+    const ref = store.lookup('web-assembly')!;
+    assert.deepEqual(composed.resolveSessionArtifacts('web-assembly', ref.lifetime.journalId), {
+      outputPath: store.resolveAppLogPath(ref),
+      pidPath: store.resolveAppLogPidPath(ref),
     });
     await runtime?.close();
     runtime = null;

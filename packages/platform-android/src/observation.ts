@@ -1,3 +1,8 @@
+import { getRequestSignal } from '@agent-device/host-kit/request';
+import { getDiagnosticsMeta } from '@agent-device/host-kit/diagnostics';
+import { ownedApksimControl } from './apksim/owner.ts';
+import { apksimInstance, instanceRoot } from './apksim/control.ts';
+import { parseViews, readApksimState, readDisplay } from './apksim/views.ts';
 import type {
   AndroidBlockingDialogFocus,
   AndroidBlockingDialogObservation,
@@ -5,7 +10,7 @@ import type {
   AndroidObservationHost,
 } from '@agent-device/contracts/android-observation';
 import type { AppStateRuntimeResult } from '@agent-device/contracts/app-state-runtime';
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import { isAndroidAppSimulator, type DeviceInfo } from '@agent-device/kernel/device';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { Deadline } from '@agent-device/host-kit/retry';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
@@ -46,13 +51,31 @@ type Question = 'foreground' | 'blockingDialog';
 type DumpReader = (words: readonly string[]) => Promise<string>;
 const everAnswered = new Map<string, Map<string, boolean>>();
 
+function simulatorControl(device: DeviceInfo) {
+  const instance = isAndroidAppSimulator(device) && apksimInstance(device.id);
+  if (!instance) return undefined;
+  const control = ownedApksimControl(instanceRoot(instance));
+  const request = getRequestSignal(getDiagnosticsMeta().requestId);
+  return (command: string) => {
+    const timeout = AbortSignal.timeout(DUMP_OBSERVATION_BUDGET_MS);
+    return control(command, request ? AbortSignal.any([request, timeout]) : timeout);
+  };
+}
+
 export function createAndroidObservationAdapter(
   host: AndroidObservationHost,
 ): AndroidObservationAdapter {
   return Object.freeze({
-    readAppState: async (device) => await readAppState(host, device),
-    readBlockingDialog: async (device) => await observeBlockingDialog(host, device),
+    async readAppState(device) {
+      const control = simulatorControl(device);
+      if (!control) return await readAppState(host, device);
+      return await readApksimState(control);
+    },
+    readBlockingDialog: async (device) =>
+      simulatorControl(device) ? { status: 'unknown' } : await observeBlockingDialog(host, device),
     async readAppFocus(device, appBundleId, options = {}) {
+      const control = simulatorControl(device);
+      if (control) return (await readApksimState(control)).package === appBundleId;
       const { runAndroidAutomationHelper } = await import('./automation-helper.ts');
       const focus = await runAndroidAutomationHelper(device, { action: 'focus' });
       if (focus?.focusedPackage === appBundleId && focus.windowType === '1') return true;
@@ -63,8 +86,18 @@ export function createAndroidObservationAdapter(
       }
       return (await readAppState(host, device, read)).package === appBundleId;
     },
-    readSnapshotNodes: async (device, options) => await host.readSnapshotNodes(device, options),
+    async readSnapshotNodes(device, options) {
+      const control = simulatorControl(device);
+      return control
+        ? parseViews(await control('dump-views')).snapshot.nodes
+        : await host.readSnapshotNodes(device, options);
+    },
     async tap(device, x, y) {
+      const control = simulatorControl(device);
+      if (control) {
+        await control('input tap ' + Math.round(x) + ' ' + Math.round(y));
+        return { exitCode: 0, stdout: '', stderr: '' };
+      }
       return await host.runAdb(
         device,
         deviceShellArgv('adb', 'shell', [
@@ -76,8 +109,14 @@ export function createAndroidObservationAdapter(
         { allowFailure: true },
       );
     },
-    openApp: async (device, appBundleId) => await host.openApp(device, appBundleId),
+    async openApp(device, appBundleId) {
+      if (simulatorControl(device))
+        throw new AppError('UNSUPPORTED_OPERATION', 'apksim has no system dialog recovery.');
+      await host.openApp(device, appBundleId);
+    },
     async readScreenSize(device) {
+      const control = simulatorControl(device);
+      if (control) return (await readDisplay(control)).viewport;
       const result = await host.runAdb(device, deviceShellArgv('adb', 'shell', ['wm', 'size']));
       const match = result.stdout.match(/Physical size:\s*(\d+)x(\d+)/);
       if (!match) throw new AppError('COMMAND_FAILED', 'Unable to read screen size');

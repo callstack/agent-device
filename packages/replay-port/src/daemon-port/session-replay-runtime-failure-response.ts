@@ -1,6 +1,7 @@
 import type { SessionAction } from '@agent-device/contracts/session';
 import { ANDROID_TEXT_CHANNEL_REASONS } from '@agent-device/contracts/input-validation';
-import { BOUNDED_COMPOSITE_REASONS } from '@agent-device/kernel/errors';
+import { DEVICE_INVENTORY_REFUSAL_REASONS } from '@agent-device/contracts/device';
+import { BOUNDED_COMPOSITE_REASONS, readDispatchDisclosure } from '@agent-device/kernel/errors';
 import {
   scrubReplayVarValues,
   type ReplayVarScrubEntry,
@@ -166,6 +167,10 @@ function pickSafeCauseDetails(
 ): Record<string, unknown> {
   if (!details) return {};
   const safe: Record<string, unknown> = {};
+  if (details.reason === DEVICE_INVENTORY_REFUSAL_REASONS.apksimAdbEndpoint.reason) {
+    const dispatched = readDispatchDisclosure(details);
+    if (dispatched) safe.dispatched = dispatched;
+  }
   for (const key of SAFE_CAUSE_DETAIL_KEYS) {
     if (details[key] !== undefined) safe[key] = details[key];
   }

@@ -125,7 +125,10 @@ export function createPlatformRuntimeGateway(
     platforms: PlatformModuleSelection;
     providerRuntimes?: readonly ProviderDeviceRuntime[];
     providerModules?: readonly PlatformRuntimeProviderRegistration[];
-    resolveSessionArtifacts(sessionId: string): AppLogSessionArtifacts;
+    resolveSessionArtifacts(
+      sessionId: string,
+      lifetimeId: string | undefined,
+    ): AppLogSessionArtifacts;
     stateDir: string;
     sessionsDir: string;
     ownedProcesses?: OwnedProcessRecordWriter;

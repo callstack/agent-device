@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
-import { AppError } from '@agent-device/kernel/errors';
+import * as hostFiles from '@agent-device/host-kit/host-file';
+import { test, vi } from 'vitest';
+import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
 import type {
   DeviceInventoryHostFor,
   HostCommandRequest,
   PlatformRequestScope,
 } from '@agent-device/contracts/platform-runtime-host';
+import { mkdtempForTest } from './__tests__/test-utils/tmp-dir.ts';
 import { createAndroidInventory } from './inventory.ts';
 
 const scope: PlatformRequestScope = {
@@ -29,6 +31,147 @@ const RUNNING_EMULATOR_PROBES: ReadonlyArray<readonly [string, string]> = [
 ];
 
 const isShellProbe = (call: HostCommandRequest) => call.args.includes('shell');
+
+test.each(['apksim:5555', 'emulator-5586'])(
+  'keeps ADB serial %s for a regular droidsim model',
+  async (serial) => {
+    const inventory = createAndroidInventory(
+      createHost(async ({ args }) => {
+        if (args[0] === 'devices') return result(serial + ' device model:droidsim\n');
+        if (args.includes('getprop')) return result('0');
+        if (args.includes(PROPS_PROBE))
+          return result(props(['1', 'Custom', '', 'droidsim', '17', 'phone']));
+        return result('');
+      }),
+    );
+    const rows = await inventory.discover({ serial, androidAvdSelection: 'running-only' }, scope);
+    assert.equal(rows[0]?.id, serial);
+    assert.notEqual(rows[0]?.kind, 'simulator');
+  },
+);
+
+test.each(['timeout', 'failure'])(
+  'keeps ordinary AVDs after an inconclusive droidsim probe on %s',
+  async (failure) => {
+    const inventory = createAndroidInventory(
+      createHost(async ({ args }) => {
+        if (args[0] === 'devices')
+          return result('emulator-5586 device model:droidsim\nphone device model:Pixel\n');
+        if (args.includes('getprop')) {
+          if (failure === 'timeout') throw new AppError('COMMAND_FAILED', 'timeout');
+          return result('1', 'offline', 1);
+        }
+        if (args.includes(PROPS_PROBE))
+          return result(props(['1', 'Custom', '', 'droidsim', '17', 'phone']));
+        return result('');
+      }),
+    );
+    assert.deepEqual(
+      (await inventory.discover({ androidAvdSelection: 'running-only' }, scope)).map((d) => d.id),
+      ['emulator-5586', 'phone'],
+    );
+    const [selected] = await inventory.discover(
+      { serial: 'emulator-5586', androidAvdSelection: 'running-only' },
+      scope,
+    );
+    assert.equal(selected?.name, 'Custom');
+    assert.equal(selected?.target, 'mobile');
+    assert.equal(selected?.booted, true);
+  },
+);
+
+test('cancellation during the APKSim identity probe skips ordinary probes', async () => {
+  const controller = new AbortController();
+  const inventory = createAndroidInventory(
+    createHost(async ({ args }) => {
+      if (args[0] === 'devices') return result('emulator-5586 device model:droidsim\n');
+      assert.ok(args.includes('ro.droidsim'));
+      controller.abort();
+      throw controller.signal.reason;
+    }),
+  );
+  await assert.rejects(inventory.discover({}, { ...scope, signal: controller.signal }), {
+    name: 'AbortError',
+  });
+});
+
+test('forwards a typed cancellation from the identity probe', async () => {
+  const canceled = createRequestCanceledError();
+  const inventory = createAndroidInventory(
+    createHost(async ({ args }) => {
+      if (args[0] === 'devices') return result('emulator-5586 device model:droidsim\n');
+      throw canceled;
+    }),
+  );
+  await assert.rejects(inventory.discover({}, scope), (error) => error === canceled);
+});
+
+test('the APKSim ADB endpoint cannot claim a second identity', async () => {
+  const inventory = createAndroidInventory(
+    createHost(async ({ args }) => {
+      if (args.includes('getprop')) return result('1');
+      assert.deepEqual(args, ['devices', '-l']);
+      return result(
+        'emulator-5584 device product:droidsim_x86_64 model:droidsim device:droidsim\n',
+      );
+    }),
+  );
+  await assert.rejects(inventory.discover({ serial: 'emulator-5584' }, scope), {
+    code: 'UNSUPPORTED_OPERATION',
+    details: {
+      reason: 'android_apksim_adb_endpoint',
+      field: 'serial',
+      retriable: false,
+      dispatched: 'no',
+    },
+  });
+  assert.deepEqual(await inventory.discover({ androidAvdSelection: 'running-only' }, scope), []);
+});
+
+test.skipIf(process.platform === 'win32')(
+  'apksim discovery requires an explicit allowed instance and no adb tools',
+  async ({ onTestFinished }) => {
+    const home = hostFiles.realHostPathSync(await mkdtempForTest('ad-'));
+    const mock = vi.spyOn(hostFiles, 'hostHomeDirectory').mockReturnValue(home);
+    onTestFinished(async () => {
+      mock.mockRestore();
+      await hostFiles.removeHostPath(home);
+    });
+    const base = createHost(async () => {
+      throw new Error('unexpected adb probe');
+    });
+    const inventory = createAndroidInventory({
+      ...base,
+      commands: {
+        ...base.commands,
+        which: async (name) => (name === 'android' ? '/bin/android' : undefined),
+      },
+    });
+    const serial = 'apksim:sample';
+    assert.deepEqual(await inventory.discover({ serial }, scope), [
+      {
+        id: serial,
+        kind: 'simulator',
+        name: 'sample',
+        platform: 'android',
+        target: 'mobile',
+        booted: true,
+      },
+    ]);
+    assert.deepEqual(
+      await inventory.discover({ serial, androidSerialAllowlist: ['elsewhere'] }, scope),
+      [],
+    );
+    await assert.rejects(inventory.discover({ serial: 'apksim:../invalid' }, scope), {
+      code: 'INVALID_ARGS',
+    });
+    await assert.rejects(createAndroidInventory(base).discover({ serial }, scope), {
+      code: 'TOOL_MISSING',
+    });
+    await hostFiles.chmodHostFile(home, 0o770);
+    await assert.rejects(inventory.discover({ serial }, scope), { code: 'COMMAND_FAILED' });
+  },
+);
 
 test.each([
   ['include-stopped', true],

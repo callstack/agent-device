@@ -1,3 +1,4 @@
+import { readSocketIdentity } from '@agent-device/host-kit/file';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { RequestProgressSink } from '@agent-device/contracts/progress';
@@ -6,6 +7,7 @@ import { AppError, createRequestCanceledError } from '@agent-device/kernel/error
 import { loadNodeHttpRequester, readNodeHttpResponseBody } from '@agent-device/host-kit/transport';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import {
+  daemonLocalSocketPath,
   readDaemonCapabilities,
   type DaemonPaths,
   type DaemonTransportPreference,
@@ -541,7 +543,7 @@ async function sendRequestWithTransport(
 ): Promise<DaemonResponse> {
   return transport === 'http'
     ? await sendHttpRequest(info, req, statePaths, timeoutMs, options)
-    : await sendSocketRequest(info, req, timeoutMs, options);
+    : await sendSocketRequest(info, req, timeoutMs, options, statePaths.baseDir);
 }
 
 function chooseTransport(
@@ -620,11 +622,25 @@ async function handoff(dispatch: DaemonDispatch | undefined, send: () => void): 
   await dispatchDaemonRequest(dispatch, send);
 }
 
+function assertRegisteredSocket(file: string, identity?: string) {
+  const stat = readSocketIdentity(file);
+  if (
+    !identity ||
+    !stat ||
+    stat.uid !== process.getuid?.() ||
+    (stat.mode & 0o777) !== 0o600 ||
+    stat.identity !== identity
+  ) {
+    throw daemonEndpointUnavailableError('socket');
+  }
+}
+
 async function sendSocketRequest(
   info: DaemonInfo,
   req: DaemonWireRequest,
   timeoutMs: number | undefined,
   options: SendRequestOptions,
+  stateDir: string,
 ): Promise<DaemonResponse> {
   const port = info.port;
   if (!port) throw daemonEndpointUnavailableError('socket');
@@ -633,13 +649,15 @@ async function sendSocketRequest(
   const request = JSON.stringify(req);
   refuseOversizedDaemonRequest(request, req.meta?.requestId);
   const requestLine = `${request}\n`;
+  const file = info.localSocket ? daemonLocalSocketPath(stateDir, info.pid, port) : undefined;
   return new Promise((resolve, reject) => {
     let requestWritten = false;
     let settled = false;
-    const socket = net.createConnection({ host: '127.0.0.1', port }, () => {
+    const socket = net.createConnection(file ? { path: file } : { host: '127.0.0.1', port }, () => {
       void handoff(options.dispatch, () => {
         if (settled) return;
         refuseAbortedRequest(callerSignal, req.meta?.requestId);
+        if (file) assertRegisteredSocket(file, info.localSocketIdentity);
         requestWritten = true;
         socket.write(requestLine);
       }).catch(fail);

@@ -74,7 +74,7 @@ export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     type: 'boolean',
     usageLabel: '--hide-touches',
     usageDescription:
-      'Record: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only',
+      'Record, test --record-video: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only',
     projectConfig: true,
     recorded: true,
   },

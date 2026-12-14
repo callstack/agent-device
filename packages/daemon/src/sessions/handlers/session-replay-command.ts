@@ -153,7 +153,8 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
     const attempt = attempts.get(name);
     return attempt?.running ? undefined : (pinned(name) ?? attempt?.ref);
   };
-  const recordingOutputs = new Map<string, ReplaySuiteRecordingArtifact>();
+  const recordingOutputs =
+    req.internal?.suiteRecordingOutputs ?? new Map<string, ReplaySuiteRecordingArtifact>();
   const video = createReplayTestVideoOwner({
     suiteRequest: req,
     sessionStore,

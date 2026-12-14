@@ -19,6 +19,7 @@ import {
   parseReplaySeriesFlags,
   parseReplayRuntimeFlags,
   stripRecordedRefGeneration,
+  stripWaitRefGeneration,
 } from './script-utils.ts';
 import {
   parseMultiTargetAnnotationCommentLine,
@@ -473,11 +474,13 @@ function parseReplayScriptLine(line: string): SessionAction | null {
     const parsed = parseReplayCommandFlags(command, args);
 
     Object.assign(action.flags, parsed.flags);
-    action.positionals = parsed.positionals.map((token) => stripRecordedRefGeneration(token));
+    action.positionals = parsed.positionals.map(
+      command === 'wait' ? stripWaitRefGeneration : stripRecordedRefGeneration,
+    );
     return action;
   }
 
-  // wait @ref, longpress @ref, and hover @ref flow through the generic branch:
+  // longpress @ref and hover @ref flow through the generic branch:
   // strip recorded generation pins like the branches above.
   action.positionals =
     command === 'longpress' || command === 'hover'

@@ -28,12 +28,13 @@ export async function stopLocalDaemon(input: {
   const record = readDaemonStopIdentity(paths.infoPath);
   const result = await stopRecordedDaemon(record, { paths, host }, { clean, expected });
   const cleanupOwner = readStopCleanupOwner(record);
-  const shouldClean = clean && cleanupOwner !== null && result.stopped;
+  const shouldClean =
+    clean && cleanupOwner !== null && (result.stopped || result.cleanupConfidence === 'known');
   if (shouldClean) {
-    await createDaemonOwnerCleanup(host).cleanup({
+    await createDaemonOwnerCleanup(host, result.warnings, result.stopped).cleanup({
       pid: cleanupOwner.pid,
       startTime: cleanupOwner.processStartTime,
     });
   }
-  return { ...result, clean: shouldClean };
+  return { ...result, clean: shouldClean && result.stopped };
 }

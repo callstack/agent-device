@@ -1,8 +1,10 @@
 import type { AndroidEmulatorLaunchIdentity } from '@agent-device/contracts/device-readiness-runtime';
 import {
+  resolveLifetimeAppLogDir,
+  resolveLifetimeAppLogPath,
+  resolveLifetimeAppLogPidPath,
+  resolveLifetimeAppLogRoot,
   resolveSessionDir,
-  resolveSessionAppLogPath,
-  resolveSessionAppLogPidPath,
 } from '@agent-device/daemon-contracts/session-artifact-paths';
 import { DAEMON_LIFECYCLE_REASONS } from '@agent-device/daemon-contracts/daemon-resolution';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
@@ -227,6 +229,8 @@ export class SessionStore {
       });
     }
     this.runtimeHints.delete(ref.address);
+    removeEmptySessionDirectory(resolveLifetimeAppLogDir(this.sessionsDir, ref.lifetime.journalId));
+    removeEmptySessionDirectory(resolveLifetimeAppLogRoot(this.sessionsDir));
     if (isSafeSessionSegment(ref.address)) {
       removeEmptySessionDirectory(this.resolveSessionDir(ref.address));
       removeEmptySessionDirectory(this.sessionsDir);
@@ -655,13 +659,13 @@ export class SessionStore {
     return sessionDir;
   }
 
-  /** Path to session-scoped app log file. Agent can grep this for token-efficient debugging. */
-  resolveAppLogPath(sessionName: string): string {
-    return resolveSessionAppLogPath(this.sessionsDir, sessionName);
+  /** Path to session-lifetime-scoped app log file, isolated from reused or colliding names. */
+  resolveAppLogPath(ref: SessionRef): string {
+    return resolveLifetimeAppLogPath(this.sessionsDir, ref.lifetime.journalId);
   }
 
-  resolveAppLogPidPath(sessionName: string): string {
-    return resolveSessionAppLogPidPath(this.sessionsDir, sessionName);
+  resolveAppLogPidPath(ref: SessionRef): string {
+    return resolveLifetimeAppLogPidPath(this.sessionsDir, ref.lifetime.journalId);
   }
 
   resolveEventLogPath(ref: SessionRef): string {
