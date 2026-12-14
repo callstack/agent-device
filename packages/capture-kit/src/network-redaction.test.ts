@@ -92,8 +92,8 @@ test.each([
   ],
   [
     'a JSON key spelled with a unicode escape',
-    String.raw`{"pass\u0077ord":"S3CRET","x":`,
-    String.raw`{"pass\u0077ord":[REDACTED]`,
+    String.raw`{"p\u0061ssword":"S3CRET","x":`,
+    String.raw`{"p\u0061ssword":[REDACTED]`,
   ],
   ['a quote in a key', String.raw`{"x\"token":"S3CRET","x":`, String.raw`{"x\"token":[REDACTED]`],
 ])('redacts %s', (_name, text, expected) => {
@@ -182,15 +182,6 @@ test.each([
   ).toBe(expected);
 });
 
-test('a header whose name is a secret word the kernel also names is redacted', () => {
-  expect(
-    projectNetworkProviderEntry(
-      { requestHeaders: { 'X-Access-Key': 'a1', 'X-Private-Key': 'p1' } },
-      { include: 'headers', maxPayloadChars: MAX_PAYLOAD_CHARS },
-    ).requestHeaders,
-  ).toEqual({ 'X-Access-Key': '[REDACTED]', 'X-Private-Key': '[REDACTED]' });
-});
-
 const ADVERSARIAL_PAYLOAD_CHARS = 64 * 1024;
 const ADVERSARIAL_BUDGET_MS = 1_000;
 /** The largest payload cap the daemon accepts for `network dump`. */
@@ -221,16 +212,6 @@ test(
   },
   ADVERSARIAL_BUDGET_MS,
 );
-
-test('a payload cut by the cap still redacts a secret that straddles the cut', () => {
-  const body = `${'x'.repeat(MAX_PAYLOAD_CHARS - 10)} password=hunter2-long-secret`;
-  expect(
-    projectNetworkProviderEntry(
-      { requestBody: body },
-      { include: 'body', maxPayloadChars: MAX_PAYLOAD_CHARS },
-    ).requestBody,
-  ).toBe(`${'x'.repeat(MAX_PAYLOAD_CHARS - 10)} password=...<truncated>`);
-});
 
 const DUMP_ENTRIES = 200;
 
@@ -264,18 +245,6 @@ test('JSON nested past the depth bound is cut rather than failing the dump', () 
   expect(projected.requestBody).toContain('...<truncated>');
 });
 
-test('a body past the cap is still redacted field by field', () => {
-  const body = `{"password":"S3CRET","pad":"${'x'.repeat(MAX_PAYLOAD_CHARS * 2)}"}`;
-  expect(
-    projectNetworkProviderEntry(
-      { requestBody: body },
-      { include: 'body', maxPayloadChars: MAX_PAYLOAD_CHARS },
-    ).requestBody,
-  ).toBe(
-    `${`{"password":"[REDACTED]","pad":"${'x'.repeat(MAX_PAYLOAD_CHARS)}`.slice(0, MAX_PAYLOAD_CHARS)}...<truncated>`,
-  );
-});
-
 /** Longer than the cap and its redaction margin together, so the body cannot be read from its head alone. */
 const LONG_PAD = 'x'.repeat(MAX_PAYLOAD_CHARS * 32);
 const projectBody = (requestBody: string) =>
@@ -285,7 +254,17 @@ const projectBody = (requestBody: string) =>
   ).requestBody;
 const cutBody = (shown: string) => `${shown.slice(0, MAX_PAYLOAD_CHARS)}...<truncated>`;
 
+test('a payload cut by the cap still redacts a secret that straddles the cut', () => {
+  const pad = 'x'.repeat(MAX_PAYLOAD_CHARS - ' password='.length);
+  expect(projectBody(`${pad} password=hunter2-long-secret`)).toBe(`${pad} password=...<truncated>`);
+});
+
 test.each([
+  [
+    'a string',
+    JSON.stringify({ password: 'S3CRET', pad: LONG_PAD }),
+    `{"password":"[REDACTED]","pad":"${LONG_PAD}`,
+  ],
   [
     'an object',
     JSON.stringify({ tokens: { access: 'S3CRET_A', refresh: 'S3CRET_R' }, pad: LONG_PAD }),
@@ -298,7 +277,7 @@ test.each([
   ],
   [
     'an escaped key',
-    String.raw`{"pass\u0077ord":"S3CRET","pad":"${LONG_PAD}"}`,
+    String.raw`{"p\u0061ssword":"S3CRET","pad":"${LONG_PAD}"}`,
     `{"password":"[REDACTED]","pad":"${LONG_PAD}`,
   ],
 ])(
@@ -361,20 +340,21 @@ test('a JWT that the cap cuts is hidden in every field', () => {
 });
 
 test.each([
-  [
-    'lines of JSON',
-    '{"id":1}\n{"id":2}\n{"password":"S3CRET"}',
-    '{"id":1}\n{"id":2}\n{"password":[REDACTED]',
-  ],
-  ['a bracketed log line', '[2026] ERROR db down\nretrying', '[2026] ERROR db down\nretrying'],
-])('a body that goes on past its first JSON value is read as text: %s', (_name, body, expected) => {
-  expect(
-    projectNetworkProviderEntry(
-      { requestBody: body },
-      { include: 'body', maxPayloadChars: MAX_PAYLOAD_CHARS },
-    ).requestBody,
-  ).toBe(expected);
-});
+  ['{"id":1}\n{"id":2}\n{"password":"S3CRET"}', '{"id":1}\n{"id":2}\n{"password":"[REDACTED]"}'],
+  ['{"token":"S3CRET","n":1}\r\n{"status":500}', '{"token":"[REDACTED]","n":1}\r\n{"status":500}'],
+  ['{"token":"S3CRET","n":1}{"n":2}', '{"token":"[REDACTED]","n":1}{"n":2}'],
+  ['{"token":"S3CRET","n":1} done', '{"token":"[REDACTED]","n":1} done'],
+  ['{"n":1}\npassword: S3CRET', '{"n":1}\npassword: [REDACTED]'],
+  ['{"n":1}\n{"password":"S3CRET",x}', '{"n":1}\n{"password":[REDACTED]'],
+  ['["password"] : S3CRET', '["password"] : [REDACTED]'],
+  ['{"password":1}S3CRET', '{"password":[REDACTED]'],
+  ['[2026] ERROR db down\nretrying', '[2026] ERROR db down\nretrying'],
+])(
+  'a body past its first JSON value is read value by value, then as text: %j',
+  (body, expected) => {
+    expect(projectBody(body)).toBe(expected);
+  },
+);
 
 test('whitespace after a JSON body too long to parse leaves it JSON', () => {
   const body = `{"password":"S3CRET","user":"ada"}\n${' '.repeat(MAX_PARSED_PAYLOAD_CHARS)}`;
@@ -393,7 +373,7 @@ test('metadata keeps every field, each cut to the cap', () => {
 
 test('a JSON body too long to parse still hides the value of an escaped secret key', () => {
   const pad = 'x'.repeat(MAX_PARSED_PAYLOAD_CHARS);
-  expect(projectBody(String.raw`{"pass\u0077ord":"S3CRET","pad":"${pad}"}`)).toBe(
+  expect(projectBody(String.raw`{"p\u0061ssword":"S3CRET","pad":"${pad}"}`)).toBe(
     cutBody(`{"password":"[REDACTED]","pad":"${pad}`),
   );
 });
@@ -418,34 +398,24 @@ test(
   ADVERSARIAL_BUDGET_MS,
 );
 
-test(
-  'redaction cost stays linear on runs of URL parts at the largest cap',
-  () => {
-    const runs = ['a:/', 'a://', 'a://b@', "a://b'", 'a', '1', '@', "a:/'", 'a:/b?', '://'].map(
-      (part) => part.repeat(LARGEST_PAYLOAD_CHARS / part.length),
-    );
-    for (let index = 0; index < HOSTILE_ENTRIES; index += 1) {
-      for (const run of runs) redactNetworkLogText(`https://${run}`, true);
-    }
-  },
-  ADVERSARIAL_BUDGET_MS,
-);
+const BEARER_RUNS = ['Bearer ', 'Bearer', "Bearer '", 'Bearer a:', ' ', "'token':", 'token={'];
+const URL_RUNS = ['a:/', 'a://', 'a://b@', "a://b'", 'a', '1', '@', "a:/'", 'a:/b?', '://'];
+const ESCAPE_RUNS = [String.raw`\"`, String.raw`\\\":`, String.raw`\u005c`, String.raw`\/`, '\\'];
+const NAME_RUNS = ['\n', '\n\n:', 'otpOtp', 'https://token:1/', '":', 'a:b="', 'a.token.ab:1 '];
+const QUOTE_RUNS = ['u005c', String.raw`\"token\":\"`, "'", "' ", " 'a", "',", "'https://h/"];
 
-test(
-  'redaction cost stays linear on runs of bearer schemes and secret keys at the largest cap',
-  () => {
-    const runs = [
-      'Bearer ',
-      'Bearer',
-      "Bearer '",
-      'Bearer a:',
-      'Bearer\t',
-      ' ',
-      "'token':",
-      'token={',
-    ].map((part) => `Bearer ${part.repeat(LARGEST_PAYLOAD_CHARS / part.length)}"`);
-    for (let index = 0; index < HOSTILE_ENTRIES; index += 1) {
-      for (const run of runs) redactNetworkLogText(run, true);
+test.each([
+  ['URL parts', 'https://', URL_RUNS],
+  ['bearer schemes', 'Bearer ', BEARER_RUNS],
+  ['secret names', '"token', NAME_RUNS],
+  ['escapes', '\\', ESCAPE_RUNS],
+  ['quotes', '\\', QUOTE_RUNS],
+])(
+  'redaction cost stays linear on runs of %s at the largest cap',
+  (_name, start, parts) => {
+    for (const part of parts) {
+      const run = `${start}${part.repeat(LARGEST_PAYLOAD_CHARS / part.length)}"`;
+      for (let index = 0; index < HOSTILE_ENTRIES; index += 1) redactNetworkLogText(run, true);
     }
   },
   ADVERSARIAL_BUDGET_MS,
@@ -454,74 +424,70 @@ test(
 test.each([
   [
     'an OAuth callback code',
-    'Location: https://app.example.test/callback?code=C0DE&state=s1',
-    'Location: https://app.example.test/callback?REDACTED',
+    'Location: https://h.test/callback?code=C0DE&state=s1',
+    'Location: https://h.test/callback?REDACTED',
   ],
   [
     'a URL inside a body',
-    '{"next":"https://api.example.test/page?cursor=c1"}',
-    '{"next":"https://api.example.test/page?REDACTED',
+    '{"next":"https://h.test/page?cursor=c1"}',
+    '{"next":"https://h.test/page?REDACTED',
   ],
   [
-    'user info with a closing parenthesis in the password',
-    'see https://ada:pa)ss@api.example.test/ ok',
-    'see https://REDACTED:REDACTED@api.example.test/ ok',
+    'a parenthesis in a password',
+    'see https://ada:pa)ss@h.test/ ok',
+    'see https://REDACTED:REDACTED@h.test/ ok',
   ],
   [
-    'user info with an apostrophe in the password',
-    "see https://ada:pa'ss@api.example.test/x ok",
-    'see https://REDACTED:REDACTED@api.example.test/x ok',
+    'an apostrophe in a password',
+    "see https://ada:pa'ss@h.test/x ok",
+    'see https://REDACTED:REDACTED@h.test/x ok',
   ],
   [
-    'user info with an apostrophe and a comma in the password',
-    "see https://ada:pa',ss@api.example.test/x ok",
-    'see https://REDACTED:REDACTED@api.example.test/x ok',
+    'an apostrophe and a comma in a password',
+    "see https://ada:pa',ss@h.test/x ok",
+    'see https://REDACTED:REDACTED@h.test/x ok',
   ],
   [
-    'a custom-scheme OAuth callback with no authority',
+    'a callback with no authority',
     'Location: com.example.app:/oauth2redirect?code=C0DE&state=s1',
     'Location: com.example.app:/oauth2redirect?REDACTED',
   ],
   ['an OAuth callback', 'Location: myapp://cb?code=C0DE', 'Location: myapp://cb?REDACTED'],
   [
     'custom-scheme user info',
-    'dial postgres://ada:S3CRET@db.example.test/app failed',
-    'dial postgres://REDACTED:REDACTED@db.example.test/app failed',
+    'dial postgres://ada:S3CRET@h.test/app failed',
+    'dial postgres://REDACTED:REDACTED@h.test/app failed',
   ],
   [
-    'a scheme after characters no scheme starts with',
-    'id=-1https://ada:S3CRET@api.example.test/x',
-    'id=-1https://REDACTED:REDACTED@api.example.test/x',
+    'a scheme after digits',
+    'id=-1https://ada:S3CRET@h.test/x',
+    'id=-1https://REDACTED:REDACTED@h.test/x',
   ],
-  [
-    'an extra slash before the authority',
-    'https:///ada:S3CRET@api.example.test/x',
-    'https:///REDACTED:REDACTED@api.example.test/x',
-  ],
+  ['an extra slash', 'https:///ada:S3CRET@h.test/x', 'https:///REDACTED:REDACTED@h.test/x'],
   [
     'an apostrophe in the path',
-    "https://api.example.test/ada's/cb?code=C0DE",
-    "https://api.example.test/ada's/cb?REDACTED",
+    "https://h.test/ada's/cb?code=C0DE",
+    "https://h.test/ada's/cb?REDACTED",
   ],
   [
     'an apostrophe in the query',
-    "https://api.example.test/cb?q=it's&code=C0DE",
-    'https://api.example.test/cb?REDACTED',
+    "https://h.test/cb?q=it's&code=C0DE",
+    'https://h.test/cb?REDACTED',
   ],
   [
     'an apostrophe and a comma in the query',
-    "it's https://api.example.test/cb?q=a',b&code=C0DE",
-    "it's https://api.example.test/cb?REDACTED",
+    "it's https://h.test/cb?q=a',b&code=C0DE",
+    "it's https://h.test/cb?REDACTED",
   ],
   [
     'a doubled scheme',
-    'https://https://ada:S3CRET@api.example.test/cb?code=C0DE',
-    'https://https://REDACTED:REDACTED@api.example.test/cb?REDACTED',
+    'https://https://ada:S3CRET@h.test/cb?code=C0DE',
+    'https://https://REDACTED:REDACTED@h.test/cb?REDACTED',
   ],
   [
     'a URL nested in the path of another',
-    'a:/proxy/https://ada:S3CRET@api.example.test/cb?code=C0DE',
-    'a:/proxy/https://REDACTED:REDACTED@api.example.test/cb?REDACTED',
+    'a:/proxy/https://ada:S3CRET@h.test/cb?code=C0DE',
+    'a:/proxy/https://REDACTED:REDACTED@h.test/cb?REDACTED',
   ],
 ])('an absolute URL hides its whole query and user info: %s', (_name, text, expected) => {
   expect(redactNetworkLogText(text)).toBe(expected);
@@ -540,6 +506,14 @@ test.each([
   ['whose password holds a slash', 'see https://ada:pa/S3CRET@host/ ok', 'see https://[REDACTED]'],
   ['whose password holds a space', 'see https://ada:pa S3CRET@host/ ok', 'see https://[REDACTED]'],
   ['cut inside its password', 'see https://ada:;S3CRET', 'see https://[REDACTED]'],
+  ['with a short slash', 'see https://ada:pa/ss@host/ ok', 'see https://[REDACTED]'],
+  ['cut after an apostrophe', "see https://ada:pa'ss", 'see https://[REDACTED]'],
+  [
+    'with a backslash',
+    String.raw`see https://ada:\S3CRET@host/ ok`,
+    'see https://REDACTED:REDACTED@host/ ok',
+  ],
+  ['whose port is too long', 'https://ada:65536/S3CRET@h ok', 'https://[REDACTED]'],
   ['cut after an at sign', 'see https://ada:@}S3CRET', 'see https://[REDACTED]'],
   ['with an apostrophe for a host', "'' https://',S3CRET ok", "'' https://[REDACTED] ok"],
   ['with a query', 'see https://host%zz/cb?code=C0DE ok', 'see https://[REDACTED]/cb?REDACTED ok'],
@@ -588,6 +562,7 @@ const OPEN_ENDED_FIELDS = [
   ['a folded line', 'token: a\r\n S3CRET\r\nHost: h', 'token: [REDACTED]\r\nHost: h'],
   ['a value with spaces', 'password: correct horse S3CRET', 'password: [REDACTED]'],
   ['a quote within a value', `password="a"S3CRET"`, 'password=[REDACTED]'],
+  ['a separator after a blank line', 'password\n\n= S3CRET', 'password\n\n= [REDACTED]'],
   ['a value on the next line', 'password:\nS3CRET', 'password:[REDACTED]'],
   ['a YAML block', 'tokens:\n  access: S3CRET', 'tokens:[REDACTED]'],
   ['a PEM value', 'private_key=-----BEGIN KEY-----\nS3CRET', 'private_key=[REDACTED]'],
@@ -619,14 +594,7 @@ const OPEN_ENDED_FIELDS = [
   ['a number after a blank', 'token: 443', 'token: [REDACTED]'],
   ['a number after a two-part name', 'token.example:443', 'token.example:[REDACTED]'],
   ['a number that text follows', 'a.token.value:12!S3CRET', 'a.token.value:[REDACTED]'],
-  ['a number after a name in a comment', '//password:8443', '//password:[REDACTED]'],
-  ['a quoted `key`', 'data: {"key" : "S3CRET"', 'data: {"key" : [REDACTED]'],
-  [
-    'a URL name',
-    'data: {"password http://h:1/": "S3CRET"',
-    'data: {"password http://h:1/": [REDACTED]',
-  ],
-  ['a host name', 'data: {"token http://h": "S3CRET"', 'data: {"token http://h": [REDACTED]'],
+  ['a quoted `key`', 'data: {"app key" : "S3CRET"', 'data: {"app key" : [REDACTED]'],
   ['a hexadecimal name', String.raw`p\x61ssword=S3CRET`, String.raw`p\x61ssword=[REDACTED]`],
   ['a number after a dotted name', 'user.password:8443', 'user.password:[REDACTED]'],
   [
@@ -704,6 +672,7 @@ test.each([
   ],
   ['it is a fragment', 'GET https://h.test/cb#code=S3CRET ok', 'GET https://h.test/cb#REDACTED ok'],
   ['it has no scheme', 'Location: /cb?code=S3CRET ok', 'Location: /cb?REDACTED ok'],
+  ['it has no slash', 'cb?code=S3CRET ok', 'cb?REDACTED ok'],
   ['it holds no field', 'GET /cb?S3CRET ok', 'GET /cb?REDACTED ok'],
   [
     'a path with an apostrophe comes between it and the string',
@@ -740,7 +709,7 @@ const nestedCases = [
         nestedJson(NESTED_FIELDS, 1).replaceAll(ESCAPED_QUOTE, quote),
       ] as const,
   ),
-  ['a name spelled with escapes', nestedJson(String.raw`{"pass\u0077ord":"S3CRET"}`, 1)],
+  ['a name spelled with escapes', nestedJson(String.raw`{"p\u0061ssword":"S3CRET"}`, 1)],
   ['JSON printed as a Python string', String.raw`b'{"password":"a\\"S3CRET"}'`],
   ['a quoted argument', String.raw`{"q":"login(password: \"S3 CRET\")"}`],
 ] as const;
@@ -749,7 +718,7 @@ const ESCAPED_SECRETS: readonly (readonly [name: string, text: string, expected:
   ...nestedCases.map(([name, text]): readonly [string, string, string] => [
     name,
     `data: ${text}`,
-    shownToName(`data: ${text}`, 'pass'),
+    shownToName(`data: ${text}`, 'ssword'),
   ]),
   [
     'a bearer token after a line break',
@@ -769,6 +738,57 @@ test.each([...OVERLAPPING_CREDENTIALS, ...OPEN_ENDED_FIELDS, ...ESCAPED_SECRETS]
     expect(projectHolding(text)).toEqual(entryHolding(expected));
   },
 );
+
+test.each([
+  'postgres://token:1234#S3CRET@db.test/app',
+  'postgres://token:1234/S3CRET@db.test/app',
+  'https://token:1234,S3CRET x',
+  'https://token:1234"S3CRET',
+  'route:/password:1234,S3CRET x',
+  'invalid value at:/password:4821',
+  'body:/password:1234/S3CRET',
+  '//password:8443',
+  String.raw`see C:\token:1234/S3CRET`,
+  String.raw`see C:\\token:1234/S3CRET`,
+  'auth.token.v1:1234:S3CRET',
+  'auth.token.v1:1234',
+  'app.user.password:1234',
+  'file:///token:1234/S3CRET',
+  'invalid value at:/user.password.old:4821',
+  'auth.token.value:123456',
+  'auth.token.value:65536',
+  'user.password.old:1234;S3CRET',
+  'user.password.value:1234,S3CRET',
+  'user.password.old:1234/S3CRET',
+])('digits after a secret name are no port unless a host and its end show it: %s', (text) => {
+  const shown = text.slice(0, text.search(/:\d/) + 1);
+  expect(projectHolding(text)).toEqual(entryHolding(`${shown}[REDACTED]`));
+});
+
+test.each(['postgres://token:1234/S3CR', 'user.password.old:12', 'user.password.old:1234,'])(
+  'a port is hidden where the cut may leave out the rest of a password: %s',
+  (text) => {
+    const shown = text.slice(0, text.search(/:\d/) + 1);
+    expect(redactNetworkLogText(text, true)).toBe(`${shown}[REDACTED]`);
+    expect(redactNetworkLogText(`${text} `, true)).toBe(`${text} `);
+  },
+);
+
+test.each([
+  'secret/app:prod',
+  'token (expires 10:30)',
+  'secret app=prod',
+  'password http://h:1/x',
+  'token http://h',
+])('a quoted name is read whole, whatever it holds: %s', (name) => {
+  for (const quote of ['"', "'", String.raw`\"`]) {
+    const shown = `failed: {${quote}${name}${quote}:`;
+    expect(redactNetworkLogText(`${shown}${quote}S3CRET${quote}}`)).toBe(`${shown}[REDACTED]`);
+    expect(redactNetworkLogText(`${shown} S3CRET`)).toBe(`${shown} [REDACTED]`);
+  }
+  const body = JSON.stringify({ [name]: 'S3CRET' });
+  expect(projectBody(`${body}\n{"n":1}`)).toBe(`{"${name}":"[REDACTED]"}\n{"n":1}`);
+});
 
 test.each([1, 2, 3])('a JSON body cut inside JSON nested %i deep hides its secrets', (levels) => {
   const body = nestedJson(NESTED_FIELDS, levels).slice(0, -4 * levels);
@@ -805,8 +825,15 @@ test.each([
   ['a port in a host header', 'Host: token.example.com:8443\r\nAccept: */*'],
   ['a port in a URL', 'GET https://auth-token.example.com:8443/v1/items failed'],
   ['a port after a one-word host', 'GET https://token:8443/v1 failed'],
+  [
+    'a port at the end of a URL',
+    '(https://token.example.com:8443), https://token.test:443: refused',
+  ],
   ['a port in an escaped URL', String.raw`{"u":"https:\/\/auth-token.test:8443\/v1","n":`],
-  ['a word that only holds a short name', 'code: 5, pin: 1, pass: 2, potpie: 3'],
+  [
+    'a word that only holds a short name',
+    'code: 5, passed: 2, bypass: 1, pinned: 4, spin: 6, potpie: 3',
+  ],
 ])('text with no credential keeps its exact spelling: %s', (_name, text) => {
   expect(redactNetworkLogText(text)).toBe(text);
 });
@@ -818,24 +845,14 @@ test('a port after a secret word keeps the rest of a URL, its user info hidden',
   );
 });
 
-test.each([
-  'passwd',
-  'credentials',
-  'X-Amz-Signature',
-  'user_code',
-  'device_code',
-  'code_verifier',
-  'codeVerifier',
-  'pwd',
-  'otp',
-  'login_otp',
-  'passphrase',
-  'session_id',
-  'session-id',
-  'sessionId',
-  'Ocp-Apim-Subscription-Key',
+const SECRET_NAMES = [
+  'X-Access-Key X-Private-Key passwd pass db_pass pin userPin passcode otpCode userOtp',
+  'userOTP credentials X-Amz-Signature user_code device_code code_verifier codeVerifier pwd',
+  'otp login_otp passphrase session_id session-id sessionId Ocp-Apim-Subscription-Key',
   'x-functions-key',
-])('%s names a secret in a header, a JSON body and text', (name) => {
+].flatMap((names) => names.split(' '));
+
+test.each(SECRET_NAMES)('%s names a secret in a header, a JSON body and text', (name) => {
   const projected = projectNetworkProviderEntry(
     {
       requestHeaders: { [name]: 'S3CRET' },
@@ -851,30 +868,6 @@ test.each([
   });
 });
 
-test(
-  'redaction cost stays linear on runs of escapes and quotes at the largest cap',
-  () => {
-    const runs = [
-      '\\',
-      String.raw`\"`,
-      String.raw`\\\":`,
-      String.raw`\u005c`,
-      'u005c',
-      String.raw`\"token\":\"`,
-      String.raw`\/`,
-      "'",
-      "' ",
-      " 'a",
-      "',",
-      "'https://h/",
-    ].map((part) => `\\${part.repeat(LARGEST_PAYLOAD_CHARS / part.length)}`);
-    for (let index = 0; index < HOSTILE_ENTRIES; index += 1) {
-      for (const run of runs) redactNetworkLogText(run, true);
-    }
-  },
-  ADVERSARIAL_BUDGET_MS,
-);
-
 /** Wide enough to show a long key and the value after it. */
 const CUT_JSON_CAP = 1024;
 /** A JSON body the capture cut, so it cannot parse: the head the cap can show, then the cut. */
@@ -888,7 +881,7 @@ const LONG_JSON_KEY = 'k'.repeat(CUT_JSON_CAP / 2);
 test.each([
   [
     'a key spelled with escapes',
-    cutJson(String.raw`{"pass\u0077ord":"S3CRET","pad":"`),
+    cutJson(String.raw`{"p\u0061ssword":"S3CRET","pad":"`),
     cutAtCap(`{"password":"[REDACTED]","pad":"${'x'.repeat(CUT_JSON_CAP)}`),
   ],
   [

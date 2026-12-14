@@ -11,18 +11,14 @@ const TRUNCATION_SUFFIX = '...<truncated>';
 const REDACTION_MARGIN_CHARS = 512;
 
 /** The secret words `@agent-device/kernel/redaction` names, and the ones network traffic adds. */
-const SECRET_WORD = String.raw`authorization|cookie|token|secret|password|passwd|credential|signature|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|user[-_ ]?code|device[-_ ]?code|code[-_]?verifier|pwd|passphrase|session[-_]?id|subscription[-_]?key|functions[-_]?key`;
-/**
- * A field name that holds a secret: one containing a secret word, one with `otp` as a whole part, or the bare
- * `key` and `sig` of signed URLs.
- */
-const SECRET_KEY = new RegExp(
-  String.raw`(?:${SECRET_WORD})|(?<![a-z0-9])otp(?![a-z0-9])|^(?:key|sig)$`,
-  'i',
-);
-/** What ends a field name: a colon, an equals sign, or the blank line of a form part. */
-const FIELD_SEPARATOR = /:|=|\r?\n[ \t]*\r?\n/g;
-const URL_SLASHES = /[/\\]{2}/y;
+const SECRET_WORD = String.raw`authorization|cookie|token|secret|password|passwd|credential|signature|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|user[-_ ]?code|device[-_ ]?code|code[-_]?verifier|pwd|passphrase|passcode|session[-_]?id|subscription[-_]?key|functions[-_]?key`;
+/** A field name that holds a secret: one containing a secret word, or the bare `key` and `sig` of signed URLs. */
+const SECRET_KEY = new RegExp(String.raw`(?:${SECRET_WORD})|^(?:key|sig)$`, 'i');
+/** A short secret word that is a whole part of a name, as in `db_pass`, `userPin` or `otpCode`, not in `passed`. */
+const SHORT_SECRET_PART =
+  /(?<![A-Za-z0-9])(?:otp|pass|pin)(?![a-z0-9])|(?<![A-Z])(?:Otp|Pass|Pin)(?![a-z0-9])|(?<![A-Z0-9])(?:OTP|PASS|PIN)(?![A-Z0-9](?![a-z]))/;
+/** What ends a field name: a colon or an equals sign, with any space before it, or the blank line of a form part. */
+const FIELD_SEPARATOR = /(?<!\s)\s*[:=]|\r?\n[ \t]*\r?\n/g;
 /** A secret name written with a space, up to its end. */
 const SPACED_SECRET_NAME = /(?:api|access|private|user|device) (?:key|code)$/i;
 const SPACED_SECRET_NAME_CHARS = 'private code'.length;
@@ -44,21 +40,31 @@ const JWT_LIKE =
   /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g;
 /** The head of a JWT that the end of the text cuts. */
 const CUT_JWT = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*)?$/g;
+/** The start of a URL's authority: a colon and two slashes, escaped or not. */
+const URL_AUTHORITY_START = /^:(?:\\*\/){2}$/;
 /** The slashes before an authority, escaped or not. Backslashes before a quote escape it and start none. */
 const AUTHORITY_START = /(?::|(?<![:/\\])(?=[/\\]{2}))(?!\\+["'])[/\\]+/g;
 /** Everything up to the path, the query or a space, quotes included, so user info is read whole. */
 const AUTHORITY = /[^\s/?#]*/y;
 const HOST_NAME = String.raw`(?:\[[\da-f:.]+\]|[\p{L}\p{N}._~-]+)`;
+/** A number up to 65535. More digits are part of a password. */
+const PORT_NUMBER = String.raw`(?:6553[0-5]|655[0-2]\d|65[0-4]\d\d|6[0-4]\d{3}|[1-5]?\d{1,4})`;
 /** A host, with a port or without one. */
-const HOST = String.raw`${HOST_NAME}(?::\d{1,5})?`;
+const HOST = String.raw`${HOST_NAME}(?::${PORT_NUMBER})?`;
 /** The host that comes before a port. */
 const HOST_BEFORE_PORT = new RegExp(String.raw`^${HOST_NAME}(?=:\d)`, 'iu');
-/** A name of three or more parts, which reads as a host when a port follows it. */
-const DOTTED_HOST = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+){2,}$/;
-/** A port, up to what can follow one. */
-const PORT = /\d{1,5}(?=$|[\s:,;)\]}"'\\/?#])/y;
+/** A name of three or more parts that ends in letters, which reads as a host when a port follows it. */
+const DOTTED_HOST = /^(?:[A-Za-z0-9-]+\.){2,}[A-Za-z]{2,}$/;
+/** What comes before a name in a path or a form. */
+const PATH_OR_FORM = /[/\\&?;]/;
 /** Punctuation that closes the text around a URL. */
 const CLOSING = String.raw`["'\\,;)}\]<>|&` + '`]';
+/** The end of a word, with at most punctuation before it. */
+const WORD_END = String.raw`(?:[.:]|${CLOSING})*(?:\s|$)`;
+/** A port that ends its word. Digits that anything else follows may start a password. */
+const PORT = new RegExp(`${PORT_NUMBER}(?=${WORD_END})`, 'y');
+/** The port of a URL, which a path or a query may also follow. */
+const URL_PORT = new RegExp(String.raw`${PORT_NUMBER}(?=\\*[/?]|${WORD_END})`, 'y');
 /** An authority that is a host, and at most the colon and the punctuation that follow the URL. */
 const HOST_ONLY = new RegExp(`^(?:${HOST})?:?${CLOSING}*$`, 'iu');
 /** An authority that starts with a host and runs on into the text after the URL. */
@@ -171,7 +177,7 @@ function escapedChar(match: RegExpExecArray): string {
 }
 
 function* networkMasks(text: string, cut: boolean): Generator<Mask> {
-  yield* secretFieldMasks(text);
+  yield* secretFieldMasks(text, cut);
   yield* secretTagMasks(text);
   yield* bearerMasks(text);
   yield* credentialMasks(matchSecretTokens(text));
@@ -213,9 +219,9 @@ function* credentialMasks(matches: Iterable<RegExpExecArray>): Generator<Mask> {
  * Masks what follows each secret field name. A hidden line is still read for names, since the value of one that
  * ends it may start on the next line.
  */
-function* secretFieldMasks(text: string): Generator<Mask> {
+function* secretFieldMasks(text: string, cut: boolean): Generator<Mask> {
   let lineEnd = 0;
-  for (const { start, quoted } of secretNames(text)) {
+  for (const { start, quoted } of secretNames(text, cut)) {
     const hidden = runEnd(text, BLANKS, start);
     if (!quoted && runEnd(text, LINE_VALUE_START, start) > start) {
       if (start >= lineEnd) lineEnd = runEnd(text, CONTINUED_LINE, start);
@@ -229,30 +235,45 @@ function* secretFieldMasks(text: string): Generator<Mask> {
 
 /**
  * Each secret field name, by where its separator ends. The names are read between separators, so no character
- * is read twice. The colon of a URL ends no quoted name and the colon before a port ends none, so the text is
- * read on past both.
+ * is read twice, and a quoted name also from its opening quote. The colon before a port ends no name.
  */
-function* secretNames(text: string): Generator<Readonly<{ start: number; quoted: boolean }>> {
-  const ports = urlPortColons(text);
+function* secretNames(
+  text: string,
+  cut: boolean,
+): Generator<Readonly<{ start: number; quoted: boolean }>> {
+  const ports = urlPortColons(text, cut);
   let from = 0;
   for (const match of text.matchAll(FIELD_SEPARATOR)) {
     const before = text.slice(from, match.index);
     const start = match.index + match[0].length;
-    const colon = match[0] === ':';
-    if (colon && (ports.has(match.index) || endsInHost(before, text, start))) continue;
-    const quoted = match[0].length > 1 || !endsInSecretName(before);
-    if (colon && quoted && runEnd(text, URL_SLASHES, start) > start) continue;
+    const bareHost = match[0] === ':' && endsInHost(before, text, start, cut);
+    if (bareHost || ports.has(match.index)) continue;
     from = start;
-    if (!quoted || holdsQuotedSecretName(before)) yield { start, quoted };
+    const quoted = match[0].endsWith('\n') || !endsInSecretName(before);
+    if (!quoted || holdsQuotedSecretName(before) || isSecretName(quotedName(text, match.index))) {
+      yield { start, quoted };
+    }
   }
 }
 
-/** Where the colon before the port of each URL is. */
-function urlPortColons(text: string): ReadonlySet<number> {
+/**
+ * Where the colon before the port of each URL is. An at sign later in the word makes the digits part of a
+ * password, and so may one that lies past the cut.
+ */
+function urlPortColons(text: string, cut: boolean): ReadonlySet<number> {
   const colons = new Set<number>();
+  let wordEnd = 0;
+  let lastAt = -1;
   for (const { start, end, scheme, ending } of authorities(text)) {
+    if (start >= wordEnd) {
+      wordEnd = runEnd(text, REST_OF_WORD, start);
+      lastAt = start + text.slice(start, wordEnd).lastIndexOf('@');
+    }
     const host = HOST_BEFORE_PORT.exec(text.slice(start, end))?.[0];
-    if (scheme && ending === 'host' && host !== undefined) colons.add(start + host.length);
+    if (!scheme || ending !== 'host' || host === undefined) continue;
+    const colon = start + host.length;
+    const passwordMayFollow = lastAt > colon || (cut && wordEnd === text.length);
+    if (!passwordMayFollow && runEnd(text, URL_PORT, colon + 1) > colon + 1) colons.add(colon);
   }
   return colons;
 }
@@ -260,12 +281,15 @@ function urlPortColons(text: string): ReadonlySet<number> {
 /**
  * Whether the colon before `start` comes between a host and its port outside a URL, as in
  * `dial tcp token.example.com:443`. A name of two parts may be a field, and so may one whose last part is
- * secret, so neither reads as a host.
+ * secret or one in a path or a form, so none of them reads as a host. Neither does one whose port the cut may
+ * have shortened.
  */
-function endsInHost(before: string, text: string, start: number): boolean {
+function endsInHost(before: string, text: string, start: number, cut: boolean): boolean {
   if (runEnd(text, PORT, start) === start) return false;
+  if (cut && runEnd(text, REST_OF_WORD, start) === text.length) return false;
   const name = lastName(before);
-  return DOTTED_HOST.test(name) && !SECRET_KEY.test(name.slice(name.lastIndexOf('.') + 1));
+  if (PATH_OR_FORM.test(before.slice(0, before.length - name.length).slice(-1))) return false;
+  return DOTTED_HOST.test(name) && !isSecretName(name.slice(name.lastIndexOf('.') + 1));
 }
 
 /** The name that text ends in, as in `x-api-key` or `user[password]`. */
@@ -277,12 +301,11 @@ function lastName(text: string): string {
 
 /** Whether text ends in a secret name that is not quoted. */
 function endsInSecretName(text: string): boolean {
-  const trimmed = text.trimEnd();
-  const name = lastName(trimmed);
+  const name = lastName(text);
   return (
-    SECRET_KEY.test(name) ||
-    name.split(NAME_PART_BREAK).some((part) => SECRET_KEY.test(part)) ||
-    SPACED_SECRET_NAME.test(trimmed.slice(-SPACED_SECRET_NAME_CHARS))
+    isSecretName(name) ||
+    name.split(NAME_PART_BREAK).some(isSecretName) ||
+    SPACED_SECRET_NAME.test(text.slice(-SPACED_SECRET_NAME_CHARS))
   );
 }
 
@@ -290,14 +313,40 @@ function endsInSecretName(text: string): boolean {
 function holdsQuotedSecretName(text: string): boolean {
   const quote = Math.max(text.lastIndexOf('"'), text.lastIndexOf("'"));
   if (quote === -1) return false;
-  return SECRET_KEY.test(text.slice(0, quote)) || QUOTED_BARE_SECRET_NAME.test(text.trimEnd());
+  return isSecretName(text.slice(0, quote)) || QUOTED_BARE_SECRET_NAME.test(text);
+}
+
+/**
+ * The quoted name that ends at `end`, whatever separators it holds, or an empty string. A quote behind more
+ * backslashes than the closing one is part of the name.
+ */
+function quotedName(text: string, end: number): string {
+  const quote = text[end - 1];
+  if (quote !== '"' && quote !== "'") return '';
+  const escapes = backslashesBefore(text, end - 1);
+  let open = end - 1;
+  do {
+    open = open === 0 ? -1 : text.lastIndexOf(quote, open - 1);
+  } while (open !== -1 && backslashesBefore(text, open) > escapes);
+  return open === -1 ? '' : text.slice(open + 1, end - 1);
+}
+
+function backslashesBefore(text: string, index: number): number {
+  let start = index;
+  while (text[start - 1] === '\\') start -= 1;
+  return index - start;
+}
+
+/** Whether a name, or text that holds one, names a secret. */
+function isSecretName(name: string): boolean {
+  return SECRET_KEY.test(name) || SHORT_SECRET_PART.test(name);
 }
 
 /** Masks everything after the first tag that names a secret, since its text may hold tags of its own. */
 function* secretTagMasks(text: string): Generator<Mask> {
   for (const match of text.matchAll(OPENING_TAG)) {
     const start = match.index + match[0].length;
-    if (!SECRET_KEY.test(match[0]) || start === text.length) continue;
+    if (!isSecretName(match[0]) || start === text.length) continue;
     yield { start, hidden: start, end: text.length, shown: REDACTED };
     return;
   }
@@ -354,7 +403,7 @@ function* authorities(text: string): Generator<Authority> {
     const userInfo = text.slice(authority, end).lastIndexOf('@') + 1;
     const ending = authorityEnding(text.slice(authority, end), userInfo);
     if (ending === 'password') end = runEnd(text, REST_OF_LINE, end);
-    const scheme = match[0].startsWith(':');
+    const scheme = URL_AUTHORITY_START.test(match[0]);
     yield { authority, start: authority + userInfo, end, scheme, ending };
   }
 }
@@ -462,7 +511,7 @@ function redactHeadersWithinBudget(
     const shownName = capRedacted(name, max, redactNetworkLogText);
     const separators = shown.size === 0 ? ':'.length : ',:'.length;
     const room = remaining - separators - serializedLength(shownName);
-    const shownValue = SECRET_KEY.test(name)
+    const shownValue = isSecretName(name)
       ? fitSerialized(REDACTED, room)
       : redactedWithinRoom(value, room);
     if (shownValue === undefined) continue;
@@ -549,8 +598,7 @@ function capRedacted(
 
 /**
  * A payload that parses as JSON is redacted field by field, so a secret key hides its whole value however
- * long the payload is. A JSON payload that does not parse, such as one the capture cut, is read as a JSON
- * prefix. Any other payload is redacted as text from its head.
+ * long the payload is. Any other payload is read from its head: the JSON values it starts with, then text.
  */
 function redactNetworkPayload(whole: string, head: string, max: number, cut: boolean): string {
   if (whole.length <= MAX_PARSED_PAYLOAD_CHARS) {
@@ -560,10 +608,10 @@ function redactNetworkPayload(whole: string, head: string, max: number, cut: boo
       );
       return JSON.stringify(redactStructured(parsed, max, 0, { remaining: max }));
     } catch {
-      // Not whole JSON: read it as a prefix below.
+      // Not one whole JSON value: read its head below.
     }
   }
-  return redactJsonPrefix(head, max) ?? redactNetworkLogText(head, cut);
+  return redactJsonValues(head, max, cut);
 }
 
 /** Why a JSON prefix read stopped: the head ended, or the text is not JSON. */
@@ -580,30 +628,48 @@ type JsonPrefixRead = { readonly text: string; at: number; out: string; readonly
 
 const JSON_LITERAL = /-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y;
 const JSON_WHITESPACE = new Set([' ', '\t', '\n', '\r']);
+/** What makes a JSON value part of the text after it: a separator, or any text but another value with no space before it. */
+const TEXT_AFTER_VALUE = /\s*[:=]|[^\s{[]/y;
 
 /**
- * The redacted JSON a head of a JSON payload holds, read token by token: whole keys are decoded and tested,
- * a secret key's value is hidden even when the head ends inside it, and a key the head cuts is dropped.
- * Undefined when the head is not JSON or goes on past one value, so it is redacted as text instead.
+ * Redacts the objects and arrays a head starts with one at a time, as in JSON lines, and what follows them as
+ * text. Trailing whitespace is dropped.
  */
-function redactJsonPrefix(head: string, max: number): string | undefined {
+function redactJsonValues(head: string, max: number, cut: boolean): string {
   const read: JsonPrefixRead = {
     text: head,
     at: head.startsWith(BYTE_ORDER_MARK) ? 1 : 0,
     out: '',
     max,
   };
-  skipJsonWhitespace(read);
-  const first = head[read.at];
-  if (first !== '{' && first !== '[') return undefined;
+  let shown = '';
+  let from = read.at;
+  for (;;) {
+    skipJsonWhitespace(read);
+    if (read.at === head.length && shown !== '') return shown;
+    read.out = head.slice(from, read.at);
+    const ending = readJsonPrefix(read);
+    if (ending === 'cut') return shown + read.out;
+    if (ending === 'invalid') return shown + redactNetworkLogText(head.slice(from), cut);
+    shown += read.out;
+    from = read.at;
+  }
+}
+
+/**
+ * Reads one redacted object or array token by token: whole keys are decoded and tested, a secret key's value
+ * is hidden even when the head ends inside it, and a key the head cuts is dropped.
+ */
+function readJsonPrefix(read: JsonPrefixRead): 'whole' | JsonPrefixStop['reason'] {
+  const first = read.text[read.at];
+  if (first !== '{' && first !== '[') return 'invalid';
   try {
     readJsonValue(read, 0, true);
   } catch (error) {
     if (!(error instanceof JsonPrefixStop)) throw error;
-    return error.reason === 'invalid' ? undefined : read.out;
+    return error.reason;
   }
-  skipJsonWhitespace(read);
-  return read.at < head.length ? undefined : read.out;
+  return runEnd(read.text, TEXT_AFTER_VALUE, read.at) > read.at ? 'invalid' : 'whole';
 }
 
 function readJsonValue(read: JsonPrefixRead, depth: number, emit: boolean): void {
@@ -675,7 +741,7 @@ function readJsonField(read: JsonPrefixRead, depth: number, emit: boolean): void
   if (colon !== ':') throw new JsonPrefixStop('invalid');
   read.at += 1;
   if (emit) read.out += `${JSON.stringify(capRedacted(key, read.max, redactNetworkLogText))}:`;
-  if (!SECRET_KEY.test(key)) {
+  if (!isSecretName(key)) {
     readJsonValue(read, depth + 1, emit);
     return;
   }
@@ -732,7 +798,7 @@ function redactStructured(
   return Object.fromEntries(
     mapWithinBudget(ownEntries(value), budget, ([key, entry]) => [
       drawDown(budget, capRedacted(key, max, redactNetworkLogText)),
-      SECRET_KEY.test(key)
+      isSecretName(key)
         ? drawDown(budget, REDACTED)
         : redactStructured(entry, max, depth + 1, budget),
     ]),
