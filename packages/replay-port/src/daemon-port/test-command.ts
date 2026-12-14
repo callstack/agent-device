@@ -320,19 +320,8 @@ export async function runReplayTestCommand(command: ReplayTestCommand): Promise<
     : errorResponse(
         outcome.error.code,
         outcome.error.message,
-        replayTestFailureDetails(outcome.error.reason, command.recordingOutputs?.()),
+        outcome.error.reason ? { reason: outcome.error.reason } : undefined,
       );
-}
-
-function replayTestFailureDetails(
-  reason: string | undefined,
-  recordings: readonly ReplaySuiteRecordingArtifact[] = [],
-) {
-  const details = reason ? { reason } : undefined;
-  const recordingArtifacts = recordings.flatMap(({ session, fileName, artifactId }) =>
-    artifactId ? [{ session, fileName, artifactId }] : [],
-  );
-  return recordingArtifacts.length > 0 ? { ...details, recordingArtifacts } : details;
 }
 
 function withOriginalTestRefusalGuidance(

@@ -31,7 +31,7 @@ import { successfulData, withHttp } from './http-output.fixtures.ts';
 
 const video = 'verified-attempt-video';
 
-function suiteHandler(root: string) {
+function suiteHandler(root: string, failCleanup: boolean) {
   const { runtime } = makeRecordRuntimeHarness('http-suite-recording-', {
     device: ANDROID_EMULATOR,
   });
@@ -71,6 +71,7 @@ function suiteHandler(root: string) {
       },
       async bind(request) {
         const binding = await lifecycleDeviceRuntimeGateway.bind(request);
+        let startedRecording = false;
         return {
           ...binding,
           facts: {
@@ -79,9 +80,20 @@ function suiteHandler(root: string) {
           },
           operations: {
             ...binding.operations,
-            screenRecordingStart: runtime.start,
+            screenRecordingStart: async (input) => {
+              startedRecording = true;
+              return await runtime.start(input);
+            },
             screenRecordingReattach: runtime.reattach,
             screenRecordingCleanup: runtime.cleanup,
+          },
+          async [Symbol.asyncDispose]() {
+            await binding[Symbol.asyncDispose]();
+            if (startedRecording && failCleanup) {
+              throw new AppError('COMMAND_FAILED', 'Recording cleanup failed', {
+                reason: 'recording_cleanup_failed',
+              });
+            }
           },
         };
       },
@@ -93,11 +105,12 @@ function suiteHandler(root: string) {
 test.each([
   'completed',
   'result write failed',
+  'cleanup failed',
   'failed without a client directory',
   'failed without recording',
 ] as const)('remote test reports only published recordings when the suite %s', async (outcome) => {
   const root = mkdtempForTestSync('http-suite-');
-  const { handle, lease } = suiteHandler(root);
+  const { handle, lease } = suiteHandler(root, outcome === 'cleanup failed');
   const entry = '/client/flow.ad';
   const script =
     outcome === 'failed without recording'
@@ -106,7 +119,11 @@ test.each([
   const sleep = vi.spyOn(retry, 'sleep').mockResolvedValue(undefined);
   const write = fs.writeFileSync;
   const writer = vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data, options) => {
-    if (outcome !== 'completed' && path.basename(String(file)) === 'result.txt') {
+    if (
+      outcome !== 'completed' &&
+      outcome !== 'cleanup failed' &&
+      path.basename(String(file)) === 'result.txt'
+    ) {
       if (outcome === 'failed without a client directory') throw new Error('No space left');
       throw new AppError('COMMAND_FAILED', 'Cannot write the attempt result', {
         reason: 'result_write_failed',
@@ -169,9 +186,17 @@ test.each([
         expect(gunzipSync(Buffer.from(await archive.arrayBuffer())).includes(video)).toBe(true);
       } else {
         const error = body.error?.data;
-        expect(error?.details).toHaveProperty('recordingArtifacts', [output]);
+        expect(error?.details, JSON.stringify(error)).toHaveProperty('recordingArtifacts', [
+          output,
+        ]);
         expect(error?.details).not.toHaveProperty('path');
-        if (outcome === 'result write failed') {
+        if (outcome === 'cleanup failed') {
+          expect(error).toMatchObject({
+            code: 'COMMAND_FAILED',
+            message: 'Recording cleanup failed',
+            details: { reason: 'recording_cleanup_failed' },
+          });
+        } else if (outcome === 'result write failed') {
           expect(error).toMatchObject({
             code: 'COMMAND_FAILED',
             message: 'Cannot write the attempt result',
