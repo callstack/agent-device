@@ -180,6 +180,7 @@ async function stopMockRecording(params: {
 
 function expectRecordVideoCalls(params: {
   generatedSession: string;
+  startFlags: DaemonRequest['flags'];
   artifactsDir: string | undefined;
   admissionLedger: RecordRuntimeHandlerParams['admissionLedger'];
   requestScope: RecordRuntimeHandlerParams['requestScope'];
@@ -204,11 +205,13 @@ function expectRecordVideoCalls(params: {
     'start',
     path.join(artifactsDir ?? '', 'attempt-1', 'recording.mp4'),
   ]);
+  assert.deepEqual(startCall.req.flags, params.startFlags);
   expectRecordRuntimeCall(stopCall, params);
   assert.strictEqual(stopCall.bindDevice, unavailableBindDevice);
   assert.strictEqual(stopCall.requestScope, params.requestScope);
   assert.strictEqual(stopCall.throwIfCanceled, params.throwIfCanceled);
   assert.deepEqual(stopCall.req.positionals, ['stop']);
+  assert.deepEqual(stopCall.req.flags, {});
 }
 
 function requireRecordVideoCalls(): [RecordRuntimeHandlerParams, RecordRuntimeHandlerParams] {
@@ -233,7 +236,10 @@ function expectRecordRuntimeCall(
   assert.strictEqual(call.admissionLedger, expected.admissionLedger);
 }
 
-test('test finalizes replay video exactly once when cancellation arrives after start', async () => {
+async function runRecordVideoSuite(params: {
+  flags: DaemonRequest['flags'];
+  throwIfCanceled: RecordRuntimeHandlerParams['throwIfCanceled'];
+}) {
   await getReplayExecution();
   vi.useFakeTimers({ now: 1_000 });
   const { root, replayPath, sessionStore, nestedRequests, events } = createRecordVideoFixture();
@@ -262,24 +268,13 @@ test('test finalizes replay video exactly once when cancellation arrives after s
     diagnostics: { emit: () => {} },
     progress: { report: () => {} },
   };
-  const cancellation = new Error('request canceled after recording start');
-  const throwIfCanceled = vi
-    .fn<() => void>()
-    .mockImplementationOnce(() => {})
-    .mockImplementation(() => {
-      throw cancellation;
-    });
-
   const request: DaemonRequest = {
     token: 'token',
     session: 'default',
     command: 'test',
     positionals: [replayPath],
     flags: {
-      recordVideo: true,
-      replayKeepSession: false,
-      saveScript: false,
-      force: false,
+      ...params.flags,
       artifactsDir: path.join(root, 'artifacts'),
       replayScriptSources: [replayScriptSourceBundleFor(replayPath)],
     },
@@ -294,7 +289,8 @@ test('test finalizes replay video exactly once when cancellation arrives after s
     bindExactDevice: unavailableBindExactDevice,
     screenRecordingAdmissionLedger,
     requestScope,
-    throwIfCanceled,
+    throwIfCanceled: params.throwIfCanceled,
+    suiteRequest: request,
   });
   if (!video) throw new Error('Expected replay video owner');
 
@@ -332,18 +328,37 @@ test('test finalizes replay video exactly once when cancellation arrives after s
   const testResult = suite.tests?.[0] ?? {};
   const generatedSession = testResult.session;
   if (typeof generatedSession !== 'string') throw new Error('Expected generated test session');
-  expectRecordVideoCalls({
+  return {
+    finish,
+    recordingState,
+    events,
+    nestedRequests,
     generatedSession,
     artifactsDir: testResult.artifactsDir,
     admissionLedger: screenRecordingAdmissionLedger,
     requestScope,
+  };
+}
+
+test('test finalizes replay video exactly once when cancellation arrives after start', async () => {
+  const cancellation = new Error('request canceled after recording start');
+  const throwIfCanceled = vi
+    .fn<() => void>()
+    .mockImplementationOnce(() => {})
+    .mockImplementation(() => {
+      throw cancellation;
+    });
+  const run = await runRecordVideoSuite({
+    flags: { recordVideo: true, replayKeepSession: false, saveScript: false, force: false },
     throwIfCanceled,
   });
+
+  expectRecordVideoCalls({ ...run, startFlags: {}, throwIfCanceled });
   assert.equal(throwIfCanceled.mock.calls.length, 1);
-  assert.equal(finish.mock.calls.length, 1);
-  assert.equal(recordingState.liveSlotCleared, true);
-  assert.deepEqual(events, ['record:start', 'open:dispatch', 'record:stop']);
-  const timingPath = path.join(testResult.artifactsDir ?? '', 'attempt-1', 'replay-timing.ndjson');
+  assert.equal(run.finish.mock.calls.length, 1);
+  assert.equal(run.recordingState.liveSlotCleared, true);
+  assert.deepEqual(run.events, ['record:start', 'open:dispatch', 'record:stop']);
+  const timingPath = path.join(run.artifactsDir ?? '', 'attempt-1', 'replay-timing.ndjson');
   const timingEvents = fs
     .readFileSync(timingPath, 'utf8')
     .trim()
@@ -354,7 +369,36 @@ test('test finalizes replay video exactly once when cancellation arrives after s
     ['video_recording_start', 'video_preroll_done', 'video_tail_start', 'video_recording_stop'],
   );
   assert.equal(
-    nestedRequests.some((nestedReq) => nestedReq.flags?.recordVideo === true),
+    run.nestedRequests.some((nestedReq) => nestedReq.flags?.recordVideo === true),
+    false,
+  );
+});
+
+test('test --record-video --hide-touches starts the attempt recording without the overlay and stops plainly', async () => {
+  const throwIfCanceled = vi.fn<() => void>();
+  const run = await runRecordVideoSuite({
+    flags: { recordVideo: true, hideTouches: true },
+    throwIfCanceled,
+  });
+
+  expectRecordVideoCalls({ ...run, startFlags: { hideTouches: true }, throwIfCanceled });
+  assert.equal(
+    run.nestedRequests.some(
+      (nestedReq) => nestedReq.flags?.recordVideo === true || nestedReq.flags?.hideTouches,
+    ),
+    false,
+  );
+});
+
+test('test --hide-touches without --record-video records nothing and keeps the flag off attempts', async () => {
+  const run = await runRecordVideoSuite({
+    flags: { hideTouches: true },
+    throwIfCanceled: vi.fn<() => void>(),
+  });
+
+  assert.equal(recordRuntimeMocks.handleRecordCommand.mock.calls.length, 0);
+  assert.equal(
+    run.nestedRequests.some((nestedReq) => nestedReq.flags?.hideTouches !== undefined),
     false,
   );
 });

@@ -104,6 +104,9 @@ export const testCommandMetadata = defineFieldCommandMetadata(
     timeoutMs: integerField(),
     retries: integerField(),
     recordVideo: booleanField(),
+    hideTouches: booleanField(
+      'With recordVideo, skip the touch overlay so each attempt exports its raw recording faster.',
+    ),
     artifactsDir: stringField(),
     shardAll: integerField(),
     shardSplit: integerField(),
@@ -215,6 +218,7 @@ const testCliSchema = {
     'timeoutMs',
     'retries',
     'recordVideo',
+    'hideTouches',
     'artifactsDir',
     'reporter',
     'reportJunit',
@@ -222,6 +226,9 @@ const testCliSchema = {
     'shardSplit',
     'testIme',
   ],
+  // A config or env `hideTouches` default is for standalone `record`. Only a typed --hide-touches
+  // reaches the suite, so Limrun and web recorders never see a default they refuse.
+  explicitOnlyFlags: ['hideTouches'],
 } as const satisfies CommandSchemaOverride;
 
 export const replayCliReader: CliReader = (positionals, flags) => ({
@@ -255,6 +262,7 @@ export const testCliReader: CliReader = (positionals, flags) => ({
   timeoutMs: flags.timeoutMs,
   retries: flags.retries,
   recordVideo: flags.recordVideo,
+  hideTouches: flags.hideTouches,
   artifactsDir: flags.artifactsDir,
   shardAll: flags.shardAll,
   shardSplit: flags.shardSplit,
