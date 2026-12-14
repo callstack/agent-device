@@ -571,11 +571,7 @@ const OPEN_ENDED_FIELDS = [
   ['a name with a subscript', 'user[key]=S3CRET', 'user[key]=[REDACTED]'],
   ['an XML element', '<ns:password>S3CRET</ns:password>', '<ns:password>[REDACTED]'],
   ['an XML element, attributes', '<Token type="x">S3CRET</Token>', '<Token type="x">[REDACTED]'],
-  [
-    'an HTML input',
-    '<input name="csrf_token" value="S3CRET">',
-    '<input name="csrf_token" value=[REDACTED]',
-  ],
+  ['an HTML input', '<input name="token" value="S3CRET">', '<input name="token" value=[REDACTED]'],
   [
     'a multipart field',
     'form-data; name="password"\r\n\r\nS3CRET\r\n--b--',
@@ -598,6 +594,7 @@ const OPEN_ENDED_FIELDS = [
   ['an SQL name', 'set `password` = S3CRET, `id` = 1', 'set `password` = [REDACTED]'],
   ['an SQL `key`', 'set `app key` = S3CRET', 'set `app key` = [REDACTED]'],
   ['a quote before an SQL name', 'key" `x` = S3CRET', 'key" `x` = [REDACTED]'],
+  ['two names, one quoted', 'password" x-auth=a\nS3CRET', 'password" x-auth=[REDACTED]'],
   ['a hexadecimal name', String.raw`p\x61ssword=S3CRET`, String.raw`p\x61ssword=[REDACTED]`],
   ['a number after a dotted name', 'user.password:8443', 'user.password:[REDACTED]'],
   [
