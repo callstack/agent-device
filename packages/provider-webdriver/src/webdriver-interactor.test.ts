@@ -1,3 +1,4 @@
+import { bindWebDriverApplicationLifecycle } from './lifecycle.ts';
 import assert from 'node:assert/strict';
 import { test, vi } from 'vitest';
 import { createSnapshotVisibility } from '@agent-device/contracts/snapshot';
@@ -1086,3 +1087,48 @@ test.each([true, false, 'failed'] as const)(
     );
   },
 );
+
+test('WebDriver resolves Android launch arguments before restarting the app', async () => {
+  const { interactor, transcript } = launchWorld('android', LAUNCH_ARGUMENT_CAPABILITIES);
+  const lifecycle = bindWebDriverApplicationLifecycle({
+    device: {
+      platform: 'android',
+      id: 'remote',
+      name: 'Android',
+      kind: 'device',
+      target: 'mobile',
+      booted: true,
+    },
+    signal: new AbortController().signal,
+    getInteractor: () => interactor,
+  });
+  await lifecycle.openApplication({
+    target: 'com.example.app',
+    positionals: ['com.example.app'],
+    appBundleId: 'com.example.app',
+    surface: 'app',
+    hasExistingSession: true,
+    relaunch: true,
+    prewarmRunnerBeforeOpen: false,
+    enableTestIme: false,
+    stateDir: '.',
+    execution: { launchArgs: ['--es', 'channel', 'qa'] },
+  });
+  assert.equal(transcript.length, 1);
+  assert.match(transcript[0]!, /^mobile: startActivity:.*MainActivity.*"stop":true/);
+});
+
+test('deep links reject launch arguments before terminating the app', async () => {
+  const { interactor, transcript } = launchWorld('ios', LAUNCH_ARGUMENT_CAPABILITIES);
+  const options = { url: 'example://home', terminateRunningApp: true };
+  await assert.rejects(
+    interactor.open('example', { ...options, launchArgs: ['-qa'] }),
+    /--launch-args/,
+  );
+  assert.deepEqual(transcript, []);
+  await interactor.open('example', options);
+  assert.deepEqual(transcript, [
+    'terminate:example',
+    'mobile: deepLink:{"url":"example://home","bundleId":"example"}',
+  ]);
+});

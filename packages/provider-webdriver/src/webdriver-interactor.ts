@@ -150,6 +150,9 @@ class WebDriverInteractor implements Interactor {
   ): Promise<void> {
     const { appBundleId, launchArgs = [], terminateRunningApp } = options;
     if (options?.url) {
+      if (launchArgs.length)
+        throw new AppError('INVALID_ARGS', 'Cannot combine --launch-args with a deep link.');
+      if (terminateRunningApp) await this.client.terminateApp(appBundleId ?? app);
       // XCUITest's deep-link extension names the target app `bundleId`; UiAutomator2's `package`.
       const target = this.backend === 'xctest' ? { bundleId: app } : { package: app };
       await this.client.executeScript('mobile: deepLink', [{ url: options.url, ...target }]);
