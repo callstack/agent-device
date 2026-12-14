@@ -65,3 +65,16 @@ test('staging refuses URLs and missing local APKs', async () => {
     code: 'INVALID_ARGS',
   });
 });
+
+test.skipIf(process.platform === 'win32')(
+  'rejects a linked data directory before listing installs',
+  async ({ onTestFinished }) => {
+    const root = await mkdtempForTest('ad-apksim-');
+    onTestFinished(() => fs.rm(root, { recursive: true, force: true }));
+    await fs.mkdir(path.join(root, 'other/app'), { recursive: true });
+    await fs.symlink('other', path.join(root, 'data'));
+    await expect(
+      prepareNativeLibraries(root, 'dev.example', 'arm64', new AbortController().signal),
+    ).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+  },
+);

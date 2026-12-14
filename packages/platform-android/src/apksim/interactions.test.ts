@@ -210,3 +210,14 @@ test('capture validates PNG before writing and scroll dispatches the planned swi
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('invalid IME JSON does not expose the response through the parse error', async () => {
+  const input = apksimInteractor(
+    async () => Buffer.from('private-text'),
+    new AbortController().signal,
+  );
+  await expect(input.keyboardStatus?.()).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    cause: undefined,
+  });
+});
