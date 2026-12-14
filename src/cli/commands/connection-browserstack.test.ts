@@ -103,6 +103,8 @@ test('connect browserstack generates local provider profile without credentials'
         providerApp: 'bs://app-id',
         providerProject: 'agent-device',
         providerBuild: 'build-a',
+        providerLocal: true,
+        providerLocalIdentifier: 'team-a',
       },
     });
 
@@ -116,6 +118,8 @@ test('connect browserstack generates local provider profile without credentials'
     assert.equal(generated.providerOsVersion, '14.0');
     assert.equal(generated.providerProject, 'agent-device');
     assert.equal(generated.providerBuild, 'build-a');
+    assert.equal(generated.providerLocal, true);
+    assert.equal(generated.providerLocalIdentifier, 'team-a');
     assert.equal(JSON.stringify(generated).includes('browser-key'), false);
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });

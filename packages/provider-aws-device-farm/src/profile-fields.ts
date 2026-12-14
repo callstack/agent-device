@@ -20,6 +20,8 @@ export const AWS_DEVICE_FARM_PROFILE_FIELDS: ProviderProfileFieldDeclaration = {
     providerNetworkProfile: 'refused',
     providerCustomNetwork: 'refused',
     providerNoResignApp: 'refused',
+    providerLocal: 'refused',
+    providerLocalIdentifier: 'refused',
     providerNetworkLogs: 'refused',
     providerNetworkHosts: 'refused',
     awsProjectArn: 'consumed',

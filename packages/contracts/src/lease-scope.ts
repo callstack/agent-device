@@ -282,6 +282,8 @@ const LEASE_ALLOCATE_PROVIDER_FLAG_KEYS = [
   'providerNetworkProfile',
   'providerCustomNetwork',
   'providerNoResignApp',
+  'providerLocal',
+  'providerLocalIdentifier',
   'providerNetworkLogs',
   'providerNetworkHosts',
   'awsProjectArn',

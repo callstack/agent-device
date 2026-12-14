@@ -60,6 +60,10 @@ function createBrowserStackWebDriver(host: ProviderPluginHost): CloudWebDriverRu
         'providerOsVersion',
         'BrowserStack requires --provider-os-version <version>.',
       );
+      const deviceFeatures = buildBrowserStackDeviceFeatureCapabilities(
+        readBrowserStackDeviceFeatureFields(request.flags),
+        platform,
+      );
       const upload = {
         clientVersion,
         env,
@@ -90,10 +94,7 @@ function createBrowserStackWebDriver(host: ProviderPluginHost): CloudWebDriverRu
           projectName: readFlag(request, 'providerProject'),
           buildName: readFlag(request, 'providerBuild') ?? lease.runId,
           sessionName: readFlag(request, 'providerSessionName') ?? lease.leaseId,
-          deviceFeatures: buildBrowserStackDeviceFeatureCapabilities(
-            readBrowserStackDeviceFeatureFields(request.flags),
-            platform,
-          ),
+          deviceFeatures,
           configured: buildCloudWebDriverBaseCapabilities(platform, deviceName),
         }),
       };

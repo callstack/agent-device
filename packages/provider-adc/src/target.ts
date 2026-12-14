@@ -23,6 +23,8 @@ const profileFields: ProviderProfileFieldDeclaration = {
     providerNetworkProfile: 'refused',
     providerCustomNetwork: 'refused',
     providerNoResignApp: 'refused',
+    providerLocal: 'refused',
+    providerLocalIdentifier: 'refused',
     providerNetworkLogs: 'refused',
     providerNetworkHosts: 'refused',
     awsProjectArn: 'refused',

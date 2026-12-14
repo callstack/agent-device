@@ -43,6 +43,8 @@ function buildFlags(options: InternalRequestOptions): CommandFlags {
     providerNetworkProfile: options.providerNetworkProfile,
     providerCustomNetwork: options.providerCustomNetwork,
     providerNoResignApp: options.providerNoResignApp,
+    providerLocal: options.providerLocal,
+    providerLocalIdentifier: options.providerLocalIdentifier,
     providerNetworkLogs: options.providerNetworkLogs,
     providerNetworkHosts: options.providerNetworkHosts,
     awsProjectArn: options.awsProjectArn,

@@ -657,6 +657,8 @@ function buildClientConfig(ctx: CliRunContext): InternalClientConfig {
     providerNetworkProfile: currentFlags.providerNetworkProfile,
     providerCustomNetwork: currentFlags.providerCustomNetwork,
     providerNoResignApp: currentFlags.providerNoResignApp,
+    providerLocal: currentFlags.providerLocal,
+    providerLocalIdentifier: currentFlags.providerLocalIdentifier,
     providerNetworkLogs: currentFlags.providerNetworkLogs,
     providerNetworkHosts: currentFlags.providerNetworkHosts,
     awsProjectArn: currentFlags.awsProjectArn,

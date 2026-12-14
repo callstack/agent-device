@@ -26,6 +26,8 @@ export const REVYL_PROFILE_FIELDS: ProviderProfileFieldDeclaration = {
     providerNetworkProfile: 'refused',
     providerCustomNetwork: 'refused',
     providerNoResignApp: 'refused',
+    providerLocal: 'refused',
+    providerLocalIdentifier: 'refused',
     providerNetworkLogs: 'refused',
     providerNetworkHosts: 'refused',
     awsProjectArn: 'refused',

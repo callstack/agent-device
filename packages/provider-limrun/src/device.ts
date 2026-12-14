@@ -48,6 +48,8 @@ export const LIMRUN_PROFILE_FIELDS: ProviderProfileFieldDeclaration = {
     providerNetworkProfile: 'refused',
     providerCustomNetwork: 'refused',
     providerNoResignApp: 'refused',
+    providerLocal: 'refused',
+    providerLocalIdentifier: 'refused',
     providerNetworkLogs: 'consumed',
     providerNetworkHosts: 'consumed',
     awsProjectArn: 'refused',
