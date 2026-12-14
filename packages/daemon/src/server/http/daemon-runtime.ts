@@ -1,6 +1,5 @@
 import type { ExpiryProviderSettlement } from '../lease-session-end.ts';
 import type { ComposeDaemonRuntimeDeps } from './daemon-runtime-deps.ts';
-import { recoverAppLogSessionsAtStartup } from './daemon-startup-app-log-recovery.ts';
 import {
   resolveAppLogSessionArtifacts,
   resolveSessionRequestLogPath,
@@ -656,6 +655,7 @@ async function startDaemonRuntimeOnHost(
     hasDeviceClaimAuthority: (device) => processOwnsActiveDeviceClaim(device, env),
     onDiagnostic: (diagnostic) => startupDiagnostics.push(diagnostic),
   });
+  const { recoverAppLogSessionsAtStartup } = await import('./daemon-startup-app-log-recovery.ts');
   await recoverAppLogSessionsAtStartup({
     sessionsDir,
     ownerLifecycle: deps.ownerLifecycle,
