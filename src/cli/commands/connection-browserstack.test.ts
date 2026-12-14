@@ -433,18 +433,8 @@ function readEmittedSessions(texts: readonly string[]): Set<string> {
   return sessions;
 }
 
-function readGeneratedConfig(configPath: string): {
-  providerApp?: string;
-  providerOsVersion?: string;
-  providerProject?: string;
-  providerBuild?: string;
-} {
-  return JSON.parse(fs.readFileSync(configPath, 'utf8')) as {
-    providerApp?: string;
-    providerOsVersion?: string;
-    providerProject?: string;
-    providerBuild?: string;
-  };
+function readGeneratedConfig(configPath: string): Record<string, unknown> {
+  return JSON.parse(fs.readFileSync(configPath, 'utf8')) as Record<string, unknown>;
 }
 
 function readRequiredActiveState(stateDir: string): RemoteConnectionState {
