@@ -639,9 +639,7 @@ async function startDaemonRuntimeOnHost(
     if (httpPort) stdout.write(`AGENT_DEVICE_DAEMON_HTTP_PORT=${httpPort}\n`);
   };
 
-  rollback.onRollback(async () => {
-    await deps.ownerLifecycle.clearDaemonLockConfiguration();
-  });
+  rollback.onRollback(() => deps.ownerLifecycle.clearDaemonLockConfiguration());
   const registration = attachmentRegistration ?? (await acquireRegistration());
   rollback.onRollback(() => {
     expiredProviderLeaseReleaser.finishPersistence({ retainRegistration: false });

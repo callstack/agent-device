@@ -677,6 +677,7 @@ test('network dump: a live capture with no requests yet says so and does not rea
   expect(
     await binding.operations.networkDump?.({
       sessionId: 'session',
+      lifetimeId: 'lifetime-1',
       maxEntries: 25,
       include: 'headers',
       maxPayloadChars: 2048,
@@ -700,6 +701,7 @@ test.each([
 
   const result = await binding.operations.networkDump?.({
     sessionId: 'session',
+    lifetimeId: 'lifetime-1',
     maxEntries: 25,
     include: 'headers',
     maxPayloadChars: 2048,
