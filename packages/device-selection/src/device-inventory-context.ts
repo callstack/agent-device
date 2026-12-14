@@ -15,7 +15,11 @@ const INVENTORY_CONTEXT_REASONS = {
 } as const satisfies ReasonTable<'device selection'>;
 
 type DeviceInventoryContext = ComposedDeviceInventoryGateways &
-  Readonly<{ requestScope: PlatformRequestScope }>;
+  Readonly<{
+    requestScope: PlatformRequestScope;
+    admitSerial?: (serial?: string) => void;
+    visible?: (device: DeviceInfo) => boolean;
+  }>;
 
 const deviceInventoryContext = new AsyncLocalStorage<DeviceInventoryContext>();
 
@@ -48,9 +52,12 @@ export async function readDeviceInventory(
   request: DeviceInventoryRequest,
 ): Promise<DeviceInventoryDiscovery> {
   const context = requiredContext();
+  context.admitSerial?.(request.serial);
   const result = await context.providerFirst.discoverWithSource(request, context.requestScope);
   return {
-    devices: result.devices.map((device) => ({ ...device })),
+    devices: result.devices
+      .filter((device) => context.visible?.(device) ?? true)
+      .map((device) => ({ ...device })),
     source: result.source,
   };
 }
@@ -66,8 +73,11 @@ async function discoverFrom(
   request: DeviceInventoryRequest,
 ): Promise<DeviceInfo[]> {
   const context = requiredContext();
+  context.admitSerial?.(request.serial);
   const devices = await context[gateway].discover(request, context.requestScope);
-  return devices.map((device) => ({ ...device }));
+  return devices
+    .filter((device) => context.visible?.(device) ?? true)
+    .map((device) => ({ ...device }));
 }
 
 function requiredContext(): DeviceInventoryContext {

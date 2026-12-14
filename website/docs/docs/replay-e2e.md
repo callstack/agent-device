@@ -135,6 +135,8 @@ scroll bottom
 
 A `#` only starts a comment at the beginning of a line. A scroll line carries `--until` and `--max-passes`, and keeps its distance either as a relative amount positional (`scroll down 0.8` or `scroll down 0.8 --until <selector>`) or as an explicit pixel distance (`scroll down --pixels <n>` or `scroll down --pixels <n> --until <selector>`). `wait` carries `--raw`, `--depth <n>`, and `--scope <selector|@ref>` to choose the capture its target is read from. Scripts use only these long spellings: the `-d`/`-s` CLI aliases are not flags in a script, so a hand-written line such as `wait text -s so funny` still waits for that literal text.
 
+In a `.ad` script, `wait text "@e12-s3"` searches for the literal substring `@e12-s3`. A reference target such as `wait @e12-s3` replays as `wait @e12` because the generation belongs to the session that issued the ref.
+
 ## Run replay
 
 ```bash
@@ -181,6 +183,7 @@ agent-device test "./workflows/**/*.ad" --platform android
 agent-device test ./workflows --timeout 60000 --retries 1
 agent-device test ./workflows --artifacts-dir ./tmp/agent-device-artifacts
 agent-device test ./workflows --reporter default --reporter junit:./tmp/junit.xml
+agent-device test ./workflows --record-video --hide-touches
 ```
 
 - `test` discovers `.ad` files from files, directories, or globs and runs them serially.
@@ -189,9 +192,10 @@ agent-device test ./workflows --reporter default --reporter junit:./tmp/junit.xm
 - `--platform` filters which files run; with a filter, files without a `context platform=` header are skipped. When filtering leaves no runnable sources, the no-match error reports how many sources were skipped for having no `context platform=` header versus how many declared another platform. Add the header to run a file under a filter, or omit `--platform` and let the selected device decide.
 - Set `context timeout=...` and `context retries=...` per script; CLI flags override them. Retries are capped at `3`, and duplicate keys in the context header fail fast instead of silently overriding each other.
 - By default, suite artifacts are written under `.agent-device/test-artifacts/<run-id>/...`. Each attempt writes `replay.ad`, `result.txt`, and `replay-timing.ndjson`. Failed attempts also keep copied logs and artifact files when the replay produced them.
-- With remote `test --record-video --json`, `recordingArtifacts` includes verified recordings collected before the suite responds. Use the producing lease to download each `artifactId`, even after downloading the suite archive. If cleanup finishes after the response or the suite warns that it could not include a recording, check the daemon host for the recording files.
+- With remote `test --record-video --json`, `recordingArtifacts` includes verified recordings collected before the suite responds. If the suite fails before returning a result, `error.details.recordingArtifacts` lists any recordings already published by the daemon. Each entry includes the attempt session, file name and `artifactId`. Use the producing lease to download each `artifactId`, even after downloading the suite archive. If cleanup finishes after the response or the suite warns that it could not include a recording, check the daemon host for the recording files.
 - Copied diagnostic artifacts receive numbered filenames when their names collide with another artifact, a replay source, timing trace, or attempt manifest. `result.txt` lists the retained names in `copiedArtifacts`.
 - `replay-timing.ndjson` records attempt, cleanup, and per-step start/stop events with durations. Upload it from CI even for passing runs when comparing local and CI performance.
+- `--record-video` writes `recording.mp4` in each attempt directory (`recording.webm` for web). On backends with a touch overlay, a macOS daemon host draws touches on the recording the way `record stop` does. Other hosts keep it raw, with gesture telemetry beside it. Add `--hide-touches` to skip that overlay pass and keep the raw recording; `recording.gesture-telemetry.json` still lists the gestures. Without `--record-video`, `--hide-touches` has no effect, and a `hideTouches` default from config or env does not reach `test`; only a typed `--hide-touches` does. Backends without a touch overlay (HarmonyOS, web, Limrun) refuse `--hide-touches` at record start, so `test --record-video --hide-touches` fails there.
 - When an attempt hits its timeout, it is marked failed and the replay gets a short grace period to stop before the session is cleaned up.
 - The default text reporter streams live progress on stderr while a suite runs, then prints the final summary, failed tests, and passed-on-retry flaky tests. Use `--verbose` to include step traces in completed-test progress output.
 - The default reporter prints a `Warnings:` section after the summary when any test accumulated composable warnings — for example a Maestro step with `optional: true` that was skipped — whether that test passed or failed. A failing `replay` run repeats the warnings it accumulated as `Warning:` lines after the error. `--json` carries the same strings in each test result's `warnings` array.

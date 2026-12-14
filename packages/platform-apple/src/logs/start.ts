@@ -88,6 +88,7 @@ export async function startAppleAppLogs(
       backend,
       outputPath: input.outputPath,
       ...(input.pidPath === undefined ? {} : { pidPath: input.pidPath }),
+      lifetimeId: input.lifetimeId,
     };
     const result = createAppLogStartResult(
       handle,

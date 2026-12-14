@@ -32,6 +32,7 @@ const MISSING_HDC = 'hdc not found in PATH';
 /** The app-scoped `logs start` input every start test uses. */
 const startInput = {
   sessionId: 'session',
+  lifetimeId: 'lifetime-1',
   appBundleId: 'com.example.harmony',
   outputPath: '/tmp/app.log',
   fence: { token: 'fence', generation: 1 },
@@ -158,6 +159,7 @@ test('rejects cross-session start and recovery paths before host authority is us
   await expect(
     binding.operations.appLogStart?.({
       sessionId: 'session',
+      lifetimeId: 'lifetime-1',
       appBundleId: 'com.example.harmony',
       outputPath: '/tmp/other/app.log',
       fence: { token: 'fence', generation: 1 },
@@ -182,6 +184,7 @@ test('HarmonyOS log preflight answers an already-aborted request before any HDC 
   await expect(
     binding.operations.appLogStart?.({
       sessionId: 'session',
+      lifetimeId: 'lifetime-1',
       appBundleId: 'com.example.harmony',
       outputPath: '/tmp/app.log',
       fence: { token: 'fence', generation: 1 },

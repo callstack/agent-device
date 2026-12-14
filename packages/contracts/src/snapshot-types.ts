@@ -59,7 +59,7 @@ export type BackendSnapshotOptions = SnapshotOptions & {
   outPath?: string;
 };
 export type AndroidSnapshotBackendMetadata = {
-  backend: 'android-helper';
+  backend: 'android-helper' | 'apksim';
   /**
    * Physical pixels per density-independent pixel of the display the bounds are measured on, as
    * the helper's `DisplayMetrics` report it (2.625 on a 420 dpi phone). Node rects and points are

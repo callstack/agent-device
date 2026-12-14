@@ -1,3 +1,4 @@
+import { withLocalSocket } from '../../../../core/daemon-policy.ts';
 import { daemonPlatformServicesFixture } from '../../../../__tests__/support/platform-services-fixture.ts';
 import { test, expect, vi, beforeEach } from 'vitest';
 
@@ -939,4 +940,39 @@ test('a fresh iOS open that observed its app still leaves the next capture to wa
     action: 'open',
     readiness: 'first-screen',
   });
+});
+
+test('apksim resolves a relative APK against each open request workspace before dispatch', async () => {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'relative-apk';
+  const device = { ...makeAndroidEmulator(), kind: 'simulator' as const, id: 'apksim:relative' };
+  mockResolveTargetDevice.mockResolvedValue(device);
+  for (const step of ['first', 'reopen']) {
+    const cwd = mkdtempForTestSync('apk-' + step + '-');
+    mockResolveOpenTarget.mockResolvedValueOnce({ appBundleId: 'dev.example' });
+    const result = await withLocalSocket(
+      async () =>
+        await handleSessionCommands({
+          host: createTestHostEnvironment(),
+          createCommandSurface: fakeCreateCommandSurface,
+          platformServices: daemonPlatformServicesFixture(),
+          sessionStore,
+          sessionName,
+          logPath: path.join(cwd, 'daemon.log'),
+          invoke: noopInvoke,
+          req: {
+            token: 't',
+            session: sessionName,
+            command: 'open',
+            positionals: ['./app.apk'],
+            flags: { platform: 'android', serial: device.id, snapshot: false },
+            meta: { cwd },
+          },
+        }),
+    );
+    expect(result).toMatchObject({ ok: true });
+    const target = path.join(cwd, 'app.apk');
+    expect(mockResolveOpenTarget.mock.lastCall?.[2].target).toBe(target);
+    expect(mockDispatch.mock.lastCall?.[2]).toEqual([target]);
+  }
 });

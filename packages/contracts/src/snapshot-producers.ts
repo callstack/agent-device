@@ -20,6 +20,7 @@ export type KnownSnapshotProducer =
   | 'revyl-ios-tree'
   | 'revyl-android-tree'
   | 'android-uiautomator'
+  | 'apksim-views'
   | 'cdp-dom'
   | 'harmonyos-uitest'
   | 'macos-helper'
@@ -144,6 +145,15 @@ export const SNAPSHOT_PRODUCERS = {
     sparseRootWarning: 'none',
   },
   'revyl-android-tree': {
+    channels: ['android'],
+    truncation: 'unavailable',
+    residue: 'provider-derived',
+    quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
+    refs: 'dense',
+    sparseRootWarning: 'none',
+  },
+  'apksim-views': {
     channels: ['android'],
     truncation: 'unavailable',
     residue: 'provider-derived',

@@ -358,6 +358,34 @@ test('wait keeps the -d/-s CLI aliases out of the script grammar', () => {
   assert.equal(parsed[0]?.flags.snapshotDepth, undefined);
 });
 
+test('wait parses a generation pin only on the ref target', () => {
+  for (const ref of ['@e12-s3', '@e12~s3']) {
+    const text = parseReplayScriptDetailed(`wait text "${ref}" 2500`).actions[0];
+    assert.deepEqual(text?.positionals, ['text', ref, '2500']);
+
+    const target = parseReplayScriptDetailed(`wait --raw ${ref} 2500`).actions[0];
+    assert.deepEqual(target?.positionals, ['@e12', '2500']);
+    assert.equal(target?.flags.snapshotRaw, true);
+  }
+});
+
+test('wait saves ref-shaped words in text and strips the pin from a ref target', () => {
+  const positionals = ['text', 'Order', '@e12-s3', '2500'];
+  const action: SessionAction = {
+    ts: 0,
+    command: 'wait',
+    positionals,
+    flags: { snapshotRaw: true },
+  };
+  const saved = formatPortableActionLine(action);
+  const parsed = parseReplayScriptDetailed(saved).actions[0];
+  assert.deepEqual(parsed?.positionals, positionals);
+  assert.equal(parsed?.flags.snapshotRaw, true);
+
+  const ref = formatPortableActionLine({ ...action, positionals: ['@e12-s3', '2500'] });
+  assert.equal(ref, 'wait @e12 2500 --raw');
+});
+
 test('wait replay script writes its capture-scope flags back', () => {
   const actions: SessionAction[] = [
     {

@@ -61,6 +61,7 @@ test('starts a poller over the current reader and persists the provider descript
 
   const started = await operations.appLogStart({
     sessionId: 'one',
+    lifetimeId: 'lifetime-1',
     appBundleId: 'com.example.app',
     outputPath: '/sessions/one/app.log',
     fence,
@@ -95,6 +96,7 @@ test('refuses to start without a current reader using the provider message', asy
   await expect(
     operations.appLogStart({
       sessionId: 'one',
+      lifetimeId: 'lifetime-1',
       appBundleId: 'com.example.app',
       outputPath: '/sessions/one/app.log',
       fence,
@@ -121,6 +123,7 @@ test('disposes the current reader when the request aborts before the poller adop
   await expect(
     operations.appLogStart({
       sessionId: 'one',
+      lifetimeId: 'lifetime-1',
       appBundleId: 'com.example.app',
       outputPath: '/sessions/one/app.log',
       fence,

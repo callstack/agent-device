@@ -1,3 +1,4 @@
+import { assertLeaseDeviceKey } from '../core/daemon-policy.ts';
 import type { DeviceLease, ProviderLeaseRelease } from '@agent-device/contracts/device';
 import {
   LEASE_REASONS,
@@ -172,6 +173,7 @@ export class LeaseRegistry {
   putHostLease(leaseId: string, request: AllocateLeaseRequest): DeviceLease {
     const id = normalizeRequiredLeaseId(leaseId);
     const normalized = normalizeAllocateLeaseRequest(request);
+    assertLeaseDeviceKey(normalized.deviceKey);
     this.cleanupExpiredLeases();
     const leaseTtlMs = this.resolveLeaseTtlMs(normalized.ttlMs);
     const existing = this.leases.get(id);
@@ -859,6 +861,7 @@ export class LeaseRegistry {
 
   /** Every renewal route ends here, so a host-pinned lease never outlives the host's window. */
   private refreshLease(lease: DeviceLease, ttlMs: number, now = this.now()): DeviceLease {
+    assertLeaseDeviceKey(lease.deviceKey);
     const hostTtlMs = this.hostTtlMsByLeaseId.get(lease.leaseId);
     lease.heartbeatAt = now;
     lease.expiresAt = now + (hostTtlMs === undefined ? ttlMs : Math.min(ttlMs, hostTtlMs));

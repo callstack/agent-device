@@ -59,6 +59,8 @@ export type AppLogLiveHandle = LiveResourceHandle<AppLogCompletion> &
 
 export type AppLogStartInput = Readonly<{
   sessionId: string;
+  /** The session lifetime that owns the artifacts; recovery resolves them from it. */
+  lifetimeId: string;
   appBundleId: string;
   outputPath: string;
   pidPath?: string;
@@ -155,7 +157,11 @@ export type AppLogRuntimeHost = Readonly<{
   appleTools: AppleToolHost;
   toolchains: HostToolchainPreparer;
   artifacts: Readonly<{
-    resolveSession(sessionId: string): AppLogSessionArtifacts;
+    /**
+     * `lifetimeId` is undefined only for a descriptor written before app logs were scoped to a
+     * session lifetime; those keep the address-scoped paths.
+     */
+    resolveSession(sessionId: string, lifetimeId: string | undefined): AppLogSessionArtifacts;
   }>;
   outputs: Readonly<{
     openAppend(path: string): Promise<AppLogOutputSink>;

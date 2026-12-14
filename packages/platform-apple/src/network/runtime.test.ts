@@ -431,6 +431,7 @@ test('an invalid redaction pattern skips history instead of failing the dump', a
 function input(overrides: Partial<NetworkDumpInput> = {}): NetworkDumpInput {
   return {
     sessionId: 'one',
+    lifetimeId: 'lifetime-1',
     appBundleId: 'com.example.app',
     maxEntries: 25,
     include: 'summary' as const,

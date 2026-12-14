@@ -6,7 +6,7 @@ import type {
   LaunchedProcessStopConfirmation,
 } from '@agent-device/contracts/device-boot';
 import type { AndroidEmulatorLaunchIdentity } from '@agent-device/contracts/device-readiness-runtime';
-import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
+import { isAndroidAppSimulator, isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 
 /**
  * The single answer to "when did this device's current boot begin?", assembled from whichever
@@ -20,7 +20,7 @@ export const deviceBootObservation: DeviceBootObservationService = Object.freeze
         await import('@agent-device/platform-apple/simulator-boot');
       return await observeSimulatorBootTimeMs(device);
     }
-    if (device.platform === 'android') {
+    if (device.platform === 'android' && !isAndroidAppSimulator(device)) {
       const { observeAndroidBootTimeMs } =
         await import('@agent-device/platform-android/device-boot');
       return await observeAndroidBootTimeMs(device);

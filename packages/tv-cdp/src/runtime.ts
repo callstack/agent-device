@@ -392,6 +392,7 @@ function createTvPlatformRuntime(
           tv: tvId(device),
           appBundleId: target.appBundleId,
           outputPath: target.outputPath,
+          ...(target.lifetimeId === undefined ? {} : { lifetimeId: target.lifetimeId }),
         }),
         matchesDevice: (descriptor) => descriptor.tv === tvId(device),
         reconnect: async (descriptor) => {

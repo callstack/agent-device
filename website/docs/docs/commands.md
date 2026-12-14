@@ -115,6 +115,41 @@ Select a device:
 - With no `--device`, `--udid`, or `--serial`, a command that needs one device prefers virtual over physical and booted over offline devices. If several still tie, such as two booted emulators, it fails with `AMBIGUOUS_MATCH` and lists the candidates. Commands inside a session use the session's device.
 - Commands without `--session` use an implicit session for your worktree and platform. For named sessions and `--session-lock`, see [Sessions](/docs/sessions).
 
+#### Run an Android app with apksim (experimental)
+
+Install Google Android CLI 1.1.17205650 or later on your PATH. Agent Device sets
+`ANDROID_CLI_APKSIM=1` for the experimental simulator. Select a local instance with
+`--platform android --serial apksim:<instance>`. Use the same `serial` value in the Node SDK
+or MCP. Run only APKs you trust. The app executes on the daemon host. Use the local Unix socket transport and a short state directory. HTTP, TCP and leased requests cannot use APKSim.
+
+```bash
+agent-device open ./app.apk --platform android --serial apksim:demo --session demo
+agent-device snapshot -i --session demo
+agent-device keyboard status --session demo
+agent-device screenshot demo.png --session demo
+agent-device close --session demo
+```
+
+Each instance keeps its packages and data under `~/.apksim/run`. Use letters, digits, underscores,
+dots and hyphens in its name. Start with a letter, digit or underscore. Numeric-only suffixes select ADB TCP ports. Discovery hides APKSim ADB endpoints and refuses direct selection of those endpoints. Discovery requires the
+explicit serial. `boot` prepares the package store. The simulator has no home screen and starts
+its process at `open`. Plain `close` stops the process this daemon launched. If the daemon
+has exited and left an orphaned instance, use `daemon stop --clean` to quit its owned instances. For manual recovery, run `ANDROID_CLI_APKSIM=1 android apksim -- ctl demo quit`
+with your instance name.
+
+Use `install` with a local APK, then `open` with its package name. To reset one app, use
+`reinstall <package> <apk>` or add `--launch-args=--fresh` to `open`. Launches default to
+headless. Add `--launch-args=--window` for a window or `--launch-args=--profile=tablet`
+for a built-in profile.
+
+Snapshots include virtual views published by APKSim. Use `press`, `longpress`, `swipe`, `scroll`, `fill`,
+`type`, `back`, `keyboard status`, `keyboard dismiss`, and `keyboard enter` through the control socket.
+Status reports whether the active editor requests the keyboard. Dismiss moves focus with Tab
+up to twice. If an editor still requests the keyboard, dismiss returns `UNSUPPORTED_OPERATION` with reason `keyboard_dismiss_unavailable`.
+Use `orientation`
+with a fixed rotation. Device features such as fingerprint simulation and screen recording
+return `UNSUPPORTED_OPERATION`.
+
 Device claims and the daemon:
 
 <!-- generated:command device -->
@@ -1536,6 +1571,7 @@ agent-device test <path-or-glob>...
 | `--bundle-url <url>` | Session-scoped bundle URL hint |
 | `--test-ime` | open/test/replay: activate the headless Android test IME for deterministic Unicode text entry (default on for emulators; opt-in on real devices; on test/replay it applies to the sessions the flow opens) |
 | `--no-test-ime` | open/test/replay: keep the real Android keyboard even on emulators (opt out of the headless test IME; on test/replay it applies to the sessions the flow opens) |
+| `--hide-touches` | Record, test --record-video: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only |
 | `--update, -u` | Replay: retired as a rewrite (ADR 0012) — never edits the .ad file; every divergence already carries ranked selector suggestions, --update or not |
 | `--maestro` | Replay: treat input as a supported Maestro YAML subset; unsupported syntax fails loudly. Requires the @agent-device/maestro plugin, install separately. See agent-device help maestro for commands and boundaries |
 | `-e KEY=VALUE, --env KEY=VALUE` | Replay/Test: inject or override a ${KEY} variable for the script (repeatable) |
@@ -2414,14 +2450,14 @@ agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--qu
 | --- | --- |
 | `--fps <n>` | Record: target frames per second (iOS physical device runner); also lowers the touch-overlay rate, which never exceeds 30 |
 | `--quality <medium\|high>` | Record: output quality preset; Android maps this to screenrecord bitrate, Limrun sessions map medium to recorder quality 5 and high to 8; Apple export always preserves the captured resolution, so it has no effect there. Legacy numeric values 5-7 map to medium; 8-10 map to high |
-| `--hide-touches` | Record: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only |
+| `--hide-touches` | Record, test --record-video: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only |
 | `--scope <app\|device\|system>` | Record: app requires an active app session; device/system records the whole screen |
 
 **`record stop`**
 
 | Option | What it does |
 | --- | --- |
-| `--hide-touches` | Record: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only |
+| `--hide-touches` | Record, test --record-video: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only |
 
 **`record contact-sheet`**
 
@@ -2456,7 +2492,7 @@ Exact behavior: `agent-device help record`.
 Manage session app logs.
 
 ```bash
-agent-device logs path | logs start | logs stop | logs clear [--restart] | logs doctor | logs mark [message...]
+agent-device logs path | logs start | logs stop | logs clear [--restart] | logs doctor | logs mark [message...] | logs read [limit] [cursor]
 ```
 
 **`logs path`**
@@ -2482,6 +2518,10 @@ Reads no options.
 Reads no options.
 
 **`logs mark`**
+
+Reads no options.
+
+**`logs read`**
 
 Reads no options.
 
@@ -2522,8 +2562,9 @@ Exact behavior: `agent-device help network`.
 <!-- /generated -->
 
 ```bash
-agent-device logs path                  # e.g. ~/.agent-device/sessions/default/app.log
+agent-device logs path                  # Print this session's app.log path on the daemon's machine
 agent-device logs start                 # Stream app output to that file (requires open first)
+agent-device logs read 100 <cursor>     # Page app.log through the daemon from a cursor a logs command returned
 agent-device logs clear                 # Truncate app.log and remove rotated app.log.N files (requires a stopped stream)
 agent-device logs mark "before submit"  # Insert a timeline marker into app.log
 agent-device events 50 100              # Page 50 events starting at cursor 100

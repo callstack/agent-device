@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import { readFileIdentity } from '@agent-device/host-kit/file';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
@@ -30,7 +32,10 @@ import {
 } from '../daemon-client-transport.ts';
 import { DAEMON_TRANSPORT_REASONS } from '../daemon-client-transport-reasons.ts';
 import { DAEMON_UNAVAILABLE_REASONS } from '../daemon-lifecycle-errors.ts';
-import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
+import {
+  daemonLocalSocketPath,
+  resolveDaemonPaths,
+} from '@agent-device/daemon-contracts/daemon-resolution';
 import { createDaemonProxyServer } from '@agent-device/proxy';
 import { invalidateRemoteDaemonHealth } from '../daemon-client-remote-health-cache.ts';
 
@@ -79,6 +84,45 @@ test('remote health stops waiting when canceled during admission', async () => {
     release();
   }
 });
+
+test.skipIf(process.platform === 'win32')(
+  'a local socket must match the private registered endpoint before dispatch',
+  async () => {
+    const paths = resolveDaemonPaths(mkdtempForTestSync('ad-'));
+    const port = 12345;
+    const file = daemonLocalSocketPath(paths.baseDir, process.pid, port);
+    let writes = 0;
+    const server = net.createServer((socket) =>
+      socket.once('data', () => {
+        writes++;
+        socket.end('{"ok":true,"data":{}}\n');
+      }),
+    );
+    const send = (localSocketIdentity?: string) =>
+      sendRequest(
+        { token: 'test', pid: process.pid, port, localSocket: true, localSocketIdentity },
+        { token: 'test', session: 'default', command: 'devices', positionals: [] },
+        'socket',
+        paths,
+        2000,
+        { host: createTestHostEnvironment() },
+      );
+    try {
+      server.listen(file);
+      await once(server, 'listening');
+      fs.chmodSync(file, 0o666);
+      await assert.rejects(send(readFileIdentity(file)), { code: 'COMMAND_FAILED' });
+      fs.chmodSync(file, 0o600);
+      await assert.rejects(send('different'), { code: 'COMMAND_FAILED' });
+      await assert.rejects(send(), { code: 'COMMAND_FAILED' });
+      assert.equal((await send(readFileIdentity(file))).ok, true);
+      assert.equal(writes, 1);
+    } finally {
+      server.close();
+      fs.rmSync(paths.baseDir, { recursive: true, force: true });
+    }
+  },
+);
 
 test('a refused socket connect fails the request without retrying over HTTP', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;

@@ -258,6 +258,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | Reason | Meaning |
 | --- | --- |
 | `app_log_redact_pattern_invalid` | A redaction pattern in `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` does not compile; `details.patternIndex` names the field and the pattern text is not echoed. |
+| `APP_LOG_CURSOR_EXPIRED` | The cursor names a position that `logs clear` or rotation removed. `details.earliestCursor` is the oldest position still readable. |
 | `simulator-log-stream-launch-timeout` | The simulator log stream did not start in time. |
 
 ### `network`
@@ -585,6 +586,12 @@ These reasons can come from more than one command.
 | --- | --- |
 | `managed-device-transport-mismatch` | The call aimed a managed adb transport at another device, target, or server. |
 
+### Android apksim
+
+| Reason | Meaning |
+| --- | --- |
+| `android_apksim_control_unavailable` | The named APKSim instance has no available app control socket. |
+
 ### Android helper install
 
 | Reason | Meaning |
@@ -895,6 +902,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
+| `android_apksim_adb_endpoint` | ADB lists an APKSim instance that must be selected through its native serial. |
 | `invalid_device_pin` | A device-pin selector names a platform, device, udid, or serial the request cannot carry. |
 
 ### Device selection

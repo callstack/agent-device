@@ -41,10 +41,11 @@ type NetworkRequest = Readonly<{
 }>;
 
 export async function handleNetworkCommand(params: NetworkHandlerParams): Promise<DaemonResponse> {
-  const session = params.sessionStore.get(params.sessionName);
-  if (!session) {
+  const ref = params.sessionStore.lookup(params.sessionName);
+  if (!ref) {
     return errorResponse('SESSION_NOT_FOUND', 'network requires an active session');
   }
+  const session = ref.session;
 
   try {
     const bindDevice = requireNetworkBindDevice(params.bindDevice);
@@ -62,6 +63,7 @@ export async function handleNetworkCommand(params: NetworkHandlerParams): Promis
     const appLog = session.appLog?.handle.inspect();
     const result = await runtime.operations.networkDump({
       sessionId: params.sessionName,
+      lifetimeId: ref.lifetime.journalId,
       appBundleId: session.appBundleId,
       ...(appLog ? { appLogSnapshot: { state: appLog.state, startedAt: appLog.startedAt } } : {}),
       maxEntries: request.maxEntries,
