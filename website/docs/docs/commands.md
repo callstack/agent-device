@@ -2508,12 +2508,16 @@ Exact behavior: `agent-device help events`.
 Inspect HTTP(S) traffic from session logs.
 
 ```bash
-agent-device network dump [limit] [summary|headers|body|all] [--include summary|headers|body|all] | network log [limit] [summary|headers|body|all] [--include summary|headers|body|all]
+agent-device network dump [limit] [summary|headers|body|all] [--include summary|headers|body|all] | network log [limit] [summary|headers|body|all] [--include summary|headers|body|all] | network export --out <path> [--provider-session <id>] [--provider <name>]
 ```
 
 | Option | What it does |
 | --- | --- |
+| `--provider <name>` | Cloud provider name for provider-scoped commands |
+| `--provider-session <id>` | Cloud provider session id or ARN |
 | `--include summary\|headers\|body\|all` | Network: include headers, bodies, or both in output |
+
+Also accepts: [common options](#common-options): `--out <path>`.
 
 Supported targets: [HTTP(S) request inspection](/docs/capabilities#evidence-and-diagnostics).
 
@@ -2815,7 +2819,7 @@ agent-device connect [cloud] list [--platform ios|android] [--form <form>] [--de
 | `--provider-network-profile <profile>` | Hosted cloud provider named network condition profile, for example 4g-lte-advanced-good. Mutually exclusive with --provider-custom-network |
 | `--provider-custom-network <shape>` | Hosted cloud provider custom network shape. Mutually exclusive with --provider-network-profile |
 | `--provider-no-resign-app` | iOS only: keep an Enterprise-signed app as uploaded instead of letting the provider re-sign it, which strips entitlements such as push notifications |
-| `--provider-network-logs` | Limrun: capture session network traffic; artifacts and close write it as a HAR file on the daemon host and print its path and any capture failures. Pass --provider-network-hosts with your app API hosts. Captured traffic exits through the daemon host, the HAR holds raw headers and bodies, certificate-pinned hosts and HTTPS hosts without HTTP/2 fail to connect, and DNS-over-HTTPS bypasses the capture |
+| `--provider-network-logs` | Capture a session HAR on supported providers for network export. Limrun: capture session network traffic; artifacts and close write it as a HAR file on the daemon host and print its path and any capture failures. Pass --provider-network-hosts with your app API hosts. Captured traffic exits through the daemon host, the HAR holds raw headers and bodies, certificate-pinned hosts and HTTPS hosts without HTTP/2 fail to connect, and DNS-over-HTTPS bypasses the capture |
 | `--provider-network-hosts <list>` | With --provider-network-logs: comma-separated hosts to capture, such as your app API hosts (exact hosts, wildcards like *.example.com, or localhost:&lt;port> routes). Replaces the noisy default of common public domains plus localhost:8081 |
 | `--aws-project-arn <arn>` | AWS Device Farm project ARN for hosted WebDriver sessions |
 | `--aws-device-arn <arn>` | AWS Device Farm device ARN for hosted WebDriver sessions |

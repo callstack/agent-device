@@ -27,6 +27,8 @@ import type {
   DeviceSelectionMetadata,
   FlingOptions,
   MaterializationReleaseOptions,
+  NetworkLogsExportResult,
+  NetworkOptions,
   PanOptions,
   PinchOptions,
   RotateGestureOptions,
@@ -566,7 +568,13 @@ export function createAgentDeviceClient(
       perf: async (options) => await executeCommand('perf', options),
       logs: async (options = {}) => await executeCommand('logs', options),
       events: async (options = {}) => await executeCommand('events', options),
-      network: async (options = {}) => await executeCommand('network', options),
+      network: async (options = {}) =>
+        options.action === 'export'
+          ? await exportNetworkLogs(executeCommand, options, {
+              env: host.env,
+              cwd: options.cwd ?? config.cwd ?? host.cwd,
+            })
+          : await executeCommand('network', options),
       audio: async (options = {}) => await executeCommand('audio', options),
     },
     debug: {
@@ -587,6 +595,82 @@ export function createAgentDeviceClient(
       update: async (options) => await executeCommand('settings', options),
     },
   };
+}
+
+type ExecuteCommand = <T>(
+  command: DaemonCommandName,
+  options?: InternalRequestOptions,
+) => Promise<T>;
+
+async function exportNetworkLogs(
+  executeCommand: ExecuteCommand,
+  options: NetworkOptions,
+  host: HostEnvironment,
+): Promise<NetworkLogsExportResult> {
+  if (!options.out?.trim())
+    throw new AppError('INVALID_ARGS', 'network export requires --out <path>.');
+  options.signal?.throwIfAborted();
+  let { provider, providerSessionId } = options;
+  if (!providerSessionId) {
+    const {
+      action: _action,
+      limit: _limit,
+      include: _include,
+      out: _out,
+      providerSessionId: _id,
+      ...request
+    } = options;
+    const artifacts = await executeCommand<AgentArtifactsResult>('artifacts', request);
+    if ('cloudArtifacts' in artifacts) {
+      if (provider && artifacts.provider !== provider)
+        throw new AppError('INVALID_ARGS', 'The active session belongs to a different provider.');
+      provider = artifacts.provider;
+      providerSessionId = artifacts.providerSessionId;
+    }
+  }
+  if (!providerSessionId)
+    throw new AppError(
+      'INVALID_ARGS',
+      'network export needs an active cloud lease or --provider-session <id>.',
+    );
+  const { primePluginConnections, primedPluginConnection, pluginConnectionNames } =
+    await import('@agent-device/plugins/connection');
+  await primePluginConnections(host.env);
+  if (!provider) {
+    const matches = pluginConnectionNames(host.env).filter(
+      (name) => primedPluginConnection(name, host.env)?.exportNetworkLogs,
+    );
+    if (matches.length !== 1)
+      throw new AppError(
+        'INVALID_ARGS',
+        matches.length
+          ? 'Choose a network export plugin with --provider.'
+          : 'Install a provider plugin supporting network export.',
+      );
+    provider = matches[0]!;
+  }
+  const connection = primedPluginConnection(provider, host.env);
+  if (!connection?.exportNetworkLogs)
+    throw new AppError(
+      'UNSUPPORTED_OPERATION',
+      'The selected provider has no installed network export capability.',
+      { provider },
+    );
+  const { har, entryCount, url } = await connection.exportNetworkLogs({
+    ...host,
+    signal: options.signal,
+    providerSessionId,
+  });
+  const [fs, path, { resolveUserPath }] = await Promise.all([
+    import('node:fs/promises'),
+    import('node:path'),
+    import('@agent-device/host-kit/path-resolution'),
+  ]);
+  options.signal?.throwIfAborted();
+  const output = resolveUserPath(options.out, host);
+  await fs.mkdir(path.dirname(output), { recursive: true });
+  await fs.writeFile(output, JSON.stringify(har, null, 2) + '\n', { mode: 0o600 });
+  return { path: output, provider, providerSessionId, entryCount, url };
 }
 
 function translatedGestureInput(

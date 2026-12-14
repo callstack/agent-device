@@ -20,6 +20,7 @@
     { "path": "../host-kit" },
     { "path": "../kernel" },
     { "path": "../platform-apple" },
+    { "path": "../plugins" },
     { "path": "../react-native" },
     { "path": "../test-kit" }
   ]

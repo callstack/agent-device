@@ -1,6 +1,6 @@
 import type { ProviderAgentDevicePlugin, ProviderPluginHost } from 'agent-device/plugins';
 import { HOSTED_WEBDRIVER_CONNECTION } from '@agent-device/provider-webdriver/providers';
-import { BROWSERSTACK_CREDENTIAL_VARIABLES } from './providers.ts';
+import { BROWSERSTACK_CREDENTIAL_VARIABLES, requireBrowserStackCredentials } from './providers.ts';
 
 export type BrowserStackOptions = {
   /** Each supplied key replaces its environment variable; omitted keys use the environment. */
@@ -51,6 +51,17 @@ function browserstack(options: BrowserStackOptions = {}): ProviderAgentDevicePlu
         credentials: { variables: environmentVariables },
         connection: {
           capabilities: { ...HOSTED_WEBDRIVER_CONNECTION },
+          exportNetworkLogs: async ({ host, providerSessionId, signal }) => {
+            const { env, clientVersion } = withCredentials(host);
+            const credentials = requireBrowserStackCredentials(env, 'network export');
+            const { fetchBrowserStackNetworkLogs } = await import('./browserstack.ts');
+            return fetchBrowserStackNetworkLogs(providerSessionId, {
+              signal,
+              env,
+              clientVersion,
+              ...credentials,
+            });
+          },
           resolve: async (context) =>
             (await loadBrowserStackConnection(context.host)).resolve(context),
           verify: async (context) =>

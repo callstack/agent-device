@@ -62,3 +62,21 @@ describe('observability CLI output', () => {
     expect(output.stderr).toContain('cursor=0');
   });
 });
+
+test('formats a network export result as a written-file summary', () => {
+  const output = observabilityCliOutputFormatters.network({
+    env: process.env,
+    stderrIsTTY: false,
+    input: {},
+    result: {
+      path: '/tmp/session.har',
+      provider: 'browserstack',
+      providerSessionId: 'wd-1',
+      entryCount: 2,
+      url: 'https://api-cloud.browserstack.com/app-automate/sessions/wd-1/networklogs',
+    },
+  });
+
+  expect(output.text).toBe('Wrote 2 HAR entries to /tmp/session.har');
+  expect(output.stderr).toContain('providerSessionId=wd-1');
+});

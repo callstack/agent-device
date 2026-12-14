@@ -20,6 +20,7 @@ const DEVICE_FEATURE_FIELDS = [
   'providerNetworkProfile',
   'providerCustomNetwork',
   'providerNoResignApp',
+  'providerNetworkLogs',
 ] as const;
 
 test('every device-feature field maps to exactly one capability spec', () => {
@@ -59,6 +60,32 @@ test('configured device features project onto BrowserStack vendor capability key
 
 test('unset device features emit no capability keys', () => {
   assert.deepEqual(buildBrowserStackDeviceFeatureCapabilities({}, 'android'), {});
+});
+
+test('network logs opt-in captures response content in the HAR', () => {
+  // BrowserStack records request metadata without this nested option.
+  assert.deepEqual(
+    buildBrowserStackDeviceFeatureCapabilities({ providerNetworkLogs: true }, 'ios'),
+    {
+      networkLogs: true,
+      networkLogsOptions: { captureContent: true },
+    },
+  );
+  assert.deepEqual(
+    buildBrowserStackDeviceFeatureCapabilities({ providerNetworkLogs: true }, 'android'),
+    {
+      networkLogs: true,
+      networkLogsOptions: { captureContent: true },
+    },
+  );
+});
+
+test('the network logs flag is read off an untyped daemon request flag bag', () => {
+  assert.deepEqual(readBrowserStackDeviceFeatureFields({ providerNetworkLogs: true }), {
+    providerNetworkLogs: true,
+  });
+  // A non-boolean value is treated as unset, matching the other boolean flags.
+  assert.deepEqual(readBrowserStackDeviceFeatureFields({ providerNetworkLogs: 'yes' }), {});
 });
 
 test('app re-signing opt-out is rejected on Android with a recovery hint', () => {

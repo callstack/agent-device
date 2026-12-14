@@ -348,23 +348,26 @@ export async function fetchProviderSessionDetails(
     env: Readonly<EnvMap>;
     auth: { username: string; accessKey: string };
     service: string;
+    signal?: AbortSignal;
   },
 ): Promise<Record<string, unknown>> {
   const destination = await admitCredentialedEndpoint(endpoint, options.env);
   let response: Response;
   let json: unknown;
   try {
+    const timeout = AbortSignal.timeout(PROVIDER_API_TIMEOUT_MS);
     response = await fetch(destination, {
       redirect: 'manual',
       headers: {
         ...agentDeviceRequestHeaders(options.clientVersion),
         Authorization: basicAuthHeader(options.auth),
       },
-      signal: AbortSignal.timeout(PROVIDER_API_TIMEOUT_MS),
+      signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
     });
     await (await loadResponseBody()).refuseRedirect(response);
     json = await readProviderJsonBody(response);
   } catch (error) {
+    options.signal?.throwIfAborted();
     if (error instanceof AppError) throw error;
     throw new AppError(
       'COMMAND_FAILED',
