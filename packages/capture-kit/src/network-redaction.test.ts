@@ -817,6 +817,7 @@ test.each([
   ['a drive path', 'open C:/Users/ada/App.TXT'],
   ['a URL with no path', 'GET https://example.test'],
   ['a bare scheme', 'expected an https:// URL'],
+  ['HTML', '<html><body>No route</body></html>'],
   ['a custom scheme with nothing to hide', 'open MyApp://Items/1#top'],
   ['a Windows path', String.raw`open C:\new\users\ada failed`],
   ['a nested field that is not secret', `data: ${nestedJson('{"user":"ada","n":1}', 2)}`],
@@ -825,10 +826,7 @@ test.each([
   ['a port in a host header', 'Host: token.example.com:8443\r\nAccept: */*'],
   ['a port in a URL', 'GET https://auth-token.example.com:8443/v1/items failed'],
   ['a port after a one-word host', 'GET https://token:8443/v1 failed'],
-  [
-    'a port at the end of a URL',
-    '(https://token.example.com:8443), https://token.test:443: refused',
-  ],
+  ['a port ending a URL', '(https://token.example.com:8443), https://token.test:443: refused'],
   ['a port in an escaped URL', String.raw`{"u":"https:\/\/auth-token.test:8443\/v1","n":`],
   [
     'a word that only holds a short name',
@@ -890,12 +888,22 @@ test.each([
     cutAtCap(`{"${LONG_JSON_KEY}_password":"[REDACTED]","pad":"${'x'.repeat(CUT_JSON_CAP)}`),
   ],
   [
+    'a short secret name',
+    cutJson('{"pin":"1234","pad":"'),
+    cutAtCap(`{"pin":"[REDACTED]","pad":"${'x'.repeat(CUT_JSON_CAP)}`),
+  ],
+  [
+    'JSON lines, the last one cut',
+    cutJson('{"id":1}\n{"id":2}\n{"id":3,"pad":"'),
+    cutAtCap(`{"id":1}\n{"id":2}\n{"id":3,"pad":"${'x'.repeat(CUT_JSON_CAP)}`),
+  ],
+  [
     'a secret object that runs past the cut',
     cutJson('{"n":1,"tokens":{"access":"S3CRET","pad":"'),
     '{"n":1,"tokens":"[REDACTED]"...<truncated>',
   ],
   ['a key the cut ends', `{"n":1,"pass${'x'.repeat(CUT_JSON_CAP * 32)}`, '{"n":1,...<truncated>'],
-])('a JSON body that does not parse hides %s', (_name, body, expected) => {
+])('a cut JSON body is redacted up to the cut: %s', (_name, body, expected) => {
   expect(projectCutJson(body)).toBe(expected);
 });
 
