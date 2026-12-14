@@ -595,6 +595,9 @@ const OPEN_ENDED_FIELDS = [
   ['a number after a two-part name', 'token.example:443', 'token.example:[REDACTED]'],
   ['a number that text follows', 'a.token.value:12!S3CRET', 'a.token.value:[REDACTED]'],
   ['a quoted `key`', 'data: {"app key" : "S3CRET"', 'data: {"app key" : [REDACTED]'],
+  ['an SQL name', 'set `password` = S3CRET, `id` = 1', 'set `password` = [REDACTED]'],
+  ['an SQL `key`', 'set `app key` = S3CRET', 'set `app key` = [REDACTED]'],
+  ['a bracketed SQL name', 'set (`password`) = S3CRET', 'set (`password`) = [REDACTED]'],
   ['a hexadecimal name', String.raw`p\x61ssword=S3CRET`, String.raw`p\x61ssword=[REDACTED]`],
   ['a number after a dotted name', 'user.password:8443', 'user.password:[REDACTED]'],
   [
@@ -781,7 +784,7 @@ test.each([
   'password http://h:1/x',
   'token http://h',
 ])('a quoted name is read whole, whatever it holds: %s', (name) => {
-  for (const quote of ['"', "'", String.raw`\"`]) {
+  for (const quote of ['"', "'", '`', String.raw`\"`]) {
     const shown = `failed: {${quote}${name}${quote}:`;
     expect(redactNetworkLogText(`${shown}${quote}S3CRET${quote}}`)).toBe(`${shown}[REDACTED]`);
     expect(redactNetworkLogText(`${shown} S3CRET`)).toBe(`${shown} [REDACTED]`);

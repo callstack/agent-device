@@ -23,7 +23,9 @@ const FIELD_SEPARATOR = /(?<!\s)\s*[:=]|\r?\n[ \t]*\r?\n/g;
 const SPACED_SECRET_NAME = /(?:api|access|private|user|device) (?:key|code)$/i;
 const SPACED_SECRET_NAME_CHARS = 'private code'.length;
 /** A quoted name that is only `key` or `sig`. */
-const QUOTED_BARE_SECRET_NAME = /(?:^|[^A-Za-z0-9_-])(?:key|sig)[\\"']*$/i;
+const QUOTED_BARE_SECRET_NAME = /(?:^|[^A-Za-z0-9_-])(?:key|sig)[\\"'`]*$/i;
+/** What can enclose a field name. SQL puts a column name in backticks. */
+const QUOTES: readonly string[] = ['"', "'", '`'];
 const NAME_CHAR = /[A-Za-z0-9_$.[\]-]/;
 const NAME_PART_BREAK = /[$.[\]]/;
 /** The start of an unquoted value on the line of its name. Any other value may run over more lines. */
@@ -311,7 +313,7 @@ function endsInSecretName(text: string): boolean {
 
 /** Whether text holds a secret word before a quote, whichever quote that is and whatever it opens or closes. */
 function holdsQuotedSecretName(text: string): boolean {
-  const quote = Math.max(text.lastIndexOf('"'), text.lastIndexOf("'"));
+  const quote = Math.max(...QUOTES.map((mark) => text.lastIndexOf(mark)));
   if (quote === -1) return false;
   return isSecretName(text.slice(0, quote)) || QUOTED_BARE_SECRET_NAME.test(text);
 }
@@ -322,7 +324,7 @@ function holdsQuotedSecretName(text: string): boolean {
  */
 function quotedName(text: string, end: number): string {
   const quote = text[end - 1];
-  if (quote !== '"' && quote !== "'") return '';
+  if (quote === undefined || !QUOTES.includes(quote)) return '';
   const escapes = backslashesBefore(text, end - 1);
   let open = end - 1;
   do {
