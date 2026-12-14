@@ -599,7 +599,7 @@ async function listCloudArtifactsForRequest(
   if (!result && leaseId === undefined) {
     throw new AppError('UNAUTHORIZED', 'Lease is not known to this daemon', {
       reason: LEASE_REASONS.notFound.reason,
-      hint: 'Check the lease id. A restarted daemon no longer knows the leases that ended before it started: find their files on the provider dashboard.',
+      hint: 'Check the lease id. A daemon forgets its ended leases when it restarts, and the oldest of them past 10,000: find their files on the provider dashboard.',
     });
   }
   if (!result) {

@@ -373,7 +373,7 @@ test('artifacts refuses a lease id this daemon holds no proof of before provider
 
 const MINUTE_MS = 60_000;
 const UNKNOWN_LEASE_HINT =
-  'Check the lease id. A restarted daemon no longer knows the leases that ended before it started: find their files on the provider dashboard.';
+  'Check the lease id. A daemon forgets its ended leases when it restarts, and the oldest of them past 10,000: find their files on the provider dashboard.';
 
 test.each([6, 20])(
   'artifacts by a lease id asks the provider %i minutes after the release, for its owner only',
