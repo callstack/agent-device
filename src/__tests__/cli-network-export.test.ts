@@ -1,3 +1,4 @@
+import { createAgentDeviceClient } from '@agent-device/client';
 import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
@@ -136,4 +137,31 @@ test('an explicit unavailable provider never falls back to a different exporter'
   assert.equal(result.code, 1);
   assert.match(result.stderr, /network export capability/);
   assert.equal(result.calls.length, 0);
+});
+
+test('network export uses the caller’s lease and credentials for artifact discovery', async () => {
+  let calls = 0;
+  const client = createAgentDeviceClient(
+    { leaseId: 'other' },
+    {
+      transport: async (request, context) => {
+        calls++;
+        assert.equal(request.command, 'artifacts');
+        assert.equal(request.meta?.leaseId, 'selected');
+        assert.equal(request.meta?.tenantId, 'team');
+        assert.equal(context?.authToken, 'token');
+        throw new Error('discovery reached');
+      },
+    },
+  );
+  const options = {
+    action: 'export',
+    out: 'unused.har',
+    tenant: 'team',
+    leaseId: 'selected',
+    daemonAuthToken: 'token',
+  } as const;
+  await assert.rejects(client.observability.network(options), /discovery reached/);
+  await assert.rejects(client.observability.network({ ...options, signal: AbortSignal.abort() }));
+  assert.equal(calls, 1);
 });

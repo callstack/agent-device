@@ -663,8 +663,9 @@ function withConnectionHost(
     capabilities: connection.capabilities,
     ...(connection.exportNetworkLogs
       ? {
-          exportNetworkLogs: async ({ env, cwd, providerSessionId }) =>
+          exportNetworkLogs: async ({ env, cwd, providerSessionId, signal }) =>
             connection.exportNetworkLogs!({
+              signal,
               providerSessionId,
               host: await createPluginHost({ env, cwd }, hostOptions),
             }),

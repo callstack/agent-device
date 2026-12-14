@@ -572,7 +572,7 @@ export function createAgentDeviceClient(
         options.action === 'export'
           ? await exportNetworkLogs(executeCommand, options, {
               env: host.env,
-              cwd: config.cwd ?? host.cwd,
+              cwd: options.cwd ?? config.cwd ?? host.cwd,
             })
           : await executeCommand('network', options),
       audio: async (options = {}) => await executeCommand('audio', options),
@@ -609,19 +609,23 @@ async function exportNetworkLogs(
 ): Promise<NetworkLogsExportResult> {
   if (!options.out?.trim())
     throw new AppError('INVALID_ARGS', 'network export requires --out <path>.');
+  options.signal?.throwIfAborted();
   let { provider, providerSessionId } = options;
   if (!providerSessionId) {
-    const artifacts = await executeCommand<AgentArtifactsResult>('artifacts', {
-      session: options.session,
-      provider,
-    });
+    const {
+      action: _action,
+      limit: _limit,
+      include: _include,
+      out: _out,
+      providerSessionId: _id,
+      ...request
+    } = options;
+    const artifacts = await executeCommand<AgentArtifactsResult>('artifacts', request);
     if ('cloudArtifacts' in artifacts) {
       if (provider && artifacts.provider !== provider)
         throw new AppError('INVALID_ARGS', 'The active session belongs to a different provider.');
       provider = artifacts.provider;
-      providerSessionId =
-        artifacts.providerSessionId ??
-        artifacts.cloudArtifacts.find((item) => item.metadata?.format === 'har')?.providerSessionId;
+      providerSessionId = artifacts.providerSessionId;
     }
   }
   if (!providerSessionId)
@@ -654,6 +658,7 @@ async function exportNetworkLogs(
     );
   const { har, entryCount, url } = await connection.exportNetworkLogs({
     ...host,
+    signal: options.signal,
     providerSessionId,
   });
   const [fs, path, { resolveUserPath }] = await Promise.all([
@@ -661,6 +666,7 @@ async function exportNetworkLogs(
     import('node:path'),
     import('@agent-device/host-kit/path-resolution'),
   ]);
+  options.signal?.throwIfAborted();
   const output = resolveUserPath(options.out, host);
   await fs.mkdir(path.dirname(output), { recursive: true });
   await fs.writeFile(output, JSON.stringify(har, null, 2) + '\n', { mode: 0o600 });

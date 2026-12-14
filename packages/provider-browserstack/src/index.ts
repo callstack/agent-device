@@ -51,11 +51,12 @@ function browserstack(options: BrowserStackOptions = {}): ProviderAgentDevicePlu
         credentials: { variables: environmentVariables },
         connection: {
           capabilities: { ...HOSTED_WEBDRIVER_CONNECTION },
-          exportNetworkLogs: async ({ host, providerSessionId }) => {
+          exportNetworkLogs: async ({ host, providerSessionId, signal }) => {
             const { env, clientVersion } = withCredentials(host);
             const credentials = requireBrowserStackCredentials(env, 'network export');
             const { fetchBrowserStackNetworkLogs } = await import('./browserstack.ts');
             return fetchBrowserStackNetworkLogs(providerSessionId, {
+              signal,
               env,
               clientVersion,
               ...credentials,

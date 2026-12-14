@@ -148,27 +148,29 @@ test('fetchBrowserStackNetworkLogs does not poll a non-404 failure', async () =>
   assert.equal(networkLogAttempts, 1);
 });
 
-test('cloud artifacts list advertises the network-log HAR entry', async () => {
+test('a build ID alone does not advertise a HAR or make artifacts ready', async () => {
   globalThis.fetch = async () =>
-    new Response(
-      JSON.stringify({
-        automation_session: { video_url: 'https://v/1.mp4', build_hashed_id: 'build-9' },
-      }),
-      { status: 200 },
-    );
-
+    Response.json({ automation_session: { build_hashed_id: 'build-9' } });
   const result = await listBrowserStackCloudArtifacts('browserstack', 'wd-1', NETWORK_LOGS_OPTIONS);
+  assert.equal(result?.status, 'pending');
+  assert.equal(result?.providerSessionId, 'wd-1');
+  assert.deepEqual(result?.cloudArtifacts, []);
+});
 
-  const networkLogs = result?.cloudArtifacts.find(
-    (artifact) => artifact.metadata?.format === 'har',
+test('the HAR deadline aborts a stalled network request', async () => {
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).endsWith('/networklogs'))
+      return Response.json({ automation_session: { build_hashed_id: 'build-9' } });
+    const signal = init?.signal;
+    assert.ok(signal);
+    return new Promise<Response>((_, reject) =>
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+    );
+  };
+  await assert.rejects(
+    fetchBrowserStackNetworkLogs('wd-1', { ...NETWORK_LOGS_OPTIONS, networkLogsTimeoutMs: 20 }),
+    /served no network-log HAR/,
   );
-  assert.ok(networkLogs, 'network-log HAR artifact must be listed');
-  assert.equal(networkLogs.kind, 'raw');
-  // Never claimed ready: BrowserStack finalises the HAR after the session ends.
-  assert.equal(networkLogs.availability, 'pending');
-  assert.equal(networkLogs.url, browserStackNetworkLogsUrl('build-9', 'wd-1'));
-  assert.equal(networkLogs.providerSessionId, 'wd-1');
-  assert.equal(networkLogs.metadata?.requiresAuth, true);
 });
 
 test('BrowserStack upload aborts while the provider request is in flight', async () => {

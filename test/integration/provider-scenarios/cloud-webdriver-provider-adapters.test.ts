@@ -73,7 +73,7 @@ test('BrowserStack facade prepares capabilities, uploads apps, and returns artif
         assert.equal(
           (release?.provider?.cloudArtifacts as CloudArtifactsResult | undefined)?.cloudArtifacts
             .length,
-          6,
+          5,
         );
       } finally {
         await runtime.shutdown();
@@ -510,7 +510,7 @@ test('BrowserStack artifact lookup reuses the released provider session id', asy
       });
       assert.deepEqual(
         result?.cloudArtifacts.map((artifact) => artifact.kind),
-        ['video', 'appium-log', 'device-log', 'provider-session', 'provider-session', 'raw'],
+        ['video', 'appium-log', 'device-log', 'provider-session', 'provider-session'],
       );
       assert.equal(server.calls.length, beforeLookup + 1);
       assertCallPathAndHeaders(server.calls, beforeLookup, '/app-automate/sessions/wd-1.json');
@@ -728,7 +728,6 @@ class FakeCloudProviderServer extends CloudWebDriverTestServer {
       case 'GET /app-automate/sessions/wd-1.json':
         return cloudWebDriverTestJson({
           automation_session: {
-            build_hashed_id: 'build-9',
             video_url: 'https://provider.example/video.mp4',
             appium_logs_url: 'https://provider.example/appium.log',
             device_logs_url: 'https://provider.example/device.log',

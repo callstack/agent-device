@@ -8,7 +8,10 @@ import type { HostedAttachmentClaim, ResolvedProviderPlugins } from './registry.
 /** A plugin's connection as the client calls it: the registry adds the `host` to each context. */
 export type PluginConnectionCallbacks = Readonly<{
   exportNetworkLogs?(
-    context: Pick<PluginConnectionContext, 'env' | 'cwd'> & { providerSessionId: string },
+    context: Pick<PluginConnectionContext, 'env' | 'cwd'> & {
+      providerSessionId: string;
+      signal?: AbortSignal;
+    },
   ): ReturnType<NonNullable<PluginConnection['exportNetworkLogs']>>;
   resolve(context: Omit<PluginConnectionContext, 'host'>): ReturnType<PluginConnection['resolve']>;
   verify(

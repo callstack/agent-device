@@ -70,6 +70,7 @@ export type BrowserStackSessionDetailsOptions = {
   accessKey: string;
   endpoint?: string | URL;
   /** Bounds the post-session wait for BrowserStack to finalise the network-log HAR. */
+  signal?: AbortSignal;
   networkLogsTimeoutMs?: number;
   networkLogsPollIntervalMs?: number;
 };
@@ -118,6 +119,7 @@ export async function fetchBrowserStackNetworkLogs(
   sessionId: string,
   options: BrowserStackSessionDetailsOptions,
 ): Promise<BrowserStackNetworkLogsResult> {
+  options.signal?.throwIfAborted();
   const buildId = await requireBrowserStackBuildId(sessionId, options);
   const url = browserStackNetworkLogsUrl(buildId, sessionId);
   const har = await pollBrowserStackNetworkLogs(url, sessionId, options);
@@ -153,29 +155,39 @@ async function pollBrowserStackNetworkLogs(
   options: BrowserStackSessionDetailsOptions,
 ): Promise<unknown> {
   const interval = options.networkLogsPollIntervalMs ?? NETWORK_LOGS_POLL_INTERVAL_MS;
-  const deadline = Date.now() + (options.networkLogsTimeoutMs ?? NETWORK_LOGS_FINALISE_TIMEOUT_MS);
-  for (;;) {
-    const response = await fetch(new URL(url), {
-      redirect: 'error',
-      headers: {
-        'x-agent-device-client': 'agent-device-cli',
-        'x-agent-device-version': options.clientVersion,
-        Authorization: `Basic ${Buffer.from(options.username + ':' + options.accessKey).toString('base64')}`,
-      },
-    });
-    if (!response.ok && response.status !== 404) {
-      throw new AppError('COMMAND_FAILED', 'BrowserStack network-log HAR lookup failed.', {
-        status: response.status,
-        providerSessionId: sessionId,
+  const timeoutMs = options.networkLogsTimeoutMs ?? NETWORK_LOGS_FINALISE_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  try {
+    while (Date.now() < deadline) {
+      signal.throwIfAborted();
+      const response = await fetch(new URL(url), {
+        signal,
+        redirect: 'error',
+        headers: {
+          'x-agent-device-client': 'agent-device-cli',
+          'x-agent-device-version': options.clientVersion,
+          Authorization: `Basic ${Buffer.from(options.username + ':' + options.accessKey).toString('base64')}`,
+        },
       });
+      if (!response.ok && response.status !== 404) {
+        throw new AppError('COMMAND_FAILED', 'BrowserStack network-log HAR lookup failed.', {
+          status: response.status,
+          providerSessionId: sessionId,
+        });
+      }
+      const har = response.ok
+        ? ((await response.json().catch(() => undefined)) as unknown)
+        : undefined;
+      if (readHarEntryCount(har) !== undefined) return har;
+      await setTimeout(interval, undefined, { signal });
     }
-    const har = response.ok
-      ? ((await response.json().catch(() => undefined)) as unknown)
-      : undefined;
-    if (readHarEntryCount(har) !== undefined) return har;
-    if (Date.now() >= deadline) throw networkLogsNotFinalisedError(sessionId);
-    await setTimeout(interval);
+  } catch (error) {
+    options.signal?.throwIfAborted();
+    if (!timeout.aborted) throw error;
   }
+  throw networkLogsNotFinalisedError(sessionId);
 }
 
 /** Names both causes: neither the status nor the empty body can tell them apart. */
@@ -365,23 +377,6 @@ function mapBrowserStackArtifacts(
       'provider-session',
       'Public session link',
     ),
-    typeof details.build_hashed_id === 'string' && details.build_hashed_id
-      ? {
-          provider,
-          providerSessionId,
-          kind: 'raw',
-          name: 'Network logs (HAR)',
-          url: browserStackNetworkLogsUrl(details.build_hashed_id, providerSessionId),
-          contentType: 'application/json',
-          extension: 'har',
-          availability: 'pending',
-          metadata: {
-            format: 'har',
-            requiresAuth: true,
-            exportCommand: 'agent-device network export --out <path>',
-          },
-        }
-      : undefined,
   ].filter((artifact): artifact is CloudArtifact => artifact !== undefined);
 }
 
