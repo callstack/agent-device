@@ -583,6 +583,12 @@ These reasons can come from more than one command.
 | --- | --- |
 | `managed-device-transport-mismatch` | The call aimed a managed adb transport at another device, target, or server. |
 
+### Android apksim
+
+| Reason | Meaning |
+| --- | --- |
+| `android_apksim_control_unavailable` | The named APKSim instance has no available app control socket. |
+
 ### Android helper install
 
 | Reason | Meaning |
@@ -893,6 +899,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
+| `android_apksim_adb_endpoint` | ADB lists an APKSim instance that must be selected through its native serial. |
 | `invalid_device_pin` | A device-pin selector names a platform, device, udid, or serial the request cannot carry. |
 
 ### Device selection
