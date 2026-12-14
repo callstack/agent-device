@@ -33,12 +33,15 @@ export type ReplayTestSuiteRequest = Readonly<{
 }>;
 
 /**
- * The suite runner resolves errors as `failed` with a code and message. It does not throw.
+ * The suite runner resolves errors as `failed` with a code, message and optional reason. It does not throw.
  * A completed suite can contain failed tests.
  */
 export type ReplayTestSuiteOutcome =
   | Readonly<{ status: 'completed'; data: ReplaySuiteResult }>
-  | Readonly<{ status: 'failed'; error: Readonly<{ code: string; message: string }> }>;
+  | Readonly<{
+      status: 'failed';
+      error: Readonly<{ code: string; message: string; reason?: string }>;
+    }>;
 
 /** The host inspects each source and supplies scheduling settings and a title for reporters. */
 export type ReplayTestManifest = Readonly<{
