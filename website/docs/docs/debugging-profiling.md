@@ -7,7 +7,7 @@ When UI automation is not enough, use these commands to collect runtime evidence
 ## What you can capture
 
 - Session app logs for targeted debugging windows
-- Network inspection from recent HTTP(s) entries in app logs via `network dump`
+- Network inspection via `network dump`, from app logs, a live Limrun tunnel capture, or the browser request history
 - Audio-level probes for browser media elements and host-rendered simulator/emulator audio
 - Focused performance evidence with `perf frames`, `perf memory`, and native profile reports
 - Apple crash symbolication with `debug symbols`
