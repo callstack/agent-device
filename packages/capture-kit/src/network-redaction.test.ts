@@ -833,7 +833,7 @@ test.each([
   ['a port in an escaped URL', String.raw`{"u":"https:\/\/auth-token.test:8443\/v1","n":`],
   [
     'a word that only holds a short name',
-    'code: 5, passed: 2, bypass: 1, pinned: 4, spin: 6, potpie: 3',
+    'code: 5, passed: 2, bypass: 1, pinned: 4, spin: 6, author: 3, x-author: 7, session_count: 8',
   ],
 ])('text with no credential keeps its exact spelling: %s', (_name, text) => {
   expect(redactNetworkLogText(text)).toBe(text);
@@ -850,7 +850,7 @@ const SECRET_NAMES = [
   'X-Access-Key X-Private-Key passwd pass db_pass pin userPin passcode otpCode userOtp userOTP',
   'credentials X-Amz-Signature user_code device_code code_verifier codeVerifier pwd otp login_otp',
   'passphrase session_id session-id sessionId Ocp-Apim-Subscription-Key x-functions-key',
-  'X-Auth-Key',
+  'X-Auth-Key X-CSRF X-Auth Authentication X-Session',
 ].flatMap((names) => names.split(' '));
 
 test.each(SECRET_NAMES)('%s names a secret in a header, a JSON body and text', (name) => {

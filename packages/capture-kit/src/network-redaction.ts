@@ -12,8 +12,10 @@ const REDACTION_MARGIN_CHARS = 512;
 
 /** The secret words `@agent-device/kernel/redaction` names, and the ones network traffic adds. */
 const SECRET_WORD = String.raw`authorization|cookie|token|secret|password|passwd|credential|signature|api[-_ ]?key|auth[-_ ]?key|access[-_ ]?key|private[-_ ]?key|user[-_ ]?code|device[-_ ]?code|code[-_]?verifier|pwd|passphrase|passcode|session[-_]?id|subscription[-_]?key|functions[-_]?key`;
-/** A field name that holds a secret: one containing a secret word, or the bare `key` and `sig` of signed URLs. */
-const SECRET_KEY = new RegExp(String.raw`(?:${SECRET_WORD})|^(?:key|sig)$`, 'i');
+/** Names that are secret only as a whole: `key` and `sig` of signed URLs, and headers such as `X-Auth`, not `author`. */
+const WHOLE_SECRET_NAME = String.raw`(?:key|sig|authentication|x[-_](?:auth|csrf|session))`;
+/** A field name that holds a secret: one containing a secret word, or one that is secret as a whole. */
+const SECRET_KEY = new RegExp(String.raw`(?:${SECRET_WORD})|^${WHOLE_SECRET_NAME}$`, 'i');
 /** A short secret word that is a whole part of a name, as in `db_pass`, `userPin` or `otpCode`, not in `passed`. */
 const SHORT_SECRET_PART =
   /(?<![A-Za-z0-9])(?:otp|pass|pin)(?![a-z0-9])|(?<![A-Z])(?:Otp|Pass|Pin)(?![a-z0-9])|(?<![A-Z0-9])(?:OTP|PASS|PIN)(?![A-Z0-9](?![a-z]))/;
@@ -22,8 +24,11 @@ const FIELD_SEPARATOR = /(?<!\s)\s*[:=]|\r?\n[ \t]*\r?\n/g;
 /** A secret name written with a space, up to its end. */
 const SPACED_SECRET_NAME = /(?:api|access|private|user|device) (?:key|code)$/i;
 const SPACED_SECRET_NAME_CHARS = 'private code'.length;
-/** A quoted name that is only `key` or `sig`. */
-const QUOTED_BARE_SECRET_NAME = /(?:^|[^A-Za-z0-9_-])(?:key|sig)[\\"'`]*$/i;
+/** A quoted name that is secret as a whole. */
+const QUOTED_WHOLE_SECRET_NAME = new RegExp(
+  String.raw`(?:^|[^A-Za-z0-9_-])${WHOLE_SECRET_NAME}[\\"'\x60]*$`,
+  'i',
+);
 /** What can enclose a field name. SQL puts a column name in backticks. */
 const QUOTES: readonly string[] = ['"', "'", '`'];
 const NAME_CHAR = /[A-Za-z0-9_$.[\]-]/;
@@ -316,7 +321,8 @@ function holdsQuotedSecretName(text: string): boolean {
   const quotes = QUOTES.map((mark) => text.lastIndexOf(mark)).filter((index) => index !== -1);
   if (quotes.length === 0) return false;
   return (
-    quotes.some((quote) => isSecretName(text.slice(0, quote))) || QUOTED_BARE_SECRET_NAME.test(text)
+    quotes.some((quote) => isSecretName(text.slice(0, quote))) ||
+    QUOTED_WHOLE_SECRET_NAME.test(text)
   );
 }
 
