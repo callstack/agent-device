@@ -5,9 +5,12 @@ import {
   finalizeCapture,
   networkArtifacts,
   snapshotCapture,
+  startLimrunHarCapture,
   type LimrunHarCapture,
+  type LimrunHarTunnelClient,
   type NetworkCapture,
 } from './network-har.ts';
+import { harEntry } from './network-dump.fixtures.ts';
 import {
   recordedProducerOutputs,
   type RecordedProducerOutputs,
@@ -125,3 +128,70 @@ test('a written record reports the HAR unavailable once its download id has ende
   ]);
   expect(listed.cloudArtifacts[0]).not.toHaveProperty('artifactId');
 });
+
+type InspectionEvent = Parameters<
+  NonNullable<Parameters<LimrunHarTunnelClient['startTunnel']>[0]['onInspectionEvent']>
+>[0];
+type Direction = 'request' | 'response';
+type HarEntry = ReturnType<typeof harEntry>;
+
+const REQUEST_ID = 'request-1';
+const DIRECTIONS: readonly Direction[] = ['request', 'response'];
+/** The head of a JWT. Only text that is known to be cut hides one that stops in its second part. */
+const CUT_JWT = 'eyJhbGciOiJIUzI1NiJ9xx.eyJzdWIiOiIx';
+
+/** What the HAR holds of one request whose body of `direction` the tunnel reported as `body`. */
+async function capturedEntry(
+  direction: Direction,
+  body: Uint8Array,
+  mimeType: string,
+  limrun: Partial<HarEntry['_limrun']> = {},
+): Promise<HarEntry> {
+  let report: ((event: InspectionEvent) => void) | undefined;
+  const started = await startLimrunHarCapture(
+    {
+      startTunnel: async ({ onInspectionEvent }) => {
+        report = onInspectionEvent;
+        return { tunnelId: 'tunnel-1', close: () => {} } as never;
+      },
+    },
+    undefined,
+  );
+  if (!started.ok || !report) throw new Error('expected the capture to start');
+  const entry = harEntry(1);
+  const data = {
+    ...entry,
+    request: { ...entry.request, postData: { mimeType, text: '' } },
+    response: { ...entry.response, content: { size: body.byteLength, mimeType } },
+    _limrun: { ...entry._limrun, ...limrun },
+  };
+  report({ type: 'body', requestId: REQUEST_ID, direction, body } as InspectionEvent);
+  report({ type: 'complete', requestId: REQUEST_ID, data } as InspectionEvent);
+  const [captured] = started.capture.harEntries();
+  if (!captured) throw new Error('expected one captured request');
+  return captured;
+}
+
+const bodyText = ({ request, response }: HarEntry, direction: Direction) =>
+  direction === 'request' ? request.postData?.text : response.content.text;
+
+test.each(DIRECTIONS)('the HAR names a binary %s body by its size', async (direction) => {
+  const entry = await capturedEntry(direction, new Uint8Array([0xff, 0xd8, 0xff]), 'image/jpeg');
+
+  expect(bodyText(entry, direction)).toBe('[base64 body, 4 chars]');
+  expect(entry._limrun).not.toHaveProperty('requestBodyEncoding');
+  expect(entry.response.content).not.toHaveProperty('encoding');
+});
+
+test.each(DIRECTIONS)(
+  'the HAR hides a secret that the cut of a %s body left',
+  async (direction) => {
+    const body = new TextEncoder().encode(CUT_JWT);
+    const flag = direction === 'request' ? 'requestBodyTruncated' : 'responseBodyTruncated';
+
+    expect(bodyText(await capturedEntry(direction, body, 'text/plain'), direction)).toBe(CUT_JWT);
+    const cut = await capturedEntry(direction, body, 'text/plain', { [flag]: true });
+    expect(bodyText(cut, direction)).toContain('[REDACTED]');
+    expect(bodyText(cut, direction)).not.toContain(CUT_JWT);
+  },
+);

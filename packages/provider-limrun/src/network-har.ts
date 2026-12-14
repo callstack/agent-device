@@ -174,8 +174,6 @@ async function writeLimrunHar(
     log: { version: '1.2', creator: { name: 'agent-device', version: '1' }, entries },
   };
   await fs.promises.writeFile(harPath, `${JSON.stringify(har)}\n`, { mode: 0o600 });
-  // `mode` applies only when the file is created.
-  await fs.promises.chmod(harPath, 0o600);
 }
 
 function redactLimrunEntry(entry: DestinationTunnelHAREntry): DestinationTunnelHAREntry {
