@@ -952,7 +952,7 @@ export const CLOUD_ATTACHMENT_REASONS = {
   // The scoped session credential expired or its issuer rejected it; connect again to renew it.
   tokenRejected: { reason: 'cloud_attachment_token_rejected', commands: ['connect'] },
   // The cloud session ended or its deadline passed; disconnect to clear it.
-  sessionEnded: { reason: 'cloud_session_ended', commands: ['connect', 'disconnect'] },
+  sessionEnded: { reason: 'cloud_session_ended', commands: ['connect', 'disconnect', 'install'] },
 } as const satisfies ReasonTable<'cloud sessions'>;
 
 /**

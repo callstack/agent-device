@@ -25,6 +25,7 @@ import {
   evaluateMaestroReplayResume,
   resolveMaestroReplayStartIndex,
 } from './replay-plan.ts';
+import { maestroProgramNeedsDevice, type MaestroDeviceNeedOptions } from './replay-plan-steps.ts';
 import type { MaestroReplayPlan } from './replay-plan-types.ts';
 import { compileMaestroSelector, matchesMaestroTypedSelector } from './runtime-target-policy.ts';
 import { rankMaestroCandidates } from './runtime-target-ranking.ts';
@@ -126,6 +127,14 @@ export function inspectMaestroFlow(source: string, sourcePath: string): MaestroF
     appTarget: readStaticAppTarget(program),
     [flowProgram]: program,
   };
+}
+
+/** Whether a run of the flow, as the request selects it, can reach a device. */
+export function maestroFlowNeedsDevice(
+  flow: MaestroFlow,
+  options: MaestroDeviceNeedOptions,
+): boolean {
+  return maestroProgramNeedsDevice(flow[flowProgram], options);
 }
 
 export async function executeMaestroFlow(

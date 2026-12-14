@@ -24,6 +24,7 @@ import {
 } from '@agent-device/daemon-contracts/daemon-resolution';
 import { createHash } from 'node:crypto';
 import { INTERNAL_COMMANDS, PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
+import { REQUEST_TIMEOUT_BUDGET_MARGIN_MS } from '@agent-device/command-registry/timeout-policy';
 import {
   buildDaemonHttpUrl,
   DAEMON_HTTP_CHECKED_RPC_ROUTE,
@@ -32,7 +33,7 @@ import { requestUploadsArtifacts } from '@agent-device/remote/daemon-artifacts';
 import type { DaemonRpcMode } from '@agent-device/contracts/remote';
 import {
   DAEMON_CLIENT_CONFIG_REASONS,
-  REMOTE_DAEMON_UNREACHABLE_HINT,
+  remoteDaemonUnavailableError,
 } from './daemon-lifecycle-errors.ts';
 
 import type { findUnrecoveredRepairCommitFailure } from '@agent-device/daemon-contracts/session-repair-tombstone';
@@ -40,6 +41,7 @@ import type { DaemonInfo } from './daemon-client-metadata.ts';
 import { attachActiveSessionAddressHint } from './daemon-client-address-hints.ts';
 import { isRemoteDaemon, observedDaemonIdentityOf } from './daemon-client-metadata.ts';
 import type { DaemonDispatch } from './daemon-client-request.ts';
+import type { RemoteSendBudget } from './daemon-client-remote-resend-port.ts';
 import { cachedRemoteDaemonHealth } from './daemon-client-transport.ts';
 import {
   assertDaemonPolicyMatches,
@@ -311,9 +313,27 @@ function shouldUseOwnedReplayStateDir(
   return isOneShotReplayCommand(req.command) && !explicitStateDir && !rawRemoteBaseUrl;
 }
 
+/** Reserve half the result margin at the end of the request for the remote reply. */
+export function createRemoteSendBudget(
+  settings: DaemonClientSettings,
+  timeoutMs: number | undefined,
+): RemoteSendBudget | undefined {
+  if (!settings.remoteBaseUrl || timeoutMs === undefined) return undefined;
+  const deadline = performance.now() + timeoutMs;
+  const daemonBaseUrl = settings.remoteCheckedRpc ? undefined : settings.remoteBaseUrl;
+  return {
+    deadline,
+    sendBy: deadline - Math.min(REQUEST_TIMEOUT_BUDGET_MARGIN_MS, timeoutMs) / 2,
+    attempts: 0,
+    unavailable() {
+      return remoteDaemonUnavailableError({ daemonBaseUrl, attempts: this.attempts });
+    },
+  };
+}
+
 /** The command budget for recovering a remote daemon health probe. */
 export type RemoteHealthRecovery = {
-  budgetMs?: number;
+  budget?: RemoteSendBudget;
   signal: AbortSignal | undefined;
   dispatch?: DaemonDispatch;
 };
@@ -359,27 +379,19 @@ async function ensureRemoteDaemon(
       return { info: { ...remoteInfo, checkedRpc: true }, startedByClient: false };
     }
   }
-  // The command's budget starts with the first probe, which already runs under it and its signal.
-  const deadline = performance.now() + (healthRecovery?.budgetMs ?? 0);
-  let health = await cachedRemoteDaemonHealth(
-    remoteInfo,
-    healthRecovery?.budgetMs,
-    healthRecovery?.signal,
-    healthRecovery?.dispatch,
-  );
-  if (!health.reachable) {
-    // Loaded on the refusal: this module is not part of what every CLI start pays for.
-    const { recoverRemoteDaemonHealth } = await import('./daemon-client-remote-health-recovery.ts');
-    health = await recoverRemoteDaemonHealth({
-      info: remoteInfo,
-      failedProbe: health,
-      recovery: healthRecovery,
-      deadline,
-      hint: REMOTE_DAEMON_UNREACHABLE_HINT,
-      probe: async (probeMs, signal) =>
-        await cachedRemoteDaemonHealth(remoteInfo, probeMs, signal, healthRecovery?.dispatch),
-    });
-  }
+  const { checkRemoteDaemonHealth } = await import('./daemon-client-remote-health-recovery.ts');
+  const health = await checkRemoteDaemonHealth({
+    daemonBaseUrl: remoteInfo.baseUrl,
+    budget: healthRecovery?.budget,
+    signal: healthRecovery?.signal,
+    probe: (probeMs) =>
+      cachedRemoteDaemonHealth(
+        remoteInfo,
+        probeMs,
+        healthRecovery?.signal,
+        healthRecovery?.dispatch,
+      ),
+  });
   remoteInfo.capabilities = remoteDaemonCapabilities(health);
   remoteInfo.remoteInstanceId = health.instanceId;
   remoteInfo.remoteUpstreamInstanceId = health.upstream?.instanceId;

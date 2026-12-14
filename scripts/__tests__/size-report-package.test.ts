@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { test } from 'vitest';
+import { gunzipSync } from 'node:zlib';
+import { test, vi } from 'vitest';
 import { mkdtempForTest } from '@agent-device/test-kit';
 import { formatMarkdown } from '../size-report.mjs';
 import { planPluginSizes } from '../size-report-plugin-plan.mjs';
@@ -11,6 +12,9 @@ import {
   assertBundledLicenseNotices,
   assertPublishPackageContents,
   type NpmPackEntry,
+  packageManagerCommand,
+  packNpmArchive,
+  packRelease,
   parseNpmPackOutput,
 } from '../size-report-package.mjs';
 
@@ -839,8 +843,74 @@ test.each([0, Number.MAX_SAFE_INTEGER])('npm pack retains valid aggregate sizes 
   assert.equal(parsed.unpackedSize, size);
 });
 
-test('npm pack parser shares validated file entries across both output shapes', () => {
-  const pack = { filename: 'fixture.tgz', ...fixturePack };
-  assert.deepEqual(parseNpmPackOutput(JSON.stringify([pack])).files, fixturePack.files);
-  assert.deepEqual(parseNpmPackOutput(JSON.stringify(pack)).files, fixturePack.files);
+test('Windows package checks run npm and pnpm scripts with Node, even on paths with spaces', () => {
+  const node = String.raw`C:\Program Files\nodejs\node.exe`;
+  const pnpm = String.raw`C:\User Name\pnpm\bin\pnpm.cjs`;
+  const runtime = { platform: 'win32' as const, execPath: node, env: { npm_execpath: pnpm } };
+  assert.deepEqual(packageManagerCommand('npm', runtime), [
+    node,
+    String.raw`C:\Program Files\nodejs\node_modules\npm\bin\npm-cli.js`,
+  ]);
+  assert.deepEqual(packageManagerCommand('pnpm', runtime), [node, pnpm]);
+  const native = String.raw`C:\User Name\pnpm.exe`;
+  runtime.env.npm_execpath = native;
+  assert.deepEqual(packageManagerCommand('pnpm', runtime), [native]);
+});
+
+test('package checks retain PATH lookup on POSIX and do not mistake npm for pnpm', () => {
+  const env = { npm_execpath: String.raw`C:\nodejs\npm-cli.js` };
+  const runtime = { platform: 'linux' as const, execPath: '/usr/bin/node', env };
+  assert.deepEqual(packageManagerCommand('npm', runtime), ['npm']);
+  assert.deepEqual(packageManagerCommand('pnpm', runtime), ['pnpm']);
+  assert.deepEqual(packageManagerCommand('pnpm', { ...runtime, platform: 'win32' }), ['pnpm']);
+});
+
+test('npm pack accepts one package as a record, a list or a map keyed by package name', () => {
+  const pack = { name: '@example/fixture', filename: 'example-fixture.tgz', ...fixturePack };
+  for (const payload of [pack, [pack], { [pack.name]: pack }]) {
+    const result = parseNpmPackOutput(JSON.stringify(payload));
+    assert.equal(result.filename, pack.filename);
+    assert.deepEqual(result.files, fixturePack.files);
+  }
+});
+
+test('npm pack rejects ambiguous archives', () => {
+  const one = { filename: 'one.tgz', ...fixturePack };
+  const two = { filename: 'two.tgz', ...fixturePack };
+  for (const payload of [[one, two], { one, two }]) {
+    assert.throws(() => parseNpmPackOutput(JSON.stringify(payload)), /exactly one package/);
+  }
+});
+
+test('release compression preserves the complete npm tar and reports final bytes', async () => {
+  const temp = await mkdtempForTest('pack-release-');
+  const root = join(temp, 'source');
+  await mkdir(root);
+  await symlink(
+    join(import.meta.dirname, '../../node_modules'),
+    join(root, 'node_modules'),
+    'junction',
+  );
+  await writeFile(
+    join(root, 'package.json'),
+    JSON.stringify({ name: 'compression-test', version: '1.0.0', files: ['sample.txt'] }),
+  );
+  await writeFile(
+    join(root, 'sample.txt'),
+    'a short repeated phrase with runs of letters '.repeat(2000),
+  );
+  const cache = join(temp, 'npm-cache');
+  vi.stubEnv('npm_config_cache', join(root, 'sample.txt'));
+  const control = packNpmArchive(root, temp, cache);
+  const original = await readFile(control.tarballPath);
+  const packed = await packRelease(root, join(temp, 'release'), cache);
+  const published = await readFile(packed.tarballPath);
+  assert.deepEqual(gunzipSync(published), gunzipSync(original));
+  assert.equal(packed.filename, control.filename);
+  assert.equal(packed.unpackedSize, control.unpackedSize);
+  assert.deepEqual(packed.files, control.files);
+  assert.equal(packed.size, published.length);
+  assert.ok(published.length < original.length);
+  assert.deepEqual(await readdir(join(temp, 'release')), [packed.filename]);
+  assert.deepEqual((await readdir(root)).sort(), ['node_modules', 'package.json', 'sample.txt']);
 });

@@ -1123,6 +1123,85 @@ extension RunnerTests {
     }
     XCTAssertEqual(message, refusal)
   }
+
+#if targetEnvironment(simulator)
+  /// #5574: an attached display makes the sole-screen read answer nothing, while the app's window
+  /// still names the display that hosts it. The contact must normalize against that routed display,
+  /// because a blind sole-screen or main fallback has no box to scale by, and a wrong one lands the
+  /// tap somewhere else. The stub is the resolver: it answers the routed screen the real read would
+  /// answer for a phone window, 1320x2868 px at scale 3.
+  @MainActor
+  func testSimulatorHIDTapNormalizesAgainstTheRoutedDisplayWhenTheSoleScreenIsUnreadable() throws {
+    // 1320x2868 px at scale 3 is the box a phone window reports.
+    let tap = try tapOnUnreadableSoleScreen(routedScreen: SizedScreenFixture(widthPx: 1320, heightPx: 2868, scale: 3))
+    XCTAssertEqual(tap?.screenSize, CGSize(width: 440, height: 956))
+    XCTAssertEqual(tap?.point, CGPoint(x: 40, y: 40), "a portrait turn dispatches the point as given")
+  }
+
+  /// #5574: with neither the routed display nor the sole screen measurable, the tap refuses and sends
+  /// nothing. It never invents a box, because a contact normalized against a guess would land on an
+  /// unknown point of whatever display the HID sender belongs to.
+  @MainActor
+  func testSimulatorHIDTapSendsNothingWhenNeitherTheRoutedDisplayNorTheSoleScreenIsMeasurable() throws {
+    // The same screen, refusing to measure itself.
+    XCTAssertNil(try tapOnUnreadableSoleScreen(routedScreen: SizedScreenFixture(widthPx: 1320, heightPx: 2868, scale: 0)))
+  }
+
+  /// A turned app's tap keeps the old rule: the routed box answers a portrait turn only, because a
+  /// turned point rotates against a panel basis first, which an unreadable sole screen cannot give.
+  @MainActor
+  func testLandscapeTapOnAnUnreadableSoleScreenStillRefusesARoutedDisplay() throws {
+    XCTAssertNil(
+      try tapOnUnreadableSoleScreen(
+        routedScreen: SizedScreenFixture(widthPx: 1320, heightPx: 2868, scale: 3),
+        landscape: true
+      )
+    )
+  }
+
+  /// Launches the app whose window routes a tap, hides the sole screen's box, and answers the routed
+  /// screen with `routedScreen`. Dispatches one coordinate tap and returns the contact it recorded,
+  /// or nil when the tap refused and sent nothing. The stub stands in for the resolver's screen
+  /// answer; the bridge fixtures prove the real resolver reads that screen off this same window, so
+  /// the stub checks the window the resolver was handed, never a fresh screen of its own.
+  @MainActor
+  private func tapOnUnreadableSoleScreen(
+    routedScreen: SizedScreenFixture,
+    landscape: Bool = false
+  ) throws -> (point: CGPoint, screenSize: CGSize)? {
+    let (windowContext, cleanup) = try launchWithUnreadableDisplay(landscape: landscape)
+    defer { cleanup() }
+    let context = try XCTUnwrap(windowContext)
+    let routedWindow = try XCTUnwrap(context.dispatchWindow)
+    RunnerRecordedHIDTouch.taps = []
+    let restorePrepare = try replaceSimulatorTouchPreparation { _, resolvedWindow, screen, _, _ in
+      XCTAssertTrue(
+        resolvedWindow === routedWindow,
+        "the contact must prepare on the display the resolved window routes to, not the sole screen"
+      )
+      screen?.pointee = routedScreen
+      return RunnerRecordedHIDTouch()
+    }
+    defer { restorePrepare() }
+    do {
+      let outcome = try synthesizedTapAt(app: app, x: 40, y: 40, context: context)
+      guard case .performed? = outcome else {
+        XCTFail("the contact answered neither performed nor refused: \(String(describing: outcome))")
+        return nil
+      }
+      XCTAssertEqual(RunnerRecordedHIDTouch.taps.count, 1)
+      return try XCTUnwrap(RunnerRecordedHIDTouch.taps.first)
+    } catch {
+      XCTAssertTrue(RunnerRecordedHIDTouch.taps.isEmpty, "an unmeasurable display dispatches no contact")
+      XCTAssertEqual(
+        (error as? RunnerUnsupportedOperationRefusal)?.kind,
+        .gestureNotSent,
+        "a refusal sends the tap as not-dispatched"
+      )
+      return nil
+    }
+  }
+#endif
 #endif
 
   func testSoleScreenReferenceFrameRefusesAnUnknownOrientationOrAnEmptyScreen() {

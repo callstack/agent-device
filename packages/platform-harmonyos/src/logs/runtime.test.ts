@@ -11,6 +11,7 @@ import {
 } from '../toolbox.fixtures.ts';
 import { createHarmonyAppLogEnvelope, harmonyAppLogDescriptorCodec } from './descriptor.ts';
 import { createHarmonyAppLogRuntime } from './runtime.ts';
+import { HARMONY_HDC_MISSING_HINT } from '../toolchain-hint.ts';
 
 const device: DeviceInfo = {
   platform: 'harmonyos',
@@ -27,12 +28,11 @@ const scope: PlatformRequestScope = {
 };
 
 const MISSING_HDC = 'hdc not found in PATH';
-const MISSING_HDC_HINT =
-  'Install HarmonyOS Command Line Tools, then add its sdk/default/openharmony/toolchains directory to PATH or set HDC_SDK_PATH.';
 
 /** The app-scoped `logs start` input every start test uses. */
 const startInput = {
   sessionId: 'session',
+  lifetimeId: 'lifetime-1',
   appBundleId: 'com.example.harmony',
   outputPath: '/tmp/app.log',
   fence: { token: 'fence', generation: 1 },
@@ -125,7 +125,7 @@ test('rejects a missing HDC tool before opening output or starting a process', a
     code: 'TOOL_MISSING',
     message: MISSING_HDC,
     details: {
-      hint: MISSING_HDC_HINT,
+      hint: HARMONY_HDC_MISSING_HINT,
     },
   });
   expect(fixture.outputOpens()).toBe(0);
@@ -159,6 +159,7 @@ test('rejects cross-session start and recovery paths before host authority is us
   await expect(
     binding.operations.appLogStart?.({
       sessionId: 'session',
+      lifetimeId: 'lifetime-1',
       appBundleId: 'com.example.harmony',
       outputPath: '/tmp/other/app.log',
       fence: { token: 'fence', generation: 1 },
@@ -183,6 +184,7 @@ test('HarmonyOS log preflight answers an already-aborted request before any HDC 
   await expect(
     binding.operations.appLogStart?.({
       sessionId: 'session',
+      lifetimeId: 'lifetime-1',
       appBundleId: 'com.example.harmony',
       outputPath: '/tmp/app.log',
       fence: { token: 'fence', generation: 1 },

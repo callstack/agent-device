@@ -5,6 +5,16 @@ import type { FlagDefinition } from './flag-types.ts';
 
 export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
   {
+    key: 'modifiers',
+    names: ['--modifiers'],
+    type: 'string',
+    usageLabel: '--modifiers <command,shift,control,option>',
+    usageDescription: 'Keyboard press: comma-separated modifiers to hold while pressing the key',
+    inputDescription: 'Comma-separated command, shift, control, or option for keyboard press.',
+    projectConfig: false,
+    recorded: true,
+  },
+  {
     key: 'keyframes',
     names: ['--keyframes'],
     type: 'string',
@@ -64,7 +74,7 @@ export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     type: 'boolean',
     usageLabel: '--hide-touches',
     usageDescription:
-      'Record: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only',
+      'Record, test --record-video: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only',
     projectConfig: true,
     recorded: true,
   },

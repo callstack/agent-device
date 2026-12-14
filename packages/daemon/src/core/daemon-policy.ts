@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { leaseScopeFromRequest } from '@agent-device/contracts/lease-scope';
 import { normalizeBatchCommandName } from '@agent-device/command-registry/batch-policy';
 import type {
   AppDeviceResolver,
@@ -8,6 +10,8 @@ import type {
 import type { DeviceLease } from '@agent-device/contracts/device';
 import {
   canonicalDeviceId,
+  isAndroidAppSimulator,
+  isApksimSerial,
   hostDeviceIdOf,
   isHostScopedDeviceOf,
   type DeviceInfo,
@@ -200,4 +204,71 @@ function policyDenied(
     retriable: false,
     hint: "The daemon operator's policy denies this request; retrying will not help. Use an allowed command and device, or ask the operator to change the policy.",
   });
+}
+
+export const REMOTE_HOST_INPUT_REASONS = {
+  // A remote request supplied a host path or other host input (`details.field`), which a remote
+  // daemon refuses.
+  denied: { reason: 'REMOTE_HOST_INPUT_DENIED' },
+  // A remote request tried to use the managed browser on the daemon host, which cannot enforce a
+  // public-network-only policy.
+  webPublicNetworkUnenforced: { reason: 'REMOTE_WEB_PUBLIC_NETWORK_UNENFORCED' },
+} as const satisfies ReasonTable<'remote daemon'>;
+
+export type LocalSocketFailure = 'path-too-long' | 'bind-failed';
+const local = new AsyncLocalStorage<true | LocalSocketFailure>();
+export function withUnavailableLocalSocket<T>(failure: LocalSocketFailure, task: () => Promise<T>) {
+  return local.run(failure, task);
+}
+
+export function withLocalSocket<T>(task: () => Promise<T>) {
+  return local.run(true, task);
+}
+
+export function allowsHostDevice(req: DaemonRequest) {
+  return (
+    local.getStore() === true &&
+    !req.internal?.publicNetworkOnly &&
+    !req.internal?.admittedLease &&
+    !req.command.startsWith('lease_') &&
+    Object.keys(leaseScopeFromRequest(req)).length === 0
+  );
+}
+
+export function hostDeviceRefusal(): AppError {
+  const socket = local.getStore();
+  const hint =
+    socket === 'path-too-long'
+      ? 'Use a shorter --state-dir for the local Unix socket.'
+      : socket === 'bind-failed'
+        ? 'Use a writable --state-dir on a filesystem that supports Unix sockets.'
+        : undefined;
+  return new AppError(
+    'INVALID_ARGS',
+    'APKSim requires an unleased local daemon socket. APKs run on the daemon host.',
+    {
+      reason: REMOTE_HOST_INPUT_REASONS.denied.reason,
+      field: 'serial',
+      retriable: false,
+      ...(hint ? { hint, localSocketFailure: socket } : {}),
+    },
+  );
+}
+
+export function assertLeaseDeviceKey(key?: string) {
+  if (key && isApksimSerial(key.trim().replace(/^android:[^:]+:/, ''))) throw hostDeviceRefusal();
+}
+
+export function assertHostSelector(req: DaemonRequest, serial?: string) {
+  if (isApksimSerial(serial) && !allowsHostDevice(req)) throw hostDeviceRefusal();
+}
+
+export function assertHostDevice(req: DaemonRequest, device: DeviceInfo) {
+  if (isAndroidAppSimulator(device) && !allowsHostDevice(req)) throw hostDeviceRefusal();
+}
+
+export function assertHostRequest(req: DaemonRequest) {
+  assertHostSelector(req, req.flags?.serial);
+  assertHostSelector(req, req.meta?.devicePin?.selector.serial);
+  assertLeaseDeviceKey(leaseScopeFromRequest(req).deviceKey);
 }

@@ -74,6 +74,22 @@ describe('observability command interface', () => {
     });
   });
 
+  test('reads logs read pagination as daemon positionals after the action', () => {
+    expect(logsCliReader(['read', '25', '0-0-12'], NO_FLAGS)).toEqual({
+      action: 'read',
+      limit: 25,
+      cursor: '0-0-12',
+    });
+    expect(logsDaemonWriter({ action: 'read', limit: 25, cursor: '0-0-12' })).toMatchObject({
+      command: 'logs',
+      positionals: ['read', '25', '0-0-12'],
+    });
+    expect(logsDaemonWriter({ action: 'read', cursor: '0-0-12' })).toMatchObject({
+      command: 'logs',
+      positionals: ['read', '', '0-0-12'],
+    });
+  });
+
   test('reads events pagination as compact daemon positionals', () => {
     expect(eventsCliReader(['25', '100'], NO_FLAGS)).toEqual({
       limit: 25,

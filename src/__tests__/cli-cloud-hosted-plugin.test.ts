@@ -120,7 +120,6 @@ function pluginSession(credential = token) {
       plugin: PACKAGE,
       token: credential,
       expiresAt: hostedDevice.deadlineAt,
-      proxyPath: `/v1/sessions/${hostedDevice.id}/fixture`,
       data: { form: 'tv' },
     },
   };
@@ -228,7 +227,6 @@ test('connects through an installed package the catalog never lists and keeps it
       platform: 'android',
       expiresAt: new Date(hostedDevice.deadlineAt).toISOString(),
       token,
-      proxyBaseUrl: `https://cloud.example/v1/sessions/${hostedDevice.id}/fixture`,
       data: { form: 'tv' },
     },
   });

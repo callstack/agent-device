@@ -7,6 +7,7 @@ import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachmen
 import { readCloudServerText, recordCloudServerProse } from '../cloud-response.ts';
 import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
 import { hostedPluginRequiredError } from './cloud-plugin-attachment.ts';
+import { clientUpgradeRequired, isClientUpgradeRequired } from './cloud-client-upgrade.ts';
 import {
   ACCOUNT_LIMIT_HINT,
   CONCURRENCY_LIMIT_MESSAGE,
@@ -39,6 +40,9 @@ export function parseCreateRejection(
   if (status === 422 && reason === CLOUD_ATTACHMENT_REASONS.pluginRequired.reason) {
     return pluginRequiredRejection(body?.requiredPackage, status);
   }
+  // The create request withholds credential echoes for every refusal it reads.
+  if (status === 422 && isClientUpgradeRequired(body))
+    return clientUpgradeRequired(status, body, []);
   if (status === 422) return eligibilityRejection(body, needs);
   if (status === 402)
     return accountLimitRejection(reason, status) ?? insufficientBalance(body, origin);

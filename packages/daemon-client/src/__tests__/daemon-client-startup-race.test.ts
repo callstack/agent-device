@@ -239,11 +239,14 @@ test.for(['early exit', 'timeout'] as const)(
       ]),
     );
     pause.mockImplementation(async (ms) => {
+      assert.ok(paths && child);
       if (advanced) {
+        // Past the deadline, every wait is the teardown's wait for this child to leave. The fake
+        // clock moves only after the exit lands, or a SIGKILL budget elapses before delivery.
+        await child.exited;
         now += ms;
         return;
       }
-      assert.ok(paths && child);
       await awaitFile(path.join(paths.baseDir, 'registration-held'));
       if (failure === 'early exit') {
         process.kill(child.pid, 'SIGTERM');

@@ -26,6 +26,7 @@ import type {
   AppSwitcherCommandOptions,
   AppTriggerEventOptions,
   AppUninstallOptions,
+  AppUninstallResponse,
   AudioOptions,
   BackCommandOptions,
   BatchRunOptions,
@@ -59,7 +60,15 @@ import type {
   LeaseScopedOptions,
   HumanControlHold,
   HumanControlHoldOptions,
+  LogsClearOptions,
+  LogsClearResult,
+  LogsMarkOptions,
+  LogsMarkResult,
   LogsOptions,
+  LogsReadOptions,
+  LogsReadResult,
+  LogsStartOptions,
+  LogsStartResult,
   LongPressOptions,
   MaterializationReleaseOptions,
   MaterializationReleaseResult,
@@ -172,7 +181,9 @@ export type AgentDeviceClient = {
   apps: {
     install: (options: AppInstallOptions) => Promise<AppDeployResult>;
     reinstall: (options: AppDeployOptions) => Promise<AppDeployResult>;
-    uninstall: (options: AppUninstallOptions) => Promise<CommandResult<'uninstall'>>;
+    uninstall: (
+      options: AppUninstallOptions,
+    ) => Promise<AppUninstallResponse & CommandRequestResult>;
     installFromSource: (
       options: AppInstallFromSourceOptions,
     ) => Promise<AppInstallFromSourceResult>;
@@ -225,7 +236,7 @@ export type AgentDeviceClient = {
     focus: (options: FocusOptions) => Promise<CommandRequestResult>;
     type: (options: TypeTextOptions) => Promise<CommandRequestResult>;
     fill: (options: FillOptions) => Promise<CommandResult<'fill'>>;
-    scroll: (options: ScrollOptions) => Promise<CommandRequestResult>;
+    scroll: (options: ScrollOptions) => Promise<CommandResult<'scroll'> & CommandRequestResult>;
     pinch: (options: PinchOptions) => Promise<CommandRequestResult>;
     rotateGesture: (options: RotateGestureOptions) => Promise<CommandRequestResult>;
     transformGesture: (options: TransformGestureOptions) => Promise<CommandRequestResult>;
@@ -243,7 +254,11 @@ export type AgentDeviceClient = {
   };
   observability: {
     perf: (options: PerfOptions) => Promise<CommandRequestResult>;
-    logs: (options?: LogsOptions) => Promise<CommandRequestResult>;
+    logs(options: LogsReadOptions): Promise<LogsReadResult>;
+    logs(options: LogsStartOptions): Promise<LogsStartResult>;
+    logs(options: LogsClearOptions): Promise<LogsClearResult>;
+    logs(options: LogsMarkOptions): Promise<LogsMarkResult>;
+    logs(options?: LogsOptions): Promise<CommandRequestResult>;
     events: (options?: EventsOptions) => Promise<CommandRequestResult>;
     network: (options?: NetworkOptions) => Promise<CommandRequestResult>;
     audio: (options?: AudioOptions) => Promise<CommandRequestResult>;

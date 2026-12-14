@@ -32,6 +32,11 @@ export function stripRecordedRefGeneration(token: string): string {
   return split?.base ?? token;
 }
 
+// Only the first wait positional can be a ref. Later tokens can be literal text like "@e12-s3".
+export function stripWaitRefGeneration(token: string, index: number): string {
+  return index === 0 ? stripRecordedRefGeneration(token) : token;
+}
+
 const NUMERIC_ARG_RE = /^-?\d+(\.\d+)?$/;
 // A token may not start with `'`: the tokenizer reads a leading `'` as a
 // single-quoted literal (#3197), so the writer must quote such values or the
@@ -415,14 +420,12 @@ export function appendRuntimeActionScriptArgs(
 }
 
 export function appendGenericActionScriptArgs(parts: string[], action: SessionAction): void {
-  for (const positional of action.positionals) {
-    // wait @ref: recorded refs may carry a `-s<generation>` pin (#1076);
-    // scripts store the plain ref (see stripRecordedRefGeneration).
-    parts.push(
-      formatScriptArg(
-        action.command === 'wait' ? stripRecordedRefGeneration(positional) : positional,
-      ),
-    );
+  for (const [index, token] of action.positionals.entries()) {
+    const value = action.command === 'wait' ? stripWaitRefGeneration(token, index) : token;
+    parts.push(formatScriptArg(value));
+  }
+  if (action.command === 'keyboard' && action.flags.modifiers !== undefined) {
+    parts.push('--modifiers', formatScriptArg(action.flags.modifiers));
   }
   if (action.command === 'fold' && action.flags.keyframes !== undefined) {
     parts.push('--keyframes', formatScriptArg(action.flags.keyframes));
@@ -496,6 +499,11 @@ export function parseReplaySeriesFlags(
       continue;
     }
     const nextArg = args[index + 1];
+    if (command === 'keyboard' && token === '--modifiers' && nextArg !== undefined) {
+      flags.modifiers = nextArg;
+      index += 1;
+      continue;
+    }
     if (command === 'fold' && token === '--keyframes' && nextArg !== undefined) {
       flags.keyframes = nextArg;
       index += 1;

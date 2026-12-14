@@ -186,6 +186,33 @@ async function runEveryRequestKind(leaseId: string | undefined): Promise<SeenReq
   return observed;
 }
 
+test('an upload on its own preparation deadline leaves time for the install RPC', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+  const apkPath = path.join(tempDir('agent-device-upload-budget-'), 'app.apk');
+  fs.writeFileSync(apkPath, 'apk-bytes');
+  const routes: string[] = [];
+  vi.useFakeTimers({ toFake: ['performance'] });
+  try {
+    await withRemoteDaemon(
+      async (baseUrl) => {
+        await sendRemote(baseUrl, { command: 'install', positionals: [apkPath] }, undefined);
+      },
+      (route) => {
+        routes.push(route);
+        if (route === 'POST /upload') vi.advanceTimersByTime(60_000);
+      },
+    );
+    assert.deepEqual(routes, [
+      'GET /health',
+      'POST /upload/preflight',
+      'POST /upload',
+      'POST /rpc',
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test('a remote upload, artifact download and diagnostics fetch name the held lease', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
 

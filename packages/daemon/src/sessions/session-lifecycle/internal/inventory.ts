@@ -1,3 +1,4 @@
+import { allowsHostDevice } from '../../../core/daemon-policy.ts';
 import { resolveCommandAndroidAvdSelection } from '../../../core/daemon-command-registry.ts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { resolveSessionRunnerLogPath } from '@agent-device/daemon-contracts/session-artifact-paths';
@@ -23,6 +24,7 @@ import {
 import {
   isApplePlatform,
   isIosFamily,
+  isAndroidAppSimulator,
   isMacOs,
   matchesPlatformSelector,
   publicPlatformString,
@@ -126,7 +128,11 @@ function sessionListInventoryResponse(
     data: {
       sessions: sessionStore
         .listRefs()
-        .filter((ref) => visibleToRequest(ref.session))
+        .filter(
+          (ref) =>
+            visibleToRequest(ref.session) &&
+            (!isAndroidAppSimulator(ref.session.device) || allowsHostDevice(req)),
+        )
         .map((ref) => publicSessionInfo(ref, sessionStore)),
     },
   };

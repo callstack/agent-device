@@ -31,6 +31,7 @@ enum CommandType: String, Codable, CaseIterable {
   case unlockScreen
   case keyboardDismiss
   case keyboardReturn
+  case keyboardPress
   case keyboardStatus
   case alert
   case sequence
@@ -249,6 +250,7 @@ struct Command: Codable {
   let commandId: String?
   let statusCommandId: String?
   let appBundleId: String?
+  let keyboardPress: RunnerKeyboardPress?
   let text: String?
   let selectorKey: String?
   let selectorValue: String?
@@ -260,6 +262,8 @@ struct Command: Codable {
   let delayMs: Int?
   let textEntryMode: String?
   let action: String?
+  /// `alert accept` only: tap nothing unless the resolved alert is the marked launch confirmation.
+  let launchConfirmationOnly: Bool?
   let includesKeyboard: Bool?
   let displayViewport: Bool?
   let x: Double?
@@ -309,6 +313,12 @@ extension Command {
          .backInApp, .rotate, .appSwitcher,
          .keyboardDismiss, .keyboardReturn, .sequence, .gesture:
       return .interaction
+
+    case .keyboardPress:
+      return CommandTraits(
+        isInteraction: true, launchPolicy: .existingApp, convertsRecordedFailure: true,
+        retainsJournalResponseJson: true, isReadOnly: false
+      )
 
     case .findText, .readText, .touchReceiver, .gestureViewport, .keyboardStatus,
          .accessibilityAudit:

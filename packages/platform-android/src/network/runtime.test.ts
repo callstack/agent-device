@@ -108,6 +108,7 @@ test('preserves the exact request cancellation reason during optional recovery',
 function input(overrides: Partial<NetworkDumpInput> = {}): NetworkDumpInput {
   return {
     sessionId: 'one',
+    lifetimeId: 'lifetime-1',
     appBundleId: 'com.example.app',
     maxEntries: 25,
     include: 'summary',

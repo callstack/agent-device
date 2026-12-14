@@ -70,7 +70,11 @@ import {
   createSessionExecutionLock,
   withRequestExecutionLockKeys,
 } from './request-execution-locks.ts';
-import { isRequestCanceled, throwIfRequestCanceled } from '@agent-device/host-kit/request';
+import {
+  getRequestDeadlineMs,
+  isRequestCanceled,
+  throwIfRequestCanceled,
+} from '@agent-device/host-kit/request';
 import {
   assertSameOpenOwner,
   SessionCoordinator,
@@ -112,7 +116,11 @@ import type {
 } from '../core/request-runtime-binding.ts';
 import type { createDeviceClaimAdmission } from '../resources/device/device-claim-admission.ts';
 import type { DaemonPlatformServices } from '../core/platform-services.ts';
-import { assertDaemonPolicyAdmitsRequest } from '../core/daemon-policy.ts';
+import {
+  assertHostRequest,
+  assertHostDevice,
+  assertDaemonPolicyAdmitsRequest,
+} from '../core/daemon-policy.ts';
 import type { DaemonPolicy } from '@agent-device/daemon-contracts/daemon-policy-file';
 import { deviceClaimConflictError } from '../resources/device/device-claim-conflict.ts';
 import { createRequestDeviceAccess } from './request-device-access.ts';
@@ -234,6 +242,7 @@ export async function createRequestExecutionScope(params: {
     internal: { ...tenantScopedReq.internal, webSession },
   });
 
+  assertHostRequest(scopedReq);
   const command = scopedReq.command;
   const startedAtMs = Date.now();
   const attachesToSession = shouldLockSessionExecution(command);
@@ -302,6 +311,7 @@ export async function createRequestExecutionScope(params: {
           );
     const preflightRef = readAddressed();
     const preflightSession = preflightRef?.session;
+    remoteInput.assertRemoteSessionAdmitted(scopedReq, preflightSession);
     assertProviderLeaseRequestNamesSession(scopedReq, preflightSession);
     assertRequestLeaseAdmissionPreflight(scopedReq, preflightSession);
     // Parse the budget once, before resolving the target device or taking any lock. The lock plan
@@ -517,7 +527,7 @@ export async function createRequestExecutionScope(params: {
           : resolveRequestExecutionLockPlan({
               req: scopedReq,
               sessionName,
-              existingDeviceId: detachedObservationDevice?.id ?? observed?.session.device.id,
+              existingDevice: detachedObservationDevice ?? observed?.session.device,
               env: sessionStore.host.env,
             });
       const lockPlan = plan instanceof Promise ? await plan : plan;
@@ -535,6 +545,7 @@ export async function createRequestExecutionScope(params: {
         locks: executionLocks,
         initialKeys: lockPlan.keys,
         scope: params.platformRequestScope,
+        waitDeadlineMs: () => getRequestDeadlineMs(scopedReq.meta?.requestId),
       });
       const run = () => runLockPlan(lockPlan, task, successorIsCurrent, expired);
       return openWait
@@ -617,7 +628,7 @@ export async function createRequestExecutionScope(params: {
         let admissionCompleted = false;
         try {
           const existingRef = resolveRequestSessionRef(scopedReq, addressed, leaseRegistry);
-          remoteInput.assertRemoteWebSessionAdmitted(scopedReq, existingRef?.session);
+          remoteInput.assertRemoteSessionAdmitted(scopedReq, existingRef?.session);
           const existingDevice = existingRef?.session.device;
           if (isAndroidSessionObservation(scopedReq, existingDevice))
             return await runObservation(existingDevice);
@@ -666,6 +677,7 @@ export async function createRequestExecutionScope(params: {
                     params.host.env,
                     scope.platformServices,
                   );
+                  assertHostDevice(scopedReq, selected);
                   await scopedReq.internal?.retainDeviceExecutionLock?.(selected.id);
                   return selected;
                 },

@@ -30,6 +30,13 @@ test('readInteractionTargetFromPositionals points a role word used as a key at r
   );
 });
 
+test('readInteractionTargetFromPositionals points a published kind word such as heading at role=', () => {
+  assertInvalidArgs(
+    () => readInteractionTargetFromPositionals(['heading="Inbox"']),
+    'Did you mean role=heading label="Inbox"?',
+  );
+});
+
 test('readInteractionTargetFromPositionals folds unquoted multi-word values into the suggestion', () => {
   // An unquoted value splits across positionals; the hint must keep the full text, not just
   // the fragment attached to the key.

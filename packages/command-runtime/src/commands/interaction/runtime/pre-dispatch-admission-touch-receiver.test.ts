@@ -38,12 +38,15 @@ const OVERLAY = {
   rect: { x: 0, y: 0, width: 402, height: 874 },
 };
 
-function createPressDevice(verdict: TouchReceiverVerdict | (() => Promise<TouchReceiverVerdict>)) {
+function createPressDevice(
+  verdict: TouchReceiverVerdict | (() => Promise<TouchReceiverVerdict>),
+  snapshot = TREE,
+) {
   const probes: TouchReceiverTarget[] = [];
   const taps: Point[] = [];
   const backend: AgentDeviceBackend = {
     platform: 'ios',
-    captureSnapshot: async () => ({ snapshot: TREE }),
+    captureSnapshot: async () => ({ snapshot }),
     probeTouchReceiver: async (_context, target) => {
       probes.push(target);
       return typeof verdict === 'function' ? await verdict() : verdict;
@@ -56,7 +59,7 @@ function createPressDevice(verdict: TouchReceiverVerdict | (() => Promise<TouchR
   const device = createAgentDevice({
     backend,
     artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
-    sessions: createMemorySessionStore([{ name: 'default', snapshot: TREE }]),
+    sessions: createMemorySessionStore([{ name: 'default', snapshot }]),
     policy: localCommandPolicy(),
   });
   return { device, probes, taps };
@@ -121,6 +124,57 @@ test('a press the read cannot confirm is refused as unconfirmed before any tap',
     assert.deepEqual(details?.rect, TREE.nodes[3]?.rect);
     return true;
   });
+  assert.deepEqual(taps, []);
+});
+
+const SCROLL_FRAME = { x: 20, y: 100, width: 350, height: 400 };
+
+function scrollTargetSnapshot(rect: NonNullable<SnapshotNode['rect']>, label = '') {
+  return makeSnapshotState([
+    { index: 0, depth: 0, type: 'Application', rect: { x: 0, y: 0, width: 402, height: 874 } },
+    node(1, 'ScrollView', 'Items', SCROLL_FRAME),
+    { ...node(2, 'Button', label, rect), depth: 2, parentIndex: 1 },
+  ]);
+}
+
+test.each([
+  { edge: 'bottom', rect: { x: 50, y: 480, width: 60, height: 20 } },
+  { edge: 'right', rect: { x: 350, y: 180, width: 20, height: 32 } },
+])(
+  'an unconfirmed unnamed target at the $edge scroll edge gets a scroll recovery',
+  async ({ rect }) => {
+    const snapshot = scrollTargetSnapshot(rect);
+    const { device, taps } = createPressDevice({ kind: 'unknown' }, snapshot);
+    await assert.rejects(
+      device.interactions.press(ref(`@${snapshot.nodes[2]!.ref}`)),
+      (error: unknown) => {
+        const details = detailsOf(error);
+        assert.equal(details?.reason, INTERACTION_ERROR_REASONS.targetReceiverUnconfirmed.reason);
+        assert.equal(details?.dispatched, 'no');
+        assert.match(String(details?.hint), /scroll.*fully into view.*fresh snapshot -i/i);
+        return true;
+      },
+    );
+    assert.deepEqual(taps, []);
+  },
+);
+
+test.each([
+  { target: 'interior full-width row', label: '', rect: { ...SCROLL_FRAME, y: 220, height: 40 } },
+  { target: 'named edge button', label: 'Save', rect: { x: 50, y: 480, width: 60, height: 20 } },
+])('an unconfirmed $target keeps the ordinary recovery', async ({ label, rect }) => {
+  const snapshot = scrollTargetSnapshot(rect, label);
+  const { device, taps } = createPressDevice({ kind: 'unknown' }, snapshot);
+  await assert.rejects(
+    device.interactions.press(ref(`@${snapshot.nodes[2]!.ref}`)),
+    (error: unknown) => {
+      const details = detailsOf(error);
+      assert.equal(details?.reason, INTERACTION_ERROR_REASONS.targetReceiverUnconfirmed.reason);
+      assert.equal(details?.dispatched, 'no');
+      assert.match(String(details?.hint), /^Take a fresh snapshot -i/);
+      return true;
+    },
+  );
   assert.deepEqual(taps, []);
 });
 

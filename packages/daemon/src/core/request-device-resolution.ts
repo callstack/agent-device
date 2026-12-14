@@ -1,3 +1,4 @@
+import { assertHostSelector, assertHostDevice } from './daemon-policy.ts';
 import {
   resolveTargetDevice,
   resolveTargetDeviceSelection,
@@ -16,6 +17,7 @@ type RequestTargetDeviceFlags = Parameters<typeof resolveTargetDevice>[0];
  * web device resolved for a request without that identity is refused.
  */
 function assertWebSelectionHasIdentity(req: DaemonRequest, device: DeviceInfo): void {
+  assertHostDevice(req, device);
   if (device.platform === 'web') requestWebSession(req);
 }
 
@@ -69,6 +71,7 @@ async function resolveRequestDeviceFlags(
       await import('@agent-device/device-selection/device-selection-resolver');
     flags = { ...flags, ...effectiveDevicePinSelector(pin, flags) };
   }
+  assertHostSelector(req, flags.serial);
   return {
     ...flags,
     ...resolveLeaseScope(req),

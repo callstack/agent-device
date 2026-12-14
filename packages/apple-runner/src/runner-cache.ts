@@ -6,6 +6,7 @@ import {
   emitDiagnostic,
   readProcessStartTime,
   acquireProcessLock,
+  withKeyedLock,
   withProcessLock,
   isEnvTruthy,
   findProjectRoot,
@@ -24,6 +25,11 @@ import type {
   RunnerCacheArtifactMismatch,
   RunnerCacheRefusal,
 } from './runner-artifact-manifest.ts';
+import {
+  requireRunnerPhaseRemainingMs,
+  runnerPhaseBudgetExhaustedError,
+  type RunnerPhaseBudget,
+} from './runner-phase-budget.ts';
 
 const RUNNER_CACHE_REASONS = {
   // The runner build products cannot be certified for cache reuse; `details.refusalReason` says why.
@@ -45,6 +51,7 @@ export {
 } from './runner-cache-metadata.ts';
 export { requireRunnerPhaseRemainingMs, type RunnerPhaseBudget } from './runner-phase-budget.ts';
 
+const runnerXctestrunBuildLocks = new Map<string, Promise<unknown>>();
 const RUNNER_XCTESTRUN_CACHE_LOCK_TIMEOUT_MS = 10 * 60_000;
 const RUNNER_XCTESTRUN_CACHE_LOCK_POLL_MS = 100;
 
@@ -129,9 +136,51 @@ export async function markRunnerXctestrunArtifactBadForRun(
   });
 }
 
+export async function withRunnerXctestrunBuildLock<T>(
+  derived: string,
+  budget: RunnerPhaseBudget | undefined,
+  task: () => Promise<T>,
+): Promise<T> {
+  const lockPhase = 'runner_xctestrun_cache_lock';
+  const lockTimeoutMs = requireRunnerPhaseRemainingMs(budget, lockPhase);
+  const timeoutSignal =
+    lockTimeoutMs === undefined ? undefined : AbortSignal.timeout(lockTimeoutMs);
+  const lockSignal =
+    budget?.signal && timeoutSignal
+      ? AbortSignal.any([budget.signal, timeoutSignal])
+      : (budget?.signal ?? timeoutSignal);
+  let cacheLockAcquired = false;
+  return await withKeyedLock(
+    runnerXctestrunBuildLocks,
+    derived,
+    async () =>
+      await withProcessLock({
+        acquire: () =>
+          acquireRunnerXctestrunCacheLock(
+            derived,
+            requireRunnerPhaseRemainingMs(budget, lockPhase),
+            lockSignal,
+          ),
+        task: () => {
+          requireRunnerPhaseRemainingMs(budget, lockPhase);
+          lockSignal?.throwIfAborted();
+          cacheLockAcquired = true;
+          return task();
+        },
+      }),
+    lockSignal,
+  ).catch((error: unknown) => {
+    if (!cacheLockAcquired && timeoutSignal?.aborted && !budget?.signal?.aborted) {
+      throw runnerPhaseBudgetExhaustedError(lockPhase);
+    }
+    throw error;
+  });
+}
+
 export async function acquireRunnerXctestrunCacheLock(
   derived: string,
   timeoutMs: number = RUNNER_XCTESTRUN_CACHE_LOCK_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<() => Promise<void>> {
   return await acquireProcessLock({
     lockDirPath: resolveRunnerXctestrunCacheLockPath(derived),
@@ -140,7 +189,8 @@ export async function acquireRunnerXctestrunCacheLock(
       startTime: readProcessStartTime(process.pid),
       acquiredAtMs: Date.now(),
     },
-    timeoutMs,
+    timeoutMs: Math.min(timeoutMs, RUNNER_XCTESTRUN_CACHE_LOCK_TIMEOUT_MS),
+    signal,
     pollMs: RUNNER_XCTESTRUN_CACHE_LOCK_POLL_MS,
     description: 'iOS runner cache lock',
   });

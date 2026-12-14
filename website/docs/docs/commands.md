@@ -115,6 +115,41 @@ Select a device:
 - With no `--device`, `--udid`, or `--serial`, a command that needs one device prefers virtual over physical and booted over offline devices. If several still tie, such as two booted emulators, it fails with `AMBIGUOUS_MATCH` and lists the candidates. Commands inside a session use the session's device.
 - Commands without `--session` use an implicit session for your worktree and platform. For named sessions and `--session-lock`, see [Sessions](/docs/sessions).
 
+#### Run an Android app with apksim (experimental)
+
+Install Google Android CLI 1.1.17205650 or later on your PATH. Agent Device sets
+`ANDROID_CLI_APKSIM=1` for the experimental simulator. Select a local instance with
+`--platform android --serial apksim:<instance>`. Use the same `serial` value in the Node SDK
+or MCP. Run only APKs you trust. The app executes on the daemon host. Use the local Unix socket transport and a short state directory. HTTP, TCP and leased requests cannot use APKSim.
+
+```bash
+agent-device open ./app.apk --platform android --serial apksim:demo --session demo
+agent-device snapshot -i --session demo
+agent-device keyboard status --session demo
+agent-device screenshot demo.png --session demo
+agent-device close --session demo
+```
+
+Each instance keeps its packages and data under `~/.apksim/run`. Use letters, digits, underscores,
+dots and hyphens in its name. Start with a letter, digit or underscore. Numeric-only suffixes select ADB TCP ports. Discovery hides APKSim ADB endpoints and refuses direct selection of those endpoints. Discovery requires the
+explicit serial. `boot` prepares the package store. The simulator has no home screen and starts
+its process at `open`. Plain `close` stops the process this daemon launched. If the daemon
+has exited and left an orphaned instance, use `daemon stop --clean` to quit its owned instances. For manual recovery, run `ANDROID_CLI_APKSIM=1 android apksim -- ctl demo quit`
+with your instance name.
+
+Use `install` with a local APK, then `open` with its package name. To reset one app, use
+`reinstall <package> <apk>` or add `--launch-args=--fresh` to `open`. Launches default to
+headless. Add `--launch-args=--window` for a window or `--launch-args=--profile=tablet`
+for a built-in profile.
+
+Snapshots include virtual views published by APKSim. Use `press`, `longpress`, `swipe`, `scroll`, `fill`,
+`type`, `back`, `keyboard status`, `keyboard dismiss`, and `keyboard enter` through the control socket.
+Status reports whether the active editor requests the keyboard. Dismiss moves focus with Tab
+up to twice. If an editor still requests the keyboard, dismiss returns `UNSUPPORTED_OPERATION` with reason `keyboard_dismiss_unavailable`.
+Use `orientation`
+with a fixed rotation. Device features such as fingerprint simulation and screen recording
+return `UNSUPPORTED_OPERATION`.
+
 Device claims and the daemon:
 
 <!-- generated:command device -->
@@ -252,7 +287,9 @@ Exact behavior: `agent-device help close`.
 
 iOS Simulator launch prompt:
 
-- When `open <app> --launch-url <url>` raises an `Open in "<App>"?` prompt for a scheme the session app owns, `open` taps **Open** and returns `launchConfirmation: "accepted"`. It reads the prompt in the Simulator's language.
+- When a URL raises an `Open in "<App>"?` prompt for a scheme the session app owns, `open` taps **Open** and returns `launchConfirmation: "accepted"`. This applies to `open <app> --launch-url <url>`, `open <app> <url>`, and `open <url>` on a session where an earlier `open` named the app. It reads the prompt in the Simulator's language.
+- `open <url>` does not answer the prompt when no earlier `open` named an app, including when an earlier URL open or a snapshot attach bound the session's app. Answer it with `alert accept`.
+- If another alert replaces the prompt before `open` taps it, `open` taps nothing and returns `launchConfirmationReason: alert-unrecognized`.
 - `launchConfirmation: "unanswered"` leaves the prompt on screen. For `launchConfirmationReason: url-owner-unresolved`, answer it with `alert accept`. For `alert-unrecognized`, read it with `alert get` first: it can be the app's own alert, such as a permission prompt.
 - `launchConfirmationProbeFailure` means `open` could not tell whether a prompt is up. Check with `alert get` before you retry.
 - `launch_confirmation_unanswered` means the app did not start after the prompt, or the prompt stayed up. Answer it with `alert accept` or `alert dismiss`.
@@ -533,7 +570,11 @@ Exact behavior: `agent-device help web`.
 
 `--platform web` drives a browser through [agent-browser](https://github.com/vercel-labs/agent-browser) and requires Node 24+. Use it when a browser step belongs inside an `agent-device` session, replay, batch, MCP, or Node.js client flow. For standalone browser automation, use `agent-browser` directly.
 
-To use a browser you already run, set `AGENT_BROWSER_CDP` to its debugging port or WebSocket URL before running `agent-device web setup`. Setup skips the Chrome download. Set `AGENT_BROWSER_CDP` in the environment that starts the daemon too. In this mode, `web doctor` checks the backend executable and the presence of the setting. To add Chrome later, unset the variable and run setup again.
+To use a browser you already run, set `AGENT_BROWSER_CDP` to its debugging port or WebSocket URL before running `agent-device web setup`. Setup skips the Chrome download. Set `AGENT_BROWSER_CDP` in the environment that starts the daemon too.
+
+If a hosted Chromium provider such as [Cloudbrowser](https://cloudbrowser.tv/virtual-browser) supplies a full browser-level WebSocket URL, use it unchanged, including its path and query string. Keep authenticated URLs in the environment, out of command arguments, logs, and shared configuration.
+
+In attach-only mode, `web doctor` checks the backend executable and the presence of the setting. To check the connection, use `open` with a test page reachable from that browser and confirm the expected content in the first snapshot. Use a dedicated test browser because `open` can navigate an existing tab. To add managed Chrome later, unset the variable and run setup again.
 
 Install the web plugin and set up its backend before you open a web session.
 
@@ -677,8 +718,12 @@ agent-device doctor --remote --json
 Pre-warm platform helpers before automation.
 
 ```bash
-agent-device prepare ios-runner --platform ios|macos [--timeout <ms>]
+agent-device prepare ios-runner (--platform ios|macos | --build-only [--platform ios]) [--timeout <ms>]
 ```
+
+| Option | What it does |
+| --- | --- |
+| `--build-only` | Prepare ios-runner: build or reuse the iOS simulator runner cache and stop, without a device. Waits for the build. Use without a session or a named device. The optional scope flags are --platform ios and --target mobile |
 
 Also accepts: [common options](#common-options): `--timeout <ms>`.
 
@@ -1120,7 +1165,7 @@ agent-device diff screenshot --baseline before.png --out diff.png --json
 
 `diff screenshot` ranks the changed regions and writes the tinted diff PNG. Before you retry a coordinate press that produced no change, see [Screenshots](#media-and-logs).
 
-On an iPhone or iPad, simulator or physical, a ref or selector press first checks what a touch at its point would reach. When another element covers the target, the press is not sent and refuses with `target_covered`. The hint names the covering element by its label or identifier. An unnamed cover is given only by its rect. This catches covers that `snapshot -i` does not show, such as an overlay that fades out on its own. When the check cannot tell, the press refuses with `target_receiver_unconfirmed`. Take a new `snapshot -i` and retry. If it refuses again, inspect with `screenshot`. A coordinate press skips this check, so use one only at a point that the screenshot shows uncovered. These presses also skip the check: `find ... click`, replay steps that carry a target guard, Maestro replay taps, and presses in an app whose window is smaller than the screen.
+On an iPhone or iPad, simulator or physical, a ref or selector press first checks what a touch at its point would reach. When another element covers the target, the press is not sent and refuses with `target_covered`. The hint names the covering element by its label or identifier. An unnamed cover is given only by its rect. This catches covers that `snapshot -i` does not show, such as an overlay that fades out on its own. When the check cannot tell, the press refuses with `target_receiver_unconfirmed`. If the hint identifies a possible clipped target at a scroll edge, scroll it fully into view first. Take a new `snapshot -i` and retry. If it refuses again, inspect with `screenshot`. A coordinate press skips this check, so use one only at a point that the screenshot shows uncovered. These presses also skip the check: `find ... click`, replay steps that carry a target guard, Maestro replay taps, and presses in an app whose window is smaller than the screen.
 
 On iOS, a press on a control nested inside a larger touch control, such as a swipe action beside its row, refuses with `target_not_hittable` when a touch at its point would reach another element. Reveal the control, for example by swiping its row, and take a new `snapshot -i`.
 
@@ -1390,7 +1435,7 @@ An Apple runner that returns `COMMAND_ALREADY_FINISHED` cannot replay that comma
 - `session_app_required`: run `open <app>`, or name the app, as in `settings clear-app-state com.example.app`.
 - `app_not_installed`: run `apps --all` for the exact bundle id or package, or install the app.
 - `malformed_request`: fix the client that built the request; resending it unchanged fails the same way.
-- `remote_daemon_unavailable`: the remote daemon did not answer its health check. Make it reachable, or clear `--daemon-base-url` or `AGENT_DEVICE_DAEMON_BASE_URL`. For a saved `connect` connection, run `disconnect` to return to the local daemon.
+- `remote_daemon_unavailable` means the remote daemon was unavailable or too little time remained to send the command and receive its reply. The client reports `dispatched: no`. A refused connection fails immediately. For commands with a timeout, the client retries a timed-out or 5xx `/health` check for up to five seconds, including the first probe. This counts toward the command timeout. Make the daemon reachable, or clear `--daemon-base-url` or `AGENT_DEVICE_DAEMON_BASE_URL`. For a saved `connect` connection, run `disconnect` to return to the local daemon.
 - `webdriver_route_unsupported`: the device cloud's driver does not implement the route. The limit is the driver, not the device.
 - `find` with no match (`COMMAND_FAILED`, no reason): no `find` action ran. Run `snapshot -i` to see the current elements, or scroll first if the element may be off-screen.
 
@@ -1526,6 +1571,7 @@ agent-device test <path-or-glob>...
 | `--bundle-url <url>` | Session-scoped bundle URL hint |
 | `--test-ime` | open/test/replay: activate the headless Android test IME for deterministic Unicode text entry (default on for emulators; opt-in on real devices; on test/replay it applies to the sessions the flow opens) |
 | `--no-test-ime` | open/test/replay: keep the real Android keyboard even on emulators (opt out of the headless test IME; on test/replay it applies to the sessions the flow opens) |
+| `--hide-touches` | Record, test --record-video: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only |
 | `--update, -u` | Replay: retired as a rewrite (ADR 0012) — never edits the .ad file; every divergence already carries ranked selector suggestions, --update or not |
 | `--maestro` | Replay: treat input as a supported Maestro YAML subset; unsupported syntax fails loudly. Requires the @agent-device/maestro plugin, install separately. See agent-device help maestro for commands and boundaries |
 | `-e KEY=VALUE, --env KEY=VALUE` | Replay/Test: inject or override a ${KEY} variable for the script (repeatable) |
@@ -1533,7 +1579,7 @@ agent-device test <path-or-glob>...
 | `--retries <n>` | Test: retry each failed script up to n additional times |
 | `--record-video` | Test: record each replay attempt to recording.mp4 in its attempt artifacts |
 | `--artifacts-dir <path>` | Test: root directory for suite artifacts |
-| `--reporter <name-or-path>` | Test: add a replay suite reporter; use default, junit:&lt;path>, or a custom reporter path (repeatable) |
+| `--reporter <name-or-path>` | Test: add a replay suite reporter; use default, junit:&lt;path>, or a custom reporter path such as ./reporter.mjs or an absolute path (repeatable) |
 | `--report-junit <path>` | Test: compatibility alias for --reporter junit:&lt;path> |
 | `--shard-all <n>` | Test: run the full suite on each of n devices; combine with --device id1,id2 for explicit connected devices; AD_SHARD_INDEX is zero-based |
 | `--shard-split <n>` | Test: split runnable suite entries across n devices; AD_SHARD_INDEX is zero-based |
@@ -1989,10 +2035,14 @@ Things to know:
 Inspect, press, or dismiss the device keyboard.
 
 ```bash
-agent-device keyboard [status|get|dismiss|enter|return]
+agent-device keyboard [status|get|dismiss|enter|return] | keyboard press <key> [--modifiers <command,shift,control,option>]
 ```
 
-Supported targets: [Keyboard dismiss, enter, and status](/docs/capabilities#interact-with-the-app).
+| Option | What it does |
+| --- | --- |
+| `--modifiers <command,shift,control,option>` | Keyboard press: comma-separated modifiers to hold while pressing the key |
+
+Supported targets: [Keyboard dismiss, enter, status, and shortcuts](/docs/capabilities#interact-with-the-app).
 
 Exact behavior: `agent-device help keyboard`.
 
@@ -2000,10 +2050,18 @@ Exact behavior: `agent-device help keyboard`.
 
 Things to know:
 
+- `keyboard press <key>` sends one hardware key to the open app on an iPhone or iPad that uses the native runner. Open the app before you press the key. Use one printable ASCII character or a named key such as `escape` or `tab`. For `keyboard_press_app_session_required`, open an app in the same session. For `keyboard_press_app_unavailable`, check for a system prompt with `alert get` and bring the app to the foreground. If you receive `keyboard_press_unverified`, check the app before you retry.
 - `keyboard status` reports whether the software keyboard is visible and, when it can tell, the Return key's action as `returnKey`.
 - `keyboard enter` sends Return to the focused input, so focus the intended field first. The app decides what Return does. If it returns `keyboard_return_unavailable`, check the screen before you retry, because Return may have reached the app.
 - On iOS, `keyboard dismiss` does not close a visible keyboard: it returns `keyboard_dismiss_unavailable` and presses nothing. Press the visible Hide Keyboard key or the app control that ends editing. Text snapshots collapse keyboard keys; `snapshot --json` lists them. If the app supports interactive dismissal, drag down inside the scrollable content with `gesture pan x y 0 dy durationMs` and a positive `dy`.
 - On Android, `keyboard dismiss` returns `keyboard_dismiss_unavailable` when the keyboard stays up.
+
+```bash
+agent-device keyboard press f --modifiers command
+agent-device keyboard press z --modifiers command,shift
+agent-device keyboard press escape
+agent-device keyboard press tab
+```
 
 ## Performance diagnostics
 
@@ -2392,14 +2450,14 @@ agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--qu
 | --- | --- |
 | `--fps <n>` | Record: target frames per second (iOS physical device runner); also lowers the touch-overlay rate, which never exceeds 30 |
 | `--quality <medium\|high>` | Record: output quality preset; Android maps this to screenrecord bitrate, Limrun sessions map medium to recorder quality 5 and high to 8; Apple export always preserves the captured resolution, so it has no effect there. Legacy numeric values 5-7 map to medium; 8-10 map to high |
-| `--hide-touches` | Record: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only |
+| `--hide-touches` | Record, test --record-video: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only |
 | `--scope <app\|device\|system>` | Record: app requires an active app session; device/system records the whole screen |
 
 **`record stop`**
 
 | Option | What it does |
 | --- | --- |
-| `--hide-touches` | Record: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only |
+| `--hide-touches` | Record, test --record-video: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only |
 
 **`record contact-sheet`**
 
@@ -2434,7 +2492,7 @@ Exact behavior: `agent-device help record`.
 Manage session app logs.
 
 ```bash
-agent-device logs path | logs start | logs stop | logs clear [--restart] | logs doctor | logs mark [message...]
+agent-device logs path | logs start | logs stop | logs clear [--restart] | logs doctor | logs mark [message...] | logs read [limit] [cursor]
 ```
 
 **`logs path`**
@@ -2460,6 +2518,10 @@ Reads no options.
 Reads no options.
 
 **`logs mark`**
+
+Reads no options.
+
+**`logs read`**
 
 Reads no options.
 
@@ -2500,8 +2562,9 @@ Exact behavior: `agent-device help network`.
 <!-- /generated -->
 
 ```bash
-agent-device logs path                  # e.g. ~/.agent-device/sessions/default/app.log
+agent-device logs path                  # Print this session's app.log path on the daemon's machine
 agent-device logs start                 # Stream app output to that file (requires open first)
+agent-device logs read 100 <cursor>     # Page app.log through the daemon from a cursor a logs command returned
 agent-device logs clear                 # Truncate app.log and remove rotated app.log.N files (requires a stopped stream)
 agent-device logs mark "before submit"  # Insert a timeline marker into app.log
 agent-device events 50 100              # Page 50 events starting at cursor 100
@@ -2683,7 +2746,7 @@ Use `AGENT_DEVICE_CLOUD_BASE_URL` for a custom cloud session API endpoint. Cloud
 
 An installed plugin package can drive a cloud session when its provider declares hosted attachment support. `connect cloud` offers the cloud API each such package, so automatic selection never picks a session the CLI cannot drive. The session runs in its own local daemon, which loads only the package the session names and gives it only the session's scoped credential. If the package is missing, inactive, or incompatible, `connect` fails with `cloud_plugin_required` and names the package in `error.details.package`. Install or update the package and retry. `disconnect` ends the cloud session even when the package is no longer installed.
 
-The scoped credential ends at its expiry time, or earlier if its issuer rejects it. Device commands then fail with `cloud_attachment_token_rejected`. Run the same `connect` again: it stops the session's local daemon, renews the credential for the same device, and checks the device again. It never books a second device. Device commands stay blocked from the renewal until that check passes. If the check fails or the renewal is interrupted, they stay blocked until a later `connect` completes it. `cloud_session_ended` means the cloud session ended or its deadline passed; run `disconnect --session <name>`, then `connect` to book a new session. Name `default` when you connected without `--session`.
+The scoped credential ends at its expiry time, or earlier if its issuer rejects it. Device commands then fail with `cloud_attachment_token_rejected`. Run the same `connect` again: it stops the session's local daemon, renews the credential for the same device, and checks the device again. It never books a second device. `connect` also renews a credential that ends within 5 minutes, before the session deadline. Device commands stay blocked from the renewal until that check passes. If the check fails or the renewal is interrupted, they stay blocked until a later `connect` completes it. `vendor_unavailable` means the cloud service could not issue the vendor credential. After a new booking nothing was booked: connect again, or choose another `--vendor`. After a renewal the session keeps running: connect again later, or run `disconnect` to end it. `client_upgrade_required` means the cloud service needs a newer agent-device for the request. The hint shows the server's explanation, or a generic one when the server sends none, followed by the upgrade command, `npm install -g agent-device@latest`. `cloud_session_ended` means the cloud session ended or its deadline passed; run `disconnect --session <name>`, then `connect` to book a new session. Name `default` when you connected without `--session`.
 
 Use the CLI with the session name to control the rental. MCP returns `cloud_connection_owns_session` for device commands that name a cloud-owned session.
 
@@ -2773,7 +2836,7 @@ agent-device connect [cloud] list [--platform ios|android] [--form <form>] [--de
 | Option | What it does |
 | --- | --- |
 | `--remote-config <path>` | Load remote host + Metro workflow settings from a specific profile file |
-| `--daemon-base-url <url>` | Explicit remote HTTP daemon base URL (skip local daemon discovery/startup) |
+| `--daemon-base-url <url>` | Explicit remote HTTP daemon base URL. Skips local daemon startup. Health checks count toward the command timeout. |
 | `--tenant <id>` | Tenant scope identifier for isolated daemon sessions |
 | `--run-id <id>` | Run identifier used for tenant lease admission checks |
 | `--lease-id <id>` | Lease identifier bound to tenant/run admission scope |

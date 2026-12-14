@@ -6,25 +6,13 @@ import type {
 } from '@agent-device/contracts/progress';
 import type { DeviceTarget, PlatformSelector } from '@agent-device/kernel/device';
 
-/**
- * The device vocabulary a scheduler may name, sourced from the neutral kernel rather than
- * through `replay/script.ts` (#1478 P3b). These resolve to exactly what the `.ad` metadata
- * types resolved to — `Exclude<PlatformSelector, 'web'>` and `DeviceTarget` — so the manifest
- * shape is unchanged; only the import direction is. A format-neutral scheduler must not name
- * an engine module, and P5 relocates that engine into `packages/ad-replay` regardless.
- */
+/** Platforms a suite can target. Web is excluded. */
 export type ReplayTestPlatform = Exclude<PlatformSelector, 'web'>;
 export type ReplayTestTarget = DeviceTarget;
 
 /**
- * One suite run, in vocabulary the scheduler owns (#1478 P3b).
- *
- * The façade takes this instead of a `DaemonRequest`. Every field is one the scheduler
- * actually reads; the adapter translates flags and meta into it and translates the result
- * back to a daemon response. Nothing here names a transport, a command, or a session store.
- *
- * `replayBackend` is absent by design: it selects an engine, and the adapter has already
- * applied it when building the source-discovery and shard-target capabilities.
+ * Inputs to one suite run. The host selects the replay backend when it provides source inspection
+ * and shard selection.
  */
 export type ReplayTestSuiteRequest = Readonly<{
   /** Paths and globs to expand. Never empty; the adapter rejects an empty invocation. */
@@ -45,24 +33,17 @@ export type ReplayTestSuiteRequest = Readonly<{
 }>;
 
 /**
- * What a suite run produces. Nothing throws across the façade: an invalid invocation or a
- * discovery failure resolves as `failed` with ADR 0010 error fields, which the adapter maps to
- * a daemon error response exactly as the in-handler `errorResponse` calls used to.
+ * The suite runner resolves errors as `failed` with a code, message and optional reason. It does not throw.
+ * A completed suite can contain failed tests.
  */
 export type ReplayTestSuiteOutcome =
   | Readonly<{ status: 'completed'; data: ReplaySuiteResult }>
-  | Readonly<{ status: 'failed'; error: Readonly<{ code: string; message: string }> }>;
+  | Readonly<{
+      status: 'failed';
+      error: Readonly<{ code: string; message: string; reason?: string }>;
+    }>;
 
-/**
- * Everything the scheduler may know about one discovered source (#1478 P3b).
- *
- * Inspecting a source needs an engine, so the host does it and the scheduler receives this.
- *
- * The fields are exactly the four the scheduler consumes (platform, target, retries,
- * timeoutMs) plus the title reporters display. Nothing else belongs here without a
- * demonstrated scheduler or reporter call site — no source format, app ID, environment,
- * Maestro tags/steps, digest, includes, config, or source path.
- */
+/** The host inspects each source and supplies scheduling settings and a title for reporters. */
 export type ReplayTestManifest = Readonly<{
   title?: string;
   device: Readonly<{
@@ -100,24 +81,12 @@ export type ReplayTestSource = Readonly<{
 }>;
 
 /**
- * Inspects each source the caller sent (#1478 P3b).
- *
- * Format routing and per-engine inspection are host work. #1802: so is expansion — the CALLER
- * expands its own inputs and ships each source's text, so nothing here takes inputs or a cwd.
- * The scheduler keeps discovery *policy* — platform filtering, run/skip classification, and
- * the "no replay tests matched" error — which is the part that is genuinely format-neutral.
+ * Inspect the sources the caller expanded and sent as text. The scheduler filters by platform,
+ * classifies skipped tests, and reports when nothing matches.
  */
 export type ReplayTestDiscoverSources = () => readonly ReplayTestSource[];
 
-/**
- * One execution step an engine reports while an attempt runs (#1478 P3, finding 1).
- *
- * Step payloads originate below the attempt boundary, inside engine execution, and used to
- * reach the reporter through a request-global `AsyncLocalStorage` seeded per attempt. The
- * scheduler now hands each attempt a narrow sink instead, so step progress is an explicit
- * per-attempt port with two real adapters (native `.ad` and Maestro) rather than ambient
- * request state the scheduler cannot see.
- */
+/** One step reported by the replay engine during this attempt. */
 export type ReplayTestAttemptStep = {
   index: number;
   total: number;
@@ -127,10 +96,7 @@ export type ReplayTestAttemptStep = {
 
 export type ReplayTestAttemptStepSink = (step: ReplayTestAttemptStep) => void;
 
-/**
- * ADR 0010 error fields exactly as the public suite result publishes them. This is the
- * neutral wire error, not `DaemonResponse`: the scheduler never sees a daemon response shape.
- */
+/** Error details published with a failed test. */
 export type ReplayTestAttemptError = ReplaySuiteTestFailed['error'];
 
 export type ReplayTestAttemptPassed = {
@@ -205,31 +171,15 @@ export type ReplayTestFinalizeAttempt = (params: {
   appendTimingEvent: (event: Record<string, unknown>) => void;
 }) => Promise<ReplayTestAttemptFailed | undefined>;
 
-/**
- * Publishes one reporter-facing progress event (#1478 P3b).
- *
- * The host owns the request-global sink and injects this; the scheduler holds no ambient
- * authority to publish. Deliberately narrower than `RequestProgressSink`: the scheduler emits
- * suite and per-test events, never `CommandProgressEvent`, so it is not handed the ability to.
- */
+/** Publish a suite or test event to the reporter for this request. */
 export type ReplayTestEmitProgress = (
   event: ReplayTestSuiteProgressEvent | ReplayTestProgressEvent,
 ) => void;
 
-/**
- * Whether the suite this scheduler is running has been canceled (#1478 P3b).
- *
- * The host binds this to its own request, so the scheduler asks a question it is entitled to
- * ask and learns nothing about how cancellation is tracked or keyed.
- */
+/** Whether the caller canceled this suite. */
 export type ReplayTestIsCanceled = () => boolean;
 
-/**
- * One operational diagnostic (#1478 P3b). `emitDiagnostic` reads a request-global
- * `AsyncLocalStorage` scope, so the scheduler receives the narrow publish capability instead
- * of the module. The level set is spelled out rather than imported so the vocabulary crossing
- * the seam stays neutral.
- */
+/** One diagnostic from the suite scheduler. */
 export type ReplayTestEmitDiagnostic = (event: {
   level?: 'info' | 'warn' | 'error' | 'debug';
   phase: string;
@@ -238,12 +188,8 @@ export type ReplayTestEmitDiagnostic = (event: {
 }) => void;
 
 /**
- * Cancellation binding for one attempt (#1478 P3b).
- *
- * The brief gives the daemon adapter the job of mapping an engine-neutral attempt id to
- * daemon request identifiers and *binding cancellation*. The scheduler still owns timeout
- * policy and supplies its absolute deadline to the host. Registering the abort, relaying a
- * parent request's abort, and clearing the registry entry are all host concerns behind this.
+ * Bind one attempt to the parent request and the scheduler's absolute deadline. The host registers
+ * the abort, relays cancellation, and removes the registration.
  */
 export type ReplayTestAttemptCancellation = {
   /** Signal the running attempt to stop. The scheduler calls this on timeout. */
@@ -303,11 +249,8 @@ export type ReplayTestShardContext = {
 };
 
 /**
- * Resolves the devices a sharded run will use (#1478 P3b).
- *
- * Enumerating inventory, applying allowlists and simulator set paths, and rejecting a run with
- * too few devices are all host concerns. The scheduler decides how many shards there are and
- * which entries go to each; it never enumerates hardware.
+ * Select eligible devices for the requested shards. Apply allowlists and simulator set paths, and
+ * reject runs with too few devices. The scheduler assigns tests to shards.
  */
 export type ReplayTestResolveShardTargets = (
   shardCount: number,

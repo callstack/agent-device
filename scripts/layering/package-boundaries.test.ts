@@ -476,6 +476,8 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/capture-kit/android-replacement-surface-occlusion',
     '@agent-device/capture-kit/app-log-durable-resource',
     '@agent-device/capture-kit/app-log-files',
+    '@agent-device/capture-kit/app-log-lifetime-id',
+    '@agent-device/capture-kit/app-log-read',
     '@agent-device/capture-kit/app-log-resource-recovery',
     '@agent-device/capture-kit/audio-probe-admission-ledger',
     '@agent-device/capture-kit/audio-probe-descriptor-fixtures',
@@ -634,6 +636,7 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/host-kit/session-paths',
     '@agent-device/host-kit/settle-within',
     '@agent-device/host-kit/status-markers',
+    '@agent-device/host-kit/stderr',
     '@agent-device/host-kit/transport',
     '@agent-device/host-kit/version',
   ]);

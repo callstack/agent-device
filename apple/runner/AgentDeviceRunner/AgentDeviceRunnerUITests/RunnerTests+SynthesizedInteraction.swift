@@ -110,6 +110,7 @@ extension RunnerTests {
       app: app,
       point: point,
       resolvedWindow: resolvedWindow,
+      interfaceOrientation: orientation,
       deadline: deadline,
       continuesSeries: continuesSeries
     )
@@ -590,15 +591,39 @@ extension RunnerTests {
     app: XCUIApplication,
     point: CGPoint,
     resolvedWindow: XCUIElement?,
+    interfaceOrientation: Int,
     deadline: Date?,
     continuesSeries: Bool
   ) throws -> RunnerInteractionOutcome? {
     let startedAt = Date()
+    // The windowless route's only box is the cached sole screen: measure it before prepare opens an
+    // IOKit client, so a broken host's repeated presses neither open a client nor log a touchscreen
+    // selection for a contact that is never sent. A resolved window can still carry its own routed
+    // box, which only prepare knows, so its refusal waits for the measurement below.
+    if resolvedWindow == nil,
+      simulatorTouchDisplayPortraitSize(interfaceOrientation: interfaceOrientation) == nil {
+      let reason = "the display size could not be read"
+      NSLog("AGENT_DEVICE_RUNNER_SIMULATOR_HID_TAP outcome=unavailable reason=%@", reason)
+      throw Self.simulatorHIDTapRefusal(reason: reason)
+    }
     var failure: NSString?
-    guard let screenSize = simulatorTouchDisplayPortraitSize(),
-          let touch = RunnerSimulatorTouch.prepare(application: app, resolvedWindow: resolvedWindow, failure: &failure)
-    else {
+    var routedScreen: AnyObject?
+    guard let touch = RunnerSimulatorTouch.prepare(
+      application: app,
+      resolvedWindow: resolvedWindow,
+      screen: &routedScreen,
+      failure: &failure
+    ) else {
       let reason = (failure as String?) ?? "the display size could not be read"
+      NSLog("AGENT_DEVICE_RUNNER_SIMULATOR_HID_TAP outcome=unavailable reason=%@", reason)
+      throw Self.simulatorHIDTapRefusal(reason: reason)
+    }
+    guard let screenSize = simulatorTouchDisplayPortraitSize(
+      routedScreen: routedScreen,
+      interfaceOrientation: interfaceOrientation
+    )
+    else {
+      let reason = "the display size could not be read"
       NSLog("AGENT_DEVICE_RUNNER_SIMULATOR_HID_TAP outcome=unavailable reason=%@", reason)
       throw Self.simulatorHIDTapRefusal(reason: reason)
     }
@@ -709,6 +734,17 @@ extension RunnerTests {
       message:
         "synthesized \(gesture) could not read the size of the device's only screen, and the app is not "
         + "proven to fill it, so its coordinates cannot be rotated",
+      hint: "Retry after the app is foregrounded; the runner log records why the screen size could not be read."
+    )
+  }
+
+  /// The refusal for a gesture whose display was already routed by a resolved window: the screen the
+  /// contact would dispatch on refused to measure itself, so the sole screen is not the missing box.
+  static func unmeasuredRoutedDisplayOutcome(gesture: String) -> RunnerInteractionOutcome {
+    .unsupported(
+      message:
+        "synthesized \(gesture) could not read the size of the screen hosting the app's window, so its "
+        + "coordinates cannot be rotated",
       hint: "Retry after the app is foregrounded; the runner log records why the screen size could not be read."
     )
   }

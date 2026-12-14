@@ -1,6 +1,7 @@
 import { AppError } from '@agent-device/kernel/errors';
 import type { AndroidAdbExecutor } from './adb-executor.ts';
 import { runAdbShell } from './adb-executor.ts';
+import { androidAdbResultError } from './adb-failure.ts';
 import {
   androidActivityComponent,
   isAmStartError,
@@ -8,7 +9,6 @@ import {
 } from './app-lifecycle.ts';
 
 const ANDROID_LAUNCHER_CATEGORY = 'android.intent.category.LAUNCHER';
-const ANDROID_DEFAULT_CATEGORY = 'android.intent.category.DEFAULT';
 
 export type AndroidOpenAppWithAdbOptions = {
   activity?: string;
@@ -57,37 +57,26 @@ export async function openAndroidAppWithAdb(
 ): Promise<void> {
   const category = options.category ?? ANDROID_LAUNCHER_CATEGORY;
   if (options.activity !== undefined) {
-    await runAdbShell(adb, [
+    const result = await runAdbShell(adb, [
       'am',
       'start',
       '-W',
       '-a',
       'android.intent.action.MAIN',
-      '-c',
-      ANDROID_DEFAULT_CATEGORY,
       '-c',
       category,
       '-n',
       androidActivityComponent(packageName, options.activity),
     ]);
+    if (isAmStartError(result.stdout, result.stderr)) {
+      throw androidAdbResultError(`Failed to launch ${packageName}`, result);
+    }
     return;
   }
 
   const primary = await runAdbShell(
     adb,
-    [
-      'am',
-      'start',
-      '-W',
-      '-a',
-      'android.intent.action.MAIN',
-      '-c',
-      ANDROID_DEFAULT_CATEGORY,
-      '-c',
-      category,
-      '-p',
-      packageName,
-    ],
+    ['am', 'start', '-W', '-a', 'android.intent.action.MAIN', '-c', category, '-p', packageName],
     { allowFailure: true },
   );
   if (primary.exitCode === 0 && !isAmStartError(primary.stdout, primary.stderr)) {
@@ -108,17 +97,18 @@ export async function openAndroidAppWithAdb(
       },
     );
   }
-  await runAdbShell(adb, [
+  const fallback = await runAdbShell(adb, [
     'am',
     'start',
     '-W',
     '-a',
     'android.intent.action.MAIN',
     '-c',
-    ANDROID_DEFAULT_CATEGORY,
-    '-c',
     category,
     '-n',
     component,
   ]);
+  if (isAmStartError(fallback.stdout, fallback.stderr)) {
+    throw androidAdbResultError(`Failed to launch ${packageName}`, fallback);
+  }
 }

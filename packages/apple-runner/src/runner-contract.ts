@@ -183,6 +183,10 @@ export const RUNNER_ERROR_REASONS = {
   backSwipeNotDispatched: { reason: 'back_swipe_not_dispatched', commands: ['back'] },
   // A Return on the focused input could not be confirmed; a tap on the field may have landed.
   keyboardReturnUnavailable: { reason: 'keyboard_return_unavailable' },
+  // XCTest could not confirm whether a hardware key reached the app.
+  keyboardPressUnverified: { reason: 'keyboard_press_unverified', commands: ['keyboard'] },
+  // The runner could not confirm the app was in front with no blocking system prompt.
+  keyboardPressAppUnavailable: { reason: 'keyboard_press_app_unavailable', commands: ['keyboard'] },
   // The target has no such hardware control, such as an Action Button, so nothing was pressed.
   hardwareControlUnavailable: { reason: 'hardware_control_unavailable' },
   // On macOS, the app's accessibility tree exposes no in-app back control.
@@ -234,6 +238,9 @@ export const RUNNER_ERROR_CODES = {
   // action: `dismiss` found no label on its decline list, and tapping anything else could answer an
   // affirmative (#3627). The refusal is made in the button choice, before any activation.
   ALERT_BUTTON_NOT_FOUND: { dispatched: 'no' },
+  // An `accept` limited to the launch confirmation found another alert just before activation and
+  // tapped nothing.
+  ALERT_NOT_LAUNCH_CONFIRMATION: { dispatched: 'no' },
   // Required alert acquisition failed or exhausted its deadline. It establishes no absence and
   // activates nothing.
   ALERT_UNRESOLVED: { dispatched: 'no' },
@@ -294,6 +301,16 @@ export const RUNNER_ERROR_CODES = {
     dispatched: 'unknown',
     reason: RUNNER_ERROR_REASONS.keyboardReturnUnavailable.reason,
     diagnosticOnly: { wireCode: 'UNSUPPORTED_OPERATION' },
+  },
+  KEYBOARD_PRESS_UNVERIFIED: {
+    dispatched: 'unknown',
+    reason: RUNNER_ERROR_REASONS.keyboardPressUnverified.reason,
+    diagnosticOnly: {},
+  },
+  KEYBOARD_PRESS_APP_UNAVAILABLE: {
+    dispatched: 'no',
+    reason: RUNNER_ERROR_REASONS.keyboardPressAppUnavailable.reason,
+    diagnosticOnly: {},
   },
   // A press of a hardware or Siri Remote control this target cannot perform. Today that is the Action
   // Button on an iPhone or iPad model without one: the daemon admits `action-button` for every iPhone

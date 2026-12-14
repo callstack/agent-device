@@ -1,3 +1,6 @@
+import { apksimInstance } from './apksim/control.ts';
+import { ApksimProcesses } from './apksim/lifecycle.ts';
+import { apksimFacts, bindApksim } from './apksim/runtime.ts';
 import type { EnsureReadyInput } from '@agent-device/contracts/device-readiness-runtime';
 import type { NetworkDumpInput } from '@agent-device/contracts/network-runtime';
 import {
@@ -53,7 +56,7 @@ import { bindLocalInteractorOperationSet } from '@agent-device/contracts/local-i
 import { keyboardRuntimeOperationFacts } from '@agent-device/contracts/keyboard-runtime';
 import { orientationRuntimeOperationFacts } from '@agent-device/contracts/orientation-runtime';
 import { tvRemoteRuntimeOperationFacts } from '@agent-device/contracts/tv-remote-runtime';
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import { isAndroidAppSimulator, type DeviceInfo } from '@agent-device/kernel/device';
 import type { AndroidSetting } from './settings.ts';
 import { createHostAudioProbeCaptureOperations } from '@agent-device/capture-kit';
 import { androidFoldableFacts, createAndroidFoldableOperations } from './foldable/runtime.ts';
@@ -282,6 +285,7 @@ function androidTvRemoteFact(device: DeviceInfo): RuntimeOperationFact {
 }
 
 export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): PlatformRuntimeOwner {
+  const processes = new ApksimProcesses();
   const appLogs = createAndroidAppLogRuntime(host);
   /**
    * `cmd clipboard` is not implemented on every Android build. The retired capability bucket
@@ -304,6 +308,7 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
     return androidClipboardRuntimeFact(support);
   };
   const inspectFacts = async (device: Parameters<typeof appLogs.inspectFacts>[0]) => {
+    if (isAndroidAppSimulator(device)) return apksimFacts(device);
     const logs = await appLogs.inspectFacts(device);
     const deployment = androidAppDeploymentFacts(device);
     const clipboardCell = await clipboardFact(device);
@@ -459,6 +464,8 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
     ownsDevice: (device) => device.platform === 'android',
     inspectFacts,
     bind: async (request) => {
+      const instance = isAndroidAppSimulator(request.device) && apksimInstance(request.device.id);
+      if (instance) return bindApksim(request, instance, processes);
       const logs = await appLogs.bind(request);
       const facts = await inspectFacts(request.device);
       const recording = await bindAndroidScreenRecordingRuntime({
@@ -574,7 +581,9 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
         [Symbol.asyncDispose]: async () => await logs[Symbol.asyncDispose](),
       }) satisfies DeviceBinding<PlatformRuntimeOperations>;
     },
-    shutdown: async () => await appLogs.shutdown(),
+    shutdown: async () => {
+      await Promise.all([processes.shutdown(), appLogs.shutdown()]);
+    },
   });
 }
 

@@ -111,6 +111,7 @@ const APPLE_SIMULATOR_OPERATION_HOSTS: Readonly<
   tvRemote: 'runner',
   keyboardDismiss: 'runner',
   keyboardEnter: 'runner',
+  keyboardPress: 'runner',
   keyboardStatus: 'runner',
   triggerAppEvent: 'runner',
   readAlert: 'runner',

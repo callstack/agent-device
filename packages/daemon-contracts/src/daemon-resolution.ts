@@ -13,6 +13,16 @@ import type { OwnerIdentity } from '@agent-device/host-kit/process';
 import type { DaemonServerMode, DaemonTransportPreference } from '@agent-device/kernel/contracts';
 export type { DaemonServerMode, DaemonTransportPreference };
 
+export function daemonLocalSocketPath(stateDir: string, pid: number, port: number): string {
+  return path.join(stateDir, 'local-' + pid + '-' + port + '.sock');
+}
+
+export function readDaemonPort(value: unknown): number | undefined {
+  return Number.isInteger(value) && Number(value) > 0 && Number(value) <= 65_535
+    ? Number(value)
+    : undefined;
+}
+
 /**
  * Where a daemon lives and how to reach it, resolved from raw env/arg values. The client and the
  * daemon both read this subset — the client to find or launch a daemon, the daemon to bind one —

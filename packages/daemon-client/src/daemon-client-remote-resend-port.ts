@@ -4,9 +4,18 @@ import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonCapability } from '@agent-device/daemon-contracts/daemon-resolution';
 import type { DaemonInfo } from './daemon-client-metadata.ts';
 
+/** Monotonic limits for the RPC, including any wait between the health check and the write. */
+export type RemoteSendBudget = {
+  readonly deadline: number;
+  readonly sendBy: number;
+  attempts: number;
+  unavailable(): Error;
+};
+
 /** The `/health` facts the resend rules read; the transport's health answer has this shape. */
 export type RemoteResendHealth = {
   reachable: boolean;
+  statusCode?: number;
   timedOut?: true;
   service?: string;
   instanceId?: string;
@@ -20,6 +29,7 @@ export type RemoteResendPort = {
   /** The command's budget and its end on the `performance.now()` clock, when it has one. */
   timeoutMs: number | undefined;
   deadline: number | undefined;
+  remoteSendBudget?: RemoteSendBudget;
   signal: AbortSignal | undefined;
   /** The request relies on admission to check its lease; a replacement must report `lease-admission`. */
   leaseCheckedByAdmission?: true;
@@ -27,8 +37,6 @@ export type RemoteResendPort = {
   resend(timeoutMs: number | undefined): Promise<DaemonResponse>;
   /** A live `/health` read that refuses a skewed protocol. */
   readHealth(probeTimeoutMs: number | undefined): Promise<RemoteResendHealth>;
-  /** A live `/health` read for the recovery loop; never the process cache. */
-  probeHealth(probeTimeoutMs: number, signal: AbortSignal | undefined): Promise<RemoteResendHealth>;
   invalidateHealth(): Promise<void>;
   /** Throws the typed cancellation when the caller has aborted. */
   refuseIfAborted(): void;

@@ -352,3 +352,18 @@ test.each<ArchiveFixture>([
     assert.equal(await pathExists(outputRoot), false);
   },
 );
+
+test('rejects ZIP selection on TAR before creating the output root', async () => {
+  const root = await mkdtempForTest('archive-selection-');
+  const outputRoot = path.join(root, 'out');
+  await assert.rejects(
+    extractArchiveSafely({
+      archivePath: path.join(root, 'file.tar'),
+      outputRoot,
+      type: 'tar',
+      selectZipEntry: () => true,
+    }),
+    TypeError,
+  );
+  assert.equal(await pathExists(outputRoot), false);
+});

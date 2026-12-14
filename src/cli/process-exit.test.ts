@@ -1,7 +1,8 @@
 import { Writable } from 'node:stream';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test, vi } from 'vitest';
-import { exitAfterFlush, writeStderrBestEffort } from './process-exit.ts';
+import { writeStderrBestEffort } from '@agent-device/host-kit/stderr';
+import { exitAfterFlush } from './process-exit.ts';
 
 const FLUSH_TIMEOUT_MS = 2000;
 

@@ -37,7 +37,12 @@ vi.mock('@agent-device/host-kit/retry', async (importOriginal) => ({
 }));
 import { runCmdDetachedMonitored } from '@agent-device/host-kit/command';
 import { sleep } from '@agent-device/host-kit/retry';
-import { ensureDaemon } from '../daemon-client-ensure.ts';
+import type { EnsureDaemonOptions } from '@agent-device/contracts/client';
+import { captureHostEnvironment } from '@agent-device/host-kit/environment';
+import * as daemonEnsure from '../daemon-client-ensure.ts';
+
+const ensureDaemon = (options: EnsureDaemonOptions) =>
+  daemonEnsure.ensureDaemon(options, captureHostEnvironment(process));
 
 // A daemon that accepted a quiesce request is leaving by itself. These tests give the drain a
 // virtual clock that starts when the daemon says `draining`, so a drain of any length costs no real

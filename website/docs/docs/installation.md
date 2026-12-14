@@ -73,7 +73,7 @@ agent-device plugins add @agent-device/harmonyos
 agent-device devices --platform harmonyos
 ```
 
-- The plugin reads `hdc` from the daemon host's `PATH`, or from a toolchain root named by `HDC_SDK_PATH`, `DEVECO_SDK_HOME`, or `HARMONYOS_COMMAND_LINE_TOOLS`. Set the variable you use in the environment that starts the daemon.
+- The plugin reads `hdc` from the daemon host's `PATH`, or from a toolchain root named by `HDC_SDK_PATH`, `DEVECO_SDK_HOME`, or `HARMONYOS_COMMAND_LINE_TOOLS`. Set the variable you use in the environment that starts the daemon. If the daemon is already running, stop it on its host with `agent-device daemon stop`. Pass the same `--state-dir` if you set one. Rerun the command on that host from a shell with the updated environment, then retry from your client.
 - Without the plugin, a command that names `--platform harmonyos` fails with `details.reason: "plugin-not-installed"` and the install command. Commands that name no platform skip HarmonyOS.
 - For what HarmonyOS supports, see [HarmonyOS command boundary](/docs/commands#harmonyos-command-boundary).
 

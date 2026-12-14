@@ -1,5 +1,6 @@
-export { createAgentDeviceClient } from '@agent-device/client';
+export { createSdkClient as createAgentDeviceClient } from '@agent-device/client';
 export { ensureDaemon } from './ensure-daemon.ts';
+export { stopDaemon, type DaemonStopReport, type StopDaemonOptions } from './stop-daemon.ts';
 export {
   AppError,
   isAgentDeviceError,
@@ -12,6 +13,18 @@ export type {
   DeviceBootOptions,
   LeaseAllocateOptions,
   LeaseScopedOptions,
+  LogsClearResult,
+  LogsMarkResult,
+  LogsOptions,
+  LogsReadResult,
+  LogsStartResult,
   PressOptions,
 } from '@agent-device/contracts/client';
+export type {
+  AppLogEntry,
+  AppLogEntryLevel,
+  AppLogState,
+  LogAction,
+  LogBackend,
+} from '@agent-device/contracts/observability';
 export { formatPinnedRef, type SnapshotNode } from '@agent-device/kernel/snapshot';

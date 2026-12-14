@@ -149,6 +149,14 @@ export function removeHostFileSync(filePath: string): void {
   fs.unlinkSync(filePath);
 }
 
+export function linkHostFileSync(source: string, destination: string): void {
+  fs.linkSync(source, destination);
+}
+
+export async function removeEmptyHostDirectory(directory: string): Promise<void> {
+  await fs.promises.rmdir(directory);
+}
+
 export function createHostDirectoryLinkSync(targetPath: string, linkPath: string): void {
   fs.symlinkSync(targetPath, linkPath, 'dir');
 }

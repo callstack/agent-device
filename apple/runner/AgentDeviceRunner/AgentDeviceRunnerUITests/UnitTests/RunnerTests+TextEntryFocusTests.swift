@@ -96,7 +96,7 @@ extension RunnerTests {
     neighbour.tap()
     XCTAssertTrue(keyboardFocusConfirmed(app: app, element: neighbour))
     var contacts = 0
-    let restore = try replaceSimulatorTouchPreparation { _, _, _, _ in
+    let restore = try replaceSimulatorTouchPreparation { _, _, _, _, _ in
       contacts += 1
       return RunnerSimulatorTouchDouble()
     }
@@ -118,7 +118,7 @@ extension RunnerTests {
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
     XCTAssertFalse(keyboardFocusConfirmed(app: app, element: field))
     var contacts = 0
-    let restore = try replaceSimulatorTouchPreparation { _, _, _, original in
+    let restore = try replaceSimulatorTouchPreparation { _, _, _, _, original in
       contacts += 1
       return (original() as? RunnerSimulatorTouch).map(LateReturningSimulatorTouch.init)
     }

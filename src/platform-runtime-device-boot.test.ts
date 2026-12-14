@@ -123,3 +123,14 @@ test('an Android launch that recorded no process is refused before the process i
   );
   expect(mocks.checkAndroidEmulatorLaunchProcess).not.toHaveBeenCalled();
 });
+
+test('APKSim does not use the Android boot probe', async () => {
+  expect(
+    await deviceBootObservation.observeBootTimeMs({
+      ...ANDROID_EMULATOR,
+      kind: 'simulator',
+      id: 'apksim:demo',
+    }),
+  ).toEqual({ observed: false, reason: 'unsupported-device' });
+  expect(mocks.observeAndroidBootTimeMs).not.toHaveBeenCalled();
+});

@@ -1,3 +1,4 @@
+import { isAndroidAppSimulator } from '@agent-device/kernel/device';
 import type { LeaseSessionEnd } from './lease-session-end.ts';
 import type { LeaseEndReason } from '../sessions/lease-lifecycle.ts';
 import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
@@ -7,7 +8,11 @@ import {
 } from '@agent-device/daemon-contracts/device-claim-recovery';
 import { withResolveTargetDeviceCacheScope } from '@agent-device/device-selection/dispatch-resolve';
 import { withDeviceInventoryContext } from '@agent-device/device-selection/device-inventory-context';
-import type { LeaseLifecycleProvider, ProviderAppCatalog } from '@agent-device/contracts/device';
+import {
+  DEVICE_INVENTORY_REFUSAL_REASONS,
+  type LeaseLifecycleProvider,
+  type ProviderAppCatalog,
+} from '@agent-device/contracts/device';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { ComposedDeviceInventoryGateways } from '@agent-device/contracts/platform-module';
 import type { DeviceRuntimeGateway } from '@agent-device/contracts/platform-runtime';
@@ -94,6 +99,7 @@ import {
   idleExpiredIfTombstoned,
   installDetachedRequestDiagnostics,
   repairExpiredIfTombstoned,
+  reportSuiteRecordingsOnFailure,
 } from './request-finalization.ts';
 import { redactMacOsAppLeaseResponse } from '../resources/macos-app-lease.ts';
 import {
@@ -127,6 +133,10 @@ import type { PlatformResourceCleanup } from '../core/platform-resource-cleanup.
 import type { DaemonPlatformServices } from '../core/platform-services.ts';
 import type { DaemonProviderCredentials } from '@agent-device/daemon-contracts/provider-credentials';
 import {
+  assertHostSelector,
+  hostDeviceRefusal,
+  REMOTE_HOST_INPUT_REASONS,
+  allowsHostDevice,
   restrictDeviceInventoryToDaemonPolicy,
   isDaemonPolicyCapabilityDenied,
 } from '../core/daemon-policy.ts';
@@ -250,6 +260,11 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
         meta: { ...req.meta, requestId: resolveRequestTrackingId(req.meta?.requestId) },
       };
     }
+    if (req.command === 'test') {
+      return await reportEndedLeases(req, (scoped) =>
+        reportSuiteRecordingsOnFailure(scoped, handleRequestOnLedger),
+      );
+    }
     if (req.command !== 'batch') return await reportEndedLeases(req, handleRequestOnLedger);
     const { reportScriptDelivery } = await import('../core/request-script-delivery-ledger.ts');
     return await reportEndedLeases(req, (scoped) =>
@@ -302,6 +317,20 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
               await import('../sessions/provider-runtime-admission.ts');
             error = enrichProviderCatalogError(error, providerRuntimeIds, pluginInventory);
           }
+          if (
+            (error.details?.field === 'serial' &&
+              error.details.reason === REMOTE_HOST_INPUT_REASONS.denied.reason) ||
+            (error.details?.reason === DEVICE_INVENTORY_REFUSAL_REASONS.apksimAdbEndpoint.reason &&
+              !allowsHostDevice(req))
+          ) {
+            const dispatched = readDispatchDisclosure(error.details);
+            const refusal = hostDeviceRefusal();
+            error = normalizeError(refusal, {
+              diagnosticId: error.diagnosticId,
+              diagnosticsRecord: error.diagnosticsRecord,
+            });
+            if (dispatched) error.details = { ...error.details, dispatched };
+          }
           return {
             ok: false,
             error: redactSensitiveFillTextInError(req, enrichDaemonError(error)),
@@ -347,6 +376,8 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
       response = await withDeviceInventoryContext(
         {
           ...deviceInventoryGateways,
+          admitSerial: (serial) => assertHostSelector(req, serial),
+          visible: (device) => !isAndroidAppSimulator(device) || allowsHostDevice(req),
           requestScope: platformRequestScope,
         },
         async () =>

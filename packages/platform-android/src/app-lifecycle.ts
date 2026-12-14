@@ -62,7 +62,6 @@ const ANDROID_APP_KILL_REASONS = {
   },
 } as const satisfies ReasonTable<'replay'>;
 
-const ANDROID_DEFAULT_CATEGORY = 'android.intent.category.DEFAULT';
 const ANDROID_LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 /** Owns localhost URL reverses, so a teardown that removes only owned mappings removes them too. */
 const ANDROID_LOCALHOST_URL_REVERSE_OWNER = 'localhost-url';
@@ -435,10 +434,14 @@ async function openAndroidPackageActivity(
 ): Promise<AndroidAdbExecutorResult> {
   const component = androidActivityComponent(packageName, activity);
   try {
-    return await runAndroidShell(
+    const result = await runAndroidShell(
       device,
       buildAndroidActivityLaunchArgs(component, launchCategory, options),
     );
+    if (isAmStartError(result.stdout, result.stderr)) {
+      throw androidAdbResultError(`Failed to launch ${packageName}`, result);
+    }
+    return result;
   } catch (error) {
     await maybeRethrowAndroidMissingPackageError(device, packageName, error);
     throw error;
@@ -460,8 +463,6 @@ async function openAndroidPackage(
       '-a',
       'android.intent.action.MAIN',
       '-c',
-      ANDROID_DEFAULT_CATEGORY,
-      '-c',
       launchCategory,
       '-p',
       packageName,
@@ -481,7 +482,7 @@ async function openAndroidPackage(
   }
   // The fallback launches under the category the component actually resolved under, which on a TV
   // target can be LAUNCHER for an app that declares no LEANBACK_LAUNCHER activity.
-  return await runAndroidShell(
+  const fallbackResult = await runAndroidShell(
     device,
     buildAndroidActivityLaunchArgs(
       resolvedComponent.component,
@@ -489,6 +490,10 @@ async function openAndroidPackage(
       options,
     ),
   );
+  if (isAmStartError(fallbackResult.stdout, fallbackResult.stderr)) {
+    throw androidAdbResultError(`Failed to launch ${packageName}`, fallbackResult);
+  }
+  return fallbackResult;
 }
 
 function buildAndroidActivityLaunchArgs(
@@ -502,8 +507,6 @@ function buildAndroidActivityLaunchArgs(
     '-W',
     '-a',
     'android.intent.action.MAIN',
-    '-c',
-    ANDROID_DEFAULT_CATEGORY,
     '-c',
     launchCategory,
     '-n',
@@ -624,7 +627,8 @@ export function isAmStartError(stdout: string, stderr: string): boolean {
     return (
       normalized.startsWith('error:') &&
       (normalized.includes('activity not started') ||
-        normalized.includes('unable to resolve intent'))
+        normalized.includes('unable to resolve intent') ||
+        normalized.includes('activity class'))
     );
   });
 }

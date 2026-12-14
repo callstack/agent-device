@@ -334,31 +334,39 @@ test('the first capture after an open does not take a busy indicator for the fir
   assert.equal(result?.snapshot.postGestureOutcome?.kind, 'loading');
 });
 
-test('the first capture after an open does not take a lone status line for the first screen', async () => {
-  vi.useFakeTimers();
-  const session = makeSession('ios');
-  markPostOpenStabilization(session, 'observable');
-  // A cold Expo bundle: one progress line, mirrored by React Native's accessibility element.
-  const statusLine = (label: string) => ({
-    type: 'StaticText',
-    label,
-    rect: { x: 10, y: 70, width: 382, height: 14 },
-  });
-  const banner = makeSnapshotState([
-    APP_ROOT,
-    { index: 1, parentIndex: 0, ...statusLine('Bundling 91%…') },
-    { index: 2, parentIndex: 1, ...statusLine('Bundling 91%…') },
-  ]);
-  const home = homeScreenSnapshot();
-  const { capture } = scriptedCapture([banner, banner, banner, home, home]);
+test.each([
+  ['a lone status line', {}],
+  // #3531: a heading-flagged splash title publishes kind `heading` and is still one text.
+  ['a lone heading', { heading: true }],
+])(
+  'the first capture after an open does not take %s for the first screen',
+  async (_name, flags) => {
+    vi.useFakeTimers();
+    const session = makeSession('ios');
+    markPostOpenStabilization(session, 'observable');
+    // A cold Expo bundle: one progress line, mirrored by React Native's accessibility element.
+    const statusLine = (label: string) => ({
+      type: 'StaticText',
+      label,
+      rect: { x: 10, y: 70, width: 382, height: 14 },
+      ...flags,
+    });
+    const banner = makeSnapshotState([
+      APP_ROOT,
+      { index: 1, parentIndex: 0, ...statusLine('Bundling 91%…') },
+      { index: 2, parentIndex: 1, ...statusLine('Bundling 91%…') },
+    ]);
+    const home = homeScreenSnapshot();
+    const { capture } = scriptedCapture([banner, banner, banner, home, home]);
 
-  const pendingResult = resolveDeferredInteractionOutcome(resolveParams(session, capture));
-  await vi.advanceTimersByTimeAsync(2_000);
-  const result = await pendingResult;
+    const pendingResult = resolveDeferredInteractionOutcome(resolveParams(session, capture));
+    await vi.advanceTimersByTimeAsync(2_000);
+    const result = await pendingResult;
 
-  assert.equal(result?.snapshot, home);
-  assert.equal(result?.snapshot.postGestureOutcome, undefined);
-});
+    assert.equal(result?.snapshot, home);
+    assert.equal(result?.snapshot.postGestureOutcome, undefined);
+  },
+);
 
 test('the first capture after an open settles a screen of two texts on its first quiet pair', async () => {
   vi.useFakeTimers();
@@ -391,29 +399,37 @@ test('the first capture after an open settles a screen of two texts on its first
   assert.equal(result?.snapshot.postGestureOutcome, undefined);
 });
 
-test('the first capture after an open settles a one-button first screen on its first quiet pair', async () => {
-  vi.useFakeTimers();
-  const session = makeSession('ios');
-  markPostOpenStabilization(session, 'observable');
-  const oneButton = makeSnapshotState([
-    APP_ROOT,
-    {
-      index: 1,
-      parentIndex: 0,
-      type: 'Button',
-      label: 'Continue',
-      rect: { x: 20, y: 700, width: 350, height: 50 },
-    },
-  ]);
-  const { capture, calls } = scriptedCapture([oneButton, oneButton]);
+test.each([
+  ['a one-button', {}],
+  // #3531: a header trait makes the button's kind `heading`; it is still a control, not a status line.
+  ['a header-traited one-button', { heading: true }],
+])(
+  'the first capture after an open settles %s first screen on its first quiet pair',
+  async (_name, flags) => {
+    vi.useFakeTimers();
+    const session = makeSession('ios');
+    markPostOpenStabilization(session, 'observable');
+    const oneButton = makeSnapshotState([
+      APP_ROOT,
+      {
+        index: 1,
+        parentIndex: 0,
+        type: 'Button',
+        label: 'Continue',
+        rect: { x: 20, y: 700, width: 350, height: 50 },
+        ...flags,
+      },
+    ]);
+    const { capture, calls } = scriptedCapture([oneButton, oneButton]);
 
-  const pendingResult = resolveDeferredInteractionOutcome(resolveParams(session, capture));
-  await vi.advanceTimersByTimeAsync(1_000);
-  const result = await pendingResult;
+    const pendingResult = resolveDeferredInteractionOutcome(resolveParams(session, capture));
+    await vi.advanceTimersByTimeAsync(1_000);
+    const result = await pendingResult;
 
-  assert.equal(calls(), 2);
-  assert.equal(result?.snapshot.postGestureOutcome, undefined);
-});
+    assert.equal(calls(), 2);
+    assert.equal(result?.snapshot.postGestureOutcome, undefined);
+  },
+);
 
 test('the first capture after an open waits through a root-only tree whatever its quality verdict', async () => {
   const root = makeSnapshotState([
@@ -612,6 +628,57 @@ test('android freshness recovery re-captures past a stale dump and clears the wi
   const result = await pendingResult;
 
   assert.equal(calls(), 2);
+  assert.equal(result?.freshness?.retryCount, 1);
+  assert.equal(result?.freshness?.staleAfterRetries, false);
+  assert.equal(session.androidSnapshotFreshness, undefined);
+});
+
+// #4105: the failed CI shape end-to-end. A bare `back` from the Automation screen stores a
+// 21-node comparison-safe baseline that already lists the toolbar's `Navigate up`. The first
+// capture is the 2-node mid-transition dump — the scroll area plus that leftover button — and
+// must be distrusted, so the loop re-captures and delivers the Settings screen.
+test("a back whose first capture is the previous screen's leftover chrome re-captures the destination", async () => {
+  vi.useFakeTimers();
+  const session = makeSession('android');
+  const baseline = pickupSnapshot();
+  baseline.nodes = [
+    ...Array.from({ length: 20 }, (_, index) => ({
+      ref: `e${index}`,
+      index,
+      type: 'Button',
+      label: `automation-${index}`,
+    })),
+    { ref: 'e20', index: 20, type: 'Button', label: 'Navigate up' },
+  ];
+  baseline.comparisonSafe = true;
+  session.snapshot = baseline;
+  markDeferredInteractionOutcome({
+    session,
+    command: 'back',
+    positionals: [],
+    flags: undefined,
+  });
+  const midTransition = pickupSnapshot();
+  midTransition.nodes = [
+    { ref: 'e0', index: 0, type: 'ScrollView' },
+    { ref: 'e1', index: 1, type: 'Button', label: 'Navigate up', hittable: true },
+  ];
+  const { capture, calls } = scriptedCapture([midTransition, deliverySnapshot()]);
+
+  const pendingResult = resolveDeferredInteractionOutcome({
+    ...resolveParams(session, capture),
+    interactiveOnly: true,
+  });
+  for (let step = 0; step < 10; step += 1) {
+    await vi.advanceTimersByTimeAsync(250);
+  }
+  const result = await pendingResult;
+
+  assert.equal(calls(), 2, 'the leftover tree must cost one re-capture');
+  assert.equal(
+    result?.snapshot.nodes.some((node) => node.label === 'Delivery'),
+    true,
+  );
   assert.equal(result?.freshness?.retryCount, 1);
   assert.equal(result?.freshness?.staleAfterRetries, false);
   assert.equal(session.androidSnapshotFreshness, undefined);

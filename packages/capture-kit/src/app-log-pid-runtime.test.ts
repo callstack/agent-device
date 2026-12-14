@@ -93,6 +93,7 @@ test('PID-scoped runtime owner derives canonical artifacts and publishes one com
 
   const started = await binding.operations.appLogStart?.({
     sessionId: 'session-1',
+    lifetimeId: 'lifetime-1',
     appBundleId: 'com.example.app',
     outputPath: '/sessions/session-1/app.log',
     fence: { token: 'fence', generation: 1 },

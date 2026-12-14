@@ -71,6 +71,7 @@ test('runner command trait table pins lifecycle-sensitive command groups', () =>
       'backInApp',
       'home',
       'keyboardDismiss',
+      'keyboardPress',
       'keyboardReturn',
       'lockScreen',
       'mouseClick',

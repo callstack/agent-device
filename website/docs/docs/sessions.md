@@ -30,7 +30,8 @@ Each session artifact directory contains:
 
 - `request-records/<record-id>.ndjson` - daemon request diagnostics for this session, one file per request. The daemon names the file, a failed command prints its path, and each line carries the request id.
 - `runner.log` - Apple runner and `xcodebuild` build/start output for this session.
-- `app.log` - app/device logs when `logs start` or `logs clear --restart` is active.
+
+App logs are kept per session lifetime, outside this directory. `logs path` prints the file for local access, and `logs read` pages it through the daemon.
 
 Use `agent-device events` to read requests and recorded actions for an active session.
 The file at `eventLogPath` rotates at 5 MiB by default. Set `AGENT_DEVICE_EVENT_LOG_MAX_BYTES`
@@ -195,6 +196,11 @@ waiting for the time left in their budgets.
 If the session at the address has an expired lease, `open` with your own valid lease waits for
 cleanup within the request deadline. Use `--wait` to cap that wait. Your lease must still be valid
 when cleanup ends.
+
+Commands on one session or device run one at a time. A command that waits its whole request deadline
+for an earlier command to finish fails with `DEVICE_IN_USE` and `details.reason: request_lock_timeout`
+instead of timing out on the client. Nothing was sent to the device, and the earlier command keeps
+running. Retry after it finishes.
 
 If a running Android device selected for a new session disappears or stays offline before `open` can use it,
 `open` returns `DEVICE_NOT_FOUND`. Check `adb devices` before retrying.

@@ -753,6 +753,15 @@ export function commandMeetsLeaseAdmission(command: string): boolean {
   return daemon !== undefined && daemon.leaseAdmissionExempt !== true;
 }
 
+/**
+ * Whether a request for this command moves installed first-party plugins to this core's release
+ * before its route loads them. A name outside the registry never does.
+ */
+export function commandSyncsPlugins(command: string): boolean {
+  const descriptor = COMMAND_DESCRIPTOR_BY_NAME.get(command);
+  return descriptor !== undefined && descriptor.pluginSync !== false;
+}
+
 export function resolveCommandCompositeResourceTrait(
   command: string,
 ): CompositeResourceTrait | undefined {

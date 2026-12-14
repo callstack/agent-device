@@ -1,4 +1,5 @@
 import type { DaemonConnection, EnsureDaemonOptions } from '@agent-device/contracts/client';
+import type { RecordedDaemonStopOptions } from './daemon-client-stop.ts';
 import {
   assertDpCoordinatesCapability,
   assertLeaseAdmissionCapability,
@@ -99,8 +100,12 @@ async function sendToDaemonOnHost(
   host: HostEnvironment,
   ownOneShot = false,
 ): Promise<DaemonResponse> {
-  const { resolveClientSettings, resolveTimeoutRecovery, attachSessionAddressHints } =
-    await import('./daemon-client-lifecycle.ts');
+  const {
+    resolveClientSettings,
+    resolveTimeoutRecovery,
+    attachSessionAddressHints,
+    createRemoteSendBudget,
+  } = await import('./daemon-client-lifecycle.ts');
   const { connectToDaemon } = await import('./daemon-client-attach.ts');
   const requestId = req.meta?.requestId ?? createRequestId();
   const debug = Boolean(req.meta?.debug || req.flags?.verbose);
@@ -133,14 +138,13 @@ async function sendToDaemonOnHost(
   // cancellation into the typed canceled-request error — so an abort never borrows a timeout's shape.
   const cancellation = createRequestGuard({ signal: options.signal, requestId });
   cancellation.refuseIfAborted();
+  let remoteSendBudget = createRemoteSendBudget(settings, requestTimeoutMs);
   const daemon = await cancellation.guard(async () => {
     return await withDiagnosticTimer(
       'daemon_startup',
-      // A remote `/health` gate sends nothing until it opens, so it may wait out an outage for as
-      // long as this command's own budget.
       async () =>
         await connectToDaemon(settings, {
-          budgetMs: requestTimeoutMs,
+          budget: remoteSendBudget,
           signal: requestTimeoutMs === undefined ? undefined : options.signal,
           dispatch: options.dispatch,
         }),
@@ -153,9 +157,19 @@ async function sendToDaemonOnHost(
   const info = daemon.info;
   // Read from the `/health` gate this request already passed, so the check adds no round trip.
   if (options.leaseCheckedByAdmission) assertLeaseAdmissionCapability(info.capabilities);
+  const preparationStarted = performance.now();
   const preparedRemoteRequest = await cancellation.guard(() =>
     protectArtifactUploadWithLeaseBeats(info, settings, requestWithoutAuthFlag, options),
   );
+  // An upload has its own preparation deadline outside the RPC envelope (#4441).
+  if (remoteSendBudget && preparedRemoteRequest.uploadedArtifactId) {
+    const preparationMs = performance.now() - preparationStarted;
+    remoteSendBudget = {
+      ...remoteSendBudget,
+      deadline: remoteSendBudget.deadline + preparationMs,
+      sendBy: remoteSendBudget.sendBy + preparationMs,
+    };
+  }
   writeInstallInProgressNotice(requestWithoutAuthFlag.command, host.env);
 
   const request = buildTransportRequest(
@@ -195,6 +209,7 @@ async function sendToDaemonOnHost(
               requestTimeoutMs,
               {
                 host,
+                remoteSendBudget,
                 onProgress: options.onProgress,
                 signal: options.signal,
                 timeoutRecovery: resolveTimeoutRecovery(settings),
@@ -490,18 +505,31 @@ export { sendDaemonRequest };
  * Starts the local daemon on a state directory if none is usable. Loaded on first call: a client
  * that only attaches never pays for the startup and replacement machinery.
  */
-export async function ensureDaemon(options?: EnsureDaemonOptions): Promise<DaemonConnection> {
+export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<DaemonConnection> {
+  const host = lifecycleHostOf(options.host);
+  // A requestless ensure prepares plugins before it may start a daemon; the CLI and MCP transport
+  // decide per request instead.
+  await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(host);
   const { ensureDaemon: ensure } = await import('./daemon-client-ensure.ts');
-  return await ensure(options);
+  return await ensure(options, host);
+}
+
+/**
+ * The host an SDK lifecycle call runs on: the caller's, or this process's when it names none, as
+ * `ensureDaemon` resolves it.
+ */
+export function lifecycleHostOf(host: HostEnvironment | undefined): HostEnvironment {
+  return host ?? captureHostEnvironment(process);
 }
 
 /** Stops the daemon a record names, loaded on first call like the rest of the lifecycle. */
 export async function stopRecordedDaemon(
   record: DaemonStopIdentity,
   target: { paths: DaemonPaths; host: HostEnvironment },
+  options?: RecordedDaemonStopOptions,
 ): Promise<DaemonStopResult> {
   const { stopRecordedDaemon: stop } = await import('./daemon-client-stop.ts');
-  return await stop(record, target);
+  return await stop(record, target, options);
 }
 
 /**

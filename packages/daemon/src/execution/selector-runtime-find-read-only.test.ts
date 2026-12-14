@@ -1,7 +1,10 @@
 import { test, expect, beforeEach } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { isSparseSnapshotQualityVerdict } from '@agent-device/capture-kit/snapshot-quality-verdict';
-import { buildSnapshotSignatures } from '@agent-device/capture-kit/snapshot-freshness';
+import {
+  buildSnapshotIdentifiedContent,
+  buildSnapshotSignatures,
+} from '@agent-device/capture-kit/snapshot-freshness';
 import type { DaemonFindOptions } from '@agent-device/contracts/daemon-command-surface';
 import type { AgentDeviceRuntimeConfig } from '@agent-device/contracts/runtime-contract';
 import type { SessionState } from '../core/session-state.ts';
@@ -91,6 +94,7 @@ test('handleFindCommands wait bypasses snapshot cache while Android freshness re
     action: 'press',
     markedAt: Date.now(),
     baselineCount: baselineNodes.length,
+    baselineContent: buildSnapshotIdentifiedContent(baselineNodes),
     baselineSignatures: buildSnapshotSignatures(baselineNodes),
     routeComparable: true,
   };

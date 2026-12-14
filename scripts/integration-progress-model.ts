@@ -167,6 +167,7 @@ function summarizeProviderScenarioFlagCoverage(files: readonly string[]) {
     ['retainPaths', 'retained install-source materialization'],
     ['retentionMs', 'install-source materialization TTL'],
     ['count', 'repeated press/click/swipe/gesture tap input'],
+    ['modifiers', 'keyboard shortcut modifiers delivered to the Apple runner'],
     ['pointerCount', 'one- vs two-pointer pan gesture topology'],
     ['fps', 'recording frame-rate request'],
     ['quality', 'recording quality scaling'],
@@ -344,6 +345,11 @@ function summarizeProviderScenarioFlagExclusions() {
         'bundleUrl',
         'launchUrl',
       ],
+    },
+    {
+      name: 'host-only iOS simulator runner cache preparation',
+      owner: 'runner artifact, prepare handler, and fresh request lock-planning tests',
+      keys: ['prepareBuildOnly'],
     },
     {
       name: 'Apple launch and perf artifact options',

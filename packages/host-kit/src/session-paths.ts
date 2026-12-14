@@ -18,6 +18,11 @@ export function isSafeSessionSegment(name: string): boolean {
   return safe.length > 0 && safe !== '.' && safe !== '..';
 }
 
+/** Whether `name` is already one safe session-dir segment, so encoding it would change nothing. */
+export function isCanonicalSessionSegment(name: string): boolean {
+  return isSafeSessionSegment(name) && safeSessionName(name) === name;
+}
+
 export function expandSessionPath(filePath: string, cwd: string): string {
   return resolveUserPath(filePath, { cwd });
 }

@@ -115,7 +115,7 @@ test('selected creation retains one worker, forwards its diagnostic to the host 
       'appId: com.example.app\nname: Checkout\n---\n- launchApp',
       '/flow.yaml',
     ),
-  ).toEqual({ title: 'Checkout', appTarget: 'com.example.app' });
+  ).toEqual({ title: 'Checkout', appTarget: 'com.example.app', needsDevice: true });
   expect(state.retain).toHaveBeenCalledTimes(1);
   expect(release).not.toHaveBeenCalled();
 

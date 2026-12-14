@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseSync } from 'oxc-parser';
+import { readNamedExports } from '../../scripts/layering/facade-exports.ts';
 import { closeLoopbackServer, listenOnLoopback } from '@agent-device/test-kit';
 import { runCmd, runCmdSync } from '@agent-device/host-kit/command';
 
@@ -95,8 +97,31 @@ async function runNodeModuleJson(cwd: string, args: string[], script: string): P
   return readJson(stdout);
 }
 
+// Compiling a consumer catches removals. Check the reverse direction too, including
+// type-only exports that an import() of the installed JavaScript cannot see.
+function assertSdkImportsCoverDeclarations(installedRoot: string, consumer: string): void {
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(installedRoot, 'package.json'), 'utf8'),
+  ) as {
+    exports: Record<string, { types: string }>;
+  };
+  const { module, errors } = parseSync(consumer, fs.readFileSync(consumer, 'utf8'));
+  assert.deepEqual(errors, []);
+  for (const [subpath, target] of Object.entries(manifest.exports)) {
+    const specifier = path.posix.join('agent-device', subpath);
+    const imported = module.staticImports
+      .filter((entry) => entry.moduleRequest.value === specifier)
+      .flatMap((entry) => entry.entries.map((binding) => binding.importName.name));
+    const declarations = fs.readFileSync(path.join(installedRoot, target.types), 'utf8');
+    assert.deepEqual(readNamedExports(declarations), imported.sort(), specifier);
+  }
+}
+
 /** Compile the retained SDK names and official plugins against packed declarations. */
-async function typeCheckInstalledPluginContract(consumerRoot: string): Promise<void> {
+async function typeCheckInstalledPluginContract(
+  consumerRoot: string,
+  installedRoot: string,
+): Promise<void> {
   for (const name of ['maestro', 'replay']) {
     const tarball = path.join(consumerRoot, `${name}.tgz`);
     runCmdSync('pnpm', ['pack', '--out', tarball], {
@@ -108,17 +133,57 @@ async function typeCheckInstalledPluginContract(consumerRoot: string): Promise<v
   const source = path.join(consumerRoot, 'plugin-contract-smoke.ts');
   fs.writeFileSync(
     source,
-    `import { createAgentDeviceClient, ensureDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError } from 'agent-device';
-import type { AgentDeviceClient, CaptureScreenshotResult, CaptureSnapshotResult, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode } from 'agent-device';
+    `import { createAgentDeviceClient, ensureDaemon, stopDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError } from 'agent-device';
+import type { AgentDeviceClient, CaptureScreenshotResult, CaptureSnapshotResult, DaemonStopReport, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, StopDaemonOptions } from 'agent-device';
+import type { AppLogEntry, AppLogEntryLevel, AppLogState, LogAction, LogBackend, LogsClearResult, LogsMarkResult, LogsOptions, LogsReadResult, LogsStartResult } from 'agent-device';
 import { defaultHintForCode } from 'agent-device/contracts';
+import type { AppLogEntry as ContractAppLogEntry, AppLogEntryLevel as ContractAppLogEntryLevel, AppLogState as ContractAppLogState, LogAction as ContractLogAction, LogBackend as ContractLogBackend, LogsClearResult as ContractLogsClearResult, LogsMarkResult as ContractLogsMarkResult, LogsOptions as ContractLogsOptions, LogsReadResult as ContractLogsReadResult, LogsStartResult as ContractLogsStartResult } from 'agent-device/contracts';
 import { parseSelectorChain, listSelectorChainMatches } from 'agent-device/selectors';
-import type { AgentDevicePlugin, AttachmentInput, HostedAttachmentSupport, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand } from 'agent-device/plugins';
+import type { AgentDevicePlugin, AttachmentInput, AttachmentJson, HostedAttachmentSupport, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand } from 'agent-device/plugins';
 import maestro from '@agent-device/maestro/agent-device';
 import replay from '@agent-device/replay/agent-device';
+declare const scroll: Awaited<ReturnType<AgentDeviceClient['interactions']['scroll']>>;
+type Movement = 'moved' | 'at-edge' | 'unchanged' | 'unobserved';
+declare const movement: Movement;
+const minimalScroll: typeof scroll = { direction: 'down' };
+const observedScroll: typeof scroll = { direction: 'down', movement };
+scroll.direction satisfies 'up' | 'down' | 'left' | 'right';
+scroll.movement satisfies Movement | undefined;
+scroll.passes satisfies number | undefined;
+scroll.cost?.nodeCount satisfies number | undefined;
+declare const removal: Awaited<ReturnType<AgentDeviceClient['apps']['uninstall']>>;
+removal.wasInstalled satisfies boolean;
+if (removal.wasInstalled) removal.appId satisfies string;
+else removal.appId satisfies undefined;
 const plugins: AgentDevicePlugin[] = [maestro(), replay()];
-void [plugins, createAgentDeviceClient, ensureDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError, defaultHintForCode, parseSelectorChain, listSelectorChainMatches];
-type PublicTypes = [AgentDeviceClient, AttachmentInput, HostedAttachmentSupport, CaptureScreenshotResult, CaptureSnapshotResult, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand];
-export type { PublicTypes };
+const runtime: PluginRuntimeSetup['runtime'] = {
+  provider: 'example',
+  async shutdown() {},
+  leaseLifecycle: {},
+  ownsDevice: () => false,
+  getInteractor(_device, context) {
+    context?.signal satisfies AbortSignal | undefined;
+    return undefined;
+  },
+  deviceInventoryProvider: async () => [],
+};
+// @ts-expect-error An active interactor must implement the shared app actions.
+(() => ({})) satisfies typeof runtime.getInteractor;
+runtime satisfies Required<Pick<typeof runtime, 'leaseLifecycle' | 'ownsDevice' | 'getInteractor' | 'deviceInventoryProvider'>>;
+void [plugins, createAgentDeviceClient, ensureDaemon, stopDaemon, formatPinnedRef, AppError, isAgentDeviceError, normalizeAgentDeviceError, defaultHintForCode, parseSelectorChain, listSelectorChainMatches];
+type PublicTypes = [AgentDeviceClient, AttachmentInput, AttachmentJson, HostedAttachmentSupport, CaptureScreenshotResult, CaptureSnapshotResult, DaemonStopReport, DeviceBootOptions, LeaseAllocateOptions, LeaseScopedOptions, PressOptions, SnapshotNode, StopDaemonOptions, MacOsPlatformLeafContribution, PlatformBackgroundProcess, PlatformContribution, PlatformHost, PlatformOutputSink, PlatformSetup, PluginConnection, PluginConnectionContext, PluginRuntimeSetup, ProviderAgentDevicePlugin, ProviderPluginHost, RunHostCommand];
+type LogTypes = [AppLogEntry, AppLogEntryLevel, AppLogState, LogAction, LogBackend, LogsClearResult, LogsMarkResult, LogsOptions, LogsReadResult, LogsStartResult, ContractAppLogEntry, ContractAppLogEntryLevel, ContractAppLogState, ContractLogAction, ContractLogBackend, ContractLogsClearResult, ContractLogsMarkResult, ContractLogsOptions, ContractLogsReadResult, ContractLogsStartResult];
+export type { LogTypes, PublicTypes };
+const client: AgentDeviceClient = createAgentDeviceClient({ daemonRpc: 'checked' }, {
+  host: { cwd: '/', env: {} },
+  transport: async () => ({ ok: true, data: {} }),
+});
+// @ts-expect-error The CLI owns the checked connection fingerprint.
+createAgentDeviceClient({ daemonRpcTarget: 'target' });
+// @ts-expect-error Only the CLI and MCP inject a device pin.
+createAgentDeviceClient({}, { devicePin: undefined });
+// @ts-expect-error The embedded host owns replay backend resolution.
+createAgentDeviceClient({}, { resolveReplayBackend: undefined });
 `,
   );
   await execFileText(
@@ -139,6 +204,7 @@ export type { PublicTypes };
     ],
     { cwd: consumerRoot },
   );
+  assertSdkImportsCoverDeclarations(installedRoot, source);
 }
 
 function acceptWebSocket(socket: Duplex, key: string): void {
@@ -294,7 +360,7 @@ test('installed package exposes Node APIs and packaged companion tunnel entrypoi
         new RegExp(`export (?:type )?\\{[^}]*\\b${exported}\\b`),
       );
     }
-    await typeCheckInstalledPluginContract(consumerRoot);
+    await typeCheckInstalledPluginContract(consumerRoot, installedPackageRoot);
     const managedHome = path.join(consumerRoot, 'managed-plugin-home');
     const replayArchive = path.join(consumerRoot, 'replay.tgz');
     const expectedIntegrity = `sha512-${crypto.createHash('sha512').update(fs.readFileSync(replayArchive)).digest('base64')}`;
@@ -397,6 +463,7 @@ test('installed package exposes Node APIs and packaged companion tunnel entrypoi
         'formatPinnedRef',
         'isAgentDeviceError',
         'normalizeAgentDeviceError',
+        'stopDaemon',
       ],
       ['defaultHintForCode'],
       ['listSelectorChainMatches', 'parseSelectorChain'],

@@ -104,6 +104,9 @@ export const testCommandMetadata = defineFieldCommandMetadata(
     timeoutMs: integerField(),
     retries: integerField(),
     recordVideo: booleanField(),
+    hideTouches: booleanField(
+      'With recordVideo, skip the touch overlay so each attempt exports its raw recording faster.',
+    ),
     artifactsDir: stringField(),
     shardAll: integerField(),
     shardSplit: integerField(),
@@ -215,6 +218,7 @@ const testCliSchema = {
     'timeoutMs',
     'retries',
     'recordVideo',
+    'hideTouches',
     'artifactsDir',
     'reporter',
     'reportJunit',
@@ -222,6 +226,9 @@ const testCliSchema = {
     'shardSplit',
     'testIme',
   ],
+  // A config or env `hideTouches` default is for standalone `record`. Only a typed --hide-touches
+  // reaches the suite, so Limrun and web recorders never see a default they refuse.
+  explicitOnlyFlags: ['hideTouches'],
 } as const satisfies CommandSchemaOverride;
 
 export const replayCliReader: CliReader = (positionals, flags) => ({
@@ -255,6 +262,7 @@ export const testCliReader: CliReader = (positionals, flags) => ({
   timeoutMs: flags.timeoutMs,
   retries: flags.retries,
   recordVideo: flags.recordVideo,
+  hideTouches: flags.hideTouches,
   artifactsDir: flags.artifactsDir,
   shardAll: flags.shardAll,
   shardSplit: flags.shardSplit,
@@ -367,7 +375,7 @@ export const testCommandFacet = defineCommandFacet({
     searchHint: 'tests',
     mcpDetail: replayPluginMcpDetail,
     cliDetail:
-      "Relative globs are expanded on the caller from its working directory, whose name is treated literally. Quote patterns such as '@(login|logout).ad' to let test expand them. Copied diagnostic artifacts receive numbered filenames when needed to preserve other artifacts, replay sources, timing traces, and attempt manifests. JUnit reports (--reporter junit:<path>) replace characters forbidden by XML 1.0 with U+FFFD and preserve legal Unicode and whitespace. JSON and other reporters retain the original suite values. Custom reporter getExitCode hooks must return an integer from 0 to 255 or undefined; the highest valid code wins and cannot lower a failing suite's exit code. A nested test stops after a bounded resource refusal even with --retries; other failures keep their configured retries.",
+      "Relative globs are expanded on the caller from its working directory, whose name is treated literally. Quote patterns such as '@(login|logout).ad' to let test expand them. Copied diagnostic artifacts receive numbered filenames when needed to preserve other artifacts, replay sources, timing traces, and attempt manifests. If a remote test --record-video fails before returning a suite result, error.details.recordingArtifacts lists any recording IDs already published. Use the same lease to download them. JUnit totals count reported test cases, including explicit skips. Tests left unstarted after an early stop are omitted. JUnit reports (--reporter junit:<path>) replace characters forbidden by XML 1.0 with U+FFFD and preserve legal Unicode and whitespace. JSON and other reporters retain the original suite values. Custom reporter getExitCode hooks must return an integer from 0 to 255 or undefined; the highest valid code wins and cannot lower a failing suite's exit code. A nested test stops after a bounded resource refusal even with --retries; other failures keep their configured retries.",
   },
   metadata: testCommandMetadata,
   run: (client, input) => client.replay.test(withCommandRuntimeHints(input)),

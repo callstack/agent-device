@@ -4,6 +4,8 @@ export type { AppsFilter } from '../app-inventory.ts';
 export type { AppStateCommandResult } from '../app-state.ts';
 export {
   DEVICE_CLAIM_CONFLICT_REASONS,
+  DEVICE_INVENTORY_REFUSAL_REASONS,
+  apksimAdbEndpointError,
   LOCAL_DEVICE_INVENTORY_PLATFORM_SELECTORS,
   PROVIDER_INVENTORY_REASONS,
   WEB_DESKTOP_DEVICE,
@@ -92,6 +94,7 @@ export type {
   ProviderDeviceInstallOptions,
   ProviderDeviceInstallResult,
   ProviderDeviceRuntime,
+  ProviderRuntimeFacets,
   ProviderExpiredLeaseRecovery,
   ProviderPortReverseOptions,
 } from '../provider-device-runtime.ts';

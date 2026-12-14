@@ -92,6 +92,21 @@ FOUNDATION_EXPORT NSString * _Nullable RunnerResolveWindowDisplayID(
   NSUInteger *displayID
 );
 
+// The same read, and the `XCUIScreen` object that answered it, so a caller that dispatches on that
+// display can measure it without resolving the window a second time. `screen` stays nil on refusal.
+FOUNDATION_EXPORT NSString * _Nullable RunnerResolveWindowScreen(
+  id window,
+  id _Nullable * _Nonnull screen,
+  NSUInteger *displayID
+);
+
+// The screen's portrait size in points: its pixel bounds divided by its scale, its sides in
+// portrait order. `screen` comes from a resolver above, never from the runner's compatibility-mode
+// `UIScreen`. A nil screen, a read that raises, or unusable bounds or scale answer `CGSizeZero`.
+#if TARGET_OS_IOS
+FOUNDATION_EXPORT CGSize RunnerScreenPortraitSize(id _Nullable screen);
+#endif
+
 // Resolves the device's only screen and its `displayID` under the sole-screen rule that synthesis
 // and capture share: an iPhone with one screen always, an iPad only while the AXRuntime probe
 // proves the app fills that screen. Returns nil on success; on refusal it returns a message,

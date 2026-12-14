@@ -1,6 +1,6 @@
 import type { ScreenshotScreenMask } from './screenshot.ts';
 import type { AppStateRuntimeResult } from './app-state-runtime.ts';
-import type { KeyboardReturnKey } from './keyboard.ts';
+import type { KeyboardPress, KeyboardReturnKey } from './keyboard.ts';
 import type { ElementTextTarget } from './element-text-target.ts';
 import type { BackMode } from './back-mode.ts';
 import type { IosSystemSurfaceProvenance } from './ios-system-surface.ts';
@@ -555,6 +555,7 @@ export type Interactor = InteractorAppActions & {
   keyboardDismiss?(): Promise<KeyboardDismissResult>;
   /** Optional: platforms with no keyboard-return concept leave it undefined. */
   keyboardEnter?(): Promise<KeyboardEnterResult>;
+  keyboardPress?(press: KeyboardPress): Promise<void>;
   /**
    * Optional (parity with `readSetting`): the owner's pasteboard read. An owner with no clipboard
    * surface leaves both halves undefined; its fact refuses the half before binding, and the
@@ -592,7 +593,7 @@ export type Interactor = InteractorAppActions & {
    */
   readAlert?(options?: AlertInteractorOptions): Promise<Record<string, unknown>>;
   awaitAlert?(options?: AlertInteractorOptions): Promise<Record<string, unknown>>;
-  acceptAlert?(options?: AlertInteractorOptions): Promise<Record<string, unknown>>;
+  acceptAlert?(options?: AcceptAlertInteractorOptions): Promise<Record<string, unknown>>;
   dismissAlert?(options?: AlertInteractorOptions): Promise<Record<string, unknown>>;
 };
 
@@ -607,4 +608,9 @@ export type AlertInteractorOptions = {
   signal?: AbortSignal;
   appBundleId?: string;
   surface?: SessionSurface;
+};
+
+export type AcceptAlertInteractorOptions = AlertInteractorOptions & {
+  /** The backend taps nothing unless the alert is the marked launch confirmation. */
+  launchConfirmationOnly?: boolean;
 };
