@@ -74,6 +74,32 @@ agent-device sends these values to BrowserStack as `bstack:options` capabilities
 - `--provider-network-profile` and `--provider-custom-network` are mutually exclusive.
 - `--provider-no-resign-app` applies to iOS only. BrowserStack re-signs uploaded iOS apps with its provisioning profile, which strips entitlements. Pass this flag when you test features that need entitlements, such as push notifications.
 
+## Launch arguments
+
+`--launch-args` is forwarded to the app, so a flow can vary per-launch configuration without
+re-leasing a device:
+
+```bash
+# iOS — process arguments
+agent-device open com.example.app \
+  --launch-args "-otaChannel" --launch-args "qa-1234"
+
+# Android — am start extras
+agent-device open com.example.app \
+  --launch-args "--es" --launch-args "otaChannel" --launch-args "qa-1234" \
+  --launch-args "--ez" --launch-args "fresh" --launch-args "true"
+```
+
+Launch arguments are read once, when the process starts, so a launch carrying them always restarts
+the app first — activating it would foreground the old process and drop them silently. A launch
+without arguments still activates as before.
+
+- **iOS** sends them as XCUITest process arguments.
+- **Android** takes `am start` extra flags (`--es <key> <value>`, `--ez`, `--ei`, `--esn <key>`, and
+  the array forms) and translates them into typed intent extras. The activity comes from
+  `--activity` when given, otherwise the current one. An unrecognised flag is rejected rather than
+  dropped, because Appium validates an extra's type but not its operands.
+
 ## Run a session from the CLI
 
 ```bash

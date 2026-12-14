@@ -20,6 +20,7 @@ import type { TvRemoteButton } from '@agent-device/contracts/tv-remote';
 import type { SettingOptions } from '@agent-device/contracts/settings';
 import { snapshotViewportSizeFrom } from '@agent-device/kernel/rect';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { parseAndroidIntentExtras, qualifyAndroidActivity } from './android-intent-extras.ts';
 import {
   capabilitySupported,
   unsupportedCapabilityMessage,
@@ -138,23 +139,72 @@ class WebDriverInteractor implements Interactor {
 
   async open(
     app: string,
-    options?: {
+    options: {
       activity?: string;
       appBundleId?: string;
       launchConsole?: string;
       launchArgs?: string[];
+      terminateRunningApp?: boolean;
       url?: string;
-    },
+    } = {},
   ): Promise<void> {
+    const { appBundleId, launchArgs = [], terminateRunningApp } = options;
     if (options?.url) {
       // XCUITest's deep-link extension names the target app `bundleId`; UiAutomator2's `package`.
       const target = this.backend === 'xctest' ? { bundleId: app } : { package: app };
       await this.client.executeScript('mobile: deepLink', [{ url: options.url, ...target }]);
       return;
     }
-    const appId = options?.appBundleId ?? app;
+    const appId = appBundleId ?? app;
     if (!appId) return;
+    if (launchArgs.length > 0) {
+      await this.relaunchWithArguments(appId, launchArgs, options.activity);
+      return;
+    }
+    if (terminateRunningApp === true) await this.client.terminateApp(appId);
     await this.client.activateApp(appId);
+  }
+
+  /**
+   * Process arguments are read once, at process start. Activating an already-running app
+   * foregrounds the old process and the arguments are never seen, so this always restarts the app
+   * regardless of what the caller asked for.
+   */
+  private async relaunchWithArguments(
+    appId: string,
+    launchArgs: readonly string[],
+    activity?: string,
+  ): Promise<void> {
+    this.requireSupport('launchArgs');
+    if (this.capabilities.platform === 'ios') {
+      await this.client.terminateApp(appId);
+      await this.client.executeScript('mobile: launchApp', [
+        { bundleId: appId, arguments: [...launchArgs] },
+      ]);
+      return;
+    }
+    await this.startAndroidActivityWithExtras(appId, launchArgs, activity);
+  }
+
+  private async startAndroidActivityWithExtras(
+    appId: string,
+    launchArgs: readonly string[],
+    activity?: string,
+  ): Promise<void> {
+    const extras = parseAndroidIntentExtras(launchArgs);
+    const target = activity ?? (await this.client.currentActivity());
+    if (!target) {
+      throw new AppError(
+        'COMMAND_FAILED',
+        'Could not resolve the activity to relaunch with launch arguments.',
+        { hint: 'Pass --activity <component> so the relaunch names its target.', app: appId },
+      );
+    }
+    // `stop` force-stops the package before starting, which is what makes the extras reach a fresh
+    // process rather than an existing one.
+    await this.client.executeScript('mobile: startActivity', [
+      { intent: qualifyAndroidActivity(appId, target), extras, stop: true },
+    ]);
   }
 
   /**
