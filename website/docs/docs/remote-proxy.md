@@ -126,7 +126,9 @@ If `record stop` returns `LEASE_OUTPUT_MISMATCH` for a recording started before 
 completed during recovery, check the daemon host for the finished files.
 
 By default, artifacts leave the inventory after download or after 15 minutes.
-`AGENT_DEVICE_RETAIN_ARTIFACTS` keeps downloaded artifacts in inventory until expiry. Downloads already in progress
+`AGENT_DEVICE_RETAIN_ARTIFACTS` keeps downloaded artifacts in inventory until expiry. It does not keep a
+[Limrun network HAR](/docs/limrun#capture-session-network-traffic), which always leaves after one
+download. Downloads already in progress
 can finish before their files are removed, including overlapping downloads of a directory archive.
 Closing the HTTP connection cancels that download, including directory archive preparation.
 Other downloads waiting for the same archive can still finish. You can retry a cancelled download
@@ -364,7 +366,9 @@ The proxy passes the daemon's HTTP status through. Most failed upload and artifa
 a JSON body `{ "ok": false, "error": "...", "code": "..." }`. When the daemon writes this body, it
 also carries a `hint`, and `reason` when the error has one. An artifact, upload, or materialized-path
 id that was already consumed, has expired, or never existed answers `404` with
-`code: "COMMAND_FAILED"` and `reason: "RESOURCE_EXPIRED"`. A `/rpc` call that names the same id
+`code: "COMMAND_FAILED"` and `reason: "RESOURCE_EXPIRED"`. For a network HAR that ended, the tenant
+and lease that own it get `reason: "har-expired"` instead, and `GET /artifacts` lists it under
+`expired` for 15 minutes. A `/rpc` call that names the same id
 answers `404` when it does not stream progress. A call that streams progress, as the CLI does
 without `--json`, can already have answered `200`; its final envelope carries the failure.
 
