@@ -112,6 +112,7 @@ async function admitOpenRuntime(
   );
   if (hints.type === 'response') return hints;
   const use = resolveOpenApplicationRuntimeUse({
+    voice: req.flags?.voice === true,
     applyRuntimeHints: hints.plan.applyRuntimeHints,
     clearRemovedRuntimeHints: hints.plan.clearInput !== undefined,
   });

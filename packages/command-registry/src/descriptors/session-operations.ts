@@ -38,6 +38,7 @@ import { appLogRuntimePlanUses } from '@agent-device/contracts/logs-runtime-plan
 import { audioRuntimePlanUses } from '@agent-device/contracts/audio-runtime-plan';
 import { networkDumpUse } from '@agent-device/contracts/network-runtime-plan';
 import {
+  microphoneRuntimeUse,
   appEventRuntimeUse,
   clipboardRuntimePlanUses,
   debugCrashesRuntimeUse,
@@ -63,7 +64,29 @@ const DEPLOY_APP_COMMAND_DESCRIPTOR = {
   compositeResource: 'none',
 } as const;
 
+const MICROPHONE_COMMAND_DESCRIPTOR = {
+  deviceClaimPolicy: 'require-owner',
+  ...(ownerFilesEnabled
+    ? { ownerFiles: ['packages/command-surface/src/management/voice.ts'] as const }
+    : {}),
+
+  frameworkTier: 'extended',
+  recordsSessionAction: true,
+  recordingEffect: 'mutates-app',
+  daemon: { route: 'session', refFrameEffect: 'may-invalidate' },
+  platformExecution: { kind: 'device-runtime', uses: [microphoneRuntimeUse] },
+  timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
+  batchable: true,
+  compositeResource: 'none',
+} as const;
+
 export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
+  { name: 'speak', ...MICROPHONE_COMMAND_DESCRIPTOR, catalog: { group: 'public' } },
+  {
+    name: 'inject-audio',
+    ...MICROPHONE_COMMAND_DESCRIPTOR,
+    catalog: { group: 'public', key: 'injectAudio' },
+  },
   {
     name: 'perf',
     deviceClaimPolicy: 'require-owner',

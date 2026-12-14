@@ -60,6 +60,7 @@ const EXPECTED_CELLS = {
   audioProbeCleanup: 'mode',
   audioProbeQuery: 'mode',
   audioProbeReattach: 'mode',
+  injectMicrophone: 'mode',
   audioProbeStart: 'mode',
   awaitAlert: 'mode',
   bootTargetHeadless: 'mode',

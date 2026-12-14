@@ -61,6 +61,7 @@ export interface CommandResultMap {
   'hardware-button': HardwareButtonCommandResult;
   home: HomeCommandResult;
   hover: HoverCommandResponseData;
+  'inject-audio': { message: string };
   keyboard: KeyboardCommandResult;
   'lock-screen': LockScreenCommandResult;
   longpress: LongPressCommandResponseData;
@@ -73,6 +74,7 @@ export interface CommandResultMap {
   scroll: ScrollCommandResult;
   shake: ShakeCommandResult;
   shutdown: ShutdownCommandResult;
+  speak: { message: string };
   telephony: TelephonyCommandResult;
   test: ReplaySuiteResult;
   trace: TraceCommandResult;

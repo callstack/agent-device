@@ -408,6 +408,23 @@ test('Provider-backed integration iOS physical reinstall uses scripted devicectl
       assert.equal(boot.json?.result?.data?.platform, 'ios');
       assert.equal(boot.json?.result?.data?.id, PROVIDER_SCENARIO_IOS_REINSTALL_DEVICE.id);
       assert.equal(boot.json?.result?.data?.booted, true);
+      const flags = { platform: 'ios', udid: PROVIDER_SCENARIO_IOS_REINSTALL_DEVICE.id } as const;
+      const open = await daemon.callCommand('open', ['com.example.demo'], {
+        ...flags,
+        voice: true,
+      });
+      const speech = await daemon.callCommand('speak', ['hello'], flags);
+      const clip = await daemon.callCommand(
+        'inject-audio',
+        ['UklGRiYAAABXQVZFZm10IBAAAAABAAEAgLsAAAB3AQACABAAZGF0YQIAAAAAAA=='],
+        flags,
+      );
+      for (const response of [open, speech, clip])
+        assert.equal(
+          response.json?.error?.data?.code,
+          'UNSUPPORTED_OPERATION',
+          JSON.stringify(response.json),
+        );
 
       const reinstall = await daemon.callCommand('reinstall', ['com.example.demo', appPath], {
         platform: 'ios',

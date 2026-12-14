@@ -56,7 +56,11 @@ export type AudioProbeQueryInput = Readonly<{
   bucketMs: number;
 }>;
 
+export type MicrophoneInput = ({ text: string } | { audioBase64: string }) & {
+  appBundleId?: string;
+};
 export type AudioProbeRuntimeOperations = Readonly<{
+  injectMicrophone(input: MicrophoneInput): Promise<void>;
   audioProbeStart(input: AudioProbeStartInput): Promise<AudioProbeStartResult>;
   audioProbeReattach(
     input: AudioProbeReattachInput,
@@ -75,14 +79,24 @@ export type AudioProbeRuntimeOperations = Readonly<{
  * reattaches and cleans it up.
  */
 export function audioProbeRuntimeOperationFacts(
-  cells: Readonly<{ capture: RuntimeOperationFact; query: RuntimeOperationFact }>,
+  cells: Readonly<{
+    microphone?: RuntimeOperationFact;
+    capture: RuntimeOperationFact;
+    query: RuntimeOperationFact;
+  }>,
 ): Readonly<{
+  injectMicrophone: RuntimeOperationFact;
   audioProbeStart: RuntimeOperationFact;
   audioProbeReattach: RuntimeOperationFact;
   audioProbeCleanup: RuntimeOperationFact;
   audioProbeQuery: RuntimeOperationFact;
 }> {
   return Object.freeze({
+    injectMicrophone: cells.microphone ?? {
+      available: false as const,
+      reason: 'unsupported-device-backend' as const,
+      hint: 'Microphone injection requires a local iOS Simulator on macOS.',
+    },
     audioProbeStart: cells.capture,
     audioProbeReattach: cells.capture,
     audioProbeCleanup: cells.capture,

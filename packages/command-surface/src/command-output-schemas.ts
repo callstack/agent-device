@@ -153,6 +153,8 @@ function deriveSettleObservationSchemas<Command extends string>(
 }
 
 const BASE_COMMAND_OUTPUT_SCHEMAS = {
+  speak: objectSchema({ message: stringSchema() }, ['message']),
+  'inject-audio': objectSchema({ message: stringSchema() }, ['message']),
   // packages/contracts/src/scroll-command.ts — ScrollCommandResult. The
   // settle-capable generic-route pair must both be typed so the trait
   // derivation grafts the observation onto each (#1652); platform leaves add

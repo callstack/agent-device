@@ -54,6 +54,7 @@ const openCommandMetadata = defineFieldCommandMetadata(
       'Presentation surface to open: iOS supports app or springboard; macOS supports app, frontmost-app, desktop, or menubar; Linux supports app, desktop, or frontmost-app.',
     ),
     activity: stringField('Android activity name.'),
+    voice: booleanField('Restart a local iOS Simulator test app with simulated microphone input.'),
     launchConsole: stringField(
       'File path on the daemon host for the stdout and stderr of the initial app launch. Local or Limrun iOS simulator direct app launches only; not for URL opens.',
     ),
@@ -118,6 +119,7 @@ const openCliSchema = {
   positionalArgs: ['appOrUrl?', 'url?'],
   allowedFlags: [
     'activity',
+    'voice',
     'launchConsole',
     'launchArgs',
     'testIme',
@@ -159,6 +161,7 @@ const openCliReader: CliReader = (positionals, flags) => ({
   url: positionals[1],
   surface: flags.surface,
   activity: flags.activity,
+  ...(flags.voice ? { voice: true } : {}),
   launchConsole: flags.launchConsole,
   launchArgs: flags.launchArgs,
   relaunch: flags.relaunch,

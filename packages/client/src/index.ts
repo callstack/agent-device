@@ -486,6 +486,9 @@ export function createAgentDeviceClient(
           identifiers: { session },
         };
       },
+      speak: async (options) => await executeCommand<CommandResult<'speak'>>('speak', options),
+      injectAudio: async (options) =>
+        await executeCommand<CommandResult<'inject-audio'>>('inject-audio', options),
       push: async (options) => await executeCommand<CommandResult<'push'>>('push', options),
       pull: async (options) => await executeCommand<CommandResult<'pull'>>('pull', options),
       triggerEvent: async (options) =>

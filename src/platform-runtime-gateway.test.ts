@@ -468,6 +468,7 @@ describe('composed platform runtime gateway', () => {
       acceptAlert: unavailable,
       dismissAlert: unavailable,
       touch: unavailable,
+      microphone: unavailable,
       audioProbeCapture: unavailable,
       audioProbeQuery: unavailable,
       lifecycle: applicationLifecycleOperationFacts({
@@ -567,6 +568,7 @@ describe('composed platform runtime gateway', () => {
       awaitAlert: unavailable,
       acceptAlert: unavailable,
       dismissAlert: unavailable,
+      microphone: unavailable,
       audioProbeCapture: unavailable,
       audioProbeQuery: unavailable,
       lifecycle: applicationLifecycleOperationFacts({

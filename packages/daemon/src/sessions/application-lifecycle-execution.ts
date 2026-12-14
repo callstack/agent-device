@@ -17,6 +17,7 @@ export function applicationLifecycleExecutionFromRequest(
     traceLogPath,
     verbose: req.flags?.verbose,
     activity: req.flags?.activity,
+    ...(req.flags?.voice ? { voice: true } : {}),
     launchConsole: req.flags?.launchConsole,
     launchArgs: req.flags?.launchArgs,
     clearAppState: req.flags?.clearAppState,

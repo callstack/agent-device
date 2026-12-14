@@ -871,6 +871,7 @@ test('boot rejects --headless outside Android directly', async () => {
         awaitAlert: { available: false, reason: 'owner-capability-missing' },
         acceptAlert: { available: false, reason: 'owner-capability-missing' },
         dismissAlert: { available: false, reason: 'owner-capability-missing' },
+        microphone: { available: false, reason: 'owner-capability-missing' },
         audioProbeCapture: { available: false, reason: 'owner-capability-missing' },
         audioProbeQuery: { available: false, reason: 'owner-capability-missing' },
         readiness: { available: false, reason: 'unsupported-device-kind' },

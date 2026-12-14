@@ -60,6 +60,7 @@ export type ApplicationLifecycleExecution = Readonly<{
   traceLogPath?: string;
   verbose?: boolean;
   activity?: string;
+  voice?: boolean;
   launchConsole?: string;
   launchArgs?: readonly string[];
   clearAppState?: boolean;

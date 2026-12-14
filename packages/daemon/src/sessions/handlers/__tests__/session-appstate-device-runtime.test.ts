@@ -87,6 +87,7 @@ test('appstate rejects web before Android app-state backend dispatch', async () 
             awaitAlert: { available: false, reason: 'unsupported-platform-leaf' },
             acceptAlert: { available: false, reason: 'unsupported-platform-leaf' },
             dismissAlert: { available: false, reason: 'unsupported-platform-leaf' },
+            microphone: { available: false, reason: 'unsupported-platform-leaf' },
             audioProbeCapture: { available: false, reason: 'unsupported-platform-leaf' },
             audioProbeQuery: { available: false, reason: 'unsupported-platform-leaf' },
             readiness: { available: false, reason: 'unsupported-platform-leaf' },

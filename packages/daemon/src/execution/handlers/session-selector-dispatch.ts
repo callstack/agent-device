@@ -2,6 +2,10 @@ import type { PlatformRequestScope } from '@agent-device/contracts/platform-runt
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DaemonPlatformServices } from '../../core/platform-services.ts';
+import { parseMicrophoneInput } from '../../sessions/microphone-input.ts';
+import { admitRuntimeUse } from '../../core/runtime-admission.ts';
+import { microphoneRuntimeUse } from '@agent-device/contracts/platform-runtime-operations';
+import { successText } from '@agent-device/kernel/success-text';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import type { ReasonTable } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -287,6 +291,34 @@ export async function handleAppEventCommand(
         session.appBundleId,
       );
       if (appBundleId !== undefined) params.sessionStore.update(ref, { appBundleId });
+    },
+  });
+}
+
+export async function handleVoiceCommand(
+  params: SessionRouteHandlerParams,
+): Promise<DaemonResponse> {
+  const command =
+    params.req.command === PUBLIC_COMMANDS.speak
+      ? PUBLIC_COMMANDS.speak
+      : PUBLIC_COMMANDS.injectAudio;
+  return await runBoundSessionRoute({
+    ...params,
+    command,
+    resolveRuntime: async ({ positionals, ...bindings }) => {
+      const input = parseMicrophoneInput(command, positionals);
+      const admission = await admitRuntimeUse({ ...bindings, command, use: microphoneRuntimeUse });
+      if (admission.type === 'response') return { ok: false, response: admission.response };
+      return {
+        ok: true,
+        execute: async (context) => {
+          await admission.runtime.operations.injectMicrophone({
+            ...input,
+            appBundleId: context.appBundleId,
+          });
+          return successText('Finished microphone playback.');
+        },
+      };
     },
   });
 }

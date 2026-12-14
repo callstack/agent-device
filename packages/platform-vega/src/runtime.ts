@@ -262,6 +262,7 @@ function vegaFacts(device: DeviceInfo): RuntimeFacts<PlatformRuntimeOperations> 
       PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
       'VoiceOver is not supported on Vega OS.',
     ),
+    microphone: audioProbeUnavailable,
     audioProbeCapture: audioProbeUnavailable,
     audioProbeQuery: audioProbeUnavailable,
     perf: unsupportedPlatformLeaf,

@@ -538,6 +538,7 @@ function webDriverFacts(
     awaitAlert: alertUnavailable,
     acceptAlert: alertUnavailable,
     dismissAlert: alertUnavailable,
+    microphone: audioProbeUnavailable,
     audioProbeCapture: audioProbeUnavailable,
     audioProbeQuery: audioProbeUnavailable,
     perf: audioProbeUnavailable,

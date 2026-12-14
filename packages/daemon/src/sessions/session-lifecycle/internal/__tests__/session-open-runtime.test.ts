@@ -195,6 +195,13 @@ test.each([
     hint: 'Run open without Metro settings: drop these flags, and any default from the environment, the config file or the connection.',
   },
   {
+    feature: 'voice input',
+    flags: { voice: true, relaunch: true },
+    operations: { injectMicrophone: openRefusal },
+    message: 'open is not supported on this device',
+    hint: openRefusal.hint,
+  },
+  {
     feature: 'launch arguments',
     flags: { launchArgs: ['x'], clearAppState: true },
     operations: {
@@ -211,7 +218,9 @@ test.each([
   async (refusal) => {
     const { flags, operations, message, hint } = refusal;
     const sessionStore = makeSessionStore();
-    const device = makeAndroidEmulator();
+    const voice = 'voice' in flags;
+    const device = voice ? makeAppleSimulator() : makeAndroidEmulator();
+    const platform = voice ? 'ios' : 'android';
     mockResolveTargetDevice.mockResolvedValue(device);
     const inspect: InspectDeviceRuntimeFacts = async (candidate) => {
       const facts = lifecycleRuntimeFacts(candidate);
@@ -237,7 +246,7 @@ test.each([
       });
 
     const response = await open({
-      flags: { platform: 'android', ...flags },
+      flags: { platform, ...flags },
       runtime: { metroPort: 8081 },
     });
 
@@ -255,7 +264,7 @@ test.each([
     expect(mockApplyRuntimeHints).not.toHaveBeenCalled();
     expect(mockDispatch).not.toHaveBeenCalled();
     expect(sessionStore.get('runtime-open-false-fact')).toBeUndefined();
-    expect(await open({ flags: { platform: 'android' } })).toMatchObject({ ok: true });
+    expect(await open({ flags: { platform } })).toMatchObject({ ok: true });
   },
 );
 

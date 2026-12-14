@@ -43,6 +43,7 @@ export const RUNTIME_OPERATION_NAMES = [
   'focusPoint',
   'gestureViewport',
   'home',
+  'injectMicrophone',
   'hoverPoint',
   'hoverRef',
   'keyboardDismiss',

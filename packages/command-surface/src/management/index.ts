@@ -5,6 +5,7 @@ import { deviceManagementCommandFacets } from './device.ts';
 import { doctorCommandFacet } from './doctor.ts';
 import { installManagementCommandFacets } from './install.ts';
 import { prepareCommandFacet } from './prepare.ts';
+import { voiceFacets } from './voice.ts';
 import { pushManagementCommandFacets } from './push.ts';
 import { sessionCommandFacet } from './session.ts';
 import { viewportCommandFacet } from './viewport.ts';
@@ -23,5 +24,6 @@ export const managementCommandFamily = defineCommandFamilyFromFacets({
     viewportCommandFacet,
     ...installManagementCommandFacets,
     ...pushManagementCommandFacets,
+    ...voiceFacets,
   ],
 });

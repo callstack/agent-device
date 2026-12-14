@@ -1021,6 +1021,8 @@ function createStubClient(params: {
       }),
       push: unexpectedCommandCall,
       pull: unexpectedCommandCall,
+      speak: unexpectedCommandCall,
+      injectAudio: unexpectedCommandCall,
       triggerEvent: unexpectedCommandCall,
     },
     materializations: {

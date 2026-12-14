@@ -83,7 +83,11 @@ export const unavailableDeploymentSnapshotAndShutdownOperationFacts = Object.fre
   awaitAlert: unavailable,
   acceptAlert: unavailable,
   dismissAlert: unavailable,
-  ...audioProbeRuntimeOperationFacts({ capture: unavailable, query: unavailable }),
+  ...audioProbeRuntimeOperationFacts({
+    microphone: unavailable,
+    capture: unavailable,
+    query: unavailable,
+  }),
   ...perfRuntimeOperationFacts({
     frames: unavailable,
     memorySample: unavailable,

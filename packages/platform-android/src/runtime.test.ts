@@ -75,6 +75,7 @@ test.each([
   });
   const binding = await bindOrdinary(createAndroidPlatformRuntime(host), runtimeDevice);
   const { facts } = binding;
+  expect(facts.operations.injectMicrophone.available).toBe(false);
   expect(facts.device.providerMode).toBe('local');
   expect(facts.operations.networkDump).toEqual({ available: true });
   expect(facts.operations.listApps).toEqual({ available: true });

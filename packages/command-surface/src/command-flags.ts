@@ -62,6 +62,7 @@ function buildFlags(options: InternalRequestOptions): CommandFlags {
     physical: options.physical,
     surface: options.surface,
     activity: options.activity,
+    ...(options.voice ? { voice: true } : {}),
     launchConsole: options.launchConsole,
     launchArgs: options.launchArgs,
     relaunch: options.relaunch,

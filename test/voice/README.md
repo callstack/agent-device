@@ -21,3 +21,13 @@ both files on completion or cancellation. Reusing an ID will not replay a clip.
 
 Callback completion alone does not prove the app received the intended signal.
 Use the probe to check silence, tone frequency, and duration on a real simulator.
+
+## Live command integration
+
+From the repository root, run `pnpm rebuild:cli` and then
+`bash test/voice/run-simulator.sh <booted-iOS-simulator-UDID>` on a Mac with Xcode,
+Python 3 and a working audio input. The script installs the probe, grants it
+microphone permission and opens a dedicated voice session. It checks initial
+silence, one second of 660 Hz audio, synthesized speech activity and trailing
+silence. It closes the session and uninstalls its own fixture on exit. It does
+not evaluate speech recognition.

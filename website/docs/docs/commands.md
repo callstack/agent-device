@@ -276,7 +276,7 @@ Open apps and links:
 Open an app, deep link or URL, save replays.
 
 ```bash
-agent-device open [appOrUrl] [url] [--activity <component>] [--launch-console <path>] [--launch-args <arg>] [--test-ime] [--no-test-ime] [--save-script [path]] [--force, --overwrite] [--no-record] [--relaunch] [--no-snapshot] [--timeout <ms>] [--wait <ms>] [--surface app|frontmost-app|springboard|desktop|menubar] [--metro-host <host>] [--metro-port <port>] [--bundle-url <url>] [--no-metro-reverse] [--launch-url <url>] [--os <version|range>] [--image-tag <tag>] [--device-mode <slim|full>] [--device-baseline <name>] [--device-needs <feature,...>] [--physical]
+agent-device open [appOrUrl] [url] [--activity <component>] [--voice] [--launch-console <path>] [--launch-args <arg>] [--test-ime] [--no-test-ime] [--save-script [path]] [--force, --overwrite] [--no-record] [--relaunch] [--no-snapshot] [--timeout <ms>] [--wait <ms>] [--surface app|frontmost-app|springboard|desktop|menubar] [--metro-host <host>] [--metro-port <port>] [--bundle-url <url>] [--no-metro-reverse] [--launch-url <url>] [--os <version|range>] [--image-tag <tag>] [--device-mode <slim|full>] [--device-baseline <name>] [--device-needs <feature,...>] [--physical]
 ```
 
 Aliases: `launch`, `relaunch`.
@@ -299,6 +299,7 @@ Aliases: `launch`, `relaunch`.
 | `--test-ime` | open/test/replay: activate the headless Android test IME for deterministic Unicode text entry (default on for emulators; opt-in on real devices; on test/replay it applies to the sessions the flow opens) |
 | `--no-test-ime` | open/test/replay: keep the real Android keyboard even on emulators (opt out of the headless test IME; on test/replay it applies to the sessions the flow opens) |
 | `--activity <component>` | Android launch activity (package/Class, .Class, or Class) or HarmonyOS ability name; not for URL opens |
+| `--voice` | Restart a local iOS Simulator test app with the bundled microphone helper |
 | `--launch-console <path>` | open: capture the initial local or Limrun iOS simulator launch console window to a file |
 | `--launch-args <arg>` | open: repeatable launch argument forwarded verbatim to the platform launch command (iOS app process args; Android adb shell am start args; HarmonyOS aa start args, each a plain word of letters, digits, and _@%+=:,./-). Linux and macOS reject the flag. |
 | `--no-post-gesture-stabilization` | Scroll, swipe, gesture swipe, open: skip the movement check and the stabilization wait that follow a gesture, and on a local iOS simulator the first-screen wait after an app launch; use it only when your own polling verifies the screen |
@@ -564,6 +565,55 @@ Remote daemons and tenants:
 - `--daemon-base-url http(s)://host:port[/base-path]` calls a remote HTTP daemon instead of a local one. Add `--daemon-auth-token <token>` (or `AGENT_DEVICE_DAEMON_AUTH_TOKEN`) for a non-loopback URL.
 - Remote screenshots download to the path you pass. For a remote recording, `record stop ./out/demo.mp4` downloads the video there and any gesture telemetry to `./out/demo.gesture-telemetry.json`. Without a path on `record stop`, the client saves the files in your working directory and warns.
 - To drive a Mac's simulators from another machine, see [Remote proxy](#remote-proxy). For hosted devices in CI, see [BrowserStack](/docs/browserstack), [AWS Device Farm](/docs/aws-device-farm), or [TestMu AI](/docs/testmu). For `connect --remote-config`, see [Remote Metro workflow](#remote-metro-workflow).
+
+## Voice input on iOS Simulator
+
+<!-- generated:command speak -->
+
+Send speech to an iOS Simulator app.
+
+```bash
+agent-device speak <text>
+```
+
+Exact behavior: `agent-device help speak`.
+
+<!-- /generated -->
+
+<!-- generated:command inject-audio -->
+
+Send a WAV file to an iOS Simulator app.
+
+```bash
+agent-device inject-audio <file.wav>
+```
+
+Exact behavior: `agent-device help inject-audio`.
+
+<!-- /generated -->
+
+On a Mac with Xcode, restart your installed test app with `--voice` to use the
+experimental microphone helper. Grant microphone permission, then start listening
+in the app before each clip. Use the same session for all commands.
+
+```bash
+agent-device open com.example.test --platform ios --voice
+agent-device speak "I would like a burger"
+agent-device inject-audio ./fixtures/order.wav
+agent-device close
+```
+
+`speak` uses macOS speech synthesis for up to 500 characters. `inject-audio` reads
+a local mono or stereo WAV up to 512 KiB. Both accept up to 30 seconds of audio.
+A successful command confirms an audio callback finished. Verify the resulting
+transcript or app state separately. Use synthetic data because the session
+history can include speech and audio. MCP and Node use `voice: true` on open,
+`text` for speech and `audioBase64` for WAV data.
+
+The helper supplies silence between clips. Reopen with `--voice` after a daemon
+or app restart. Close and launch normally to restore regular microphone input.
+This mode does not support system apps, physical devices, Siri, dictation,
+URL launches or `--launch-console`.
 
 ## Human Takeover
 

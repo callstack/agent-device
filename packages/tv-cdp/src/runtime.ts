@@ -128,6 +128,7 @@ function tvFacts(platform: TvPlatform, device: DeviceInfo, owner: Owner) {
     awaitAlert: refused,
     acceptAlert: refused,
     dismissAlert: refused,
+    microphone: refused,
     audioProbeCapture: refused,
     audioProbeQuery: refused,
     lifecycle: applicationLifecycleOperationFacts({

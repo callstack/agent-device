@@ -157,6 +157,7 @@ export type CliFlags = CloudProviderProfileFields &
     pauseMs?: number;
     pattern?: SwipePattern;
     activity?: string;
+    voice?: boolean;
     launchConsole?: string;
     launchArgs?: string[];
     sendFile?: string[];
