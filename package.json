@@ -198,6 +198,7 @@
   "files": [
     "bin",
     "dist",
+    "apple/voice",
     "apple/snapshot-bridge",
     "!apple/snapshot-bridge/README.md",
     "apple/fold-helper",
