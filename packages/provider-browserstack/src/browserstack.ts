@@ -323,6 +323,7 @@ async function fetchBrowserStackSessionDetails(
     `${sessionId}.json`,
   );
   const json = await fetchProviderSessionDetails(endpoint, {
+    signal: options.signal,
     clientVersion: options.clientVersion,
     env: options.env,
     auth: options,

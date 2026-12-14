@@ -395,3 +395,17 @@ test('BrowserStack canonicalizes the bs:// scheme and refuses an id outside its 
     await fs.rm(tempDir, { recursive: true, force: true });
   }
 });
+
+test('cancelling network export aborts the build lookup', async () => {
+  const controller = new AbortController();
+  const reason = new Error('cancelled lookup');
+  globalThis.fetch = async (_, init) => {
+    controller.abort(reason);
+    init?.signal?.throwIfAborted();
+    throw new Error('missing cancellation');
+  };
+  await assert.rejects(
+    fetchBrowserStackNetworkLogs('wd-1', { ...NETWORK_LOGS_OPTIONS, signal: controller.signal }),
+    (error) => error === reason,
+  );
+});
