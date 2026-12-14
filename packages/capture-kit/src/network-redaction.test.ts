@@ -597,7 +597,7 @@ const OPEN_ENDED_FIELDS = [
   ['a quoted `key`', 'data: {"app key" : "S3CRET"', 'data: {"app key" : [REDACTED]'],
   ['an SQL name', 'set `password` = S3CRET, `id` = 1', 'set `password` = [REDACTED]'],
   ['an SQL `key`', 'set `app key` = S3CRET', 'set `app key` = [REDACTED]'],
-  ['a bracketed SQL name', 'set (`password`) = S3CRET', 'set (`password`) = [REDACTED]'],
+  ['a quote before an SQL name', 'key" `x` = S3CRET', 'key" `x` = [REDACTED]'],
   ['a hexadecimal name', String.raw`p\x61ssword=S3CRET`, String.raw`p\x61ssword=[REDACTED]`],
   ['a number after a dotted name', 'user.password:8443', 'user.password:[REDACTED]'],
   [
@@ -847,10 +847,10 @@ test('a port after a secret word keeps the rest of a URL, its user info hidden',
 });
 
 const SECRET_NAMES = [
-  'X-Access-Key X-Private-Key passwd pass db_pass pin userPin passcode otpCode userOtp',
-  'userOTP credentials X-Amz-Signature user_code device_code code_verifier codeVerifier pwd',
-  'otp login_otp passphrase session_id session-id sessionId Ocp-Apim-Subscription-Key',
-  'x-functions-key X-Auth-Key',
+  'X-Access-Key X-Private-Key passwd pass db_pass pin userPin passcode otpCode userOtp userOTP',
+  'credentials X-Amz-Signature user_code device_code code_verifier codeVerifier pwd otp login_otp',
+  'passphrase session_id session-id sessionId Ocp-Apim-Subscription-Key x-functions-key',
+  'X-Auth-Key',
 ].flatMap((names) => names.split(' '));
 
 test.each(SECRET_NAMES)('%s names a secret in a header, a JSON body and text', (name) => {

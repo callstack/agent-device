@@ -313,9 +313,11 @@ function endsInSecretName(text: string): boolean {
 
 /** Whether text holds a secret word before a quote, whichever quote that is and whatever it opens or closes. */
 function holdsQuotedSecretName(text: string): boolean {
-  const quote = Math.max(...QUOTES.map((mark) => text.lastIndexOf(mark)));
-  if (quote === -1) return false;
-  return isSecretName(text.slice(0, quote)) || QUOTED_BARE_SECRET_NAME.test(text);
+  const quotes = QUOTES.map((mark) => text.lastIndexOf(mark)).filter((index) => index !== -1);
+  if (quotes.length === 0) return false;
+  return (
+    quotes.some((quote) => isSecretName(text.slice(0, quote))) || QUOTED_BARE_SECRET_NAME.test(text)
+  );
 }
 
 /**
