@@ -1,3 +1,6 @@
+import type { HostCommandRequest, HostCommandResult } from './platform-runtime-host.ts';
+import type { DiagnosticEventInput } from './host-diagnostics.ts';
+import type { SnapshotClickabilityEvidence } from './snapshot-private-evidence.ts';
 import type { DaemonError } from '@agent-device/kernel/errors';
 import type { DaemonResponse, SessionRuntimeHints } from '@agent-device/kernel/contracts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -22,16 +25,6 @@ import type {
 } from './snapshot-diagnostics.ts';
 
 /**
- * The replay backend plugin contract (#3377): what a non-native replay engine implements
- * (`ReplayBackendPlugin`) and the host services the daemon lends it (`ReplayBackendHost`).
- *
- * The replay port owns the registry and builds the host; an engine package owns its plugin and
- * reaches process state, session policy, and daemon dispatch only through `host` and the command
- * it is handed. Everything here is type-only, so an engine can depend on this module without
- * evaluating any host code.
- */
-
-/**
  * The slice of the daemon's live session record replay reads. The daemon passes its full
  * `SessionState`; replay never names the record itself, so the port depends on these fields and
  * nothing else the daemon keeps on a session.
@@ -41,7 +34,7 @@ export type ReplaySessionState = Readonly<{
   device: DeviceInfo;
   appBundleId?: string;
   actions: SessionAction[];
-  trace?: Readonly<{ outPath: string }>;
+  trace?: Readonly<{ outPath?: string }>;
   /** Read for presence only: an active recording means replay video must not start another. */
   screenRecording?: object;
   snapshotDiagnostics?: Pick<SnapshotDiagnosticsState, 'samples'>;
@@ -144,9 +137,22 @@ export type ReplaySourceInspection = Readonly<{
   title: string | undefined;
   /** A static app target the entry resolves to, for advisory device binding. */
   appTarget: string | undefined;
+  /**
+   * False when no step a run of the source can take reaches a device; request binding then locks
+   * none. Without a request, steps that depend on its platform or bundled includes count.
+   */
+  needsDevice: boolean;
 }>;
 
-/** Reads one flow file, or reports that it is unavailable (#1802 readers). */
+/** What request binding knows of a replay before it runs, for a request-aware inspection. */
+export type ReplaySourceInspectionRequest = Readonly<{
+  /** The platform the request selects, when it names one. */
+  platform: CommandFlags['platform'];
+  /** Reads a flow file the request carries, by resolved path. */
+  readSource: ReplayOptionalSourceReader;
+}>;
+
+/** Read a flow file or report that it is unavailable. */
 export type ReplayOptionalSourceReader = (resolvedPath: string) => string | undefined;
 
 export type ReplayBackendExportWarning = Readonly<{
@@ -167,7 +173,7 @@ export type ReplayBackendExportResult = Readonly<{
  */
 export type ReplayBackend<TId extends string = string> = Readonly<{
   id: TId;
-  /** Expands the entry flow's include closure into a path-to-text map (best effort, #1802). */
+  /** Collect the entry flow and its included files as a path-to-text map, best effort. */
   collectSourceFiles(params: {
     entryPath: string;
     entrySource: string;
@@ -175,7 +181,11 @@ export type ReplayBackend<TId extends string = string> = Readonly<{
     readSource: ReplayOptionalSourceReader;
   }): Record<string, string>;
   /** Reads title/app-target metadata from one source, without running it. Throws on an invalid flow. */
-  inspectSource(source: string, sourcePath: string): ReplaySourceInspection;
+  inspectSource(
+    source: string,
+    sourcePath: string,
+    request?: ReplaySourceInspectionRequest,
+  ): ReplaySourceInspection;
   /** Runs one replay through the backend's engine, owning no session or wire state. */
   runReplay(command: ReplayBackendCommand): Promise<DaemonResponse>;
   /** Converts a native `.ad` action list into the backend's own script format. */
@@ -231,6 +241,18 @@ export type ReplayBackendDeviceBinding = Readonly<{
  * session policy is a member; stateless workspace packages stay direct imports of the plugin.
  */
 export type ReplayBackendHost = Readonly<{
+  emitDiagnostic(event: DiagnosticEventInput): void;
+  /** Reads capture-local facts from the host's private evidence owner, without wire fields. */
+  readSnapshotClickabilityEvidence(owner: object): SnapshotClickabilityEvidence | undefined;
+  /** Refuses capture-derived input when the host has no established screen origin. */
+  assertSnapshotScreenOrigin(owner: object, label: string): Promise<void>;
+  /** Executes a backend child with the host's subprocess lifecycle and diagnostic scope. */
+  runCommand(
+    request: Omit<HostCommandRequest, 'env' | 'cwd'> &
+      Readonly<{ host: HostEnvironment; stdin?: string; detached?: boolean }>,
+    signal?: AbortSignal,
+  ): Promise<HostCommandResult>;
+  registerSensitiveValue(value: string): void;
   /** Appends one record to the run's trace file, if any; failures are diagnostics, never thrown. */
   appendTraceEvent(tracePath: string | undefined, event: Record<string, unknown>): void;
   /** The `AD_*` variables every replay run is seeded with. */
@@ -245,10 +267,8 @@ export type ReplayBackendHost = Readonly<{
   readScriptSourceFile(bundle: ReplayScriptSourceBundle, resolvedPath: string): string;
   scriptSourceRequiredMessage: string;
   /**
-   * Selects the device a run binds when no session or explicit platform already names one. It
-   * applies the Maestro device-binding rule (the flow's app target steers selection on iOS only),
-   * the same rule `packages/daemon/src/server/replay-device-selection.ts` applies when it
-   * pre-binds a device for the request.
+   * Select a device when neither a session nor an explicit platform specifies one. Only on iOS
+   * does the Maestro app target guide selection.
    */
   resolveTargetDevice(
     flags: CommandFlags,
@@ -266,9 +286,17 @@ export type ReplayBackendHost = Readonly<{
  */
 export type ReplayBackendDeclaration<TId extends string = string> = Readonly<{
   id: TId;
+  package: string;
+  installationHint: string;
   help: Readonly<{ summary: string; body: string }>;
 }>;
 
 export type ReplayBackendPlugin<TId extends string = string> = Readonly<{
-  create(host: ReplayBackendHost): ReplayBackend<TId>;
+  create(host: ReplayBackendHost): ReplayBackend<TId> | Promise<ReplayBackend<TId>>;
 }>;
+
+export type ReplayBackendResolver = (
+  id: string,
+  host: ReplayBackendHost,
+  packageName?: string,
+) => Promise<ReplayBackend>;

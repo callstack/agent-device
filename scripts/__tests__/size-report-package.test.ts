@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { test } from 'vitest';
+import { gunzipSync } from 'node:zlib';
+import { test, vi } from 'vitest';
 import { mkdtempForTest } from '@agent-device/test-kit';
 import { formatMarkdown } from '../size-report.mjs';
 import { planPluginSizes } from '../size-report-plugin-plan.mjs';
@@ -11,6 +12,9 @@ import {
   assertBundledLicenseNotices,
   assertPublishPackageContents,
   type NpmPackEntry,
+  packageManagerCommand,
+  packNpmArchive,
+  packRelease,
   parseNpmPackOutput,
 } from '../size-report-package.mjs';
 
@@ -20,26 +24,11 @@ const fixturePack: { files: NpmPackEntry[] } = JSON.parse(
 
 const execFileAsync = promisify(execFile);
 
-// The fixture pack ships the macOS helper (manifest, sources, and per-target PackStub.swift),
-// so every assertion here names the manifest source the guard would read from the packed tree;
-// without it the guard falls back to this checkout's manifest via repoRoot.
-const helperManifestSource = [
-  '.target(',
-  '  name: "AgentDeviceMacOSInput",',
-  '.executableTarget(',
-  '  name: "AgentDeviceMacOSHelper",',
-  '.testTarget(',
-  '  name: "AgentDeviceMacOSHelperTests",',
-  '.testTarget(',
-  '  name: "AgentDeviceMacOSInputTests",',
-].join('\n');
-
 test('publish package requires bundled dependency license notices', () => {
   assert.throws(
     () =>
       assertPublishPackageContents(
         fixturePack.files.filter((entry) => entry.path !== 'dist/src/THIRD_PARTY_NOTICES.txt'),
-        { macosHelperManifestSource: helperManifestSource },
       ),
     /THIRD_PARTY_NOTICES\.txt/,
   );
@@ -49,7 +38,6 @@ test('publish package requires bundled dependency license notices', () => {
         fixturePack.files.map((entry) =>
           entry.path === 'dist/src/THIRD_PARTY_NOTICES.txt' ? { ...entry, size: 0 } : entry,
         ),
-        { macosHelperManifestSource: helperManifestSource },
       ),
     /non-empty.*THIRD_PARTY_NOTICES\.txt/,
   );
@@ -484,7 +472,6 @@ test('publish package gate rejects placeholder notices from the tree it packed',
     () =>
       assertPublishPackageContents(fixturePack.files, {
         noticesRoot: root,
-        macosHelperManifestSource: helperManifestSource,
       }),
     /no bundled dependency notices/,
   );
@@ -492,22 +479,16 @@ test('publish package gate rejects placeholder notices from the tree it packed',
   assert.doesNotThrow(() =>
     assertPublishPackageContents(fixturePack.files, {
       noticesRoot: root,
-      macosHelperManifestSource: helperManifestSource,
     }),
   );
 });
 
 test('publish package requires both Android helpers and excludes benchmark scripts', () => {
-  assert.doesNotThrow(() =>
-    assertPublishPackageContents(fixturePack.files, {
-      macosHelperManifestSource: helperManifestSource,
-    }),
-  );
+  assert.doesNotThrow(() => assertPublishPackageContents(fixturePack.files, {}));
   assert.throws(
     () =>
       assertPublishPackageContents(
         fixturePack.files.filter((entry) => !entry.path.startsWith('android/ime-helper/')),
-        { macosHelperManifestSource: helperManifestSource },
       ),
     /android\/ime-helper/,
   );
@@ -524,79 +505,25 @@ test('publish package requires both Android helpers and excludes benchmark scrip
   assert.doesNotThrow(() =>
     assertPublishPackageContents(
       fixturePack.files.filter((entry) => !entry.path.startsWith('apple/snapshot-bridge/')),
-      { macosHelperManifestSource: helperManifestSource },
     ),
   );
   assert.throws(
     () =>
-      assertPublishPackageContents(
-        [...fixturePack.files, { path: 'scripts/ios-snapshot-benchmark/run.ts', size: 1 }],
-        { macosHelperManifestSource: helperManifestSource },
-      ),
+      assertPublishPackageContents([
+        ...fixturePack.files,
+        { path: 'scripts/ios-snapshot-benchmark/run.ts', size: 1 },
+      ]),
     /benchmark or build scripts/,
   );
-  // Each declared test target needs its PackStub.swift or the install-time `swift build` of the
-  // packed tree dies; a missing one must name the missing path.
+  // The macOS helper ships in the @agent-device/macos plugin; a helper path in the core pack names
+  // the package that owns it.
   assert.throws(
     () =>
-      assertPublishPackageContents(
-        fixturePack.files.filter(
-          (entry) =>
-            entry.path !== 'apple/macos-helper/Tests/AgentDeviceMacOSInputTests/PackStub.swift',
-        ),
-        { macosHelperManifestSource: helperManifestSource },
-      ),
-    /pack stubs: apple\/macos-helper\/Tests\/AgentDeviceMacOSInputTests\/PackStub\.swift/,
-  );
-  assert.throws(
-    () =>
-      assertPublishPackageContents(
-        [
-          ...fixturePack.files,
-          {
-            path: 'apple/macos-helper/Tests/AgentDeviceMacOSInputTests/ScheduleTests.swift',
-            size: 1,
-          },
-        ],
-        { macosHelperManifestSource: helperManifestSource },
-      ),
-    /macOS helper test sources/,
-  );
-  // A stub path under Tests/ that the declared list does not name is a test source, not an
-  // exemption: the old suffix rule let any PackStub.swift through.
-  assert.throws(
-    () =>
-      assertPublishPackageContents(
-        [
-          ...fixturePack.files,
-          {
-            path: 'apple/macos-helper/Tests/AgentDeviceSneakyTests/PackStub.swift',
-            size: 1,
-          },
-        ],
-        { macosHelperManifestSource: helperManifestSource },
-      ),
-    /macOS helper test sources: apple\/macos-helper\/Tests\/AgentDeviceSneakyTests\/PackStub\.swift/,
-  );
-  // The other direction: a declared stub whose target left the manifest is a dead stub riding in
-  // the pack on a stale package.json entry, exempt from the path guard, and must be named.
-  assert.throws(
-    () =>
-      assertPublishPackageContents(fixturePack.files, {
-        // The manifest now declares only the Input test target; the pack still ships both stubs.
-        macosHelperManifestSource: ['.testTarget(', '  name: "AgentDeviceMacOSInputTests",'].join(
-          '\n',
-        ),
-      }),
-    /no test target declares: apple\/macos-helper\/Tests\/AgentDeviceMacOSHelperTests\/PackStub\.swift/,
-  );
-  // Sources without the manifest are not a buildable Swift package; the pack must say so.
-  assert.throws(
-    () =>
-      assertPublishPackageContents(
-        fixturePack.files.filter((entry) => entry.path !== 'apple/macos-helper/Package.swift'),
-      ),
-    /sources without its Package\.swift/,
+      assertPublishPackageContents([
+        ...fixturePack.files,
+        { path: 'apple/macos-helper/Package.swift', size: 1 },
+      ]),
+    /includes the macOS helper, which @agent-device\/macos ships: apple\/macos-helper\/Package\.swift/,
   );
 });
 
@@ -916,8 +843,74 @@ test.each([0, Number.MAX_SAFE_INTEGER])('npm pack retains valid aggregate sizes 
   assert.equal(parsed.unpackedSize, size);
 });
 
-test('npm pack parser shares validated file entries across both output shapes', () => {
-  const pack = { filename: 'fixture.tgz', ...fixturePack };
-  assert.deepEqual(parseNpmPackOutput(JSON.stringify([pack])).files, fixturePack.files);
-  assert.deepEqual(parseNpmPackOutput(JSON.stringify(pack)).files, fixturePack.files);
+test('Windows package checks run npm and pnpm scripts with Node, even on paths with spaces', () => {
+  const node = String.raw`C:\Program Files\nodejs\node.exe`;
+  const pnpm = String.raw`C:\User Name\pnpm\bin\pnpm.cjs`;
+  const runtime = { platform: 'win32' as const, execPath: node, env: { npm_execpath: pnpm } };
+  assert.deepEqual(packageManagerCommand('npm', runtime), [
+    node,
+    String.raw`C:\Program Files\nodejs\node_modules\npm\bin\npm-cli.js`,
+  ]);
+  assert.deepEqual(packageManagerCommand('pnpm', runtime), [node, pnpm]);
+  const native = String.raw`C:\User Name\pnpm.exe`;
+  runtime.env.npm_execpath = native;
+  assert.deepEqual(packageManagerCommand('pnpm', runtime), [native]);
+});
+
+test('package checks retain PATH lookup on POSIX and do not mistake npm for pnpm', () => {
+  const env = { npm_execpath: String.raw`C:\nodejs\npm-cli.js` };
+  const runtime = { platform: 'linux' as const, execPath: '/usr/bin/node', env };
+  assert.deepEqual(packageManagerCommand('npm', runtime), ['npm']);
+  assert.deepEqual(packageManagerCommand('pnpm', runtime), ['pnpm']);
+  assert.deepEqual(packageManagerCommand('pnpm', { ...runtime, platform: 'win32' }), ['pnpm']);
+});
+
+test('npm pack accepts one package as a record, a list or a map keyed by package name', () => {
+  const pack = { name: '@example/fixture', filename: 'example-fixture.tgz', ...fixturePack };
+  for (const payload of [pack, [pack], { [pack.name]: pack }]) {
+    const result = parseNpmPackOutput(JSON.stringify(payload));
+    assert.equal(result.filename, pack.filename);
+    assert.deepEqual(result.files, fixturePack.files);
+  }
+});
+
+test('npm pack rejects ambiguous archives', () => {
+  const one = { filename: 'one.tgz', ...fixturePack };
+  const two = { filename: 'two.tgz', ...fixturePack };
+  for (const payload of [[one, two], { one, two }]) {
+    assert.throws(() => parseNpmPackOutput(JSON.stringify(payload)), /exactly one package/);
+  }
+});
+
+test('release compression preserves the complete npm tar and reports final bytes', async () => {
+  const temp = await mkdtempForTest('pack-release-');
+  const root = join(temp, 'source');
+  await mkdir(root);
+  await symlink(
+    join(import.meta.dirname, '../../node_modules'),
+    join(root, 'node_modules'),
+    'junction',
+  );
+  await writeFile(
+    join(root, 'package.json'),
+    JSON.stringify({ name: 'compression-test', version: '1.0.0', files: ['sample.txt'] }),
+  );
+  await writeFile(
+    join(root, 'sample.txt'),
+    'a short repeated phrase with runs of letters '.repeat(2000),
+  );
+  const cache = join(temp, 'npm-cache');
+  vi.stubEnv('npm_config_cache', join(root, 'sample.txt'));
+  const control = packNpmArchive(root, temp, cache);
+  const original = await readFile(control.tarballPath);
+  const packed = await packRelease(root, join(temp, 'release'), cache);
+  const published = await readFile(packed.tarballPath);
+  assert.deepEqual(gunzipSync(published), gunzipSync(original));
+  assert.equal(packed.filename, control.filename);
+  assert.equal(packed.unpackedSize, control.unpackedSize);
+  assert.deepEqual(packed.files, control.files);
+  assert.equal(packed.size, published.length);
+  assert.ok(published.length < original.length);
+  assert.deepEqual(await readdir(join(temp, 'release')), [packed.filename]);
+  assert.deepEqual((await readdir(root)).sort(), ['node_modules', 'package.json', 'sample.txt']);
 });

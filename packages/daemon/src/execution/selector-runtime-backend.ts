@@ -153,6 +153,7 @@ export async function createBoundSelectorRuntime(
     command: options.command,
     device: resolved.device,
     session: resolved.session,
+    sessionAddress: resolved.ref?.address,
     inspectFacts: params.inspectFacts,
     platformServices: params.platformServices,
     bindDevice: params.bindDevice,

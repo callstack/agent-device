@@ -5,7 +5,7 @@ import { getFlagDefinitions } from '@agent-device/command-registry/flag-registry
 import {
   MAESTRO_COMPAT_LIMITATIONS,
   MAESTRO_COMPAT_SUPPORTED_CAPABILITIES,
-} from '@agent-device/maestro';
+} from '@agent-device/replay-port/replay-backend-declarations';
 
 const MAESTRO_COMPATIBILITY_ADR_URL =
   'https://github.com/callstack/agent-device/blob/main/docs/adr/0015-direct-maestro-engine.md';
@@ -20,6 +20,9 @@ test('Maestro flag routes to the versioned compatibility help topic', () => {
 test('Maestro help covers the supported subset and operational boundaries', async () => {
   const help = await usageForCommand('maestro');
   expect(help).not.toBeNull();
+  expect(help).toContain('agent-device plugins add @agent-device/maestro');
+  expect(help).toContain('agent-device plugins add @agent-device/replay');
+  expect(help).toContain('on the daemon host for native .ad replay and all test suites');
   for (const statement of [
     ...MAESTRO_COMPAT_SUPPORTED_CAPABILITIES,
     ...MAESTRO_COMPAT_LIMITATIONS,

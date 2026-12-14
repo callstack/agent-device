@@ -1,3 +1,4 @@
+import type { AndroidEmulatorLaunchIdentity } from '@agent-device/contracts/device-readiness-runtime';
 import {
   resolveSessionDir,
   resolveSessionAppLogPath,
@@ -7,11 +8,35 @@ import { DAEMON_LIFECYCLE_REASONS } from '@agent-device/daemon-contracts/daemon-
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import path from 'node:path';
 import fs from 'node:fs';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { devicesOverlap } from '@agent-device/kernel/device';
+import { randomUUID } from 'node:crypto';
+import {
+  AppError,
+  createRequestCanceledError,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
+import { isRequestCanceled, throwIfRequestCanceled } from '@agent-device/host-kit/request';
+import type { DaemonRequest } from './daemon-request.ts';
+import {
+  LEASE_ADMISSION_REASONS,
+  assertRequestHoldsSessionLease,
+  assertRequestPresentsLease,
+  sessionLeaseOf,
+} from './lease-context.ts';
+import {
+  devicesOverlap,
+  deviceIdentity,
+  sameDeviceIdentity,
+  type DeviceInfo,
+} from '@agent-device/kernel/device';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import type { SessionRef, SessionRuntimeHints, SessionState } from './session-state.ts';
+import type {
+  CloseBootOwnership,
+  SessionRef,
+  SessionRuntimeHints,
+  SessionState,
+} from './session-state.ts';
 import { recordActionEntry, type RecordActionEntry } from './session-action-recorder.ts';
+import { expireRefFrame } from './ref-frame.ts';
 import { isSafeSessionSegment, safeSessionName } from '@agent-device/host-kit/session-paths';
 import {
   readRepairTombstoneFile,
@@ -28,6 +53,7 @@ import { NO_SCRIPT_PUBLICATION, isRepairCommittable } from './session-script-pub
 import {
   effectiveWriteForce,
   remoteScriptDelivery,
+  remoteScriptVersionDelivery,
 } from './session-script-publication-capability.ts';
 import {
   isUncommittedRepairSession,
@@ -42,9 +68,13 @@ import { successText } from '@agent-device/kernel/success-text';
 import {
   appendActionEvent,
   appendSessionEvent,
+  buildRequestFinishedEvent,
+  buildRequestStartedEvent,
   flushSessionEventLogWrites,
   readSessionEventLog,
+  removeSessionEventLog,
   resolveSessionEventLogPath,
+  type BoundJournal,
   type SessionEventLogInput,
   type SessionEventLogPage,
 } from '@agent-device/session-journal/session-event-log';
@@ -57,8 +87,10 @@ const SESSION_STORE_REASONS = {
 } as const satisfies ReasonTable<'sessions'>;
 
 const REPAIR_TOMBSTONE_TTL_MS = 60 * 60_000;
-type SessionEntry = { current: SessionState };
-type SessionPatch = Partial<SessionState> | ((current: SessionState) => Partial<SessionState>);
+type SessionEntry = SessionRef['lifetime'] & { current: SessionState };
+type EventPageOptions = Parameters<typeof readSessionEventLog>[1];
+type SessionUpdate = Partial<Omit<SessionState, 'lease'>>;
+type SessionPatch = SessionUpdate | ((current: SessionState) => SessionUpdate);
 export type RetainedExecutionHost = Readonly<{
   address: string;
   device: SessionState['device'];
@@ -70,11 +102,30 @@ export type StoredRuntimeHints = Readonly<{ hints: SessionRuntimeHints; appId?: 
 
 export class SessionStore {
   private readonly sessions = new Map<string, SessionEntry>();
+  private readonly journalRemovals = new Map<SessionRef['lifetime'], Promise<void>>();
   private readonly retainedExecutionHosts = new Map<string, RetainedExecutionHost>();
   private acceptingSessions = true;
+  private readonly committedSuiteRecordings = new Set<string>();
   private readonly runtimeHints = new Map<string, StoredRuntimeHints>();
   private readonly sessionsDir: string;
   private readonly scriptWriter: SessionScriptWriter;
+
+  /**
+   * Records a suite recording whose completion a live stop or a session teardown committed. A
+   * replay or a recovery never records one, so only the committing caller lets the suite archive
+   * publish the recording.
+   */
+  noteSuiteRecordingCommitted(token: string): void {
+    this.committedSuiteRecordings.add(token);
+  }
+
+  hasSuiteRecordingCommit(token: string): boolean {
+    return this.committedSuiteRecordings.has(token);
+  }
+
+  consumeSuiteRecordingCommit(token: string): void {
+    this.committedSuiteRecordings.delete(token);
+  }
 
   /**
    * The runtime host this store's sessions live on. Script targets are recorded relative to its
@@ -120,9 +171,9 @@ export class SessionStore {
     }
   }
 
-  publish(address: string, session: SessionState): SessionRef {
+  publish(address: string, session: SessionState, journalId = randomUUID()): SessionRef {
     this.assertPublishable(address);
-    const entry = { current: session };
+    const entry = { current: session, journalId };
     this.sessions.set(address, entry);
     for (const retained of this.retainedExecutionHosts.values()) {
       if (devicesOverlap(retained.device.id, session.device.id)) {
@@ -160,7 +211,7 @@ export class SessionStore {
     const current = this.requireCurrent(ref);
     const entry = this.sessions.get(ref.address)!;
     const changes = typeof patch === 'function' ? patch(current) : patch;
-    const next = { ...current, ...changes };
+    const next = { ...current, ...changes, lease: current.lease };
     entry.current = next;
     return next;
   }
@@ -176,7 +227,13 @@ export class SessionStore {
       });
     }
     this.runtimeHints.delete(ref.address);
-    return this.sessions.delete(ref.address);
+    if (isSafeSessionSegment(ref.address)) {
+      removeEmptySessionDirectory(this.resolveSessionDir(ref.address));
+      removeEmptySessionDirectory(this.sessionsDir);
+    }
+    this.sessions.delete(ref.address);
+    this.removeRetiredJournal(ref);
+    return true;
   }
 
   listRetainedExecutionHosts(leaseId: string): RetainedExecutionHost[] {
@@ -232,6 +289,10 @@ export class SessionStore {
     return Array.from(this.sessions, ([address, entry]) => this.captureRef(address, entry));
   }
 
+  leasedSessionRefs(leaseId: string): SessionRef[] {
+    return this.listRefs().filter((ref) => ref.session.lease?.leaseId === leaseId);
+  }
+
   getRuntimeHints(name: string): StoredRuntimeHints | undefined {
     return this.runtimeHints.get(name);
   }
@@ -249,25 +310,46 @@ export class SessionStore {
   recordAction(ref: SessionRef, entry: RecordActionEntry): void {
     const action = recordActionEntry(this.requireCurrent(ref), entry, this.host.cwd);
     if (action) {
-      appendActionEvent(this.resolveEventLogPath(ref.address), ref.address, action, this.host.env);
+      appendActionEvent(this.resolveEventLogPath(ref), ref.address, action, this.host.env);
     }
   }
 
-  recordEvent(sessionName: string, event: SessionEventLogInput): void {
-    appendSessionEvent(this.resolveEventLogPath(sessionName), sessionName, event, this.host.env);
+  recordEvent(ref: SessionRef, event: SessionEventLogInput): void {
+    if (!this.resolveCurrent(ref)) return;
+    appendSessionEvent(this.resolveEventLogPath(ref), ref.address, event, this.host.env);
   }
 
-  readEvents(
-    sessionName: string,
-    options: { cursor?: string; limit?: number | string } = {},
-  ): SessionEventLogPage {
-    return readSessionEventLog(this.resolveEventLogPath(sessionName), options);
+  readEvents(ref: SessionRef, options?: EventPageOptions): SessionEventLogPage {
+    return readSessionEventLog(this.resolveEventLogPath(ref), options);
   }
 
-  async flushEvents(sessionName?: string): Promise<void> {
-    await flushSessionEventLogWrites(
-      sessionName ? this.resolveEventLogPath(sessionName) : undefined,
-    );
+  async flushEvents(ref?: SessionRef): Promise<void> {
+    const removals = ref ? [this.journalRemovals.get(ref.lifetime)] : this.journalRemovals.values();
+    await Promise.all([
+      flushSessionEventLogWrites(ref ? this.resolveEventLogPath(ref) : undefined),
+      ...removals,
+    ]);
+  }
+
+  async flushJournalRemovals(): Promise<void> {
+    await Promise.all(this.journalRemovals.values());
+  }
+
+  private removeRetiredJournal(ref: SessionRef): void {
+    const eventLogPath = this.resolveEventLogPath(ref);
+    const removal = removeSessionEventLog(eventLogPath)
+      .then(() => {
+        if (this.sessions.size === 0) removeEmptySessionDirectory(this.journalRoot());
+      })
+      .catch((error: NodeJS.ErrnoException) => {
+        emitDiagnostic({
+          level: 'warn',
+          phase: 'session_event_log_cleanup_failed',
+          data: { path: eventLogPath, code: error.code },
+        });
+      })
+      .finally(() => this.journalRemovals.delete(ref.lifetime));
+    this.journalRemovals.set(ref.lifetime, removal);
   }
 
   writeSessionLog(ref: SessionRef, options?: SessionScriptWriteOptions): SessionScriptWriteResult {
@@ -429,6 +511,43 @@ export class SessionStore {
   }
 
   /**
+   * Keep boot ownership and its launch identity together for the same device identity. A `none`
+   * write — a re-open that proved nothing — keeps the recorded disproval: it establishes no ownership
+   * of its own, and a session that disproved a boot is still the same promise to report keeping that
+   * device running, whether this re-open then succeeds or fails partway.
+   */
+  updateOpenDevice(
+    ref: SessionRef,
+    device: DeviceInfo,
+    bootOwnership: CloseBootOwnership,
+    androidLaunchIdentity?: AndroidEmulatorLaunchIdentity,
+  ): void {
+    const current = this.requireCurrent(ref);
+    const retainsBoot = sameDeviceIdentity(deviceIdentity(current.device), deviceIdentity(device));
+    const provesBoot = bootOwnership === 'proved' || bootOwnership === 'inferred';
+    const ownsBoot = provesBoot || (retainsBoot && current.bootedByOpen === true);
+    this.update(ref, {
+      device,
+      androidLaunchIdentity: provesBoot
+        ? androidLaunchIdentity
+        : retainsBoot
+          ? current.androidLaunchIdentity
+          : undefined,
+      bootedByOpen: ownsBoot ? true : undefined,
+      // #4791: the reason rides the ownership it refused. A write that owns a stop — including a
+      // re-open that disproves its OWN boot while an earlier open of this same device proved one and
+      // #4162 keeps it — reports nothing, because close stops on the preserved proof.
+      bootOwnerUnverified: ownsBoot
+        ? undefined
+        : bootOwnership === 'disproved'
+          ? true
+          : retainsBoot
+            ? current.bootOwnerUnverified
+            : undefined,
+    });
+  }
+
+  /**
    * Marks a session kept after unconfirmed close effects or a relaunch that failed or was canceled
    * after dispatch, so daemon idle reap no longer waits on it. A successful reopen clears the mark;
    * otherwise it lasts until `retire` removes the session.
@@ -545,7 +664,253 @@ export class SessionStore {
     return resolveSessionAppLogPidPath(this.sessionsDir, sessionName);
   }
 
-  resolveEventLogPath(sessionName: string): string {
-    return resolveSessionEventLogPath(this.resolveSessionDir(sessionName));
+  resolveEventLogPath(ref: SessionRef): string {
+    return resolveSessionEventLogPath(path.join(this.journalRoot(), ref.lifetime.journalId));
   }
+
+  private journalRoot(): string {
+    return path.join(this.resolveDaemonStateDir(), 'session-journals');
+  }
+}
+
+function removeEmptySessionDirectory(directory: string): void {
+  try {
+    fs.rmdirSync(directory);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTEMPTY' || code === 'EEXIST') return;
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'session_empty_directory_cleanup_failed',
+      data: { directory, code },
+    });
+  }
+}
+
+const sessionAuthority: unique symbol = Symbol();
+const openAuthority: unique symbol = Symbol();
+const mutationAuthority: unique symbol = Symbol();
+
+export type AuthorizedSession = Readonly<{
+  [sessionAuthority]: true;
+  current(): SessionRef | undefined;
+  journal: BoundJournal;
+  writeScriptVersion(): ReturnType<SessionStore['writeRemoteScriptVersion']>;
+}>;
+
+export type AuthorizedOpenSlot = Readonly<{
+  [openAuthority]: true;
+  lifetimeId: string;
+  assertPublishable(): void;
+  canPersist(): boolean;
+  publish(draft: Omit<SessionState, 'lease'>): AuthorizedSession;
+}>;
+
+export type WithSessionExecutionLock = <T>(
+  address: string,
+  task: (holdDevice: (deviceId: string) => Promise<void>) => Promise<T>,
+  signal?: AbortSignal,
+) => Promise<T>;
+
+/**
+ * What a command may learn about the session it acts on: the neutral facts its guards, runtime
+ * inputs and refusal wording need. The mutable session record stays behind this projection, so a
+ * converted caller can neither read nor write a session field it did not declare.
+ */
+export type SessionTargetContext = Readonly<{
+  /** Public session name, for refusal wording only. */
+  name: string;
+  device: DeviceInfo;
+  appBundleId?: string;
+  traceLogPath?: string;
+}>;
+
+/**
+ * The session effects of one admitted lifetime, handed to a mutating command by the dispatcher: the
+ * target context it reads before it acts, the ADR 0014 ref-frame expiry at its device side-effect
+ * seam, and its recorded action. They are constructed behind a private brand, so a route the
+ * dispatcher did not admit holds none of them, and every operation re-checks its own lifetime when
+ * used. An operation of an ended lifetime resolves only that lifetime and never the address again, so
+ * a stale capability can neither observe nor change a replacement session.
+ */
+export type AuthorizedMutation = Readonly<{
+  [mutationAuthority]: true;
+  /** The admitted facts, refusing with the ended lifetime's own typed reason. */
+  requireTargetContext(): SessionTargetContext;
+  /** Expires the admitted lifetime's ref frame, refusing with that lifetime's own typed reason. */
+  expireRefFrame(): void;
+  /** Records the action against the admitted lifetime; a no-op once that lifetime has ended. */
+  recordAction(entry: RecordActionEntry): void;
+}>;
+
+export class SessionCoordinator {
+  readonly #store: SessionStore;
+
+  constructor(store: SessionStore) {
+    this.#store = store;
+  }
+
+  pin(req: DaemonRequest, address: string): SessionRef | undefined {
+    const ref = this.#store.lookup(address);
+    assertRequestHoldsSessionLease(req, ref?.session);
+    return ref;
+  }
+
+  authorize(req: DaemonRequest, ref: SessionRef, active: () => boolean): AuthorizedSession {
+    const session = this.#store.requireCurrent(ref);
+    assertRequestHoldsSessionLease(req, session);
+    return this.bind(ref, () => active() && !isRequestCanceled(req.meta?.requestId));
+  }
+
+  /**
+   * Hands the admitted request the session effects a mutating command owns: the target context it
+   * reads, the ref-frame expiry at its side-effect seam, and its recorded action. The brand is
+   * constructed here only, so nothing outside the dispatcher can forge one, and every operation
+   * checks the admitted lifetime again when used. An ended lifetime refuses with its own typed
+   * reason and never resolves the address again, so a stale capability cannot reach a successor.
+   */
+  mutate(req: DaemonRequest, ref: SessionRef, active: () => boolean): AuthorizedMutation {
+    const session = this.#store.requireCurrent(ref);
+    assertRequestHoldsSessionLease(req, session);
+    const admitted = () => active() && !isRequestCanceled(req.meta?.requestId);
+    return {
+      [mutationAuthority]: true,
+      requireTargetContext: () => {
+        // Revocation is checked before the read, and the store owns the refusal: an ended lifetime
+        // reports its own typed reason, exactly as the direct read this operation replaced did.
+        if (!admitted()) throw createRequestCanceledError();
+        const current = this.#store.requireCurrent(ref);
+        return Object.freeze({
+          name: current.name,
+          device: current.device,
+          ...(current.appBundleId === undefined ? {} : { appBundleId: current.appBundleId }),
+          ...(current.trace?.outPath === undefined ? {} : { traceLogPath: current.trace.outPath }),
+        });
+      },
+      expireRefFrame: () => {
+        if (!admitted()) throw createRequestCanceledError();
+        expireRefFrame(this.#store.requireCurrent(ref));
+      },
+      recordAction: (entry) => {
+        if (!this.#store.resolveCurrent(ref)) return;
+        this.#store.recordAction(ref, entry);
+      },
+    };
+  }
+
+  observeDevice(
+    req: DaemonRequest,
+    device: DeviceInfo,
+    active: () => boolean,
+    admit: (session: SessionState | undefined) => void,
+  ): NonNullable<NonNullable<DaemonRequest['internal']>['snapshotObservation']> {
+    const ref = this.#store.findByDevice(device.id);
+    const authority = ref ? this.authorize(req, ref, active) : undefined;
+    admit(ref?.session);
+    const assertCurrent = () => {
+      throwIfRequestCanceled(req.meta?.requestId);
+      if (active() && (authority === undefined || authority.current() !== undefined)) return;
+      throw createRequestCanceledError();
+    };
+    assertCurrent();
+    const ownership = ref?.session.deviceClaim;
+    const claimCoverage = ref && ownership ? { session: ref.address, ownership } : undefined;
+    return { device, assertCurrent, claimCoverage };
+  }
+
+  reserve(req: DaemonRequest, address: string): AuthorizedOpenSlot {
+    const admitted = req.internal?.admittedLease;
+    const lease = admitted && sessionLeaseOf(admitted);
+    const lifetimeId = randomUUID();
+    let published = false;
+    const active = () => req.internal?.sessionAuthorityActive?.() !== false;
+    const assertPublishable = () => {
+      if (published) throw new TypeError('Session slot has already published');
+      this.#store.assertPublishable(address);
+      if (!active()) throw createRequestCanceledError();
+    };
+    assertPublishable();
+    return {
+      [openAuthority]: true,
+      lifetimeId,
+      assertPublishable,
+      canPersist: () => !published && !this.#store.get(address),
+      publish: (draft) => {
+        assertPublishable();
+        throwIfRequestCanceled(req.meta?.requestId);
+        const ref = this.#store.publish(address, { ...draft, lease }, lifetimeId);
+        published = true;
+        req.internal?.onLifetimePublished?.(address, ref.lifetime);
+        const authority = this.bind(ref, () => active() && !isRequestCanceled(req.meta?.requestId));
+        req.internal?.onJournalPublished?.(authority.journal);
+        req.internal?.onSessionPublished?.(remoteScriptVersionDelivery(undefined, authority));
+        return authority;
+      },
+    };
+  }
+
+  private bind(ref: SessionRef, active: () => boolean): AuthorizedSession {
+    const current = () =>
+      active() && this.#store.resolveCurrent(ref) ? this.#store.refresh(ref) : undefined;
+    const requireActive = () => {
+      if (!active()) throw createRequestCanceledError();
+      this.#store.requireCurrent(ref);
+    };
+    return {
+      [sessionAuthority]: true,
+      current,
+      journal: {
+        read: async (options) => {
+          requireActive();
+          await this.#store.flushEvents(ref);
+          requireActive();
+          return this.#store.readEvents(ref, options);
+        },
+        beginRequest: (req, startedAtMs) => {
+          requireActive();
+          this.#store.recordEvent(ref, {
+            ...buildRequestStartedEvent({ req }),
+            ts: new Date(startedAtMs).toISOString(),
+          });
+          return (finishedReq, response) =>
+            this.#store.recordEvent(
+              ref,
+              buildRequestFinishedEvent({
+                req: finishedReq,
+                response,
+                durationMs: Math.max(0, Date.now() - startedAtMs),
+              }),
+            );
+        },
+      },
+      writeScriptVersion: () => {
+        if (!current()) throw createRequestCanceledError();
+        return this.#store.writeRemoteScriptVersion(ref);
+      },
+    };
+  }
+}
+
+export function assertSameOpenOwner(req: DaemonRequest, session: SessionState): void {
+  if (session.lease) return assertRequestPresentsLease(req, session.lease);
+  if (!req.internal?.admittedLease) return;
+  throw new AppError('UNAUTHORIZED', 'Close the session before opening it under another lease.', {
+    reason: LEASE_ADMISSION_REASONS.sessionMismatch.reason,
+    field: 'leaseId',
+  });
+}
+
+export type SessionOpenRequest = DaemonRequest & {
+  internal?: { openSlot?: AuthorizedOpenSlot };
+};
+
+export function requireSessionOpenSlot(req: SessionOpenRequest): AuthorizedOpenSlot {
+  const slot = req.internal?.openSlot;
+  if (!slot) throw new TypeError('Session creation requires an open slot');
+  return slot;
+}
+
+export function assertSessionAuthorityActive(req: DaemonRequest): void {
+  throwIfRequestCanceled(req.meta?.requestId);
+  if (req.internal?.sessionAuthorityActive?.() === false) throw createRequestCanceledError();
 }

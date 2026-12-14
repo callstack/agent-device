@@ -62,17 +62,25 @@ test('a request the tunnel could not complete keeps its typed error', () => {
 
 test('a base64 body is named by its size rather than shown', () => {
   const binary = harEntry(1, {
+    request: {
+      ...harEntry(1).request,
+      postData: { mimeType: 'application/octet-stream', text: 'c2VjcmV0LWJvZHk=' },
+    },
     response: {
       ...harEntry(1).response,
       content: { size: 4, mimeType: 'image/png', text: 'iVBORw==', encoding: 'base64' },
     },
+    _limrun: { ...harEntry(1)._limrun, requestBodyEncoding: 'base64' },
   });
   const [entry] = limrunTunnelNetworkDump([binary], {
     maxEntries: 1,
     include: 'body',
     maxPayloadChars: MAX_PAYLOAD_CHARS,
   }).entries;
-  expect(entry?.responseBody).toBe('[base64 body, 8 chars]');
+  expect(entry).toMatchObject({
+    requestBody: '[base64 body, 16 chars]',
+    responseBody: '[base64 body, 8 chars]',
+  });
 });
 
 test('an empty capture says no request has passed through it yet', () => {
@@ -149,7 +157,7 @@ test('a body the capture cut is marked as cut', () => {
 test('a body is clipped to the payload cap, and a header to what its name leaves of it', () => {
   const long = 'v'.repeat(MAX_PAYLOAD_CHARS + 1);
   const clipped = `${long.slice(0, MAX_PAYLOAD_CHARS)}...<truncated>`;
-  const headerRoom = MAX_PAYLOAD_CHARS - JSON.stringify('X-Long').length;
+  const headerRoom = MAX_PAYLOAD_CHARS - JSON.stringify({ 'X-Long': '...<truncated>' }).length;
   const entry = harEntry(1, {
     request: {
       ...harEntry(1).request,

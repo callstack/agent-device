@@ -7,16 +7,19 @@ import {
   type ErrorCandidateView,
   type NormalizedError,
 } from '@agent-device/kernel/errors';
+import { escapeTerminalText } from '@agent-device/kernel/redaction';
 import { readResponseWarnings } from '@agent-device/kernel/success-text';
 import type { OutputReader } from '../output-common.ts';
-import { formatReplayDivergenceReport } from '@agent-device/ad-replay/divergence';
+import { formatReplayDivergenceReport } from '@agent-device/contracts/replay-divergence-data';
 import { collapseWarningText, pinnedRefText } from '../output-common.ts';
+import { colorize } from './color.ts';
 
 /**
- * A failure as the CLI prints it on stderr. `summary` is one line that carries the code, the
- * message, the typed dispatch fact and the Next step, so it stays complete when a caller keeps
- * only the first or the last line. The writer prints it first and, when any `body` line or
- * other output follows, prints it again last.
+ * A failure as the CLI prints it on stderr when stderr is not a terminal. `summary` is one line
+ * that carries the code, the message, the typed dispatch fact and the Next step, so it stays
+ * complete when a caller keeps only the first or the last line. The writer prints it first and,
+ * when any `body` line or other output follows, prints it again last. A terminal gets
+ * `formatTerminalError` instead.
  */
 export type HumanErrorView = {
   summary: string;
@@ -72,6 +75,124 @@ export function formatHumanError(
   };
 }
 
+type TerminalErrorOptions = {
+  showDetails?: boolean;
+  synopsis?: string;
+  /**
+   * Style the text with escape codes: a red label, a dim log line, and each registered recovery
+   * link (see `registerRecoveryLink`) in `next` as an underlined OSC 8 link.
+   */
+  styled?: boolean;
+  /**
+   * The Next step a person reads in place of the hint, one step or link per line, phrased by the
+   * caller from typed details. It is the only text that can carry a link. The hint stays the
+   * machine-readable step in `--json` and in the summary line.
+   */
+  next?: string;
+};
+
+// The links a throw site validated, by exact text. Only these become clickable: a URL in server
+// prose is shown as plain text, so a link never skips the checks its own field passed.
+const RECOVERY_LINKS = new Set<string>();
+
+/** Marks a validated recovery link, such as a setup or top-up page, as safe to make clickable. */
+export function registerRecoveryLink(url: string): string {
+  RECOVERY_LINKS.add(url);
+  return url;
+}
+
+export function isRecoveryLink(text: unknown): text is string {
+  return typeof text === 'string' && RECOVERY_LINKS.has(text);
+}
+
+/**
+ * A failure as a person reads it in a terminal: printed once, as separate lines. `lines` opens
+ * with `Error:`, then the code, the dispatch fact and `Next:` with each extra hint line (such as a
+ * link) on its own indented line, then the body. `log` is the `Log:` line, which the writer puts
+ * last. With `styled`, every line is already escaped for the raw writer.
+ */
+export function formatTerminalError(
+  err: AppError | NormalizedError,
+  options: TerminalErrorOptions = {},
+): { lines: string[]; log?: string } {
+  const normalized = err instanceof AppError ? normalizeError(err) : err;
+  const candidateViews = readErrorCandidateViews(normalized.details);
+  const inlineCandidates =
+    normalized.code === 'AMBIGUOUS_MATCH' ? readInlineCandidates(candidateViews) : undefined;
+  const dispatched = readDispatchDisclosure(normalized.details);
+  const reason = readReason(normalized);
+  const next = nextStepLines(
+    options.next === undefined ? normalized : { ...normalized, hint: options.next },
+    dispatched,
+    inlineCandidates,
+    options.synopsis,
+  );
+  // Server text stays plain: only the recovery step a caller passes in `next` can carry a link.
+  const style = options.styled ? escapeTerminalText : (line: string) => line;
+  const stepStyle = options.styled && options.next !== undefined ? styleTerminalLine : style;
+  const label = options.styled
+    ? colorize('Error:', ['bold', 'red'], { validateStream: false })
+    : 'Error:';
+  const lines = [
+    `${label} ${style(withFullStop(oneLine(normalized.message)))}`,
+    style(`Code: ${normalized.code}${reason ? ` (${reason})` : ''}`),
+    ...(dispatched ? [style(DISPATCH_SENTENCE[dispatched])] : []),
+    ...next.map((line, index) => stepStyle(index === 0 ? `Next: ${line}` : `  ${line}`)),
+    ...formatBody(normalized, {
+      fullMessage: false,
+      candidateViews: inlineCandidates ? [] : candidateViews,
+      showDetails: options.showDetails,
+      withLog: false,
+    }).map(style),
+  ];
+  const log = formatLogLine(normalized);
+  if (!log) return { lines };
+  return {
+    lines,
+    log: options.styled ? colorize(log, 'dim', { validateStream: false }) : log,
+  };
+}
+
+/**
+ * Escapes a line and turns each registered recovery link in it into an underlined OSC 8 link whose
+ * target is the whole registered URL. A link is a whole whitespace-separated word, optionally
+ * followed by one sentence mark. Any other URL stays plain text.
+ */
+export function styleTerminalLine(line: string): string {
+  return escapeTerminalText(line).replaceAll(/\S+/g, (word) => {
+    if (RECOVERY_LINKS.has(word)) return terminalLink(word);
+    const mark = word.at(-1)!;
+    const url = word.slice(0, -1);
+    return '.,:;'.includes(mark) && RECOVERY_LINKS.has(url) ? `${terminalLink(url)}${mark}` : word;
+  });
+}
+
+function terminalLink(url: string): string {
+  return `\u001b]8;;${url}\u001b\\${colorize(url, 'underline', { validateStream: false })}\u001b]8;;\u001b\\`;
+}
+
+/** The Next step as lines (see `nextStep`): each hint line apart, so a link stands on its own line. */
+function nextStepLines(
+  normalized: NormalizedError,
+  dispatched: DispatchDisclosure | undefined,
+  inlineCandidates: string[] | undefined,
+  synopsis: string | undefined,
+): string[] {
+  const hintLines = (normalized.hint ?? '')
+    .split('\n')
+    .map((line) => oneLine(line))
+    .filter(Boolean);
+  return [
+    ...(dispatched === 'unknown' ? [OBSERVE_FIRST_STEP] : []),
+    ...(inlineCandidates
+      ? [
+          `Act on one ref with a command that takes refs, such as press: ${inlineCandidates.join('; ')}`,
+        ]
+      : hintLines),
+    ...(synopsis && normalized.code === 'INVALID_ARGS' ? [`Usage: ${synopsis}`] : []),
+  ];
+}
+
 function formatSummary(
   normalized: NormalizedError,
   inlineCandidates: string[] | undefined,
@@ -107,18 +228,7 @@ function nextStep(
   inlineCandidates: string[] | undefined,
   synopsis: string | undefined,
 ): string | undefined {
-  const hint = normalized.hint ? oneLine(normalized.hint) : undefined;
-  const parts = [
-    ...(dispatched === 'unknown' ? [OBSERVE_FIRST_STEP] : []),
-    ...(inlineCandidates
-      ? [
-          `Act on one ref with a command that takes refs, such as press: ${inlineCandidates.join('; ')}`,
-        ]
-      : hint
-        ? [hint]
-        : []),
-    ...(synopsis && normalized.code === 'INVALID_ARGS' ? [`Usage: ${synopsis}`] : []),
-  ];
+  const parts = nextStepLines(normalized, dispatched, inlineCandidates, synopsis);
   return parts.length > 0 ? parts.join(' ') : undefined;
 }
 
@@ -139,6 +249,7 @@ function formatBody(
     fullMessage: boolean;
     candidateViews: ErrorCandidateView[];
     showDetails?: boolean;
+    withLog?: boolean;
   },
 ): string[] {
   const body: string[] = [];
@@ -155,7 +266,7 @@ function formatBody(
   }
   const candidateLines = formatErrorCandidateViews(options.candidateViews);
   if (candidateLines.length > 0) body.push(candidateLines.join('\n'));
-  const logLine = formatLogLine(normalized);
+  const logLine = options.withLog === false ? undefined : formatLogLine(normalized);
   if (logLine) body.push(logLine);
   // ADR 0012: the divergence compact report always renders; --debug's raw
   // details dump below remains the full-object view.

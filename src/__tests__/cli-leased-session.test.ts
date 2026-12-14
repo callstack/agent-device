@@ -1,8 +1,9 @@
 import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { installFakeManagedAgentBrowser, makeTempWorkspace } from '@agent-device/test-kit';
+import { makeTempWorkspace } from '@agent-device/test-kit';
 import { withCommandExecutorOverride } from '@agent-device/host-kit/command';
 import { createAgentDeviceClient } from '@agent-device/client';
 import type { DaemonResponse } from '@agent-device/daemon-client';
@@ -14,6 +15,12 @@ import {
 } from '@agent-device/remote/remote-connection-state';
 import { runCliCapture, type CapturedDaemonRequest } from './cli-capture.ts';
 import { startPublicDaemonRuntime } from './test-utils/public-daemon-runtime.ts';
+
+vi.mock('@agent-device/plugins/store', async (importOriginal) =>
+  (await import('./test-utils/limrun-plugin-store.ts')).storeWithLimrunInstalled(
+    importOriginal as () => Promise<typeof import('@agent-device/plugins/store')>,
+  ),
+);
 
 const profileResolutions = vi.hoisted(() => ({ count: 0 }));
 
@@ -138,9 +145,12 @@ function writeStoredConnection(
   });
 }
 
-// The daemon reuses a lease for a matching run binding (tenant, run, backend, provider, device), so
-// two sessions whose allocations would bind the same run end up sharing one lease.
-async function leaseIdsOnRealDaemon(allocations: CapturedDaemonRequest[]): Promise<string[]> {
+// The reader replays each captured allocation exactly as the CLI sent it, so it proves what the
+// daemon answers that caller. An owner that sends the lease id of a live run binding gets that
+// lease back; a caller that repeats the binding's labels without that id is refused as contention.
+async function replayLeaseAllocationsOnRealDaemon(
+  allocations: CapturedDaemonRequest[],
+): Promise<Array<{ leaseId?: string; error?: unknown }>> {
   const daemon = await startPublicDaemonRuntime({ serverMode: 'http' });
   try {
     const client = createAgentDeviceClient({
@@ -148,22 +158,64 @@ async function leaseIdsOnRealDaemon(allocations: CapturedDaemonRequest[]): Promi
       daemonAuthToken: daemon.runtime.token,
       daemonTransport: 'http',
     });
-    const leaseIds = [];
+    const results: Array<{ leaseId?: string; error?: unknown }> = [];
     for (const allocate of allocations) {
-      const lease = await client.leases.allocate({
-        tenant: String(scopeOf(allocate, 'tenantId')),
-        runId: String(scopeOf(allocate, 'runId')),
-        leaseBackend: 'android-instance',
-        leaseProvider: 'proxy',
-        clientId: String(scopeOf(allocate, 'clientId')),
-      });
-      leaseIds.push(lease.leaseId);
+      const requestedLeaseId = scopeOf(allocate, 'leaseId');
+      try {
+        const lease = await client.leases.allocate({
+          tenant: String(scopeOf(allocate, 'tenantId')),
+          runId: String(scopeOf(allocate, 'runId')),
+          leaseBackend: 'android-instance',
+          leaseProvider: 'proxy',
+          clientId: String(scopeOf(allocate, 'clientId')),
+          session: String(allocate.session),
+          ...(requestedLeaseId === undefined ? {} : { leaseId: String(requestedLeaseId) }),
+        });
+        results.push({ leaseId: lease.leaseId });
+      } catch (error) {
+        results.push({ error });
+      }
     }
-    return leaseIds;
+    return results;
   } finally {
     await daemon.close();
   }
 }
+
+test('the Node client is refused a provider lease until it names a session', async () => {
+  const daemon = await startPublicDaemonRuntime({ serverMode: 'http' });
+  const connection = {
+    daemonBaseUrl: daemon.baseUrl,
+    daemonAuthToken: daemon.runtime.token,
+    daemonTransport: 'http',
+  } as const;
+  const lease = {
+    tenant: 'acme',
+    runId: 'run-a',
+    leaseBackend: 'android-instance',
+    leaseProvider: 'proxy',
+    clientId: 'client-a',
+  } as const;
+  try {
+    await assert.rejects(
+      createAgentDeviceClient(connection).leases.allocate(lease),
+      (error: { details?: { reason?: string } }) =>
+        error.details?.reason === 'REMOTE_SESSION_REQUIRED',
+    );
+
+    const named = createAgentDeviceClient({ ...connection, session: 'agent-a' });
+    const leaseId = (await named.leases.allocate(lease)).leaseId;
+    assert.ok(leaseId);
+    const namedPerCall = await createAgentDeviceClient(connection).leases.allocate({
+      ...lease,
+      leaseId,
+      session: 'agent-a',
+    });
+    assert.equal(namedPerCall.leaseId, leaseId);
+  } finally {
+    await daemon.close();
+  }
+});
 
 function allocationOf(result: Awaited<ReturnType<typeof runAgentCommand>>): CapturedDaemonRequest {
   const allocate = result.calls.find((call) => call.command === 'lease_allocate');
@@ -181,11 +233,15 @@ test("a second agent on the same proxy never reaches the first agent's connectio
   await connectProxy(shared, 'agent-b');
   const openB = await runAgentCommand(shared, ['open', 'com.example', '--session', 'agent-b']);
   assert.equal(openB.code, null, openB.stdout);
-  const [leaseOfA, leaseOfB] = await leaseIdsOnRealDaemon([
+  const [first, second] = await replayLeaseAllocationsOnRealDaemon([
     allocationOf(openA),
     allocationOf(openB),
   ]);
-  assert.notEqual(leaseOfA, leaseOfB);
+  assert.ok(first && second);
+  assert.equal(first.error, undefined, String(first.error));
+  assert.equal(second.error, undefined, String(second.error));
+  assert.ok(first.leaseId && second.leaseId);
+  assert.notEqual(first.leaseId, second.leaseId);
 
   // The pointer now names B's connection; a command that names no session must never reach it.
   const batchSteps = '[{"command":"snapshot","input":{}}]';
@@ -238,7 +294,6 @@ test('a leased connect or remote config is refused without a session before anyt
 
   for (const command of [
     ['connect', 'proxy', '--daemon-base-url', PROXY_URL, '--platform', 'android'],
-    ['connect'],
     ['connect', '--remote-config', remoteConfig],
     ['open', 'com.example', '--remote-config', remoteConfig],
     ['batch', '--steps', batchSteps, '--remote-config', remoteConfig],
@@ -303,6 +358,7 @@ test('a session named by flag, env or config never falls back onto the pointer',
       result.calls.map((call) => call.command),
       ['snapshot'],
     );
+    assert.equal(result.calls[0]?.meta?.sessionExplicit, true);
     assert.equal(scopeOf(result.calls[0]!, 'tenantId'), undefined);
     assert.equal(leaseIdOf(result.calls[0]), undefined);
   }
@@ -363,7 +419,6 @@ test('a command that takes no session runs while a leased connection is active',
   // The active leased connection still makes a connection command name its session...
   assertSessionRequired(await runAgentCommand(solo, ['snapshot']));
   // ...but `auth` and `web` run on no connection, and `--session` is not one of their flags.
-  const install = await installFakeManagedAgentBrowser(solo.stateDir);
   const environments: Record<string, string>[] = [{}, { AGENT_DEVICE_SESSION: 'demo' }];
   for (const env of environments) {
     const auth = await runAgentCommand(solo, ['auth', 'status'], env);
@@ -375,9 +430,13 @@ test('a command that takes no session runs while a leased connection is active',
       async () => ({ stdout: 'ok', stderr: '', exitCode: 0 }),
       async () => await runAgentCommand(solo, ['web', 'doctor'], env),
     );
-    // `web` ends through process.exit, which the capture throws, so the report is the first document.
-    assert.match(doctor.stdout, /^\{\n {2}"success": true,/, doctor.stdout);
-    assert.ok(doctor.stdout.includes(JSON.stringify(install.binaryPath)), doctor.stdout);
+    // On 0.22 `web` lives in the @agent-device/web plugin: the command gets past the session rule and
+    // stops at the plugin check, not at a session requirement.
+    assert.equal(
+      JSON.parse(doctor.stdout).error?.details?.reason,
+      'plugin-not-installed',
+      doctor.stdout,
+    );
     assert.deepEqual(doctor.calls, []);
   }
 
@@ -444,7 +503,136 @@ function writeLeasedProfile(workspace: Workspace): string {
   return remoteConfig;
 }
 
-test('sessions sharing one leased profile get leases of their own, and one session keeps its own', async () => {
+const COLLIDING_SESSIONS = ['\uD800', '\uD801'] as const;
+
+// UTF-8 writes both lone surrogates as U+FFFD, so a digest of the UTF-8 name gave both sessions one
+// client and run, and the second one the first one's lease.
+test.each(['a leased remote config', 'connect proxy'])(
+  'sessions whose names collide in UTF-8 get and release leases of their own through %s',
+  async (route) => {
+    const shared = workspace();
+    const profileArgs =
+      route === 'connect proxy' ? [] : ['--remote-config', writeLeasedProfile(shared)];
+    const opens = [];
+    for (const session of COLLIDING_SESSIONS) {
+      if (route === 'connect proxy') await connectProxy(shared, session);
+      const open = await runAgentCommand(shared, [
+        'open',
+        'com.example',
+        '--session',
+        session,
+        ...profileArgs,
+      ]);
+      assert.equal(open.code, null, open.stdout);
+      opens.push(allocationOf(open));
+    }
+    const [first, second] = opens;
+    assert.ok(first && second);
+    for (const key of ['runId', 'clientId', 'leaseId']) {
+      assert.notEqual(scopeOf(first, key), scopeOf(second, key), key);
+    }
+    const leases = await replayLeaseAllocationsOnRealDaemon([first, second]);
+    assert.deepEqual(
+      leases.map((lease) => lease.leaseId),
+      [scopeOf(first, 'leaseId'), scopeOf(second, 'leaseId')],
+    );
+
+    const disconnect = await runAgentCommand(shared, [
+      'disconnect',
+      '--session',
+      COLLIDING_SESSIONS[0],
+    ]);
+    assert.equal(disconnect.code, null, disconnect.stdout);
+    assert.deepEqual(
+      disconnect.calls
+        .filter((call) => call.command === 'lease_release')
+        .map((call) => [scopeOf(call, 'leaseId'), scopeOf(call, 'runId')]),
+      [[scopeOf(first, 'leaseId'), scopeOf(first, 'runId')]],
+    );
+    const kept = readRemoteConnectionState({
+      stateDir: shared.stateDir,
+      session: COLLIDING_SESSIONS[1],
+    });
+    assert.equal(kept?.leaseId, scopeOf(second, 'leaseId'));
+
+    fs.rmSync(shared.root, { recursive: true, force: true });
+  },
+);
+
+/** The digest earlier builds derived: the first 16 hex characters of SHA-256 over UTF-8. */
+function earlierDigest(identity: string): string {
+  return crypto.createHash('sha256').update(identity, 'utf8').digest('hex').slice(0, 16);
+}
+
+/** Rewrites a saved connection, and its generated profile if any, as an earlier build saved it. */
+function saveWithEarlierScope(workspace: Workspace, route: string, session: string) {
+  const location = { stateDir: workspace.stateDir, session };
+  const state = readRemoteConnectionState(location);
+  assert.ok(state?.clientId);
+  let earlier: RemoteConnectionState;
+  if (route === 'connect proxy') {
+    const clientId = earlierDigest([workspace.stateDir, PROXY_URL, session].join('\0'));
+    const profile = fs
+      .readFileSync(state.remoteConfigPath, 'utf8')
+      .replaceAll(state.clientId, clientId);
+    const remoteConfigPath = path.join(
+      path.dirname(state.remoteConfigPath),
+      'proxy-0123456789abcdef.json',
+    );
+    fs.writeFileSync(remoteConfigPath, profile);
+    earlier = {
+      ...state,
+      clientId,
+      runId: `proxy-${clientId}`,
+      remoteConfigPath,
+      remoteConfigHash: hashRemoteConfigFile(remoteConfigPath),
+    };
+  } else {
+    const digest = earlierDigest(session);
+    earlier = { ...state, clientId: `client-1.${digest}`, runId: `proxy-run.${digest}` };
+  }
+  writeRemoteConnectionState({ stateDir: workspace.stateDir, state: earlier });
+  return earlier;
+}
+
+test.each(['a leased remote config', 'connect proxy'])(
+  'a reconnect through %s keeps the scope its saved connection holds, and --force replaces it',
+  async (route) => {
+    const shared = workspace();
+    const session = COLLIDING_SESSIONS[0];
+    const remoteConfig = writeLeasedProfile(shared);
+    const connect = async (...extra: string[]) => {
+      const result = await runAgentCommand(shared, [
+        'connect',
+        ...(route === 'connect proxy'
+          ? ['proxy', '--daemon-base-url', PROXY_URL, '--platform', 'android']
+          : ['--remote-config', remoteConfig]),
+        '--session',
+        session,
+        ...extra,
+      ]);
+      assert.equal(result.code, null, result.stdout);
+      return readRemoteConnectionState({ stateDir: shared.stateDir, session });
+    };
+    await connect();
+    const earlier = saveWithEarlierScope(shared, route, session);
+
+    const reconnected = await connect();
+    assert.equal(reconnected?.clientId, earlier.clientId);
+    assert.equal(reconnected?.runId, earlier.runId);
+
+    const replaced = await connect('--force');
+    assert.notEqual(replaced?.clientId, earlier.clientId);
+    assert.notEqual(replaced?.runId, earlier.runId);
+
+    fs.rmSync(shared.root, { recursive: true, force: true });
+  },
+);
+
+// The same session in a fresh state dir has no saved lease id, so its CLI re-open allocates with a
+// fresh id under the same labels. The daemon refuses that as contention (#4909): the labels are not
+// the credential, the lease id is, and the fresh state has lost it.
+test('sessions sharing one leased profile get leases of their own, and a fresh-state re-open is refused', async () => {
   const shared = workspace();
   const remoteConfig = writeLeasedProfile(shared);
   const openA = await runAgentCommand(shared, [
@@ -479,13 +667,49 @@ test('sessions sharing one leased profile get leases of their own, and one sessi
   ]);
   assert.equal(openAAgain.code, null, openAAgain.stdout);
 
-  const [leaseA, leaseB, leaseAAgain] = await leaseIdsOnRealDaemon([
+  const [first, second, again] = await replayLeaseAllocationsOnRealDaemon([
     allocationOf(openA),
     allocationOf(openB),
     allocationOf(openAAgain),
   ]);
-  assert.notEqual(leaseA, leaseB);
-  assert.equal(leaseAAgain, leaseA);
+  assert.ok(first && second && again);
+  assert.equal(first.error, undefined, String(first.error));
+  assert.equal(second.error, undefined, String(second.error));
+  assert.ok(first.leaseId && second.leaseId);
+  assert.notEqual(first.leaseId, second.leaseId);
+  // The fresh-state re-open repeats agent-a's labels with a new id and no credential.
+  assert.equal(again.leaseId, undefined);
+  const refusal = again.error as { code?: string; details?: { leaseId?: string; reason?: string } };
+  assert.equal(refusal.code, 'DEVICE_IN_USE');
+  assert.equal(refusal.details?.reason, 'DEVICE_LEASE_BUSY');
+  assert.equal(refusal.details?.leaseId, undefined);
+
+  fs.rmSync(shared.root, { recursive: true, force: true });
+});
+
+// The credential is the lease id: a re-open that replays the CLI's allocation, which names its id,
+// gets that same lease back instead of contention.
+test('a re-open that sends the lease id it saved gets its live lease back', async () => {
+  const shared = workspace();
+  const remoteConfig = writeLeasedProfile(shared);
+  const openA = await runAgentCommand(shared, [
+    'open',
+    'com.example',
+    '--session',
+    'agent-a',
+    '--remote-config',
+    remoteConfig,
+  ]);
+  assert.equal(openA.code, null, openA.stdout);
+  const allocation = allocationOf(openA);
+  const savedLeaseId = scopeOf(allocation, 'leaseId');
+  assert.equal(typeof savedLeaseId, 'string');
+
+  const [created, resumed] = await replayLeaseAllocationsOnRealDaemon([allocation, allocation]);
+  assert.ok(created && resumed);
+  assert.equal(created.error, undefined, String(created.error));
+  assert.equal(resumed.error, undefined, String(resumed.error));
+  assert.equal(resumed.leaseId, savedLeaseId);
 
   fs.rmSync(shared.root, { recursive: true, force: true });
 });
@@ -523,4 +747,30 @@ test('an unnamed disconnect on a non-leased remote config still uses the pointer
   );
 
   fs.rmSync(solo.root, { recursive: true, force: true });
+});
+
+test('connect --session= refuses a different saved lease scope without force', async () => {
+  const shared = workspace();
+  const firstProfile = writeLeasedProfile(shared);
+  const secondProfile = path.join(shared.project, 'replacement.json');
+  fs.writeFileSync(
+    secondProfile,
+    JSON.stringify({
+      ...JSON.parse(fs.readFileSync(firstProfile, 'utf8')),
+      runId: 'replacement',
+    }),
+  );
+
+  const connect = (profile: string) =>
+    runAgentCommand(shared, ['connect', '--remote-config', profile, '--session=']);
+  const first = await connect(firstProfile);
+  assert.equal(first.code, null, first.stdout);
+  const location = { stateDir: shared.stateDir, session: '' };
+  const saved = readRemoteConnectionState(location);
+  assert.ok(saved);
+
+  const second = await connect(secondProfile);
+  assert.equal(second.code, 1, second.stdout);
+  assert.match(JSON.parse(second.stdout).error.message, /--force/);
+  assert.deepEqual(readRemoteConnectionState(location), saved);
 });

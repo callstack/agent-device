@@ -1,3 +1,9 @@
+import type { DeviceLease } from '@agent-device/contracts/device';
+import { sessionLeaseOf } from './lease-context.ts';
+import replayPlugin from '@agent-device/replay/agent-device';
+import { resolveProviderPlugins, startProviderRegistry } from '@agent-device/plugins/registry';
+import { bindReplayBackendResolver } from '@agent-device/replay-port/replay-backend-registry';
+import type { ReplayBackend } from '@agent-device/contracts/replay-backend';
 import path from 'node:path';
 import { LeaseRegistry } from '../resources/lease-registry.ts';
 import { applicationLifecycleRuntimeFixture } from '../__tests__/support/application-lifecycle-runtime-fixture.ts';
@@ -29,6 +35,7 @@ export async function resourceAdmissionWorld(
   audioMode: 'capture' | 'query' = 'capture',
   options: Readonly<{
     device?: DeviceInfo;
+    replayBackend?: ReplayBackend;
     providerOwned?: boolean;
     withLifecycleProvider?: boolean;
     ime?: {
@@ -188,11 +195,48 @@ export async function resourceAdmissionWorld(
     stdout: { write: () => {} },
     stderr: { write: () => {} },
     composeDeps: async (input) => {
+      const backend = options.replayBackend;
+      const registry = await startProviderRegistry(
+        await resolveProviderPlugins([
+          { source: 'embedder', load: replayPlugin },
+          ...(backend
+            ? [
+                {
+                  source: 'embedder' as const,
+                  load: () => ({
+                    apiVersion: 3,
+                    contributes: [
+                      {
+                        kind: 'replay-backend',
+                        backend: backend.id,
+                        setup: () => ({ replayBackend: { create: () => backend } }),
+                      },
+                    ],
+                  }),
+                },
+              ]
+            : []),
+        ]),
+        input.host,
+      );
+      await bindReplayBackendResolver(
+        registry.resolveReplayBackend,
+        registry.resolveReplayExecution,
+      );
       const base = await daemonRuntimeDepsFixture()(input);
       return {
         ...base,
+        pluginInventory: registry.inventory,
+        shutdownProviderRuntimes: registry.close,
         ...((options.withLifecycleProvider ?? options.providerOwned)
-          ? { leaseLifecycleProvider: { release: providerRelease } }
+          ? {
+              leaseLifecycleProvider: {
+                release: async () => ({
+                  release: 'confirmed' as const,
+                  provider: await providerRelease(),
+                }),
+              },
+            }
           : {}),
         providerDeviceAdmission: Object.freeze({ isActive: () => options.providerOwned === true }),
         deviceRuntimeGateway: {
@@ -212,6 +256,7 @@ export async function resourceAdmissionWorld(
     },
   });
   let requestNumber = 0;
+  const sessionLeaseId = () => sessionStore.get('resource-session')?.lease?.leaseId;
   const call = async (
     command: string,
     positionals: string[] = [],
@@ -228,7 +273,14 @@ export async function resourceAdmissionWorld(
         jsonrpc: '2.0',
         id: `resource-${++requestNumber}`,
         method: 'agent_device.command',
-        params: { command, positionals, flags, session: 'resource-session' },
+        params: {
+          command,
+          positionals,
+          flags,
+          session: 'resource-session',
+          // The caller that holds the session lease presents its id, as a connected client does.
+          meta: { leaseId: sessionLeaseId() },
+        },
       }),
     });
     return { statusCode: response.status, json: await response.json() };
@@ -266,4 +318,14 @@ type ResourceRpcResult = { statusCode: number; json: any };
 export function assertRpcOk(response: ResourceRpcResult): void {
   expect(response.statusCode, JSON.stringify(response.json)).toBe(200);
   expect(response.json.error).toBeUndefined();
+}
+
+export function publishLeasedFixture(
+  world: Pick<Awaited<ReturnType<typeof resourceAdmissionWorld>>, 'sessionStore' | 'ref'>,
+  lease: DeviceLease,
+) {
+  const { sessionStore, ref } = world;
+  const session = sessionStore.requireCurrent(ref);
+  sessionStore.retire(ref);
+  world.ref = sessionStore.publish(ref.address, { ...session, lease: sessionLeaseOf(lease) });
 }

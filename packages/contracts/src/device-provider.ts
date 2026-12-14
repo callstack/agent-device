@@ -23,7 +23,17 @@ export type DeviceLease = {
   expiresAt: number;
 };
 
+export type ProviderRentalIdentity = Readonly<{
+  reconciliationKey?: string;
+  instanceId?: string;
+}>;
+
 export type LeaseLifecycleContext = {
+  /** Record non-secret provider identifiers before create and when an instance is named. */
+  rental?: {
+    beforeCreate: (reconciliationKey: string) => void;
+    rented: (instanceId: string) => void;
+  };
   flags?: Readonly<Record<string, unknown>>;
   initialApp?: string;
   cwd?: string;
@@ -74,7 +84,19 @@ export type CommittedOutput = {
   available(): boolean;
 };
 
+export type ProviderLeaseRelease = {
+  release: 'confirmed' | 'unknown';
+  provider?: Record<string, unknown>;
+  error?: unknown;
+};
+
 export type LeaseLifecycleProvider = {
+  /** Return true only when release or absence of this inherited rental is confirmed. */
+  recoverRental?: (
+    lease: DeviceLease,
+    identity: ProviderRentalIdentity,
+    recordInstance: (instanceId: string) => void,
+  ) => Promise<boolean>;
   allocate?: (
     lease: DeviceLease,
     context?: LeaseLifecycleContext,
@@ -86,7 +108,7 @@ export type LeaseLifecycleProvider = {
   release?: (
     lease: DeviceLease,
     context?: LeaseLifecycleContext,
-  ) => Promise<Record<string, unknown> | undefined>;
+  ) => Promise<ProviderLeaseRelease | undefined>;
 };
 
 export type DeviceInventoryProvider = (

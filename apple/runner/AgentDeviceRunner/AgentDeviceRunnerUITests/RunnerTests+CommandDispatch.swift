@@ -63,7 +63,7 @@ extension RunnerTests {
         )
       )
     }
-    let state = XCUIApplication(bundleIdentifier: bundleId).state
+    let state = sessionApplication(bundleId: bundleId).state
     return Response(ok: true, data: DataPayload(applicationState: Self.applicationStateName(state)))
   }
 
@@ -182,6 +182,15 @@ extension RunnerTests {
     if let unavailable = runnerUnavailableResponse(command: command) {
       return unavailable
     }
+    if command.command == .keyboardPress {
+#if os(iOS)
+      // Reject malformed input before target preparation can activate an app.
+      guard command.keyboardPress?.xctestInput != nil else { return keyboardPressInvalidArgs }
+      guard command.appBundleId?.trimmedNonEmpty != nil else { return keyboardPressAppUnavailable }
+#else
+      return keyboardPressUnsupported
+#endif
+    }
     let alertDeadline = command.command == .alert
       ? Date().addingTimeInterval(Self.alertCommandTimeout(timeoutMs: command.timeoutMs))
       : nil
@@ -191,6 +200,10 @@ extension RunnerTests {
     let springboardRoute = springboardBlockingSystemModalRoute(command)
     if let unavailable = runnerUnavailableResponse(command: command) {
       return unavailable
+    }
+    // A system prompt can cover a foreground app. Never send a shortcut through it.
+    if command.command == .keyboardPress, springboardRoute != false {
+      return keyboardPressAppUnavailable
     }
     guard let routeToSpringboard = springboardRoute else {
       return Response(ok: false, error: ErrorPayload(
@@ -495,7 +508,7 @@ extension RunnerTests {
       else {
         return Response(ok: false, error: ErrorPayload(message: "terminate requires appBundleId"))
       }
-      XCUIApplication(bundleIdentifier: bundleId).terminate()
+      sessionApplication(bundleId: bundleId).terminate()
       if mainOwned.bundleId == bundleId {
         invalidateCachedTarget(reason: "target_terminated")
       }
@@ -573,7 +586,7 @@ extension RunnerTests {
       if let bundleId = command.appBundleId?.trimmedNonEmpty,
         macReadMayBeServedInBackground(
           command: command,
-          targetState: XCUIApplication(bundleIdentifier: bundleId).state
+          targetState: sessionApplication(bundleId: bundleId).state
         )
       {
         // Identity first, through the shared rule: a served read must answer the process a bound
@@ -762,12 +775,12 @@ extension RunnerTests {
 #endif
   }
 
-  /// Nil means the probe could not establish a safe route for the tap.
+  /// Nil means the probe could not establish whether a system prompt blocks the app.
   func springboardBlockingSystemModalRoute(
     _ command: Command
   ) -> Bool? {
 #if os(iOS)
-    guard isCoordinateOnlyTap(command) else {
+    guard command.command == .keyboardPress || isCoordinateOnlyTap(command) else {
       return false
     }
     #if AGENT_DEVICE_RUNNER_UNIT_TESTS
@@ -852,7 +865,7 @@ extension RunnerTests {
     if mainOwned.bundleId == bundleId, let boundApp = mainOwned.app {
       return boundApp
     }
-    return XCUIApplication(bundleIdentifier: bundleId)
+    return sessionApplication(bundleId: bundleId)
   }
 
   /// A macOS `.existingApp` read is served in place only for `.runningBackground`: the one state

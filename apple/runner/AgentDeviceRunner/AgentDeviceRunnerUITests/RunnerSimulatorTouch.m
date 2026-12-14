@@ -43,16 +43,23 @@ static NSString * _Nullable RunnerResolveTouchscreenSender(
 
 + (nullable instancetype)prepareWithApplication:(id)application
                                  resolvedWindow:(id _Nullable)resolvedWindow
+                                         screen:(id _Nullable * _Nonnull)screen
                                         failure:(NSString * _Nullable __autoreleasing * _Nonnull)failure {
   *failure = nil;
+  *screen = nil;
   NSUInteger displayID = 0;
-  id soleScreen = nil;
+  id resolvedScreen = nil;
   NSString *displayError = resolvedWindow == nil
-    ? RunnerResolveSoleScreen(application, &soleScreen, &displayID)
-    : RunnerResolveWindowDisplayID(resolvedWindow, &displayID);
+    ? RunnerResolveSoleScreen(application, &resolvedScreen, &displayID)
+    : RunnerResolveWindowScreen(resolvedWindow, &resolvedScreen, &displayID);
   if (displayError != nil) {
     *failure = displayError;
     return nil;
+  }
+  // Only the window route hands its screen out. The sole-screen route answers nil, so its caller
+  // keeps the per-command read it already caches for that box.
+  if (resolvedWindow != nil) {
+    *screen = resolvedScreen;
   }
   return [[self alloc] initSelectingSender:^NSString * _Nullable(
     const RunnerHIDFunctions *functions, CFTypeRef client, uint64_t *sender) {
@@ -72,12 +79,24 @@ static NSString * _Nullable RunnerResolveTouchscreenSender(
 
 - (NSString * _Nullable)dispatchTapAtPoint:(CGPoint)point
                                 screenSize:(CGSize)screenSize
+                           continuesSeries:(BOOL)continuesSeries
+                                  deadline:(NSDate * _Nullable)deadline
+                            missedDeadline:(BOOL *)missedDeadline
                                  touchDown:(BOOL *)touchDown {
   *touchDown = NO;
+  *missedDeadline = NO;
   if (screenSize.width <= 0 || screenSize.height <= 0 || !isfinite(point.x) || !isfinite(point.y)) {
     return @"a simulator tap needs a finite point and a measured screen";
   }
-  return RunnerDispatchTapContact(self.functions, self.client, self.sender, point, screenSize, touchDown);
+  uint64_t deadlineTicks = 0;
+  if (deadline != nil) {
+    // A deadline already past is the earliest nonzero tick, so the contact refuses at once.
+    NSTimeInterval remaining = deadline.timeIntervalSinceNow;
+    deadlineTicks = remaining > 0 ? mach_absolute_time() + RunnerTicksForMs(remaining * 1000) : 1;
+  }
+  return RunnerDispatchTapContact(
+    self.functions, self.client, self.sender, point, screenSize, continuesSeries, deadlineTicks,
+    missedDeadline, touchDown);
 }
 
 @end

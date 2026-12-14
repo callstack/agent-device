@@ -59,8 +59,17 @@ export type CliFlags = CloudProviderProfileFields &
     provider?: string;
     providerSessionId?: string;
     force?: boolean;
+    forget?: boolean;
     clean?: boolean;
     noLogin?: boolean;
+    vendor?: string;
+    maxMinutes?: number;
+    maxUsd?: string;
+    appUrl?: string;
+    needs?: string;
+    showViewer?: boolean;
+    live?: boolean;
+    form?: string;
     kind?: string;
     perfTemplate?: string;
     sessionLock?: 'reject' | 'strip';
@@ -75,6 +84,7 @@ export type CliFlags = CloudProviderProfileFields &
     imageTag?: string;
     deviceMode?: string;
     deviceBaseline?: string;
+    deviceNeeds?: string[];
     physical?: boolean;
     stale?: boolean;
     iosSimulatorDeviceSet?: string;
@@ -124,6 +134,7 @@ export type CliFlags = CloudProviderProfileFields &
     textStdin?: boolean;
     durationMs?: number;
     keyframes?: string;
+    modifiers?: string;
     holdMs?: number;
     jitterPx?: number;
     pixels?: number;
@@ -146,7 +157,7 @@ export type CliFlags = CloudProviderProfileFields &
     saveScript?: boolean | string;
     shutdown?: boolean;
     relaunch?: boolean;
-    foreground?: boolean;
+    snapshot?: boolean;
     surface?: SessionSurface;
     headless?: boolean;
     pick?: BootPickPolicy;
@@ -164,6 +175,12 @@ export type CliFlags = CloudProviderProfileFields &
     record?: boolean;
     retainPaths?: boolean;
     retentionMs?: number;
+    /**
+     * Prepare: build or reuse the iOS simulator runner cache and stop, instead of preparing a
+     * device's runner. Refuses when a session is active, a device is named, or `--platform` names
+     * another platform: this leg has no device (#5510).
+     */
+    prepareBuildOnly?: boolean;
     waitMs?: number;
     replayMaestro?: boolean;
     reporter?: string[];

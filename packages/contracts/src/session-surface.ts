@@ -23,8 +23,9 @@ export type MacOsSurfaceBackend = Extract<SnapshotBackend, 'xctest' | 'macos-hel
 const MACOS_APP_BACKENDS = ['xctest', 'native'] as const;
 export type MacOsAppBackend = (typeof MACOS_APP_BACKENDS)[number];
 const MACOS_APP_BACKEND_ENV = 'AGENT_DEVICE_MACOS_APP_BACKEND';
+const normalizeMacOsAppBackend = (raw: string) => raw.trim().toLowerCase();
 const MACOS_APP_BACKEND_ENUM = defineStringEnum(MACOS_APP_BACKENDS, {
-  normalize: (raw) => raw.trim().toLowerCase(),
+  normalize: normalizeMacOsAppBackend,
   message: (value) =>
     `Invalid ${MACOS_APP_BACKEND_ENV}: ${value}. Use ${MACOS_APP_BACKENDS.join('|')}.`,
 });
@@ -35,6 +36,23 @@ export function readMacOsAppBackend(
 ): MacOsAppBackend {
   const raw = readEnvironment(MACOS_APP_BACKEND_ENV);
   return raw === undefined || raw.trim() === '' ? 'xctest' : MACOS_APP_BACKEND_ENUM.parse(raw);
+}
+
+/**
+ * `readMacOsAppBackend` for a report that must not fail: an invalid value answers `undefined`
+ * instead of the refusal a macOS session gets.
+ */
+export function describeMacOsAppBackend(
+  readEnvironment: (name: string) => string | undefined,
+): MacOsAppBackend | undefined {
+  const raw = readEnvironment(MACOS_APP_BACKEND_ENV);
+  if (raw === undefined || raw.trim() === '') return 'xctest';
+  const normalized = normalizeMacOsAppBackend(raw);
+  return MACOS_APP_BACKEND_ENUM.is(normalized) ? normalized : undefined;
+}
+
+export function isMacOsAppBackend(value: unknown): value is MacOsAppBackend {
+  return MACOS_APP_BACKEND_ENUM.is(value);
 }
 
 const MACOS_HELPER_SURFACE_BACKENDS = {

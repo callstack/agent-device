@@ -117,7 +117,6 @@ export async function openClientFixture(
     platform: 'ios',
     udid,
     relaunch: true,
-    foreground: true,
   });
   await prepareFixture(
     fixture,

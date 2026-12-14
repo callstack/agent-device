@@ -1,8 +1,13 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
+import { createTestHostEnvironment } from '@agent-device/test-kit';
 import { runReactDevtools } from './index.ts';
 
-const options = { stateDir: '/tmp/agent-device-state', session: 'default' };
+const options = {
+  stateDir: '/tmp/agent-device-state',
+  session: 'default',
+  host: createTestHostEnvironment(),
+};
 
 test('unknown react-devtools commands are invalid arguments that list the commands', async () => {
   await assert.rejects(

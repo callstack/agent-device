@@ -17,7 +17,8 @@ import {
 import { webSessionDevice } from '@agent-device/kernel/device';
 import { interactorResolution } from '../../core/interactor-resolution.ts';
 import { daemonRuntimeDepsFixture } from '../../__tests__/support/daemon-runtime-deps-fixture.ts';
-import { daemonStartupExitCode, startDaemonRuntime } from './daemon-runtime.ts';
+import { startDaemonRuntime } from './daemon-runtime.ts';
+import { daemonStartupExitCode } from './server-lifecycle.ts';
 
 // The server builds its own store, so capture that instance: the proof is about the store the
 // server hands to the composition callbacks, not one the test fabricates.

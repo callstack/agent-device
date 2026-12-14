@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
-import { formatRole } from '@agent-device/kernel/snapshot';
+import { resolveSnapshotRole } from '@agent-device/kernel/snapshot';
 import { buildSnapshotDiff } from '../snapshot-diff.ts';
 import { formatSnapshotLine } from '../snapshot-lines.ts';
 
@@ -11,7 +11,7 @@ function slider(value?: string, label = 'Brightness', type = 'Other'): SnapshotN
     index: 0,
     depth: 0,
     type,
-    kind: formatRole(type),
+    kind: resolveSnapshotRole({ type: type }),
     label,
     ...(value === undefined ? {} : { value }),
     enabled: true,

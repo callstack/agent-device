@@ -87,6 +87,7 @@ export const SETUP_FILES = [
   'src/__tests__/hermetic-env-setup.ts',
   'src/__tests__/hermetic-signal-setup.ts',
   'src/__tests__/process-memo-setup.ts',
+  'src/__tests__/replay-plugin-setup.ts',
 ];
 
 // Redirects TMPDIR to one per-run directory for the whole invocation (all
@@ -227,6 +228,7 @@ export default defineConfig({
             'scripts/__tests__/release-version.test.ts',
             'scripts/__tests__/release-plan.test.ts',
             'scripts/__tests__/release-publish.test.ts',
+            'scripts/__tests__/install-workspace-replay-plugins.test.ts',
             'scripts/ios-snapshot-benchmark/*.test.ts',
             // The perf suite's pure logic, without a device.
             'scripts/perf/*.test.ts',
@@ -250,6 +252,7 @@ export default defineConfig({
             // The Android failed-step evidence reader: it replays adb output through the probe
             // seam, so the crash/process/activity selectors need no emulator to be pinned.
             'test/integration/android-emulator-e2e/device-evidence.test.ts',
+            'test/integration/android-emulator-e2e/live-automation-scenario.test.ts',
             'test/integration/android-emulator-e2e/live-ime-window.test.ts',
             // The Home/Recents surface-transition wait (#4710): replays scripted captures through
             // the capture seam under fake timers, so the deadline and delayed change need no emulator.
@@ -362,7 +365,6 @@ export default defineConfig({
         '**/types.ts',
         'src/sdk/**',
         'src/bin.ts',
-        'src/client/client-types.ts',
         'src/core/interactor-types.ts',
         'packages/remote/src/remote-config.ts',
       ],

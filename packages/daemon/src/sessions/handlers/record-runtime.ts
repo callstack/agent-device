@@ -3,10 +3,7 @@ import type { DaemonPlatformServices } from '../../core/platform-services.ts';
 import path from 'node:path';
 import type { DurableResourceEnvelope } from '@agent-device/contracts/durable-resource-envelope';
 import type { PlatformRequestScope } from '@agent-device/contracts/platform-runtime-host';
-import type {
-  ScreenRecordingCompletion,
-  ScreenRecordingStartInput,
-} from '@agent-device/contracts/screen-recording-runtime';
+import type { ScreenRecordingStartInput } from '@agent-device/contracts/screen-recording-runtime';
 import {
   bindSessionScreenRecording,
   bindRecordOnlyScreenRecording,
@@ -19,7 +16,7 @@ import {
 } from '@agent-device/contracts/screen-recording-runtime-plan';
 import { isWholeScreenRecordingScope } from '@agent-device/contracts/recording';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
-import { namesSessionExplicitly } from '@agent-device/kernel/contracts';
+import { namesSessionExplicitly } from '@agent-device/kernel/record';
 import {
   deviceIdentityFlag,
   type DeviceIdentity,
@@ -37,13 +34,14 @@ import {
   finishRecoveredScreenRecording,
   screenRecordingDurableResource,
 } from '@agent-device/capture-kit/screen-recording-session-resource';
+import { readDurableCaptureEndedCause } from '@agent-device/capture-kit/durable-capture';
 import {
   resolveScreenRecordingStopRecovery,
-  screenRecordingManifestDevice,
+  readStoredCompletion,
   screenRecordingManifestIsTerminal,
 } from '@agent-device/capture-kit/screen-recording-stop-recovery';
 import { resolveSessionScope } from '../session-routing.ts';
-import type { SessionStore } from '../../core/session-store.ts';
+import { type SessionStore, SessionCoordinator } from '../../core/session-store.ts';
 import type {
   BindDeviceRuntime,
   BindExactDeviceRuntime,
@@ -53,6 +51,12 @@ import { requestCwd } from '../../core/context.ts';
 import type { SessionRef, SessionState } from '../../core/session-state.ts';
 import { sessionHasOwnersBeyondRecording } from '../../core/session-state.ts';
 import { withCaptureOutputOwnership } from '../../core/capture-output-ownership.ts';
+import { resolveLeaseScope } from '../../core/lease-context.ts';
+import {
+  leasedOutputRefusal,
+  leaseVerifier,
+  requestHoldsOutputLease,
+} from '../../resources/artifact-tracking.ts';
 import { recordSessionAction } from '../../core/session-action-recorder.ts';
 import {
   missingAppSessionResponse,
@@ -65,14 +69,16 @@ import {
   recordingExtensionForPlatform,
   resolveRecordingOutputPaths,
 } from '@agent-device/capture-kit/recording-output-path';
-import { buildRemoteTempArtifactPath } from '@agent-device/contracts/daemon-http';
+import { isRemoteTempArtifactPath, normalizeTenantId } from '@agent-device/contracts/daemon-http';
 import { randomUUID } from 'node:crypto';
 import {
   buildRecordingStartResponse,
+  buildRecordingEndedStopResponse,
   buildRecordingStartedAction,
   buildRecordingStopResponse,
   buildRecordingUnsupportedResponse,
-  isDaemonOwnedRecordingOutput,
+  recordingOutputLeaseVerifier,
+  UNLEASED_CAPTURE,
 } from './record-runtime-response.ts';
 import { resolveRequestTargetDevice } from '../../core/request-device-resolution.ts';
 
@@ -81,19 +87,23 @@ import { resolveRequestTargetDevice } from '../../core/request-device-resolution
  * first owes a session action: the request that terminalized the recording already recorded it.
  */
 type ScreenRecordingStop = Readonly<{
-  completion: ScreenRecordingCompletion;
+  envelope: DurableResourceEnvelope<'screen-recording'>;
   recordsSessionAction: boolean;
+  /** Whether this live stop committed the completion. A replay or a recovery never publishes. */
+  publishesOutputs: boolean;
 }>;
 
 export type RecordRuntimeHandlerParams = Readonly<{
   req: DaemonRequest;
   sessionName: string;
   sessionStore: SessionStore;
+  sessionRef?: SessionRef;
   bindDevice: BindDeviceRuntime;
   platformServices: DaemonPlatformServices;
   bindExactDevice: BindExactDeviceRuntime;
   admissionLedger: ScreenRecordingAdmissionLedger;
   requestScope: PlatformRequestScope;
+  suiteRecording?: true;
   retainDeviceExecutionLock(deviceId: string): Promise<void>;
   throwIfCanceled(): void;
 }>;
@@ -112,7 +122,7 @@ async function handleRecordCommandUnsafe(
   params: RecordRuntimeHandlerParams,
 ): Promise<DaemonResponse> {
   const { req, sessionName, sessionStore } = params;
-  const existingRef = sessionStore.lookup(sessionName);
+  const existingRef = params.sessionRef ?? sessionStore.lookup(sessionName);
   const existingSession = existingRef?.session;
   const { plan, scope } = resolveRecordPlan(req, existingSession);
   // The app-scope refusal states what a start needs beyond a device, so it answers only for a
@@ -127,7 +137,9 @@ async function handleRecordCommandUnsafe(
   ) {
     return missingAppSessionResponse(req);
   }
-  const resolvedSession = await resolveRecordingSession(params, existingRef, plan);
+  const authorized = plan.kind === 'start' ? undefined : readStopEnvelope(params);
+  if (authorized) assertRequestMayStopRecording(params, authorized, existingRef);
+  const resolvedSession = await resolveRecordingSession(params, existingRef, authorized?.device);
   const { session } = resolvedSession;
   if (plan.kind === 'start') {
     return await startRecording(
@@ -145,6 +157,7 @@ async function handleRecordCommandUnsafe(
     resolvedSession.ref,
     plan.kind,
     resolvedSession.needsReadiness,
+    authorized,
   );
 }
 
@@ -163,51 +176,27 @@ function resolveRecordPlan(req: DaemonRequest, session: SessionState | undefined
 async function resolveRecordingSession(
   params: RecordRuntimeHandlerParams,
   ref: SessionRef | undefined,
-  plan: ReturnType<typeof resolveRecordPlan>['plan'],
+  recorded: DeviceIdentity | undefined,
 ): Promise<Readonly<{ session: SessionState; ref?: SessionRef; needsReadiness: boolean }>> {
   if (ref) return { session: params.sessionStore.requireCurrent(ref), ref, needsReadiness: false };
-  const device = await resolveUnheldRecordingDevice(params, plan);
+  const device = await resolveUnheldRecordingDevice(params, recorded);
   await params.retainDeviceExecutionLock(device.id);
   return { session: createRecordOnlySession(params, device), needsReadiness: true };
 }
 
-/**
- * The device an unheld record request is answered on, and the single place the record handler
- * applies the named-session rule (#3674) at its only device selection.
- *
- * A request that names a session this daemon does not hold and states no device is answered from
- * the durable manifest the session address finds, never from a sweep of every device on the host:
- * a decodable manifest is re-resolved with the request's scope and lease keys under the manifest's
- * family (admission proved the request states no device), and a start or a stop with no decodable
- * manifest to recover from refuses with the named-session error.
- * `assertManifestBelongsToRequest` owns the proof that the resolved device
- * and session address match the manifest.
- *
- * The two shapes that keep their chosen target are unchanged: a request that never named a
- * session resolves sessionlessly from its flags, and one that states a device selector resolves
- * from it.
- */
 async function resolveUnheldRecordingDevice(
   params: RecordRuntimeHandlerParams,
-  plan: ReturnType<typeof resolveRecordPlan>['plan'],
+  recorded: DeviceIdentity | undefined,
 ): Promise<DeviceInfo> {
   const { req, sessionName } = params;
   if (!namesSessionWithoutTarget(req))
     return await resolveRequestTargetDevice(req, { env: params.sessionStore.host.env });
-  if (plan.kind === 'stop-recovery') {
-    const recorded = screenRecordingManifestDevice({
-      sessionName,
-      sessionStore: params.sessionStore,
-    });
-    if (recorded) {
-      return await resolveManifestDevice(params, recorded);
-    }
-  }
+  // A named unheld session only selects the device from its authorized manifest (#3674).
+  if (recorded) return await resolveManifestDevice(params, recorded);
   const { namedSessionNotFoundError } = await import('../../core/explicit-session-resolution.ts');
-  throw namedSessionNotFoundError(sessionName);
+  throw namedSessionNotFoundError(req, sessionName);
 }
 
-/** Whether this request is addressed to a session and leaves its device to the session. */
 function namesSessionWithoutTarget(req: DaemonRequest): boolean {
   return namesSessionExplicitly(req) && !hasDeviceSelectionInput(req.flags);
 }
@@ -248,9 +237,12 @@ async function startRecording(
   if (session.screenRecording) {
     return { ok: false, error: { code: 'INVALID_ARGS', message: 'recording already in progress' } };
   }
-  const draft = ref
+  const slot = ref
     ? undefined
-    : bindRecordOnlyScreenRecording(params.sessionStore, params.sessionName, session);
+    : new SessionCoordinator(params.sessionStore).reserve(params.req, params.sessionName);
+  const draft =
+    slot && bindRecordOnlyScreenRecording(params.sessionStore, params.sessionName, session, slot);
+  const lifetimeId = ref?.lifetime.journalId ?? slot!.lifetimeId;
   const binding = ref ? bindSessionScreenRecording(params.sessionStore, ref) : draft!.binding;
   binding.assertAdoptable();
   const admission = await params.bindDevice(session.device, screenRecordingAdmissionUse);
@@ -273,10 +265,10 @@ async function startRecording(
   });
   const { fence, outputPaths } = prepareRecordingStart(params, session);
   binding.assertAdoptable();
+  params.throwIfCanceled();
   const started = await runtime.operations.screenRecordingStart(
     screenRecordingStartInput(params, session, prepared, fence, outputPaths),
   );
-  const tenantId = session.lease?.tenantId ?? params.req.meta?.tenantId;
   await adoptStartedScreenRecording({
     admissionLedger: params.admissionLedger,
     binding,
@@ -284,17 +276,7 @@ async function startRecording(
     owner: runtime.owner,
     fence,
     ...started,
-    envelope:
-      params.req.internal?.publicNetworkOnly || tenantId
-        ? {
-            ...started.envelope,
-            metadata: {
-              ...started.envelope.metadata,
-              ...(params.req.internal?.publicNetworkOnly ? { remoteCaptureOutput: true } : {}),
-              ...(tenantId ? { remoteCaptureTenantId: tenantId } : {}),
-            },
-          }
-        : started.envelope,
+    envelope: withCaptureOwner(started.envelope, params, outputPaths, lifetimeId),
     throwIfCanceled: params.throwIfCanceled,
   });
   const adoptedRef = ref ?? draft!.requireRef();
@@ -312,7 +294,41 @@ async function startRecording(
     snapshot,
     params.sessionStore.ensureSessionDir(params.sessionName),
     outputPaths.requestedPath,
+    outputPaths.daemonOwned === true,
   );
+}
+
+/**
+ * Names in the manifest who gets the export: a remote caller, its tenant, and the lease that started
+ * the recording, or that no lease did. A manifest that names neither is of unknown ownership.
+ */
+function withCaptureOwner(
+  envelope: DurableResourceEnvelope<'screen-recording'>,
+  { req, suiteRecording }: RecordRuntimeHandlerParams,
+  output: RecordingStartPaths,
+  lifetimeId: string,
+): DurableResourceEnvelope<'screen-recording'> {
+  const lease = req.internal?.admittedLease;
+  const tenantId = normalizeTenantId(lease?.tenantId ?? req.meta?.tenantId);
+  const leaseId = lease?.leaseId;
+  return {
+    ...envelope,
+    metadata: {
+      ...envelope.metadata,
+      ...(output.daemonOwned
+        ? {
+            remoteCaptureOutput: true,
+            remoteCapturePath: output.outputPath,
+            remoteCaptureReservation: envelope.fence.token,
+            remoteCaptureLifetime: lifetimeId,
+            remoteCaptureTenantId: tenantId ?? null,
+            ...(suiteRecording ? { suiteRecordingArchivePath: req.positionals?.[1] } : {}),
+          }
+        : {}),
+      ...(!output.daemonOwned && tenantId ? { remoteCaptureTenantId: tenantId } : {}),
+      remoteCaptureLease: leaseId ? leaseVerifier(leaseId) : UNLEASED_CAPTURE,
+    },
+  };
 }
 
 function prepareRecordingStart(params: RecordRuntimeHandlerParams, session: SessionState) {
@@ -331,21 +347,31 @@ function prepareRecordingStart(params: RecordRuntimeHandlerParams, session: Sess
       session.device.platform,
       params.sessionStore.host.cwd,
       params.sessionStore.ensureSessionDir(params.sessionName),
+      params.suiteRecording,
     ),
   };
 }
 
-type RecordingStartPaths = RecordingOutputPaths & Readonly<{ clientOutputPath?: string }>;
+type RecordingStartPaths = RecordingOutputPaths &
+  Readonly<{ clientOutputPath?: string; daemonOwned?: true }>;
 
 function resolveRecordingStartPaths(
   req: DaemonRequest,
   platform: Platform,
   hostCwd: string,
   sessionDir: string,
+  suiteRecording?: true,
 ): RecordingStartPaths {
   const requestedPath = req.positionals?.[1];
   const clientOutputPath = req.meta?.clientArtifactPaths?.outPath;
-  if (req.internal?.publicNetworkOnly) {
+  const remotePlaceholder =
+    requestedPath !== undefined &&
+    isRemoteTempArtifactPath(requestedPath, 'recording', path.extname(requestedPath));
+  if (
+    suiteRecording ||
+    req.internal?.publicNetworkOnly ||
+    (clientOutputPath !== undefined && (requestedPath === undefined || remotePlaceholder))
+  ) {
     const extension = recordingExtensionForPlatform(platform);
     return {
       ...resolveRecordingOutputPaths({
@@ -353,22 +379,15 @@ function resolveRecordingStartPaths(
         platform,
         cwd: hostCwd,
       }),
+      daemonOwned: true,
       ...(clientOutputPath === undefined
         ? {}
-        : { clientOutputPath: appendRecordingExtensionWhenMissing(clientOutputPath, extension) }),
-    };
-  }
-  if (requestedPath === undefined && clientOutputPath !== undefined) {
-    // A remote caller that names no path cannot know the session platform's extension, so it sends
-    // its local destination without one; its cwd does not exist on this host.
-    const extension = recordingExtensionForPlatform(platform);
-    return {
-      ...resolveRecordingOutputPaths({
-        requestedPath: buildRemoteTempArtifactPath('recording', extension),
-        platform,
-        cwd: hostCwd,
-      }),
-      clientOutputPath: appendRecordingExtensionWhenMissing(clientOutputPath, extension),
+        : {
+            clientOutputPath:
+              remotePlaceholder && !req.internal?.publicNetworkOnly
+                ? clientOutputPath
+                : appendRecordingExtensionWhenMissing(clientOutputPath, extension),
+          }),
     };
   }
   return {
@@ -417,43 +436,21 @@ async function stopRecording(
   ref: SessionRef | undefined,
   kind: 'stop-live' | 'stop-recovery',
   needsReadiness: boolean,
+  authorized: DurableResourceEnvelope<'screen-recording'> | undefined,
 ): Promise<DaemonResponse> {
   let stopped: ScreenRecordingStop;
-  // A recovered recording has no touch events left to draw, so only a live stop reads the flag.
-  if (kind === 'stop-live' && params.req.flags?.hideTouches === true) {
-    session.screenRecording?.handle.skipOverlay();
-  }
   try {
     stopped =
       kind === 'stop-live'
-        ? {
-            completion: await finishLiveScreenRecording({
-              intent: 'capture',
-              binding: bindSessionScreenRecording(params.sessionStore, ref!),
-            }),
-            recordsSessionAction: true,
-          }
-        : await finishRecovered(params, session, needsReadiness);
+        ? await finishAuthorizedLiveRecording(params, ref!, authorized)
+        : await finishRecovered(params, session, needsReadiness, authorized, ref);
   } catch (error) {
     deleteTerminalRecordOnlySession(params, ref);
     throw error;
   }
-  const completion = stopped.completion;
-  const response = buildRecordingStopResponse(completion);
-  const resourcePath = screenRecordingDurableResource.resourcePath(
-    params.sessionStore,
-    params.sessionName,
-  );
-  const record = screenRecordingDurableResource.store.read(resourcePath);
-  const daemonOwned = isDaemonOwnedRecordingOutput(
-    completion,
-    record.status === 'decoded' && record.envelope.metadata?.remoteCaptureOutput === true,
-  );
-  const tenantId =
-    record.status === 'decoded' &&
-    typeof record.envelope.metadata?.remoteCaptureTenantId === 'string'
-      ? record.envelope.metadata.remoteCaptureTenantId
-      : session.lease?.tenantId;
+  const { envelope } = stopped;
+  const completion = readStoredCompletion(envelope.metadata);
+  if (!completion) return endedRecordingStop(params, ref, stopped);
   if (stopped.recordsSessionAction) {
     recordSessionAction(params.sessionStore, ref, params.req, params.req.command, {
       action: 'stop',
@@ -468,16 +465,150 @@ async function stopRecording(
   // session has to be re-read here, because the record this stop started with may have gained an
   // app, a capture, a claim, or a lease while the recording was being finished.
   if (ref) retireRecordOnlySession(params.sessionStore, ref);
-  return response.ok && response.data
+  if (envelope.metadata?.suiteRecordingArchivePath) {
+    if (stopped.publishesOutputs)
+      params.sessionStore.noteSuiteRecordingCommitted(envelope.fence.token);
+    return { ok: true, data: { recording: 'stopped' } };
+  }
+  const remote =
+    isRemoteRecordingRequest(params) || envelope.metadata?.remoteCaptureOutput === true;
+  const artifacts = remote
+    ? (await import('../recording-outputs.ts')).commitRecordingOutputs(
+        envelope,
+        stopped.publishesOutputs,
+      )
+    : undefined;
+  const response = buildRecordingStopResponse(completion, artifacts, remote);
+  return !remote && response.ok && response.data
     ? {
         ...response,
-        data: withCaptureOutputOwnership(
-          response.data,
-          daemonOwned ? 'daemon' : 'caller',
-          tenantId,
-        ),
+        data: withCaptureOutputOwnership(response.data, 'caller', {
+          tenantId: normalizeTenantId(envelope.metadata?.remoteCaptureTenantId),
+          leaseVerifier: recordingOutputLeaseVerifier(envelope.metadata) ?? null,
+        }),
       }
     : response;
+}
+
+/**
+ * A stop for a record the device's reboot settled: nothing was exported, so there is nothing to
+ * serve or lease. Any other completed record without a stored export stays refused.
+ */
+function endedRecordingStop(
+  params: RecordRuntimeHandlerParams,
+  ref: SessionRef | undefined,
+  stopped: ScreenRecordingStop,
+): DaemonResponse {
+  const cause = readDurableCaptureEndedCause(stopped.envelope);
+  if (!cause) throw leasedOutputRefusal('Recording');
+  if (stopped.recordsSessionAction)
+    recordSessionAction(params.sessionStore, ref, params.req, params.req.command, {
+      action: 'stop',
+    });
+  if (ref) retireRecordOnlySession(params.sessionStore, ref);
+  return buildRecordingEndedStopResponse(cause);
+}
+
+async function finishAuthorizedLiveRecording(
+  params: RecordRuntimeHandlerParams,
+  ref: SessionRef,
+  authorized: DurableResourceEnvelope<'screen-recording'> | undefined,
+): Promise<ScreenRecordingStop> {
+  const binding = bindSessionScreenRecording(params.sessionStore, ref);
+  const active = binding.read();
+  if (!authorized || !active || !sameRecordingFence(active.envelope, authorized))
+    throw leasedOutputRefusal('Recording');
+  if (params.req.flags?.hideTouches === true) active.handle.skipOverlay();
+  let committed = false;
+  await finishLiveScreenRecording({
+    intent: 'capture',
+    binding,
+    signal: params.requestScope.signal,
+    onCompletionCommitted: () => {
+      committed = true;
+    },
+  });
+  return {
+    envelope: requireFinishedEnvelope(params, authorized, ref),
+    recordsSessionAction: true,
+    publishesOutputs: committed,
+  };
+}
+
+function isRemoteRecordingRequest(params: RecordRuntimeHandlerParams): boolean {
+  return (
+    params.req.internal?.publicNetworkOnly === true ||
+    params.req.meta?.clientArtifactPaths?.outPath !== undefined
+  );
+}
+
+function readStopEnvelope(params: RecordRuntimeHandlerParams) {
+  const record = screenRecordingDurableResource.store.read(
+    screenRecordingDurableResource.resourcePath(params.sessionStore, params.sessionName),
+  );
+  if (record.status === 'unreattachable') throw leasedOutputRefusal('Recording');
+  if (record.status !== 'decoded') return undefined;
+  if (record.envelope.metadata?.suiteRecordingArchivePath && !params.suiteRecording)
+    throw leasedOutputRefusal('Recording');
+  return record.envelope;
+}
+
+function sameRecordingFence(
+  left: DurableResourceEnvelope<'screen-recording'>,
+  right: DurableResourceEnvelope<'screen-recording'>,
+): boolean {
+  return (
+    left.sessionId === right.sessionId &&
+    left.fence.token === right.fence.token &&
+    left.fence.generation === right.fence.generation
+  );
+}
+
+function requireFinishedEnvelope(
+  params: RecordRuntimeHandlerParams,
+  expected: DurableResourceEnvelope<'screen-recording'>,
+  ref?: SessionRef,
+) {
+  const envelope = readStopEnvelope(params);
+  if (
+    !envelope ||
+    envelope.lifecycle !== 'completed' ||
+    !sameRecordingFence(envelope, expected) ||
+    envelope.metadata?.remoteCapturePath !== expected.metadata?.remoteCapturePath
+  )
+    throw leasedOutputRefusal('Recording');
+  assertRequestMayStopRecording(params, envelope, ref);
+  return envelope;
+}
+
+/**
+ * A stopped export needs only the lease id of its owner, also after
+ * that lease ended. A recording that still runs needs the admitted lease.
+ */
+function assertRequestMayStopRecording(
+  params: RecordRuntimeHandlerParams,
+  envelope: DurableResourceEnvelope<'screen-recording'>,
+  ref?: SessionRef,
+): void {
+  const { metadata, lifecycle } = envelope;
+  const remote = metadata?.remoteCaptureOutput === true;
+  const owner = recordingOutputLeaseVerifier(metadata);
+  const admitted = params.req.internal?.admittedLease;
+  if (isRemoteRecordingRequest(params) && (owner === undefined || !remote))
+    throw leasedOutputRefusal('Recording');
+  if (remote) {
+    const tenant = normalizeTenantId(admitted?.tenantId ?? params.req.meta?.tenantId) ?? null;
+    if (tenant !== metadata.remoteCaptureTenantId) throw leasedOutputRefusal('Recording');
+    if (ref && ref.lifetime.journalId !== metadata.remoteCaptureLifetime)
+      throw leasedOutputRefusal('Recording');
+  }
+  if (typeof owner !== 'string') return;
+  const admittedLeaseId = admitted?.leaseId;
+  const presented =
+    lifecycle === 'completed'
+      ? (resolveLeaseScope(params.req).leaseId ?? admittedLeaseId)
+      : admittedLeaseId;
+  if (!requestHoldsOutputLease(owner, presented)) throw leasedOutputRefusal('Recording');
 }
 
 function deleteTerminalRecordOnlySession(
@@ -509,24 +640,34 @@ async function finishRecovered(
   params: RecordRuntimeHandlerParams,
   session: SessionState,
   needsReadiness: boolean,
+  authorized: DurableResourceEnvelope<'screen-recording'> | undefined,
+  ref?: SessionRef,
 ): Promise<ScreenRecordingStop> {
+  if (!authorized) throw new AppError('INVALID_ARGS', 'no active recording');
   const recovery = resolveScreenRecordingStopRecovery({
     sessionName: params.sessionName,
     sessionStore: params.sessionStore,
     device: session.device,
+    admittedEnvelope: authorized,
   });
-  if (recovery.kind === 'completed') {
-    return { completion: recovery.completion, recordsSessionAction: false };
-  }
-  if (recovery.kind === 'none') {
-    throw new AppError('INVALID_ARGS', 'no active recording');
-  }
-  const completion = await finishRecoveredScreenRecording({
+  if (recovery.kind === 'none') throw new AppError('INVALID_ARGS', 'no active recording');
+  if (recovery.kind === 'completed' || recovery.kind === 'ended')
+    return { envelope: recovery.envelope, recordsSessionAction: false, publishesOutputs: false };
+  const acquire = exactRecoveryControl(params, session.device, needsReadiness);
+  await finishRecoveredScreenRecording({
     resourcePath: recovery.resourcePath,
     scope: params.requestScope,
-    acquireControl: exactRecoveryControl(params, session.device, needsReadiness),
+    acquireControl: (envelope, scope) => {
+      if (!sameRecordingFence(envelope, recovery.envelope)) throw leasedOutputRefusal('Recording');
+      assertRequestMayStopRecording(params, envelope, ref);
+      return acquire(envelope, scope);
+    },
   });
-  return { completion, recordsSessionAction: true };
+  return {
+    envelope: requireFinishedEnvelope(params, authorized, ref),
+    recordsSessionAction: true,
+    publishesOutputs: false,
+  };
 }
 
 /**

@@ -22,6 +22,7 @@ import {
 import {
   acquireAndroidSnapshotHelperSession,
   getLiveAndroidSnapshotHelperSession,
+  recordAndroidSnapshotHelperReusedCapture,
   retireFailedAndroidSnapshotHelperSession,
   stopAndroidSnapshotHelperSession,
   type AndroidSnapshotHelperSessionAcquisition,
@@ -52,6 +53,7 @@ export async function captureFromAndroidSnapshotHelperSession(
       commands: session.commands,
     });
     session.capturedCount += 1;
+    if (reused) recordAndroidSnapshotHelperReusedCapture(session.identity);
     return {
       xml: output.xml,
       metadata: {
@@ -61,6 +63,7 @@ export async function captureFromAndroidSnapshotHelperSession(
       },
     };
   } catch (error) {
+    if (options.ownsHelperSession === false) throw error;
     // Read before the retirement below, which ends the process: a process that is still running
     // has no cause of its own to report, and the retirement never waits for one.
     const instrumentation = session.processRecord.current();

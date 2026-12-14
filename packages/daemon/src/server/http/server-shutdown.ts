@@ -2,9 +2,11 @@ import type {
   PluginCleanupOutcome,
   PluginInventoryEntry,
 } from '@agent-device/contracts/plugin-inventory';
-import { normalizeError, type NormalizedError } from '@agent-device/kernel/errors';
+import { AppError, normalizeError, type NormalizedError } from '@agent-device/kernel/errors';
+import type { LeaseCleanupFailure } from '@agent-device/daemon-contracts/daemon-shutdown-report';
 import { settleWithin, type SettleWithinOutcome } from '@agent-device/host-kit/settle-within';
 import type { DaemonServer } from './transport.ts';
+import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { RuntimeHintsApplicationInput } from '@agent-device/contracts/application-lifecycle-runtime';
 import { SessionStore } from '../../core/session-store.ts';
 import type { SessionRef, SessionState } from '../../core/session-state.ts';
@@ -53,6 +55,7 @@ export async function closeDaemonServers(
 
 /** What a closed daemon runtime leaves behind, by kind of resource. */
 export type ShutdownReport = {
+  leaseCleanupFailures?: LeaseCleanupFailure[];
   /** Provider lease releases, by lease id. `unknown` was still in flight when the budget ran out. */
   providerReleases: { completed: string[]; pending: string[]; unknown: string[] };
   /** Device runners, by device id: `handedOff` was left running for the next daemon. */
@@ -69,7 +72,9 @@ export type ShutdownReport = {
   plugins: {
     disposed: string[];
     failed: {
-      provider: string;
+      provider?: string;
+      backend?: string;
+      platform?: string;
       source?: PluginCleanupOutcome['source'];
       step: 'shutdown' | 'dispose';
       error: NormalizedError;
@@ -106,7 +111,7 @@ export function describeUnfinishedShutdownWork(report: ShutdownReport): string[]
   }
   for (const failure of report.plugins.failed) {
     lines.push(
-      `Daemon shutdown: plugin ${failure.provider} failed to ${failure.step === 'shutdown' ? 'shut down' : 'dispose'}: ${failure.error.message}`,
+      `Daemon shutdown: plugin ${failure.provider ?? `replay backend ${failure.backend}`} failed to ${failure.step === 'shutdown' ? 'shut down' : 'dispose'}: ${failure.error.message}`,
     );
   }
   const { pending, unknown } = report.providerReleases;
@@ -151,7 +156,7 @@ export type PluginClose = Readonly<{
 /**
  * The daemon's one plugin cleanup: the registry closes each plugin (runtime shutdown, then dispose)
  * and answers with a per-plugin outcome. Bounded, because one plugin that never finishes must not
- * hold the whole close: past the budget every active plugin is reported pending while its cleanup
+ * hold the whole close: past the budget every registered plugin is reported pending while its cleanup
  * keeps running.
  */
 export function createPluginClose(params: {
@@ -160,10 +165,11 @@ export function createPluginClose(params: {
   timeoutMs?: number;
 }): PluginClose {
   let closing: Promise<ShutdownReport['plugins']> | undefined;
-  const activeProviders = (): string[] =>
-    params.inventory.flatMap((entry) =>
-      entry.state === 'active' && entry.provider !== undefined ? [entry.provider] : [],
-    );
+  const cleanupOwners = params.inventory.flatMap((entry) =>
+    entry.state === 'active'
+      ? [{ provider: entry.provider, backend: entry.backend, platform: entry.platform }]
+      : [],
+  );
   return {
     close: () =>
       (closing ??= (async () => {
@@ -177,8 +183,8 @@ export function createPluginClose(params: {
           const normalized = normalizeError(error);
           return {
             disposed: [],
-            failed: activeProviders().map((provider) => ({
-              provider,
+            failed: cleanupOwners.map((identity) => ({
+              ...identity,
               step: 'shutdown' as const,
               error: normalized,
             })),
@@ -186,7 +192,11 @@ export function createPluginClose(params: {
           };
         }
         if (outcome.kind === 'deadline') {
-          return { disposed: [], failed: [], pending: activeProviders() };
+          return {
+            disposed: [],
+            failed: [],
+            pending: cleanupOwners.map(pluginCleanupName),
+          };
         }
         return reportCleanupOutcomes(outcome.value);
       })()),
@@ -197,7 +207,7 @@ function reportCleanupOutcomes(
   outcomes: readonly PluginCleanupOutcome[],
 ): ShutdownReport['plugins'] {
   const report: ShutdownReport['plugins'] = { disposed: [], failed: [], pending: [] };
-  for (const { provider, source, shutdown, dispose } of outcomes) {
+  for (const { source, shutdown, dispose, ...identity } of outcomes) {
     for (const [step, result] of [
       ['shutdown', shutdown],
       ['dispose', dispose],
@@ -205,15 +215,27 @@ function reportCleanupOutcomes(
       if (result.status !== 'failed') continue;
       const { code, message, hint } = result.error;
       report.failed.push({
-        provider,
+        ...identity,
         source,
         step,
         error: { code, message, ...(hint === undefined ? {} : { hint }) },
       });
     }
-    if (shutdown.status === 'ok' && dispose.status === 'ok') report.disposed.push(provider);
+    if (shutdown.status === 'ok' && dispose.status === 'ok')
+      report.disposed.push(pluginCleanupName(identity));
   }
   return report;
+}
+
+function pluginCleanupName(identity: {
+  provider?: string;
+  backend?: string;
+  platform?: string;
+}): string {
+  return (
+    identity.provider ??
+    (identity.platform ? `platform:${identity.platform}` : `replay-backend:${identity.backend}`)
+  );
 }
 
 /** Undoes startup work in reverse order; a step that throws never stops the ones before it. */
@@ -247,18 +269,22 @@ async function settleDaemonTeardownStep(params: {
   stderr: WritableOutput;
   resource: 'app-log' | 'session' | 'lifecycle';
   teardown: () => Promise<unknown>;
-}): Promise<boolean> {
+}): Promise<string[]> {
   const { session, stderr, resource, teardown } = params;
   try {
     await teardown();
-    return true;
+    return [];
   } catch (error) {
     stderr.write(
       `Daemon ${resource} teardown error (${session.name}): ${
         error instanceof Error ? error.message : String(error)
       }\n`,
     );
-    return false;
+    const steps = error instanceof AppError ? error.details?.failedSteps : undefined;
+    const failedSteps = Array.isArray(steps)
+      ? steps.filter((step) => typeof step === 'string')
+      : [];
+    return failedSteps.length ? failedSteps : [resource];
   }
 }
 
@@ -280,6 +306,8 @@ export async function teardownDaemonSessionForShutdown(params: {
     runtimeHints: RuntimeHintsApplicationInput,
   ) => Promise<void>;
   afterSuccessfulTeardown?: (session: SessionState) => Promise<void>;
+  onFailedSteps?: (steps: string[]) => void;
+  providerInstanceEnded?: () => boolean;
 }): Promise<boolean> {
   const {
     ref,
@@ -300,7 +328,7 @@ export async function teardownDaemonSessionForShutdown(params: {
   // still owns the daemon lock. It is intentionally outside the generic
   // teardown race so lock release and runtime shutdown cannot overtake it.
 
-  const appLogTeardownSucceeded = await settleDaemonTeardownStep({
+  const appLogFailures = await settleDaemonTeardownStep({
     session,
     stderr,
     resource: 'app-log',
@@ -308,7 +336,7 @@ export async function teardownDaemonSessionForShutdown(params: {
   });
   const sessionAfterAppLog = sessionStore.resolveCurrent(ref) ?? session;
   const teardown = (async () => {
-    const genericTeardownSucceeded = await settleDaemonTeardownStep({
+    const resourceFailures = await settleDaemonTeardownStep({
       session,
       stderr,
       resource: 'session',
@@ -318,9 +346,10 @@ export async function teardownDaemonSessionForShutdown(params: {
           ref,
           sessionStore,
           platformCleanup,
+          providerInstanceEnded: params.providerInstanceEnded,
         }),
     });
-    const lifecycleTeardownSucceeded = finalizeApplicationLifecycle
+    const lifecycleFailures = finalizeApplicationLifecycle
       ? await settleDaemonTeardownStep({
           session,
           stderr,
@@ -328,22 +357,25 @@ export async function teardownDaemonSessionForShutdown(params: {
           teardown: async () =>
             await finalizeApplicationLifecycle(sessionAfterAppLog, runtimeHints),
         })
-      : true;
-    return genericTeardownSucceeded && lifecycleTeardownSucceeded;
+      : [];
+    return [...resourceFailures, ...lifecycleFailures];
   })();
   let timedOut = false;
-  let genericTeardownSucceeded = false;
+  let genericFailures = ['session_teardown'];
   try {
     const teardownOutcome = await settleWithin(async () => await teardown, timeoutMs);
     if (teardownOutcome.kind === 'deadline') timedOut = true;
-    else genericTeardownSucceeded = teardownOutcome.value;
+    else genericFailures = teardownOutcome.value;
   } catch {
     // A teardown that rejects is a failed teardown; its own step already wrote why to stderr.
   }
   if (timedOut) {
     stderr.write(`Daemon session teardown timed out (${session.name}).\n`);
+    genericFailures = ['session_teardown_timeout'];
   }
-  const teardownSucceeded = appLogTeardownSucceeded && genericTeardownSucceeded;
+  const failedSteps = [...appLogFailures, ...genericFailures];
+  const teardownSucceeded = failedSteps.length === 0;
+  params.onFailedSteps?.(failedSteps);
   // ADR 0012 decision 6, R7 + commit semantics (C2/C5a): commit the healed
   // `.ad` iff the repair transaction completed, else leave a bounded
   // `REPAIR_SESSION_EXPIRED` tombstone for the reaped-before-finalize case.
@@ -351,4 +383,38 @@ export async function teardownDaemonSessionForShutdown(params: {
   if (teardownSucceeded) await afterSuccessfulTeardown?.(session);
   sessionStore.retire(ref);
   return teardownSucceeded;
+}
+
+export async function teardownDaemonSessions(
+  sessionStore: SessionStore,
+  teardown: (ref: SessionRef) => Promise<{ closed: boolean; failedSteps: string[] }>,
+) {
+  sessionStore.closeAdmission();
+  const sessionsToStop = sessionStore.listRefs();
+  const failedLeases = new Map<string, string[]>();
+  const outcomes = await Promise.all(
+    sessionsToStop.map(async (ref) => {
+      const result = await teardown(ref).catch(() => undefined);
+      const failedSteps = result?.failedSteps ?? ['session_teardown'];
+      const { name, lease } = ref.session;
+      if (lease && failedSteps.length > 0) {
+        const { leaseId, deviceKey } = lease;
+        failedLeases.set(leaseId, [
+          ...new Set([...(failedLeases.get(leaseId) ?? []), ...failedSteps]),
+        ]);
+        emitDiagnostic({
+          phase: 'leased_session_ended',
+          level: 'warn',
+          data: { reason: 'DAEMON_SHUTDOWN', leaseId, session: name, deviceKey, failedSteps },
+        });
+      }
+      return result?.closed ?? false;
+    }),
+  );
+  await sessionStore.flushJournalRemovals();
+  const closedCount = outcomes.filter(Boolean).length;
+  return {
+    sessions: { closed: closedCount, failed: outcomes.length - closedCount },
+    failedLeases,
+  };
 }

@@ -225,6 +225,24 @@ test('daemon direct runner routes reach the provider transport through the reque
     );
 
     calls.runner.length = 0;
+    const press = assertRpcOk(
+      await daemon.callCommand(
+        'keyboard',
+        ['press', 'z'],
+        { ...flags, modifiers: 'command,shift' },
+        {
+          meta: leaseMeta(lease.leaseId),
+        },
+      ),
+    );
+    assert.deepEqual(press.modifiers, ['command', 'shift']);
+    const shortcut = calls.runner.find((call) => call.command.command === 'keyboardPress');
+    assert.equal(shortcut?.command.appBundleId, 'com.example.app');
+    assert.deepEqual(shortcut?.command.keyboardPress, {
+      key: 'z',
+      modifiers: ['command', 'shift'],
+    });
+
     const keyboardMeta = { ...leaseMeta(lease.leaseId), requestId: 'req-keyboard-1' };
     assertRpcOk(await daemon.callCommand('keyboard', ['dismiss'], flags, { meta: keyboardMeta }));
     const dismiss = calls.runner.find((call) => call.command.command === 'keyboardDismiss');

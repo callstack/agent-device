@@ -1,6 +1,6 @@
 import { afterEach, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import { withCapturedStdoutAsync } from '@agent-device/test-kit';
+import { withCapturedStdoutAsync, pluginHome } from '@agent-device/test-kit';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -32,6 +32,7 @@ import { REMOTE_LEASE_IDLE_TTL_MS } from '@agent-device/contracts/lease-scope';
 import { hasDeferredMetroConfig } from '../cli/commands/connection-metro-runtime.ts';
 import { stopMetroTunnel } from '@agent-device/react-native';
 import { AppError } from '@agent-device/kernel/errors';
+import { selectAwsDeviceFarmPlugin } from './test-utils/aws-device-farm-plugin-inventory.ts';
 import {
   hashRemoteConfigFile,
   readActiveConnectionState,
@@ -39,6 +40,12 @@ import {
   writeRemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
+
+vi.mock('@agent-device/plugins/store', async (importOriginal) =>
+  (await import('./test-utils/limrun-plugin-store.ts')).storeWithLimrunInstalled(
+    importOriginal as () => Promise<typeof import('@agent-device/plugins/store')>,
+  ),
+);
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -298,7 +305,7 @@ test('connect proxy rejects remote-config and unknown provider combinations', as
         },
         client: createTestClient(),
       }),
-    /Supported providers: cloud, proxy, browserstack, aws-device-farm/,
+    /Supported providers: cloud, proxy, limrun/,
   );
   fs.rmSync(tempRoot, { recursive: true, force: true });
 });
@@ -692,6 +699,9 @@ test.each(['install', 'uninstall'])('proxy %s allocates a lease first', async (c
 });
 
 test('artifacts command reuses the stored cloud lease without allocating', async () => {
+  const { home } = pluginHome();
+  selectAwsDeviceFarmPlugin(home);
+  vi.stubEnv('AGENT_DEVICE_HOME', home);
   const { tempRoot, stateDir, remoteConfigPath } = connectionWorkspace(
     'agent-device-connect-cloud-artifacts-',
   );
@@ -737,6 +747,11 @@ test('cloud webdriver connection allocates and heartbeats with extended lease TT
   const { tempRoot, stateDir, remoteConfigPath } = connectionWorkspace(
     'agent-device-connect-cloud-ttl-',
   );
+  // The AWS Device Farm capabilities a plugin declares are what earn the extended TTL, so the
+  // store declares them here the way the installed package does.
+  const { home } = pluginHome();
+  selectAwsDeviceFarmPlugin(home);
+  vi.stubEnv('AGENT_DEVICE_HOME', home);
   fs.writeFileSync(remoteConfigPath, JSON.stringify({}));
   seedConnectionState({
     stateDir,
@@ -1317,74 +1332,6 @@ test('deferred materialization allocates pending lease for devices', async () =>
     readRemoteConnectionState({ stateDir, session: 'adc-android' })?.leaseId,
     'lease-devices',
   );
-
-  fs.rmSync(tempRoot, { recursive: true, force: true });
-});
-
-test('deferred provider materialization forwards provider profile fields to lease allocation', async () => {
-  const { tempRoot, stateDir } = connectionWorkspace('agent-device-provider-lease-flags-');
-  const remoteConfigPath = path.join(tempRoot, 'browserstack.json');
-  fs.writeFileSync(
-    remoteConfigPath,
-    JSON.stringify({
-      tenant: 'browserstack',
-      runId: 'browserstack-run',
-      leaseProvider: 'browserstack',
-      leaseBackend: 'android-instance',
-      platform: 'android',
-      device: 'Google Pixel 8',
-      providerOsVersion: '14.0',
-      providerApp: '/tmp/WikipediaSample.apk',
-      providerProject: 'agent-device',
-      providerBuild: 'live-smoke',
-    }),
-  );
-  seedConnectionState({
-    stateDir,
-    state: {
-      session: 'adc-browserstack',
-      remoteConfigPath,
-      tenant: 'browserstack',
-      runId: 'browserstack-run',
-      leaseBackend: 'android-instance',
-      leaseProvider: 'browserstack',
-      platform: 'android',
-    },
-  });
-  const allocate = recordedLeaseAllocate({
-    leaseId: 'lease-browserstack',
-    backend: 'android-instance',
-  });
-
-  const materialized = await materializeRemoteConnectionForCommand({
-    command: 'open',
-    flags: {
-      json: true,
-      help: false,
-      version: false,
-      stateDir,
-      remoteConfig: remoteConfigPath,
-      tenant: 'browserstack',
-      runId: 'browserstack-run',
-      session: 'adc-browserstack',
-      leaseBackend: 'android-instance',
-      platform: 'android',
-      device: 'Google Pixel 8',
-      providerOsVersion: '14.0',
-      providerApp: '/tmp/WikipediaSample.apk',
-      providerProject: 'agent-device',
-      providerBuild: 'live-smoke',
-    },
-    client: createTestClient({ allocate: allocate.stub }),
-  });
-
-  assert.equal(materialized.flags.leaseId, 'lease-browserstack');
-  assert.equal(allocate.request?.platform, 'android');
-  assert.equal(allocate.request?.device, 'Google Pixel 8');
-  assert.equal(allocate.request?.providerApp, '/tmp/WikipediaSample.apk');
-  assert.equal(allocate.request?.providerOsVersion, '14.0');
-  assert.equal(allocate.request?.providerProject, 'agent-device');
-  assert.equal(allocate.request?.providerBuild, 'live-smoke');
 
   fs.rmSync(tempRoot, { recursive: true, force: true });
 });

@@ -9,6 +9,7 @@ import {
   DEFAULT_ALERT_TIMEOUT_MS,
 } from '@agent-device/contracts/alert-contract';
 import type {
+  AcceptAlertInteractorOptions,
   AlertInteractorOptions,
   RunnerCallOptions,
 } from '@agent-device/contracts/interactor-types';
@@ -18,7 +19,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { successText } from '@agent-device/kernel/success-text';
 import { sleep } from '@agent-device/host-kit/retry';
 import { runAppleRunnerCommand } from './core/runner-client.ts';
-import { runMacOsAlertAction } from './os/macos/helper.ts';
+import { macOsDesktop } from './core/macos-desktop.ts';
 
 /**
  * Apple's four alert legs. R59 moved them here from the daemon: how long to look for a transient
@@ -47,7 +48,7 @@ const ALERT_FALLBACK_HINT =
 function runAppleAlert(
   device: DeviceInfo,
   runnerOptions: RunnerCallOptions,
-  options: AlertInteractorOptions | undefined,
+  options: AcceptAlertInteractorOptions | undefined,
   env: Readonly<EnvMap>,
 ): (action: NativeAlertAction, timeoutMs: number) => Promise<Record<string, unknown>> {
   if (isMacOs(device)) {
@@ -56,7 +57,7 @@ function runAppleAlert(
         ? { surface: options.surface }
         : { bundleId: options?.appBundleId, surface: options?.surface };
     return async (action) =>
-      (await runMacOsAlertAction(action, { ...target, env })) as Record<string, unknown>;
+      (await macOsDesktop().runAlertAction(action, { ...target, env })) as Record<string, unknown>;
   }
   return async (action, timeoutMs) =>
     await runAppleRunnerCommand(
@@ -66,6 +67,9 @@ function runAppleAlert(
         action,
         appBundleId: options?.appBundleId,
         timeoutMs: alertRunnerBudgetMs(timeoutMs),
+        ...(action === 'accept' && options?.launchConfirmationOnly
+          ? { launchConfirmationOnly: true }
+          : {}),
       },
       runnerOptions,
     );
@@ -203,7 +207,7 @@ export async function actOnAppleAlert(
   device: DeviceInfo,
   runnerOptions: RunnerCallOptions,
   action: 'accept' | 'dismiss',
-  options: AlertInteractorOptions | undefined,
+  options: AcceptAlertInteractorOptions | undefined,
   env: Readonly<EnvMap>,
 ): Promise<Record<string, unknown>> {
   const runAlert = runAppleAlert(device, runnerOptions, options, env);

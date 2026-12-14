@@ -254,12 +254,20 @@ const noAttachedApp = (error: unknown) =>
   error instanceof AppError && /No webOS app is attached/.test(error.message);
 
 test('a second lease on a held TV is refused with DEVICE_IN_USE', async () => {
-  const { runtime } = await tvRuntime();
+  const { runtime, device } = await tvRuntime();
 
   await assert.rejects(
     runtime.leaseLifecycle.allocate(lease('lease-b')),
     (error: unknown) => error instanceof AppError && error.code === 'DEVICE_IN_USE',
   );
+  assert.deepEqual(await runtime.leaseLifecycle.release(lease('lease-b')), {
+    release: 'confirmed',
+  });
+  assert.equal(
+    await runtime.leaseLifecycle.release({ ...lease('lease-a'), leaseProvider: 'tizen' }),
+    undefined,
+  );
+  assert.ok(runtime.getInteractor(device));
 });
 
 test('a lease that names the held TV by another alias is refused with DEVICE_IN_USE', async () => {
@@ -342,7 +350,7 @@ test.each(['open', 'close'] as const)(
     const interactor = runtime.getInteractor(device)!;
     await interactor.open(APP_ID);
     const cancel = new AbortController();
-    const reopening = runtime.getInteractor(device, cancel.signal)!.open(APP_ID);
+    const reopening = runtime.getInteractor(device, { signal: cancel.signal })!.open(APP_ID);
     const cancelled = assert.rejects(reopening, isRequestCanceledError);
 
     try {
@@ -435,7 +443,10 @@ test('a failed removal reserves the TV until concurrent release retries finish',
   } finally {
     retry.resolve();
   }
-  assert.deepEqual(await releases, [{}, {}]);
+  assert.deepEqual(await releases, [{ release: 'confirmed' }, { release: 'confirmed' }]);
+  assert.deepEqual(await runtime.leaseLifecycle.release(lease('lease-a')), {
+    release: 'confirmed',
+  });
   assert.equal(tunnel.closed, 3);
   assert.ok(await runtime.leaseLifecycle.allocate(lease('lease-b')));
   await assert.rejects(interactor.open(APP_ID), /lease ended/);
@@ -447,7 +458,7 @@ test('a cancelled open closes the tunnel it opened', async () => {
   cancel.abort();
 
   await assert.rejects(
-    runtime.getInteractor(device, cancel.signal)!.open(APP_ID),
+    runtime.getInteractor(device, { signal: cancel.signal })!.open(APP_ID),
     isRequestCanceledError,
   );
 
@@ -876,7 +887,7 @@ test('close and apps hand the request signal to the TV', async () => {
   const { binding, device, runtime, signals } = await boundTv();
 
   await binding.operations.listApps!({ device, filter: 'user-installed' });
-  await runtime.getInteractor(device, scope.signal)!.close!(APP_ID);
+  await runtime.getInteractor(device, { signal: scope.signal })!.close!(APP_ID);
 
   assert.deepEqual(signals.listApps, [scope.signal]);
   assert.deepEqual(signals.close, [scope.signal]);

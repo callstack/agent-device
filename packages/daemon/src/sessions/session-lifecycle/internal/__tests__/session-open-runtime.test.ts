@@ -135,7 +135,7 @@ test('open applies stored runtime launchUrl and reports runtime hints', async ()
       session: 'runtime-open',
       command: 'open',
       positionals: ['Demo'],
-      flags: { platform: 'android' },
+      flags: { platform: 'android', snapshot: false },
       internal: { webSession: { name: 'runtime-open' } },
     },
     sessionName: 'runtime-open',
@@ -148,7 +148,7 @@ test('open applies stored runtime launchUrl and reports runtime hints', async ()
   expect(mockInspectDeviceRuntimeFacts).toHaveBeenCalledTimes(1);
   expect(mockBindDeviceRuntime).toHaveBeenCalledTimes(1);
   expect(mockResolveTargetDevice).toHaveBeenCalledWith(
-    { platform: 'android' },
+    { platform: 'android', snapshot: false },
     {
       androidAvdSelection: 'running-only',
       appleSimulatorAppTarget: 'Demo',
@@ -794,7 +794,7 @@ test('an open of another app reports a warning when the replaced hints cannot be
       session,
       command: 'open',
       positionals: [target],
-      flags: { platform: 'android' },
+      flags: { platform: 'android', snapshot: false },
       runtime: { metroPort },
     });
 

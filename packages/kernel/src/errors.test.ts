@@ -4,8 +4,11 @@ import {
   AppError,
   appNotInstalledDetails,
   defaultHintForCode,
+  KNOWN_APP_ERROR_CODES,
+  retriableForErrorCode,
   discloseDispatch,
   discloseDispatchAfterSteps,
+  discloseUnclassifiedDispatch,
   normalizeError,
   PRE_DISPATCH_REFUSAL_REASONS,
   sessionAppRequiredDetails,
@@ -208,4 +211,405 @@ test('bundled plugin errors preserve codes and details without changing subclass
   class SpecificError extends AppError {}
   assert.ok(new SpecificError('COMMAND_FAILED', 'specific') instanceof SpecificError);
   assert.equal(foreign instanceof SpecificError, false);
+});
+
+test('a producer verdict overwrites; the seam verdict fills only an unclassified failure', () => {
+  const error = new AppError('COMMAND_FAILED', 'tap failed', { hint: 'retry' });
+  assert.equal(discloseUnclassifiedDispatch(error, 'unknown'), error);
+  assert.equal(error.details?.dispatched, 'unknown');
+  assert.equal(discloseDispatch(error, 'no', { dispatchedSteps: 2 }), error);
+  assert.deepEqual(error.details, { hint: 'retry', dispatchedSteps: 2, dispatched: 'no' });
+  discloseUnclassifiedDispatch(error, 'unknown');
+  assert.equal(error.details?.dispatched, 'no');
+});
+
+// hint/diagnosticId/logPath/retriable/supportedOn: what normalizeError lifts
+// out of details onto the wire shape, and what it strips back out.
+
+test('normalizeError adds default hint and strips diagnostic metadata from details', () => {
+  const err = new AppError('COMMAND_FAILED', 'runner failed', {
+    token: 'secret',
+    hint: 'custom hint',
+    diagnosticId: 'diag-1',
+    logPath: '/tmp/diag.log',
+    safe: 'ok',
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.code, 'COMMAND_FAILED');
+  assert.equal(normalized.message, 'runner failed');
+  assert.equal(normalized.hint, 'custom hint');
+  assert.equal(normalized.diagnosticId, 'diag-1');
+  assert.equal(normalized.logPath, '/tmp/diag.log');
+  assert.equal(normalized.details?.token, '[REDACTED]');
+  assert.equal(normalized.details?.safe, 'ok');
+  assert.equal(Object.hasOwn(normalized.details ?? {}, 'hint'), false);
+});
+
+test('normalizeError redacts and bounds a structured cause before putting it on the wire', () => {
+  const cause = Object.assign(
+    new Error(
+      `request to https://example.com/app.apk?token=private-token failed: bearer private-token ${'x'.repeat(500)}`,
+    ),
+    { code: 'ECONNRESET' },
+  );
+
+  const normalized = normalizeError(
+    new AppError('COMMAND_FAILED', 'The daemon failed to fetch the app source', undefined, cause),
+  );
+
+  assert.equal(normalized.cause?.code, 'ECONNRESET');
+  assert.equal(normalized.cause?.message.includes('private-token'), false);
+  assert.match(normalized.cause?.message ?? '', /REDACTED/);
+  assert.ok((normalized.cause?.message.length ?? 0) < cause.message.length);
+});
+
+test('normalizeError lifts details.retriable to the top level and strips it from details', () => {
+  const normalized = normalizeError(
+    new AppError('COMMAND_FAILED', 'adb exited with code 1', {
+      stderr: 'error: device offline',
+      retriable: true,
+    }),
+  );
+  assert.equal(normalized.retriable, true);
+  assert.equal(Object.hasOwn(normalized.details ?? {}, 'retriable'), false);
+});
+
+test('normalizeError omits retriable when the throw site did not classify it', () => {
+  const normalized = normalizeError(new AppError('COMMAND_FAILED', 'adb exited with code 1'));
+  assert.equal(Object.hasOwn(normalized, 'retriable'), false);
+});
+
+// --- ADR 0012 migration step 2: divergence survives daemon -> client -> CLI/MCP ---
+
+test('normalizeError preserves details.divergence verbatim through redaction/stripDiagnosticMeta', () => {
+  const divergence = {
+    version: 1 as const,
+    kind: 'action-failure' as const,
+    step: { index: 2, source: { path: '/tmp/flow.ad', line: 5 } },
+    action: 'click "Save"',
+    cause: { code: 'COMMAND_FAILED', message: 'not hittable' },
+    screen: {
+      state: 'available' as const,
+      refsGeneration: 3,
+      refs: [{ ref: 'e5', role: 'button', label: 'Save' }],
+    },
+    suggestions: [],
+    suggestionCount: 0,
+    resume: { allowed: false as const, reason: 'resume not yet supported' },
+  };
+  const err = new AppError('REPLAY_DIVERGENCE', 'Replay failed at step 2', {
+    step: 2,
+    action: 'click',
+    divergence,
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.code, 'REPLAY_DIVERGENCE');
+  // stripDiagnosticMeta only removes hint/diagnosticId/logPath/retriable/supportedOn.
+  assert.deepEqual(normalized.details?.divergence, divergence);
+  assert.equal(normalized.details?.step, 2);
+});
+
+test('normalizeError ignores a non-string details.diagnosticId/logPath/hint rather than surfacing the wrong-typed value', () => {
+  const normalized = normalizeError(
+    new AppError('COMMAND_FAILED', 'runner failed', {
+      diagnosticId: 12345 as unknown as string,
+      logPath: true as unknown as string,
+      hint: [] as unknown as string,
+    }),
+  );
+  assert.equal(normalized.diagnosticId, undefined);
+  assert.equal(normalized.logPath, undefined);
+  // hint falls back to the code's default once the non-string value is rejected.
+  assert.equal(normalized.hint, defaultHintForCode('COMMAND_FAILED'));
+});
+
+test('normalizeError ignores a non-boolean details.retriable and falls back to the code-level default', () => {
+  const normalized = normalizeError(
+    new AppError('DEVICE_IN_USE', 'device busy', { retriable: 'yes' as unknown as boolean }),
+  );
+  assert.equal(normalized.retriable, true); // retriableForErrorCode('DEVICE_IN_USE') default, not the string.
+});
+
+test('normalizeError omits details entirely once stripping diagnostic-meta keys leaves nothing behind', () => {
+  const normalized = normalizeError(
+    new AppError('COMMAND_FAILED', 'runner failed', {
+      hint: 'custom hint',
+      diagnosticId: 'diag-1',
+      logPath: '/tmp/diag.log',
+      retriable: true,
+      supportedOn: 'ios',
+    }),
+  );
+  assert.equal(normalized.details, undefined);
+});
+
+// --- Cross-cutting contract: normalizeError composes retriableForErrorCode and
+// defaultHintForCode exactly the way packages/daemon/src/server/request-router.ts's
+// enrichDaemonError (`error.retriable ?? retriableForErrorCode(error.code)`)
+// and the CLI's printHumanError expect, for every registered code. Per-code
+// hint/retriability policy itself is pinned in errors-code-policy.test.ts. ---
+
+test('normalizeError resolves the default hint and retriability for every known code when the throw site supplies neither', () => {
+  for (const code of KNOWN_APP_ERROR_CODES) {
+    const normalized = normalizeError(new AppError(code, `failure for ${code}`));
+    assert.equal(normalized.hint, defaultHintForCode(code), code);
+    assert.equal(normalized.retriable, retriableForErrorCode(code), code);
+    assert.equal(
+      Object.hasOwn(normalized, 'retriable'),
+      retriableForErrorCode(code) !== undefined,
+      code,
+    );
+  }
+});
+
+test('normalizeError lets an explicit details.retriable override the code-level default, even overriding DEVICE_IN_USE to false', () => {
+  const normalized = normalizeError(
+    new AppError('DEVICE_IN_USE', 'device busy', { retriable: false }),
+  );
+  assert.equal(normalized.retriable, false);
+});
+
+// maybeEnrichCommandFailedMessage / firstStderrLine: how normalizeError turns a
+// raw process-exit stderr blob into (or leaves alone) the reported message.
+
+test('normalizeError enriches generic command-failed message with stderr excerpt', () => {
+  const err = new AppError('COMMAND_FAILED', 'xcrun exited with code 1', {
+    exitCode: 1,
+    processExitError: true,
+    stderr: '\nOperation not permitted\nUnderlying error details',
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, 'Operation not permitted');
+});
+
+test('normalizeError appends stderr excerpt to specific command-failed messages', () => {
+  const err = new AppError('COMMAND_FAILED', 'Android snapshot helper did not return XML', {
+    exitCode: 1,
+    processExitError: true,
+    stderr: 'instrumentation unavailable\n',
+  });
+  const normalized = normalizeError(err);
+  assert.equal(
+    normalized.message,
+    'Android snapshot helper did not return XML: instrumentation unavailable',
+  );
+});
+
+test('normalizeError does not duplicate an excerpt already present in the message', () => {
+  const err = new AppError('COMMAND_FAILED', 'simctl boot failed: device is locked', {
+    exitCode: 1,
+    processExitError: true,
+    stderr: 'device is locked\n',
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, 'simctl boot failed: device is locked');
+});
+
+test('normalizeError skips simctl boilerplate wrappers in stderr', () => {
+  const err = new AppError('COMMAND_FAILED', 'xcrun exited with code 1', {
+    exitCode: 1,
+    processExitError: true,
+    stderr: [
+      'An error was encountered processing the command (domain=NSPOSIXErrorDomain, code=1):',
+      'Simulator device failed to complete the requested operation.',
+      'Operation not permitted',
+      'Underlying error (domain=NSPOSIXErrorDomain, code=1):',
+      '\tFailed to reset access',
+      '\tOperation not permitted',
+    ].join('\n'),
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, 'Operation not permitted');
+});
+
+test('normalizeError strips adb and severity prefixes from the stderr excerpt', () => {
+  const err = new AppError('COMMAND_FAILED', 'adb exited with code 1', {
+    exitCode: 1,
+    processExitError: true,
+    stderr: 'adb: error: failed to get feature set: device offline\n',
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, 'failed to get feature set: device offline');
+});
+
+test('normalizeError strips a bare error prefix when appending to a curated message', () => {
+  const err = new AppError('COMMAND_FAILED', 'simctl boot failed', {
+    exitCode: 1,
+    processExitError: true,
+    stderr: 'error: device is locked\n',
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, 'simctl boot failed: device is locked');
+});
+
+test('normalizeError skips a stderr line that is only a noise prefix', () => {
+  const err = new AppError('COMMAND_FAILED', 'xcrun exited with code 1', {
+    exitCode: 1,
+    processExitError: true,
+    stderr: 'xcrun: error:\nunable to find utility simctl\n',
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, 'unable to find utility simctl');
+});
+
+// maybeEnrichCommandFailedMessage: gating conditions.
+
+test('normalizeError does not enrich the message for a non-COMMAND_FAILED code, even with processExitError/stderr present', () => {
+  const err = new AppError('DEVICE_NOT_FOUND', 'device vanished', {
+    processExitError: true,
+    stderr: 'some completely different stderr text',
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, 'device vanished');
+});
+
+test('normalizeError does not enrich a COMMAND_FAILED message when processExitError is absent', () => {
+  const err = new AppError('COMMAND_FAILED', 'xcrun exited with code 1', {
+    stderr: 'Operation not permitted',
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, 'xcrun exited with code 1');
+});
+
+test('normalizeError does not enrich a COMMAND_FAILED message when processExitError is exactly false', () => {
+  const err = new AppError('COMMAND_FAILED', 'xcrun exited with code 1', {
+    processExitError: false,
+    stderr: 'Operation not permitted',
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, 'xcrun exited with code 1');
+});
+
+test('normalizeError ignores a non-string details.stderr value rather than enriching the message with it', () => {
+  const err = new AppError('COMMAND_FAILED', 'xcrun exited with code 1', {
+    processExitError: true,
+    stderr: 12345 as unknown as string,
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, 'xcrun exited with code 1');
+});
+
+test('normalizeError leaves the message unchanged when stderr yields no usable excerpt', () => {
+  const err = new AppError('COMMAND_FAILED', 'simctl boot failed', {
+    processExitError: true,
+    // Every line is blank or matches a skip pattern, so firstStderrLine finds nothing.
+    stderr: '\n  \nAn error was encountered processing the command (domain=X, code=1):\n',
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, 'simctl boot failed');
+});
+
+// GENERIC_EXIT_MESSAGE boundary: pins `^\S+ exited with code -?\d+$` exactly —
+// a single tool token, an optional leading minus, and nothing after the digits.
+
+test('normalizeError replaces (rather than appends) for a generic exit message with a negative exit code', () => {
+  const err = new AppError('COMMAND_FAILED', 'xcrun exited with code -1', {
+    processExitError: true,
+    stderr: 'Operation not permitted',
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, 'Operation not permitted');
+});
+
+test('normalizeError appends (rather than replaces) when trailing text follows the exit code', () => {
+  const err = new AppError('COMMAND_FAILED', 'xcrun exited with code 1 (signal 0)', {
+    processExitError: true,
+    stderr: 'Operation not permitted',
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, 'xcrun exited with code 1 (signal 0): Operation not permitted');
+});
+
+test('normalizeError appends (rather than replaces) when the exit code is non-numeric', () => {
+  const err = new AppError('COMMAND_FAILED', 'xcrun exited with code abc', {
+    processExitError: true,
+    stderr: 'Operation not permitted',
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, 'xcrun exited with code abc: Operation not permitted');
+});
+
+test('normalizeError appends (rather than replaces) when the tool token itself contains whitespace', () => {
+  const err = new AppError('COMMAND_FAILED', 'my tool exited with code 1', {
+    processExitError: true,
+    stderr: 'Operation not permitted',
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, 'my tool exited with code 1: Operation not permitted');
+});
+
+// STDERR_NOISE_PREFIX boundary: the adb/xcrun/simctl and "error:" groups each
+// consume only whitespace (`\s*`), never greedily eating adjacent non-whitespace
+// content, and each group is independently optional.
+
+test('normalizeError strips only the adb/xcrun/simctl token, not adjacent non-whitespace content that follows it directly', () => {
+  const err = new AppError('COMMAND_FAILED', 'adb exited with code 1', {
+    processExitError: true,
+    stderr: 'adb:deviceOffline still not ready\n',
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, 'deviceOffline still not ready');
+});
+
+test('normalizeError strips a zero-space "error:" prefix without requiring or over-consuming whitespace', () => {
+  const err = new AppError('COMMAND_FAILED', 'simctl boot failed', {
+    processExitError: true,
+    stderr: 'error:immediate text\n',
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, 'simctl boot failed: immediate text');
+});
+
+test('normalizeError trims each stderr line before prefix-matching, so leading whitespace cannot defeat the anchored noise-prefix regex', () => {
+  // The leading-whitespace line must NOT be the string's first/last line: the
+  // whole `details.stderr` value is `.trim()`-ed once by redaction before
+  // firstStderrLine ever sees it, which would otherwise erase exactly the
+  // whitespace this test needs to keep. A real skip-pattern line ahead of it
+  // keeps that whitespace internal to the string.
+  const err = new AppError('COMMAND_FAILED', 'simctl boot failed', {
+    processExitError: true,
+    stderr:
+      'An error was encountered processing the command (domain=X):\n' +
+      '  error: leading whitespace line\n',
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, 'simctl boot failed: leading whitespace line');
+});
+
+// firstStderrLine truncates an excerpt over 200 characters; pin both sides of
+// that boundary explicitly since a passing-but-short-excerpt test can never
+// exercise it.
+
+test('normalizeError truncates a stderr excerpt over 200 characters and appends an ellipsis', () => {
+  const longLine = 'x'.repeat(250);
+  const err = new AppError('COMMAND_FAILED', 'simctl boot failed', {
+    processExitError: true,
+    stderr: `${longLine}\n`,
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, `simctl boot failed: ${'x'.repeat(200)}...`);
+});
+
+test('normalizeError leaves a stderr excerpt of exactly 200 characters untruncated', () => {
+  const exactLine = 'y'.repeat(200);
+  const err = new AppError('COMMAND_FAILED', 'simctl boot failed', {
+    processExitError: true,
+    stderr: `${exactLine}\n`,
+  });
+  const normalized = normalizeError(err);
+  assert.equal(normalized.message, `simctl boot failed: ${exactLine}`);
+});
+
+test('normalizeError hands the caller the full hint, not its first 400 characters', () => {
+  const hint = [
+    'No device matched the request.',
+    'context line '.repeat(40),
+    'Restart the daemon, then retry.',
+  ].join('\n');
+  assert.ok(hint.length > 400);
+
+  const normalized = normalizeError(
+    new AppError('COMMAND_FAILED', 'daemon runtime unavailable', { hint }),
+  );
+  assert.equal(normalized.hint, hint);
 });

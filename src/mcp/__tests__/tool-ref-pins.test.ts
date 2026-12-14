@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
+import type { AgentDeviceClient } from '@agent-device/command-surface';
+import { createCommandToolExecutor } from '../command-tools.ts';
 import type { AuditSnapshotCommandResult } from '@agent-device/contracts/capture';
 import { createToolRefPinStore } from '../tool-ref-pins.ts';
 
@@ -701,4 +703,47 @@ test('ref-pin store pins the unpinned members of a partly pinned plan', () => {
 
   const pinned = pins.pinInput('press', { session: 'demo', ref: '@e13-s4,@e14' }, undefined);
   assert.deepEqual(pinned, { session: 'demo', ref: '@e13-s4,@e14-s500021' });
+});
+
+test('MCP preserves pins for Android observations and merges refs from iOS observations', async () => {
+  const calls: Array<{ name: string; input: unknown }> = [];
+  const executor = createCommandToolExecutor({
+    createClient: () => ({}) as AgentDeviceClient,
+    runCommand: async (_client, name, input) => {
+      calls.push({ name, input });
+      if (name === 'snapshot') {
+        if (input.observeOnly === true && input.platform === 'android') {
+          return { nodes: [{ index: 0, depth: 0, type: 'Button', label: 'Continue' }] };
+        }
+        return { nodes: [{ ref: 'e2' }], refsGeneration: 9 };
+      }
+      return { message: 'Tapped @e2 (10, 20)' };
+    },
+  });
+
+  await executor.execute('snapshot', { session: 'android-demo' });
+  const androidObservation = await executor.execute('snapshot', {
+    session: 'android-demo',
+    platform: 'android',
+    serial: 'emulator-5554',
+    observeOnly: true,
+  });
+  assert.equal(androidObservation.isError, false);
+  await executor.execute('press', { session: 'android-demo', ref: '@e2' });
+  assert.deepEqual(calls[2], {
+    name: 'press',
+    input: { session: 'android-demo', ref: '@e2-s9' },
+  });
+
+  const iosObservation = await executor.execute('snapshot', {
+    session: 'ios-demo',
+    platform: 'ios',
+    observeOnly: true,
+  });
+  assert.equal(iosObservation.isError, false);
+  await executor.execute('press', { session: 'ios-demo', ref: '@e2' });
+  assert.deepEqual(calls[4], {
+    name: 'press',
+    input: { session: 'ios-demo', ref: '@e2-s9' },
+  });
 });

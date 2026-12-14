@@ -260,7 +260,7 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
     catalog: { group: 'public' },
     frameworkTier: 'extended',
     // R46 retires this command's capability bucket and its `dispatch` leaf together: admission is
-    // whichever action-selected fact (`keyboardStatus`/`keyboardDismiss`/`keyboardEnter`) the
+    // whichever action-selected fact (`keyboardStatus`/`keyboardDismiss`/`keyboardEnter`/`keyboardPress`) the
     // parsed action names, and the only execution is that one bound operation (ADR 0019 §9).
     recordsSessionAction: true,
     recordingEffect: keyboardRecordingEffect,
@@ -338,6 +338,7 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
     daemon: {
       route: 'session',
       refFrameEffect: 'preserve',
+      ignoresSessionLease: true,
       ...REQUEST_EXECUTION_EXEMPT,
     },
     timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
@@ -445,6 +446,8 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
   {
     name: 'close',
     deviceClaimPolicy: 'release-session',
+    // Teardown runs on the committed plugin selection.
+    pluginSync: false,
     ...(ownerFilesEnabled
       ? { ownerFiles: ['packages/command-surface/src/management/app.ts'] as const }
       : {}),

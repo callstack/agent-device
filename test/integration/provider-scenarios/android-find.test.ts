@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { ANDROID_IME_HELPER_FIXTURE_ARTIFACT } from '../../../src/__tests__/test-utils/android-ime-helper.ts';
-import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from '../../../src/__tests__/test-utils/android-snapshot-helper.ts';
+import {
+  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+  trustedInstalledSnapshotHelperResult,
+} from '../../../src/__tests__/test-utils/android-snapshot-helper.ts';
 import type { AndroidAdbProvider } from '@agent-device/platform-android/mechanics';
 import { WAIT_REASONS } from '@agent-device/contracts/wait';
 import { FIND_NO_MATCH_HINT } from '@agent-device/selectors';
@@ -228,6 +231,8 @@ function androidFindAdbResult(
   includeDuplicateAppsRow: boolean,
   ime: ReturnType<typeof createAndroidProviderShellState>,
 ): { stdout: string; stderr: string; exitCode: number } {
+  const installed = trustedInstalledSnapshotHelperResult(args);
+  if (installed) return installed;
   const imeResult = androidImeLifecycleAdbResult(args.join(' '), args, ime);
   if (imeResult) return imeResult;
   const imeAck = androidImeBroadcastAckResult(args);

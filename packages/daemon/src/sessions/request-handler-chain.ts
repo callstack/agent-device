@@ -1,3 +1,4 @@
+import type { ResolveRequestSessionRef } from './request-admission.ts';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../core/platform-services.ts';
 import type { CommandFlags } from '@agent-device/contracts/command';
@@ -9,8 +10,13 @@ import type { DaemonCommandContext } from '../core/context.ts';
 import type { LeaseProviderPorts } from './handlers/lease.ts';
 import type { ProviderAppCatalog } from '@agent-device/contracts/device';
 import type { LeaseRegistry } from '../resources/lease-registry.ts';
-import type { SessionStore } from '../core/session-store.ts';
+import type {
+  AuthorizedSession,
+  SessionStore,
+  WithSessionExecutionLock,
+} from '../core/session-store.ts';
 import type { DaemonInvokeFn, DaemonRequest } from '../core/daemon-request.ts';
+import type { FindSessionAuthority } from '../core/interaction/internal/types.ts';
 import type {
   BindDeviceRuntime,
   BindExactDeviceRuntime,
@@ -50,6 +56,7 @@ type RequestHandlerChainParams = {
   androidObservation?: AndroidObservationAdapter;
   createCommandSurface: CreateDaemonCommandSurface;
   platformResourceCleanup?: PlatformResourceCleanup;
+  deviceShutdownDenied?: boolean;
   bindDevice: BindDeviceRuntime;
   platformServices: DaemonPlatformServices;
   inspectFacts: InspectDeviceRuntimeFacts;
@@ -60,6 +67,11 @@ type RequestHandlerChainParams = {
   perfCaptureAdmissionLedger: PerfCaptureAdmissionLedger;
   screenRecordingAdmissionLedger: ScreenRecordingAdmissionLedger;
   hostDiagnostics?: HostDiagnostics;
+  doctorSession?: AuthorizedSession;
+  /** The admitted session's authority, for the one converted mutating route (ADR 0040). */
+  findSession?: FindSessionAuthority;
+  resolveSessionRef?: ResolveRequestSessionRef;
+  withSessionExecutionLock?: WithSessionExecutionLock;
   requestScope: PlatformRequestScope;
   retainDeviceExecutionLock(deviceId: string): Promise<void>;
   throwIfCanceled(): void;
@@ -152,12 +164,13 @@ async function runLeaseHandler(
       sessionStore: params.sessionStore,
       leaseRegistry: params.leaseRegistry,
       providerRuntimeIds: params.providerRuntimeIds,
-      failedPlugins: params.failedPlugins,
+      pluginInventory: params.pluginInventory,
       providerCredentials: params.providerCredentials,
       leaseLifecycleProvider: params.leaseLifecycleProvider,
       cloudArtifactProvider: params.cloudArtifactProvider,
       endSessionsForLease: params.endSessionsForLease,
       producerOutputs: params.producerOutputs,
+      resolveSessionRef: params.resolveSessionRef,
     }),
   );
 }
@@ -192,10 +205,14 @@ async function runSessionHandler(
       perfCaptureAdmissionLedger: params.perfCaptureAdmissionLedger,
       screenRecordingAdmissionLedger: params.screenRecordingAdmissionLedger,
       hostDiagnostics: params.hostDiagnostics,
+      doctorSession: params.doctorSession,
+      resolveSessionRef: params.resolveSessionRef,
+      withSessionExecutionLock: params.withSessionExecutionLock,
       requestScope: params.requestScope,
       retainDeviceExecutionLock: params.retainDeviceExecutionLock,
       throwIfCanceled: params.throwIfCanceled,
       platformResourceCleanup: params.platformResourceCleanup,
+      deviceShutdownDenied: params.deviceShutdownDenied,
     }),
   );
 }
@@ -208,6 +225,10 @@ async function runSnapshotHandler(
     params.req.command,
     'snapshot',
     await handleSnapshotCommands({
+      attachOwnership: {
+        host: params.host,
+        reconcileOrphanedDeviceClaim: params.reconcileOrphanedDeviceClaim,
+      },
       req: params.req,
       sessionName: params.sessionName,
       logPath: params.logPath,
@@ -281,6 +302,7 @@ async function runFindHandler(
       sessionName: params.sessionName,
       logPath: params.logPath,
       sessionStore: params.sessionStore,
+      findSession: params.findSession,
       createCommandSurface: params.createCommandSurface,
       invoke: params.invoke,
       inspectFacts: params.inspectFacts,

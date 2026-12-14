@@ -7,11 +7,10 @@ import ObjectiveC.runtime
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS) && targetEnvironment(simulator)
 /// Stands in for a prepared `RunnerSimulatorTouch` whose tap contact goes down and then fails. It
 /// counts the edge swipes sent through it.
-private final class InterruptedTapSimulatorTouch: NSObject {
+private final class InterruptedTapSimulatorTouch: RunnerSimulatorTouchDouble {
   var swipes = 0
 
-  @objc(dispatchTapAtPoint:screenSize:touchDown:)
-  func dispatchTap(at point: CGPoint, screenSize: CGSize, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
+  override func tap(at point: CGPoint, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
     touchDown.pointee = true
     return "contact interrupted by the test"
   }
@@ -573,7 +572,7 @@ extension RunnerTests {
     _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar"])
     defer { endBackFixture() }
     let touch = InterruptedTapSimulatorTouch()
-    let restore = try replaceSimulatorTouchPreparation { _, _, _, _ in touch }
+    let restore = try replaceSimulatorTouchPreparation { _, _, _, _, _ in touch }
     defer { restore() }
 
     XCTAssertThrowsError(try performInAppBack(app: app)) { error in
@@ -603,7 +602,7 @@ extension RunnerTests {
 
   /// Delays resolving the edge touch (display, HID client, touchscreen sender) by `seconds`.
   private func slowEdgeTouchPreparation(by seconds: TimeInterval) throws -> () -> Void {
-    try replaceSimulatorTouchPreparation { _, _, _, original in
+    try replaceSimulatorTouchPreparation { _, _, _, _, original in
       Thread.sleep(forTimeInterval: seconds)
       return original()
     }

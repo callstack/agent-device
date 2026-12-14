@@ -14,11 +14,12 @@ import { RETAINED_COMMITS, createLeaseProducerOutputs } from './producer-outputs
 
 const TENANT = 'tenant-a';
 const OTHER_TENANT = 'tenant-b';
+const LEASE_ID = 'lease-1';
 const HAR_FILE_NAME = 'network-lease-1.har';
 
 function lease(): DeviceLease {
   return {
-    leaseId: 'lease-1',
+    leaseId: LEASE_ID,
     tenantId: TENANT,
     runId: 'run-1',
     backend: 'android-instance',
@@ -33,10 +34,16 @@ function setup() {
   const runtime = createRuntimeStateHandle();
   const outputs = createLeaseProducerOutputs(outputsDir, lease());
   const listed = async (tenantId: string) =>
-    await runtime.run(async () => await listDownloadableArtifacts(tenantId, process.env));
+    await runtime.run(
+      async () => await listDownloadableArtifacts({ tenantId, leaseId: LEASE_ID }, process.env),
+    );
   const download = async (artifactId: string, tenantId: string) =>
     await runtime.run(async () => {
-      const opened = await openDownloadableArtifact(artifactId, tenantId, process.env);
+      const opened = await openDownloadableArtifact(
+        artifactId,
+        { tenantId, leaseId: LEASE_ID },
+        process.env,
+      );
       try {
         return (await buffer(opened.stream)).toString('utf8');
       } finally {

@@ -81,6 +81,7 @@ export function serializeSnapshotResult(result: CaptureSnapshotResult): Record<s
     ...(result.truncated === undefined ? {} : { truncated: result.truncated }),
     ...(result.appName ? { appName: result.appName } : {}),
     ...(result.appBundleId ? { appBundleId: result.appBundleId } : {}),
+    ...(result.attachedAppBundleId ? { attachedAppBundleId: result.attachedAppBundleId } : {}),
     ...(result.visibility ? { visibility: result.visibility } : {}),
     ...serializeKeyboardFacts(result),
     ...(result.viewport ? { viewport: result.viewport } : {}),

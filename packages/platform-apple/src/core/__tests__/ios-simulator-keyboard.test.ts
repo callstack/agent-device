@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { beforeEach, test, vi } from 'vitest';
-import { build, type PlistValue } from 'plist';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { mkdtempForTest } from '../../__tests__/tmp-dir.ts';
 import { withFakeAppleTool } from '../../__tests__/fake-apple-tool.ts';
@@ -51,11 +50,15 @@ function preferencesDir(): string {
   return dir;
 }
 
-function writePreferences(contents: Record<string, PlistValue>): void {
-  fs.writeFileSync(
-    path.join(preferencesDir(), 'com.apple.keyboard.preferences.plist'),
-    build(contents),
-  );
+function writePreferences(contents: Record<string, boolean | number>): void {
+  const body = Object.entries(contents)
+    .map(([key, value]) => {
+      const entry = typeof value === 'boolean' ? `<${value}/>` : `<integer>${value}</integer>`;
+      return `<key>${key}</key>${entry}`;
+    })
+    .join('');
+  const plist = `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>${body}</dict></plist>`;
+  fs.writeFileSync(path.join(preferencesDir(), 'com.apple.keyboard.preferences.plist'), plist);
 }
 
 const keyWrite = (key: string) => [

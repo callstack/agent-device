@@ -1,22 +1,50 @@
 import type { DoctorCheck } from '@agent-device/contracts/observability';
-import { commandFirstLine } from '@agent-device/provision-kit/toolchain-probe';
+import type { HarmonyCommandRunner } from './command-host.ts';
+import { HARMONY_HDC_MISSING_HINT } from './toolchain-hint.ts';
 
-export async function harmonyToolchainCheck(): Promise<DoctorCheck> {
-  const versionLine = await commandFirstLine('hdc', ['-v']);
+const HARMONY_TOOLCHAIN_PROBE_TIMEOUT_MS = 3_000;
+
+/**
+ * Probe the HDC executable the plugin would launch from the daemon's startup environment.
+ * A configured toolchain root can supply that executable even when it is outside PATH.
+ */
+export async function harmonyToolchainCheck(commands: HarmonyCommandRunner): Promise<DoctorCheck> {
+  const configuredRootEnvNames = [...commands.configuredToolchainRootEnvNames()];
+  const hdc = await commands.resolveHdc();
+  const result = await commands
+    .run(hdc, ['-v'], { allowFailure: true, timeoutMs: HARMONY_TOOLCHAIN_PROBE_TIMEOUT_MS })
+    .catch(() => undefined);
+  const versionLine = result?.exitCode === 0 ? firstOutputLine(result.stdout) : undefined;
   if (!versionLine) {
     return {
       id: 'toolchain',
       status: 'info',
       summary: 'HarmonyOS toolchain: hdc not found or version check failed.',
-      hint: 'Install HarmonyOS Command Line Tools, then add sdk/default/openharmony/toolchains to PATH or set HDC_SDK_PATH.',
+      hint: HARMONY_HDC_MISSING_HINT,
       command: 'hdc -v',
-      evidence: { hdcVersion: null },
+      evidence: {
+        hdcVersion: null,
+        environmentSource: 'daemon-startup-environment',
+        configuredRootEnvNames,
+      },
     };
   }
   return {
     id: 'toolchain',
     status: 'pass',
     summary: `HarmonyOS toolchain: ${versionLine}.`,
-    evidence: { hdcVersion: versionLine },
+    evidence: {
+      hdcVersion: versionLine,
+      environmentSource: 'daemon-startup-environment',
+      configuredRootEnvNames,
+    },
   };
+}
+
+/** The first non-empty line of a probe's output, the shape every toolchain version prints. */
+function firstOutputLine(output: string): string | undefined {
+  return output
+    .split('\n')
+    .map((line) => line.trim())
+    .find(Boolean);
 }

@@ -293,7 +293,7 @@ extension RunnerTests {
 
       XCTAssertThrowsError(
         try findElement(app: app, selectorKey: "label", selectorValue: label, allowNonHittableFallback: true)
-      ) { XCTAssertTrue($0 is RunnerCoordinateRefusal, "\($0)") }
+      ) { XCTAssertEqual(($0 as? RunnerUnsupportedOperationRefusal)?.kind, .coordinate, "\($0)") }
 
       XCTAssertFalse(didRecordXCTestFailure(since: failureCountBefore))
     }

@@ -56,6 +56,7 @@ export async function resolveBoundSelectorCapture(
     requestScope: PlatformRequestScope;
     device: SessionState['device'];
     session: SessionState | undefined;
+    sessionAddress: string | undefined;
     inspectFacts?: InspectDeviceRuntimeFacts;
     platformServices: DaemonPlatformServices;
     bindDevice?: BindDeviceRuntime;

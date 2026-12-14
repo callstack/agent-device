@@ -19,7 +19,7 @@ type Job = {
     if?: string;
     run?: string;
     uses?: string;
-    with?: Record<string, string>;
+    with?: Record<string, string | boolean>;
   }>;
   uses?: string;
 };
@@ -128,7 +128,7 @@ const readWorkflow = (file: string) =>
 // packed, by ID, and never through actions/download-artifact, which extracts without a path
 // containment check. Planned-source code can change APK bytes but cannot read the key.
 test.each([
-  ['release.yml', 'sign-helpers', ['compile-helpers', 'build'], true],
+  ['release.yml', 'sign-helpers', ['compile-helpers', 'build', 'android-snapshot-helper'], true],
   [
     'release-android-snapshot-helper.yml',
     'sign-helper',
@@ -213,31 +213,134 @@ test('the release build packages the signer output by artifact ID', () => {
   expect(workflow.jobs.build?.env?.AGENT_DEVICE_ANDROID_HELPER_RELEASE).toBe('1');
 });
 
-test.each([
-  ['release.yml', 'compile-helpers'],
-  ['release-android-snapshot-helper.yml', 'compile-helper'],
-])('%s: %s runs release source without an Actions cache token', (file, name) => {
-  expect(readWorkflow(file).jobs[name]?.['cache-mode']).toBe('none');
-});
-
-test('release publication follows the build directly', () => {
-  expect(workflow.jobs.build?.needs).toEqual(['plan', 'sign-helpers']);
-  expect(workflow.jobs.publish?.needs).toEqual(['plan', 'build']);
-});
-
-test('the release build uses a GitHub-hosted runner and restores no dependency cache', () => {
-  expect(workflow.jobs.build?.['runs-on']).toBe('macos-26');
-  expect(workflow.jobs.build?.['cache-mode']).toBe('none');
-  const setup = workflow.jobs.build?.steps?.find(
-    (step) => step.uses === './.github/actions/setup-node-pnpm',
+// A rerun can be dispatched from any branch, so both source checkouts follow the requested tag.
+test('the snapshot helper rerun builds and packages the requested tag', () => {
+  const { jobs } = readWorkflow('release-android-snapshot-helper.yml');
+  const sourceRef = (name: string) =>
+    jobs[name]?.steps?.find((step) => step.name === 'Checkout')?.with?.ref;
+  expect(sourceRef('compile-helper')).toBe('refs/tags/${{ inputs.release_tag }}');
+  expect(sourceRef('publish-android-snapshot-helper')).toBe(
+    '${{ needs.compile-helper.outputs.commit }}',
   );
-  expect(setup?.with?.['cache-store']).toBe('false');
 });
 
-test('the source checkout and artifact identity use the planned commit while the publisher stays trusted', () => {
+// A called workflow's jobs get no environment secret unless the caller passes secrets, so the stable
+// release publishes the snapshot helper that its own signer signed instead of signing it again.
+test.each([
+  ['release.yml', 'android-snapshot-helper', 'sign-helpers'],
+  ['release-android-snapshot-helper.yml', 'publish-android-snapshot-helper', 'sign-helper'],
+])('%s: %s publishes the %s output', (file, publisherName, signerName) => {
+  const publisher = readWorkflow(file).jobs[publisherName];
+  expect(publisher?.uses).toBeUndefined();
+  expect(publisher?.needs).toContain(signerName);
+  const publish = publisher?.steps?.find((step) =>
+    step.uses?.endsWith('/.github/actions/publish-android-snapshot-helper'),
+  );
+  expect(publish?.with?.['artifact-id']).toBe(`\${{ needs.${signerName}.outputs.artifact_id }}`);
+  expect(publish?.with?.certificate).toBe(`\${{ needs.${signerName}.outputs.certificate }}`);
+});
+
+test('the snapshot helper rerun compiles without an Actions cache token', () => {
+  const { jobs } = readWorkflow('release-android-snapshot-helper.yml');
+  expect(jobs['compile-helper']?.['cache-mode']).toBe('none');
+});
+
+const PLANNED_COMMIT_REF = /^\$\{\{\s*needs\.plan\.outputs\.commit\s*\}\}$/;
+const RELEASE_SOURCE_BUILDERS = ['build', 'compile-apple-runners', 'compile-helpers'];
+
+test('only the source builders and Android asset publisher check out the planned commit', () => {
+  const jobs: string[] = [];
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    const planned = job.steps?.filter(
+      (step) =>
+        step.uses?.includes('/checkout@') && PLANNED_COMMIT_REF.test(String(step.with?.ref)),
+    );
+    if (!planned?.length) continue;
+    jobs.push(name);
+    for (const checkout of planned) {
+      expect(checkout.with?.['persist-credentials'], name).toBe(false);
+    }
+  }
+  expect(jobs.sort()).toEqual([...RELEASE_SOURCE_BUILDERS, 'android-snapshot-helper'].sort());
+  expect(workflow.jobs['android-snapshot-helper']?.permissions).toEqual({ contents: 'write' });
+});
+
+test.each(RELEASE_SOURCE_BUILDERS)(
+  '%s builds the planned commit with read-only access and no secrets or Actions cache',
+  (name) => {
+    const job = workflow.jobs[name]!;
+    const checkout = job.steps?.find((step) => step.uses?.startsWith('actions/checkout@'));
+    expect(checkout?.with?.ref).toMatch(PLANNED_COMMIT_REF);
+    expect(job['cache-mode']).toBe('none');
+    expect(job.permissions).toEqual({ contents: 'read' });
+    expect(job.environment).toBeUndefined();
+    expect(secretsOf(job)).toEqual([]);
+  },
+);
+
+test('release publication follows the build and the Apple runner compile', () => {
+  expect(workflow.jobs.build?.needs).toEqual(['plan', 'sign-helpers']);
+  expect(workflow.jobs['compile-apple-runners']?.needs).toBe('plan');
+  expect(workflow.jobs.publish?.needs).toEqual(['plan', 'build', 'compile-apple-runners']);
+});
+
+// Build and the Apple runner compile run scripts from the planned source, which can be the 0.22
+// branch, while this release.yml comes from main. They may call only package scripts that every
+// supported source branch declares. A new name here first has to land on each of those branches.
+const CROSS_BRANCH_PACKAGE_SCRIPTS = ['release:prepare', 'package:xcuitest'];
+
+test('planned-source jobs call only package scripts every source branch declares', () => {
+  const pnpmScripts = (job: string) =>
+    (workflow.jobs[job]?.steps ?? []).flatMap((step) =>
+      [...(step.run ?? '').matchAll(/\bpnpm (?:run )?([\w:-]+)/g)].map(([, name]) => name),
+    );
+  expect(pnpmScripts('build')).toEqual(['release:prepare']);
+  expect(pnpmScripts('compile-apple-runners')).toEqual(['package:xcuitest']);
+  for (const name of [...pnpmScripts('build'), ...pnpmScripts('compile-apple-runners')]) {
+    expect(CROSS_BRANCH_PACKAGE_SCRIPTS).toContain(name);
+  }
+});
+
+// On main the two jobs split what `build:package` compiles, so a release still compiles the Apple
+// runner and builds every package.
+test('main splits the package build between Build and the Apple runner compile', () => {
+  const scripts = (
+    JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    }
+  ).scripts;
+  for (const name of CROSS_BRANCH_PACKAGE_SCRIPTS) expect(scripts[name]).toBeTruthy();
+  const prepare = scripts['release:prepare']!.split(' && ');
+  expect(prepare).not.toContain('pnpm package:xcuitest');
+  for (const step of scripts['build:package']!.split(' && ')) {
+    if (step !== 'pnpm package:xcuitest') expect(prepare).toContain(step);
+  }
+});
+
+test.each(['build', 'compile-apple-runners'])(
+  '%s uses a GitHub-hosted Mac and restores no dependency cache',
+  (name) => {
+    const job = workflow.jobs[name]!;
+    expect(job['runs-on']).toBe('macos-26');
+    const setup = job.steps?.find((step) => step.uses === './.github/actions/setup-node-pnpm');
+    expect(setup?.with?.['cache-store']).toBe('false');
+  },
+);
+
+test('the site redeploy waits on the npm document the site build reads', () => {
+  const site = fs.readFileSync(
+    path.join(repoRoot, 'website/src/pages/.well-known/mcp.json.ts'),
+    'utf8',
+  );
+  expect(site).toContain("'https://registry.npmjs.org/agent-device/latest'");
+  const wait = workflow.jobs['redeploy-site']?.steps?.find((step) =>
+    step.name?.startsWith('Wait for npm'),
+  );
+  expect(wait?.run).toContain('https://registry.npmjs.org/agent-device/latest');
+});
+
+test('the artifact identity uses the planned commit while the publisher stays trusted', () => {
   const build = workflow.jobs.build?.steps ?? [];
-  const checkout = build.find((step) => step.uses?.startsWith('actions/checkout@'));
-  expect(checkout?.with?.ref).toBe('${{ needs.plan.outputs.commit }}');
   const upload = build.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
   expect(upload?.with?.name).toBe('npm-packages-${{ needs.plan.outputs.commit }}');
   const publisher = workflow.jobs.publish?.steps ?? [];
@@ -278,7 +381,7 @@ test('the internal nightly signs the planned source and every package before npm
   expect(binding?.with?.['predicate-type']).toBe(
     'https://agent-device.dev/attestations/release-source/v1',
   );
-  const predicate = JSON.parse(binding?.with?.predicate ?? '{}');
+  const predicate = JSON.parse(String(binding?.with?.predicate ?? '{}'));
   expect(predicate.source).toEqual({
     repository: '${{ github.server_url }}/${{ github.repository }}',
     ref: 'refs/heads/0.22',
@@ -292,4 +395,9 @@ test('the internal nightly signs the planned source and every package before npm
     .map(([name]) => name);
   expect(writers).toEqual(['publish']);
   expect(steps.indexOf(binding!)).toBeLessThan(steps.findIndex((step) => step.name === 'Publish'));
+});
+
+test('both fixed nightly source branches receive push CI', () => {
+  const ci = parse(fs.readFileSync(path.join(repoRoot, '.github/workflows/ci.yml'), 'utf8'));
+  expect(ci.on.push.branches).toEqual(['main', '0.22']);
 });

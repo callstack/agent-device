@@ -104,7 +104,7 @@ export type SettingDefinition = Readonly<{
 export const SETTINGS = {
   wifi: {
     forms: [{ kind: 'on-off' }],
-    help: 'Android switches Wi-Fi with svc wifi; an Apple simulator overrides only its status bar.',
+    help: 'Android switches Wi-Fi with svc wifi. On a USB-connected iPhone managed by Xcode (CoreDevice), Settings changes the Wi-Fi switch. Use --json for its previous and confirmed states. An Apple simulator overrides only its status bar.',
   },
   bluetooth: {
     forms: [{ kind: 'on-off' }],
@@ -114,7 +114,7 @@ export const SETTINGS = {
   },
   airplane: {
     forms: [{ kind: 'on-off' }],
-    help: 'Android applies it through the connectivity service (Android 11+) and reports the airplaneMode that service holds; older builds fail without changing anything. An Apple simulator overrides only its status bar.',
+    help: 'Android applies it through the connectivity service (Android 11+) and reports the airplaneMode that service holds; older builds fail without changing anything. A USB-connected iPhone managed by Xcode (CoreDevice) changes and reads back its Airplane Mode switch. Wi-Fi can remain enabled in Airplane Mode. An Apple simulator overrides only its status bar.',
   },
   'mobile-data': {
     forms: [{ kind: 'on-off' }],

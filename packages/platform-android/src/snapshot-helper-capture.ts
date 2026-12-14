@@ -1,4 +1,4 @@
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import {
   androidCaptureFailureReasonDetail,
@@ -22,6 +22,7 @@ import {
   ANDROID_SNAPSHOT_HELPER_COMMAND_OVERHEAD_MS,
   ANDROID_SNAPSHOT_HELPER_COMMAND_TIMEOUT_MS,
   ANDROID_SNAPSHOT_HELPER_OUTPUT_FORMAT,
+  ANDROID_SNAPSHOT_HELPER_MAX_OUTPUT_BYTES,
   ANDROID_SNAPSHOT_HELPER_PACKAGE,
   ANDROID_SNAPSHOT_HELPER_PROTOCOL,
   ANDROID_SNAPSHOT_HELPER_WAIT_FOR_IDLE_QUIET_MS,
@@ -59,6 +60,26 @@ export type AndroidSnapshotHelperResolvedCaptureOptions = {
   emitChunks?: boolean;
 };
 
+export function formatAndroidSnapshotHelperFailureReason(error: unknown): string {
+  const normalized = normalizeError(error);
+  const helperMessage = readHelperMessage(normalized.details?.helper);
+  if (helperMessage && helperMessage !== normalized.message) {
+    return `${normalized.message}: ${helperMessage}`;
+  }
+  if (helperMessage) return helperMessage;
+  // The cause line comes from the same diagnostic the details carry: a helper stream can hold
+  // snapshot text, so an unfiltered line must not become the reason (#4026).
+  const stderr = readAndroidHelperStderrDiagnostic(normalized.details?.stderr)?.stderr;
+  const firstLine = stderr?.split('\n').find((line) => line !== '');
+  return firstLine ? `${normalized.message}: ${firstLine}` : normalized.message;
+}
+
+function readHelperMessage(helper: unknown): string | undefined {
+  if (!helper || typeof helper !== 'object' || !('message' in helper)) return undefined;
+  const message = String(helper.message).trim();
+  return message && message !== 'null' ? message : undefined;
+}
+
 export async function captureAndroidSnapshotWithHelper(
   options: AndroidSnapshotHelperCaptureOptions,
 ): Promise<AndroidSnapshotHelperOutput> {
@@ -87,6 +108,7 @@ export async function captureAndroidSnapshotWithHelper(
       {
         allowFailure: true,
         timeoutMs: resolved.commandTimeoutMs,
+        maxBuffer: ANDROID_SNAPSHOT_HELPER_MAX_OUTPUT_BYTES,
         signal: options.signal,
       },
     );

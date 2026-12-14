@@ -1,5 +1,6 @@
 // The wire shapes of the commands the host sends the XCTest runner. Types only, so a module that
 // reads them loads nothing; runner-contract.ts re-exports them beside the behavior that builds them.
+import type { KeyboardPress } from '@agent-device/contracts/keyboard';
 import type { DeviceRotation } from '@agent-device/contracts/device';
 import type { Rect, SnapshotPreferredBackend } from '@agent-device/kernel/snapshot';
 import type { ClickButton } from '@agent-device/contracts/click-button';
@@ -50,6 +51,7 @@ export type RunnerCommand = {
     | 'unlockScreen'
     | 'keyboardDismiss'
     | 'keyboardReturn'
+    | 'keyboardPress'
     // Reads the software keyboard and the focused field's return key. A read: it reports what is on
     // screen, and presses nothing.
     | 'keyboardStatus'
@@ -74,6 +76,7 @@ export type RunnerCommand = {
   commandId?: string;
   statusCommandId?: string;
   appBundleId?: string;
+  keyboardPress?: KeyboardPress;
   text?: string;
   selectorKey?: ElementSelectorKey;
   selectorValue?: string;
@@ -85,6 +88,8 @@ export type RunnerCommand = {
   delayMs?: number;
   textEntryMode?: 'append' | 'replace';
   action?: 'get' | 'accept' | 'dismiss';
+  /** `alert accept` only: tap nothing unless the resolved alert is the marked launch confirmation. */
+  launchConfirmationOnly?: boolean;
   includesKeyboard?: boolean;
   displayViewport?: boolean;
   x?: number;
@@ -174,6 +179,12 @@ export type RunnerSequenceStep = {
    * instead of the drag-based XCUICoordinate tapAt, matching the individual `tap` command.
    */
   synthesized?: boolean;
+  /**
+   * For a synthesized `tap` step after the first of one press series, in any chunk: on an iOS
+   * Simulator its touch-down waits until the series' previous tap lifted at least 50 ms ago, so the
+   * app reads the two contacts as separate presses.
+   */
+  continuesSeries?: boolean;
 };
 
 export type RunnerSequenceOrientation = 1 | 2 | 3 | 4;

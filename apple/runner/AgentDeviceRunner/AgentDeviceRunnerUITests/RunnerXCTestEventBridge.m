@@ -426,25 +426,26 @@ static Class<AgentDeviceForegroundElement> _Nullable RunnerForegroundElementClas
   return cached;
 }
 
-CGSize RunnerSoleScreenSize(void) {
-  __block NSUInteger screenCount = 0;
+// One screen's pixel bounds divided by its scale, in points, as the caller measured that screen.
+// Neither the runner's compatibility-mode `UIScreen` nor the system application's possibly empty AX
+// frame supplies this measurement. A screen that raises, or answers unusable bounds, a scale that is
+// not a finite positive number, or a division that leaves no measurable box, answers `CGSizeZero`;
+// the caller owns the rule that admitted the screen.
+static CGSize RunnerScreenSizeInPoints(id screen, NSString *stage) {
   __block CGRect bounds = CGRectNull;
   __block CGFloat scale = 0;
   NSString *exception = [RunnerObjCExceptionCatcher catchException:^{
-    NSArray<XCUIScreen *> *screens = XCUIScreen.screens;
-    screenCount = screens.count;
-    if (screenCount != 1) return;
-    XCUIScreen *screen = screens.firstObject;
     NSValue *boundsValue = [screen valueForKey:@"bounds"];
     [boundsValue getValue:&bounds size:sizeof(bounds)];
     NSNumber *scaleValue = [screen valueForKey:@"scale"];
     if ([scaleValue isKindOfClass:NSNumber.class]) scale = scaleValue.doubleValue;
   }];
-  if (exception != nil || screenCount != 1 ||
-      !AgentDeviceForegroundFrameIsMeasurable(bounds) || !isfinite(scale) || scale <= 0) {
+  const CGSize points = CGSizeMake(bounds.size.width / scale, bounds.size.height / scale);
+  if (exception != nil || !AgentDeviceForegroundFrameIsMeasurable(bounds) || !isfinite(scale) || scale <= 0 ||
+      !isfinite(points.width) || !isfinite(points.height)) {
     NSLog(
-      @"AGENT_DEVICE_RUNNER_APP_SCREEN_UNRESOLVED stage=sole-screen-size screens=%lu bounds=(%g,%g %gx%g) scale=%g raised=%@",
-      (unsigned long)screenCount,
+      @"AGENT_DEVICE_RUNNER_APP_SCREEN_UNRESOLVED stage=%@-size bounds=(%g,%g %gx%g) scale=%g raised=%@",
+      stage,
       bounds.origin.x,
       bounds.origin.y,
       bounds.size.width,
@@ -454,7 +455,34 @@ CGSize RunnerSoleScreenSize(void) {
     );
     return CGSizeZero;
   }
-  return CGSizeMake(bounds.size.width / scale, bounds.size.height / scale);
+  return points;
+}
+
+CGSize RunnerSoleScreenSize(void) {
+  __block NSUInteger screenCount = 0;
+  __block XCUIScreen *soleScreen = nil;
+  NSString *exception = [RunnerObjCExceptionCatcher catchException:^{
+    NSArray<XCUIScreen *> *screens = XCUIScreen.screens;
+    screenCount = screens.count;
+    if (screenCount != 1) return;
+    soleScreen = screens.firstObject;
+  }];
+  if (exception != nil || screenCount != 1 || soleScreen == nil) {
+    NSLog(
+      @"AGENT_DEVICE_RUNNER_APP_SCREEN_UNRESOLVED stage=sole-screen-size screens=%lu raised=%@",
+      (unsigned long)screenCount,
+      exception != nil ? @"yes" : @"no"
+    );
+    return CGSizeZero;
+  }
+  return RunnerScreenSizeInPoints(soleScreen, @"sole-screen");
+}
+
+CGSize RunnerScreenPortraitSize(id screen) {
+  if (screen == nil) return CGSizeZero;
+  const CGSize size = RunnerScreenSizeInPoints(screen, @"routed-screen");
+  if (size.width <= 0 || size.height <= 0) return CGSizeZero;
+  return CGSizeMake(MIN(size.width, size.height), MAX(size.width, size.height));
 }
 
 // One contained probe: it checks each selector before sending it and reads the target pid and both
@@ -568,6 +596,12 @@ NSString * _Nullable RunnerResolveSoleScreen(
 }
 
 NSString * _Nullable RunnerResolveWindowDisplayID(id window, NSUInteger *displayID) {
+  id screen = nil;
+  return RunnerResolveWindowScreen(window, &screen, displayID);
+}
+
+NSString * _Nullable RunnerResolveWindowScreen(id window, id _Nullable *screen, NSUInteger *displayID) {
+  *screen = nil;
   __block CGRect frame = CGRectNull;
   NSString *frameException = [RunnerObjCExceptionCatcher catchException:^{
     NSValue *frameValue = [window valueForKey:@"frame"];
@@ -587,16 +621,17 @@ NSString * _Nullable RunnerResolveWindowDisplayID(id window, NSUInteger *display
       RunnerApplicationScreenFailureDescription(RunnerApplicationScreenFailureUnresolvedWindow)
     ];
   }
-  id screen = nil;
+  id resolvedScreen = nil;
   NSUInteger resolvedDisplayID = 0;
   RunnerApplicationScreenFailure failure =
-    RunnerReadResolvedWindowScreen(window, frame, &screen, &resolvedDisplayID);
+    RunnerReadResolvedWindowScreen(window, frame, &resolvedScreen, &resolvedDisplayID);
   if (failure != RunnerApplicationScreenFailureNone) {
     return [NSString stringWithFormat:
       @"private XCTest event synthesis unavailable: %@",
       RunnerApplicationScreenFailureDescription(failure)
     ];
   }
+  *screen = resolvedScreen;
   *displayID = resolvedDisplayID;
   return nil;
 }

@@ -407,15 +407,9 @@ test('a settings write queued behind a capture window can still be cancelled', a
     );
     let outcome: unknown = 'still running';
     await gate.entered;
-    const setting = setIosSetting(
-      device,
-      'wifi',
-      'on',
-      undefined,
-      undefined,
-      process.env,
-      abortController.signal,
-    ).catch((error: unknown) => error);
+    const setting = setIosSetting(device, 'wifi', 'on', undefined, undefined, process.env, {
+      signal: abortController.signal,
+    }).catch((error: unknown) => error);
     await yieldToQueuedWork();
     abortController.abort(new Error('request canceled'));
     // Released before the wait: if the cancellation were ignored, the write finishes and the

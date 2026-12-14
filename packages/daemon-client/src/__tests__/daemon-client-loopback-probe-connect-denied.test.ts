@@ -20,6 +20,7 @@ import {
   skipWhenLoopbackUnavailable,
 } from '@agent-device/test-kit';
 import { sendToDaemon } from '../index.ts';
+import { withEnsuredDaemon } from '../daemon-client-ensuring.ts';
 import { probeLoopbackPort, readAdvertisedConnectDenial } from '../daemon-client-loopback-probe.ts';
 import {
   finishRegisteredDaemonFixture,
@@ -140,7 +141,7 @@ async function withRegisteredStandIn(
 }
 
 function sendDevices(stateDir: string, transport: 'socket' | 'http' = 'socket') {
-  return sendToDaemon({
+  return withEnsuredDaemon(sendToDaemon)({
     session: 'default',
     command: 'devices',
     positionals: [],
@@ -280,16 +281,13 @@ test('an attach client told about a refusal does not report a daemon that is not
     mockProbeAnswers.push(denied(DENIED_ERRNO, 'socket'));
 
     const failure = await rejection(
-      sendToDaemon(
-        {
-          session: 'default',
-          command: 'devices',
-          positionals: [],
-          flags: { stateDir, daemonTransport: 'socket' },
-          meta: { requestId: 'req-attach-denied' },
-        },
-        { daemonLifecycle: 'attach' },
-      ),
+      sendToDaemon({
+        session: 'default',
+        command: 'devices',
+        positionals: [],
+        flags: { stateDir, daemonTransport: 'socket' },
+        meta: { requestId: 'req-attach-denied' },
+      }),
     );
 
     assert.equal(failure.details?.reason, 'daemon-connect-denied');

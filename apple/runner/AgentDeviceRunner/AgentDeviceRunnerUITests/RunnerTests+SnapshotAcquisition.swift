@@ -551,7 +551,11 @@ extension RunnerTests {
 
   /// `hasKeyboardFocus` alone: whether the snapshot's element is the one a keyboard types into.
   func snapshotHasKeyboardFocus(_ snapshot: XCUIElementSnapshot) -> Bool {
-    return kvcBool(snapshot as! NSObject, forKey: "hasKeyboardFocus")
+    return keyboardFocus(of: snapshot) == true
+  }
+
+  func keyboardFocus(of snapshot: XCUIElementSnapshot) -> Bool? {
+    kvcBool(snapshot as! NSObject, forKey: "hasKeyboardFocus")
   }
 
   /// Either focus is focus. `hasFocus` is the focus engine's answer (tvOS, keyboard navigation);
@@ -561,11 +565,11 @@ extension RunnerTests {
   /// collapsed tabs); a key the object lacks reads as false. The private-AX bridge reads the same
   /// two keys in `dictionaryForSnapshot:`; `ios-focus-witness.json` pins both.
   func focusBool(_ object: NSObject) -> Bool {
-    return kvcBool(object, forKey: "hasKeyboardFocus") || kvcBool(object, forKey: "hasFocus")
+    return kvcBool(object, forKey: "hasKeyboardFocus") == true || kvcBool(object, forKey: "hasFocus") == true
   }
 
-  private func kvcBool(_ object: NSObject, forKey key: String) -> Bool {
-    var result = false
+  private func kvcBool(_ object: NSObject, forKey key: String) -> Bool? {
+    var result: Bool?
     _ = RunnerObjCExceptionCatcher.catchException({
       if let value = object.value(forKey: key) as? Bool {
         result = value

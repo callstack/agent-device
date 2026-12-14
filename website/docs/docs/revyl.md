@@ -4,8 +4,10 @@ description: Drive Revyl cloud iOS simulators and Android emulators with agent-d
 ---
 
 Use [Revyl](https://revyl.com) to run agent-device on hosted iOS simulators and Android emulators.
-You need a Revyl API key and the `@agent-device/revyl` plugin. Revyl issues keys to its customers; a
-partner integration gets one through Revyl's partner program.
+You need the `@agent-device/revyl` plugin. To rent devices on your own Revyl account with
+`connect revyl`, you also need a Revyl API key. Revyl issues keys to its customers; a partner
+integration gets one through Revyl's partner program. To book a Revyl device without a key, see
+[Book a Revyl device through DeviceRouter](#book-a-revyl-device-through-devicerouter).
 
 Revyl is not a WebDriver grid. agent-device rents a device from Revyl's execution API and drives it
 through the same device-proxy actions Revyl's own clients use, so there is no Appium session, no
@@ -50,6 +52,9 @@ agent-device install com.example.app ./build/Example.app
 a simulator `.app` directory, or a `.zip`, `.tar.gz`, or `.tgz` of one. A device `.ipa` does not run on
 a simulator. For Android, pass the `.apk`.
 
+The build goes only to the HTTPS upload URL that Revyl returns for the job, and only when that URL
+resolves to a public address. Uploads refuse redirects and private network destinations.
+
 `install-from-source` takes a build from a URL or a CI artifact instead. agent-device downloads it,
 reads the app's identifier from it, and installs it the same way:
 
@@ -69,7 +74,7 @@ Run these commands in the same shell, so they use the `AGENT_DEVICE_SESSION` you
 
 ```bash
 agent-device open com.example.app
-agent-device snapshot -i
+# Prints the first interactive snapshot; refs vary.
 agent-device click 'label="Continue"'
 agent-device close
 agent-device disconnect
@@ -146,7 +151,7 @@ env:
 steps:
 - run: npm install -g agent-device && agent-device plugins add @agent-device/revyl
 - run: agent-device connect revyl --platform android --provider-app "$APP_URL"
-- run: agent-device open com.example.app && agent-device snapshot -i
+- run: agent-device open com.example.app
 - run: agent-device disconnect
   if: always()
 ```
@@ -160,56 +165,57 @@ with the same `--state-dir`, then rerun the command. See
 
 To use a staging or private Revyl backend, set `REVYL_API_URL` to its origin, for example
 `https://backend.example.com`. It must be HTTPS; plain HTTP is accepted only for a loopback address,
-which is what a local fake of the API is for.
+which is what a local fake of the API is for. Build uploads go only to public HTTPS storage, so a
+private or staging backend that returns private storage URLs cannot install local builds.
+
+## Book a Revyl device through DeviceRouter
+
+`agent-device connect cloud` can book a Revyl device through [DeviceRouter](/docs/device-clouds#devicerouter)
+without a Revyl API key. `REVYL_API_KEY` is not used, and `disconnect` ends the session through
+DeviceRouter. DeviceRouter issues a token that works only for that session. The plugin sends device
+actions straight to Revyl with that token. For `install`, it asks DeviceRouter at
+`https://api.agent-device.dev` for an upload URL and to start the install, with a second token that
+works only there. The app uploads to the returned URL without either token, and the plugin checks
+the install status on Revyl with the session token. Each token goes only to its own destination.
+DeviceRouter books Revyl only for agent-device 0.22.2 or later.
+
+The token can end before the session does. Device commands then fail with
+`cloud_attachment_token_rejected`; run the same `connect cloud` again to renew it for the same
+device. `connect cloud` also renews a token that ends within 5 minutes.
+
+`install` reports the same reason when DeviceRouter refuses the second token, and
+`cloud_session_ended` when the session ended. `provider-unreachable` from `install` means the plugin
+or DeviceRouter could not reach Revyl. The session keeps running, but the install request may have
+reached Revyl, so check whether the app installed before you retry.
+
+- `provider-attachment-origin-refused`: the session names a Revyl URL that is not on
+  `https://backend.revyl.ai`. The plugin sends nothing; run `disconnect` and book again.
+- `provider-auth-rejected`: Revyl refused the action for this session. Retrying does not help.
+- `provider-attachment-invalid`: the saved session has no Revyl URLs, for example a session that an
+  older agent-device booked, or DeviceRouter routes that are incomplete, not on
+  `https://api.agent-device.dev`, or not under this session's `/v1/sessions/<id>/revyl/` path. Run
+  `disconnect` and book again.
+- `client_upgrade_required` from `connect cloud`: this agent-device is too old to book Revyl
+  through DeviceRouter. Run `npm install -g agent-device@latest`, then connect again.
+- `vendor_unavailable` from `connect cloud`: DeviceRouter could not issue the token. On a new
+  booking nothing was booked; connect again or pick another `--vendor`. On a renewal the session
+  keeps running; connect again later, or run `disconnect` to end it.
 
 ## Use it from JavaScript
 
-Install the plugin package as a dependency of your host and pass it to a host you start yourself.
-`startAgentDevice()` runs the daemon in your process and registers the plugin objects you hand it, so
-no `plugins add` step and no `REVYL_API_KEY` in the environment are needed:
+Install and connect the plugin as described above. Use the same shell so the
+client uses the CLI's state directory and Revyl credentials:
 
 ```ts
-import { createAgentDeviceClient, startAgentDevice } from 'agent-device';
-import revyl from '@agent-device/revyl';
+import { createAgentDeviceClient, ensureDaemon } from 'agent-device';
 
-const host = await startAgentDevice({
-  stateDir: './.my-app/agent-device-state',
-  plugins: [revyl({ apiKey: 'your-api-key', apiUrl: 'https://backend.example.com' })],
-});
-
-const scope = {
-  tenant: 'revyl',
-  runId: process.env.GITHUB_RUN_ID ?? 'local-run',
-  leaseBackend: 'ios-instance',
-  leaseProvider: 'revyl',
-} as const;
-
-const lease = await host.client.leases.allocate({
-  ...scope,
-  platform: 'ios',
-  providerApp: 'https://apps.example.com/MyApp-simulator.zip',
-});
-const client = createAgentDeviceClient({ ...host.clientConfig, ...scope, leaseId: lease.leaseId });
-
-try {
-  await client.apps.open({ app: 'com.example.app' });
-  await client.capture.snapshot({ interactiveOnly: true });
-  await client.interactions.click({ selector: 'label="Continue"' });
-} finally {
-  // Releasing the lease ends the Revyl session, so a failure cannot leave a device rented.
-  // The inner finally closes the host even when the release itself fails; otherwise the embedded
-  // daemon stays alive and nothing retries the release.
-  try {
-    await host.client.leases.release({ ...scope, leaseId: lease.leaseId });
-  } finally {
-    await host.close();
-  }
-}
+await ensureDaemon();
+const client = createAgentDeviceClient({ session: 'checkout-ios' });
 ```
 
-`apiUrl` is optional and only needed for a staging or private Revyl backend. Leaving both out makes
-the plugin read `REVYL_API_KEY` from the environment, which is also the only path a CLI or MCP session
-takes when the daemon loads the plugin from the plugin store.
+If you passed `--state-dir` to the CLI, pass the same `stateDir` to both
+`ensureDaemon()` and `createAgentDeviceClient()`. Call `client.apps.open()` to start
+work on the session and rent a device.
 
 ## Troubleshoot
 

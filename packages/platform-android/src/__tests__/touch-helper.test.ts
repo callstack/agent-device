@@ -4,6 +4,7 @@ import './test-utils/android-host-test-setup.ts';
 import { buildGesturePlan } from '@agent-device/gestures/gesture-plan';
 import { AppError } from '@agent-device/kernel/errors';
 import { withAndroidAdbProvider } from '../adb-executor.ts';
+import { doubleTapAndroid } from '../input-actions.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
 import { executeAndroidTouchPlan } from '../touch-executor.ts';
 import { lowerAndroidTouchPlan } from '../touch-plan-lowering.ts';
@@ -181,6 +182,79 @@ test('readAndroidTouchHelperFinalRecord throws when no final result record is pr
   });
 });
 
+test('Android double tap sends one helper gesture at the requested coordinates', async () => {
+  const device = makeIsolatedDevice();
+  const controller = new AbortController();
+  const payloads: unknown[] = [];
+  let dispatchedSignal: AbortSignal | undefined;
+  await withAndroidAdbProvider(
+    {
+      exec: currentVersionAdb(async (args, options) => {
+        assert.deepEqual(args.slice(0, 9), [
+          'shell',
+          'am',
+          'instrument',
+          '-w',
+          '-e',
+          'mode',
+          'gesture',
+          '-e',
+          'payloadBase64',
+        ]);
+        payloads.push(JSON.parse(Buffer.from(args[9]!, 'base64').toString('utf8')));
+        dispatchedSignal = options?.signal;
+        return {
+          exitCode: 0,
+          stdout: resultRecord({ ok: 'true', kind: 'doubleTap', injectedEvents: '4' }),
+          stderr: '',
+        };
+      }),
+    },
+    { serial: device.id },
+    async () => await doubleTapAndroid(device, 108, 216, controller.signal),
+  );
+  assert.deepEqual(payloads, [
+    { protocol: ANDROID_TOUCH_PLAN_PROTOCOL, kind: 'doubleTap', x: 108, y: 216 },
+  ]);
+  assert.equal(dispatchedSignal, controller.signal);
+});
+
+test('Android double tap refuses a helper that cannot plan it, before any tap is sent', async () => {
+  const device = makeIsolatedDevice();
+  vi.mocked(resolveAndroidHelperArtifact).mockResolvedValueOnce({
+    apkPath: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.apkPath,
+    manifest: {
+      ...manifest,
+      helperApiVersion: 2,
+      sha256: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.sha256,
+    },
+  } as Awaited<ReturnType<typeof resolveAndroidHelperArtifact>>);
+  let instrumentCalls = 0;
+  await assert.rejects(
+    async () =>
+      await withAndroidAdbProvider(
+        {
+          exec: currentVersionAdb(async () => {
+            instrumentCalls += 1;
+            return { exitCode: 0, stdout: '', stderr: '' };
+          }),
+        },
+        { serial: device.id },
+        async () => await doubleTapAndroid(device, 108, 216),
+      ),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'UNSUPPORTED_OPERATION');
+      assert.equal(error.details?.reason, 'android-double-tap-helper-unsupported');
+      assert.equal(error.details?.dispatched, 'no');
+      assert.equal(error.details?.helperApiVersion, 2);
+      assert.equal(error.details?.requiredHelperApiVersion, 3);
+      return true;
+    },
+  );
+  assert.equal(instrumentCalls, 0);
+});
+
 test('one-shot gesture instruments the snapshot-helper runner with the touch-plan payload', async () => {
   const device = makeIsolatedDevice();
   let capturedArgs: readonly string[] | undefined;
@@ -305,11 +379,11 @@ test('a provider-supplied snapshotHelperArtifact overrides the bundled artifact 
       // gestures must install and run the provider's helper, same as snapshots do, never the
       // bundled artifact resolver.
       exec: async (args) => {
-        if (args.includes('--show-versioncode')) {
+        if (args.join(' ').includes('dumpsys package')) {
           probeArgs = [...args];
           return {
             exitCode: 0,
-            stdout: `package:${providerArtifact.manifest.packageName} versionCode:1`,
+            stdout: `Package [${providerArtifact.manifest.packageName}] (0):\n    versionCode=1`,
             stderr: '',
           };
         }

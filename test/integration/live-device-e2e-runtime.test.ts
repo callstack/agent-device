@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 
 import { mkdtempForTestSync } from '@agent-device/test-kit';
-import type { CliJsonResult } from './cli-json.ts';
-import { createLiveDeviceContext, createLiveDeviceHarness } from './live-device-e2e/runtime.ts';
+import { WAIT_REASONS } from '@agent-device/contracts/wait';
+import { AppError } from '@agent-device/kernel/errors';
+import { writeSnapshotEvidence } from './android-emulator-e2e/snapshot-evidence.ts';
+import { cliJsonFailureResult, type CliJsonResult } from './cli-json.ts';
+import {
+  ABSORBED_MISS_MARKER,
+  createLiveDeviceContext,
+  createLiveDeviceHarness,
+} from './live-device-e2e/runtime.ts';
 
 function fixture(options: { captureThrows?: boolean; deviceEvidence?: string } = {}) {
   const context = createLiveDeviceContext<string>({
@@ -187,6 +194,8 @@ test('a successful scenario has no diagnostic capture', async () => {
 function reissueFixture(options: {
   /** Statuses served per issue of the step; the last one repeats. */
   statuses: number[];
+  /** The failed response served for a non-zero status. */
+  failure?: CliJsonResult;
 }) {
   const context = createLiveDeviceContext<string>({
     artifactRoot: mkdtempForTestSync('step-reissue-'),
@@ -206,21 +215,44 @@ function reissueFixture(options: {
       }
       issues += 1;
       const status = options.statuses[Math.min(issues, options.statuses.length) - 1]!;
-      return status === 0
-        ? { status: 0, stdout: '', stderr: '', json: { success: true } }
-        : {
-            status: 1,
-            stdout: '',
-            stderr: '',
-            json: { error: { code: 'COMMAND_FAILED', details: { reason: 'wait_stub' } } },
-          };
+      if (status === 0) return { status: 0, stdout: '', stderr: '', json: { success: true } };
+      return (
+        options.failure ?? {
+          status: 1,
+          stdout: '',
+          stderr: '',
+          json: { error: { code: 'COMMAND_FAILED', details: { reason: 'wait_stub' } } },
+        }
+      );
     },
     writeCoverageReport: () => {},
   });
   return { context, harness, calls };
 }
 
-test('an observation-prevented miss re-issues the step once and the step passes', async () => {
+/** Captures the absorbed-miss lines the harness writes to stderr during one test. */
+function captureAbsorbedMissLines(t: TestContext): unknown[] {
+  const payloads: unknown[] = [];
+  t.mock.method(process.stderr, 'write', (chunk: string | Uint8Array) => {
+    for (const line of String(chunk).split('\n')) {
+      if (line.startsWith(`${ABSORBED_MISS_MARKER} `)) {
+        payloads.push(JSON.parse(line.slice(ABSORBED_MISS_MARKER.length + 1)));
+      }
+    }
+    return true;
+  });
+  return payloads;
+}
+
+const RUNNER_RESTART_MISS = cliJsonFailureResult(
+  new AppError('COMMAND_FAILED', 'runner restart consumed the wait', {
+    reason: WAIT_REASONS.runnerRestartExhausted.reason,
+    retriable: true,
+  }),
+);
+
+test('an observation-prevented miss re-issues the step once and the step passes', async (t) => {
+  const absorbed = captureAbsorbedMissLines(t);
   let classified = 0;
   const { context, harness, calls } = reissueFixture({ statuses: [1, 0] });
   const result = await harness.runStep(context, 'wait for text', ['wait', 'text', 'Home'], {
@@ -241,6 +273,42 @@ test('an observation-prevented miss re-issues the step once and the step passes'
       ['wait for text (re-issue after observation-prevented miss)', 0, true],
     ],
   );
+  // A miss without a retriable verdict still reports every key, so counts group on a fixed shape.
+  assert.deepEqual(absorbed, [
+    { reason: 'wait_stub', retriable: null, scenario: 'bootstrap', step: 'wait for text' },
+  ]);
+});
+
+test('a re-issue that turns the step green reports the absorbed miss by its typed reason', async (t) => {
+  const absorbed = captureAbsorbedMissLines(t);
+  const { context, harness } = reissueFixture({ statuses: [1, 0], failure: RUNNER_RESTART_MISS });
+  context.currentScenario = 'navigation';
+  await harness.runStep(context, 'wait for text', ['wait', 'text', 'Home'], {
+    reattemptInfrastructureMiss: () => true,
+  });
+  assert.deepEqual(absorbed, [
+    {
+      reason: WAIT_REASONS.runnerRestartExhausted.reason,
+      retriable: true,
+      scenario: 'navigation',
+      step: 'wait for text',
+    },
+  ]);
+});
+
+test('no absorbed miss is reported when the step passes first time or the re-issue fails', async (t) => {
+  const absorbed = captureAbsorbedMissLines(t);
+  const passed = reissueFixture({ statuses: [0], failure: RUNNER_RESTART_MISS });
+  await passed.harness.runStep(passed.context, 'wait for text', ['wait', 'text', 'Home'], {
+    reattemptInfrastructureMiss: () => true,
+  });
+  const failed = reissueFixture({ statuses: [1, 1], failure: RUNNER_RESTART_MISS });
+  await assert.rejects(
+    failed.harness.runStep(failed.context, 'wait for text', ['wait', 'text', 'Home'], {
+      reattemptInfrastructureMiss: () => true,
+    }),
+  );
+  assert.deepEqual(absorbed, []);
 });
 
 test('a re-issued miss writes no failure evidence; the final issue owns it', async () => {
@@ -317,4 +385,111 @@ test('unwritable artifact output cannot replace the scenario failure', async () 
     (error: unknown) => error === failure,
   );
   assert.equal(reports(), 1);
+});
+
+test('snapshot evidence write failure preserves the successful issued result', async () => {
+  const context = createLiveDeviceContext<string>({
+    artifactRoot: mkdtempForTestSync('snapshot-observer-success-'),
+    session: 'fixture-session',
+  });
+  const result: CliJsonResult = {
+    status: 0,
+    stdout: '',
+    stderr: '',
+    json: {
+      data: {
+        androidSnapshot: { backend: 'android-helper', helperTransport: 'persistent-session' },
+      },
+    },
+  };
+  let observations = 0;
+  let issues = 0;
+  const harness = createLiveDeviceHarness<typeof context, string>({
+    behaviorsForScenario: () => [],
+    commandsForScenario: () => [],
+    commonFlags: (_context, args) => [...args],
+    runCli: async () => {
+      issues++;
+      return result;
+    },
+    writeCoverageReport: () => {},
+  });
+  const returned = await harness.runStep(context, 'original', ['snapshot', '-i', '--debug'], {
+    observeResult: (observed: CliJsonResult) => {
+      observations++;
+      writeSnapshotEvidence(
+        path.join(context.artifactDir, 'missing'),
+        'catalog',
+        context.session,
+        10,
+        20,
+        observed,
+      );
+    },
+  });
+  assert.equal(returned, result);
+  assert.equal(returned.status, 0);
+  assert.equal(observations, 1);
+  assert.equal(issues, 1);
+  assert.equal(context.stepHistory[0]?.accepted, true);
+});
+
+test('failed original snapshot evidence is written before failure collection and assertion', async () => {
+  const context = createLiveDeviceContext<string>({
+    artifactRoot: mkdtempForTestSync('snapshot-observer-failure-'),
+    session: 'fixture-session',
+  });
+  const original: CliJsonResult = {
+    status: 17,
+    stdout: '',
+    stderr: '',
+    json: {
+      data: {
+        androidSnapshot: {
+          backend: 'android-helper',
+          helperTransport: 'instrumentation',
+          nodeCount: 268,
+        },
+        warnings: ['original warning'],
+      },
+    },
+  };
+  const followup: CliJsonResult = {
+    status: 0,
+    stdout: '',
+    stderr: '',
+    json: { data: { androidSnapshot: { nodeCount: 1 } } },
+  };
+  const calls: string[] = [];
+  const evidencePath = path.join(context.artifactDir, 'snapshot-catalog.json');
+  let presentBeforeCollection = false;
+  const harness = createLiveDeviceHarness<typeof context, string>({
+    behaviorsForScenario: () => [],
+    commandsForScenario: () => [],
+    commonFlags: (_context, args) => [...args],
+    runCli: async (args) => {
+      calls.push(args[0]!);
+      if (calls.length === 1) return original;
+      presentBeforeCollection = fs.existsSync(evidencePath);
+      return followup;
+    },
+    writeCoverageReport: () => {},
+  });
+  await assert.rejects(
+    harness.runStep(context, 'original', ['snapshot', '-i', '--debug'], {
+      observeResult: (result: CliJsonResult) =>
+        writeSnapshotEvidence(context.artifactDir, 'catalog', context.session, 10, 20, result),
+    }),
+    (error: unknown) => error instanceof assert.AssertionError,
+  );
+  assert.deepEqual(calls, ['snapshot', 'screenshot', 'snapshot']);
+  assert.equal(presentBeforeCollection, true);
+  const evidence = JSON.parse(fs.readFileSync(evidencePath, 'utf8'));
+  assert.equal(evidence.status, 17);
+  assert.equal(evidence.session, 'fixture-session');
+  assert.deepEqual([evidence.startedAtMs, evidence.finishedAtMs], [10, 20]);
+  assert.equal(evidence.androidSnapshot.nodeCount, 268);
+  assert.deepEqual(evidence.warnings, ['original warning']);
+  assert.equal(context.stepHistory.length, 1);
+  assert.equal(context.stepHistory[0]?.accepted, false);
 });

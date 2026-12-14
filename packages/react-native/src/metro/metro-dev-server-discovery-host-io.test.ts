@@ -64,6 +64,34 @@ test('the app-reported address is read from the preferences the simulator host c
   }
 });
 
+test('an app on a leased simulator set is read from that set, not the default one', async () => {
+  const home = simulatorHomeWithPreferences('UDID-1', 'com.example.app');
+  try {
+    const setPath = path.join(home, 'Library/Developer/CoreSimulator/Devices');
+    let convertedPath = '';
+    const reported = await withCommandExecutorOverride(
+      (_command, args) => {
+        convertedPath = args[4] ?? '';
+        return Promise.resolve({
+          stdout: '{"RCT_jsLocation":"127.0.0.1:8096"}',
+          stderr: '',
+          exitCode: 0,
+        });
+      },
+      async () =>
+        await readAppReportedMetroServerUrl(
+          { ...simulatorApp, simulatorSetPath: setPath },
+          { env: {}, cwd: home },
+        ),
+    );
+    // No HOME is needed: the set names where the device lives.
+    assert.equal(reported?.port, '8096');
+    assert.equal(convertedPath.startsWith(path.join(setPath, 'UDID-1')), true);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test('an app reports nothing when its preferences, HOME, or the converter is unavailable', async () => {
   const home = simulatorHomeWithPreferences('UDID-1', 'com.example.app');
   try {

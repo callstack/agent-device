@@ -1,6 +1,6 @@
 // The client port the command definitions invoke: the typed Node client surface as the command
-// layer calls it. Stated in terms of contracts and command-registry vocabulary only; the published
-// SDK re-exports these two names from `src/client/client-types.ts` (ADR 0008).
+// layer calls it. It uses contracts and command-registry vocabulary.
+// The SDK re-exports `AgentDeviceClient` (ADR 0008).
 import type {
   AgentDeviceCapabilitiesResult,
   AgentDeviceClientConfig,
@@ -26,6 +26,7 @@ import type {
   AppSwitcherCommandOptions,
   AppTriggerEventOptions,
   AppUninstallOptions,
+  AppUninstallResponse,
   AudioOptions,
   BackCommandOptions,
   BatchRunOptions,
@@ -172,7 +173,9 @@ export type AgentDeviceClient = {
   apps: {
     install: (options: AppInstallOptions) => Promise<AppDeployResult>;
     reinstall: (options: AppDeployOptions) => Promise<AppDeployResult>;
-    uninstall: (options: AppUninstallOptions) => Promise<CommandResult<'uninstall'>>;
+    uninstall: (
+      options: AppUninstallOptions,
+    ) => Promise<AppUninstallResponse & CommandRequestResult>;
     installFromSource: (
       options: AppInstallFromSourceOptions,
     ) => Promise<AppInstallFromSourceResult>;
@@ -190,7 +193,7 @@ export type AgentDeviceClient = {
     heartbeat: (options: LeaseScopedOptions) => Promise<Lease>;
     release: (
       options: LeaseScopedOptions,
-    ) => Promise<{ released: boolean; provider?: CloudProviderSessionResult }>;
+    ) => Promise<{ released: boolean; absent?: true; provider?: CloudProviderSessionResult }>;
     humanControl: {
       list: (options?: AgentDeviceRequestOverrides) => Promise<HumanControlHold[]>;
       put: (
@@ -225,7 +228,7 @@ export type AgentDeviceClient = {
     focus: (options: FocusOptions) => Promise<CommandRequestResult>;
     type: (options: TypeTextOptions) => Promise<CommandRequestResult>;
     fill: (options: FillOptions) => Promise<CommandResult<'fill'>>;
-    scroll: (options: ScrollOptions) => Promise<CommandRequestResult>;
+    scroll: (options: ScrollOptions) => Promise<CommandResult<'scroll'> & CommandRequestResult>;
     pinch: (options: PinchOptions) => Promise<CommandRequestResult>;
     rotateGesture: (options: RotateGestureOptions) => Promise<CommandRequestResult>;
     transformGesture: (options: TransformGestureOptions) => Promise<CommandRequestResult>;

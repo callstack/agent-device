@@ -261,6 +261,38 @@ const vitestRelatedOwnership: OwnershipRule = ({ file, isTs, underSrc, underTest
       ]
     : [];
 
+const replayBackendOwnership: OwnershipRule = ({ file }) =>
+  (file.endsWith('.ts') &&
+    (file.startsWith('packages/maestro/src/') ||
+      file.startsWith('packages/maestro/test/conformance/') ||
+      file.startsWith('packages/replay-port/src/'))) ||
+  /^packages\/plugins\/src\/(?:registry|replay-backend|store|discovery|validate)\./.test(file)
+    ? [
+        reason(
+          'maestro-conformance',
+          file,
+          'own:replay-backend-conformance',
+          'managed replay backends retain the generated conformance oracle',
+        ),
+        reason(
+          'maestro-differential',
+          file,
+          'own:replay-backend-differential',
+          'installed replay backends retain live outcome and timing invariants',
+        ),
+        ...(file.startsWith('packages/maestro/test/conformance/')
+          ? [
+              reason(
+                'unit',
+                file,
+                'own:maestro-conformance-unit',
+                'the unit suite covers conformance selector projection and its shared helpers',
+              ),
+            ]
+          : []),
+      ]
+    : [];
+
 // Workspace package source (#1490 W0): bundled into the published artifact,
 // type-checked in the root graph, covered by Vitest's module graph, and
 // guarded by layering R11. Fallow scans it too — the W0 ignorePatterns entry
@@ -446,6 +478,7 @@ const BUILD_OWNERSHIP: ReadonlyArray<{
     detail: 'the required macOS lane runs the Swift/TypeScript snapshot differential',
     owns: (file) =>
       file.startsWith('packages/capture-kit/src/ios-snapshot-engine/') ||
+      file === 'packages/capture-kit/test/ios-snapshot-differential.test.ts' ||
       file.startsWith('apple/snapshot-presentation/') ||
       file === 'packages/kernel/src/rect.ts' ||
       file === 'contracts/fixtures/ios-snapshot-engine-conformance.json' ||
@@ -503,14 +536,11 @@ const BUILD_OWNERSHIP: ReadonlyArray<{
       file === 'packages/apple-runner/src/runner-contract.ts' ||
       file === 'scripts/generate-runner-error-codes.ts',
   },
-  // The packager rewrites every runner Swift file on its way into the npm package, and nothing in
-  // this repo reads the result — the first consumer is a user's `xcodebuild`. Both the source and
-  // the two rewriting scripts own the check that the rewrite keeps the file parseable and keeps its
-  // line numbering.
+  // The platform builds compile the checkout. Users compile the packaged runner.
   {
     check: 'packaged-runner-swift',
     rule: 'own:packaged-runner-swift',
-    detail: 'packaged runner Swift must still parse and keep the checkout line numbering',
+    detail: 'packaged runner sources must drop eligible comments and keep checkout line numbers',
     owns: (file) =>
       file.startsWith('apple/runner/') ||
       file === 'apple/snapshot-bridge/ForegroundApplicationGeometry.h' ||
@@ -537,7 +567,7 @@ const BUILD_OWNERSHIP: ReadonlyArray<{
     check: 'macos-helper',
     rule: 'own:macos-helper',
     detail: 'macOS helper is a separate Swift package build',
-    owns: (file) => file.startsWith('apple/macos-helper/'),
+    owns: (file) => file.startsWith('packages/platform-macos/macos-helper/'),
   },
   {
     check: 'mcp-metadata',
@@ -723,6 +753,7 @@ const OWNERSHIP_RULES: readonly OwnershipRule[] = [
   macosCoverageOwnership,
   testAppOwnership,
   replayCompatOwnership,
+  replayBackendOwnership,
   daemonWireCompatOwnership,
   buildOwnership,
   nativeDupesOwnership,

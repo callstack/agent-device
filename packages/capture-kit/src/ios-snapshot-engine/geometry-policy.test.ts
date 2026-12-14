@@ -246,6 +246,20 @@ test('leaves the presenting screen reachable under a sheet at an undimmed detent
   ]);
 });
 
+test('keeps the presenting screen when only the full-screen transition view reports interaction enabled', () => {
+  const nodes = windowWith([
+    snapshotNode(1, 1, 0, 'UITransitionView', 'Other'),
+    snapshotNode(2, 2, 1, 'UIButton', 'Button', 'Background button'),
+    {
+      ...snapshotNode(3, 1, 0, 'UITransitionView', 'Other'),
+      userInteractionEnabled: true,
+    },
+    snapshotNode(4, 2, 3, 'UIButton', 'Button', 'Close'),
+  ]);
+
+  expect(collectModalContainedIndexes(nodes).size).toBe(0);
+});
+
 test('fails closed when the producer did not read whether the dimming view takes touches', () => {
   const nodes = windowWith([
     ...presentationSubtree(1, 1, 0, { title: 'Article by Dalek' }),

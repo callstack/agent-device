@@ -467,6 +467,8 @@ export type AgentDeviceBackend = {
     context: BackendCommandContext,
     target: TouchReceiverTarget,
   ): Promise<TouchReceiverVerdict>;
+  /** Acquisition time of this request's current, fresh Android hierarchy, when it measured the point. */
+  currentAndroidTraversalTime?(observation: SurfaceScopedNodes): number | undefined;
   tap?(
     context: BackendCommandContext,
     point: Point,

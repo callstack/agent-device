@@ -24,9 +24,7 @@ extension RunnerTests {
       )
     } catch let refusal as RunnerAppScreenCaptureFailure {
       return refusal.response
-    } catch let refusal as RunnerCoordinateRefusal {
-      return unsupportedResponse(message: refusal.message, hint: refusal.hint)
-    } catch let refusal as RunnerSimulatorKeyboardUnavailable {
+    } catch let refusal as RunnerUnsupportedOperationRefusal {
       return unsupportedResponse(message: refusal.message, hint: refusal.hint)
     } catch let unknown as RunnerGestureOutcomeUnknown {
       return Response(
@@ -471,7 +469,7 @@ extension RunnerTests {
       // The wait belongs to the raise: only a raised app has an activation animation to settle.
       let screenshotBundleId = command.appBundleId?.trimmedNonEmpty
       if let bundleId = screenshotBundleId {
-        let targetApp = XCUIApplication(bundleIdentifier: bundleId)
+        let targetApp = sessionApplication(bundleId: bundleId)
         if macAppCaptureNeedsRaise(
           fullscreen: command.fullscreen,
           targetState: targetApp.state
@@ -625,6 +623,8 @@ extension RunnerTests {
         return Response(ok: false, error: keyboardReturnRefusal)
       }
       return Response(ok: true, data: result)
+    case .keyboardPress:
+      return executeKeyboardPress(command: command, app: activeApp, appBundleId: activeAppBundleId)
     case .alert:
       let action = (command.action ?? "get").lowercased()
       let deadline = alertDeadline ?? Date().addingTimeInterval(
@@ -632,7 +632,12 @@ extension RunnerTests {
       )
       switch resolveAlert(app: activeApp, deadline: deadline) {
       case .resolved(let alert):
-        return try handleAlert(alert, action: action, deadline: deadline)
+        return try handleAlert(
+          alert,
+          action: action,
+          deadline: deadline,
+          launchConfirmationOnly: command.launchConfirmationOnly == true
+        )
       case .absent:
         // Typed so the host retries on absence alone: a transport or runner failure carries no
         // code and must not be mistaken for "no alert yet" (ALERT_NOT_FOUND_RUNNER_CODE).

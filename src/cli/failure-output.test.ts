@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { mkdtempForTestSync, withCapturedStderrAsync } from '@agent-device/test-kit';
+import { registerRecoveryLink } from '@agent-device/command-output';
 import { printHumanError } from './failure-output.ts';
 
 test('printHumanError writes a body-less failure as its one summary line', async () => {
@@ -33,6 +34,80 @@ test('printHumanError closes a multi-line failure with the same summary line', a
     'Log: /tmp/req.ndjson',
     'Error (COMMAND_FAILED): boom. May have reached the device. Next: Run snapshot to check the screen before you retry. Read the diagnostics log for the failing step.',
   ]);
+});
+
+const TOP_UP_URL = registerRecoveryLink('https://cloud.example/app/billing#top-up');
+const BALANCE_REFUSAL = new AppError('ACCOUNT_ACTION_REQUIRED', 'The cloud balance is too low.', {
+  reason: 'insufficient_balance',
+  hint: `Top up the balance.\nTop up at ${TOP_UP_URL}`,
+  shortfallUsdMicros: '500000',
+  topUpUrl: TOP_UP_URL,
+  logPath: '/tmp/req.ndjson',
+});
+
+// NO_COLOR keeps the block plain even when FORCE_COLOR asks for color.
+test('printHumanError prints a terminal failure once, after a blank line, with the log last', async () => {
+  vi.stubEnv('NO_COLOR', '1');
+  vi.stubEnv('FORCE_COLOR', '1');
+  try {
+    const stderr = await withCapturedStderrAsync(
+      async () => {
+        await printHumanError(BALANCE_REFUSAL, { command: 'connect' });
+      },
+      { interactive: true },
+    );
+
+    assert.equal(
+      stderr,
+      [
+        '',
+        'Error: The cloud balance is too low.',
+        'Code: ACCOUNT_ACTION_REQUIRED (insufficient_balance)',
+        'Next: Top up the balance, then run the command again:',
+        `  ${TOP_UP_URL}`,
+        'Log: /tmp/req.ndjson',
+        '',
+      ].join('\n'),
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test('printHumanError puts an account step after the cleanup guidance in a terminal', async () => {
+  vi.stubEnv('NO_COLOR', '1');
+  try {
+    const stderr = await withCapturedStderrAsync(
+      async () => {
+        await printHumanError(
+          new AppError('ACCOUNT_ACTION_REQUIRED', 'This API key reached its spending limit.', {
+            reason: 'key_budget_exceeded',
+            cleanup: 'unconfirmed',
+            hint: 'Run agent-device disconnect --session <name> to end what this connect left.',
+          }),
+        );
+      },
+      { interactive: true },
+    );
+
+    assert.match(
+      stderr,
+      /\nNext: Run agent-device disconnect --session <name> to end what this connect left\.\n {2}Raise the limit in the dashboard or wait for the next month\.\n/,
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test('printHumanError keeps the machine hint on a non-terminal stream', async () => {
+  const stderr = await withCapturedStderrAsync(async () => {
+    await printHumanError(BALANCE_REFUSAL, { command: 'connect' });
+  });
+
+  assert.equal(
+    stderr.split('\n')[0],
+    `Error (ACCOUNT_ACTION_REQUIRED): The cloud balance is too low. Next: Top up the balance. Top up at ${TOP_UP_URL}`,
+  );
 });
 
 test.each(['.', '..'])(

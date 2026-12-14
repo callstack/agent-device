@@ -9,9 +9,11 @@ import type {
   ProducerOutputs,
 } from '@agent-device/contracts/device';
 import { AppError } from '@agent-device/kernel/errors';
+import type { ArtifactOwner } from '../core/tenant-owned-entry.ts';
 import {
   cleanupDownloadableArtifact,
   isDownloadableArtifactAvailable,
+  leaseVerifier,
   trackDownloadableArtifact,
 } from './artifact-tracking.ts';
 
@@ -34,13 +36,17 @@ export function createLeaseProducerOutputs(
   lease: DeviceLease,
 ): ProducerOutputs {
   return {
-    reserve: (kind, fileName) => reserveOutput(outputsDir, lease.tenantId, kind, fileName),
+    reserve: (kind, fileName) => reserveOutput(outputsDir, leaseOwner(lease), kind, fileName),
   };
+}
+
+function leaseOwner(lease: DeviceLease): ArtifactOwner {
+  return { tenantId: lease.tenantId, leaseVerifier: leaseVerifier(lease.leaseId) };
 }
 
 function reserveOutput(
   outputsDir: string,
-  tenantId: string,
+  owner: ArtifactOwner,
   kind: ProducerOutputKind,
   fileName: string,
 ): OutputReservation {
@@ -62,7 +68,7 @@ function reserveOutput(
       await fs.promises.rename(destination, committedPath);
       const artifactId = trackDownloadableArtifact({
         artifactPath: committedPath,
-        tenantId,
+        owner,
         artifactType: kind,
         fileName,
       });

@@ -2,7 +2,10 @@ import { daemonPlatformServicesFixture } from '../../../__tests__/support/platfo
 import { expect, vi, type Mock } from 'vitest';
 import { applicationLifecycleOperationFacts } from '@agent-device/contracts/application-lifecycle-runtime';
 import { PendingTransferGuard } from '@agent-device/contracts/async-lifecycle';
-import type { CleanupOutcome } from '@agent-device/contracts/durable-resource';
+import type {
+  CleanupOutcome,
+  DurableCaptureProgress,
+} from '@agent-device/contracts/durable-resource';
 import {
   type DeviceBinding,
   type RuntimeOperationUnavailability,
@@ -23,11 +26,13 @@ import type {
   BindExactDeviceRuntime,
 } from '../../../core/request-runtime-binding.ts';
 import type { SessionState } from '../../../core/session-state.ts';
-import { handleRecordCommand } from '../record-runtime.ts';
+import { handleRecordCommand, type RecordRuntimeHandlerParams } from '../record-runtime.ts';
 
 type RuntimeOptions = {
   reattachActive?: boolean;
   reattachUnreattachable?: boolean;
+  /** The device proved a reboot ended the recorder before any export. */
+  reattachEnded?: boolean;
   finishError?: Error;
   cleanup?: CleanupOutcome;
   screenRecordingStartFact?: RuntimeOperationUnavailability;
@@ -42,6 +47,8 @@ export function makeRecordRuntimeHarness(
     platform?: 'android' | 'apple' | 'linux' | 'vega';
     device?: SessionState['device'];
     runtime?: RuntimeOptions;
+    lease?: SessionState['lease'];
+    sessionScope?: SessionState['sessionScope'];
   } = {},
 ) {
   const sessionStore = makeSessionStore(prefix);
@@ -68,6 +75,8 @@ export function makeRecordRuntimeHarness(
     ...(options.recordOnlySession ? { recordOnlySession: true } : {}),
     createdAt: 1,
     actions: [],
+    lease: options.lease,
+    sessionScope: options.sessionScope,
   };
   sessionStore.publish(sessionName, session);
   const runtime = makeRuntime(session, options.runtime);
@@ -93,10 +102,12 @@ export function makeRecordRuntimeHarness(
       flags?: DaemonRequest['flags'],
       internal?: DaemonRequest['internal'],
       asSessionName: string = sessionName,
+      suiteRecording?: RecordRuntimeHandlerParams['suiteRecording'],
     ) =>
       handleRecordCommand({
         platformServices: daemonPlatformServicesFixture(),
         ...common,
+        ...(suiteRecording ? { suiteRecording } : {}),
         sessionName: asSessionName,
         req: {
           token: 'token',
@@ -131,7 +142,8 @@ function makeRuntime(session: SessionState, options: RuntimeOptions = {}) {
   const owner = localRuntimeOwner(session.device.platform);
   let currentOutPath = '';
   let currentClientOutPath: string | undefined;
-  const handle: ScreenRecordingLiveHandle = {
+  const skipOverlay: Mock<() => void> = vi.fn();
+  const handle = {
     inspect: () => ({
       backend: 'adb screenrecord',
       outPath: currentOutPath,
@@ -146,8 +158,8 @@ function makeRuntime(session: SessionState, options: RuntimeOptions = {}) {
     setTouchReferenceFrame: () => {},
     setRunnerSessionId: () => {},
     invalidate: () => {},
-    skipOverlay: vi.fn(),
-    finish: vi.fn(async () => {
+    skipOverlay,
+    finish: vi.fn(async (_progress?: DurableCaptureProgress) => {
       if (options.finishError) throw options.finishError;
       return {
         status: 'completed' as const,
@@ -165,7 +177,7 @@ function makeRuntime(session: SessionState, options: RuntimeOptions = {}) {
     }),
     forceCleanup: vi.fn(async () => options.cleanup ?? { status: 'cleaned' as const }),
     [Symbol.asyncDispose]: async () => {},
-  };
+  } satisfies ScreenRecordingLiveHandle;
   const start = vi.fn(
     async (input: Parameters<PlatformRuntimeOperations['screenRecordingStart']>[0]) => {
       currentOutPath = input.outputPath;
@@ -195,7 +207,9 @@ function makeRuntime(session: SessionState, options: RuntimeOptions = {}) {
         message: 'Live recording control cannot be reconstructed',
       } as const;
     }
-    return { status: 'missing' } as const;
+    return options.reattachEnded
+      ? ({ status: 'missing', cause: 'boot-ended' } as const)
+      : ({ status: 'missing' } as const);
   });
   const cleanup = vi.fn(async () => ({ status: 'cleaned' as const }));
   const operations = {

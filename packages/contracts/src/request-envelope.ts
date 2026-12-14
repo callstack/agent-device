@@ -18,6 +18,7 @@ import type { SnapshotCommandOptionFields } from '@agent-device/kernel/snapshot'
 import type { BootPickPolicy } from '@agent-device/kernel/device';
 import type { DaemonBatchStep } from './batch-step.ts';
 import type { ReplayRequestFields } from './replay-request-fields.ts';
+import type { CliFlags } from './cli-flags.ts';
 import type { AgentDeviceClientConfig, AgentDeviceSelectionOptions } from './client-connection.ts';
 
 export type CommandExecutionOptions = Partial<ScreenshotRequestFlags> &
@@ -62,7 +63,9 @@ export type CommandExecutionOptions = Partial<ScreenshotRequestFlags> &
     batchSteps?: DaemonBatchStep[];
   };
 
-export type InternalRequestOptions = AgentDeviceClientConfig &
+export type InternalClientConfig = AgentDeviceClientConfig & Pick<CliFlags, 'daemonRpcTarget'>;
+
+export type InternalRequestOptions = InternalClientConfig &
   AgentDeviceSelectionOptions &
   CommandExecutionOptions & {
     runtime?: SessionRuntimeHints;
@@ -72,6 +75,7 @@ export type InternalRequestOptions = AgentDeviceClientConfig &
     imageTag?: string;
     deviceMode?: string;
     deviceBaseline?: string;
+    deviceNeeds?: string[];
     physical?: boolean;
     activity?: string;
     launchConsole?: string;

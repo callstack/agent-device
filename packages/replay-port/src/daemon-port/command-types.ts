@@ -1,3 +1,5 @@
+import type { ReplaySuiteRecordingArtifact } from '@agent-device/contracts/replay';
+import type { ReplayTestCleanupSession } from '@agent-device/contracts/replay-test-execution';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
 import type { ReplayDivergenceResume, ReplayRepairHint } from '@agent-device/contracts/divergence';
 import type {
@@ -52,7 +54,11 @@ export type ReplayCoordinator = {
   readonly resumeStamper: ReplayResumeStamper;
 };
 
-export type ReplayTestSessionFactory = (sessionName: string, logPath: string) => ReplaySession;
+export type ReplayTestSessionFactory = (
+  sessionName: string,
+  logPath: string,
+  phase: 'replay' | 'finalize',
+) => ReplaySession;
 
 export type ReplaySession = ReplayBackendSession &
   Readonly<{
@@ -93,11 +99,15 @@ export type ReplayTestVideoOwner = Readonly<{
   throwIfCanceled: () => void;
 }>;
 
-type ReplayTestSessionCleanup = (sessionName: string) => Promise<void>;
-
 export type ReplayTestCommand = ReplayCommand &
   Readonly<{
     createSession: ReplayTestSessionFactory;
-    cleanupSession: ReplayTestSessionCleanup;
+    runAttempt: <T>(
+      sessionName: string,
+      requestId: string | undefined,
+      task: () => Promise<T>,
+    ) => Promise<T>;
+    cleanupSession: ReplayTestCleanupSession;
     video?: ReplayTestVideoOwner;
+    recordingOutputs?: () => readonly ReplaySuiteRecordingArtifact[];
   }>;

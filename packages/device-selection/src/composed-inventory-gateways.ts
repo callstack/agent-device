@@ -100,9 +100,10 @@ function createLocalDeviceInventoryGateway(
   };
   const sourceLoads = new Map<Platform, Promise<DeviceInventorySource>>();
   const loadSource = async (family: Platform): Promise<DeviceInventorySource> => {
+    const module = registry.get(family);
     const existing = sourceLoads.get(family);
     if (existing) return await existing;
-    const pending = loadFamilyInventory(registry.get(family), requiredHost);
+    const pending = loadFamilyInventory(module, requiredHost);
     sourceLoads.set(family, pending);
     try {
       return await pending;
@@ -155,9 +156,11 @@ async function loadFamilyInventory(
     case 'android':
       return await module.loadInventory(androidInventoryHost(await requiredHost()));
     case 'harmonyos':
-      return await module.loadInventory(harmonyInventoryHost(await requiredHost()));
+      // The HarmonyOS plugin holds the host it was set up with, so it loads with nothing.
+      return await module.loadInventory();
     case 'vega':
-      return await module.loadInventory(vegaInventoryHost(await requiredHost()));
+      // The Vega plugin holds the host it was set up with, so it loads with nothing.
+      return await module.loadInventory();
     case 'linux':
       return await module.loadInventory(linuxInventoryHost(await requiredHost()));
     case 'web':
@@ -181,22 +184,6 @@ function androidInventoryHost(host: DeviceInventoryHost): DeviceInventoryHostFor
     files: host.files,
     homeDirectory: host.homeDirectory,
     toolchains: host.toolchains,
-  });
-}
-
-function harmonyInventoryHost(host: DeviceInventoryHost): DeviceInventoryHostFor<'harmonyos'> {
-  return Object.freeze({
-    commands: host.commands,
-    files: host.files,
-    toolchains: host.toolchains,
-  });
-}
-
-function vegaInventoryHost(host: DeviceInventoryHost): DeviceInventoryHostFor<'vega'> {
-  return Object.freeze({
-    commands: host.commands,
-    files: host.files,
-    homeDirectory: host.homeDirectory,
   });
 }
 

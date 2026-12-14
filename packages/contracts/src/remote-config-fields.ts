@@ -169,6 +169,7 @@ export type RemoteConfigProfile = RemoteConfigMetroOptions &
     imageTag?: string;
     deviceMode?: string;
     deviceBaseline?: string;
+    deviceNeeds?: string[];
     physical?: boolean;
     iosSimulatorDeviceSet?: string;
     androidDeviceAllowlist?: string;

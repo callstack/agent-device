@@ -17,17 +17,24 @@ import {
 
 const DEVELOPER_DIR = '/Applications/Xcode.app/Contents/Developer';
 
-test.for([DEVELOPER_DIR, '', undefined])(
-  'sendToDaemon forwards local DEVELOPER_DIR (%s) and strips remote developerDir',
+// A blank AGENT_DEVICE_MACOS_APP_BACKEND is unset: the caller names no backend and takes the daemon's.
+test.for([
+  [DEVELOPER_DIR, 'native', 'native'],
+  ['', ' ', undefined],
+  [undefined, undefined, undefined],
+] as const)(
+  'sendToDaemon forwards local DEVELOPER_DIR (%s) and AGENT_DEVICE_MACOS_APP_BACKEND (%s) and strips both remotely',
   { concurrent: false },
-  async (developerDir, t) => {
+  async ([developerDir, macOsAppBackend, forwardedBackend], t) => {
     if (await skipWhenLoopbackUnavailable(t)) return;
     const saved = {
       developerDir: process.env.DEVELOPER_DIR,
+      macOsAppBackend: process.env.AGENT_DEVICE_MACOS_APP_BACKEND,
       baseUrl: process.env.AGENT_DEVICE_DAEMON_BASE_URL,
       authToken: process.env.AGENT_DEVICE_DAEMON_AUTH_TOKEN,
     };
     restoreEnv('DEVELOPER_DIR', developerDir);
+    restoreEnv('AGENT_DEVICE_MACOS_APP_BACKEND', macOsAppBackend);
     delete process.env.AGENT_DEVICE_DAEMON_BASE_URL;
     delete process.env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
     const stateDir = mkdtempForTestSync('agent-device-developer-dir-daemon-');
@@ -80,19 +87,26 @@ test.for([DEVELOPER_DIR, '', undefined])(
         session: 'default',
         command: 'devices',
         positionals: [],
-        meta: { requestId: 'req-developer-dir-remote', developerDir: DEVELOPER_DIR },
+        meta: {
+          requestId: 'req-developer-dir-remote',
+          developerDir: DEVELOPER_DIR,
+          macOsAppBackend: 'native',
+        },
       });
     } finally {
       await closeLoopbackServer(socketDaemon);
       await closeLoopbackServer(remoteDaemon);
       fs.rmSync(stateDir, { recursive: true, force: true });
       restoreEnv('DEVELOPER_DIR', saved.developerDir);
+      restoreEnv('AGENT_DEVICE_MACOS_APP_BACKEND', saved.macOsAppBackend);
       restoreEnv('AGENT_DEVICE_DAEMON_BASE_URL', saved.baseUrl);
       restoreEnv('AGENT_DEVICE_DAEMON_AUTH_TOKEN', saved.authToken);
     }
     assert.equal(localMeta?.developerDir, developerDir);
+    assert.equal(localMeta?.macOsAppBackend, forwardedBackend);
     assert.ok(remoteCalled, 'the remote daemon received the request');
     assert.equal(remoteMeta?.developerDir, undefined);
+    assert.equal(remoteMeta?.macOsAppBackend, undefined);
   },
 );
 

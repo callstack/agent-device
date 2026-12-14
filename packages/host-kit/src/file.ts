@@ -1,3 +1,5 @@
+import fs, { type Stats } from 'node:fs';
+
 export {
   isAtomicPublishTemporaryPath,
   publishDurableFileSync,
@@ -22,18 +24,13 @@ export {
   openVerifiedFileForTruncate,
 } from './internal/verified-file.ts';
 export {
-  expandUserHomePath,
-  resolveUserConfigPath,
-  resolveDeviceClaimRoot,
-  resolveUserPath,
-} from './internal/path-resolution.ts';
-export {
   acquireProcessLock,
   acquireProcessLockAcquisition,
   tryAcquireProcessLock,
   inspectProcessLock,
   readProcessLock,
   withProcessLock,
+  withProcessGuardSync,
   type ProcessLockAcquisition,
   type ProcessLockAttempt,
   type ProcessLockInspection,
@@ -42,3 +39,18 @@ export {
   type ProcessLockRelease,
   PROCESS_LOCK_REASONS,
 } from './internal/process-lock.ts';
+
+/**
+ * Identifies the file at a path by device, inode, size and nanosecond ctime, so any replacement or
+ * write changes it. Undefined when nothing is there.
+ */
+export function readFileIdentity(filePath: string): string | undefined {
+  const stat = fs.statSync(filePath, { bigint: true, throwIfNoEntry: false });
+  return stat && `${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeNs}`;
+}
+
+/** Identifies the current output at a path. Directory identity stays stable as entries change. */
+export function outputFileIdentity(stat: Stats): string {
+  const inode = `${stat.dev}:${stat.ino}`;
+  return stat.isDirectory() ? inode : `${inode}:${stat.size}:${stat.mtimeMs}`;
+}

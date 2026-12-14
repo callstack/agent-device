@@ -1,30 +1,77 @@
 import assert from 'node:assert/strict';
-import { beforeEach, test, vi } from 'vitest';
+import { test } from 'vitest';
 import type { DoctorCheck } from '@agent-device/contracts/observability';
-
-vi.mock('@agent-device/host-kit/command', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@agent-device/host-kit/command')>();
-  return { ...actual, runCmd: vi.fn() };
-});
-
-import { runCmd } from '@agent-device/host-kit/command';
+import path from 'node:path';
+import { createHarmonyHostStub, createHarmonyToolchainRoot } from '../toolbox.fixtures.ts';
+import { HARMONY_HDC_MISSING_HINT } from '../toolchain-hint.ts';
 import { harmonyToolchainCheck } from '../doctor.ts';
 
-const mockRunCmd = vi.mocked(runCmd);
+test('HarmonyOS doctor reports the HDC version and the environment it read', async () => {
+  const stub = createHarmonyHostStub();
+  stub.answer({ stdout: 'HDC 3.2.0d\n' });
 
-beforeEach(() => {
-  mockRunCmd.mockReset();
-});
-
-test('HarmonyOS doctor reports the HDC version', async () => {
-  mockRunCmd.mockResolvedValue({ exitCode: 0, stdout: 'HDC 3.2.0d\n', stderr: '' } as never);
-  const check: DoctorCheck = await harmonyToolchainCheck();
+  const check: DoctorCheck = await harmonyToolchainCheck(stub.toolbox.commands);
 
   assert.deepEqual(check, {
     id: 'toolchain',
     status: 'pass',
     summary: 'HarmonyOS toolchain: HDC 3.2.0d.',
-    evidence: { hdcVersion: 'HDC 3.2.0d' },
+    evidence: {
+      hdcVersion: 'HDC 3.2.0d',
+      environmentSource: 'daemon-startup-environment',
+      configuredRootEnvNames: [],
+    },
   });
-  assert.deepEqual(mockRunCmd.mock.calls[0]?.slice(0, 2), ['hdc', ['-v']]);
+  assert.deepEqual(stub.commands[0], {
+    executable: 'hdc',
+    args: ['-v'],
+    env: { PATH: '/usr/bin' },
+    timeoutMs: 3_000,
+    allowFailure: true,
+    signal: undefined,
+  });
+});
+
+test('HarmonyOS doctor probes the HDC a configured root carries', async () => {
+  const root = createHarmonyToolchainRoot();
+  const stub = createHarmonyHostStub({ env: { HDC_SDK_PATH: root, PATH: '/usr/bin' } });
+  stub.answer({ stdout: 'HDC 3.2.0d\n' });
+
+  const check = await harmonyToolchainCheck(stub.toolbox.commands);
+
+  // A root outside the host PATH still answers its own version, because the probe names it, and the
+  // evidence says the daemon's own startup environment is what holds that root.
+  assert.equal(stub.commands[0]?.executable, path.join(root, 'hdc'));
+  assert.equal(check.status, 'pass');
+  assert.deepEqual(check.evidence, {
+    hdcVersion: 'HDC 3.2.0d',
+    environmentSource: 'daemon-startup-environment',
+    configuredRootEnvNames: ['HDC_SDK_PATH'],
+  });
+});
+
+test('HarmonyOS doctor reports an unusable toolchain as info with the install hint', async () => {
+  const stub = createHarmonyHostStub();
+
+  const check = await harmonyToolchainCheck(stub.toolbox.commands);
+
+  assert.equal(check.status, 'info');
+  assert.equal(check.hint, HARMONY_HDC_MISSING_HINT);
+});
+
+test('HarmonyOS doctor says which environment it read when no HDC answers', async () => {
+  // The shell that ran doctor exported a root, the daemon never saw it, so the row has to name the
+  // environment it actually probed rather than leave `hdcVersion: null` to be guessed at.
+  const stub = createHarmonyHostStub({ env: { DEVECO_SDK_HOME: '/deveco', PATH: '/usr/bin' } });
+
+  const check = await harmonyToolchainCheck(stub.toolbox.commands);
+
+  assert.equal(check.status, 'info');
+  assert.deepEqual(check.evidence, {
+    hdcVersion: null,
+    environmentSource: 'daemon-startup-environment',
+    // Names the root configured in the daemon startup environment.
+    configuredRootEnvNames: ['DEVECO_SDK_HOME'],
+  });
+  assert.doesNotMatch(JSON.stringify(check), /\/host-state/);
 });

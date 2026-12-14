@@ -619,7 +619,8 @@ extension RunnerTests {
     guard let keyboard = prepare(&failure) else {
       let reason = (failure as String?) ?? "the keyboard could not be prepared"
       NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR keys=simulator-hid-delete outcome=unavailable reason=%@", reason)
-      throw RunnerSimulatorKeyboardUnavailable(
+      throw RunnerUnsupportedOperationRefusal(
+        kind: .simulatorKeyboardUnavailable,
         message: "simulator text clear could not send keyboard HID events: \(reason)",
         hint: Self.simulatorHIDRefusalHint
       )

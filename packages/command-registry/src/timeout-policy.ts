@@ -16,7 +16,7 @@ export const INSTALL_SOURCE_REQUEST_TIMEOUT_MS = 600_000;
 // Margin over a daemon-side budget so the daemon's own timeout result (with
 // diagnostics) wins the race against the client envelope. Never shrinks the
 // envelope below the command's declared base.
-const REQUEST_TIMEOUT_BUDGET_MARGIN_MS = 30_000;
+export const REQUEST_TIMEOUT_BUDGET_MARGIN_MS = 30_000;
 
 /**
  * The source-install work budget the daemon enforces from admission (#4441,

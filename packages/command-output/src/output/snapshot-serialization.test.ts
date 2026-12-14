@@ -193,3 +193,32 @@ test('serializeSnapshotResult retains clipping notes with or without a capture v
     false,
   );
 });
+
+test('a snapshot-first attach keeps its bundle in JSON and names it in the text', async () => {
+  const { formatSnapshotText } = await import('./snapshot.ts');
+  const data = serializeSnapshotResult({
+    nodes: [{ ref: 'e1', index: 0, depth: 0, type: 'Button', label: 'Go' }],
+    appName: 'com.example.app',
+    appBundleId: 'com.example.app',
+    attachedAppBundleId: 'com.example.app',
+    identifiers: { session: 'qa' },
+  });
+
+  assert.equal(data.attachedAppBundleId, 'com.example.app');
+  const lines = formatSnapshotText(data).split('\n');
+  assert.ok(lines.includes('App: com.example.app'));
+  assert.ok(
+    lines.includes(
+      'Attached: com.example.app was already on screen; this session now targets it. A bare close leaves it running.',
+    ),
+  );
+  // A snapshot of an opened app carries no attachment line.
+  const opened = formatSnapshotText(
+    serializeSnapshotResult({
+      nodes: [],
+      appBundleId: 'com.example.app',
+      identifiers: { session: 'qa' },
+    }),
+  );
+  assert.ok(!opened.includes('Attached:'));
+});

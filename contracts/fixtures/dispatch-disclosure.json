@@ -224,6 +224,12 @@
     "dispatched": "no"
   },
   {
+    "id": "ios-runner.reply.ALERT_NOT_LAUNCH_CONFIRMATION",
+    "producer": "ios-runner",
+    "trigger": "structured runner reply with code ALERT_NOT_LAUNCH_CONFIRMATION: an accept limited to the launch confirmation found another alert just before activation and tapped nothing",
+    "dispatched": "no"
+  },
+  {
     "id": "ios-runner.reply.ALERT_UNRESOLVED",
     "producer": "ios-runner",
     "trigger": "structured runner reply with code ALERT_UNRESOLVED: required alert acquisition failed, exhausted its deadline, or found an app surface without actionable controls and the runner refused before activation. A coordinate tap is refused before dispatch when the blocking system prompt probe is inconclusive",
@@ -479,12 +485,6 @@
     "id": "android-adb.input-tap.refusal-text-beside-other-output",
     "producer": "android-adb",
     "trigger": "adb input tap failed with a recognized refusal line followed by a non-trailer line (error: device offline, then Killed); only a refusal that is the entire output makes it no",
-    "dispatched": "unknown"
-  },
-  {
-    "id": "android-adb.input-tap.double-tap-second-refused",
-    "producer": "android-adb",
-    "trigger": "press --double: the first input tap ran and the second could not start (TOOL_MISSING, no); the double tap reports unknown with details.dispatchedSteps 1",
     "dispatched": "unknown"
   },
   {

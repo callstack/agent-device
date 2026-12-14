@@ -49,7 +49,7 @@ export const RECORDING_COMMAND_OUTPUT_SCHEMAS = {
           activeSessionApp: looseObjectSchema(),
           showTouches: booleanSchema(),
         },
-        ['recording', 'outPath', 'sessionStateDir', 'showTouches'],
+        ['recording', 'outPath', 'showTouches'],
       ),
       objectSchema(
         {
@@ -80,6 +80,17 @@ export const RECORDING_COMMAND_OUTPUT_SCHEMAS = {
           chunks: { type: 'array', items: looseObjectSchema() },
         },
         ['recording', 'outPath', 'artifacts', 'durationMs', 'showTouches'],
+      ),
+      objectSchema(
+        {
+          recording: constSchema('stopped'),
+          reason: constSchema('boot-ended'),
+          recorder: constSchema('confirmed'),
+          artifactStatus: constSchema('unavailable'),
+          artifacts: { type: 'array', items: artifactSchema, maxItems: 0 },
+          warning: stringSchema(),
+        },
+        ['recording', 'reason', 'recorder', 'artifactStatus', 'artifacts', 'warning'],
       ),
     ],
   },

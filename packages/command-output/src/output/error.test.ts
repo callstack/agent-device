@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { formatPinnedRef, REF_PIN_SEPARATOR } from '@agent-device/kernel/snapshot';
-import { CANDIDATE_REF_PREFIX, formatHumanError, type HumanErrorOptions } from './error.ts';
+import {
+  CANDIDATE_REF_PREFIX,
+  formatHumanError,
+  formatTerminalError,
+  registerRecoveryLink,
+  type HumanErrorOptions,
+} from './error.ts';
 
 // `CANDIDATE_REF_PREFIX` reads the printed ref at the head of an ambiguity candidate
 // line. It spells the kernel's pin grammar instead of importing it, because this module
@@ -394,4 +400,89 @@ test('formatHumanError adds the command synopsis to an INVALID_ARGS Next step', 
 
   const notArgs = formatHumanError(new AppError('COMMAND_FAILED', 'boom'), { synopsis });
   assert.equal(notArgs.summary.includes('Usage:'), false);
+});
+
+const ACCOUNT_REFUSAL = new AppError(
+  'ACCOUNT_ACTION_REQUIRED',
+  'Finish billing account setup before you can start a session.',
+  {
+    reason: 'setup_required',
+    hint: 'Open https://cloud.example/app/settings to finish setup, then try again.',
+    logPath: '/tmp/req.ndjson',
+  },
+);
+const TERMINAL_NEXT =
+  'Finish setup, then run the command again:\nhttps://cloud.example/app/settings';
+
+test('formatTerminalError puts the code, the Next step and each link on separate plain lines', () => {
+  const { lines, log } = formatTerminalError(ACCOUNT_REFUSAL, { next: TERMINAL_NEXT });
+
+  assert.deepEqual(lines, [
+    'Error: Finish billing account setup before you can start a session.',
+    'Code: ACCOUNT_ACTION_REQUIRED (setup_required)',
+    'Next: Finish setup, then run the command again:',
+    '  https://cloud.example/app/settings',
+  ]);
+  assert.equal(log, 'Log: /tmp/req.ndjson');
+  assert.equal(`${lines.join('\n')}${log}`.includes('\u001b'), false);
+});
+
+test('formatTerminalError makes a registered recovery link an OSC 8 link and dims the log line', () => {
+  const url = registerRecoveryLink('https://cloud.example/app/settings');
+  const { lines, log } = formatTerminalError(ACCOUNT_REFUSAL, {
+    styled: true,
+    next: TERMINAL_NEXT,
+  });
+
+  assert.ok(lines[0]!.includes('\u001b[31m'), 'the Error label is red');
+  assert.equal(lines[3], `  \u001b]8;;${url}\u001b\\\u001b[4m${url}\u001b[24m\u001b]8;;\u001b\\`);
+  assert.equal(log, '\u001b[2mLog: /tmp/req.ndjson\u001b[22m');
+});
+
+test('formatTerminalError links only the recovery step, never server text, even with the same URL', () => {
+  const linked = registerRecoveryLink('https://cloud.example/app/billing#top-up');
+  const { lines } = formatTerminalError(
+    new AppError('ACCOUNT_ACTION_REQUIRED', `Top up at ${linked} to continue.`, {
+      hint: `Read https://docs.example/a_(b) and top up at ${linked}.`,
+    }),
+    { styled: true, next: `Top up the balance, then run the command again:\n${linked}` },
+  );
+  const link = `\u001b]8;;${linked}\u001b\\`;
+
+  assert.equal(lines[0]!.includes(link), false, 'the server message stays plain');
+  assert.equal(lines.join('\n').includes('\u001b]8;;https://docs.example'), false);
+  assert.ok(lines.at(-1)!.includes(link), 'the recovery step links the whole registered URL');
+});
+
+test('formatTerminalError leaves a registered URL plain in a hint it did not phrase', () => {
+  const linked = registerRecoveryLink('https://cloud.example/app/settings');
+  const { lines } = formatTerminalError(
+    new AppError('ACCOUNT_ACTION_REQUIRED', 'Finish setup.', {
+      hint: `Open ${linked} to finish setup, then try again.`,
+    }),
+    { styled: true },
+  );
+
+  assert.equal(lines.join('\n').includes('\u001b]8;;'), false);
+});
+
+test('formatTerminalError escapes control characters before it adds its own styling', () => {
+  const { lines } = formatTerminalError(
+    new AppError('COMMAND_FAILED', 'bad\u001b[2Jtext', { hint: 'Open https://x.example/\u0007a' }),
+    { styled: true },
+  );
+
+  assert.equal(lines[0]!.includes('\u001b[2J'), false);
+  assert.equal(lines.join('\n').includes('\u0007'), false);
+});
+
+test('formatTerminalError adds a usage line only to an argument error', () => {
+  const synopsis = 'agent-device connect cloud';
+  const balance = formatTerminalError(
+    new AppError('ACCOUNT_ACTION_REQUIRED', 'The cloud balance is too low.'),
+    { synopsis },
+  );
+  assert.equal(balance.lines.join('\n').includes('Usage:'), false);
+  const args = formatTerminalError(new AppError('INVALID_ARGS', 'Missing target.'), { synopsis });
+  assert.equal(args.lines.at(-1), `  Usage: ${synopsis}`);
 });

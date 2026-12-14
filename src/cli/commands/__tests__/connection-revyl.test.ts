@@ -4,20 +4,24 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { afterEach, beforeEach, test, vi } from 'vitest';
-import { mkdtempForTestSync, pluginHome, selectPlugin } from '@agent-device/test-kit';
+import { mkdtempForTestSync, pluginHome, selectPlugin, pluginSource } from '@agent-device/test-kit';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { AppError } from '@agent-device/kernel/errors';
-import { readActiveConnectionState } from '@agent-device/remote/remote-connection-state';
+import {
+  readActiveConnectionState,
+  readRemoteConnectionState,
+} from '@agent-device/remote/remote-connection-state';
 import { resolveProviderPlugins } from '@agent-device/plugins/registry';
 import type { PluginConnectionCallbacks } from '@agent-device/plugins/connection';
 import revyl from '@agent-device/revyl';
 import manifest from '@agent-device/revyl/package.json' with { type: 'json' };
 import { resolveConnectProviderProfile } from '../../connection/connect-provider-adapters.ts';
 import { connectWithGeneratedProviderProfile } from '../../../__tests__/test-utils/connect-command.ts';
+import { declaredConnectionCapabilities } from '../../../__tests__/test-utils/plugin-declaration.fixtures.ts';
 
-// Mirrors src/__tests__/cloud-connect-testmu.test.ts: the plugin store is told the Revyl plugin is
-// installed and its connection callbacks are loaded from the workspace source, so the assertions read
-// the HTTP the plugin really sends rather than a mock of it.
+// Mirrors src/__tests__/cloud-connect-testmu.test.ts: the store declares the Revyl plugin installed
+// and its connection callbacks are loaded from the workspace source, so the assertions read the HTTP
+// the plugin really sends rather than a mock of it.
 const mockedWithPluginConnection = vi.hoisted(() => vi.fn());
 
 vi.mock('@agent-device/plugins/load', () => ({
@@ -81,20 +85,16 @@ afterEach(async () => {
 
 beforeEach(() => {
   const { home } = pluginHome();
-  selectPlugin(home, manifest.name, 'revyl', 'export default () => {};');
-  const { installation } = JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8'))
-    .plugins[manifest.name];
-  const manifestPath = path.join(
+  // The store declares the plugin installed with Revyl's capabilities; the mocked loader below
+  // supplies the workspace factory those assertions exercise.
+  selectPlugin(
     home,
-    'plugins',
-    installation,
-    'node_modules',
     manifest.name,
-    'package.json',
+    pluginSource('revyl', {
+      extra: `connection: { capabilities: ${JSON.stringify(declaredConnectionCapabilities(revyl()))}, resolve() {}, verify() {} },`,
+      credentials: '{ variables: ["REVYL_API_KEY"] }',
+    }),
   );
-  const declared = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  declared.agentDevicePlugin.connection = manifest.agentDevicePlugin.connection;
-  fs.writeFileSync(manifestPath, JSON.stringify(declared));
   vi.stubEnv('AGENT_DEVICE_HOME', home);
   vi.stubEnv('REVYL_API_KEY', 'rk_test');
   vi.stubEnv('REVYL_API_URL', '');
@@ -170,7 +170,7 @@ test('connect revyl without an app URL points the next steps at install before o
     assert.equal(output.app.status, 'missing');
     assert.equal(output.device.status, 'deferred');
     assert.deepEqual(output.nextSteps, [
-      `agent-device install <bundle-id> <app-path-or-url> --session ${output.session}`,
+      `agent-device install <bundle-id> <app-path> --session ${output.session}`,
       `agent-device open <bundle-id> --relaunch --session ${output.session}`,
     ]);
   } finally {
@@ -230,4 +230,25 @@ test('connect revyl refuses a local app path and a device type before saving a p
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
+});
+
+test('generated connections frame NUL-delimited session and device values independently', async () => {
+  await startRevylVerificationStub();
+  const tempRoot = mkdtempForTestSync('agent-device-connect-identity-');
+  const stateDir = path.join(tempRoot, '.state');
+  const connect = async (session: string, device: string) => {
+    await connectWithGeneratedProviderProfile({
+      stateDir,
+      positionals: ['revyl'],
+      flags: { ...connectFlags, session, device },
+    });
+    const saved = readRemoteConnectionState({ stateDir, session });
+    assert.ok(saved?.clientId);
+    return saved;
+  };
+
+  const first = await connect('a\0b', 'c');
+  const second = await connect('a', 'b\0c');
+  assert.notEqual(first.clientId, second.clientId);
+  assert.notEqual(first.runId, second.runId);
 });

@@ -1,11 +1,12 @@
 import { appleSessionObservation } from './platform-runtime-apple-resources.ts';
-import { deviceBootObservation } from './platform-runtime-device-boot.ts';
+import { deviceBootObservation, launchedDeviceProcess } from './platform-runtime-device-boot.ts';
 import { ensureLocalPlatformDeviceReady } from './platform-runtime-device-ready.ts';
 import {
   resolveRequestedOpenSurface,
   resolveSessionAppBundleIdForTarget,
   validateOpenRelaunchTarget,
 } from './platform-runtime-open-target.ts';
+import { prepareAppleRunnerCacheWithoutDevice } from './platform-runtime-apple-runner-cache.ts';
 import type { DaemonPlatformServices } from '@agent-device/daemon';
 import { loadAndroidMechanics } from './platform-runtime-android-mechanics.ts';
 
@@ -23,9 +24,11 @@ export function createDaemonPlatformServices(): DaemonPlatformServices {
       const { observeAndroidAdbDevices } = await loadAndroidMechanics();
       return (await observeAndroidAdbDevices(signal))?.map(({ serial }) => serial);
     },
+    launchedDeviceProcess,
     ensureLocalDeviceReady: ensureLocalPlatformDeviceReady,
     resolveRequestedOpenSurface,
     validateOpenRelaunchTarget,
     resolveSessionAppBundleIdForTarget,
+    prepareAppleRunnerCacheWithoutDevice,
   });
 }

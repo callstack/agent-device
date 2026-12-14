@@ -1,3 +1,5 @@
+import { isDeepLinkTarget } from '@agent-device/contracts/command';
+import type { AndroidEmulatorLaunchIdentity } from '@agent-device/contracts/device-readiness-runtime';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
   resolveSessionRequestLogPath,
@@ -15,11 +17,18 @@ import {
 import type { BoundDeviceRuntime } from '@agent-device/contracts/platform-runtime';
 import type { SessionSurface } from '@agent-device/contracts/session';
 import type { OpenApplicationTiming } from '@agent-device/contracts/application-lifecycle-runtime';
+import type { DeviceBootPerformance } from '@agent-device/contracts/device-boot';
+import { resolveSessionBootOwnership } from './session-boot-ownership.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import { requestCwd } from '../../../core/context.ts';
-import type { SessionRef, SessionRuntimeHints, SessionState } from '../../../core/session-state.ts';
+import type {
+  CloseBootOwnership,
+  SessionRef,
+  SessionRuntimeHints,
+  SessionState,
+} from '../../../core/session-state.ts';
 import {
   abortAuthoringOnSecondOpen,
   armAuthoringOnOpen,
@@ -34,7 +43,7 @@ import {
   readDispatchDisclosure,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
-import { SessionStore } from '../../../core/session-store.ts';
+import { SessionStore, type SessionOpenRequest } from '../../../core/session-store.ts';
 import {
   bindStoredRuntimeHintsToApp,
   countConfiguredRuntimeHints,
@@ -49,14 +58,22 @@ import {
   markDeferredInteractionOutcome,
   markPostOpenStabilization,
 } from '../../../core/deferred-interaction-outcome.ts';
-import { emitDiagnostic, getDiagnosticsMeta } from '@agent-device/host-kit/diagnostics';
+import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import {
+  requestArtifactOwner,
+  requestDiagnosticsRecordId,
+} from '../../../resources/artifact-tracking.ts';
 import {
   prepareOpenCommandDetails,
   type ReplacedRuntimeHints,
   type ResolvedOpenRuntimeHintPlan,
 } from './session-open-prepare.ts';
 import { findSessionDeviceConflict } from '../../open-device-contention-wait.ts';
-import { resolvePublicSessionName } from '../../session-routing.ts';
+import {
+  claimOwnerVisible,
+  isUnleasedLocalClaimRequest,
+  resolvePublicSessionName,
+} from '../../session-routing.ts';
 import { applicationLifecycleExecutionFromRequest } from '../../application-lifecycle-execution.ts';
 import {
   abandonDeviceClaim,
@@ -176,11 +193,14 @@ export async function renewOpenSessionClaim(
   device: DeviceInfo,
   ownership: DeviceClaimSessionOwnership | undefined,
   env: HostEnvironment['env'],
+  canNameOwner: Parameters<typeof buildDeviceClaimConflictError>[2],
 ): Promise<DaemonResponse | undefined> {
   if (!ownership) return undefined;
   const renewal = await renewDeviceClaim(ownership, env);
   if (renewal.status === 'renewed') return undefined;
-  if (renewal.conflict) return buildDeviceClaimConflictError(device, renewal.conflict);
+  if (renewal.conflict) {
+    return buildDeviceClaimConflictError(device, renewal.conflict, canNameOwner);
+  }
   return errorResponse(
     'DEVICE_IN_USE',
     `${device.name} no longer holds the claim this open was made with.`,
@@ -193,7 +213,7 @@ export async function renewOpenSessionClaim(
 }
 
 export async function completeOpenCommand(params: {
-  req: DaemonRequest;
+  req: SessionOpenRequest;
   sessionName: string;
   sessionStore: SessionStore;
   logPath: string;
@@ -212,6 +232,9 @@ export async function completeOpenCommand(params: {
   /** The stale claim this open released before taking the device, when there was one. */
   tookOverDeviceClaim?: TakenOverDeviceClaim;
   selection?: DeviceSelectionResult;
+  androidLaunchIdentity?: AndroidEmulatorLaunchIdentity;
+  /** #4791: what the platform's own boot step reported about the preparation call this open made. */
+  bootPerformance?: DeviceBootPerformance;
 }): Promise<SessionOpenResult> {
   const {
     req,
@@ -233,12 +256,24 @@ export async function completeOpenCommand(params: {
     tookOverDeviceClaim,
     selection,
   } = params;
-  requireOpenSessionAdmission(sessionStore, sessionName, existingRef);
+  requireOpenSessionAdmission(req, sessionStore, existingRef);
   const existingSession = existingRef ? sessionStore.requireCurrent(existingRef) : undefined;
   const freshnessBaseline = existingSession?.snapshot;
   const shouldRelaunch = req.flags?.relaunch === true;
   let sessionAppBundleId = appBundleId;
+  const appFromUrlLookup = isAppFromUrlLookup(req.positionals?.[0], existingSession);
   const openCommandStartedAtMs = Date.now();
+  const preparedSelection = markSelectionBootOccurred(
+    selection,
+    lifecycle.owner.kind === 'local-family',
+  );
+  // #4791: the snapshot that says "stopped" is an inference, and the platform's own boot step is the
+  // proof. The answer below is what the session records: who owns the stop, and what close must say
+  // when the inference is refused.
+  const bootOwnership = resolveSessionBootOwnership({
+    inferredFromSnapshot: preparedSelection?.bootOccurred === true,
+    bootPerformance: params.bootPerformance,
+  });
 
   const provisionalSession = await prepareOpenDispatchSession({
     req,
@@ -248,11 +283,14 @@ export async function completeOpenCommand(params: {
     surface,
     sessionAppBundleId,
     appName,
+    appFromUrlLookup,
     existingRef,
+    bootOwnership,
+    androidLaunchIdentity: params.androidLaunchIdentity,
   });
   if (provisionalSession.type === 'response') return provisionalSession;
   const openDispatchRef = provisionalSession.ref;
-  requireOpenSessionAdmission(sessionStore, sessionName, openDispatchRef);
+  requireOpenSessionAdmission(req, sessionStore, openDispatchRef);
   const openDispatchSession = openDispatchRef
     ? sessionStore.requireCurrent(openDispatchRef)
     : undefined;
@@ -269,6 +307,7 @@ export async function completeOpenCommand(params: {
       outPath: req.flags?.out,
       runtimeLaunchUrl: runtimeHints?.launchUrl,
       appBundleId: sessionAppBundleId,
+      boundAppBundleId: namedSessionApp(existingSession),
       surface,
       hasExistingSession: existingSession !== undefined,
       relaunch: shouldRelaunch,
@@ -293,7 +332,6 @@ export async function completeOpenCommand(params: {
   // target without one, such as a deep link with no current app.
   sessionAppBundleId ??= outcome.appBundleId;
   const timing: OpenTiming = { ...outcome.timing };
-  const preparedSelection = markSelectionBootOccurred(selection);
   const startupSample = openTarget
     ? buildStartupPerfSample(openStartedAtMs, openTarget, sessionAppBundleId)
     : undefined;
@@ -306,7 +344,7 @@ export async function completeOpenCommand(params: {
     };
   }
 
-  requireOpenSessionAdmission(sessionStore, sessionName, openDispatchRef);
+  requireOpenSessionAdmission(req, sessionStore, openDispatchRef);
   const replacedRuntimeHintsWarning = await clearReplacedRuntimeHints(
     replacedRuntimeHints,
     sessionAppBundleId,
@@ -323,7 +361,8 @@ export async function completeOpenCommand(params: {
   const sessionStateDir = sessionStore.ensureSessionDir(sessionName);
   const requestLogPath = resolveSessionRequestLogPath(
     sessionStateDir,
-    req.meta?.requestId ?? getDiagnosticsMeta().requestId,
+    requestDiagnosticsRecordId(req),
+    'request-records',
   );
   timing.totalDurationMs = Math.max(0, Date.now() - openCommandStartedAtMs);
   emitDiagnostic({
@@ -332,12 +371,26 @@ export async function completeOpenCommand(params: {
     durationMs: timing.totalDurationMs,
     data: timing,
   });
+  const nextRef = publishOpenSession({
+    req,
+    sessionStore,
+    sessionName,
+    existingRef: openDispatchRef,
+    device,
+    surface,
+    appBundleId: sessionAppBundleId,
+    appName,
+    appFromUrlLookup,
+    deviceClaim,
+    bootOwnership,
+    androidLaunchIdentity: params.androidLaunchIdentity,
+  });
   const openResult = buildOpenResult({
     sessionName: openDispatchSession?.name ?? resolvePublicSessionName(req),
     sessionStateDir,
     runnerLogPath: resolveSessionRunnerLogPath(sessionStateDir),
     requestLogPath,
-    eventLogPath: sessionStore.resolveEventLogPath(sessionName),
+    eventLogPath: sessionStore.resolveEventLogPath(nextRef),
     appName,
     appBundleId: sessionAppBundleId,
     surface,
@@ -350,19 +403,8 @@ export async function completeOpenCommand(params: {
     selection: preparedSelection,
     outcome,
     tookOverDeviceClaim,
-    hidePreviousClaimOwner: req.internal?.admittedLease?.backend === 'macos-app',
+    hidePreviousClaimOwner: shouldHidePreviousClaimOwner(req, sessionStore, tookOverDeviceClaim),
     replacedRuntimeHintsWarning,
-  });
-  const nextRef = publishOpenSession({
-    req,
-    sessionStore,
-    sessionName,
-    existingRef: openDispatchRef,
-    device,
-    surface,
-    appBundleId: sessionAppBundleId,
-    appName,
-    deviceClaim,
   });
   recordPublishedOpen({
     req,
@@ -377,6 +419,17 @@ export async function completeOpenCommand(params: {
     result: openResult,
   });
   return { type: 'opened', ref: nextRef, response: { ok: true, data: openResult } };
+}
+
+function shouldHidePreviousClaimOwner(
+  req: DaemonRequest,
+  sessionStore: SessionStore,
+  claim: Parameters<typeof claimOwnerVisible>[2] | undefined,
+): boolean {
+  return (
+    req.internal?.admittedLease?.backend === 'macos-app' ||
+    (claim !== undefined && !claimOwnerVisible(req, sessionStore, claim))
+  );
 }
 
 function recordPublishedOpen(params: {
@@ -400,11 +453,12 @@ function recordPublishedOpen(params: {
   } else if (runtimeHints) {
     bindStoredRuntimeHintsToApp(sessionStore, sessionName, appBundleId);
   }
+  const remoteOpen = remoteScriptOpen(req.meta);
   applyOrdinaryScriptRecordingOpenOutcome({
     session,
     existingSession: params.sessionReused ? session : undefined,
     saveScriptRequested: Boolean(req.flags?.saveScript),
-    remoteDelivery: remoteScriptOpen(req.meta),
+    remoteDelivery: remoteOpen && { ...remoteOpen, owner: requestArtifactOwner(req) },
     responseData: result,
     hostCwd: sessionStore.host.cwd,
   });
@@ -417,21 +471,54 @@ function recordPublishedOpen(params: {
   });
 }
 
+/**
+ * Whether the session app stays un-named after this open, judged by what the caller passed, not by
+ * the target the open resolved. An open that passes no target, such as a bare `--relaunch`, never
+ * names the session app: an attached or URL-resolved app stays un-named. A deep link names no app: the session app is then the URL's scheme
+ * owner, unless an earlier open of this session named one. An app a snapshot attached was never
+ * named either.
+ */
+function isAppFromUrlLookup(
+  requestedTarget: string | undefined,
+  existingSession: SessionState | undefined,
+): boolean {
+  if (requestedTarget === undefined) return existingSession?.appProvenance !== undefined;
+  if (!isDeepLinkTarget(requestedTarget)) return false;
+  return !existingSession?.appBundleId || existingSession.appProvenance !== undefined;
+}
+
+/** The session app an earlier open named, never one a URL or a snapshot attach bound. */
+function namedSessionApp(existingSession: SessionState | undefined): string | undefined {
+  return existingSession?.appProvenance === undefined ? existingSession?.appBundleId : undefined;
+}
+
 async function prepareOpenDispatchSession(params: {
-  req: DaemonRequest;
+  req: SessionOpenRequest;
   sessionName: string;
   sessionStore: SessionStore;
   device: DeviceInfo;
   surface: SessionSurface;
   sessionAppBundleId: string | undefined;
   appName: string | undefined;
+  appFromUrlLookup: boolean;
   existingRef: SessionRef | undefined;
+  bootOwnership: CloseBootOwnership;
+  androidLaunchIdentity?: AndroidEmulatorLaunchIdentity;
 }): Promise<
   { type: 'session'; ref?: SessionRef } | { type: 'response'; response: DaemonResponse }
 > {
   const { req, sessionName, sessionStore, existingRef } = params;
   const beforeDispatch = req.internal?.openLifecycle?.beforeDispatch;
-  if (!beforeDispatch) return { type: 'session', ref: existingRef };
+  if (!beforeDispatch) {
+    if (existingRef)
+      sessionStore.updateOpenDevice(
+        existingRef,
+        params.device,
+        params.bootOwnership,
+        params.androidLaunchIdentity,
+      );
+    return { type: 'session', ref: existingRef };
+  }
   const ref = publishOpenSession({
     req,
     sessionName,
@@ -441,11 +528,14 @@ async function prepareOpenDispatchSession(params: {
     surface: params.surface,
     appBundleId: params.sessionAppBundleId,
     appName: params.appName,
+    appFromUrlLookup: params.appFromUrlLookup,
+    bootOwnership: params.bootOwnership,
+    androidLaunchIdentity: params.androidLaunchIdentity,
   });
   const lifecycleResponse = await beforeDispatch();
   if (lifecycleResponse && !lifecycleResponse.ok)
     return { type: 'response', response: lifecycleResponse };
-  requireOpenSessionAdmission(sessionStore, sessionName, ref);
+  requireOpenSessionAdmission(req, sessionStore, ref);
   return { type: 'session', ref: sessionStore.refresh(ref) };
 }
 
@@ -477,6 +567,7 @@ async function acquireDeviceClaimForOwner(params: {
         session: sessionName,
         workspace: requestCwd(req, params.host),
         stateDir: sessionStore.resolveDaemonStateDir(),
+        unleasedLocal: isUnleasedLocalClaimRequest(req),
         env: params.host.env,
         reconcileOrphanedDeviceClaim,
         observeDeviceBoot: platformServices.deviceBootObservation,
@@ -486,7 +577,7 @@ async function acquireDeviceClaimForOwner(params: {
 
 export async function openNewSessionWithDeviceClaim(params: {
   host: HostEnvironment;
-  req: DaemonRequest;
+  req: SessionOpenRequest;
   startupDeadlineAtMs: number | undefined;
   sessionName: string;
   logPath: string;
@@ -500,6 +591,7 @@ export async function openNewSessionWithDeviceClaim(params: {
   clearRuntimeHints?: OpenRuntimeHintClearOperation;
   reconcileOrphanedDeviceClaim: DeviceClaimReconciler;
   selection?: DeviceSelectionResult;
+  androidLaunchIdentity?: AndroidEmulatorLaunchIdentity;
   platformServices: DaemonPlatformServices;
 }): Promise<SessionOpenResult> {
   const {
@@ -518,7 +610,7 @@ export async function openNewSessionWithDeviceClaim(params: {
     selection,
     platformServices,
   } = params;
-  requireOpenSessionAdmission(sessionStore, sessionName, undefined);
+  requireOpenSessionAdmission(req, sessionStore, undefined);
   const conflict = findSessionDeviceConflict({ req, device, sessionStore });
   if (conflict) return { type: 'response', response: conflict };
 
@@ -535,7 +627,9 @@ export async function openNewSessionWithDeviceClaim(params: {
   if (ownerClaim.status === 'conflict')
     return {
       type: 'response',
-      response: buildDeviceClaimConflictError(device, ownerClaim.conflict),
+      response: buildDeviceClaimConflictError(device, ownerClaim.conflict, (owner) =>
+        claimOwnerVisible(req, sessionStore, owner),
+      ),
     };
   const deviceClaim = ownerClaim.status === 'acquired' ? ownerClaim.ownership : undefined;
   const tookOverDeviceClaim = ownerClaim.status === 'acquired' ? ownerClaim.tookOver : undefined;
@@ -549,7 +643,7 @@ export async function openNewSessionWithDeviceClaim(params: {
       env: params.host.env,
     });
   try {
-    requireOpenSessionAdmission(sessionStore, sessionName, undefined);
+    requireOpenSessionAdmission(req, sessionStore, undefined);
     const details = await prepareOpenCommandDetails({
       req,
       startupDeadlineAtMs: params.startupDeadlineAtMs,
@@ -559,7 +653,6 @@ export async function openNewSessionWithDeviceClaim(params: {
       runtime: lifecycle,
       runtimeHintPlan,
       clearRuntimeHints,
-      foreground: req.flags?.foreground === true && openTarget === undefined,
     });
     if (details.type === 'response') {
       await rollbackClaim();
@@ -569,13 +662,14 @@ export async function openNewSessionWithDeviceClaim(params: {
     // Stamping here is what covers a boot preparation caused for this very open; from
     // `completeOpenCommand` on, a relaunch-close or a runtime-hint write may already have touched the
     // app, so a failure from that point cannot prove ownership was never established.
-    const reclaimed = await renewOpenSessionClaim(device, deviceClaim, params.host.env);
+    const reclaimed = await renewOpenSessionClaim(device, deviceClaim, params.host.env, (owner) =>
+      claimOwnerVisible(req, sessionStore, owner),
+    );
     if (reclaimed) return { type: 'response', response: reclaimed };
     effects.mayHaveStarted = true;
     const requestedPositionals = req.positionals ?? [];
-    // `open <app> <url>` carries both positionals; only `--foreground`, which has none, gets its
-    // target synthesized from the app the preparation resolved. Collapsing to the resolved target
-    // would drop the URL of every deep-linked first open.
+    // `open <app> <url>` carries both positionals. Collapsing to the resolved target would drop the
+    // URL of every deep-linked first open.
     const resolvedOpenTarget = openTarget ?? details.details.appBundleId;
     const response = await completeOpenCommand({
       req,
@@ -600,6 +694,8 @@ export async function openNewSessionWithDeviceClaim(params: {
       deviceClaim,
       tookOverDeviceClaim,
       selection,
+      androidLaunchIdentity: params.androidLaunchIdentity,
+      bootPerformance: details.details.bootPerformance,
     });
     if (!response.response.ok) await rollbackClaim();
     return response;

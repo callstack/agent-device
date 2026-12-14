@@ -1,4 +1,9 @@
-import { createDaemonScreenshotArtifactAdapter } from './screenshot-artifact-adapter.ts';
+import { isRemoteTempArtifactPath, normalizeTenantId } from '@agent-device/contracts/daemon-http';
+import path from 'node:path';
+import {
+  createDaemonScreenshotArtifactAdapter,
+  publishScreenshotFile,
+} from './screenshot-artifact-adapter.ts';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import type { CommandFlags } from '@agent-device/contracts/command';
 import {
@@ -42,6 +47,9 @@ import {
 import { setSessionSnapshot } from './session-snapshot.ts';
 import type { DaemonRequest } from '../core/daemon-request.ts';
 import type { SessionState } from '../core/session-state.ts';
+import { admittedOutputLeaseVerifier, reserveFileOutput } from '../resources/artifact-tracking.ts';
+import { resolveLeaseScope } from '../core/lease-context.ts';
+import { rememberScreenshotDeliveryPath } from '../core/capture-output-ownership.ts';
 
 /**
  * The `screenshot` leaf of the generic route. Argument policy is answered before any device work,
@@ -52,6 +60,7 @@ export async function resolveScreenshotGenericExecution(
   params: Readonly<{
     req: DaemonRequest;
     session: SessionState;
+    lifetimeId: string;
     createCommandSurface: CreateDaemonCommandSurface;
     /** The runtime host's working directory: the fallback base for a client-typed output path. */
     hostCwd: string;
@@ -101,8 +110,9 @@ export async function resolveScreenshotGenericExecution(
         sessionName: execution.sessionName,
         logPath: execution.logPath,
         dispatchContext: execution.dispatchContext,
-        flags: execution.request.flags,
+        req: execution.request,
         outPath: request.outPath,
+        lifetimeId: params.lifetimeId,
         runtime,
         cropOn,
         cropRun,
@@ -191,47 +201,112 @@ async function executeScreenshot(
     sessionName: string;
     logPath: string;
     dispatchContext: DaemonCommandContext;
-    flags: CommandFlags | undefined;
     outPath: string | undefined;
+    req: DaemonRequest;
+    lifetimeId: string;
     runtime: BoundScreenshotRuntime;
     cropOn?: string;
     cropRun?: ScreenshotCropRun;
   }>,
 ): Promise<Record<string, unknown>> {
-  const { session, runtime, flags } = params;
+  const { session, runtime, req } = params;
+  const flags = req.flags;
   const crop = buildScreenshotCropBinding({
     cropOn: params.cropOn,
     captureSnapshot: runtime.captureSnapshot,
     cropRun: params.cropRun,
     logPath: params.logPath,
   });
-  const captured = await captureScreenshotArtifact({
-    createCommandSurface: params.createCommandSurface,
-    session,
-    sessionName: params.sessionName,
-    outPath: params.outPath,
-    dispatchContext: params.dispatchContext,
-    captureScreenshot: runtime.captureScreenshot,
-    ...(crop ? { crop } : {}),
-  });
-  const warnings = [...(captured.warnings ?? []), ...(crop?.run?.warnings ?? [])];
-  return {
-    ...captured,
-    ...(warnings.length > 0 ? { warnings } : {}),
-    ...(await screenshotOverlayRefsField({
+  const clientPath = req.meta?.clientArtifactPaths?.path;
+  const remote = req.internal?.publicNetworkOnly;
+  const reservation =
+    remote || clientPath
+      ? reserveFileOutput('screenshot', 'screenshot.png', {
+          lifetimeId: params.lifetimeId,
+          tenantId: screenshotProducerTenant(req, session),
+          leaseVerifier: admittedOutputLeaseVerifier(req),
+        })
+      : undefined;
+  try {
+    const captured = await captureScreenshotArtifact({
+      createCommandSurface: params.createCommandSurface,
       session,
-      cropOn: params.cropOn,
-      captureSnapshot: runtime.captureSnapshot,
-      screenshotPath: captured.path,
-      logPath: params.logPath,
+      sessionName: params.sessionName,
+      outPath: reservation?.path ?? params.outPath,
       dispatchContext: params.dispatchContext,
-    })),
-    ...(await readScreenshotResultMetadata({
-      device: session.device,
-      path: captured.path,
-      requestedPixelDensity: flags?.screenshotPixelDensity,
-      scale: flags?.screenshotScale,
-    })),
+      captureScreenshot: runtime.captureScreenshot,
+      ...(crop ? { crop } : {}),
+    });
+    const warnings = [...(captured.warnings ?? []), ...(crop?.run?.warnings ?? [])];
+    const result = {
+      ...captured,
+      ...(warnings.length > 0 ? { warnings } : {}),
+      ...(await screenshotOverlayRefsField({
+        session,
+        cropOn: params.cropOn,
+        captureSnapshot: runtime.captureSnapshot,
+        screenshotPath: captured.path,
+        logPath: params.logPath,
+        dispatchContext: params.dispatchContext,
+      })),
+      ...(await readScreenshotResultMetadata({
+        device: session.device,
+        path: captured.path,
+        requestedPixelDensity: flags?.screenshotPixelDensity,
+        scale: flags?.screenshotScale,
+      })),
+    };
+    return reservation
+      ? await commitScreenshot(reservation, result, {
+          clientPath,
+          localOutputPath: remote ? undefined : params.outPath,
+          signal: params.dispatchContext.signal,
+        })
+      : result;
+  } catch (error) {
+    reservation?.discard();
+    throw error;
+  }
+}
+
+function screenshotProducerTenant(req: DaemonRequest, session: SessionState): string | undefined {
+  const scope = session.sessionScope;
+  return normalizeTenantId(
+    req.internal?.admittedLease?.tenantId ??
+      (scope?.kind === 'tenant' ? scope.id : undefined) ??
+      resolveLeaseScope(req).tenantId,
+  );
+}
+
+async function commitScreenshot(
+  reservation: ReturnType<typeof reserveFileOutput>,
+  result: CapturedScreenshot,
+  placement: { clientPath?: string; localOutputPath?: string; signal?: AbortSignal },
+) {
+  const { clientPath, localOutputPath, signal } = placement;
+  signal?.throwIfAborted();
+  const mirrorPath =
+    localOutputPath && !isRemoteTempArtifactPath(localOutputPath, 'screenshot', '.png')
+      ? localOutputPath
+      : undefined;
+  if (mirrorPath) await publishScreenshotFile(reservation.path, mirrorPath, signal);
+  const fileName = path.basename(clientPath ?? mirrorPath ?? result.path);
+  const artifact = reservation.commit({
+    field: 'path',
+    localPath: clientPath,
+    fileName,
+    displayRotation: result.displayRotation,
+  });
+  rememberScreenshotDeliveryPath(artifact, mirrorPath ?? clientPath ?? fileName);
+  return {
+    ...result,
+    ...(mirrorPath
+      ? {
+          path: mirrorPath,
+          ...(result.message === undefined ? {} : { message: `Saved screenshot: ${mirrorPath}` }),
+        }
+      : {}),
+    artifacts: [artifact],
   };
 }
 

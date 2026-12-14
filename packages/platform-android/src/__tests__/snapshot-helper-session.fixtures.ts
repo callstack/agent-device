@@ -25,10 +25,11 @@ import {
 } from '../snapshot-helper-types.ts';
 import type { AndroidAdbExecutor } from '../snapshot-helper-types.ts';
 import { bindAndroidAdbTestHost } from './test-utils/android-host-test-setup.ts';
+import { trustedInstalledSnapshotHelperResult } from './test-utils/android-snapshot-helper.ts';
 
 export const ANDROID_HELPER_INSTALLED_VERSION_PROBE = {
   exitCode: 0,
-  stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
+  stdout: 'Package [com.callstack.agentdevice.snapshothelper] (0):\n    versionCode=13003',
   stderr: '',
 };
 
@@ -196,7 +197,9 @@ export type SessionProviderOptions = {
    * helper that hung, so a helper started after it answers.
    */
   stalledSnapshots?: number;
-  /** How many snapshot requests the first helper answers before `stalledSnapshots` applies. */
+  /** How many helpers, from the first spawned, apply `stalledSnapshots`. Defaults to one. */
+  stallingHelpers?: number;
+  /** How many snapshot requests a stalling helper answers before `stalledSnapshots` applies. */
   answeredSnapshotsBeforeStall?: number;
   /** Called when the helper receives a request it leaves unanswered. */
   onStalledSnapshot?: () => void;
@@ -237,7 +240,8 @@ export function createSessionProvider(options: SessionProviderOptions): AndroidA
       const process = new FakeAndroidProcess();
       options.processes?.push(process);
       spawnedHelpers += 1;
-      let stalledSnapshots = spawnedHelpers === 1 ? (options.stalledSnapshots ?? 0) : 0;
+      let stalledSnapshots =
+        spawnedHelpers <= (options.stallingHelpers ?? 1) ? (options.stalledSnapshots ?? 0) : 0;
       let snapshotCount = 0;
       const sockets = new Set<net.Socket>();
       const server = net.createServer((socket) => {
@@ -502,9 +506,8 @@ function persistentSnapshotExecResult(
   options: PersistentSnapshotHelperProviderOptions,
   args: readonly string[],
 ): ReturnType<AndroidAdbExecutor> {
-  if (args.includes('--show-versioncode')) {
-    return Promise.resolve(ANDROID_HELPER_INSTALLED_VERSION_PROBE);
-  }
+  const installedHelper = trustedInstalledSnapshotHelperResult(args);
+  if (installedHelper) return Promise.resolve(installedHelper);
   // A current adb: it negotiated shell protocol v2, so a host exit status is the device's.
   if (args[0] === 'features') {
     return Promise.resolve({ exitCode: 0, stdout: 'cmd\nstat_v2\nshell_v2\n', stderr: '' });

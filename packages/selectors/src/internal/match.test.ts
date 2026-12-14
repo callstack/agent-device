@@ -3,13 +3,9 @@ import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import { parseSelectorChain } from './parse.ts';
-import {
-  findSelectorChainMatch,
-  listSelectorChainMatches,
-  resolveSelectorChain,
-} from './resolve.ts';
+import { listSelectorChainMatches, resolveSelectorChain } from './resolve.ts';
 import { loginFormNodes } from './__tests__/login-form-nodes.ts';
-import { formatRole } from '@agent-device/kernel/snapshot';
+import { resolveSnapshotRole } from '@agent-device/kernel/snapshot';
 
 test('resolveSelectorChain matches newline labels decoded from replay selectors', () => {
   const newlineNodes: SnapshotState['nodes'] = [
@@ -17,7 +13,7 @@ test('resolveSelectorChain matches newline labels decoded from replay selectors'
       ref: 'n1',
       index: 0,
       type: 'XCUIElementTypeButton',
-      kind: formatRole('XCUIElementTypeButton'),
+      kind: resolveSnapshotRole({ type: 'XCUIElementTypeButton' }),
       label: 'Switch\nMy Community',
       rect: { x: 0, y: 0, width: 120, height: 44 },
       enabled: true,
@@ -57,7 +53,7 @@ test('role selector normalization matches Android class names by leaf type', () 
       ref: 'a1',
       index: 0,
       type: 'android.widget.Button',
-      kind: formatRole('android.widget.Button'),
+      kind: resolveSnapshotRole({ type: 'android.widget.Button' }),
       label: 'Continue',
       identifier: 'auth_continue',
       rect: { x: 0, y: 0, width: 120, height: 44 },
@@ -85,7 +81,7 @@ const ROLE_VOCABULARY_NODES: SnapshotState['nodes'] = [
     ref: 'text1',
     index: 0,
     type: 'XCUIElementTypeStaticText',
-    kind: formatRole('XCUIElementTypeStaticText'),
+    kind: resolveSnapshotRole({ type: 'XCUIElementTypeStaticText' }),
     label: 'Total',
     rect: { x: 0, y: 0, width: 120, height: 20 },
     hittable: true,
@@ -94,7 +90,7 @@ const ROLE_VOCABULARY_NODES: SnapshotState['nodes'] = [
     ref: 'field1',
     index: 1,
     type: 'android.widget.EditText',
-    kind: formatRole('android.widget.EditText'),
+    kind: resolveSnapshotRole({ type: 'android.widget.EditText' }),
     label: 'Email',
     rect: { x: 0, y: 30, width: 120, height: 44 },
     hittable: true,
@@ -103,7 +99,7 @@ const ROLE_VOCABULARY_NODES: SnapshotState['nodes'] = [
     ref: 'button1',
     index: 2,
     type: 'XCUIElementTypeButton',
-    kind: formatRole('XCUIElementTypeButton'),
+    kind: resolveSnapshotRole({ type: 'XCUIElementTypeButton' }),
     label: 'Continue',
     rect: { x: 0, y: 90, width: 120, height: 44 },
     hittable: true,
@@ -158,7 +154,7 @@ test('role= does not widen a legacy leaf onto kind siblings that never carried i
     ref: `row${idx + 1}`,
     index: idx,
     type,
-    kind: formatRole(type),
+    kind: resolveSnapshotRole({ type: type }),
     rect: { x: 0, y: idx * 50, width: 300, height: 48 },
     hittable: true,
   }));
@@ -196,7 +192,7 @@ test('focused selector matches snapshot focus state', () => {
       ref: 'tv1',
       index: 0,
       type: 'android.widget.TextView',
-      kind: formatRole('android.widget.TextView'),
+      kind: resolveSnapshotRole({ type: 'android.widget.TextView' }),
       label: 'Search',
       focused: false,
     },
@@ -204,7 +200,7 @@ test('focused selector matches snapshot focus state', () => {
       ref: 'tv2',
       index: 1,
       type: 'android.widget.Button',
-      kind: formatRole('android.widget.Button'),
+      kind: resolveSnapshotRole({ type: 'android.widget.Button' }),
       label: 'Play',
       focused: true,
     },
@@ -229,7 +225,7 @@ const CHECKED_NODES: SnapshotState['nodes'] = [
     ref: 'sw1',
     index: 0,
     type: 'android.widget.Switch',
-    kind: formatRole('android.widget.Switch'),
+    kind: resolveSnapshotRole({ type: 'android.widget.Switch' }),
     label: 'Wi-Fi',
     checked: true,
   },
@@ -237,7 +233,7 @@ const CHECKED_NODES: SnapshotState['nodes'] = [
     ref: 'sw2',
     index: 1,
     type: 'android.widget.Switch',
-    kind: formatRole('android.widget.Switch'),
+    kind: resolveSnapshotRole({ type: 'android.widget.Switch' }),
     label: 'Bluetooth',
     checked: false,
   },
@@ -245,7 +241,7 @@ const CHECKED_NODES: SnapshotState['nodes'] = [
     ref: 'cb1',
     index: 2,
     type: 'XCUIElementTypeButton',
-    kind: formatRole('XCUIElementTypeButton'),
+    kind: resolveSnapshotRole({ type: 'XCUIElementTypeButton' }),
     label: 'Select all',
     // iOS React Native value semantics can carry 'mixed' where the wire type narrows to boolean.
     checked: 'mixed' as unknown as boolean,
@@ -254,7 +250,7 @@ const CHECKED_NODES: SnapshotState['nodes'] = [
     ref: 'btn1',
     index: 3,
     type: 'android.widget.Button',
-    kind: formatRole('android.widget.Button'),
+    kind: resolveSnapshotRole({ type: 'android.widget.Button' }),
     label: 'Continue',
     // Android publishes no `checked` fact on a non-checkable control.
   },
@@ -333,7 +329,7 @@ test('appName selector matches nodes with appName field', () => {
       ref: 'd1',
       index: 0,
       type: 'Button',
-      kind: formatRole('Button'),
+      kind: resolveSnapshotRole({ type: 'Button' }),
       label: 'OK',
       appName: 'Calculator',
       windowTitle: 'Main Window',
@@ -344,7 +340,7 @@ test('appName selector matches nodes with appName field', () => {
       ref: 'd2',
       index: 1,
       type: 'Button',
-      kind: formatRole('Button'),
+      kind: resolveSnapshotRole({ type: 'Button' }),
       label: 'OK',
       appName: 'TextEditor',
       windowTitle: 'Untitled',
@@ -355,21 +351,21 @@ test('appName selector matches nodes with appName field', () => {
 
   // Match by appName — should disambiguate two OK buttons
   const chain1 = parseSelectorChain('label=OK appname=Calculator');
-  const match1 = findSelectorChainMatch(desktopNodes, chain1, { platform: 'linux' });
+  const match1 = listSelectorChainMatches(desktopNodes, chain1, { platform: 'linux' });
   assert.ok(match1);
-  assert.equal(match1.matches, 1);
+  assert.equal(match1.matchedNodes.length, 1);
 
   // Match by windowTitle
   const chain2 = parseSelectorChain('windowtitle=Untitled');
-  const match2 = findSelectorChainMatch(desktopNodes, chain2, { platform: 'linux' });
+  const match2 = listSelectorChainMatches(desktopNodes, chain2, { platform: 'linux' });
   assert.ok(match2);
-  assert.equal(match2.matches, 1);
+  assert.equal(match2.matchedNodes.length, 1);
 
   // Case-insensitive key (appName vs appname) and value
   const chain3 = parseSelectorChain('appName=calculator');
-  const match3 = findSelectorChainMatch(desktopNodes, chain3, { platform: 'linux' });
+  const match3 = listSelectorChainMatches(desktopNodes, chain3, { platform: 'linux' });
   assert.ok(match3);
-  assert.equal(match3.matches, 1);
+  assert.equal(match3.matchedNodes.length, 1);
 });
 
 // iOS `back` lists a dismiss control with a role-scoped selector after the runner checked that no
@@ -379,7 +375,7 @@ test('role=button scopes a dismiss control selector to buttons, so same-text non
     ref,
     index: Number(ref.slice(1)),
     type,
-    kind: formatRole(type),
+    kind: resolveSnapshotRole({ type: type }),
     label,
     identifier,
     rect: { x: 366, y: 72, width: 24, height: 24 },

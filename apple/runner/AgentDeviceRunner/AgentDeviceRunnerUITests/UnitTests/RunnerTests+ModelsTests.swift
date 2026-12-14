@@ -375,6 +375,7 @@ extension RunnerTests {
       ),
       (.keyboardDismiss, expectation(interaction: true, retry: false, launch: .mayLaunch, converts: true, retains: true, isReadOnly: false)),
       (.keyboardReturn, expectation(interaction: true, retry: false, launch: .mayLaunch, converts: true, retains: true, isReadOnly: false)),
+      (.keyboardPress, expectation(interaction: true, retry: false, launch: .existingApp, converts: true, retains: true, isReadOnly: false)),
       (
         .keyboardStatus,
         expectation(interaction: false, retry: true, launch: .existingApp, converts: false, retains: true, isReadOnly: true)

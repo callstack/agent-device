@@ -14,5 +14,5 @@ export declare const STALE_REF_SAMPLE: CapturedSample;
 export declare const AMBIGUOUS_MATCH_SAMPLE: CapturedSample;
 export declare const APP_NOT_INSTALLED_SAMPLE: CapturedSample;
 export declare const BROWSERSTACK_CONNECT_SAMPLE: CapturedSample;
-export declare const FOREGROUND_SNAPSHOT_FAILURE_SAMPLE: CapturedSample;
+export declare const OPEN_SNAPSHOT_FAILURE_SAMPLE: CapturedSample;
 export declare const MERGED_CARD_ACTIONS_SAMPLE: CapturedSample;

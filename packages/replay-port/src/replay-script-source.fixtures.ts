@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import type { ReplayScriptSourceBundle } from '@agent-device/contracts/replay';
-import { resolveUserPath } from '@agent-device/host-kit/file';
+import { resolveUserPath } from '@agent-device/host-kit/path-resolution';
 import { loadReplayScriptSourceBundle } from './script-source-bundle.ts';
 
 export function replayScriptSourceBundleFor(filePath: string): ReplayScriptSourceBundle {
@@ -12,6 +12,7 @@ export async function maestroScriptSourceBundleFor(
   filePath: string,
 ): Promise<ReplayScriptSourceBundle> {
   return await loadReplayScriptSourceBundle({
+    hostEnv: process.env,
     inputPath: filePath,
     cwd: process.cwd(),
     replayBackend: 'maestro',

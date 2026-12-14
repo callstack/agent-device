@@ -363,7 +363,7 @@ test('MCP neither advertises nor admits the stabilization opt-out, and still res
 });
 
 // The proxy lease device spec is not operator infrastructure, so the schema offers it (issue #3864).
-test('MCP open, install, reinstall and uninstall advertise the proxy lease device spec', () => {
+test('MCP app tools advertise the proxy lease device spec except allocation-only deviceNeeds', () => {
   for (const name of ['open', 'install', 'reinstall', 'uninstall']) {
     const tool = listCommandTools({ outputSchemas: false }).find(
       (candidate) => candidate.name === name,
@@ -371,7 +371,11 @@ test('MCP open, install, reinstall and uninstall advertise the proxy lease devic
     assert.ok(tool, `expected an MCP tool named ${name}`);
     const properties = tool.inputSchema.properties ?? {};
     for (const key of LEASE_DEVICE_SPEC_KEYS) {
-      assert.equal(key in properties, true, `${name} does not advertise ${key}`);
+      assert.equal(
+        key in properties,
+        key !== 'deviceNeeds',
+        `${name}: unexpected schema for ${key}`,
+      );
     }
   }
 });

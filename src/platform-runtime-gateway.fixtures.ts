@@ -1,3 +1,4 @@
+import { classifyAdbFailure } from '@agent-device/platform-android/mechanics';
 import type { ProviderDeviceRuntime } from '@agent-device/contracts/device';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
 import {
@@ -13,20 +14,48 @@ import {
 } from '@agent-device/contracts/platform-runtime';
 import type {
   PlatformRuntimeHost,
+  PlatformRuntimeModule,
   PlatformRuntimeOperations,
   PlatformRuntimeOwner,
 } from '@agent-device/contracts/platform-runtime-operations';
 import type { PlatformRequestScope } from '@agent-device/contracts/platform-runtime-host';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import type { LimrunRuntimeDependencies } from '@agent-device/provider-limrun';
+import type { LimrunRuntimeDependencies } from '@agent-device/limrun/runtime';
 import {
   createUnavailableRuntimeFactsForTest,
   unavailableDeploymentSnapshotAndShutdownOperationFacts,
 } from '@agent-device/test-kit';
+import { missingPlatformPlugin } from './core/platform-plugin-absence.ts';
 import {
   createComposedPlatformRuntimeGateway,
   type PlatformRuntimeProviderRegistration,
 } from './platform-runtime-gateway.ts';
+import {
+  createPlatformModuleRegistry,
+  REQUIRED_PLATFORMS,
+} from '@agent-device/contracts/platform-module';
+
+/** The family module registry a gateway reads, composed the way root composition composes it: the
+ * caller's modules plus a lazy stub for each required family the test does not name, so the
+ * composition is complete and an unnamed optional family stays absent (ADR 0034). */
+export function runtimeModuleRegistryFixture(modules: readonly PlatformRuntimeModule[] = []) {
+  const families = new Set(modules.map((module) => module.family));
+  return createPlatformModuleRegistry<PlatformRuntimeModule>(
+    [
+      ...modules,
+      ...REQUIRED_PLATFORMS.filter((family) => !families.has(family)).map(
+        (family) =>
+          ({
+            family,
+            loadRuntime: async () => {
+              throw new Error(`Required family ${family} is not part of this test`);
+            },
+          }) as PlatformRuntimeModule,
+      ),
+    ],
+    missingPlatformPlugin,
+  );
+}
 
 export const gatewayFixtureDevice: DeviceInfo = {
   platform: 'apple',
@@ -55,7 +84,7 @@ export type LifecycleFacet = (typeof LIFECYCLE_FACETS)[number][0];
 
 export function gatewayFixture(registrations: readonly PlatformRuntimeProviderRegistration[]) {
   return createComposedPlatformRuntimeGateway({
-    modules: new Map(),
+    modules: runtimeModuleRegistryFixture(),
     loadHost: async () => ({}) as PlatformRuntimeHost,
     providerRuntimes: registrations.map(({ runtime }) => runtime),
     providerModules: registrations,
@@ -245,6 +274,7 @@ export const limrunTestDependencies: LimrunRuntimeDependencies = {
       target: { selector: { kind: 'unspecified' }, server: { kind: 'ambient' } },
       command,
     }),
+    classifyAdbFailure,
     adbError: async () => {
       throw new Error('unused');
     },
@@ -269,8 +299,7 @@ export async function createTestLimrunIosRunner(
 ): Promise<Awaited<ReturnType<LimrunRuntimeDependencies['ios']['createRunner']>>> {
   const { createAppleRunnerRuntime } =
     await import('@agent-device/platform-apple/runner/operations');
-  const { createLimrunAppleApplicationTools } =
-    await import('./core/interactors/limrun-ios-application-tools.ts');
+  const { createLimrunAppleApplicationTools } = await import('@agent-device/limrun/host');
   const runner = await createAppleRunnerRuntime({
     device,
     host: { env: {}, cwd: process.cwd() },
@@ -303,6 +332,7 @@ export async function createTestLimrunIosRunner(
       applyRuntimeHints: async () => {},
       clearRuntimeHints: async () => {},
     },
+    () => {},
   );
   return {
     ...runner,

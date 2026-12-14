@@ -68,7 +68,7 @@ export type WorkspacePackage = {
    * already, so this is empty there.
    */
   workspaceDevDependencies: ReadonlySet<string>;
-  /** Where siblings are declared: a published package bundles them, so it lists them as dev-only. */
+  /** Where bundled siblings are declared: a published package bundles them, so it lists them as dev-only. */
   workspaceDependencyField: 'dependencies' | 'devDependencies';
   /** Non-workspace dependencies that the root build must externalize. */
   externalDependencies: ReadonlyMap<string, string>;
@@ -147,6 +147,7 @@ export function workspacePackagesFromManifests(
     const manifest = JSON.parse(manifests.get(manifestFile)!) as {
       name?: string;
       private?: boolean;
+      publishConfig?: { exports?: unknown };
       exports?:
         | string
         | Record<string, { default?: string; import?: string; require?: string } | string>;
@@ -179,14 +180,21 @@ export function workspacePackagesFromManifests(
           ),
       ),
     );
-    const workspaceDependencyField = manifest.private === true ? 'dependencies' : 'devDependencies';
+    const bundledForPublication =
+      manifest.private !== true || manifest.publishConfig?.exports !== undefined;
+    const workspaceDependencyField = bundledForPublication ? 'devDependencies' : 'dependencies';
+    // A published package that depends on a published sibling at runtime, as the DeviceRouter
+    // package depends on its vendor plugins, keeps that sibling in `dependencies`.
     const workspaceDependencies = new Set(
-      Object.entries(manifest[workspaceDependencyField] ?? {})
+      [
+        ...Object.entries(manifest[workspaceDependencyField] ?? {}),
+        ...(bundledForPublication ? Object.entries(manifest.dependencies ?? {}) : []),
+      ]
         .filter(([, range]) => range.startsWith('workspace:'))
         .map(([name]) => name),
     );
     const workspaceDevDependencies = new Set(
-      manifest.private === true
+      !bundledForPublication
         ? Object.entries(manifest.devDependencies ?? {})
             .filter(([, range]) => range.startsWith('workspace:'))
             .map(([name]) => name)
@@ -579,18 +587,10 @@ export function checkPackageBoundaries(repoRoot: string): PackageBoundaryViolati
   }
   for (const root of ['src', 'test', 'scripts']) {
     for (const file of walkTsFiles(repoRoot, root)) {
-      // Gate tests under scripts/ carry import syntax inside fixture strings
-      // (which is why this reads module records instead of scanning lines);
-      // src/ and test/ suites stay covered — they import packages for real.
-      if (root === 'scripts' && file.endsWith('.test.ts')) continue;
       const source = fs.readFileSync(path.join(repoRoot, file), 'utf8');
+      const sites = specifierSites(file, source);
       violations.push(
-        ...checkRootSites(
-          specifierSites(file, source),
-          packages,
-          rootDependencies,
-          insideCompiledSources(file),
-        ),
+        ...checkRootSites(sites, packages, rootDependencies, insideCompiledSources(file)),
       );
     }
   }

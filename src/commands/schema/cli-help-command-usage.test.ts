@@ -130,7 +130,12 @@ test('command help keeps scroll and gesture planning guidance', async () => {
 test('usageForCommand documents prepare ios-runner', async () => {
   const help = await usageForCommand('prepare');
   if (help === null) throw new Error('Expected prepare help text');
-  assert.match(help, /Usage:\s+agent-device prepare ios-runner --platform ios\|macos/);
+  assert.ok(
+    help.includes(
+      'agent-device prepare ios-runner (--platform ios|macos | --build-only [--platform ios])',
+    ),
+  );
+  assert.match(help, /--build-only/);
   assert.match(help, /Prepare platform helper infrastructure/);
   assert.match(help, /--timeout <ms>/);
   assert.match(help, /XCTest runner/);
@@ -408,6 +413,8 @@ test('keyboard command usage is documented', async () => {
   const help = await usageForCommand('keyboard');
   if (help === null) throw new Error('Expected command help text');
   assert.match(help, /keyboard \[status\|get\|dismiss\|enter\|return\]/);
+  assert.match(help, /keyboard press <key>/);
+  assert.match(help, /--modifiers <command,shift,control,option>/);
 });
 
 test('orientation command usage is documented', async () => {

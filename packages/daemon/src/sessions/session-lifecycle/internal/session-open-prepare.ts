@@ -1,6 +1,7 @@
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { isDeepLinkTarget } from '@agent-device/contracts/command';
 import type { RuntimeHintsApplicationInput } from '@agent-device/contracts/application-lifecycle-runtime';
+import type { DeviceBootPerformance } from '@agent-device/contracts/device-boot';
 import { openApplicationRuntimeUse } from '@agent-device/contracts/application-lifecycle-runtime-plan';
 import type { BoundDeviceRuntime } from '@agent-device/contracts/platform-runtime';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -28,6 +29,8 @@ type OpenCommandDetails = {
   appName?: string;
   runtime: SessionRuntimeHints | undefined;
   replacedRuntimeHints?: ReplacedRuntimeHints;
+  /** #4791: what the platform's own boot step reported about the call this open made. */
+  bootPerformance: DeviceBootPerformance | undefined;
 };
 
 /**
@@ -162,7 +165,6 @@ export async function prepareOpenCommandDetails(params: {
   runtime: OpenApplicationRuntime;
   runtimeHintPlan: ResolvedOpenRuntimeHintPlan;
   clearRuntimeHints?: ClearRuntimeHints;
-  foreground: boolean;
 }): Promise<PreparedOpenCommandDetailsResult> {
   const {
     req,
@@ -173,8 +175,8 @@ export async function prepareOpenCommandDetails(params: {
     runtime,
     runtimeHintPlan,
     clearRuntimeHints,
-    foreground,
   } = params;
+  let reportedBootPerformance: DeviceBootPerformance | undefined;
   await runtime.operations.prepareApplicationOpen({
     target: openTarget,
     currentAppBundleId: existingSession?.appBundleId,
@@ -182,6 +184,11 @@ export async function prepareOpenCommandDetails(params: {
     surface,
     prewarmRunnerOnColdBoot:
       surface === 'app' && Boolean(openTarget) && !isDeepLinkTarget(openTarget ?? ''),
+    // #4791: this is the call that can boot the device for this open, so it is the call that has to
+    // say whether it did. Everything downstream takes boot ownership from this answer alone.
+    onBootPerformance: (performance) => {
+      reportedBootPerformance = performance;
+    },
     execution: {
       startupDeadlineAtMs: params.startupDeadlineAtMs,
       requestId: req.meta?.requestId,
@@ -199,7 +206,6 @@ export async function prepareOpenCommandDetails(params: {
     surface,
     openTarget,
     existingAppBundleId: existingSession?.appBundleId,
-    foreground,
   });
   const policy = {
     replacedStoredRuntime: runtimeHintPlan.replacedStoredRuntime,
@@ -240,6 +246,7 @@ export async function prepareOpenCommandDetails(params: {
             appBundleId,
           ),
       replacedRuntimeHints,
+      bootPerformance: reportedBootPerformance,
     },
   };
 }
@@ -249,14 +256,12 @@ async function resolvePreparedOpenIdentity(params: {
   surface: SessionSurface;
   openTarget: string | undefined;
   existingAppBundleId?: string;
-  foreground: boolean;
 }): Promise<{ appBundleId?: string; appName?: string }> {
-  const { runtime, surface, openTarget, existingAppBundleId, foreground } = params;
+  const { runtime, surface, openTarget, existingAppBundleId } = params;
   const resolved = await runtime.operations.resolveOpenTarget({
     target: openTarget,
     currentAppBundleId: existingAppBundleId,
     surface,
-    foreground,
   });
   return {
     appBundleId: resolved.appBundleId,

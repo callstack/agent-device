@@ -282,6 +282,71 @@ test('prop sampling and inspection use the renderer that owns the element', () =
   assert.deepEqual(inspected.elements['3']?.props, { data: { label: 'owned' }, cleaned: [] });
 });
 
+test('inspection expands a cut-off object once so a nested response value prints its fields', () => {
+  const app = new FakeAppRuntime();
+  app.install();
+  const placeholder = { type: 'object', preview_short: '{…}', inspectable: true };
+  const calls: unknown[] = [];
+  const renderer = Object.assign(Object.create(app.renderer), {
+    inspectElement: (_requestID: number, id: number, path: unknown[] | null, force: boolean) => {
+      calls.push([id, path, force]);
+      if (path === null) {
+        return {
+          type: 'full-data',
+          value: {
+            hooks: {
+              data: [
+                {
+                  id: 0,
+                  name: 'State',
+                  value: { id: 'p1', price: placeholder, onPress: { type: 'function' } },
+                  subHooks: [],
+                },
+              ],
+              cleaned: [
+                [0, 'value', 'price'],
+                [0, 'value', 'onPress'],
+              ],
+              unserializable: [],
+            },
+          },
+        };
+      }
+      return {
+        type: 'hydrated-path',
+        path,
+        value: {
+          data: { amount: 3950, currency: 'USD', format: { type: 'function' } },
+          cleaned: [['hooks', 0, 'value', 'price', 'format']],
+          unserializable: [],
+        },
+      };
+    },
+  });
+  app.hook.rendererInterfaces.clear();
+  app.hook.rendererInterfaces.set(1, renderer);
+  const inspected = app.call<{
+    elements: Record<string, { hooks: { data: Array<{ value: unknown }>; cleaned: unknown[] } }>;
+  }>('inspect', [3]);
+  const hooks = inspected.elements['3']?.hooks;
+  assert.deepEqual(hooks?.data[0]?.value, {
+    id: 'p1',
+    price: { amount: 3950, currency: 'USD', format: { type: 'function' } },
+    onPress: { type: 'function' },
+  });
+  // The expanded value's own cut-off paths keep their position, minus the section name.
+  assert.deepEqual(JSON.parse(JSON.stringify(hooks?.cleaned)), [
+    [0, 'value', 'onPress'],
+    [0, 'value', 'price', 'format'],
+  ]);
+  // The function placeholder is not fetched: only objects and arrays expand. The path arrays come
+  // from the app's realm, so they are compared as JSON.
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+    [3, null, true],
+    [3, ['hooks', 0, 'value', 'price'], false],
+  ]);
+});
+
 for (const confirmedOwner of [false, true]) {
   test(`${confirmedOwner ? 'confirmed' : 'unconfirmed'} renderer failure respects element ownership`, () => {
     const app = new FakeAppRuntime();

@@ -362,7 +362,7 @@ export function normalizeTargetShutdownResult(value: unknown): TargetShutdownRes
 
 /**
  * The one normalizer for daemon errors riding inside otherwise-ok results
- * (target-shutdown reports, the open --foreground initial-snapshot failure).
+ * (target-shutdown reports, the open initial-snapshot failure).
  * Preserves the FULL shape — hint/details/diagnosticId/logPath plus the
  * additive retriable/supportedOn signals — never a code+message truncation,
  * so recovery guidance survives to Node/CLI JSON callers.
@@ -389,12 +389,12 @@ function normalizeDaemonErrorCause(value: unknown): Pick<DaemonError, 'cause'> |
 }
 
 /**
- * open --foreground composition extras on an ok open response: the initial
- * snapshot when the foreground-attach capture succeeded, or the FULL capture
+ * Open composition extras on an ok open response: the initial
+ * snapshot when the composed capture succeeded, or the FULL capture
  * error (never a code+message truncation) when open succeeded and the
  * composed snapshot did not — the session is open and usable either way.
  */
-export function normalizeOpenForegroundComposition(data: Record<string, unknown>): {
+export function normalizeOpenSnapshotComposition(data: Record<string, unknown>): {
   snapshot?: Record<string, unknown>;
   initialSnapshotError?: DaemonError;
 } {

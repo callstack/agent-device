@@ -729,3 +729,17 @@ test('the Simulator AX source publishes absence only from a complete tree with n
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('a closed source refuses a foreground-owner read without starting a bridge build', async () => {
+  const fixture = createAdapterHost();
+  const source = createSimulatorSnapshotSource({ host: fixture.host });
+  await source.close();
+
+  await expect(
+    source.readForegroundOwner({
+      simulator: targetForTest().simulator,
+      runtime: targetForTest().runtime,
+    }),
+  ).rejects.toMatchObject({ failureCode: 'source-closed' });
+  expect(fixture.builds).toBe(0);
+});

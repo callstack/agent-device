@@ -2,6 +2,7 @@ import type { SimulatorAppListOptions, SimulatorAppMetadata } from './tool-provi
 import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { AppsFilter } from '@agent-device/contracts/device';
+import { iosSystemSurfaceHost } from '@agent-device/contracts/ios-system-surface';
 import {
   createAppResolutionCache,
   type AppResolutionCacheScope,
@@ -9,7 +10,7 @@ import {
 import type { IosAppInfo } from './app-info.ts';
 import { filterAppleAppsByBundlePrefix } from './app-filter.ts';
 import { buildAppNotInstalledError } from './app-resolution-error.ts';
-import { listMacApps, resolveMacOsApp } from '../os/macos/apps.ts';
+import { macOsDesktop } from './macos-desktop.ts';
 import { resolveAppleToolProvider } from './tool-provider.ts';
 import { resolveIosPhysicalDeviceControl } from './physical-device-control.ts';
 
@@ -48,7 +49,7 @@ export async function resolveIosApp(
   options: IosAppResolutionOptions = {},
 ): Promise<string> {
   if (isMacOs(device)) {
-    return await resolveMacOsApp(app);
+    return await macOsDesktop().resolveApp(app);
   }
   const trimmed = app.trim();
   const alias = resolveIosAppAlias(trimmed);
@@ -159,10 +160,11 @@ export async function detectSoleRunningIosSimulatorApp(
   // must fall back to "inconclusive", never propagate and replace the
   // caller's deterministic error with a probe failure.
   try {
-    const [runningBundleIds, installedApps] = await Promise.all([
-      listRunningIosSimulatorBundleIds(device),
+    const [jobs, installedApps] = await Promise.all([
+      listRunningIosSimulatorApplicationJobs(device),
       listSimulatorApps(device, { timeoutMs: IOS_FOREGROUND_APP_PROBE_TIMEOUT_MS }),
     ]);
+    const runningBundleIds = jobs?.map((job) => job.bundleId) ?? [];
     if (runningBundleIds.length === 0) return undefined;
 
     const installedById = new Map(installedApps.map((app) => [app.bundleId, app] as const));
@@ -177,20 +179,50 @@ export async function detectSoleRunningIosSimulatorApp(
   }
 }
 
-async function listRunningIosSimulatorBundleIds(device: DeviceInfo): Promise<string[]> {
+/**
+ * The installed apps whose running process is `pid` on a booted simulator: the apps a
+ * foreground-owner read could have named. The automation runner and registered system-surface hosts
+ * are never the app under test, and SpringBoard runs no app job. A failed probe rejects, so a caller
+ * can tell it from a pid that no installed app runs as.
+ */
+export async function listRunningIosSimulatorAppsForPid(
+  device: DeviceInfo,
+  pid: number,
+): Promise<string[]> {
+  const [jobs, installedApps] = await Promise.all([
+    listRunningIosSimulatorApplicationJobs(device),
+    listSimulatorApps(device, { timeoutMs: IOS_FOREGROUND_APP_PROBE_TIMEOUT_MS }),
+  ]);
+  if (!jobs) throw new AppError('COMMAND_FAILED', 'Could not list the simulator app processes');
+  const installed = new Set(installedApps.map((app) => app.bundleId));
+  const owners = new Set<string>();
+  for (const job of jobs) {
+    if (job.pid !== pid || !installed.has(job.bundleId)) continue;
+    if (job.bundleId.startsWith(AGENT_DEVICE_RUNNER_BUNDLE_PREFIX)) continue;
+    if (iosSystemSurfaceHost(job.bundleId)) continue;
+    owners.add(job.bundleId);
+  }
+  return [...owners];
+}
+
+/** The app jobs `launchctl list` reports, or `undefined` when the probe exits non-zero. */
+async function listRunningIosSimulatorApplicationJobs(
+  device: DeviceInfo,
+): Promise<Array<{ pid: number; bundleId: string }> | undefined> {
   const { runSimctlForDevice } = await import('./simctl-execution.ts');
   const result = await runSimctlForDevice(device, ['spawn', device.id, 'launchctl', 'list'], {
     allowFailure: true,
     timeoutMs: IOS_FOREGROUND_APP_PROBE_TIMEOUT_MS,
   });
-  if (result.exitCode !== 0) return [];
-
-  const bundleIds: string[] = [];
+  if (result.exitCode !== 0) return undefined;
+  const jobs: Array<{ pid: number; bundleId: string }> = [];
   for (const line of result.stdout.split('\n')) {
-    const match = UIKIT_APPLICATION_JOB_PATTERN.exec(line);
-    if (match?.[1]) bundleIds.push(match[1]);
+    const bundleId = UIKIT_APPLICATION_JOB_PATTERN.exec(line)?.[1];
+    if (!bundleId) continue;
+    // A job that is not running reports `-` as its pid (NaN here), so it matches no owner pid.
+    jobs.push({ pid: Number(line.trim().split(/\s+/)[0]), bundleId });
   }
-  return bundleIds;
+  return jobs;
 }
 
 /**
@@ -280,7 +312,7 @@ function parseUrlScheme(url: string): string | undefined {
 
 export async function listIosApps(device: DeviceInfo, filter: AppsFilter): Promise<IosAppInfo[]> {
   if (isMacOs(device)) {
-    return await listMacApps(filter);
+    return await macOsDesktop().listApps(filter);
   }
   if (device.kind === 'simulator') {
     const apps = await listSimulatorApps(device);
@@ -329,4 +361,15 @@ async function listSimulatorAppMetadata(
 ): Promise<SimulatorAppMetadata[]> {
   const read = await resolveAppleToolProvider().simulatorApps.list(device, options);
   return read.type === 'listed' ? read.apps : [];
+}
+
+/**
+ * The open target of a macOS app device (ADR 0035): its own app, which a link alone also opens.
+ * The installed macOS leaf resolves it; naming another app is refused before anything launches.
+ */
+export async function resolveMacOsAppDeviceOpenTarget(
+  device: DeviceInfo,
+  target: string | undefined,
+): Promise<{ appBundleId: string; appName?: string }> {
+  return await macOsDesktop().resolveAppDeviceOpenTarget(device, target);
 }

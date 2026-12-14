@@ -1,12 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import {
-  admitPrivateRoot,
-  expandUserHomePath,
-  resolveUserPath,
-  type PrivateRootAdmission,
-} from '@agent-device/host-kit/file';
+import { admitPrivateRoot, type PrivateRootAdmission } from '@agent-device/host-kit/file';
+import { expandUserHomePath, resolveUserPath } from '@agent-device/host-kit/path-resolution';
 import { findProjectRoot, isSourceCheckoutProjectRoot } from '@agent-device/host-kit/version';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { type EnvMap } from '@agent-device/kernel/source-value';
@@ -314,12 +310,14 @@ export function resolveDaemonTransportPreference(
 // unknown lease before dispatch with `dispatched: no`, so a client may skip its lease heartbeat.
 // `android-dp-coordinates`: the daemon honors `meta.coordinateUnit: 'dp'` and labels each converted
 // response with `coordinates`.
+// `session-lease-id`: a request on a leased session must send that lease's id (ADR 0007).
 export const DAEMON_CAPABILITIES = [
   'quiesce',
   'script-artifacts',
   'checked-rpc',
   'lease-admission',
   'android-dp-coordinates',
+  'session-lease-id',
 ] as const;
 export type DaemonCapability = (typeof DAEMON_CAPABILITIES)[number];
 
@@ -346,6 +344,8 @@ export type DaemonOwnership = (typeof DAEMON_OWNERSHIPS)[number];
  * record — see {@link readDaemonOwnership}.
  */
 export type DaemonRuntimeOwnership = Exclude<DaemonOwnership, 'unknown'>;
+
+export type HostedDaemonAttachmentIdentity = Readonly<{ session: string; generation: string }>;
 
 /**
  * The lifetime a lifecycle path has proved the daemon on a state directory is, together with the owner
@@ -383,6 +383,8 @@ export const DAEMON_LIFECYCLE_REASONS = {
   ownerEmbedded: { reason: 'daemon-owner-embedded' },
   // The daemon has begun to leave, so it refuses every new request; retry against a new daemon.
   shuttingDown: { reason: 'daemon_shutting_down' },
+  // Startup failed while this request waited for recovery.
+  startupFailed: { reason: 'daemon-startup-failed' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 
 /**
@@ -551,5 +553,5 @@ export function readDaemonLifecycleCensus(details: unknown): DaemonLifecycleCens
 
 /** Directs embedded runtime callers to the host that owns close. */
 export function embeddedCloseHint(pid: number | undefined): string {
-  return `${pid === undefined ? 'The runtime is owned by its host process.' : `The runtime is owned by host process ${pid}.`} Close it there with the handle returned by startAgentDevice(). Recovery with daemon stop or ensureDaemon() for this state directory retires the abandoned registration only when the recorded host lifetime has provably exited.`;
+  return `${pid === undefined ? 'The runtime is owned by its host process.' : `The runtime is owned by host process ${pid}.`} Close it in that process. Recovery with daemon stop or ensureDaemon() for this state directory retires the abandoned registration only when the recorded host lifetime has provably exited.`;
 }

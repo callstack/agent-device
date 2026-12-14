@@ -12,6 +12,7 @@ export type {
   AppPushOptions,
   AppTriggerEventOptions,
   AppUninstallOptions,
+  AppUninstallResponse,
   DeviceSelectionMetadata,
   DeviceSelectionReason,
   DeviceSelectionSource,
@@ -152,5 +153,4 @@ export type {
   RefTarget,
   SelectorTarget,
 } from '../client-target.ts';
-export { isRecord } from '../json.ts';
 export type { JsonObject, JsonPrimitive, JsonValue } from '../json.ts';

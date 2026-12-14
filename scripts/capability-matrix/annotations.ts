@@ -73,6 +73,12 @@ export type ScopeRow = Readonly<{
   link: string;
 }>;
 
+const keyboardWithoutShortcuts = {
+  text: 'Dismiss, enter, and status only',
+  admits: ['keyboardDismiss', 'keyboardEnter', 'keyboardStatus'],
+  refuses: ['keyboardPress'],
+} satisfies CellQualification;
+
 export const MATRIX_SECTIONS: readonly MatrixSection[] = [
   {
     id: 'inspect',
@@ -170,30 +176,38 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
       },
       {
         id: 'keyboard',
-        label: 'Keyboard dismiss, enter, and status',
+        label: 'Keyboard dismiss, enter, status, and shortcuts',
         commands: ['keyboard'],
+        advertises: ['keyboardDismiss', 'keyboardEnter', 'keyboardStatus', 'keyboardPress'],
         link: docs('commands', 'keyboard'),
-        note: 'For a visible keyboard, the Apple runner uses a recognized accessibility identifier to report the Return action as `returnKey` and the key\'s localized wording as `returnKeyLabel`. For example, the identifier `Search` gives `returnKey: "search"` even when the label is `"szukaj"`. If the runner cannot identify the action, it reports `unknown`. Only Android can report `none`.',
+        note: 'Use `keyboard press` for hardware shortcuts in a foreground iPhone or iPad app on the native Apple runner. For a visible keyboard, the Apple runner uses a recognized accessibility identifier to report the Return action as `returnKey` and the key\'s localized wording as `returnKeyLabel`. For example, the identifier `Search` gives `returnKey: "search"` even when the label is `"szukaj"`. If the runner cannot identify the action, it reports `unknown`. Only Android can report `none`.',
         cells: {
+          'android-emulator': keyboardWithoutShortcuts,
+          'android-device': keyboardWithoutShortcuts,
+          'android-tv-emulator': keyboardWithoutShortcuts,
+          'android-tv-device': keyboardWithoutShortcuts,
+          'browserstack-android': keyboardWithoutShortcuts,
+          'aws-device-farm-android': keyboardWithoutShortcuts,
+          'limrun-android': keyboardWithoutShortcuts,
           'harmonyos-emulator': {
-            text: 'Dismiss and enter; status unsupported',
+            text: 'Dismiss and enter only',
             admits: ['keyboardDismiss', 'keyboardEnter'],
-            refuses: ['keyboardStatus'],
+            refuses: ['keyboardStatus', 'keyboardPress'],
           },
           'harmonyos-device': {
-            text: 'Dismiss and enter; status unsupported',
+            text: 'Dismiss and enter only',
             admits: ['keyboardDismiss', 'keyboardEnter'],
-            refuses: ['keyboardStatus'],
+            refuses: ['keyboardStatus', 'keyboardPress'],
           },
           'browserstack-ios': {
-            text: 'Dismiss only; status and enter unsupported',
+            text: 'Dismiss only',
             admits: ['keyboardDismiss'],
-            refuses: ['keyboardStatus', 'keyboardEnter'],
+            refuses: ['keyboardStatus', 'keyboardEnter', 'keyboardPress'],
           },
           'aws-device-farm-ios': {
-            text: 'Dismiss only; status and enter unsupported',
+            text: 'Dismiss only',
             admits: ['keyboardDismiss'],
-            refuses: ['keyboardStatus', 'keyboardEnter'],
+            refuses: ['keyboardStatus', 'keyboardEnter', 'keyboardPress'],
           },
         },
       },
@@ -375,7 +389,7 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
         commands: ['audio'],
         link: docs('debugging-profiling', 'audio-probes'),
         advertises: ['audioProbeStart', 'audioProbeReattach', 'audioProbeCleanup'],
-        note: 'A simulator, emulator, or macOS desktop session samples host system audio, which works on a macOS agent host and needs Screen Recording permission there.',
+        note: 'A simulator, emulator, or macOS desktop session samples host system audio, which works on a macOS agent host and needs Screen Recording permission there. The sampler is the `@agent-device/macos` plugin, so every one of those sessions needs the plugin installed.',
         cells: {
           'web-browser': {
             text: 'Page media probe only; host capture unsupported',
@@ -555,6 +569,11 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
           },
           'harmonyos-device': {
             text: 'Clear app state only; other settings and reads unsupported',
+            admits: ['setSetting'],
+            refuses: ['readSetting'],
+          },
+          'ios-device': {
+            text: 'USB-connected CoreDevice phones: Wi-Fi and Airplane Mode switches; other settings and reads unsupported',
             admits: ['setSetting'],
             refuses: ['readSetting'],
           },

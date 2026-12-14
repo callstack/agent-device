@@ -12,6 +12,9 @@
   "include": ["src"],
   "references": [
     {
+      "path": "../plugins"
+    },
+    {
       "path": "../ad-replay"
     },
     {
@@ -54,16 +57,10 @@
       "path": "../platform-apple"
     },
     {
-      "path": "../platform-web"
-    },
-    {
       "path": "../proxy"
     },
     {
       "path": "../replay-port"
-    },
-    {
-      "path": "../replay-test"
     },
     {
       "path": "../selectors"
@@ -73,6 +70,9 @@
     },
     {
       "path": "../test-kit"
+    },
+    {
+      "path": "../replay"
     }
   ]
 }

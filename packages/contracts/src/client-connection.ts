@@ -13,25 +13,26 @@ import type {
   SessionRuntimeHints,
 } from '@agent-device/kernel/contracts';
 import type { DeviceTarget, PlatformSelector } from '@agent-device/kernel/device';
+import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type {
   CloudProviderProfileFields,
   RemoteConnectionProfileFields,
 } from './remote-config-fields.ts';
 
 /**
- * Who owns the daemon on a client's state directory.
+ * The one daemon lifecycle a client config selects: `attach`. The transport connects to its registered
+ * daemon without starting, replacing, retiring or timeout-killing it, including replay/test calls.
+ * CLI/MCP can own a private daemon for one-shot replay/test; library client calls cannot.
+ * A missing daemon fails with `details.reason: 'daemon-not-running'`; an incompatible one uses
+ * `'daemon-incompatible'`.
  *
- * - `managed`: the client starts a missing daemon and replaces an incompatible one itself, and may
- *   retire a hung one after a timeout. This is the default until 0.22.
- * - `attach`: the client only connects to the daemon registered in the state directory. It never
- *   starts, replaces or kills one. A missing daemon fails with `details.reason: 'daemon-not-running'`
- *   and an incompatible one with `'daemon-incompatible'`; `ensureDaemon()` is the explicit way to
- *   start or replace one.
+ * Use `ensureDaemon()` to start or replace a detached daemon explicitly. It refuses to replace a
+ * daemon that holds another client's work.
  *
- * Independent of `daemonTransport`, `daemonServerMode` and `daemonBaseUrl`: a remote connection
- * never starts or retires a local daemon in either mode.
+ * Independent of `daemonTransport`, `daemonServerMode` and `daemonBaseUrl`: a remote connection never
+ * starts or retires a local daemon.
  */
-export type DaemonLifecycle = 'attach' | 'managed';
+export type DaemonLifecycle = 'attach';
 
 /** What a client can learn about a daemon without talking to it: how it identifies itself on disk. */
 export type DaemonIdentity = {
@@ -70,6 +71,15 @@ export type EnsureDaemonOptions = {
   daemonTransport?: DaemonTransportPreference;
   daemonServerMode?: DaemonServerMode;
   /**
+   * The environment and working directory to resolve settings with and to launch a daemon with,
+   * instead of this process's own. Pass the same host to `createAgentDeviceClient(config, { host })`.
+   *
+   * It applies only at launch: a running daemon keeps the environment it started with. So a call
+   * with `host` that would reuse a daemon it did not start fails with
+   * `details.reason: 'daemon-launch-host-unapplied'` and leaves that daemon alone.
+   */
+  host?: HostEnvironment;
+  /**
    * Called when this call started a daemon, before `ensureDaemon` returns. `missing` means no
    * usable daemon was registered; `incompatible` means a daemon this client cannot use was
    * replaced after it agreed to leave. `previous` is the daemon that was replaced, when there was
@@ -90,8 +100,6 @@ export type DaemonConnection = {
 
 export type AgentDeviceDaemonTransportContext = {
   authToken?: string;
-  /** How this request treats the local daemon; `managed` when omitted. */
-  daemonLifecycle?: DaemonLifecycle;
   /** See {@link DaemonBinding}. A client built with one sends this same pin on every request. */
   daemonBinding?: DaemonBinding;
   /**
@@ -110,7 +118,10 @@ export type AgentDeviceDaemonTransport = (
 
 export type AgentDeviceClientConfig = RemoteConnectionProfileFields &
   CloudProviderProfileFields & {
-    /** See `DaemonLifecycle`. */
+    /**
+     * See `DaemonLifecycle`. Only `'attach'` is accepted, and it is the default; the removed
+     * `'managed'` value fails validation instead of starting a daemon.
+     */
     daemonLifecycle?: DaemonLifecycle;
     /**
      * Pins this client to one daemon instance: every request addresses that instance, authenticates
@@ -118,12 +129,6 @@ export type AgentDeviceClientConfig = RemoteConnectionProfileFields &
      * {@link DaemonBinding}.
      */
     daemonBinding?: DaemonBinding;
-    /**
-     * The fingerprint of the checked RPC target `connect` approved. The CLI sets it from the
-     * connection record, and checked RPC then applies only to that exact target. SDK callers leave it
-     * unset.
-     */
-    daemonRpcTarget?: string;
     session?: string;
     lockPolicy?: DaemonLockPolicy;
     lockPlatform?: PlatformSelector;
@@ -216,10 +221,9 @@ export type AgentDeviceRequestOverrides = Pick<
    * daemon reset.
    *
    * The guarantee covers the daemon request, and the built-in transports enforce it; a custom
-   * transport receives the signal on its context and may implement cancellation differently. Two
-   * phases run outside it: a response-artifact download started after the response begins is not
-   * canceled, and a canceled one-shot replay still runs the existing cleanup that may tear down a
-   * daemon this client started.
+   * transport receives the signal on its context and may implement cancellation differently. One
+   * phase runs outside it: a response-artifact download started after the response begins is not
+   * canceled.
    */
   signal?: AbortSignal;
 };

@@ -21,7 +21,7 @@ beforeEach(() => {
 test('a recorded snapshot reports its node count in the session event log', async () => {
   const sessionName = 'default';
   const sessionStore = makeSessionStore();
-  sessionStore.publish(
+  const ref = sessionStore.publish(
     sessionName,
     makeIosSession(sessionName, { appBundleId: 'com.example.app' }),
   );
@@ -48,9 +48,9 @@ test('a recorded snapshot reports its node count in the session event log', asyn
   });
   expect(response?.ok).toBe(true);
 
-  await sessionStore.flushEvents(sessionName);
+  await sessionStore.flushEvents(ref);
   const recorded = sessionStore
-    .readEvents(sessionName)
+    .readEvents(ref)
     .events.filter((event) => event.kind === 'action.recorded');
   expect(recorded.map((event) => event.details?.nodeCount)).toEqual([3]);
 });

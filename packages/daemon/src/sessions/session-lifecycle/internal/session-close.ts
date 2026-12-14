@@ -1,6 +1,7 @@
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
+import type { LaunchedDeviceProcessService } from '@agent-device/contracts/device-boot';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { getRequestSignal } from '@agent-device/host-kit/request';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
@@ -12,7 +13,7 @@ import { successText, withSuccessText } from '@agent-device/kernel/success-text'
 import { resolveCommandDevice } from '../../../resources/session-device-resolution.ts';
 import { expireRefFrame } from '../../../core/ref-frame.ts';
 import type { LeaseRegistry } from '../../../resources/lease-registry.ts';
-import { releaseSessionLease } from '../../lease-lifecycle.ts';
+import { beginSessionLeaseEnd, releaseSessionLease } from '../../lease-lifecycle.ts';
 import { recordEndedLease } from '../../../core/request-ended-leases.ts';
 import { releaseTargetLease } from '../../target-lease-release.ts';
 import {
@@ -45,10 +46,12 @@ import {
   type CloseRuntimeWithRuntimeHintClear,
   type RuntimeHintClearOperation,
 } from './session-close-runtime-admission.ts';
+import { appendResponseWarning } from './session-open-warnings.ts';
 import { closeCleanupError, runSessionCloseTeardown } from './session-close-lifecycle-teardown.ts';
 import type { PlatformResourceCleanup } from '../../../core/platform-resource-cleanup.ts';
 import { errorResponse } from '@agent-device/kernel/contracts';
 import { resolveCloseTargetRuntimeUse } from '@agent-device/contracts/application-lifecycle-runtime-plan';
+import { CLOSE_BOOT_OWNER_UNVERIFIED_REASONS } from '@agent-device/contracts/device-boot';
 import { admitRuntimeUse } from '../../../core/runtime-admission.ts';
 
 export type SessionCloseCommandInput = Readonly<{
@@ -57,12 +60,14 @@ export type SessionCloseCommandInput = Readonly<{
   sessionName: string;
   logPath: string;
   sessionStore: SessionStore;
+  sessionRef?: SessionRef;
   leaseRegistry: LeaseRegistry;
   leaseLifecycleProvider?: LeaseLifecycleProvider;
   inspectFacts?: InspectDeviceRuntimeFacts;
   platformServices: DaemonPlatformServices;
   bindDevice?: BindDeviceRuntime;
   platformResourceCleanup?: PlatformResourceCleanup;
+  deviceShutdownDenied?: boolean;
 }>;
 
 function toRepairPlatformCloseFailure(error: unknown): AppError {
@@ -85,6 +90,8 @@ type RepairClosePreparation =
 function platformCloseTarget(req: DaemonRequest, session: SessionState): string[] | undefined {
   if (req.positionals && req.positionals.length > 0) return req.positionals;
   if (isWebSession(session)) return [];
+  // An attached app was running before the session bound it, so a bare close leaves it running.
+  if (session.appProvenance === 'attached') return undefined;
   return session.appBundleId ? [session.appBundleId] : undefined;
 }
 
@@ -135,6 +142,17 @@ async function prepareRepairClose(params: {
   };
 }
 
+function providerShutdownRequested(
+  req: DaemonRequest,
+  lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear,
+): boolean {
+  return (
+    req.flags?.shutdown === true &&
+    lifecycle.operations.shutdownTarget !== undefined &&
+    lifecycle.owner.kind === 'provider-runtime'
+  );
+}
+
 async function releaseProviderLeaseForClose(params: {
   shutdownPrepared: boolean;
   cleanupFailures: SessionCleanupFailure[];
@@ -145,25 +163,27 @@ async function releaseProviderLeaseForClose(params: {
   leaseLifecycleProvider: LeaseLifecycleProvider | undefined;
   lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear;
 }): Promise<{
+  endedLeaseId?: string;
   providerData?: Record<string, unknown>;
   shutdownResult?: TargetShutdownResult;
   response?: DaemonResponse;
 }> {
   try {
-    let providerRelease: { providerData?: Record<string, unknown> } | undefined;
+    let providerRelease:
+      | { endedLeaseId: string; providerData?: Record<string, unknown> }
+      | undefined;
     let shutdownResult: TargetShutdownResult | undefined;
-    const shutdownTarget = params.lifecycle.operations.shutdownTarget;
-    if (
-      params.req.flags?.shutdown &&
-      shutdownTarget &&
-      params.lifecycle.owner.kind === 'provider-runtime'
-    ) {
-      if (!params.shutdownPrepared) {
-        throw (
-          closeCleanupError(params.sessionName, params.cleanupFailures, { sessionKept: true }) ??
-          new AppError('COMMAND_FAILED', 'Target shutdown preparation failed. Retry close.')
-        );
-      }
+    const shutdownTarget = providerShutdownRequested(params.req, params.lifecycle)
+      ? params.lifecycle.operations.shutdownTarget
+      : undefined;
+    if (shutdownTarget && !params.shutdownPrepared) {
+      throw (
+        closeCleanupError(params.sessionName, params.cleanupFailures, { sessionKept: true }) ??
+        new AppError('COMMAND_FAILED', 'Target shutdown preparation failed. Retry close.')
+      );
+    }
+    beginSessionLeaseEnd(params.session.lease, params.leaseRegistry, shutdownTarget !== undefined);
+    if (shutdownTarget) {
       shutdownResult = await shutdownTarget({
         releaseLease: async (leaseId) => {
           const result = await releaseTargetLease({
@@ -171,15 +191,14 @@ async function releaseProviderLeaseForClose(params: {
             owner: params.lifecycle.owner,
             leaseId,
           });
-          providerRelease = { providerData: result.provider };
+          providerRelease = { endedLeaseId: leaseId, providerData: result.provider };
           return result.shutdown;
         },
       });
     }
     if (providerRelease) return { ...providerRelease, shutdownResult };
     const { endedLeaseId, providerData } = await releaseSessionLease(params);
-    if (endedLeaseId) recordEndedLease(params.req, endedLeaseId);
-    return { providerData, shutdownResult };
+    return { endedLeaseId, providerData, shutdownResult };
   } catch (error) {
     const normalized = normalizeError(error);
     return {
@@ -278,7 +297,6 @@ async function refuseCloseOutsideAppDevice(params: {
   await admitted.runtime.operations.resolveOpenTarget({
     target: app,
     surface: 'app',
-    foreground: false,
   });
   return undefined;
 }
@@ -287,7 +305,7 @@ export async function handleSessionCloseCommands(
   params: SessionCloseCommandInput,
 ): Promise<DaemonResponse> {
   const { req, sessionName, logPath, sessionStore, leaseRegistry, leaseLifecycleProvider } = params;
-  const ref = sessionStore.lookup(sessionName);
+  const ref = params.sessionRef ?? sessionStore.lookup(sessionName);
   if (!ref) {
     return await closeWithoutSession({
       req,
@@ -367,6 +385,8 @@ export async function handleSessionCloseCommands(
       repairArmed: repair.repairArmed,
       platformResourceCleanup,
       observeLocalAndroidAdbSerials: params.platformServices.observeLocalAndroidAdbSerials,
+      launchedProcess: params.platformServices.launchedDeviceProcess,
+      deviceShutdownDenied: params.deviceShutdownDenied,
     }),
   );
   if (closed.kind === 'response') return closed.response;
@@ -376,6 +396,12 @@ export async function handleSessionCloseCommands(
     requestedSaveScript: Boolean(req.flags?.saveScript),
     shutdownResult: closed.shutdownResult,
     providerData: closed.providerData,
+    implicitShutdownDeniedByPolicy: closed.implicitShutdownDeniedByPolicy,
+    implicitShutdownClaimLost: closed.implicitShutdownClaimLost,
+    implicitShutdownBootOwnerUnverified: closed.implicitShutdownBootOwnerUnverified,
+    implicitShutdownLaunchedProcessGone: closed.implicitShutdownLaunchedProcessGone,
+    implicitShutdownLaunchedProcessUnverified: closed.implicitShutdownLaunchedProcessUnverified,
+    shutdownStopUnconfirmed: closed.shutdownStopUnconfirmed,
   });
   return remoteCloseScriptDelivery(response, closed.remoteScript);
 }
@@ -405,6 +431,15 @@ type SessionCloseFinalization =
       shutdownResult?: TargetShutdownResult;
       /** What close delivers for a remote recording, taken from the close-time write (ADR 0016). */
       remoteScript?: RemoteCloseScript;
+      /** #4162: the policy denied the stop this close owed its own boot, so the device kept running. */
+      implicitShutdownDeniedByPolicy: boolean;
+      implicitShutdownClaimLost: boolean;
+      /** #4791: the platform said its own boot step never booted this device, so close owed it no stop. */
+      implicitShutdownBootOwnerUnverified: boolean;
+      /** #4585: the device has been rebooted outside this session since its open, so close left it running. */
+      implicitShutdownLaunchedProcessGone: boolean;
+      implicitShutdownLaunchedProcessUnverified: boolean;
+      shutdownStopUnconfirmed: boolean;
     };
 
 // Everything between a settled repair decision and a success response:
@@ -426,6 +461,9 @@ async function runCloseTeardownAndRelease(params: {
   repairArmed: boolean;
   platformResourceCleanup: PlatformResourceCleanup;
   observeLocalAndroidAdbSerials: DaemonPlatformServices['observeLocalAndroidAdbSerials'];
+  deviceShutdownDenied?: boolean;
+  /** The host process this session's `open` launched, as the root-composed owner answers for it. */
+  launchedProcess: LaunchedDeviceProcessService;
 }): Promise<SessionCloseFinalization> {
   const {
     req,
@@ -445,7 +483,14 @@ async function runCloseTeardownAndRelease(params: {
     saveScriptOutcome,
     shutdownPrepared,
     shutdownResult,
+    implicitShutdownDeniedByPolicy,
+    implicitShutdownClaimLost,
+    implicitShutdownBootOwnerUnverified,
+    implicitShutdownLaunchedProcessGone,
+    implicitShutdownLaunchedProcessUnverified,
+    shutdownStopUnconfirmed,
   } = await runSessionCloseTeardown({
+    env: params.env,
     leaseRegistry,
     req,
     ref,
@@ -458,6 +503,8 @@ async function runCloseTeardownAndRelease(params: {
     dispatchTargetedPlatformClose,
     finalizeOrdinaryCloseScript,
     platformResourceCleanup: params.platformResourceCleanup,
+    deviceShutdownDenied: params.deviceShutdownDenied,
+    launchedProcess: params.launchedProcess,
   });
   const mayRetireAfterAppStopError =
     cleanupFailures.length === 0 && (await isAndroidCloseSerialAbsent(appStopError, params));
@@ -500,8 +547,17 @@ async function runCloseTeardownAndRelease(params: {
   session = sessionStore.resolveCurrent(ref) ?? session;
   const cleanupError = closeCleanupError(sessionName, cleanupFailures, { sessionKept: false });
   const closeError = platformCloseError ?? cleanupError;
-  if (!closeError) await clearDeviceClaim(session.deviceClaim, params.env);
-  sessionStore.retire(ref, { retainExecutionHost });
+  await retireClosedSession({
+    env: params.env,
+    req,
+    ref,
+    session,
+    sessionStore,
+    leaseRegistry,
+    retainExecutionHost,
+    closeError,
+    endedLeaseId: leaseRelease.endedLeaseId,
+  });
   if (closeError) throw closeError;
   if (saveScriptOutcome.error) throw saveScriptOutcome.error;
   return {
@@ -509,6 +565,12 @@ async function runCloseTeardownAndRelease(params: {
     providerData: leaseRelease.providerData,
     shutdownResult: leaseRelease.shutdownResult ?? shutdownResult,
     remoteScript: saveScriptOutcome.remote,
+    implicitShutdownDeniedByPolicy,
+    implicitShutdownClaimLost,
+    implicitShutdownBootOwnerUnverified,
+    implicitShutdownLaunchedProcessGone,
+    implicitShutdownLaunchedProcessUnverified,
+    shutdownStopUnconfirmed,
   };
 }
 
@@ -556,14 +618,75 @@ function adbInventoryOmitsSerial(serials: readonly string[] | undefined, serial:
   return serials !== undefined && !serials.includes(serial);
 }
 
+async function retireClosedSession(params: {
+  env: HostEnvironment['env'];
+  req: DaemonRequest;
+  ref: SessionRef;
+  session: SessionState;
+  sessionStore: SessionStore;
+  leaseRegistry: LeaseRegistry;
+  retainExecutionHost: boolean;
+  closeError: unknown;
+  endedLeaseId?: string;
+}): Promise<void> {
+  const {
+    env,
+    req,
+    ref,
+    session,
+    sessionStore,
+    leaseRegistry,
+    retainExecutionHost,
+    closeError,
+    endedLeaseId,
+  } = params;
+  const leaseId = session.lease?.leaseId;
+  if (leaseId && leaseRegistry.isLeaseEndPending(leaseId)) {
+    try {
+      if ((await clearDeviceClaim(session.deviceClaim, env)) === 'unattributable')
+        throw new AppError('DEVICE_IN_USE', 'Lease device claim release is unknown');
+    } catch (error) {
+      leaseRegistry.markLeaseReleaseUnknown(leaseId, 'device-claim-release-unconfirmed');
+      throw leaseRegistry.leaseEndRefusal(leaseId) ?? error;
+    }
+  } else if (!closeError) await clearDeviceClaim(session.deviceClaim, env);
+  sessionStore.retire(ref, { retainExecutionHost });
+  if (
+    leaseId &&
+    sessionStore.leasedSessionRefs(leaseId).length === 0 &&
+    sessionStore.listRetainedExecutionHosts(leaseId).length === 0
+  )
+    leaseRegistry.confirmLeaseEnd(leaseId, 'sessionsSettled');
+  if (endedLeaseId && !leaseRegistry.isLeaseEndPending(endedLeaseId))
+    recordEndedLease(req, endedLeaseId);
+}
+
 function buildCloseSuccessResponse(params: {
   session: SessionState;
   repair: Extract<RepairClosePreparation, { repairArmed: boolean }>;
   requestedSaveScript: boolean;
   shutdownResult: TargetShutdownResult | undefined;
   providerData: Record<string, unknown> | undefined;
+  implicitShutdownDeniedByPolicy: boolean;
+  implicitShutdownClaimLost: boolean;
+  implicitShutdownLaunchedProcessGone: boolean;
+  implicitShutdownLaunchedProcessUnverified: boolean;
+  implicitShutdownBootOwnerUnverified: boolean;
+  shutdownStopUnconfirmed: boolean;
 }): DaemonResponse {
-  const { session, repair, requestedSaveScript, shutdownResult, providerData } = params;
+  const {
+    session,
+    repair,
+    requestedSaveScript,
+    shutdownResult,
+    providerData,
+    implicitShutdownDeniedByPolicy,
+    implicitShutdownClaimLost,
+    implicitShutdownLaunchedProcessGone,
+    implicitShutdownLaunchedProcessUnverified,
+    implicitShutdownBootOwnerUnverified,
+    shutdownStopUnconfirmed,
+  } = params;
   if (repair.aborted && requestedSaveScript) {
     return {
       ok: false,
@@ -581,19 +704,59 @@ function buildCloseSuccessResponse(params: {
   const savedScript = repair.healedScriptPath ? { savedScript: repair.healedScriptPath } : {};
   const provider = providerData ? { provider: providerData } : {};
   const text = `Closed: ${session.name}`;
-  if (shutdownResult) {
-    return {
-      ok: true,
-      data: withSuccessText(
+  const data: Record<string, unknown> = shutdownResult
+    ? withSuccessText(
         { session: session.name, shutdown: shutdownResult, ...savedScript, ...provider },
         text,
-      ),
-    };
+      )
+    : { session: session.name, ...successText(text), ...savedScript, ...provider };
+  // #4162: the close owed this device a stop because its own open booted it, but the daemon's
+  // policy denies `device-shutdown`. The close still succeeded; say plainly what stayed up.
+  if (implicitShutdownDeniedByPolicy) {
+    appendResponseWarning(
+      data,
+      "This session's open booted this device and close would stop it, but this daemon's policy denies device-shutdown. The device is still running.",
+    );
   }
-  return {
-    ok: true,
-    data: { session: session.name, ...successText(text), ...savedScript, ...provider },
-  };
+  if (implicitShutdownClaimLost) {
+    appendResponseWarning(
+      data,
+      "This session's open booted this device, but close could not verify its device claim and did not request a stop.",
+    );
+  }
+  // #4585: the stop this session owed was owed to the emulator process its own open launched. That
+  // process is gone, so whatever answers the serial now is somebody else's device and stopping it
+  // would stop a boot this session never caused. Say which device close left running, and why.
+  if (implicitShutdownLaunchedProcessGone) {
+    appendResponseWarning(
+      data,
+      "This session's open booted this device, but its emulator process has changed, so close did not request a stop. The device is still running.",
+    );
+  }
+  if (implicitShutdownLaunchedProcessUnverified) {
+    appendResponseWarning(
+      data,
+      session.androidLaunchIdentity
+        ? "This session's open booted this device, but close could not verify its emulator process identity, so it did not request a stop and left the device as it found it."
+        : "This session's open booted this device, but open recorded no emulator process identity, so close did not request a stop and left the device as it found it.",
+    );
+  }
+  // #4791: the open inferred a boot from a snapshot that said the simulator was stopped, and the
+  // platform's own boot step then said it never booted it. Whatever is running is somebody else's
+  // boot, so close leaves it running and says which reason it refused the stop for.
+  if (implicitShutdownBootOwnerUnverified) {
+    appendResponseWarning(
+      data,
+      `This session's open found this device stopped, but reported ${CLOSE_BOOT_OWNER_UNVERIFIED_REASONS.bootOwnerUnverified.reason}: its own boot step never booted the device, so close did not request a stop. The device is still running.`,
+    );
+  }
+  if (shutdownStopUnconfirmed) {
+    appendResponseWarning(
+      data,
+      'Close asked this device to stop, but could not confirm that its emulator process exited. The device may still be running.',
+    );
+  }
+  return { ok: true, data };
 }
 
 async function closeAppWithoutEndingSession(params: {

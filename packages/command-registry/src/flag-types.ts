@@ -1,7 +1,14 @@
 import type { CliFlags, CommandFlags } from '@agent-device/contracts/command';
 
 export type FlagKey = keyof CliFlags;
-export type FlagType = 'boolean' | 'int' | 'number' | 'enum' | 'string' | 'booleanOrString';
+export type FlagType =
+  | 'boolean'
+  | 'int'
+  | 'number'
+  | 'enum'
+  | 'string'
+  | 'stringList'
+  | 'booleanOrString';
 
 /**
  * Keys a CLI token can carry but a dispatched command's `flags` never does, so a
