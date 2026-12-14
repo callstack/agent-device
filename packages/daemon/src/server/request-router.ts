@@ -99,6 +99,7 @@ import {
   idleExpiredIfTombstoned,
   installDetachedRequestDiagnostics,
   repairExpiredIfTombstoned,
+  reportSuiteRecordingsOnFailure,
 } from './request-finalization.ts';
 import { redactMacOsAppLeaseResponse } from '../resources/macos-app-lease.ts';
 import {
@@ -258,6 +259,11 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
         ...req,
         meta: { ...req.meta, requestId: resolveRequestTrackingId(req.meta?.requestId) },
       };
+    }
+    if (req.command === 'test') {
+      return await reportEndedLeases(req, (scoped) =>
+        reportSuiteRecordingsOnFailure(scoped, handleRequestOnLedger),
+      );
     }
     if (req.command !== 'batch') return await reportEndedLeases(req, handleRequestOnLedger);
     const { reportScriptDelivery } = await import('../core/request-script-delivery-ledger.ts');

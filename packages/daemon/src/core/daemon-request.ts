@@ -1,7 +1,10 @@
 import type { ExecutionPlan } from './execution-plan.ts';
 import type { PreresolvedInteractionTarget } from '@agent-device/contracts/interaction';
 import type { DeviceLease } from '@agent-device/contracts/device';
-import type { ReplayDispatchOptions } from '@agent-device/contracts/replay';
+import type {
+  ReplayDispatchOptions,
+  ReplaySuiteRecordingArtifact,
+} from '@agent-device/contracts/replay';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DeviceInfo, WebSessionIdentity } from '@agent-device/kernel/device';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
@@ -90,6 +93,8 @@ type DaemonRequestInternal = ReplayDispatchOptions & {
    * it reports it, once, on its reply.
    */
   endedLeases?: EndedLeaseLedger;
+  /** Verified recordings must outlive the suite result if request cleanup fails. */
+  suiteRecordingOutputs?: Map<string, ReplaySuiteRecordingArtifact>;
   /**
    * The script-delivery effects the outermost request and its nested requests produced. Only the
    * request that created it reports them, once, as one receipt on its reply (#4595).

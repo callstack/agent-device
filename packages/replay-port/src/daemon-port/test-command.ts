@@ -324,7 +324,11 @@ export async function runReplayTestCommand(command: ReplayTestCommand): Promise<
           command.publicNetworkOnly,
         ),
       }
-    : errorResponse(outcome.error.code, outcome.error.message);
+    : errorResponse(
+        outcome.error.code,
+        outcome.error.message,
+        outcome.error.reason ? { reason: outcome.error.reason } : undefined,
+      );
 }
 
 function withOriginalTestRefusalGuidance(
