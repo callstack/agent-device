@@ -714,6 +714,28 @@ test('readReplayScriptMetadata extracts timeout and retries from context header'
   assert.equal(metadata.retries, 2);
 });
 
+test('readReplayScriptMetadata checks every assignment on the same context line', () => {
+  for (const [fields, message] of [
+    ['platform=ios platform=android', /Conflicting replay test metadata "platform"/],
+    ['target=mobile target=mobile', /Duplicate replay test metadata "target"/],
+    ['timeout=1000 retries=2 timeout=2000', /Conflicting replay test metadata "timeoutMs"/],
+    ['retries=0 retries=0', /Duplicate replay test metadata "retries"/],
+  ] as const) {
+    assert.throws(() => readReplayScriptMetadata(`context ${fields}`), {
+      code: 'INVALID_ARGS',
+      message,
+    });
+  }
+});
+
+test('readReplayScriptMetadata ignores assignments inside a quoted device name', () => {
+  const metadata = readReplayScriptMetadata(
+    'context platform=ios device="Test \\"QA\\" timeout=1 platform=android Lab" timeout=30000',
+  );
+
+  assert.deepEqual(metadata, { platform: 'ios', timeoutMs: 30000 });
+});
+
 test('readReplayScriptMetadata rejects duplicate metadata keys in context header', () => {
   assert.throws(
     () =>
