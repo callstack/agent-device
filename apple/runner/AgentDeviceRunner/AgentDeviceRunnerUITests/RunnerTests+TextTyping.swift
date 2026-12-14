@@ -16,7 +16,9 @@ extension RunnerTests {
   ) throws -> TextEntryResult {
     let commandId = command?.commandId
     let totalStartedAt = Date()
+#if os(iOS) && targetEnvironment(simulator)
     var app = app
+#endif
     let resolve = { (target: TextEntryTarget) in try self.resolveTextEntryInput(app: app, target: target) }
     var reader = TextEntryReader(target: target, resolve: resolve)
     guard !text.isEmpty else {
@@ -89,16 +91,19 @@ extension RunnerTests {
       softwareKeyboardVisible: isKeyboardVisible(app: app)
     )
     let initialResolveStartedAt = Date()
+#if os(iOS) && targetEnvironment(simulator)
     var initialTarget = try reader.input()
     let keyboardReceiver = initialTarget == nil && reader.target.prefersFocusedElement && isKeyboardVisible(app: app)
-#if os(iOS) && targetEnvironment(simulator)
     let tapLostFocus = reader.target.fromTapWitness && initialTarget?.snapshot.flatMap(keyboardFocus(of:)) == false
-    if initialTarget == nil || tapLostFocus, !keyboardReceiver, let command, let reply = notificationReply(for: command) {
+    if initialTarget == nil || tapLostFocus, !keyboardReceiver, let command, isBareAppendType(command), let reply = notificationReply() {
       clearRememberedTextEntryTap()
       app = springboard
       reader = TextEntryReader(target: try reply.get(), resolve: resolve)
       initialTarget = try reader.input()
     }
+#else
+    let initialTarget = try reader.input()
+    let keyboardReceiver = initialTarget == nil && reader.target.prefersFocusedElement && isKeyboardVisible(app: app)
 #endif
     let currentText = editableTextValue(for: initialTarget?.attributes, treatingPlaceholderAsEmpty: true)
     let initialText = repairMode == .append ? currentText : nil

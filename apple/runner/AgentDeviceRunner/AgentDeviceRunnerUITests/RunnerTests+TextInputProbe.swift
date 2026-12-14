@@ -21,11 +21,14 @@ enum TextInputProbeOutcome {
 
 extension RunnerTests {
 #if os(iOS) && targetEnvironment(simulator)
+  func isBareAppendType(_ command: Command) -> Bool {
+    command.command == .type && command.x == nil && command.y == nil
+      && resolveTextEntryMode(command) == .append
+  }
+
   /// The expanded card and its reply bar can occupy separate SpringBoard windows on one display.
   /// The editor shares its container with the action button, whose title is app-defined.
-  func notificationReply(for command: Command) -> Result<TextEntryTarget, TextEntryFocusNotConfirmed>? {
-    guard command.command == .type, command.x == nil, command.y == nil,
-          resolveTextEntryMode(command) == .append else { return nil }
+  func notificationReply() -> Result<TextEntryTarget, TextEntryFocusNotConfirmed>? {
     var sawExpandedNotification = false
     let result = containingTextInputProbeIssues(fallback: nil as TextEntryTarget?) { shouldStop in
       let expanded = "notification-expanded-view"
