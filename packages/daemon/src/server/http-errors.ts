@@ -1,5 +1,6 @@
 import type http from 'node:http';
 import { normalizeError } from '@agent-device/kernel/errors';
+import { TENANT_RESOURCE_REASONS } from '../core/tenant-owned-entry.ts';
 
 export type NormalizedHttpError = ReturnType<typeof normalizeError>;
 
@@ -23,7 +24,10 @@ export function statusCodeForNormalizedError(error: {
     case 'COMMAND_FAILED':
       // A TTL registry cannot tell an expired id from one that never existed,
       // so a gone resource is 404 rather than 410.
-      return error.details?.reason === 'RESOURCE_EXPIRED' ? 404 : 500;
+      return error.details?.reason === TENANT_RESOURCE_REASONS.expired.reason ||
+        error.details?.reason === TENANT_RESOURCE_REASONS.harExpired.reason
+        ? 404
+        : 500;
     default:
       return 500;
   }

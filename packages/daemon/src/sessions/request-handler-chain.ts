@@ -1,14 +1,16 @@
+import type { LeaseEndReason } from './lease-lifecycle.ts';
 import type { ResolveRequestSessionRef } from './request-admission.ts';
+import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../core/platform-services.ts';
 import type { CommandFlags } from '@agent-device/contracts/command';
+import type { CloudArtifactProvider } from '@agent-device/contracts/observability';
 import { AppError } from '@agent-device/kernel/errors';
 import type { DaemonCommandRoute } from '@agent-device/command-registry/daemon-command-descriptor';
 import { getDaemonCommandRoute } from '../core/daemon-command-registry.ts';
 import * as genericRequestHandlerModule from '../execution/request-generic-dispatch.ts';
 import type { DaemonCommandContext } from '../core/context.ts';
-import type { LeaseProviderPorts } from './handlers/lease.ts';
-import type { ProviderAppCatalog } from '@agent-device/contracts/device';
+import type { LeaseLifecycleProvider, ProviderAppCatalog } from '@agent-device/contracts/device';
 import type { LeaseRegistry } from '../resources/lease-registry.ts';
 import type {
   AuthorizedSession,
@@ -34,6 +36,7 @@ import type { AndroidObservationAdapter } from '@agent-device/contracts/android-
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { CreateDaemonCommandSurface } from '@agent-device/contracts/daemon-command-surface';
 import type { PlatformResourceCleanup } from '../core/platform-resource-cleanup.ts';
+import type { DaemonProviderCredentials } from '@agent-device/daemon-contracts/provider-credentials';
 
 type RequestHandlerChainParams = {
   /** The request's bound host: the environment and working directory its routes read configuration from. */
@@ -43,6 +46,13 @@ type RequestHandlerChainParams = {
   logPath: string;
   sessionStore: SessionStore;
   leaseRegistry: LeaseRegistry;
+  providerRuntimeIds?: readonly string[];
+  pluginInventory?: readonly PluginInventoryEntry[];
+  providerCredentials?: DaemonProviderCredentials;
+  leaseLifecycleProvider?: LeaseLifecycleProvider;
+  cloudArtifactProvider?: CloudArtifactProvider;
+  stateDir?: string;
+  endSessionsForLease?: (leaseId: string, reason?: LeaseEndReason) => Promise<void>;
   providerAppCatalog?: ProviderAppCatalog;
   invoke: DaemonInvokeFn;
   invokeReplayAction?: DaemonInvokeFn;
@@ -80,7 +90,7 @@ type RequestHandlerChainParams = {
     appBundleId?: string,
     traceLogPath?: string,
   ) => DaemonCommandContext;
-} & LeaseProviderPorts;
+};
 
 const DAEMON_ROUTE_HANDLERS = {
   humanControl: defineDaemonRoute({
@@ -169,7 +179,7 @@ async function runLeaseHandler(
       leaseLifecycleProvider: params.leaseLifecycleProvider,
       cloudArtifactProvider: params.cloudArtifactProvider,
       endSessionsForLease: params.endSessionsForLease,
-      producerOutputs: params.producerOutputs,
+      stateDir: params.stateDir,
       resolveSessionRef: params.resolveSessionRef,
     }),
   );

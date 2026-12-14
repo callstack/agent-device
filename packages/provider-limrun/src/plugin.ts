@@ -87,11 +87,7 @@ async function createRegistration(
           module.createLimrunRuntimeDependencies(host),
         ),
   ]);
-  return register.createLimrunRuntime(
-    credentials,
-    dependencies,
-    { includePlatformModule: true },
-  );
+  return register.createLimrunRuntime(credentials, dependencies, { includePlatformModule: true });
 }
 
 /**

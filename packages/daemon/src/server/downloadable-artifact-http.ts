@@ -8,6 +8,7 @@ import type { DaemonRequest } from '../core/daemon-request.ts';
 import {
   cleanupDownloadableArtifact,
   listDownloadableArtifacts,
+  listExpiredArtifacts,
   openDownloadableArtifact,
   type DownloadableArtifactReader,
 } from '../resources/artifact-tracking.ts';
@@ -111,6 +112,7 @@ async function handleArtifactDownload(
       signal,
     );
     const { stream } = artifact;
+    const consume = artifact.singleUse || options.retainArtifacts !== true;
     const closed = finished(stream, { cleanup: true }).catch(() => {});
     try {
       artifact.signal.throwIfAborted();
@@ -126,7 +128,7 @@ async function handleArtifactDownload(
       const checked = new Transform({
         transform(chunk: Buffer, _encoding, callback) {
           bytesRead += chunk.length;
-          if (bytesRead >= artifact.sizeBytes && options.retainArtifacts !== true) {
+          if (bytesRead >= artifact.sizeBytes && consume) {
             cleanupDownloadableArtifact(artifactId);
           }
           callback(null, chunk);
@@ -142,7 +144,7 @@ async function handleArtifactDownload(
             );
             return;
           }
-          if (options.retainArtifacts !== true) cleanupDownloadableArtifact(artifactId);
+          if (consume) cleanupDownloadableArtifact(artifactId);
           callback();
         },
       });
@@ -189,13 +191,12 @@ async function handleArtifactInventory(
     });
     if (!auth) return;
 
+    const reader = artifactReader(req, auth);
+    const artifacts = await listDownloadableArtifacts(reader, options.hostEnv);
+    const expired = listExpiredArtifacts(reader);
     res.statusCode = 200;
     res.setHeader('content-type', 'application/json');
-    res.end(
-      JSON.stringify({
-        artifacts: await listDownloadableArtifacts(artifactReader(req, auth), options.hostEnv),
-      }),
-    );
+    res.end(JSON.stringify({ artifacts, ...(expired.length > 0 ? { expired } : {}) }));
   } catch (error) {
     sendRestJsonError(res, normalizeError(error));
   }

@@ -766,12 +766,10 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
     if (leaseId === undefined) return undefined;
     const captures = this.capturesInstance;
     if (captures === undefined) return undefined;
-    if (this.leases.get(leaseId)?.capture?.phase === 'starting') {
-      return { provider: LIMRUN_PROVIDER, status: 'pending', cloudArtifacts: [] };
-    }
-    const { networkArtifacts } = await import('./network-har.ts');
-    const capture = await captures.list(leaseId, this.leases.get(leaseId)?.capture);
-    return capture && networkArtifacts(capture);
+    const held = this.leases.get(leaseId)?.capture;
+    const capture = await captures.list(leaseId, held);
+    if (capture) return (await import('./network-har.ts')).networkArtifacts(capture);
+    return held && { provider: LIMRUN_PROVIDER, status: 'pending', cloudArtifacts: [] };
   }
 
   private async attachSession(

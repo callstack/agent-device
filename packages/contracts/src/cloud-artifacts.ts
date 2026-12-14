@@ -59,10 +59,20 @@ export type DaemonArtifactInventoryEntry = {
   sessionName?: string;
 };
 
+/** A download id that ended. It is listed only to a reader that could download it. */
+export type ExpiredDaemonArtifact = {
+  id: string;
+  filename?: string;
+  reason: 'har-expired';
+  expiredAt: string;
+};
+
 export type DaemonArtifactsResult = {
   source: 'daemon';
   status: 'ready';
   artifacts: DaemonArtifactInventoryEntry[];
+  /** Absent when no id of this reader ended lately. */
+  expired?: ExpiredDaemonArtifact[];
   message?: string;
 };
 

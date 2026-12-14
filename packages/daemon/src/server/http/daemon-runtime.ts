@@ -1,4 +1,3 @@
-import path from 'node:path';
 import type { ExpiryProviderSettlement } from '../lease-session-end.ts';
 import type { ComposeDaemonRuntimeDeps } from './daemon-runtime-deps.ts';
 import { recoverAppLogResourcesAfterDaemonLock } from '@agent-device/capture-kit/app-log-resource-recovery';
@@ -19,8 +18,7 @@ import {
   resolveDaemonServerMode,
   type DaemonRuntimeOwnership,
 } from '@agent-device/daemon-contracts/daemon-resolution';
-import { trackDownloadableArtifact } from '../../resources/artifact-tracking.ts';
-import { createLeaseProducerOutputs } from '../../resources/producer-outputs.ts';
+import { endLeaseOutputs, trackDownloadableArtifact } from '../../resources/artifact-tracking.ts';
 import { installProviderDeviceAdmission } from '../../core/provider-device-admission.ts';
 import {
   loadDaemonPolicy,
@@ -377,6 +375,7 @@ async function startDaemonRuntimeOnHost(
         )
         .finally(finishProvider);
     },
+    onLeaseEnding: endLeaseOutputs,
     onProviderReleaseConfirmed: expiredProviderLeaseReleaser.confirmRelease,
     onProviderLeasesChanged: (leases) => expiredProviderLeaseReleaser.recordLiveLeases(leases),
   });
@@ -416,8 +415,7 @@ async function startDaemonRuntimeOnHost(
     screenRecordingAdmissionLedger,
     daemonPolicy,
     trackDownloadableArtifact,
-    // Provider outputs sit under the daemon's own state dir, which only its user can read.
-    producerOutputs: (lease) => createLeaseProducerOutputs(path.join(baseDir, 'outputs'), lease),
+    stateDir: baseDir,
     // The facts the deps declare at the top level, offered to the router from that one place.
     deviceRuntimeGateway,
     claimRecoveryGateway: deps.claimRecoveryGateway,

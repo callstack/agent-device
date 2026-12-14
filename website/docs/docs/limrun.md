@@ -218,7 +218,7 @@ While the capture runs, `network dump` lists the latest captured requests, newes
 Before you turn it on, know what the capture changes:
 
 - Captured traffic leaves through the machine that runs agent-device, not the device's own network. Servers see that machine's public IP. On CI, the traffic leaves from the CI runner.
-- The HAR holds raw requests and responses, including headers, cookies, tokens, and bodies. Treat it as a secret. Keep it out of logs, bug reports, and build artifacts that others can read.
+- The HAR holds the requests and responses of your app, with headers and bodies. It hides the same credentials as `network dump`, so it can miss a secret too. It leaves out cookies and query parameters, and it replaces a base64 body with its size. Treat the file as a secret. Keep it out of logs, bug reports, and build artifacts that others can read.
 - Some hosts can't be captured: certificate-pinned hosts refuse the connection, apps that resolve names over DNS-over-HTTPS bypass the capture, and HTTPS hosts that don't support HTTP/2 fail to connect.
 - Each body is cut to 64 KiB, and the HAR keeps the latest 500 requests.
 
@@ -237,7 +237,11 @@ agent-device disconnect
 
 `--provider-network-hosts` takes exact hosts, wildcards such as `*.example.com`, and `localhost:<port>` routes. Keep `localhost:8081`, or your Metro port, in the list when the app loads its bundle from a local Metro server. Without `--provider-network-hosts`, the capture covers every `.com`, `.org`, `.app`, `.net`, `.io`, and `.dev` host plus `localhost:8081`. System traffic then fills most of the file.
 
-Each write is a new file under `<state-dir>/outputs/`, and only your user can read it. The daemon keeps it as a downloadable artifact named `network-<lease-id>.har`. A remote or proxy client downloads it by the printed id through `/artifacts/<id>`, and a proxy client's `agent-device artifacts` lists it after `close`. The daemon keeps the three newest writes of a capture. It deletes a file after a download, 15 minutes after the write, or when three newer writes replace it. After that, `artifacts` reports the network artifact as `unavailable` with the reason `har-expired`. Copy the file if you need to keep it. If the capture can't start, for example because a `--provider-network-hosts` entry is not a valid host, `artifacts` reports the network artifact as `unavailable` with the reason.
+Each write is a new file under `<state-dir>/outputs/`, and only your user can read it. The daemon keeps it as a downloadable artifact named `network.har`. A remote or proxy client downloads it by the printed id with `GET /artifacts/<id>`. The request must send the lease ID in the `x-agent-device-lease-id` header, as [the proxy guide](/docs/remote-proxy) describes. Each id downloads once.
+
+While the session is open, the daemon keeps the three newest writes, each for up to 15 minutes. `close` deletes them and writes the final HAR, which you can download for 5 minutes. After `close`, `agent-device artifacts` on the same connection still lists the final HAR. Once a file is downloaded or deleted, `artifacts` reports the network artifact as `unavailable` with the reason `har-expired`. The daemon also clears the directory when it starts. Copy the file if you need to keep it.
+
+If the capture can't start, for example because a `--provider-network-hosts` entry is not a valid host, `artifacts` reports the network artifact as `unavailable` with the reason.
 
 A request that can't reach its host appears in the HAR with status `0`. When the capture has failures, `artifacts` and `close` print a summary after the HAR path:
 

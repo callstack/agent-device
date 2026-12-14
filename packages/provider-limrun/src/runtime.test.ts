@@ -661,17 +661,19 @@ test('a network capture writes a private HAR with its failures on artifacts and 
       completedRequest('https://missing.example.com/', 'client_dial_failed'),
     );
     // Truncation is a buffer statistic, so it keeps the failure that came before it.
-    state.onInspectionEvent?.(completedRequest('https://api.example.com/last'));
+    state.onInspectionEvent?.(completedRequest('https://api.example.com/last?token=s3cret'));
 
     const listed = await runtime.cloudArtifacts?.listCloudArtifacts?.({ leaseId: lease.leaseId });
     const snapshot = outputs.committed[0];
     assert.ok(snapshot, 'the artifacts read commits the live snapshot');
     assert.equal(listed?.cloudArtifacts[0]?.url, snapshot.path);
     assert.equal(listed?.cloudArtifacts[0]?.artifactId, snapshot.artifactId);
-    assert.deepEqual(outputs.reservedNames, [`network-${lease.leaseId}.har`]);
+    // The lease id is a credential, so the name an inventory shows does not hold it.
+    assert.deepEqual(outputs.reservedNames, ['network.har']);
     const har = JSON.parse(fs.readFileSync(snapshot.path, 'utf8'));
     assert.equal(har.log.version, '1.2');
     assert.equal(har.log.entries.length, 500);
+    assert.equal(har.log.entries.at(-1).request.url, 'https://api.example.com/last?REDACTED');
     assert.equal(har.log.entries.at(-2).response.status, 0);
     assert.equal(fs.statSync(snapshot.path).mode & 0o777, 0o600);
     assert.deepEqual(listed?.cloudArtifacts[0]?.metadata, {
@@ -691,7 +693,8 @@ test('a network capture writes a private HAR with its failures on artifacts and 
     };
     // The release reuses the capture's reservation for the final HAR.
     const final = outputs.committed[1];
-    assert.ok(final, 'the release commits the final HAR');
+    assert.ok(final, 'the release delivers the final HAR');
+    assert.deepEqual(outputs.delivered, [final.artifactId]);
     assert.equal(released.cloudArtifacts?.cloudArtifacts[0]?.artifactId, final.artifactId);
     assert.equal(outputs.reservedNames.length, 1);
     assert.equal(state.captureTunnelClose.mock.calls.length - captureCloses, 1);
@@ -930,6 +933,7 @@ function completedRequest(url: string, error?: string): unknown {
         httpVersion: '',
         headers: [],
         cookies: [],
+        content: { size: 0, mimeType: '' },
       },
       cache: {},
       timings: { send: 0, wait: 0, receive: 0 },

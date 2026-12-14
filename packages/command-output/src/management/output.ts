@@ -140,10 +140,12 @@ function artifactsCliOutput(result: AgentArtifactsResult): CliOutput {
   if (isDaemonArtifactsResult(result)) {
     return {
       data: result,
-      text:
-        result.artifacts.length > 0
-          ? result.artifacts.map(formatDaemonArtifactLine).join('\n')
-          : (result.message ?? 'No daemon artifacts available.'),
+      text: [
+        ...(result.artifacts.length > 0
+          ? result.artifacts.map(formatDaemonArtifactLine)
+          : [result.message ?? 'No daemon artifacts available.']),
+        ...(result.expired ?? []).map(formatExpiredArtifactLine),
+      ].join('\n'),
     };
   }
 
@@ -293,6 +295,12 @@ function formatCloudArtifactLine(artifact: CloudArtifactsResult['cloudArtifacts'
 function formatDaemonArtifactLine(artifact: DaemonArtifactsResult['artifacts'][number]): string {
   const type = artifact.artifactType ? ` (${artifact.artifactType})` : '';
   return `${artifact.filename}${type}: ${artifact.mimeType} ${artifact.sizeBytes} bytes id=${artifact.id}`;
+}
+
+function formatExpiredArtifactLine(
+  artifact: NonNullable<DaemonArtifactsResult['expired']>[number],
+): string {
+  return `${artifact.filename ?? artifact.id}: expired (${artifact.reason}) id=${artifact.id}`;
 }
 
 function formatCloudArtifactsRetryCommand(result: CloudArtifactsResult): string | undefined {

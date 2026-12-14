@@ -19,7 +19,6 @@ import {
   leaseVerifier,
   listDownloadableArtifacts,
   openDownloadableArtifact,
-  requestTraceDiagnostics,
   reserveFileOutput,
   settleCommittedFileOutputs,
   trackUploadedArtifact,
@@ -27,6 +26,7 @@ import {
   cleanupUploadedArtifact,
   type OpenedDownloadableArtifact,
 } from './artifact-tracking.ts';
+import { requestTraceDiagnostics } from '../server/request-execution-scope.ts';
 import { trackTestArtifact } from '../__tests__/support/track-test-artifact.ts';
 
 test.each(['expiry', 'restart'] as const)(

@@ -4,14 +4,14 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import type {
   CloudArtifactsQuery,
-  DaemonArtifactInventoryEntry,
+  CloudArtifactsResult,
 } from '@agent-device/contracts/observability';
 import fs from 'node:fs';
-import path from 'node:path';
 import type {
   DeviceLease,
   LeaseLifecycleContext,
-  ProducerOutputs,
+  CommittedOutput,
+  OutputReservation,
   ProviderLeaseRelease,
 } from '@agent-device/contracts/device';
 import { createRuntimeStateHandle } from '@agent-device/host-kit/runtime-slots';
@@ -21,7 +21,10 @@ import { makeSessionStore } from '../../../__tests__/support/store-factory.ts';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import { handleLeaseCommands } from '../lease.ts';
 import { LeaseRegistry } from '../../../resources/lease-registry.ts';
-import { createLeaseProducerOutputs } from '../../../resources/producer-outputs.ts';
+import {
+  endLeaseOutputs,
+  retireDownloadableArtifact,
+} from '../../../resources/artifact-tracking.ts';
 
 const CLOUD_PROVIDER = 'fake-cloud';
 
@@ -358,53 +361,129 @@ type World = {
   };
 };
 
-test('an allocated lease commits provider outputs that only its tenant lists', async () => {
-  const runtime = createRuntimeStateHandle();
-  const outputsDir = path.join(mkdtempForTestSync('lease-producer-outputs-'), 'outputs');
+test('artifacts refuses a lease id this daemon holds no proof of before provider dispatch', async () => {
   const world = createWorld();
-  let reservedFor: DeviceLease | undefined;
-  world.lifecycle.allocate = async (lease, context) => {
-    reservedFor = lease;
-    const output = context?.outputs?.reserve('network-har', `network-${lease.leaseId}.har`);
+
+  await assert.rejects(
+    () => listArtifacts(world, { tenantId: 'tenant-a', runId: 'run-a', leaseId: 'a'.repeat(32) }),
+    isUnknownLeaseRefusal,
+  );
+  assert.deepEqual(world.providerCalls, []);
+});
+
+test('artifacts by a released lease id answers its owner only, until the retention ends', async () => {
+  let now = 1_000;
+  const world = createWorld({ now: () => now, providerSessionRetentionMs: 100 });
+  const lease = await allocateLease(world, 'tenant-a', 'run-a');
+  const owner = { tenantId: 'tenant-a', runId: 'run-a', leaseId: lease.leaseId };
+  await releaseLease(world, lease);
+
+  await assert.rejects(
+    () => listArtifacts(world, { ...owner, tenantId: 'tenant-b' }),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.code === 'UNAUTHORIZED' &&
+      error.details?.field === 'tenantId',
+  );
+  assert.equal(world.providerCalls.length, 0);
+  assert.equal((await listArtifacts(world, owner)).ok, true);
+
+  now += 101;
+  await assert.rejects(() => listArtifacts(world, owner), isUnknownLeaseRefusal);
+  assert.deepEqual(
+    world.providerCalls.map(({ leaseId }) => leaseId),
+    [lease.leaseId],
+  );
+});
+
+test('a lease keeps its provider outputs to its holder, and its release delivers the last one', async () => {
+  const runtime = createRuntimeStateHandle();
+  let now = 1_000;
+  const world = createWorld({
+    now: () => now,
+    providerSessionRetentionMs: 100,
+    onLeaseEnding: endLeaseOutputs,
+  });
+  const held: { output?: OutputReservation; delivered?: CommittedOutput } = {};
+  world.lifecycle.allocate = async (_lease, context) => {
+    const output = context?.outputs?.reserve('network-har', 'network.har');
     assert.ok(output, 'expected the allocation to be handed the daemon output port');
-    fs.writeFileSync(output.sink.destination, '{"log":{"version":"1.2","entries":[]}}');
+    fs.writeFileSync(output.sink.destination, 'snapshot');
     await output.commit();
-    return { providerSessionId: `session-${lease.tenantId}` };
+    held.output = output;
+    return {};
+  };
+  world.lifecycle.release = async () => {
+    const { output } = held;
+    assert.ok(output && !output.live(), 'the lease fences its output before the provider releases');
+    fs.writeFileSync(output.sink.destination, 'final');
+    held.delivered = await output.deliver();
+    return { release: 'confirmed', provider: {} };
+  };
+  const daemonArtifacts = async (tenantId: string, leaseId: string | undefined) => {
+    const response = await handleLeaseCommands({
+      host: createTestHostEnvironment(),
+      req: leaseRequest('artifacts', { tenantId, runId: 'run-a', leaseId }),
+      sessionName: 'artifact-test',
+      sessionStore: world.sessionStore,
+      leaseRegistry: world.leaseRegistry,
+    });
+    assert.ok(response?.ok);
+    const { artifacts, expired } = response.data as Record<string, { filename?: string }[]>;
+    const names = (list: { filename?: string }[] = []) => list.map(({ filename }) => filename);
+    return { ready: names(artifacts), expired: names(expired) };
   };
   try {
-    const lease = await runtime.run(
-      async () =>
-        await allocateLease(world, 'tenant-a', 'run-a', (allocated) =>
-          createLeaseProducerOutputs(outputsDir, allocated),
-        ),
-    );
-    assert.equal(reservedFor?.leaseId, lease.leaseId);
+    await runtime.run(async () => {
+      const stateDir = mkdtempForTestSync('lease-producer-outputs-');
+      const lease = await allocateLease(world, 'tenant-a', 'run-a', stateDir);
+      const nothing = { ready: [], expired: [] };
+      assert.deepEqual(await daemonArtifacts('tenant-a', lease.leaseId), {
+        ready: ['network.har'],
+        expired: [],
+      });
 
-    const daemonArtifacts = async (tenantId: string) => {
-      const response = await runtime.run(
-        async () =>
-          await handleLeaseCommands({
-            host: createTestHostEnvironment(),
-            req: leaseRequest('artifacts', { tenantId, runId: 'run-a', leaseId: lease.leaseId }),
-            sessionName: 'artifact-test',
-            sessionStore: world.sessionStore,
-            leaseRegistry: world.leaseRegistry,
-          }),
+      await releaseLease(world, lease);
+
+      assert.deepEqual(await daemonArtifacts('tenant-a', lease.leaseId), {
+        ready: ['network.har'],
+        expired: ['network.har'],
+      });
+      assert.deepEqual(await daemonArtifacts('tenant-a', undefined), nothing);
+      assert.deepEqual(await daemonArtifacts('tenant-b', lease.leaseId), nothing);
+
+      // Past the retention the registry forgot the lease, and the lease id still proves its own outputs.
+      now += 101;
+      world.providerCalls.length = 0;
+      const owner = { tenantId: 'tenant-a', runId: 'run-a', leaseId: lease.leaseId };
+      const availability = async () => {
+        const response = await listArtifacts(world, owner);
+        assert.ok(response.ok);
+        return (response.data as CloudArtifactsResult).cloudArtifacts.map(
+          ({ availability: state, metadata }) => [state, metadata?.reason],
+        );
+      };
+      assert.deepEqual(await availability(), [['ready', undefined]]);
+      await retireDownloadableArtifact(held.delivered!.artifactId);
+      assert.deepEqual(await availability(), [['unavailable', 'har-expired']]);
+      await assert.rejects(
+        () => listArtifacts(world, { ...owner, tenantId: 'tenant-b' }),
+        isUnknownLeaseRefusal,
       );
-      assert.equal(response?.ok, true);
-      return response?.ok
-        ? (response.data?.artifacts as unknown as DaemonArtifactInventoryEntry[])
-        : [];
-    };
-    assert.deepEqual(
-      (await daemonArtifacts('tenant-a')).map(({ filename }) => filename),
-      [`network-${lease.leaseId}.har`],
-    );
-    assert.deepEqual(await daemonArtifacts('tenant-b'), []);
+      assert.deepEqual(world.providerCalls, []);
+    });
   } finally {
     runtime.dispose();
   }
 });
+
+function isUnknownLeaseRefusal(error: unknown): boolean {
+  return (
+    error instanceof AppError &&
+    error.code === 'UNAUTHORIZED' &&
+    error.details?.reason === 'LEASE_NOT_FOUND'
+  );
+}
 
 function createWorld(
   options: {
@@ -413,6 +492,7 @@ function createWorld(
     minLeaseTtlMs?: number;
     maxLeaseTtlMs?: number;
     providerSessionRetentionMs?: number;
+    onLeaseEnding?: (leaseId: string) => void;
   } = {},
 ): World {
   const sessionStore = makeSessionStore('agent-device-lease-artifact-ownership-');
@@ -435,7 +515,7 @@ async function allocateLease(
   world: World,
   tenantId: string,
   runId: string,
-  producerOutputs?: (lease: DeviceLease) => ProducerOutputs,
+  stateDir?: string,
 ): Promise<DeviceLease> {
   const response = await handleLeaseCommands({
     host: createTestHostEnvironment(),
@@ -450,7 +530,7 @@ async function allocateLease(
     leaseRegistry: world.leaseRegistry,
     providerRuntimeIds: [CLOUD_PROVIDER],
     leaseLifecycleProvider: world.lifecycle,
-    producerOutputs,
+    stateDir,
   });
   assert.equal(response?.ok, true);
   if (!response?.ok) throw new Error('lease allocation failed');

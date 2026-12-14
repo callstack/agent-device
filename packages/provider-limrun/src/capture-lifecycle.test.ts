@@ -58,39 +58,39 @@ test('an artifacts read answers at once for a capture whose tunnel is still open
 });
 
 /**
- * A destination tunnel that answers after the release stopped waiting is written and ended all the same. When
- * that late end refuses — a capture whose traffic will not be read, a tunnel that will not close — the refusal
- * is observed where it lands: the continuation outlives every budget and every caller, so nothing above it is
- * left to catch it.
+ * A destination tunnel that answers after the release stopped waiting is closed and publishes nothing. The
+ * continuation outlives every budget and every caller, so a tunnel that will not close is kept on the record.
  */
-test('a capture that answers late and then refuses is not loosed on the process', async () => {
-  // Loaded before the clock is replaced: the late end writes its HAR through this module, and a dynamic
-  // import that had to resolve under fake timers would never answer at all.
+test('a tunnel that opens after the teardown gave up is closed without a HAR', async () => {
   await import('./network-har.ts');
   const rejections = watchUnhandledRejections();
-  const close = vi.fn();
-  let reportOpened!: (capture: NetworkCapture) => void;
-  const opening = new Promise<NetworkCapture>((opened) => {
-    reportOpened = opened;
+  const outputs = recordedProducerOutputs();
+  const close = vi.fn(() => {
+    throw new Error('capture tunnel refused to close');
   });
+  const { promise: opening, resolve: reportOpened } = Promise.withResolvers<NetworkCapture>();
   const lifecycle = new LimrunCaptureLifecycle(captureHost());
   const owner = ownerWithCapture();
   owner.capture = { phase: 'starting', opening };
+  const abandoned = {
+    phase: 'unavailable',
+    reason: 'tunnel-start-failed',
+    message: 'the tunnel did not open before the lease ended',
+  };
   vi.useFakeTimers();
   try {
     const ended = lifecycle.end(owner);
-    // The release gives up on the handshake and answers for its lease; the tunnel is still its own to end.
     await vi.advanceTimersByTimeAsync(CAPTURE_OPEN_WAIT_MS);
-    expect(await ended).toBeUndefined();
-    // The tunnel arrives late and refuses to be read: the end of it fails with nobody left above it.
+    expect(await ended).toEqual(abandoned);
+
+    const output = outputs.reserve('network-har', 'late.har');
     reportOpened({
       phase: 'capturing',
-      output: recordedProducerOutputs().reserve('network-har', 'late.har'),
+      output,
       capture: {
         entries: () => [],
-        failures: async () => {
-          throw new Error('the destination tunnel refused to answer');
-        },
+        harEntries: () => [],
+        failures: async () => ({ count: 0, truncated: 0 }),
         close,
       },
     });
@@ -100,9 +100,51 @@ test('a capture that answers late and then refuses is not loosed on the process'
     vi.useRealTimers();
     await rejections.assertIsSilent();
     expect(close).toHaveBeenCalledOnce();
+    expect(outputs.committed).toEqual([]);
+    expect(output.live()).toBe(false);
+    expect(await lifecycle.list(owner.lease.leaseId, undefined)).toEqual({
+      ...abandoned,
+      closeFailure: 'capture tunnel refused to close',
+    });
   } finally {
     vi.useRealTimers();
     rejections.stop();
+  }
+});
+
+test('a read that races the teardown answers with the delivered HAR', async () => {
+  const outputs = recordedProducerOutputs();
+  const { promise: gate, resolve: openGate } = Promise.withResolvers<void>();
+  const lifecycle = new LimrunCaptureLifecycle(captureHost());
+  const owner = ownerWithCapture();
+  const held: NetworkCapture = {
+    phase: 'capturing',
+    output: outputs.reserve('network-har', 'network.har'),
+    capture: {
+      entries: () => [],
+      harEntries: () => [],
+      failures: async () => {
+        await gate;
+        return { count: 0, truncated: 0 };
+      },
+      close: () => {},
+    },
+  };
+  owner.capture = held;
+  const { leaseId } = owner.lease;
+
+  const readBefore = lifecycle.list(leaseId, held);
+  outputs.endLease();
+  const ended = lifecycle.end(owner);
+  const readDuring = lifecycle.list(leaseId, owner.capture);
+  openGate();
+
+  const records = await Promise.all([ended, readBefore, readDuring]);
+  expect(outputs.delivered).toHaveLength(1);
+  for (const record of records) {
+    assert.ok(record?.phase === 'written');
+    expect(record.output.artifactId).toBe(outputs.delivered[0]);
+    expect(record.output.available()).toBe(true);
   }
 });
 
@@ -119,6 +161,7 @@ test('a refused capture record carries the close failure beside the write error'
     output: recordedProducerOutputs().reserve('network-har', 'refused.har'),
     capture: {
       entries: () => [],
+      harEntries: () => [],
       failures: async () => {
         throw writeError;
       },

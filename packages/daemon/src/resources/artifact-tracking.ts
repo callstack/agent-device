@@ -11,12 +11,17 @@ import {
   type ReasonTable,
 } from '@agent-device/kernel/errors';
 import type { DaemonArtifact, DaemonArtifactType } from '@agent-device/kernel/contracts';
-import type { DeviceRotation } from '@agent-device/contracts/device';
+import type { DeviceRotation, ProducerOutputs } from '@agent-device/contracts/device';
 import { normalizeLeaseId } from '@agent-device/contracts/lease-scope';
-import type { DaemonArtifactInventoryEntry } from '@agent-device/contracts/observability';
-import type { PackedGzipTar } from '@agent-device/host-kit/gzip-tar';
+import type {
+  DaemonArtifactInventoryEntry,
+  ExpiredDaemonArtifact,
+} from '@agent-device/contracts/observability';
+import type { DirectoryArchive } from './artifact-directory-archive.ts';
 import {
   type ArtifactOwner,
+  expiredHarError,
+  ExpiredOutputReceipts,
   expiredTenantOwnedEntryError,
   matchesTenantOwnedEntry,
   requireTenantOwnedEntry,
@@ -30,8 +35,6 @@ import {
 } from '@agent-device/host-kit/diagnostics';
 import { timingSafeStringEqual } from '@agent-device/host-kit/transport';
 import type { DaemonRequest } from '../core/daemon-request.ts';
-import type { SessionRef } from '../core/session-state.ts';
-import type { SessionStore } from '../core/session-store.ts';
 import { LEASE_FIELD_NORMALIZERS, resolveLeaseScope } from '../core/lease-context.ts';
 
 // --- Leased output ownership ---
@@ -72,35 +75,6 @@ export function assertRequestOwnsCapture(
   const reader = requestArtifactOwner(req);
   if (owner.leaseVerifier !== reader.leaseVerifier) throw leasedOutputRefusal(label);
   if (owner.tenantId !== reader.tenantId) throw tenantOutputRefusal(`${label} belongs`);
-}
-
-export function requestTraceDiagnostics(
-  req: DaemonRequest,
-  ref: SessionRef | undefined,
-  store: Pick<SessionStore, 'resolveCurrent'>,
-) {
-  const trace = ref?.session.trace;
-  const reader = requestArtifactOwner(req);
-  if (
-    !ref ||
-    !trace ||
-    trace.owner.tenantId !== reader.tenantId ||
-    trace.owner.leaseVerifier !== reader.leaseVerifier
-  ) {
-    return {
-      traceLogPath: undefined,
-      traceLogWritable: undefined,
-      runnerTraceLogWritable: undefined,
-    };
-  }
-  const unleasedCallerTrace =
-    trace.outPath !== undefined && trace.owner.leaseVerifier === null && !ref.session.lease;
-  const traceLogWritable = () => store.resolveCurrent(ref)?.trace === trace;
-  return {
-    traceLogPath: trace.remoteCaptureOutputPath ?? trace.outPath,
-    traceLogWritable,
-    runnerTraceLogWritable: unleasedCallerTrace ? traceLogWritable : undefined,
-  };
 }
 
 /**
@@ -180,13 +154,6 @@ const DOWNLOADABLE_ARTIFACT_RESOURCE: TenantOwnedResourceKind = {
 const DEFAULT_DOWNLOAD_MIME_TYPE = 'application/octet-stream';
 const DIRECTORY_ARCHIVE_MIME_TYPE = 'application/gzip';
 
-type DirectoryArchive = {
-  archivePath: string;
-  cleanup(): void;
-  fileName: string;
-  sizeBytes: number;
-};
-
 type DirectoryArchiveBuild = {
   promise: Promise<DirectoryArchive>;
   controller: AbortController;
@@ -202,6 +169,7 @@ type ArtifactDownload = {
   controller: AbortController;
   stream?: fs.ReadStream;
   release: () => void;
+  released: Promise<void>;
 };
 
 type ArtifactEntry = {
@@ -217,6 +185,9 @@ type ArtifactEntry = {
   sessionName?: string;
   sourceCleanup: ArtifactSourceCleanup;
   createdAt: number;
+  expiresAt: number;
+  /** Where a single-use output leaves its receipt when it ends. */
+  receipts?: ExpiredOutputReceipts;
   directoryArchive?: DirectoryArchive;
   directoryArchiveBuild?: DirectoryArchiveBuild;
   activeDownloads: Set<ArtifactDownload>;
@@ -229,6 +200,9 @@ type ArtifactTrackingState = {
   artifacts: Map<string, ArtifactEntry>;
   reservations: Set<() => void>;
   uploads: Map<string, UploadEntry>;
+  /** Keyed by lease verifier. */
+  leaseOutputs: Map<string, ProducerOutputs & { endLease(): void; close(): void }>;
+  expired: ExpiredOutputReceipts;
   retainedPerformanceSources: Map<
     string,
     { output: string; owner: ArtifactOwner; birthtimeMs: number }
@@ -243,9 +217,12 @@ const artifactTracking = (): ArtifactTrackingState =>
       artifacts: new Map(),
       reservations: new Set(),
       uploads: new Map(),
+      leaseOutputs: new Map(),
+      expired: new ExpiredOutputReceipts(),
       retainedPerformanceSources: new Map(),
     }),
     (state) => {
+      for (const port of state.leaseOutputs.values()) port.close();
       for (const discard of state.reservations) discard();
       for (const [id, entry] of state.artifacts) {
         requestArtifactCleanup(state.artifacts, id, entry);
@@ -259,6 +236,12 @@ const artifactTracking = (): ArtifactTrackingState =>
   );
 const pendingArtifacts = () => artifactTracking().artifacts;
 const pendingUploads = () => artifactTracking().uploads;
+export const leaseOutputPorts = () => artifactTracking().leaseOutputs;
+
+/** Fences the lease's producer and ends the outputs it published while the lease was active. */
+export function endLeaseOutputs(leaseId: string): void {
+  leaseOutputPorts().get(leaseVerifier(leaseId))?.endLease();
+}
 const committedFileOutputDeliveries = new WeakMap<DaemonArtifact, (delivered: boolean) => void>();
 
 /** Publish or discard the producer's entries when request cleanup settles. */
@@ -284,6 +267,11 @@ export type DownloadableArtifactRegistration = {
   /** Public session name, for an artifact registered outside a request reply. */
   sessionName?: string;
   deleteAfterDownload?: boolean;
+  /**
+   * One complete download ends this output, whatever the host's retention setting. Its lifetime
+   * also ends a download in flight, and its owner is told that it expired.
+   */
+  singleUse?: { lifetimeMs: number };
 };
 
 export type TrackDownloadableArtifact = (registration: DownloadableArtifactRegistration) => string;
@@ -411,6 +399,7 @@ type PreparedDownloadableArtifact = {
 export type OpenedDownloadableArtifact = PreparedDownloadableArtifact & {
   stream: fs.ReadStream;
   signal: AbortSignal;
+  singleUse: boolean;
   /** Release ownership after the download pipeline settles, including failure. */
   release: () => void;
 };
@@ -445,12 +434,14 @@ function addArtifactEntry(
   reservation?: ArtifactEntry['reservation'],
   createdAt = Date.now(),
 ): void {
+  const expiresAt = createdAt + (params.singleUse?.lifetimeMs ?? ARTIFACT_CLEANUP_TIMEOUT_MS);
   const timer = setTimeout(
     () => {
       const entry = artifacts.get(artifactId);
-      if (entry) requestArtifactCleanup(artifacts, artifactId, entry);
+      if (entry?.receipts) void retireDownloadableArtifact(artifactId);
+      else if (entry) requestArtifactCleanup(artifacts, artifactId, entry);
     },
-    Math.max(0, createdAt + ARTIFACT_CLEANUP_TIMEOUT_MS - Date.now()),
+    Math.max(0, expiresAt - Date.now()),
   );
   timer.unref();
   artifacts.set(artifactId, {
@@ -468,6 +459,8 @@ function addArtifactEntry(
     cleanupRequested: false,
     awaitingDelivery: reservation?.directory !== undefined,
     createdAt,
+    expiresAt,
+    ...(params.singleUse ? { receipts: artifactTracking().expired } : {}),
     timer,
   });
 }
@@ -539,11 +532,7 @@ export function assertTrackedPerformanceSourceLease(
   }
   for (const entry of state.artifacts.values()) {
     if (entry.artifactType === 'performance' && entry.output === identity) {
-      assertRequestOwnsCapture(
-        { tenantId: entry.tenantId, leaseVerifier: entry.leaseVerifier ?? null },
-        req,
-        'Performance capture',
-      );
+      assertRequestOwnsCapture(entryOwner(entry), req, 'Performance capture');
     }
   }
 }
@@ -557,13 +546,16 @@ export async function openDownloadableArtifact(
   if (signal?.aborted) throw createRequestCanceledError();
   const artifacts = pendingArtifacts();
   const { entry, stat } = readDownloadableArtifactEntry(artifactId, reader);
+  const { promise: released, resolve: reportReleased } = Promise.withResolvers<void>();
   const download: ArtifactDownload = {
     controller: new AbortController(),
+    released,
     release: () => {
       if (!entry.activeDownloads.delete(download)) return;
       clearTimeout(deadline);
       signal?.removeEventListener('abort', cancel);
       if (entry.cleanupRequested) requestArtifactCleanup(artifacts, artifactId, entry);
+      reportReleased();
     },
   };
   entry.activeDownloads.add(download);
@@ -595,7 +587,13 @@ export async function openDownloadableArtifact(
       ? openRegisteredFile(artifactId, entry)
       : fs.createReadStream(payload.artifactPath);
     download.stream = stream;
-    return { ...payload, stream, signal: download.controller.signal, release: download.release };
+    return {
+      ...payload,
+      stream,
+      signal: download.controller.signal,
+      singleUse: entry.receipts !== undefined,
+      release: download.release,
+    };
   } catch (error) {
     download.release();
     throw error;
@@ -625,14 +623,20 @@ function openRegisteredFile(artifactId: string, entry: ArtifactEntry): fs.ReadSt
   }
   if (fd !== undefined) fs.closeSync(fd);
   cleanupDownloadableArtifact(artifactId);
-  throw expiredTenantOwnedEntryError(DOWNLOADABLE_ARTIFACT_RESOURCE, artifactId);
+  throw expiredArtifactError(artifactId, entry.receipts);
+}
+
+function expiredArtifactError(artifactId: string, singleUse: unknown): AppError {
+  return singleUse
+    ? expiredHarError(artifactId)
+    : expiredTenantOwnedEntryError(DOWNLOADABLE_ARTIFACT_RESOURCE, artifactId);
 }
 
 function cancelArtifactDownload(
   artifactId: string,
   entry: ArtifactEntry,
   download: ArtifactDownload,
-  reason: unknown = expiredTenantOwnedEntryError(DOWNLOADABLE_ARTIFACT_RESOURCE, artifactId),
+  reason: unknown = expiredArtifactError(artifactId, entry.receipts),
 ): void {
   if (!entry.activeDownloads.has(download)) return;
   download.controller.abort(reason);
@@ -660,12 +664,18 @@ export async function listDownloadableArtifacts(
       mimeType: payload.mimeType,
       sizeBytes: payload.sizeBytes,
       createdAt: new Date(entry.createdAt).toISOString(),
-      expiresAt: new Date(entry.createdAt + ARTIFACT_CLEANUP_TIMEOUT_MS).toISOString(),
+      expiresAt: new Date(entry.expiresAt).toISOString(),
       ...(entry.displayRotation !== undefined ? { displayRotation: entry.displayRotation } : {}),
       ...(entry.sessionName !== undefined ? { sessionName: entry.sessionName } : {}),
     });
   }
   return artifacts;
+}
+
+/** The single-use outputs of this reader that ended. No other reader learns of them. */
+export function listExpiredArtifacts(reader: DownloadableArtifactReader): ExpiredDaemonArtifact[] {
+  const receipts: ExpiredOutputReceipts = artifactTracking().expired;
+  return receipts.list((owner) => readerOwnsOutput(owner, reader));
 }
 
 /** The output that `entry` registered. Cleans the entry up when the output is gone or replaced. */
@@ -699,8 +709,10 @@ function readDownloadableArtifactEntry(
   reader: DownloadableArtifactReader,
 ): { entry: ArtifactEntry; stat: fs.Stats } {
   const artifacts = pendingArtifacts();
-  if (artifacts.get(artifactId)?.awaitingDelivery) {
-    throw expiredTenantOwnedEntryError(DOWNLOADABLE_ARTIFACT_RESOURCE, artifactId);
+  const known = artifacts.get(artifactId);
+  if (!known || known.awaitingDelivery) {
+    const ended = listExpiredArtifacts(reader).some(({ id }) => id === artifactId);
+    throw expiredArtifactError(artifactId, ended);
   }
   const entry = requireTenantOwnedEntry(
     artifacts,
@@ -711,11 +723,8 @@ function readDownloadableArtifactEntry(
   if (!requestHoldsOutputLease(entry.leaseVerifier, reader.leaseId)) {
     throw leasedOutputRefusal(DOWNLOADABLE_ARTIFACT_RESOURCE.label);
   }
-  if (entry.cleanupRequested) {
-    throw expiredTenantOwnedEntryError(DOWNLOADABLE_ARTIFACT_RESOURCE, artifactId);
-  }
-  const stat = statRegisteredOutput(artifactId, entry);
-  if (!stat) throw expiredTenantOwnedEntryError(DOWNLOADABLE_ARTIFACT_RESOURCE, artifactId);
+  const stat = entry.cleanupRequested ? undefined : statRegisteredOutput(artifactId, entry);
+  if (!stat) throw expiredArtifactError(artifactId, entry.receipts);
   return { entry, stat };
 }
 
@@ -801,75 +810,47 @@ async function createDirectoryArchive(
   hostEnv: NodeJS.ProcessEnv,
   controller: AbortController,
 ): Promise<DirectoryArchive> {
-  let packed: PackedGzipTar | undefined;
-  try {
-    cleanupDirectoryArchive(entry);
-
-    const sourceName = safeArtifactFilename(
+  cleanupDirectoryArchive(entry);
+  // Loaded on demand: only a directory artifact packs, and the daemon's eager closure stays small.
+  const { packDirectoryArchive } = await import('./artifact-directory-archive.ts');
+  entry.directoryArchive = await packDirectoryArchive({
+    artifactPath: entry.artifactPath,
+    sourceName: safeArtifactFilename(
       entry.fileName,
       path.basename(entry.artifactPath) || artifactId,
-    );
-    const fileName = archiveFilename(sourceName);
-    // Loaded on demand: only a directory artifact packs, and the daemon's eager closure stays small.
-    const { packGzipTar } = await import('@agent-device/host-kit/gzip-tar');
-    packed = await packGzipTar(entry.artifactPath, {
-      env: hostEnv,
-      signal: controller.signal,
-      timeoutMs: ARTIFACT_DOWNLOAD_MAX_LIFETIME_MS,
-      fileName,
-    });
-    const archive = {
-      archivePath: packed.archivePath,
-      cleanup: packed.cleanup,
-      fileName,
-      sizeBytes: fs.statSync(packed.archivePath).size,
-    };
-    entry.directoryArchive = archive;
-    return archive;
-  } catch (error) {
-    const failure = controller.signal.aborted
-      ? controller.signal.reason
-      : error instanceof AppError
-        ? error
-        : new AppError(
-            'COMMAND_FAILED',
-            `Failed to archive downloadable artifact: ${entry.artifactPath}`,
-            { artifactPath: entry.artifactPath },
-            error instanceof Error ? error : undefined,
-          );
-    packed?.cleanup();
-    throw failure;
-  }
-}
-
-function archiveFilename(fileName: string): string {
-  const lowered = fileName.toLowerCase();
-  if (lowered.endsWith('.tar.gz') || lowered.endsWith('.tgz')) return fileName;
-  return `${fileName}.tar.gz`;
+    ),
+    env: hostEnv,
+    signal: controller.signal,
+    timeoutMs: ARTIFACT_DOWNLOAD_MAX_LIFETIME_MS,
+  });
+  return entry.directoryArchive;
 }
 
 function canReadArtifact(entry: ArtifactEntry, reader: DownloadableArtifactReader): boolean {
   return (
     !entry.cleanupRequested &&
     !entry.awaitingDelivery &&
-    matchesTenantOwnedEntry(entry, reader.tenantId) &&
-    requestHoldsOutputLease(entry.leaseVerifier, reader.leaseId)
+    readerOwnsOutput(entryOwner(entry), reader)
   );
 }
+
+function readerOwnsOutput(owner: ArtifactOwner, reader: DownloadableArtifactReader): boolean {
+  return (
+    matchesTenantOwnedEntry({ tenantId: owner.tenantId }, reader.tenantId) &&
+    requestHoldsOutputLease(owner.leaseVerifier ?? undefined, reader.leaseId)
+  );
+}
+
+function entryOwner(entry: ArtifactEntry): ArtifactOwner {
+  return { tenantId: entry.tenantId, leaseVerifier: entry.leaseVerifier ?? null };
+}
+
+const UNSAFE_FILENAME_CHARACTERS = ['/', '\\', '\0', '\r', '\n'];
 
 function safeArtifactFilename(fileName: string | undefined, fallback: string): string {
   const cleaned = fileName?.trim();
-  return cleaned && !hasUnsafeFilenameCharacter(cleaned) ? cleaned : fallback;
-}
-
-function hasUnsafeFilenameCharacter(fileName: string): boolean {
-  return (
-    fileName.includes('/') ||
-    fileName.includes('\\') ||
-    fileName.includes('\0') ||
-    fileName.includes('\r') ||
-    fileName.includes('\n')
-  );
+  if (!cleaned) return fallback;
+  return UNSAFE_FILENAME_CHARACTERS.some((unsafe) => cleaned.includes(unsafe)) ? fallback : cleaned;
 }
 
 /** Whether the id still downloads: it was neither downloaded, expired, nor cleaned up. */
@@ -885,11 +866,23 @@ export function cleanupDownloadableArtifact(artifactId: string): void {
   requestArtifactCleanup(artifacts, artifactId, entry);
 }
 
+/** Ends the id now, and settles once the downloads that held its file are cancelled and it is gone. */
+export async function retireDownloadableArtifact(artifactId: string): Promise<void> {
+  const artifacts = pendingArtifacts();
+  const entry = artifacts.get(artifactId);
+  if (!entry) return;
+  requestArtifactCleanup(artifacts, artifactId, entry);
+  const downloads = [...entry.activeDownloads];
+  for (const download of downloads) cancelArtifactDownload(artifactId, entry, download);
+  await Promise.all(downloads.map(({ released }) => released));
+}
+
 function requestArtifactCleanup(
   artifacts: Map<string, ArtifactEntry>,
   artifactId: string,
   entry: ArtifactEntry,
 ): void {
+  if (!entry.cleanupRequested) entry.receipts?.add(entryOwner(entry), artifactId, entry.fileName);
   entry.cleanupRequested = true;
   clearTimeout(entry.timer);
   if (entry.activeDownloads.size > 0 || artifacts.get(artifactId) !== entry) return;

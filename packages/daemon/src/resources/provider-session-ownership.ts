@@ -24,6 +24,7 @@ export function providerSessionIdFromData(
 
 export class ProviderSessionOwnershipRegistry {
   private readonly records = new Map<string, ProviderSessionRecord>();
+  private readonly endedLeases = new Map<string, { lease: DeviceLease; retainedUntil: number }>();
   private readonly now: () => number;
   private readonly retentionMs: number;
 
@@ -62,6 +63,18 @@ export class ProviderSessionOwnershipRegistry {
     }
   }
 
+  /** Keeps the proof of an ended provider lease for the retention window. */
+  recordEndedLease(lease: DeviceLease, releasedAt: number): void {
+    if (!lease.leaseProvider) return;
+    this.prune();
+    this.endedLeases.set(lease.leaseId, { lease, retainedUntil: releasedAt + this.retentionMs });
+  }
+
+  endedLease(leaseId: string): DeviceLease | undefined {
+    this.prune();
+    return this.endedLeases.get(leaseId)?.lease;
+  }
+
   resolve(params: {
     provider?: string;
     providerSessionId?: string;
@@ -83,6 +96,9 @@ export class ProviderSessionOwnershipRegistry {
       if (record.retainedUntil !== undefined && record.retainedUntil <= now) {
         this.records.delete(key);
       }
+    }
+    for (const [leaseId, { retainedUntil }] of this.endedLeases) {
+      if (retainedUntil <= now) this.endedLeases.delete(leaseId);
     }
   }
 

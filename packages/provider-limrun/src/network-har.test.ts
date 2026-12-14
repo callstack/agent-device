@@ -1,67 +1,119 @@
-import { expect, test } from 'vitest';
-import { networkArtifacts, writeCaptureRecord, type NetworkCapture } from './network-har.ts';
-import { recordedProducerOutputs } from './producer-outputs.fixtures.ts';
+import fs from 'node:fs';
+import { expect, test, vi } from 'vitest';
+import {
+  FINAL_HAR_BUDGET_MS,
+  finalizeCapture,
+  networkArtifacts,
+  snapshotCapture,
+  type LimrunHarCapture,
+  type NetworkCapture,
+} from './network-har.ts';
+import {
+  recordedProducerOutputs,
+  type RecordedProducerOutputs,
+} from './producer-outputs.fixtures.ts';
 
-test('two writes of one capture at once each commit their own snapshot', async () => {
-  const outputs = recordedProducerOutputs();
-  const capture: NetworkCapture = {
+type LiveCapture = Extract<NetworkCapture, { phase: 'capturing' }>;
+
+function liveCapture(
+  outputs: RecordedProducerOutputs,
+  overrides: Partial<LimrunHarCapture> = {},
+): LiveCapture {
+  return {
     phase: 'capturing',
-    output: outputs.reserve('network-har', 'network-lease.har'),
+    output: outputs.reserve('network-har', 'network.har'),
     capture: {
       entries: () => [],
+      harEntries: () => [],
       failures: async () => ({ count: 0, truncated: 0 }),
       close: () => {},
+      ...overrides,
     },
   };
+}
 
-  // An artifacts read and a release can write the same reserved destination at once.
-  const records = await Promise.all([writeCaptureRecord(capture), writeCaptureRecord(capture)]);
+test('two reads at once each publish a whole HAR of their own', async () => {
+  const outputs = recordedProducerOutputs();
+  const capture = liveCapture(outputs);
 
-  expect(records.map((record) => record.phase)).toEqual(['written', 'written']);
-  expect(records.map((record) => record.phase === 'written' && record.output.artifactId)).toEqual(
-    outputs.committed.map(({ artifactId }) => artifactId),
-  );
+  const records = await Promise.all([snapshotCapture(capture), snapshotCapture(capture)]);
+
+  expect(records.map((record) => record?.phase === 'written' && record.output.artifactId)).toEqual([
+    'output-1',
+    'output-2',
+  ]);
+  for (const { path } of outputs.committed) {
+    expect(JSON.parse(fs.readFileSync(path, 'utf8')).log.version).toBe('1.2');
+  }
 });
 
-test('a write that cannot commit is an unavailable record and leaves no partial file', async () => {
+test('a snapshot that cannot commit is unavailable, and the capture still delivers', async () => {
   const outputs = recordedProducerOutputs();
-  const output = outputs.reserve('network-har', 'network-lease.har');
-  const capture: NetworkCapture = {
-    phase: 'capturing',
-    output: {
-      ...output,
-      commit: async () => {
-        throw new Error('the daemon refused the output');
-      },
-    },
-    capture: {
-      entries: () => [],
-      failures: async () => ({ count: 0, truncated: 0 }),
-      close: () => {},
-    },
-  };
+  const capture = liveCapture(outputs);
+  vi.spyOn(capture.output, 'commit').mockRejectedValue(new Error('the daemon refused the output'));
 
-  expect(await writeCaptureRecord(capture)).toEqual({
+  expect(await snapshotCapture(capture)).toEqual({
     phase: 'unavailable',
     reason: 'har-write-failed',
     message: 'the daemon refused the output',
   });
+  expect((await finalizeCapture(capture)).phase).toBe('written');
+  expect(outputs.delivered).toEqual(['output-1']);
+});
+
+test('a read whose lease started to end answers nothing until the teardown takes the capture', async () => {
+  const outputs = recordedProducerOutputs();
+  const capture = liveCapture(outputs);
+  outputs.endLease();
+
+  expect(await snapshotCapture(capture)).toBeUndefined();
   expect(outputs.committed).toEqual([]);
-  const { existsSync } = await import('node:fs');
-  expect(existsSync(output.sink.destination)).toBe(false);
+});
+
+test('the teardown drops reads that still wait, and they answer with the delivered HAR', async () => {
+  const outputs = recordedProducerOutputs();
+  const capture = liveCapture(outputs);
+
+  const reads = [snapshotCapture(capture), snapshotCapture(capture), snapshotCapture(capture)];
+  const final = await finalizeCapture(capture);
+
+  expect(await Promise.all(reads)).toEqual([final, final, final]);
+  // The first read had its turn already or none did; the ones behind it never write.
+  expect(outputs.committed.length).toBeLessThanOrEqual(2);
+  expect(outputs.delivered).toHaveLength(1);
+});
+
+test('a last HAR that misses its budget is unavailable and publishes nothing later', async () => {
+  const outputs = recordedProducerOutputs();
+  const { promise: gate, resolve: openGate } = Promise.withResolvers<void>();
+  const capture = liveCapture(outputs, {
+    failures: async () => {
+      await gate;
+      return { count: 0, truncated: 0 };
+    },
+  });
+  vi.useFakeTimers();
+  try {
+    const finalized = finalizeCapture(capture);
+    await vi.advanceTimersByTimeAsync(FINAL_HAR_BUDGET_MS);
+    expect(await finalized).toEqual({
+      phase: 'unavailable',
+      reason: 'har-write-failed',
+      message: 'the HAR was not written within 8 seconds',
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+
+  openGate();
+  await vi.waitFor(() => expect(fs.readdirSync(outputs.dir)).toEqual([]));
+  expect(capture.output.live()).toBe(false);
+  expect(outputs.committed).toEqual([]);
 });
 
 test('a written record reports the HAR unavailable once its download id has ended', async () => {
   const outputs = recordedProducerOutputs();
-  const record = await writeCaptureRecord({
-    phase: 'capturing',
-    output: outputs.reserve('network-har', 'network-lease.har'),
-    capture: {
-      entries: () => [],
-      failures: async () => ({ count: 0, truncated: 0 }),
-      close: () => {},
-    },
-  });
+  const record = await finalizeCapture(liveCapture(outputs));
   expect(networkArtifacts(record).status).toBe('ready');
 
   outputs.expire(outputs.committed[0]!.artifactId);

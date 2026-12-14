@@ -326,6 +326,31 @@ describe('artifactsCliOutput', () => {
       artifacts: [{ id: 'artifact-1', artifactType: 'screenshot', filename: 'screenshot.png' }],
     });
   });
+
+  test('names the daemon artifacts whose download ended', () => {
+    const output = managementCliOutputFormatters.artifacts({
+      env: process.env,
+      stderrIsTTY: false,
+      input: {},
+      result: {
+        source: 'daemon',
+        status: 'ready',
+        artifacts: [],
+        expired: [
+          {
+            id: 'artifact-1',
+            filename: 'network.har',
+            reason: 'har-expired',
+            expiredAt: '2026-07-02T12:15:00.000Z',
+          },
+        ],
+      },
+    });
+
+    expect(output.text).toBe(
+      'No daemon artifacts available.\nnetwork.har: expired (har-expired) id=artifact-1',
+    );
+  });
 });
 
 describe('doctorCliOutput', () => {
