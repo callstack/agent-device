@@ -121,6 +121,17 @@ inDaemon('a directory that others can read is closed before a producer writes to
   expect(fs.statSync(leaseOutputsDir(stateDir)).mode & 0o777).toBe(0o700);
 });
 
+test('a daemon that stops removes the file its producer still writes and publishes nothing after', async () => {
+  const reservation = await runtime.run(async () => reserve());
+  fs.writeFileSync(reservation.sink.destination, 'half a capture');
+
+  runtime.dispose();
+
+  expect(filesOnDisk()).toEqual([]);
+  expect(reservation.live()).toBe(false);
+  await expect(reservation.commit()).rejects.toMatchObject(LEASE_ENDED);
+});
+
 inDaemon(
   'the disk never holds more than the retained snapshots, also under open downloads',
   async () => {
