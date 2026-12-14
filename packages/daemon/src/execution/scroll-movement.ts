@@ -10,13 +10,19 @@ import {
 } from '@agent-device/capture-kit/snapshot-state';
 import {
   readScrollEdgeState,
+  readSwipeStartOccluder,
   scrollNoProgressHint,
   verticalEdgeFor,
   type ScrollEdge,
 } from '@agent-device/capture-kit/scroll-edge-state';
 import { containsPoint } from '@agent-device/kernel/rect';
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
-import { buildSnapshotPresentationKey, type Point, type Rect } from '@agent-device/kernel/snapshot';
+import {
+  buildSnapshotPresentationKey,
+  type Point,
+  type Rect,
+  type SnapshotNode,
+} from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import {
@@ -148,6 +154,8 @@ export type ScrollSwipeEvidence = Readonly<{
   midpoint?: Point;
   /** The travel the gesture plan produced, reported on the refusal. */
   pixels?: number;
+  /** Where the dispatched gesture touched down, in the same space as a snapshot rect. */
+  start?: Point;
 }>;
 
 export function readScrollSurfaceBaseline(
@@ -598,9 +606,59 @@ async function decideEdgeVerdict(params: {
     });
   }
   if (edgeState.canScroll) {
+    const occluder = swipe.start
+      ? await readSwipeStartOccluder(observed.nodes, edge, swipe.start)
+      : undefined;
+    if (swipe.start && occluder) {
+      throw swipeStartOccludedError(direction, swipe, swipe.start, occluder, containerRect);
+    }
     throw scrollNoProgressError(direction, edge, swipe, containerRect);
   }
   return reportObserved(direction, 'at-edge', swipe, params.attempts, params.startedAt);
+}
+
+/**
+ * The swipe touched down on an element laid over the container, such as a bottom bar or a floating
+ * composer, which took the touch: the content still hides more and never moved. Named apart from
+ * `scroll_no_progress` because the next move differs: start the drag somewhere else, not retry.
+ */
+function swipeStartOccludedError(
+  direction: ScrollDirection,
+  swipe: ScrollSwipeEvidence,
+  start: Point,
+  occluder: SnapshotNode,
+  containerRect: Rect,
+): AppError {
+  const x = Math.round(start.x);
+  const y = Math.round(start.y);
+  const element = describeSwipeStartElement(occluder);
+  const error = new AppError(
+    'COMMAND_FAILED',
+    `scroll ${direction} moved nothing: the swipe started on ${element} at (${x}, ${y}), which lies over the scroll container`,
+    {
+      reason: SCROLL_REASONS.swipeStartOccluded.reason,
+      direction,
+      swipeStart: { x, y },
+      swipeStartedOn: {
+        ...(occluder.ref === undefined ? {} : { ref: occluder.ref }),
+        ...(occluder.type === undefined ? {} : { type: occluder.type }),
+        ...(occluder.label === undefined ? {} : { label: occluder.label }),
+        ...(occluder.identifier === undefined ? {} : { identifier: occluder.identifier }),
+        ...(occluder.rect === undefined ? {} : { rect: occluder.rect }),
+      },
+      containerRect,
+      ...(swipe.pixels === undefined ? {} : { requestedPixels: swipe.pixels }),
+      hint: `Start the drag inside the list, clear of ${element}: swipe x1 y1 x2 y2, or scroll ${direction} --until <selector> on a target in the list.`,
+    },
+  );
+  return discloseDispatch(error, 'unknown');
+}
+
+function describeSwipeStartElement(node: SnapshotNode): string {
+  const role = node.kind ?? node.type ?? 'element';
+  const name = node.label?.trim() || node.identifier?.trim();
+  const ref = node.ref === undefined ? '' : ` @${node.ref}`;
+  return `${role}${name ? ` "${name}"` : ''}${ref}`;
 }
 
 function containerHoldsSwipe(containerRect: Rect, midpoint: Point): boolean {

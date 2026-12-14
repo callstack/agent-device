@@ -41,6 +41,8 @@ export const DISPATCH_DISCLOSURE_DRIVER_OWNERS: Readonly<Record<string, string>>
   'daemon.':
     'packages/daemon/src/execution/interaction/internal/interaction-dispatch-disclosure.test.ts',
   'daemon.scroll-no-progress': 'packages/daemon/src/execution/__tests__/scroll-movement.test.ts',
+  'daemon.scroll-swipe-start-occluded':
+    'packages/daemon/src/execution/__tests__/scroll-movement.test.ts',
   'daemon.route.maestro-deferred-settle-capture-refused':
     'packages/daemon/src/sessions/__tests__/replay-maestro/session-replay-runtime-maestro-dispatch.test.ts',
   'daemon.route.': 'packages/daemon/src/execution/request-dispatch-disclosure.test.ts',

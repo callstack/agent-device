@@ -48,6 +48,71 @@ export function analyzeScrollEdgeState(
   };
 }
 
+/**
+ * The element a swipe that starts at `point` lands on instead of the scroll container the edge
+ * analyzer resolves, if any: the last node in tree order (drawn on top) whose frame holds the point
+ * and that is neither the container, inside it, nor one of its ancestors. A bottom bar or floating
+ * composer laid over a list is the usual case; it takes the touch, and the list never moves.
+ *
+ * A node whose frame covers the whole container is a layout wrapper, not an overlay: had it taken
+ * touches, no swipe anywhere on the list could have worked. Nodes reporting `hittable: false` and
+ * the viewport root are skipped for the same reason.
+ */
+export function analyzeSwipeStartOccluder(
+  inputNodes: readonly (RawSnapshotNode | SnapshotNode)[],
+  edge: ScrollEdge,
+  point: Point,
+): SnapshotNode | undefined {
+  const nodes = normalizeSnapshotNodes(inputNodes);
+  if (nodes.length === 0) return undefined;
+  const container = selectScrollContainer(
+    nodes,
+    deriveMobileSnapshotHiddenContentHints(nodes),
+    edge,
+    {},
+  );
+  const containerRect = container?.rect;
+  if (!container || !isUsableRect(containerRect)) return undefined;
+  const byIndex = new Map<number, SnapshotNode>();
+  for (const node of nodes) byIndex.set(node.index, node);
+  // Tree order is draw order, so the last match is the one on top.
+  return nodes
+    .filter(
+      (node) =>
+        isUsableRect(node.rect) &&
+        containsPoint(node.rect, point) &&
+        isOutsideContainer(node, container, containerRect, byIndex),
+    )
+    .at(-1);
+}
+
+/** A node the container neither is, holds, nor sits inside, and that could take a touch. */
+function isOutsideContainer(
+  node: SnapshotNode,
+  container: SnapshotNode,
+  containerRect: NonNullable<SnapshotNode['rect']>,
+  byIndex: ReadonlyMap<number, SnapshotNode>,
+): boolean {
+  if (node.index === container.index || node.hittable === false || isViewportRootNode(node)) {
+    return false;
+  }
+  if (isDescendantOf(node, container.index, byIndex)) return false;
+  if (isDescendantOf(container, node.index, byIndex)) return false;
+  return !node.rect || !coversRect(node.rect, containerRect);
+}
+
+function coversRect(
+  outer: NonNullable<SnapshotNode['rect']>,
+  inner: NonNullable<SnapshotNode['rect']>,
+): boolean {
+  return (
+    outer.x <= inner.x &&
+    outer.y <= inner.y &&
+    outer.x + outer.width >= inner.x + inner.width &&
+    outer.y + outer.height >= inner.y + inner.height
+  );
+}
+
 function normalizeSnapshotNodes(
   nodes: readonly (RawSnapshotNode | SnapshotNode)[],
 ): SnapshotNode[] {

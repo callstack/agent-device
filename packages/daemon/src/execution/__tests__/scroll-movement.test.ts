@@ -161,6 +161,7 @@ function observe(params: {
   baseline: ScrollSurfaceBaseline;
   screens: SnapshotFrames;
   midpoint?: { x: number; y: number };
+  start?: { x: number; y: number };
   pixels?: number;
   budgetMs?: number;
 }) {
@@ -172,6 +173,7 @@ function observe(params: {
     swipe: {
       midpoint: params.midpoint ?? SWIPE_MIDPOINT,
       pixels: params.pixels ?? REQUESTED_PIXELS,
+      ...(params.start === undefined ? {} : { start: params.start }),
     },
     capture: spy.capture,
     pollMs: 1,
@@ -353,6 +355,102 @@ test('a surface that never shifted while the container still hides content refus
   assert.equal(spy.calls(), 2);
 });
 
+/**
+ * A list under a bottom dock, as an iPhone 17 Pro (874pt) app lays it out: the list fills the screen
+ * and scrolls under the dock, and the dock's composer pill (y 714-770) is a sibling drawn on top. The
+ * tree carries real indexes and parents, so "inside the list" is a parent chain, not geometry.
+ */
+function dockedScreen(): SnapshotNode[] {
+  return [
+    { index: 0, type: 'Window', rect: { x: 0, y: 0, width: 402, height: 874 } },
+    {
+      index: 1,
+      parentIndex: 0,
+      type: 'ScrollView',
+      identifier: 'items-list',
+      rect: { x: 0, y: 0, width: 402, height: 874 },
+      hiddenContentBelow: true,
+    },
+    {
+      index: 2,
+      parentIndex: 1,
+      type: 'StaticText',
+      label: 'Row one',
+      rect: { x: 16, y: 600, width: 370, height: 120 },
+    },
+    {
+      index: 3,
+      parentIndex: 0,
+      type: 'Other',
+      identifier: 'tab-dock',
+      rect: { x: 0, y: 714, width: 402, height: 160 },
+    },
+    {
+      index: 4,
+      parentIndex: 3,
+      type: 'Button',
+      label: 'New item',
+      rect: { x: 16, y: 714, width: 370, height: 56 },
+    },
+  ] as SnapshotNode[];
+}
+
+test('a swipe that started on a composer laid over the list names that element', async () => {
+  const { observation } = observe({
+    baseline: baselineOf(dockedScreen()),
+    screens: [dockedScreen(), dockedScreen()],
+    start: { x: 201, y: 721 },
+  });
+
+  await assert.rejects(
+    () => observation,
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'COMMAND_FAILED');
+      assert.equal(error.details?.reason, 'scroll_swipe_start_occluded');
+      assert.match(error.message, /the swipe started on button "New item" @e5 at \(201, 721\)/);
+      assert.deepEqual(error.details?.swipeStart, { x: 201, y: 721 });
+      assert.equal(
+        (error.details?.swipeStartedOn as { label?: string } | undefined)?.label,
+        'New item',
+      );
+      assert.equal(error.details?.requestedPixels, REQUESTED_PIXELS);
+      assert.match(String(error.details?.hint), /swipe x1 y1 x2 y2/);
+      return true;
+    },
+  );
+});
+
+test('a swipe that started on the list itself keeps the plain no-progress refusal', async () => {
+  const { observation } = observe({
+    baseline: baselineOf(dockedScreen()),
+    screens: [dockedScreen(), dockedScreen()],
+    start: { x: 201, y: 699 },
+  });
+
+  await assert.rejects(
+    () => observation,
+    (error: unknown) => error instanceof AppError && error.details?.reason === 'scroll_no_progress',
+  );
+});
+
+test('a full-screen wrapper around the list is not an element the swipe started on', async () => {
+  const wrapped = dockedScreen().map((node) =>
+    node.index === 3 ? { ...node, rect: { x: 0, y: 0, width: 402, height: 874 } } : node,
+  );
+  const withoutPill = wrapped.filter((node) => node.index !== 4);
+  const { observation } = observe({
+    baseline: baselineOf(withoutPill),
+    screens: [withoutPill, withoutPill],
+    start: { x: 201, y: 721 },
+  });
+
+  await assert.rejects(
+    () => observation,
+    (error: unknown) => error instanceof AppError && error.details?.reason === 'scroll_no_progress',
+  );
+});
+
 // contracts/fixtures/dispatch-disclosure.json, the scroll-no-progress row: the gesture ran, so the
 // refusal is not a pre-dispatch one.
 const DISPATCH_DISCLOSURE_ROWS = dispatchDisclosureRowsOwnedBy(
@@ -362,6 +460,12 @@ const DISPATCH_DISCLOSURE_ROWS = dispatchDisclosureRowsOwnedBy(
 const DISPATCH_DISCLOSURE_DRIVERS: Record<string, () => Promise<unknown>> = {
   'daemon.scroll-no-progress': async () =>
     await observe({ baseline: baselineOf(screen(0)), screens: [screen(0), screen(0)] }).observation,
+  'daemon.scroll-swipe-start-occluded': async () =>
+    await observe({
+      baseline: baselineOf(dockedScreen()),
+      screens: [dockedScreen(), dockedScreen()],
+      start: { x: 201, y: 721 },
+    }).observation,
 };
 
 test('every scroll-movement dispatch-disclosure row has exactly one driver', () => {
@@ -377,7 +481,12 @@ for (const row of DISPATCH_DISCLOSURE_ROWS) {
     assert.ok(drive, `no driver for ${row.id}`);
     await assert.rejects(drive(), (error: unknown) => {
       assert.ok(error instanceof AppError);
-      assert.equal(error.details?.reason, 'scroll_no_progress');
+      assert.equal(
+        error.details?.reason,
+        row.id === 'daemon.scroll-swipe-start-occluded'
+          ? 'scroll_swipe_start_occluded'
+          : 'scroll_no_progress',
+      );
       assert.equal(error.details?.dispatched, row.dispatched);
       return true;
     });

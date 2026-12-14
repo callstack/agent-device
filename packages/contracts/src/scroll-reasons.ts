@@ -4,6 +4,8 @@ import type { ReasonTable } from '@agent-device/kernel/errors';
 export const SCROLL_REASONS = {
   // A directional scroll did not move a container that still hides content.
   noProgress: { reason: 'scroll_no_progress' },
+  // A directional scroll started on an element laid over its container and moved nothing.
+  swipeStartOccluded: { reason: 'scroll_swipe_start_occluded' },
   // The on-screen keyboard leaves too little of the scroll surface to scroll.
   keyboardOccludesSurface: { reason: 'scroll_keyboard_occludes_surface' },
   // `scroll refresh` started away from the top of the content.
