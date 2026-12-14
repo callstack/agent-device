@@ -60,7 +60,8 @@ export function createHarmonyAppLogRuntime(host: AppLogRuntimeHost, toolbox: Har
       }),
       start: harmonyHilogProcessStart(toolbox),
     }),
-    descriptor: ({ artifacts }) => ({ transport: 'harmony-hilog', ...artifacts }) as const,
+    descriptor: ({ artifacts, lifetimeId }) =>
+      ({ transport: 'harmony-hilog', ...artifacts, lifetimeId }) as const,
     envelope: ({ input, device, owner, descriptor }) =>
       createHarmonyAppLogEnvelope({
         sessionId: input.sessionId,

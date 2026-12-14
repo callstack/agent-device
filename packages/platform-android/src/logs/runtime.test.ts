@@ -61,6 +61,7 @@ describe('Android app-log runtime', () => {
     expect(binding.facts.operations.appLogStart).toEqual({ available: true });
     const started = await binding.operations.appLogStart?.({
       sessionId: 'session-1',
+      lifetimeId: 'lifetime-1',
       appBundleId: 'com.example.app',
       outputPath: '/tmp/app.log',
       pidPath: '/tmp/app-log.pid',
@@ -70,6 +71,7 @@ describe('Android app-log runtime', () => {
       transport: 'android-logcat-local',
       outputPath: '/tmp/app.log',
       pidPath: '/tmp/app-log.pid',
+      lifetimeId: 'lifetime-1',
     });
     expect(fixture.commands).toEqual([
       ['adb', '-s', 'emulator-5554', 'shell', 'pidof', 'com.example.app'],
@@ -98,6 +100,7 @@ describe('Android app-log runtime', () => {
     await expect(
       binding.operations.appLogStart?.({
         sessionId: 'session-1',
+        lifetimeId: 'lifetime-1',
         appBundleId: 'com.example; reboot',
         outputPath: '/tmp/app.log',
         fence: { token: 'fence', generation: 1 },
@@ -152,6 +155,7 @@ describe('Android app-log runtime', () => {
     await expect(
       binding.operations.appLogStart?.({
         sessionId: 'session-1',
+        lifetimeId: 'lifetime-1',
         appBundleId: 'com.example.app',
         outputPath: '/tmp/other/app.log',
         fence: { token: 'fence', generation: 1 },
@@ -173,6 +177,7 @@ describe('Android app-log runtime', () => {
     expect(binding.facts.operations.appLogStart).toEqual({ available: true });
     const started = await binding.operations.appLogStart?.({
       sessionId: 'session-1',
+      lifetimeId: 'lifetime-1',
       appBundleId: 'com.example.app',
       outputPath: '/tmp/app.log',
       pidPath: '/tmp/app-log.pid',
@@ -182,6 +187,7 @@ describe('Android app-log runtime', () => {
       transport: 'android-logcat-transport-composed',
       outputPath: '/tmp/app.log',
       pidPath: '/tmp/app-log.pid',
+      lifetimeId: 'lifetime-1',
     });
     expect(fixture.markerPaths).toEqual(['/tmp/app-log.pid']);
     await started?.pendingHandle.transfer().finish();
@@ -217,6 +223,7 @@ describe('Android app-log runtime', () => {
     await expect(
       binding.operations.appLogStart?.({
         sessionId: 'session-1',
+        lifetimeId: 'lifetime-1',
         appBundleId: 'com.example.app',
         outputPath: '/tmp/app.log',
         pidPath: '/tmp/app-log.pid',

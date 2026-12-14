@@ -4,6 +4,8 @@ import type { AppLogRuntimeHost, AppLogStartInput } from '@agent-device/contract
 export type AppLogArtifactPaths = Readonly<{
   outputPath: string;
   pidPath?: string;
+  /** Absent only on a descriptor written before app logs were scoped to a session lifetime. */
+  lifetimeId?: string;
 }>;
 
 export function appLogSessionArtifactsMatch(
@@ -11,7 +13,7 @@ export function appLogSessionArtifactsMatch(
   sessionId: string,
   paths: AppLogArtifactPaths,
 ): boolean {
-  const expected = host.artifacts.resolveSession(sessionId);
+  const expected = host.artifacts.resolveSession(sessionId, paths.lifetimeId);
   return (
     paths.outputPath === expected.outputPath &&
     (paths.pidPath === undefined || paths.pidPath === expected.pidPath)

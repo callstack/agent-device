@@ -6,11 +6,14 @@ import type {
 import type { RuntimeOwnerRef } from '@agent-device/contracts/platform-runtime';
 import { APP_LOG_RESOURCE_KIND } from '@agent-device/contracts/app-log-runtime';
 import { createDurableResourceEnvelope, encodeDurableDescriptor } from '@agent-device/capture-kit';
+import { decodeAppLogLifetimeId } from '@agent-device/capture-kit/app-log-lifetime-id';
 
 export type HarmonyAppLogDescriptor = Readonly<{
   transport: 'harmony-hilog';
   outputPath: string;
   pidPath: string;
+  /** Absent on a descriptor written before app logs were scoped to a session lifetime. */
+  lifetimeId?: string;
 }>;
 
 export const harmonyAppLogDescriptorCodec: DurableDescriptorCodec<
@@ -21,10 +24,12 @@ export const harmonyAppLogDescriptorCodec: DurableDescriptorCodec<
   version: 1,
   encode: (descriptor: HarmonyAppLogDescriptor) => ({ ...descriptor }),
   decode: (body) => {
+    const lifetime = decodeAppLogLifetimeId(body.lifetimeId);
     if (
       body.transport !== 'harmony-hilog' ||
       !isNonEmptyString(body.outputPath) ||
-      !isNonEmptyString(body.pidPath)
+      !isNonEmptyString(body.pidPath) ||
+      !lifetime
     ) {
       return { status: 'invalid', message: 'Invalid HarmonyOS app-log descriptor' } as const;
     }
@@ -34,6 +39,7 @@ export const harmonyAppLogDescriptorCodec: DurableDescriptorCodec<
         transport: 'harmony-hilog',
         outputPath: body.outputPath,
         pidPath: body.pidPath,
+        ...lifetime,
       }),
     } as const;
   },

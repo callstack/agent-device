@@ -60,7 +60,15 @@ import type {
   LeaseScopedOptions,
   HumanControlHold,
   HumanControlHoldOptions,
+  LogsClearOptions,
+  LogsClearResult,
+  LogsMarkOptions,
+  LogsMarkResult,
   LogsOptions,
+  LogsReadOptions,
+  LogsReadResult,
+  LogsStartOptions,
+  LogsStartResult,
   LongPressOptions,
   MaterializationReleaseOptions,
   MaterializationReleaseResult,
@@ -246,7 +254,11 @@ export type AgentDeviceClient = {
   };
   observability: {
     perf: (options: PerfOptions) => Promise<CommandRequestResult>;
-    logs: (options?: LogsOptions) => Promise<CommandRequestResult>;
+    logs(options: LogsReadOptions): Promise<LogsReadResult>;
+    logs(options: LogsStartOptions): Promise<LogsStartResult>;
+    logs(options: LogsClearOptions): Promise<LogsClearResult>;
+    logs(options: LogsMarkOptions): Promise<LogsMarkResult>;
+    logs(options?: LogsOptions): Promise<CommandRequestResult>;
     events: (options?: EventsOptions) => Promise<CommandRequestResult>;
     network: (options?: NetworkOptions) => Promise<CommandRequestResult>;
     audio: (options?: AudioOptions) => Promise<CommandRequestResult>;

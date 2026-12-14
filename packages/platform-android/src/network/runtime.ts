@@ -20,7 +20,7 @@ export async function dumpAndroidNetworkTraffic(
   input: NetworkDumpInput,
   signal: AbortSignal,
 ): Promise<NetworkDumpResult> {
-  const recent = await host.appLogs.readRecent(input.sessionId, input.maxScanLines);
+  const recent = await host.appLogs.readRecent(input, input.maxScanLines);
   let scan = readRecentNetworkTrafficFromText(recent.text, {
     ...input,
     path: recent.path,
@@ -95,7 +95,7 @@ async function recoveryContext(
   if (!input.appBundleId) return undefined;
   if (input.appLogSnapshot?.state === undefined) return undefined;
   if (input.appLogSnapshot.state !== 'active') return { reason: 'inactive' };
-  const marker = await host.appLogs.readProcessMarker(input.sessionId);
+  const marker = await host.appLogs.readProcessMarker(input);
   const trackedPid = trackedAndroidPid(marker);
   if (!trackedPid) return undefined;
   const currentPid = await resolveAndroidPid(host, device.id, input.appBundleId, signal);

@@ -60,7 +60,10 @@ export function createPlatformRuntimeHost(options: {
   web?: WebPlatformSelection;
   interactors?: PlatformPluginSet;
   sessionsDir: string;
-  resolveSessionArtifacts(sessionId: string): AppLogSessionArtifacts;
+  resolveSessionArtifacts(
+    sessionId: string,
+    lifetimeId: string | undefined,
+  ): AppLogSessionArtifacts;
   shutdownLoaders: DeviceShutdownRuntimeLoaders;
   assertShutdownAllowed?: () => void;
   snapshot: SnapshotRuntimeHost;

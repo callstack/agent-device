@@ -55,7 +55,8 @@ export async function openAppLogOutput(
     [Symbol.asyncDispose]: async () => {
       disposal ??= enqueue(async () => {
         if (pending) {
-          await writeOutput(output, redactAppLogText(pending, patterns));
+          // Ended with its newline, so the next writer starts a line and a reader sees this one.
+          await writeOutput(output, redactAppLogText(`${pending}\n`, patterns));
           pending = '';
         }
         await closeOutput(output);

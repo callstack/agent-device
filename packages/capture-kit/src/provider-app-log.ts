@@ -30,7 +30,12 @@ import { startProviderAppLogPoller, type ProviderAppLogReader } from './provider
 export type { ProviderAppLogReader } from './provider-app-log-poller.ts';
 
 /** The fields every provider app-log descriptor carries; providers add their instance identity. */
-export type ProviderAppLogTarget = Readonly<{ appBundleId: string; outputPath: string }>;
+export type ProviderAppLogTarget = Readonly<{
+  appBundleId: string;
+  outputPath: string;
+  /** Absent only on a descriptor written before app logs were scoped to a session lifetime. */
+  lifetimeId?: string;
+}>;
 
 export type ProviderAppLogReconnectOutcome<Reader extends ProviderAppLogReader> =
   | Readonly<{ status: 'opened'; reader: Reader }>
@@ -150,7 +155,7 @@ export function createProviderAppLogOperations<
     },
     ...recovery,
     networkDump: async (input) => {
-      const recent = await host.appLogs.readRecent(input.sessionId, input.maxScanLines);
+      const recent = await host.appLogs.readRecent(input, input.maxScanLines);
       const { dump } = readRecentNetworkTrafficFromText(recent.text, {
         ...input,
         path: recent.path,

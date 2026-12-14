@@ -95,7 +95,10 @@ export type DaemonRuntimeDepsInput = Readonly<{
   /** Refuses the shutdown capability the operator denied; undefined when no policy names it. */
   assertShutdownAllowed: (() => void) | undefined;
   resolveSessionDir(sessionId: string): string;
-  resolveSessionArtifacts(sessionId: string): AppLogSessionArtifacts;
+  resolveSessionArtifacts(
+    sessionId: string,
+    lifetimeId: string | undefined,
+  ): AppLogSessionArtifacts;
   openWebSessionNames(): readonly string[];
 }>;
 

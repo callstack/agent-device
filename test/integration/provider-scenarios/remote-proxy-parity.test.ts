@@ -188,6 +188,10 @@ function stripVolatileKeys(value: unknown, stateDir: string): unknown {
       .replace(
         /\/session-journals\/[a-f0-9-]{36}\/events\.ndjson$/,
         '/session-journals/<lifetime-id>/events.ndjson',
+      )
+      .replace(
+        /\/sessions\/lifetimes\/[a-f0-9-]{36}\/app\.log$/,
+        '/sessions/lifetimes/<lifetime-id>/app.log',
       );
   }
   if (!value || typeof value !== 'object') return value;

@@ -31,7 +31,7 @@ const AUDIO_ACTION_VALUES = ['probe'] as const;
 const AUDIO_PROBE_ACTION_VALUES = ['start', 'status', 'stop'] as const;
 
 const logsCommandDescription =
-  'Session app log info, start/stop streaming, diagnostics, and markers. On iOS physical devices, starting the stream relaunches the session app and reports relaunched: true, and stopping the stream ends the app.';
+  'Session app log info, start/stop streaming, diagnostics, markers, and paged reads of the log lines. On iOS physical devices, starting the stream relaunches the session app and reports relaunched: true, and stopping the stream ends the app.';
 const eventsCommandDescription =
   'Read paged events for an active session. Start with a fresh cursor after you close and reopen it.';
 const networkCommandDescription = 'Dump recent HTTP(s) traffic parsed from the session app log';
@@ -45,6 +45,8 @@ export const logsCommandMetadata = defineFieldCommandMetadata(
     action: enumField(LOG_ACTION_VALUES),
     message: stringField(),
     restart: booleanField(),
+    limit: integerField('logs read: the most entries to return.'),
+    cursor: stringField('logs read: a cursor an earlier logs command returned.'),
   },
 );
 
@@ -80,12 +82,20 @@ export const audioCommandMetadata = defineFieldCommandMetadata(
 
 const logsCliSchema = {
   usageOverride:
-    'logs path | logs start | logs stop | logs clear [--restart] | logs doctor | logs mark [message...]',
+    'logs path | logs start | logs stop | logs clear [--restart] | logs doctor | logs mark [message...] | logs read [limit] [cursor]',
   usageFlags: [],
-  positionalArgs: ['path|start|stop|clear|doctor|mark', 'message?'],
+  positionalArgs: ['path|start|stop|clear|doctor|mark|read', 'message?'],
   allowsExtraPositionals: true,
   allowedFlags: ['restart'],
-  flagsByAction: { path: [], start: [], stop: [], clear: ['restart'], doctor: [], mark: [] },
+  flagsByAction: {
+    path: [],
+    start: [],
+    stop: [],
+    clear: ['restart'],
+    doctor: [],
+    mark: [],
+    read: [],
+  },
 } as const satisfies CommandSchemaOverride;
 
 const eventsCliSchema = {
@@ -110,12 +120,23 @@ const audioCliSchema = {
   positionalArgs: ['probe', 'start|status|stop', 'durationSeconds?', 'bucketMs?'],
 } as const satisfies CommandSchemaOverride;
 
-export const logsCliReader: CliReader = (positionals, flags) => ({
-  ...commonInputFromFlags(flags),
-  action: readLogsAction(positionals[0]),
-  message: positionals.slice(1).join(' ') || undefined,
-  restart: flags.restart,
-});
+export const logsCliReader: CliReader = (positionals, flags) => {
+  const action = readLogsAction(positionals[0]);
+  if (action === 'read') {
+    return {
+      ...commonInputFromFlags(flags),
+      action,
+      limit: positionals[1]?.trim() ? optionalCliNumber(positionals[1]) : undefined,
+      cursor: positionals[2],
+    };
+  }
+  return {
+    ...commonInputFromFlags(flags),
+    action,
+    message: positionals.slice(1).join(' ') || undefined,
+    restart: flags.restart,
+  };
+};
 
 export const eventsCliReader: CliReader = (positionals, flags) => ({
   ...commonInputFromFlags(flags),
@@ -143,7 +164,7 @@ export const logsDaemonWriter: DaemonWriter = direct(LOGS_COMMAND_NAME, (input) 
 );
 
 export const eventsDaemonWriter: DaemonWriter = (input) =>
-  request(EVENTS_COMMAND_NAME, eventsPositionals(input as EventsOptions), input);
+  request(EVENTS_COMMAND_NAME, pagePositionals(input as EventsOptions), input);
 
 export const networkDaemonWriter: DaemonWriter = (input) =>
   request(NETWORK_COMMAND_NAME, networkPositionals(input as NetworkOptions), {
@@ -215,11 +236,12 @@ export const observabilityCommandFamily = defineCommandFamilyFromFacets({
   commands: [logsCommandFacet, eventsCommandFacet, networkCommandFacet, audioCommandFacet],
 });
 
-function logsPositionals(input: { action?: string; message?: string }): string[] {
+function logsPositionals(input: LogsOptions): string[] {
+  if (input.action === 'read') return [input.action, ...pagePositionals(input)];
   return [input.action ?? 'path', ...optionalString(input.message)];
 }
 
-function eventsPositionals(input: EventsOptions): string[] {
+function pagePositionals(input: { limit?: number; cursor?: string }): string[] {
   if (input.cursor === undefined) return optionalNumber(input.limit);
   return [input.limit === undefined ? '' : String(input.limit), input.cursor];
 }
@@ -240,7 +262,7 @@ function audioPositionals(input: AudioOptions): string[] {
 function readLogsAction(value: string | undefined): LogAction | undefined {
   if (value === undefined) return undefined;
   return parseStringMember(LOG_ACTION_VALUES, value, {
-    message: 'logs requires path, start, stop, doctor, mark, or clear',
+    message: 'logs requires path, start, stop, doctor, mark, clear, or read',
   });
 }
 

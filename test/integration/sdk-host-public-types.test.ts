@@ -98,3 +98,108 @@ void missingCwd;
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('public SDK and contracts entries export typed logs read contracts', () => {
+  ensureBuiltPackage();
+
+  const tempRoot = fs.mkdtempSync(path.join(repoRoot, '.tmp-sdk-logs-types-'));
+  try {
+    fs.writeFileSync(
+      path.join(tempRoot, 'tsconfig.json'),
+      JSON.stringify(
+        {
+          compilerOptions: {
+            module: 'NodeNext',
+            moduleResolution: 'NodeNext',
+            skipLibCheck: true,
+            noEmit: true,
+            strict: true,
+            types: ['node'],
+          },
+          include: ['fixture.ts'],
+        },
+        null,
+        2,
+      ),
+    );
+    fs.writeFileSync(
+      path.join(tempRoot, 'fixture.ts'),
+      `import {
+  createAgentDeviceClient,
+  type AppLogEntry,
+  type AppLogEntryLevel,
+  type AppLogState,
+  type LogsClearResult,
+  type LogsMarkResult,
+  type LogsOptions,
+  type LogsReadResult,
+  type LogsStartResult,
+} from 'agent-device';
+import type {
+  AppLogEntry as ContractAppLogEntry,
+  AppLogEntryLevel as ContractAppLogEntryLevel,
+  AppLogState as ContractAppLogState,
+  LogsClearResult as ContractLogsClearResult,
+  LogsMarkResult as ContractLogsMarkResult,
+  LogsOptions as ContractLogsOptions,
+  LogsReadResult as ContractLogsReadResult,
+  LogsStartResult as ContractLogsStartResult,
+} from 'agent-device/contracts';
+
+type Equal<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+
+async function check(): Promise<void> {
+  const client = createAgentDeviceClient();
+  const started = await client.observability.logs({ action: 'start' });
+  const cleared = await client.observability.logs({ action: 'clear', restart: true });
+  const marked = await client.observability.logs({ action: 'mark', message: 'step' });
+  const page = await client.observability.logs({
+    action: 'read',
+    limit: 50,
+    cursor: started.cursor ?? cleared.cursor ?? marked.cursor,
+  });
+
+  const checks: [
+    Equal<typeof started, LogsStartResult>,
+    Equal<typeof cleared, LogsClearResult>,
+    Equal<typeof marked, LogsMarkResult>,
+    Equal<typeof page, LogsReadResult>,
+    Equal<(typeof page.entries)[number], AppLogEntry>,
+    Equal<NonNullable<(typeof page.entries)[number]['level']>, AppLogEntryLevel>,
+    Equal<typeof page.state, AppLogState>,
+    Equal<AppLogEntry, ContractAppLogEntry>,
+    Equal<AppLogEntryLevel, ContractAppLogEntryLevel>,
+    Equal<AppLogState, ContractAppLogState>,
+    Equal<LogsReadResult, ContractLogsReadResult>,
+    Equal<LogsStartResult, ContractLogsStartResult>,
+    Equal<LogsClearResult, ContractLogsClearResult>,
+    Equal<LogsMarkResult, ContractLogsMarkResult>,
+    Equal<LogsOptions, ContractLogsOptions>,
+  ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
+  void checks;
+}
+
+void check;
+`,
+    );
+
+    const result = runCmdSync(
+      TSC_BIN,
+      ['--noEmit', '-p', path.join(tempRoot, 'tsconfig.json'), '--pretty', 'false'],
+      {
+        cwd: tempRoot,
+        timeoutMs: COMMAND_TIMEOUT_MS,
+        allowFailure: true,
+      },
+    );
+
+    assert.equal(
+      result.exitCode,
+      0,
+      `The compiled agent-device and agent-device/contracts declarations failed typed logs checks:\n${result.stdout}${result.stderr}`,
+    );
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
