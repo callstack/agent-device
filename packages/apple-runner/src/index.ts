@@ -72,6 +72,7 @@ export {
   shouldDeleteRunnerDerivedRootEntry,
   writeRunnerCacheMetadataForArtifacts,
 } from './runner-cache.ts';
+export { buildAppleRunnerCacheWithoutDevice } from './runner-artifact.ts';
 export {
   findXctestrun as findRunnerXctestrun,
   resolveExistingXctestrunProductPaths as resolveExistingRunnerProductPaths,

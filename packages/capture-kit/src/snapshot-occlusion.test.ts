@@ -730,7 +730,7 @@ test.each([
   },
   {
     type: 'com.example.BottomNavigationView',
-    cover: { kind: 'bottomnavigationview' },
+    cover: { kind: 'tab-bar' },
   },
 ])('Android snapshot assembly preserves qualified cover identity for $type', ({ type, cover }) => {
   const rect = { x: 0, y: 0, width: 400, height: 800 };

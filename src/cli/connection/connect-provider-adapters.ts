@@ -13,6 +13,7 @@ import { resolveProxyConnectProfile } from './proxy-profile.ts';
 import { profileToCliFlags } from '../remote-config-flags.ts';
 import {
   admitProviderForRoute,
+  preparePluginProvider,
   isConnectProviderName,
   providerRouteForConnection,
   type ConnectProvider,
@@ -168,14 +169,14 @@ async function resolveHostedPluginProfile(
   attachment: PluginCloudAttachment,
 ) {
   const platform = context.flags.platform;
-  const input =
-    platform === 'ios' || platform === 'android'
-      ? attachmentInput(attachment, { ...session.binding, platform })
-      : undefined;
-  if (!input || (platform !== 'ios' && platform !== 'android')) {
+  if (platform !== 'ios' && platform !== 'android') {
     throw new AppError('COMMAND_FAILED', 'Cloud session API returned an invalid session.');
   }
-  const { provider, target } = await inspectHostedAttachment(attachment.plugin, input, context.env);
+  const { provider, target } = await inspectHostedAttachment(
+    attachment.plugin,
+    attachmentInput(attachment, { ...session.binding, platform }),
+    context.env,
+  );
   return {
     daemonTransport: 'auto' as const,
     sessionIsolation: 'tenant' as const,
@@ -215,6 +216,7 @@ export async function resolveConnectProviderProfile(options: {
         'Use connect cloud --platform ios or android to allocate a hosted session.',
       );
     }
+    await preparePluginProvider(leaseProvider, env);
     await admitProviderForRoute(leaseProvider, route, env);
     const provider =
       isConnectProviderName(leaseProvider, env) &&

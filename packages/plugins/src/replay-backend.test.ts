@@ -17,7 +17,7 @@ function engine(backend = 'maestro') {
   const runtime: ReplayBackend = {
     id: backend,
     collectSourceFiles: ({ entryPath, entrySource }) => ({ [entryPath]: entrySource }),
-    inspectSource: () => ({ title: 'flow', appTarget: 'com.example.app' }),
+    inspectSource: () => ({ title: 'flow', appTarget: 'com.example.app', needsDevice: true }),
     runReplay: vi.fn(async () => ({ ok: true as const, data: { replayed: 1 } })),
     exportReplayScript: () => ({ yaml: '- launchApp\n', warnings: [] }),
   };
@@ -159,6 +159,7 @@ test('backend identity is separate from provider identity and first failure clai
   expect((await registry.resolveReplayBackend('other', host)).inspectSource('', '')).toEqual({
     title: 'flow',
     appTarget: 'com.example.app',
+    needsDevice: true,
   });
   await registry.close();
 });
@@ -596,7 +597,7 @@ test('close starts activated claims in reverse order with per-step outcomes', as
                 order.push(`${name}-shutdown`);
                 if (failShutdown) throw new Error(`${name} shutdown failed`);
               },
-            } as never,
+            },
             platformModule: {
               owner: { kind: 'provider-runtime', provider: name, instance: 'test' },
               loadRuntime: async () => {

@@ -40,7 +40,8 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--daemon-base-url'],
     type: 'string',
     usageLabel: '--daemon-base-url <url>',
-    usageDescription: 'Explicit remote HTTP daemon base URL (skip local daemon discovery/startup)',
+    usageDescription:
+      'Explicit remote HTTP daemon base URL. Skips local daemon startup. Health checks count toward the command timeout.',
     projectConfig: false,
     recorded: false,
   },

@@ -147,6 +147,38 @@ test('provider-owned iOS simulators relaunch without local CoreSimulator refresh
   );
 });
 
+test('provider-owned iOS keyboard shortcuts deliver the key and modifiers', async () => {
+  await withProviderScenarioResource(
+    async () => await createFakeProviderWorld('ios'),
+    async ({ daemon, runtime }) => {
+      const lease = await allocateIosFakeProviderLease(daemon);
+      const flags = iosLeaseFlags(lease.leaseId);
+      const options = { meta: iosLeaseMeta(lease.leaseId) };
+      assertRpcOk(await daemon.callCommand('open', ['com.example.demo'], flags, options));
+
+      assertRpcOk(
+        await daemon.callCommand(
+          'keyboard',
+          ['press', 'f'],
+          { ...flags, modifiers: 'command,shift' },
+          options,
+        ),
+      );
+      assert.deepEqual(
+        runtime.calls.filter((call) => call.type === 'keyboardPress'),
+        [
+          {
+            type: 'keyboardPress',
+            deviceId: runtime.deviceIdForLease(lease.leaseId),
+            key: 'f',
+            modifiers: ['command', 'shift'],
+          },
+        ],
+      );
+    },
+  );
+});
+
 test('provider-owned relaunch refuses launch-console without closing the running app', async () => {
   await withProviderScenarioResource(
     async () => await createFakeProviderWorld('ios'),

@@ -1,7 +1,12 @@
-import type { RawSnapshotNode, Rect, SnapshotCoveringNode } from '@agent-device/kernel/snapshot';
+import type {
+  RawSnapshotNode,
+  Rect,
+  SnapshotCoveringNode,
+  SnapshotRoleDialect,
+} from '@agent-device/kernel/snapshot';
 import {
   centerOfRect,
-  formatRole,
+  resolveSnapshotRole,
   SNAPSHOT_COVERING_LABEL_MAX_LENGTH,
 } from '@agent-device/kernel/snapshot';
 import { areRectsApproximatelyEqual, normalizeRect } from '@agent-device/kernel/rect-center';
@@ -98,6 +103,8 @@ function collectNeighbourhoodIndex(nodes: readonly RawSnapshotNode[]): Neighbour
 
 export type SnapshotOcclusionOptions = {
   producer?: SnapshotProducerIdentity;
+  /** The role dialect a cover's presented kind resolves in; see `resolveSnapshotRole`. */
+  roleDialect?: SnapshotRoleDialect;
   /** Backend-declared overlay roots that use the shared geometric scan (for example Android IME). */
   isAdditionalOverlayNode?: (node: RawSnapshotNode) => boolean;
 };
@@ -135,7 +142,7 @@ export function annotateCoveredSnapshotNodes(
     const coveringNode = findCoveringNode(scan, position, node, options);
     if (!coveringNode) continue;
     const barKind = snapshotBarKind(coveringNode, options.producer);
-    const described = describeCoveringNode(coveringNode, barKind);
+    const described = describeCoveringNode(coveringNode, options.roleDialect, barKind);
     const coveredBy =
       described && barKind && scrollCanRevealTarget(scan, node, coveringNode)
         ? { ...described, scrollCanReveal: true as const }
@@ -179,10 +186,11 @@ function isViewportChromeBarNode(
  */
 function describeCoveringNode(
   node: CoveringNodeEvidence,
+  roleDialect: SnapshotRoleDialect | undefined,
   barKind?: ReturnType<typeof snapshotBarKind>,
 ): SnapshotCoveringNode | null {
   const label = node.label?.trim();
-  const typeKind = formatRole(node.type ?? 'Element');
+  const typeKind = resolveSnapshotRole(node, roleDialect);
   const anonymous = ANONYMOUS_CONTAINER_KINDS.has(typeKind);
   if (!label && !barKind && anonymous) return null;
   const rect = positiveRect(node.rect);
@@ -266,7 +274,7 @@ export function annotateSnapshotNodesCoveredByPolicy(
     if (!isCandidateTouchNode(node)) continue;
     const decision = isCovered(node);
     if (!decision) continue;
-    const coveredBy = decision === true ? null : describeCoveringNode(decision);
+    const coveredBy = decision === true ? null : describeCoveringNode(decision, undefined);
     coveredPositions.push(coveredBy ? { position, coveredBy } : { position });
   }
   return annotateCoveredPositions(nodes, coveredPositions);

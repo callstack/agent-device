@@ -275,7 +275,8 @@ refactors or when explicitly requested, run `pnpm check`. It walks the whole cat
 and receipt. It runs longer than the unit suite, Fallow, and the tooling gates alone. Both
 commands share one host lock and need macOS or Linux; on Windows, use the affected plan and direct
 focused checks. On a host without a Swift toolchain, `packaged-runner-swift` checks
-line numbering and skips its `swiftc -parse` half.
+comment removal and line numbering in packaged Swift and Objective-C sources. It skips
+`swiftc -parse`. The package gate repeats the source checks after a clean npm install.
 
 Lint limits `*.test.{ts,tsx,mjs}` files throughout the repository and production `.ts`, `.tsx`,
 and `.mjs` files under `src/` and package `src/` to 1,000 lines, including comments and blank lines.

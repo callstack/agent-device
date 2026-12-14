@@ -2,6 +2,7 @@ export {
   collectMaestroFailureSuggestions,
   executeMaestroFlow,
   inspectMaestroFlow,
+  maestroFlowNeedsDevice,
   type MaestroActionEvent,
   type MaestroCompletedActionEvent,
   type MaestroExecutionObserver,

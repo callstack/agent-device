@@ -217,7 +217,7 @@ test('the request plan for an existing session keeps the canonical session-first
   const requestPlan = await resolveRequestExecutionLockPlan({
     req: makeRequest({ command: 'snapshot' }),
     sessionName: 'default',
-    existingDeviceId: session.device.id,
+    existingDevice: session.device,
     env: sessionStore.host.env,
   });
 

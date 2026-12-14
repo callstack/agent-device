@@ -25,7 +25,27 @@ A plugin is needed on the host that runs the device. A device command that sends
 configured remote daemon, such as a saved cloud or proxy connection, is answered by that daemon and
 its own plugins, so the host you type on needs no plugin.
 
-Use a full npm package name. For a first-party plugin, a bare name installs the version that matches your CLI. After a CLI upgrade, run `plugins update <package>` to bring an unpinned plugin to that version. Add `@version` or `@tag` to choose a different release. Updates honor that choice until you add the bare package again.
+Use a full npm package name. For a first-party plugin, a bare name installs the version that matches your CLI. Add `@version` or `@tag` to choose a different release. Updates honor that choice until you add the bare package again.
+
+### Plugins follow CLI upgrades
+
+After you upgrade or downgrade agent-device, the first eligible command moves each first-party plugin you added by its bare name to the version that matches the new CLI. This includes the vendor plugins that `@agent-device/router` installed; a vendor with its own pinned release, such as Run.cloud, moves to the release the new CLI names. The update runs before agent-device starts a local daemon, and a daemon you start yourself runs it on its own host. It installs through npm with your environment and npm settings, as `plugins update` does, and writes to stderr only, so `--json` output stays unchanged:
+
+```text
+Updating installed first-party plugins for agent-device 0.22.2.
+```
+
+The update never changes a plugin you pinned with `@version` or `@tag`, a local `.tgz`, or a third-party plugin, and it never adds a plugin you have not installed. Vendor plugins of a router you add with `@version` or `@tag` keep that choice. Routers added by agent-device 0.22.1 recorded no choice, so their vendors follow the CLI; pin one with `plugins add <vendor>@<version>`. Help, `--version`, unknown commands, catalog listings, `auth`, `plugins`, `close`, `disconnect` and `daemon` keep the installed plugins. `connect cloud` updates them after sign-in.
+
+The update never stops your command. When it can't finish, your command continues with the installed plugins and stderr shows one of these lines, after the update line when the install had started:
+
+| Line | What to do |
+| --- | --- |
+| `Plugin update in progress. Continuing with the installed plugins.` | Another agent-device command is changing plugins. No action is needed; a later command updates them. |
+| `Plugin update failed (offline). Retrying on first use after five minutes.` | Check your network or npm registry. The reason can also be `release unavailable`, `validation failed` or `install failed`. The previous plugins stay selected. Run `plugins update <package>` to retry now. |
+| `Cannot access the plugin home for synchronization. Check its permissions.` | Make `AGENT_DEVICE_HOME` readable and writable by your user. |
+
+A daemon that starts while another agent-device command installs plugins waits for that install to finish, so it starts with the updated set. Interrupting a daemon you started yourself during its update stops npm and leaves the previous plugins selected. A daemon that is already running keeps the plugins it started with. A command that needs a changed plugin returns `daemon-plugin-set-stale`; finish your sessions, restart the daemon on its host, then retry the command.
 
 For a source build, pass an explicit selector such as `@nightly-0.22` or install a local `.tgz`. CLIs using the same `AGENT_DEVICE_HOME` share one selection per plugin. Use separate homes and state directories to keep different versions installed side by side.
 
@@ -134,6 +154,8 @@ The factory is called with the package's `options` from `config.json` (`plugins[
 The host resolves the `./agent-device` export with import conditions. It falls back to the package's root export only when that subpath does not exist. If the subpath exists but its import or `setup` throws, the plugin is reported as failed and the root export is not tried.
 
 `setup(host)` receives a `ProviderPluginHost` with `env`, `options`, `clientVersion`, `runHostCommand`, `diagnostics`, and `createError` for host-recognized errors. Build and return `{ runtime, platformModule, dispose? }` using the [provider runtime](https://github.com/callstack/agent-device/blob/main/packages/contracts/src/provider-device-runtime.ts) and [platform module](https://github.com/callstack/agent-device/blob/main/packages/contracts/src/platform-runtime-operations.ts) contracts. The runtime's `provider` and the module owner's `provider` must equal the plugin's `provider`. The module owner must declare `kind: 'provider-runtime'` and a nonempty `instance`.
+
+Check your setup result against `PluginRuntimeSetup` from `agent-device/plugins`. Alongside `provider` and `shutdown`, the runtime must supply `leaseLifecycle`, `ownsDevice`, `getInteractor`, and `deviceInventoryProvider`. Return `undefined` when the device has no active interactor. Otherwise supply the shared app actions, including `tap`, `fill` and `scroll`. If your interactor supports cancellation, read the signal from the optional second argument to `getInteractor(device, context)` as `context?.signal`.
 
 Provider runtimes must return a typed result from `leaseLifecycle.release`. Return `{ release: 'confirmed' }` when the rental is gone, or `{ release: 'unknown' }` when the provider cannot confirm it. Include optional artifact metadata in `provider`. Plugins built against the previous release hook must update their return value before upgrading the daemon.
 

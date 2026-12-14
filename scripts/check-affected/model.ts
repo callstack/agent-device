@@ -536,14 +536,11 @@ const BUILD_OWNERSHIP: ReadonlyArray<{
       file === 'packages/apple-runner/src/runner-contract.ts' ||
       file === 'scripts/generate-runner-error-codes.ts',
   },
-  // The packager rewrites every runner Swift file on its way into the npm package, and nothing in
-  // this repo reads the result — the first consumer is a user's `xcodebuild`. Both the source and
-  // the two rewriting scripts own the check that the rewrite keeps the file parseable and keeps its
-  // line numbering.
+  // The platform builds compile the checkout. Users compile the packaged runner.
   {
     check: 'packaged-runner-swift',
     rule: 'own:packaged-runner-swift',
-    detail: 'packaged runner Swift must still parse and keep the checkout line numbering',
+    detail: 'packaged runner sources must drop eligible comments and keep checkout line numbers',
     owns: (file) =>
       file.startsWith('apple/runner/') ||
       file === 'apple/snapshot-bridge/ForegroundApplicationGeometry.h' ||

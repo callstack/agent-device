@@ -8,7 +8,8 @@ import { buildOpenTargetDeviceResolutionOptions } from '@agent-device/device-sel
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import type { CommandFlags } from '@agent-device/contracts/command';
 import { readReplayScriptSourceFile } from '@agent-device/replay-port/script-source';
-import type { ReplayBackend } from '@agent-device/contracts/replay-backend';
+import type { ReplayBackend, ReplaySourceInspection } from '@agent-device/contracts/replay-backend';
+import type { ReplayScriptSourceBundle } from '@agent-device/contracts/replay';
 import type { DaemonRequest } from '../core/daemon-request.ts';
 import {
   appTargetResolutionOptions,
@@ -22,9 +23,18 @@ export type ReplayTargetDeviceResolution = {
   options: ResolveTargetDeviceOptions | undefined;
 };
 
+/** The source declares that no step can reach a device, so the replay locks only its session. */
+type DevicelessReplay = 'deviceless';
+
+type ReplaySourceRead =
+  | Readonly<{ format: 'ad'; source: string }>
+  | Readonly<{ format: 'backend'; inspection: ReplaySourceInspection }>;
+
 /**
  * Finds a static first app target for fresh replay binding. Request binding
  * must leave a first deep-link or dynamic open to normal device resolution.
+ * A resume keeps normal selector resolution, unless its backend declares
+ * that the run reaches no device.
  *
  * #1802: reads the request's replay script source bundle, never the
  * filesystem. Before that this opened the caller's path here too, so against a
@@ -37,42 +47,75 @@ export type ReplayTargetDeviceResolution = {
 export async function buildReplayTargetDeviceResolution(
   req: DaemonRequest,
   env: EnvMap,
-): Promise<ReplayTargetDeviceResolution | undefined> {
-  if (req.command !== 'replay' || req.flags?.replayFrom !== undefined) return undefined;
+): Promise<ReplayTargetDeviceResolution | DevicelessReplay | undefined> {
+  const read = await readReplaySource(req, req.flags?.platform);
+  if (!read) return undefined;
+  if (read.format === 'backend' && isDevicelessInspection(read.inspection)) return 'deviceless';
+  if (req.flags?.replayFrom !== undefined) return undefined;
+  if (read.format === 'backend') {
+    return {
+      flags: req.flags ?? {},
+      options: buildMaestroReplayTargetDeviceResolutionOptions(
+        read.inspection.appTarget,
+        req.flags?.platform,
+        env,
+      ),
+    };
+  }
+  return await readAdvisoryResolution(async () =>
+    readAdScriptResolution(read.source, req.flags, env),
+  );
+}
+
+/** True when the replay's backend declares that no step of this request's run reaches a device. */
+export async function isDevicelessReplay(
+  req: DaemonRequest,
+  platform: CommandFlags['platform'],
+): Promise<boolean> {
+  const read = await readReplaySource(req, platform);
+  return read?.format === 'backend' && isDevicelessInspection(read.inspection);
+}
+
+/** Only an explicit declaration opts out: a plugin built before the field reports none. */
+function isDevicelessInspection(inspection: ReplaySourceInspection): boolean {
+  return inspection.needsDevice === false;
+}
+
+/** `platform` is the one the run will use, which decides the branches it can take. */
+async function readReplaySource(
+  req: DaemonRequest,
+  platform: CommandFlags['platform'],
+): Promise<ReplaySourceRead | undefined> {
+  if (req.command !== 'replay') return undefined;
   const bundle = req.flags?.replayScriptSource;
   if (!bundle) return undefined;
-
-  return readAdvisoryResolution(async () => {
-    const resolved = bundle.entry;
-    const source = readReplayScriptSourceFile(bundle, resolved);
-    const backendId = resolveReplayFormat(resolved, req.flags?.replayBackend);
-    if (backendId !== 'ad') {
-      return await readBackendReplayResolution(backendId, source, resolved, req.flags, env);
-    }
-    return readAdScriptResolution(source, req.flags, env);
+  return await readAdvisoryResolution(async (): Promise<ReplaySourceRead> => {
+    const source = readReplayScriptSourceFile(bundle, bundle.entry);
+    const backendId = resolveReplayFormat(bundle.entry, req.flags?.replayBackend);
+    if (backendId === 'ad') return { format: 'ad', source };
+    return {
+      format: 'backend',
+      inspection: await inspectBackendSource(backendId, source, bundle, platform),
+    };
   });
 }
 
-async function readBackendReplayResolution(
+async function inspectBackendSource(
   backendId: ReplayBackendId,
   source: string,
-  resolvedPath: string,
-  flags: DaemonRequest['flags'],
-  env: EnvMap,
-): Promise<ReplayTargetDeviceResolution> {
+  bundle: ReplayScriptSourceBundle,
+  platform: CommandFlags['platform'],
+): Promise<ReplaySourceInspection> {
   // Function-scoped through the #3377 registry: request binding sits in the daemon's startup
   // closure, and the engine sits one thunk behind the backend.
   const backend: ReplayBackend = await (
     await import('@agent-device/replay-port/replay-backend-registry')
   ).getReplayBackend(backendId);
-  return {
-    flags: flags ?? {},
-    options: buildMaestroReplayTargetDeviceResolutionOptions(
-      backend.inspectSource(source, resolvedPath).appTarget,
-      flags?.platform,
-      env,
-    ),
-  };
+  return backend.inspectSource(source, bundle.entry, {
+    platform,
+    readSource: (resolvedPath) =>
+      Object.hasOwn(bundle.files, resolvedPath) ? bundle.files[resolvedPath] : undefined,
+  });
 }
 
 function readAdScriptResolution(
@@ -108,9 +151,7 @@ function adScriptTargetOptions(
   return undefined;
 }
 
-async function readAdvisoryResolution(
-  read: () => Promise<ReplayTargetDeviceResolution | undefined>,
-): Promise<ReplayTargetDeviceResolution | undefined> {
+async function readAdvisoryResolution<T>(read: () => Promise<T>): Promise<T | undefined> {
   try {
     return await read();
   } catch {

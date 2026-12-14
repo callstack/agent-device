@@ -196,6 +196,7 @@ agent-device test ./workflows --reporter default --reporter junit:./tmp/junit.xm
 - The default text reporter streams live progress on stderr while a suite runs, then prints the final summary, failed tests, and passed-on-retry flaky tests. Use `--verbose` to include step traces in completed-test progress output.
 - The default reporter prints a `Warnings:` section after the summary when any test accumulated composable warnings — for example a Maestro step with `optional: true` that was skipped — whether that test passed or failed. A failing `replay` run repeats the warnings it accumulated as `Warning:` lines after the error. `--json` carries the same strings in each test result's `warnings` array.
 - `--reporter` is repeatable. Built-ins are `default` for the console summary and `junit:<path>` for JUnit XML. Passing any explicit reporter list replaces the implicit default reporter, so include `--reporter default` when you also want terminal output. `--report-junit <path>` is an alias for `--reporter junit:<path>`.
+- After an early stop, the JUnit total counts the test cases in the report, including explicit skips. The JSON result retains the planned `total` and counts unstarted tests in `notRun`.
 - JUnit reports preserve legal Unicode and whitespace, and replace characters forbidden by XML 1.0 (such as terminal ESC or NUL) with `U+FFFD` (`�`) so CI parsers can read the report. JSON and other reporters retain the original suite values.
 - When `--fail-fast` and retries are both set, the current test still consumes its retries before the suite stops.
 
@@ -206,6 +207,8 @@ A custom reporter formats suite output. It runs in the local CLI process, not th
 ```bash
 agent-device test ./workflows --reporter ./scripts/replay-reporter.mjs
 ```
+
+You can also pass an absolute module path on the machine running the CLI. For example, in PowerShell use `--reporter 'C:\work\replay-reporter.mjs'`.
 
 A reporter module can export a reporter object, `reporter`, `createReporter`, or a default factory. Factories receive a load context. Reporter hooks receive replay test objects and an IO context with `stdout` and `stderr` streams:
 

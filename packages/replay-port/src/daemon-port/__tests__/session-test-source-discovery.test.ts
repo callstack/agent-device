@@ -6,7 +6,7 @@ import type { ReplayScriptSourceBundle } from '@agent-device/contracts/replay';
 // property (#1802) — the discovery builder may not resolve (or evaluate) the backend for it.
 vi.mock('../replay-backend-registry.ts', () => ({
   getReplayBackend: vi.fn(async () => ({
-    inspectSource: () => ({ title: undefined, appTarget: undefined }),
+    inspectSource: () => ({ title: undefined, appTarget: undefined, needsDevice: true }),
   })),
 }));
 

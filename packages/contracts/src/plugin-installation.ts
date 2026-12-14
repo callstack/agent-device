@@ -14,7 +14,7 @@ const RELEASE_VERSION =
   /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-nightly(?:-0-22)?\.\d{8}\.[1-9]\d*)?$/;
 
 /** Published first-party plugins share the core's release version. */
-function firstPartyPluginVersion(coreVersion: string): string | undefined {
+export function firstPartyPluginVersion(coreVersion: string): string | undefined {
   return RELEASE_VERSION.test(coreVersion) && coreVersion !== '0.0.0' ? coreVersion : undefined;
 }
 

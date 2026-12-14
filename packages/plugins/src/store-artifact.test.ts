@@ -61,11 +61,11 @@ function packFixture(
   fs.writeFileSync(path.join(source, 'plugin.mjs'), factorySource);
   const packed = command.runCmdSync(
     'npm',
-    ['pack', '--ignore-scripts', '--json', '--pack-destination', root],
+    ['pack', '--ignore-scripts', '--no-json', '--pack-destination', root],
     { cwd: source },
   );
   assert.equal(packed.exitCode, 0, packed.stderr);
-  return { archive: path.join(root, JSON.parse(packed.stdout)[0].filename), sentinel };
+  return { archive: path.join(root, packed.stdout.trim()), sentinel };
 }
 
 test('artifact installation preserves immutable identity, isolation, collision and stale guard', async () => {

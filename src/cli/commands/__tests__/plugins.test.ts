@@ -247,12 +247,11 @@ test.each(['relative', 'absolute'])(
     );
     const packedResult = runCmdSync(
       'npm',
-      ['pack', '--ignore-scripts', '--json', '--pack-destination', home],
+      ['pack', '--ignore-scripts', '--no-json', '--pack-destination', home],
       { cwd: source },
     );
     assert.equal(packedResult.exitCode, 0, packedResult.stderr);
-    const packed = JSON.parse(packedResult.stdout);
-    const archive = path.join(home, packed[0].filename);
+    const archive = path.join(home, packedResult.stdout.trim());
     const capture = beginStdoutCapture();
     try {
       const input = form === 'relative' ? `./${path.basename(archive)}` : archive;

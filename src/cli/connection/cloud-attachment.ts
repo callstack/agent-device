@@ -14,7 +14,11 @@ import type {
 } from '@agent-device/remote/remote-connection-state';
 import type { HostedConnectionLease } from '../commands/connection-lease-policy.ts';
 import { isLegacyCloudProfile } from './active-connection.ts';
-import { hostedPluginDaemonDir, requireHostedPlugin } from './cloud-plugin-attachment.ts';
+import {
+  hostedPluginDaemonDir,
+  inspectSavedPluginAttachment,
+  requireHostedPlugin,
+} from './cloud-plugin-attachment.ts';
 import {
   attachmentInput,
   parseCloudAttachment,
@@ -95,6 +99,9 @@ function parseSavedAttachment(
     return attachment?.kind === 'agent-device-daemon' ? { attachment } : undefined;
   }
   const saved = asCloudRecord(value);
+  // A sidecar saved from the retired service route form is never driven as a direct attachment.
+  const raw = asCloudRecord(saved?.attach);
+  if (raw && Object.hasOwn(raw, 'proxyPath')) return undefined;
   const attachment = parseCloudAttachment(saved?.attach);
   if (
     attachment?.kind !== 'plugin' ||
@@ -160,9 +167,9 @@ type CloudAttachmentOptions = {
 
 export async function bindCloudAttachment(options: CloudAttachmentOptions) {
   const { location, session } = options;
-  const credentialVariables = await requireSessionPlugin(options);
+  const plugin = await requireSessionPlugin(options);
   return await withCloudConnectionOwner(location, session.generation, () =>
-    bindAttachmentFlags(options, false, credentialVariables),
+    bindAttachmentFlags(options, false, plugin),
   );
 }
 
@@ -174,13 +181,15 @@ export async function bindOwnedCloudAttachment(options: CloudAttachmentOptions) 
   return bindAttachmentFlags(options, true, await requireSessionPlugin(options));
 }
 
-/** The credential variables of the session's plugin, which none of its commands may carry. */
+type SessionPlugin = Awaited<ReturnType<typeof requireHostedPlugin>> | undefined;
+
+/** The installed plugin that drives the session, if any. */
 async function requireSessionPlugin({
   host,
   session,
-}: CloudAttachmentOptions): Promise<readonly string[]> {
-  if (session.plugin === undefined) return [];
-  return (await requireHostedPlugin(session.plugin, host.env)).credentialVariables;
+}: CloudAttachmentOptions): Promise<SessionPlugin> {
+  if (session.plugin === undefined) return undefined;
+  return await requireHostedPlugin(session.plugin, host.env);
 }
 
 export type BoundCloudAttachment = ReturnType<typeof bindAttachmentFlags>;
@@ -192,7 +201,7 @@ function readOwnedGeneration(location: ConnectionLocation, generation: string, o
 function bindAttachmentFlags(
   options: CloudAttachmentOptions,
   owner: boolean,
-  credentialVariables: readonly string[],
+  plugin: SessionPlugin,
 ): {
   host: HostEnvironment;
   flags: CliFlags;
@@ -224,10 +233,11 @@ function bindAttachmentFlags(
     ? hostedLeaseFor(location, session.generation, record, owner)
     : undefined;
   if (attachment.kind === 'plugin') {
+    inspectSavedPluginAttachment(plugin, attachment, session, scope.platform);
     delete env.AGENT_DEVICE_CLOUD_API_KEY;
     delete env.AGENT_DEVICE_CLOUD_API_KEY_ORIGIN;
     // The attached daemon holds no account credential of the provider, only the attachment.
-    for (const name of credentialVariables) delete env[name];
+    for (const name of plugin.credentialVariables) delete env[name];
     return {
       host: {
         ...options.host,
@@ -372,7 +382,6 @@ export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) 
   const attachment = resolveCloudAttachment(location, binding);
   if (attachment.kind !== 'plugin') throw refuse();
   const input = attachmentInput(attachment, { ...binding, platform: scope.platform });
-  if (!input) throw refuse();
   const assertCurrent = () => {
     const current = readCurrentCloudConnection(location, generation, 'staged').record.hostedLeaseId;
     if (!current) throw refuse();

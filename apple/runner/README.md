@@ -58,7 +58,8 @@ Protocol and maintenance references:
 
 ### Busy keyboard regression tests
 
-Run `testKeyboardEnterPressesReturnWhileTheAppIsBusy` with the simulator software keyboard enabled.
+Run `testKeyboardEnterPressesReturnWhileTheAppIsBusy` and
+`testKeyboardPressSendsShortcutWhileTheAppIsBusy` with the simulator software keyboard enabled.
 Before you boot a throwaway simulator, save the current hardware-keyboard preference:
 
 ```sh
@@ -78,7 +79,8 @@ fi
 ```
 
 If the software keyboard does not appear, the tests fail instead of skipping.
-The test asserts successful Return, the fixture's `Return while busy` label, and keyboard visibility after submission.
+The Enter test checks the fixture's `Return while busy` label and keyboard visibility after submission.
+The shortcut test checks that Shift-A types `A` before the busy animation ends.
 
 ## Snapshot Strategy
 
@@ -172,6 +174,10 @@ Probe matching compares `frameOnScreen` when it is present. When it is nil, prob
 The synthesized-gesture route compares the AXRuntime frame of the primary app with the frame of the system app (`RunnerFullScreenEvidenceFromForeground`).
 When XCTest cannot resolve the window, an iPad app that proves it fills its sole screen may use that screen as its gesture reference frame.
 An app that does not prove it still requires a window.
+A window-routed simulator HID contact normalizes its point against the window's own screen, which the resolver answers beside the display ID (`RunnerResolveWindowScreen`).
+An attached display makes the sole-screen read refuse while a resolved window still names its own display, so a resolved tap keeps working there.
+Without a resolved window the contact keeps the cached sole-screen read above, and a turned app takes the routed box only on a portrait turn: a turned point rotates against a panel basis first, so it refuses without one rather than dispatch axes it cannot turn.
+When no read gives a usable box, the contact refuses and sends nothing: it never normalizes against another display's size.
 
 ## Protocol Notes
 

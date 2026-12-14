@@ -28,6 +28,7 @@ import {
   harmonyCommandPath,
 } from '../toolbox.fixtures.ts';
 import { createHarmonyCommandRunner } from '../command-host.ts';
+import { HARMONY_HDC_MISSING_HINT } from '../toolchain-hint.ts';
 import { DEFAULT_HARMONY_HDC_TIMEOUT_MS } from '../hdc.ts';
 
 const DEVICE = { id: 'target-1' };
@@ -141,10 +142,7 @@ test('the HDC route answers a host spawn refusal with the curated toolchain erro
       const failure = asAppError(error);
       assert.equal(failure.code, 'TOOL_MISSING');
       assert.equal(failure.message, 'hdc not found in PATH');
-      assert.equal(
-        failure.details?.hint,
-        'Install HarmonyOS Command Line Tools, then add its sdk/default/openharmony/toolchains directory to PATH or set HDC_SDK_PATH.',
-      );
+      assert.equal(failure.details?.hint, HARMONY_HDC_MISSING_HINT);
       return true;
     },
   );

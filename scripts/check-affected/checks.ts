@@ -172,7 +172,7 @@ export const CHECK_CATALOG: readonly CheckSpec[] = [
   // without Swift, so the gate is declared on the macOS lane where both halves run.
   gate(
     'packaged-runner-swift',
-    'Packaged runner Swift parses and keeps checkout line numbering',
+    'Packaged runner comment removal, line numbering and Swift parsing',
     'check:packaged-runner-swift',
   ),
 

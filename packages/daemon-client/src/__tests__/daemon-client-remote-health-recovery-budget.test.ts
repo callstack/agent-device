@@ -1,42 +1,49 @@
-// The remote `/health` gate re-probes a daemon that answers 5xx for the command's own budget. This
-// drives a whole default budget on fake time: `http.request` answers on the next tick, so no real
-// timer or socket is involved.
+// Drive the remote health check and the command on one fake clock, without a real socket.
 
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { EventEmitter } from 'node:events';
-import { afterEach, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import { sendToDaemon } from '../index.ts';
 
-/** Replaces `http.request` with one that answers every request 503, recording each probe's time. */
-function answerEveryRequest503(): { probeTimes: number[]; rpcs: () => number } {
+/** The gateway answers 502 until recovery. A sent RPC waits for the client's timeout. */
+function remoteGateway(healthyAt = Infinity, afterRecovery?: () => void) {
   const probeTimes: number[] = [];
-  let rpcs = 0;
+  const rpcTimes: number[] = [];
+  const rpcTimeouts: number[] = [];
   vi.spyOn(http, 'request').mockImplementation(((
     options: { method?: string },
     callback: (res: EventEmitter) => void,
   ) => {
     const req = Object.assign(new EventEmitter(), {
       write: () => {},
-      destroy: () => {},
+      destroy: () => {
+        if (options.method === 'POST') rpcTimeouts.push(performance.now());
+      },
       end: () => {
-        if (options.method === 'GET') probeTimes.push(performance.now());
-        else rpcs += 1;
+        if (options.method === 'POST') {
+          rpcTimes.push(performance.now());
+          req.emit('finish');
+          return;
+        }
+        probeTimes.push(performance.now());
+        const healthy = performance.now() >= healthyAt;
         const res = Object.assign(new EventEmitter(), {
-          statusCode: 503,
+          statusCode: healthy ? 200 : 502,
           resume: () => {},
           setEncoding: () => {},
         });
         process.nextTick(() => {
           callback(res);
           res.emit('end');
+          if (healthy) afterRecovery?.();
         });
       },
     });
     return req;
   }) as unknown as typeof http.request);
-  return { probeTimes, rpcs: () => rpcs };
+  return { probeTimes, rpcTimes, rpcTimeouts };
 }
 
 /**
@@ -76,8 +83,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test('a remote daemon answering 5xx for the whole request budget is refused with its probe count and budget', async () => {
-  const server = answerEveryRequest503();
+test('a gateway that keeps answering 502 is refused after five seconds without sending', async () => {
+  const server = remoteGateway();
   const stopDriving = driveFakeTime();
 
   try {
@@ -90,21 +97,92 @@ test('a remote daemon answering 5xx for the whole request budget is refused with
     assert.equal(outcome.code, 'COMMAND_FAILED');
     assert.equal(outcome.details?.reason, 'remote_daemon_unavailable');
     assert.equal(outcome.details?.dispatched, 'no');
-    // One probe a second fills the 90s budget.
-    assert.equal(outcome.details?.attempts, 90);
-    assert.equal(outcome.details?.healthRecoveryBudgetMs, 90_000);
+    assert.equal(outcome.details?.attempts, 5);
+    assert.equal(outcome.details?.healthRecoveryBudgetMs, 5_000);
     assert.match(String(outcome.details?.hint ?? ''), /agent-device disconnect/);
-    const gaps = server.probeTimes.slice(1).map((at, index) => at - server.probeTimes[index]!);
-    assert.deepEqual(gaps, Array<number>(89).fill(1_000), 'probes are one second apart');
-    assert.equal(server.rpcs(), 0);
+    assert.deepEqual(server.probeTimes, [0, 1_000, 2_000, 3_000, 4_000]);
+    assert.equal(performance.now(), 5_000);
+    assert.deepEqual(server.rpcTimes, []);
   } finally {
     await stopDriving();
   }
 });
 
+test('a recovered daemon gets only the time left after the health probes', async () => {
+  const server = remoteGateway(2_000);
+  const stopDriving = driveFakeTime();
+  try {
+    await expect(sendToDaemon(remoteSessionList())).rejects.toMatchObject({
+      details: { reason: 'daemon_transport_timeout', timeoutMs: 90_000 },
+    });
+    assert.deepEqual(server.rpcTimes, [2_000]);
+    assert.deepEqual(server.rpcTimeouts, [90_000]);
+  } finally {
+    await stopDriving();
+  }
+});
+
+test('a healthy reply cannot release an expired command after the client resumes', async () => {
+  const server = remoteGateway(1_000, () => vi.advanceTimersByTime(89_000));
+  const stopDriving = driveFakeTime();
+  try {
+    await expect(sendToDaemon(remoteSessionList())).rejects.toMatchObject({
+      details: { reason: 'remote_daemon_unavailable', dispatched: 'no', attempts: 2 },
+    });
+    assert.deepEqual(server.rpcTimes, []);
+  } finally {
+    await stopDriving();
+  }
+});
+
+test('a handoff just before the reply reserve still uses the original deadline', async () => {
+  const server = remoteGateway(0);
+  const stopDriving = driveFakeTime();
+  let handoffs = 0;
+  try {
+    await expect(
+      sendToDaemon(remoteSessionList(), {
+        dispatch: async (send) => {
+          if (++handoffs === 2) vi.advanceTimersByTime(74_999);
+          return await send();
+        },
+      }),
+    ).rejects.toMatchObject({ details: { reason: 'daemon_transport_timeout' } });
+    assert.deepEqual(server.rpcTimes, [74_999]);
+    assert.deepEqual(server.rpcTimeouts, [90_000]);
+  } finally {
+    await stopDriving();
+  }
+});
+
+test.for([75_000, 90_000])(
+  'a handoff delayed by %i ms cannot send without time to finish',
+  async (delayMs) => {
+    const server = remoteGateway(0);
+    const stopDriving = driveFakeTime();
+    let handoffs = 0;
+    try {
+      await expect(
+        sendToDaemon(remoteSessionList(), {
+          dispatch: async (send) => {
+            if (++handoffs === 2) vi.advanceTimersByTime(delayMs);
+            return await send();
+          },
+        }),
+      ).rejects.toMatchObject({
+        details: { reason: 'remote_daemon_unavailable', dispatched: 'no', attempts: 1 },
+      });
+      assert.equal(handoffs, 2);
+      assert.deepEqual(server.rpcTimes, []);
+    } finally {
+      await stopDriving();
+    }
+  },
+);
+
 test('aborting the request while the gate re-probes stops the probes', async () => {
   const aborting = new AbortController();
-  const server = answerEveryRequest503();
+  const server = remoteGateway();
   const stopDriving = driveFakeTime();
   try {
     const outcome = sendToDaemon(remoteSessionList(), {

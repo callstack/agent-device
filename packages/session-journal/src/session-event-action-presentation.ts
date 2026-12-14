@@ -252,6 +252,7 @@ function buildKeyboardActionSummary(result: Record<string, unknown>): string {
   const action = readSessionEventString(result.action);
   if (!action || !isKeyboardAction(action)) return 'Used keyboard';
   if (action === 'dismiss') return buildKeyboardDismissSummary(result);
+  if (action === 'press') return 'Pressed a keyboard key';
   if (action === 'enter' || action === 'return') return 'Pressed keyboard return';
   const visible = readBoolean(result.visible);
   if (visible === undefined) return 'Inspected keyboard';

@@ -16,6 +16,7 @@ import {
 import {
   keyboardDismissUse,
   keyboardEnterUse,
+  keyboardPressUse,
   keyboardStatusUse,
   type PlatformRuntimeOperations,
 } from '@agent-device/contracts/platform-runtime-operations';
@@ -78,6 +79,7 @@ function runtimeHarness(
   const keyboardEnter = vi.fn<() => Promise<KeyboardEnterResult>>(async () => ({
     kind: 'android-acknowledged',
   }));
+  const keyboardPress = vi.fn<PlatformRuntimeOperations['keyboardPress']>(async () => {});
   const runtimeFacts: RuntimeFacts<PlatformRuntimeOperations> = {
     device: { ...deviceShape(device), providerMode: 'local' },
     operations: keyboardRuntimeOperationFacts(
@@ -88,14 +90,21 @@ function runtimeHarness(
     device,
     owner: localRuntimeOwner(owner as never),
     facts: runtimeFacts,
-    operations: { keyboardStatus, keyboardDismiss, keyboardEnter },
+    operations: { keyboardStatus, keyboardDismiss, keyboardEnter, keyboardPress },
     [Symbol.asyncDispose]: async () => {},
   } satisfies DeviceBinding<PlatformRuntimeOperations>;
   const inspectFacts: InspectDeviceRuntimeFacts = vi.fn(async () => runtimeFacts);
   const bindDevice = vi.fn(async (_device, use) =>
     narrowDeviceBinding(binding, use),
   ) as unknown as BindDeviceRuntime;
-  return { keyboardStatus, keyboardDismiss, keyboardEnter, inspectFacts, bindDevice };
+  return {
+    keyboardStatus,
+    keyboardDismiss,
+    keyboardEnter,
+    keyboardPress,
+    inspectFacts,
+    bindDevice,
+  };
 }
 
 test('android status admits keyboardStatusUse and reports the platform-shaped state', async () => {
@@ -575,6 +584,63 @@ test('harmonyos enter reports only success, distinctly from android despite an i
     action: 'enter',
     message: 'Keyboard enter pressed',
   });
+});
+
+test('iOS press binds the key operation and sends one key with its modifiers to the app', async () => {
+  const harness = runtimeHarness(iosDevice, 'apple', {
+    unsupported: unavailable,
+    press: available,
+  });
+  const resolved = await resolveBoundKeyboardRuntime({
+    platformServices: daemonPlatformServicesFixture(),
+    device: iosDevice,
+    positionals: ['press', 'z'],
+    modifiers: 'command,shift',
+    inspectFacts: harness.inspectFacts,
+    bindDevice: harness.bindDevice,
+  });
+
+  expect(resolved.ok).toBe(true);
+  if (!resolved.ok) return;
+  expect(await resolved.execute({ appBundleId: 'com.example.app' })).toEqual({
+    platform: 'ios',
+    action: 'press',
+    key: 'z',
+    modifiers: ['command', 'shift'],
+    message: 'Keyboard key pressed',
+  });
+  expect(harness.bindDevice).toHaveBeenCalledWith(iosDevice, keyboardPressUse);
+  expect(harness.keyboardPress).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      key: 'z',
+      modifiers: ['command', 'shift'],
+      options: { appBundleId: 'com.example.app' },
+    }),
+  );
+  expect(harness.keyboardEnter).not.toHaveBeenCalled();
+});
+
+test('press refuses a keyboard owner without the hardware key operation', async () => {
+  const harness = runtimeHarness(androidDevice, 'android', {
+    unsupported: unavailable,
+    enter: available,
+  });
+  const resolved = await resolveBoundKeyboardRuntime({
+    platformServices: daemonPlatformServicesFixture(),
+    device: androidDevice,
+    positionals: ['press', 'escape'],
+    inspectFacts: harness.inspectFacts,
+    bindDevice: harness.bindDevice,
+  });
+
+  expect(resolved).toMatchObject({
+    ok: false,
+    response: {
+      ok: false,
+      error: { code: 'UNSUPPORTED_OPERATION', details: { reason: 'unsupported-platform-leaf' } },
+    },
+  });
+  expect(harness.bindDevice).not.toHaveBeenCalled();
 });
 
 test('rejects an unknown subcommand before inspection or binding', async () => {
