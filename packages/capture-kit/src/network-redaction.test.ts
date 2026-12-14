@@ -827,6 +827,8 @@ test.each([
   ['a port in a URL', 'GET https://auth-token.example.com:8443/v1/items failed'],
   ['a port after a one-word host', 'GET https://token:8443/v1 failed'],
   ['a port ending a URL', '(https://token.example.com:8443), https://token.test:443: refused'],
+  ['headers that end in a secret word', 'HTTP/1.1 200 OK\r\nVary: Cookie\r\n\r\norder 17 shipped'],
+  ['a paragraph that ends in a secret word', 'Enter your password\n\nThen press Continue.'],
   ['a port in an escaped URL', String.raw`{"u":"https:\/\/auth-token.test:8443\/v1","n":`],
   [
     'a word that only holds a short name',

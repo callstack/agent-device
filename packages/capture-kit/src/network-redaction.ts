@@ -257,9 +257,8 @@ function* secretNames(
     if (bareHost || ports.has(match.index)) continue;
     from = start;
     const quoted = holdsQuotedSecretName(before) || isSecretName(quotedName(text, match.index));
-    if (quoted || endsInSecretName(before)) {
-      yield { start, quoted: quoted || match[0].endsWith('\n') };
-    }
+    const blankLine = match[0].endsWith('\n');
+    if (quoted || (!blankLine && endsInSecretName(before))) yield { start, quoted };
   }
 }
 
