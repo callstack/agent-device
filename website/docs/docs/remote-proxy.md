@@ -127,9 +127,11 @@ completed during recovery, check the daemon host for the finished files.
 
 By default, artifacts leave the inventory after download or after 15 minutes.
 `AGENT_DEVICE_RETAIN_ARTIFACTS` keeps downloaded artifacts in inventory until expiry. It does not keep a
-[Limrun network HAR](/docs/limrun#capture-session-network-traffic), which always leaves after one
-download. Downloads already in progress
+[Limrun network HAR](/docs/limrun#capture-session-network-traffic), which always leaves after its first
+complete download. The final HAR of a lease leaves 5 minutes after `close`.
+Downloads already in progress
 can finish before their files are removed, including overlapping downloads of a directory archive.
+A HAR is the exception: when it expires or newer HARs replace it, the daemon cancels its downloads.
 Closing the HTTP connection cancels that download, including directory archive preparation.
 Other downloads waiting for the same archive can still finish. You can retry a cancelled download
 while the artifact remains in inventory.
