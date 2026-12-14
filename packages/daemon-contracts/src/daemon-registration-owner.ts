@@ -26,6 +26,7 @@ import {
 } from '@agent-device/host-kit/process';
 import {
   publishFileSync,
+  readSocketIdentity,
   readProcessLock,
   tryAcquireProcessLock,
   acquireProcessLockAcquisition,
@@ -40,6 +41,7 @@ import { withDaemonDiagnosticsScope } from './daemon-diagnostics-scope.ts';
 import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-identity';
 import {
   admitDaemonStateRoot,
+  daemonLocalSocketPath,
   resolveDaemonPaths,
   type DaemonCapability,
   type DaemonRuntimeOwnership,
@@ -86,6 +88,7 @@ export const DAEMON_STARTUP_EXIT_CODES = Object.freeze({
   unproven: 78,
 });
 export type DaemonRegistrationFields = Readonly<{
+  localSocket?: true;
   socketPort?: number;
   httpPort?: number;
   token: string;
@@ -149,6 +152,12 @@ export async function tryAcquireDaemonRegistration(
           contents: JSON.stringify(
             {
               ...fields,
+              localSocketIdentity:
+                fields.localSocket && socketPort
+                  ? readSocketIdentity(
+                      daemonLocalSocketPath(boundPaths.baseDir, identity.pid, socketPort),
+                    )?.identity
+                  : undefined,
               port: socketPort,
               httpPort,
               transport,
@@ -215,13 +224,25 @@ function removeRegistrationUnderLock(
   acquisition.assertHeld();
   const ownership = readRegisteredDaemonOwnership(infoPath, identity);
   if (ownership.state !== 'match') return ownership;
+  if (ownership.localSocket) {
+    const { pid, port, identity: expected } = ownership.localSocket;
+    const socket = daemonLocalSocketPath(path.dirname(infoPath), pid, port);
+    if (readSocketIdentity(socket)?.identity === expected) {
+      acquisition.assertHeld();
+      unlinkIfPresent(socket);
+    }
+  }
   acquisition.assertHeld();
+  unlinkIfPresent(infoPath);
+  return { state: 'removed' };
+}
+
+function unlinkIfPresent(file: string): void {
   try {
-    fs.unlinkSync(infoPath);
+    fs.unlinkSync(file);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
-  return { state: 'removed' };
 }
 
 async function releaseRegistrationAfterFailure(
