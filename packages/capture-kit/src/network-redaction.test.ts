@@ -850,7 +850,7 @@ const SECRET_NAMES = [
   'X-Access-Key X-Private-Key passwd pass db_pass pin userPin passcode otpCode userOtp',
   'userOTP credentials X-Amz-Signature user_code device_code code_verifier codeVerifier pwd',
   'otp login_otp passphrase session_id session-id sessionId Ocp-Apim-Subscription-Key',
-  'x-functions-key',
+  'x-functions-key X-Auth-Key',
 ].flatMap((names) => names.split(' '));
 
 test.each(SECRET_NAMES)('%s names a secret in a header, a JSON body and text', (name) => {

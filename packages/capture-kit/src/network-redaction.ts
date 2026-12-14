@@ -11,7 +11,7 @@ const TRUNCATION_SUFFIX = '...<truncated>';
 const REDACTION_MARGIN_CHARS = 512;
 
 /** The secret words `@agent-device/kernel/redaction` names, and the ones network traffic adds. */
-const SECRET_WORD = String.raw`authorization|cookie|token|secret|password|passwd|credential|signature|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|user[-_ ]?code|device[-_ ]?code|code[-_]?verifier|pwd|passphrase|passcode|session[-_]?id|subscription[-_]?key|functions[-_]?key`;
+const SECRET_WORD = String.raw`authorization|cookie|token|secret|password|passwd|credential|signature|api[-_ ]?key|auth[-_ ]?key|access[-_ ]?key|private[-_ ]?key|user[-_ ]?code|device[-_ ]?code|code[-_]?verifier|pwd|passphrase|passcode|session[-_]?id|subscription[-_]?key|functions[-_]?key`;
 /** A field name that holds a secret: one containing a secret word, or the bare `key` and `sig` of signed URLs. */
 const SECRET_KEY = new RegExp(String.raw`(?:${SECRET_WORD})|^(?:key|sig)$`, 'i');
 /** A short secret word that is a whole part of a name, as in `db_pass`, `userPin` or `otpCode`, not in `passed`. */
