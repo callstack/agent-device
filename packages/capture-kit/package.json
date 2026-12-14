@@ -83,6 +83,10 @@
       "types": "./src/durable-json.ts",
       "default": "./src/durable-json.ts"
     },
+    "./har-redaction": {
+      "types": "./src/har-redaction.ts",
+      "default": "./src/har-redaction.ts"
+    },
     "./ios-ax-tree": {
       "types": "./src/ios-ax-tree.ts",
       "default": "./src/ios-ax-tree.ts"

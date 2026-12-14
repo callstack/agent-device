@@ -2,7 +2,7 @@ import type { NetworkIncludeMode } from '@agent-device/kernel/contracts';
 import type { NetworkProviderEntry } from '@agent-device/contracts/network-runtime';
 import { matchSecretTokens } from '@agent-device/kernel/redaction';
 
-const REDACTED = '[REDACTED]';
+export const REDACTED = '[REDACTED]';
 const TRUNCATION_SUFFIX = '...<truncated>';
 /**
  * How far past the payload cap a field is redacted before it is cut, so a secret that straddles the cut is
@@ -338,7 +338,7 @@ function backslashesBefore(text: string, index: number): number {
 }
 
 /** Whether a name, or text that holds one, names a secret. */
-function isSecretName(name: string): boolean {
+export function isSecretName(name: string): boolean {
   return SECRET_KEY.test(name) || SHORT_SECRET_PART.test(name);
 }
 
@@ -488,7 +488,7 @@ export function projectNetworkProviderEntry(
 }
 
 /** A field that is one URL, so its query is hidden whole even where it holds a space. */
-function redactUrlField(url: string, cut: boolean): string {
+export function redactUrlField(url: string, cut: boolean): string {
   const masks = textMasks(url, cut);
   const query = queryStart(url);
   if (query === undefined) return applyMasks(url, masks);
@@ -584,7 +584,7 @@ function definedFields(fields: NetworkProviderEntry): NetworkProviderEntry {
  * Redacts the head of a value that reaches past the cap and cuts the result to the cap. Only that head is
  * ever read, and the suffix marks any value the cap shortened.
  */
-function capRedacted(
+export function capRedacted(
   value: string,
   max: number,
   redact: (head: string, cut: boolean) => string,
@@ -600,7 +600,12 @@ function capRedacted(
  * A payload that parses as JSON is redacted field by field, so a secret key hides its whole value however
  * long the payload is. Any other payload is read from its head: the JSON values it starts with, then text.
  */
-function redactNetworkPayload(whole: string, head: string, max: number, cut: boolean): string {
+export function redactNetworkPayload(
+  whole: string,
+  head: string,
+  max: number,
+  cut: boolean,
+): string {
   if (whole.length <= MAX_PARSED_PAYLOAD_CHARS) {
     try {
       const parsed: unknown = JSON.parse(
