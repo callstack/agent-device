@@ -1606,6 +1606,8 @@ It also carries an optional `presentedSurface: 'presented' | 'absent' | 'unknown
 
 `client.observability.events({ cursor, limit })` reads paged JSON events for an active session. Each page returns `endCursor`, the absolute index after the last line it covered; `nextCursor` is present only when more lines follow. Pass `endCursor` from the previous page to continue reading. It counts lines that could not be parsed as events, so use the returned value directly. Start with a fresh cursor after you close and reopen the session. Cursors within the retained window survive file rotation. If a cursor expires, the call rejects with `COMMAND_FAILED` and `details.reason: "EVENT_LOG_CURSOR_EXPIRED"`. Resume from `details.earliestCursor`. The timeline leaves out user-entered content such as typed text, selector values, and payloads; see [Sessions](/docs/sessions#find-a-sessions-logs-and-artifacts) for what it keeps.
 
+`client.observability.logs({ action: 'read', cursor, limit })` returns a typed `LogsReadResult` with paged `AppLogEntry` records (`entries`, `endCursor`, optional `nextCursor`, `active`, `state`, `backend`, `limit`, `cursor`), so a client on another machine than the daemon can read the session app log. App logs are scoped to each session lifetime. `logs({ action: 'start' })`, `'clear'`, and `'mark'` return typed results with an optional `cursor`, the position a read resumes from to see only later lines; it is absent when the log file cannot be read. `LogsReadResult`, `LogsStartResult`, `LogsClearResult`, `LogsMarkResult`, `AppLogEntry`, `AppLogEntryLevel`, and `AppLogState` are exported from `agent-device` and `agent-device/contracts`. See [Read app logs through the daemon](/docs/debugging-profiling#read-app-logs-through-the-daemon) for the entry fields and the expired-cursor error.
+
 `client.observability.audio()` mirrors `audio probe start|status|stop`. Use it to collect compact RMS/peak dBFS buckets while other session actions continue:
 
 ```ts
@@ -3057,6 +3059,7 @@ agent-device test <path-or-glob>...
 | `--bundle-url <url>`            | Session-scoped bundle URL hint                                                                                                                                                                                    |
 | `--test-ime`                    | open/test/replay: activate the headless Android test IME for deterministic Unicode text entry (default on for emulators; opt-in on real devices; on test/replay it applies to the sessions the flow opens)        |
 | `--no-test-ime`                 | open/test/replay: keep the real Android keyboard even on emulators (opt out of the headless test IME; on test/replay it applies to the sessions the flow opens)                                                   |
+| `--hide-touches`                | Record, test –record-video: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only                                                                 |
 | `--update, -u`                  | Replay: retired as a rewrite (ADR 0012) — never edits the .ad file; every divergence already carries ranked selector suggestions, –update or not                                                                  |
 | `--maestro`                     | Replay: treat input as a supported Maestro YAML subset; unsupported syntax fails loudly. Requires the @agent-device/maestro plugin, install separately. See agent-device help maestro for commands and boundaries |
 | `-e KEY=VALUE, --env KEY=VALUE` | Replay/Test: inject or override a ${KEY} variable for the script (repeatable)                                                                                                                                     |
@@ -3856,14 +3859,14 @@ agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--qu
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--fps <n>`                     | Record: target frames per second (iOS physical device runner); also lowers the touch-overlay rate, which never exceeds 30                                                                                                                                                             |
 | `--quality <medium\|high>`      | Record: output quality preset; Android maps this to screenrecord bitrate, Limrun sessions map medium to recorder quality 5 and high to 8; Apple export always preserves the captured resolution, so it has no effect there. Legacy numeric values 5-7 map to medium; 8-10 map to high |
-| `--hide-touches`                | Record: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only                                                                                                                                                         |
+| `--hide-touches`                | Record, test –record-video: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only                                                                                                                                     |
 | `--scope <app\|device\|system>` | Record: app requires an active app session; device/system records the whole screen                                                                                                                                                                                                    |
 
 **`record stop`**
 
-| Option           | What it does                                                                                                                  |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `--hide-touches` | Record: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only |
+| Option           | What it does                                                                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--hide-touches` | Record, test –record-video: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only |
 
 **`record contact-sheet`**
 
@@ -3894,7 +3897,7 @@ Exact behavior: `agent-device help record`.
 Manage session app logs.
 
 ```bash
-agent-device logs path | logs start | logs stop | logs clear [--restart] | logs doctor | logs mark [message...]
+agent-device logs path | logs start | logs stop | logs clear [--restart] | logs doctor | logs mark [message...] | logs read [limit] [cursor]
 ```
 
 **`logs path`**
@@ -3920,6 +3923,10 @@ Reads no options.
 Reads no options.
 
 **`logs mark`**
+
+Reads no options.
+
+**`logs read`**
 
 Reads no options.
 
@@ -3950,8 +3957,9 @@ Supported targets: [HTTP(S) request inspection](/docs/capabilities#evidence-and-
 Exact behavior: `agent-device help network`.
 
 ```bash
-agent-device logs path                  # e.g. ~/.agent-device/sessions/default/app.log
+agent-device logs path                  # Print this session's app.log path on the daemon's machine
 agent-device logs start                 # Stream app output to that file (requires open first)
+agent-device logs read 100 <cursor>     # Page app.log through the daemon from a cursor a logs command returned
 agent-device logs clear                 # Truncate app.log and remove rotated app.log.N files (requires a stopped stream)
 agent-device logs mark "before submit"  # Insert a timeline marker into app.log
 agent-device events 50 100              # Page 50 events starting at cursor 100
@@ -4684,7 +4692,7 @@ agent-device logs path
 
 This flow gives you logs, recent network activity, and a quick metrics sample from the active app session, starting from an empty log.
 
-`open` prints `Session state: <path>`. That directory holds the run’s request diagnostics, Apple runner output, and app logs; see [Find a session’s logs and artifacts](/docs/sessions#find-a-sessions-logs-and-artifacts).
+`open` prints `Session state: <path>`. That directory holds the run’s request diagnostics and Apple runner output; `logs path` names the app log. See [Find a session’s logs and artifacts](/docs/sessions#find-a-sessions-logs-and-artifacts).
 
 When a command fails and stderr is not a terminal, such as when an agent or a script reads it, stderr starts and ends with the same summary line, so the error stays visible when you keep only the first or the last line of output. Live progress and `--debug` output can print before the first copy, so `tail -1` or `--json` is the reliable way to read the error:
 
@@ -4761,23 +4769,39 @@ agent-device logs mark "before submit"
 Run `logs path` to get the log file, then `grep` that path so only matching lines enter agent context:
 
 ```bash
-# Prints the app log path, for example ~/.agent-device/sessions/default/app.log
-agent-device logs path
+# Prints this session's app log path
+LOG="$(agent-device logs path)"
 
 
 # -n adds line numbers; -E allows | without escaping
-grep -n "Error\|Exception\|Fatal" ~/.agent-device/sessions/default/app.log
-grep -n -E "Error|Exception|Fatal|crash" ~/.agent-device/sessions/default/app.log
-grep -n -E "agent-device.*mark|before submit" ~/.agent-device/sessions/default/app.log
+grep -n "Error\|Exception\|Fatal" "$LOG"
+grep -n -E "Error|Exception|Fatal|crash" "$LOG"
+grep -n -E "agent-device.*mark|before submit" "$LOG"
 
 
 # Last 50 lines only
-tail -50 ~/.agent-device/sessions/default/app.log
+tail -50 "$LOG"
 ```
 
-* Replace the example path with the one `logs path` prints.
+* The file is on the daemon’s machine. When the daemon is remote, use [`logs read`](#read-app-logs-through-the-daemon) instead.
 * Prefer targeted patterns (such as `Error`, `Exception`, or your own log tags) over reading the whole file.
 * `logs mark "before submit"` writes a line prefixed with `[agent-device][mark][...]`, so grep for `agent-device.*mark` to find your timing markers.
+
+#### Read app logs through the daemon
+
+`logs path` names a file on the daemon’s machine. When the daemon runs on another machine, or a program consumes the log, page the lines with `logs read`:
+
+```bash
+agent-device logs clear --restart --json   # data.cursor marks where this capture starts
+agent-device logs read 100 <cursor> --json
+```
+
+* `logs start`, `logs clear`, and `logs mark` include `cursor` when the app-log file can be read. Reading from a returned cursor starts after that position. `logs mark` applies `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` before writing.
+* Each page returns up to `limit` entries (default 100, at most 500), capped at 256 KiB of serialized JSON entries and 512 KiB of raw file scanned per call, oldest first, with `endCursor` to resume from. `nextCursor` is present when more log data follows (including when a scan budget stops across blank or very long lines).
+* Each entry has `kind` and `raw`. A `log` entry also has `timestamp`, `nativeLevel`, `pid`, and `message`, `level` when the native level maps to one, `process` on Apple platforms, and `source` when the line names one; a `mark` entry is a `logs mark` line; a `raw` entry is a line in no parsed format, such as stream preamble or the later lines of a stack trace. A line longer than 8 KiB is cut and flagged `clipped`.
+* `source` is the subsystem and category on Apple platforms and the tag on Android. Filter on it rather than on `level`: the OS logs errors of its own under the app’s process.
+* App logs are scoped to each session lifetime, so closing and reopening a session name starts with a fresh log. Cursors survive rotation within that lifetime; a cursor from before `logs clear`, from an earlier session lifetime, or older than the retained files fails with `details.reason: "APP_LOG_CURSOR_EXPIRED"` and `details.earliestCursor`.
+* `logs read` starts and stops nothing, and reads a stopped stream’s log. A short line the stream is still writing appears once it is complete.
 
 ### Network inspection
 
@@ -5296,6 +5320,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | Reason                                | Meaning                                                                                                                                                    |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `app_log_redact_pattern_invalid`      | A redaction pattern in `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` does not compile; `details.patternIndex` names the field and the pattern text is not echoed. |
+| `APP_LOG_CURSOR_EXPIRED`              | The cursor names a position that `logs clear` or rotation removed. `details.earliestCursor` is the oldest position still readable.                         |
 | `simulator-log-stream-launch-timeout` | The simulator log stream did not start in time.                                                                                                            |
 
 ### `network`
@@ -8362,6 +8387,7 @@ agent-device test "./workflows/**/*.ad" --platform android
 agent-device test ./workflows --timeout 60000 --retries 1
 agent-device test ./workflows --artifacts-dir ./tmp/agent-device-artifacts
 agent-device test ./workflows --reporter default --reporter junit:./tmp/junit.xml
+agent-device test ./workflows --record-video --hide-touches
 ```
 
 * `test` discovers `.ad` files from files, directories, or globs and runs them serially.
@@ -8373,6 +8399,7 @@ agent-device test ./workflows --reporter default --reporter junit:./tmp/junit.xm
 * With remote `test --record-video --json`, `recordingArtifacts` includes verified recordings collected before the suite responds. Use the producing lease to download each `artifactId`, even after downloading the suite archive. If cleanup finishes after the response or the suite warns that it could not include a recording, check the daemon host for the recording files.
 * Copied diagnostic artifacts receive numbered filenames when their names collide with another artifact, a replay source, timing trace, or attempt manifest. `result.txt` lists the retained names in `copiedArtifacts`.
 * `replay-timing.ndjson` records attempt, cleanup, and per-step start/stop events with durations. Upload it from CI even for passing runs when comparing local and CI performance.
+* `--record-video` writes `recording.mp4` in each attempt directory (`recording.webm` for web). On backends with a touch overlay, a macOS daemon host draws touches on the recording the way `record stop` does. Other hosts keep it raw, with gesture telemetry beside it. Add `--hide-touches` to skip that overlay pass and keep the raw recording; `recording.gesture-telemetry.json` still lists the gestures. Without `--record-video`, `--hide-touches` has no effect, and a `hideTouches` default from config or env does not reach `test`; only a typed `--hide-touches` does. Backends without a touch overlay (HarmonyOS, web, Limrun) refuse `--hide-touches` at record start, so `test --record-video --hide-touches` fails there.
 * When an attempt hits its timeout, it is marked failed and the replay gets a short grace period to stop before the session is cleaned up.
 * The default text reporter streams live progress on stderr while a suite runs, then prints the final summary, failed tests, and passed-on-retry flaky tests. Use `--verbose` to include step traces in completed-test progress output.
 * The default reporter prints a `Warnings:` section after the summary when any test accumulated composable warnings — for example a Maestro step with `optional: true` that was skipped — whether that test passed or failed. A failing `replay` run repeats the warnings it accumulated as `Warning:` lines after the error. `--json` carries the same strings in each test result’s `warnings` array.
@@ -9116,7 +9143,8 @@ Each session artifact directory contains:
 
 * `request-records/<record-id>.ndjson` - daemon request diagnostics for this session, one file per request. The daemon names the file, a failed command prints its path, and each line carries the request id.
 * `runner.log` - Apple runner and `xcodebuild` build/start output for this session.
-* `app.log` - app/device logs when `logs start` or `logs clear --restart` is active.
+
+App logs are kept per session lifetime, outside this directory. `logs path` prints the file for local access, and `logs read` pages it through the daemon.
 
 Use `agent-device events` to read requests and recorded actions for an active session. The file at `eventLogPath` rotates at 5 MiB by default. Set `AGENT_DEVICE_EVENT_LOG_MAX_BYTES` on the daemon to change the cap in bytes. Cursors in the retained window survive rotation. Closing the session removes its event journal. Start with a fresh cursor when you reopen it.
 

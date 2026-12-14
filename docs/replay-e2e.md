@@ -179,6 +179,7 @@ agent-device test "./workflows/**/*.ad" --platform android
 agent-device test ./workflows --timeout 60000 --retries 1
 agent-device test ./workflows --artifacts-dir ./tmp/agent-device-artifacts
 agent-device test ./workflows --reporter default --reporter junit:./tmp/junit.xml
+agent-device test ./workflows --record-video --hide-touches
 ```
 
 - `test` discovers `.ad` files from files, directories, or globs and runs them serially.
@@ -190,6 +191,7 @@ agent-device test ./workflows --reporter default --reporter junit:./tmp/junit.xm
 - With remote `test --record-video --json`, `recordingArtifacts` includes verified recordings collected before the suite responds. Use the producing lease to download each `artifactId`, even after downloading the suite archive. If cleanup finishes after the response or the suite warns that it could not include a recording, check the daemon host for the recording files.
 - Copied diagnostic artifacts receive numbered filenames when their names collide with another artifact, a replay source, timing trace, or attempt manifest. `result.txt` lists the retained names in `copiedArtifacts`.
 - `replay-timing.ndjson` records attempt, cleanup, and per-step start/stop events with durations. Upload it from CI even for passing runs when comparing local and CI performance.
+- `--record-video` writes `recording.mp4` in each attempt directory (`recording.webm` for web). On backends with a touch overlay, a macOS daemon host draws touches on the recording the way `record stop` does. Other hosts keep it raw, with gesture telemetry beside it. Add `--hide-touches` to skip that overlay pass and keep the raw recording; `recording.gesture-telemetry.json` still lists the gestures. Without `--record-video`, `--hide-touches` has no effect, and a `hideTouches` default from config or env does not reach `test`; only a typed `--hide-touches` does. Backends without a touch overlay (HarmonyOS, web, Limrun) refuse `--hide-touches` at record start, so `test --record-video --hide-touches` fails there.
 - When an attempt hits its timeout, it is marked failed and the replay gets a short grace period to stop before the session is cleaned up.
 - The default text reporter streams live progress on stderr while a suite runs, then prints the final summary, failed tests, and passed-on-retry flaky tests. Use `--verbose` to include step traces in completed-test progress output.
 - The default reporter prints a `Warnings:` section after the summary when any test accumulated composable warnings — for example a Maestro step with `optional: true` that was skipped — whether that test passed or failed. A failing `replay` run repeats the warnings it accumulated as `Warning:` lines after the error. `--json` carries the same strings in each test result's `warnings` array.

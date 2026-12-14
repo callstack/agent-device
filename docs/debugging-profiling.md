@@ -133,7 +133,7 @@ agent-device logs path
 
 This flow gives you logs, recent network activity, and a quick metrics sample from the active app session, starting from an empty log.
 
-`open` prints `Session state: <path>`. That directory holds the run's request diagnostics, Apple runner output, and app logs; see [Find a session's logs and artifacts](/docs/sessions#find-a-sessions-logs-and-artifacts).
+`open` prints `Session state: <path>`. That directory holds the run's request diagnostics and Apple runner output; `logs path` names the app log. See [Find a session's logs and artifacts](/docs/sessions#find-a-sessions-logs-and-artifacts).
 
 When a command fails and stderr is not a terminal, such as when an agent or a script reads it, stderr starts and ends with the same summary line, so the error stays visible when you keep only the first or the last line of output. Live progress and `--debug` output can print before the first copy, so `tail -1` or `--json` is the reliable way to read the error:
 
@@ -215,21 +215,37 @@ agent-device logs mark "before submit"
 Run `logs path` to get the log file, then `grep` that path so only matching lines enter agent context:
 
 ```bash
-# Prints the app log path, for example ~/.agent-device/sessions/default/app.log
-agent-device logs path
+# Prints this session's app log path
+LOG="$(agent-device logs path)"
 
 # -n adds line numbers; -E allows | without escaping
-grep -n "Error\|Exception\|Fatal" ~/.agent-device/sessions/default/app.log
-grep -n -E "Error|Exception|Fatal|crash" ~/.agent-device/sessions/default/app.log
-grep -n -E "agent-device.*mark|before submit" ~/.agent-device/sessions/default/app.log
+grep -n "Error\|Exception\|Fatal" "$LOG"
+grep -n -E "Error|Exception|Fatal|crash" "$LOG"
+grep -n -E "agent-device.*mark|before submit" "$LOG"
 
 # Last 50 lines only
-tail -50 ~/.agent-device/sessions/default/app.log
+tail -50 "$LOG"
 ```
 
-- Replace the example path with the one `logs path` prints.
+- The file is on the daemon's machine. When the daemon is remote, use [`logs read`](#read-app-logs-through-the-daemon) instead.
 - Prefer targeted patterns (such as `Error`, `Exception`, or your own log tags) over reading the whole file.
 - `logs mark "before submit"` writes a line prefixed with `[agent-device][mark][...]`, so grep for `agent-device.*mark` to find your timing markers.
+
+#### Read app logs through the daemon
+
+`logs path` names a file on the daemon's machine. When the daemon runs on another machine, or a program consumes the log, page the lines with `logs read`:
+
+```bash
+agent-device logs clear --restart --json   # data.cursor marks where this capture starts
+agent-device logs read 100 <cursor> --json
+```
+
+- `logs start`, `logs clear`, and `logs mark` include `cursor` when the app-log file can be read. Reading from a returned cursor starts after that position. `logs mark` applies `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` before writing.
+- Each page returns up to `limit` entries (default 100, at most 500), capped at 256 KiB of serialized JSON entries and 512 KiB of raw file scanned per call, oldest first, with `endCursor` to resume from. `nextCursor` is present when more log data follows (including when a scan budget stops across blank or very long lines).
+- Each entry has `kind` and `raw`. A `log` entry also has `timestamp`, `nativeLevel`, `pid`, and `message`, `level` when the native level maps to one, `process` on Apple platforms, and `source` when the line names one; a `mark` entry is a `logs mark` line; a `raw` entry is a line in no parsed format, such as stream preamble or the later lines of a stack trace. A line longer than 8 KiB is cut and flagged `clipped`.
+- `source` is the subsystem and category on Apple platforms and the tag on Android. Filter on it rather than on `level`: the OS logs errors of its own under the app's process.
+- App logs are scoped to each session lifetime, so closing and reopening a session name starts with a fresh log. Cursors survive rotation within that lifetime; a cursor from before `logs clear`, from an earlier session lifetime, or older than the retained files fails with `details.reason: "APP_LOG_CURSOR_EXPIRED"` and `details.earliestCursor`.
+- `logs read` starts and stops nothing, and reads a stopped stream's log. A short line the stream is still writing appears once it is complete.
 
 ### Network inspection
 

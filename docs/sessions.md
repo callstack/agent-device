@@ -28,7 +28,8 @@ Each session artifact directory contains:
 
 - `request-records/<record-id>.ndjson` - daemon request diagnostics for this session, one file per request. The daemon names the file, a failed command prints its path, and each line carries the request id.
 - `runner.log` - Apple runner and `xcodebuild` build/start output for this session.
-- `app.log` - app/device logs when `logs start` or `logs clear --restart` is active.
+
+App logs are kept per session lifetime, outside this directory. `logs path` prints the file for local access, and `logs read` pages it through the daemon.
 
 Use `agent-device events` to read requests and recorded actions for an active session.
 The file at `eventLogPath` rotates at 5 MiB by default. Set `AGENT_DEVICE_EVENT_LOG_MAX_BYTES`
