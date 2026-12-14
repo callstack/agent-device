@@ -20,6 +20,8 @@ import {
 import { trackTestArtifact } from '../../__tests__/support/track-test-artifact.ts';
 
 /** More than a socket takes while its client reads nothing, and little enough that the daemon reads it all. */
+const HAR_TEXT = '{"log":{"version":"1.2"}}';
+const UNREACHED_LIFETIME_MS = 60_000;
 const STALLED_DOWNLOAD_BYTES = 600_000;
 const STALLED_LIFETIME_MS = 500;
 
@@ -417,6 +419,61 @@ test('a single-use output leaves the disk at its deadline while its client never
       .toBe(false);
   } finally {
     client.destroy();
+    cleanupDownloadableArtifact(artifactId);
+    await closeLoopbackServer(server);
+  }
+});
+
+test('a single-use output outlives a client that drops before the daemon has sent it whole', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+
+  const artifactPath = path.join(mkdtempForTestSync('agent-device-artifacts-dropped-'), 'a.har');
+  fs.writeFileSync(artifactPath, HAR_TEXT);
+  const artifactId = trackTestArtifact({
+    artifactPath,
+    artifactType: 'network-har',
+    fileName: 'network.har',
+    singleUse: { lifetimeMs: UNREACHED_LIFETIME_MS },
+  });
+  const server = await createDaemonHttpServer({
+    token: 'daemon-secret',
+    handleRequest: async (): Promise<DaemonResponse> => ({ ok: true, data: {} }),
+    env: process.env,
+    cwd: process.cwd(),
+  });
+  // The first connection takes what the daemon writes, hands nothing to the network, and then breaks.
+  const firstWrite = new Promise<void>((resolve) => {
+    server.once('connection', (socket) => {
+      socket._writev = undefined;
+      socket._write = () => {
+        socket.destroy();
+        resolve();
+      };
+    });
+  });
+  const port = await listenOnLoopback(server);
+  const download = () =>
+    fetch(`http://127.0.0.1:${port}/artifacts/${artifactId}`, {
+      headers: { authorization: 'Bearer daemon-secret', connection: 'close' },
+    });
+  const dropped = net.connect({ host: '127.0.0.1', port });
+  dropped.on('error', () => {});
+  try {
+    dropped.write(
+      `GET /artifacts/${artifactId} HTTP/1.1\r\nhost: daemon\r\nauthorization: Bearer daemon-secret\r\n\r\n`,
+    );
+    await firstWrite;
+
+    const whole = await download();
+    assert.equal(whole.status, 200);
+    assert.equal(await whole.text(), HAR_TEXT);
+
+    const again = await download();
+    assert.equal(again.status, 404);
+    assert.equal(((await again.json()) as { reason?: string }).reason, 'har-expired');
+    assert.equal(fs.existsSync(artifactPath), false);
+  } finally {
+    dropped.destroy();
     cleanupDownloadableArtifact(artifactId);
     await closeLoopbackServer(server);
   }
