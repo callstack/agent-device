@@ -596,6 +596,7 @@ async function listCloudArtifactsForRequest(
   if (!result && leaseId === undefined) {
     throw new AppError('UNAUTHORIZED', 'Lease is not known to this daemon', {
       reason: LEASE_REASONS.notFound.reason,
+      hint: 'Check the lease id. A restarted daemon no longer knows the leases that ended before it started: find their files on the provider dashboard.',
     });
   }
   if (!result) {
@@ -635,9 +636,9 @@ function resolveProviderSession(
 }
 
 /**
- * Checks the request against the lease that its raw id names, also for a bounded time after that
- * lease ended, so no provider is asked about another tenant's lease. Returns the canonical id, or
- * `undefined` for an id this daemon holds no proof of.
+ * Checks the request against the lease that its raw id names, also after that lease ended, so no
+ * provider is asked about another tenant's lease. Returns the canonical id, or `undefined` for an id
+ * this daemon holds no proof of.
  */
 function assertRequestHoldsProviderLease(
   leaseRegistry: LeaseRegistry,

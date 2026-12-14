@@ -501,7 +501,7 @@ export class LeaseRegistry {
     return lease && !this.wouldConsumeExpiredLease(lease, this.now()) ? { ...lease } : undefined;
   }
 
-  /** A provider lease that ended a short time ago: the proof a late `artifacts` lookup is checked against. */
+  /** A provider lease that ended while this daemon ran: the proof a late `artifacts` lookup is checked against. */
   inspectEndedProviderLease(leaseId: string): DeviceLease | undefined {
     this.cleanupExpiredLeases();
     const id = normalizeLeaseId(leaseId);
@@ -893,7 +893,7 @@ export class LeaseRegistry {
       this.deviceBindings.delete(deviceBindingKey);
     }
     this.providerSessionOwnership.markLeaseReleased(lease, releasedAt);
-    this.providerSessionOwnership.recordEndedLease(lease, releasedAt);
+    this.providerSessionOwnership.recordEndedLease(lease);
   }
 
   markLeaseReleaseUnknown(leaseId: string, reason: ReleaseUnknownReason): void {

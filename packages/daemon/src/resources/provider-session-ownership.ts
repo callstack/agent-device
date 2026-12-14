@@ -1,6 +1,8 @@
 import type { DeviceLease } from '@agent-device/contracts/device';
 
 const DEFAULT_PROVIDER_SESSION_RETENTION_MS = 5 * 60_000;
+/** How many ended leases stay provable. A provider can finish its files long after a release, so no age applies. */
+const ENDED_LEASE_LIMIT = 10_000;
 
 export type ProviderSessionOwnership = Readonly<{
   provider: string;
@@ -24,7 +26,7 @@ export function providerSessionIdFromData(
 
 export class ProviderSessionOwnershipRegistry {
   private readonly records = new Map<string, ProviderSessionRecord>();
-  private readonly endedLeases = new Map<string, { lease: DeviceLease; retainedUntil: number }>();
+  private readonly endedLeases = new Map<string, DeviceLease>();
   private readonly now: () => number;
   private readonly retentionMs: number;
 
@@ -63,16 +65,18 @@ export class ProviderSessionOwnershipRegistry {
     }
   }
 
-  /** Keeps the proof of an ended provider lease for the retention window. */
-  recordEndedLease(lease: DeviceLease, releasedAt: number): void {
+  /** Keeps the proof of an ended provider lease while this daemon runs, forgetting the oldest past the limit. */
+  recordEndedLease(lease: DeviceLease): void {
     if (!lease.leaseProvider) return;
-    this.prune();
-    this.endedLeases.set(lease.leaseId, { lease, retainedUntil: releasedAt + this.retentionMs });
+    this.endedLeases.set(lease.leaseId, lease);
+    const [oldest] = this.endedLeases.keys();
+    if (oldest !== undefined && this.endedLeases.size > ENDED_LEASE_LIMIT) {
+      this.endedLeases.delete(oldest);
+    }
   }
 
   endedLease(leaseId: string): DeviceLease | undefined {
-    this.prune();
-    return this.endedLeases.get(leaseId)?.lease;
+    return this.endedLeases.get(leaseId);
   }
 
   resolve(params: {
@@ -96,9 +100,6 @@ export class ProviderSessionOwnershipRegistry {
       if (record.retainedUntil !== undefined && record.retainedUntil <= now) {
         this.records.delete(key);
       }
-    }
-    for (const [leaseId, { retainedUntil }] of this.endedLeases) {
-      if (retainedUntil <= now) this.endedLeases.delete(leaseId);
     }
   }
 

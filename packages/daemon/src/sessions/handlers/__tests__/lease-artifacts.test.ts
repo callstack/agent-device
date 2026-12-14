@@ -371,39 +371,40 @@ test('artifacts refuses a lease id this daemon holds no proof of before provider
   assert.deepEqual(world.providerCalls, []);
 });
 
-test('artifacts by a released lease id answers its owner only, until the retention ends', async () => {
-  let now = 1_000;
-  const world = createWorld({ now: () => now, providerSessionRetentionMs: 100 });
-  const lease = await allocateLease(world, 'tenant-a', 'run-a');
-  const owner = { tenantId: 'tenant-a', runId: 'run-a', leaseId: lease.leaseId };
-  await releaseLease(world, lease);
+const MINUTE_MS = 60_000;
+const UNKNOWN_LEASE_HINT =
+  'Check the lease id. A restarted daemon no longer knows the leases that ended before it started: find their files on the provider dashboard.';
 
-  await assert.rejects(
-    () => listArtifacts(world, { ...owner, tenantId: 'tenant-b' }),
-    (error: unknown) =>
-      error instanceof AppError &&
-      error.code === 'UNAUTHORIZED' &&
-      error.details?.field === 'tenantId',
-  );
-  assert.equal(world.providerCalls.length, 0);
-  assert.equal((await listArtifacts(world, owner)).ok, true);
+test.each([6, 20])(
+  'artifacts by a lease id asks the provider %i minutes after the release, for its owner only',
+  async (minutes) => {
+    let now = 1_000;
+    const world = createWorld({ now: () => now });
+    const lease = await allocateLease(world, 'tenant-a', 'run-a');
+    const owner = { tenantId: 'tenant-a', runId: 'run-a', leaseId: lease.leaseId };
+    await releaseLease(world, lease);
+    now += minutes * MINUTE_MS;
 
-  now += 101;
-  await assert.rejects(() => listArtifacts(world, owner), isUnknownLeaseRefusal);
-  assert.deepEqual(
-    world.providerCalls.map(({ leaseId }) => leaseId),
-    [lease.leaseId],
-  );
-});
+    await assert.rejects(
+      () => listArtifacts(world, { ...owner, tenantId: 'tenant-b' }),
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.code === 'UNAUTHORIZED' &&
+        error.details?.field === 'tenantId',
+    );
+    assert.deepEqual(world.providerCalls, []);
+
+    assert.equal((await listArtifacts(world, owner)).ok, true);
+    assert.deepEqual(
+      world.providerCalls.map(({ leaseId }) => leaseId),
+      [lease.leaseId],
+    );
+  },
+);
 
 test('a lease keeps its provider outputs to its holder, and its release delivers the last one', async () => {
   const runtime = createRuntimeStateHandle();
-  let now = 1_000;
-  const world = createWorld({
-    now: () => now,
-    providerSessionRetentionMs: 100,
-    onLeaseEnding: endLeaseOutputs,
-  });
+  const world = createWorld({ onLeaseEnding: endLeaseOutputs });
   const held: { output?: OutputReservation; delivered?: CommittedOutput } = {};
   world.lifecycle.allocate = async (_lease, context) => {
     const output = context?.outputs?.reserve('network-har', 'network.har');
@@ -452,8 +453,8 @@ test('a lease keeps its provider outputs to its holder, and its release delivers
       assert.deepEqual(await daemonArtifacts('tenant-a', undefined), nothing);
       assert.deepEqual(await daemonArtifacts('tenant-b', lease.leaseId), nothing);
 
-      // Past the retention the registry forgot the lease, and the lease id still proves its own outputs.
-      now += 101;
+      // A registry without the lease holds no proof of it, and the lease id still proves its own outputs.
+      world.leaseRegistry = new LeaseRegistry();
       world.providerCalls.length = 0;
       const owner = { tenantId: 'tenant-a', runId: 'run-a', leaseId: lease.leaseId };
       const availability = async () => {
@@ -481,7 +482,8 @@ function isUnknownLeaseRefusal(error: unknown): boolean {
   return (
     error instanceof AppError &&
     error.code === 'UNAUTHORIZED' &&
-    error.details?.reason === 'LEASE_NOT_FOUND'
+    error.details?.reason === 'LEASE_NOT_FOUND' &&
+    error.details.hint === UNKNOWN_LEASE_HINT
   );
 }
 
