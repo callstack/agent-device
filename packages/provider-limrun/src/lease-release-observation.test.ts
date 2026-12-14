@@ -554,12 +554,13 @@ test('network dump serves the live capture of its lease until the lease is relea
   );
   const { runtime } = registration;
   const owner = await registration.platformModule.loadRuntime(unusedLimrunRuntimeHost());
-  const dumpSource = async (device: DeviceInfo) => {
-    const binding = await owner.bind({
+  const bind = async (device: DeviceInfo) =>
+    await owner.bind({
       device,
       intent: { kind: 'exact-owner', owner: owner.owner, fence: { token: 'fence', generation: 1 } },
       scope: limrunRuntimeScope,
     });
+  const dumpSource = async (binding: Awaited<ReturnType<typeof bind>>) => {
     const result = await binding.operations.networkDump?.({
       sessionId: 'session',
       maxEntries: 25,
@@ -575,7 +576,8 @@ test('network dump serves the live capture of its lease until the lease is relea
   try {
     const device = (await runtime.leaseLifecycle.allocate?.(lease))?.device as DeviceInfo;
     // Before a capture is asked for, the dump reads the session app log.
-    expect(await dumpSource(device)).toBe('app-log');
+    const binding = await bind(device);
+    expect(await dumpSource(binding)).toBe('app-log');
 
     await runtime.leaseLifecycle.allocate?.(lease, { flags: { providerNetworkLogs: true } });
     state.onInspectionEvent?.({
@@ -611,11 +613,48 @@ test('network dump serves the live capture of its lease until the lease is relea
         _limrun: { tunnelId: 't1', selectorId: 's1' },
       },
     });
-    expect(await dumpSource(device)).toEqual(['https://api.example.com/items?REDACTED']);
+    expect(await dumpSource(binding)).toEqual(['https://api.example.com/items?REDACTED']);
 
-    await runtime.leaseLifecycle.release?.(lease);
+    const released = runtime.leaseLifecycle.release?.(lease);
+    // The release has taken the lease but not yet ended its capture, which is no longer the dump's to read.
+    expect(await dumpSource(binding)).toBe('app-log');
+    await released;
     // A released lease binds recovery operations only, so no dump reads a capture that has ended.
-    expect(await dumpSource(device)).toBeUndefined();
+    expect(await dumpSource(await bind(device))).toBeUndefined();
+  } finally {
+    await runtime.shutdown();
+    state.autoDelete = false;
+  }
+});
+
+test('network dump reads the app log of a live lease whose capture could not start', async () => {
+  const { android } = testDependencies();
+  // Without a HAR directory the capture is recorded as unavailable.
+  const registration = createLimrunRuntime(
+    { apiKey: 'lim_test_key', runtimeInstance: 'test-instance' },
+    { ...testDependencies(), android: { ...android, createInteractor: () => ({}) as Interactor } },
+    { includePlatformModule: true },
+  );
+  const { runtime } = registration;
+  const owner = await registration.platformModule.loadRuntime(unusedLimrunRuntimeHost());
+  state.autoDelete = true;
+  try {
+    const allocated = await runtime.leaseLifecycle.allocate?.(androidLease('lease-no-capture'), {
+      flags: { providerNetworkLogs: true },
+    });
+    const binding = await owner.bind({
+      device: allocated?.device as DeviceInfo,
+      intent: { kind: 'exact-owner', owner: owner.owner, fence: { token: 'fence', generation: 1 } },
+      scope: limrunRuntimeScope,
+    });
+    const result = await binding.operations.networkDump?.({
+      sessionId: 'session',
+      maxEntries: 25,
+      include: 'summary',
+      maxPayloadChars: 2048,
+      maxScanLines: 4000,
+    });
+    expect(result?.source).toBe('app-log');
   } finally {
     await runtime.shutdown();
     state.autoDelete = false;
