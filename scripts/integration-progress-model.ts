@@ -160,6 +160,7 @@ function summarizeProviderScenarioFlagCoverage(files: readonly string[]) {
     ['surface', 'macOS app/frontmost/desktop/menubar surfaces'],
     ['activity', 'Android explicit launch activity'],
     ['launchConsole', 'iOS simulator launch console capture'],
+    ['voice', 'iOS Simulator microphone launch'],
     ['saveScript', 'open/close replay recording output'],
     ['relaunch', 'open terminates before launch'],
     ['shutdown', 'close/disconnect shutdown behavior'],

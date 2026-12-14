@@ -705,3 +705,12 @@ test('a browser press repeats single taps and refuses the hold and double-tap sh
   });
   expect(denied).toEqual([]);
 });
+test('web sessions refuse simulator microphone input', async () => {
+  const binding = await createWebPlatformRuntime(host({ mode: 'transport-composed' })).bind({
+    device,
+    intent: { kind: 'ordinary' },
+    scope: scope(),
+  });
+  expect(binding.facts.operations.injectMicrophone.available).toBe(false);
+  expect(binding.operations.injectMicrophone).toBeUndefined();
+});

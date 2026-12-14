@@ -48,10 +48,10 @@ export const ANDROID_APPLICATION_LIFECYCLE_CONTRACT_EVIDENCE: AndroidContractEvi
     [C.prepare],
     'classifies the Android %s lifecycle denominator against the legacy dispatch cell',
   );
-export const ANDROID_HOVER_RUNTIME_CONTRACT_EVIDENCE: AndroidContractEvidence =
+export const ANDROID_INPUT_RUNTIME_CONTRACT_EVIDENCE: AndroidContractEvidence =
   defineAndroidContractEvidence(
     'packages/platform-android/src/runtime.test.ts',
-    [C.hover],
+    [C.hover, C.speak, C.injectAudio],
     'classifies the Android %s runtime denominator',
   );
 export const ANDROID_TV_REMOTE_RUNTIME_CONTRACT_EVIDENCE: AndroidContractEvidence =

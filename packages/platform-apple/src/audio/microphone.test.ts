@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { withFakeAppleTool } from '../__tests__/fake-apple-tool.ts';
 import {
+  MACOS_TEST_DEVICE,
   IOS_TEST_SIMULATOR,
   IOS_TEST_DEVICE,
   TVOS_TEST_SIMULATOR,
@@ -10,7 +11,7 @@ import { injectMicrophone, microphoneFact } from './microphone.ts';
 const signal = new AbortController().signal;
 test('only local iOS simulators qualify', () => {
   expect(microphoneFact(IOS_TEST_SIMULATOR).available).toBe(process.platform === 'darwin');
-  for (const target of [IOS_TEST_DEVICE, TVOS_TEST_SIMULATOR])
+  for (const target of [IOS_TEST_DEVICE, TVOS_TEST_SIMULATOR, MACOS_TEST_DEVICE])
     expect(microphoneFact(target).available).toBe(false);
 });
 test('unprepared sessions fail before synthesis or audio output', async () => {

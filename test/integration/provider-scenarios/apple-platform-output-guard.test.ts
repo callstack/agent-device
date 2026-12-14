@@ -101,6 +101,9 @@ const DRIVEN_COMMANDS: Record<string, DriveSpec> = {
   [PUBLIC_COMMANDS.events]: () => one(),
   [PUBLIC_COMMANDS.network]: () => one(),
   [PUBLIC_COMMANDS.audio]: () => one(),
+  [PUBLIC_COMMANDS.speak]: () => one(['hello']),
+  [PUBLIC_COMMANDS.injectAudio]: () =>
+    one(['UklGRiYAAABXQVZFZm10IBAAAAABAAEAgLsAAAB3AQACABAAZGF0YQIAAAAAAA==']),
   [PUBLIC_COMMANDS.screenshot]: ({ tmpDir }) => one([], { out: path.join(tmpDir, 'shot.png') }),
   [PUBLIC_COMMANDS.viewport]: () => one(),
 

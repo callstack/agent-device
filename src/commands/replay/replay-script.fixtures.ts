@@ -186,6 +186,8 @@ const REPLAY_SCRIPT_LINE_PLANS = {
   shutdown: GENERIC_REPLAY_LINE,
   test: GENERIC_REPLAY_LINE,
   trace: GENERIC_REPLAY_LINE,
+  speak: GENERIC_REPLAY_LINE,
+  'inject-audio': GENERIC_REPLAY_LINE,
   'trigger-app-event': GENERIC_REPLAY_LINE,
   'tv-remote': GENERIC_REPLAY_LINE,
   'hardware-button': GENERIC_REPLAY_LINE,
