@@ -23,6 +23,29 @@ test('Settings categories retain separate actionable refs inside nested scroll c
   expect(outerScroll?.label).toBeUndefined();
 });
 
+test.each([
+  ['Android version', '16'],
+  ['Debug mode', 'true'],
+  ['Debug mode', 'false'],
+])(
+  'a compact Android row keeps the visible summary %s, %s on the actionable ref',
+  (title, summary) => {
+    const rect = { x: 0, y: 0, width: 300, height: 80 };
+    const text = { parentIndex: 0, type: 'android.widget.TextView' };
+    const { nodes } = buildAndroidHelperPresentationInput(
+      helperData,
+      [
+        { index: 0, ref: 'e1', type: 'android.widget.LinearLayout', hittable: true, rect },
+        { ...text, index: 1, label: title, rect: { ...rect, height: 40 } },
+        { ...text, index: 2, label: summary, rect: { ...rect, y: 40, height: 40 } },
+      ],
+      {},
+    );
+
+    expect(nodes).toMatchObject([{ ref: 'e1', label: `${title}, ${summary}` }]);
+  },
+);
+
 test('a row keeps its own passive label alongside an independent button', () => {
   const input: SnapshotNode[] = [
     { index: 0, type: 'root' },
