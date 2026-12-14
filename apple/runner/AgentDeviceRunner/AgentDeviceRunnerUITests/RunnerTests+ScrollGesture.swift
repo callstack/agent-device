@@ -40,6 +40,10 @@ let runnerDefaultDragDurationMs = 250.0
 // of each axis so a saturated scroll never touches down inside the status bar / Dynamic Island band
 // (#1781 A1).
 private let runnerDefaultEdgePaddingFraction = 0.1
+// Bottom bars, tab bars, docks and floating composers sit in the outer ~20% of the screen and take
+// the touch a swipe starts on, so the list under them never moves. The swipe keeps its length and
+// shifts until its start point is clear of that band, as far as the edge padding allows.
+private let runnerDefaultSwipeStartBandFraction = 0.2
 
 func runnerScrollGesturePlan(
   direction: RunnerScrollDirection,
@@ -63,21 +67,44 @@ func runnerScrollGesturePlan(
   let halfTravel = (travelPixels / 2).rounded()
   let centerX = (referenceWidth / 2).rounded()
   let centerY = (referenceHeight / 2).rounded()
+  let axisCenter = direction.isVertical ? centerY : centerX
+  // `up`/`left` start at the low end of the lane; `down`/`right` start at the high end.
+  let startsLow = direction == .up || direction == .left
+  let shift = runnerSwipeStartShift(
+    low: axisCenter - halfTravel,
+    high: axisCenter + halfTravel,
+    startsLow: startsLow,
+    axisLength: axisLength,
+    edgePadding: edgePadding
+  )
+  let low = axisCenter - halfTravel + shift
+  let high = axisCenter + halfTravel + shift
+  let (start, end) = startsLow ? (low, high) : (high, low)
 
-  func plan(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double) -> RunnerScrollGesturePlan {
-    RunnerScrollGesturePlan(x1: x1, y1: y1, x2: x2, y2: y2, travelPixels: travelPixels)
+  if direction.isVertical {
+    return RunnerScrollGesturePlan(x1: centerX, y1: start, x2: centerX, y2: end, travelPixels: travelPixels)
   }
+  return RunnerScrollGesturePlan(x1: start, y1: centerY, x2: end, y2: centerY, travelPixels: travelPixels)
+}
 
-  switch direction {
-  case .up:
-    return plan(centerX, centerY - halfTravel, centerX, centerY + halfTravel)
-  case .down:
-    return plan(centerX, centerY + halfTravel, centerX, centerY - halfTravel)
-  case .left:
-    return plan(centerX - halfTravel, centerY, centerX + halfTravel, centerY)
-  case .right:
-    return plan(centerX + halfTravel, centerY, centerX - halfTravel, centerY)
+// Moves the lane along its axis until its start point leaves the outer start band, without moving
+// either end into the edge padding. A lane the padding already fills (a saturated scroll) or a lane
+// that already starts clear of the band stays where it is. Mirrors `swipeStartShift` in
+// packages/contracts/src/scroll-gesture.ts.
+private func runnerSwipeStartShift(
+  low: Double,
+  high: Double,
+  startsLow: Bool,
+  axisLength: Double,
+  edgePadding: Double
+) -> Double {
+  let startBand = max(edgePadding, (axisLength * runnerDefaultSwipeStartBandFraction).rounded())
+  if startsLow {
+    let wanted = max(0, startBand - low)
+    return min(wanted, max(0, axisLength - edgePadding - high))
   }
+  let wanted = min(0, axisLength - startBand - high)
+  return max(wanted, min(0, edgePadding - low))
 }
 
 struct RunnerDragCommandDefaults {
