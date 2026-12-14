@@ -118,7 +118,7 @@ extension RunnerTests {
     var observation: SnapshotObservationPayload? = nil
     /// Set when SpringBoard serves a tap or a notification reply in place (iOS only).
     var servesSpringboard = false
-    var notificationReply: Result<TextEntryTarget, TextEntryFocusNotConfirmed>? = nil
+    var notificationReply: TextEntryTarget? = nil
   }
 
   enum ActiveCommandPreparation {
@@ -399,12 +399,7 @@ extension RunnerTests {
       return response
     case .context(let context):
       activeApp = context.app
-      do {
-        notificationReply = try context.notificationReply?.get()
-      } catch {
-        clearRememberedTextEntryTap()
-        return textEntryFailureResponse(.notFocused)
-      }
+      notificationReply = context.notificationReply
       activeAppBundleId = context.servesSpringboard
         ? Self.springboardBundleId
         : context.systemSurface?.bundleId ?? mainOwned.bundleId
@@ -594,6 +589,8 @@ extension RunnerTests {
       return prepareActivatedTarget(command: command)
     case .mayLaunch:
       if shouldSkipAppActivationPreflight(command) {
+        // The one request-dependent bypass: a coordinate-only synthesized tap whose cached target is
+        // already foreground needs nothing brought forward.
         return .context(ActiveCommandContext(app: resolveAppWithoutActivation(command: command)))
       }
       if coordinateTapLandsOnSpringboard(command) {
@@ -627,36 +624,35 @@ extension RunnerTests {
     {
       return .response(notRunning)
     }
-    // Activating the session app would dismiss a focused notification reply.
-    func replyBeforeActivation() -> ActiveCommandContext? {
-#if os(iOS) && targetEnvironment(simulator)
-      if let reply = notificationReply(for: command) {
-        return ActiveCommandContext(app: springboard, servesSpringboard: true, notificationReply: reply)
-      }
-#endif
-      return nil
+    if requestedBundleId == nil {
+      // Do not reuse stale bundle targets when the caller does not explicitly request one.
+      invalidateCachedTarget(reason: "missing_app_bundle")
     }
-
+#if os(iOS) && targetEnvironment(simulator)
+    // Activating a non-foreground session app would dismiss a focused notification reply.
+    if isBareAppendType(command), resolveAppWithoutActivation(command: command).state != .runningForeground,
+      let reply = notificationReply()
+    {
+      guard case .success(let target) = reply else {
+        clearRememberedTextEntryTap()
+        return .response(textEntryFailureResponse(.notFocused))
+      }
+      return .context(ActiveCommandContext(app: springboard, servesSpringboard: true, notificationReply: target))
+    }
+#endif
     if let bundleId = requestedBundleId {
       if mainOwned.bundleId != bundleId || mainOwned.app == nil {
-        let context = activateTarget(bundleId: bundleId, reason: "bundle_changed", beforeActivation: replyBeforeActivation)
-        if context.servesSpringboard { return .context(context) }
+        _ = activateTarget(bundleId: bundleId, reason: "bundle_changed")
       } else {
         refreshCachedTargetIfProcessChanged(bundleId: bundleId)
       }
-    } else {
-      // Do not reuse stale bundle targets when the caller does not explicitly request one.
-      invalidateCachedTarget(reason: "missing_app_bundle")
     }
 
     // Read back after the bundle resolution above, which is what may have just bound a target.
     var activeApp = mainOwned.app ?? app
     if let bundleId = requestedBundleId, targetNeedsActivation(activeApp) {
-      let context = activateTarget(bundleId: bundleId, reason: "stale_target", beforeActivation: replyBeforeActivation)
-      if context.servesSpringboard { return .context(context) }
-      activeApp = context.app
+      activeApp = activateTarget(bundleId: bundleId, reason: "stale_target")
     } else if requestedBundleId == nil, targetNeedsActivation(activeApp) {
-      if let reply = replyBeforeActivation() { return .context(reply) }
       ensureRunnerHostAppActive(reason: "missing_app_bundle")
       activeApp = app
     }
@@ -667,9 +663,7 @@ extension RunnerTests {
     )
     if !skipExistenceWait && !activeApp.waitForExistence(timeout: appExistenceTimeout) {
       if let bundleId = requestedBundleId {
-        let context = activateTarget(bundleId: bundleId, reason: "missing_after_wait", beforeActivation: replyBeforeActivation)
-        if context.servesSpringboard { return .context(context) }
-        activeApp = context.app
+        activeApp = activateTarget(bundleId: bundleId, reason: "missing_after_wait")
         guard activeApp.waitForExistence(timeout: appExistenceTimeout) else {
           return .response(Response(ok: false, error: .targetAppUnavailable(bundleId: bundleId)))
         }
@@ -680,11 +674,8 @@ extension RunnerTests {
 
     if command.traits.isInteraction {
       if let bundleId = requestedBundleId, activeApp.state != .runningForeground {
-        let context = activateTarget(bundleId: bundleId, reason: "interaction_foreground_guard", beforeActivation: replyBeforeActivation)
-        if context.servesSpringboard { return .context(context) }
-        activeApp = context.app
+        activeApp = activateTarget(bundleId: bundleId, reason: "interaction_foreground_guard")
       } else if requestedBundleId == nil, activeApp.state != .runningForeground {
-        if let reply = replyBeforeActivation() { return .context(reply) }
         ensureRunnerHostAppActive(reason: "interaction_missing_app_bundle")
         activeApp = app
       }
@@ -770,10 +761,16 @@ extension RunnerTests {
     )
   }
 
-  /// A coordinate-only synthesized tap can use the cached foreground target even when AX fails.
+  /// The one activation bypass that depends on the request rather than on the command: a tap that
+  /// needs nothing the preflight would bring forward. Commands whose own classification answers
+  /// without the session app's foreground state are handled by their `launchPolicy` (#2890).
   @MainActor
   func shouldSkipAppActivationPreflight(_ command: Command) -> Bool {
 #if os(iOS)
+    // Coordinate-only synthesized taps can run after an AX-fatal foreground screen because they do not
+    // need app activation, window lookup, keyboard lookup, or element resolution. Selector/text
+    // interactions intentionally stay on the normal AX path because they need an element query.
+    // Scroll/drag/sequence keep the normal foreground guard and stabilization path.
     guard command.text == nil, command.selectorKey == nil else { return false }
     guard hasCachedTargetForActivationSkip(command: command) else { return false }
     return isCoordinateOnlyTap(command)
