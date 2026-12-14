@@ -84,6 +84,12 @@ async function startStore(env: HostEnvironment['env'], builtins: readonly Plugin
       startBackgroundCommand: async () => {
         throw new Error('setup must not keep a command running');
       },
+      requestLoopbackHttp: async () => {
+        throw new Error('no loopback request expected');
+      },
+      openInteractiveCommand: async () => {
+        throw new Error('no interactive process expected');
+      },
       launchDetached: async () => {
         throw new Error('setup must not launch a detached process');
       },

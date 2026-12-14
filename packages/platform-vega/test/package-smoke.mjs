@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +14,7 @@ import { preparePlatformPackage } from '../../../scripts/lib/platform-package-sm
  * environment: the plugin spawns with the host environment it was set up with, so nothing this
  * fixture needs travels through it.
  */
-function vegaStubSource(logFile) {
+function vegaStubSource(logFile, vdaPath) {
   return [
     '#!/usr/bin/env node',
     "const fs = require('node:fs');",
@@ -25,11 +25,61 @@ function vegaStubSource(logFile) {
       String.raw`, "ARGS: " + joined + "\nPATH: " + process.env.PATH + "\nHOME: " + process.env.HOME + "\n");`,
     String.raw`const answer = (text) => process.stdout.write(text + "\n");`,
     'if (joined === "--version") answer("0.2.0");',
+    'else if (joined === "which vda") answer(' + JSON.stringify(vdaPath) + ');',
     'else if (joined.includes("device list")) answer("VirtualDevice : running");',
     'else if (joined.includes("is-connected")) answer("VirtualDevice is connected");',
-    'else if (joined.includes("launch-app")) answer("Launched");',
-    'else if (joined.includes("terminate-app")) answer("Terminated");',
     'else answer("ok");',
+  ].join('\n');
+}
+
+/**
+ * A stand-in for the SDK's `vda`, which the Vega CLI stub names for `vega which vda`. It lists the Virtual Device
+ * under its own name and answers each device command it reads from stdin between the device shell's markers,
+ * appending what it ran to `logFile`.
+ */
+function vdaStubSource(logFile, toolkitPort) {
+  return [
+    '#!/usr/bin/env node',
+    "const fs = require('node:fs');",
+    'const args = process.argv.slice(2);',
+    'const log = (line) => fs.appendFileSync(' +
+      JSON.stringify(logFile) +
+      String.raw`, line + "\n");`,
+    'log("ARGS: " + args.join(" ") + " HOME: " + process.env.HOME);',
+    String.raw`if (args[0] === "devices") { process.stdout.write("List of devices attached\nVirtualDevice\tdevice\n"); process.exit(0); }`,
+    'if (args.includes("forward")) { process.stdout.write("' +
+      toolkitPort +
+      String.raw`\n"); process.exit(0); }`,
+    // An open shell: each command line is answered as it arrives, followed by the end marker it names.
+    'let input = "";',
+    'process.stdin.on("data", (chunk) => {',
+    '  input += chunk;',
+    String.raw`  for (let newline = input.indexOf("\n"); newline >= 0; newline = input.indexOf("\n")) {`,
+    '    const line = input.slice(0, newline);',
+    '    input = input.slice(newline + 1);',
+    String.raw`    const match = /^(.*) 2>\/dev\/null; status=\$\?; echo; echo (__AGENT_DEVICE_VEGA_END_\d+__) \$status$/.exec(line);`,
+    '    if (!match) continue;',
+    '    log("SHELL: " + match[1]);',
+    String.raw`    process.stdout.write("ok\n\n" + match[2] + " 0\n");`,
+    '  }',
+    '});',
+  ].join('\n');
+}
+
+/** A toolkit stand-in that answers every JSON-RPC request with an empty tree and logs each request body. */
+function toolkitServerSource(logFile) {
+  return [
+    "const http = require('node:http');",
+    "const fs = require('node:fs');",
+    'const server = http.createServer((request, response) => {',
+    '  let body = "";',
+    '  request.on("data", (chunk) => (body += chunk));',
+    '  request.on("end", () => {',
+    '    fs.appendFileSync(' + JSON.stringify(logFile) + String.raw`, body + "\n");`,
+    String.raw`    response.end('{"jsonrpc":"2.0","id":1,"result":"<root/>"}');`,
+    '  });',
+    '});',
+    String.raw`server.listen(0, "127.0.0.1", () => process.stdout.write(server.address().port + "\n"));`,
   ].join('\n');
 }
 
@@ -53,7 +103,8 @@ function execRecordsOf(openLogPath, command) {
     .filter((record) => record.command === command);
 }
 
-test('packed core discovers vega only after the managed platform is installed', () => {
+test('packed core discovers vega only after the managed platform is installed', async () => {
+  let toolkit;
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-device-vega-pack-'));
   // The Vega CLI is a host tool the plugin reads through PATH and through the home's default
   // install. A machine that has it installed would answer its own device list, so every CLI run
@@ -131,8 +182,21 @@ test('packed core discovers vega only after the managed platform is installed', 
     // leave the request's log without one exec record, which is what the trace check below refuses.
     fs.mkdirSync(stubBin, { recursive: true });
     const vegaCalls = path.join(scratch, 'vega-calls.log');
+    // The device's Automation Toolkit as the forwarded port reaches it. It runs in its own process, because
+    // this test drives the CLI synchronously and its own event loop cannot answer the daemon meanwhile.
+    const toolkitLog = path.join(scratch, 'toolkit-requests.log');
+    toolkit = spawn(process.execPath, ['-e', toolkitServerSource(toolkitLog)], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    const toolkitPort = await new Promise((listening) =>
+      toolkit.stdout.once('data', (chunk) => listening(Number(String(chunk).trim()))),
+    );
+    const vdaCalls = path.join(scratch, 'vda-calls.log');
+    const vdaStub = path.join(stubBin, 'vda');
+    fs.writeFileSync(vdaStub, vdaStubSource(vdaCalls, toolkitPort), 'utf8');
+    fs.chmodSync(vdaStub, 0o755);
     const stub = path.join(stubBin, process.platform === 'win32' ? 'vega.cmd' : 'vega');
-    fs.writeFileSync(stub, vegaStubSource(vegaCalls), 'utf8');
+    fs.writeFileSync(stub, vegaStubSource(vegaCalls, vdaStub), 'utf8');
     fs.chmodSync(stub, 0o755);
     // The running daemon was launched without the stub directory, so the CLI that starts its daemon
     // must carry it, and the stub has to be off the plain host PATH before this point.
@@ -175,27 +239,27 @@ test('packed core discovers vega only after the managed platform is installed', 
       invoked.some((line) => line === 'ARGS: device list'),
       `discovery never asked the CLI for devices: ${invoked.join(' | ')}`,
     );
-    assert.ok(
-      invoked.some((line) =>
-        /^ARGS: device launch-app --device VirtualDevice --appName com\.example\.app\.main$/.test(
-          line,
-        ),
-      ),
-      `open never launched an app through the CLI: ${invoked.join(' | ')}`,
+    assert.match(
+      fs.readFileSync(toolkitLog, 'utf8'),
+      /"method":"getPageSource"/,
+      'open never read the page source over the forwarded toolkit port',
     );
+    const vdaRecorded = fs.readFileSync(vdaCalls, 'utf8').split('\n').filter(Boolean);
+    for (const [shellCommand, step] of [
+      ["vmsgr send 'pkg://com.example.app.main'", 'open never launched the app'],
+      ['inputd-cli button_press KEY_DOWN --holdDuration 120', 'the remote press never ran'],
+      ["vlcm terminate-app --pkg-id 'com.example.app' --force", 'close never stopped the app'],
+    ]) {
+      assert.ok(
+        vdaRecorded.includes(`SHELL: ${shellCommand}`),
+        `${step} in the vda shell: ${vdaRecorded.join(' | ')}`,
+      );
+    }
     assert.ok(
-      invoked.some(
-        (line) =>
-          line ===
-          'ARGS: device run-cmd --device VirtualDevice --command inputd-cli button_press KEY_DOWN --holdDuration 120',
-      ),
-      `the remote press never reached the CLI: ${invoked.join(' | ')}`,
-    );
-    assert.ok(
-      invoked.some((line) =>
-        /^ARGS: device terminate-app --device VirtualDevice --appName /.test(line),
-      ),
-      `close never terminated the app: ${invoked.join(' | ')}`,
+      vdaRecorded
+        .filter((line) => line.startsWith('ARGS: '))
+        .every((line) => line.endsWith(`HOME: ${scratch}`)),
+      `vda ran with homes the plugin did not build: ${vdaRecorded.join(' | ')}`,
     );
     // Each spawn got the host home the plugin was set up with, not the daemon user's home.
     assert.ok(
@@ -203,40 +267,23 @@ test('packed core discovers vega only after the managed platform is installed', 
       `the CLI ran with homes the plugin did not build: ${homes.join(' | ')}`,
     );
 
-    // The route proof: every CLI call of a `--debug` request is recorded in that request's exec
-    // trace. Spawned through the bundle's own host-kit copy instead, the trace is empty — the calls
-    // would be unattributable to the request that asked for them.
-    // Each call names itself by its timeout: discovery asks 10s, an app command 30s, and the remote
-    // press above 10s plus its hold duration. Discovery runs on the core's own route on any build,
-    // so a bare "the request traced a `vega` spawn" would pass while the interactor's own call went
-    // untraced; naming the timeout is what pins the call the plugin itself made.
-    for (const [command, timeoutMs, expected] of [
-      ['open', 30_000, 'device launch-app'],
-      ['tv-remote', 10_120, 'button_press'],
-      ['close', 30_000, 'device terminate-app'],
-    ]) {
-      const records = execRecordsOf(openLogPath, command);
-      const spawns = records.filter(
-        (record) => record.data?.event === 'spawn' && record.data.timeoutMs === timeoutMs,
+    // The route proof: every spawn a `--debug` request makes is recorded in that request's exec trace.
+    // Spawned through the bundle's own host-kit copy instead, the trace is empty. On a fresh daemon,
+    // `open` looks the device up with `vda` before it opens the device shell, through the host it was
+    // set up with, so its record must hold those `vda` spawns and their clean exits.
+    const openRecords = execRecordsOf(openLogPath, 'open');
+    const vdaSpawns = openRecords.filter(
+      (record) => record.data?.event === 'spawn' && record.data.command === 'vda',
+    );
+    assert.ok(vdaSpawns.length > 0, `open traced no vda spawn: ${JSON.stringify(openRecords)}`);
+    for (const spawn of vdaSpawns.filter((record) => record.data.timeoutMs !== undefined)) {
+      const exit = openRecords.find(
+        (record) => record.data?.event === 'exit' && record.data.execId === spawn.data.execId,
       );
-      const exits = records.filter(
-        (record) => record.data?.event === 'exit' && record.data.timeoutMs === timeoutMs,
-      );
-      assert.equal(
-        spawns.length,
-        1,
-        `the ${command} request traced ${spawns.length} '${expected}' spawns out of ${records.length} exec records`,
-      );
-      assert.equal(
-        exits.length,
-        1,
-        `the ${command} request never saw its '${expected}' call exit: ${JSON.stringify(exits)}`,
-      );
-      assert.equal(spawns[0].data.command, 'vega');
-      assert.equal(exits[0].data.execId, spawns[0].data.execId);
-      assert.equal(exits[0].data.exitCode, 0);
+      assert.equal(exit?.data.exitCode, 0, `open's vda lookup never exited cleanly`);
     }
   } finally {
+    toolkit?.kill();
     try {
       if (fs.existsSync(path.join(scratch, 'node_modules/agent-device')))
         runCli(0, 'daemon', 'stop');

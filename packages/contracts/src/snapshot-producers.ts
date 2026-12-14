@@ -25,6 +25,7 @@ export type KnownSnapshotProducer =
   | 'harmonyos-uitest'
   | 'macos-helper'
   | 'linux-atspi'
+  | 'vega-automation-toolkit'
   | 'agent-browser';
 
 export type SnapshotProducer = KnownSnapshotProducer;
@@ -199,6 +200,15 @@ export const SNAPSHOT_PRODUCERS = {
     sparseRootWarning: 'none',
   },
   'linux-atspi': {
+    channels: ['linux-atspi'],
+    truncation: 'available',
+    residue: 'source-measured',
+    quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
+    refs: 'dense',
+    sparseRootWarning: 'none',
+  },
+  'vega-automation-toolkit': {
     channels: ['linux-atspi'],
     truncation: 'available',
     residue: 'source-measured',

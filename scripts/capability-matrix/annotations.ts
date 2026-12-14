@@ -79,6 +79,12 @@ const keyboardWithoutShortcuts = {
   refuses: ['keyboardPress'],
 } satisfies CellQualification;
 
+// Vega serves snapshot and diff from the Automation Toolkit tree, but `audit` stays refused.
+const vegaSnapshotWithoutAudit = {
+  text: 'Snapshot and diff; audit is refused',
+  admits: ['captureSnapshot'],
+} satisfies CellQualification;
+
 export const MATRIX_SECTIONS: readonly MatrixSection[] = [
   {
     id: 'inspect',
@@ -91,13 +97,21 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
         link: docs('snapshots'),
         advertises: ['captureSnapshot'],
         note: 'A capture returns a tree only when the app or desktop exposes an accessibility tree.',
+        cells: { 'vega-vvd': vegaSnapshotWithoutAudit },
       },
       {
         id: 'refs-selectors',
         label: 'Refs, selectors, element lookup, and attribute reads',
-        commands: ['find', 'get', 'is', 'focus'],
+        commands: ['find', 'get', 'is'],
         link: docs('selectors'),
-        advertises: ['captureSnapshot', 'focusPoint'],
+        advertises: ['captureSnapshot'],
+      },
+      {
+        id: 'focus',
+        label: 'Focus an element',
+        commands: ['focus'],
+        link: docs('selectors'),
+        advertises: ['focusPoint'],
       },
       {
         id: 'screenshot',
@@ -206,6 +220,11 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
           },
           'aws-device-farm-ios': {
             text: 'Dismiss only',
+            admits: ['keyboardDismiss'],
+            refuses: ['keyboardStatus', 'keyboardEnter', 'keyboardPress'],
+          },
+          'vega-vvd': {
+            text: 'Dismiss only; status, enter, and shortcuts unsupported',
             admits: ['keyboardDismiss'],
             refuses: ['keyboardStatus', 'keyboardEnter', 'keyboardPress'],
           },

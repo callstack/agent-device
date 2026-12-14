@@ -50,7 +50,7 @@ function createPluginHost(
     processId: 4242,
     runCommand: async (executable, args) => {
       input.commands?.push({ executable, args });
-      return { stdout: '', stderr: '', exitCode: 0 };
+      return { stdout: vdaAnswer(executable, args), stderr: '', exitCode: 0 };
     },
     // The real host probe: a test that names a home proves the plugin resolves the CLI from a file
     // on disk, not from a verdict this fixture hands it.
@@ -76,12 +76,43 @@ function createPluginHost(
     startBackgroundCommand: async () => {
       throw new Error('the Vega family streams no host process');
     },
+    // An open `vda shell` that answers every command it is sent with an empty success.
+    requestLoopbackHttp: async () => {
+      throw new Error('no loopback request expected');
+    },
+    openInteractiveCommand: async (executable, args) => {
+      input.commands?.push({ executable, args });
+      const listeners: ((chunk: string) => void)[] = [];
+      return {
+        write: (line) => {
+          const marker = /(__AGENT_DEVICE_VEGA_END_\d+__) \$status/.exec(line)?.[1];
+          if (marker)
+            queueMicrotask(() => listeners.forEach((listener) => listener(`\n${marker} 0\n`)));
+        },
+        onStdout: (listener) => {
+          listeners.push(listener);
+        },
+        exited: new Promise<void>(() => undefined),
+        terminate: () => undefined,
+      };
+    },
     launchDetached: async () => {
       throw new Error('the Vega family starts no detached process');
     },
     emitDiagnostic,
     withDiagnosticTimer,
   };
+}
+
+const VDA = '/sdk/bin/vda';
+
+/** The SDK's `vda` as the Vega CLI finds it, listing the Virtual Device. */
+function vdaAnswer(executable: string, args: readonly string[]): string {
+  if (args.join(' ') === 'which vda') return `${VDA}\n`;
+  if (executable === VDA && args[0] === 'devices') {
+    return 'List of devices attached\nVirtualDevice\tdevice\n';
+  }
+  return '';
 }
 
 function setupVegaPlatform(host?: PlatformHost): VegaPlatformRegistration {
@@ -175,12 +206,7 @@ test('setup binds its own host into every interactor it returns', async () => {
   await pathInteractor.back();
   await homeInteractor.back();
 
-  assert.deepEqual(
-    pathCommands.map(({ executable }) => executable),
-    ['vega'],
-  );
-  assert.deepEqual(
-    homeCommands.map(({ executable }) => executable),
-    [install],
-  );
+  // `back` asks the Vega CLI its setup host resolved for `vda`, then runs the key in a `vda` shell.
+  assert.deepEqual([...new Set(pathCommands.map(({ executable }) => executable))], ['vega', VDA]);
+  assert.deepEqual([...new Set(homeCommands.map(({ executable }) => executable))], [install, VDA]);
 });
