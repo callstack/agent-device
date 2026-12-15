@@ -263,7 +263,7 @@ What a **Yes** does not claim:
 | [Foldable pose](/docs/commands#navigation) | Foldable models only | No | Foldable models only | No | No | No |
 | [TV remote keys](/docs/commands#tv-targets) | No | No | No | No | No | No |
 | [System and app settings helpers](/docs/commands#settings-helpers) | Yes | USB-connected CoreDevice phones: Wi-Fi and Airplane Mode switches; other settings and reads unsupported | Yes | Yes | Clear app state only; other settings and reads unsupported | Clear app state only; other settings and reads unsupported |
-| [Clipboard read and write](/docs/commands#clipboard) | Yes | No | Build-dependent; unavailable on AOSP builds without `cmd clipboard` | Build-dependent; unavailable on AOSP builds without `cmd clipboard` | No | No |
+| [Clipboard read and write](/docs/commands#clipboard) | Yes | No | Read with the test IME, write with `cmd clipboard` | Read with the test IME, write with `cmd clipboard` | No | No |
 | [Push notification simulation](/docs/commands#push-notification-simulation) | Yes | No | Yes | Yes | No | No |
 | [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes | Yes | Yes | Yes | No | No |
 | [Call and SMS simulation](/docs/commands#navigation) | No | No | Yes | No | No | No |
@@ -282,7 +282,7 @@ What a **Yes** does not claim:
 | [Foldable pose](/docs/commands#navigation) | Foldable models only | No | No | No | No |
 | [TV remote keys](/docs/commands#tv-targets) | Yes | Yes | Yes | Yes | Yes |
 | [System and app settings helpers](/docs/commands#settings-helpers) | Yes | Yes | Set only; no reads | No | No |
-| [Clipboard read and write](/docs/commands#clipboard) | Build-dependent; unavailable on AOSP builds without `cmd clipboard` | Build-dependent; unavailable on AOSP builds without `cmd clipboard` | Yes | No | No |
+| [Clipboard read and write](/docs/commands#clipboard) | Read with the test IME, write with `cmd clipboard` | Read with the test IME, write with `cmd clipboard` | Yes | No | No |
 | [Push notification simulation](/docs/commands#push-notification-simulation) | Yes | Yes | Yes | No | No |
 | [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes | Yes | Yes | Yes | No |
 | [Call and SMS simulation](/docs/commands#navigation) | Yes | No | No | No | No |
@@ -330,7 +330,7 @@ What a **Yes** does not claim:
 - **Phone hardware buttons**: Each button is a separate operation; a target that answers the row still refuses buttons it does not model.
 - **Lock screen**: Unlock refuses a lock that asks for a PIN, pattern, password, or passcode.
 - **System and app settings helpers**: Each helper admits on its own, and a target may run only a subset of the helpers.
-- **Clipboard read and write**: A **Yes** means the target exposes clipboard automation. Android depends on the build: AOSP clipboard services from `android13-release` through `android16-release` have no `cmd clipboard` implementation, so such a build refuses the commands, and on builds that answer, Android focus rules can still make a read come back blank.
+- **Clipboard read and write**: Android reads require the active agent-device test IME with clipboard support. Writes require a build that implements `cmd clipboard`.
 
 ## Capabilities that are not per-device commands
 

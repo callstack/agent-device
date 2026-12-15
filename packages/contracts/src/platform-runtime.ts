@@ -186,6 +186,8 @@ export const PLATFORM_RUNTIME_REASONS = {
   // The runtime owner lacks a capability the request needs, such as a provider API, an interactor
   // member, an active provider session or a log transport.
   ownerCapabilityMissing: { reason: 'owner-capability-missing' },
+  // The test IME is inactive, lacks clipboard read support or returned no valid answer.
+  androidClipboardReadRouteUnavailable: { reason: 'android_clipboard_read_route_unavailable' },
   /**
    * Where the provider records traffic at all, it publishes that report only after its own session
    * ends, on the provider's side.
@@ -207,6 +209,7 @@ const RUNTIME_OPERATION_UNAVAILABILITY_REASONS: ReadonlySet<string> = new Set([
   PLATFORM_RUNTIME_REASONS.unsupportedDeviceScope.reason,
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   PLATFORM_RUNTIME_REASONS.ownerCapabilityMissing.reason,
+  PLATFORM_RUNTIME_REASONS.androidClipboardReadRouteUnavailable.reason,
   PLATFORM_RUNTIME_REASONS.networkCapturePostSession.reason,
 ]);
 
@@ -228,6 +231,7 @@ export type RuntimeOperationUnavailability = Readonly<{
     | 'unsupportedDeviceScope'
     | 'unsupportedProviderMode'
     | 'ownerCapabilityMissing'
+    | 'androidClipboardReadRouteUnavailable'
     | 'networkCapturePostSession'
   >;
   hint?: string;

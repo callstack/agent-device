@@ -77,8 +77,9 @@ reports it as a rejected broadcast, so a malformed broadcast cannot crash the IM
 - `ACTION_CLEAR_TEXT` -- select-all and commit an empty string.
 - `ACTION_READ_CLIPBOARD_B64` -- read the primary clip as the current input method service (the
   route Android 10+ allows for a clipboard read) and answer with its text, base64, on
-  `data="text=<base64>"`. A clipboard with no text answers an empty payload, which is the
-  clipboard's content, not a refusal.
+  `data="text=<base64>"`. If the service reports no clip, the helper checks for a focused
+  editor before returning an empty payload. A missing editor returns code 3. A missing
+  clipboard service or a changed input method returns code 4.
 
 Protocol `android-ime-helper-v2` makes every known action answer with an **ordered result**
 (`goAsync()` + `setResult(...)`), so `am broadcast` blocks until the receiver finishes and prints

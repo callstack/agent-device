@@ -82,9 +82,9 @@ The clipboard write rides that shell command, so `agent-device` checks each devi
 
 Android 10+ restricts clipboard reads to the app with input focus or the current input method service, and `adb shell` is neither. `agent-device` reads the clipboard through its bundled test IME instead — an input method service may read the clipboard, and `agent-device` already installs and activates that IME. A read runs only while that IME is the device's active input method; a read never activates the IME to answer itself.
 
-- `capabilities` lists `clipboard read` only while the test IME is active on that device.
+- `capabilities` lists `clipboard read` only while the selected helper declares clipboard read support and is the active input method.
 - With the IME inactive, `clipboard read` fails with `UNSUPPORTED_OPERATION` and reason `android_clipboard_read_route_unavailable`. Open a session with the test IME enabled (default for emulators, `open --test-ime` to opt in on a device), then retry.
-- With the IME active but no app holding input focus, the read fails with reason `android_clipboard_read_no_connection`. Focus an app window, then retry.
+- If Android reports no clip and the IME has no focused editor, the read fails with reason `android_clipboard_read_no_connection`. Focus an editable text field, then retry.
 - A clipboard that is genuinely empty answers `text: ""`. An empty string is the clipboard's content, never a denial.
 
 **Workaround for a read without the test IME:** verify a copy flow from the app side. Trigger the app's copy action, paste into a focused text field, and read that field back with `snapshot`. This proves the app's own clipboard write, which an adb-side read never could.

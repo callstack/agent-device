@@ -1,9 +1,21 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
-import type { AndroidAdbExecutor } from '../adb-executor.ts';
+import { afterEach, beforeEach, describe, test } from 'vitest';
+import type { DeviceInfo } from '@agent-device/kernel/device';
+
+import { bindAndroidAdbHostStub } from '../adb-host.fixtures.ts';
+import { withAndroidAdbProvider } from '../adb-executor.ts';
+import type { AndroidAdbExecutor } from '../adb-transport.ts';
+import type { AndroidImeHelperArtifact, AndroidImeHelperManifest } from '../helper-artifacts.ts';
+import {
+  resetAndroidTestImeActivationCacheForTests,
+  setAndroidTestImeActiveForTests,
+} from '../ime-state.ts';
+
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { promises as fs } from 'node:fs';
 import {
+  androidClipboardReadAvailable,
+  readAndroidClipboardText,
   dismissAndroidKeyboard,
   getAndroidKeyboardState,
   getAndroidKeyboardStatusWithAdb,
@@ -541,4 +553,148 @@ test('dismissAndroidKeyboard fails explicitly when non-navigation dismiss does n
       );
     },
   );
+});
+
+describe('clipboard reads through the Android test IME', () => {
+  const DEVICE: DeviceInfo = {
+    platform: 'android',
+    id: 'emulator-5554',
+    name: 'Pixel',
+    kind: 'emulator',
+    booted: true,
+  };
+  const HELPER_SERVICE = 'com.callstack.agentdevice.imehelper/.TestInputMethodService';
+  const HELPER_PACKAGE = 'com.callstack.agentdevice.imehelper';
+  const READ_ACTION = 'com.callstack.agentdevice.imehelper.ACTION_READ_CLIPBOARD_B64';
+
+  function helperArtifact(options: { clipboardRead?: boolean } = {}): AndroidImeHelperArtifact {
+    const manifest: AndroidImeHelperManifest = {
+      name: 'android-ime-helper',
+      version: '0.0.0',
+      assetName: 'helper.apk',
+      sha256: 'a'.repeat(64),
+      packageName: HELPER_PACKAGE,
+      versionCode: 2,
+      serviceComponent: HELPER_SERVICE,
+      broadcastProtocol: 'android-ime-helper-v2',
+      ...options,
+    };
+    return { apkPath: '/fixture/helper.apk', manifest };
+  }
+
+  const settings = ['shell', 'settings', 'get', 'secure', 'default_input_method'];
+  const unavailable = {
+    code: 'UNSUPPORTED_OPERATION',
+    reason: 'android_clipboard_read_route_unavailable',
+    hint: /--test-ime/,
+  };
+
+  beforeEach(() => {
+    bindAndroidAdbHostStub();
+    setAndroidTestImeActiveForTests(DEVICE, true);
+  });
+  afterEach(() => resetAndroidTestImeActivationCacheForTests());
+
+  function withReader<T>(
+    exec: AndroidAdbExecutor,
+    run: () => Promise<T>,
+    artifact = helperArtifact({ clipboardRead: true }),
+  ) {
+    return withAndroidAdbProvider(
+      { exec, imeHelperArtifact: artifact },
+      { serial: DEVICE.id },
+      run,
+    );
+  }
+
+  function readReply(stdout: string, exitCode = 0) {
+    return withReader(
+      async (args) => {
+        if (args[1] === 'settings') {
+          assert.deepEqual(args, settings);
+          return { exitCode: 0, stdout: HELPER_SERVICE, stderr: '' };
+        }
+        assert.deepEqual(args, [
+          'shell',
+          'am',
+          'broadcast',
+          '-p',
+          HELPER_PACKAGE,
+          '-a',
+          READ_ACTION,
+          '--es',
+          'protocol',
+          'android-ime-helper-v2',
+        ]);
+        return { exitCode, stdout, stderr: '' };
+      },
+      () => readAndroidClipboardText(DEVICE),
+    );
+  }
+
+  test('the read preserves Unicode, whitespace and a genuinely empty clipboard', async () => {
+    for (const text of ['', ' Łódź 📋\n']) {
+      const encoded = Buffer.from(text).toString('base64');
+      assert.equal(await readReply(`Broadcast completed: result=1, data="text=${encoded}"`), text);
+    }
+  });
+
+  test('clipboard acknowledgements require canonical base64 and valid UTF-8', async () => {
+    for (const payload of ['!', 'YQ', 'YR==', '/w==']) {
+      await assertRejectsAppError(
+        () => readReply(`Broadcast completed: result=1, data="text=${payload}"`),
+        unavailable,
+      );
+    }
+  });
+
+  test('a missing answer, missing connection and transport failure are distinct', async () => {
+    await assertRejectsAppError(() => readReply('Broadcasting: Intent'), unavailable);
+    await assertRejectsAppError(
+      () => readReply('Broadcast completed: result=4, data="clipboard-unavailable"'),
+      unavailable,
+    );
+    await assertRejectsAppError(
+      () => readReply('Broadcast completed: result=3, data="no-input-connection"'),
+      {
+        code: 'UNSUPPORTED_OPERATION',
+        reason: 'android_clipboard_read_no_connection',
+        hint: /editable text field/i,
+      },
+    );
+    await assertRejectsAppError(() => readReply('', 1), { code: 'COMMAND_FAILED' });
+  });
+
+  async function expectUnavailable() {
+    assert.equal(await androidClipboardReadAvailable(DEVICE), false);
+    await assertRejectsAppError(() => readAndroidClipboardText(DEVICE), unavailable);
+  }
+
+  test('an undeclared helper or missing ownership refuses before any device call', async () => {
+    const unexpected: AndroidAdbExecutor = async () => assert.fail('unexpected adb call');
+    await withReader(unexpected, expectUnavailable, helperArtifact());
+    await withReader(unexpected, expectUnavailable, helperArtifact({ clipboardRead: false }));
+    setAndroidTestImeActiveForTests(DEVICE, false);
+    await withReader(unexpected, expectUnavailable);
+  });
+
+  test('a switched IME or ownership lost during the settings read prevents broadcast', async () => {
+    let current = HELPER_SERVICE;
+    let close = false;
+    await withReader(
+      async (args) => {
+        assert.deepEqual(args, settings);
+        if (close) setAndroidTestImeActiveForTests(DEVICE, false);
+        return { exitCode: 0, stdout: current, stderr: '' };
+      },
+      async () => {
+        assert.equal(await androidClipboardReadAvailable(DEVICE), true);
+        current = 'other/.Keyboard';
+        await expectUnavailable();
+        current = HELPER_SERVICE;
+        close = true;
+        await assertRejectsAppError(() => readAndroidClipboardText(DEVICE), unavailable);
+      },
+    );
+  });
 });

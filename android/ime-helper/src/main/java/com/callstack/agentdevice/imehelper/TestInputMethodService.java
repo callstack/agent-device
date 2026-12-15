@@ -4,11 +4,13 @@ import android.Manifest;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
+import android.provider.Settings;
 import android.util.Base64;
 import android.util.Log;
 import android.view.View;
@@ -24,8 +26,8 @@ import java.nio.charset.StandardCharsets;
  * <p>Protocol {@code android-ime-helper-v2} answers every known action with an ordered result
  * ({@link BroadcastReceiver#goAsync()} + {@code setResult}), so `am broadcast` prints
  * `Broadcast completed: result=&lt;code&gt;, data="..."` and the host can tell an accepted, attempted
- * dispatch from a dropped one. Result codes are a finite set and result data carries lengths only,
- * never user text. {@code result=0} is reserved: it is what the transport prints when no receiver
+ * dispatch from a dropped one. Edits report lengths. A clipboard read returns base64-encoded
+ * UTF-8 text in the result data. {@code result=0} is reserved: it is what the transport prints when no receiver
  * answered, so a live receiver never reports it for a known action. An ack proves attempted dispatch
  * (and the {@code commitText} return), not final field content — editors may transform text.
  */
@@ -246,13 +248,30 @@ public class TestInputMethodService extends InputMethodService {
   private void readClipboard(BroadcastReceiver.PendingResult pending) {
     ClipboardManager clipboard =
         (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-    if (clipboard == null || !clipboard.hasPrimaryClip()) {
+    // The IME can change between the host's settings read and delivery of the broadcast.
+    String selected = Settings.Secure.getString(getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
+    if (clipboard == null || selected == null
+        || !new ComponentName(this, TestInputMethodService.class).equals(ComponentName.unflattenFromString(selected))) {
+      pending.setResult(RESULT_REJECTED_PAYLOAD, "clipboard-unavailable", null);
+      return;
+    }
+    if (!clipboard.hasPrimaryClip()) {
+      // A positive clip can be read by the IME without changing focus. Do not treat
+      // an absent clip on a placeholder or detached connection as proof of emptiness.
+      if (getFocusedEditorConnection() == null) {
+        pending.setResult(RESULT_NO_INPUT_CONNECTION, "no-input-connection", null);
+        return;
+      }
       pending.setResult(RESULT_COMMITTED, "text=", null);
       Log.i(TAG, "readClipboard code=" + RESULT_COMMITTED + " empty");
       return;
     }
     ClipData clip = clipboard.getPrimaryClip();
-    CharSequence text = clip != null && clip.getItemCount() > 0 ? clip.getItemAt(0).coerceToText(this) : null;
+    if (clip == null || clip.getItemCount() == 0) {
+      pending.setResult(RESULT_REJECTED_PAYLOAD, "clipboard-unavailable", null);
+      return;
+    }
+    CharSequence text = clip.getItemAt(0).getText();
     if (text == null) {
       pending.setResult(RESULT_COMMITTED, "text=", null);
       Log.i(TAG, "readClipboard code=" + RESULT_COMMITTED + " no-text");

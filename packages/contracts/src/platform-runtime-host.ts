@@ -135,6 +135,7 @@ export type AndroidToolHost = Readonly<{
     device: DeviceInfo,
     signal?: AbortSignal,
   ): Promise<AndroidClipboardShellSupport>;
+  probeClipboardRead?(device: DeviceInfo, check: 'live' | 'bound'): Promise<boolean>;
   runAdb(
     device: DeviceInfo,
     args: readonly string[],

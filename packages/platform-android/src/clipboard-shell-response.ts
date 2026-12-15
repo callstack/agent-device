@@ -37,12 +37,7 @@ export type AndroidClipboardOperation = 'read' | 'write';
 export const ANDROID_CLIPBOARD_REASONS = {
   // This Android build ships no shell command for the clipboard service.
   shellCommandUnavailable: { reason: 'android_clipboard_shell_command_unavailable' },
-  // The agent-device test IME — the only component Android 10+ lets read the clipboard — is not the device's active input method.
-  readRouteUnavailable: {
-    reason: 'android_clipboard_read_route_unavailable',
-    commands: ['clipboard'],
-  },
-  // The active test IME could not read the clipboard because no app holds input focus.
+  // The active test IME has no input connection.
   readNoConnection: { reason: 'android_clipboard_read_no_connection', commands: ['clipboard'] },
 } as const satisfies ReasonTable<'clipboard'>;
 
@@ -58,11 +53,11 @@ const ANDROID_CLIPBOARD_SHELL_COMMAND_UNAVAILABLE_HINT =
  * route — the test IME, activated when a session opens — and never another adb attempt.
  */
 const ANDROID_CLIPBOARD_READ_ROUTE_UNAVAILABLE_HINT =
-  "The agent-device test IME is not this device's active input method, and Android 10+ lets no other component read the clipboard. Open a session with the test IME enabled (default for emulators, `open --test-ime` to opt in on a device), then retry.";
+  'Open a session with a current agent-device test IME using `open --test-ime`, then retry.';
 
 /** The no-input-connection refusal's advice: the gate wants a focused component. */
 const ANDROID_CLIPBOARD_READ_NO_CONNECTION_HINT =
-  'The active agent-device test IME could not read the clipboard because no app holds input focus. Focus an app window (open the app you copied from), then retry.';
+  'Give an editable text field input focus, then retry.';
 
 export const clipboardShellUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.ownerCapabilityMissing.reason,
@@ -71,7 +66,7 @@ export const clipboardShellUnavailable = unavailableFact(
 
 /** The admission fact for a device with no read route at all. */
 export const clipboardReadRouteUnavailable = unavailableFact(
-  PLATFORM_RUNTIME_REASONS.ownerCapabilityMissing.reason,
+  PLATFORM_RUNTIME_REASONS.androidClipboardReadRouteUnavailable.reason,
   ANDROID_CLIPBOARD_READ_ROUTE_UNAVAILABLE_HINT,
 );
 
@@ -163,18 +158,18 @@ export function androidClipboardReadRouteUnavailableError(
     'UNSUPPORTED_OPERATION',
     'This Android device cannot answer a clipboard read.',
     {
-      reason: ANDROID_CLIPBOARD_REASONS.readRouteUnavailable.reason,
+      reason: PLATFORM_RUNTIME_REASONS.androidClipboardReadRouteUnavailable.reason,
       hint: ANDROID_CLIPBOARD_READ_ROUTE_UNAVAILABLE_HINT,
       ...detail,
     },
   );
 }
 
-/** The refusal for a read the active test IME could not perform because no app holds input focus. */
+/** The refusal for a read the active test IME could not perform because no input connection is available. */
 export function androidClipboardReadNoConnectionError(): AppError {
   return new AppError(
     'UNSUPPORTED_OPERATION',
-    'The active Android test IME could not read the clipboard: no app holds input focus.',
+    'The active Android test IME could not read the clipboard: no input connection is available.',
     {
       reason: ANDROID_CLIPBOARD_REASONS.readNoConnection.reason,
       hint: ANDROID_CLIPBOARD_READ_NO_CONNECTION_HINT,

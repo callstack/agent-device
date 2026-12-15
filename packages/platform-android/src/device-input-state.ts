@@ -370,34 +370,37 @@ function classifyAndroidKeyboardType(inputType: string): AndroidKeyboardType {
   return 'text';
 }
 
-/**
- * Reads the device clipboard through the bundled test IME while it is this device's active input
- * method, and answers with its primary-clip text. Android 10+ lets only the focused app or the
- * current IME service read the clipboard, and the active IME is the one component agent-device
- * already owns and activates. A read never activates the IME to answer itself: ownership here is
- * what a prior `open` left active, and a route that could not answer refuses with a typed
- * `details.reason` — never an empty string, so an empty clipboard, a denied read, and an
- * unavailable route stay distinguishable.
- */
+/** Checks the selected artifact and the live keyboard without activating the helper. */
+export async function androidClipboardReadAvailable(
+  device: DeviceInfo,
+  check: 'live' | 'bound' = 'live',
+): Promise<boolean> {
+  return Boolean(await clipboardReader(device, check));
+}
+
+async function clipboardReader(device: DeviceInfo, check: 'live' | 'bound') {
+  const { getAndroidTestImeOwnership } = await import('./ime-state.ts');
+  const owner = getAndroidTestImeOwnership(device);
+  if (!owner || owner.rebindUnconfirmed) return;
+  const { selectAndroidImeHelperArtifact } = await import('./ime-helper.ts');
+  const { resolveAndroidAdbProvider } = await import('./adb-provider-scope.ts');
+  const { manifest } = await selectAndroidImeHelperArtifact(resolveAndroidAdbProvider(device));
+  if (manifest.clipboardRead !== true) return;
+  const { readAndroidDefaultInputMethod } = await import('./ime-settings-record.ts');
+  const adb = resolveAndroidAdbExecutor(device);
+  if (check === 'live' && (await readAndroidDefaultInputMethod(adb)) !== manifest.serviceComponent)
+    return;
+  if (owner !== getAndroidTestImeOwnership(device) || owner.rebindUnconfirmed) return;
+  return { adb, packageName: manifest.packageName };
+}
+
 export async function readAndroidClipboardText(device: DeviceInfo): Promise<string> {
   const { androidClipboardReadNoConnectionError, androidClipboardReadRouteUnavailableError } =
     await import('./clipboard-shell-response.ts');
-  const { getAndroidTestImeOwnership } = await import('./ime-state.ts');
-  if (!getAndroidTestImeOwnership(device)) throw androidClipboardReadRouteUnavailableError();
-  const {
-    androidImeHelperArtifactReadsClipboard,
-    readAndroidImeHelperClipboard,
-    selectAndroidImeHelperArtifact,
-  } = await import('./ime-helper.ts');
-  const { resolveAndroidAdbProvider } = await import('./adb-provider-scope.ts');
-  const artifact = await selectAndroidImeHelperArtifact(resolveAndroidAdbProvider(device));
-  if (!androidImeHelperArtifactReadsClipboard(artifact.manifest)) {
-    throw androidClipboardReadRouteUnavailableError({ helperActive: true });
-  }
-  const outcome = await readAndroidImeHelperClipboard(
-    resolveAndroidAdbExecutor(device),
-    artifact.manifest.packageName,
-  );
+  const { readAndroidImeHelperClipboard } = await import('./ime-helper.ts');
+  const reader = await clipboardReader(device, 'live');
+  if (!reader) throw androidClipboardReadRouteUnavailableError();
+  const outcome = await readAndroidImeHelperClipboard(reader.adb, reader.packageName);
   if (outcome.kind === 'clipboard-read') return outcome.text;
   if (outcome.kind === 'no-input-connection') throw androidClipboardReadNoConnectionError();
   throw androidClipboardReadRouteUnavailableError({ helperActive: true });

@@ -613,22 +613,22 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
         label: 'Clipboard read and write',
         commands: ['clipboard'],
         link: docs('commands', 'clipboard'),
-        note: 'A **Yes** means the target exposes clipboard automation. Android depends on the build: AOSP clipboard services from `android13-release` through `android16-release` have no `cmd clipboard` implementation, so such a build refuses the commands, and on builds that answer, Android focus rules can still make a read come back blank.',
+        note: 'Android reads require the active agent-device test IME with clipboard support. Writes require a build that implements `cmd clipboard`.',
         cells: {
           'android-emulator': {
-            text: 'Build-dependent; unavailable on AOSP builds without `cmd clipboard`',
+            text: 'Read with the test IME, write with `cmd clipboard`',
             admits: ['readClipboard', 'writeClipboard'],
           },
           'android-device': {
-            text: 'Build-dependent; unavailable on AOSP builds without `cmd clipboard`',
+            text: 'Read with the test IME, write with `cmd clipboard`',
             admits: ['readClipboard', 'writeClipboard'],
           },
           'android-tv-emulator': {
-            text: 'Build-dependent; unavailable on AOSP builds without `cmd clipboard`',
+            text: 'Read with the test IME, write with `cmd clipboard`',
             admits: ['readClipboard', 'writeClipboard'],
           },
           'android-tv-device': {
-            text: 'Build-dependent; unavailable on AOSP builds without `cmd clipboard`',
+            text: 'Read with the test IME, write with `cmd clipboard`',
             admits: ['readClipboard', 'writeClipboard'],
           },
         },

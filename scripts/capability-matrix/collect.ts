@@ -346,27 +346,13 @@ export async function collectCommandSupport(host: PlatformRuntimeHost): Promise<
     operations.set(id, facts.operations);
   };
   const locals = await loadLocalRuntimes(host);
-  // The Android read leg's fact is the active test IME, which a session opening moves. The
-  // generator pins that state before collection: every Android column answers the IME-active
-  // world its row note describes, the same way the clipboard probe seam answers the AOSP shell
-  // world. The pin is reset after, so a real run is never left claiming an IME no session set.
-  const { setAndroidTestImeActiveForTests } =
-    await import('@agent-device/platform-android/mechanics');
-  const androidTargets = TARGETS.filter(
-    (target): target is Target & { readonly kind: 'local' } =>
-      target.kind === 'local' && target.device.platform === 'android',
-  );
-  for (const target of androidTargets) setAndroidTestImeActiveForTests(target.device, true);
-  try {
-    for (const target of TARGETS) {
-      if (target.kind !== 'local') continue;
-      const owner = locals[localRuntimeKey(target.device)];
-      await namingTarget(target, async () => {
-        record(target.id, targetFacts(await owner.inspectFacts(target.device), commands));
-      });
-    }
-  } finally {
-    for (const target of androidTargets) setAndroidTestImeActiveForTests(target.device, false);
+
+  for (const target of TARGETS) {
+    if (target.kind !== 'local') continue;
+    const owner = locals[localRuntimeKey(target.device)];
+    await namingTarget(target, async () => {
+      record(target.id, targetFacts(await owner.inspectFacts(target.device), commands));
+    });
   }
 
   const wire = createProviderWire();

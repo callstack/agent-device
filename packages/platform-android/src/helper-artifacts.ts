@@ -13,12 +13,7 @@ export type AndroidImeHelperManifest = {
   versionCode: number;
   serviceComponent: string;
   broadcastProtocol: 'android-ime-helper-v2';
-  /**
-   * Whether this artifact's APK carries `ACTION_READ_CLIPBOARD_B64` (#2685). Absent on a manifest
-   * written before the field existed: that manifest is always from this source, which carries the
-   * action, so a missing field reads as carrying it. Only an explicit `false` marks a pre-read
-   * helper, and the packaging script writes the field for every artifact it produces.
-   */
+  /** Only helpers that explicitly declare the read action can serve clipboard reads. */
   clipboardRead?: boolean;
 };
 

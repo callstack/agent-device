@@ -98,19 +98,13 @@ function readAttemptedUtf16(resultData: string): number | null {
   return match ? Number.parseInt(match[1] ?? '', 10) : null;
 }
 
-/**
- * The clipboard read's payload off `data`. The base64 alphabet's `+` and `/` would make a
- * character class fragile for no gain: the field is the whole remainder, and an invalid base64
- * payload is an unreadable ack, not a decode to guess at.
- */
 function readClipboardReadText(resultData: string): string | null {
-  const match = /^text=([^"]*)$/.exec(resultData);
-  if (!match) return null;
-  try {
-    return Buffer.from(match[1] ?? '', 'base64').toString('utf8');
-  } catch {
-    return null;
-  }
+  if (!resultData.startsWith('text=')) return null;
+  const encoded = resultData.slice(5);
+  if (encoded.length > IME_HELPER_MAX_BASE64_LENGTH) return null;
+  const text = Buffer.from(encoded, 'base64').toString('utf8');
+  // Node tolerates malformed base64 and substitutes invalid UTF-8. Require a lossless round trip.
+  return Buffer.from(text, 'utf8').toString('base64') === encoded ? text : null;
 }
 
 function classifyAndroidImeBroadcastResult(
@@ -212,23 +206,8 @@ function parseAndroidImeHelperManifest(value: unknown): AndroidImeHelperManifest
       ANDROID_IME_HELPER_PROTOCOL,
       MANIFEST_HELPER_LABEL,
     ),
-    // A manifest written before the field describes a helper from this source, which carries the
-    // action; only an explicit `false` marks a pre-read helper.
-    clipboardRead: record.clipboardRead !== false,
+    clipboardRead: record.clipboardRead === true,
   };
-}
-
-/**
- * Whether this helper artifact's APK answers the clipboard-read broadcast (#2685). A helper
- * predating the action rejects the broadcast as an unknown action, so a read refuses as
- * route-unavailable before spending the round trip. The parsed manifest always carries the
- * verdict; a hand-built object without the field is read by the same default as a manifest
- * written before the field existed — built from this source, it carries the action.
- */
-export function androidImeHelperArtifactReadsClipboard(
-  manifest: AndroidImeHelperManifest,
-): boolean {
-  return manifest.clipboardRead !== false;
 }
 
 const installedImeHelpers = new Map<string, string>();
