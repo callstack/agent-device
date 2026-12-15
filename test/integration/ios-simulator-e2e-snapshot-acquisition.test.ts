@@ -60,10 +60,6 @@ test('a runner-served capture disclosing the typed bridge-fallback reason is acc
     }),
     'regular depth-1 snapshot',
   );
-  assertSimulatorSnapshotAcquisition(
-    capture({ state: 'recovered', backend: 'tree', reasonCode: 'bridge-fallback' }),
-    'regular depth-1 snapshot',
-  );
 });
 
 test('an unrelated recovered verdict with AX-looking prose is rejected', () => {
@@ -88,7 +84,12 @@ test('a capture that recovered to another strategy mid-capture is rejected', () 
   // The closest negative to the pre-selected pair: the same `recovered` state with a degradation
   // code means the strategy the presented depth belongs to failed mid-capture, so the tree the
   // frontier assertions would read is not a comparable view of the screen (#1569).
-  for (const reasonCode of ['capture-failed', 'presentation-failed', undefined]) {
+  for (const reasonCode of [
+    'capture-failed',
+    'presentation-failed',
+    'bridge-fallback',
+    undefined,
+  ]) {
     assert.throws(
       () =>
         assertSimulatorSnapshotAcquisition(

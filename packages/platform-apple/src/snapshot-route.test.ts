@@ -216,41 +216,6 @@ test('a lingering surface host cannot make a sheet capture and an app capture co
   ]);
 });
 
-test('a route fallback discloses the typed bridge-fallback reason on the served verdict', async () => {
-  // #3328: the route's skip decision must arrive typed, so the depth-frontier smoke reads it from
-  // the verdict instead of the fallback warning's wording. The runner's own strategy reasonCode
-  // outranks the route's; only an unstamped one takes `bridge-fallback`.
-  const route = createAppleSnapshotRoute(platformRuntimeHostFixture(), {
-    source: sourceReturning({
-      stage: 'failed',
-      failure: { kind: 'transport-failure', code: 'bridge-disconnected' },
-    }),
-    targets: targetsResolvedBy(vi.fn(async () => target)),
-  });
-  const unstamped = await route.capture(ios, input, signal(), async () => ({
-    ...runnerResult(),
-    quality: { state: 'healthy' as const, backend: 'tree' as const },
-  }));
-  expect(unstamped.quality).toMatchObject({
-    state: 'healthy',
-    backend: 'tree',
-    reasonCode: 'bridge-fallback',
-  });
-  const stamped = await route.capture(ios, input, signal(), async () => ({
-    ...runnerResult(),
-    quality: {
-      state: 'recovered' as const,
-      backend: 'tree' as const,
-      reasonCode: 'budget' as const,
-    },
-  }));
-  expect(stamped.quality).toMatchObject({ state: 'recovered', reasonCode: 'budget' });
-  // The runner answered with no verdict: the route fabricates none, the warning stays the
-  // disclosure.
-  const bare = await route.capture(ios, input, signal(), async () => runnerResult());
-  expect(bare.quality).toBeUndefined();
-});
-
 // With the bridge circuit already disabled for this generation, the bridge never runs its surface
 // check, so a sheet can appear with nothing to report it. The route takes the plain
 // fallback, which used to stamp the planned app lineage onto whatever came back — so the sheet
@@ -434,13 +399,17 @@ test('a runner session change leaves the local bridge circuit open for the retir
     targets: targetsResolvedBy(vi.fn(async () => target)),
     systemSurfaceForeground: async () => ({ foreground: 'background', sessionId }),
   });
-  const fallback = vi.fn(async () => runnerResult());
-
-  await route.capture(ios, input, signal(), fallback);
+  const capture = (state: 'healthy' | 'recovered') =>
+    route.capture(ios, input, signal(), async () => ({
+      ...runnerResult(),
+      quality: { state, backend: 'tree' as const },
+    }));
+  const first = await capture('recovered');
   sessionId = 'runner-session-2';
-  const second = await route.capture(ios, input, signal(), fallback);
-
+  const second = await capture('healthy');
   expect(source.acquire).toHaveBeenCalledOnce();
+  expect(first.quality?.reasonCode).toBeUndefined();
+  expect(second.quality?.reasonCode).toBe('bridge-fallback');
   expect(second.warnings).toEqual([
     'Simulator AX snapshot unavailable (circuit-disabled); used XCTest for this app generation.',
   ]);
