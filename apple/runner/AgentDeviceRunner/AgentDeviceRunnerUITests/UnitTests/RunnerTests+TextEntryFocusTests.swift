@@ -131,6 +131,48 @@ extension RunnerTests {
     XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "hello")
   }
 
+  @MainActor
+  func testUnavailableKeyboardUsesXCTestAndStopsIfDeleteResignsFocus() throws {
+    let method = try XCTUnwrap(class_getClassMethod(RunnerSimulatorKeyboard.self, NSSelectorFromString("prepareWithFailure:")))
+    var attempts = 0
+    let stub = imp_implementationWithBlock({ (
+      _: AnyObject, failure: AutoreleasingUnsafeMutablePointer<NSString?>
+    ) -> AnyObject? in
+      attempts += 1
+      failure.pointee = "no keyboard service in fixture"
+      return nil
+    } as @convention(block) (AnyObject, AutoreleasingUnsafeMutablePointer<NSString?>) -> AnyObject?)
+    let original = method_setImplementation(method, stub)
+    defer {
+      method_setImplementation(method, original)
+      imp_removeBlock(stub)
+    }
+
+    for (extra, expected, rejected) in [
+      ([], "hello", 0),
+      (["--agent-device-text-entry-witness-resign-on-delete"], "", 0),
+      (["--agent-device-text-entry-witness-refuse-edits",
+        "--agent-device-text-entry-witness-resign-on-fourth-refusal"], "seedvalue", 4)
+    ] {
+      let field = try launchTextEntryWitness(prefilled: true, extra: extra)
+      defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+      field.tap()
+      let failures = currentXCTestFailureCount()
+      attempts = 0
+      let response = try executeWitnessEntry(field, text: "hello")
+      XCTAssertEqual(attempts, 1)
+      XCTAssertEqual(response.ok, extra.isEmpty, String(describing: response.error))
+      if !extra.isEmpty {
+        XCTAssertEqual(response.error?.code, TextEntryFailure.clearNotObserved.rawValue)
+        XCTAssertFalse(keyboardFocusConfirmed(app: app, element: field))
+      }
+      XCTAssertFalse(didRecordXCTestFailure(since: failures))
+      XCTAssertTrue(field.exists)
+      XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, expected)
+      XCTAssertEqual(try textEntryWitnessCounts().rejected, rejected)
+    }
+  }
+
   /// A HID clear whose field loses focus after a refused pass stops with the old text in place, so
   /// the fill refuses and types nothing after it.
   @MainActor

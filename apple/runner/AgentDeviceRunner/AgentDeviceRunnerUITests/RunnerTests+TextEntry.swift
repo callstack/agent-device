@@ -431,7 +431,7 @@ extension RunnerTests {
     }
   }
 
-  struct ClearFocusLost: Error {}
+  private struct ClearFocusLost: Error {}
 
   private func clearBoundInput(app: XCUIApplication, reader: inout TextEntryReader) throws -> TextEntryFailure? {
     guard let input = try reader.input() else {
@@ -494,8 +494,10 @@ extension RunnerTests {
     }
     var keys = ClearKeys.xCTest(requireFocus: false)
     func clearInput() throws -> ResolvedTextEntryInput? {
-      let current = try reader.input()
-      try keys.checkFocus(current?.snapshot.map { snapshotHasKeyboardFocus($0) } == true)
+      guard let current = try reader.input() else { return nil }
+      if keys.requiresFocus && current.snapshot.map({ snapshotHasKeyboardFocus($0) }) != true {
+        throw ClearFocusLost()
+      }
       return current
     }
 #if os(iOS)
@@ -576,6 +578,7 @@ extension RunnerTests {
       try reader.dispatch { try moveCaretToEnd(app: app, input: fallbackInput) }
 #endif
       guard try clearInput() != nil else {
+        if keys.requiresFocus { return nil }
         let burst = Self.textClearBurst(valueLength: valueLength)
         reader.dispatch { fallbackInput.element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: burst)) }
         return nil
@@ -617,10 +620,6 @@ extension RunnerTests {
       case .xCTest(let required): return required
       case .simulatorHIDDelete: return true
       }
-    }
-
-    func checkFocus(_ focused: @autoclosure () -> Bool) throws {
-      if requiresFocus && !focused() { throw ClearFocusLost() }
     }
 
     func send(focused: Bool, selectAll: () -> Void, delete: () -> Void) -> String? {
