@@ -190,3 +190,24 @@ export function androidClipboardReadNoConnectionError(): AppError {
     },
   );
 }
+
+/** The denial's advice: the read route answered nothing it could prove, so re-establish it. */
+const ANDROID_CLIPBOARD_READ_DENIED_HINT =
+  'The active test IME could not verify clipboard access. Re-open the session with `open --test-ime` to reinstall and re-activate the helper, then retry.';
+
+/**
+ * The refusal for a read the active test IME could not establish (#2685): the helper reached the
+ * clipboard access but got no definite answer — a missing service, a changed IME, a contradictory
+ * presence check, or a denied or thrown framework access. Fails closed: never an empty clipboard.
+ */
+export function androidClipboardReadDeniedError(detail?: string): AppError {
+  return new AppError(
+    'UNSUPPORTED_OPERATION',
+    'The active Android test IME could not verify clipboard access, so the read failed closed.',
+    {
+      reason: PLATFORM_RUNTIME_REASONS.androidClipboardReadDenied.reason,
+      hint: ANDROID_CLIPBOARD_READ_DENIED_HINT,
+      ...(detail === undefined ? {} : { detail }),
+    },
+  );
+}

@@ -1,5 +1,6 @@
 import { ANDROID_TEXT_CHANNEL_REASONS } from '@agent-device/contracts/command';
-import { AppError } from '@agent-device/kernel/errors';
+import { PLATFORM_RUNTIME_REASONS } from '@agent-device/contracts/platform-runtime';
+import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { sleep } from '@agent-device/host-kit/retry';
@@ -48,6 +49,7 @@ const IME_RESULT_COMMIT_RETURNED_FALSE = 2;
 const IME_RESULT_NO_INPUT_CONNECTION = 3;
 const IME_RESULT_REJECTED_PAYLOAD = 4;
 const IME_RESULT_PROTOCOL_MISMATCH = 5;
+const IME_RESULT_CLIPBOARD_INDETERMINATE = 6;
 
 /**
  * Declared per-dispatch payload bound, mirrored by the helper: a base64 extra of at most 64_000
@@ -69,6 +71,10 @@ export type AndroidImeHelperDispatchOutcome = Readonly<
   // The clipboard read's own ack: the helper's primary-clip text, base64 on `data="text=..."`.
   // A committed ack with no readable text field is `unreadable-ack`, not an empty clipboard.
   | { kind: 'clipboard-read'; text: string }
+  // The helper could not establish what the clipboard holds — missing service, changed IME, a
+  // contradictory presence check, or a thrown access. Distinct from every answered state so the
+  // reader fails closed instead of reporting an empty clipboard it could not verify.
+  | { kind: 'clipboard-indeterminate'; detail: string }
   // `no-receiver`: the broadcast completed and no receiver answered (result=0), as a helper from
   // before the acknowledgement protocol does. `unreadable-ack`: no completion line, or one the
   // host cannot read, which says nothing about the installed helper.
@@ -135,6 +141,8 @@ function classifyAndroidImeBroadcastResult(
       return { kind: 'rejected-payload', detail: result.resultData || 'rejected' };
     case IME_RESULT_PROTOCOL_MISMATCH:
       return { kind: 'protocol-mismatch' };
+    case IME_RESULT_CLIPBOARD_INDETERMINATE:
+      return { kind: 'clipboard-indeterminate', detail: result.resultData || 'indeterminate' };
     default:
       return unreadable;
   }
@@ -414,10 +422,13 @@ async function sendAndroidImeHelperBroadcast(
       timeoutMs: ANDROID_IME_HELPER_BROADCAST_TIMEOUT_MS,
     });
     if (result.exitCode !== 0) {
-      throw androidAdbResultError('Android IME helper broadcast failed', result, {
+      const failure = androidAdbResultError('Android IME helper broadcast failed', result, {
         action,
         packageName,
       });
+      throw classification.clipboardRead
+        ? classifyAndroidImeHelperTransportFailure(failure)
+        : failure;
     }
     return classifyAndroidImeBroadcastResult(
       parseAndroidImeBroadcastResult(result.stdout),
@@ -426,6 +437,28 @@ async function sendAndroidImeHelperBroadcast(
   } catch (error) {
     // A clipboard read discloses no dispatch: its effect is a device-side read, not editor input,
     // so a transport failure keeps the failure's own shape.
-    throw classification.clipboardRead ? error : discloseAdbInputDispatch(error);
+    if (!classification.clipboardRead) throw discloseAdbInputDispatch(error);
+    throw classifyAndroidImeHelperTransportFailure(error);
   }
+}
+
+/**
+ * The typed transport refusal of a clipboard-read broadcast (#2685): every failure that crosses
+ * this boundary must carry `details.reason`, so an otherwise untyped failure is rewritten with
+ * the transport reason. Existing reasons — an exec-level timeout's settled fact, a cancellation
+ * reason, an adb classification's hint — survive untouched; a rewritten failure carries the
+ * original error as `cause`, so the exit evidence stays readable.
+ */
+function classifyAndroidImeHelperTransportFailure(error: unknown): unknown {
+  if (!(error instanceof AppError) || error.details?.reason !== undefined) return error;
+  if (isRequestCanceledError(error)) return error;
+  return new AppError(
+    error.code,
+    error.message,
+    {
+      ...error.details,
+      reason: PLATFORM_RUNTIME_REASONS.androidClipboardReadTransportFailed.reason,
+    },
+    error,
+  );
 }

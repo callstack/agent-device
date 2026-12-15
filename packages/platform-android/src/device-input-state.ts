@@ -417,6 +417,7 @@ export async function readAndroidClipboardText(device: DeviceInfo): Promise<stri
     clipboardReadProbeFailed,
     clipboardReadSetupFailed,
     androidClipboardReadNoConnectionError,
+    androidClipboardReadDeniedError,
     androidClipboardReadRouteUnavailableError,
   } = await import('./clipboard-shell-response.ts');
   const { readAndroidImeHelperClipboard, IME_HELPER_MAX_UTF8_BYTES } =
@@ -438,6 +439,11 @@ export async function readAndroidClipboardText(device: DeviceInfo): Promise<stri
   const outcome = await readAndroidImeHelperClipboard(reader.adb, reader.packageName);
   if (outcome.kind === 'clipboard-read') return outcome.text;
   if (outcome.kind === 'no-input-connection') throw androidClipboardReadNoConnectionError();
+  // The helper could not establish what the clipboard holds. Fail closed on the typed denial:
+  // reporting an empty clipboard here would assert a fact the helper did not prove.
+  if (outcome.kind === 'clipboard-indeterminate') {
+    throw androidClipboardReadDeniedError(outcome.detail);
+  }
   if (outcome.kind === 'rejected-payload' && outcome.detail === 'clipboard-no-text') {
     throw new AppError('UNSUPPORTED_OPERATION', 'The Android clipboard contains no text item.', {
       reason: ANDROID_CLIPBOARD_REASONS.readNoText.reason,

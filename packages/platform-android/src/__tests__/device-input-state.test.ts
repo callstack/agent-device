@@ -11,7 +11,11 @@ import {
   setAndroidTestImeActiveForTests,
 } from '../ime-state.ts';
 
-import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  createRequestCanceledError,
+  normalizeError,
+} from '@agent-device/kernel/errors';
 import { promises as fs } from 'node:fs';
 import {
   probeAndroidClipboardRead,
@@ -689,10 +693,6 @@ describe('clipboard reads through the Android test IME', () => {
   test('a missing answer, missing connection and transport failure are distinct', async () => {
     await assertRejectsAppError(() => readReply('Broadcasting: Intent'), unavailable);
     await assertRejectsAppError(
-      () => readReply('Broadcast completed: result=4, data="clipboard-unavailable"'),
-      unavailable,
-    );
-    await assertRejectsAppError(
       () => readReply('Broadcast completed: result=3, data="no-input-connection"'),
       {
         code: 'UNSUPPORTED_OPERATION',
@@ -708,7 +708,64 @@ describe('clipboard reads through the Android test IME', () => {
         hint: /48000 UTF-8 bytes/,
       },
     );
-    await assertRejectsAppError(() => readReply('', 1), { code: 'COMMAND_FAILED' });
+    // A failed broadcast at the transport carries the read-boundary transport reason; the
+    // original error and its exit evidence survive as cause (#2685).
+    await assertRejectsAppError(
+      () => readReply('', 1),
+      {
+        code: 'COMMAND_FAILED',
+        reason: 'android_clipboard_read_transport_failed',
+      },
+    );
+    // A denied helper ack fails closed on its own typed denial, never as an empty clipboard.
+    await assertRejectsAppError(
+      () => readReply('Broadcast completed: result=6, data="clipboard-denied:read-threw"'),
+      {
+        code: 'UNSUPPORTED_OPERATION',
+        reason: 'android_clipboard_read_denied',
+      },
+    );
+  });
+
+  test('a read-boundary timeout and cancellation keep their own settled reasons', async () => {
+    // An exec-level timeout at the broadcast is rewritten with the transport reason; the settled
+    // timeout evidence and the original error survive as cause (#2685).
+    await withReader(
+      async (args) => {
+        if (args[1] === 'settings') {
+          assert.deepEqual(args, settings);
+          return { exitCode: 0, stdout: HELPER_SERVICE, stderr: '' };
+        }
+        throw new AppError('COMMAND_FAILED', 'adb timed out after 10000ms', {
+          stdout: '',
+          stderr: '',
+          exitCode: 1,
+          timeoutMs: 10_000,
+        });
+      },
+      async () => {
+        const error = await readAndroidClipboardText(DEVICE).catch((error: unknown) => error);
+        assert.ok(error instanceof AppError);
+        assert.equal(error.details?.reason, 'android_clipboard_read_transport_failed');
+        assert.equal(error.details?.timeoutMs, 10_000);
+        assert.ok(error.cause instanceof AppError, 'the original error survives as cause');
+      },
+    );
+    // A cancellation of the request keeps its own reason, not the transport one.
+    await withReader(
+      async (args) => {
+        if (args[1] === 'settings') {
+          assert.deepEqual(args, settings);
+          return { exitCode: 0, stdout: HELPER_SERVICE, stderr: '' };
+        }
+        throw createRequestCanceledError({ cmd: 'adb' });
+      },
+      async () => {
+        const error = await readAndroidClipboardText(DEVICE).catch((error: unknown) => error);
+        assert.ok(error instanceof AppError);
+        assert.equal(error.details?.reason, 'request_canceled');
+      },
+    );
   });
 
   async function expectUnavailable() {

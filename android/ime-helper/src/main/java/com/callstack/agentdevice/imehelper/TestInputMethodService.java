@@ -55,6 +55,11 @@ public class TestInputMethodService extends InputMethodService {
   static final int RESULT_NO_INPUT_CONNECTION = 3;
   static final int RESULT_REJECTED_PAYLOAD = 4; // too large / malformed / unknown action
   static final int RESULT_PROTOCOL_MISMATCH = 5;
+  // The clipboard read (#2685) got no definite answer: the service is missing, the selected IME is
+  // not this one, the clip's state contradicted a presence check, or the framework threw. A denial
+  // the platform reports as a false or absent clip must not read as an empty clipboard, so every
+  // indeterminate access answers this distinct code and the host fails closed.
+  static final int RESULT_CLIPBOARD_INDETERMINATE = 6;
 
   // Senders must hold this to reach the receiver. adb shell (uid 2000) holds it — a co-installed
   // third-party app cannot be granted a signature|privileged permission, so it cannot inject text.
@@ -243,50 +248,84 @@ public class TestInputMethodService extends InputMethodService {
    * (#2685) — and answers with the first explicit text item, base64 on the result data.
    * Do not coerce URIs or intents to text. A non-text clip is distinct from an empty clipboard.
    * The ack bound matches the dispatch bound: a payload above it is rejected, never truncated.
+   *
+   * <p>Fails closed (#2685): every path that cannot prove what happened to the clipboard — a
+   * missing service, a changed IME, a presence check the read-back contradicts, a denied or
+   * thrown framework access — answers {@link #RESULT_CLIPBOARD_INDETERMINATE} with the helper
+   * detail `clipboard-denied`. A policy denial can surface as a false or absent clip, so
+   * responsiveness of a focused editor alone never proves emptiness: a negative presence check
+   * answers `text=` only when the read-back confirms a null clip; anything indeterminate is the
+   * distinct typed denial, never an empty clipboard.
    */
   private void readClipboard(BroadcastReceiver.PendingResult pending) {
-    ClipboardManager clipboard =
-        (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-    // The IME can change between the host's settings read and delivery of the broadcast.
-    String selected = Settings.Secure.getString(getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
-    if (clipboard == null || selected == null
-        || !new ComponentName(this, TestInputMethodService.class).equals(ComponentName.unflattenFromString(selected))) {
-      pending.setResult(RESULT_REJECTED_PAYLOAD, "clipboard-unavailable", null);
-      return;
-    }
-    if (!clipboard.hasPrimaryClip()) {
-      // A positive clip can be read by the IME without changing focus. Do not treat
-      // an absent clip on a placeholder or detached connection as proof of emptiness.
-      if (getFocusedEditorConnection() == null) {
-        pending.setResult(RESULT_NO_INPUT_CONNECTION, "no-input-connection", null);
+    ClipboardManager clipboard;
+    try {
+      clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+      // The IME can change between the host's settings read and delivery of the broadcast.
+      String selected =
+          Settings.Secure.getString(getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
+      if (clipboard == null
+          || selected == null
+          || !new ComponentName(this, TestInputMethodService.class)
+              .equals(ComponentName.unflattenFromString(selected))) {
+        clipboardDenied(pending, "no-service-or-ime-changed");
         return;
       }
-      pending.setResult(RESULT_COMMITTED, "text=", null);
-      Log.i(TAG, "readClipboard code=" + RESULT_COMMITTED + " empty");
-      return;
+      boolean hasClip = clipboard.hasPrimaryClip();
+      ClipData clip;
+      try {
+        clip = clipboard.getPrimaryClip();
+      } catch (Throwable error) {
+        // A thrown access is indeterminate, never evidence of an empty or denied clip.
+        Log.w(TAG, "readClipboard: getPrimaryClip threw " + error.getClass().getSimpleName());
+        clipboardDenied(pending, "read-threw");
+        return;
+      }
+      if (!hasClip) {
+        // Absence is proven only when the read-back agrees; a responsive editor proves neither
+        // presence nor denial, so a contradiction fails closed instead of answering empty.
+        if (clip != null) {
+          clipboardDenied(pending, "presence-contradicted");
+          return;
+        }
+        pending.setResult(RESULT_COMMITTED, "text=", null);
+        Log.i(TAG, "readClipboard code=" + RESULT_COMMITTED + " empty");
+        return;
+      }
+      if (clip == null || clip.getItemCount() == 0) {
+        // Presence said there is a clip; the read back disagrees, so the answer is indeterminate.
+        clipboardDenied(pending, "presence-contradicted");
+        return;
+      }
+      CharSequence text = null;
+      for (int i = 0; i < clip.getItemCount() && text == null; i++) {
+        text = clip.getItemAt(i).getText();
+      }
+      if (text == null) {
+        pending.setResult(RESULT_REJECTED_PAYLOAD, "clipboard-no-text", null);
+        return;
+      }
+      String encoded =
+          Base64.encodeToString(
+              text.toString().getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+      if (encoded.length() > MAX_BASE64_LENGTH) {
+        pending.setResult(RESULT_REJECTED_PAYLOAD, "too-large", null);
+        Log.w(TAG, "readClipboard: clipboard text too large, rejected b64Len=" + encoded.length());
+        return;
+      }
+      pending.setResult(RESULT_COMMITTED, "text=" + encoded, null);
+      Log.i(TAG, "readClipboard code=" + RESULT_COMMITTED + " b64Len=" + encoded.length());
+    } catch (Throwable error) {
+      // A framework call outside these guards (service lookup, settings read) threw: the access
+      // is indeterminate, and the failure must stay distinguishable from any answered state.
+      Log.w(TAG, "readClipboard: failed " + error.getClass().getSimpleName());
+      clipboardDenied(pending, "handler-threw");
     }
-    ClipData clip = clipboard.getPrimaryClip();
-    if (clip == null || clip.getItemCount() == 0) {
-      pending.setResult(RESULT_REJECTED_PAYLOAD, "clipboard-unavailable", null);
-      return;
-    }
-    CharSequence text = null;
-    for (int i = 0; i < clip.getItemCount() && text == null; i++) {
-      text = clip.getItemAt(i).getText();
-    }
-    if (text == null) {
-      pending.setResult(RESULT_REJECTED_PAYLOAD, "clipboard-no-text", null);
-      return;
-    }
-    String encoded = Base64.encodeToString(
-        text.toString().getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
-    if (encoded.length() > MAX_BASE64_LENGTH) {
-      pending.setResult(RESULT_REJECTED_PAYLOAD, "too-large", null);
-      Log.w(TAG, "readClipboard: clipboard text too large, rejected b64Len=" + encoded.length());
-      return;
-    }
-    pending.setResult(RESULT_COMMITTED, "text=" + encoded, null);
-    Log.i(TAG, "readClipboard code=" + RESULT_COMMITTED + " b64Len=" + encoded.length());
+  }
+
+  /** One indeterminate clipboard access, with the helper detail that names how it stayed open. */
+  private static void clipboardDenied(BroadcastReceiver.PendingResult pending, String detail) {
+    pending.setResult(RESULT_CLIPBOARD_INDETERMINATE, "clipboard-denied:" + detail, null);
   }
 
   private boolean clearText(InputConnection ic) {

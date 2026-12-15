@@ -1142,6 +1142,8 @@ These reasons can come from more than one command.
 | `owner-capability-missing` | The runtime owner lacks a capability the request needs, such as a provider API, an interactor member, an active provider session or a log transport. |
 | `android_clipboard_read_probe_failed` | The Android clipboard read probe could not verify the active input method. |
 | `android_clipboard_read_route_unavailable` | The test IME is inactive, lacks clipboard read support or returned no valid answer. |
+| `android_clipboard_read_denied` | The active test IME could not establish what the clipboard holds: the service was missing, the selected IME changed, or the framework access was denied or threw. A read fails closed on this instead of reporting an empty clipboard it could not verify. |
+| `android_clipboard_read_transport_failed` | The clipboard-read broadcast itself failed at the adb transport before the helper could answer: a nonzero exit, a rejected send, or a channel error. Not the clipboard's contents and not a route verdict — the device was reached but did not answer. |
 | `network-capture-post-session` | A hosted provider owns the network path for its session, so a live `network dump` has no source to read. |
 | `provider-session-unavailable` | The provider's session for the device ended, so the runtime has nothing left to serve. |
 | `runtime-contract-invalid` | A platform runtime broke its own contract: an owner advertised an operation it cannot perform, runtime registrations conflict, are missing or do not match the selected device, or a capture runtime returned a durable record for another session or device. Report the device and command. |
