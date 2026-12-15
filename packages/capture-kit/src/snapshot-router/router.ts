@@ -675,6 +675,17 @@ function stampFallback(
   const served = result.systemSurface;
   return {
     ...result,
+    // The skip decision is disclosed once, typed: `bridge-fallback` on the served capture's
+    // verdict names why the route left the bridge, so a consumer reads the acquisition decision
+    // instead of classifying the fallback warning's wording (#3328). The runner's own strategy
+    // disclosure (state and reason it decided) outranks the route's; only a verdict whose
+    // reasonCode slot is free takes the route's code. A capture the runner answered with no
+    // verdict keeps none — the route fabricates no verdict.
+    quality: result.quality
+      ? result.quality.reasonCode
+        ? result.quality
+        : { ...result.quality, reasonCode: 'bridge-fallback' }
+      : undefined,
     comparisonIdentity: runnerComparisonIdentity(
       served ? surfaceLineage(deviceId, served.bundleId) : lineage,
       request,

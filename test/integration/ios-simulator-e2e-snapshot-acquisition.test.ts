@@ -47,6 +47,43 @@ for (const reasonCode of ['deferred', 'requested-backend'] as const) {
   });
 }
 
+test('a runner-served capture disclosing the typed bridge-fallback reason is accepted', () => {
+  // The #3328 circuit-disabled shape: the route left the capture on the XCTest runner and
+  // disclosed that skip through the typed reason code. The smoke assertion reads the typed reason
+  // and the quality state, never the fallback warning's wording.
+  assertSimulatorSnapshotAcquisition(
+    capture({
+      state: 'healthy',
+      backend: 'tree',
+      reasonCode: 'bridge-fallback',
+      timing: { acquisitionMs: 64.7, presentationMs: 0.09 },
+    }),
+    'regular depth-1 snapshot',
+  );
+  assertSimulatorSnapshotAcquisition(
+    capture({ state: 'recovered', backend: 'tree', reasonCode: 'bridge-fallback' }),
+    'regular depth-1 snapshot',
+  );
+});
+
+test('an unrelated recovered verdict with AX-looking prose is rejected', () => {
+  // Negative coverage for #2972: prose that merely mentions an AX failure under a degradation
+  // reason code cannot select the fallback's acceptance. Only the typed code does.
+  assert.throws(
+    () =>
+      assertSimulatorSnapshotAcquisition(
+        capture({
+          state: 'recovered',
+          backend: 'tree',
+          reasonCode: 'capture-failed',
+          reason: 'the snapshot hit an illegal argument while serializing the accessibility tree',
+        }),
+        'regular depth-1 snapshot',
+      ),
+    /fell back to another capture strategy mid-capture/,
+  );
+});
+
 test('a capture that recovered to another strategy mid-capture is rejected', () => {
   // The closest negative to the pre-selected pair: the same `recovered` state with a degradation
   // code means the strategy the presented depth belongs to failed mid-capture, so the tree the
