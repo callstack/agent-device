@@ -543,8 +543,8 @@ for (const row of DISPATCH_DISCLOSURE_ROWS) {
 }
 
 /**
- * The refusal above names a raw drag because it knows where the swipe ran. An owner that reports no
- * coordinates (a tvOS scroll is a remote keypress) must not be told to swipe where it cannot.
+ * The refusal above names a swipe because it knows where the swipe ran. An owner that reports
+ * no coordinates (a tvOS scroll is a remote keypress) must not be told to swipe where it cannot.
  */
 test('a refusal without gesture coordinates does not recommend a swipe', async () => {
   const spy = captures([screen(0), screen(0)]);

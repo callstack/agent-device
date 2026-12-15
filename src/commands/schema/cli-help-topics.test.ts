@@ -319,6 +319,7 @@ test('usageForCommand resolves gestures help topic', async () => {
   if (help === null) throw new Error('Expected gestures help text');
   assert.match(help, /^agent-device \S+ — gestures/);
   assert.match(help, /agent-device gesture pan 200 420 80 -40 700 --pointer-count 2/);
+  assert.match(help, /small, controlled scroll.*gesture pan.*longer duration/);
   assert.match(help, /agent-device gesture transform 200 420 80 -40 2 35 700/);
   assert.match(help, /press <x> <y> --count <n> --jitter-px <n> for tap series/);
   assert.match(
