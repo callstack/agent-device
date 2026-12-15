@@ -153,7 +153,7 @@ test.each([
     });
 
     expect(response.ok).toBe(true);
-    expect(harness.inspected).toEqual([[harness.device, required]]);
+    expect(harness.inspected).toEqual([[harness.device]]);
     expect(harness.boundUses).toEqual([required]);
     for (const [operation, capture] of Object.entries(harness.operationCalls)) {
       expect(capture).toHaveBeenCalledTimes(operation === selected ? 1 : 0);

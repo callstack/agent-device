@@ -143,10 +143,7 @@ export async function admitRuntimePlan<const Plan extends RuntimePlan>(
     inspectFacts?: InspectDeviceRuntimeFacts;
   }>,
 ): Promise<AdmittedRuntimePlan<Plan> | RefusedRuntimePlan<Plan>> {
-  const facts = await requireRuntimeFacts(params.inspectFacts)(
-    params.device,
-    params.plan.use.required,
-  );
+  const facts = await requireRuntimeFacts(params.inspectFacts)(params.device);
   for (const operation of params.plan.use.required) {
     const fact = facts.operations[operation];
     if (!fact.available) return { admitted: false, operation, fact };
