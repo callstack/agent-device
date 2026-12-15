@@ -112,12 +112,13 @@ export const fillCommand: RuntimeCommand<FillCommandOptions, FillCommandResult> 
     throw new AppError('UNSUPPORTED_OPERATION', 'fill is not supported by this backend');
   }
   const point = requireResolvedPoint(resolved);
-  const nodeType = 'node' in resolved ? (resolved.node?.type ?? '') : '';
-  const isResolvedTextInput = nodeType !== '' && isFillableType(nodeType, runtime.backend.platform);
+  const node = 'node' in resolved ? resolved.node : undefined;
+  const nodeType = node?.type ?? '';
+  const isResolvedTextInput =
+    (runtime.backend.platform === 'vega' && nodeType === 'edit' && node?.editable === true) ||
+    isFillableType(nodeType, runtime.backend.platform);
   const useMaestroNonHittableCoordinateFallback =
-    options.allowNonHittableCoordinateFallback === true &&
-    'node' in resolved &&
-    resolved.node?.hittable === false;
+    options.allowNonHittableCoordinateFallback === true && node?.hittable === false;
   const backendResult = await runtime.backend.fill(
     toBackendContext(runtime, options),
     point,

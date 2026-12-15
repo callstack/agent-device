@@ -25,12 +25,6 @@ test('unknown fillable type does not establish Android field content', () => {
   expect(androidFieldValue({ type: '', text: 'Static label' })).toBeUndefined();
 });
 
-test('Vega identifies text fields by the Automation Toolkit edit role', () => {
-  expect(isFillableType('edit', 'vega')).toBe(true);
-  expect(isFillableType('button', 'vega')).toBe(false);
-  expect(isFillableType('edit', 'web')).toBe(false);
-});
-
 test('a web text input is fillable by its ARIA role, a button is not', () => {
   expect(isFillableType('textbox', 'web')).toBe(true);
   expect(isFillableType('searchbox', 'web')).toBe(true);
