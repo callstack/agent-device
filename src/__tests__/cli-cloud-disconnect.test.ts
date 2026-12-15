@@ -1,8 +1,17 @@
 import fs from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
-import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
+import * as hostFiles from '@agent-device/host-kit/file';
+import { createTestHostEnvironment } from '@agent-device/test-kit';
+import { connectCommand } from '../cli/commands/connection.ts';
+import * as plugins from '../cli/connection/device-router-plugins.ts';
+import { createTestClient } from './remote-connection.fixtures.ts';
+import {
+  readRemoteConnectionState,
+  writeRemoteConnectionState,
+} from '@agent-device/remote/remote-connection-state';
 import {
   cloudAttachmentPath,
+  withConnectionLock,
   readCloudConnection,
   writeCloudConnection,
 } from '../cli/connection/cloud-connection-record.ts';
@@ -12,6 +21,8 @@ import {
   connectArgs,
   hostedDevice,
   locationOf,
+  postKey,
+  proxyFrontDevice,
   stubCloudApi,
 } from './cli-cloud-session.fixtures.ts';
 
@@ -168,3 +179,251 @@ test.each([
     expect(error.details?.status).toBe(status);
   },
 );
+
+function startConnect(env: ReturnType<typeof cloudEnv>, client = createTestClient()) {
+  const location = locationOf(env);
+  vi.spyOn(plugins, 'ensureDeviceRouterPlugins').mockResolvedValue(undefined);
+  return connectCommand({
+    host: createTestHostEnvironment({ env: { ...env, AGENT_DEVICE_HOME: location.stateDir } }),
+    flags: { ...location, platform: 'ios', json: true, help: false, version: false },
+    positionals: ['cloud'],
+    client,
+    clientFor: () => client,
+  });
+}
+
+async function pendingBooking(session = 'cloud-qa') {
+  const env = { ...cloudEnv(), AGENT_DEVICE_SESSION: session };
+  const location = locationOf(env);
+  const started = Promise.withResolvers<RequestInit>();
+  const late = Promise.withResolvers<Response>();
+  const broker = stubCloudApi();
+  broker.mockImplementationOnce(async (_url, init) => {
+    started.resolve(init);
+    return await late.promise;
+  });
+  const connecting = startConnect(env);
+  const result = connecting.catch((error: unknown) => error);
+  await Promise.race([started.promise, connecting]);
+  const request = await started.promise;
+  const key = postKey(request);
+  expect(readCloudConnection(location)).toMatchObject({ generation: key, phase: 'pending' });
+  return { env, location, broker, key, result, late, signal: request.signal };
+}
+
+test('disconnect cancels only the owning session and a late create cannot replace its retry', async () => {
+  const { env, location, broker, key, result, late, signal } = await pendingBooking();
+  const args = ['disconnect', '--json'];
+  const other = await runCliCapture([...args, '--session', 'other'], { env });
+  expect(other.code, other.stdout).toBeNull();
+  const denied = await runCliCapture(args, {
+    env: { ...env, AGENT_DEVICE_CLOUD_API_KEY: 'another-account' },
+  });
+  expect(JSON.parse(denied.stdout).error.details.reason).toBe(
+    'cloud_connection_credential_mismatch',
+  );
+  const unauthenticated = await runCliCapture(args, {
+    env: { ...env, AGENT_DEVICE_CLOUD_API_KEY: undefined },
+  });
+  expect(JSON.parse(unauthenticated.stdout).error.code).toBe('UNAUTHORIZED');
+  const duplicate = await runCliCapture(connectArgs, { env });
+  expect(JSON.parse(duplicate.stdout).error.details.reason).toBe('cloud_connect_pending_conflict');
+  expect(signal?.aborted).toBe(false);
+  expect(broker).toHaveBeenCalledTimes(1);
+
+  broker.mockResolvedValueOnce(Response.json({ id: hostedDevice.id, state: 'allocating' }));
+  const ended = await runCliCapture(args, { env });
+  expect(ended.code, ended.stdout).toBeNull();
+  expect(JSON.parse(ended.stdout).data).toMatchObject({
+    released: true,
+    cloudSessionId: hostedDevice.id,
+  });
+  expect(signal?.aborted).toBe(true);
+  expect(await result).toMatchObject({
+    details: { reason: 'connect_cancelled', stage: 'allocation' },
+  });
+  expect(broker.mock.calls[1]![0].searchParams.get('idempotencyKey')).toBe(key);
+  expect(readCloudConnection(location)).toBeNull();
+
+  const replacement = { ...hostedDevice, id: '00000000-0000-4000-8000-000000000002' };
+  broker.mockResolvedValueOnce(Response.json(replacement));
+  const retry = await runCliCapture(connectArgs, { env });
+  expect(retry.code, retry.stdout).toBeNull();
+  const committed = readCloudConnection(location);
+  expect(committed).toMatchObject({ phase: 'committed', id: replacement.id });
+  expect(committed?.generation).not.toBe(key);
+  late.resolve(Response.json(hostedDevice));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(readCloudConnection(location)).toEqual(committed);
+  expect(readRemoteConnectionState(location)?.cloudSession?.id).toBe(replacement.id);
+  expect(broker.mock.calls.map(([url, init]) => [init.method, url.pathname])).toEqual([
+    ['POST', '/v1/sessions'],
+    ['GET', '/v1/sessions'],
+    ['DELETE', `/v1/sessions/${hostedDevice.id}`],
+    ['POST', '/v1/sessions'],
+  ]);
+});
+
+test('bare disconnect fences an unknown default allocation and retries its exact failed stop', async () => {
+  const { env, location, broker, key, result, late } = await pendingBooking('default');
+  const bare = { env: { ...env, AGENT_DEVICE_SESSION: undefined } };
+  const disconnect = () => runCliCapture(['disconnect', '--json'], bare);
+  const missing = () => Response.json({ error: 'not_found' }, { status: 404 });
+  broker.mockResolvedValueOnce(missing());
+  expect(JSON.parse((await disconnect()).stdout).error.details.reason).toBe(
+    'cloud_connection_allocation_unconfirmed',
+  );
+  expect(await result).toMatchObject({
+    details: { reason: 'connect_cancelled', cleanup: 'unconfirmed' },
+  });
+  expect(readCloudConnection(location)).toMatchObject({
+    phase: 'closing',
+    rollback: true,
+    generation: key,
+  });
+  broker.mockResolvedValueOnce(missing());
+  const blocked = await runCliCapture(connectArgs, bare);
+  expect(JSON.parse(blocked.stdout).error.details).toMatchObject({
+    reason: 'cloud_connection_allocation_unconfirmed',
+    cleanup: 'unconfirmed',
+  });
+  broker.mockResolvedValueOnce(Response.json({ id: hostedDevice.id, state: 'allocating' }));
+  broker.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  const failed = await disconnect();
+  expect(JSON.parse(failed.stdout).error.details.status).toBe(503);
+  expect(readCloudConnection(location)).toMatchObject({
+    phase: 'closing',
+    rollback: true,
+    id: hostedDevice.id,
+    generation: key,
+  });
+  expect((await disconnect()).code).toBeNull();
+  expect(readCloudConnection(location)).toBeNull();
+  late.resolve(Response.json(hostedDevice));
+  expect(
+    broker.mock.calls.map(([url, init]) => [
+      init.method,
+      url.searchParams.get('idempotencyKey') ?? url.pathname,
+    ]),
+  ).toEqual([
+    ['POST', '/v1/sessions'],
+    ['GET', key],
+    ['GET', key],
+    ['GET', key],
+    ['DELETE', `/v1/sessions/${hostedDevice.id}`],
+    ['DELETE', `/v1/sessions/${hostedDevice.id}`],
+  ]);
+});
+
+test('disconnect interrupts a pending proxy grant and retries only the unconfirmed lease', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  const broker = stubCloudApi(proxyFrontDevice);
+  const allocating = Promise.withResolvers<void>();
+  const client = createTestClient({
+    allocate: async ({ signal }) => {
+      allocating.resolve();
+      return await new Promise<never>((_, reject) => {
+        signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+    },
+  });
+  const connecting = startConnect(env, client);
+  const result = connecting.catch((error: unknown) => error);
+  await Promise.race([allocating.promise, connecting]);
+  const proposed = readCloudConnection(location)?.hostedLeaseId;
+  expect(proposed).toBeTruthy();
+  const ended = await runCliCapture(['disconnect', '--json'], {
+    env,
+    defaultResponse: { ok: true, data: { released: false } },
+  });
+  expect(await result).toMatchObject({ details: { reason: 'connect_cancelled', stage: 'lease' } });
+  expect(JSON.parse(ended.stdout).error.details.reason).toBe('cloud_connect_rollback_failed');
+  expect(readCloudConnection(location)).toMatchObject({
+    phase: 'closing',
+    rollback: true,
+    brokerReleased: true,
+  });
+  const retry = await runCliCapture(['disconnect', '--json'], {
+    env,
+    defaultResponse: { ok: true, data: { released: true } },
+  });
+  expect(retry.code, retry.stdout).toBeNull();
+  for (const run of [ended, retry]) {
+    expect(run.calls.map((call) => [call.command, call.meta?.leaseId])).toEqual([
+      ['lease_release', proposed],
+    ]);
+  }
+  expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'DELETE']);
+  expect(readCloudConnection(location)).toBeNull();
+});
+
+test('disconnect ends the booking before an outstanding readiness read returns', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  const broker = stubCloudApi();
+  const probing = Promise.withResolvers<void>();
+  const devices = Promise.withResolvers<never[]>();
+  const client = createTestClient({
+    listDevices: async () => {
+      probing.resolve();
+      return await devices.promise;
+    },
+  });
+  const connecting = startConnect(env, client);
+  const result = connecting.catch((error: unknown) => error);
+  await Promise.race([probing.promise, connecting]);
+  const ended = await runCliCapture(['disconnect', '--json'], { env });
+  expect(ended.code, ended.stdout).toBeNull();
+  expect(await result).toMatchObject({ details: { reason: 'connect_cancelled', stage: 'probe' } });
+  devices.resolve([]);
+  expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'DELETE']);
+  expect(readCloudConnection(location)).toBeNull();
+  expect(readRemoteConnectionState(location)).toBeNull();
+});
+
+test('a disconnect queued for one pending generation cannot end a replacement', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  const broker = stubCloudApi();
+  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  const original = readCloudConnection(location)!;
+  const state = readRemoteConnectionState(location)!;
+  const replacement = {
+    ...original,
+    generation: 'replacement',
+    id: '00000000-0000-4000-8000-000000000002',
+  };
+  const contended = Promise.withResolvers<void>();
+  const acquire = hostFiles.acquireProcessLock;
+  vi.spyOn(hostFiles, 'acquireProcessLock').mockImplementation((options) =>
+    acquire({
+      ...options,
+      onContention: () => {
+        options.onContention?.();
+        contended.resolve();
+      },
+    }),
+  );
+  const { result } = await withConnectionLock(location.stateDir, location.session, async () => {
+    writeCloudConnection(location, { ...original, phase: 'pending' });
+    const result = runCliCapture(['disconnect', '--json'], { env });
+    await Promise.race([contended.promise, result]);
+    writeRemoteConnectionState({
+      stateDir: location.stateDir,
+      state: {
+        ...state,
+        cloudSession: {
+          ...state.cloudSession!,
+          id: replacement.id,
+          generation: replacement.generation,
+        },
+      },
+    });
+    writeCloudConnection(location, replacement);
+    return { result };
+  });
+  expect(JSON.parse((await result).stdout).error.details.reason).toBe('cloud_connection_changed');
+  expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(['POST']);
+  expect(readCloudConnection(location)).toEqual(replacement);
+});

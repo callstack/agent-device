@@ -43,9 +43,9 @@ export type CommandSession = {
  * Admits the state root and names the session for a command that names none.
  *
  * `connect cloud` books `default`. Any other command that takes a session acts on `default` while it
- * holds a current hosted booking, exactly as `--session default` does. Otherwise the command keeps the
- * unnamed lookup: the default session, then the active-session pointer, with leased connections
- * refused.
+ * holds a current hosted booking. Disconnect also targets a pending default booking or its rollback.
+ * Otherwise the command keeps the unnamed lookup: the default session, then the active-session
+ * pointer, with leased connections refused.
  */
 export function selectCommandSession(options: {
   host: HostEnvironment;
@@ -66,6 +66,12 @@ export function selectCommandSession(options: {
     return { paths, flags: selectCloudSessionPath(options.positionals[0], flags) ? named : flags };
   }
   const stateDir = paths.baseDir;
+  if (command === 'disconnect' && !flags.forget) {
+    const booking = readCloudConnection({ stateDir, session: DEFAULT_CLOUD_SESSION });
+    if (booking?.accountBinding && (booking.phase === 'pending' || booking.rollback)) {
+      return { paths, flags: named };
+    }
+  }
   // The unnamed claim tries the default session first, so a booking it finds is the one it ends.
   const claimed =
     command === 'disconnect' && !flags.forget

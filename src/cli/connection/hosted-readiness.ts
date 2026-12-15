@@ -55,6 +55,7 @@ export type ConnectBudget = {
   assertOpen(stage: HostedConnectStage): void;
   /** The typed stop for an aborted budget, or undefined while it is open. */
   stopError(stage: HostedConnectStage, cause?: unknown): AppError | undefined;
+  cancel(): void;
   dispose(): void;
 };
 
@@ -131,6 +132,7 @@ export function startConnectBudget(options: {
       }
     },
     stopError,
+    cancel: onCancel,
     dispose() {
       clearTimeout(timer);
       options.cancel?.removeEventListener('abort', onCancel);

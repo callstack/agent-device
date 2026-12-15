@@ -50,7 +50,9 @@ import {
   closeHostedGeneration,
   commitHostedGeneration,
   forgetUncommittedGeneration,
+  markUncommittedClosing,
   openHostedGeneration,
+  reserveHostedGeneration,
   releaseCloudConnection,
   releaseUncommittedLease,
   verifyUncommittedGenerationCleanup,
@@ -506,9 +508,10 @@ async function connectCloudProfile(
   },
 ): Promise<boolean> {
   const { access, budget, timings } = options;
+  const pending = reserveHostedGeneration(location, options.request, access, budget);
   try {
     const opened = await timings.measure('create', () =>
-      openHostedGeneration({ location, ...options }),
+      openHostedGeneration({ location, ...options, record: pending.record }),
     );
     const resolved = await timings.measure('attach', () =>
       resolveCloudSessionProfile(
@@ -529,6 +532,7 @@ async function connectCloudProfile(
             params,
             location,
             opened,
+            finishPending: pending.finish,
             candidate,
             access,
             budget,
@@ -543,6 +547,14 @@ async function connectCloudProfile(
     }
   } catch (error) {
     const record = readCloudConnectionQuietly(location);
+    const ownsCleanup = pending.finish();
+    if (record && record.generation !== pending.record.generation) {
+      throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+    }
+    if (!ownsCleanup && record?.phase === 'pending') {
+      markUncommittedClosing(location, record);
+      throw disconnectCancellation(budget, error);
+    }
     const cleanup = (await timings.measure('cleanup', () => closeWithin(params, location, access)))
       .kind;
     if (record && cleanup === 'released') forgetUncommittedGeneration(location, record);
@@ -557,6 +569,20 @@ async function connectCloudProfile(
   }
 }
 
+function disconnectCancellation(budget: ConnectBudget, error: unknown): unknown {
+  const stop =
+    error instanceof AppError && error.details?.reason === HOSTED_READINESS_REASONS.cancelled.reason
+      ? error
+      : budget.stopError('publish', error);
+  if (!stop) return error;
+  stop.details = {
+    ...stop.details,
+    cleanup: 'unconfirmed',
+    hint: 'Check the result of disconnect. If it failed, retry disconnect in the same session.',
+  };
+  return stop;
+}
+
 /**
  * Writes the candidate state, which the pending record keeps every other command off, binds it as
  * the next command will, takes its lease, reads the guest, and commits.
@@ -565,6 +591,7 @@ async function publishHostedGeneration(options: {
   params: ConnectionCommandParams;
   location: ConnectionLocation;
   opened: OpenedHostedGeneration;
+  finishPending: () => boolean;
   candidate: RemoteConnectionState;
   access: HostedCloudAccess;
   budget: ConnectBudget;
@@ -606,6 +633,7 @@ async function publishHostedGeneration(options: {
     return renewed;
   });
   const ready = await timings.measure('commit', async () => {
+    options.finishPending();
     budget.assertOpen('publish');
     const minted = mintReadyTarget(record, {
       binding: session.binding,

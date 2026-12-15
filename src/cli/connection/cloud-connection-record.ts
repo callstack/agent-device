@@ -213,6 +213,46 @@ function isOwnedEntry(status: fs.Stats, exposure: number): boolean {
   return uid === undefined || (status.uid === uid && (status.mode & exposure) === 0);
 }
 
+function pendingConnectPath(location: ConnectionLocation, generation: string): string {
+  return path.join(cloudConnectionDir(location), `pending-${hash(generation)}`);
+}
+
+/** Only one process can unlink the generation's file: connect to publish, or disconnect to cancel. */
+export function takePendingConnect(location: ConnectionLocation, generation: string): boolean {
+  try {
+    fs.unlinkSync(pendingConnectPath(location, generation));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+/** Starts before the pending record becomes visible. The final unlink decides even before a poll. */
+export function watchPendingConnect(
+  location: ConnectionLocation,
+  generation: string,
+  cancel: () => void,
+): () => boolean {
+  if (!admitCloudCredentialDirectory(location, true)) {
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.credentialStoreUnsafe.reason);
+  }
+  const file = pendingConnectPath(location, generation);
+  fs.writeFileSync(file, '', { flag: 'wx', mode: 0o600 });
+  const changed = (current: fs.Stats) => {
+    if (current.nlink === 0) cancel();
+  };
+  fs.watchFile(file, { persistent: false, interval: 100 }, changed);
+  let owned: boolean | undefined;
+  return () => {
+    if (owned !== undefined) return owned;
+    fs.unwatchFile(file, changed);
+    owned = takePendingConnect(location, generation);
+    if (!owned) cancel();
+    return owned;
+  };
+}
+
 function recordPath(location: ConnectionLocation): string {
   return path.join(cloudConnectionDir(location), 'record.json');
 }

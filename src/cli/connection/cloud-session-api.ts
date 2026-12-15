@@ -1,3 +1,4 @@
+import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import { AppError } from '@agent-device/kernel/errors';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { sleep } from '@agent-device/host-kit/retry';
@@ -308,7 +309,7 @@ async function postCloudSession(
     const cap = Math.max(1, Math.min(CREATE_REQUEST_TIMEOUT_MS, budget.remainingMs()));
     const timer = setTimeout(() => requestCap.abort(), cap);
     progress.resume();
-    const value = await requestCreateResponse(
+    const response = requestCreateResponse(
       url,
       {
         method: 'POST',
@@ -320,6 +321,10 @@ async function postCloudSession(
       request.needs,
       credentials,
       observeInitialRejection,
+    );
+    // A late create response must never reach observeId after cancellation released the lock.
+    const value = await awaitWithSignal(response, budget.signal, () =>
+      budget.stopError('allocation'),
     ).finally(() => clearTimeout(timer));
     observeInitialRejection = undefined;
     const created = observeCreateResponse(value, access, attempt);

@@ -2,12 +2,15 @@ import {
   cloudConnectionUnavailable,
   CLOUD_CONNECTION_REASONS,
   readCloudConnection,
-  refuseContendedConnection,
   removeCloudConnection,
   withConnectionLock,
 } from '../connection/cloud-connection-record.ts';
 import { admitPairedHostedCaller } from '../connection/cloud-access.ts';
-import { forgetCloudConnection, releaseCloudConnection } from '../connection/cloud-connect.ts';
+import {
+  claimCloudDisconnect,
+  forgetCloudConnection,
+  releaseCloudConnection,
+} from '../connection/cloud-connect.ts';
 import {
   connectHostedCloud,
   leaseReleaseWarning,
@@ -515,6 +518,9 @@ export const disconnectCommand: ClientCommandHandler = async ({
       ? claimRemoteConnectionState({ stateDir, session: flags.session })
       : claimedConnection;
   const location = { stateDir, session: claimed?.session ?? flags.session ?? 'default' };
+  const cloud = flags.forget
+    ? undefined
+    : claimCloudDisconnect(location, claimed, host.env, flags.session !== undefined);
   return await withConnectionLock(
     stateDir,
     location.session,
@@ -523,9 +529,12 @@ export const disconnectCommand: ClientCommandHandler = async ({
         const state = readRemoteConnectionState(location);
         return await disconnectForget({ client, location, state, host }, flags);
       }
-      return await disconnectClaimed({ client, host, location, claimed }, flags);
+      return await disconnectClaimed(
+        { client, host, location, claimed, generation: cloud?.generation },
+        flags,
+      );
     },
-    flags.forget ? undefined : () => refuseContendedConnection(location, 'disconnect', claimed),
+    cloud?.onContention,
   );
 };
 
@@ -536,6 +545,7 @@ async function disconnectClaimed(
     host: HostEnvironment;
     location: { stateDir: string; session: string };
     claimed: RemoteConnectionState | null;
+    generation?: string;
   },
   flags: CliFlags,
 ): Promise<boolean> {
@@ -543,6 +553,10 @@ async function disconnectClaimed(
   const { stateDir } = location;
   const record = readCloudConnection(location);
   const current = readRemoteConnectionState(location);
+  const generation = current?.cloudSession?.generation ?? record?.generation;
+  if ((record || current) && generation !== connection.generation) {
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+  }
   if (claimed && !claimed.cloudSession) {
     assertRemoteConnectionRecord(location, current, claimed);
   }

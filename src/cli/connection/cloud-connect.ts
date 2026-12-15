@@ -36,9 +36,12 @@ import {
   prepareCloudConnection,
   prepareReleasedCloudConnection,
   readCloudConnection,
+  refuseContendedConnection,
   readProxyFrontAttachment,
   removeCloudAttachment,
   tryWithConnectionLock,
+  watchPendingConnect,
+  takePendingConnect,
   removeCloudConnection,
   writeCloudConnection,
   type CloudConnectionRecord,
@@ -49,6 +52,7 @@ import {
   hostedPluginDaemonDir,
   stopHostedPluginDaemon,
 } from './cloud-plugin-attachment.ts';
+import { cloudApiKeyRequired } from './cloud-catalog-access.ts';
 import { isLegacyCloudProfile } from './active-connection.ts';
 import { releaseProxyFrontConnectionLease } from '../commands/connection-lease-transaction.ts';
 import {
@@ -105,19 +109,44 @@ export type OpenedHostedGeneration = {
   session: CreatedCloudSession & { binding: CloudSessionBinding };
 };
 
-/** Reserves a new generation and creates its broker session under the generation's key. */
+/** Reserves the booking before its first POST. Only its owner can publish or roll it back. */
+export function reserveHostedGeneration(
+  location: ConnectionLocation,
+  request: CloudSessionRequest,
+  access: HostedCloudAccess,
+  budget: ConnectBudget,
+) {
+  removeCloudAttachment(location);
+  const record = {
+    ...prepareCloudConnection(location.session, request, access.cloudBaseUrl, null),
+    accountBinding: hostedCloudAccountBinding(access),
+  };
+  const finish = watchPendingConnect(location, record.generation, budget.cancel);
+  try {
+    writeGeneration(location, 'absent', 'reserve', record);
+    return { record, finish };
+  } catch (error) {
+    finish();
+    throw error;
+  }
+}
+
+/** Keeps an interrupted generation fenced until its broker and lease releases are confirmed. */
+export function markUncommittedClosing(
+  location: ConnectionLocation,
+  record: CloudConnectionRecord,
+): void {
+  writeGeneration(location, 'pending', 'close', { ...record, phase: 'closing', rollback: true });
+}
+
 export async function openHostedGeneration(options: {
   location: ConnectionLocation;
   request: CloudSessionRequest;
   access: HostedCloudAccess;
   budget: ConnectBudget;
+  record: CloudConnectionRecord;
 }): Promise<OpenedHostedGeneration> {
-  const { location, request, access, budget } = options;
-  removeCloudAttachment(location);
-  const record = writeGeneration(location, 'absent', 'reserve', {
-    ...prepareCloudConnection(location.session, request, access.cloudBaseUrl, null),
-    accountBinding: hostedCloudAccountBinding(access),
-  });
+  const { location, request, access, budget, record } = options;
   const session = await createCloudSession(access, request, cloudAttempt(location, record), budget);
   record.deadlineAt = session.binding.deadlineAt;
   writeCloudConnection(location, record);
@@ -188,7 +217,7 @@ export async function closeHostedGeneration(
   }
   if (record.phase === 'pending') {
     // The fence goes up before any cleanup step: no command uses the candidate state after this.
-    writeGeneration(location, 'pending', 'close', { ...record, phase: 'closing', rollback: true });
+    markUncommittedClosing(location, record);
   }
   const [lease, broker] = await Promise.allSettled([
     releaseLease(),
@@ -309,6 +338,7 @@ export async function verifyUncommittedGenerationCleanup(
   const observedState = observeRemoteConnectionState(location);
   const state = observedState.kind === 'valid' ? observedState.state : null;
   cloudBindingForTeardown(location, state, record);
+  if (record.phase === 'pending') takePendingConnect(location, record.generation);
   if (record.accountBinding !== undefined || record.brokerReleased) return { kind: 'close' };
   const found = await lookupCloudSession(access, record.generation).catch(() => {
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason);
@@ -348,6 +378,10 @@ async function endBrokerSession(
   record: CloudConnectionRecord,
   proven?: { id: string; active: boolean },
 ): Promise<void> {
+  // A retry can race an interrupted POST that has not reached the broker yet.
+  if (record.rollback && !record.id && !proven) {
+    proven = await lookupRecordedAllocation(access, record);
+  }
   if (proven && !proven.active) return;
   const id = proven?.id ?? record.id ?? (await lookupCloudSession(access, record.generation))?.id;
   if (id) await deleteCloudSession(access, id);
@@ -578,6 +612,38 @@ export async function retryHostedReceipt(
   await settleWithin(send, RECEIPT_EXIT_CAP_MS).catch(() => undefined);
 }
 
+/** Pins disconnect to one generation before it waits. Only the owning caller can interrupt it. */
+export function claimCloudDisconnect(
+  location: ConnectionLocation,
+  claimed: RemoteConnectionState | null,
+  env: HostEnvironment['env'],
+  named: boolean,
+) {
+  const observed = readCloudConnection(location);
+  const generation = claimed?.cloudSession?.generation ?? observed?.generation;
+  if (!named || observed?.phase !== 'pending' || !observed.accountBinding) {
+    return {
+      generation,
+      onContention: () => refuseContendedConnection(location, 'disconnect', claimed),
+    };
+  }
+  let requested = false;
+  return {
+    generation,
+    onContention() {
+      if (requested) return;
+      if (claimed && !samePairedBooking(claimed.cloudSession, observed)) {
+        throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+      }
+      const caller = readCloudCaller(location.stateDir, env, observed.origin);
+      if (!caller) throw cloudApiKeyRequired();
+      assertCloudConnectionCaller(observed, caller);
+      takePendingConnect(location, observed.generation);
+      requested = true;
+    },
+  };
+}
+
 export async function releaseCloudConnection(options: {
   client: AgentDeviceClient;
   location: ConnectionLocation;
@@ -588,6 +654,7 @@ export async function releaseCloudConnection(options: {
   const { client, location, state, record, host } = options;
   const binding = cloudBindingForTeardown(location, state, record);
   const brokerRelease = await verifyBrokerRelease({ location, record, host, binding });
+  if (record?.phase === 'pending') takePendingConnect(location, record.generation);
   // The broker takes a first receipt only while the session runs: one capped attempt before end.
   if (brokerRelease && record) await sendReceiptWithin(location, record, brokerRelease.access);
   const releasedId = await releaseBrokerSession(brokerRelease);
@@ -696,6 +763,7 @@ async function verifyBrokerRelease(options: {
   if (record) {
     record.accountBinding ??= hostedCloudAccountBinding(access);
     record.id = found.id;
+    if (record.rollback) writeCloudConnection(location, record);
   }
   return { access, ...found };
 }
@@ -790,6 +858,7 @@ export async function forgetCloudConnection(options: {
     ),
   ]);
   removeCloudAttachment(location);
+  if (record?.phase === 'pending') takePendingConnect(location, record.generation);
   if (hostedState) removeSavedCloudProfile(location, hostedState);
   removeCloudConnection(location);
   return { daemonStateDir };
