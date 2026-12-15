@@ -39,6 +39,7 @@ function launch(pong = 'pong', processes = new ApksimProcesses(), instance = 'de
   kill.mockReset().mockImplementation(() => end(1));
   const controller = new AbortController();
   const started = processes.launch(
+    '/cli/android',
     instance,
     'dev.example',
     ['--headless'],
@@ -56,6 +57,7 @@ test('launch waits for a complete idle marker and ping, then close stops only th
   expect(run.control).not.toHaveBeenCalled();
   run.stderr.write('RUN idle\n');
   await run.started;
+  expect(vi.mocked(runCmdBackground).mock.lastCall?.[0]).toBe('/cli/android');
   expect(run.control.mock.calls.map(([line]) => line)).toEqual(['ping']);
   const other = launch('pong', run.processes, 'other');
   other.stdout.write('DROIDSIM-RUN idle');
