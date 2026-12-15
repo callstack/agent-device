@@ -229,6 +229,7 @@ export async function runScrollPasses<TObservation, TAccepted, TResult>(params: 
 export async function runScrollEdgePasses<TResult>(params: {
   signal?: AbortSignal;
   edge: ScrollEdge;
+  avoidOverlays?: boolean;
   captureState: (scope?: string) => Promise<ScrollEdgeObservation>;
   scroll: (target?: ScrollContainerTarget) => Promise<TResult>;
   /** The rest-wait, handed the scope the loop is deciding on so it watches the same container. */
@@ -239,8 +240,8 @@ export async function runScrollEdgePasses<TResult>(params: {
   // named, so the loop verifies against the scroller it decided on rather than the whole tree.
   let scope: string | undefined;
   let discovered = false;
-  let broad: ScrollEdgeState | undefined;
   const observe = async (): Promise<ScrollEdgeObservation> => {
+    let broad: ScrollEdgeState | undefined;
     let observation = await captureState(scope);
     if (!discovered) {
       discovered = true;
@@ -251,9 +252,24 @@ export async function runScrollEdgePasses<TResult>(params: {
       }
     }
     if (isScrollEdgeRefused(observation)) return observation;
+    // Scoped reads omit siblings. Use only a broad capture from this pass and the same list.
+    if (params.avoidOverlays && scope && observation.canScroll && observation.scope) {
+      params.signal?.throwIfAborted();
+      const current = await captureState();
+      if (isScrollEdgeRefused(current)) return current;
+      broad = current;
+    }
     scope = observation.scope;
-    // Scoped reads omit siblings outside the list. Retain the broad read only for that list.
-    if (broad?.startOccluders && scope === broad.scope && observation.containerRect) {
+    const rect = observation.containerRect;
+    if (
+      broad?.startOccluders &&
+      scope === broad.scope &&
+      rect &&
+      broad.containerRect?.x === rect.x &&
+      broad.containerRect.y === rect.y &&
+      broad.containerRect.width === rect.width &&
+      broad.containerRect.height === rect.height
+    ) {
       return {
         ...observation,
         startOccluders: [...broad.startOccluders, ...(observation.startOccluders ?? [])],

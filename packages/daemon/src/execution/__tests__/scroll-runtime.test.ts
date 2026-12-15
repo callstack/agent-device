@@ -276,10 +276,10 @@ test('bound scroll bottom scrolls only while a scoped capture confirms hidden co
       captureSnapshot: async (input) => {
         snapshotScopes.push(input.options?.scope);
         // Driven by scroll count, not capture count, so the rest-wait's own captures cannot move the
-        // goalposts: content is hidden until the one pass has run, then the edge is reached.
+        // goalposts: content is hidden until both passes have run, then the edge is reached.
         const frame = makeScrollSnapshot({
-          hiddenBelow: calls.length === 0,
-          message: calls.length === 0 ? 'Middle message' : 'Latest message',
+          hiddenBelow: calls.length < 2,
+          message: `Message ${calls.length}`,
         });
         const nodes = frame.nodes.map((node) =>
           node.index === 1 ? { ...node, identifier: 'shared-list' } : node,
@@ -289,14 +289,14 @@ test('bound scroll bottom scrolls only while a scoped capture confirms hidden co
           type: 'Button',
           identifier: 'shared-list',
           label: 'Bar',
-          rect: bar,
+          rect: calls.length === 0 ? bar : { ...bar, y: 600 },
         };
         return { ...frame, nodes: input.options?.scope ? nodes : [...nodes, sticky] };
       },
     },
   );
 
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
   assert.deepEqual(calls[0], {
     direction: 'down',
     options: {
@@ -308,8 +308,9 @@ test('bound scroll bottom scrolls only while a scoped capture confirms hidden co
       startOccluders: [bar],
     },
   });
-  assert.equal(result.passes, 1);
-  assert.equal(result.lastPass, 1);
+  expect(calls[1]?.options).toMatchObject({ startOccluders: [{ ...bar, y: 600 }] });
+  assert.equal(result.passes, 2);
+  assert.equal(result.lastPass, 2);
   // The loop verifies against the scoped container it discovered, not the unscoped tree.
   assert.ok(snapshotScopes.includes('Messages'));
   assert.ok(!snapshotScopes.includes('shared-list'));

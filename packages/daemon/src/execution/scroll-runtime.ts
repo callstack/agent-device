@@ -408,6 +408,7 @@ async function executeEdgeScroll(
   const edgeResult = await runScrollEdgePasses({
     signal: context.signal,
     edge,
+    avoidOverlays,
     captureState: async (scope) =>
       await captureEdgeState(runtime, edge, scope, context, avoidOverlays),
     scroll: async (selected) =>

@@ -93,7 +93,7 @@ extension RunnerScrollViewport {
     case .occluded(let keyboardMinY, let visibleHeight):
       return .occluded(keyboardMinY: keyboardMinY, visibleHeight: visibleHeight)
     case .swipe(let planFrame, let keyboardMinY):
-      guard planFrame.width > 0, planFrame.height > 0 else {
+      guard ScrollViewportPolicy.isUsable(planFrame) else {
         return .unusableFrame
       }
       guard var plan = runnerScrollGesturePlan(
@@ -192,8 +192,8 @@ enum ScrollViewportPolicy {
     }
   }
 
-  private static func isUsable(_ rect: CGRect) -> Bool {
-    return [rect.minX, rect.minY, rect.width, rect.height].allSatisfy(\.isFinite)
+  fileprivate static func isUsable(_ rect: CGRect) -> Bool {
+    return [rect.minX, rect.minY, rect.maxX, rect.maxY, rect.width, rect.height].allSatisfy(\.isFinite)
       && rect.width > 0 && rect.height > 0
   }
 }
