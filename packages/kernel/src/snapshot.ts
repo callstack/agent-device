@@ -184,6 +184,11 @@ export declare const SNAPSHOT_VIEWPORT_SIZE_BRAND: unique symbol;
 /** @internal Exported only so `kernel/rect` can mint values of {@link SnapshotCaptureScale}. */
 export declare const SNAPSHOT_CAPTURE_SCALE_BRAND: unique symbol;
 
+/** Collapse whitespace in labels and identifiers for case-sensitive snapshot comparisons. */
+export function normalizeSnapshotText(text: string | undefined): string {
+  return text?.replaceAll(/\s+/g, ' ').trim() ?? '';
+}
+
 /**
  * The kind a consumer presents for a node: the `kind` construction published, else (a hand-built
  * node that never went through {@link attachRefs}) the same resolver without producer context.

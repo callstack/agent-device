@@ -1,14 +1,13 @@
-import type { SnapshotNode } from '@agent-device/kernel/snapshot';
+import { normalizeSnapshotText, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import {
   areCapturedRectsAtSamePosition,
   isCapturedRectWithin,
 } from '@agent-device/kernel/rect-center';
 import type { TouchReceiverTarget, TouchReceiverVerdict } from '@agent-device/contracts/backend';
-import {
-  normalizeTouchReceiverText,
-  type QuerySelectorRuntimeOperations,
-  type TouchReceiverElement,
-  type TouchReceiverReading,
+import type {
+  QuerySelectorRuntimeOperations,
+  TouchReceiverElement,
+  TouchReceiverReading,
 } from '@agent-device/contracts/selector-observation-runtime';
 import type { SnapshotRuntimeExecution } from '@agent-device/contracts/snapshot-runtime';
 import type { SessionState } from '../core/session-state.ts';
@@ -42,9 +41,9 @@ function reachableElements(
   chain: readonly TouchReceiverElement[],
   node: TargetNode,
 ): readonly TouchReceiverElement[] {
-  const identifier = normalizeTouchReceiverText(node.identifier);
+  const identifier = normalizeSnapshotText(node.identifier);
   const other = chain.findIndex((element) => {
-    const elementIdentifier = normalizeTouchReceiverText(element.identifier);
+    const elementIdentifier = normalizeSnapshotText(element.identifier);
     return elementIdentifier !== '' && elementIdentifier !== identifier;
   });
   return other < 0 ? chain : chain.slice(0, other);
@@ -57,15 +56,14 @@ function isTargetElement(element: TouchReceiverElement, node: TargetNode): boole
     return !hasName(element) && areCapturedRectsAtSamePosition(element.rect, node.rect);
   }
   if (!nests(element, node)) return false;
-  if (normalizeTouchReceiverText(element.identifier)) return true;
-  const label = normalizeTouchReceiverText(node.label);
-  return label !== '' && normalizeTouchReceiverText(element.label) === label;
+  if (normalizeSnapshotText(element.identifier)) return true;
+  const label = normalizeSnapshotText(node.label);
+  return label !== '' && normalizeSnapshotText(element.label) === label;
 }
 
 function hasName(element: Pick<SnapshotNode, 'identifier' | 'label'>): boolean {
   return (
-    normalizeTouchReceiverText(element.identifier) !== '' ||
-    normalizeTouchReceiverText(element.label) !== ''
+    normalizeSnapshotText(element.identifier) !== '' || normalizeSnapshotText(element.label) !== ''
   );
 }
 

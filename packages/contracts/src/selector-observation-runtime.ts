@@ -73,10 +73,6 @@ export type TouchReceiverReading =
 /** One element a touch receiver read found, in the space of snapshot rects. */
 export type TouchReceiverElement = Readonly<{ identifier?: string; label?: string; rect: Rect }>;
 
-export function normalizeTouchReceiverText(text: string | undefined): string {
-  return text?.replaceAll(/\s+/g, ' ').trim() ?? '';
-}
-
 export type QuerySelectorResult = SelectorObservationResult &
   Readonly<{
     node?: QuerySelectorNodeReading;
