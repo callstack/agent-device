@@ -395,14 +395,29 @@ async function clipboardReader(device: DeviceInfo, check: 'live' | 'bound') {
 }
 
 export async function readAndroidClipboardText(device: DeviceInfo): Promise<string> {
-  const { androidClipboardReadNoConnectionError, androidClipboardReadRouteUnavailableError } =
-    await import('./clipboard-shell-response.ts');
-  const { readAndroidImeHelperClipboard } = await import('./ime-helper.ts');
+  const {
+    ANDROID_CLIPBOARD_REASONS,
+    androidClipboardReadNoConnectionError,
+    androidClipboardReadRouteUnavailableError,
+  } = await import('./clipboard-shell-response.ts');
+  const { readAndroidImeHelperClipboard, IME_HELPER_MAX_UTF8_BYTES } =
+    await import('./ime-helper.ts');
   const reader = await clipboardReader(device, 'live');
   if (!reader) throw androidClipboardReadRouteUnavailableError();
   const outcome = await readAndroidImeHelperClipboard(reader.adb, reader.packageName);
   if (outcome.kind === 'clipboard-read') return outcome.text;
   if (outcome.kind === 'no-input-connection') throw androidClipboardReadNoConnectionError();
+  if (outcome.kind === 'rejected-payload' && outcome.detail === 'too-large') {
+    throw new AppError(
+      'UNSUPPORTED_OPERATION',
+      'Clipboard text exceeds the Android test IME response limit.',
+      {
+        reason: ANDROID_CLIPBOARD_REASONS.readTooLarge.reason,
+        maxBytes: IME_HELPER_MAX_UTF8_BYTES,
+        hint: `Copy at most ${IME_HELPER_MAX_UTF8_BYTES} UTF-8 bytes at a time, then retry.`,
+      },
+    );
+  }
   throw androidClipboardReadRouteUnavailableError({ helperActive: true });
 }
 

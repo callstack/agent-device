@@ -662,6 +662,14 @@ describe('clipboard reads through the Android test IME', () => {
         hint: /editable text field/i,
       },
     );
+    await assertRejectsAppError(
+      () => readReply('Broadcast completed: result=4, data="too-large"'),
+      {
+        code: 'UNSUPPORTED_OPERATION',
+        reason: 'android_clipboard_read_too_large',
+        hint: /48000 UTF-8 bytes/,
+      },
+    );
     await assertRejectsAppError(() => readReply('', 1), { code: 'COMMAND_FAILED' });
   });
 

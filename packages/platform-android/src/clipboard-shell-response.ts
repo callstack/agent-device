@@ -37,6 +37,8 @@ export type AndroidClipboardOperation = 'read' | 'write';
 export const ANDROID_CLIPBOARD_REASONS = {
   // This Android build ships no shell command for the clipboard service.
   shellCommandUnavailable: { reason: 'android_clipboard_shell_command_unavailable' },
+  // The clipboard text exceeds the test IME's single-response limit of 48,000 UTF-8 bytes.
+  readTooLarge: { reason: 'android_clipboard_read_too_large', commands: ['clipboard'] },
   // The active test IME has no input connection.
   readNoConnection: { reason: 'android_clipboard_read_no_connection', commands: ['clipboard'] },
 } as const satisfies ReasonTable<'clipboard'>;

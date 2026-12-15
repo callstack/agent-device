@@ -57,7 +57,7 @@ const IME_RESULT_PROTOCOL_MISMATCH = 5;
  * code-point boundaries; the helper rejects (never truncates) anything above it.
  */
 const IME_HELPER_MAX_BASE64_LENGTH = 64_000;
-const IME_HELPER_MAX_UTF8_BYTES = (IME_HELPER_MAX_BASE64_LENGTH / 4) * 3;
+export const IME_HELPER_MAX_UTF8_BYTES = (IME_HELPER_MAX_BASE64_LENGTH / 4) * 3;
 
 /** What the helper's ordered broadcast acknowledgement reported for one dispatch. */
 export type AndroidImeHelperDispatchOutcome = Readonly<
