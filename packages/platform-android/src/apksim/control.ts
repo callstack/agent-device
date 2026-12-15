@@ -30,12 +30,12 @@ export function apksimInstance(serial: string): string | undefined {
   return name;
 }
 
-export function apksimDirectoryExists(directory: string): boolean {
+export function apksimDirectoryStat(directory: string) {
   const stat = lstatIfPresent(directory);
-  if (!stat) return false;
+  if (!stat) return undefined;
   if (!isOwnerControlledDirectory(stat))
     throw new AppError('COMMAND_FAILED', 'Untrusted APKSim directory.');
-  return true;
+  return stat;
 }
 
 export function assertApksimHome(home: string): void {
@@ -49,12 +49,21 @@ export function instanceRoot(name: string): string {
   let current = home;
   for (const segment of ['.apksim', 'run', name]) {
     current = path.join(current, segment);
-    apksimDirectoryExists(current);
+    apksimDirectoryStat(current);
   }
   return current;
 }
 
 export type Control = (command: string, signal?: AbortSignal) => Promise<Buffer>;
+
+export function parseApksimJson(input: string | Buffer): unknown {
+  try {
+    return JSON.parse(input.toString());
+  } catch {
+    // SyntaxError can contain private app text. Let the caller reject the response shape.
+    return undefined;
+  }
+}
 
 export function unavailableControl(cause?: unknown) {
   return new AppError(

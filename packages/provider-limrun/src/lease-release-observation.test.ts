@@ -563,6 +563,7 @@ test('network dump serves the live capture of its lease until the lease is relea
   const dumpSource = async (binding: Awaited<ReturnType<typeof bind>>) => {
     const result = await binding.operations.networkDump?.({
       sessionId: 'session',
+      lifetimeId: 'lifetime-1',
       maxEntries: 25,
       include: 'summary',
       maxPayloadChars: 2048,
@@ -649,6 +650,7 @@ test('network dump reads the app log of a live lease whose capture could not sta
     });
     const result = await binding.operations.networkDump?.({
       sessionId: 'session',
+      lifetimeId: 'lifetime-1',
       maxEntries: 25,
       include: 'summary',
       maxPayloadChars: 2048,

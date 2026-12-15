@@ -13,7 +13,8 @@ import {
   KEYBOARD_DISMISS_REASONS,
 } from '@agent-device/kernel/errors';
 import { containsPoint } from '@agent-device/kernel/rect';
-import type { Control } from './control.ts';
+import { isRecord } from '@agent-device/kernel/record';
+import { parseApksimJson, type Control } from './control.ts';
 import { captureViews, parseViews, readDisplay } from './views.ts';
 
 function xy(x: number, y: number) {
@@ -21,25 +22,10 @@ function xy(x: number, y: number) {
 }
 
 async function readIme(control: Control, signal: AbortSignal) {
-  const bytes = await control('input ime', signal);
-  let state: unknown;
-  try {
-    state = JSON.parse(bytes.toString());
-  } catch (error) {
-    throw new AppError('COMMAND_FAILED', 'Invalid apksim IME response.', undefined, error);
-  }
-  if (
-    !state ||
-    typeof state !== 'object' ||
-    !('imeRequestedVisible' in state) ||
-    typeof state.imeRequestedVisible !== 'boolean'
-  ) {
+  const state = parseApksimJson(await control('input ime', signal));
+  if (!isRecord(state) || typeof state.imeRequestedVisible !== 'boolean')
     throw new AppError('COMMAND_FAILED', 'Invalid apksim IME state.');
-  }
-  const inputType =
-    'editorInputType' in state && typeof state.editorInputType === 'string'
-      ? state.editorInputType
-      : undefined;
+  const inputType = typeof state.editorInputType === 'string' ? state.editorInputType : undefined;
   // React Native can leave the visibility request set after focus leaves the editor (TYPE_NULL).
   return {
     kind: 'ime-probe' as const,
