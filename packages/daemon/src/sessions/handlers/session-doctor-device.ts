@@ -22,6 +22,7 @@ import {
   type ReasonTable,
 } from '@agent-device/kernel/errors';
 import { getRequestDeadlineMs } from '@agent-device/host-kit/request';
+import { settleWithin } from '@agent-device/host-kit/settle-within';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import type { SessionState } from '../../core/session-state.ts';
 import type { DoctorCheck } from '@agent-device/contracts/observability';
@@ -173,24 +174,16 @@ async function readDoctorDeviceInventory(
   hostDevices: DeviceInfo[];
   failures: DoctorInventoryFailure[];
 }> {
-  const deadline = new AbortController();
-  const timer =
-    deadlineMs === undefined
-      ? undefined
-      : setTimeout(
-          () => deadline.abort(inventoryDeadlineError(deadlineMs)),
-          Math.max(0, deadlineMs - Date.now()),
-        );
-  try {
-    return await readInventoriesUntil(selector, deadline.signal);
-  } finally {
-    clearTimeout(timer);
-  }
+  const deadline =
+    deadlineMs === undefined ? undefined : { atMs: deadlineMs, stop: new AbortController() };
+  return await readInventoriesUntil(selector, deadline);
 }
+
+type InventoryDeadline = Readonly<{ atMs: number; stop: AbortController }>;
 
 async function readInventoriesUntil(
   selector: DeviceInventoryRequest,
-  signal: AbortSignal,
+  deadline: InventoryDeadline | undefined,
 ): Promise<{
   devices: DeviceInfo[];
   hostDevices: DeviceInfo[];
@@ -198,7 +191,7 @@ async function readInventoriesUntil(
 }> {
   if (selector.platform) {
     return {
-      ...combineDiscoveries([await readInventoryUntil(selector, signal)]),
+      ...combineDiscoveries([await readInventoryUntil(selector, deadline)]),
       failures: [],
     };
   }
@@ -206,7 +199,7 @@ async function readInventoriesUntil(
   // Each platform spawns its own tooling, so the reads overlap. Results fold in selector order.
   const settled = await Promise.allSettled(
     LOCAL_DEVICE_INVENTORY_PLATFORM_SELECTORS.map(
-      async (platform) => await readInventoryUntil({ ...selector, platform }, signal),
+      async (platform) => await readInventoryUntil({ ...selector, platform }, deadline),
     ),
   );
   const discoveries: DeviceInventoryDiscovery[] = [];
@@ -234,18 +227,20 @@ function isFamilyNotInstalledFailure(error: unknown): boolean {
   );
 }
 
-// The race answers at the deadline even when a family's read does not stop on its signal.
+// Doctor answers at the deadline even when a family's read does not stop on its signal.
 async function readInventoryUntil(
   request: DeviceInventoryRequest,
-  signal: AbortSignal,
+  deadline: InventoryDeadline | undefined,
 ): Promise<DeviceInventoryDiscovery> {
-  return await Promise.race([readDeviceInventory(request, signal), rejectWhenAborted(signal)]);
-}
-
-function rejectWhenAborted(signal: AbortSignal): Promise<never> {
-  return new Promise((_, reject) => {
-    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-  });
+  if (!deadline) return await readDeviceInventory(request);
+  const outcome = await settleWithin(
+    async () => await readDeviceInventory(request, deadline.stop.signal),
+    deadline.atMs - Date.now(),
+  );
+  if (outcome.kind === 'settled') return outcome.value;
+  const error = inventoryDeadlineError(deadline.atMs);
+  deadline.stop.abort(error);
+  throw error;
 }
 
 function inventoryDeadlineError(deadlineMs: number): AppError {

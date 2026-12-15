@@ -203,6 +203,7 @@ async function doctorInventoryAtDeadline(platform: 'ios' | undefined) {
     const answered = withDeviceInventoryProvider(
       async (request, signal) => {
         if (request.platform === 'apple' || request.platform === 'ios') {
+          assert.ok(signal, 'doctor must hand the Apple read a signal it can stop');
           appleRead = signal;
           return await readUntilStopped(signal);
         }
