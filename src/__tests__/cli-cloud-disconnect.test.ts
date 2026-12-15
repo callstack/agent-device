@@ -3,6 +3,8 @@ import { afterEach, expect, test, vi } from 'vitest';
 import * as hostFiles from '@agent-device/host-kit/file';
 import { createTestHostEnvironment } from '@agent-device/test-kit';
 import { connectCommand } from '../cli/commands/connection.ts';
+import * as sessions from '../cli/connection/command-connection.ts';
+import { readCloudCaller } from '../cli/connection/cloud-access.ts';
 import * as plugins from '../cli/connection/device-router-plugins.ts';
 import { createTestClient } from './remote-connection.fixtures.ts';
 import {
@@ -11,6 +13,8 @@ import {
 } from '@agent-device/remote/remote-connection-state';
 import {
   cloudAttachmentPath,
+  takePendingConnect,
+  watchPendingConnect,
   withConnectionLock,
   readCloudConnection,
   writeCloudConnection,
@@ -24,6 +28,7 @@ import {
   postKey,
   proxyFrontDevice,
   stubCloudApi,
+  timeOutNextCreate,
 } from './cli-cloud-session.fixtures.ts';
 
 afterEach(() => {
@@ -211,6 +216,92 @@ async function pendingBooking(session = 'cloud-qa') {
   return { env, location, broker, key, result, late, signal: request.signal };
 }
 
+test('bare disconnect cannot cancel a reservation replaced before dispatch without a candidate', async () => {
+  const env = cloudEnv();
+  const location = { stateDir: env.AGENT_DEVICE_STATE_DIR, session: 'default' };
+  const origin = env.AGENT_DEVICE_CLOUD_BASE_URL;
+  const broker = stubCloudApi();
+  const pending = {
+    session: location.session,
+    origin,
+    accountBinding: readCloudCaller(location.stateDir, env, origin)!.accountBinding,
+    generation: 'first',
+    fingerprint: 'request',
+    phase: 'pending' as const,
+  };
+  writeCloudConnection(location, pending);
+  const replacement = { ...pending, generation: 'second' };
+  const finish = watchPendingConnect(location, replacement.generation, vi.fn());
+  const select = sessions.selectCommandSession;
+  vi.spyOn(sessions, 'selectCommandSession').mockImplementationOnce((options) => {
+    const selected = select(options);
+    writeCloudConnection(location, replacement);
+    return selected;
+  });
+  try {
+    const result = await runCliCapture(['disconnect', '--json'], {
+      env: { ...env, AGENT_DEVICE_SESSION: undefined },
+    });
+    expect(JSON.parse(result.stdout).error.details.reason).toBe('cloud_connection_changed');
+    expect(finish()).toBe(true);
+    expect(readCloudConnection(location)).toEqual(replacement);
+    expect(readRemoteConnectionState(location)).toBeNull();
+    expect(broker).not.toHaveBeenCalled();
+  } finally {
+    finish();
+  }
+});
+
+test('a disconnect that wins just before a create refusal reports cancellation at allocation', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  const broker = stubCloudApi();
+  broker.mockImplementationOnce(async (_url, init) => {
+    takePendingConnect(location, postKey(init)!);
+    return Response.json({ error: 'invalid_request' }, { status: 400 });
+  });
+  const result = await runCliCapture(connectArgs, { env });
+  expect(JSON.parse(result.stdout).error.details).toMatchObject({
+    reason: 'connect_cancelled',
+    stage: 'allocation',
+    cleanup: 'unconfirmed',
+  });
+  expect(broker).toHaveBeenCalledOnce();
+});
+
+test('an absent first lookup cannot clear an interrupted create before the broker sees it', async () => {
+  const env = cloudEnv();
+  const location = locationOf(env);
+  const broker = stubCloudApi();
+  timeOutNextCreate(broker);
+  broker.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
+  const failed = await runCliCapture(connectArgs, { env });
+  expect(JSON.parse(failed.stdout).error.details).toMatchObject({
+    reason: 'connect_timeout',
+    cleanup: 'unconfirmed',
+  });
+  vi.restoreAllMocks();
+  const key = postKey(broker.mock.calls[0]![1]);
+  expect(readCloudConnection(location)).toMatchObject({
+    phase: 'closing',
+    rollback: true,
+    generation: key,
+  });
+  broker.mockResolvedValueOnce(Response.json({ id: hostedDevice.id, state: 'allocating' }));
+  broker.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  const retry = await runCliCapture(connectArgs, { env });
+  expect(retry.code).toBe(1);
+  expect(readCloudConnection(location)).toMatchObject({ generation: key, id: hostedDevice.id });
+  expect((await runCliCapture(['disconnect', '--json'], { env })).code).toBeNull();
+  expect(broker.mock.calls.map(([, init]) => init.method)).toEqual([
+    'POST',
+    'GET',
+    'GET',
+    'DELETE',
+    'DELETE',
+  ]);
+});
+
 test('disconnect cancels only the owning session and a late create cannot replace its retry', async () => {
   const { env, location, broker, key, result, late, signal } = await pendingBooking();
   const args = ['disconnect', '--json'];
@@ -343,6 +434,10 @@ test('disconnect interrupts a pending proxy grant and retries only the unconfirm
     phase: 'closing',
     rollback: true,
     brokerReleased: true,
+  });
+  writeCloudConnection(location, {
+    ...readCloudConnection(location)!,
+    deadlineAt: new Date(0).toISOString(),
   });
   const retry = await runCliCapture(['disconnect', '--json'], {
     env,

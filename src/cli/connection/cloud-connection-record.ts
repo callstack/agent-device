@@ -597,6 +597,13 @@ function isExpired(record: CloudConnectionRecord): boolean {
   return record.deadlineAt !== undefined && Date.parse(record.deadlineAt) <= Date.now();
 }
 
+function canSweepExpiredAttachment(record: CloudConnectionRecord): boolean {
+  // Rollback needs the credential even after expiry to confirm a proposed or granted lease ended.
+  if (record.rollback) return false;
+  if (record.phase === 'pending' && record.accountBinding && record.hostedLeaseId) return false;
+  return isExpired(record);
+}
+
 export type ExpiredBookingAdmission = { mayUseSavedCredentials: boolean };
 
 /**
@@ -632,7 +639,7 @@ export async function cleanExpiredCloudAttachments(
       let proxyFront: ProxyFrontAttachment | undefined;
       try {
         current = readCloudConnection(location);
-        if (!current || !isExpired(current)) return;
+        if (!current || !canSweepExpiredAttachment(current)) return;
         admission = admits(current);
         if (!admission) return;
         // Saved state of another or invalid booking is left for explicit local recovery.
@@ -707,7 +714,7 @@ function readExpiredAttachmentLocation(
   }
   if (
     typeof record?.session !== 'string' ||
-    !isExpired(record) ||
+    !canSweepExpiredAttachment(record) ||
     (!record.hostedLeaseId && !lstatIfPresent(path.join(dir, 'attachment.json')))
   )
     return undefined;

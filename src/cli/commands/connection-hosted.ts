@@ -57,6 +57,7 @@ import {
   releaseUncommittedLease,
   verifyUncommittedGenerationCleanup,
   type CloudConnectionRelease,
+  type HostedCleanupEvidence,
   type HostedGenerationClose,
   type OpenedHostedGeneration,
 } from '../connection/cloud-connect.ts';
@@ -476,7 +477,7 @@ async function closeWithin(
   params: ConnectionCommandParams,
   location: ConnectionLocation,
   access: HostedCloudAccess,
-  proven?: { id: string; active: boolean },
+  evidence?: HostedCleanupEvidence,
 ): Promise<HostedGenerationClose> {
   const abandoned = new AbortController();
   const close = () =>
@@ -485,7 +486,7 @@ async function closeWithin(
       access,
       () => releaseLease(params, location, abandoned.signal),
       abandoned.signal,
-      proven,
+      evidence,
     );
   const outcome = await settleWithin(close, CLEANUP_TIMEOUT_MS).catch((error: unknown) => ({
     kind: 'failed' as const,
@@ -513,6 +514,7 @@ async function connectCloudProfile(
     const opened = await timings.measure('create', () =>
       openHostedGeneration({ location, ...options, record: pending.record }),
     );
+    budget.assertOpen('attach');
     const resolved = await timings.measure('attach', () =>
       resolveCloudSessionProfile(
         {
@@ -555,25 +557,31 @@ async function connectCloudProfile(
       markUncommittedClosing(location, record);
       throw disconnectCancellation(budget, error);
     }
-    const cleanup = (await timings.measure('cleanup', () => closeWithin(params, location, access)))
-      .kind;
+    const evidence = budget.signal.aborted ? undefined : 'create-answered';
+    const { kind: cleanup } = await timings.measure('cleanup', () =>
+      closeWithin(params, location, access, evidence),
+    );
     if (record && cleanup === 'released') forgetUncommittedGeneration(location, record);
-    if (error instanceof AppError) {
-      error.details = {
-        ...error.details,
-        cleanup,
-        ...(cleanup === 'unconfirmed' ? { hint: unconfirmedCleanupHint(error) } : {}),
-      };
-    }
-    throw error;
+    throw withCleanupResult(error, cleanup);
   }
+}
+
+function withCleanupResult(error: unknown, cleanup: HostedGenerationClose['kind']): unknown {
+  if (error instanceof AppError) {
+    error.details = {
+      ...error.details,
+      cleanup,
+      ...(cleanup === 'unconfirmed' ? { hint: unconfirmedCleanupHint(error) } : {}),
+    };
+  }
+  return error;
 }
 
 function disconnectCancellation(budget: ConnectBudget, error: unknown): unknown {
   const stop =
     error instanceof AppError && error.details?.reason === HOSTED_READINESS_REASONS.cancelled.reason
       ? error
-      : budget.stopError('publish', error);
+      : budget.stopError(undefined, error);
   if (!stop) return error;
   stop.details = {
     ...stop.details,
