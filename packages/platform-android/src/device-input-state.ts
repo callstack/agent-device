@@ -389,7 +389,7 @@ async function clipboardReader(device: DeviceInfo, check: 'live' | 'bound') {
   const adb = resolveAndroidAdbExecutor(device);
   if (check === 'live') {
     const { readAndroidDefaultInputMethodSetting } = await import('./ime-settings-record.ts');
-    const selected = await readAndroidDefaultInputMethodSetting(adb);
+    const selected = await readAndroidDefaultInputMethodSetting(adb).catch(() => undefined);
     if (selected === undefined) {
       const { clipboardReadProbeFailed } = await import('./clipboard-shell-response.ts');
       throw new AppError('COMMAND_FAILED', 'Could not verify the active Android input method.', {

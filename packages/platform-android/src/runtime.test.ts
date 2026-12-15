@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest';
+import { AppError } from '@agent-device/kernel/errors';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
 import {
   HARDWARE_BUTTON_NAMES,
@@ -748,11 +749,35 @@ test('a host with no clipboard probe refuses rather than assuming support', asyn
 
 // #2685: the read leg's fact is the test IME's presence, checked live — never the shell probe's
 // verdict, and never cached, because a session opening or closing moves it.
+test('a missing IME artifact leaves unrelated operations available without blaming adb', async () => {
+  const host = androidNavigationHost();
+  const runtime = createAndroidPlatformRuntime({
+    ...host,
+    androidTools: {
+      ...host.androidTools!,
+      probeClipboardRead: async () => {
+        throw new AppError('UNSUPPORTED_OPERATION', 'missing artifact', {
+          manifestPath: '/private/manifest',
+        });
+      },
+    },
+  });
+  const { operations } = await runtime.inspectFacts(ANDROID_EMULATOR);
+  expect(operations.readClipboard).toMatchObject({
+    available: false,
+    reason: 'owner-capability-missing',
+    hint: expect.stringContaining('IME helper'),
+  });
+  expect(operations.writeClipboard.available).toBe(true);
+});
+
 test('clipboard read distinguishes an unsupported kind from a failed probe and retries', async () => {
   const host = androidNavigationHost(async () => 'unsupported');
   const probeClipboardRead = vi
     .fn()
-    .mockRejectedValueOnce(new Error('offline'))
+    .mockRejectedValueOnce(
+      new AppError('COMMAND_FAILED', 'offline', { reason: 'android_clipboard_read_probe_failed' }),
+    )
     .mockResolvedValueOnce(true);
   const runtime = createAndroidPlatformRuntime({
     ...host,

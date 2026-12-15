@@ -2042,7 +2042,7 @@ Things to know:
 - The command works without a session when you pass a device selector (`--platform`, `--device`, `--udid`, `--serial`).
 - iOS physical devices return `UNSUPPORTED_OPERATION` for both halves.
 - Android reads require a session that activated a read-capable test IME. `capabilities` checks the current input method. A read checks it again before asking the helper. Writes require a working `cmd clipboard` shell command. Android 16 lacks this command. See [Known limitations](/docs/known-limitations#android-clipboard-read-runs-through-the-test-ime).
-- Android returns the first text item. An empty clipboard or an empty text item returns `text: ""`. A clip with no text item fails with `android_clipboard_read_no_text`. If the active keyboard check fails, check the adb connection and retry. See [Error reasons](/docs/error-reasons).
+- Android returns the first text item. An empty text item returns `text: ""`. If Android reports no clip, the helper returns `text: ""` only with a focused editor. Otherwise it returns `android_clipboard_read_no_connection`. A clip with no text item fails with `android_clipboard_read_no_text`. If the active keyboard check fails, check the adb connection and retry. See [Error reasons](/docs/error-reasons).
 
 ## Keyboard
 

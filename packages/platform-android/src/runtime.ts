@@ -1,3 +1,4 @@
+import { AppError } from '@agent-device/kernel/errors';
 import { apksimInstance } from './apksim/control.ts';
 import { ApksimProcesses } from './apksim/lifecycle.ts';
 import { apksimFacts, bindApksim } from './apksim/runtime.ts';
@@ -318,8 +319,14 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
     try {
       const active = await host.androidTools?.probeClipboardRead?.(device, check);
       return active ? available : clipboardReadRouteUnavailable;
-    } catch {
-      return clipboardReadProbeFailed;
+    } catch (error) {
+      if (error instanceof AppError && error.details?.reason === clipboardReadProbeFailed.reason) {
+        return clipboardReadProbeFailed;
+      }
+      return unavailableFact(
+        PLATFORM_RUNTIME_REASONS.ownerCapabilityMissing.reason,
+        'Could not prepare clipboard reads. Check the Android provider configuration and the installed test IME helper artifact.',
+      );
     }
   };
   const inspectFacts = async (

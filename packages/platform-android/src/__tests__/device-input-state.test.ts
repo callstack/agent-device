@@ -659,6 +659,19 @@ describe('clipboard reads through the Android test IME', () => {
     );
   });
 
+  test('a rejected settings read reports the live probe failure', async () => {
+    await withReader(
+      async () => {
+        throw new Error('timeout');
+      },
+      () =>
+        assertRejectsAppError(() => readAndroidClipboardText(DEVICE), {
+          code: 'COMMAND_FAILED',
+          reason: 'android_clipboard_read_probe_failed',
+        }),
+    );
+  });
+
   test('a failed settings command cannot establish that the keyboard changed', async () => {
     await withReader(
       async (args) => {
