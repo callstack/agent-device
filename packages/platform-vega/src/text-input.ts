@@ -172,7 +172,7 @@ async function openKeyboard(device: VegaDevice, signal: AbortSignal | undefined)
 }
 
 /**
- * Vega OS 2.0 opens no keyboard dialog: the focused field takes `KEY_DELETE` and `send_text` itself. The field is
+ * When the app opens no keyboard dialog, the focused field takes `KEY_DELETE` and `send_text` itself. The field is
  * read back after each step, because a device whose dialog failed to open would drop the keys silently.
  */
 async function fillFieldInPlace(

@@ -256,7 +256,8 @@ Vega OS:
   vega virtual-device stop
   Use a component ID from the app package or Vega SDK tooling (no app inventory yet), and --serial VirtualDevice or --serial <ip>:<port> to pick a device.
   On hardware, the Automation Toolkit starts only once /tmp/automation-toolkit.enable exists: vda -s <serial> shell touch /tmp/automation-toolkit.enable, again after a reboot.
-  Input commands run in one persistent vda shell per device, and Automation Toolkit calls go over a vda forward port, so vda must be found (vega which vda) and list the device; otherwise they are refused with the reason, except open, close and remote keys, which then run through the Vega CLI. On Vega OS 2.0 fill clears and types in the focused field; KEY_DELETE does not fire onChangeText, so a controlled field cleared by fill "" can show its old value again on the next render.
+  Input commands run in one persistent vda shell per device, and Automation Toolkit calls go over a vda forward port, so vda must be found (vega which vda) and list the device; otherwise they are refused with the reason, except open, close and remote keys, which then run through the Vega CLI.
+  If the app opens no keyboard on Vega OS 2.0, fill sends delete presses and text directly to the focused field. KEY_DELETE does not fire onChangeText, so a controlled field cleared by fill "" can show its old value again on the next render.
   The VVD is never booted implicitly; start it with vega virtual-device start.
   snapshot reads the UI tree from the on-device Automation Toolkit. tap and fill act on the element at the point through the toolkit, because TV hardware has no touch screen. type works, and keyboard dismiss presses Back only while the system keyboard dialog is open.
   Screenshot, swipe/scroll, touch long press, focus-by-point, install, logs, and performance commands remain unsupported.
