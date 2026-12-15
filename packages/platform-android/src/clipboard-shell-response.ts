@@ -104,6 +104,15 @@ export function androidClipboardRuntimeFact(support: AndroidClipboardShellSuppor
 }
 
 /**
+ * The read leg's unavailable fact for an owner that holds no test-IME lifecycle, such as a hosted
+ * provider whose direct open never claims the IME: the same typed route refusal the local owner
+ * publishes for a device whose active IME is not the helper.
+ */
+export function androidClipboardReadRouteUnavailableFact() {
+  return clipboardReadRouteUnavailable;
+}
+
+/**
  * Classifies one clipboard shell call from what the device said about it.
  *
  * A zero exit status does not settle whether the clipboard service ran the command: a service that

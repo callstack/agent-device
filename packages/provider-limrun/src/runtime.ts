@@ -924,9 +924,16 @@ async function loadLimrunPlatformRuntime(
   const { createLimrunPlatformRuntimeOwner } = await import('./app-log-runtime.ts');
   const { loadProviderAndroidInteractionFacts } =
     await import('@agent-device/capture-kit/provider-interaction');
-  const androidInteractionFacts = await loadProviderAndroidInteractionFacts();
+  const { loadAndroidClipboardSupport } =
+    await import('@agent-device/platform-android/mechanics');
+  const [androidInteractionFacts, clipboardSupport] = await Promise.all([
+    loadProviderAndroidInteractionFacts(),
+    loadAndroidClipboardSupport(),
+  ]);
   return createLimrunPlatformRuntimeOwner({
     androidInteractionFacts,
+    // The lease claims no test IME, so the read leg refuses on the typed route fact (#2685).
+    androidClipboardReadRouteUnavailable: clipboardSupport.androidClipboardReadRouteUnavailableFact,
     host,
     runtimeInstance,
     ownsDevice: (device) => runtime.ownsDevice(device),

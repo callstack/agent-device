@@ -18,6 +18,7 @@ import { isSupportedLimrunRuntimeDevice } from './runtime-device.ts';
 import type { AppStateRuntimeResult } from '@agent-device/contracts/app-state-runtime';
 import {
   type DeviceBinding,
+  type RuntimeOperationFact,
   providerRuntimeOwner,
   PLATFORM_RUNTIME_REASONS,
   sameRuntimeOwner,
@@ -73,6 +74,12 @@ export type LimrunPlatformRuntimeOwnerOptions = Omit<
     host: PlatformRuntimeHost;
     runtimeInstance: string;
     androidInteractionFacts: ProviderAndroidInteractionFacts;
+    /**
+     * The read leg's unavailable fact for an Android lease (#2685): the Limrun direct open
+     * claims no test IME, so the read is refused on the typed route fact. Supplied by the
+     * runtime loader, which owns the clipboard-support module, not by this facts module.
+     */
+    androidClipboardReadRouteUnavailable(): RuntimeOperationFact;
     ownsDevice(device: DeviceInfo): boolean;
     getIosRunner(device: DeviceInfo): LimrunIosRunner | undefined;
     getInteractor(device: DeviceInfo, runner?: RunnerContext): Interactor | undefined;

@@ -27,9 +27,16 @@ import { type DeviceInfo } from '@agent-device/kernel/device';
 
 const available = Object.freeze({ available: true } as const);
 const unsupported = unavailableFact(PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason);
+/**
+ * The Android interaction facts a hosted provider composes. Clipboard read and write are stated
+ * independently (#2685): the write rides the device's `cmd clipboard` shell support, while the
+ * read rides the agent-device test IME, which a hosted provider's direct open lifecycle does not
+ * claim. A provider with no IME owner passes the unavailable read fact, so inspection never
+ * advertises a read its dispatch would refuse.
+ */
 export function providerAndroidInteractionFacts(
   device: DeviceInfo,
-  clipboard: RuntimeOperationFact,
+  clipboard: Readonly<{ read: RuntimeOperationFact; write: RuntimeOperationFact }>,
 ) {
   const tv = device.target === 'tv';
   return {
@@ -77,7 +84,11 @@ export function providerAndroidInteractionFacts(
       dismiss: available,
       enter: available,
     }),
-    ...clipboardRuntimeOperationFacts({ unsupported, read: clipboard, write: clipboard }),
+    ...clipboardRuntimeOperationFacts({
+      unsupported,
+      read: clipboard.read,
+      write: clipboard.write,
+    }),
     ...systemButtonRuntimeOperationFacts({
       unsupported,
       home: available,
