@@ -11,11 +11,7 @@ import {
   setAndroidTestImeActiveForTests,
 } from '../ime-state.ts';
 
-import {
-  AppError,
-  createRequestCanceledError,
-  normalizeError,
-} from '@agent-device/kernel/errors';
+import { AppError, createRequestCanceledError, normalizeError } from '@agent-device/kernel/errors';
 import { promises as fs } from 'node:fs';
 import {
   probeAndroidClipboardRead,
@@ -710,13 +706,10 @@ describe('clipboard reads through the Android test IME', () => {
     );
     // A failed broadcast at the transport carries the read-boundary transport reason; the
     // original error and its exit evidence survive as cause (#2685).
-    await assertRejectsAppError(
-      () => readReply('', 1),
-      {
-        code: 'COMMAND_FAILED',
-        reason: 'android_clipboard_read_transport_failed',
-      },
-    );
+    await assertRejectsAppError(() => readReply('', 1), {
+      code: 'COMMAND_FAILED',
+      reason: 'android_clipboard_read_transport_failed',
+    });
     // A denied helper ack fails closed on its own typed denial, never as an empty clipboard.
     await assertRejectsAppError(
       () => readReply('Broadcast completed: result=6, data="clipboard-denied:read-threw"'),

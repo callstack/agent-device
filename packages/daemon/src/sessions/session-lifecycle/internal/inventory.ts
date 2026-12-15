@@ -340,9 +340,10 @@ async function capabilitiesInventoryResponse(params: {
  * command stays in `availableCommands` when either leg is admitted, and these keys name the legs
  * so a caller never has to guess which one a listed `clipboard` can run.
  */
-function clipboardActionsFromFacts(
-  facts: RuntimeFacts<PlatformRuntimeOperations> | undefined,
-): { read: boolean; write: boolean } {
+function clipboardActionsFromFacts(facts: RuntimeFacts<PlatformRuntimeOperations> | undefined): {
+  read: boolean;
+  write: boolean;
+} {
   const admitted = (operation: RuntimeOperationKey<PlatformRuntimeOperations>) =>
     facts?.operations[operation]?.available === true;
   return { read: admitted('readClipboard'), write: admitted('writeClipboard') };

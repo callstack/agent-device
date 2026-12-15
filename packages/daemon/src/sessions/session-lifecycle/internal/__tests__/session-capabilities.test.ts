@@ -886,9 +886,7 @@ test.each([
       },
     );
     const listed = readAvailable || writeAvailable;
-    expect(availableCommands).toEqual(
-      expect.arrayContaining(listed ? ['clipboard'] : []),
-    );
+    expect(availableCommands).toEqual(expect.arrayContaining(listed ? ['clipboard'] : []));
     if (!listed) expect(availableCommands).not.toContain('clipboard');
     expect(clipboardActions).toEqual(
       listed ? { read: readAvailable, write: writeAvailable } : undefined,
