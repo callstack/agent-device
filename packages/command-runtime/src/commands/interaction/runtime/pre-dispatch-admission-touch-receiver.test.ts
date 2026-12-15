@@ -115,9 +115,9 @@ test('a nested control whose tap point reaches another element is refused as not
 });
 
 const menuRect = { x: 268, y: 130, width: 122, height: 36 };
-const menuHit = { label: 'Portfolio', rect: menuRect };
+const menuHit = { label: 'Portfolio', rect: { ...menuRect } };
 const menu = { ...node(1, 'PopUpButton', 'Portfolio', menuRect), identifier: 'league.page' };
-const button = { ...node(2, 'Button', '', menuRect), depth: 2, parentIndex: 1 };
+const button = { ...node(2, 'Button', '', { ...menuRect }), depth: 2, parentIndex: 1 };
 
 test('a hit on the named SwiftUI menu reaches its anonymous same-frame button', async () => {
   const snapshot = makeSnapshotState([TREE.nodes[0]!, menu, button]);
@@ -130,7 +130,28 @@ test('a hit on the named SwiftUI menu reaches its anonymous same-frame button', 
   assert.deepEqual(taps, [{ x: 329, y: 148 }]);
 });
 
-for (const [name, target, receiver] of [
+test('menu identity tolerates whitespace and independent capture rounding', async () => {
+  const snapshot = makeSnapshotState([
+    TREE.nodes[0]!,
+    { ...menu, label: ' Portfolio  options ', rect: { ...menuRect, x: 267, width: 123 } },
+    { ...button, label: ' ', identifier: ' ' },
+  ]);
+  const receiver = {
+    label: 'Portfolio options',
+    identifier: ' league.page ',
+    rect: { ...menuRect, y: 131 },
+  };
+  const { device, taps } = createPressDevice({ kind: 'other', receiver }, snapshot);
+  await device.interactions.press(ref(`@${snapshot.nodes[2]!.ref}`));
+  assert.deepEqual(taps, [{ x: 329, y: 148 }]);
+});
+
+for (const [name, target, receiver, wrapper = menu] of [
+  ['shifted receiver', button, { ...menuHit, rect: { ...menuRect, x: 270 } }],
+  ['shifted parent', button, menuHit, { ...menu, rect: { ...menuRect, y: 132 } }],
+  ['missing parent frame', button, menuHit, { ...menu, rect: undefined }],
+  ['invalid receiver frame', button, { ...menuHit, rect: { ...menuRect, width: -1 } }],
+  ['blank labels', button, { ...menuHit, label: ' ' }, { ...menu, label: ' ' }],
   ['foreign identifier', button, { ...menuHit, identifier: 'overlay' }],
   ['another label', button, { label: 'Cover', rect: menuRect }],
   ['another frame', button, { ...menuHit, rect: { ...menuRect, width: 90 } }],
@@ -138,7 +159,7 @@ for (const [name, target, receiver] of [
   ['separately named child', { ...button, identifier: 'edit' }, menuHit],
 ] as const) {
   test(`a menu does not confirm a hit on a different control: ${name}`, async () => {
-    const snapshot = makeSnapshotState([TREE.nodes[0]!, menu, target]);
+    const snapshot = makeSnapshotState([TREE.nodes[0]!, wrapper, target]);
     const { device, taps } = createPressDevice({ kind: 'other', receiver }, snapshot);
     await assert.rejects(
       device.interactions.press(ref(`@${snapshot.nodes[2]!.ref}`)),

@@ -17,7 +17,10 @@ import type {
   ResolvedInteractionTarget,
 } from '@agent-device/contracts/interaction';
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
-import type { TouchReceiverElement } from '@agent-device/contracts/selector-observation-runtime';
+import {
+  normalizeTouchReceiverText,
+  type TouchReceiverElement,
+} from '@agent-device/contracts/selector-observation-runtime';
 import {
   buildSnapshotNodeMap,
   findNearestScrollableAncestor,
@@ -329,15 +332,22 @@ function isMenuButtonReceiver(
   receiver: TouchReceiverElement,
 ): boolean {
   const { node, preAction } = resolved;
-  if (node?.type !== 'Button' || node.label || node.identifier || node.parentIndex === undefined) {
+  if (
+    node?.type !== 'Button' ||
+    node.label?.trim() ||
+    node.identifier?.trim() ||
+    node.parentIndex === undefined
+  ) {
     return false;
   }
   const menu = preAction?.nodes.find((candidate) => candidate.index === node.parentIndex);
+  if (menu?.type !== 'PopUpButton') return false;
+  const label = normalizeTouchReceiverText(menu.label);
+  const identifier = normalizeTouchReceiverText(receiver.identifier);
   return (
-    menu?.type === 'PopUpButton' &&
-    !!menu.label &&
-    receiver.label === menu.label &&
-    (!receiver.identifier || receiver.identifier === menu.identifier) &&
+    label !== '' &&
+    normalizeTouchReceiverText(receiver.label) === label &&
+    (!identifier || identifier === normalizeTouchReceiverText(menu.identifier)) &&
     areCapturedRectsAtSamePosition(menu.rect, node.rect) &&
     areCapturedRectsAtSamePosition(receiver.rect, node.rect)
   );

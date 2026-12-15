@@ -4,10 +4,11 @@ import {
   isCapturedRectWithin,
 } from '@agent-device/kernel/rect-center';
 import type { TouchReceiverTarget, TouchReceiverVerdict } from '@agent-device/contracts/backend';
-import type {
-  QuerySelectorRuntimeOperations,
-  TouchReceiverElement,
-  TouchReceiverReading,
+import {
+  normalizeTouchReceiverText,
+  type QuerySelectorRuntimeOperations,
+  type TouchReceiverElement,
+  type TouchReceiverReading,
 } from '@agent-device/contracts/selector-observation-runtime';
 import type { SnapshotRuntimeExecution } from '@agent-device/contracts/snapshot-runtime';
 import type { SessionState } from '../core/session-state.ts';
@@ -41,9 +42,9 @@ function reachableElements(
   chain: readonly TouchReceiverElement[],
   node: TargetNode,
 ): readonly TouchReceiverElement[] {
-  const identifier = normalizedText(node.identifier);
+  const identifier = normalizeTouchReceiverText(node.identifier);
   const other = chain.findIndex((element) => {
-    const elementIdentifier = normalizedText(element.identifier);
+    const elementIdentifier = normalizeTouchReceiverText(element.identifier);
     return elementIdentifier !== '' && elementIdentifier !== identifier;
   });
   return other < 0 ? chain : chain.slice(0, other);
@@ -56,23 +57,22 @@ function isTargetElement(element: TouchReceiverElement, node: TargetNode): boole
     return !hasName(element) && areCapturedRectsAtSamePosition(element.rect, node.rect);
   }
   if (!nests(element, node)) return false;
-  if (normalizedText(element.identifier)) return true;
-  const label = normalizedText(node.label);
-  return label !== '' && normalizedText(element.label) === label;
+  if (normalizeTouchReceiverText(element.identifier)) return true;
+  const label = normalizeTouchReceiverText(node.label);
+  return label !== '' && normalizeTouchReceiverText(element.label) === label;
 }
 
 function hasName(element: Pick<SnapshotNode, 'identifier' | 'label'>): boolean {
-  return normalizedText(element.identifier) !== '' || normalizedText(element.label) !== '';
+  return (
+    normalizeTouchReceiverText(element.identifier) !== '' ||
+    normalizeTouchReceiverText(element.label) !== ''
+  );
 }
 
 function nests(element: TouchReceiverElement, node: TargetNode): boolean {
   return (
     isCapturedRectWithin(node.rect, element.rect) || isCapturedRectWithin(element.rect, node.rect)
   );
-}
-
-function normalizedText(text: string | undefined): string {
-  return text?.replaceAll(/\s+/g, ' ').trim() ?? '';
 }
 
 export async function probeIosTouchReceiver(params: {
