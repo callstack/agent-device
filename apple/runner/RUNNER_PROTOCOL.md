@@ -376,9 +376,10 @@ nothing.
 
 The runner can set `snapshotQuality.reasonCode` to `ax-rejected`, `sparse-tree`, `budget`,
 `no-nodes`, `capture-failed`, `presentation-failed`, `deferred`, or `requested-backend`.
-When the simulator AX bridge cannot serve a capture, the host router adds `bridge-fallback`
-only if the runner returned a `healthy` verdict without a reason code.
-This records the source of the capture and leaves the quality state unchanged.
+The host router adds `bridge-fallback` when it routes a simulator capture to the runner
+because the AX bridge cannot serve it, a system surface is presented, or its host is still present.
+The router adds this code only to a `healthy` verdict without a reason code.
+It leaves the quality state unchanged.
 
 Capture-plan snapshots carry `snapshotViewport`, the acquisition's declared viewport evidence.
 Its shape is `{kind: "reported" | "derived", rect: {x, y, width, height}}` or
