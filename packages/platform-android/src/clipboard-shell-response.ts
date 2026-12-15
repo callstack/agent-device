@@ -37,6 +37,8 @@ export type AndroidClipboardOperation = 'read' | 'write';
 export const ANDROID_CLIPBOARD_REASONS = {
   // This Android build ships no shell command for the clipboard service.
   shellCommandUnavailable: { reason: 'android_clipboard_shell_command_unavailable' },
+  // The Android clipboard contains items but none has explicit text.
+  readNoText: { reason: 'android_clipboard_read_no_text', commands: ['clipboard'] },
   // The clipboard text exceeds the test IME's single-response limit of 48,000 UTF-8 bytes.
   readTooLarge: { reason: 'android_clipboard_read_too_large', commands: ['clipboard'] },
   // The active test IME has no input connection.
@@ -64,6 +66,11 @@ const ANDROID_CLIPBOARD_READ_NO_CONNECTION_HINT =
 export const clipboardShellUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.ownerCapabilityMissing.reason,
   ANDROID_CLIPBOARD_SHELL_COMMAND_UNAVAILABLE_HINT,
+);
+
+export const clipboardReadProbeFailed = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.androidClipboardReadProbeFailed.reason,
+  'Could not verify the active Android input method. Check the adb connection and retry.',
 );
 
 /** The admission fact for a device with no read route at all. */

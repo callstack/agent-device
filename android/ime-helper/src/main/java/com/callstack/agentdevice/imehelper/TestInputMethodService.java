@@ -240,9 +240,8 @@ public class TestInputMethodService extends InputMethodService {
 
   /**
    * Reads the primary clip as the active input method service — the route Android 10+ allows
-   * (#2685) — and answers with its text, base64 on the result data. A clipboard whose text is
-   * null (no primary clip, or no text in it) is genuinely empty and answers an empty payload:
-   * only a read the service refused or could not perform carries a non-committed result code.
+   * (#2685) — and answers with the first explicit text item, base64 on the result data.
+   * Do not coerce URIs or intents to text. A non-text clip is distinct from an empty clipboard.
    * The ack bound matches the dispatch bound: a payload above it is rejected, never truncated.
    */
   private void readClipboard(BroadcastReceiver.PendingResult pending) {
@@ -271,10 +270,12 @@ public class TestInputMethodService extends InputMethodService {
       pending.setResult(RESULT_REJECTED_PAYLOAD, "clipboard-unavailable", null);
       return;
     }
-    CharSequence text = clip.getItemAt(0).getText();
+    CharSequence text = null;
+    for (int i = 0; i < clip.getItemCount() && text == null; i++) {
+      text = clip.getItemAt(i).getText();
+    }
     if (text == null) {
-      pending.setResult(RESULT_COMMITTED, "text=", null);
-      Log.i(TAG, "readClipboard code=" + RESULT_COMMITTED + " no-text");
+      pending.setResult(RESULT_REJECTED_PAYLOAD, "clipboard-no-text", null);
       return;
     }
     String encoded = Base64.encodeToString(

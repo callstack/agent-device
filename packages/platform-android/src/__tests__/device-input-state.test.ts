@@ -648,6 +648,31 @@ describe('clipboard reads through the Android test IME', () => {
     }
   });
 
+  test('a clip without text is distinct from an empty clipboard', async () => {
+    await assertRejectsAppError(
+      () => readReply('Broadcast completed: result=4, data="clipboard-no-text"'),
+      {
+        code: 'UNSUPPORTED_OPERATION',
+        reason: 'android_clipboard_read_no_text',
+        hint: /Copy text/,
+      },
+    );
+  });
+
+  test('a failed settings command cannot establish that the keyboard changed', async () => {
+    await withReader(
+      async (args) => {
+        assert.deepEqual(args, settings);
+        return { exitCode: 1, stdout: '', stderr: 'offline' };
+      },
+      () =>
+        assertRejectsAppError(() => readAndroidClipboardText(DEVICE), {
+          code: 'COMMAND_FAILED',
+          reason: 'android_clipboard_read_probe_failed',
+        }),
+    );
+  });
+
   test('a missing answer, missing connection and transport failure are distinct', async () => {
     await assertRejectsAppError(() => readReply('Broadcasting: Intent'), unavailable);
     await assertRejectsAppError(

@@ -748,6 +748,34 @@ test('a host with no clipboard probe refuses rather than assuming support', asyn
 
 // #2685: the read leg's fact is the test IME's presence, checked live — never the shell probe's
 // verdict, and never cached, because a session opening or closing moves it.
+test('clipboard read distinguishes an unsupported kind from a failed probe and retries', async () => {
+  const host = androidNavigationHost(async () => 'unsupported');
+  const probeClipboardRead = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(true);
+  const runtime = createAndroidPlatformRuntime({
+    ...host,
+    androidTools: { ...host.androidTools!, probeClipboardRead },
+  });
+  const simulator = await runtime.inspectFacts({ ...ANDROID_EMULATOR, kind: 'simulator' });
+  expect(simulator.operations.readClipboard).toMatchObject({
+    available: false,
+    reason: 'android_clipboard_read_route_unavailable',
+    hint: expect.stringContaining('--test-ime'),
+  });
+  expect(probeClipboardRead).not.toHaveBeenCalled();
+  const failed = await runtime.inspectFacts(ANDROID_EMULATOR);
+  expect(failed.operations.readClipboard).toMatchObject({
+    available: false,
+    reason: 'android_clipboard_read_probe_failed',
+    hint: expect.stringContaining('adb'),
+  });
+  expect((await runtime.inspectFacts(ANDROID_EMULATOR)).operations.readClipboard.available).toBe(
+    true,
+  );
+});
+
 test('the clipboard read fact follows the live helper probe independently of shell writes', async () => {
   const shell = vi.fn(async () => 'unsupported' as const);
   const host = androidNavigationHost(shell);

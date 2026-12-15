@@ -64,6 +64,7 @@ import { androidTelephonyFacts, createAndroidTelephonyOperations } from './telep
 import { androidAudioProbeCaptureFact } from './audio-runtime.ts';
 import {
   androidClipboardRuntimeFact,
+  clipboardReadProbeFailed,
   clipboardReadRouteUnavailable,
   clipboardShellUnavailable,
 } from './clipboard-shell-response.ts';
@@ -313,9 +314,13 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
     device: DeviceInfo,
     check: 'live' | 'bound',
   ): Promise<RuntimeOperationFact> => {
-    if (device.kind === 'simulator') return clipboardShellUnavailable;
-    const active = await host.androidTools?.probeClipboardRead?.(device, check).catch(() => false);
-    return active ? available : clipboardReadRouteUnavailable;
+    if (device.kind === 'simulator') return clipboardReadRouteUnavailable;
+    try {
+      const active = await host.androidTools?.probeClipboardRead?.(device, check);
+      return active ? available : clipboardReadRouteUnavailable;
+    } catch {
+      return clipboardReadProbeFailed;
+    }
   };
   const inspectFacts = async (
     device: DeviceInfo,

@@ -386,10 +386,19 @@ async function clipboardReader(device: DeviceInfo, check: 'live' | 'bound') {
   const { resolveAndroidAdbProvider } = await import('./adb-provider-scope.ts');
   const { manifest } = await selectAndroidImeHelperArtifact(resolveAndroidAdbProvider(device));
   if (manifest.clipboardRead !== true) return;
-  const { readAndroidDefaultInputMethod } = await import('./ime-settings-record.ts');
   const adb = resolveAndroidAdbExecutor(device);
-  if (check === 'live' && (await readAndroidDefaultInputMethod(adb)) !== manifest.serviceComponent)
-    return;
+  if (check === 'live') {
+    const { readAndroidDefaultInputMethodSetting } = await import('./ime-settings-record.ts');
+    const selected = await readAndroidDefaultInputMethodSetting(adb);
+    if (selected === undefined) {
+      const { clipboardReadProbeFailed } = await import('./clipboard-shell-response.ts');
+      throw new AppError('COMMAND_FAILED', 'Could not verify the active Android input method.', {
+        reason: clipboardReadProbeFailed.reason,
+        hint: clipboardReadProbeFailed.hint,
+      });
+    }
+    if (selected !== manifest.serviceComponent) return;
+  }
   if (owner !== getAndroidTestImeOwnership(device) || owner.rebindUnconfirmed) return;
   return { adb, packageName: manifest.packageName };
 }
@@ -407,6 +416,12 @@ export async function readAndroidClipboardText(device: DeviceInfo): Promise<stri
   const outcome = await readAndroidImeHelperClipboard(reader.adb, reader.packageName);
   if (outcome.kind === 'clipboard-read') return outcome.text;
   if (outcome.kind === 'no-input-connection') throw androidClipboardReadNoConnectionError();
+  if (outcome.kind === 'rejected-payload' && outcome.detail === 'clipboard-no-text') {
+    throw new AppError('UNSUPPORTED_OPERATION', 'The Android clipboard contains no text item.', {
+      reason: ANDROID_CLIPBOARD_REASONS.readNoText.reason,
+      hint: 'Copy text to the clipboard, then retry.',
+    });
+  }
   if (outcome.kind === 'rejected-payload' && outcome.detail === 'too-large') {
     throw new AppError(
       'UNSUPPORTED_OPERATION',
