@@ -409,8 +409,8 @@ async function executeEdgeScroll(
     signal: context.signal,
     edge,
     avoidOverlays,
-    captureState: async (scope) =>
-      await captureEdgeState(runtime, edge, scope, context, avoidOverlays),
+    captureState: async (scope, preferredScope) =>
+      await captureEdgeState(runtime, edge, scope, context, avoidOverlays, preferredScope),
     scroll: async (selected) =>
       await scrollOnce(runtime, target, options, context, avoidOverlays ? selected : undefined),
     settleAfterPass: async (scope) => {
@@ -475,11 +475,12 @@ async function captureEdgeState(
   scope: string | undefined,
   context: DaemonCommandContext,
   avoidOverlays: boolean,
+  preferredScope?: string,
 ): Promise<ScrollEdgeObservation> {
   let lastCapture: SnapshotResult | undefined;
   const state = await captureScrollEdgeState({
     edge,
-    target: { avoidOverlays },
+    target: { avoidOverlays, preferredScope },
     scope,
     captureNodes: async (snapshotScope) => {
       context.signal?.throwIfAborted();

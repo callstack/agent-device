@@ -287,7 +287,7 @@ test('bound scroll bottom scrolls only while a scoped capture confirms hidden co
         const sticky = {
           index: 3,
           type: 'Button',
-          identifier: 'shared-list',
+          identifier: calls.length === 0 ? 'shared-list' : 'collapsed-bar',
           label: 'Bar',
           rect: calls.length === 0 ? bar : { ...bar, y: 600 },
         };

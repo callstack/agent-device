@@ -202,6 +202,16 @@ function selectScrollContainer(
     return selectBroadScrollContainer(scrollables, hiddenHints, edge, visibility);
   }
 
+  if (target.preferredScope) {
+    const scope = target.preferredScope;
+    const continuing = scrollables.find(
+      (node) =>
+        [node.identifier, node.label].some((name) => name?.trim() === scope) &&
+        isUniqueScopeValue(scope, node, nodes),
+    );
+    if (continuing) return continuing;
+  }
+
   const viewportCenter = inferViewportCenter(nodes);
   if (viewportCenter) {
     const centered = selectPointScrollContainer(scrollables, hiddenHints, edge, viewportCenter);

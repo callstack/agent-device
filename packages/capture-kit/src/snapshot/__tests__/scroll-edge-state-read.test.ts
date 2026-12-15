@@ -88,3 +88,31 @@ test('readScrollEdgeState answers what captureScrollEdgeState answers for the sa
   assert.deepEqual(read.containerRect, captured.containerRect);
   assert.equal(read.fingerprint, captured.fingerprint);
 });
+
+test('a broad capture keeps the named side list when another list occupies the center', async () => {
+  const side = { x: 0, y: 100, width: 120, height: 600 };
+  const frame = [
+    windowRoot(),
+    scrollNode(1, {
+      label: 'Messages',
+      identifier: 'shared-list',
+      rect: side,
+      hiddenContentBelow: true,
+    }),
+    scrollNode(2, {
+      label: 'Inbox',
+      rect: { x: 120, y: 100, width: 280, height: 600 },
+      hiddenContentBelow: true,
+    }),
+  ];
+  const state = await captureScrollEdgeState({
+    edge: 'bottom',
+    target: { preferredScope: 'Messages', avoidOverlays: true },
+    captureNodes: async (scope) => {
+      assert.equal(scope, undefined);
+      return frame;
+    },
+  });
+  assert.equal(state.scope, 'Messages');
+  assert.deepEqual(state.containerRect, side);
+});

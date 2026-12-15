@@ -79,7 +79,10 @@ export async function captureScrollEdgeState(params: {
   try {
     const nodes = await captureNodes(scope);
     const { analyzeScrollEdgeState } = await import('./scroll-edge-state/selection.ts');
-    state = analyzeScrollEdgeState(nodes, edge, { ...target, preferredScope: scope });
+    state = analyzeScrollEdgeState(nodes, edge, {
+      ...target,
+      preferredScope: target.preferredScope ?? scope,
+    });
   } catch (error) {
     // A typed failure (request cancel, device loss, runner refusal) already names its reason.
     if (error instanceof AppError) throw error;
@@ -230,52 +233,48 @@ export async function runScrollEdgePasses<TResult>(params: {
   signal?: AbortSignal;
   edge: ScrollEdge;
   avoidOverlays?: boolean;
-  captureState: (scope?: string) => Promise<ScrollEdgeObservation>;
+  captureState: (scope?: string, preferredScope?: string) => Promise<ScrollEdgeObservation>;
   scroll: (target?: ScrollContainerTarget) => Promise<TResult>;
   /** The rest-wait, handed the scope the loop is deciding on so it watches the same container. */
   settleAfterPass?: (scope: string | undefined) => Promise<void>;
 }): Promise<{ passes: number; result?: TResult }> {
   const { edge, captureState, scroll, settleAfterPass } = params;
-  // The first capture discovers the container; every later one reads the scope the previous state
-  // named, so the loop verifies against the scroller it decided on rather than the whole tree.
   let scope: string | undefined;
-  let discovered = false;
   const observe = async (): Promise<ScrollEdgeObservation> => {
-    let broad: ScrollEdgeState | undefined;
-    let observation = await captureState(scope);
-    if (!discovered) {
-      discovered = true;
-      if (!isScrollEdgeRefused(observation) && observation.scope) {
-        params.signal?.throwIfAborted();
-        broad = observation;
-        observation = await captureState(observation.scope);
+    // The full tree owns both the list bounds and its siblings. A scope filters the
+    // verification capture only. Keep the same list even when another name becomes unique.
+    const previous = scope;
+    let state = await captureState(previous);
+    if (isScrollEdgeRefused(state)) return state;
+    if (previous) {
+      if (!params.avoidOverlays || !state.canScroll) {
+        scope = state.scope;
+        return state;
       }
-    }
-    if (isScrollEdgeRefused(observation)) return observation;
-    // Scoped reads omit siblings. Use only a broad capture from this pass and the same list.
-    if (params.avoidOverlays && scope && observation.canScroll && observation.scope) {
       params.signal?.throwIfAborted();
-      const current = await captureState();
-      if (isScrollEdgeRefused(current)) return current;
-      broad = current;
+      const broad = await captureState(undefined, previous);
+      if (isScrollEdgeRefused(broad)) return broad;
+      if (broad.scope === previous && state.scope === previous) {
+        return { ...broad, canScroll: state.canScroll, fingerprint: state.fingerprint };
+      }
+      state = broad;
     }
-    scope = observation.scope;
-    const rect = observation.containerRect;
-    if (
-      broad?.startOccluders &&
-      scope === broad.scope &&
-      rect &&
-      broad.containerRect?.x === rect.x &&
-      broad.containerRect.y === rect.y &&
-      broad.containerRect.width === rect.width &&
-      broad.containerRect.height === rect.height
-    ) {
-      return {
-        ...observation,
-        startOccluders: [...broad.startOccluders, ...(observation.startOccluders ?? [])],
-      };
+    scope = state.scope;
+    if (!scope) return state;
+    params.signal?.throwIfAborted();
+    const scoped = await captureState(scope);
+    if (isScrollEdgeRefused(scoped)) return scoped;
+    if (!params.avoidOverlays) {
+      scope = scoped.scope;
+      return scoped;
     }
-    return observation;
+    if (scoped.scope !== scope) {
+      params.signal?.throwIfAborted();
+      const rediscovered = await captureState();
+      if (!isScrollEdgeRefused(rediscovered)) scope = rediscovered.scope;
+      return rediscovered;
+    }
+    return { ...state, canScroll: scoped.canScroll, fingerprint: scoped.fingerprint };
   };
   return await runScrollPasses({
     signal: params.signal,
