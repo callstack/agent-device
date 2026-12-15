@@ -683,8 +683,9 @@ export async function releaseCloudConnection(options: {
   record: CloudConnectionRecord | null;
   host: HostEnvironment;
 }): Promise<CloudConnectionRelease> {
-  const { client, location, state, record, host } = options;
-  const binding = cloudBindingForTeardown(location, state, record);
+  const { client, location, record, host } = options;
+  const binding = cloudBindingForTeardown(location, options.state, record);
+  const state = binding ? options.state : null;
   const releasedId = await endVerifiedBrokerSession({ location, record, host, binding });
   // A failed or unfinished connect keeps its fence and credential until its lease release is
   // confirmed, as connect rollback requires. The broker end is confirmed once this point is reached.
@@ -699,7 +700,7 @@ export async function releaseCloudConnection(options: {
   const daemonGeneration =
     binding?.transport === 'agent-device-daemon' ? undefined : (record ?? binding)?.generation;
   await stopHostedPluginDaemon(location, daemonGeneration, host);
-  await stopMetroCleanup(binding ? state?.metro : undefined);
+  await stopMetroCleanup(state?.metro);
   removeCloudState(location, state, record);
   return { cloudSessionId: releasedId ?? record?.id, leaseReleaseError };
 }
