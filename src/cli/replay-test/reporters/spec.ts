@@ -31,7 +31,7 @@ export function buildReplayTestReporterSpecs(options: {
         ? []
         : [parseReplayTestReporterSpec('default')];
 
-  if (options.reportJunit) {
+  if (options.reportJunit !== undefined) {
     specs.push(parseReplayTestReporterSpec(`junit:${options.reportJunit}`));
   }
 
