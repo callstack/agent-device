@@ -359,7 +359,10 @@ test('a text wait binds the capture use once and polls through the bound operati
 
   expect(response).toMatchObject({ ok: true, data: { text: 'Ready' } });
   expect(harness.inspectFacts).toHaveBeenCalledTimes(1);
-  expect(harness.inspectFacts).toHaveBeenCalledWith(harness.device);
+  expect(harness.inspectFacts).toHaveBeenCalledWith(
+    harness.device,
+    waitWithoutActiveAppUse.required,
+  );
   expect(harness.bindDevice).toHaveBeenCalledTimes(1);
   expect(harness.bindDevice).toHaveBeenCalledWith(harness.device, waitWithoutActiveAppUse);
   expect(harness.captureSnapshot).toHaveBeenCalled();
