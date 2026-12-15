@@ -710,6 +710,36 @@ test('runtime fill resolves refs and forwards delay to the backend primitive', a
   assert.equal(result.warning, undefined);
 });
 
+test('Vega fill skips a non-editable edit role and fills the editable alternative without warning', async () => {
+  const edit = { type: 'edit', depth: 0, hittable: true };
+  const snapshot = makeSnapshotState([
+    { ...edit, index: 0, identifier: 'summary', rect: { x: 0, y: 0, width: 100, height: 40 } },
+    {
+      ...edit,
+      index: 1,
+      identifier: 'entry',
+      editable: true,
+      rect: { x: 0, y: 60, width: 100, height: 40 },
+    },
+  ]);
+  const points: Point[] = [];
+  const device = createInteractionDevice(snapshot, {
+    platform: 'vega',
+    fill: async (_context, point) => {
+      points.push(point);
+    },
+  });
+
+  const result = await device.interactions.fill(
+    selector('id=summary editable=true || id=entry'),
+    'hello',
+    { session: 'default' },
+  );
+
+  assert.deepEqual(points, [{ x: 50, y: 80 }]);
+  assert.equal(result.warning, undefined);
+});
+
 test('runtime fill warns when the resolved target is not a text input', async () => {
   const device = createInteractionDevice(selectorSnapshot(), {
     fill: async () => {},
