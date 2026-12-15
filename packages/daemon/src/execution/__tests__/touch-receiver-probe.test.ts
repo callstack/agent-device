@@ -263,6 +263,11 @@ test('only a directly identified same-frame menu can confirm an anonymous button
     rect: { ...TARGET, y: 211 },
   };
   assert.equal(classifyTouchReceiverReading(measured(hit), button, menu).kind, 'target');
+  assert.equal(
+    classifyTouchReceiverReading(measured({ rect: TARGET }), button, { ...menu, rect: SCREEN })
+      .kind,
+    'target',
+  );
   for (const other of [
     { ...hit, identifier: 'cover' },
     { ...hit, identifier: '' },

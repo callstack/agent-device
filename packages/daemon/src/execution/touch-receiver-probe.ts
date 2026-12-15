@@ -30,7 +30,12 @@ export function classifyTouchReceiverReading(
   if (!hit) return { kind: 'unknown' };
   // SwiftUI exposes an anonymous Button inside a Menu. Only the direct hit can
   // prove the wrapper's identity. A matching ancestor above a cover cannot.
-  if (node.type === 'Button' && !hasName(node) && parent?.type === 'PopUpButton') {
+  if (
+    node.type === 'Button' &&
+    !hasName(node) &&
+    parent?.type === 'PopUpButton' &&
+    areCapturedRectsAtSamePosition(parent.rect, node.rect)
+  ) {
     const id = normalizedText(parent.identifier);
     const label = normalizedText(parent.label);
     if (
@@ -38,10 +43,10 @@ export function classifyTouchReceiverReading(
       id === normalizedText(hit.identifier) &&
       label &&
       label === normalizedText(hit.label) &&
-      areCapturedRectsAtSamePosition(parent.rect, node.rect) &&
       areCapturedRectsAtSamePosition(hit.rect, node.rect)
-    )
+    ) {
       return { kind: 'target' };
+    }
     return { kind: 'other', receiver: hit };
   }
   const reachable = reachableElements(chain, node);
