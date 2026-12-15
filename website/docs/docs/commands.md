@@ -142,6 +142,17 @@ Use `install` with a local APK, then `open` with its package name. To reset one 
 headless. Add `--launch-args=--window` for a window or `--launch-args=--profile=tablet`
 for a built-in profile.
 
+To start the app with intent extras, give each word in its own `--launch-args`. APKSim reads
+`--es KEY VALUE` for a string, `--ez KEY true|false` for a boolean and `--ei KEY INT32` for an
+integer. `open` returns `INVALID_ARGS` for an extra with a missing key or value, or with a value
+of the wrong type. Other extra types and deep links return `UNSUPPORTED_OPERATION`.
+
+```bash
+agent-device open dev.example --platform android --serial apksim:demo --session demo \
+  --launch-args=--es --launch-args=route --launch-args=settings \
+  --launch-args=--ez --launch-args=onboarded --launch-args=true
+```
+
 Snapshots include virtual views published by APKSim. Use `press`, `longpress`, `swipe`, `scroll`, `fill`,
 `type`, `back`, `keyboard status`, `keyboard dismiss`, and `keyboard enter` through the control socket.
 Status reports whether the active editor requests the keyboard. Dismiss moves focus with Tab
