@@ -114,6 +114,42 @@ test('a nested control whose tap point reaches another element is refused as not
   assert.deepEqual(taps, []);
 });
 
+const menuRect = { x: 268, y: 130, width: 122, height: 36 };
+const menu = { ...node(1, 'PopUpButton', 'Portfolio', menuRect), identifier: 'league.page' };
+const button = { ...node(2, 'Button', '', menuRect), depth: 2, parentIndex: 1 };
+
+test('a hit on the named SwiftUI menu reaches its anonymous same-frame button', async () => {
+  const snapshot = makeSnapshotState([TREE.nodes[0]!, menu, button]);
+  const { device, probes, taps } = createPressDevice(
+    { kind: 'other', receiver: { label: 'Portfolio', rect: menuRect } },
+    snapshot,
+  );
+  await device.interactions.press(ref(`@${snapshot.nodes[2]!.ref}`));
+  assert.equal(probes.length, 1);
+  assert.deepEqual(taps, [{ x: 329, y: 148 }]);
+});
+
+for (const [name, target, receiver] of [
+  ['foreign identifier', button, { ...menu, identifier: 'overlay' }],
+  ['another label', button, { label: 'Cover', rect: menuRect }],
+  ['another frame', button, { ...menu, rect: { ...menuRect, width: 90 } }],
+  ['sibling', { ...button, parentIndex: 0 }, menu],
+  ['separately named child', { ...button, identifier: 'edit' }, menu],
+] as const) {
+  test(`a menu does not confirm a hit on a different control: ${name}`, async () => {
+    const snapshot = makeSnapshotState([TREE.nodes[0]!, menu, target]);
+    const { device, taps } = createPressDevice({ kind: 'other', receiver }, snapshot);
+    await assert.rejects(
+      device.interactions.press(ref(`@${snapshot.nodes[2]!.ref}`)),
+      (error: unknown) => {
+        assert.equal(detailsOf(error)?.dispatched, 'no');
+        return true;
+      },
+    );
+    assert.deepEqual(taps, []);
+  });
+}
+
 test('a press the read cannot confirm is refused as unconfirmed before any tap', async () => {
   const { device, taps } = createPressDevice({ kind: 'unknown' });
 

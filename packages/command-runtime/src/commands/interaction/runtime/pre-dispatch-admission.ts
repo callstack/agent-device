@@ -23,6 +23,7 @@ import {
   findNearestScrollableAncestor,
 } from '@agent-device/contracts/snapshot';
 import { intersectRects, isPositiveFiniteRect } from '@agent-device/kernel/rect';
+import { areCapturedRectsAtSamePosition } from '@agent-device/kernel/rect-center';
 import {
   SNAPSHOT_COVERING_LABEL_MAX_LENGTH,
   type SnapshotCoveringNode,
@@ -268,6 +269,7 @@ async function refuseUnreachedTarget(
       return;
     case 'other': {
       const nodes = resolved.preAction?.nodes;
+      if (isMenuButtonReceiver(resolved, verdict.receiver)) return;
       if (!nodes || !isNestedTouchControl(nodes, node)) {
         throw coveredRefusal(resolved, node, action, verdict.receiver);
       }
@@ -317,6 +319,27 @@ function touchesScrollEdge(
     size < viewportSize &&
     (Math.round(start) === Math.round(viewportStart) ||
       Math.round(start + size) === Math.round(viewportStart + viewportSize))
+  );
+}
+
+// SwiftUI can expose a Menu as a named PopUpButton around an anonymous Button.
+// Only the live identity of that direct parent can confirm a hit on the wrapper.
+function isMenuButtonReceiver(
+  resolved: ResolvedElementTarget,
+  receiver: TouchReceiverElement,
+): boolean {
+  const { node, preAction } = resolved;
+  if (node?.type !== 'Button' || node.label || node.identifier || node.parentIndex === undefined) {
+    return false;
+  }
+  const menu = preAction?.nodes.find((candidate) => candidate.index === node.parentIndex);
+  return (
+    menu?.type === 'PopUpButton' &&
+    !!menu.label &&
+    receiver.label === menu.label &&
+    (!receiver.identifier || receiver.identifier === menu.identifier) &&
+    areCapturedRectsAtSamePosition(menu.rect, node.rect) &&
+    areCapturedRectsAtSamePosition(receiver.rect, node.rect)
   );
 }
 
