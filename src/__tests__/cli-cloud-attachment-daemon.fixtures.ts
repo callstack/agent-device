@@ -18,7 +18,9 @@ const realFetch = globalThis.fetch;
 export function attachmentDaemon(env: ReturnType<typeof cloudEnv>) {
   const location = locationOf(env);
   let runtime: DaemonRuntimeController | undefined;
-  onTestFinished(async () => await runtime?.close());
+  onTestFinished(async () => {
+    await runtime?.close();
+  });
   return async (request: CapturedDaemonRequest): Promise<DaemonResponse> => {
     if (!runtime) {
       const generation = readCloudConnection(location)!.generation;
