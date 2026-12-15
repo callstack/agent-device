@@ -216,8 +216,13 @@ extension RunnerTests {
       || (normalized.contains("illegal argument") && normalized.contains("snapshot"))
   }
 
+  /// The acquisition edge's AX classification, the sole AX authority above it: the native
+  /// acquisition (`captureSnapshotRoot`, `snapshotElementsQuery`) reads the recognized AX
+  /// signatures off the native error/exception text exactly once and stamps the failure with
+  /// `axSnapshotErrorCode`. Consumers classify code-only, so wording on an unrelated failure can
+  /// never select AX recovery, the quality reason, or terminal invalidation (#2972).
   static func isAxSnapshotFailure(_ failure: SnapshotCaptureFailure) -> Bool {
-    failure.code == Self.axSnapshotErrorCode || isAxIllegalArgument(failure.message)
+    failure.code == Self.axSnapshotErrorCode
   }
 
   func evaluateSnapshot(_ snapshot: XCUIElementSnapshot) -> SnapshotEvaluation {
