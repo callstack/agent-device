@@ -135,7 +135,7 @@ extension RunnerTests {
     let duplicate = ElementAttributesFixture(.other, frame, label: "Tile", children: [detail])
     duplicate.hasFocus = true
     let tile = ElementAttributesFixture(.other, frame, label: "Tile", children: [duplicate])
-    let window = ElementAttributesFixture(.window, frame, children: [tile])
+    let window = ElementAttributesFixture(.window, frame, label: "Window", children: [tile])
     let context = SnapshotTraversalContext(
       queryRoot: app, rootSnapshot: window, rootReadDuration: 0,
       viewport: .missing(reason: .notProvided), keyboardBand: nil
@@ -148,7 +148,7 @@ extension RunnerTests {
         context: context, policy: policy, hint: hint, processingDeadline: .distantFuture
       )
       let nodes = capture.acquisition.nodes
-      XCTAssertEqual(nodes.compactMap(\.label), ["Tile", "Detail"], policy.rawValue)
+      XCTAssertEqual(nodes.compactMap(\.label), ["Window", "Tile", "Detail"], policy.rawValue)
       let survivor = try XCTUnwrap(nodes.first { $0.label == "Tile" })
       XCTAssertEqual(survivor.focused == true, policy == .tvOS, policy.rawValue)
       let child = try XCTUnwrap(nodes.first { $0.label == "Detail" })
