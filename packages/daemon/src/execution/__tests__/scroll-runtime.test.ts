@@ -281,9 +281,17 @@ test('bound scroll bottom scrolls only while a scoped capture confirms hidden co
           hiddenBelow: calls.length === 0,
           message: calls.length === 0 ? 'Middle message' : 'Latest message',
         });
-        return input.options?.scope
-          ? frame
-          : { ...frame, nodes: [...frame.nodes, { index: 3, type: 'Button', rect: bar }] };
+        const nodes = frame.nodes.map((node) =>
+          node.index === 1 ? { ...node, identifier: 'shared-list' } : node,
+        );
+        const sticky = {
+          index: 3,
+          type: 'Button',
+          identifier: 'shared-list',
+          label: 'Bar',
+          rect: bar,
+        };
+        return { ...frame, nodes: input.options?.scope ? nodes : [...nodes, sticky] };
       },
     },
   );
@@ -304,6 +312,7 @@ test('bound scroll bottom scrolls only while a scoped capture confirms hidden co
   assert.equal(result.lastPass, 1);
   // The loop verifies against the scoped container it discovered, not the unscoped tree.
   assert.ok(snapshotScopes.includes('Messages'));
+  assert.ok(!snapshotScopes.includes('shared-list'));
 });
 
 test('bound scroll bottom stops when the surface never shifts under hidden content', async () => {

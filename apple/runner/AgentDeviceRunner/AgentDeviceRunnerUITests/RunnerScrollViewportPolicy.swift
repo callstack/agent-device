@@ -143,13 +143,20 @@ enum ScrollViewportPolicy {
 
   /// Clips a scroll viewport to the band above an occluding keyboard, failing open on a frame the
   /// runner cannot measure: a missing keyboard query is not evidence that the surface is blocked.
-  static func clip(viewport: CGRect, keyboard: CGRect, swipeX: Double? = nil) -> RunnerScrollKeyboardClip {
+  static func clip(viewport: CGRect, keyboard: CGRect, swipe: ScrollGestureDispatch? = nil) -> RunnerScrollKeyboardClip {
     guard isUsable(viewport), isUsable(keyboard) else {
       return .unobstructed
     }
-    // A container can move the swipe off the centre line and under a floating keyboard.
-    let x = swipeX ?? viewport.midX
-    if x < keyboard.minX || x >= keyboard.maxX {
+    // A floating keyboard can miss the centre and still cover an offset lane or a horizontal drag.
+    let points = swipe?.screenPoints
+    let x = points?.x ?? viewport.midX
+    let endX = points?.x2 ?? x
+    if max(x, endX) < keyboard.minX || min(x, endX) >= keyboard.maxX {
+      return .unobstructed
+    }
+    if let points, x != endX,
+      (viewport.midX < keyboard.minX || viewport.midX >= keyboard.maxX),
+      (points.y < keyboard.minY || points.y >= keyboard.maxY) {
       return .unobstructed
     }
     let keyboardMinY = keyboard.minY
@@ -199,7 +206,7 @@ extension RunnerTests {
   func resolvedScrollViewport(
     app: XCUIApplication,
     context: SynthesizedCoordinateContext,
-    plannedX: (CGRect) -> Double?
+    plannedSwipe: (CGRect) -> ScrollGestureDispatch?
   ) throws -> RunnerScrollViewport {
 #if os(iOS)
     // Every scroll reports its decision, including the two ways it avoids reading the keyboard at
@@ -213,7 +220,7 @@ extension RunnerTests {
       return ScrollViewportPolicy.frames(referenceFrame: context.geometry.windowOnScreen.rect, clip: .unobstructed)
     }
     let frame = context.geometry.windowOnScreen.rect
-    let clip = ScrollViewportPolicy.clip(viewport: frame, keyboard: keyboardFrame, swipeX: plannedX(frame))
+    let clip = ScrollViewportPolicy.clip(viewport: frame, keyboard: keyboardFrame, swipe: plannedSwipe(frame))
     switch clip {
     case .unobstructed:
       logScrollViewport(decision: "unobstructed", keyboardMinY: nil, swipeHeight: context.geometry.windowOnScreen.rect.height, context: context)

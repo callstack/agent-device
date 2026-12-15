@@ -85,7 +85,7 @@ extension RunnerTests {
         direction: .down, amount: 0.65, pixels: nil, container: container, startOccluders: []
       ) else { XCTFail("No swipe"); return .unobstructed }
       return ScrollViewportPolicy.clip(
-        viewport: frame, keyboard: keyboard, swipeX: frame.minX + gesture.plan.x1
+        viewport: frame, keyboard: keyboard, swipe: gesture
       )
     }
     XCTAssertEqual(clip(for: frame), .unobstructed)
@@ -100,6 +100,20 @@ extension RunnerTests {
     XCTAssertEqual(gesture.plan.y2, 55)
     XCTAssertEqual(gesture.plan.x1, gesture.plan.x2)
     XCTAssertTrue(form.contains(CGPoint(x: band.minX + gesture.plan.x1, y: band.minY + gesture.plan.y1)))
+  }
+
+  func testHorizontalScrollChecksTheWholeLaneForAFloatingKeyboard() {
+    let frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+    let viewport = RunnerScrollViewport.swipe(planFrame: frame, keyboardMinY: nil)
+    guard case .gesture(let swipe) = viewport.gestureDispatch(
+      direction: .right, amount: 0.65, pixels: nil, container: nil, startOccluders: []
+    ) else { return XCTFail("Expected a horizontal swipe") }
+    let keyboard = CGRect(x: 550, y: 250, width: 250, height: 200)
+    guard case .avoided = ScrollViewportPolicy.clip(viewport: frame, keyboard: keyboard, swipe: swipe)
+    else { return XCTFail("The keyboard covers the start") }
+    XCTAssertEqual(ScrollViewportPolicy.clip(
+      viewport: frame, keyboard: keyboard.offsetBy(dx: 0, dy: 100), swipe: swipe
+    ), .unobstructed)
   }
 
   func testScrollRefusesWhenKeyboardLeavesOnlyTheListsInset() {

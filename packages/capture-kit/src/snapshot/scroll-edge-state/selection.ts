@@ -43,7 +43,7 @@ export function analyzeScrollEdgeState(
     canScroll,
     emptySnapshot: false,
     ...selectedTarget(nodes, container, target.avoidOverlays === true),
-    scope: buildScrollContainerScope(container, nodes),
+    scope: buildScrollContainerScope(container, nodes, target.preferredScope),
     fingerprint: buildSurfaceFingerprint(container, nodes),
   };
 }
@@ -332,8 +332,17 @@ function sameRect(a: SnapshotNode['rect'], b: SnapshotNode['rect']): boolean {
 function buildScrollContainerScope(
   node: SnapshotNode,
   nodes: readonly SnapshotNode[],
+  preferredScope?: string,
 ): string | undefined {
-  return [node.identifier, node.label]
+  // A scoped tree can make a previously ambiguous identifier appear unique.
+  const names = [node.identifier, node.label];
+  if (
+    preferredScope &&
+    names.some((name) => name?.trim() === preferredScope) &&
+    isUniqueScopeValue(preferredScope, node, nodes)
+  )
+    return preferredScope;
+  return names
     .filter((value): value is string => typeof value === 'string')
     .map((value) => value.trim())
     .find((value) => isUsefulScope(value) && isUniqueScopeValue(value, node, nodes));

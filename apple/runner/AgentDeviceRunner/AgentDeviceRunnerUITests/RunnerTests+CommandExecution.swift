@@ -294,10 +294,9 @@ extension RunnerTests {
         )
       }
       let viewport = try resolvedScrollViewport(app: activeApp, context: scrollContext) { frame in
-        guard container != nil,
-          case .gesture(let gesture) = plan(in: .swipe(planFrame: frame, keyboardMinY: nil))
+        guard case .gesture(let gesture) = plan(in: .swipe(planFrame: frame, keyboardMinY: nil))
         else { return nil }
-        return frame.minX + gesture.plan.x1
+        return gesture
       }
       switch plan(in: viewport) {
       case .occluded(let occlusionKeyboardMinY, let visibleHeight):

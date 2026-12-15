@@ -50,6 +50,7 @@ function isScrollEdgeRefused(
 
 export type ScrollEdgeTarget = {
   avoidOverlays?: boolean;
+  preferredScope?: string;
   point?: Point;
   nodeIndex?: number;
 };
@@ -78,7 +79,7 @@ export async function captureScrollEdgeState(params: {
   try {
     const nodes = await captureNodes(scope);
     const { analyzeScrollEdgeState } = await import('./scroll-edge-state/selection.ts');
-    state = analyzeScrollEdgeState(nodes, edge, target);
+    state = analyzeScrollEdgeState(nodes, edge, { ...target, preferredScope: scope });
   } catch (error) {
     // A typed failure (request cancel, device loss, runner refusal) already names its reason.
     if (error instanceof AppError) throw error;
