@@ -75,7 +75,7 @@ const interactionCommandDescriptions = {
   hover:
     'Move the pointer over a UI target by snapshot ref, selector, or coordinates without pressing, to reveal hover-gated UI such as row toolbars or menus. Web only; touch platforms have no hover state. The settle option returns the UI diff revealed by the hover.',
   swipe:
-    'Quick coordinate fling with optional repeat pattern; the contact starts moving immediately, with no pause on the start point. Content can coast past the swipe distance. For a small, controlled scroll use gesture pan with a longer durationMs. For a target use scroll --until with a selector. The app determines the final offset. Settle observes the UI once after the last swipe and compares with the last observed tree.',
+    'Quick coordinate fling with optional repeat pattern; the contact starts moving immediately, with no pause on the start point. Content can coast past the swipe distance. For a small, controlled scroll use gesture pan with a longer durationMs. To reach a target, pass its selector in the until input of scroll. The app determines the final offset. Settle observes the UI once after the last swipe and compares with the last observed tree.',
   focus:
     'Move input focus to explicit screen coordinates without entering text. This command changes focus only and does not enter or replace text.',
   type: 'Append text to the currently focused input. This requires an active input and preserves its existing text.',

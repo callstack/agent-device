@@ -347,7 +347,7 @@ export function scrollNoProgressHint(
   if (params.rawDrag === false) return reached;
   return (
     reached +
-    ` Some lists ignore synthesized scrolls — try a swipe: swipe x1 y1 x2 y2 started inside the list.`
+    ` For a controlled scroll, start gesture pan inside the list. If the list ignores it, try swipe x1 y1 x2 y2. This fling can coast.`
   );
 }
 

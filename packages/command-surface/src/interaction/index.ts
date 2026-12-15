@@ -593,7 +593,7 @@ const swipeCommandFacet = defineCommandFacet({
     summary: 'Fling between coordinates',
     searchHint: 'flick slide carousel page',
     cliDetail:
-      'A swipe is a fling. Content can coast past the swipe distance. For a small, controlled scroll use gesture pan <x> <y> <dx> <dy> [durationMs] with a longer duration. To reach an off-screen target use scroll <direction> --until <selector>. The app determines the final offset. A swipe never pauses on the start point, so it does not engage a hold-to-reorder handle -- use gesture drag @src @dst for a held move. Use --settle to wait for the UI to go quiet after the last repetition and compare with the last observed tree. The first read after a swipe waits for two captures to agree. --no-post-gesture-stabilization skips that wait for a caller whose own polling verifies the screen.',
+      'Use gesture pan <x> <y> <dx> <dy> [durationMs] for a controlled scroll, scroll <direction> --until <selector> for a target, or gesture drag @src @dst for a held move. Use --settle to wait for the UI to go quiet after the last repetition and compare with the last observed tree. The first read after a swipe waits for two captures to agree. --no-post-gesture-stabilization skips that wait for a caller whose own polling verifies the screen.',
   },
   metadata: metadata('swipe'),
   run: (client, input) => client.interactions.swipe(input as SwipeOptions),

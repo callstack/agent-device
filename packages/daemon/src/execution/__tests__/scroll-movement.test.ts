@@ -418,7 +418,7 @@ test('a no-progress refusal names the composer laid over the list that the swipe
       assert.equal(error.details?.requestedPixels, REQUESTED_PIXELS);
       assert.match(
         String(error.details?.hint),
-        /clear of button "New item" @e5: swipe x1 y1 x2 y2/,
+        /clear of button "New item" @e5: use gesture pan for a controlled scroll or swipe x1 y1 x2 y2 for a fling/,
       );
       return true;
     },
