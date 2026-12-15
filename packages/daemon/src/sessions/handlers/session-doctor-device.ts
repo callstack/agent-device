@@ -15,7 +15,13 @@ import {
   type PlatformSelector,
   type PublicPlatform,
 } from '@agent-device/kernel/device';
-import { AppError, normalizeError, PLUGIN_INSTALLATION_REASONS } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  normalizeError,
+  PLUGIN_INSTALLATION_REASONS,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
+import { getRequestDeadlineMs } from '@agent-device/host-kit/request';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import type { SessionState } from '../../core/session-state.ts';
 import type { DoctorCheck } from '@agent-device/contracts/observability';
@@ -35,7 +41,14 @@ type DoctorInventoryFailure = {
   message: string;
   hint?: string;
   code?: string;
+  reason?: string;
 };
+
+const DOCTOR_INVENTORY_REASONS = {
+  // A platform's device inventory had not answered by the doctor request's result deadline. Doctor
+  // stopped that read and reported the other platforms.
+  deadlineExceeded: { reason: 'doctor_inventory_deadline_exceeded' },
+} as const satisfies ReasonTable<'doctor'>;
 
 export async function appendDeviceInventoryCheck(
   checks: DoctorCheck[],
@@ -45,7 +58,10 @@ export async function appendDeviceInventoryCheck(
 ): Promise<DoctorDeviceInventory | undefined> {
   const selector = deviceInventorySelector(req, session, env);
   try {
-    const inventory = await readDoctorDeviceInventory(selector);
+    const inventory = await readDoctorDeviceInventory(
+      selector,
+      getRequestDeadlineMs(req.meta?.requestId),
+    );
     const devices = filterInventoryForSelector(inventory.devices, selector);
     appendDoctorCheck(checks, {
       id: 'device',
@@ -143,19 +159,54 @@ function filterInventoryForSelector(
   );
 }
 
-async function readDoctorDeviceInventory(selector: DeviceInventoryRequest): Promise<{
+/**
+ * Reads the inventory until the request's result deadline. A cold host tool, such as the first
+ * `simctl` call while CoreSimulator starts, can take longer than the client waits. At the deadline,
+ * doctor stops each read that has not answered and reports it as a typed failure. The client then
+ * gets the checks instead of a transport timeout.
+ */
+async function readDoctorDeviceInventory(
+  selector: DeviceInventoryRequest,
+  deadlineMs: number | undefined,
+): Promise<{
+  devices: DeviceInfo[];
+  hostDevices: DeviceInfo[];
+  failures: DoctorInventoryFailure[];
+}> {
+  const deadline = new AbortController();
+  const timer =
+    deadlineMs === undefined
+      ? undefined
+      : setTimeout(
+          () => deadline.abort(inventoryDeadlineError(deadlineMs)),
+          Math.max(0, deadlineMs - Date.now()),
+        );
+  try {
+    return await readInventoriesUntil(selector, deadline.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readInventoriesUntil(
+  selector: DeviceInventoryRequest,
+  signal: AbortSignal,
+): Promise<{
   devices: DeviceInfo[];
   hostDevices: DeviceInfo[];
   failures: DoctorInventoryFailure[];
 }> {
   if (selector.platform) {
-    return { ...combineDiscoveries([await readDeviceInventory(selector)]), failures: [] };
+    return {
+      ...combineDiscoveries([await readInventoryUntil(selector, signal)]),
+      failures: [],
+    };
   }
 
   // Each platform spawns its own tooling, so the reads overlap. Results fold in selector order.
   const settled = await Promise.allSettled(
     LOCAL_DEVICE_INVENTORY_PLATFORM_SELECTORS.map(
-      async (platform) => await readDeviceInventory({ ...selector, platform }),
+      async (platform) => await readInventoryUntil({ ...selector, platform }, signal),
     ),
   );
   const discoveries: DeviceInventoryDiscovery[] = [];
@@ -180,6 +231,32 @@ function isFamilyNotInstalledFailure(error: unknown): boolean {
     error instanceof AppError &&
     error.details?.reason === PLUGIN_INSTALLATION_REASONS.notInstalled.reason &&
     typeof error.details.family === 'string'
+  );
+}
+
+// The race answers at the deadline even when a family's read does not stop on its signal.
+async function readInventoryUntil(
+  request: DeviceInventoryRequest,
+  signal: AbortSignal,
+): Promise<DeviceInventoryDiscovery> {
+  return await Promise.race([readDeviceInventory(request, signal), rejectWhenAborted(signal)]);
+}
+
+function rejectWhenAborted(signal: AbortSignal): Promise<never> {
+  return new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+}
+
+function inventoryDeadlineError(deadlineMs: number): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    'Device inventory did not answer before the doctor result deadline',
+    {
+      reason: DOCTOR_INVENTORY_REASONS.deadlineExceeded.reason,
+      deadlineAt: new Date(deadlineMs).toISOString(),
+      hint: 'A host tool can take a minute on its first call, for example while the simulator service starts. Run doctor again, or run devices with --platform to wait for that inventory.',
+    },
   );
 }
 
@@ -212,17 +289,19 @@ function inventoryFailureCheck(failure: DoctorInventoryFailure): DoctorCheck {
     hint:
       failure.hint ??
       `Check the ${platformLabel(failure.platform)} toolchain, or scope with --platform to skip it.`,
-    evidence: { platform: failure.platform, code: failure.code },
+    evidence: { platform: failure.platform, code: failure.code, reason: failure.reason },
   };
 }
 
 function inventoryFailure(platform: PlatformSelector, error: unknown): DoctorInventoryFailure {
   const normalized = normalizeError(error);
+  const reason = normalized.details?.reason;
   return {
     platform,
     message: normalized.message,
     hint: normalized.hint,
     code: normalized.code,
+    ...(typeof reason === 'string' ? { reason } : {}),
   };
 }
 

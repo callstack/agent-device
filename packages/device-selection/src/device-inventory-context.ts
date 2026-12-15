@@ -48,12 +48,20 @@ export async function listDeviceInventory(request: DeviceInventoryRequest): Prom
   return await discoverFrom('providerFirst', request);
 }
 
+/**
+ * Reads one inventory under the request scope. `signal` stops this read earlier than the request
+ * does; the request's own cancellation still applies.
+ */
 export async function readDeviceInventory(
   request: DeviceInventoryRequest,
+  signal?: AbortSignal,
 ): Promise<DeviceInventoryDiscovery> {
   const context = requiredContext();
   context.admitSerial?.(request.serial);
-  const result = await context.providerFirst.discoverWithSource(request, context.requestScope);
+  const scope = signal
+    ? { ...context.requestScope, signal: AbortSignal.any([context.requestScope.signal, signal]) }
+    : context.requestScope;
+  const result = await context.providerFirst.discoverWithSource(request, scope);
   return {
     devices: result.devices
       .filter((device) => context.visible?.(device) ?? true)

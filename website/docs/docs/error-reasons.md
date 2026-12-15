@@ -152,6 +152,12 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `connection_busy` | A connection operation is in progress for the session. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
 
+### `doctor`
+
+| Reason | Meaning |
+| --- | --- |
+| `doctor_inventory_deadline_exceeded` | A platform's device inventory had not answered by the doctor request's result deadline. Doctor stopped that read and reported the other platforms. |
+
 ### `events`
 
 | Reason | Meaning |

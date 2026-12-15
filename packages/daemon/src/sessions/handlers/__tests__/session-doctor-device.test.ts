@@ -10,7 +10,11 @@ import { attachAdbFailureHint } from '@agent-device/platform-android/mechanics';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import { appendDeviceInventoryCheck } from '../session-doctor-device.ts';
 import { appendDoctorCheck } from '../session-doctor-output.ts';
-import { withRequestProgressSink } from '@agent-device/host-kit/request';
+import {
+  clearRequestAbortRegistration,
+  registerRequestAbort,
+  withRequestProgressSink,
+} from '@agent-device/host-kit/request';
 import type { RequestProgressEvent } from '@agent-device/contracts/progress';
 import type { DoctorCheck } from '@agent-device/contracts/observability';
 
@@ -162,6 +166,87 @@ test('doctor inventory names as host devices only the platforms this host discov
   assert.deepEqual(
     inventory?.hostDevices.map((device) => device.id),
     [androidEmulator.id],
+  );
+});
+
+const ANDROID_EMULATOR: DeviceInfo = {
+  platform: 'android',
+  id: 'emulator-5554',
+  name: 'Pixel',
+  kind: 'emulator',
+  booted: true,
+};
+
+// A cold macOS host: the first simctl listing waits for the simulator service to start, which can
+// outlast the client's envelope. This read answers only when doctor stops it.
+async function readUntilStopped(signal: AbortSignal): Promise<never> {
+  return await new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+}
+
+async function doctorInventoryAtDeadline(platform: 'ios' | undefined) {
+  const requestId = `doctor-inventory-deadline-${platform ?? 'all'}`;
+  const registration = registerRequestAbort(requestId, undefined, {
+    resultDeadlineMs: Date.now() + 50,
+  });
+  const req = {
+    token: 't',
+    session: 'default',
+    command: 'doctor',
+    flags: platform ? { platform } : {},
+    meta: { requestId },
+  } as DaemonRequest;
+  const checks: DoctorCheck[] = [];
+  let appleRead: AbortSignal | undefined;
+  try {
+    const answered = withDeviceInventoryProvider(
+      async (request, signal) => {
+        if (request.platform === 'apple' || request.platform === 'ios') {
+          appleRead = signal;
+          return await readUntilStopped(signal);
+        }
+        if (request.platform === 'android') return [ANDROID_EMULATOR];
+        return [];
+      },
+      async () => await appendDeviceInventoryCheck(checks, req, undefined, process.env),
+    );
+    const inventory = await Promise.race([
+      answered,
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('doctor kept waiting for the Apple inventory')), 2_000),
+      ),
+    ]);
+    return { inventory, checks, appleRead };
+  } finally {
+    clearRequestAbortRegistration(registration);
+  }
+}
+
+test('an unscoped doctor stops an inventory still reading at its result deadline and reports the rest', async () => {
+  const { inventory, checks, appleRead } = await doctorInventoryAtDeadline(undefined);
+
+  assert.equal(appleRead?.aborted, true, 'the Apple read must be stopped, not left running');
+  assert.deepEqual(
+    inventory?.devices.map((device) => device.id),
+    [ANDROID_EMULATOR.id],
+  );
+  assert.equal(checks.find((check) => check.id === 'device')?.status, 'pass');
+  const apple = checks.find((check) => check.id === 'device-apple');
+  assert.equal(apple?.status, 'warn');
+  assert.equal(apple?.evidence?.reason, 'doctor_inventory_deadline_exceeded');
+  assert.match(apple?.hint ?? '', /Run doctor again/);
+});
+
+test('a scoped doctor reports its inventory deadline as a failing device row', async () => {
+  const { checks, appleRead } = await doctorInventoryAtDeadline('ios');
+
+  assert.equal(appleRead?.aborted, true);
+  const device = checks.find((check) => check.id === 'device');
+  assert.equal(device?.status, 'fail');
+  assert.equal(
+    (device?.evidence?.details as { reason?: string } | undefined)?.reason,
+    'doctor_inventory_deadline_exceeded',
   );
 });
 
