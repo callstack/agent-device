@@ -1,3 +1,4 @@
+import { makeScrollSnapshot, untilNodes } from './scroll-runtime.fixtures.ts';
 import { decodeScrollDirectionResult } from '@agent-device/contracts/scroll-runtime';
 import { daemonPlatformServicesFixture } from '../../__tests__/support/platform-services-fixture.ts';
 import { expect, expectTypeOf, test } from 'vitest';
@@ -261,6 +262,7 @@ test('bound scroll bottom does not scroll when no hidden content is below', asyn
 });
 
 test('bound scroll bottom scrolls only while a scoped capture confirms hidden content', async () => {
+  const bar = { x: 0, y: 620, width: 400, height: 80 };
   const calls: ScrollCall[] = [];
   const snapshotScopes: unknown[] = [];
   const result = await runScroll(
@@ -275,10 +277,13 @@ test('bound scroll bottom scrolls only while a scoped capture confirms hidden co
         snapshotScopes.push(input.options?.scope);
         // Driven by scroll count, not capture count, so the rest-wait's own captures cannot move the
         // goalposts: content is hidden until the one pass has run, then the edge is reached.
-        return makeScrollSnapshot({
+        const frame = makeScrollSnapshot({
           hiddenBelow: calls.length === 0,
           message: calls.length === 0 ? 'Middle message' : 'Latest message',
         });
+        return input.options?.scope
+          ? frame
+          : { ...frame, nodes: [...frame.nodes, { index: 3, type: 'Button', rect: bar }] };
       },
     },
   );
@@ -291,6 +296,8 @@ test('bound scroll bottom scrolls only while a scoped capture confirms hidden co
       pixels: undefined,
       durationMs: undefined,
       releaseBehavior: 'inertial',
+      containerRect: { x: 0, y: 100, width: 400, height: 600 },
+      startOccluders: [bar],
     },
   });
   assert.equal(result.passes, 1);
@@ -440,29 +447,6 @@ test('bound scroll bottom refuses a capture that goes unreadable mid-loop', asyn
   assert.equal(scrolls, 1);
 });
 
-function makeScrollSnapshot(options: { hiddenBelow: boolean; message: string }) {
-  return {
-    backend: 'xctest' as const,
-    nodes: [
-      {
-        index: 1,
-        type: 'ScrollView',
-        label: 'Messages',
-        hiddenContentBelow: options.hiddenBelow ? true : undefined,
-        rect: { x: 0, y: 100, width: 400, height: 600 },
-      },
-      {
-        index: 2,
-        parentIndex: 1,
-        type: 'Button',
-        label: options.message,
-        rect: { x: 0, y: 640, width: 400, height: 56 },
-      },
-    ],
-    truncated: false,
-  };
-}
-
 /**
  * R53 type-level regression. The two scroll plans must project DIFFERENT bindings: an edge scroll
  * proves `captureSnapshot` statically, and an ordinary scroll may hold one but can never require it.
@@ -510,29 +494,6 @@ test('the edge plan proves its capture statically and the direction plan cannot 
   expectTypeOf<RequiredKeys<DirectionOperations>>().toEqualTypeOf<'scrollDirection'>();
 });
 
-/** A row walked into the viewport, so the executor's pass count is observable. */
-function untilNodes(targetY: number, hiddenBelow: boolean) {
-  return [
-    {
-      ref: 'e1',
-      index: 1,
-      depth: 0,
-      type: 'ScrollView',
-      label: 'Form',
-      ...(hiddenBelow ? { hiddenContentBelow: true } : {}),
-      rect: { x: 0, y: 0, width: 400, height: 800 },
-    },
-    {
-      index: 2,
-      depth: 1,
-      parentIndex: 1,
-      type: 'TextField',
-      label: 'Email',
-      rect: { x: 0, y: targetY, width: 400, height: 40 },
-    },
-  ];
-}
-
 /**
  * Route-level only: the executor's result envelope, the parse rejection, and admission. The loop's
  * own behavior — arrival, end-of-content, the pass budget, and every capture refusal — is covered
@@ -541,12 +502,22 @@ function untilNodes(targetY: number, hiddenBelow: boolean) {
 test('bound scroll --until reports the passes it spent and the selector it stopped on', async () => {
   const scrolls: string[] = [];
   const frames = [untilNodes(2400, true), untilNodes(1200, true), untilNodes(300, true)];
+  const bar = (pass: number) => ({ x: 0, y: 600 + pass * 10, width: 400, height: 50 });
   const result = await runScroll(
     ['down'],
     { until: 'label=Email' },
     {
-      captureSnapshot: async () => ({ nodes: frames[Math.min(scrolls.length, frames.length - 1)] }),
-      scroll: async (direction) => {
+      captureSnapshot: async () => ({
+        nodes: [
+          ...(frames[scrolls.length] ?? []),
+          { index: 3, type: 'Button', rect: bar(scrolls.length) },
+        ],
+      }),
+      scroll: async (direction, options) => {
+        expect(options).toMatchObject({
+          containerRect: { x: 0, y: 0, width: 400, height: 800 },
+          startOccluders: [bar(scrolls.length)],
+        });
         scrolls.push(direction);
         return { pixels: 480 };
       },

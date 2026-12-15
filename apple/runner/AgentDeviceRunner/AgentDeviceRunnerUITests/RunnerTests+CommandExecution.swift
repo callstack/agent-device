@@ -326,10 +326,7 @@ extension RunnerTests {
         return gesture.attachingEvidence(
           to: try executeScrollDragGesture(
             activeApp: activeApp,
-            x: gesture.planFrame.minX + gesture.plan.x1,
-            y: gesture.planFrame.minY + gesture.plan.y1,
-            x2: gesture.planFrame.minX + gesture.plan.x2,
-            y2: gesture.planFrame.minY + gesture.plan.y2,
+            gesture: gesture,
             durationMs: defaults.durationMs,
             message: "scrolled",
             context: scrollContext,

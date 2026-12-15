@@ -30,34 +30,29 @@ extension RunnerTests {
   @MainActor
   func executeScrollDragGesture(
     activeApp: XCUIApplication,
-    x: Double,
-    y: Double,
-    x2: Double,
-    y2: Double,
+    gesture: ScrollGestureDispatch,
     durationMs: Double,
     message: String,
     context: SynthesizedCoordinateContext,
     releaseBehavior: ScrollReleaseBehavior?
   ) throws -> Response {
+    let points = gesture.screenPoints
 #if os(iOS)
-    return try executeDragGesture(
+    // The viewport already accounted for the keyboard, container, and overlapping controls.
+    return try dispatchSynthesizedDrag(
       activeApp: activeApp,
-      x: x,
-      y: y,
-      x2: x2,
-      y2: y2,
+      plan: SynthesizedDragPlan(points: points, context: context),
       durationMs: durationMs,
       message: message,
-      synthesizedContext: context,
-      synthesizedProfile: scrollDragProfile(releaseBehavior: releaseBehavior)
+      profile: scrollDragProfile(releaseBehavior: releaseBehavior)
     )
 #else
     return try executeDragGesture(
       activeApp: activeApp,
-      x: x,
-      y: y,
-      x2: x2,
-      y2: y2,
+      x: points.x,
+      y: points.y,
+      x2: points.x2,
+      y2: points.y2,
       durationMs: durationMs,
       message: message
     )
@@ -180,6 +175,23 @@ extension RunnerTests {
         )
       )
     }
+    return try dispatchSynthesizedDrag(
+      activeApp: activeApp, plan: plan, durationMs: durationMs, message: message, profile: profile
+    )
+#else
+    return nil
+#endif
+  }
+
+#if os(iOS)
+  @MainActor
+  private func dispatchSynthesizedDrag(
+    activeApp: XCUIApplication,
+    plan: SynthesizedDragPlan,
+    durationMs: Double,
+    message: String,
+    profile: SynthesizedDragProfile
+  ) throws -> Response {
     let durationMs = min(max(durationMs, 16), 10000)
     let dragFrame = DragVisualizationFrame(
       x: plan.points.x,
@@ -206,10 +218,8 @@ extension RunnerTests {
     case .refused(_, let refusal):
       return refusalResponse(refusal)
     }
-#else
-    return nil
-#endif
   }
+#endif
 
   /// Adds the #2500 avoidance evidence to a scroll response. Only the frame resolver knows whether
   /// it trimmed the swipe for a keyboard, and only `scroll` has this evidence to carry, so it is

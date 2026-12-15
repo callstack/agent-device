@@ -5,7 +5,7 @@ import type {
 } from '@agent-device/contracts/scroll-command';
 import { SCROLL_REASONS } from '@agent-device/contracts/scroll-reasons';
 import type { ScrollDirection } from '@agent-device/contracts/scroll-gesture';
-import type { Point, RawSnapshotNode, Rect, SnapshotNode } from '@agent-device/kernel/snapshot';
+import type { Point, RawSnapshotNode, SnapshotNode } from '@agent-device/kernel/snapshot';
 
 export type ScrollEdge = 'top' | 'bottom';
 
@@ -19,17 +19,10 @@ export function verticalEdgeFor(direction: ScrollDirection): ScrollEdge | undefi
   return undefined;
 }
 
-export type ScrollEdgeState = {
+export type ScrollEdgeState = ScrollContainerTarget & {
   canScroll: boolean;
   emptySnapshot: boolean;
   scope?: string;
-  /**
-   * The frame of the container every other field on this record describes, absent when the tree
-   * named no usable scroll container at all. Without it `canScroll: false` cannot be read as
-   * "already at this edge": a tree that names no scroller and a scroller with nothing left to
-   * reveal answer the same way, and only one of them is the end of the content (#2714).
-   */
-  containerRect?: Rect;
   /**
    * A cheap signature of what is on screen right now. Two consecutive captures with the same
    * fingerprint but `canScroll` still true mean the scroll did not move the container — the actuator
@@ -56,6 +49,7 @@ function isScrollEdgeRefused(
 }
 
 export type ScrollEdgeTarget = {
+  avoidOverlays?: boolean;
   point?: Point;
   nodeIndex?: number;
 };
@@ -194,11 +188,13 @@ export async function runScrollPasses<TObservation, TAccepted, TResult>(params: 
   decide: (
     observation: TAccepted,
     passes: number,
-  ) => Promise<{ stop: true } | { stop: false; fingerprint?: string }>;
+  ) => Promise<
+    { stop: true } | { stop: false; fingerprint?: string; target?: ScrollContainerTarget }
+  >;
   passLimit: number;
   passLimitError: (passes: number) => AppError;
   noProgressError: (passes: number) => AppError;
-  scroll: () => Promise<TResult>;
+  scroll: (target?: ScrollContainerTarget) => Promise<TResult>;
   /**
    * Waits for the previous fling to come to rest before the next capture. A rubber-banded scroll
    * moves back and forth for a beat after a fling; capturing mid-bounce makes every pass look new and
@@ -222,7 +218,7 @@ export async function runScrollPasses<TObservation, TAccepted, TResult>(params: 
     pushScrollSurfaceSignature(recentSignatures, decision.fingerprint, SCROLL_EDGE_STUCK_WINDOW);
     if (scrollSurfaceIsStuck(recentSignatures)) throw params.noProgressError(passes);
     params.signal?.throwIfAborted();
-    result = await scroll();
+    result = await scroll(decision.target);
     passes += 1;
     params.signal?.throwIfAborted();
     await settleAfterPass?.();
@@ -233,7 +229,7 @@ export async function runScrollEdgePasses<TResult>(params: {
   signal?: AbortSignal;
   edge: ScrollEdge;
   captureState: (scope?: string) => Promise<ScrollEdgeObservation>;
-  scroll: () => Promise<TResult>;
+  scroll: (target?: ScrollContainerTarget) => Promise<TResult>;
   /** The rest-wait, handed the scope the loop is deciding on so it watches the same container. */
   settleAfterPass?: (scope: string | undefined) => Promise<void>;
 }): Promise<{ passes: number; result?: TResult }> {
@@ -242,16 +238,26 @@ export async function runScrollEdgePasses<TResult>(params: {
   // named, so the loop verifies against the scroller it decided on rather than the whole tree.
   let scope: string | undefined;
   let discovered = false;
+  let broad: ScrollEdgeState | undefined;
   const observe = async (): Promise<ScrollEdgeObservation> => {
     let observation = await captureState(scope);
     if (!discovered) {
       discovered = true;
       if (!isScrollEdgeRefused(observation) && observation.scope) {
         params.signal?.throwIfAborted();
+        broad = observation;
         observation = await captureState(observation.scope);
       }
     }
-    if (!isScrollEdgeRefused(observation)) scope = observation.scope;
+    if (isScrollEdgeRefused(observation)) return observation;
+    scope = observation.scope;
+    // Scoped reads omit siblings outside the list. Retain the broad read only for that list.
+    if (broad?.startOccluders && scope === broad.scope && observation.containerRect) {
+      return {
+        ...observation,
+        startOccluders: [...broad.startOccluders, ...(observation.startOccluders ?? [])],
+      };
+    }
     return observation;
   };
   return await runScrollPasses({
@@ -264,7 +270,9 @@ export async function runScrollEdgePasses<TResult>(params: {
       return observation;
     },
     decide: async (state) =>
-      state.canScroll ? { stop: false, fingerprint: state.fingerprint } : { stop: true },
+      state.canScroll
+        ? { stop: false, fingerprint: state.fingerprint, target: state }
+        : { stop: true },
     passLimit: SCROLL_EDGE_PASS_LIMIT,
     passLimitError: (passes) =>
       new AppError(

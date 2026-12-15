@@ -714,7 +714,7 @@ type NormalizedScrollOptions = {
   amount?: number;
   pixels?: number;
   durationMs?: number;
-  preferProvidedPixels?: boolean;
+  pixelPolicy?: 'planned' | 'constrained-vertical';
 };
 
 export function normalizeAppleScrollResultWithResolvedFrame(
@@ -738,22 +738,14 @@ export function normalizeAppleScrollResultWithResolvedFrame(
     referenceWidth,
     referenceHeight,
   });
-  // The live runner may shorten the lane inside the container. Centring an odd span
-  // rounds it up by one, so the planned distance remains the upper bound.
-  const y = readFiniteNumber(runnerResult.y);
-  const y2 = readFiniteNumber(runnerResult.y2);
-  const pixels =
-    options?.containerRect &&
-    (direction === 'up' || direction === 'down') &&
-    y !== undefined &&
-    y2 !== undefined
-      ? Math.min(plan.pixels, Math.round(Math.abs(y2 - y)))
-      : plan.pixels;
   return normalizeAppleScrollResult(runnerResult, {
     amount: options?.amount,
-    pixels,
+    pixels: plan.pixels,
+    pixelPolicy:
+      options?.containerRect && (direction === 'up' || direction === 'down')
+        ? 'constrained-vertical'
+        : 'planned',
     durationMs: config?.includeDuration ? options?.durationMs : undefined,
-    preferProvidedPixels: true,
   });
 }
 
@@ -814,7 +806,12 @@ function selectScrollTravelPixels(
   horizontalTravel: number | undefined,
   verticalTravel: number | undefined,
 ): number | undefined {
-  if (options?.preferProvidedPixels && options.pixels !== undefined) return options.pixels;
+  if (options?.pixelPolicy && options.pixels !== undefined) {
+    // Centering an odd span can round it up. Only shorten the reported travel.
+    return options.pixelPolicy === 'constrained-vertical' && verticalTravel !== undefined
+      ? Math.min(options.pixels, verticalTravel)
+      : options.pixels;
+  }
   if (horizontalTravel !== undefined && horizontalTravel > 0) return horizontalTravel;
   if (verticalTravel !== undefined && verticalTravel > 0) return verticalTravel;
   return undefined;

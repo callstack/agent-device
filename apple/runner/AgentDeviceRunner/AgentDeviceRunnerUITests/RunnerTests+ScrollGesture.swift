@@ -94,7 +94,7 @@ private func runnerScrollEdgePadding(_ length: Double) -> Double {
 extension RunnerScrollGesturePlan {
   /// Snapshot boxes are absolute. The drag adds the plan frame's origin at dispatch.
   func insideVerticalContainer(
-    _ container: CGRect, avoiding occluders: [CGRect], in frame: CGRect
+    _ container: CGRect, avoiding occluders: [CGRect], in frame: CGRect, keyboardClipped: Bool = false
   ) -> RunnerScrollGesturePlan? {
     let box = container.offsetBy(dx: -frame.minX, dy: -frame.minY)
     // Match keepSwipeInContainer's 8pt inset and half-open bounds.
@@ -104,7 +104,7 @@ extension RunnerScrollGesturePlan {
     let bottom: Double = min(frame.height - padding, floor(box.maxY) - 1 - inset)
     let left: Double = max(0, ceil(box.minX) + inset)
     let right: Double = min(frame.width - 1, floor(box.maxX) - 1 - inset)
-    guard bottom - top >= 1 else { return self }
+    guard bottom - top >= 1 else { return keyboardClipped ? nil : self }
 
     let crossPadding = runnerScrollEdgePadding(frame.width)
     let paddedLeft = max(left, crossPadding)

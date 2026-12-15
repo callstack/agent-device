@@ -94,10 +94,36 @@ extension RunnerTests {
     guard case .gesture(let gesture) = viewport.gestureDispatch(
       direction: .down, amount: 0.65, pixels: nil, container: form, startOccluders: []
     ) else { return XCTFail("Expected a swipe inside the form") }
+    let points = gesture.screenPoints
+    XCTAssertEqual([points.x, points.y, points.x2, points.y2], [395, 461, 395, 105])
     XCTAssertEqual(gesture.plan.y1, 411)
     XCTAssertEqual(gesture.plan.y2, 55)
     XCTAssertEqual(gesture.plan.x1, gesture.plan.x2)
     XCTAssertTrue(form.contains(CGPoint(x: band.minX + gesture.plan.x1, y: band.minY + gesture.plan.y1)))
+  }
+
+  func testScrollRefusesWhenKeyboardLeavesOnlyTheListsInset() {
+    let band = CGRect(x: 0, y: 0, width: 390, height: 548)
+    let viewport = RunnerScrollViewport.swipe(planFrame: band, keyboardMinY: 560)
+    let list = CGRect(x: 0, y: 538, width: 390, height: 300)
+    guard case .occluded(let minY, let height) = viewport.gestureDispatch(
+      direction: .down, amount: nil, pixels: nil, container: list, startOccluders: []
+    ) else { return XCTFail("No drag fits inside the clipped list") }
+    XCTAssertEqual(minY, 560)
+    XCTAssertEqual(height, 10)
+  }
+
+  func testRefreshAvoidsTheBarAtTheClampedPullStart() {
+    let viewport = RunnerScrollViewport.swipe(
+      planFrame: CGRect(x: 0, y: 0, width: 400, height: 800), keyboardMinY: nil
+    )
+    let list = CGRect(x: 0, y: 300, width: 400, height: 500)
+    let bar = CGRect(x: 0, y: 300, width: 400, height: 80)
+    guard case .gesture(let gesture) = viewport.gestureDispatch(
+      direction: .up, amount: 0.4, pixels: nil, container: list, startOccluders: [bar]
+    ) else { return XCTFail("Expected a clear pull below the bar") }
+    XCTAssertEqual(gesture.screenPoints.y, 381)
+    XCTAssertEqual(gesture.screenPoints.y2, 701)
   }
 
   /// Golden parity table (#2500): every case in contracts/fixtures/scroll-keyboard-policy.json must

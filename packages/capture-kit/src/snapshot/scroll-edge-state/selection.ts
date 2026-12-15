@@ -42,9 +42,7 @@ export function analyzeScrollEdgeState(
   return {
     canScroll,
     emptySnapshot: false,
-    // Every selection path admits only `isPositiveFiniteRect` containers, so a resolved container always
-    // has a frame to report and its absence always means no container was resolved.
-    ...(container.rect ? { containerRect: container.rect } : {}),
+    ...selectedTarget(nodes, container, target.avoidOverlays === true),
     scope: buildScrollContainerScope(container, nodes),
     fingerprint: buildSurfaceFingerprint(container, nodes),
   };
@@ -62,21 +60,37 @@ export function analyzeScrollContainerTarget(
     edge,
     {},
   );
+  return selectedTarget(nodes, container, avoidOverlays);
+}
+
+function selectedTarget(
+  nodes: SnapshotNode[],
+  container: SnapshotNode | null,
+  avoidOverlays: boolean,
+): ScrollContainerTarget {
   const containerRect = container?.rect;
   if (!container || !isPositiveFiniteRect(containerRect)) return {};
   if (!avoidOverlays) return { containerRect };
+  const startOccluders = overlappingSiblings(nodes, container, containerRect).map(
+    ({ overlap }) => overlap,
+  );
+  return startOccluders.length ? { containerRect, startOccluders } : { containerRect };
+}
 
+function overlappingSiblings(
+  nodes: SnapshotNode[],
+  container: SnapshotNode,
+  rect: NonNullable<SnapshotNode['rect']>,
+) {
   const byIndex = new Map(nodes.map((node) => [node.index, node]));
-  const startOccluders = [];
-  // Only later layers can intercept the start. Clip before sending geometry to the runner.
+  const siblings = [];
   for (const node of nodes.slice(nodes.indexOf(container) + 1)) {
     if (!isPositiveFiniteRect(node.rect)) continue;
-    const overlap = intersectRects(containerRect, node.rect);
-    if (overlap && isOutsideContainer(node, container, containerRect, byIndex)) {
-      startOccluders.push(overlap);
-    }
+    const overlap = intersectRects(rect, node.rect);
+    if (overlap && isOutsideContainer(node, container, rect, byIndex))
+      siblings.push({ node, overlap });
   }
-  return startOccluders.length ? { containerRect, startOccluders } : { containerRect };
+  return siblings;
 }
 
 /**
@@ -107,17 +121,9 @@ export function analyzeSwipeStartOccluder(
   if (!container || !isPositiveFiniteRect(containerRect)) return undefined;
   // A start outside the list says nothing about what kept the list still.
   if (!containsPoint(containerRect, point)) return undefined;
-  const byIndex = new Map<number, SnapshotNode>();
-  for (const node of nodes) byIndex.set(node.index, node);
-  // Tree order is draw order, so the last match is the one on top.
-  return nodes
-    .filter(
-      (node) =>
-        isPositiveFiniteRect(node.rect) &&
-        containsPoint(node.rect, point) &&
-        isOutsideContainer(node, container, containerRect, byIndex),
-    )
-    .at(-1);
+  return overlappingSiblings(nodes, container, containerRect)
+    .reverse()
+    .find(({ overlap }) => containsPoint(overlap, point))?.node;
 }
 
 /** A node the container neither is, holds, nor sits inside, and that could take a touch. */

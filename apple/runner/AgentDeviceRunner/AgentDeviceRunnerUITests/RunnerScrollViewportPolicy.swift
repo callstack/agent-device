@@ -40,6 +40,13 @@ enum RunnerScrollViewport {
 /// The gesture one directional scroll dispatches, built from a resolved viewport in one place so the
 /// band the plan was made inside and the frame its coordinates rotate against cannot be swapped.
 struct ScrollGestureDispatch {
+  var screenPoints: RunnerTests.DragPoints {
+    RunnerTests.DragPoints(
+      x: planFrame.minX + plan.x1, y: planFrame.minY + plan.y1,
+      x2: planFrame.minX + plan.x2, y2: planFrame.minY + plan.y2
+    )
+  }
+
   let plan: RunnerScrollGesturePlan
   let planFrame: CGRect
   let keyboardMinY: Double?
@@ -100,8 +107,13 @@ extension RunnerScrollViewport {
       }
       if direction.isVertical, let container {
         guard let constrained = plan.insideVerticalContainer(
-          container, avoiding: startOccluders, in: planFrame
-        ) else { return .unusableFrame }
+          container, avoiding: startOccluders, in: planFrame, keyboardClipped: keyboardMinY != nil
+        ) else {
+          if let keyboardMinY, container.maxY > planFrame.maxY {
+            return .occluded(keyboardMinY: keyboardMinY, visibleHeight: container.intersection(planFrame).height)
+          }
+          return .unusableFrame
+        }
         plan = constrained
       }
       return .gesture(
