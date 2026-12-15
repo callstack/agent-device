@@ -784,11 +784,12 @@ test('lists Apple apps through the package-owned resolver', async () => {
   listApps.mockClear();
   const runtime = createApplePlatformRuntime(platformRuntimeHostFixture());
   const device = appleDevice();
+  const scopeSignal = new AbortController().signal;
   const binding = await runtime.bind({
     device,
     intent: { kind: 'ordinary' },
     scope: {
-      signal: new AbortController().signal,
+      signal: scopeSignal,
       diagnostics: { emit: () => {} },
       progress: { report: () => {} },
     },
@@ -797,7 +798,9 @@ test('lists Apple apps through the package-owned resolver', async () => {
   await expect(binding.operations.listApps?.({ device, filter: 'all' })).resolves.toEqual([
     { id: 'com.example.app', name: 'Example' },
   ]);
-  expect(listApps).toHaveBeenCalledWith(device, 'all');
+  expect(listApps).toHaveBeenCalledWith(device, 'all', { signal: scopeSignal });
+  // The binding's own scope signal, so `simctl listapps` stops with the request that bound it.
+  expect(listApps.mock.calls[0]?.[2]?.signal).toBe(scopeSignal);
 });
 
 type LegacyLifecycleCell = Readonly<{
