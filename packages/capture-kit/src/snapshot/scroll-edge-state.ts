@@ -229,6 +229,10 @@ export async function runScrollPasses<TObservation, TAccepted, TResult>(params: 
   }
 }
 
+function withEdgeEvidence(broad: ScrollEdgeState, scoped: ScrollEdgeState): ScrollEdgeState {
+  return { ...broad, canScroll: scoped.canScroll, fingerprint: scoped.fingerprint };
+}
+
 export async function runScrollEdgePasses<TResult>(params: {
   signal?: AbortSignal;
   edge: ScrollEdge;
@@ -239,42 +243,28 @@ export async function runScrollEdgePasses<TResult>(params: {
   settleAfterPass?: (scope: string | undefined) => Promise<void>;
 }): Promise<{ passes: number; result?: TResult }> {
   const { edge, captureState, scroll, settleAfterPass } = params;
+  // The full tree owns both the list bounds and its siblings. A scoped capture
+  // supplies only the edge and progress evidence for the same list.
+  const verifyDiscovery = async (broad: ScrollEdgeState): Promise<ScrollEdgeObservation> => {
+    if (!broad.scope) return broad;
+    params.signal?.throwIfAborted();
+    const scoped = await captureState(broad.scope);
+    if (isScrollEdgeRefused(scoped) || !params.avoidOverlays) return scoped;
+    if (scoped.scope === broad.scope) return withEdgeEvidence(broad, scoped);
+    params.signal?.throwIfAborted();
+    return await captureState();
+  };
   let scope: string | undefined;
   const observe = async (): Promise<ScrollEdgeObservation> => {
-    // The full tree owns both the list bounds and its siblings. A scope filters the
-    // verification capture only. Keep the same list even when another name becomes unique.
-    const previous = scope;
-    let state = await captureState(previous);
+    const state = await captureState(scope);
     if (isScrollEdgeRefused(state)) return state;
-    if (previous) {
-      if (!params.avoidOverlays || !state.canScroll) {
-        scope = state.scope;
-        return state;
-      }
-      params.signal?.throwIfAborted();
-      const broad = await captureState(undefined, previous);
-      if (isScrollEdgeRefused(broad)) return broad;
-      if (broad.scope === previous && state.scope === previous) {
-        return { ...broad, canScroll: state.canScroll, fingerprint: state.fingerprint };
-      }
-      state = broad;
-    }
-    scope = state.scope;
-    if (!scope) return state;
+    if (!scope) return await verifyDiscovery(state);
+    if (!params.avoidOverlays || !state.canScroll) return state;
     params.signal?.throwIfAborted();
-    const scoped = await captureState(scope);
-    if (isScrollEdgeRefused(scoped)) return scoped;
-    if (!params.avoidOverlays) {
-      scope = scoped.scope;
-      return scoped;
-    }
-    if (scoped.scope !== scope) {
-      params.signal?.throwIfAborted();
-      const rediscovered = await captureState();
-      if (!isScrollEdgeRefused(rediscovered)) scope = rediscovered.scope;
-      return rediscovered;
-    }
-    return { ...state, canScroll: scoped.canScroll, fingerprint: scoped.fingerprint };
+    const broad = await captureState(undefined, scope);
+    if (isScrollEdgeRefused(broad)) return broad;
+    if (broad.scope === scope && state.scope === scope) return withEdgeEvidence(broad, state);
+    return await verifyDiscovery(broad);
   };
   return await runScrollPasses({
     signal: params.signal,
@@ -283,6 +273,7 @@ export async function runScrollEdgePasses<TResult>(params: {
       if (isScrollEdgeRefused(observation)) {
         throw buildScrollEdgeCaptureError(edge, observation.refused);
       }
+      scope = observation.scope;
       return observation;
     },
     decide: async (state) =>
