@@ -490,7 +490,6 @@ extension RunnerTests {
       var passes = 0
 #if targetEnvironment(simulator)
       var keys = ClearKeys.xCTest
-      var hidKeyboard: RunnerSimulatorKeyboard?
       // Set when a HID pass stops the clear: the field may still hold text, and no key repeats it.
       var hidClearStopped = false
       // The value before the latest HID Delete. The app handles a HID key press after it is
@@ -506,44 +505,35 @@ extension RunnerTests {
           }
           passes += 1
 #if targetEnvironment(simulator)
-          // The route is chosen once, on the first pass: a key press reaches whichever responder has
-          // keyboard focus, so it goes out only while the bound input reports it, and a later pass
-          // never switches routes. The keyboard is prepared before any key of the clear goes out.
+          // Never switch routes after the first key. A failed HID dispatch can have sent key-down.
           let focused = input.snapshot.map { snapshotHasKeyboardFocus($0) } == true
-          if passes == 1, focused {
-            hidKeyboard = try preparedSimulatorKeyboard()
-            keys = .simulatorHIDDelete
-          }
-          if let hidKeyboard {
+          if passes == 1, focused { keys = Self.simulatorClearKeys() }
+          if case .simulatorHIDDelete = keys {
             guard focused else {
               NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR keys=simulator-hid-delete stopped=focus-lost passes=%d", passes)
               hidClearStopped = true
               return .stop
             }
             hidPassBaseline = textValueRead(for: input.attributes, treatingPlaceholderAsEmpty: true)
-            let failure = reader.dispatch { () -> String? in
-              // XCTest returns once the app is idle, so the selection is in place for the Delete.
-              input.element.typeKey("a", modifierFlags: .command)
-              return hidKeyboard.pressDelete()
-            }
-            if let failure {
-              NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR keys=simulator-hid-delete stopped=%@", failure)
-              hidClearStopped = true
-              return .stop
-            }
-            return .posted
           }
 #endif
-          reader.dispatch {
+          let failure = reader.dispatch {
             input.element.typeKey("a", modifierFlags: .command)
-            input.element.typeText(XCUIKeyboardKey.delete.rawValue)
+            return keys.delete { input.element.typeText(XCUIKeyboardKey.delete.rawValue) }
           }
+#if targetEnvironment(simulator)
+          if let failure {
+            NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR keys=simulator-hid-delete stopped=%@", failure)
+            hidClearStopped = true
+            return .stop
+          }
+#endif
           return .posted
         },
         read: {
           let read = textValueRead(for: try reader.input()?.attributes, treatingPlaceholderAsEmpty: true)
 #if targetEnvironment(simulator)
-          if keys == .simulatorHIDDelete, let baseline = hidPassBaseline {
+          if let baseline = hidPassBaseline {
             return try awaitHIDClearRead(reader: &reader, first: read, baseline: baseline)
           }
 #endif
@@ -552,7 +542,7 @@ extension RunnerTests {
       )
       NSLog(
         "AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR route=element keys=%@ passes=%d outcome=%@",
-        keys.rawValue, passes, String(describing: outcome)
+        keys.name, passes, String(describing: outcome)
       )
 #if targetEnvironment(simulator)
       if hidClearStopped {
@@ -600,32 +590,37 @@ extension RunnerTests {
   }
 
   /// How the element clear deletes the text its XCTest Command-A selected.
-  enum ClearKeys: String {
-    /// An XCTest Delete key record, a round trip of about 390 ms.
-    case xCTest = "xctest"
-    /// A Delete press on the simulator's keyboard HID service, which returns once it is dispatched.
-    /// Command-A stays an XCTest record: see `RunnerSimulatorKeyboard`.
-    case simulatorHIDDelete = "simulator-hid-delete"
+  enum ClearKeys {
+    case xCTest
+    case simulatorHIDDelete(() -> String?)
+
+    var name: String {
+      switch self {
+      case .xCTest: return "xctest"
+      case .simulatorHIDDelete: return "simulator-hid-delete"
+      }
+    }
+
+    func delete(usingXCTest send: () -> Void) -> String? {
+      switch self {
+      case .xCTest:
+        send()
+        return nil
+      case .simulatorHIDDelete(let press): return press()
+      }
+    }
   }
 
 #if os(iOS) && targetEnvironment(simulator)
-  /// The simulator keyboard a readable field's clear presses Delete on. One that cannot be
-  /// prepared is a broken simulator runtime, so the clear refuses instead of hiding it behind XCTest.
-  /// `prepare` is `RunnerSimulatorKeyboard.prepare(failure:)` outside unit tests.
-  func preparedSimulatorKeyboard(
+  static func simulatorClearKeys(
     prepare: (AutoreleasingUnsafeMutablePointer<NSString?>) -> RunnerSimulatorKeyboard? = RunnerSimulatorKeyboard.prepare(failure:)
-  ) throws -> RunnerSimulatorKeyboard {
+  ) -> ClearKeys {
     var failure: NSString?
     guard let keyboard = prepare(&failure) else {
-      let reason = (failure as String?) ?? "the keyboard could not be prepared"
-      NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR keys=simulator-hid-delete outcome=unavailable reason=%@", reason)
-      throw RunnerUnsupportedOperationRefusal(
-        kind: .simulatorKeyboardUnavailable,
-        message: "simulator text clear could not send keyboard HID events: \(reason)",
-        hint: Self.simulatorHIDRefusalHint
-      )
+      NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR keys=simulator-hid-delete outcome=unavailable fallback=xctest reason=%@", failure ?? "unknown")
+      return .xCTest
     }
-    return keyboard
+    return .simulatorHIDDelete(keyboard.pressDelete)
   }
 
   /// The read after a HID Delete, which the app may not have handled yet: reads again until the
