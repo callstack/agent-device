@@ -30,9 +30,18 @@ test('an AX-bridge capture carries no verdict and is accepted', () => {
 });
 
 for (const backend of ['tree', 'queries', 'private-ax'] as const) {
-  test(`a runner-served capture disclosing the ${backend} strategy is accepted`, () => {
+  // This scenario only runs bridge-eligible, unpinned regular captures, so a healthy runner
+  // verdict here always carries the route's typed skip reason; a reason-less healthy verdict is
+  // the loss of that disclosure and is rejected below. The pre-selected pair keeps its own
+  // recovered verdicts, and a verdict-free capture stays the bridge's disclosure (above).
+  test(`a runner-served capture disclosing the ${backend} strategy with the skip reason is accepted`, () => {
     assertSimulatorSnapshotAcquisition(
-      capture({ state: 'healthy', backend, timing: { acquisitionMs: 64.7, presentationMs: 0.09 } }),
+      capture({
+        state: 'healthy',
+        backend,
+        reasonCode: 'bridge-fallback',
+        timing: { acquisitionMs: 64.7, presentationMs: 0.09 },
+      }),
       'regular depth-1 snapshot',
     );
   });
@@ -59,6 +68,22 @@ test('a runner-served capture disclosing the typed bridge-fallback reason is acc
       timing: { acquisitionMs: 64.7, presentationMs: 0.09 },
     }),
     'regular depth-1 snapshot',
+  );
+});
+
+test('a bridge-skipped capture whose typed disclosure is lost is rejected', () => {
+  // Removing the host's `bridge-fallback` stamp must fail here, not pass silently: this
+  // bridge-eligible, unpinned regular capture disclosed a runner verdict, so on this route a
+  // healthy verdict carries the typed skip reason. A healthy verdict with no reason IS the loss
+  // of that disclosure; only a verdict-free capture (the bridge's own disclosure) stays
+  // acceptable, and it carries no runner verdict for this branch to see.
+  assert.throws(
+    () =>
+      assertSimulatorSnapshotAcquisition(
+        capture({ state: 'healthy', backend: 'tree' }),
+        'regular depth-1 snapshot',
+      ),
+    /disclosed a bridge skip without the typed bridge-fallback reason/,
   );
 });
 
