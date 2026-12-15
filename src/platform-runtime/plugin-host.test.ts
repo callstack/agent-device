@@ -279,3 +279,95 @@ function tracedCommands(logPath: string): string[] {
     .filter(({ phase }) => phase === 'exec_command')
     .flatMap(({ data }) => (typeof data?.command === 'string' ? [data.command] : []));
 }
+
+test('the platform plugin host keeps an interactive process open across writes and reports its end', async () => {
+  const host = createPlatformPluginHost(
+    createLiveTestHostEnvironment(),
+    mkdtempForTestSync('plugin-host-'),
+  );
+  const shell = await host.openInteractiveCommand('cat', []);
+  const chunks: string[] = [];
+  shell.onStdout((chunk) => chunks.push(chunk));
+
+  shell.write('first\n');
+  shell.write('second\n');
+  await expect.poll(() => chunks.join('')).toBe('first\nsecond\n');
+  shell.terminate();
+  await shell.exited;
+});
+
+test('the platform plugin host refuses to open an interactive process it cannot start', async () => {
+  const host = createPlatformPluginHost(
+    createLiveTestHostEnvironment(),
+    mkdtempForTestSync('plugin-host-'),
+  );
+
+  await expect(
+    host.openInteractiveCommand('agent-device-no-such-executable', []),
+  ).rejects.toThrow();
+});
+
+test('the platform plugin host posts to a loopback port and answers the status and body', async () => {
+  const { createServer } = await import('node:http');
+  const server = createServer((request, response) => {
+    let body = '';
+    request.on('data', (chunk) => (body += chunk));
+    request.on('end', () => response.writeHead(201).end(`echo:${body}`));
+  });
+  await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening));
+  const { port } = server.address() as { port: number };
+  const host = createPlatformPluginHost(
+    createLiveTestHostEnvironment(),
+    mkdtempForTestSync('plugin-host-'),
+  );
+  try {
+    await expect(
+      host.requestLoopbackHttp({ port, body: 'ping', timeoutMs: 5_000 }),
+    ).resolves.toEqual({
+      status: 201,
+      body: 'echo:ping',
+    });
+  } finally {
+    server.close();
+  }
+});
+
+test('the platform plugin host rejects a refused loopback connection with ECONNREFUSED', async () => {
+  const { createServer } = await import('node:net');
+  const probe = createServer();
+  await new Promise<void>((listening) => probe.listen(0, '127.0.0.1', listening));
+  const { port } = probe.address() as { port: number };
+  await new Promise<void>((closed) => probe.close(() => closed()));
+  const host = createPlatformPluginHost(
+    createLiveTestHostEnvironment(),
+    mkdtempForTestSync('plugin-host-'),
+  );
+
+  await expect(
+    host.requestLoopbackHttp({ port, body: '', timeoutMs: 5_000 }),
+  ).rejects.toMatchObject({
+    code: 'ECONNREFUSED',
+  });
+});
+
+test('the platform plugin host rejects a loopback request that outlives its timeout as a typed timeout', async () => {
+  const { createServer } = await import('node:http');
+  const server = createServer(() => undefined);
+  await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening));
+  const { port } = server.address() as { port: number };
+  const host = createPlatformPluginHost(
+    createLiveTestHostEnvironment(),
+    mkdtempForTestSync('plugin-host-'),
+  );
+  try {
+    await expect(host.requestLoopbackHttp({ port, body: '', timeoutMs: 50 })).rejects.toMatchObject(
+      {
+        code: 'COMMAND_FAILED',
+        details: { timeoutMs: 50 },
+      },
+    );
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});

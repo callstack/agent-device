@@ -1,6 +1,7 @@
 import type { PlatformHost } from '@agent-device/plugins/contract';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { hostTemporaryDirectory } from '@agent-device/host-kit/host-file';
+import { AppError } from '@agent-device/kernel/errors';
 import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diagnostics';
 import {
   expandProcessTree,
@@ -78,6 +79,72 @@ export function createPlatformPluginHost(
         },
         signal,
       );
+    },
+    requestLoopbackHttp: async ({ port, body, timeoutMs, signal }) => {
+      const { loadNodeHttpRequester, readNodeHttpResponseBody } =
+        await import('@agent-device/host-kit/transport');
+      const http = await loadNodeHttpRequester('http:');
+      const timeout = AbortSignal.timeout(timeoutMs);
+      return await new Promise((resolve, reject) => {
+        const request = http.request(
+          {
+            host: '127.0.0.1',
+            port,
+            method: 'POST',
+            signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+          },
+          (response) => {
+            readNodeHttpResponseBody(response).then(
+              (responseBody) => resolve({ status: response.statusCode ?? 0, body: responseBody }),
+              reject,
+            );
+          },
+        );
+        request.on('error', (error) => {
+          reject(
+            timeout.aborted && !signal?.aborted
+              ? new AppError('COMMAND_FAILED', `Loopback request timed out after ${timeoutMs}ms`, {
+                  port,
+                  timeoutMs,
+                })
+              : error,
+          );
+        });
+        request.end(body);
+      });
+    },
+    openInteractiveCommand: async (executable, args) => {
+      const { runCmdBackground } = await import('@agent-device/host-kit/command');
+      const { child, wait } = runCmdBackground(executable, args, {
+        stdio: ['pipe', 'pipe', 'ignore'],
+        captureOutput: false,
+      });
+      // The process's end is reported through `exited`; its exit status must not reach the daemon as an
+      // unhandled rejection.
+      wait.catch(() => undefined);
+      child.unref();
+      child.stdin?.on('error', () => undefined);
+      child.stdout?.setEncoding('utf8');
+      await new Promise<void>((spawned, failed) => {
+        child.once('spawn', spawned);
+        child.once('error', failed);
+      });
+      // `close` follows the end of stdout, so output the process wrote before it ended is delivered first.
+      const exited = new Promise<void>((ended) => {
+        child.once('close', () => ended());
+      });
+      return {
+        write: (input) => {
+          child.stdin?.write(input);
+        },
+        onStdout: (listener) => {
+          child.stdout?.on('data', listener);
+        },
+        exited,
+        terminate: () => {
+          child.kill();
+        },
+      };
     },
     launchDetached: async (executable, args, options) => {
       // The host owns the detached spawn: a plugin that starts a process outliving its request must

@@ -7,6 +7,7 @@ export type {
   PlatformBackgroundProcess,
   PlatformContribution,
   PlatformHost,
+  PlatformInteractiveProcess,
   PlatformOutputSink,
   PlatformSetup,
   PluginConnection,

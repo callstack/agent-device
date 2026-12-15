@@ -61,6 +61,18 @@ export type PlatformBackgroundProcess = AsyncDisposable &
   }>;
 
 /**
+ * A long-lived process a plugin talks to over its stdin and stdout, such as a device shell kept open across
+ * requests. Its stderr is discarded. `exited` settles once the process has ended for any reason and its stdout is
+ * drained.
+ */
+export type PlatformInteractiveProcess = Readonly<{
+  write(input: string): void;
+  onStdout(listener: (chunk: string) => void): void;
+  exited: Promise<void>;
+  terminate(): void;
+}>;
+
+/**
  * How a detached process ended, and what that launch answered: both are declared once in
  * `@agent-device/contracts/platform-runtime-host`, which the host's own exec module and the Linux
  * family read from too, so the surfaces that answer that one question cannot drift. The published
@@ -145,6 +157,26 @@ export type PlatformHost = HostEnvironment &
       }>,
       signal?: AbortSignal,
     ): Promise<PlatformBackgroundProcess>;
+    /**
+     * Starts `executable` as a process the plugin writes to and reads from until it ends or is terminated. A
+     * plugin keeps a session-like tool open through this rather than spawning a process of its own, so the
+     * host's environment and spawn substrate stay the only ones in use. It rejects when `executable` cannot be
+     * started.
+     */
+    openInteractiveCommand(
+      executable: string,
+      args: readonly string[],
+    ): Promise<PlatformInteractiveProcess>;
+    /**
+     * Posts `body` to a service listening on the host's loopback interface at `port`, such as a device service a
+     * plugin forwarded there, and answers the response's status and body. A plugin reaches such a service through
+     * this rather than opening a connection of its own. It rejects when no response came: a refused connection
+     * rejects with the error's `code` set to `ECONNREFUSED`, and a request that outlived `timeoutMs` rejects with a
+     * `COMMAND_FAILED` error whose details carry `timeoutMs`.
+     */
+    requestLoopbackHttp(
+      request: Readonly<{ port: number; body: string; timeoutMs: number; signal?: AbortSignal }>,
+    ): Promise<Readonly<{ status: number; body: string }>>;
     /**
      * Starts `executable` detached, with its output discarded, and answers how it ended. A target
      * that outlives the call that started it — a desktop app, a display-server helper — must not

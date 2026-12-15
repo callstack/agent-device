@@ -3,6 +3,9 @@ import path from 'node:path';
 import { mkdtempForTestSync } from './__tests__/tmp-dir.ts';
 import type { PlatformHost } from 'agent-device/plugins';
 import type { VegaCommandOptions, VegaCommandResult, VegaCommandRunner } from './command-host.ts';
+import type { VegaToolProvider } from '@agent-device/contracts/vega-tool-provider';
+import type { VegaDeviceCommandOptions } from './device-shell.ts';
+import { createVegaToolProvider } from './tool-provider.ts';
 import { createVegaToolbox, type VegaToolbox } from './toolbox.ts';
 
 /** One command the plugin asked its host to run, plus what the host was told about it. */
@@ -12,6 +15,8 @@ export type VegaHostStubCommand = Readonly<{
   timeoutMs: number | undefined;
   allowFailure: boolean | undefined;
   signal: AbortSignal | undefined;
+  /** The command written to an open device shell; absent for a plain run. */
+  command?: string;
 }>;
 
 export type VegaHostStub = Readonly<{
@@ -21,6 +26,8 @@ export type VegaHostStub = Readonly<{
   commands: VegaHostStubCommand[];
   /** How many times the plugin asked the host to resolve an executable on its PATH. */
   pathProbes(): number;
+  /** How many interactive shells the plugin opened. */
+  shellOpens(): number;
   /** Queues one answer for the next command; exit code 0 is the common case. */
   answer(answer?: Partial<VegaCommandResult> & Readonly<{ stdout?: string }>): void;
 }>;
@@ -49,14 +56,18 @@ export function createVegaHostStub(
     respond?: (
       executable: string,
       args: readonly string[],
-    ) => Partial<VegaCommandResult> & Readonly<{ stdout?: string }>;
+      command: string | undefined,
+    ) => Partial<VegaCommandResult> & Readonly<{ stdout?: string; closesShell?: boolean }>;
     /** Rejected one command, the way the host rejects a spawn it cannot start. */
     reject?: (executable: string, args: readonly string[]) => Error;
+    /** Answers a loopback HTTP request, for a test about the Automation Toolkit route. */
+    requestLoopbackHttp?: PlatformHost['requestLoopbackHttp'];
   }> = {},
 ): VegaHostStub {
   const onPath = new Set(input.onPath ?? ['vega']);
   const executableFiles = new Set(input.executableFiles ?? []);
   const commands: VegaHostStubCommand[] = [];
+  let shellOpens = 0;
   const answers: VegaCommandResult[] = [];
   let pathProbes = 0;
   const host = Object.freeze({
@@ -96,7 +107,11 @@ export function createVegaHostStub(
     runCommand: async (
       executable: string,
       args: string[],
-      options: { timeoutMs?: number; allowFailure?: boolean; signal?: AbortSignal },
+      options: {
+        timeoutMs?: number;
+        allowFailure?: boolean;
+        signal?: AbortSignal;
+      },
     ): Promise<VegaCommandResult> => {
       commands.push({
         executable,
@@ -106,9 +121,61 @@ export function createVegaHostStub(
         signal: options.signal,
       });
       if (input.reject) throw input.reject(executable, args);
-      if (input.respond) return toResult(input.respond(executable, args));
+      if (input.respond) return toResult(input.respond(executable, args, undefined));
       if (input.stdout !== undefined) return toResult({ stdout: input.stdout });
       return answers.shift() ?? NO_ANSWER;
+    },
+    requestLoopbackHttp:
+      input.requestLoopbackHttp ??
+      (async () => {
+        throw new Error('vega-host-stub: no loopback request expected');
+      }),
+    // An open `vda shell`: each command written to it is recorded like a run, with that command,
+    // and answered by `respond` followed by the end marker the session waits for. `reject` and queued
+    // `answer()`s apply to plain runs only.
+    openInteractiveCommand: async (executable: string, args: readonly string[]) => {
+      shellOpens += 1;
+      const listeners: ((chunk: string) => void)[] = [];
+      let ended!: () => void;
+      const exited = new Promise<void>((resolve) => (ended = resolve));
+      const emit = (chunk: string) => queueMicrotask(() => listeners.forEach((l) => l(chunk)));
+      emit('Welcome to Vega OS\n');
+      return {
+        write: (line: string) => {
+          const match =
+            /^(.*) 2>\/dev\/null; status=\$\?; echo; echo (__AGENT_DEVICE_VEGA_END_\d+__) \$status\n$/s.exec(
+              line,
+            );
+          if (!match) return;
+          const [, command, marker] = match;
+          if (command === 'true') {
+            emit(`\n${marker} 0\n`);
+            return;
+          }
+          commands.push({
+            executable,
+            args,
+            timeoutMs: undefined,
+            allowFailure: undefined,
+            signal: undefined,
+            command: command!,
+          });
+          const answer = input.respond?.(executable, args, command) ?? {
+            stdout: input.stdout ?? '',
+          };
+          if (answer.closesShell) {
+            ended();
+            return;
+          }
+          const result = toResult(answer);
+          emit(`${result.stdout}\n${marker} ${result.exitCode}\n`);
+        },
+        onStdout: (listener: (chunk: string) => void) => {
+          listeners.push(listener);
+        },
+        exited,
+        terminate: () => ended(),
+      };
     },
   }) as unknown as PlatformHost;
   return Object.freeze({
@@ -116,6 +183,7 @@ export function createVegaHostStub(
     host,
     commands,
     pathProbes: () => pathProbes,
+    shellOpens: () => shellOpens,
     answer: (answer) => {
       answers.push(toResult(answer));
     },
@@ -149,6 +217,67 @@ export function createVegaCommandRunnerStub(
       return queued.shift() ?? { stdout: '', stderr: '', exitCode: 0 };
     },
   };
+}
+
+/** The two routes a Vega tool provider runs on, answered by a test: the Vega CLI and the device shell. */
+export type VegaAdapterStub = Readonly<{
+  isAvailable?: () => Promise<boolean>;
+  run: (args: readonly string[], options?: VegaCommandOptions) => Promise<VegaCommandResult>;
+  runOnDevice: (
+    deviceId: string,
+    command: string,
+    options?: VegaDeviceCommandOptions,
+  ) => Promise<VegaCommandResult>;
+}>;
+
+/** The family's real tool provider over test-answered routes, for a test about the commands one module builds. */
+export function createVegaToolProviderStub(adapter: VegaAdapterStub): VegaToolProvider {
+  return createVegaToolProvider({
+    commands: {
+      resolveExecutable: async () =>
+        (await (adapter.isAvailable?.() ?? true)) ? 'vega' : undefined,
+      run: adapter.run,
+    },
+    deviceShell: {
+      run: adapter.runOnDevice,
+      toolkitPort: async () => {
+        throw new Error(
+          'the stub answers toolkit requests through runOnDevice, not a forwarded port',
+        );
+      },
+      forgetToolkitPort: () => undefined,
+      surfacesWithoutKeyboardDialog: new Set<string>(),
+    },
+    // A toolkit request reaches the stub's device route as its JSON-RPC body; its stdout is the reply.
+    toolkit: {
+      call: async (deviceId, request, options) => {
+        const result = await adapter.runOnDevice(deviceId, request, options);
+        if (result.exitCode !== 0) throw new Error(result.stderr || 'the toolkit stub failed');
+        return result.stdout;
+      },
+    },
+  });
+}
+
+/** The fields an agent-device error carries, as a test asserts on them. */
+export type AgentDeviceErrorFacts = Error &
+  Readonly<{ code: string; details?: Readonly<Record<string, unknown>> }>;
+
+/**
+ * Whether `error` is an agent-device error, read from its shape. Plugin tests assert on what an error
+ * reports, so they read it here rather than each importing the kernel's error module.
+ */
+export function isAgentDeviceError(error: unknown): error is AgentDeviceErrorFacts {
+  return error instanceof Error && typeof (error as { code?: unknown }).code === 'string';
+}
+
+/** Whether `error` is the kernel's request-canceled error. */
+export function isCanceledRequest(error: unknown): boolean {
+  return (
+    isAgentDeviceError(error) &&
+    error.code === 'COMMAND_FAILED' &&
+    error.details?.reason === 'request_canceled'
+  );
 }
 
 /**
