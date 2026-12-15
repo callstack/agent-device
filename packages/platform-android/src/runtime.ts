@@ -65,6 +65,7 @@ import { androidAudioProbeCaptureFact } from './audio-runtime.ts';
 import {
   androidClipboardRuntimeFact,
   clipboardReadProbeFailed,
+  clipboardReadSetupFailed,
   clipboardReadRouteUnavailable,
   clipboardShellUnavailable,
 } from './clipboard-shell-response.ts';
@@ -321,10 +322,7 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
     if (support === 'supported') return available;
     if (support === 'probe-failed') return clipboardReadProbeFailed;
     if (support === 'setup-failed') {
-      return unavailableFact(
-        PLATFORM_RUNTIME_REASONS.ownerCapabilityMissing.reason,
-        'Could not prepare clipboard reads. Check the Android provider configuration and the installed test IME helper artifact.',
-      );
+      return clipboardReadSetupFailed;
     }
     return clipboardReadRouteUnavailable;
   };

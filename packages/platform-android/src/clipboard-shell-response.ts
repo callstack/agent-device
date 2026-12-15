@@ -68,6 +68,11 @@ export const clipboardShellUnavailable = unavailableFact(
   ANDROID_CLIPBOARD_SHELL_COMMAND_UNAVAILABLE_HINT,
 );
 
+export const clipboardReadSetupFailed = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.ownerCapabilityMissing.reason,
+  'Could not prepare clipboard reads. Check the Android provider configuration and the installed test IME helper artifact.',
+);
+
 export const clipboardReadProbeFailed = unavailableFact(
   PLATFORM_RUNTIME_REASONS.androidClipboardReadProbeFailed.reason,
   'Could not verify the active Android input method. Check the adb connection and retry.',

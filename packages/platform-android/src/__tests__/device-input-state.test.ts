@@ -716,6 +716,33 @@ describe('clipboard reads through the Android test IME', () => {
     await assertRejectsAppError(() => readAndroidClipboardText(DEVICE), unavailable);
   }
 
+  test('a missing bundled helper gives the same setup guidance at admission and read', async () => {
+    bindAndroidAdbHostStub({
+      resolveHelperArtifact: async () => {
+        throw new AppError('UNSUPPORTED_OPERATION', 'missing text entry artifact');
+      },
+    });
+    let calls = 0;
+    await withAndroidAdbProvider(
+      {
+        exec: async () => {
+          calls++;
+          throw new Error('unexpected adb call');
+        },
+      },
+      { serial: DEVICE.id },
+      async () => {
+        assert.equal(await probeAndroidClipboardRead(DEVICE), 'setup-failed');
+        await assertRejectsAppError(() => readAndroidClipboardText(DEVICE), {
+          code: 'UNSUPPORTED_OPERATION',
+          reason: 'owner-capability-missing',
+          hint: /IME helper artifact/,
+        });
+      },
+    );
+    assert.equal(calls, 0);
+  });
+
   test('an undeclared helper or missing ownership refuses before any device call', async () => {
     const unexpected: AndroidAdbExecutor = async () => assert.fail('unexpected adb call');
     await withReader(unexpected, expectUnavailable, helperArtifact());

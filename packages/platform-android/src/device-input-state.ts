@@ -376,7 +376,7 @@ export async function probeAndroidClipboardRead(
   device: DeviceInfo,
   check: 'live' | 'bound' = 'live',
 ): Promise<AndroidClipboardReadSupport> {
-  const reader = await clipboardReader(device, check).catch(() => 'setup-failed' as const);
+  const reader = await clipboardReader(device, check);
   if (typeof reader === 'string') return reader;
   return reader ? 'supported' : 'unsupported';
 }
@@ -387,7 +387,11 @@ function expandedComponent(component: string): string | undefined {
   return pkg + '/' + (name.startsWith('.') ? pkg + name : name);
 }
 
-async function clipboardReader(device: DeviceInfo, check: 'live' | 'bound') {
+function clipboardReader(device: DeviceInfo, check: 'live' | 'bound') {
+  return resolveClipboardReader(device, check).catch(() => 'setup-failed' as const);
+}
+
+async function resolveClipboardReader(device: DeviceInfo, check: 'live' | 'bound') {
   const { getAndroidTestImeOwnership } = await import('./ime-state.ts');
   const owner = getAndroidTestImeOwnership(device);
   if (!owner || owner.rebindUnconfirmed) return;
@@ -411,12 +415,19 @@ export async function readAndroidClipboardText(device: DeviceInfo): Promise<stri
   const {
     ANDROID_CLIPBOARD_REASONS,
     clipboardReadProbeFailed,
+    clipboardReadSetupFailed,
     androidClipboardReadNoConnectionError,
     androidClipboardReadRouteUnavailableError,
   } = await import('./clipboard-shell-response.ts');
   const { readAndroidImeHelperClipboard, IME_HELPER_MAX_UTF8_BYTES } =
     await import('./ime-helper.ts');
   const reader = await clipboardReader(device, 'live');
+  if (reader === 'setup-failed') {
+    throw new AppError('UNSUPPORTED_OPERATION', 'Could not prepare Android clipboard reads.', {
+      reason: clipboardReadSetupFailed.reason,
+      hint: clipboardReadSetupFailed.hint,
+    });
+  }
   if (reader === 'probe-failed') {
     throw new AppError('COMMAND_FAILED', 'Could not verify the active Android input method.', {
       reason: clipboardReadProbeFailed.reason,
