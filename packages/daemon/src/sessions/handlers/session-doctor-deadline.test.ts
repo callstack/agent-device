@@ -6,7 +6,6 @@ import {
   clearRequestAbortRegistration,
   registerRequestAbort,
 } from '@agent-device/host-kit/request';
-import { createRequestCanceledError } from '@agent-device/kernel/errors';
 import type { DoctorCheck } from '@agent-device/contracts/observability';
 import { createDoctorDeadline } from './session-doctor-deadline.ts';
 import { handleDoctorCommand } from './session-doctor.ts';
@@ -55,7 +54,7 @@ test('the deadline aborts the signal it gave the work and stays spent', async ()
 test('a canceled request rejects the wait at once with its reason, before the deadline timer', async () => {
   const registration = registerWithDeadline('doctor-deadline-cancel', 60_000);
   const deadline = createDoctorDeadline('doctor-deadline-cancel');
-  const reason = createRequestCanceledError();
+  const reason = new Error('request canceled');
 
   const waiting = deadline.within(async () => await never<string>());
   registration.controller.abort(reason);
