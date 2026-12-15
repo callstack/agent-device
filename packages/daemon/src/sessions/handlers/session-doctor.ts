@@ -36,6 +36,7 @@ import {
   summarizeDoctorStatus,
 } from './session-doctor-output.ts';
 import type { DoctorOptions } from './session-doctor-types.ts';
+import { createDoctorDeadline } from './session-doctor-deadline.ts';
 import type { DoctorCheck, DoctorCommandResult } from '@agent-device/contracts/observability';
 import type {
   HostDiagnostics,
@@ -86,30 +87,53 @@ export async function handleDoctorCommand(params: {
   }
 
   const context = hostDiagnosticsContext(options, stateDir, androidAdbExecutor);
-  const inventory = await appendDeviceInventoryCheck(checks, req, session, params.host.env);
-  const toolchain = await hostDiagnostics.toolchainCheck(
-    session?.device.platform ?? inventory?.platform,
-    context,
-  );
-  if (toolchain) appendDoctorCheck(checks, toolchain);
-  const appCheckDevice = await appendLocalDoctorChecks({
+  const deadline = createDoctorDeadline(req.meta?.requestId);
+  const inventory = await appendDeviceInventoryCheck(
     checks,
-    context,
-    hostDiagnostics,
-    inventory,
-    options,
-    session,
-    inspectFacts,
-    bindDevice,
     req,
-    env: params.host.env,
-  });
+    session,
+    params.host.env,
+    deadline,
+  );
+  let appCheckDevice = session?.device;
+  // doctorResponse copies `checks`, so a step still running after the deadline cannot change the
+  // answer. Each step below starts only while the deadline has time left.
+  const answer = () =>
+    doctorResponse(checks, options, { device: appCheckDevice, includeMetro: true, inventory });
+  const toolchain = await deadline.within(
+    async () =>
+      await hostDiagnostics.toolchainCheck(
+        session?.device.platform ?? inventory?.platform,
+        context,
+      ),
+  );
+  if (toolchain.kind === 'deadline') return answer();
+  if (toolchain.value) appendDoctorCheck(checks, toolchain.value);
+  appCheckDevice ??= resolveDoctorDeviceForAppCheck(checks, inventory, options.targetApp);
+  const local = await deadline.within(
+    async () =>
+      await appendLocalDoctorChecks({
+        checks,
+        context,
+        hostDiagnostics,
+        device: appCheckDevice,
+        options,
+        session,
+        inspectFacts,
+        bindDevice,
+        req,
+        env: params.host.env,
+      }),
+  );
+  if (local.kind === 'deadline') return answer();
   const warmupDevice = session?.device ?? resolveHostWarmupDevice(inventory, appCheckDevice);
   if (warmupDevice) {
-    const warmup = await hostDiagnostics.warmupCheck(warmupDevice, context);
-    if (warmup) appendDoctorCheck(checks, warmup);
+    const warmup = await deadline.within(
+      async () => await hostDiagnostics.warmupCheck(warmupDevice, context),
+    );
+    if (warmup.kind === 'settled' && warmup.value) appendDoctorCheck(checks, warmup.value);
   }
-  return doctorResponse(checks, options, { device: appCheckDevice, includeMetro: true, inventory });
+  return answer();
 }
 
 function requireHostDiagnostics(value: HostDiagnostics | undefined): HostDiagnostics {
@@ -169,19 +193,19 @@ async function appendLocalDoctorChecks(params: {
   checks: DoctorCheck[];
   context: HostDiagnosticsContext;
   hostDiagnostics: HostDiagnostics;
-  inventory: DoctorDeviceInventory | undefined;
+  device: DeviceInfo | undefined;
   options: DoctorOptions;
   session: SessionState | undefined;
   inspectFacts?: InspectDeviceRuntimeFacts;
   bindDevice?: BindDeviceRuntime;
   req: DaemonRequest;
   env: HostEnvironment['env'];
-}): Promise<DeviceInfo | undefined> {
+}): Promise<void> {
   const {
     checks,
     context,
     hostDiagnostics,
-    inventory,
+    device,
     options,
     session,
     inspectFacts,
@@ -189,13 +213,11 @@ async function appendLocalDoctorChecks(params: {
     req,
     env,
   } = params;
-  const appCheckDevice =
-    session?.device ?? resolveDoctorDeviceForAppCheck(checks, inventory, options.targetApp);
-  if (appCheckDevice) {
+  if (device) {
     await appendDeviceScopedDoctorChecks(checks, {
       context,
       hostDiagnostics,
-      device: appCheckDevice,
+      device,
       options,
       session,
       inspectFacts,
@@ -208,7 +230,6 @@ async function appendLocalDoctorChecks(params: {
     appendDoctorCheck(checks, await probeMetro(options.metroHost, options.metroPort, options.kind));
   }
   appendDoctorChecks(checks, ...(await hostDiagnostics.ambientChecks(context)));
-  return appCheckDevice;
 }
 
 async function appendDeviceScopedDoctorChecks(
