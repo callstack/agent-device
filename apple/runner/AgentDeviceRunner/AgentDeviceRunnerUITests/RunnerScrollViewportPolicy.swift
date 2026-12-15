@@ -78,7 +78,9 @@ extension RunnerScrollViewport {
   func gestureDispatch(
     direction: RunnerScrollDirection,
     amount: Double?,
-    pixels: Double?
+    pixels: Double?,
+    container: CGRect?,
+    startOccluders: [CGRect]
   ) -> ScrollGestureOutcome {
     switch self {
     case .occluded(let keyboardMinY, let visibleHeight):
@@ -87,7 +89,7 @@ extension RunnerScrollViewport {
       guard planFrame.width > 0, planFrame.height > 0 else {
         return .unusableFrame
       }
-      guard let plan = runnerScrollGesturePlan(
+      guard var plan = runnerScrollGesturePlan(
         direction: direction,
         amount: amount,
         pixels: pixels,
@@ -95,6 +97,12 @@ extension RunnerScrollViewport {
         referenceHeight: planFrame.height
       ) else {
         return .unusablePlan
+      }
+      if direction.isVertical, let container {
+        guard let constrained = plan.insideVerticalContainer(
+          container, avoiding: startOccluders, in: planFrame
+        ) else { return .unusableFrame }
+        plan = constrained
       }
       return .gesture(
         ScrollGestureDispatch(
@@ -123,15 +131,13 @@ enum ScrollViewportPolicy {
 
   /// Clips a scroll viewport to the band above an occluding keyboard, failing open on a frame the
   /// runner cannot measure: a missing keyboard query is not evidence that the surface is blocked.
-  static func clip(viewport: CGRect, keyboard: CGRect) -> RunnerScrollKeyboardClip {
+  static func clip(viewport: CGRect, keyboard: CGRect, swipeX: Double? = nil) -> RunnerScrollKeyboardClip {
     guard isUsable(viewport), isUsable(keyboard) else {
       return .unobstructed
     }
-    // A vertical swipe runs along the viewport's centre line, which is the only part of the width
-    // the keyboard has to reach to be struck: a 320pt keyboard centred in an 834pt viewport is 38%
-    // of the width and sits exactly in the path.
-    let swipeCenterX = viewport.minX + viewport.width / 2
-    if swipeCenterX < keyboard.minX || swipeCenterX >= keyboard.maxX {
+    // A container can move the swipe off the centre line and under a floating keyboard.
+    let x = swipeX ?? viewport.midX
+    if x < keyboard.minX || x >= keyboard.maxX {
       return .unobstructed
     }
     let keyboardMinY = keyboard.minY
@@ -180,7 +186,8 @@ extension RunnerTests {
   /// command and this path only ever reduces the space it swipes in.
   func resolvedScrollViewport(
     app: XCUIApplication,
-    context: SynthesizedCoordinateContext
+    context: SynthesizedCoordinateContext,
+    plannedX: (CGRect) -> Double?
   ) throws -> RunnerScrollViewport {
 #if os(iOS)
     // Every scroll reports its decision, including the two ways it avoids reading the keyboard at
@@ -193,7 +200,8 @@ extension RunnerTests {
       logScrollViewport(decision: "noKeyboard", keyboardMinY: nil, swipeHeight: context.geometry.windowOnScreen.rect.height, context: context)
       return ScrollViewportPolicy.frames(referenceFrame: context.geometry.windowOnScreen.rect, clip: .unobstructed)
     }
-    let clip = ScrollViewportPolicy.clip(viewport: context.geometry.windowOnScreen.rect, keyboard: keyboardFrame)
+    let frame = context.geometry.windowOnScreen.rect
+    let clip = ScrollViewportPolicy.clip(viewport: frame, keyboard: keyboardFrame, swipeX: plannedX(frame))
     switch clip {
     case .unobstructed:
       logScrollViewport(decision: "unobstructed", keyboardMinY: nil, swipeHeight: context.geometry.windowOnScreen.rect.height, context: context)

@@ -738,9 +738,20 @@ export function normalizeAppleScrollResultWithResolvedFrame(
     referenceWidth,
     referenceHeight,
   });
+  // The live runner may shorten the lane inside the container. Centring an odd span
+  // rounds it up by one, so the planned distance remains the upper bound.
+  const y = readFiniteNumber(runnerResult.y);
+  const y2 = readFiniteNumber(runnerResult.y2);
+  const pixels =
+    options?.containerRect &&
+    (direction === 'up' || direction === 'down') &&
+    y !== undefined &&
+    y2 !== undefined
+      ? Math.min(plan.pixels, Math.round(Math.abs(y2 - y)))
+      : plan.pixels;
   return normalizeAppleScrollResult(runnerResult, {
     amount: options?.amount,
-    pixels: plan.pixels,
+    pixels,
     durationMs: config?.includeDuration ? options?.durationMs : undefined,
     preferProvidedPixels: true,
   });

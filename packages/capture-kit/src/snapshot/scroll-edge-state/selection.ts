@@ -1,3 +1,5 @@
+import type { ScrollContainerTarget } from '@agent-device/contracts/scroll-command';
+import { intersectRects } from '@agent-device/kernel/rect';
 import { deriveMobileSnapshotHiddenContentHints } from '../../mobile-snapshot-semantics.ts';
 import {
   createSnapshotVisibility,
@@ -46,6 +48,35 @@ export function analyzeScrollEdgeState(
     scope: buildScrollContainerScope(container, nodes),
     fingerprint: buildSurfaceFingerprint(container, nodes),
   };
+}
+
+export function analyzeScrollContainerTarget(
+  inputNodes: readonly SnapshotNode[],
+  edge: ScrollEdge,
+  avoidOverlays: boolean,
+): ScrollContainerTarget {
+  const nodes = normalizeSnapshotNodes(inputNodes);
+  const container = selectScrollContainer(
+    nodes,
+    deriveMobileSnapshotHiddenContentHints(nodes),
+    edge,
+    {},
+  );
+  const containerRect = container?.rect;
+  if (!container || !isUsableRect(containerRect)) return {};
+  if (!avoidOverlays) return { containerRect };
+
+  const byIndex = new Map(nodes.map((node) => [node.index, node]));
+  const startOccluders = [];
+  // Only later layers can intercept the start. Clip before sending geometry to the runner.
+  for (const node of nodes.slice(nodes.indexOf(container) + 1)) {
+    if (!isUsableRect(node.rect)) continue;
+    const overlap = intersectRects(containerRect, node.rect);
+    if (overlap && isOutsideContainer(node, container, containerRect, byIndex)) {
+      startOccluders.push(overlap);
+    }
+  }
+  return startOccluders.length ? { containerRect, startOccluders } : { containerRect };
 }
 
 /**

@@ -278,6 +278,8 @@ struct Command: Codable {
   let amount: Double?
   let pixels: Double?
   let scrollReleaseBehavior: ScrollReleaseBehavior?
+  let scrollContainerRect: SnapshotRect?
+  let scrollStartOccluders: [SnapshotRect]?
   let orientation: String?
   let gesturePlan: RunnerGesturePlan?
   let outPath: String?

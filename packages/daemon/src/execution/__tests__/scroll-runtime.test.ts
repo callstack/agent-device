@@ -951,6 +951,27 @@ test.each<[string, CommandFlags | undefined]>([
   assert.deepEqual(containerRect, SCREEN_CONTAINER);
 });
 
+test('iOS scroll passes only the bar above the list as a start obstacle', async () => {
+  const bar = { x: 18, y: 664, width: 366, height: 176 };
+  const screen = (offset: number) => [
+    ...automationScreen(offset),
+    { ref: 'e4', index: 4, depth: 0, type: 'Button', identifier: 'bottom-bar', rect: bar },
+  ];
+  const result = await runScroll(
+    ['down'],
+    {},
+    {
+      ...frozenCaptures([screen(-320)]),
+      scroll: async (_, options) => {
+        expect(options).toMatchObject({ containerRect: SCREEN_CONTAINER, startOccluders: [bar] });
+        return { ...OBSERVED_SWIPE };
+      },
+    },
+    { session: sessionWithStoredScreen(screen(0)) },
+  );
+  assert.equal(result.movement, 'moved');
+});
+
 test('bound scroll hands no container from a tree that predates the last mutation', async () => {
   const session = sessionWithStoredScreen(automationScreen(0));
   expireRefFrame(session);

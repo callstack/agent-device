@@ -284,13 +284,22 @@ extension RunnerTests {
           error: ErrorPayload(message: "scroll could not resolve a usable interaction frame")
         )
       }
-      let viewport = try resolvedScrollViewport(app: activeApp, context: scrollContext)
+      let container = direction.isVertical ? command.scrollContainerRect?.cgRect : nil
       let defaults = runnerDragCommandDefaults(command)
-      switch viewport.gestureDispatch(
-        direction: direction,
-        amount: defaults.scrollAmount,
-        pixels: command.pixels
-      ) {
+      let occluders = command.scrollStartOccluders?.map(\.cgRect) ?? []
+      func plan(in viewport: RunnerScrollViewport) -> ScrollGestureOutcome {
+        viewport.gestureDispatch(
+          direction: direction, amount: defaults.scrollAmount, pixels: command.pixels,
+          container: container, startOccluders: occluders
+        )
+      }
+      let viewport = try resolvedScrollViewport(app: activeApp, context: scrollContext) { frame in
+        guard container != nil,
+          case .gesture(let gesture) = plan(in: .swipe(planFrame: frame, keyboardMinY: nil))
+        else { return nil }
+        return frame.minX + gesture.plan.x1
+      }
+      switch plan(in: viewport) {
       case .occluded(let occlusionKeyboardMinY, let visibleHeight):
         return scrollKeyboardOccludedResponse(
           direction: direction.rawValue,

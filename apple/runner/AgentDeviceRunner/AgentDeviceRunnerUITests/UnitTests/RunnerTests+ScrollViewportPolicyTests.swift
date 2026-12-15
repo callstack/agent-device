@@ -38,6 +38,56 @@ private struct ScrollViewportPolicyFixture: Decodable {
 }
 
 extension RunnerTests {
+  func testScrollStartsClearOfStickyBarsAndReportsShortenedTravel() throws {
+    let frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+    let viewport = RunnerScrollViewport.swipe(planFrame: frame, keyboardMinY: nil)
+    func plan(above y: Double, endingAt end: Double = 844) -> RunnerScrollGesturePlan? {
+      let bar = CGRect(x: 0, y: y, width: 390, height: end - y)
+      guard case .gesture(let gesture) = viewport.gestureDispatch(
+        direction: .down, amount: 0.65, pixels: nil, container: frame, startOccluders: [bar]
+      ) else { return nil }
+      return gesture.plan
+    }
+    let clear = try XCTUnwrap(plan(above: 700))
+    XCTAssertEqual([clear.x1, clear.y1, clear.x2, clear.y2], [195, 675, 195, 125])
+    let shifted = try XCTUnwrap(plan(above: 664))
+    XCTAssertLessThan(shifted.y1, 664)
+    XCTAssertEqual(shifted.y1 - shifted.y2, clear.y1 - clear.y2)
+    let floating = try XCTUnwrap(plan(above: 610, endingAt: 745))
+    XCTAssertGreaterThan(floating.y1, 745)
+    XCTAssertEqual(floating.travelPixels, clear.travelPixels)
+    let short = try XCTUnwrap(plan(above: 600))
+    XCTAssertLessThan(short.y1, 600)
+    XCTAssertEqual(short.y2, 84)
+    XCTAssertEqual(short.travelPixels, short.y1 - short.y2)
+  }
+
+  func testScrollFitsAnOffsetFormInsideTheKeyboardBand() {
+    let band = CGRect(x: 100, y: 50, width: 390, height: 548)
+    let form = CGRect(x: 330, y: 50, width: 160, height: 420)
+    let frame = CGRect(x: 100, y: 50, width: 390, height: 844)
+    let keyboard = CGRect(x: 330, y: 610, width: 160, height: 284)
+    let full = RunnerScrollViewport.swipe(planFrame: frame, keyboardMinY: nil)
+    func clip(for container: CGRect) -> RunnerScrollKeyboardClip {
+      guard case .gesture(let gesture) = full.gestureDispatch(
+        direction: .down, amount: 0.65, pixels: nil, container: container, startOccluders: []
+      ) else { XCTFail("No swipe"); return .unobstructed }
+      return ScrollViewportPolicy.clip(
+        viewport: frame, keyboard: keyboard, swipeX: frame.minX + gesture.plan.x1
+      )
+    }
+    XCTAssertEqual(clip(for: frame), .unobstructed)
+    let clip = clip(for: form)
+    let viewport = ScrollViewportPolicy.frames(referenceFrame: frame, clip: clip)
+    guard case .gesture(let gesture) = viewport.gestureDispatch(
+      direction: .down, amount: 0.65, pixels: nil, container: form, startOccluders: []
+    ) else { return XCTFail("Expected a swipe inside the form") }
+    XCTAssertEqual(gesture.plan.y1, 411)
+    XCTAssertEqual(gesture.plan.y2, 55)
+    XCTAssertEqual(gesture.plan.x1, gesture.plan.x2)
+    XCTAssertTrue(form.contains(CGPoint(x: band.minX + gesture.plan.x1, y: band.minY + gesture.plan.y1)))
+  }
+
   /// Golden parity table (#2500): every case in contracts/fixtures/scroll-keyboard-policy.json must
   /// agree with the vitest twin. Add cases there, never fork the rule.
   func testScrollViewportKeyboardClipMatchesGoldenParityTable() throws {

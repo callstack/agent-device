@@ -479,6 +479,25 @@ test('performGestureApple composes tvOS one-contact plans with remote direction'
   });
 });
 
+test('iOS forwards scroll geometry and reports the shorter drag inside the form', async () => {
+  const containerRect = { x: 0, y: 0, width: 390, height: 420 };
+  const startOccluders = [{ x: 0, y: 390, width: 390, height: 30 }];
+  mockRunAppleRunnerCommand.mockResolvedValueOnce({
+    x: 195,
+    y: 385,
+    x2: 195,
+    y2: 55,
+    referenceWidth: 390,
+    referenceHeight: 548,
+  });
+  const { overrides } = iosRunnerOverrides(IOS_TEST_SIMULATOR, {}, process.env);
+  const result = await overrides.scroll('down', { containerRect, startOccluders });
+  const command = mockRunAppleRunnerCommand.mock.calls[0]?.[1];
+  assert.deepEqual(command?.scrollContainerRect, containerRect);
+  assert.deepEqual(command?.scrollStartOccluders, startOccluders);
+  assert.equal(result?.pixels, 330);
+});
+
 test('iosRunnerOverrides maps iOS scroll to a single fused scroll command', async () => {
   // The fused scroll resolves the frame and performs the duration-aware drag in one runner
   // lifecycle command; no separate interactionFrame request is needed.

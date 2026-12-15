@@ -1,5 +1,8 @@
 import { AppError } from '@agent-device/kernel/errors';
-import type { ScrollMovementObservation } from '@agent-device/contracts/scroll-command';
+import type {
+  ScrollContainerTarget,
+  ScrollMovementObservation,
+} from '@agent-device/contracts/scroll-command';
 import { SCROLL_REASONS } from '@agent-device/contracts/scroll-reasons';
 import type { ScrollDirection } from '@agent-device/contracts/scroll-gesture';
 import type { Point, RawSnapshotNode, Rect, SnapshotNode } from '@agent-device/kernel/snapshot';
@@ -105,6 +108,16 @@ export async function readScrollEdgeState(
 ): Promise<ScrollEdgeState> {
   const { analyzeScrollEdgeState } = await import('./scroll-edge-state/selection.ts');
   return analyzeScrollEdgeState(nodes, edge, target);
+}
+
+/** Resolve the swipe geometry without computing a movement fingerprint or taking another capture. */
+export async function readScrollContainerTarget(
+  nodes: readonly SnapshotNode[],
+  edge: ScrollEdge,
+  avoidOverlays: boolean,
+): Promise<ScrollContainerTarget> {
+  const { analyzeScrollContainerTarget } = await import('./scroll-edge-state/selection.ts');
+  return analyzeScrollContainerTarget(nodes, edge, avoidOverlays);
 }
 
 /**
@@ -316,13 +329,18 @@ export function formatScrollEdgeMessage(params: {
   if (movement === 'unchanged') {
     return `Scrolled ${direction} and the visible content did not change`;
   }
-  if (pixels !== undefined) return `Scrolled ${direction} by ${honoredPixels ?? pixels}px`;
-  if (amount !== undefined) {
-    return honoredPixels === undefined
-      ? `Scrolled ${direction} by ${amount}`
-      : `Scrolled ${direction} by ${amount} of the viewport (${honoredPixels}px)`;
-  }
-  return `Scrolled ${direction}`;
+  const gesture = direction + scrollDistanceSuffix(amount, pixels, honoredPixels);
+  return movement === undefined || movement === 'unobserved'
+    ? `Sent a scroll ${gesture}. Movement was not verified.`
+    : `Scrolled ${gesture}`;
+}
+
+function scrollDistanceSuffix(amount?: number, pixels?: number, honoredPixels?: number): string {
+  if (pixels !== undefined) return ` by ${honoredPixels ?? pixels}px`;
+  if (amount === undefined) return '';
+  return honoredPixels === undefined
+    ? ` by ${amount}`
+    : ` by ${amount} of the viewport (${honoredPixels}px)`;
 }
 
 /**

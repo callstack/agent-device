@@ -490,6 +490,8 @@ async function runAppleScroll(
         command: 'scroll',
         direction,
         ...scrollRunnerFields(iosOptions),
+        ...(iosOptions.containerRect && { scrollContainerRect: iosOptions.containerRect }),
+        ...(iosOptions.startOccluders && { scrollStartOccluders: iosOptions.startOccluders }),
         appBundleId: ctx.appBundleId,
       },
       runnerOpts,

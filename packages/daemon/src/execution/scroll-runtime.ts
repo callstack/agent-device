@@ -163,20 +163,18 @@ export async function resolveBoundScrollRuntime(
         flags: params.flags,
         session: params.session,
       });
-      const containerRect = await readScrollTargetContainer(
+      const container = await readScrollTargetContainer(
         params.device,
         params.session,
         target.direction,
       );
-      const directionOptions =
-        containerRect === undefined ? options : { ...options, containerRect };
       return await resolveBoundGenericRuntime(
         { ...admission, use: plan.use },
         async (runtime, dispatchContext) =>
           await executeDirectionScroll(
             runtime,
             target,
-            directionOptions,
+            { ...options, ...container },
             dispatchContext,
             movementPlan,
           ),
