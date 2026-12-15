@@ -215,7 +215,7 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--provider-os-version', '--os-version'],
     type: 'string',
     usageLabel: '--provider-os-version <version>',
-    usageDescription: 'OS version for a direct provider connection. For connect cloud, use --os',
+    usageDescription: 'Provider OS version. Use --os to select a DeviceRouter offering',
     projectConfig: false,
     recorded: false,
   },

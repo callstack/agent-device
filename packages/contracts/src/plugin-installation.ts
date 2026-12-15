@@ -187,7 +187,8 @@ export function deviceRouterVendorVersions(
   return Object.fromEntries(
     DEVICE_ROUTER_VENDOR_PROVIDERS.map((provider) => {
       const declaration = getProviderPluginDeclaration(provider)!;
-      return [declaration.package, declaration.release ?? routerVersion] as const;
+      const pin = declaration.routerPins?.get(routerVersion) ?? declaration.release;
+      return [declaration.package, pin ?? routerVersion] as const;
     }).sort(([left], [right]) => (left < right ? -1 : 1)),
   );
 }

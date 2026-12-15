@@ -2897,7 +2897,7 @@ agent-device connect [cloud] list [--platform ios|android] [--form <form>] [--de
 | `--lease-id <id>` | Lease identifier bound to tenant/run admission scope |
 | `--lease-backend ios-simulator\|ios-instance\|android-instance\|harmonyos-instance\|macos-app` | Lease backend for remote tenant connection admission |
 | `--provider-app <ref-or-path>` | Cloud provider app reference or local app path used when creating hosted WebDriver sessions |
-| `--provider-os-version <version>` | OS version for a direct provider connection. For connect cloud, use --os |
+| `--provider-os-version <version>` | Provider OS version. Use --os to select a DeviceRouter offering |
 | `--provider-device-type real\|virtual` | TestMu AI device pool: real devices or virtual devices (emulators and simulators). Defaults to virtual |
 | `--provider-project <name>` | Hosted cloud provider project label |
 | `--provider-build <name>` | Hosted cloud provider build label |

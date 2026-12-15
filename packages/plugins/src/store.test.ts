@@ -194,10 +194,38 @@ test('adding the router selects the missing vendors and keeps a pinned one as it
       { name: '@agent-device/adc', version: '0.22.1' },
       { name: '@agent-device/limrun', version: '0.22.0' },
       { name: '@agent-device/revyl', version: '0.22.1' },
-      { name: '@run-cloud/agent-device', version: '0.2.0-next.5' },
+      { name: '@run-cloud/agent-device', version: '0.2.0-next.4' },
     ],
   );
 });
+
+test.each([
+  ['0.22.4', '0.2.0-next.4', '0.2.0-next.5'],
+  ['0.22.5-nightly.20261213.449', '0.2.0-next.4', '0.2.0-next.5'],
+  ['0.22.5', '0.2.0-next.5', '0.2.0-next.4'],
+])(
+  'router %s installs missing vendors only with its exact run.cloud pin',
+  async (version, pin, wrong) => {
+    const { env } = pluginHome();
+    const dependencies = {
+      '@agent-device/adc': version,
+      '@agent-device/limrun': version,
+      '@agent-device/revyl': version,
+      '@run-cloud/agent-device': pin,
+    };
+    const install = () => changePlugin('add', `@agent-device/router@${version}`, env, '0.22.5');
+    installRouterFixture(version, {
+      dependencies: { ...dependencies, '@run-cloud/agent-device': wrong },
+    });
+    await assert.rejects(install(), {
+      details: { reason: 'invalid_plugin', package: '@agent-device/router' },
+    });
+    installRouterFixture(version, { dependencies });
+    await install();
+    const installed = await listPlugins(env, []);
+    assert.equal(installed.find(({ name }) => name === '@run-cloud/agent-device')?.version, pin);
+  },
+);
 
 test('adding the router keeps a vendor installed from a local archive', async () => {
   const { home, env } = pluginHome();
