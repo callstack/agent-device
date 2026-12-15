@@ -26,11 +26,27 @@ export function createDoctorDeadline(requestId: string | undefined): DoctorDeadl
   const request = getRequestSignal(requestId);
   const stop = new AbortController();
   const signal = request ? AbortSignal.any([request, stop.signal]) : stop.signal;
-  const run = async <T>(work: (signal: AbortSignal) => Promise<T>) => {
-    if (atMs === undefined) return { kind: 'settled', value: await work(signal) } as const;
-    const outcome = await settleWithin(async () => await work(signal), atMs - Date.now());
-    if (outcome.kind === 'deadline') stop.abort();
-    return outcome;
+  const expire = () => {
+    stop.abort();
+    return { kind: 'deadline' } as const;
+  };
+  const pastCutoff = () => atMs !== undefined && Date.now() >= atMs;
+  // settleWithin still starts work after a spent budget, and a settlement can land after the cutoff
+  // but before its timer runs. The cutoff is read before the work starts and before its settlement
+  // is accepted.
+  const run = async <T>(
+    work: (signal: AbortSignal) => Promise<T>,
+  ): Promise<SettleWithinOutcome<T>> => {
+    if (atMs === undefined) return { kind: 'settled', value: await work(signal) };
+    if (pastCutoff()) return expire();
+    let outcome: SettleWithinOutcome<T>;
+    try {
+      outcome = await settleWithin(async () => await work(signal), atMs - Date.now());
+    } catch (error) {
+      if (pastCutoff()) return expire();
+      throw error;
+    }
+    return outcome.kind === 'deadline' || pastCutoff() ? expire() : outcome;
   };
   return Object.freeze({
     atMs,
@@ -42,8 +58,8 @@ export function createDoctorDeadline(requestId: string | undefined): DoctorDeadl
           reject(request.reason);
           return;
         }
-        if (stop.signal.aborted) {
-          resolve({ kind: 'deadline' });
+        if (stop.signal.aborted || pastCutoff()) {
+          resolve(expire());
           return;
         }
         const onCancel = () => reject(request?.reason);

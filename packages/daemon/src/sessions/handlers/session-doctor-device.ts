@@ -1,5 +1,8 @@
 import { buildDeviceInventoryRequestFromFlags } from '@agent-device/device-selection/dispatch-resolve';
-import { readDeviceInventory } from '@agent-device/device-selection/device-inventory-context';
+import {
+  listLocalDeviceInventory,
+  readDeviceInventory,
+} from '@agent-device/device-selection/device-inventory-context';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import {
   countDeviceInventoryByGroup,
@@ -191,7 +194,7 @@ async function readDoctorDeviceInventory(
     const platform = platforms[index]!;
     if (result.status === 'fulfilled') {
       discoveries.push(result.value);
-    } else if (isDeadlineError(result.reason)) {
+    } else if (isDoctorInventoryDeadlineError(result.reason)) {
       failures.push(inventoryFailure(platform, result.reason));
     } else if (selector.platform) {
       throw result.reason;
@@ -241,7 +244,7 @@ function inventoryDeadlineError(deadlineMs: number | undefined): AppError {
   );
 }
 
-function isDeadlineError(error: unknown): boolean {
+export function isDoctorInventoryDeadlineError(error: unknown): boolean {
   return (
     error instanceof AppError &&
     error.details?.reason === DOCTOR_INVENTORY_REASONS.deadlineExceeded.reason
@@ -250,6 +253,46 @@ function isDeadlineError(error: unknown): boolean {
 
 function isDeadlineFailure(failure: DoctorInventoryFailure): boolean {
   return failure.reason === DOCTOR_INVENTORY_REASONS.deadlineExceeded.reason;
+}
+
+/**
+ * The local inventory a host diagnostic reads during doctor, such as the Vega toolchain check. Each
+ * read runs under the doctor deadline. A read still running when doctor answers gets the same
+ * per-platform warning as the device sweep.
+ */
+export function createDoctorLocalInventory(deadline: DoctorDeadline) {
+  const reading = new Set<Readonly<{ platform: PlatformSelector }>>();
+  return Object.freeze({
+    list: async (
+      query: Readonly<{ platform: PlatformSelector; target?: DeviceTarget }>,
+    ): Promise<readonly DeviceInfo[]> => {
+      const read = { platform: query.platform };
+      reading.add(read);
+      try {
+        const outcome = await deadline.within(
+          async (signal) => await listLocalDeviceInventory({ ...query }, signal),
+        );
+        if (outcome.kind === 'settled') {
+          reading.delete(read);
+          return outcome.value;
+        }
+      } catch (error) {
+        if (!deadline.spent()) reading.delete(read);
+        throw error;
+      }
+      throw inventoryDeadlineError(deadline.atMs);
+    },
+    appendLateWarnings: (checks: DoctorCheck[]): void => {
+      if (!deadline.spent()) return;
+      for (const platform of new Set([...reading].map((read) => read.platform))) {
+        if (checks.some((check) => check.id === `device-${platform}`)) continue;
+        appendDoctorCheck(
+          checks,
+          inventoryFailureCheck(inventoryFailure(platform, inventoryDeadlineError(deadline.atMs))),
+        );
+      }
+    },
+  });
 }
 
 function combineDiscoveries(discoveries: readonly DeviceInventoryDiscovery[]): {
@@ -297,7 +340,9 @@ function inventoryFailure(platform: PlatformSelector, error: unknown): DoctorInv
     hint: normalized.hint,
     code: normalized.code,
     // Only the deadline adds a reason; every other failure keeps its earlier shape.
-    ...(isDeadlineError(error) ? { reason: DOCTOR_INVENTORY_REASONS.deadlineExceeded.reason } : {}),
+    ...(isDoctorInventoryDeadlineError(error)
+      ? { reason: DOCTOR_INVENTORY_REASONS.deadlineExceeded.reason }
+      : {}),
   };
 }
 

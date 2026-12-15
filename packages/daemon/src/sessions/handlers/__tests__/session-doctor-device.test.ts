@@ -8,7 +8,11 @@ import { AppError, createRequestCanceledError } from '@agent-device/kernel/error
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { attachAdbFailureHint } from '@agent-device/platform-android/mechanics';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
-import { appendDeviceInventoryCheck } from '../session-doctor-device.ts';
+import {
+  appendDeviceInventoryCheck,
+  createDoctorLocalInventory,
+  isDoctorInventoryDeadlineError,
+} from '../session-doctor-device.ts';
 import { appendDoctorCheck } from '../session-doctor-output.ts';
 import { createDoctorDeadline } from '../session-doctor-deadline.ts';
 import {
@@ -331,6 +335,42 @@ for (const platform of [undefined, 'ios'] as const) {
     );
   });
 }
+
+test('a host diagnostic local read still running at the deadline gets the platform warning', async () => {
+  const requestId = 'doctor-local-inventory-deadline';
+  const registration = registerRequestAbort(requestId, undefined, {
+    resultDeadlineMs: Date.now() + 50,
+  });
+  const deadline = createDoctorDeadline(requestId);
+  const localInventory = createDoctorLocalInventory(deadline);
+  let vegaRead: AbortSignal | undefined;
+  const checks: DoctorCheck[] = [];
+  try {
+    await withTestDeviceInventory(
+      {
+        // A Vega toolchain check's second device list that has not answered.
+        local: async (request, signal) => {
+          if (request.platform !== 'vega') return [];
+          vegaRead = signal;
+          return await readUntilStopped(signal);
+        },
+      },
+      async () => {
+        await assert.rejects(localInventory.list({ platform: 'vega', target: 'tv' }), (error) =>
+          isDoctorInventoryDeadlineError(error),
+        );
+      },
+    );
+    localInventory.appendLateWarnings(checks);
+  } finally {
+    clearRequestAbortRegistration(registration);
+  }
+
+  assert.equal(vegaRead?.aborted, true, 'the Vega read must be stopped, not left running');
+  const vega = checks.find((check) => check.id === 'device-vega');
+  assert.equal(vega?.status, 'warn');
+  assert.equal(vega?.evidence?.reason, DEADLINE_REASON);
+});
 
 test('an inventory failure before the deadline keeps its earlier evidence shape', async () => {
   const checks: DoctorCheck[] = [];

@@ -7,10 +7,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { emitRequestProgress } from '@agent-device/host-kit/request';
 import { isActiveProviderDevice } from '../../core/provider-device-admission.ts';
 import { RUNTIME_GATEWAY_REASONS } from '../../core/runtime-admission.ts';
-import {
-  listLocalDeviceInventory,
-  shouldPropagateDeviceInventoryProbeError,
-} from '@agent-device/device-selection/device-inventory-context';
+import { shouldPropagateDeviceInventoryProbeError } from '@agent-device/device-selection/device-inventory-context';
 import { readVersion } from '@agent-device/host-kit/version';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import type { SessionState } from '../../core/session-state.ts';
@@ -18,6 +15,8 @@ import type { AuthorizedSession, SessionStore } from '../../core/session-store.t
 import { appendAppChecks, type DoctorAppInventory } from './session-doctor-app.ts';
 import {
   appendDeviceInventoryCheck,
+  createDoctorLocalInventory,
+  isDoctorInventoryDeadlineError,
   type DoctorDeviceInventory,
   resolveDoctorDeviceForAppCheck,
 } from './session-doctor-device.ts';
@@ -37,6 +36,7 @@ import {
 } from './session-doctor-output.ts';
 import type { DoctorOptions } from './session-doctor-types.ts';
 import { createDoctorDeadline } from './session-doctor-deadline.ts';
+import { createPlatformRequestScope } from '../../core/platform-request-scope.ts';
 import type { DoctorCheck, DoctorCommandResult } from '@agent-device/contracts/observability';
 import type {
   HostDiagnostics,
@@ -86,8 +86,9 @@ export async function handleDoctorCommand(params: {
     return doctorResponse(checks, options);
   }
 
-  const context = hostDiagnosticsContext(options, stateDir, androidAdbExecutor);
   const deadline = createDoctorDeadline(req.meta?.requestId);
+  const localInventory = createDoctorLocalInventory(deadline);
+  const context = hostDiagnosticsContext(options, stateDir, androidAdbExecutor, localInventory);
   const inventory = await appendDeviceInventoryCheck(
     checks,
     req,
@@ -98,8 +99,14 @@ export async function handleDoctorCommand(params: {
   let appCheckDevice = session?.device;
   // doctorResponse copies `checks`, so a step still running after the deadline cannot change the
   // answer. Each step below starts only while the deadline has time left.
-  const answer = () =>
-    doctorResponse(checks, options, { device: appCheckDevice, includeMetro: true, inventory });
+  const answer = () => {
+    localInventory.appendLateWarnings(checks);
+    return doctorResponse(checks, options, {
+      device: appCheckDevice,
+      includeMetro: true,
+      inventory,
+    });
+  };
   const toolchain = await deadline.within(
     async () =>
       await hostDiagnostics.toolchainCheck(
@@ -111,8 +118,9 @@ export async function handleDoctorCommand(params: {
   if (toolchain.value) appendDoctorCheck(checks, toolchain.value);
   appCheckDevice ??= resolveDoctorDeviceForAppCheck(checks, inventory, options.targetApp);
   const local = await deadline.within(
-    async () =>
+    async (signal) =>
       await appendLocalDoctorChecks({
+        signal,
         checks,
         context,
         hostDiagnostics,
@@ -149,6 +157,7 @@ function hostDiagnosticsContext(
   options: DoctorOptions,
   stateDir: string,
   androidAdbExecutor: unknown,
+  localInventory: ReturnType<typeof createDoctorLocalInventory>,
 ): HostDiagnosticsContext {
   return Object.freeze({
     stateDir,
@@ -157,9 +166,9 @@ function hostDiagnosticsContext(
     isProviderDevice: (device: DeviceInfo) => isActiveProviderDevice(device),
     emitProgress: (message: string) =>
       emitRequestProgress({ type: 'command', status: 'progress', message }),
-    listLocalDeviceInventory: async (query: Parameters<typeof listLocalDeviceInventory>[0]) =>
-      await listLocalDeviceInventory(query),
-    shouldPropagateInventoryProbeError: shouldPropagateDeviceInventoryProbeError,
+    listLocalDeviceInventory: localInventory.list,
+    shouldPropagateInventoryProbeError: (error: unknown) =>
+      isDoctorInventoryDeadlineError(error) || shouldPropagateDeviceInventoryProbeError(error),
     transportOverrides: Object.freeze({ androidAdb: androidAdbExecutor }),
   });
 }
@@ -190,6 +199,8 @@ function resolveDoctorStateDir(sessionStore: SessionStore, sessionName: string):
 }
 
 async function appendLocalDoctorChecks(params: {
+  /** Stops this phase at the doctor deadline; each step checks it before it starts. */
+  signal: AbortSignal;
   checks: DoctorCheck[];
   context: HostDiagnosticsContext;
   hostDiagnostics: HostDiagnostics;
@@ -202,6 +213,7 @@ async function appendLocalDoctorChecks(params: {
   env: HostEnvironment['env'];
 }): Promise<void> {
   const {
+    signal,
     checks,
     context,
     hostDiagnostics,
@@ -215,6 +227,7 @@ async function appendLocalDoctorChecks(params: {
   } = params;
   if (device) {
     await appendDeviceScopedDoctorChecks(checks, {
+      signal,
       context,
       hostDiagnostics,
       device,
@@ -227,14 +240,17 @@ async function appendLocalDoctorChecks(params: {
     });
   }
   if (options.shouldProbeMetro) {
+    signal.throwIfAborted();
     appendDoctorCheck(checks, await probeMetro(options.metroHost, options.metroPort, options.kind));
   }
+  signal.throwIfAborted();
   appendDoctorChecks(checks, ...(await hostDiagnostics.ambientChecks(context)));
 }
 
 async function appendDeviceScopedDoctorChecks(
   checks: DoctorCheck[],
   params: {
+    signal: AbortSignal;
     context: HostDiagnosticsContext;
     hostDiagnostics: HostDiagnostics;
     device: DeviceInfo;
@@ -246,11 +262,22 @@ async function appendDeviceScopedDoctorChecks(
     env: HostEnvironment['env'];
   },
 ): Promise<void> {
-  const { context, hostDiagnostics, device, options, session, inspectFacts, bindDevice, req, env } =
-    params;
+  const {
+    signal,
+    context,
+    hostDiagnostics,
+    device,
+    options,
+    session,
+    inspectFacts,
+    bindDevice,
+    req,
+    env,
+  } = params;
   let listInstalledApps: DoctorAppInventory | undefined;
   try {
     listInstalledApps = await resolveDoctorAppInventoryForDoctor({
+      signal,
       device,
       req,
       targetApp: options.targetApp,
@@ -271,6 +298,7 @@ async function appendDeviceScopedDoctorChecks(
     targetApp: options.targetApp,
     listInstalledApps,
   });
+  signal.throwIfAborted();
   appendDoctorChecks(checks, ...(await hostDiagnostics.deviceChecks(device, context)));
 }
 
@@ -284,6 +312,8 @@ async function resolveDoctorAppInventoryForDoctor(
 }
 
 async function resolveDoctorAppInventory(params: {
+  /** The doctor phase signal: binding, readiness, and the app list all stop with it. */
+  signal: AbortSignal;
   device: DeviceInfo;
   req: DaemonRequest;
   targetApp?: string;
@@ -293,7 +323,7 @@ async function resolveDoctorAppInventory(params: {
 }): Promise<
   ((filter: 'all' | 'user-installed') => Promise<readonly InstalledAppInfo[]>) | undefined
 > {
-  const { device, req, targetApp, inspectFacts, bindDevice, env } = params;
+  const { signal, device, req, targetApp, inspectFacts, bindDevice, env } = params;
   if (!targetApp || !inspectFacts || !bindDevice) {
     return undefined;
   }
@@ -304,6 +334,8 @@ async function resolveDoctorAppInventory(params: {
   const runtime: BoundDeviceRuntime<typeof appsRuntimeUse> = await bindDevice(
     device,
     appsRuntimeUse,
+    undefined,
+    { ...createPlatformRequestScope(req), signal },
   );
   const readyDevice = await ensureAppsRuntimeReady(
     runtime,

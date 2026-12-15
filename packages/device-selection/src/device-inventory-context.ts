@@ -58,10 +58,10 @@ export async function readDeviceInventory(
 ): Promise<DeviceInventoryDiscovery> {
   const context = requiredContext();
   context.admitSerial?.(request.serial);
-  const scope = signal
-    ? { ...context.requestScope, signal: AbortSignal.any([context.requestScope.signal, signal]) }
-    : context.requestScope;
-  const result = await context.providerFirst.discoverWithSource(request, scope);
+  const result = await context.providerFirst.discoverWithSource(
+    request,
+    narrowedScope(context, signal),
+  );
   return {
     devices: result.devices
       .filter((device) => context.visible?.(device) ?? true)
@@ -70,22 +70,36 @@ export async function readDeviceInventory(
   };
 }
 
+/** Lists local devices under the request scope; `signal` works as in {@link readDeviceInventory}. */
 export async function listLocalDeviceInventory(
   request: DeviceInventoryRequest,
+  signal?: AbortSignal,
 ): Promise<DeviceInfo[]> {
-  return await discoverFrom('localOnly', request);
+  return await discoverFrom('localOnly', request, signal);
 }
 
 async function discoverFrom(
   gateway: 'providerFirst' | 'localOnly',
   request: DeviceInventoryRequest,
+  signal?: AbortSignal,
 ): Promise<DeviceInfo[]> {
   const context = requiredContext();
   context.admitSerial?.(request.serial);
-  const devices = await context[gateway].discover(request, context.requestScope);
+  const devices = await context[gateway].discover(request, narrowedScope(context, signal));
   return devices
     .filter((device) => context.visible?.(device) ?? true)
     .map((device) => ({ ...device }));
+}
+
+function narrowedScope(
+  context: DeviceInventoryContext,
+  signal: AbortSignal | undefined,
+): PlatformRequestScope {
+  if (!signal) return context.requestScope;
+  return {
+    ...context.requestScope,
+    signal: AbortSignal.any([context.requestScope.signal, signal]),
+  };
 }
 
 function requiredContext(): DeviceInventoryContext {

@@ -51,6 +51,39 @@ test('the deadline aborts the signal it gave the work and stays spent', async ()
   assert.equal(started, false, 'a step after the deadline must not start');
 });
 
+test('work does not start once the cutoff has passed', async () => {
+  registerWithDeadline('doctor-deadline-past', -1);
+  const deadline = createDoctorDeadline('doctor-deadline-past');
+  let started = false;
+
+  const outcome = await deadline.within(async () => {
+    started = true;
+    return 'late';
+  });
+
+  assert.deepEqual(outcome, { kind: 'deadline' });
+  assert.equal(started, false);
+  assert.equal(deadline.spent(), true);
+});
+
+test('a settlement that lands after the cutoff counts as the deadline', async () => {
+  registerWithDeadline('doctor-deadline-late-settle', 10);
+  const deadline = createDoctorDeadline('doctor-deadline-late-settle');
+  let given: AbortSignal | undefined;
+
+  // The work holds the thread past the cutoff, so it settles before the deadline timer can run.
+  const outcome = await deadline.within(async (signal) => {
+    given = signal;
+    const until = Date.now() + 30;
+    while (Date.now() < until);
+    return 'late';
+  });
+
+  assert.deepEqual(outcome, { kind: 'deadline' });
+  assert.equal(given?.aborted, true);
+  assert.equal(deadline.spent(), true);
+});
+
 test('a canceled request rejects the wait at once with its reason, before the deadline timer', async () => {
   const registration = registerWithDeadline('doctor-deadline-cancel', 60_000);
   const deadline = createDoctorDeadline('doctor-deadline-cancel');
@@ -81,7 +114,8 @@ test('doctor answers at its deadline without waiting for a toolchain check that 
     },
     async () =>
       await handleDoctorCommand({
-        host: createTestHostEnvironment(),
+        // No PATH, so the agent-device PATH probe spends none of the 50 ms budget.
+        host: createTestHostEnvironment({ env: {} }),
         req: {
           token: 't',
           session: 'default',
