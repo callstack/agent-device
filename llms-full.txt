@@ -326,7 +326,7 @@ The `agent-device/ai-sdk` entry point was removed in 0.22. Use the [Node.js API]
 
 > Drive AWS Device Farm remote-access sessions with agent-device.
 
-Use AWS Device Farm to run agent-device on hosted Android and iOS devices through remote-access WebDriver sessions. You need an AWS account with a Device Farm project and the AWS CLI installed. AWS Device Farm does not cover Vega OS: agent-device rejects a Vega Fire TV ARN. For Vega, use a local Vega Virtual Device (VVD).
+Use AWS Device Farm to run agent-device on hosted Android and iOS devices through remote-access WebDriver sessions. You need an AWS account with a Device Farm project and the AWS CLI installed. AWS Device Farm does not cover Vega OS: agent-device rejects a Vega Fire TV ARN. For Vega, use a local Vega Virtual Device (VVD) or Vega OS TV hardware in developer mode.
 
 ## Install the plugin
 
@@ -854,17 +854,19 @@ A provider column answers for that provider in its default configuration. Provid
 | ------------------------------------------------------------------------ | ------------- | ----------------------- | ---------------- | -------------- | ------------------ | ---------------- |
 | [Accessibility snapshot, snapshot diff, and audit](/docs/snapshots)      | Yes           | Yes                     | Yes              | Yes            | Yes                | Yes              |
 | [Refs, selectors, element lookup, and attribute reads](/docs/selectors)  | Yes           | Yes                     | Yes              | Yes            | Yes                | Yes              |
+| [Focus an element](/docs/selectors)                                      | Yes           | Yes                     | Yes              | Yes            | Yes                | Yes              |
 | [Screenshots](/docs/commands#media-and-logs)                             | Yes           | Yes                     | Yes              | Yes            | Yes                | Yes              |
 | [Wait for text, selectors, and timeouts](/docs/commands#wait-and-alerts) | Yes           | Yes                     | Yes              | Yes            | Yes                | Yes              |
 
 ### Inspect and verify the UI: TV targets
 
-| Capability and reference                                                 | Android TV emulator | Android TV / Fire OS device | tvOS Simulator | tvOS device | Vega OS (VVD) |
-| ------------------------------------------------------------------------ | ------------------- | --------------------------- | -------------- | ----------- | ------------- |
-| [Accessibility snapshot, snapshot diff, and audit](/docs/snapshots)      | Yes                 | Yes                         | Yes            | Yes         | No            |
-| [Refs, selectors, element lookup, and attribute reads](/docs/selectors)  | Yes                 | Yes                         | Yes            | Yes         | No            |
-| [Screenshots](/docs/commands#media-and-logs)                             | Yes                 | Yes                         | Yes            | Yes         | No            |
-| [Wait for text, selectors, and timeouts](/docs/commands#wait-and-alerts) | Yes                 | Yes                         | Yes            | Yes         | No            |
+| Capability and reference                                                 | Android TV emulator | Android TV / Fire OS device | tvOS Simulator | tvOS device | Vega OS (VVD) / Vega OS device      |
+| ------------------------------------------------------------------------ | ------------------- | --------------------------- | -------------- | ----------- | ----------------------------------- |
+| [Accessibility snapshot, snapshot diff, and audit](/docs/snapshots)      | Yes                 | Yes                         | Yes            | Yes         | Snapshot and diff; audit is refused |
+| [Refs, selectors, element lookup, and attribute reads](/docs/selectors)  | Yes                 | Yes                         | Yes            | Yes         | Yes                                 |
+| [Focus an element](/docs/selectors)                                      | Yes                 | Yes                         | Yes            | Yes         | No                                  |
+| [Screenshots](/docs/commands#media-and-logs)                             | Yes                 | Yes                         | Yes            | Yes         | No                                  |
+| [Wait for text, selectors, and timeouts](/docs/commands#wait-and-alerts) | Yes                 | Yes                         | Yes            | Yes         | Yes                                 |
 
 ### Inspect and verify the UI: desktop and web targets
 
@@ -872,6 +874,7 @@ A provider column answers for that provider in its default configuration. Provid
 | ------------------------------------------------------------------------ | ------------- | --------- | ------------- | ----------- |
 | [Accessibility snapshot, snapshot diff, and audit](/docs/snapshots)      | Yes           | Yes       | Yes           | Yes         |
 | [Refs, selectors, element lookup, and attribute reads](/docs/selectors)  | Yes           | Yes       | Yes           | Yes         |
+| [Focus an element](/docs/selectors)                                      | Yes           | Yes       | Yes           | Yes         |
 | [Screenshots](/docs/commands#media-and-logs)                             | Yes           | Yes       | Yes           | Yes         |
 | [Wait for text, selectors, and timeouts](/docs/commands#wait-and-alerts) | Yes           | Yes       | Yes           | Yes         |
 
@@ -881,6 +884,7 @@ A provider column answers for that provider in its default configuration. Provid
 | ------------------------------------------------------------------------ | ---------------------------------------- | -------------------------------- | ----------------------- | ------------------- | ---------- | -------------- | --------- | ------------- | ------------------------------------- | ------------------------------------- | ------------------------------------- | ------------------------------------- |
 | [Accessibility snapshot, snapshot diff, and audit](/docs/snapshots)      | Yes                                      | Yes                              | Yes                     | Yes                 | Yes        | Yes            | Yes       | Yes           | `snapshot -i` works (per plugin docs) | `snapshot -i` works (per plugin docs) | `snapshot -i` works (per plugin docs) | `snapshot -i` works (per plugin docs) |
 | [Refs, selectors, element lookup, and attribute reads](/docs/selectors)  | Yes                                      | Yes                              | Yes                     | Yes                 | Yes        | Yes            | Yes       | Yes           | unverified                            | unverified                            | unverified                            | unverified                            |
+| [Focus an element](/docs/selectors)                                      | Yes                                      | Yes                              | Yes                     | Yes                 | Yes        | Yes            | Yes       | Yes           | unverified                            | unverified                            | unverified                            | unverified                            |
 | [Screenshots](/docs/commands#media-and-logs)                             | Yes                                      | Yes                              | Yes                     | Yes                 | Yes        | Yes            | Yes       | Yes           | unverified                            | unverified                            | unverified                            | unverified                            |
 | [Wait for text, selectors, and timeouts](/docs/commands#wait-and-alerts) | Yes                                      | Yes                              | Yes                     | Yes                 | Yes        | Yes            | Yes       | Yes           | unverified                            | unverified                            | unverified                            | unverified                            |
 
@@ -906,17 +910,17 @@ What a **Yes** does not claim:
 
 ### Interact with the app: TV targets
 
-| Capability and reference                                                  | Android TV emulator             | Android TV / Fire OS device     | tvOS Simulator | tvOS device | Vega OS (VVD) |
-| ------------------------------------------------------------------------- | ------------------------------- | ------------------------------- | -------------- | ----------- | ------------- |
-| [Tap, press, and fill](/docs/commands#interactions)                       | Yes                             | Yes                             | Yes            | Yes         | No            |
-| [Type into the focused field](/docs/commands#interactions)                | Yes                             | Yes                             | Yes            | Yes         | No            |
-| [Long press](/docs/commands#interactions)                                 | Yes                             | Yes                             | Yes            | Yes         | No            |
-| [Scroll](/docs/commands#scroll)                                           | Yes                             | Yes                             | Yes            | Yes         | No            |
-| [Gesture plans and swipes](/docs/commands#pointer-and-gestures)           | Yes                             | Yes                             | Yes            | Yes         | No            |
-| [Hover and viewport size](/docs/commands#web-automation)                  | No                              | No                              | No             | No          | No            |
-| [Read, accept, and dismiss system alerts](/docs/commands#wait-and-alerts) | Yes                             | Yes                             | Yes            | No          | No            |
-| [Keyboard dismiss, enter, status, and shortcuts](/docs/commands#keyboard) | Dismiss, enter, and status only | Dismiss, enter, and status only | No             | No          | No            |
-| [React Native overlay dismissal](/docs/commands#react-native-overlays)    | Yes                             | Yes                             | Yes            | Yes         | No            |
+| Capability and reference                                                  | Android TV emulator             | Android TV / Fire OS device     | tvOS Simulator | tvOS device | Vega OS (VVD) / Vega OS device                         |
+| ------------------------------------------------------------------------- | ------------------------------- | ------------------------------- | -------------- | ----------- | ------------------------------------------------------ |
+| [Tap, press, and fill](/docs/commands#interactions)                       | Yes                             | Yes                             | Yes            | Yes         | Yes                                                    |
+| [Type into the focused field](/docs/commands#interactions)                | Yes                             | Yes                             | Yes            | Yes         | Yes                                                    |
+| [Long press](/docs/commands#interactions)                                 | Yes                             | Yes                             | Yes            | Yes         | No                                                     |
+| [Scroll](/docs/commands#scroll)                                           | Yes                             | Yes                             | Yes            | Yes         | No                                                     |
+| [Gesture plans and swipes](/docs/commands#pointer-and-gestures)           | Yes                             | Yes                             | Yes            | Yes         | No                                                     |
+| [Hover and viewport size](/docs/commands#web-automation)                  | No                              | No                              | No             | No          | No                                                     |
+| [Read, accept, and dismiss system alerts](/docs/commands#wait-and-alerts) | Yes                             | Yes                             | Yes            | No          | No                                                     |
+| [Keyboard dismiss, enter, status, and shortcuts](/docs/commands#keyboard) | Dismiss, enter, and status only | Dismiss, enter, and status only | No             | No          | Dismiss only; status, enter, and shortcuts unsupported |
+| [React Native overlay dismissal](/docs/commands#react-native-overlays)    | Yes                             | Yes                             | Yes            | Yes         | Yes                                                    |
 
 ### Interact with the app: desktop and web targets
 
@@ -973,7 +977,7 @@ What a **Yes** does not claim:
 
 ### Apps and devices: TV targets
 
-| Capability and reference                                                            | Android TV emulator | Android TV / Fire OS device | tvOS Simulator | tvOS device | Vega OS (VVD)                                     |
+| Capability and reference                                                            | Android TV emulator | Android TV / Fire OS device | tvOS Simulator | tvOS device | Vega OS (VVD) / Vega OS device                    |
 | ----------------------------------------------------------------------------------- | ------------------- | --------------------------- | -------------- | ----------- | ------------------------------------------------- |
 | [Open and close apps, URLs, and deep links](/docs/commands#navigation)              | Yes                 | Yes                         | Yes            | Yes         | App open/close only; URLs and deep links rejected |
 | [Install and reinstall an app](/docs/commands#app-install-in-place)                 | Yes                 | Yes                         | Yes            | Yes         | No                                                |
@@ -1035,13 +1039,13 @@ What a **Yes** does not claim:
 
 ### Evidence and diagnostics: TV targets
 
-| Capability and reference                                                                              | Android TV emulator | Android TV / Fire OS device | tvOS Simulator | tvOS device | Vega OS (VVD) |
-| ----------------------------------------------------------------------------------------------------- | ------------------- | --------------------------- | -------------- | ----------- | ------------- |
-| [Screen recording](/docs/commands#media-and-logs)                                                     | Yes                 | Yes                         | Yes            | Yes         | No            |
-| [App logs](/docs/debugging-profiling#logs)                                                            | Yes                 | Yes                         | Yes            | Yes         | No            |
-| [HTTP(S) request inspection](/docs/debugging-profiling#network-inspection)                            | Yes                 | Yes                         | Yes            | Yes         | No            |
-| [Performance samples (frames, memory, CPU profiles)](/docs/debugging-profiling#performance-snapshots) | Yes                 | Yes                         | Yes            | Yes         | No            |
-| [Audio probe](/docs/debugging-profiling#audio-probes)                                                 | Yes                 | No                          | Yes            | No          | No            |
+| Capability and reference                                                                              | Android TV emulator | Android TV / Fire OS device | tvOS Simulator | tvOS device | Vega OS (VVD) / Vega OS device |
+| ----------------------------------------------------------------------------------------------------- | ------------------- | --------------------------- | -------------- | ----------- | ------------------------------ |
+| [Screen recording](/docs/commands#media-and-logs)                                                     | Yes                 | Yes                         | Yes            | Yes         | No                             |
+| [App logs](/docs/debugging-profiling#logs)                                                            | Yes                 | Yes                         | Yes            | Yes         | No                             |
+| [HTTP(S) request inspection](/docs/debugging-profiling#network-inspection)                            | Yes                 | Yes                         | Yes            | Yes         | No                             |
+| [Performance samples (frames, memory, CPU profiles)](/docs/debugging-profiling#performance-snapshots) | Yes                 | Yes                         | Yes            | Yes         | No                             |
+| [Audio probe](/docs/debugging-profiling#audio-probes)                                                 | Yes                 | No                          | Yes            | No          | No                             |
 
 ### Evidence and diagnostics: desktop and web targets
 
@@ -1092,22 +1096,22 @@ What a **Yes** does not claim:
 
 ### System and hardware: TV targets
 
-| Capability and reference                                                              | Android TV emulator                                                 | Android TV / Fire OS device                                         | tvOS Simulator     | tvOS device | Vega OS (VVD) |
-| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------ | ----------- | ------------- |
-| [Back](/docs/commands#navigation)                                                     | Yes                                                                 | Yes                                                                 | Yes                | Yes         | Yes           |
-| [Home](/docs/commands#navigation)                                                     | Yes                                                                 | Yes                                                                 | Yes                | Yes         | Yes           |
-| [Set screen orientation](/docs/commands#navigation)                                   | Yes                                                                 | Yes                                                                 | No                 | No          | No            |
-| [Phone hardware buttons](/docs/commands#navigation)                                   | No                                                                  | No                                                                  | No                 | No          | No            |
-| [iPhone Action Button](/docs/commands#navigation)                                     | No                                                                  | No                                                                  | No                 | No          | No            |
-| [Shake](/docs/commands#navigation)                                                    | No                                                                  | No                                                                  | No                 | No          | No            |
-| [Lock screen](/docs/commands#navigation)                                              | No                                                                  | No                                                                  | No                 | No          | No            |
-| [Foldable pose](/docs/commands#navigation)                                            | Foldable models only                                                | No                                                                  | No                 | No          | No            |
-| [TV remote keys](/docs/commands#tv-targets)                                           | Yes                                                                 | Yes                                                                 | Yes                | Yes         | Yes           |
-| [System and app settings helpers](/docs/commands#settings-helpers)                    | Yes                                                                 | Yes                                                                 | Set only; no reads | No          | No            |
-| [Clipboard read and write](/docs/commands#clipboard)                                  | Build-dependent; unavailable on AOSP builds without `cmd clipboard` | Build-dependent; unavailable on AOSP builds without `cmd clipboard` | Yes                | No          | No            |
-| [Push notification simulation](/docs/commands#push-notification-simulation)           | Yes                                                                 | Yes                                                                 | Yes                | No          | No            |
-| [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes                                                                 | Yes                                                                 | Yes                | Yes         | No            |
-| [Call and SMS simulation](/docs/commands#navigation)                                  | Yes                                                                 | No                                                                  | No                 | No          | No            |
+| Capability and reference                                                              | Android TV emulator                                                 | Android TV / Fire OS device                                         | tvOS Simulator     | tvOS device | Vega OS (VVD) / Vega OS device |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------ | ----------- | ------------------------------ |
+| [Back](/docs/commands#navigation)                                                     | Yes                                                                 | Yes                                                                 | Yes                | Yes         | Yes                            |
+| [Home](/docs/commands#navigation)                                                     | Yes                                                                 | Yes                                                                 | Yes                | Yes         | Yes                            |
+| [Set screen orientation](/docs/commands#navigation)                                   | Yes                                                                 | Yes                                                                 | No                 | No          | No                             |
+| [Phone hardware buttons](/docs/commands#navigation)                                   | No                                                                  | No                                                                  | No                 | No          | No                             |
+| [iPhone Action Button](/docs/commands#navigation)                                     | No                                                                  | No                                                                  | No                 | No          | No                             |
+| [Shake](/docs/commands#navigation)                                                    | No                                                                  | No                                                                  | No                 | No          | No                             |
+| [Lock screen](/docs/commands#navigation)                                              | No                                                                  | No                                                                  | No                 | No          | No                             |
+| [Foldable pose](/docs/commands#navigation)                                            | Foldable models only                                                | No                                                                  | No                 | No          | No                             |
+| [TV remote keys](/docs/commands#tv-targets)                                           | Yes                                                                 | Yes                                                                 | Yes                | Yes         | Yes                            |
+| [System and app settings helpers](/docs/commands#settings-helpers)                    | Yes                                                                 | Yes                                                                 | Set only; no reads | No          | No                             |
+| [Clipboard read and write](/docs/commands#clipboard)                                  | Build-dependent; unavailable on AOSP builds without `cmd clipboard` | Build-dependent; unavailable on AOSP builds without `cmd clipboard` | Yes                | No          | No                             |
+| [Push notification simulation](/docs/commands#push-notification-simulation)           | Yes                                                                 | Yes                                                                 | Yes                | No          | No                             |
+| [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes                                                                 | Yes                                                                 | Yes                | Yes         | No                             |
+| [Call and SMS simulation](/docs/commands#navigation)                                  | Yes                                                                 | No                                                                  | No                 | No          | No                             |
 
 ### System and hardware: desktop and web targets
 
@@ -1525,7 +1529,7 @@ await client.command.wait({ text: 'Order total', timeoutMs: 5_000 });
 
 `tvRemote` is TV-only. Android TV accepts the navigation buttons, named volume, power, media, channel, and color keys, and `android-keycode:N`. tvOS and Vega OS accept only `up`, `down`, `left`, `right`, `select`, `menu`, `home`, and `back`; other buttons fail with `UNSUPPORTED_OPERATION`. Phones and WebDriver sessions are unsupported. See [TV targets](/docs/commands#tv-targets) for the full button list and hold behavior.
 
-Vega OS client support is VVD-only and covers device discovery, app open/close, `back`, `home`, and `tvRemote`. Run `agent-device plugins add @agent-device/vega` in the same state directory the client uses. Physical Vega OS devices, capture, selector, install, logging, and performance methods report unsupported for Vega targets. Fire TV devices that run Fire OS use the Android client methods as Android TV devices.
+Vega OS client support covers the VVD and Vega OS TV hardware in developer mode: device discovery, app open/close, `back`, `home`, `tvRemote`, `snapshot`, `tap`, `fill`, `type`, and keyboard dismissal. Selector-based interactions work, because `find`, `get`, `is`, and `wait` resolve against the same `snapshot` tree. `snapshot`, `tap`, `fill`, `type`, and keyboard dismissal need `vda` from the Vega SDK to reach the device. Without it they refuse with a typed `vega-vda-*` reason, while app open/close, `back`, `home`, and `tvRemote` fall back to the Vega CLI. Run `agent-device plugins add @agent-device/vega` in the same state directory the client uses. Screenshot, scroll and gestures, long press, focus-by-point, other capture, install, logging, and performance methods report unsupported for Vega targets. Fire TV devices that run Fire OS use the Android client methods as Android TV devices.
 
 Supported command methods:
 
@@ -2368,16 +2372,32 @@ agent-device close com.example.app.main --session vega-tv
 vega virtual-device stop
 ```
 
-* TV targets include Apple TV and Android TV simulators, emulators, and devices, plus Fire TV devices running Fire OS. Vega OS support is limited to the Vega Virtual Device (VVD).
+* TV targets include Apple TV and Android TV simulators, emulators, and devices, plus Fire TV devices running Fire OS. Vega OS support covers the Vega Virtual Device (VVD) and Vega OS TV hardware in developer mode.
+
 * TV targets are focus-first: move focus with `tv-remote` before you select a control. Do not use raw `adb shell input keyevent` in command plans.
+
 * `tv-remote` is TV-only. Phones, tablets, and WebDriver (Appium) sessions refuse it.
+
 * All TV backends support `up`, `down`, `left`, `right`, `select`, `menu`, `home`, and `back`. The other named buttons are Android TV only. For an Android TV button without a name, use `android-keycode:<n>`.
+
 * A response confirms that the button was sent. It does not verify playback, volume, or display state, and `power` and `sleep` can turn the screen off.
+
 * On Android TV, `longpress` has no exact hold time. On tvOS and Vega, `--duration-ms` is an exact hold.
+
 * Fire TV with Fire OS connects as an Android TV device over ADB: enable ADB debugging in Settings > My Fire TV > Developer options, run `adb connect <device-ip>:5555`, and use `--platform android --target tv`. Android TV snapshots need Android 6.0 or newer.
+
 * tvOS supports the same runner commands as iOS. `back` is the Menu button and `home` is Home. Simulator-only helpers such as `settings` and `push` stay simulator-only, and multi-touch gestures are refused.
-* Vega OS: install the optional `@agent-device/vega` plugin first. use `--platform vega --target tv` with component IDs such as `com.example.app.main`. The VVD supports open, close, `back`, `home`, and the eight navigation buttons. It has no snapshot, screenshot, or selectors, so use the VVD display as visual truth. Physical Vega OS devices, including some Fire TV models, are not supported.
+
+* Vega OS: install the optional `@agent-device/vega` plugin first. Use `--platform vega --target tv` with component IDs such as `com.example.app.main`. Both the VVD and Vega OS TV hardware in developer mode are supported, for example a Fire TV running Vega OS connected with `vda connect 192.168.0.10:5555`.
+
+  * Supported: open, close, `back`, `home`, the eight navigation buttons, `snapshot`, `tap`, `fill`, `type`, and `keyboard dismiss`. Screenshot, swipe/scroll, long press, and focus-by-point are unsupported.
+  * `snapshot` reads the UI tree from the on-device Vega Automation Toolkit, and `tap` and `fill` act on the element at the point through the toolkit because TV hardware has no touch screen; where no actionable element covers the point, `tap` sends `inputd-cli touch` instead. `keyboard dismiss` presses Back only while the system keyboard dialog is open.
+  * On hardware, the Automation Toolkit service starts only after `/tmp/automation-toolkit.enable` exists on the device: run `vda -s 192.168.0.10:5555 shell touch /tmp/automation-toolkit.enable`, and run it again after a reboot.
+  * Device commands are written to one persistent `vda shell` session per device, and Automation Toolkit calls go to a port that `vda forward` maps to the device, so `vda` from the Vega SDK is required. When `vega which vda` finds no `vda`, or `vda devices` does not list the device, `open`, `close`, `tv-remote`, `back` and `home` run through the Vega CLI (`launch-app`, `terminate-app`, `run-cmd`) instead, and every other device command is refused before anything is sent, with `dispatched: "no"` and a typed reason: `vega-vda-not-found`, `vega-vda-device-not-listed`, `vega-vda-no-matching-hostname`, or `vega-vda-hostname-unreadable`.
+  * On Vega OS 2.0, including the VVD, no keyboard dialog opens: `fill` clears the focused field with `KEY_DELETE` presses and types into it directly. Those deletes do not fire the app’s `onChangeText`. A fill with text ends consistent, because the typed text fires it, but after `fill ""` a controlled field keeps the old value in app state and can show it again on the next render.
+
 * LG webOS and Samsung Tizen TVs run through optional plugins. See [LG webOS](/docs/webos) and [Samsung Tizen](/docs/tizen).
+
 * On Android TV and tvOS, use `screenshot --overlay-refs` to see which control has focus when focus metadata is missing.
 
 ## watchOS simulators
@@ -2665,7 +2685,7 @@ Focus input at screen coordinates.
 agent-device focus <x> <y>
 ```
 
-Supported targets: [Refs, selectors, element lookup, and attribute reads](/docs/capabilities#inspect-and-verify-the-ui).
+Supported targets: [Focus an element](/docs/capabilities#inspect-and-verify-the-ui).
 
 Exact behavior: `agent-device help focus`.
 
@@ -5262,6 +5282,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `fill_text_stdin_unparameterized_recording` | `fill --text-stdin` needs `--record-as` or `--no-record` while a recording is armed, so the stdin text stays out of the script. |
 | `android_test_ime_rebind_unconfirmed`       | The test IME rebind could not be confirmed, so the focused field may have no input session.                                     |
 | `android_fill_target_moved`                 | No visible node with the resolved identity covers the fill point.                                                               |
+| `vega_fill_target_moved`                    | The field at the fill point is not the one the selector resolved.                                                               |
 | `fill_target_missing`                       | Only the text arrived: one value that is no target, or a blank target before the text.                                          |
 | `fill_text_stdin_tty`                       | stdin is a terminal, so the command would wait for input no one is piping.                                                      |
 | `fill_text_stdin_too_large`                 | The piped input passed the byte limit of 64 KiB.                                                                                |
@@ -5664,6 +5685,27 @@ These reasons can come from more than one command.
 | Reason                      | Meaning                                                                  |
 | --------------------------- | ------------------------------------------------------------------------ |
 | `vega-adapter-host-unbound` | A Vega CLI call reached the scope default without a host-bound provider. |
+
+### Vega snapshot
+
+| Reason                    | Meaning                                                                                |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| `vega-app-without-window` | The app stayed an entry with no window, so the capture would show its screen as empty. |
+
+### Vega text entry
+
+| Reason                   | Meaning                                                                                            |
+| ------------------------ | -------------------------------------------------------------------------------------------------- |
+| `vega-text-entry-failed` | The text-entry command exited nonzero. Its own output is not reported: it can name the typed text. |
+
+### Vega vda route
+
+| Reason                          | Meaning                                                                                  |
+| ------------------------------- | ---------------------------------------------------------------------------------------- |
+| `vega-vda-not-found`            | The host has no `vda` on the Vega CLI’s path.                                            |
+| `vega-vda-device-not-listed`    | `vda devices` listed no device.                                                          |
+| `vega-vda-no-matching-hostname` | No single listed `vda` device reports the hostname the Vega CLI reports for this device. |
+| `vega-vda-hostname-unreadable`  | The Vega CLI reported no hostname for the device, so nothing could be matched to it.     |
 
 ### Android adb port reverse
 
@@ -6558,7 +6600,7 @@ Install `agent-device` on the machine where your coding agent runs terminal comm
 * Xcode for iOS simulator and device automation (`simctl` and `devicectl`). `agent-device` uses the Xcode in `DEVELOPER_DIR`, otherwise the one from `xcode-select -p`. A `DEVELOPER_DIR` exported in the shell where you run `agent-device` applies to that command, even when a local daemon is already running; without it, the daemon uses the environment it started in. Set `DEVELOPER_DIR=""` to use the daemon host’s `xcode-select` selection instead.
 * Android SDK and ADB for Android, Android TV, and Fire TV devices running Fire OS
 * HarmonyOS Command Line Tools for HarmonyOS (`hdc` available through `HDC_SDK_PATH`, `DEVECO_SDK_HOME`, or `HARMONYOS_COMMAND_LINE_TOOLS`), plus the HarmonyOS platform plugin (see [HarmonyOS prerequisites](#harmonyos-prerequisites))
-* Amazon Vega Developer Tools and an SDK-matched Vega Virtual Device for Vega OS TV
+* Amazon Vega Developer Tools, and an SDK-matched Vega Virtual Device or Vega OS TV hardware in developer mode, for Vega OS TV
 * Linux desktop tools (`xdotool` or `ydotool`, a clipboard tool, a screenshot tool, and `python3` with `python3-gi`) plus the Linux platform plugin for Linux desktop targets (see [Linux prerequisites](#linux-prerequisites))
 * Swift 5.9 or newer (Xcode command-line tools) plus the macOS platform plugin for macOS desktop targets (see [macOS desktop notes](#macos-desktop-notes)). The plugin builds its local macOS helper on first use
 
@@ -6634,6 +6676,7 @@ agent-device plugins add @agent-device/vega
 ```
 
 * Start and stop the local emulator with `vega virtual-device start` and `vega virtual-device stop`; `agent-device` does not boot it implicitly.
+* For Vega OS TV hardware in developer mode, connect it with `vda connect <ip>:5555`. The Automation Toolkit service, which `snapshot`, `tap`, `fill`, `type`, and `keyboard dismiss` use, starts only after `/tmp/automation-toolkit.enable` exists on the device: run `vda -s <ip>:5555 shell touch /tmp/automation-toolkit.enable`, and run it again after a reboot.
 * Appium is optional. You don’t need it for device discovery, app lifecycle, or remote-button control.
 * For selecting the VVD and what Vega OS supports, see [TV targets](/docs/commands#tv-targets).
 
@@ -6647,7 +6690,7 @@ agent-device devices --platform android
 agent-device open <package> --platform android --target tv
 ```
 
-Some Fire TV devices ship with Vega OS instead of Fire OS. Vega OS is a different OS and is supported only in the Vega Virtual Device; see [Vega OS TV prerequisites](#vega-os-tv-prerequisites). For what a Fire TV gets on the Android TV backend, see [TV targets](/docs/commands#tv-targets).
+Some Fire TV devices ship with Vega OS instead of Fire OS. Vega OS is a different OS and is supported in the Vega Virtual Device and on hardware in developer mode; see [Vega OS TV prerequisites](#vega-os-tv-prerequisites). For what a Fire TV gets on the Android TV backend, see [TV targets](/docs/commands#tv-targets).
 
 ## Linux prerequisites
 
@@ -9018,7 +9061,7 @@ Some targets require local permissions or developer setup:
 
 * iOS, tvOS, and macOS automation uses Xcode tooling; physical devices may require signing or Developer Mode.
 * Android automation uses ADB and requires a trusted emulator or device connection.
-* Vega OS automation uses Vega CLI/VDA with the local Vega Virtual Device only; `agent-device` does not control physical devices that run Vega OS. Fire TV devices that run Fire OS are Android-based and automate over ADB as Android TV devices.
+* Vega OS automation controls only Vega devices you have put in developer mode and connected to the local Vega CLI and `vda`, including the Vega Virtual Device. `agent-device` reaches the device through the Vega CLI, `vda`, and the on-device Automation Toolkit. Without a `vda` that reaches the device, app open/close, remote keys, `back`, and `home` run through the Vega CLI alone, and the UI commands that need `vda` refuse. Fire TV devices that run Fire OS are Android-based and automate over ADB as Android TV devices.
 * macOS desktop automation requires Accessibility permission, and screen capture workflows may require Screen Recording permission.
 
 ## Network and updates
