@@ -500,3 +500,42 @@ test('unique container scope is retained across edge pass captures', async () =>
   assert.equal(result.passes, 1);
   assert.deepEqual(scopes, [undefined, 'Messages', 'Messages']);
 });
+
+test('discovery refreshes the whole target only when a pending swipe sees changed bounds', async () => {
+  const full = { x: 0, y: 0, width: 440, height: 641 };
+  const form = { ...full, height: 420 };
+  const bar = { x: 0, y: 380, width: 440, height: 40 };
+  for (const [bounds, canScroll, refresh] of [
+    [form, true, true],
+    [full, true, false],
+    [form, false, false],
+  ] as const) {
+    const reads: Array<[string | undefined, string | undefined]> = [];
+    let sent = false;
+    await runScrollEdgePasses({
+      edge: 'bottom',
+      avoidOverlays: true,
+      captureState: async (scope, preferred) => {
+        reads.push([scope, preferred]);
+        const state = { scope: 'Messages', emptySnapshot: false };
+        if (scope) return { ...state, canScroll: canScroll && !sent, containerRect: bounds };
+        return preferred
+          ? { ...state, canScroll: false, containerRect: form, startOccluders: [bar] }
+          : { ...state, canScroll: true, containerRect: full };
+      },
+      scroll: async (target) => {
+        assert.equal(sent, false);
+        assert.deepEqual(target?.containerRect, bounds);
+        assert.deepEqual(target?.startOccluders, refresh ? [bar] : undefined);
+        sent = true;
+      },
+    });
+    assert.equal(sent, canScroll);
+    assert.deepEqual(reads, [
+      [undefined, undefined],
+      ['Messages', undefined],
+      ...(refresh ? [[undefined, 'Messages']] : []),
+      ...(canScroll ? [['Messages', undefined]] : []),
+    ]);
+  }
+});
