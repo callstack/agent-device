@@ -14,7 +14,7 @@ import {
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { promises as fs } from 'node:fs';
 import {
-  androidClipboardReadAvailable,
+  probeAndroidClipboardRead,
   readAndroidClipboardText,
   dismissAndroidKeyboard,
   getAndroidKeyboardState,
@@ -712,7 +712,7 @@ describe('clipboard reads through the Android test IME', () => {
   });
 
   async function expectUnavailable() {
-    assert.equal(await androidClipboardReadAvailable(DEVICE), false);
+    assert.equal(await probeAndroidClipboardRead(DEVICE), 'unsupported');
     await assertRejectsAppError(() => readAndroidClipboardText(DEVICE), unavailable);
   }
 
@@ -734,7 +734,9 @@ describe('clipboard reads through the Android test IME', () => {
         return { exitCode: 0, stdout: current, stderr: '' };
       },
       async () => {
-        assert.equal(await androidClipboardReadAvailable(DEVICE), true);
+        assert.equal(await probeAndroidClipboardRead(DEVICE), 'supported');
+        current = HELPER_PACKAGE + '/' + HELPER_PACKAGE + '.TestInputMethodService';
+        assert.equal(await probeAndroidClipboardRead(DEVICE), 'supported');
         current = 'other/.Keyboard';
         await expectUnavailable();
         current = HELPER_SERVICE;

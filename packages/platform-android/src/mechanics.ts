@@ -122,7 +122,7 @@ export {
   dismissAndroidKeyboardWithAdb,
   getAndroidKeyboardState,
   getAndroidKeyboardStatusWithAdb,
-  androidClipboardReadAvailable,
+  probeAndroidClipboardRead,
   readAndroidClipboardText,
   readAndroidClipboardWithAdb,
   writeAndroidClipboardText,

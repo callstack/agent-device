@@ -1,4 +1,3 @@
-import { AppError } from '@agent-device/kernel/errors';
 import { apksimInstance } from './apksim/control.ts';
 import { ApksimProcesses } from './apksim/lifecycle.ts';
 import { apksimFacts, bindApksim } from './apksim/runtime.ts';
@@ -316,31 +315,27 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
     check: 'live' | 'bound',
   ): Promise<RuntimeOperationFact> => {
     if (device.kind === 'simulator') return clipboardReadRouteUnavailable;
-    try {
-      const active = await host.androidTools?.probeClipboardRead?.(device, check);
-      return active ? available : clipboardReadRouteUnavailable;
-    } catch (error) {
-      if (error instanceof AppError && error.details?.reason === clipboardReadProbeFailed.reason) {
-        return clipboardReadProbeFailed;
-      }
+    const support = await host.androidTools
+      ?.probeClipboardRead?.(device, check)
+      .catch(() => 'probe-failed' as const);
+    if (support === 'supported') return available;
+    if (support === 'probe-failed') return clipboardReadProbeFailed;
+    if (support === 'setup-failed') {
       return unavailableFact(
         PLATFORM_RUNTIME_REASONS.ownerCapabilityMissing.reason,
         'Could not prepare clipboard reads. Check the Android provider configuration and the installed test IME helper artifact.',
       );
     }
+    return clipboardReadRouteUnavailable;
   };
-  const inspectFacts = async (
-    device: DeviceInfo,
-    requested?: Parameters<PlatformRuntimeOwner['inspectFacts']>[1],
-  ) => {
+  const inspectAndroidFacts = async (device: DeviceInfo, readCheck?: 'live' | 'bound') => {
     if (isAndroidAppSimulator(device)) return apksimFacts(device);
     const logs = await appLogs.inspectFacts(device);
     const deployment = androidAppDeploymentFacts(device);
     const clipboardWriteCell = await clipboardWriteFact(device);
-    const clipboardReadCell = await clipboardReadFact(
-      device,
-      !requested || requested.includes('readClipboard') ? 'live' : 'bound',
-    );
+    const clipboardReadCell = readCheck
+      ? await clipboardReadFact(device, readCheck)
+      : clipboardReadRouteUnavailable;
     return Object.freeze({
       device: logs.device,
       operations: {
@@ -494,13 +489,14 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
   return Object.freeze({
     owner,
     ownsDevice: (device) => device.platform === 'android',
-    inspectFacts,
+    inspectFacts: (device, requested) =>
+      inspectAndroidFacts(device, requested?.includes('readClipboard') ? 'live' : undefined),
     bind: async (request) => {
       const instance = isAndroidAppSimulator(request.device) && apksimInstance(request.device.id);
       if (instance) return bindApksim(request, instance, processes);
       const logs = await appLogs.bind(request);
       // Binding publishes all operations. Each clipboard read checks the live IME at dispatch.
-      const facts = await inspectFacts(request.device, []);
+      const facts = await inspectAndroidFacts(request.device, 'bound');
       const recording = await bindAndroidScreenRecordingRuntime({
         host,
         device: request.device,

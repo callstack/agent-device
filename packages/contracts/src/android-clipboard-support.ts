@@ -19,3 +19,10 @@
  * belongs to the owning family, never to shared vocabulary).
  */
 export type AndroidClipboardShellSupport = 'supported' | 'unsupported' | 'probe-failed';
+
+/** Setup failures precede the live input-method check. */
+export type AndroidClipboardReadSupport =
+  | 'supported'
+  | 'unsupported'
+  | 'probe-failed'
+  | 'setup-failed';

@@ -1,5 +1,4 @@
 import { expect, test, vi } from 'vitest';
-import { AppError } from '@agent-device/kernel/errors';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
 import {
   HARDWARE_BUTTON_NAMES,
@@ -415,7 +414,10 @@ test('admits both clipboard halves and the app switcher on every real Android ki
     const binding = await bindOrdinary(
       createAndroidPlatformRuntime({
         ...host,
-        androidTools: { ...host.androidTools!, probeClipboardRead: async () => true },
+        androidTools: {
+          ...host.androidTools!,
+          probeClipboardRead: async () => 'supported' as const,
+        },
       }),
       device,
     );
@@ -749,20 +751,30 @@ test('a host with no clipboard probe refuses rather than assuming support', asyn
 
 // #2685: the read leg's fact is the test IME's presence, checked live — never the shell probe's
 // verdict, and never cached, because a session opening or closing moves it.
+test('only explicit clipboard inspections probe the active keyboard', async () => {
+  const host = androidNavigationHost();
+  const probeClipboardRead = vi.fn(async () => 'supported' as const);
+  const runtime = createAndroidPlatformRuntime({
+    ...host,
+    androidTools: { ...host.androidTools!, probeClipboardRead },
+  });
+  await runtime.inspectFacts(ANDROID_EMULATOR);
+  await runtime.inspectFacts(ANDROID_EMULATOR, ['captureSnapshot']);
+  expect(probeClipboardRead).not.toHaveBeenCalled();
+  await runtime.inspectFacts(ANDROID_EMULATOR, ['readClipboard']);
+  expect(probeClipboardRead.mock.calls).toEqual([[ANDROID_EMULATOR, 'live']]);
+});
+
 test('a missing IME artifact leaves unrelated operations available without blaming adb', async () => {
   const host = androidNavigationHost();
   const runtime = createAndroidPlatformRuntime({
     ...host,
     androidTools: {
       ...host.androidTools!,
-      probeClipboardRead: async () => {
-        throw new AppError('UNSUPPORTED_OPERATION', 'missing artifact', {
-          manifestPath: '/private/manifest',
-        });
-      },
+      probeClipboardRead: async () => 'setup-failed' as const,
     },
   });
-  const { operations } = await runtime.inspectFacts(ANDROID_EMULATOR);
+  const { operations } = await runtime.inspectFacts(ANDROID_EMULATOR, ['readClipboard']);
   expect(operations.readClipboard).toMatchObject({
     available: false,
     reason: 'owner-capability-missing',
@@ -775,30 +787,31 @@ test('clipboard read distinguishes an unsupported kind from a failed probe and r
   const host = androidNavigationHost(async () => 'unsupported');
   const probeClipboardRead = vi
     .fn()
-    .mockRejectedValueOnce(
-      new AppError('COMMAND_FAILED', 'offline', { reason: 'android_clipboard_read_probe_failed' }),
-    )
-    .mockResolvedValueOnce(true);
+    .mockResolvedValueOnce('probe-failed')
+    .mockResolvedValueOnce('supported');
   const runtime = createAndroidPlatformRuntime({
     ...host,
     androidTools: { ...host.androidTools!, probeClipboardRead },
   });
-  const simulator = await runtime.inspectFacts({ ...ANDROID_EMULATOR, kind: 'simulator' });
+  const simulator = await runtime.inspectFacts({ ...ANDROID_EMULATOR, kind: 'simulator' }, [
+    'readClipboard',
+  ]);
   expect(simulator.operations.readClipboard).toMatchObject({
     available: false,
     reason: 'android_clipboard_read_route_unavailable',
     hint: expect.stringContaining('--test-ime'),
   });
   expect(probeClipboardRead).not.toHaveBeenCalled();
-  const failed = await runtime.inspectFacts(ANDROID_EMULATOR);
+  const failed = await runtime.inspectFacts(ANDROID_EMULATOR, ['readClipboard']);
   expect(failed.operations.readClipboard).toMatchObject({
     available: false,
     reason: 'android_clipboard_read_probe_failed',
     hint: expect.stringContaining('adb'),
   });
-  expect((await runtime.inspectFacts(ANDROID_EMULATOR)).operations.readClipboard.available).toBe(
-    true,
-  );
+  expect(
+    (await runtime.inspectFacts(ANDROID_EMULATOR, ['readClipboard'])).operations.readClipboard
+      .available,
+  ).toBe(true);
 });
 
 test('the clipboard read fact follows the live helper probe independently of shell writes', async () => {
@@ -806,16 +819,16 @@ test('the clipboard read fact follows the live helper probe independently of she
   const host = androidNavigationHost(shell);
   const probeClipboardRead = vi
     .fn()
-    .mockResolvedValueOnce(false)
-    .mockResolvedValueOnce(true)
-    .mockResolvedValueOnce(false);
+    .mockResolvedValueOnce('unsupported')
+    .mockResolvedValueOnce('supported')
+    .mockResolvedValueOnce('unsupported');
   const runtime = createAndroidPlatformRuntime({
     ...host,
     androidTools: { ...host.androidTools!, probeClipboardRead },
   });
   const target = { ...ANDROID_EMULATOR, id: 'android-read-route', kind: 'device' as const };
   for (const available of [false, true, false]) {
-    const { operations } = await runtime.inspectFacts(target);
+    const { operations } = await runtime.inspectFacts(target, ['readClipboard']);
     expect(operations.readClipboard.available).toBe(available);
     expect(operations.writeClipboard.available).toBe(false);
   }

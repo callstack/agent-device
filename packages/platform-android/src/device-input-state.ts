@@ -1,3 +1,4 @@
+import type { AndroidClipboardReadSupport } from '@agent-device/contracts/android-clipboard-support';
 import type { ShellWord } from '@agent-device/kernel/device-shell';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -371,11 +372,19 @@ function classifyAndroidKeyboardType(inputType: string): AndroidKeyboardType {
 }
 
 /** Checks the selected artifact and the live keyboard without activating the helper. */
-export async function androidClipboardReadAvailable(
+export async function probeAndroidClipboardRead(
   device: DeviceInfo,
   check: 'live' | 'bound' = 'live',
-): Promise<boolean> {
-  return Boolean(await clipboardReader(device, check));
+): Promise<AndroidClipboardReadSupport> {
+  const reader = await clipboardReader(device, check).catch(() => 'setup-failed' as const);
+  if (typeof reader === 'string') return reader;
+  return reader ? 'supported' : 'unsupported';
+}
+
+function expandedComponent(component: string): string | undefined {
+  const [pkg, name, extra] = component.split('/');
+  if (!pkg || !name || extra !== undefined) return;
+  return pkg + '/' + (name.startsWith('.') ? pkg + name : name);
 }
 
 async function clipboardReader(device: DeviceInfo, check: 'live' | 'bound') {
@@ -390,14 +399,9 @@ async function clipboardReader(device: DeviceInfo, check: 'live' | 'bound') {
   if (check === 'live') {
     const { readAndroidDefaultInputMethodSetting } = await import('./ime-settings-record.ts');
     const selected = await readAndroidDefaultInputMethodSetting(adb).catch(() => undefined);
-    if (selected === undefined) {
-      const { clipboardReadProbeFailed } = await import('./clipboard-shell-response.ts');
-      throw new AppError('COMMAND_FAILED', 'Could not verify the active Android input method.', {
-        reason: clipboardReadProbeFailed.reason,
-        hint: clipboardReadProbeFailed.hint,
-      });
-    }
-    if (selected !== manifest.serviceComponent) return;
+    if (selected === undefined) return 'probe-failed' as const;
+    const active = expandedComponent(selected);
+    if (!active || active !== expandedComponent(manifest.serviceComponent)) return;
   }
   if (owner !== getAndroidTestImeOwnership(device) || owner.rebindUnconfirmed) return;
   return { adb, packageName: manifest.packageName };
@@ -406,12 +410,19 @@ async function clipboardReader(device: DeviceInfo, check: 'live' | 'bound') {
 export async function readAndroidClipboardText(device: DeviceInfo): Promise<string> {
   const {
     ANDROID_CLIPBOARD_REASONS,
+    clipboardReadProbeFailed,
     androidClipboardReadNoConnectionError,
     androidClipboardReadRouteUnavailableError,
   } = await import('./clipboard-shell-response.ts');
   const { readAndroidImeHelperClipboard, IME_HELPER_MAX_UTF8_BYTES } =
     await import('./ime-helper.ts');
   const reader = await clipboardReader(device, 'live');
+  if (reader === 'probe-failed') {
+    throw new AppError('COMMAND_FAILED', 'Could not verify the active Android input method.', {
+      reason: clipboardReadProbeFailed.reason,
+      hint: clipboardReadProbeFailed.hint,
+    });
+  }
   if (!reader) throw androidClipboardReadRouteUnavailableError();
   const outcome = await readAndroidImeHelperClipboard(reader.adb, reader.packageName);
   if (outcome.kind === 'clipboard-read') return outcome.text;

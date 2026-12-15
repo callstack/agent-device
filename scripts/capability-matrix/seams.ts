@@ -69,7 +69,7 @@ export function createStubHost(): PlatformRuntimeHost {
   const real = {
     hostEnvironment: HOST_ENVIRONMENT,
     androidTools: {
-      probeClipboardRead: async () => true,
+      probeClipboardRead: async () => 'supported' as const,
       probeClipboardShellSupport: async () => 'supported' as const,
     },
     processTransports: { resolve: async () => localProcessTransport },
