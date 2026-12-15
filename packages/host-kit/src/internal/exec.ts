@@ -238,6 +238,8 @@ function runSpawnedCommand(
   options: ExecStreamOptions = {},
 ): Promise<ExecResult> {
   const executable = normalizeExecutableCommand(cmd);
+  if (options.signal?.aborted)
+    return Promise.reject(createRequestCanceledError({ cmd, args, executable }));
   const execTrace = createExecTraceContext(
     cmd,
     normalizeTimeoutMs(options.timeoutMs),

@@ -2,9 +2,8 @@ import { getRequestDeadlineMs, getRequestSignal } from '@agent-device/host-kit/r
 import { settleWithin, type SettleWithinOutcome } from '@agent-device/host-kit/settle-within';
 
 /**
- * The one absolute deadline for a doctor result: the request's result deadline, which the transport
- * registers as the client envelope less the result margin. Every diagnostic doctor awaits runs
- * through `within`, so a step that starts near the deadline cannot delay the answer.
+ * The one absolute deadline for a doctor result: the earlier of the request's execution and result
+ * deadlines. Check the cutoff before each diagnostic and before accepting its result.
  */
 export type DoctorDeadline = Readonly<{
   /** When the result is due, or undefined for a request with no envelope. */
@@ -30,7 +29,7 @@ export function createDoctorDeadline(requestId: string | undefined): DoctorDeadl
     stop.abort();
     return { kind: 'deadline' } as const;
   };
-  const pastCutoff = () => atMs !== undefined && Date.now() >= atMs;
+  const expired = () => stop.signal.aborted || (atMs !== undefined && Date.now() >= atMs);
   // settleWithin still starts work after a spent budget, and a settlement can land after the cutoff
   // but before its timer runs. The cutoff is read before the work starts and before its settlement
   // is accepted.
@@ -38,15 +37,18 @@ export function createDoctorDeadline(requestId: string | undefined): DoctorDeadl
     work: (signal: AbortSignal) => Promise<T>,
   ): Promise<SettleWithinOutcome<T>> => {
     if (atMs === undefined) return { kind: 'settled', value: await work(signal) };
-    if (pastCutoff()) return expire();
     let outcome: SettleWithinOutcome<T>;
     try {
-      outcome = await settleWithin(async () => await work(signal), atMs - Date.now());
+      outcome = await settleWithin(async () => {
+        if (expired()) expire();
+        signal.throwIfAborted();
+        return await work(signal);
+      }, atMs - Date.now());
     } catch (error) {
-      if (pastCutoff()) return expire();
+      if (expired()) return expire();
       throw error;
     }
-    return outcome.kind === 'deadline' || pastCutoff() ? expire() : outcome;
+    return outcome.kind === 'deadline' || expired() ? expire() : outcome;
   };
   return Object.freeze({
     atMs,
@@ -58,7 +60,7 @@ export function createDoctorDeadline(requestId: string | undefined): DoctorDeadl
           reject(request.reason);
           return;
         }
-        if (stop.signal.aborted || pastCutoff()) {
+        if (expired()) {
           resolve(expire());
           return;
         }

@@ -202,7 +202,7 @@ test('doctor preserves the legacy unsupported HarmonyOS target-app check', async
   expect(listApps).not.toHaveBeenCalled();
 });
 
-test('a doctor app check still listing apps at the deadline stops the binding it started', async () => {
+test.each(['stalled', 'late'] as const)('doctor drops a %s app check', async (mode) => {
   const simulator = {
     platform: 'apple' as const,
     appleOs: 'ios' as const,
@@ -219,15 +219,19 @@ test('a doctor app check still listing apps at the deadline stops the binding it
     providerMode: 'local',
   });
   let bindScope: PlatformRequestScope | undefined;
-  // A stalled `simctl listapps`: it answers only when the doctor phase stops it.
-  const listApps = vi.fn(
-    async () =>
-      await new Promise<never>((_, reject) => {
-        bindScope?.signal.addEventListener('abort', () => reject(bindScope?.signal.reason), {
-          once: true,
-        });
-      }),
-  );
+  const cutoff = Date.now() + (mode === 'late' ? 10000 : 100);
+  const clock = vi.spyOn(Date, 'now');
+  const listApps = vi.fn(async () => {
+    if (mode === 'late') {
+      clock.mockReturnValue(cutoff);
+      throw new Error('late inventory failure');
+    }
+    return await new Promise<never>((_, reject) => {
+      bindScope?.signal.addEventListener('abort', () => reject(bindScope?.signal.reason), {
+        once: true,
+      });
+    });
+  });
   const bindDevice: BindDeviceRuntime = async (device, use, _cache, scope) => {
     bindScope = scope;
     return narrowDeviceBinding(
@@ -251,7 +255,7 @@ test('a doctor app check still listing apps at the deadline stops the binding it
   });
   const requestId = 'doctor-app-deadline-request';
   const registration = registerRequestAbort(requestId, undefined, {
-    resultDeadlineMs: Date.now() + 50,
+    resultDeadlineMs: cutoff,
   });
   const req = {
     token: 't',
@@ -263,7 +267,7 @@ test('a doctor app check still listing apps at the deadline stops the binding it
   };
   try {
     const response = await handleDoctorCommand({
-      // No PATH, so the agent-device PATH probe spends none of the 50 ms budget.
+      // No PATH, so the agent-device PATH probe spends none of the budget.
       host: createTestHostEnvironment({ env: {} }),
       hostDiagnostics: hostDiagnosticsFixture(),
       req,
@@ -277,7 +281,13 @@ test('a doctor app check still listing apps at the deadline stops the binding it
     expect(response?.ok).toBe(true);
     expect(listApps).toHaveBeenCalledOnce();
     expect(bindScope?.signal.aborted).toBe(true);
+    if (response?.ok) {
+      expect(response.data).not.toMatchObject({
+        checks: expect.arrayContaining([expect.objectContaining({ id: 'target-app' })]),
+      });
+    }
   } finally {
+    clock.mockRestore();
     clearRequestAbortRegistration(registration);
   }
 });

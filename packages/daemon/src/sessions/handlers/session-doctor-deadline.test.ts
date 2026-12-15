@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { afterEach, test } from 'vitest';
+import { afterEach, test, vi } from 'vitest';
 import { createTestHostEnvironment } from '@agent-device/test-kit';
 import { withTestDeviceInventory } from '@agent-device/device-selection/inventory-gateways-fixtures';
 import {
@@ -137,4 +137,35 @@ test('doctor answers at its deadline without waiting for a toolchain check that 
     checks.find((check) => check.id === 'toolchain'),
     undefined,
   );
+});
+
+test('work queued before the deadline does not start at the cutoff', async () => {
+  const id = 'doctor-queued';
+  registerWithDeadline(id, 10_000);
+  const deadline = createDoctorDeadline(id);
+  const work = vi.fn(async () => 'late');
+  const waiting = deadline.within(work);
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(deadline.atMs!);
+  try {
+    assert.deepEqual(await waiting, { kind: 'deadline' });
+    assert.equal(work.mock.calls.length, 0);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test('a nested expiry stays spent when the outer read rejects after a clock rollback', async () => {
+  const id = 'doctor-nested';
+  registerWithDeadline(id, 10_000);
+  const deadline = createDoctorDeadline(id);
+  const outcome = await deadline.within(async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(deadline.atMs!);
+    try {
+      assert.deepEqual(await deadline.within(async () => 'late'), { kind: 'deadline' });
+    } finally {
+      clock.mockRestore();
+    }
+    throw new Error('nested read expired');
+  });
+  assert.deepEqual(outcome, { kind: 'deadline' });
 });

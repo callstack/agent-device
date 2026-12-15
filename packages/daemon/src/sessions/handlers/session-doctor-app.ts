@@ -1,7 +1,6 @@
 import { publicPlatformString, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import type { SessionState } from '../../core/session-state.ts';
-import { appendDoctorCheck } from './session-doctor-output.ts';
 import type { DoctorCheck } from '@agent-device/contracts/observability';
 import type { InstalledAppInfo } from '@agent-device/contracts/app-inventory-runtime';
 
@@ -28,7 +27,7 @@ export async function appendAppChecks(
       ? resolveUniqueInstalledAppMatch(targetApp, await listInstalledApps('all'))?.id
       : undefined;
     if (!resolved) {
-      appendDoctorCheck(checks, {
+      checks.push({
         id: 'target-app',
         status: 'info',
         // approach (b): emit the PUBLIC leaf platform (ios/macos), never the internal `apple`.
@@ -37,7 +36,7 @@ export async function appendAppChecks(
       });
       return;
     }
-    appendDoctorCheck(checks, {
+    checks.push({
       id: 'target-app',
       status: 'pass',
       summary: `Target app is launchable: ${resolved}`,
@@ -45,7 +44,7 @@ export async function appendAppChecks(
     });
   } catch (error) {
     const normalized = normalizeError(error);
-    appendDoctorCheck(checks, {
+    checks.push({
       id: 'target-app',
       status: 'fail',
       summary: `Target app check failed: ${normalized.message}`,

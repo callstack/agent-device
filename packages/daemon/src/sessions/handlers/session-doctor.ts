@@ -35,7 +35,7 @@ import {
   summarizeDoctorStatus,
 } from './session-doctor-output.ts';
 import type { DoctorOptions } from './session-doctor-types.ts';
-import { createDoctorDeadline } from './session-doctor-deadline.ts';
+import { createDoctorDeadline, type DoctorDeadline } from './session-doctor-deadline.ts';
 import { createPlatformRequestScope } from '../../core/platform-request-scope.ts';
 import type { DoctorCheck, DoctorCommandResult } from '@agent-device/contracts/observability';
 import type {
@@ -117,23 +117,20 @@ export async function handleDoctorCommand(params: {
   if (toolchain.kind === 'deadline') return answer();
   if (toolchain.value) appendDoctorCheck(checks, toolchain.value);
   appCheckDevice ??= resolveDoctorDeviceForAppCheck(checks, inventory, options.targetApp);
-  const local = await deadline.within(
-    async (signal) =>
-      await appendLocalDoctorChecks({
-        signal,
-        checks,
-        context,
-        hostDiagnostics,
-        device: appCheckDevice,
-        options,
-        session,
-        inspectFacts,
-        bindDevice,
-        req,
-        env: params.host.env,
-      }),
-  );
-  if (local.kind === 'deadline') return answer();
+  await appendLocalDoctorChecks({
+    deadline,
+    checks,
+    context,
+    hostDiagnostics,
+    device: appCheckDevice,
+    options,
+    session,
+    inspectFacts,
+    bindDevice,
+    req,
+    env: params.host.env,
+  });
+  if (deadline.spent()) return answer();
   const warmupDevice = session?.device ?? resolveHostWarmupDevice(inventory, appCheckDevice);
   if (warmupDevice) {
     const warmup = await deadline.within(
@@ -199,8 +196,7 @@ function resolveDoctorStateDir(sessionStore: SessionStore, sessionName: string):
 }
 
 async function appendLocalDoctorChecks(params: {
-  /** Stops this phase at the doctor deadline; each step checks it before it starts. */
-  signal: AbortSignal;
+  deadline: DoctorDeadline;
   checks: DoctorCheck[];
   context: HostDiagnosticsContext;
   hostDiagnostics: HostDiagnostics;
@@ -213,7 +209,7 @@ async function appendLocalDoctorChecks(params: {
   env: HostEnvironment['env'];
 }): Promise<void> {
   const {
-    signal,
+    deadline,
     checks,
     context,
     hostDiagnostics,
@@ -225,81 +221,46 @@ async function appendLocalDoctorChecks(params: {
     req,
     env,
   } = params;
+  const stage = async (read: (signal: AbortSignal) => Promise<readonly DoctorCheck[]>) => {
+    const result = await deadline.within(read);
+    if (result.kind === 'settled') appendDoctorChecks(checks, ...result.value);
+  };
   if (device) {
-    await appendDeviceScopedDoctorChecks(checks, {
-      signal,
-      context,
-      hostDiagnostics,
-      device,
-      options,
-      session,
-      inspectFacts,
-      bindDevice,
-      req,
-      env,
+    await stage(async (signal) => {
+      const rows: DoctorCheck[] = [];
+      let listInstalledApps: DoctorAppInventory | undefined;
+      try {
+        listInstalledApps = await resolveDoctorAppInventoryForDoctor({
+          signal,
+          device,
+          req,
+          targetApp: options.targetApp,
+          inspectFacts,
+          bindDevice,
+          env,
+        });
+      } catch (error) {
+        // Keep facts/bind/readiness failures inside appendAppChecks' accumulator path so doctor
+        // reports a failed target-app check and still runs the remaining device checks.
+        listInstalledApps = async () => {
+          throw error;
+        };
+      }
+      signal.throwIfAborted();
+      await appendAppChecks(rows, {
+        device,
+        session,
+        targetApp: options.targetApp,
+        listInstalledApps,
+      });
+      return rows;
     });
+    await stage(async () => await hostDiagnostics.deviceChecks(device, context));
   }
   if (options.shouldProbeMetro) {
-    signal.throwIfAborted();
-    appendDoctorCheck(checks, await probeMetro(options.metroHost, options.metroPort, options.kind));
+    await stage(async () => [await probeMetro(options.metroHost, options.metroPort, options.kind)]);
   }
-  signal.throwIfAborted();
-  appendDoctorChecks(checks, ...(await hostDiagnostics.ambientChecks(context)));
-}
-
-async function appendDeviceScopedDoctorChecks(
-  checks: DoctorCheck[],
-  params: {
-    signal: AbortSignal;
-    context: HostDiagnosticsContext;
-    hostDiagnostics: HostDiagnostics;
-    device: DeviceInfo;
-    options: DoctorOptions;
-    session: SessionState | undefined;
-    inspectFacts?: InspectDeviceRuntimeFacts;
-    bindDevice?: BindDeviceRuntime;
-    req: DaemonRequest;
-    env: HostEnvironment['env'];
-  },
-): Promise<void> {
-  const {
-    signal,
-    context,
-    hostDiagnostics,
-    device,
-    options,
-    session,
-    inspectFacts,
-    bindDevice,
-    req,
-    env,
-  } = params;
-  let listInstalledApps: DoctorAppInventory | undefined;
-  try {
-    listInstalledApps = await resolveDoctorAppInventoryForDoctor({
-      signal,
-      device,
-      req,
-      targetApp: options.targetApp,
-      inspectFacts,
-      bindDevice,
-      env,
-    });
-  } catch (error) {
-    // Keep facts/bind/readiness failures inside appendAppChecks' accumulator path so doctor
-    // reports a failed target-app check and still runs the remaining device checks.
-    listInstalledApps = async () => {
-      throw error;
-    };
-  }
-  await appendAppChecks(checks, {
-    device,
-    session,
-    targetApp: options.targetApp,
-    listInstalledApps,
-  });
-  signal.throwIfAborted();
-  appendDoctorChecks(checks, ...(await hostDiagnostics.deviceChecks(device, context)));
+  await stage(async () => await hostDiagnostics.ambientChecks(context));
 }
 
 async function resolveDoctorAppInventoryForDoctor(
