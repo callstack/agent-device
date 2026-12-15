@@ -7,18 +7,19 @@ import {
   registerRequestAbort,
 } from '@agent-device/host-kit/request';
 import { createRequestCanceledError } from '@agent-device/kernel/errors';
-import type { DoctorCommandResult } from '@agent-device/contracts/observability';
+import type { DoctorCheck } from '@agent-device/contracts/observability';
 import { createDoctorDeadline } from './session-doctor-deadline.ts';
 import { handleDoctorCommand } from './session-doctor.ts';
 import { hostDiagnosticsFixture } from '../../__tests__/support/host-diagnostics-fixture.ts';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
 
-const registrations: ReturnType<typeof registerRequestAbort>[] = [];
+const registrations: NonNullable<ReturnType<typeof registerRequestAbort>>[] = [];
 
 function registerWithDeadline(requestId: string, inMs: number) {
   const registration = registerRequestAbort(requestId, undefined, {
     resultDeadlineMs: Date.now() + inMs,
   });
+  assert.ok(registration, 'the request must register');
   registrations.push(registration);
   return registration;
 }
@@ -96,11 +97,11 @@ test('doctor answers at its deadline without waiting for a toolchain check that 
       }),
   );
 
-  assert.equal(response?.ok, true);
-  const data = (response as { data: DoctorCommandResult }).data;
-  assert.equal(data.checks.find((check) => check.id === 'device')?.status, 'pass');
+  assert.ok(response?.ok);
+  const checks = (response.data as { checks?: DoctorCheck[] }).checks ?? [];
+  assert.equal(checks.find((check) => check.id === 'device')?.status, 'pass');
   assert.equal(
-    data.checks.find((check) => check.id === 'toolchain'),
+    checks.find((check) => check.id === 'toolchain'),
     undefined,
   );
 });

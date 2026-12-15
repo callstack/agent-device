@@ -216,7 +216,7 @@ async function doctorInventoryWithPendingApple(
   options: Readonly<{
     platform?: 'ios';
     android?: readonly DeviceInfo[];
-    afterAppleStarts?: (registration: ReturnType<typeof registerRequestAbort>) => void;
+    afterAppleStarts?: (request: AbortController) => void;
   }>,
 ) {
   const requestId = `doctor-inventory-${options.platform ?? 'all'}-${String(options.android?.length)}-${String(Boolean(options.afterAppleStarts))}`;
@@ -239,7 +239,10 @@ async function doctorInventoryWithPendingApple(
         if (request.platform === 'apple' || request.platform === 'ios') {
           assert.ok(signal, 'doctor must hand the Apple read a signal it can stop');
           appleRead = signal;
-          options.afterAppleStarts?.(registration);
+          if (options.afterAppleStarts) {
+            assert.ok(registration, 'the request must be registered to cancel it');
+            options.afterAppleStarts(registration.controller);
+          }
           return await readUntilStopped(signal);
         }
         if (request.platform === 'android') return [...(options.android ?? [])];
@@ -322,7 +325,7 @@ for (const platform of [undefined, 'ios'] as const) {
       doctorInventoryWithPendingApple({
         platform,
         android: [ANDROID_EMULATOR],
-        afterAppleStarts: (registration) => registration.controller.abort(reason),
+        afterAppleStarts: (request) => request.abort(reason),
       }),
       (error) => error === reason,
     );
