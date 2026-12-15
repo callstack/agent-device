@@ -488,15 +488,14 @@ extension RunnerTests {
     // bursts alone.
     if existing != nil {
       var passes = 0
+      var clearStopped = false
 #if targetEnvironment(simulator)
-      var keys = ClearKeys.xCTest
-      // Set when a HID pass stops the clear: the field may still hold text, and no key repeats it.
-      var hidClearStopped = false
+      var keys = ClearKeys.xCTest(requireFocus: false)
       // The value before the latest HID Delete. The app handles a HID key press after it is
       // dispatched, so the read that follows waits for the value to move off it.
       var hidPassBaseline: TextValueRead?
 #else
-      let keys = ClearKeys.xCTest
+      let keys = ClearKeys.xCTest(requireFocus: false)
 #endif
       let outcome = try Self.clearUntilEmpty(
         clearOnce: {
@@ -509,25 +508,23 @@ extension RunnerTests {
           let focused = input.snapshot.map { snapshotHasKeyboardFocus($0) } == true
           if passes == 1, focused { keys = Self.simulatorClearKeys() }
           if case .simulatorHIDDelete = keys {
-            guard focused else {
-              NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR keys=simulator-hid-delete stopped=focus-lost passes=%d", passes)
-              hidClearStopped = true
-              return .stop
-            }
             hidPassBaseline = textValueRead(for: input.attributes, treatingPlaceholderAsEmpty: true)
           }
+#else
+          let focused = false
 #endif
           let failure = reader.dispatch {
-            input.element.typeKey("a", modifierFlags: .command)
-            return keys.delete { input.element.typeText(XCUIKeyboardKey.delete.rawValue) }
+            keys.send(
+              focused: focused,
+              selectAll: { input.element.typeKey("a", modifierFlags: .command) },
+              delete: { input.element.typeText(XCUIKeyboardKey.delete.rawValue) }
+            )
           }
-#if targetEnvironment(simulator)
           if let failure {
-            NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR keys=simulator-hid-delete stopped=%@", failure)
-            hidClearStopped = true
+            NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR keys=%@ stopped=%@", keys.name, failure)
+            clearStopped = true
             return .stop
           }
-#endif
           return .posted
         },
         read: {
@@ -544,11 +541,7 @@ extension RunnerTests {
         "AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR route=element keys=%@ passes=%d outcome=%@",
         keys.name, passes, String(describing: outcome)
       )
-#if targetEnvironment(simulator)
-      if hidClearStopped {
-        return .clearNotObserved
-      }
-#endif
+      if clearStopped { return .clearNotObserved }
       // Text left after every pass goes to the bursts; an input that no longer resolves is not typed into.
       guard outcome == .notCleared,
             let remaining = try reader.input().flatMap({ editableTextValue(for: $0.attributes, treatingPlaceholderAsEmpty: true) })
@@ -591,7 +584,7 @@ extension RunnerTests {
 
   /// How the element clear deletes the text its XCTest Command-A selected.
   enum ClearKeys {
-    case xCTest
+    case xCTest(requireFocus: Bool)
     case simulatorHIDDelete(() -> String?)
 
     var name: String {
@@ -601,12 +594,17 @@ extension RunnerTests {
       }
     }
 
-    func delete(usingXCTest send: () -> Void) -> String? {
+    func send(focused: Bool, selectAll: () -> Void, delete: () -> Void) -> String? {
       switch self {
-      case .xCTest:
-        send()
+      case .xCTest(let requireFocus):
+        guard !requireFocus || focused else { return "focus-lost" }
+        selectAll()
+        delete()
         return nil
-      case .simulatorHIDDelete(let press): return press()
+      case .simulatorHIDDelete(let press):
+        guard focused else { return "focus-lost" }
+        selectAll()
+        return press()
       }
     }
   }
@@ -618,7 +616,7 @@ extension RunnerTests {
     var failure: NSString?
     guard let keyboard = prepare(&failure) else {
       NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR keys=simulator-hid-delete outcome=unavailable fallback=xctest reason=%@", failure ?? "unknown")
-      return .xCTest
+      return .xCTest(requireFocus: true)
     }
     return .simulatorHIDDelete(keyboard.pressDelete)
   }
