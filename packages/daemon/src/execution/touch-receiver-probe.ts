@@ -1,4 +1,4 @@
-import { normalizeSnapshotText, type SnapshotNode } from '@agent-device/kernel/snapshot';
+import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import {
   areCapturedRectsAtSamePosition,
   isCapturedRectWithin,
@@ -22,11 +22,28 @@ type TargetNode = TouchReceiverTarget['node'];
 export function classifyTouchReceiverReading(
   reading: TouchReceiverReading | undefined,
   node: TargetNode,
+  parent?: TouchReceiverTarget['parent'],
 ): TouchReceiverVerdict {
   if (reading?.kind === 'windowed') return { kind: 'inapplicable' };
   const chain = reading?.kind === 'measured' ? reading.chain : [];
   const hit = chain[0];
   if (!hit) return { kind: 'unknown' };
+  // SwiftUI exposes an anonymous Button inside a Menu. Only the direct hit can
+  // prove the wrapper's identity. A matching ancestor above a cover cannot.
+  if (node.type === 'Button' && !hasName(node) && parent?.type === 'PopUpButton') {
+    const id = normalizedText(parent.identifier);
+    const label = normalizedText(parent.label);
+    if (
+      id &&
+      id === normalizedText(hit.identifier) &&
+      label &&
+      label === normalizedText(hit.label) &&
+      areCapturedRectsAtSamePosition(parent.rect, node.rect) &&
+      areCapturedRectsAtSamePosition(hit.rect, node.rect)
+    )
+      return { kind: 'target' };
+    return { kind: 'other', receiver: hit };
+  }
   const reachable = reachableElements(chain, node);
   if (reachable.some((element) => isTargetElement(element, node))) return { kind: 'target' };
   if (!hasName(node) && reachable.some((element) => !hasName(element) && nests(element, node))) {
@@ -41,9 +58,9 @@ function reachableElements(
   chain: readonly TouchReceiverElement[],
   node: TargetNode,
 ): readonly TouchReceiverElement[] {
-  const identifier = normalizeSnapshotText(node.identifier);
+  const identifier = normalizedText(node.identifier);
   const other = chain.findIndex((element) => {
-    const elementIdentifier = normalizeSnapshotText(element.identifier);
+    const elementIdentifier = normalizedText(element.identifier);
     return elementIdentifier !== '' && elementIdentifier !== identifier;
   });
   return other < 0 ? chain : chain.slice(0, other);
@@ -56,21 +73,23 @@ function isTargetElement(element: TouchReceiverElement, node: TargetNode): boole
     return !hasName(element) && areCapturedRectsAtSamePosition(element.rect, node.rect);
   }
   if (!nests(element, node)) return false;
-  if (normalizeSnapshotText(element.identifier)) return true;
-  const label = normalizeSnapshotText(node.label);
-  return label !== '' && normalizeSnapshotText(element.label) === label;
+  if (normalizedText(element.identifier)) return true;
+  const label = normalizedText(node.label);
+  return label !== '' && normalizedText(element.label) === label;
 }
 
 function hasName(element: Pick<SnapshotNode, 'identifier' | 'label'>): boolean {
-  return (
-    normalizeSnapshotText(element.identifier) !== '' || normalizeSnapshotText(element.label) !== ''
-  );
+  return normalizedText(element.identifier) !== '' || normalizedText(element.label) !== '';
 }
 
 function nests(element: TouchReceiverElement, node: TargetNode): boolean {
   return (
     isCapturedRectWithin(node.rect, element.rect) || isCapturedRectWithin(element.rect, node.rect)
   );
+}
+
+function normalizedText(text: string | undefined): string {
+  return text?.replaceAll(/\s+/g, ' ').trim() ?? '';
 }
 
 export async function probeIosTouchReceiver(params: {
@@ -92,7 +111,7 @@ export async function probeIosTouchReceiver(params: {
         : { options: { appBundleId: session.appBundleId } }),
       execution,
     });
-    return classifyTouchReceiverReading(touchReceiver, target.node);
+    return classifyTouchReceiverReading(touchReceiver, target.node, target.parent);
   } catch {
     return { kind: 'unknown' };
   }

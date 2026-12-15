@@ -44,7 +44,8 @@ export type TouchReceiverVerdict =
   | Readonly<{ kind: 'unknown' }>;
 
 export type TouchReceiverTarget = Readonly<{
-  node: Pick<SnapshotNode, 'identifier' | 'label'> & Readonly<{ rect: Rect }>;
+  node: Pick<SnapshotNode, 'type' | 'identifier' | 'label'> & Readonly<{ rect: Rect }>;
+  parent?: Pick<SnapshotNode, 'type' | 'identifier' | 'label' | 'rect'>;
   point: Point;
 }>;
 

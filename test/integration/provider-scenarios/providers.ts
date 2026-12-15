@@ -27,7 +27,10 @@ export function createAppleRunnerProviderFromTranscript(
 ): AppleRunnerProvider {
   return {
     runCommand: async (device, command) => {
-      if (command.command === 'touchReceiver')
+      if (
+        command.command === 'touchReceiver' &&
+        !transcript.remaining.some((entry) => entry.command === `${commandPrefix}.touchReceiver`)
+      )
         return touchReceiverReachesTarget(transcript, command);
       return transcript.next(`${commandPrefix}.${command.command}`, stripRunnerCommandId(command), {
         deviceId: device.id,

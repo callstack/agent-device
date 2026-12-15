@@ -23,9 +23,7 @@ import {
   findNearestScrollableAncestor,
 } from '@agent-device/contracts/snapshot';
 import { intersectRects, isPositiveFiniteRect } from '@agent-device/kernel/rect';
-import { areCapturedRectsAtSamePosition } from '@agent-device/kernel/rect-center';
 import {
-  normalizeSnapshotText,
   SNAPSHOT_COVERING_LABEL_MAX_LENGTH,
   type SnapshotCoveringNode,
 } from '@agent-device/kernel/snapshot';
@@ -256,10 +254,15 @@ async function refuseUnreachedTarget(
   const { node, point } = resolved;
   const rect = node?.rect;
   if (!node || !rect || !point) return;
+  const parent =
+    node.type === 'Button' && node.parentIndex !== undefined
+      ? resolved.preAction?.nodes.find((candidate) => candidate.index === node.parentIndex)
+      : undefined;
   const verdict = await read(
     (signal) =>
       probe.call(runtime.backend, toBackendContext(runtime, { ...options, signal }), {
         node: { ...node, rect },
+        ...(parent?.type === 'PopUpButton' ? { parent } : {}),
         point,
       }),
     'deadline',
@@ -270,7 +273,6 @@ async function refuseUnreachedTarget(
       return;
     case 'other': {
       const nodes = resolved.preAction?.nodes;
-      if (isMenuButtonReceiver(resolved, verdict.receiver)) return;
       if (!nodes || !isNestedTouchControl(nodes, node)) {
         throw coveredRefusal(resolved, node, action, verdict.receiver);
       }
@@ -320,34 +322,6 @@ function touchesScrollEdge(
     size < viewportSize &&
     (Math.round(start) === Math.round(viewportStart) ||
       Math.round(start + size) === Math.round(viewportStart + viewportSize))
-  );
-}
-
-// SwiftUI can expose a Menu as a named PopUpButton around an anonymous Button.
-// Only the live identity of that direct parent can confirm a hit on the wrapper.
-function isMenuButtonReceiver(
-  resolved: ResolvedElementTarget,
-  receiver: TouchReceiverElement,
-): boolean {
-  const { node, preAction } = resolved;
-  if (
-    node?.type !== 'Button' ||
-    node.label?.trim() ||
-    node.identifier?.trim() ||
-    node.parentIndex === undefined
-  ) {
-    return false;
-  }
-  const menu = preAction?.nodes.find((candidate) => candidate.index === node.parentIndex);
-  if (menu?.type !== 'PopUpButton') return false;
-  const label = normalizeSnapshotText(menu.label);
-  const identifier = normalizeSnapshotText(receiver.identifier);
-  return (
-    label !== '' &&
-    normalizeSnapshotText(receiver.label) === label &&
-    (!identifier || identifier === normalizeSnapshotText(menu.identifier)) &&
-    areCapturedRectsAtSamePosition(menu.rect, node.rect) &&
-    areCapturedRectsAtSamePosition(receiver.rect, node.rect)
   );
 }
 
