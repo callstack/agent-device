@@ -62,6 +62,18 @@ extension RunnerTests {
     XCTAssertEqual(short.travelPixels, short.y1 - short.y2)
   }
 
+  func testScrollUsesPaddedLaneOnlyWhenTheContainerCannotFitIt() throws {
+    let frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+    let plan = RunnerScrollGesturePlan(x1: 195, y1: 675, x2: 195, y2: 125, travelPixels: 549)
+    let header = CGRect(x: 0, y: 0, width: 390, height: 60)
+    let narrow = CGRect(x: 10, y: 100, width: 12, height: 300)
+    let fallback = try XCTUnwrap(plan.insideVerticalContainer(header, avoiding: [], in: frame))
+    XCTAssertEqual([fallback.y1, fallback.y2], [plan.y1, plan.y2])
+    let clamped = try XCTUnwrap(plan.insideVerticalContainer(narrow, avoiding: [], in: frame))
+    XCTAssertEqual([clamped.x1, clamped.y1, clamped.y2], [plan.x1, 391, 108])
+    XCTAssertNil(plan.insideVerticalContainer(frame, avoiding: [frame], in: frame))
+  }
+
   func testScrollFitsAnOffsetFormInsideTheKeyboardBand() {
     let band = CGRect(x: 100, y: 50, width: 390, height: 548)
     let form = CGRect(x: 330, y: 50, width: 160, height: 420)

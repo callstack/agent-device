@@ -104,12 +104,17 @@ extension RunnerScrollGesturePlan {
     let bottom: Double = min(frame.height - padding, floor(box.maxY) - 1 - inset)
     let left: Double = max(0, ceil(box.minX) + inset)
     let right: Double = min(frame.width - 1, floor(box.maxX) - 1 - inset)
-    guard bottom - top >= 1, right >= left else { return nil }
+    guard bottom - top >= 1 else { return self }
 
     let crossPadding = runnerScrollEdgePadding(frame.width)
     let paddedLeft = max(left, crossPadding)
     let paddedRight: Double = min(right, frame.width - crossPadding)
-    let columns = paddedLeft < paddedRight ? paddedLeft...paddedRight : left...right
+    let columns: ClosedRange<Double>
+    if paddedLeft < paddedRight {
+      columns = paddedLeft...paddedRight
+    } else {
+      columns = left < right ? left...right : x1...x1
+    }
     let x = columns.contains(x1) ? x1 : ((columns.lowerBound + columns.upperBound) / 2).rounded()
     let length = min(abs(y2 - y1), bottom - top)
     let down = y1 > y2

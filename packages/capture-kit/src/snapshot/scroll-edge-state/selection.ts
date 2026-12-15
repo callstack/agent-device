@@ -1,5 +1,5 @@
 import type { ScrollContainerTarget } from '@agent-device/contracts/scroll-command';
-import { intersectRects } from '@agent-device/kernel/rect';
+import { intersectRects, isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import { deriveMobileSnapshotHiddenContentHints } from '../../mobile-snapshot-semantics.ts';
 import {
   createSnapshotVisibility,
@@ -42,7 +42,7 @@ export function analyzeScrollEdgeState(
   return {
     canScroll,
     emptySnapshot: false,
-    // Every selection path admits only `isUsableRect` containers, so a resolved container always
+    // Every selection path admits only `isPositiveFiniteRect` containers, so a resolved container always
     // has a frame to report and its absence always means no container was resolved.
     ...(container.rect ? { containerRect: container.rect } : {}),
     scope: buildScrollContainerScope(container, nodes),
@@ -63,14 +63,14 @@ export function analyzeScrollContainerTarget(
     {},
   );
   const containerRect = container?.rect;
-  if (!container || !isUsableRect(containerRect)) return {};
+  if (!container || !isPositiveFiniteRect(containerRect)) return {};
   if (!avoidOverlays) return { containerRect };
 
   const byIndex = new Map(nodes.map((node) => [node.index, node]));
   const startOccluders = [];
   // Only later layers can intercept the start. Clip before sending geometry to the runner.
   for (const node of nodes.slice(nodes.indexOf(container) + 1)) {
-    if (!isUsableRect(node.rect)) continue;
+    if (!isPositiveFiniteRect(node.rect)) continue;
     const overlap = intersectRects(containerRect, node.rect);
     if (overlap && isOutsideContainer(node, container, containerRect, byIndex)) {
       startOccluders.push(overlap);
@@ -104,7 +104,7 @@ export function analyzeSwipeStartOccluder(
     {},
   );
   const containerRect = container?.rect;
-  if (!container || !isUsableRect(containerRect)) return undefined;
+  if (!container || !isPositiveFiniteRect(containerRect)) return undefined;
   // A start outside the list says nothing about what kept the list still.
   if (!containsPoint(containerRect, point)) return undefined;
   const byIndex = new Map<number, SnapshotNode>();
@@ -113,7 +113,7 @@ export function analyzeSwipeStartOccluder(
   return nodes
     .filter(
       (node) =>
-        isUsableRect(node.rect) &&
+        isPositiveFiniteRect(node.rect) &&
         containsPoint(node.rect, point) &&
         isOutsideContainer(node, container, containerRect, byIndex),
     )
@@ -177,7 +177,7 @@ function selectScrollContainer(
   const scrollables = [
     ...new Set(
       nodes
-        .filter((node) => isScrollableNodeLike(node) && isUsableRect(node.rect))
+        .filter((node) => isScrollableNodeLike(node) && isPositiveFiniteRect(node.rect))
         .map(edgeContainer),
     ),
   ];
@@ -238,7 +238,7 @@ function selectPointScrollContainer(
 
 function inferViewportCenter(nodes: SnapshotNode[]): Point | undefined {
   const viewport = nodes
-    .filter((node) => isViewportRootNode(node) && isUsableRect(node.rect))
+    .filter((node) => isViewportRootNode(node) && isPositiveFiniteRect(node.rect))
     .sort((a, b) => compareByArea(b, a))[0]?.rect;
   if (!viewport) return undefined;
   return {
@@ -256,7 +256,7 @@ function findNearestScrollableAncestor(
   let node = byIndex.get(nodeIndex);
   while (node && !visited.has(node.index)) {
     visited.add(node.index);
-    if (isScrollableNodeLike(node) && isUsableRect(node.rect)) {
+    if (isScrollableNodeLike(node) && isPositiveFiniteRect(node.rect)) {
       return node;
     }
     node = parentOf(node, byIndex);
@@ -300,7 +300,7 @@ function sameRectScrollableAncestor(
   let parent = parentOf(current, byIndex);
   while (parent && !visited.has(parent.index)) {
     visited.add(parent.index);
-    if (isScrollableNodeLike(parent) && isUsableRect(parent.rect)) {
+    if (isScrollableNodeLike(parent) && isPositiveFiniteRect(parent.rect)) {
       if (!sameRect(parent.rect, current.rect) || !reportsVerticalEdge(parent)) return owner;
       owner = parent;
       current = parent;
@@ -375,10 +375,6 @@ function containsPoint(rect: NonNullable<SnapshotNode['rect']>, point: Point): b
   );
 }
 
-function isUsableRect(rect: SnapshotNode['rect']): rect is NonNullable<SnapshotNode['rect']> {
-  return Boolean(rect && rect.width > 0 && rect.height > 0);
-}
-
 /**
  * A stable signature of the content the container currently shows, built from the container's own
  * descendants (via the parent chain), each keyed by its identity fields and rounded position.
@@ -396,7 +392,7 @@ function buildSurfaceFingerprint(container: SnapshotNode, nodes: SnapshotNode[])
   const descendants: string[] = [];
   for (const node of nodes) {
     const rect = node.rect;
-    if (!isUsableRect(rect)) continue;
+    if (!isPositiveFiniteRect(rect)) continue;
     if (node.index === container.index || !isDescendantOf(node, container.index, byIndex)) continue;
     descendants.push(
       `${node.type}#${surfaceIdentity(node)}@${Math.round(rect.x)},${Math.round(rect.y)}`,
@@ -410,7 +406,9 @@ function buildSurfaceFingerprint(container: SnapshotNode, nodes: SnapshotNode[])
 function buildVisibleTreeFingerprint(nodes: SnapshotNode[]): string {
   const visibility = createSnapshotVisibility(nodes);
   return nodes
-    .filter((node) => isUsableRect(node.rect) && visibility.isVisibleInEffectiveViewport(node))
+    .filter(
+      (node) => isPositiveFiniteRect(node.rect) && visibility.isVisibleInEffectiveViewport(node),
+    )
     .map(
       (node) =>
         `${node.type}#${surfaceIdentity(node)}@${Math.round(node.rect!.x)},${Math.round(node.rect!.y)}`,
