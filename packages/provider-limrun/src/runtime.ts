@@ -924,8 +924,7 @@ async function loadLimrunPlatformRuntime(
   const { createLimrunPlatformRuntimeOwner } = await import('./app-log-runtime.ts');
   const { loadProviderAndroidInteractionFacts } =
     await import('@agent-device/capture-kit/provider-interaction');
-  const { loadAndroidClipboardSupport } =
-    await import('@agent-device/platform-android/mechanics');
+  const { loadAndroidClipboardSupport } = await import('@agent-device/platform-android/mechanics');
   const [androidInteractionFacts, clipboardSupport] = await Promise.all([
     loadProviderAndroidInteractionFacts(),
     loadAndroidClipboardSupport(),

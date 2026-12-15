@@ -615,6 +615,11 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
         link: docs('commands', 'clipboard'),
         note: 'Android reads require the active agent-device test IME with clipboard support. Writes require a build that implements `cmd clipboard`.',
         cells: {
+          'limrun-android': {
+            text: 'Write only with `cmd clipboard`',
+            admits: ['writeClipboard'],
+            refuses: ['readClipboard'],
+          },
           'android-emulator': {
             text: 'Read with the test IME, write with `cmd clipboard`',
             admits: ['readClipboard', 'writeClipboard'],
