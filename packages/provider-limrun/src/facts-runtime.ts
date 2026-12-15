@@ -145,15 +145,8 @@ export function limrunAppLogFacts(
   const isAndroid = device.platform === 'android';
   const runner = options.getIosRunner(device);
   if (!isAndroid && !runner) throw invalidRuntimeContract('Limrun iOS session has no Apple runner');
-  // The clipboard legs are independent on Android (#2685): the write rides the device's
-  // `cmd clipboard` shell support, which a live lease can answer for, while the read rides the
-  // agent-device test IME — and a Limrun lease's direct open never claims it. The read is
-  // therefore refused with the typed route fact, matching what dispatch would refuse.
   const interactionFacts = isAndroid
-    ? options.androidInteractionFacts(device, {
-        read: options.androidClipboardReadRouteUnavailable(),
-        write: available,
-      })
+    ? options.androidInteractionFacts(device, available)
     : runner!.facts;
   return Object.freeze({
     device: { ...deviceShape(device), providerMode: 'provider-runtime' },

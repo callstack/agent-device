@@ -70,18 +70,12 @@ export async function createPlatformOwner(
     if (!ownsDevice(device)) return base;
     const session = sessionFor(device);
     const support = session.clipboardSupport ?? 'probe-failed';
-    // The ADC lease opens no test IME, so the read leg has no owner here: the shell verdict is
-    // the write's alone, and the read is refused on the same typed route fact the local owner
-    // publishes for a device without an active IME (#2685).
-    const clipboard = {
-      read: clipboardSupport.androidClipboardReadRouteUnavailableFact(),
-      write: clipboardSupport.androidClipboardRuntimeFact(support),
-    };
+    const clipboardWrite = clipboardSupport.androidClipboardRuntimeFact(support);
     return {
       device: base.device,
       operations: {
         ...base.operations,
-        ...providerAndroidInteractionFacts(device, clipboard),
+        ...providerAndroidInteractionFacts(device, clipboardWrite),
         ...settingsRuntimeOperationFacts({
           target: available,
           unsupported,

@@ -1,8 +1,4 @@
 import { loadProviderAndroidInteractionFacts } from '@agent-device/capture-kit/provider-interaction';
-import {
-  unavailableFact,
-  PLATFORM_RUNTIME_REASONS,
-} from '@agent-device/contracts/platform-runtime';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { testIosRunner } from './ios-runner.fixtures.ts';
 import type { PlatformRequestScope } from '@agent-device/contracts/platform-runtime-host';
@@ -37,8 +33,6 @@ export function limrunOwnerOptions(
 ): LimrunPlatformRuntimeOwnerOptions {
   return {
     androidInteractionFacts,
-    androidClipboardReadRouteUnavailable: () =>
-      unavailableFact(PLATFORM_RUNTIME_REASONS.androidClipboardReadRouteUnavailable.reason),
     bindPerformance: async () => undefined,
     host: unusedLimrunHost(),
     runtimeInstance: 'default',
