@@ -71,6 +71,12 @@ function createPluginHost(
     startBackgroundCommand: async () => {
       throw new Error('this host is not asked to keep a command running');
     },
+    requestLoopbackHttp: async () => {
+      throw new Error('no loopback request expected');
+    },
+    openInteractiveCommand: async () => {
+      throw new Error('no interactive process expected');
+    },
     launchDetached: async () => {
       throw new Error('the HarmonyOS family starts no detached process');
     },

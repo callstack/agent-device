@@ -254,7 +254,7 @@ export type KeyboardStatusResult =
 /**
  * Owner-shaped dismiss evidence, discriminated by which owner produced it: Android's IME probe
  * fields, or iOS's `mechanism` disclosure (#1598), or HarmonyOS's bare acknowledgment (its HDC
- * key press reports nothing beyond success). The daemon derives the wire `platform` label from
+ * key press reports nothing beyond success), or Vega's Back result. The daemon derives the wire `platform` label from
  * `kind` rather than re-deriving it from the device, so an owner can only ever produce its own
  * result shape — an android-probe result under an `ios` label is unrepresentable.
  */
@@ -279,7 +279,10 @@ export type KeyboardDismissResult =
       visible?: boolean;
       mechanism?: string;
     }>
-  | Readonly<{ kind: 'acknowledged' }>;
+  | Readonly<{ kind: 'acknowledged' }>
+  // Vega's Back either closes a keyboard that was open or finds none open, and a keyboard that stays
+  // open after Back throws rather than reporting a failed dismissal, so one boolean is the whole fact.
+  | Readonly<{ kind: 'vega-back'; dismissed: boolean }>;
 
 /**
  * Only the Apple runner echoes visibility around the return-key press; Android and HarmonyOS

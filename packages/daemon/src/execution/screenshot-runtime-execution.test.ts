@@ -41,7 +41,7 @@ function resolveScreenshotGenericExecution(
 const unavailableCapture = Object.freeze({
   available: false,
   reason: 'unsupported-platform-leaf' as const,
-  hint: 'screenshot is not supported on Vega OS: the Vega runtime exposes remote navigation only.',
+  hint: 'screenshot is not supported on Vega OS: it exposes an element tree, not an image.',
 });
 
 function screenshotRequest(overrides: Partial<DaemonRequest> = {}): DaemonRequest {

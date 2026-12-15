@@ -64,6 +64,12 @@ function createPluginHost(
     },
     isFileExecutable: async (candidate) =>
       tools === undefined ? false : tools.has(candidate.split('/').pop() ?? candidate),
+    requestLoopbackHttp: async () => {
+      throw new Error('no loopback request expected');
+    },
+    openInteractiveCommand: async () => {
+      throw new Error('no interactive process expected');
+    },
     launchDetached: async (executable, args) => {
       input.launches?.push({ executable, args });
       return { pid: 4242, exited: Promise.resolve({ pid: 4242, exitCode: 0 }) };

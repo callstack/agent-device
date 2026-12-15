@@ -18,10 +18,13 @@ export type VegaCommandOptions = Readonly<{
 }>;
 
 /**
- * The Vega host-tool surface the Vega family scopes into a request: the Vega CLI adapter behind
- * inventory, doctor, app lifecycle and TV remote input. Root composition passes a resolved provider
+ * The Vega host-tool surface the Vega family scopes into a request: the Vega CLI and device shell behind
+ * inventory, doctor, app lifecycle, TV remote input, the Automation Toolkit and text entry. Root composition passes a resolved provider
  * back to the Vega plugin without naming its implementation.
  */
+/** A device and the app in front on it. */
+export type VegaInputSurface = Readonly<{ deviceId: string; appName: string }>;
+
 export type VegaToolProvider = Readonly<{
   isAvailable(): Promise<boolean>;
   version(options?: VegaCommandOptions): Promise<VegaCommandResult>;
@@ -41,6 +44,38 @@ export type VegaToolProvider = Readonly<{
     deviceId: string,
     key: VegaTvRemoteKey,
     durationMs?: number,
+    options?: VegaCommandOptions,
+  ): Promise<VegaCommandResult>;
+  /**
+   * Deletes backwards from the caret, `repeat` times, in one device command. `KEY_DELETE` is a keyboard key, not
+   * a remote button, and this inputd build rejects the repeat count its own help lists, so the repeat is a loop.
+   */
+  pressDelete(
+    deviceId: string,
+    repeat: number,
+    options?: VegaCommandOptions,
+  ): Promise<VegaCommandResult>;
+  /**
+   * Posts one JSON-RPC request to the device's Automation Toolkit and answers the reply body as it came, empty or
+   * not; rejects on an HTTP error status or when no response came.
+   */
+  callToolkit(deviceId: string, request: string, options?: VegaCommandOptions): Promise<string>;
+  /** Types into the focused field; `send_text` types lower case unless Shift is held. */
+  sendText(
+    deviceId: string,
+    text: string,
+    input: Readonly<{ holdShift: boolean; intervalMs?: number }>,
+    options?: VegaCommandOptions,
+  ): Promise<VegaCommandResult>;
+  /**
+   * Whether a focused field already took a fill itself, with no keyboard dialog, on `surface`. The app is part of
+   * the surface, since an app's manifest decides whether a keyboard opens.
+   */
+  takesKeysInPlace(surface: VegaInputSurface): boolean;
+  noteTakesKeysInPlace(surface: VegaInputSurface): void;
+  touch(
+    deviceId: string,
+    point: Readonly<{ x: number; y: number }>,
     options?: VegaCommandOptions,
   ): Promise<VegaCommandResult>;
 }>;
