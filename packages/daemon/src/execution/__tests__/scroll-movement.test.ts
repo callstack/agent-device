@@ -161,6 +161,7 @@ function observe(params: {
   baseline: ScrollSurfaceBaseline;
   screens: SnapshotFrames;
   midpoint?: { x: number; y: number };
+  start?: { x: number; y: number };
   pixels?: number;
   budgetMs?: number;
 }) {
@@ -172,6 +173,7 @@ function observe(params: {
     swipe: {
       midpoint: params.midpoint ?? SWIPE_MIDPOINT,
       pixels: params.pixels ?? REQUESTED_PIXELS,
+      ...(params.start === undefined ? {} : { start: params.start }),
     },
     capture: spy.capture,
     pollMs: 1,
@@ -351,6 +353,162 @@ test('a surface that never shifted while the container still hides content refus
   );
   // Refusing needs the surface at rest, which needs the second read.
   assert.equal(spy.calls(), 2);
+});
+
+/**
+ * A list under a bottom dock, as an iPhone 17 Pro (874pt) app lays it out: the list fills the screen
+ * and scrolls under the dock, and the dock's composer pill (y 714-770) is a sibling drawn on top. The
+ * tree carries real indexes and parents, so "inside the list" is a parent chain, not geometry.
+ */
+function dockedScreen(): SnapshotNode[] {
+  return [
+    { index: 0, type: 'Window', rect: { x: 0, y: 0, width: 402, height: 874 } },
+    {
+      index: 1,
+      parentIndex: 0,
+      type: 'ScrollView',
+      identifier: 'items-list',
+      rect: { x: 0, y: 0, width: 402, height: 874 },
+      hiddenContentBelow: true,
+    },
+    {
+      index: 2,
+      parentIndex: 1,
+      type: 'StaticText',
+      label: 'Row one',
+      rect: { x: 16, y: 600, width: 370, height: 120 },
+    },
+    {
+      index: 3,
+      parentIndex: 0,
+      type: 'Other',
+      identifier: 'tab-dock',
+      rect: { x: 0, y: 714, width: 402, height: 160 },
+    },
+    {
+      index: 4,
+      parentIndex: 3,
+      type: 'Button',
+      label: 'New item',
+      rect: { x: 16, y: 714, width: 370, height: 56 },
+    },
+  ] as SnapshotNode[];
+}
+
+test('a no-progress refusal names the composer laid over the list that the swipe started on', async () => {
+  const { observation } = observe({
+    baseline: baselineOf(dockedScreen()),
+    screens: [dockedScreen(), dockedScreen()],
+    start: { x: 201, y: 721 },
+  });
+
+  await assert.rejects(
+    () => observation,
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'COMMAND_FAILED');
+      assert.equal(error.details?.reason, 'scroll_no_progress');
+      assert.equal(error.details?.hiddenContentAt, 'bottom');
+      assert.match(error.message, /the swipe started on button "New item" @e5 at \(201, 721\)/);
+      assert.deepEqual(error.details?.swipeStart, { x: 201, y: 721 });
+      assert.equal(
+        (error.details?.swipeStartedOn as { label?: string } | undefined)?.label,
+        'New item',
+      );
+      assert.equal(error.details?.requestedPixels, REQUESTED_PIXELS);
+      assert.match(
+        String(error.details?.hint),
+        /clear of button "New item" @e5: swipe x1 y1 x2 y2/,
+      );
+      return true;
+    },
+  );
+});
+
+/** Rejects with a plain `scroll_no_progress` that names no element the swipe started on. */
+async function assertPlainNoProgress(observation: Promise<unknown>): Promise<void> {
+  await assert.rejects(
+    () => observation,
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.details?.reason === 'scroll_no_progress' &&
+      error.details.swipeStartedOn === undefined &&
+      /contents never shifted/.test(error.message),
+  );
+}
+
+test('a swipe that started on the list itself keeps the plain no-progress refusal', async () => {
+  const { observation } = observe({
+    baseline: baselineOf(dockedScreen()),
+    screens: [dockedScreen(), dockedScreen()],
+    start: { x: 201, y: 699 },
+  });
+  await assertPlainNoProgress(observation);
+});
+
+test('an overlay that reports no user interaction is not named as the element the swipe started on', async () => {
+  const inert = dockedScreen().map((node) =>
+    node.index === 3 || node.index === 4 ? { ...node, userInteractionEnabled: false } : node,
+  );
+  const { observation } = observe({
+    baseline: baselineOf(inert),
+    screens: [inert, inert],
+    start: { x: 201, y: 721 },
+  });
+  await assertPlainNoProgress(observation);
+});
+
+test('a swipe that started outside the scroll container names no element', async () => {
+  const shortList = dockedScreen().map((node) =>
+    node.index === 1 ? { ...node, rect: { x: 0, y: 0, width: 402, height: 700 } } : node,
+  );
+  const { observation } = observe({
+    baseline: baselineOf(shortList),
+    screens: [shortList, shortList],
+    start: { x: 201, y: 721 },
+  });
+  await assertPlainNoProgress(observation);
+});
+
+test('the refusal strips quotes and line breaks from the app label it quotes', async () => {
+  const noisy = dockedScreen().map((node) =>
+    node.index === 4 ? { ...node, label: 'Say "hi"\nto them' } : node,
+  );
+  const { observation } = observe({
+    baseline: baselineOf(noisy),
+    screens: [noisy, noisy],
+    start: { x: 201, y: 721 },
+  });
+  await assert.rejects(
+    () => observation,
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.match(error.message, /started on button "Say hi to them" @e5 at/);
+      assert.match(String(error.details?.hint), /clear of button "Say hi to them" @e5:/);
+      assert.equal(
+        (error.details?.swipeStartedOn as { label?: string } | undefined)?.label,
+        'Say "hi"\nto them',
+      );
+      return true;
+    },
+  );
+});
+
+test('a full-screen wrapper around the list is not an element the swipe started on', async () => {
+  const wrapped = dockedScreen().map((node) =>
+    node.index === 3 ? { ...node, rect: { x: 0, y: 0, width: 402, height: 874 } } : node,
+  );
+  const withoutPill = wrapped.filter((node) => node.index !== 4);
+  const { observation } = observe({
+    baseline: baselineOf(withoutPill),
+    screens: [withoutPill, withoutPill],
+    start: { x: 201, y: 721 },
+  });
+
+  await assert.rejects(
+    () => observation,
+    (error: unknown) => error instanceof AppError && error.details?.reason === 'scroll_no_progress',
+  );
 });
 
 // contracts/fixtures/dispatch-disclosure.json, the scroll-no-progress row: the gesture ran, so the

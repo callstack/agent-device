@@ -168,6 +168,11 @@ export const DEFAULT_SCROLL_AMOUNT = 0.6;
 // Pixel 7's height, 6.9% of an iPhone's with a Dynamic Island) pulls the notification shade or
 // Notification Center down instead of scrolling. 10% clears both with margin (#1781 A1).
 const DEFAULT_EDGE_PADDING_FRACTION = 0.1;
+// Bottom bars, tab bars, docks and floating composers sit in the outer ~20% of the screen and take
+// the touch a swipe starts on, so the list under them never moves: an iPhone 17 Pro's default
+// `scroll down` started at y=721 of 874, inside a 714-770 composer. The swipe keeps its length and
+// shifts until its start point is clear of this band, as far as the edge padding allows.
+const DEFAULT_SWIPE_START_BAND_FRACTION = 0.2;
 // Edge presets stay close to the system gesture boundary without emitting edge coordinates.
 const SWIPE_PRESET_EDGE_MARGIN_PX = 8;
 // A swipe kept inside a container stays this far off its edges, so the drag never starts on the
@@ -199,9 +204,15 @@ export function buildScrollGesturePlan(options: ScrollGestureOptions): ScrollGes
   const travelPixels = Math.max(1, Math.min(requestedPixels, maxTravelPixels));
   const halfTravel = Math.round(travelPixels / 2);
   const axisCenter = Math.round(axisLength / 2);
+  const shift = swipeStartShift(
+    { axisStart: axisCenter - halfTravel, axisEnd: axisCenter + halfTravel },
+    startsAtLaneLow(direction),
+    axisLength,
+    edgePadding,
+  );
   const unclamped = {
-    axisStart: axisCenter - halfTravel,
-    axisEnd: axisCenter + halfTravel,
+    axisStart: axisCenter - halfTravel + shift,
+    axisEnd: axisCenter + halfTravel + shift,
     cross: Math.round(crossLength / 2),
   };
   const crossPadding = scrollEdgePadding(crossLength);
@@ -240,8 +251,36 @@ function laneEndpoints(
     ? { x: lane.cross, y: lane.axisStart }
     : { x: lane.axisStart, y: lane.cross };
   const high = vertical ? { x: lane.cross, y: lane.axisEnd } : { x: lane.axisEnd, y: lane.cross };
-  const [start, end] = direction === 'up' || direction === 'left' ? [low, high] : [high, low];
+  const [start, end] = startsAtLaneLow(direction) ? [low, high] : [high, low];
   return { x1: start.x, y1: start.y, x2: end.x, y2: end.y };
+}
+
+function startsAtLaneLow(direction: ScrollDirection): boolean {
+  return direction === 'up' || direction === 'left';
+}
+
+/**
+ * How far the lane moves along its axis so its start point leaves the outer start band, without
+ * moving either end into the edge padding. A lane the padding already fills (a saturated scroll) or
+ * a lane that already starts clear of the band stays where it is. The Swift runner mirrors this in
+ * `runnerSwipeStartShift`.
+ */
+function swipeStartShift(
+  lane: Pick<SwipeLane, 'axisStart' | 'axisEnd'>,
+  startsLow: boolean,
+  axisLength: number,
+  edgePadding: number,
+): number {
+  const startBand = Math.max(
+    edgePadding,
+    Math.round(axisLength * DEFAULT_SWIPE_START_BAND_FRACTION),
+  );
+  if (startsLow) {
+    const wanted = Math.max(0, startBand - lane.axisStart);
+    return Math.min(wanted, Math.max(0, axisLength - edgePadding - lane.axisEnd));
+  }
+  const wanted = Math.min(0, axisLength - startBand - lane.axisEnd);
+  return Math.max(wanted, Math.min(0, edgePadding - lane.axisStart));
 }
 
 type SwipeLane = { axisStart: number; axisEnd: number; cross: number };

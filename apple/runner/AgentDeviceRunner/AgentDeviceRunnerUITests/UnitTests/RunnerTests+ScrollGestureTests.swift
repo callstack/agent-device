@@ -8,6 +8,7 @@ private struct ScrollGestureFixture: Decodable {
     let defaultIosScrollDurationMs: Double
     let defaultScrollAmount: Double
     let defaultEdgePaddingFraction: Double
+    let defaultSwipeStartBandFraction: Double
     let ordinaryScrollReleaseBehavior: String
     let edgeScrollReleaseBehavior: String
   }
@@ -94,6 +95,33 @@ extension RunnerTests {
     )
     XCTAssertEqual(
       saturated.travelPixels, 1000 - 2 * 1000 * constants.defaultEdgePaddingFraction)
+    // A 0.7 swipe is centred at 150...850; the band moves its start to 800 and the edge padding
+    // allows exactly that shift.
+    let shifted = try XCTUnwrap(
+      runnerScrollGesturePlan(
+        direction: .down, amount: 0.7, pixels: nil, referenceWidth: 1000, referenceHeight: 1000
+      )
+    )
+    XCTAssertEqual(shifted.y1, 1000 - 1000 * constants.defaultSwipeStartBandFraction)
+    XCTAssertEqual(shifted.y1 - shifted.y2, 700)
+  }
+
+  // Bottom bars live in the bottom 160pt of an 874pt iPhone: an app's composer pill spans
+  // y=714-770 on an iPhone 17 Pro, and a swipe that starts on it moves nothing.
+  func testRunnerDefaultScrollDownOnIPhoneNeverStartsInTheBottom160Points() throws {
+    let defaults = runnerDragCommandDefaults(
+      try JSONDecoder().decode(Command.self, from: Data(#"{"command":"scroll"}"#.utf8)))
+    let plan = try XCTUnwrap(
+      runnerScrollGesturePlan(
+        direction: .down,
+        amount: defaults.scrollAmount,
+        pixels: nil,
+        referenceWidth: 402,
+        referenceHeight: 874
+      )
+    )
+    XCTAssertLessThan(plan.y1, 874 - 160)
+    XCTAssertEqual(plan.travelPixels, (874 * 0.65).rounded())
   }
 
   func testRunnerScrollAndDragCommandDefaultsStayDistinct() throws {
