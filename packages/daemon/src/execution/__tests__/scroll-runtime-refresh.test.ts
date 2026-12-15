@@ -41,6 +41,7 @@ async function resolveRefresh(
       backend: 'xctest' as const,
       truncated: false,
       nodes: [
+        { index: 0, type: 'Button', label: 'Sticky header', rect: STICKY },
         {
           index: 1,
           type: 'ScrollView',
@@ -55,7 +56,6 @@ async function resolveRefresh(
           label: 'First row',
           rect: { ...CONTAINER, height: 56 },
         },
-        { index: 3, type: 'Button', label: 'Sticky header', rect: STICKY },
       ],
     }),
   };

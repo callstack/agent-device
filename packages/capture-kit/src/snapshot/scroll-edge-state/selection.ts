@@ -84,7 +84,8 @@ function overlappingSiblings(
 ) {
   const byIndex = new Map(nodes.map((node) => [node.index, node]));
   const siblings = [];
-  for (const node of nodes.slice(nodes.indexOf(container) + 1)) {
+  // Accessibility reading order can put a sticky header before the list it covers.
+  for (const node of nodes) {
     if (!isPositiveFiniteRect(node.rect)) continue;
     const overlap = intersectRects(rect, node.rect);
     if (overlap && isOutsideContainer(node, container, rect, byIndex))
@@ -95,7 +96,7 @@ function overlappingSiblings(
 
 /**
  * The element a swipe that starts at `point` lands on instead of the scroll container the edge
- * analyzer resolves, if any: the last node in tree order (drawn on top) whose frame holds the point
+ * analyzer resolves, if any: the last matching node in tree order whose frame holds the point
  * and that is neither the container, inside it, nor one of its ancestors. A bottom bar or floating
  * composer laid over a list is the usual case; it takes the touch, and the list never moves.
  *
