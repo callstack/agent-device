@@ -18,7 +18,7 @@ const CLIPBOARD_COMMAND_NAME = 'clipboard';
 const CLIPBOARD_ACTION_VALUES = ['read', 'write'] as const;
 
 const clipboardCommandDescription =
-  'Read the current device clipboard text, or replace its contents with the given text. Android runs both through the clipboard service shell command, and a build that implements none (Android 16 does not) refuses with UNSUPPORTED_OPERATION rather than reporting an empty clipboard.';
+  "Read the current device clipboard text, or replace its contents with the given text. Android reads through the bundled test IME, listed by capabilities only while that IME is the device's active input method, and writes through the clipboard service shell command, which a build that implements none (Android 16 does not) refuses with UNSUPPORTED_OPERATION rather than reporting an empty clipboard.";
 
 // `clipboard read` prints the clipboard content verbatim, so its warnings belong on stderr.
 const clipboardFields = {

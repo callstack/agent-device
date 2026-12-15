@@ -12,6 +12,7 @@ import type {
 } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { createAndroidPlatformRuntime } from './runtime.ts';
+import { setAndroidTestImeActiveForTests } from './ime-state.ts';
 import { ANDROID_SETTINGS } from './settings.ts';
 import type { AndroidAdbExecutorOptions, AndroidAdbInvocation } from './adb-transport.ts';
 import { bindAndroidAdbHostStub } from './adb-host.fixtures.ts';
@@ -399,17 +400,28 @@ test('Android admits the telephony fact on emulators and refuses every other kin
 // Android admission closure, so `cmd clipboard get/set text` is admitted on every real kind and
 // refused only on the synthetic `simulator` row the bucket never listed. (`unknown` is the
 // bucket's name for a device with no declared kind, which `DeviceKind` cannot express.)
+// #2685: the read leg rides the test IME instead, so on a real kind its fact follows the active
+// IME — admitted with the IME active, refused without it.
 test('admits both clipboard halves and the app switcher on every real Android kind', async () => {
   for (const kind of ['emulator', 'device'] as const) {
-    const binding = await bindOrdinary(createAndroidPlatformRuntime(androidNavigationHost()), {
-      ...ANDROID_EMULATOR,
-      id: `android-${kind}`,
-      kind,
-    });
-    expect(binding.facts.operations.readClipboard).toEqual({ available: true });
-    expect(binding.facts.operations.writeClipboard).toEqual({ available: true });
-    expect(binding.operations.readClipboard).toBeTypeOf('function');
-    expect(binding.operations.writeClipboard).toBeTypeOf('function');
+    const device = { ...ANDROID_EMULATOR, id: `android-${kind}`, kind };
+    const withoutIme = await bindOrdinary(
+      createAndroidPlatformRuntime(androidNavigationHost()),
+      device,
+    );
+    expect(withoutIme.facts.operations.readClipboard).toMatchObject({ available: false });
+    expect(withoutIme.operations.readClipboard).toBeUndefined();
+    let binding: Awaited<ReturnType<typeof bindOrdinary>>;
+    setAndroidTestImeActiveForTests(device, true);
+    try {
+      binding = await bindOrdinary(createAndroidPlatformRuntime(androidNavigationHost()), device);
+      expect(binding.facts.operations.readClipboard).toEqual({ available: true });
+      expect(binding.facts.operations.writeClipboard).toEqual({ available: true });
+      expect(binding.operations.readClipboard).toBeTypeOf('function');
+      expect(binding.operations.writeClipboard).toBeTypeOf('function');
+    } finally {
+      setAndroidTestImeActiveForTests(device, false);
+    }
     // R56: `app-switcher` shares `home`'s cell — one `input keyevent` on every real kind.
     expect(binding.facts.operations.appSwitcher).toEqual({ available: true });
     expect(binding.operations.appSwitcher).toBeTypeOf('function');
@@ -643,21 +655,28 @@ function gestureHost(): PlatformRuntimeHost {
 // R55 defect, found on a Pixel 9 Pro XL / Android 36 emulator: the retired bucket admitted both
 // clipboard halves on every real Android kind, `capabilities` advertised `clipboard`, and
 // `clipboard read` then failed with `UNSUPPORTED_OPERATION` from the leaf. Admission now probes
-// the same condition the leaf checks, so a build with no clipboard shell command refuses up front.
+// the same condition the write leaf checks, so a build with no clipboard shell command refuses
+// the write up front. The read rides its own route (#2685) and refuses on the test IME's absence.
 test('refuses both clipboard halves when the build reports no clipboard shell', async () => {
   const binding = await bindOrdinary(
     createAndroidPlatformRuntime(androidNavigationHost(async () => 'unsupported')),
     { ...ANDROID_EMULATOR, id: 'android-no-clipboard-shell', kind: 'device' },
   );
 
-  for (const key of ['readClipboard', 'writeClipboard'] as const) {
-    expect(binding.facts.operations[key]).toMatchObject({
-      available: false,
-      reason: 'owner-capability-missing',
-    });
-    // Never admitted, so never bound: nothing can throw `unsupported` after the fact.
-    expect(binding.operations[key]).toBeUndefined();
-  }
+  expect(binding.facts.operations.writeClipboard).toMatchObject({
+    available: false,
+    reason: 'owner-capability-missing',
+  });
+  expect(binding.operations.writeClipboard).toBeUndefined();
+  // The read leg refuses on its route's condition, not the build's shell command set.
+  expect(binding.facts.operations.readClipboard).toMatchObject({
+    available: false,
+    reason: 'owner-capability-missing',
+  });
+  expect(binding.facts.operations.readClipboard).toMatchObject({
+    hint: expect.stringContaining('--test-ime'),
+  });
+  expect(binding.operations.readClipboard).toBeUndefined();
   // The probe is scoped to the clipboard; neighbouring adb-driven cells stay admitted.
   expect(binding.facts.operations.appSwitcher).toEqual({ available: true });
 });
@@ -690,12 +709,10 @@ test('a failed probe refuses rather than fabricating availability', async () => 
     { ...ANDROID_EMULATOR, id: 'android-probe-failed', kind: 'device' },
   );
 
-  for (const key of ['readClipboard', 'writeClipboard'] as const) {
-    expect(binding.facts.operations[key]).toMatchObject({ available: false });
-    expect(binding.operations[key]).toBeUndefined();
-  }
+  expect(binding.facts.operations.writeClipboard).toMatchObject({ available: false });
+  expect(binding.operations.writeClipboard).toBeUndefined();
   // The refusal says it could not determine support, not that the build lacks it.
-  const fact = binding.facts.operations.readClipboard;
+  const fact = binding.facts.operations.writeClipboard;
   expect(fact.available === false && String(fact.hint)).toMatch(/could not determine/i);
 });
 
@@ -710,8 +727,8 @@ test('a failed probe is not cached, so the next inspection asks again', async ()
   const first = await runtime.inspectFacts(target);
   const second = await runtime.inspectFacts(target);
 
-  expect(first.operations.readClipboard.available).toBe(false);
-  expect(second.operations.readClipboard.available).toBe(true);
+  expect(first.operations.writeClipboard.available).toBe(false);
+  expect(second.operations.writeClipboard.available).toBe(true);
   expect(probe).toHaveBeenCalledTimes(2);
 });
 
@@ -726,8 +743,38 @@ test('a host with no clipboard probe refuses rather than assuming support', asyn
   });
 
   // Absence of a probe is absence of evidence, not evidence of support.
-  expect(facts.operations.readClipboard.available).toBe(false);
   expect(facts.operations.writeClipboard.available).toBe(false);
+});
+
+// #2685: the read leg's fact is the test IME's presence, checked live — never the shell probe's
+// verdict, and never cached, because a session opening or closing moves it.
+test('the clipboard read fact follows the active test IME, not the shell probe', async () => {
+  const probe = vi.fn(async () => 'unsupported' as const);
+  const runtime = createAndroidPlatformRuntime(androidNavigationHost(probe));
+  const target = {
+    ...ANDROID_EMULATOR,
+    id: 'android-read-route',
+    kind: 'device' as const,
+  };
+
+  const withoutIme = await runtime.inspectFacts(target);
+  expect(withoutIme.operations.readClipboard).toMatchObject({
+    available: false,
+    reason: 'owner-capability-missing',
+    hint: expect.stringContaining('--test-ime'),
+  });
+
+  setAndroidTestImeActiveForTests(target, true);
+  try {
+    const withIme = await runtime.inspectFacts(target);
+    expect(withIme.operations.readClipboard).toEqual({ available: true });
+  } finally {
+    setAndroidTestImeActiveForTests(target, false);
+  }
+  // The read leg never consults the shell probe: its route is the IME, not `cmd clipboard`. The
+  // write leg still probes, and its refusal is the build's shell-command verdict.
+  expect(probe).toHaveBeenCalledTimes(1);
+  expect(withoutIme.operations.writeClipboard).toMatchObject({ available: false });
 });
 
 function deviceSerial(invocation: AndroidAdbInvocation): string {

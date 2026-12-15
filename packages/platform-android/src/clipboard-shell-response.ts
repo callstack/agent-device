@@ -33,10 +33,17 @@ export type AndroidClipboardShellVerdict = 'executed' | 'no-shell-command' | 'ca
 /** Which clipboard subcommand was called, shared by the refusal wording and the reason. */
 export type AndroidClipboardOperation = 'read' | 'write';
 
-/** Why an Android shell clipboard call refuses at all. */
-const ANDROID_CLIPBOARD_REASONS = {
+/** Why an Android clipboard read or write refuses. */
+export const ANDROID_CLIPBOARD_REASONS = {
   // This Android build ships no shell command for the clipboard service.
   shellCommandUnavailable: { reason: 'android_clipboard_shell_command_unavailable' },
+  // The agent-device test IME — the only component Android 10+ lets read the clipboard — is not the device's active input method.
+  readRouteUnavailable: {
+    reason: 'android_clipboard_read_route_unavailable',
+    commands: ['clipboard'],
+  },
+  // The active test IME could not read the clipboard because no app holds input focus.
+  readNoConnection: { reason: 'android_clipboard_read_no_connection', commands: ['clipboard'] },
 } as const satisfies ReasonTable<'clipboard'>;
 
 /**
@@ -46,9 +53,26 @@ const ANDROID_CLIPBOARD_REASONS = {
 const ANDROID_CLIPBOARD_SHELL_COMMAND_UNAVAILABLE_HINT =
   'This Android build ships no shell implementation for the clipboard service, so adb cannot read or write the clipboard on it. Verify a copy flow by pasting into a focused field and reading that field back.';
 
+/**
+ * The read-route refusal's advice. It names the install or activation step that installs the
+ * route — the test IME, activated when a session opens — and never another adb attempt.
+ */
+const ANDROID_CLIPBOARD_READ_ROUTE_UNAVAILABLE_HINT =
+  "The agent-device test IME is not this device's active input method, and Android 10+ lets no other component read the clipboard. Open a session with the test IME enabled (default for emulators, `open --test-ime` to opt in on a device), then retry.";
+
+/** The no-input-connection refusal's advice: the gate wants a focused component. */
+const ANDROID_CLIPBOARD_READ_NO_CONNECTION_HINT =
+  'The active agent-device test IME could not read the clipboard because no app holds input focus. Focus an app window (open the app you copied from), then retry.';
+
 export const clipboardShellUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.ownerCapabilityMissing.reason,
   ANDROID_CLIPBOARD_SHELL_COMMAND_UNAVAILABLE_HINT,
+);
+
+/** The admission fact for a device with no read route at all. */
+export const clipboardReadRouteUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.ownerCapabilityMissing.reason,
+  ANDROID_CLIPBOARD_READ_ROUTE_UNAVAILABLE_HINT,
 );
 
 /**
@@ -122,6 +146,38 @@ export function androidClipboardShellCommandUnavailableError(
     {
       reason: ANDROID_CLIPBOARD_REASONS.shellCommandUnavailable.reason,
       hint: ANDROID_CLIPBOARD_SHELL_COMMAND_UNAVAILABLE_HINT,
+    },
+  );
+}
+
+/**
+ * The refusal for a read with no route that could answer it: not the clipboard's contents, never
+ * an empty string — the device was not asked, or no component that may answer was present.
+ * `helperActive` records whether the test IME was active and only the installed helper's version
+ * kept the read from being answered.
+ */
+export function androidClipboardReadRouteUnavailableError(
+  detail?: Readonly<{ helperActive?: boolean }>,
+): AppError {
+  return new AppError(
+    'UNSUPPORTED_OPERATION',
+    'This Android device cannot answer a clipboard read.',
+    {
+      reason: ANDROID_CLIPBOARD_REASONS.readRouteUnavailable.reason,
+      hint: ANDROID_CLIPBOARD_READ_ROUTE_UNAVAILABLE_HINT,
+      ...detail,
+    },
+  );
+}
+
+/** The refusal for a read the active test IME could not perform because no app holds input focus. */
+export function androidClipboardReadNoConnectionError(): AppError {
+  return new AppError(
+    'UNSUPPORTED_OPERATION',
+    'The active Android test IME could not read the clipboard: no app holds input focus.',
+    {
+      reason: ANDROID_CLIPBOARD_REASONS.readNoConnection.reason,
+      hint: ANDROID_CLIPBOARD_READ_NO_CONNECTION_HINT,
     },
   );
 }

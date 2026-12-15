@@ -64,8 +64,10 @@ import { androidTelephonyFacts, createAndroidTelephonyOperations } from './telep
 import { androidAudioProbeCaptureFact } from './audio-runtime.ts';
 import {
   androidClipboardRuntimeFact,
+  clipboardReadRouteUnavailable,
   clipboardShellUnavailable,
 } from './clipboard-shell-response.ts';
+import { isAndroidTestImeActive } from './ime-state.ts';
 import { createAndroidPerfOperations } from './perf/runtime.ts';
 import { createAndroidAppLogRuntime } from './logs/runtime.ts';
 import { dumpAndroidNetworkTraffic } from './network/runtime.ts';
@@ -288,16 +290,17 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
   const processes = new ApksimProcesses();
   const appLogs = createAndroidAppLogRuntime(host);
   /**
-   * `cmd clipboard` is not implemented on every Android build. The retired capability bucket
-   * admitted the clipboard on every real Android kind and the leaf discovered the refusal only
-   * once a read or write had already run — a device `capabilities` advertised and execution then
-   * rejected. ADR 0019 §2 requires the opposite, so support is a fact, and the fact needs a probe.
+   * `cmd clipboard` is not implemented on every Android build, and the write leg rides it. The
+   * retired capability bucket admitted the clipboard on every real Android kind and the leaf
+   * discovered the refusal only once a write had already run — a device `capabilities` advertised
+   * and execution then rejected. ADR 0019 §2 requires the opposite, so support is a fact, and the
+   * fact needs a probe.
    *
    * Cached per device for this owner's lifetime: a build's shell command set cannot change while
    * the device is up, and admission would otherwise pay an adb round trip per request.
    */
   const clipboardShell = new Map<string, AndroidClipboardShellSupport>();
-  const clipboardFact = async (device: DeviceInfo): Promise<RuntimeOperationFact> => {
+  const clipboardWriteFact = async (device: DeviceInfo): Promise<RuntimeOperationFact> => {
     if (device.kind === 'simulator') return clipboardShellUnavailable;
     const support =
       clipboardShell.get(device.id) ?? (await probeClipboardShellSupport(host, device));
@@ -307,11 +310,24 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
     if (support !== 'probe-failed') clipboardShell.set(device.id, support);
     return androidClipboardRuntimeFact(support);
   };
+  /**
+   * The read leg's route fact (#2685): the read goes through the bundled test IME, which Android
+   * 10+ lets read the clipboard only while it is the device's active input method. The fact is
+   * live — ownership changes when a session opens or closes — so it is never cached, and a device
+   * whose route is absent today admits the read again the moment the IME becomes active.
+   */
+  const clipboardReadFact = (device: DeviceInfo): RuntimeOperationFact =>
+    isAndroidTestImeActive(device)
+      ? available
+      : device.kind === 'simulator'
+        ? clipboardShellUnavailable
+        : clipboardReadRouteUnavailable;
   const inspectFacts = async (device: Parameters<typeof appLogs.inspectFacts>[0]) => {
     if (isAndroidAppSimulator(device)) return apksimFacts(device);
     const logs = await appLogs.inspectFacts(device);
     const deployment = androidAppDeploymentFacts(device);
-    const clipboardCell = await clipboardFact(device);
+    const clipboardWriteCell = await clipboardWriteFact(device);
+    const clipboardReadCell = clipboardReadFact(device);
     return Object.freeze({
       device: logs.device,
       operations: {
@@ -432,12 +448,15 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
           dismiss: androidTouchFact(device),
           enter: androidTouchFact(device),
         }),
-        // Read and write share one cell: `cmd clipboard` either has a shell implementation on this
-        // build or it has none, and no Android build ships one half of it.
+        // Read and write ride separate routes (#2685): the write rides `cmd clipboard`, admitted
+        // only on a build whose clipboard service implements it; the read rides the test IME and is
+        // admitted only while that IME is this device's active input method.
         ...clipboardRuntimeOperationFacts({
-          unsupported: clipboardCell.available ? clipboardShellUnavailable : clipboardCell,
-          read: clipboardCell,
-          write: clipboardCell,
+          unsupported: clipboardWriteCell.available
+            ? clipboardShellUnavailable
+            : clipboardWriteCell,
+          read: clipboardReadCell,
+          write: clipboardWriteCell,
         }),
         ...audioProbeRuntimeOperationFacts({
           capture: androidAudioProbeCaptureFact(device),

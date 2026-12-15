@@ -82,6 +82,8 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | Reason | Meaning |
 | --- | --- |
 | `android_clipboard_shell_command_unavailable` | This Android build ships no shell command for the clipboard service. |
+| `android_clipboard_read_route_unavailable` | The agent-device test IME — the only component Android 10+ lets read the clipboard — is not the device's active input method. |
+| `android_clipboard_read_no_connection` | The active test IME could not read the clipboard because no app holds input focus. |
 
 ### `close`
 

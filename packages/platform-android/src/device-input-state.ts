@@ -370,10 +370,44 @@ function classifyAndroidKeyboardType(inputType: string): AndroidKeyboardType {
   return 'text';
 }
 
+/**
+ * Reads the device clipboard through the bundled test IME while it is this device's active input
+ * method, and answers with its primary-clip text. Android 10+ lets only the focused app or the
+ * current IME service read the clipboard, and the active IME is the one component agent-device
+ * already owns and activates. A read never activates the IME to answer itself: ownership here is
+ * what a prior `open` left active, and a route that could not answer refuses with a typed
+ * `details.reason` — never an empty string, so an empty clipboard, a denied read, and an
+ * unavailable route stay distinguishable.
+ */
 export async function readAndroidClipboardText(device: DeviceInfo): Promise<string> {
-  return await readAndroidClipboardWithAdb(resolveAndroidAdbExecutor(device));
+  const { androidClipboardReadNoConnectionError, androidClipboardReadRouteUnavailableError } =
+    await import('./clipboard-shell-response.ts');
+  const { getAndroidTestImeOwnership } = await import('./ime-state.ts');
+  if (!getAndroidTestImeOwnership(device)) throw androidClipboardReadRouteUnavailableError();
+  const {
+    androidImeHelperArtifactReadsClipboard,
+    readAndroidImeHelperClipboard,
+    selectAndroidImeHelperArtifact,
+  } = await import('./ime-helper.ts');
+  const { resolveAndroidAdbProvider } = await import('./adb-provider-scope.ts');
+  const artifact = await selectAndroidImeHelperArtifact(resolveAndroidAdbProvider(device));
+  if (!androidImeHelperArtifactReadsClipboard(artifact.manifest)) {
+    throw androidClipboardReadRouteUnavailableError({ helperActive: true });
+  }
+  const outcome = await readAndroidImeHelperClipboard(
+    resolveAndroidAdbExecutor(device),
+    artifact.manifest.packageName,
+  );
+  if (outcome.kind === 'clipboard-read') return outcome.text;
+  if (outcome.kind === 'no-input-connection') throw androidClipboardReadNoConnectionError();
+  throw androidClipboardReadRouteUnavailableError({ helperActive: true });
 }
 
+/**
+ * The shell read the probe and the SDK's raw adb surface still use. The command path reads
+ * through the test IME ({@link readAndroidClipboardText}); an Android 10+ build can answer this
+ * with the empty clipboard the focus gate produces, which is why no command route trusts it.
+ */
 export async function readAndroidClipboardWithAdb(adb: AndroidAdbExecutor): Promise<string> {
   const stdout = await runAndroidClipboardShellCommand(
     adb,

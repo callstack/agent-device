@@ -52,6 +52,9 @@ adb shell am broadcast -p "$PACKAGE" \
 # Clear the focused field.
 adb shell am broadcast -p "$PACKAGE" -a com.callstack.agentdevice.imehelper.ACTION_CLEAR_TEXT
 
+# Read the primary clip while this IME is active (the route Android 10+ allows for a read).
+adb shell am broadcast -p "$PACKAGE" -a com.callstack.agentdevice.imehelper.ACTION_READ_CLIPBOARD_B64
+
 # Restore the previous IME (critical -- do not skip on a real device).
 adb shell ime set "$PREVIOUS_IME"
 ```
@@ -72,6 +75,10 @@ reports it as a rejected broadcast, so a malformed broadcast cannot crash the IM
 - `ACTION_INPUT_TEXT` (`--es text <string>`) -- commit text directly (subject to `adb shell`'s own
   tokenization; prefer the base64 variant for anything with spaces or non-ASCII).
 - `ACTION_CLEAR_TEXT` -- select-all and commit an empty string.
+- `ACTION_READ_CLIPBOARD_B64` -- read the primary clip as the current input method service (the
+  route Android 10+ allows for a clipboard read) and answer with its text, base64, on
+  `data="text=<base64>"`. A clipboard with no text answers an empty payload, which is the
+  clipboard's content, not a refusal.
 
 Protocol `android-ime-helper-v2` makes every known action answer with an **ordered result**
 (`goAsync()` + `setResult(...)`), so `am broadcast` blocks until the receiver finishes and prints
@@ -80,19 +87,21 @@ the transport prints when no receiver answered, so it is never a valid ack:
 
 | code | meaning |
 | --- | --- |
-| 1 | committed: `commitText` returned true — attempted dispatch, NOT final field content |
+| 1 | committed: `commitText` returned true — attempted dispatch, NOT final field content; or, for `ACTION_READ_CLIPBOARD_B64`, the primary-clip text on `data="text=<base64>"` |
 | 2 | `commitText` returned false |
 | 3 | no current input connection (no focused editor) |
 | 4 | rejected payload (too large / malformed base64 / empty / unknown action) |
 | 5 | protocol mismatch |
 
-Result data and log lines carry **codes and lengths only** (`utf16=<n>`), never user text. An ack
-proves receiver acceptance and the attempted length/`commitText` return; editors may transform
-text, so final field content stays owned by fill's single read-back. The declared per-broadcast
-bound is a base64 extra of at most 64_000 chars (48_000 UTF-8 bytes decoded) — measured on-device
-(Pixel 7, API 36): up to 64_000 chars are delivered and committed, and the adb-shell channel itself
-breaks between 65_000 and 66_000 chars. Payloads above the bound are rejected with code 4, never
-silently truncated; the host chunks larger texts on code-point boundaries below the bound.
+Result data and log lines carry **codes and lengths only** (`utf16=<n>`), never user text — except
+the clipboard read's ack, whose whole answer is the copied text. An ack proves receiver
+acceptance and the attempted length/`commitText` return; editors may transform text, so final
+field content stays owned by fill's single read-back. The declared per-broadcast bound is a
+base64 extra of at most 64_000 chars (48_000 UTF-8 bytes decoded) — measured on-device (Pixel 7,
+API 36): up to 64_000 chars are delivered and committed, and the adb-shell channel itself breaks
+between 65_000 and 66_000 chars. Payloads above the bound are rejected with code 4, never
+silently truncated; the host chunks larger texts on code-point boundaries below the bound. A
+clipboard whose text exceeds the same bound is rejected with code 4 too, never truncated.
 
 An optional `--es protocol android-ime-helper-v2` extra is a defensive sanity check (not a
 security boundary): if present and it doesn't match, the broadcast is rejected with code 5.

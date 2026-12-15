@@ -36,11 +36,13 @@ const ANDROID_IME_HELPER_REGISTRATION_POLL_MS = 100;
 
 const ACTION_INPUT_TEXT_B64 = 'com.callstack.agentdevice.imehelper.ACTION_INPUT_TEXT_B64';
 const ACTION_CLEAR_TEXT = 'com.callstack.agentdevice.imehelper.ACTION_CLEAR_TEXT';
+const ACTION_READ_CLIPBOARD_B64 = 'com.callstack.agentdevice.imehelper.ACTION_READ_CLIPBOARD_B64';
 
 // Finite result-code set mirrored by the helper (TestInputMethodService). All non-zero: the
 // transport prints result=0 when no receiver answered, so 0 is never a valid ack. An ack proves
 // attempted dispatch (and the commitText return), not final field content — fill keeps its single
-// read-back owner. Result data carries codes/lengths only, never user text.
+// read-back owner. Result data carries codes/lengths only, never user text — except the
+// clipboard-read action, whose whole purpose is the copied text, so its ack carries it base64.
 const IME_RESULT_COMMITTED = 1;
 const IME_RESULT_COMMIT_RETURNED_FALSE = 2;
 const IME_RESULT_NO_INPUT_CONNECTION = 3;
@@ -64,6 +66,9 @@ export type AndroidImeHelperDispatchOutcome = Readonly<
   | { kind: 'no-input-connection' }
   | { kind: 'rejected-payload'; detail: string }
   | { kind: 'protocol-mismatch' }
+  // The clipboard read's own ack: the helper's primary-clip text, base64 on `data="text=..."`.
+  // A committed ack with no readable text field is `unreadable-ack`, not an empty clipboard.
+  | { kind: 'clipboard-read'; text: string }
   // `no-receiver`: the broadcast completed and no receiver answered (result=0), as a helper from
   // before the acknowledgement protocol does. `unreadable-ack`: no completion line, or one the
   // host cannot read, which says nothing about the installed helper.
@@ -93,14 +98,34 @@ function readAttemptedUtf16(resultData: string): number | null {
   return match ? Number.parseInt(match[1] ?? '', 10) : null;
 }
 
+/**
+ * The clipboard read's payload off `data`. The base64 alphabet's `+` and `/` would make a
+ * character class fragile for no gain: the field is the whole remainder, and an invalid base64
+ * payload is an unreadable ack, not a decode to guess at.
+ */
+function readClipboardReadText(resultData: string): string | null {
+  const match = /^text=([^"]*)$/.exec(resultData);
+  if (!match) return null;
+  try {
+    return Buffer.from(match[1] ?? '', 'base64').toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
 function classifyAndroidImeBroadcastResult(
   result: AndroidImeBroadcastResult | null,
+  options: { clipboardRead?: boolean } = {},
 ): AndroidImeHelperDispatchOutcome {
   const unreadable = { kind: 'no-ack', cause: 'unreadable-ack' } as const;
   if (!result) return unreadable;
   if (result.resultCode === 0) return { kind: 'no-ack', cause: 'no-receiver' };
   switch (result.resultCode) {
     case IME_RESULT_COMMITTED: {
+      if (options.clipboardRead) {
+        const text = readClipboardReadText(result.resultData);
+        return text === null ? unreadable : { kind: 'clipboard-read', text };
+      }
       const attemptedUtf16 = readAttemptedUtf16(result.resultData);
       return attemptedUtf16 === null ? unreadable : { kind: 'committed', attemptedUtf16 };
     }
@@ -187,7 +212,23 @@ function parseAndroidImeHelperManifest(value: unknown): AndroidImeHelperManifest
       ANDROID_IME_HELPER_PROTOCOL,
       MANIFEST_HELPER_LABEL,
     ),
+    // A manifest written before the field describes a helper from this source, which carries the
+    // action; only an explicit `false` marks a pre-read helper.
+    clipboardRead: record.clipboardRead !== false,
   };
+}
+
+/**
+ * Whether this helper artifact's APK answers the clipboard-read broadcast (#2685). A helper
+ * predating the action rejects the broadcast as an unknown action, so a read refuses as
+ * route-unavailable before spending the round trip. The parsed manifest always carries the
+ * verdict; a hand-built object without the field is read by the same default as a manifest
+ * written before the field existed — built from this source, it carries the action.
+ */
+export function androidImeHelperArtifactReadsClipboard(
+  manifest: AndroidImeHelperManifest,
+): boolean {
+  return manifest.clipboardRead !== false;
 }
 
 const installedImeHelpers = new Map<string, string>();
@@ -281,6 +322,24 @@ export async function clearAndroidImeHelperText(
 }
 
 /**
+ * Asks the running helper — the active input method service, the one component Android 10+ lets
+ * read the clipboard — for its primary-clip text (#2685). Caller owns the route decision: this
+ * only runs while the helper is already the device's active IME.
+ */
+export async function readAndroidImeHelperClipboard(
+  adb: AndroidAdbExecutor,
+  packageName: string,
+): Promise<AndroidImeHelperDispatchOutcome> {
+  return await sendAndroidImeHelperBroadcast(
+    adb,
+    packageName,
+    ACTION_READ_CLIPBOARD_B64,
+    {},
+    { clipboardRead: true },
+  );
+}
+
+/**
  * Splits text into code-point-safe dispatch chunks, each within the helper's declared per-broadcast
  * byte bound (base64 of the chunk stays under 64_000 chars). Never splits a surrogate pair; the
  * total payload stays unbounded — oversized text is dispatched as ordered chunks, not truncated.
@@ -363,6 +422,7 @@ async function sendAndroidImeHelperBroadcast(
   packageName: string,
   action: string,
   extras: Record<string, string>,
+  classification: { clipboardRead?: boolean } = {},
 ): Promise<AndroidImeHelperDispatchOutcome> {
   const words: ShellWord[] = ['am', 'broadcast', '-p', packageName, '-a', action];
   words.push('--es', 'protocol', ANDROID_IME_HELPER_PROTOCOL);
@@ -380,8 +440,13 @@ async function sendAndroidImeHelperBroadcast(
         packageName,
       });
     }
-    return classifyAndroidImeBroadcastResult(parseAndroidImeBroadcastResult(result.stdout));
+    return classifyAndroidImeBroadcastResult(
+      parseAndroidImeBroadcastResult(result.stdout),
+      classification,
+    );
   } catch (error) {
-    throw discloseAdbInputDispatch(error);
+    // A clipboard read discloses no dispatch: its effect is a device-side read, not editor input,
+    // so a transport failure keeps the failure's own shape.
+    throw classification.clipboardRead ? error : discloseAdbInputDispatch(error);
   }
 }

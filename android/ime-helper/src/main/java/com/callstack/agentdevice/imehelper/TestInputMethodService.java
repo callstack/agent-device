@@ -2,6 +2,8 @@ package com.callstack.agentdevice.imehelper;
 
 import android.Manifest;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -37,6 +39,11 @@ public class TestInputMethodService extends InputMethodService {
       "com.callstack.agentdevice.imehelper.ACTION_INPUT_TEXT_B64";
   public static final String ACTION_CLEAR_TEXT =
       "com.callstack.agentdevice.imehelper.ACTION_CLEAR_TEXT";
+  // The clipboard read (#2685): the one route that satisfies Android 10+'s clipboard gate is the
+  // current input method service, which this IME is while it is active. Its ack is the only one
+  // that carries payload — the primary-clip text, base64 — because that is the read's whole answer.
+  public static final String ACTION_READ_CLIPBOARD_B64 =
+      "com.callstack.agentdevice.imehelper.ACTION_READ_CLIPBOARD_B64";
   public static final String EXTRA_TEXT = "text";
   public static final String EXTRA_PROTOCOL = "protocol";
 
@@ -85,6 +92,7 @@ public class TestInputMethodService extends InputMethodService {
     filter.addAction(ACTION_INPUT_TEXT);
     filter.addAction(ACTION_INPUT_TEXT_B64);
     filter.addAction(ACTION_CLEAR_TEXT);
+    filter.addAction(ACTION_READ_CLIPBOARD_B64);
     // Register the receiver in the running IME process (so getCurrentInputConnection() is live)
     // but require REQUIRED_SENDER_PERMISSION of every sender. On API 33+ the receiver must also be
     // flagged exported to accept out-of-app broadcasts; the permission is the actual trust gate.
@@ -135,6 +143,11 @@ public class TestInputMethodService extends InputMethodService {
       int code = clearText(clearIc) ? RESULT_COMMITTED : RESULT_COMMIT_RETURNED_FALSE;
       pending.setResult(code, "utf16=0", null);
       Log.i(TAG, "clearText code=" + code);
+      return;
+    }
+
+    if (ACTION_READ_CLIPBOARD_B64.equals(action)) {
+      readClipboard(pending);
       return;
     }
 
@@ -191,7 +204,8 @@ public class TestInputMethodService extends InputMethodService {
   private static boolean isKnownAction(String action) {
     return ACTION_INPUT_TEXT.equals(action)
         || ACTION_INPUT_TEXT_B64.equals(action)
-        || ACTION_CLEAR_TEXT.equals(action);
+        || ACTION_CLEAR_TEXT.equals(action)
+        || ACTION_READ_CLIPBOARD_B64.equals(action);
   }
 
   // Optional sanity check, not a security boundary; missing extra is accepted.
@@ -220,6 +234,39 @@ public class TestInputMethodService extends InputMethodService {
       Log.w(TAG, "decodeBase64Text: malformed base64 payload", error);
       return null;
     }
+  }
+
+  /**
+   * Reads the primary clip as the active input method service — the route Android 10+ allows
+   * (#2685) — and answers with its text, base64 on the result data. A clipboard whose text is
+   * null (no primary clip, or no text in it) is genuinely empty and answers an empty payload:
+   * only a read the service refused or could not perform carries a non-committed result code.
+   * The ack bound matches the dispatch bound: a payload above it is rejected, never truncated.
+   */
+  private void readClipboard(BroadcastReceiver.PendingResult pending) {
+    ClipboardManager clipboard =
+        (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+    if (clipboard == null || !clipboard.hasPrimaryClip()) {
+      pending.setResult(RESULT_COMMITTED, "text=", null);
+      Log.i(TAG, "readClipboard code=" + RESULT_COMMITTED + " empty");
+      return;
+    }
+    ClipData clip = clipboard.getPrimaryClip();
+    CharSequence text = clip != null && clip.getItemCount() > 0 ? clip.getItemAt(0).coerceToText(this) : null;
+    if (text == null) {
+      pending.setResult(RESULT_COMMITTED, "text=", null);
+      Log.i(TAG, "readClipboard code=" + RESULT_COMMITTED + " no-text");
+      return;
+    }
+    String encoded = Base64.encodeToString(
+        text.toString().getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+    if (encoded.length() > MAX_BASE64_LENGTH) {
+      pending.setResult(RESULT_REJECTED_PAYLOAD, "too-large", null);
+      Log.w(TAG, "readClipboard: clipboard text too large, rejected b64Len=" + encoded.length());
+      return;
+    }
+    pending.setResult(RESULT_COMMITTED, "text=" + encoded, null);
+    Log.i(TAG, "readClipboard code=" + RESULT_COMMITTED + " b64Len=" + encoded.length());
   }
 
   private boolean clearText(InputConnection ic) {

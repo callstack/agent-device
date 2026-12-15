@@ -2040,7 +2040,9 @@ Things to know:
 
 - Treat `clipboard read` output as sensitive. It can contain copied secrets.
 - The command works without a session when you pass a device selector (`--platform`, `--device`, `--udid`, `--serial`).
-- iOS physical devices return `UNSUPPORTED_OPERATION`. Android 16 (API 36) does too, and `capabilities` omits `clipboard` there; see [Known limitations](/docs/known-limitations#android-no-clipboard-access-over-adb-on-android-16).
+- iOS physical devices return `UNSUPPORTED_OPERATION` for both halves.
+- On Android the two halves ride separate routes. The write needs a `cmd clipboard` shell command the build implements — Android 16 (API 36) does not, and `capabilities` omits `clipboard write` there; see [Known limitations](/docs/known-limitations#android-clipboard-write-needs-a-cmd-clipboard-shell-command). The read runs through the bundled test IME and `capabilities` lists it only while that IME is the device's active input method; see [Known limitations](/docs/known-limitations#android-clipboard-read-runs-through-the-test-ime).
+- An empty `text: ""` from `clipboard read` is the clipboard's actual content. A read the route could not perform fails with a typed `details.reason` (`android_clipboard_read_route_unavailable` or `android_clipboard_read_no_connection`) instead of an empty string; see [Error reasons](/docs/error-reasons).
 
 ## Keyboard
 

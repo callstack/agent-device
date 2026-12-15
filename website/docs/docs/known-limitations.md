@@ -69,18 +69,25 @@ Under WSL, the Windows `adb.exe` (for example from an `ANDROID_HOME` under `/mnt
 
 Install Linux Android platform-tools inside WSL, put them first on `PATH`, and point `ANDROID_HOME` at a Linux SDK. `agent-device doctor` fails the toolchain check with reason `android_adb_windows_binary_on_posix_host` when `adb` reports a Windows install path or reports that it is running on Windows. The same check catches a Windows `adb.exe` reached from macOS or Linux through WSL interop or Wine.
 
-## Android: no clipboard access over adb on Android 16
+## Android: clipboard write needs a `cmd clipboard` shell command
 
 On Android 16 (API 36), `adb shell cmd clipboard` exits with status **0** but never touches the clipboard; it prints `No shell command implementation.` on stderr. AOSP's clipboard service has no shell command implementation (not at `android13-release` through `android16-release`, nor on AOSP `main`), and physical devices ship the same service.
 
-`agent-device` checks each device once and refuses instead of reporting a false success:
+The clipboard write rides that shell command, so `agent-device` checks each device once and refuses instead of reporting a false success:
 
-- `capabilities` omits `clipboard` on such a device.
-- `clipboard read` and `clipboard write` fail with `UNSUPPORTED_OPERATION` and a hint naming the missing shell command and the substitute, instead of returning `text: ""` or "Clipboard updated".
+- `capabilities` omits `clipboard write` on such a device.
+- `clipboard write` fails with `UNSUPPORTED_OPERATION` and reason `android_clipboard_shell_command_unavailable`, instead of reporting "Clipboard updated".
 
-**Workaround:** verify a copy flow from the app side. Trigger the app's copy action, paste into a focused text field, and read that field back with `snapshot`. This proves the app's own clipboard write, which an adb-side read never could.
+## Android: clipboard read runs through the test IME
 
-On a build that does implement `cmd clipboard`, Android 10+ still restricts clipboard reads to the app with input focus or the current input method service, and adb is neither. An adb-side read can therefore come back blank. `agent-device` reports the empty clipboard it received rather than guessing at a denial. If you hit this on such a build, file an issue with the output of `adb shell cmd clipboard get text; echo rc=$?`.
+Android 10+ restricts clipboard reads to the app with input focus or the current input method service, and `adb shell` is neither. `agent-device` reads the clipboard through its bundled test IME instead — an input method service may read the clipboard, and `agent-device` already installs and activates that IME. A read runs only while that IME is the device's active input method; a read never activates the IME to answer itself.
+
+- `capabilities` lists `clipboard read` only while the test IME is active on that device.
+- With the IME inactive, `clipboard read` fails with `UNSUPPORTED_OPERATION` and reason `android_clipboard_read_route_unavailable`. Open a session with the test IME enabled (default for emulators, `open --test-ime` to opt in on a device), then retry.
+- With the IME active but no app holding input focus, the read fails with reason `android_clipboard_read_no_connection`. Focus an app window, then retry.
+- A clipboard that is genuinely empty answers `text: ""`. An empty string is the clipboard's content, never a denial.
+
+**Workaround for a read without the test IME:** verify a copy flow from the app side. Trigger the app's copy action, paste into a focused text field, and read that field back with `snapshot`. This proves the app's own clipboard write, which an adb-side read never could.
 
 ## HarmonyOS: no clipboard access over HDC
 
