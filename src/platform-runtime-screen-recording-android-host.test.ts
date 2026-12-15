@@ -2,7 +2,10 @@ import { expect, test, vi } from 'vitest';
 import { withAndroidAdbProvider } from '@agent-device/platform-android/mechanics';
 import { ANDROID_SCREEN_RECORDING_REASONS } from '@agent-device/contracts/screen-recording-runtime-host';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
-import { createAndroidScreenRecordingTransport } from './platform-runtime-screen-recording-android-host.ts';
+import {
+  createAndroidScreenRecordingTransport,
+  reducedVideoSize,
+} from './platform-runtime-screen-recording-android-host.ts';
 import './platform-runtime-android-adb-host.ts';
 import { createLiveTestHostEnvironment } from '@agent-device/test-kit';
 
@@ -899,3 +902,43 @@ for (const interruptedAt of ['initial', 'recheck'] as const) {
     );
   });
 }
+
+test('reduces the size to the screen aspect ratio with even sides', () => {
+  expect(reducedVideoSize(1080, 2400)).toBe('576x1280');
+  expect(reducedVideoSize(2400, 1080)).toBe('1280x576');
+  expect(reducedVideoSize(720, 1280)).toBe('720x1280');
+  expect(reducedVideoSize(0, 1280)).toBeUndefined();
+});
+
+test('marks an encoder refusal and starts a reduced recorder with --size', async () => {
+  const commands: string[] = [];
+  await withAndroidAdbProvider(
+    {
+      exec: async (args) => {
+        const command = args.slice(1).join(' ');
+        commands.push(command);
+        if (command === 'wm size') return result('Physical size: 1080x2400\n');
+        if (command.startsWith('screenrecord --bit-rate'))
+          return result('agent-device-screenrecord-pid:42\n');
+        if (command === 'test -d /proc/42') return result();
+        if (command === 'cat /proc/42/stat') return result(procStat(42, '42'));
+        if (command === 'cat /proc/42/cmdline')
+          return result(['/system/bin/screenrecord', '/sdcard/capture.mp4', ''].join('\0'));
+        if (command.startsWith("head -c 1000 '/sdcard/capture.mp4.err'"))
+          return result('Unable to configure codec: err=-38');
+        return result('', `unexpected command: ${command}`, 1);
+      },
+    },
+    { serial: android.id },
+    async () => {
+      const transport = await createAndroidScreenRecordingTransport(
+        android,
+        createLiveTestHostEnvironment(),
+      );
+      await transport.start({ remotePath: '/sdcard/capture.mp4', size: 'reduced' });
+      const refusal = await transport.readStartupFailure('/sdcard/capture.mp4');
+      expect(refusal?.details).toMatchObject({ encoderRefused: true });
+    },
+  );
+  expect(commands.find((c) => c.startsWith('screenrecord'))).toContain('--size 576x1280');
+});
