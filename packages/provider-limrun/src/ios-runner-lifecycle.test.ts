@@ -22,7 +22,7 @@ vi.mock('@limrun/api', () => ({
 }));
 vi.mock('@limrun/api/ios-client', () => ({
   createInstanceClient: async () => ({
-    deviceInfo: { model: 'iPhone' },
+    deviceInfo: { model: 'iPhone', osVersion: '27.2.1' },
     disconnect: clients.disconnect,
   }),
 }));
@@ -68,6 +68,30 @@ for (const attached of [false, true]) {
     }
   });
 }
+
+test('a Limrun iPhone carries the reported OS version through to runner admission', async () => {
+  const runtime = createLimrunRuntime({ apiKey: 'api-key' }, stubLimrunRuntimeDependencies());
+  const lease: DeviceLease = {
+    leaseId: 'lease-ios-version',
+    tenantId: 'test',
+    runId: 'run',
+    backend: 'ios-instance',
+    leaseProvider: 'limrun',
+    createdAt: 1,
+    heartbeatAt: 1,
+    expiresAt: 60001,
+  };
+  try {
+    await runtime.leaseLifecycle.allocate!(lease);
+    const devices = await runtime.deviceInventoryProvider({
+      leaseProvider: 'limrun',
+      leaseId: lease.leaseId,
+    });
+    expect(devices?.[0]?.osVersion).toBe('27.2.1');
+  } finally {
+    await runtime.shutdown();
+  }
+});
 
 for (const attached of [false, true]) {
   test(`one teardown stops the ${attached ? 'attached' : 'owned'} simulator runner before disconnect`, async () => {

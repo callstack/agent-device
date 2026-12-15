@@ -56,6 +56,7 @@ import { settingsRuntimeOperationFacts } from '@agent-device/contracts/settings-
 import { systemButtonRuntimeOperationFacts } from '@agent-device/contracts/system-button-runtime';
 import { clipboardRuntimeOperationFacts } from '@agent-device/contracts/clipboard-runtime';
 import { keyboardRuntimeOperationFacts } from '@agent-device/contracts/keyboard-runtime';
+import { voiceOverRuntimeOperationFacts } from '@agent-device/contracts/voiceover-runtime';
 import {
   audioProbeRuntimeOperationFacts,
   type AudioProbeQueryInput,
@@ -411,6 +412,7 @@ function webRuntimeFacts(
       ...backRuntimeOperationFacts({ back: navigationUnavailable }),
       ...orientationRuntimeOperationFacts({ orientation: navigationUnavailable }),
       ...tvRemoteRuntimeOperationFacts({ tvRemote: navigationUnavailable }),
+      ...voiceOverRuntimeOperationFacts(navigationUnavailable),
       ...keyboardRuntimeOperationFacts({ unsupported: navigationUnavailable }),
       // The web backend never carried a `clipboard` capability bucket (`WEB_QUERY_COMMANDS`
       // lists `audio` alone), so no clipboard cell was ever admitted here.

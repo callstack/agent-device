@@ -48,6 +48,7 @@ export type UnavailablePlatformRuntimeFacts = Readonly<{
   telephony: RuntimeOperationUnavailability;
   tvRemote: RuntimeOperationUnavailability;
   keyboard: RuntimeOperationUnavailability;
+  voiceOver: RuntimeOperationUnavailability;
   clipboard: RuntimeOperationUnavailability;
   systemButton: RuntimeOperationUnavailability;
   triggerAppEvent: RuntimeOperationUnavailability;
@@ -105,6 +106,7 @@ const UNAVAILABLE_CELLS = {
   telephony: true,
   tvRemote: true,
   keyboard: true,
+  voiceOver: true,
   clipboard: true,
   systemButton: true,
   triggerAppEvent: true,
@@ -234,6 +236,7 @@ export function createUnavailablePlatformRuntimeFacts(
       sendTelephonyEvent: frozen.telephony,
       tvRemote: frozen.tvRemote,
       keyboardStatus: frozen.keyboard,
+      voiceOver: frozen.voiceOver,
       keyboardDismiss: frozen.keyboard,
       keyboardEnter: frozen.keyboard,
       keyboardPress: frozen.keyboard,

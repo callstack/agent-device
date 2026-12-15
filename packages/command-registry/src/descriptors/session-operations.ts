@@ -42,6 +42,7 @@ import {
   gestureViewportRuntimeUse,
   keyboardRuntimePlanUses,
   perfRuntimePlanUses,
+  voiceOverRuntimeUse,
 } from '@agent-device/contracts/platform-runtime-operations';
 
 const DEPLOY_APP_COMMAND_DESCRIPTOR = {
@@ -273,6 +274,22 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
     batchable: true,
     compositeResource: 'none',
     platformExecution: { kind: 'device-runtime', uses: keyboardRuntimePlanUses },
+  },
+  {
+    name: 'voiceover',
+    deviceClaimPolicy: 'require-owner',
+    ...(ownerFilesEnabled
+      ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
+      : {}),
+    catalog: { group: 'public' },
+    frameworkTier: 'extended',
+    recordsSessionAction: true,
+    recordingEffect: 'observes-app',
+    daemon: { route: 'session', refFrameEffect: 'preserve' },
+    timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
+    batchable: true,
+    compositeResource: 'none',
+    platformExecution: { kind: 'device-runtime', use: voiceOverRuntimeUse },
   },
   {
     name: 'install',

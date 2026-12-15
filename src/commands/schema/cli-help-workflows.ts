@@ -211,7 +211,7 @@ React Native internals:
 
 export const qaReportHelpTopics = {
   accessibility: {
-    summary: 'Whole-app accessibility review with audit and device-setting checks',
+    summary: 'Whole-app accessibility review with audit and screen-reader checks',
     body: `agent-device help accessibility
 
 Use this when asked for an accessibility review, a11y audit, or a screen-reader or touch-target check of an app.
@@ -219,7 +219,7 @@ Use this when asked for an accessibility review, a11y audit, or a screen-reader 
 Scope:
   Audit findings are advisory heuristics. Audit checks touch-target size, missing accessible names, controls of one role that share one accessible name, and covered controls.
   On Android, audit also prints an estimated TalkBack swipe order. It is an estimate, not observed TalkBack behavior.
-  This tool does not measure color contrast or iOS focus order, and does not give a compliance verdict. Do not claim compliance.
+  Use voiceover to read spoken labels in an iOS 27 or later Apple runner session. Audit gives findings for review. Do not claim compliance.
 
 Loop for each screen:
   1. Open the app: agent-device open <app>. Run mkdir -p ./a11y-output once.
@@ -247,8 +247,12 @@ Additional manual checks:
   Dark mode: first note the current mode from a screenshot. Then run agent-device settings appearance dark, then screenshot each key screen. Look for low-contrast text and icons by eye.
     At the end, set the noted mode again. For example, if the noted mode was light, run agent-device settings appearance light.
   If settings refuses on this device, such as a physical iPhone, list large text and dark mode as not done.
-  Screen reader order and labels: on Android, compare audit's estimated TalkBack order with the visual order. On iOS, read agent-device snapshot (without -i) from top to bottom. The order must match the visual order.
-    Report an order problem as a likely problem to check with the screen reader on a device, not as a confirmed failure.
+  Screen reader order and labels: on Android, compare audit's estimated TalkBack order with the visual order. Check suspected order problems with TalkBack on the device.
+    On iOS 27 or later, run agent-device voiceover --json. If VoiceOver is off, turn it on in Settings > Accessibility > VoiceOver and return to the app.
+    To move forward, run agent-device keyboard press right --modifiers control,option. Use left to move back. Use space to activate only on physical devices.
+    After each step, run agent-device voiceover --json. If speech is missing or stale, repeat the read without sending another key. Compare the speech with the expected order, name, role, and state.
+    If the device cannot run voiceover, use snapshot to check the order of the elements in the tree. Report VoiceOver order as unchecked.
+    Run agent-device close when the test ends. If you changed the VoiceOver setting, restore it on the device. For details, run agent-device help voiceover.
     Audit reports a name that controls of one role share. Check by hand that each label names its target ("Save Lemon Herb Rice", not "Save"), even when it is unique, and that controls of different roles do not share one name. A control must expose its state (selected, checked, disabled).
   Gesture-only actions: every swipe or long-press action needs another way to reach it, such as a visible control or an accessibility action.
     On the iOS simulator, agent-device snapshot -i --actions names the custom actions that a merged element hides.

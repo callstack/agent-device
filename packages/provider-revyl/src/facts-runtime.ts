@@ -230,6 +230,7 @@ export const revylUnavailableCells = Object.freeze({
   telephony: REVYL_TELEPHONY_UNAVAILABLE,
   tvRemote: liveSessionUnavailable,
   keyboard: liveSessionUnavailable,
+  voiceOver: liveSessionUnavailable,
   clipboard: liveSessionUnavailable,
   systemButton: liveSessionUnavailable,
   triggerAppEvent: liveSessionUnavailable,

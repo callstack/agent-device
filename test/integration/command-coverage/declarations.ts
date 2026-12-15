@@ -26,6 +26,7 @@ import {
   ANDROID_TV_REMOTE_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_UNINSTALL_CONTRACT_EVIDENCE,
   ANDROID_VIEWPORT_RUNTIME_CONTRACT_EVIDENCE,
+  ANDROID_VOICEOVER_CONTRACT_EVIDENCE,
   APPLE_ACTION_BUTTON_FACT_EVIDENCE,
   APPLE_HARDWARE_BUTTON_FACT_EVIDENCE,
   APPLE_HOVER_DENIAL_EVIDENCE,
@@ -448,6 +449,37 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       'packages/platform-linux/src/__tests__/clipboard.test.ts',
       'writeLinuxClipboard pipes the text to xclip on X11',
       'Linux clipboard writes through the supported X11 host-tool seam',
+    ),
+  },
+  [C.voiceover]: {
+    androidEmulator: androidEmulator.contract(
+      ANDROID_VOICEOVER_CONTRACT_EVIDENCE,
+      'Android does not expose VoiceOver',
+    ),
+    iosSimulator: iosSimulator.contract(
+      'packages/platform-apple/src/__tests__/interactor-runner-provider.test.ts',
+      'VoiceOver returns the enabled state and observed speech',
+      'the iOS runner reports the VoiceOver setting and latest speech',
+    ),
+    macos: macos.contract(
+      APPLE_NAVIGATION_FACTS_EVIDENCE.path,
+      APPLE_NAVIGATION_FACTS_EVIDENCE.test,
+      'macOS does not expose the iOS VoiceOver operation',
+    ),
+    tvos: tvos.contract(
+      APPLE_NAVIGATION_FACTS_EVIDENCE.path,
+      APPLE_NAVIGATION_FACTS_EVIDENCE.test,
+      'tvOS does not expose the iOS VoiceOver operation',
+    ),
+    web: web.contract(
+      'packages/platform-web/src/runtime.test.ts',
+      'back/home/orientation/tv-remote/keyboard never carried a web capability bucket',
+      'the web runtime refuses the native VoiceOver operation',
+    ),
+    linux: linux.contract(
+      LINUX_RUNTIME_EVIDENCE.path,
+      LINUX_RUNTIME_EVIDENCE.test,
+      'Linux does not bind VoiceOver',
     ),
   },
   [C.keyboard]: {

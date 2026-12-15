@@ -78,7 +78,7 @@ export async function createLimrunIosSession(
         : undefined;
     const device: DeviceInfo = appleOs
       ? { ...options.device, appleOs, name: model, model, osVersion }
-      : options.device;
+      : { ...options.device, osVersion: osVersion ?? options.device.osVersion };
     const runner = await dependencies.ios.createRunner({ ...options, device, client });
     return { ...options, device, platform: 'ios', client, runner, dependencies };
   } catch (error) {

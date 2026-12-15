@@ -77,6 +77,7 @@ const EXPECTED_CELLS = {
   keyboardDismiss: 'mode',
   keyboardEnter: 'mode',
   keyboardPress: 'mode',
+  voiceOver: 'mode',
   keyboardStatus: 'mode',
   listApps: 'mode',
   lockScreen: 'mode',

@@ -28,6 +28,7 @@ import type { FoldRuntimeOperations } from './fold-runtime.ts';
 import type { TelephonyRuntimeOperations } from './telephony-runtime.ts';
 import type { TvRemoteRuntimeOperations } from './tv-remote-runtime.ts';
 import type { KeyboardRuntimeOperations } from './keyboard-runtime.ts';
+import type { VoiceOverRuntimeOperations } from './voiceover-runtime.ts';
 import type { ClipboardRuntimeOperations } from './clipboard-runtime.ts';
 import type {
   LockScreenStatusRuntimeOperations,
@@ -87,6 +88,7 @@ export type PlatformRuntimeOperations = AccessibilityAuditRuntimeOperations &
   TelephonyRuntimeOperations &
   TvRemoteRuntimeOperations &
   KeyboardRuntimeOperations &
+  VoiceOverRuntimeOperations &
   ClipboardRuntimeOperations &
   SystemButtonRuntimeOperations &
   LockScreenStatusRuntimeOperations &
@@ -138,6 +140,7 @@ export const orientationRuntimePlanUses = Object.freeze([
 export const foldRuntimeUse = defineUse({ required: ['setFoldPose'] });
 export const telephonyRuntimeUse = defineUse({ required: ['sendTelephonyEvent'] });
 export const tvRemoteRuntimeUse = defineUse({ required: ['tvRemote'] });
+export const voiceOverRuntimeUse = defineUse({ required: ['voiceOver'] });
 export const keyboardStatusUse = defineUse({ required: ['keyboardStatus'] });
 export const keyboardDismissUse = defineUse({ required: ['keyboardDismiss'] });
 export const keyboardEnterUse = defineUse({ required: ['keyboardEnter'] });

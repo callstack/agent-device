@@ -549,6 +549,12 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `android_ime_helper_dispatch_rejected` | The test IME helper answered that it rejected the dispatch, so nothing was typed. |
 | `android_test_ime_rebind_unconfirmed` | The test IME rebind could not be confirmed, so the focused field may have no input session. |
 
+### `voiceover`
+
+| Reason | Meaning |
+| --- | --- |
+| `voiceover_app_not_foreground` | The runner could not verify that the session app was full screen without a system prompt. |
+
 ### `wait`
 
 | Reason | Meaning |
@@ -698,6 +704,7 @@ These reasons can come from more than one command.
 | `back_swipe_no_change` | The back swipe ran and left the app's screen unchanged. |
 | `back_swipe_unverified` | The back swipe ran, but the screen was already changing or could not be sampled afterwards. |
 | `back_swipe_not_dispatched` | The back swipe was refused before it reached the device. |
+| `voiceover_app_not_foreground` | The runner could not verify that the session app was full screen without a system prompt. |
 | `keyboard_return_unavailable` | A Return on the focused input could not be confirmed; a tap on the field may have landed. |
 | `keyboard_press_unverified` | XCTest could not confirm whether a hardware key reached the app. |
 | `keyboard_press_app_unavailable` | The runner could not confirm the app was in front with no blocking system prompt. |

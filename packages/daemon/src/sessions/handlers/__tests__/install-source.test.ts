@@ -18,6 +18,7 @@ import { perfRuntimeOperationFacts } from '@agent-device/contracts/perf-runtime'
 import { clipboardRuntimeOperationFacts } from '@agent-device/contracts/clipboard-runtime';
 import { gestureRuntimeOperationFacts } from '@agent-device/contracts/gesture-runtime';
 import { keyboardRuntimeOperationFacts } from '@agent-device/contracts/keyboard-runtime';
+import { voiceOverRuntimeOperationFacts } from '@agent-device/contracts/voiceover-runtime';
 import { systemButtonRuntimeOperationFacts } from '@agent-device/contracts/system-button-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import { screenshotRuntimeOperationFacts } from '@agent-device/contracts/screenshot-runtime';
@@ -510,6 +511,7 @@ function sourceRuntimeFacts(
       setOrientation: unavailable,
       unlockOrientation: unavailable,
       tvRemote: unavailable,
+      ...voiceOverRuntimeOperationFacts(unavailable),
       ...keyboardRuntimeOperationFacts({ unsupported: unavailable }),
       ...clipboardRuntimeOperationFacts({ unsupported: unavailable }),
       ...systemButtonRuntimeOperationFacts({ unsupported: unavailable }),

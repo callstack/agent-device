@@ -231,6 +231,13 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
         },
       },
       {
+        id: 'voiceover',
+        label: 'VoiceOver status and speech',
+        commands: ['voiceover'],
+        link: docs('commands', 'voiceover'),
+        note: 'Requires an open full-screen app on iOS or iPadOS 27 or later and an Apple runner built with Swift 6.4 or later.',
+      },
+      {
         id: 'react-native-overlays',
         label: 'React Native overlay dismissal',
         commands: ['react-native'],

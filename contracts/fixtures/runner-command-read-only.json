@@ -265,5 +265,11 @@
       "command": "accessibilityAudit"
     },
     "readOnly": true
+  },
+  {
+    "command": {
+      "command": "voiceover"
+    },
+    "readOnly": true
   }
 ]

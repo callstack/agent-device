@@ -205,6 +205,9 @@ extension RunnerTests {
     if command.command == .keyboardPress, springboardRoute != false {
       return keyboardPressAppUnavailable
     }
+    if command.needsVoiceOverForeground, springboardRoute != false {
+      return voiceOverAppUnavailable
+    }
     guard let routeToSpringboard = springboardRoute else {
       return Response(ok: false, error: ErrorPayload(
         code: RunnerWireErrorCode.alertUnresolved,
@@ -399,6 +402,10 @@ extension RunnerTests {
     alertDeadline: Date?,
     routeToSpringboard: Bool
   ) throws -> Response {
+    if command.command == .voiceover {
+      mainOwned.soleDisplayPortraitSize = nil
+      return try executeVoiceOver(command: command)
+    }
     let preparation = prepareActiveCommandContext(
       command: command,
       routeToSpringboard: routeToSpringboard
@@ -780,7 +787,7 @@ extension RunnerTests {
     _ command: Command
   ) -> Bool? {
 #if os(iOS)
-    guard command.command == .keyboardPress || isCoordinateOnlyTap(command) else {
+    guard command.command == .keyboardPress || command.needsVoiceOverForeground || isCoordinateOnlyTap(command) else {
       return false
     }
     #if AGENT_DEVICE_RUNNER_UNIT_TESTS

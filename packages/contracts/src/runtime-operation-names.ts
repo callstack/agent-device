@@ -49,6 +49,7 @@ export const RUNTIME_OPERATION_NAMES = [
   'keyboardEnter',
   'keyboardPress',
   'keyboardStatus',
+  'voiceOver',
   'listApps',
   'lockScreen',
   'lockScreenStatus',

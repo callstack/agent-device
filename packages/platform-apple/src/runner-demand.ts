@@ -113,6 +113,7 @@ const APPLE_SIMULATOR_OPERATION_HOSTS: Readonly<
   keyboardEnter: 'runner',
   keyboardPress: 'runner',
   keyboardStatus: 'runner',
+  voiceOver: 'runner',
   triggerAppEvent: 'runner',
   readAlert: 'runner',
   awaitAlert: 'runner',

@@ -90,6 +90,7 @@ const RUNNER_TRANSPORT_METHODS: Record<
     invoke: (i) => i.keyboardPress!({ key: 'f', modifiers: ['command'] }),
     runnerCommand: 'keyboardPress',
   },
+  voiceOver: { invoke: (i) => i.voiceOver!(), runnerCommand: 'voiceover' },
   keyboardStatus: { invoke: (i) => i.keyboardStatus!(), runnerCommand: 'keyboardStatus' },
   writeClipboard: { invoke: (i) => i.writeClipboard!('hi'), runnerCommand: 'pasteboardWrite' },
   // R59: same reading as `readTextAtPoint` — the macOS-helper branch is reachable only for a
@@ -568,4 +569,39 @@ test('app-scoped reads inherit the bound target and preserve explicit overrides'
     await read('com.example.override');
     assert.equal(calls.at(-1)?.command.appBundleId, 'com.example.override');
   }
+});
+
+test('VoiceOver returns the enabled state and observed speech', async () => {
+  const calls: RecordedRunnerCall[] = [];
+  const voiceover = { enabled: true, speech: 'Save' };
+  const interactor = createAppleInteractor(
+    IOS_SIMULATOR,
+    { appBundleId: 'com.example.app' },
+    createLiveTestHostEnvironment(),
+    recordingRunnerProvider(calls, { voiceover }),
+  );
+  assert.deepEqual(await interactor.voiceOver!(), voiceover);
+  assert.equal(calls[0]?.command.appBundleId, 'com.example.app');
+});
+
+test('VoiceOver omits speech when disabled or no utterance is available', async () => {
+  for (const voiceover of [{ enabled: false, speech: 'Stale' }, { enabled: true }]) {
+    const interactor = createAppleInteractor(
+      IOS_SIMULATOR,
+      { appBundleId: 'com.example.app' },
+      createLiveTestHostEnvironment(),
+      recordingRunnerProvider([], { voiceover }),
+    );
+    assert.deepEqual(await interactor.voiceOver!(), { enabled: voiceover.enabled });
+  }
+});
+
+test('VoiceOver rejects incomplete runner replies', async () => {
+  const interactor = createAppleInteractor(
+    IOS_SIMULATOR,
+    { appBundleId: 'com.example.app' },
+    createLiveTestHostEnvironment(),
+    recordingRunnerProvider([], { voiceover: {} }),
+  );
+  await assert.rejects(interactor.voiceOver!(), { code: 'COMMAND_FAILED' });
 });

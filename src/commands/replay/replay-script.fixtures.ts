@@ -156,6 +156,7 @@ const REPLAY_SCRIPT_LINE_PLANS = {
   'install-from-source': GENERIC_REPLAY_LINE,
   is: GENERIC_REPLAY_LINE,
   keyboard: GENERIC_REPLAY_LINE,
+  voiceover: GENERIC_REPLAY_LINE,
   logs: GENERIC_REPLAY_LINE,
   network: GENERIC_REPLAY_LINE,
   orientation: GENERIC_REPLAY_LINE,

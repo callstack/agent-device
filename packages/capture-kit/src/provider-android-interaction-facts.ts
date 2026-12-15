@@ -19,6 +19,7 @@ import {
 } from '@agent-device/contracts/system-button-runtime';
 import { clipboardRuntimeOperationFacts } from '@agent-device/contracts/clipboard-runtime';
 import { keyboardRuntimeOperationFacts } from '@agent-device/contracts/keyboard-runtime';
+import { voiceOverRuntimeOperationFacts } from '@agent-device/contracts/voiceover-runtime';
 import { orientationRuntimeOperationFacts } from '@agent-device/contracts/orientation-runtime';
 import { tvRemoteRuntimeOperationFacts } from '@agent-device/contracts/tv-remote-runtime';
 import { typeTextRuntimeOperationFacts } from '@agent-device/contracts/type-text-runtime';
@@ -71,6 +72,7 @@ export function providerAndroidInteractionFacts(
             'tv-remote is supported only on Android TV targets.',
           ),
     }),
+    ...voiceOverRuntimeOperationFacts(unsupported),
     ...keyboardRuntimeOperationFacts({
       unsupported,
       status: available,
