@@ -13,6 +13,32 @@ extension RunnerTests {
     XCTAssertEqual(events, ["select", "delete"])
   }
 
+  func testUnavailableKeyboardStopsWhenTheFieldResignsOnDelete() {
+    let keys = Self.simulatorClearKeys { _ in nil }
+    for resignOn in [1, 4] {
+      var deletes = 0
+      var focused = true
+      var value = "original"
+      XCTAssertThrowsError(try Self.clearUntilEmpty(
+        clearOnce: {
+          let failure = keys.send(focused: focused, selectAll: {}, delete: {
+            deletes += 1
+            if deletes == resignOn {
+              if resignOn == 1 { value = "" }
+              focused = false
+            }
+          })
+          return failure == nil ? .posted : .stop
+        },
+        read: {
+          try keys.checkFocus(focused)
+          return .text(value)
+        }
+      )) { XCTAssertTrue($0 is ClearFocusLost) }
+      XCTAssertEqual(deletes, resignOn)
+    }
+  }
+
   func testFailedHIDDeleteNeverRepeatsTheKeyThroughXCTest() {
     let keys = ClearKeys.simulatorHIDDelete { "dispatch failed" }
     let failure = keys.send(focused: true, selectAll: {}) { XCTFail("HID may already have sent key-down") }

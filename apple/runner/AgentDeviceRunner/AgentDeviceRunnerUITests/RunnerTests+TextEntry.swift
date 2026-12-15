@@ -423,6 +423,17 @@ extension RunnerTests {
   /// shortening, or has had at least one burst more than it needs. Returns `.clearNotObserved` when a
   /// simulator HID clear stopped with text possibly left, so the caller types nothing.
   func clearTextInput(app: XCUIApplication, reader: inout TextEntryReader) throws -> TextEntryFailure? {
+    do {
+      return try clearBoundInput(app: app, reader: &reader)
+    } catch is ClearFocusLost {
+      NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR stopped=focus-lost")
+      return .clearNotObserved
+    }
+  }
+
+  struct ClearFocusLost: Error {}
+
+  private func clearBoundInput(app: XCUIApplication, reader: inout TextEntryReader) throws -> TextEntryFailure? {
     guard let input = try reader.input() else {
       return nil
     }
@@ -481,6 +492,12 @@ extension RunnerTests {
       reader.dispatch { input.element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: burst)) }
       return nil
     }
+    var keys = ClearKeys.xCTest(requireFocus: false)
+    func clearInput() throws -> ResolvedTextEntryInput? {
+      let current = try reader.input()
+      try keys.checkFocus(current?.snapshot.map { snapshotHasKeyboardFocus($0) } == true)
+      return current
+    }
 #if os(iOS)
     // The tap aims at the end of what the field shows, which a long value has scrolled past, so
     // bursts from there reach only what is before the caret (#3851). Select all reaches all of it, but
@@ -490,16 +507,13 @@ extension RunnerTests {
       var passes = 0
       var clearStopped = false
 #if targetEnvironment(simulator)
-      var keys = ClearKeys.xCTest(requireFocus: false)
       // The value before the latest HID Delete. The app handles a HID key press after it is
       // dispatched, so the read that follows waits for the value to move off it.
       var hidPassBaseline: TextValueRead?
-#else
-      let keys = ClearKeys.xCTest(requireFocus: false)
 #endif
       let outcome = try Self.clearUntilEmpty(
         clearOnce: {
-          guard let input = try reader.input() else {
+          guard let input = try clearInput() else {
             return .stop
           }
           passes += 1
@@ -528,10 +542,13 @@ extension RunnerTests {
           return .posted
         },
         read: {
-          let read = textValueRead(for: try reader.input()?.attributes, treatingPlaceholderAsEmpty: true)
+          let read = textValueRead(for: try clearInput()?.attributes, treatingPlaceholderAsEmpty: true)
 #if targetEnvironment(simulator)
           if let baseline = hidPassBaseline {
-            return try awaitHIDClearRead(reader: &reader, first: read, baseline: baseline)
+            return try awaitHIDClearRead(first: read, baseline: baseline) {
+              reader.dispatch { sleepFor(TextEntryTiming.pollInterval) }
+              return textValueRead(for: try clearInput()?.attributes, treatingPlaceholderAsEmpty: true)
+            }
           }
 #endif
           return read
@@ -544,7 +561,7 @@ extension RunnerTests {
       if clearStopped { return .clearNotObserved }
       // Text left after every pass goes to the bursts; an input that no longer resolves is not typed into.
       guard outcome == .notCleared,
-            let remaining = try reader.input().flatMap({ editableTextValue(for: $0.attributes, treatingPlaceholderAsEmpty: true) })
+            let remaining = try clearInput().flatMap({ editableTextValue(for: $0.attributes, treatingPlaceholderAsEmpty: true) })
       else {
         return nil
       }
@@ -552,27 +569,28 @@ extension RunnerTests {
     }
 #endif
     if defersCaretTap {
-      guard let fallbackInput = try reader.input() else {
+      guard let fallbackInput = try clearInput() else {
         return nil
       }
 #if !os(tvOS)
       try reader.dispatch { try moveCaretToEnd(app: app, input: fallbackInput) }
 #endif
-      guard try reader.input() != nil else {
+      guard try clearInput() != nil else {
         let burst = Self.textClearBurst(valueLength: valueLength)
         reader.dispatch { fallbackInput.element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: burst)) }
         return nil
       }
     }
     for _ in 0...(valueLength / Self.maxTextClearBurst + 1) {
-      guard let input = try reader.input() else {
+      guard let input = try clearInput() else {
         return nil
       }
       let burst = Self.textClearBurst(valueLength: valueLength)
       reader.dispatch { input.element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: burst)) }
-      // A burst that covers the value needs no read.
+      // Even the last burst can make the field resign before replacement.
+      if keys.requiresFocus { _ = try clearInput() }
       guard burst < valueLength + Self.textClearSlack,
-            let remaining = try reader.input().flatMap({ editableTextValue(for: $0.attributes, treatingPlaceholderAsEmpty: true) }),
+            let remaining = try clearInput().flatMap({ editableTextValue(for: $0.attributes, treatingPlaceholderAsEmpty: true) }),
             Self.textClearContinues(clearedLength: valueLength, remainingLength: remaining.count)
       else {
         return nil
@@ -594,15 +612,25 @@ extension RunnerTests {
       }
     }
 
-    func send(focused: Bool, selectAll: () -> Void, delete: () -> Void) -> String? {
+    var requiresFocus: Bool {
       switch self {
-      case .xCTest(let requireFocus):
-        guard !requireFocus || focused else { return "focus-lost" }
+      case .xCTest(let required): return required
+      case .simulatorHIDDelete: return true
+      }
+    }
+
+    func checkFocus(_ focused: @autoclosure () -> Bool) throws {
+      if requiresFocus && !focused() { throw ClearFocusLost() }
+    }
+
+    func send(focused: Bool, selectAll: () -> Void, delete: () -> Void) -> String? {
+      guard !requiresFocus || focused else { return "focus-lost" }
+      switch self {
+      case .xCTest:
         selectAll()
         delete()
         return nil
       case .simulatorHIDDelete(let press):
-        guard focused else { return "focus-lost" }
         selectAll()
         return press()
       }
@@ -626,15 +654,14 @@ extension RunnerTests {
   /// A field that refused the edit keeps its value, so the last read stands. A Delete the app
   /// handles after the window has landed by the time the next pass's XCTest Command-A returns.
   private func awaitHIDClearRead(
-    reader: inout TextEntryReader,
     first: TextValueRead,
-    baseline: TextValueRead
+    baseline: TextValueRead,
+    poll: () throws -> TextValueRead
   ) throws -> TextValueRead {
     let deadline = Date().addingTimeInterval(TextEntryTiming.hidClearObservationWindow)
     var read = first
     while read == baseline && Date() < deadline {
-      reader.dispatch { sleepFor(TextEntryTiming.pollInterval) }
-      read = textValueRead(for: try reader.input()?.attributes, treatingPlaceholderAsEmpty: true)
+      read = try poll()
     }
     return read
   }
