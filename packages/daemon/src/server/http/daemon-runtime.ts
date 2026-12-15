@@ -1,6 +1,5 @@
 import type { ExpiryProviderSettlement } from '../lease-session-end.ts';
 import type { ComposeDaemonRuntimeDeps } from './daemon-runtime-deps.ts';
-import { recoverAppLogResourcesAfterDaemonLock } from '@agent-device/capture-kit/app-log-resource-recovery';
 import {
   resolveAppLogSessionArtifacts,
   resolveSessionRequestLogPath,
@@ -641,9 +640,7 @@ async function startDaemonRuntimeOnHost(
     if (httpPort) stdout.write(`AGENT_DEVICE_DAEMON_HTTP_PORT=${httpPort}\n`);
   };
 
-  rollback.onRollback(async () => {
-    await deps.ownerLifecycle.clearDaemonLockConfiguration();
-  });
+  rollback.onRollback(() => deps.ownerLifecycle.clearDaemonLockConfiguration());
   const registration = attachmentRegistration ?? (await acquireRegistration());
   rollback.onRollback(() => {
     expiredProviderLeaseReleaser.finishPersistence({ retainRegistration: false });
@@ -658,30 +655,13 @@ async function startDaemonRuntimeOnHost(
     hasDeviceClaimAuthority: (device) => processOwnsActiveDeviceClaim(device, env),
     onDiagnostic: (diagnostic) => startupDiagnostics.push(diagnostic),
   });
-  const legacyMarkerRecovery = await deps.ownerLifecycle.recoverLegacyAppLogMarkers(sessionsDir);
-  appLogAdmissionLedger.retainLegacyMarkers(legacyMarkerRecovery.retained);
-  for (const markerPath of legacyMarkerRecovery.recovered) {
-    startupDiagnostics.push({
-      phase: 'app_log_legacy_marker_recovered',
-      resourcePath: markerPath,
-      data: {},
-    });
-  }
-  for (const retained of legacyMarkerRecovery.retained) {
-    startupDiagnostics.push({
-      phase: 'app_log_legacy_marker_retained',
-      resourcePath: retained.markerPath,
-      data: {
-        reason: retained.reason,
-        ...(retained.message === undefined ? {} : { message: retained.message }),
-      },
-    });
-  }
-  await recoverAppLogResourcesAfterDaemonLock({
+  const { recoverAppLogSessionsAtStartup } = await import('./daemon-startup-app-log-recovery.ts');
+  await recoverAppLogSessionsAtStartup({
     sessionsDir,
+    ownerLifecycle: deps.ownerLifecycle,
     gateway: deviceRuntimeGateway,
-    scope: createRecoveryPlatformScope(),
-    onDiagnostic: (diagnostic) => startupDiagnostics.push(diagnostic),
+    appLogAdmissionLedger,
+    startupDiagnostics,
   });
   providerRentals.restore();
   const providerRecovery = withDaemonDiagnosticsScope({ logPath }, async () => {

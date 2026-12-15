@@ -19,14 +19,23 @@ test('daemon startup awaits app-log recovery after acquiring the lock and before
   const acquiredLock = source.indexOf(
     'const registration = attachmentRegistration ?? (await acquireRegistration());',
   );
-  const legacyRecovery = source.indexOf('await deps.ownerLifecycle.recoverLegacyAppLogMarkers(');
-  const recovery = source.indexOf('await recoverAppLogResourcesAfterDaemonLock(');
+  const startupRecovery = source.indexOf('await recoverAppLogSessionsAtStartup(');
   const openedServers = source.indexOf('await openDaemonServers(');
 
   expect(acquiredLock).toBeGreaterThanOrEqual(0);
-  expect(legacyRecovery).toBeGreaterThan(acquiredLock);
+  expect(startupRecovery).toBeGreaterThan(acquiredLock);
+  expect(openedServers).toBeGreaterThan(startupRecovery);
+
+  const recoverySource = fs.readFileSync(
+    new URL('../http/daemon-startup-app-log-recovery.ts', import.meta.url),
+    'utf8',
+  );
+  const legacyRecovery = recoverySource.indexOf(
+    'await input.ownerLifecycle.recoverLegacyAppLogMarkers(',
+  );
+  const recovery = recoverySource.indexOf('await recoverAppLogResourcesAfterDaemonLock(');
+  expect(legacyRecovery).toBeGreaterThanOrEqual(0);
   expect(recovery).toBeGreaterThan(legacyRecovery);
-  expect(openedServers).toBeGreaterThan(recovery);
 });
 
 test('daemon startup configures the Apple runner owner after acquiring the lock, not before', () => {

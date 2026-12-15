@@ -496,6 +496,22 @@ extension RunnerTests {
     XCTAssertEqual(status.lifecycleErrorHint, hint)
   }
 
+  func testCommandJournalKeepsTheAlertAChoiceRefusalSaw() {
+    let journal = RunnerCommandJournal()
+    let alert = runnerJournalCommand("alert", id: "alert-refusal")
+    var error = ErrorPayload(code: "ALERT_BUTTON_NOT_FOUND", message: "alert accept recognized no button label")
+    error.alertTitle = "„Runner“ möchte dir Mitteilungen senden"
+    error.alertButtons = ["Nicht erlauben", "Erlauben"]
+
+    journal.accept(command: alert)
+    journal.finish(command: alert, response: Response(ok: false, error: error))
+
+    let status = journal.status(normalizedCommandId: "alert-refusal")
+    XCTAssertEqual(status.lifecycleErrorCode, "ALERT_BUTTON_NOT_FOUND")
+    XCTAssertEqual(status.lifecycleErrorAlertTitle, "„Runner“ möchte dir Mitteilungen senden")
+    XCTAssertEqual(status.lifecycleErrorAlertButtons, ["Nicht erlauben", "Erlauben"])
+  }
+
   func testCommandJournalRetainsCompletedSequenceResults() throws {
     let journal = RunnerCommandJournal()
     let sequence = runnerJournalCommand("sequence", id: "sequence-completed")

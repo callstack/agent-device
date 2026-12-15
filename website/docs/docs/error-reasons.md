@@ -23,11 +23,14 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
+| `alert_button_not_found` | No alert button matched `alert accept\|dismiss`: no English label ranked, no enabled button carried the `--label` text, or the alert changed before the tap. Nothing was tapped. |
+| `alert_button_ambiguous` | Several enabled alert buttons ranked equally, or carried the `--label` text. Nothing was tapped. |
 | `alert-not-found` | No alert was visible to `alert accept` or `alert dismiss`, from the tree-based driver or the macOS helper, so nothing was pressed. Retry once the alert shows, or inspect `snapshot -i`. |
 | `alert-wait-timeout` | `alert wait` saw no actionable alert within its window. |
 | `alert_button_undecided` | The sheet's buttons name no single choice for the asked-for action. |
 | `alert_capture_undecided` | The capture is alert-shaped but resolves to no single alert. |
 | `alert-window-expired` | A press went out but the confirm window never settled whether the alert is gone. |
+| `alert-label-unsupported` | `alert accept\|dismiss --label` reached a backend that cannot choose a button by label; only the iOS XCTest runner can. Nothing was pressed. |
 | `alert-wait-window-too-long` | `alert wait` was given a longer window than it can honour; the command refuses it before running and never shortens it. `details.maxWaitWindowMs` names the limit. |
 
 ### `audit`
@@ -171,6 +174,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `fill_text_stdin_unparameterized_recording` | `fill --text-stdin` needs `--record-as` or `--no-record` while a recording is armed, so the stdin text stays out of the script. |
 | `android_test_ime_rebind_unconfirmed` | The test IME rebind could not be confirmed, so the focused field may have no input session. |
 | `android_fill_target_moved` | No visible node with the resolved identity covers the fill point. |
+| `vega_fill_target_moved` | The field at the fill point is not the one the selector resolved. |
 | `fill_target_missing` | Only the text arrived: one value that is no target, or a blank target before the text. |
 | `fill_text_stdin_tty` | stdin is a terminal, so the command would wait for input no one is piping. |
 | `fill_text_stdin_too_large` | The piped input passed the byte limit of 64 KiB. |
@@ -574,6 +578,27 @@ These reasons can come from more than one command.
 | --- | --- |
 | `vega-adapter-host-unbound` | A Vega CLI call reached the scope default without a host-bound provider. |
 
+### Vega snapshot
+
+| Reason | Meaning |
+| --- | --- |
+| `vega-app-without-window` | The app stayed an entry with no window, so the capture would show its screen as empty. |
+
+### Vega text entry
+
+| Reason | Meaning |
+| --- | --- |
+| `vega-text-entry-failed` | The text-entry command exited nonzero. Its own output is not reported: it can name the typed text. |
+
+### Vega vda route
+
+| Reason | Meaning |
+| --- | --- |
+| `vega-vda-not-found` | The host has no `vda` on the Vega CLI's path. |
+| `vega-vda-device-not-listed` | `vda devices` listed no device. |
+| `vega-vda-no-matching-hostname` | No single listed `vda` device reports the hostname the Vega CLI reports for this device. |
+| `vega-vda-hostname-unreadable` | The Vega CLI reported no hostname for the device, so nothing could be matched to it. |
+
 ### Android adb port reverse
 
 | Reason | Meaning |
@@ -668,6 +693,8 @@ These reasons can come from more than one command.
 | `text_input_probe_unavailable` | The runner could not tell whether a coordinate `fill` point holds a text input; nothing was tapped. |
 | `synthesized_gesture_not_dispatched` | The runner refused the gesture before its events reached XCTest, so nothing was sent. |
 | `synthesized_gesture_outcome_unknown` | The gesture failed after its events reached XCTest, so it may have run. |
+| `alert_button_not_found` | No alert button matched `alert accept\|dismiss`: no English label ranked, no enabled button carried the `--label` text, or the alert changed before the tap. Nothing was tapped. |
+| `alert_button_ambiguous` | Several enabled alert buttons ranked equally, or carried the `--label` text. Nothing was tapped. |
 | `back_swipe_no_change` | The back swipe ran and left the app's screen unchanged. |
 | `back_swipe_unverified` | The back swipe ran, but the screen was already changing or could not be sampled afterwards. |
 | `back_swipe_not_dispatched` | The back swipe was refused before it reached the device. |

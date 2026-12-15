@@ -345,6 +345,33 @@ prompt, which the runner leaves unanswered. Either can follow a dispatch, so the
 `lock-screen-secure`. A runtime without XCUIDevice's lock button answers
 `HARDWARE_CONTROL_UNAVAILABLE` before pressing anything.
 
+An `alert` request with `action` `accept` or `dismiss` can carry `text`, the exact label of the
+button to activate. Without it, the runner ranks English labels only; the one other choice is the
+close element of a popover marked "dismiss popup", for `dismiss`. With `text`, the runner looks only
+at SpringBoard's own blocking system alert, never at an app's alert, and refuses a modal mirrored
+from a remote host as `ALERT_UNRESOLVED`. It matches the alert's enabled buttons before it checks
+hittability. When no button ranks or carries the label, the runner returns
+`ALERT_BUTTON_NOT_FOUND`. When several buttons rank equally or carry the label, it returns
+`ALERT_BUTTON_AMBIGUOUS`. Both refusals activate nothing and carry `alertTitle` and `alertButtons`,
+the labels of the alert's enabled buttons. The host publishes them as `details.alertTitle` and
+`details.alertButtons` with `details.reason` `alert_button_not_found` or `alert_button_ambiguous`
+and `details.dispatched: "no"`. A lifecycle status of such a refusal carries them as
+`lifecycleErrorAlertTitle` and `lifecycleErrorAlertButtons`.
+
+At the handoff to the tap event, after the destination is prepared, the runner reads the alert
+again. When its title, content or buttons changed, when the chosen button is gone, disabled,
+relabeled, not hittable or moved, or when a `text` label no longer names exactly that one enabled
+button, it returns `ALERT_BUTTON_NOT_FOUND` and sends no event. After a tap with `text`, only a gone
+alert is a success; changed content returns `ALERT_CONFIRMATION_UNAVAILABLE`. The host retries a
+labeled `accept` or `dismiss` only while no alert is found, never after `ALERT_UNRESOLVED`.
+
+An `alert` `get` on SpringBoard's `Open in “<App>”?` launch confirmation returns
+`launchConfirmationPrompt: true`. `open` answers it with `accept` and `launchConfirmationOnly: true`.
+The runner then presses the confirmation's open button by its label in the simulator's language.
+It reads the alert again just before the tap. When the alert is not the marked confirmation, for
+example a permission prompt that replaced it, it returns `ALERT_NOT_LAUNCH_CONFIRMATION` and taps
+nothing.
+
 `data` is command-specific. Common fields include snapshot nodes, text lookup results, gesture timing, visibility metadata, and screenshot or recording output details.
 
 Capture-plan snapshots carry `snapshotViewport`, the acquisition's declared viewport evidence.

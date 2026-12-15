@@ -129,6 +129,13 @@ test('remote proxy logs read isolates retained logs across session reuse and col
   });
   const daemon = await createProviderScenarioHarness({
     appleToolProvider: () => appleTool.provider,
+    appleRunnerProvider: () => ({
+      hasLiveSession: () => true,
+      runCommand: async (_device, command) => {
+        assert.equal(command.command, 'snapshot');
+        return { nodes: [] };
+      },
+    }),
     deviceInventoryProvider: async () => [PROVIDER_SCENARIO_IOS_SIMULATOR, secondSimulator],
   });
   const proxy = await createProviderScenarioProxy(daemon, { clientToken: 'proxy-logs-token' });

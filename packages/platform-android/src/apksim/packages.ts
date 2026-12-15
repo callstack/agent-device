@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { lstatIfPresent } from '@agent-device/host-kit/file';
+import { isRecord } from '@agent-device/kernel/record';
 import { randomUUID } from 'node:crypto';
 import { extractArchiveSafely } from '@agent-device/host-kit/archive';
 import { runCmd } from '@agent-device/host-kit/command';
@@ -16,7 +16,7 @@ import { readHostCpuArch } from '@agent-device/host-kit/process';
 import { AppError } from '@agent-device/kernel/errors';
 import { resolveAndroidArchivePackageName } from '../manifest.ts';
 import { classifyAndroidAppTarget } from '../open-target.ts';
-import { instanceRoot } from './control.ts';
+import { apksimDirectoryStat, instanceRoot, parseApksimJson } from './control.ts';
 
 export const apksimEnv = { ANDROID_CLI_APKSIM: '1' };
 
@@ -79,24 +79,14 @@ export async function listPackages(instance: string, signal: AbortSignal) {
 }
 
 export function parsePackageList(json: string) {
-  let result: unknown;
-  try {
-    result = JSON.parse(json);
-  } catch (error) {
-    throw new AppError('COMMAND_FAILED', 'Invalid apksim package list.', undefined, error);
-  }
+  const result = parseApksimJson(json);
   if (!Array.isArray(result)) throw new AppError('COMMAND_FAILED', 'Invalid apksim package list.');
   return result.map((item: unknown) => {
-    if (
-      !item ||
-      typeof item !== 'object' ||
-      !('packageName' in item) ||
-      typeof item.packageName !== 'string'
-    ) {
+    if (!isRecord(item) || typeof item.packageName !== 'string') {
       throw new AppError('COMMAND_FAILED', 'Invalid apksim package.');
     }
     const id = item.packageName;
-    return { id, name: 'label' in item && typeof item.label === 'string' ? item.label : id };
+    return { id, name: typeof item.label === 'string' ? item.label : id };
   });
 }
 
@@ -123,41 +113,24 @@ export async function installPackage(
   }
 }
 
-function checkInstallPath(root: string, dir: string) {
-  const owner = hostFileLstatSync(root).uid;
-  for (const entry of [
-    root,
-    path.join(root, 'data'),
-    path.dirname(dir),
-    dir,
-    path.join(dir, 'base.apk'),
-  ]) {
-    const stat = hostFileLstatSync(entry);
-    if (
-      stat.uid !== owner ||
-      stat.mode & 0o022 ||
-      !(path.basename(entry) === 'base.apk' ? stat.isFile() : stat.isDirectory())
-    ) {
-      throw new AppError('COMMAND_FAILED', 'Invalid APKSim install path.');
-    }
-  }
-}
-
 async function installDirectory(root: string, name: string) {
-  const app = path.join(root, 'data', 'app');
-  if (await hostFileExists(app)) {
-    const installs = (await readHostDirectory(app, { withFileTypes: true })).filter(
-      (entry) => entry.isDirectory() && entry.name.startsWith(name + '-'),
-    );
-    if (installs.length > 1)
-      throw new AppError('AMBIGUOUS_MATCH', 'Multiple apksim installs for ' + name);
-    if (installs[0]) {
-      const dir = path.join(app, installs[0].name);
-      checkInstallPath(root, dir);
-      return dir;
-    }
-  }
-  throw new AppError('APP_NOT_INSTALLED', 'No apksim install for ' + name);
+  const data = path.join(root, 'data');
+  const app = path.join(data, 'app');
+  const installs = [root, data, app].every(apksimDirectoryStat)
+    ? (await readHostDirectory(app, { withFileTypes: true })).filter(
+        (entry) => entry.isDirectory() && entry.name.startsWith(name + '-'),
+      )
+    : [];
+  if (installs.length > 1)
+    throw new AppError('AMBIGUOUS_MATCH', 'Multiple apksim installs for ' + name);
+  if (!installs[0]) throw new AppError('APP_NOT_INSTALLED', 'No apksim install for ' + name);
+  const dir = path.join(app, installs[0].name);
+  const install = apksimDirectoryStat(dir);
+  if (!install) throw new AppError('COMMAND_FAILED', 'Missing APKSim install.');
+  const apk = hostFileLstatSync(path.join(dir, 'base.apk'));
+  if (!apk.isFile() || apk.uid !== install.uid || apk.mode & 0o022)
+    throw new AppError('COMMAND_FAILED', 'Invalid APKSim install path.');
+  return dir;
 }
 
 export async function prepareInstalledPackage(
@@ -193,13 +166,7 @@ export async function prepareNativeLibraries(
   if (!abi) return;
   const lib = path.join(dir, 'lib');
   const destination = path.join(lib, arch);
-  const owner = hostFileLstatSync(dir).uid;
-  for (const value of [lib, destination]) {
-    const stat = lstatIfPresent(value);
-    if (!stat) return;
-    if (!stat.isDirectory() || stat.uid !== owner || stat.mode & 0o022)
-      throw new AppError('COMMAND_FAILED', 'Invalid apksim library directory.');
-  }
+  if (!apksimDirectoryStat(lib) || !apksimDirectoryStat(destination)) return;
   if ((await readHostDirectory(destination)).length) return;
   const staging = path.join(lib, '.apksim-' + randomUUID());
   const prefix = 'lib/' + abi + '/';

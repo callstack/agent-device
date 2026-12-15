@@ -7,6 +7,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { createAndroidInteractor } from './android.ts';
 import {
   fillAndroid,
+  handleAndroidAlert,
   openAndroidApp,
   scrollAndroid,
   snapshotAndroid,
@@ -22,6 +23,7 @@ vi.mock('@agent-device/platform-android/mechanics', async (importOriginal) => {
     fillAndroid: vi.fn(),
     openAndroidApp: vi.fn(),
     typeAndroid: vi.fn(),
+    handleAndroidAlert: vi.fn(actual.handleAndroidAlert),
   };
 });
 
@@ -139,6 +141,20 @@ test('alert reads ride the session-scope helper, not a per-probe cold start', as
 
   const options = snapshotAndroidMock.mock.lastCall?.[1];
   expect(options?.helperSessionScope).toBe('daemon-session');
+});
+
+test('alert accept and dismiss refuse --label before reading or pressing anything', async () => {
+  const interactor = createAndroidInteractor(device);
+  for (const leg of [interactor.acceptAlert, interactor.dismissAlert]) {
+    if (!leg) throw new Error('Android interactor must expose its acting alert legs');
+    await expect(leg({ label: 'Allow' })).rejects.toMatchObject({
+      code: 'UNSUPPORTED_OPERATION',
+      details: { reason: 'alert-label-unsupported', dispatched: 'no' },
+    });
+  }
+  // The alert leg is where every Android alert read and press starts, so it must not run at all.
+  expect(vi.mocked(handleAndroidAlert)).not.toHaveBeenCalled();
+  expect(snapshotAndroidMock).not.toHaveBeenCalled();
 });
 
 test('a transient snapshot reaches the Android capture with its settle deadline', async () => {

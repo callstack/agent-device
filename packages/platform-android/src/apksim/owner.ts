@@ -17,7 +17,7 @@ import {
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { AppError } from '@agent-device/kernel/errors';
 import {
-  apksimDirectoryExists,
+  apksimDirectoryStat,
   assertApksimHome,
   endpointControl,
   controlUnavailable,
@@ -65,7 +65,7 @@ export function registerApksimOwner(root: string, owner: OwnerIdentity) {
   const dir = path.dirname(link);
   const control = endpointControl(link);
   ensureHostDirectorySync(dir);
-  if (!apksimDirectoryExists(dir)) throw unavailableControl();
+  if (!apksimDirectoryStat(dir)) throw unavailableControl();
   // This hard link pins the listener across daemon death and replacement of control.sock.
   linkHostFileSync(path.join(root, 'control.sock'), link);
   return {
@@ -84,7 +84,7 @@ export async function cleanupApksimForOwner(
   assertApksimHome(home);
   const storage = path.join(home, '.apksim');
   const dir = ownerDir(storage, owner);
-  if (!apksimDirectoryExists(storage) || !apksimDirectoryExists(dir)) return;
+  if (!apksimDirectoryStat(storage) || !apksimDirectoryStat(dir)) return;
   const entries = await readHostDirectory(dir, { withFileTypes: true });
   const results = await Promise.allSettled(
     entries

@@ -161,16 +161,16 @@ function launchConfirmationUnansweredWarning(reason: LaunchConfirmationUnanswere
   if (reason === 'url-owner-unresolved') {
     return (
       'iOS is still holding the launch confirmation and the installed app that owns the launch ' +
-      "URL's scheme could not be resolved, so this launch URL has not reached the app. Answer it " +
-      'with `alert accept`.'
+      "URL's scheme could not be resolved, so this launch URL has not reached the app. Read its " +
+      'buttons with `alert get`, then answer it with `alert accept --label "<open button>"`.'
     );
   }
   return (
     'iOS shows an alert this open did not recognize (alert-unrecognized), so it left the launch ' +
     'URL unconfirmed. The alert can be the launch confirmation in another language, or an alert ' +
     "of the app's own, such as a permission prompt. Read it with `alert get`. Answer with " +
-    '`alert accept` only when it is the launch confirmation; answer any other alert on its own ' +
-    'terms.'
+    '`alert accept --label "<open button>"` only when it is the launch confirmation; answer any ' +
+    'other alert on its own terms.'
   );
 }
 

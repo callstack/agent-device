@@ -108,6 +108,19 @@ export async function readScrollEdgeState(
 }
 
 /**
+ * The element a swipe starting at `point` lands on in place of the scroll container this tree
+ * resolves for `edge`, or undefined when the start point reaches the container. Pure: no capture.
+ */
+export async function readSwipeStartOccluder(
+  nodes: readonly (RawSnapshotNode | SnapshotNode)[],
+  edge: ScrollEdge,
+  point: Point,
+): Promise<SnapshotNode | undefined> {
+  const { analyzeSwipeStartOccluder } = await import('./scroll-edge-state/selection.ts');
+  return analyzeSwipeStartOccluder(nodes, edge, point);
+}
+
+/**
  * The on-screen signature the `--until` loop tracks to notice a stuck container, computed the same
  * way `captureScrollEdgeState` derives it, so both loops read one signal. Pure: no capture happens.
  */

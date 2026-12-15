@@ -159,7 +159,8 @@ export const WORKFLOW_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--report-junit'],
     type: 'string',
     usageLabel: '--report-junit <path>',
-    usageDescription: 'Test: compatibility alias for --reporter junit:<path>',
+    usageDescription:
+      'Test: compatibility alias for --reporter junit:<path>. Requires a non-empty path.',
     projectConfig: false,
     recorded: false,
   },

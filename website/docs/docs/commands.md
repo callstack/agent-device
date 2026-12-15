@@ -288,14 +288,14 @@ Exact behavior: `agent-device help close`.
 iOS Simulator launch prompt:
 
 - When a URL raises an `Open in "<App>"?` prompt for a scheme the session app owns, `open` taps **Open** and returns `launchConfirmation: "accepted"`. This applies to `open <app> --launch-url <url>`, `open <app> <url>`, and `open <url>` on a session where an earlier `open` named the app. It reads the prompt in the Simulator's language.
-- `open <url>` does not answer the prompt when no earlier `open` named an app, including when an earlier URL open or a snapshot attach bound the session's app. Answer it with `alert accept`.
+- `open <url>` does not answer the prompt when no earlier `open` named an app, including when an earlier URL open or a snapshot attach bound the session's app. Read its buttons with `alert get`, then run `alert accept --label "<open button>"`. Plain `alert accept` ranks English labels only, so it refuses the prompt in another language.
 - If another alert replaces the prompt before `open` taps it, `open` taps nothing and returns `launchConfirmationReason: alert-unrecognized`.
-- `launchConfirmation: "unanswered"` leaves the prompt on screen. For `launchConfirmationReason: url-owner-unresolved`, answer it with `alert accept`. For `alert-unrecognized`, read it with `alert get` first: it can be the app's own alert, such as a permission prompt.
+- `launchConfirmation: "unanswered"` leaves the prompt on screen. For `launchConfirmationReason: url-owner-unresolved`, answer it with `alert accept --label "<open button>"`. For `alert-unrecognized`, read it with `alert get` first: it can be the app's own alert, such as a permission prompt.
 - `launchConfirmationProbeFailure` means `open` could not tell whether a prompt is up. Check with `alert get` before you retry.
-- `launch_confirmation_unanswered` means the app did not start after the prompt, or the prompt stayed up. Answer it with `alert accept` or `alert dismiss`.
-- `launch_confirmation_foreign_app` means another app owns the scheme (`details.foreignAppBundleId`). Dismiss the prompt with `alert dismiss` and pass a URL that your app handles.
-- `ios-simulator-openurl-timeout` means the Simulator did not answer the URL hand-off. It may still have received the URL, so check the screen, then retry or run `alert accept`.
-- A prompt that appears after `open` saw the app is not answered. Use `alert accept`.
+- `launch_confirmation_unanswered` means the app did not start after the prompt, or the prompt stayed up. Read its buttons with `alert get`, then answer it with `alert accept --label` or `alert dismiss --label` and the button's label.
+- `launch_confirmation_foreign_app` means another app owns the scheme (`details.foreignAppBundleId`). Dismiss the prompt with `alert dismiss --label "<cancel button>"` and pass a URL that your app handles.
+- `ios-simulator-openurl-timeout` means the Simulator did not answer the URL hand-off. It may still have received the URL, so check the screen, then retry or answer the prompt with `alert accept --label "<open button>"`.
+- A prompt that appears after `open` saw the app is not answered. Use `alert accept --label "<open button>"`.
 
 Back, orientation, and hardware buttons:
 
@@ -787,7 +787,7 @@ agent-device close com.example.app.main --session vega-tv
 vega virtual-device stop
 ```
 
-- TV targets include Apple TV and Android TV simulators, emulators, and devices, plus Fire TV devices running Fire OS. Vega OS support is limited to the Vega Virtual Device (VVD).
+- TV targets include Apple TV and Android TV simulators, emulators, and devices, plus Fire TV devices running Fire OS. Vega OS support covers the Vega Virtual Device (VVD) and Vega OS TV hardware in developer mode.
 - TV targets are focus-first: move focus with `tv-remote` before you select a control. Do not use raw `adb shell input keyevent` in command plans.
 - `tv-remote` is TV-only. Phones, tablets, and WebDriver (Appium) sessions refuse it.
 - All TV backends support `up`, `down`, `left`, `right`, `select`, `menu`, `home`, and `back`. The other named buttons are Android TV only. For an Android TV button without a name, use `android-keycode:<n>`.
@@ -795,7 +795,13 @@ vega virtual-device stop
 - On Android TV, `longpress` has no exact hold time. On tvOS and Vega, `--duration-ms` is an exact hold.
 - Fire TV with Fire OS connects as an Android TV device over ADB: enable ADB debugging in Settings > My Fire TV > Developer options, run `adb connect <device-ip>:5555`, and use `--platform android --target tv`. Android TV snapshots need Android 6.0 or newer.
 - tvOS supports the same runner commands as iOS. `back` is the Menu button and `home` is Home. Simulator-only helpers such as `settings` and `push` stay simulator-only, and multi-touch gestures are refused.
-- Vega OS: install the optional `@agent-device/vega` plugin first. use `--platform vega --target tv` with component IDs such as `com.example.app.main`. The VVD supports open, close, `back`, `home`, and the eight navigation buttons. It has no snapshot, screenshot, or selectors, so use the VVD display as visual truth. Physical Vega OS devices, including some Fire TV models, are not supported.
+- Vega OS: install the optional `@agent-device/vega` plugin first. Use `--platform vega --target tv` with component IDs such as `com.example.app.main`. Both the VVD and Vega OS TV hardware in developer mode are supported, for example a Fire TV running Vega OS connected with `vda connect 192.168.0.10:5555`.
+  - Supported: open, close, `back`, `home`, the eight navigation buttons, `snapshot`, `tap`, `fill`, `type`, and `keyboard dismiss`. Screenshot, swipe/scroll, long press, and focus-by-point are unsupported.
+  - `snapshot` reads the UI tree from the on-device Vega Automation Toolkit, and `tap` and `fill` act on the element at the point through the toolkit because TV hardware has no touch screen; where no actionable element covers the point, `tap` sends `inputd-cli touch` instead. `keyboard dismiss` presses Back only while the system keyboard dialog is open.
+  - On hardware, the Automation Toolkit service starts only after `/tmp/automation-toolkit.enable` exists on the device: run `vda -s 192.168.0.10:5555 shell touch /tmp/automation-toolkit.enable`, and run it again after a reboot.
+  - Device commands are written to one persistent `vda shell` session per device, and Automation Toolkit calls go to a port that `vda forward` maps to the device, so `vda` from the Vega SDK is required. When `vega which vda` finds no `vda`, or `vda devices` does not list the device, `open`, `close`, `tv-remote`, `back` and `home` run through the Vega CLI (`launch-app`, `terminate-app`, `run-cmd`) instead, and every other device command is refused before anything is sent, with `dispatched: "no"` and a typed reason: `vega-vda-not-found`, `vega-vda-device-not-listed`, `vega-vda-no-matching-hostname`, or `vega-vda-hostname-unreadable`.
+  - On Vega OS 2.0, the app determines whether the on-screen keyboard opens, including on the VVD. If you expect a keyboard and none appears, check the [keyboard services in your app manifest](https://developer.amazon.com/docs/vega/2.0/keyboard-issues).
+  - If no keyboard opens, `fill` sends delete presses and text directly to the focused field. These deletes do not trigger React Native's `onChangeText`, so after `fill ""` a controlled field can show its old value on the next render.
 - LG webOS and Samsung Tizen TVs run through optional plugins. See [LG webOS](/docs/webos) and [Samsung Tizen](/docs/tizen).
 - On Android TV and tvOS, use `screenshot --overlay-refs` to see which control has focus when focus metadata is missing.
 
@@ -995,8 +1001,12 @@ Exact behavior: `agent-device help wait`.
 Inspect, accept, or dismiss a platform alert.
 
 ```bash
-agent-device alert [get|accept|dismiss|wait] [timeout]
+agent-device alert [get|accept|dismiss|wait] [timeout] [--label <text>]
 ```
+
+| Option | What it does |
+| --- | --- |
+| `--label <text>` | Alert accept/dismiss: activate the one enabled button whose label is exactly this text (iOS XCTest runner) |
 
 Supported targets: [Read, accept, and dismiss system alerts](/docs/capabilities#interact-with-the-app).
 
@@ -1018,6 +1028,7 @@ agent-device alert get
 agent-device alert wait 3000
 agent-device alert accept
 agent-device alert dismiss
+agent-device alert accept --label "Beim Verwenden der App erlauben"
 ```
 
 - Prefer `wait text` or a selector wait over a fixed `wait <ms>`. Selector waits resolve selectors the same way as `click` and `is`.
@@ -1033,8 +1044,10 @@ Handle system alerts:
 - On Android, `alert` also handles the "isn't responding" (ANR) dialog in any device language: `dismiss` presses Close app, and `accept` presses Wait. While an ANR dialog has focus and its process does not belong to the session app alone, commands that act on the screen are refused and their hint names `alert`. An ANR of the session app is closed, and the app is relaunched, before the command runs.
 - Use `alert get` for a quick check, and `alert wait <short-ms>` only when a prompt may appear after async work. Do not use `settings permission` to answer a dialog already on screen; it is for setup before a flow.
 - `accept` and `dismiss` are sent once and never replayed, even if the response is lost. A closed alert does not prove that a permission was granted, so verify the app outcome.
-- `accept` picks the lasting grant, such as `Allow While Using App` over `Allow Once`, or "Allow all" on Android's partial-media sheet. On iOS, `dismiss` presses only a recognized decline button, such as `Cancel` or `Don't Allow`. iOS simulators also recognize these labels in the device's preferred languages; on physical iOS devices, tvOS, and visionOS the runner cannot read the OS strings, so it recognizes the system prompts' Simplified Chinese wording from a built-in table, at the rank of the English label each entry translates; wording the table does not cover stays unknown.
-- On iOS and Android, an unrecognized or ambiguous button fails with `ALERT_BUTTON_NOT_FOUND` or `alert_button_undecided`, and nothing is pressed. Read the labels with `alert get`, then press your choice with `snapshot -i` and `press @ref`. macOS falls back to the default or cancel button, then the first or last button.
+- `accept` picks the lasting grant, such as `Allow While Using App` over `Allow Once`, or "Allow all" on Android's partial-media sheet. On iOS, `dismiss` presses only a recognized decline button, such as `Cancel` or `Don't Allow`. iOS recognizes English labels only, on simulators and physical devices alike. When `open` answers the `Open in "<App>"?` prompt, it still does so in a simulator's preferred languages: it presses the prompt's own open button, and taps nothing if another alert has replaced the prompt.
+- On iOS, when no button fits, `accept` and `dismiss` press nothing and fail with `ALERT_BUTTON_NOT_FOUND` (`details.reason: alert_button_not_found`). Two buttons of equal rank fail with `ALERT_BUTTON_AMBIGUOUS` (`details.reason: alert_button_ambiguous`). Both errors list the alert in `details.alertTitle` and `details.alertButtons`. Pick the button you want and run `alert accept --label "<button>"`, or `alert dismiss --label "<button>"`. This is how you answer a prompt in another language.
+- `--label` presses the one enabled button of the system alert on screen when the command runs whose label is exactly that text, whatever its rank. It never presses an app's own alert or the app underneath. It refuses with the same reasons, and presses nothing, when no enabled button or several carry the label, or when the alert changes before the tap. It succeeds only when that alert is gone. Android and macOS refuse `--label` with `alert-label-unsupported`.
+- On Android, an unrecognized or ambiguous button fails with `alert_button_undecided`, and nothing is pressed. Read the labels with `alert get`, then press your choice with `snapshot -i` and `press @ref`. macOS falls back to the default or cancel button, then the first or last button.
 - With `alert`, `ALERT_UNRESOLVED` means the runner could not finish reading the prompt or found one without actionable controls. Inspect it with `screenshot` and `snapshot -i`, then `press @ref` if the visible button has a ref. On iOS, the same error can stop a coordinate press before it taps when the check for a blocking system prompt is inconclusive. Inspect the screen with `screenshot` before retrying.
 - `alert-window-expired`, `ALERT_CONFIRMATION_UNAVAILABLE`, `ALERT_DEADLINE_EXCEEDED`, and `dispatched: unknown` mean the press may have happened. Run `alert get` before you act again.
 - An `alert get` that fails with `runner_main_thread_timeout` does not mean there is no alert. Run `alert get` again.
@@ -1106,7 +1119,7 @@ Focus input at screen coordinates.
 agent-device focus <x> <y>
 ```
 
-Supported targets: [Refs, selectors, element lookup, and attribute reads](/docs/capabilities#inspect-and-verify-the-ui).
+Supported targets: [Focus an element](/docs/capabilities#inspect-and-verify-the-ui).
 
 Exact behavior: `agent-device help focus`.
 
@@ -1410,6 +1423,7 @@ Things to know:
 - `--settle` returns the settled diff with new refs, so you do not need another `snapshot -i` before the next action.
 - Read `movement` in the result: `moved`, `at-edge`, `unchanged`, or `unobserved`. After `scroll refresh`, `unchanged` means that nothing changed on screen, not that a refresh found nothing new. Check the app's refresh indicator or content.
 - `scroll refresh` is one slow pull down. On Android it starts inside the scroll container; on iOS it runs down the middle of the screen, so a list only in the top or bottom part of the screen is not pulled.
+- On touch platforms (not the watchOS Digital Crown or desktop wheel scrolls), a directional scroll keeps its length and moves its start out of the outer 20% of the screen on its axis, where bottom bars, tab bars, and floating composers sit. It moves only as far as the edge padding allows, and a scroll container can still clamp, shorten, or move the swipe. When an `up` or `down` scroll moves nothing and its start lay on an element over the list, the `scroll_no_progress` refusal names that element in `details.swipeStartedOn`. Start a `swipe x1 y1 x2 y2` inside the list instead.
 - With a keyboard up, the scroll stays above the keyboard and leaves it open. If too little room is left, end editing first: on Android, use `keyboard dismiss`; on iOS, use a visible dismissal control.
 - A refused scroll names its cause in `details.reason`, and the hint gives the next step; see [error reasons](/docs/error-reasons#scroll). Run `scroll top` after `scroll_refresh_not_at_top`. Other reasons: `scroll_keyboard_occludes_surface`, `scroll_no_progress`, `scroll_until_pass_limit`, `scroll_until_edge_reached`, `scroll_until_no_progress`, `scroll_until_capture_unreadable`, `scroll_edge_pass_limit`, `scroll_edge_no_progress`, `scroll_edge_capture_unreadable`, `scroll_max_passes_requires_until`, and `scroll_max_passes_invalid`.
 - `--no-post-gesture-stabilization` is for a caller that polls the screen itself, such as a test runner. Without your own polling, the next read can return a tree that is still moving. In the Node client or a batch step, pass `postGestureStabilization: false`. To apply it to every command, set `postGestureStabilization` to `false` in your user config, or set `AGENT_DEVICE_POST_GESTURE_STABILIZATION=0`.
@@ -1580,7 +1594,7 @@ agent-device test <path-or-glob>...
 | `--record-video` | Test: record each replay attempt to recording.mp4 in its attempt artifacts |
 | `--artifacts-dir <path>` | Test: root directory for suite artifacts |
 | `--reporter <name-or-path>` | Test: add a replay suite reporter; use default, junit:&lt;path>, or a custom reporter path such as ./reporter.mjs or an absolute path (repeatable) |
-| `--report-junit <path>` | Test: compatibility alias for --reporter junit:&lt;path> |
+| `--report-junit <path>` | Test: compatibility alias for --reporter junit:&lt;path>. Requires a non-empty path. |
 | `--shard-all <n>` | Test: run the full suite on each of n devices; combine with --device id1,id2 for explicit connected devices; AD_SHARD_INDEX is zero-based |
 | `--shard-split <n>` | Test: split runnable suite entries across n devices; AD_SHARD_INDEX is zero-based |
 
@@ -2000,7 +2014,7 @@ The `snapshot` response carries `targetActivation` and a warning:
 - Anything captured earlier in the session described the other app. Capture again, or drive the other app in its own session.
 - **Silence is not proof.** A coordinate `press`, a `press @ref`, or a `wait <text>` that passes at once can bring the app back without saying so. When it matters, run `snapshot -i` and read its disclosure.
 - A coordinate `press` on a system surface, such as a notification banner or Control Center, runs in place and does not bring the app back.
-- No read starts a stopped app, because a launch could drop a URL waiting behind an "Open in …?" prompt. Reads fail with `APP_NOT_RUNNING` instead. Answer the prompt with `alert accept`, or relaunch with `open`.
+- No read starts a stopped app, because a launch could drop a URL waiting behind an "Open in …?" prompt. Reads fail with `APP_NOT_RUNNING` instead. Read the prompt's buttons with `alert get`, then answer it with `alert accept --label "<open button>"`, or relaunch with `open`.
 
 ## Clipboard
 

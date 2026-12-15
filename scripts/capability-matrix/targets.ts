@@ -250,6 +250,20 @@ export const TARGETS: readonly Target[] = [
   },
   {
     kind: 'local',
+    id: 'vega-device',
+    label: 'Vega OS device',
+    group: 'local-tv',
+    device: {
+      platform: 'vega',
+      id: '192.168.0.10:5555',
+      name: 'Vega TV (SERIAL0000000001)',
+      kind: 'device',
+      target: 'tv',
+      ...booted,
+    },
+  },
+  {
+    kind: 'local',
     id: 'harmonyos-emulator',
     label: 'HarmonyOS emulator',
     group: 'local-mobile',

@@ -82,10 +82,10 @@ test('a horizontal swipe that fits an offset container moves into it without sho
 test.each<ScrollDirection>(['up', 'down', 'left', 'right'])(
   'a %s swipe already inside its container keeps today’s endpoints and distance',
   (direction) => {
-    const unclamped = buildScrollGesturePlan({ direction, amount: 0.75, ...FRAME });
+    const unclamped = buildScrollGesturePlan({ direction, amount: 0.65, ...FRAME });
     const plan = buildScrollGesturePlan({
       direction,
-      amount: 0.75,
+      amount: 0.65,
       ...FRAME,
       container: FITTING_CONTAINER,
     });
@@ -94,6 +94,22 @@ test.each<ScrollDirection>(['up', 'down', 'left', 'right'])(
     assert.equal('requestedPixels' in plan, false);
   },
 );
+
+test('a swipe the start band shifted against its container edge is pulled back inside it', () => {
+  // Centred, an up 0.75 swipe spans y 109..765 and starts in the top 20% band. The band shifts it
+  // to 131..787, but the fitting container's inset ends at y=782, so the container moves it back.
+  const plan = buildScrollGesturePlan({
+    direction: 'up',
+    amount: 0.75,
+    ...FRAME,
+    container: FITTING_CONTAINER,
+  });
+
+  assert.ok(strictlyInside(plan, FITTING_CONTAINER), JSON.stringify(plan));
+  assert.deepEqual([plan.y1, plan.y2], [126, 782]);
+  assert.equal(plan.pixels, 656);
+  assert.equal('requestedPixels' in plan, false);
+});
 
 test('a swipe that fits an offset container moves into it without shortening', () => {
   const lowerContainer: Rect = { x: 0, y: 300, width: 402, height: 574 };

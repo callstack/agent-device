@@ -67,7 +67,7 @@ function vegaPlatformPlugin() {
             inventoryModule,
             runtimeModule,
             createInteractor: async (device, runnerContext) => {
-              const [{ createVegaInteractor }, { commands }, toolProvider] = await Promise.all([
+              const [{ createVegaInteractor }, tools, toolProvider] = await Promise.all([
                 import('./interactor.ts'),
                 toolbox(),
                 import('./tool-provider.ts'),
@@ -75,7 +75,7 @@ function vegaPlatformPlugin() {
               const { withMethodScope } = await import('@agent-device/kernel/scoped-provider');
               // The interactor binds the CLI provider to the host this plugin was set up with. A
               // request-scoped provider still wins: this one enters only when the request scopes none.
-              const provider = toolProvider.createVegaToolProvider(commands);
+              const provider = toolProvider.createVegaToolProvider(tools);
               const interactor = createVegaInteractor(device, runnerContext);
               return withMethodScope(interactor, async (task) =>
                 toolProvider.hasScopedVegaToolProvider()
@@ -89,11 +89,11 @@ function vegaPlatformPlugin() {
             },
             operations: {
               toolchainCheck: async (context) => {
-                const [{ vegaToolchainCheck }, { commands }] = await Promise.all([
+                const [{ vegaToolchainCheck }, tools] = await Promise.all([
                   import('./doctor.ts'),
                   toolbox(),
                 ]);
-                return await vegaToolchainCheck(context, commands);
+                return await vegaToolchainCheck(context, tools);
               },
             },
           };
