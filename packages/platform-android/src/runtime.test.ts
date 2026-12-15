@@ -1,3 +1,4 @@
+import { createRequestCanceledError } from '@agent-device/kernel/errors';
 import { expect, test, vi } from 'vitest';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
 import {
@@ -763,6 +764,21 @@ test('only explicit clipboard inspections probe the active keyboard', async () =
   expect(probeClipboardRead).not.toHaveBeenCalled();
   await runtime.inspectFacts(ANDROID_EMULATOR, ['readClipboard']);
   expect(probeClipboardRead.mock.calls).toEqual([[ANDROID_EMULATOR, 'live']]);
+});
+
+test('clipboard inspection preserves a canceled read probe', async () => {
+  const host = androidNavigationHost();
+  const canceled = createRequestCanceledError({ cmd: 'adb' });
+  const runtime = createAndroidPlatformRuntime({
+    ...host,
+    androidTools: {
+      ...host.androidTools!,
+      probeClipboardRead: async () => {
+        throw canceled;
+      },
+    },
+  });
+  await expect(runtime.inspectFacts(ANDROID_EMULATOR, ['readClipboard'])).rejects.toBe(canceled);
 });
 
 test('a missing IME artifact leaves unrelated operations available without blaming adb', async () => {

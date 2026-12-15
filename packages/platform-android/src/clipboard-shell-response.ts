@@ -41,8 +41,6 @@ export const ANDROID_CLIPBOARD_REASONS = {
   readNoText: { reason: 'android_clipboard_read_no_text', commands: ['clipboard'] },
   // The clipboard text exceeds the test IME's single-response limit of 48,000 UTF-8 bytes.
   readTooLarge: { reason: 'android_clipboard_read_too_large', commands: ['clipboard'] },
-  // The active test IME has no input connection.
-  readNoConnection: { reason: 'android_clipboard_read_no_connection', commands: ['clipboard'] },
 } as const satisfies ReasonTable<'clipboard'>;
 
 /**
@@ -58,10 +56,6 @@ const ANDROID_CLIPBOARD_SHELL_COMMAND_UNAVAILABLE_HINT =
  */
 const ANDROID_CLIPBOARD_READ_ROUTE_UNAVAILABLE_HINT =
   'Open a session with a current agent-device test IME using `open --test-ime`, then retry.';
-
-/** The no-input-connection refusal's advice: the gate wants a focused component. */
-const ANDROID_CLIPBOARD_READ_NO_CONNECTION_HINT =
-  'Give an editable text field input focus, then retry.';
 
 export const clipboardShellUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.ownerCapabilityMissing.reason,
@@ -175,18 +169,6 @@ export function androidClipboardReadRouteUnavailableError(
       reason: PLATFORM_RUNTIME_REASONS.androidClipboardReadRouteUnavailable.reason,
       hint: ANDROID_CLIPBOARD_READ_ROUTE_UNAVAILABLE_HINT,
       ...detail,
-    },
-  );
-}
-
-/** The refusal for a read the active test IME could not perform because no input connection is available. */
-export function androidClipboardReadNoConnectionError(): AppError {
-  return new AppError(
-    'UNSUPPORTED_OPERATION',
-    'The active Android test IME could not read the clipboard: no input connection is available.',
-    {
-      reason: ANDROID_CLIPBOARD_REASONS.readNoConnection.reason,
-      hint: ANDROID_CLIPBOARD_READ_NO_CONNECTION_HINT,
     },
   );
 }

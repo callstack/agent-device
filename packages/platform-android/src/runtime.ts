@@ -1,3 +1,4 @@
+import { isRequestCanceledError } from '@agent-device/kernel/errors';
 import { apksimInstance } from './apksim/control.ts';
 import { ApksimProcesses } from './apksim/lifecycle.ts';
 import { apksimFacts, bindApksim } from './apksim/runtime.ts';
@@ -318,7 +319,10 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
     if (device.kind === 'simulator') return clipboardReadRouteUnavailable;
     const support = await host.androidTools
       ?.probeClipboardRead?.(device, check)
-      .catch(() => 'probe-failed' as const);
+      .catch((error: unknown) => {
+        if (isRequestCanceledError(error)) throw error;
+        return 'probe-failed' as const;
+      });
     if (support === 'supported') return available;
     if (support === 'probe-failed') return clipboardReadProbeFailed;
     if (support === 'setup-failed') {

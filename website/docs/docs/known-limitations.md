@@ -84,7 +84,7 @@ Android 10+ restricts clipboard reads to the app with input focus or the current
 
 - `capabilities` lists `clipboard read` only while the selected helper declares clipboard read support and is the active input method.
 - With the IME inactive, `clipboard read` fails with `UNSUPPORTED_OPERATION` and reason `android_clipboard_read_route_unavailable`. Open a session with the test IME enabled (default for emulators, `open --test-ime` to opt in on a device), then retry.
-- If Android reports no clip, the IME returns `text: ""` only when an editor has focus. Without a focused editor, the read fails with reason `android_clipboard_read_no_connection`. Focus an editable text field, then retry.
+- Clipboard reads do not require a focused editor. The active test IME returns `text: ""` when Android reports no clip and the read returns no data. If the checks disagree or Android throws an error, the read fails with `android_clipboard_read_denied`.
 - Reads over 48,000 UTF-8 bytes fail with `android_clipboard_read_too_large`. Copy smaller sections and read each separately.
 - For a clip with items, the helper reads the first text item, including an empty string. A clip with no text item fails with `android_clipboard_read_no_text`.
 

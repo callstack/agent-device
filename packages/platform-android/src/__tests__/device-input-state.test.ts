@@ -659,6 +659,42 @@ describe('clipboard reads through the Android test IME', () => {
     );
   });
 
+  test('a canceled keyboard check interrupts clipboard inspection and reading', async () => {
+    const canceled = createRequestCanceledError({ cmd: 'adb' });
+    await withReader(
+      async () => {
+        throw canceled;
+      },
+      async () => {
+        await assert.rejects(
+          () => probeAndroidClipboardRead(DEVICE),
+          (error) => error === canceled,
+        );
+        await assert.rejects(
+          () => readAndroidClipboardText(DEVICE),
+          (error) => error === canceled,
+        );
+      },
+    );
+  });
+
+  test('a plain clipboard broadcast failure keeps its cause and gains a transport reason', async () => {
+    const cause = new Error('device disconnected');
+    await withReader(
+      async (args) => {
+        if (args[1] === 'settings') return { exitCode: 0, stdout: HELPER_SERVICE, stderr: '' };
+        throw cause;
+      },
+      async () => {
+        const error = await readAndroidClipboardText(DEVICE).catch((error: unknown) => error);
+        assert.ok(error instanceof AppError);
+        assert.equal(error.code, 'COMMAND_FAILED');
+        assert.equal(error.details?.reason, 'android_clipboard_read_transport_failed');
+        assert.equal(error.cause, cause);
+      },
+    );
+  });
+
   test('a rejected settings read reports the live probe failure', async () => {
     await withReader(
       async () => {
@@ -686,16 +722,8 @@ describe('clipboard reads through the Android test IME', () => {
     );
   });
 
-  test('a missing answer, missing connection and transport failure are distinct', async () => {
+  test('a missing answer, rejected payload and transport failure are distinct', async () => {
     await assertRejectsAppError(() => readReply('Broadcasting: Intent'), unavailable);
-    await assertRejectsAppError(
-      () => readReply('Broadcast completed: result=3, data="no-input-connection"'),
-      {
-        code: 'UNSUPPORTED_OPERATION',
-        reason: 'android_clipboard_read_no_connection',
-        hint: /editable text field/i,
-      },
-    );
     await assertRejectsAppError(
       () => readReply('Broadcast completed: result=4, data="too-large"'),
       {

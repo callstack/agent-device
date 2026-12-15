@@ -438,22 +438,16 @@ async function sendAndroidImeHelperBroadcast(
   }
 }
 
-/**
- * The typed transport refusal of a clipboard-read broadcast (#2685): every failure that crosses
- * this boundary must carry `details.reason`, so an otherwise untyped failure is rewritten with
- * the transport reason. Existing reasons — an exec-level timeout's settled fact, a cancellation
- * reason, an adb classification's hint — survive untouched; a rewritten failure carries the
- * original error as `cause`, so the exit evidence stays readable.
- */
 async function classifyAndroidImeHelperTransportFailure(error: unknown): Promise<unknown> {
-  if (!(error instanceof AppError) || error.details?.reason !== undefined) return error;
   if (isRequestCanceledError(error)) return error;
+  const failure = error instanceof AppError ? error : undefined;
+  if (failure?.details?.reason !== undefined) return failure;
   const { PLATFORM_RUNTIME_REASONS } = await import('@agent-device/contracts/platform-runtime');
   return new AppError(
-    error.code,
-    error.message,
+    failure?.code ?? 'COMMAND_FAILED',
+    failure?.message ?? 'Android clipboard read broadcast failed.',
     {
-      ...error.details,
+      ...failure?.details,
       reason: PLATFORM_RUNTIME_REASONS.androidClipboardReadTransportFailed.reason,
     },
     error,

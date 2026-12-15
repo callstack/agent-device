@@ -84,7 +84,6 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `android_clipboard_shell_command_unavailable` | This Android build ships no shell command for the clipboard service. |
 | `android_clipboard_read_no_text` | The Android clipboard contains items but none has explicit text. |
 | `android_clipboard_read_too_large` | The clipboard text exceeds the test IME's single-response limit of 48,000 UTF-8 bytes. |
-| `android_clipboard_read_no_connection` | The active test IME has no input connection. |
 
 ### `close`
 

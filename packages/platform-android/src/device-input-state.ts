@@ -5,6 +5,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
   AppError,
   discloseDispatchAfterSteps,
+  isRequestCanceledError,
   KEYBOARD_DISMISS_REASONS,
 } from '@agent-device/kernel/errors';
 
@@ -388,7 +389,10 @@ function expandedComponent(component: string): string | undefined {
 }
 
 function clipboardReader(device: DeviceInfo, check: 'live' | 'bound') {
-  return resolveClipboardReader(device, check).catch(() => 'setup-failed' as const);
+  return resolveClipboardReader(device, check).catch((error: unknown) => {
+    if (isRequestCanceledError(error)) throw error;
+    return 'setup-failed' as const;
+  });
 }
 
 async function resolveClipboardReader(device: DeviceInfo, check: 'live' | 'bound') {
@@ -402,7 +406,10 @@ async function resolveClipboardReader(device: DeviceInfo, check: 'live' | 'bound
   const adb = resolveAndroidAdbExecutor(device);
   if (check === 'live') {
     const { readAndroidDefaultInputMethodSetting } = await import('./ime-settings-record.ts');
-    const selected = await readAndroidDefaultInputMethodSetting(adb).catch(() => undefined);
+    const selected = await readAndroidDefaultInputMethodSetting(adb).catch((error: unknown) => {
+      if (isRequestCanceledError(error)) throw error;
+      return undefined;
+    });
     if (selected === undefined) return 'probe-failed' as const;
     const active = expandedComponent(selected);
     if (!active || active !== expandedComponent(manifest.serviceComponent)) return;
@@ -416,7 +423,6 @@ export async function readAndroidClipboardText(device: DeviceInfo): Promise<stri
     ANDROID_CLIPBOARD_REASONS,
     clipboardReadProbeFailed,
     clipboardReadSetupFailed,
-    androidClipboardReadNoConnectionError,
     androidClipboardReadDeniedError,
     androidClipboardReadRouteUnavailableError,
   } = await import('./clipboard-shell-response.ts');
@@ -438,7 +444,6 @@ export async function readAndroidClipboardText(device: DeviceInfo): Promise<stri
   if (!reader) throw androidClipboardReadRouteUnavailableError();
   const outcome = await readAndroidImeHelperClipboard(reader.adb, reader.packageName);
   if (outcome.kind === 'clipboard-read') return outcome.text;
-  if (outcome.kind === 'no-input-connection') throw androidClipboardReadNoConnectionError();
   // The helper could not establish what the clipboard holds. Fail closed on the typed denial:
   // reporting an empty clipboard here would assert a fact the helper did not prove.
   if (outcome.kind === 'clipboard-indeterminate') {
