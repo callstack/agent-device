@@ -1,5 +1,4 @@
 import { ANDROID_TEXT_CHANNEL_REASONS } from '@agent-device/contracts/command';
-import { PLATFORM_RUNTIME_REASONS } from '@agent-device/contracts/platform-runtime';
 import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
@@ -422,13 +421,10 @@ async function sendAndroidImeHelperBroadcast(
       timeoutMs: ANDROID_IME_HELPER_BROADCAST_TIMEOUT_MS,
     });
     if (result.exitCode !== 0) {
-      const failure = androidAdbResultError('Android IME helper broadcast failed', result, {
+      throw androidAdbResultError('Android IME helper broadcast failed', result, {
         action,
         packageName,
       });
-      throw classification.clipboardRead
-        ? classifyAndroidImeHelperTransportFailure(failure)
-        : failure;
     }
     return classifyAndroidImeBroadcastResult(
       parseAndroidImeBroadcastResult(result.stdout),
@@ -438,7 +434,7 @@ async function sendAndroidImeHelperBroadcast(
     // A clipboard read discloses no dispatch: its effect is a device-side read, not editor input,
     // so a transport failure keeps the failure's own shape.
     if (!classification.clipboardRead) throw discloseAdbInputDispatch(error);
-    throw classifyAndroidImeHelperTransportFailure(error);
+    throw await classifyAndroidImeHelperTransportFailure(error);
   }
 }
 
@@ -449,9 +445,10 @@ async function sendAndroidImeHelperBroadcast(
  * reason, an adb classification's hint — survive untouched; a rewritten failure carries the
  * original error as `cause`, so the exit evidence stays readable.
  */
-function classifyAndroidImeHelperTransportFailure(error: unknown): unknown {
+async function classifyAndroidImeHelperTransportFailure(error: unknown): Promise<unknown> {
   if (!(error instanceof AppError) || error.details?.reason !== undefined) return error;
   if (isRequestCanceledError(error)) return error;
+  const { PLATFORM_RUNTIME_REASONS } = await import('@agent-device/contracts/platform-runtime');
   return new AppError(
     error.code,
     error.message,
