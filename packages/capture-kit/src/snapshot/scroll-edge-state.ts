@@ -1,4 +1,3 @@
-import { areCapturedRectsAtSamePosition } from '@agent-device/kernel/rect-center';
 import { AppError } from '@agent-device/kernel/errors';
 import type {
   ScrollContainerTarget,
@@ -252,12 +251,12 @@ export async function runScrollEdgePasses<TResult>(params: {
     const scoped = await captureState(broad.scope);
     if (isScrollEdgeRefused(scoped) || !params.avoidOverlays) return scoped;
     const confirmed = scoped.scope === broad.scope;
-    if (
-      confirmed &&
-      (!scoped.canScroll ||
-        areCapturedRectsAtSamePosition(broad.containerRect, scoped.containerRect))
-    ) {
-      return withEdgeEvidence(broad, scoped);
+    if (confirmed) {
+      if (!scoped.canScroll) return withEdgeEvidence(broad, scoped);
+      const { areCapturedRectsAtSamePosition } = await import('@agent-device/kernel/rect-center');
+      if (areCapturedRectsAtSamePosition(broad.containerRect, scoped.containerRect)) {
+        return withEdgeEvidence(broad, scoped);
+      }
     }
     params.signal?.throwIfAborted();
     const fresh = await captureState(undefined, broad.scope);
