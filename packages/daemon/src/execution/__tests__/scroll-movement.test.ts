@@ -395,7 +395,7 @@ function dockedScreen(): SnapshotNode[] {
   ] as SnapshotNode[];
 }
 
-test('a swipe that started on a composer laid over the list names that element', async () => {
+test('a no-progress refusal names the composer laid over the list that the swipe started on', async () => {
   const { observation } = observe({
     baseline: baselineOf(dockedScreen()),
     screens: [dockedScreen(), dockedScreen()],
@@ -407,7 +407,8 @@ test('a swipe that started on a composer laid over the list names that element',
     (error: unknown) => {
       assert.ok(error instanceof AppError);
       assert.equal(error.code, 'COMMAND_FAILED');
-      assert.equal(error.details?.reason, 'scroll_swipe_start_occluded');
+      assert.equal(error.details?.reason, 'scroll_no_progress');
+      assert.equal(error.details?.hiddenContentAt, 'bottom');
       assert.match(error.message, /the swipe started on button "New item" @e5 at \(201, 721\)/);
       assert.deepEqual(error.details?.swipeStart, { x: 201, y: 721 });
       assert.equal(
@@ -415,11 +416,26 @@ test('a swipe that started on a composer laid over the list names that element',
         'New item',
       );
       assert.equal(error.details?.requestedPixels, REQUESTED_PIXELS);
-      assert.match(String(error.details?.hint), /swipe x1 y1 x2 y2/);
+      assert.match(
+        String(error.details?.hint),
+        /clear of button "New item" @e5: swipe x1 y1 x2 y2/,
+      );
       return true;
     },
   );
 });
+
+/** Rejects with a plain `scroll_no_progress` that names no element the swipe started on. */
+async function assertPlainNoProgress(observation: Promise<unknown>): Promise<void> {
+  await assert.rejects(
+    () => observation,
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.details?.reason === 'scroll_no_progress' &&
+      error.details.swipeStartedOn === undefined &&
+      /contents never shifted/.test(error.message),
+  );
+}
 
 test('a swipe that started on the list itself keeps the plain no-progress refusal', async () => {
   const { observation } = observe({
@@ -427,10 +443,54 @@ test('a swipe that started on the list itself keeps the plain no-progress refusa
     screens: [dockedScreen(), dockedScreen()],
     start: { x: 201, y: 699 },
   });
+  await assertPlainNoProgress(observation);
+});
 
+test('an overlay that reports no user interaction is not named as the element the swipe started on', async () => {
+  const inert = dockedScreen().map((node) =>
+    node.index === 3 || node.index === 4 ? { ...node, userInteractionEnabled: false } : node,
+  );
+  const { observation } = observe({
+    baseline: baselineOf(inert),
+    screens: [inert, inert],
+    start: { x: 201, y: 721 },
+  });
+  await assertPlainNoProgress(observation);
+});
+
+test('a swipe that started outside the scroll container names no element', async () => {
+  const shortList = dockedScreen().map((node) =>
+    node.index === 1 ? { ...node, rect: { x: 0, y: 0, width: 402, height: 700 } } : node,
+  );
+  const { observation } = observe({
+    baseline: baselineOf(shortList),
+    screens: [shortList, shortList],
+    start: { x: 201, y: 721 },
+  });
+  await assertPlainNoProgress(observation);
+});
+
+test('the refusal strips quotes and line breaks from the app label it quotes', async () => {
+  const noisy = dockedScreen().map((node) =>
+    node.index === 4 ? { ...node, label: 'Say "hi"\nto them' } : node,
+  );
+  const { observation } = observe({
+    baseline: baselineOf(noisy),
+    screens: [noisy, noisy],
+    start: { x: 201, y: 721 },
+  });
   await assert.rejects(
     () => observation,
-    (error: unknown) => error instanceof AppError && error.details?.reason === 'scroll_no_progress',
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.match(error.message, /started on button "Say hi to them" @e5 at/);
+      assert.match(String(error.details?.hint), /clear of button "Say hi to them" @e5:/);
+      assert.equal(
+        (error.details?.swipeStartedOn as { label?: string } | undefined)?.label,
+        'Say "hi"\nto them',
+      );
+      return true;
+    },
   );
 });
 
@@ -460,12 +520,6 @@ const DISPATCH_DISCLOSURE_ROWS = dispatchDisclosureRowsOwnedBy(
 const DISPATCH_DISCLOSURE_DRIVERS: Record<string, () => Promise<unknown>> = {
   'daemon.scroll-no-progress': async () =>
     await observe({ baseline: baselineOf(screen(0)), screens: [screen(0), screen(0)] }).observation,
-  'daemon.scroll-swipe-start-occluded': async () =>
-    await observe({
-      baseline: baselineOf(dockedScreen()),
-      screens: [dockedScreen(), dockedScreen()],
-      start: { x: 201, y: 721 },
-    }).observation,
 };
 
 test('every scroll-movement dispatch-disclosure row has exactly one driver', () => {
@@ -481,12 +535,7 @@ for (const row of DISPATCH_DISCLOSURE_ROWS) {
     assert.ok(drive, `no driver for ${row.id}`);
     await assert.rejects(drive(), (error: unknown) => {
       assert.ok(error instanceof AppError);
-      assert.equal(
-        error.details?.reason,
-        row.id === 'daemon.scroll-swipe-start-occluded'
-          ? 'scroll_swipe_start_occluded'
-          : 'scroll_no_progress',
-      );
+      assert.equal(error.details?.reason, 'scroll_no_progress');
       assert.equal(error.details?.dispatched, row.dispatched);
       return true;
     });

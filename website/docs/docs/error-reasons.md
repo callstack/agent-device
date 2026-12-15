@@ -452,7 +452,6 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | Reason | Meaning |
 | --- | --- |
 | `scroll_no_progress` | A directional scroll did not move a container that still hides content. |
-| `scroll_swipe_start_occluded` | A directional scroll started on an element laid over its container and moved nothing. |
 | `scroll_keyboard_occludes_surface` | The on-screen keyboard leaves too little of the scroll surface to scroll. |
 | `scroll_refresh_not_at_top` | `scroll refresh` started away from the top of the content. |
 | `scroll_max_passes_requires_until` | `--max-passes` was given without `--until`. |

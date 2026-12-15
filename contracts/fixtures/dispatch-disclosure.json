@@ -54,12 +54,6 @@
     "dispatched": "unknown"
   },
   {
-    "id": "daemon.scroll-swipe-start-occluded",
-    "producer": "daemon",
-    "trigger": "scroll_swipe_start_occluded: the scroll gesture was sent from a point on an element laid over the container, which still hides content and never shifted; nothing proves where the touch went",
-    "dispatched": "unknown"
-  },
-  {
     "id": "daemon.series.swipe-later-repetition-refused",
     "producer": "daemon",
     "trigger": "swipe --count 2: the first repetition ran and the second failed with a producer verdict of no; the series reports unknown with details.dispatchedSteps 1",

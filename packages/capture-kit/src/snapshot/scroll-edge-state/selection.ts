@@ -55,8 +55,9 @@ export function analyzeScrollEdgeState(
  * composer laid over a list is the usual case; it takes the touch, and the list never moves.
  *
  * A node whose frame covers the whole container is a layout wrapper, not an overlay: had it taken
- * touches, no swipe anywhere on the list could have worked. Nodes reporting `hittable: false` and
- * the viewport root are skipped for the same reason.
+ * touches, no swipe anywhere on the list could have worked. Nodes reporting `hittable: false` or
+ * `userInteractionEnabled: false`, and the viewport root, are skipped for the same reason. A start
+ * outside the container names nothing.
  */
 export function analyzeSwipeStartOccluder(
   inputNodes: readonly (RawSnapshotNode | SnapshotNode)[],
@@ -73,6 +74,8 @@ export function analyzeSwipeStartOccluder(
   );
   const containerRect = container?.rect;
   if (!container || !isUsableRect(containerRect)) return undefined;
+  // A start outside the list says nothing about what kept the list still.
+  if (!containsPoint(containerRect, point)) return undefined;
   const byIndex = new Map<number, SnapshotNode>();
   for (const node of nodes) byIndex.set(node.index, node);
   // Tree order is draw order, so the last match is the one on top.
@@ -93,7 +96,12 @@ function isOutsideContainer(
   containerRect: NonNullable<SnapshotNode['rect']>,
   byIndex: ReadonlyMap<number, SnapshotNode>,
 ): boolean {
-  if (node.index === container.index || node.hittable === false || isViewportRootNode(node)) {
+  if (
+    node.index === container.index ||
+    node.hittable === false ||
+    node.userInteractionEnabled === false ||
+    isViewportRootNode(node)
+  ) {
     return false;
   }
   if (isDescendantOf(node, container.index, byIndex)) return false;

@@ -606,57 +606,43 @@ async function decideEdgeVerdict(params: {
     });
   }
   if (edgeState.canScroll) {
-    const occluder = swipe.start
-      ? await readSwipeStartOccluder(observed.nodes, edge, swipe.start)
-      : undefined;
-    if (swipe.start && occluder) {
-      throw swipeStartOccludedError(direction, swipe, swipe.start, occluder, containerRect);
-    }
-    throw scrollNoProgressError(direction, edge, swipe, containerRect);
+    const occluder = await readOccluderInContainer(
+      observed.nodes,
+      edge,
+      swipe.start,
+      containerRect,
+    );
+    throw scrollNoProgressError(direction, edge, swipe, containerRect, occluder);
   }
   return reportObserved(direction, 'at-edge', swipe, params.attempts, params.startedAt);
 }
 
+type SwipeStartOccluder = Readonly<{ start: Point; node: SnapshotNode }>;
+
 /**
- * The swipe touched down on an element laid over the container, such as a bottom bar or a floating
- * composer, which took the touch: the content still hides more and never moved. Named apart from
- * `scroll_no_progress` because the next move differs: start the drag somewhere else, not retry.
+ * The element a swipe that moved nothing touched down on, when the start lies inside the container
+ * yet on an element laid over it, such as a bottom bar or a floating composer. A start outside the
+ * container says nothing about the list, so it names nothing.
  */
-function swipeStartOccludedError(
-  direction: ScrollDirection,
-  swipe: ScrollSwipeEvidence,
-  start: Point,
-  occluder: SnapshotNode,
+async function readOccluderInContainer(
+  nodes: ObservedSurface['nodes'],
+  edge: ScrollEdge,
+  start: Point | undefined,
   containerRect: Rect,
-): AppError {
-  const x = Math.round(start.x);
-  const y = Math.round(start.y);
-  const element = describeSwipeStartElement(occluder);
-  const error = new AppError(
-    'COMMAND_FAILED',
-    `scroll ${direction} moved nothing: the swipe started on ${element} at (${x}, ${y}), which lies over the scroll container`,
-    {
-      reason: SCROLL_REASONS.swipeStartOccluded.reason,
-      direction,
-      swipeStart: { x, y },
-      swipeStartedOn: {
-        ...(occluder.ref === undefined ? {} : { ref: occluder.ref }),
-        ...(occluder.type === undefined ? {} : { type: occluder.type }),
-        ...(occluder.label === undefined ? {} : { label: occluder.label }),
-        ...(occluder.identifier === undefined ? {} : { identifier: occluder.identifier }),
-        ...(occluder.rect === undefined ? {} : { rect: occluder.rect }),
-      },
-      containerRect,
-      ...(swipe.pixels === undefined ? {} : { requestedPixels: swipe.pixels }),
-      hint: `Start the drag inside the list, clear of ${element}: swipe x1 y1 x2 y2, or scroll ${direction} --until <selector> on a target in the list.`,
-    },
-  );
-  return discloseDispatch(error, 'unknown');
+): Promise<SwipeStartOccluder | undefined> {
+  if (!start || !containsPoint(containerRect, start.x, start.y)) return undefined;
+  const node = await readSwipeStartOccluder(nodes, edge, start);
+  return node ? { start, node } : undefined;
 }
 
+/**
+ * How a refusal names the element a swipe started on. The label is app text, so quotes and line
+ * breaks are dropped and it is cut short; the raw label stays in `details.swipeStartedOn`.
+ */
 function describeSwipeStartElement(node: SnapshotNode): string {
   const role = node.kind ?? node.type ?? 'element';
-  const name = node.label?.trim() || node.identifier?.trim();
+  const raw = node.label?.trim() ? node.label : node.identifier;
+  const name = raw?.replaceAll(/["'`]/g, '').replaceAll(/\s+/g, ' ').trim().slice(0, 60);
   const ref = node.ref === undefined ? '' : ` @${node.ref}`;
   return `${role}${name ? ` "${name}"` : ''}${ref}`;
 }
@@ -668,32 +654,53 @@ function containerHoldsSwipe(containerRect: Rect, midpoint: Point): boolean {
 /**
  * The gesture did not reach the container: hidden content is still there, and the surface never
  * moved. Same typed family as `scroll_edge_no_progress` and `scroll_until_no_progress`, and the same
- * hint, because the caller's next move is the same whichever loop noticed.
+ * hint, because the caller's next move is the same whichever loop noticed. When the swipe started on
+ * an element laid over the container, the refusal names it and the hint says to start elsewhere.
  */
 function scrollNoProgressError(
   direction: ScrollDirection,
   edge: ScrollEdge,
   swipe: ScrollSwipeEvidence,
   containerRect: Rect,
+  occluder?: SwipeStartOccluder,
 ): AppError {
+  const hidden = edge === 'bottom' ? 'below' : 'above';
+  const element = occluder ? describeSwipeStartElement(occluder.node) : undefined;
+  const x = occluder ? Math.round(occluder.start.x) : 0;
+  const y = occluder ? Math.round(occluder.start.y) : 0;
   const error = new AppError(
     'COMMAND_FAILED',
-    `scroll ${direction} moved nothing: the container still reports hidden content ${
-      edge === 'bottom' ? 'below' : 'above'
-    } and its contents never shifted`,
+    occluder
+      ? `scroll ${direction} moved nothing: the swipe started on ${element} at (${x}, ${y}), which lies over the scroll container, and the container still reports hidden content ${hidden}`
+      : `scroll ${direction} moved nothing: the container still reports hidden content ${hidden} and its contents never shifted`,
     {
       reason: SCROLL_REASONS.noProgress.reason,
       direction,
       hiddenContentAt: edge,
       containerRect,
       ...(swipe.pixels === undefined ? {} : { requestedPixels: swipe.pixels }),
-      hint: scrollNoProgressHint({
-        targetDirectly: `with scroll ${direction} --until <selector>`,
-        rawDrag: swipe.midpoint !== undefined,
-      }),
+      ...(occluder
+        ? { swipeStart: { x, y }, swipeStartedOn: swipeStartedOnDetails(occluder.node) }
+        : {}),
+      hint: occluder
+        ? `Start the drag inside the list, clear of ${element}: swipe x1 y1 x2 y2, or scroll ${direction} --until <selector> on a target in the list.`
+        : scrollNoProgressHint({
+            targetDirectly: `with scroll ${direction} --until <selector>`,
+            rawDrag: swipe.midpoint !== undefined,
+          }),
     },
   );
   return discloseDispatch(error, 'unknown');
+}
+
+function swipeStartedOnDetails(node: SnapshotNode): Record<string, unknown> {
+  return {
+    ...(node.ref === undefined ? {} : { ref: node.ref }),
+    ...(node.type === undefined ? {} : { type: node.type }),
+    ...(node.label === undefined ? {} : { label: node.label }),
+    ...(node.identifier === undefined ? {} : { identifier: node.identifier }),
+    ...(node.rect === undefined ? {} : { rect: node.rect }),
+  };
 }
 
 /**
