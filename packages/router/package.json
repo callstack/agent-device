@@ -10,7 +10,7 @@
     "@agent-device/adc": "workspace:*",
     "@agent-device/limrun": "workspace:*",
     "@agent-device/revyl": "workspace:*",
-    "@run-cloud/agent-device": "0.2.0-next.4"
+    "@run-cloud/agent-device": "0.2.0-next.5"
   },
   "devDependencies": {
     "@agent-device/contracts": "workspace:*"

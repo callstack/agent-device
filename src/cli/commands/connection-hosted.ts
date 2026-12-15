@@ -800,8 +800,12 @@ async function acquireReadinessLease(
   const flags: CliFlags = { ...bound.flags, session: savedState.session, platform };
   // As in command dispatch: a saved lease that the generation no longer names is not renewed.
   const state = reconcileHostedLease(savedState, flags, bound.hostedLease?.id);
-  // `--device` and `--os` choose the model of a new lease; a granted lease names its device.
-  if (state.leaseId) Object.assign(flags, { device: undefined, osVersion: undefined });
+  // Only a new proxy-front lease chooses a device. A plugin attaches to the broker's assignment.
+  if (!bound.proxyFront || state.leaseId) {
+    delete flags.device;
+    delete flags.osVersion;
+  }
+  if (!bound.proxyFront) delete flags.providerOsVersion;
   try {
     // Allocates as the first `open` would, without an app: connect never sends `open` itself.
     const acquired = await acquireConnectionLease({

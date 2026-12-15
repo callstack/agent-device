@@ -142,7 +142,16 @@ test.each([
     const browser = vi.spyOn(browserLaunch, 'openUrlInBrowser').mockResolvedValue(true);
 
     const connected = await runCliCapture(
-      [...connectAdc, '--device', device, '--os', 'Android 14', '--show-viewer'],
+      [
+        ...connectAdc,
+        '--device',
+        device,
+        '--os',
+        'Android 14',
+        '--provider-os-version',
+        '14',
+        '--show-viewer',
+      ],
       { env },
     );
 
@@ -158,6 +167,9 @@ test.each([
       leaseBackend: 'android-instance',
     });
     expect(allocation?.flags?.target).toBe(target);
+    expect(allocation?.flags?.device).toBeUndefined();
+    expect(allocation?.flags?.osVersion).toBeUndefined();
+    expect(allocation?.flags?.providerOsVersion).toBeUndefined();
     // ADC reads text size, so the readiness check never falls back to a snapshot.
     expect(connected.calls.map(({ command }) => command)).not.toContain('snapshot');
     expect(browser).toHaveBeenCalledExactlyOnceWith(viewerUrl);

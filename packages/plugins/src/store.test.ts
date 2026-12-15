@@ -194,7 +194,7 @@ test('adding the router selects the missing vendors and keeps a pinned one as it
       { name: '@agent-device/adc', version: '0.22.1' },
       { name: '@agent-device/limrun', version: '0.22.0' },
       { name: '@agent-device/revyl', version: '0.22.1' },
-      { name: '@run-cloud/agent-device', version: '0.2.0-next.4' },
+      { name: '@run-cloud/agent-device', version: '0.2.0-next.5' },
     ],
   );
 });

@@ -215,7 +215,7 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--provider-os-version', '--os-version'],
     type: 'string',
     usageLabel: '--provider-os-version <version>',
-    usageDescription: 'Hosted cloud provider OS version, for example 17 or 14.0',
+    usageDescription: 'OS version for a direct provider connection. For connect cloud, use --os',
     projectConfig: false,
     recorded: false,
   },

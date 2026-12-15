@@ -67,12 +67,11 @@ const PROVIDER_PLUGIN_CATALOG: readonly ProviderPluginDeclaration[] = [
   BROWSERSTACK,
   LIMRUN,
   { provider: 'revyl', package: '@agent-device/revyl', label: 'Revyl' },
-  // Vetted by the maintainers; the first release with the apiVersion 3 plugin contract.
   {
     provider: 'runcloud',
     package: '@run-cloud/agent-device',
     label: 'run.cloud',
-    release: '0.2.0-next.4',
+    release: '0.2.0-next.5',
   },
   {
     provider: 'testmu',
