@@ -453,7 +453,7 @@ On an iOS Simulator, the `fill` clear of a readable field that reports keyboard 
 UIKit handles that Delete as a hardware key press, so the field's edit callbacks can refuse or rewrite it as they do for the XCTest Delete record.
 The clear reads the field until its value moves off the value before the Delete, for a bounded window, because the app handles the key after its dispatch returns.
 The route is chosen on the first clear pass, and a later pass never switches routes; if the bound input loses keyboard focus, the clear stops without sending another key.
-A HID clear that stops, on lost focus or a failed dispatch, refuses the fill with `TEXT_INPUT_CLEAR_NOT_OBSERVED` and types nothing.
+After the first pass observes focus, losing it on either the HID or XCTest route refuses the fill with `TEXT_INPUT_CLEAR_NOT_OBSERVED` and types nothing. A failed HID dispatch causes the same refusal.
 If the simulator keyboard cannot be prepared before the first key, the clear uses XCTest for every pass. A viewer can occupy the keyboard service while XCTest still works. Once HID dispatch starts, a failure can mean a partial press, so the clear never retries it through XCTest.
 Physical devices and unreadable or masked fields keep the XCTest records.
 The reason: each XCTest key record waits for its own round trip, and the HID Delete returns once it is dispatched.

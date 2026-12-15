@@ -274,10 +274,16 @@ agent-device version, and a configured `iosXctestrunFile` must be too, so no pee
 It is a lifecycle read, so the activation preflight is skipped and the state reported is the one
 the app is in, not the one a repair would leave.
 
-On an iOS Simulator, the `fill` clear of a readable, non-empty, focused field presses Delete on the
-simulator keyboard HID service. If preparation fails before any key is sent, the clear uses XCTest throughout. A failed HID dispatch stops the clear. An empty field gets no clear key. When the first read after that
-Delete still shows the value before it, the read repeats every `TextEntryTiming.pollInterval` until the
-value changes, for at most `TextEntryTiming.hidClearObservationWindow` (0.25 s) after that first read
+On an iOS Simulator, `fill` chooses how to clear a readable, non-empty field on the first pass.
+If the field reports keyboard focus, the runner prepares the simulator keyboard HID service for Delete.
+If preparation fails before any key is sent, the runner uses XCTest for every pass.
+Both routes require the field to retain focus. If a later pass no longer observes focus, the runner
+sends no more keys and returns `TEXT_INPUT_CLEAR_NOT_OBSERVED`. A failed HID dispatch also stops
+the clear without retrying through XCTest. Physical devices and simulator fields that did not report
+focus on the first pass use XCTest without this focus requirement. An empty field gets no clear key.
+
+When the first read after a HID Delete still shows the previous value, the read repeats every
+`TextEntryTiming.pollInterval` until the value changes, for at most `TextEntryTiming.hidClearObservationWindow` (0.25 s) after that first read
 returns. The app handles the key 40–70 ms after its dispatch returns on an iPhone 17 simulator (iOS 27.0).
 
 The current command names and per-command traits are defined in:
