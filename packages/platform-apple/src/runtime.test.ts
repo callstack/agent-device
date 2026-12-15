@@ -799,7 +799,6 @@ test('lists Apple apps through the package-owned resolver', async () => {
     { id: 'com.example.app', name: 'Example' },
   ]);
   expect(listApps).toHaveBeenCalledWith(device, 'all', { signal: scopeSignal });
-  // The binding's own scope signal, so `simctl listapps` stops with the request that bound it.
   expect(listApps.mock.calls[0]?.[2]?.signal).toBe(scopeSignal);
 });
 
