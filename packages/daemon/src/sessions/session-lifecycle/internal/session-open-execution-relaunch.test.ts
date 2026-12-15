@@ -396,7 +396,7 @@ test.each([
   {
     reason: 'alert-unrecognized' as const,
     warning:
-      /did not recognize \(alert-unrecognized\)[\s\S]*alert get[\s\S]*`alert accept` only when it is the launch confirmation/,
+      /did not recognize \(alert-unrecognized\)[\s\S]*alert get[\s\S]*`alert accept --label "<open button>"` only when it is the launch confirmation/,
   },
   {
     reason: 'url-owner-unresolved' as const,

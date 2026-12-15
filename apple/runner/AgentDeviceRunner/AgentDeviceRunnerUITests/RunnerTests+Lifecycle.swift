@@ -388,7 +388,7 @@ extension RunnerTests {
       error: ErrorPayload(
         code: RunnerWireErrorCode.appNotRunning,
         message: "app '\(bundleId)' is not running",
-        hint: "Reads do not launch the app. Relaunch it with open; if a system prompt such as a deep-link confirmation holds its launch, answer it with alert accept."
+        hint: "Reads do not launch the app. Relaunch it with open; if a system prompt such as a deep-link confirmation holds its launch, read its buttons with alert get, then answer it with alert accept --label \"<open button>\" or alert dismiss --label \"<cancel button>\"."
       )
     )
 #else

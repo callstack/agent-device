@@ -114,7 +114,7 @@ export async function answerLaunchConfirmation(
       reason: LAUNCH_CONFIRMATION_REASONS.foreignApp.reason,
       foreignAppBundleId: owner.owner,
       sessionAppBundleId: port.appBundleId,
-      hint: `iOS is asking whether to open ${owner.owner}. Answer it with alert accept or alert dismiss, and pass a launch URL whose scheme belongs to the session app.`,
+      hint: `iOS is asking whether to open ${owner.owner}. Read its buttons with alert get, answer it with alert accept --label or alert dismiss --label and the button's label, and pass a launch URL whose scheme belongs to the session app.`,
     });
   }
   return await acceptConfirmation(port, alert);

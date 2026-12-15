@@ -352,8 +352,7 @@ final class RunnerTests: XCTestCase {
     NSLog("AGENT_DEVICE_RUNNER_AUTH=required")
     NSLog("AGENT_DEVICE_RUNNER_DESIRED_PORT=%d", configuration.port.rawValue)
     listener = try Self.makeRunnerListener(port: configuration.port, bindAddress: configuration.bindAddress)
-    // Reads the OS prompt strings off the alert path, so the first accept/dismiss deadline does not pay for it.
-    DispatchQueue.global(qos: .utility).async { _ = RunnerAlertLabelVocabulary.system }
+    // Reads the launch confirmation's OS strings off the alert path, so the first alert deadline does not pay for it.
     DispatchQueue.global(qos: .utility).async { _ = RunnerLaunchConfirmationPrompt.system }
     listener?.stateUpdateHandler = { [weak self] state in
       switch state {

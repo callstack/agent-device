@@ -53,7 +53,7 @@ export const APP_LAUNCH_REASONS = {
  * the operator's only notice that a retry can duplicate the deep link.
  */
 export const IOS_SIMULATOR_OPENURL_TIMEOUT_HINT =
-  'The Simulator may still have received the URL; CoreSimulator is slow to answer. Retry the open, or answer any "Open in" prompt with alert accept.';
+  'The Simulator may still have received the URL; CoreSimulator is slow to answer. Retry the open, or read any "Open in" prompt with alert get and answer it with alert accept --label "<open button>" or alert dismiss --label "<cancel button>".';
 
 // fallow-ignore-next-line complexity
 export async function openIosApp(
