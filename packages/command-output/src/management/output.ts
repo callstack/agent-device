@@ -43,12 +43,22 @@ async function capabilitiesCliOutput(result: AgentDeviceCapabilitiesResult): Pro
   const data = {
     device: serializeDevice(result.device),
     availableCommands: result.availableCommands,
+    // The `clipboard` halves ride independent routes on Android (#2685): a listed command alone
+    // cannot say whether a read or a write will run, so the CLI carries the per-leg keys.
+    ...(result.clipboardActions === undefined
+      ? {}
+      : { clipboardActions: result.clipboardActions }),
   };
   return {
     data,
     text: [
       `${formatDeviceLine(result.device)} supports ${result.availableCommands.length} commands:`,
       result.availableCommands.join(' '),
+      ...(result.clipboardActions === undefined
+        ? []
+        : [
+            `clipboard actions: read=${String(result.clipboardActions.read)} write=${String(result.clipboardActions.write)}`,
+          ]),
     ].join('\n'),
   };
 }
