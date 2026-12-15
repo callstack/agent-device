@@ -12,6 +12,8 @@ export type WaitInvalidReason =
   | 'unknown-selector-key'
   | 'selector-shaped-text'
   | 'absent-selector-required'
+  | 'invalid-sleep-arguments'
+  | 'invalid-ref-arguments'
   | 'invalid-stable-arguments';
 
 export type WaitParsed =
@@ -32,13 +34,39 @@ export function parseWaitPositionals(args: string[]): WaitParsed | null {
   const firstArg = args[0];
   if (firstArg === undefined) return null;
   const sleepMs = parseTimeout(firstArg);
-  if (sleepMs !== null) return { kind: 'sleep', durationMs: sleepMs };
+  if (sleepMs !== null) return parseSleep(args, sleepMs);
   if (firstArg === 'text') return parseTextKeyword(args);
   if (firstArg === 'stable') return parseStableKeyword(args);
+  if (firstArg.startsWith('@')) return parseRefWait(firstArg, args.slice(1));
   const timeoutMs = parseTimeout(args.at(-1));
   if (firstArg === 'absent') return parseAbsentKeyword(args, timeoutMs);
-  if (firstArg.startsWith('@')) return { kind: 'ref', rawRef: firstArg, timeoutMs };
   return parseSelectorOrText(args, timeoutMs);
+}
+
+function parseSleep(args: string[], durationMs: number): WaitParsed {
+  if (args.length !== 1 || !args[0]?.trim() || durationMs < 0) {
+    return {
+      kind: 'invalid',
+      reason: 'invalid-sleep-arguments',
+      message:
+        'Use wait <ms> with one nonnegative duration in milliseconds. To wait for numeric text, use wait text 0042 [timeoutMs].',
+    };
+  }
+  return { kind: 'sleep', durationMs };
+}
+
+function parseRefWait(rawRef: string, args: string[]): WaitParsed {
+  if (args.length === 0) return { kind: 'ref', rawRef, timeoutMs: null };
+  const timeoutMs = parseTimeout(args[0]?.trim());
+  if (args.length !== 1 || timeoutMs === null || timeoutMs < 0) {
+    return {
+      kind: 'invalid',
+      reason: 'invalid-ref-arguments',
+      message:
+        'Use wait @ref [timeoutMs] with at most one nonnegative timeout in milliseconds, for example wait @e12 2000.',
+    };
+  }
+  return { kind: 'ref', rawRef, timeoutMs };
 }
 
 function parseTextKeyword(args: string[]): WaitParsed {

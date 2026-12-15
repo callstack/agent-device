@@ -102,7 +102,7 @@ export const waitCommandFacet = defineCommandFacet({
       timeoutMs:
         'Put the timeout in milliseconds after the wait target, as in wait text OTP 20000.',
     },
-    cliDetail: `Use wait text 0042 to match the text "0042". Add a timeout after the text, for example wait text 0042 2500. The text wait matches a substring. In .ad scripts, wait text @e12-s3 searches for the full string, while wait @e12-s3 replays against @e12. To wait for exact text to disappear, use a selector such as wait absent 'text="Refreshing content"'. The wait stable durations are nonnegative milliseconds: in wait stable 500 2000, the quiet window is 500 ms and the timeout is 2000 ms.`,
+    cliDetail: `A fixed wait takes one nonnegative duration in milliseconds, as in wait 1500. A ref accepts one optional nonnegative timeout in milliseconds, as in wait @e12 2000. Use wait text 0042 to match the text "0042". Add a timeout after the text, for example wait text 0042 2500. The text wait matches a substring. In .ad scripts, wait text @e12-s3 searches for the full string, while wait @e12-s3 replays against @e12. To wait for exact text to disappear, use a selector such as wait absent 'text="Refreshing content"'. The wait stable durations are nonnegative milliseconds: in wait stable 500 2000, the quiet window is 500 ms and the timeout is 2000 ms.`,
   },
   metadata: waitCommandMetadata,
   run: (client, input) => client.command.wait(waitInputToOptions(input)),
