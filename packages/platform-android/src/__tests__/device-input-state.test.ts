@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, test } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 
+import { createAndroidPlatformRuntime } from '../runtime.ts';
+import { androidNavigationHost } from '../runtime.fixtures.ts';
 import { bindAndroidAdbHostStub } from '../adb-host.fixtures.ts';
 import { withAndroidAdbProvider } from '../adb-executor.ts';
 import type { AndroidAdbExecutor } from '../adb-transport.ts';
@@ -666,8 +668,13 @@ describe('clipboard reads through the Android test IME', () => {
         throw canceled;
       },
       async () => {
+        const host = androidNavigationHost();
+        const runtime = createAndroidPlatformRuntime({
+          ...host,
+          androidTools: { ...host.androidTools!, probeClipboardRead: probeAndroidClipboardRead },
+        });
         await assert.rejects(
-          () => probeAndroidClipboardRead(DEVICE),
+          () => runtime.inspectFacts(DEVICE, ['readClipboard']),
           (error) => error === canceled,
         );
         await assert.rejects(
