@@ -97,29 +97,6 @@ export function ownDaemonStopSignals(proc: {
 }
 
 /**
- * The client's ceiling on one local daemon startup, in milliseconds. `AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS`
- * overrides it. The ceiling is the window a client spends proving readiness before it retires its
- * own launch, so every budget a launch measures against that window is bounded by it. Both the
- * startup loop and the launch's own probe resolve it, so the name is read exactly once here.
- */
-export const DAEMON_STARTUP_TIMEOUT_ENV = 'AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS';
-export const DAEMON_STARTUP_CEILING_MS = 120_000;
-
-/**
- * The resolved startup ceiling. `undefined` marks a value that is not a positive integer; the
- * caller that owns argument validation reports it, and every budget derived from it falls back
- * to its own floor rather than acting on a malformed one.
- */
-export function resolveDaemonStartupTimeoutMs(
-  env: Readonly<Record<string, string | undefined>>,
-): number | undefined {
-  const raw = env[DAEMON_STARTUP_TIMEOUT_ENV]?.trim();
-  if (raw === undefined || raw === '') return DAEMON_STARTUP_CEILING_MS;
-  const parsed = Number(raw);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
-}
-
-/**
  * Whether a daemon was started on its own host rather than launched by a client. A launched child
  * reports progress on the channel; a hosted attachment is bound to the booking its launcher made.
  */

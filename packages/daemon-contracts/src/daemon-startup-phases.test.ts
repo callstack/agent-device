@@ -1,14 +1,11 @@
 import { expect, test, vi } from 'vitest';
 import {
   DAEMON_PROGRESS_CHANNEL_ENV,
-  DAEMON_STARTUP_CEILING_MS,
-  DAEMON_STARTUP_TIMEOUT_ENV,
   DAEMON_STOP_SIGNALS,
   isStandaloneDaemon,
   openDaemonStartupProgress,
   ownDaemonStopSignals,
   parseDaemonStartupProgressMessage,
-  resolveDaemonStartupTimeoutMs,
   type DaemonStartupProgressProcess,
 } from '@agent-device/daemon-contracts/daemon-startup-phases';
 
@@ -111,20 +108,6 @@ test.each([
   ['a hosted-attachment daemon', { AGENT_DEVICE_HOSTED_ATTACHMENT: 'attachment' }, false],
 ])('%s is standalone: %s', (_label, env, standalone) => {
   expect(isStandaloneDaemon(env)).toBe(standalone);
-});
-
-test.each([
-  ['no variable', undefined, DAEMON_STARTUP_CEILING_MS],
-  ['an empty value', '', DAEMON_STARTUP_CEILING_MS],
-  ['a padded positive integer', ' 4500 ', 4_500],
-  // A value the startup loop refuses as INVALID_ARGS must not become a budget here: the
-  // resolution reports no ceiling and each budget keeps its own floor or default.
-  ['zero', '0', undefined],
-  ['a negative integer', '-5', undefined],
-  ['a fraction', '12.5', undefined],
-  ['not a number', 'abc', undefined],
-])('the startup ceiling resolves %s to %s', (_label, raw, expected) => {
-  expect(resolveDaemonStartupTimeoutMs({ [DAEMON_STARTUP_TIMEOUT_ENV]: raw })).toBe(expected);
 });
 
 /** A process stand-in whose signals the test delivers by name. */

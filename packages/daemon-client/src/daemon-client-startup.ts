@@ -18,9 +18,7 @@ import {
   type DaemonStartupLaunch,
 } from '@agent-device/daemon-contracts/daemon-registration-owner';
 import {
-  DAEMON_STARTUP_TIMEOUT_ENV,
   parseDaemonStartupProgressMessage,
-  resolveDaemonStartupTimeoutMs,
   type DaemonStartupPhase,
 } from '@agent-device/daemon-contracts/daemon-startup-phases';
 import {
@@ -79,9 +77,13 @@ type StartupPhaseObservation = {
   receipts: Partial<Record<DaemonStartupPhase, number>>;
 };
 
+/** The ceiling on one local daemon startup; `AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS` overrides it. */
+const DAEMON_STARTUP_CEILING_MS = 120_000;
 /** Silence this long ends the wait early; an env ceiling below it makes the ceiling the stop. */
 const DAEMON_STARTUP_STALL_WINDOW_MS = 60_000;
 const MINIMUM_DAEMON_TAKEOVER_BUDGET_MS = 5_000;
+
+const DAEMON_STARTUP_TIMEOUT_ENV = 'AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS';
 
 type DaemonStartupFailureReason =
   | typeof DAEMON_UNAVAILABLE_REASONS.startupExited.reason
@@ -89,17 +91,18 @@ type DaemonStartupFailureReason =
   | typeof DAEMON_UNAVAILABLE_REASONS.startupStalled.reason
   | typeof DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason;
 
-/** The shared resolution, with this client's argument refusal over a value it cannot act on. */
-function requireDaemonStartupTimeoutMs(env: Readonly<EnvMap>): number {
-  const resolved = resolveDaemonStartupTimeoutMs(env);
-  if (resolved === undefined) {
+function resolveDaemonStartupTimeoutMs(env: Readonly<EnvMap>): number {
+  const raw = env[DAEMON_STARTUP_TIMEOUT_ENV]?.trim();
+  if (raw === undefined || raw === '') return DAEMON_STARTUP_CEILING_MS;
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
     throw new AppError(
       'INVALID_ARGS',
       `${DAEMON_STARTUP_TIMEOUT_ENV} must be a positive integer number of milliseconds`,
-      { value: env[DAEMON_STARTUP_TIMEOUT_ENV] },
+      { value: raw },
     );
   }
-  return resolved;
+  return parsed;
 }
 
 const LIVE_DAEMON_PROBE_RETRIES = 3;
@@ -378,7 +381,7 @@ async function launchLocalDaemon(settings: DaemonClientSettings): Promise<Ensure
   // report an unavailable endpoint on every later call. Naming a mode that cannot answer the client's
   // own transport is a configuration to fix, not a daemon to start and take away again.
   assertServerModeAnswersClientTransport(settings);
-  const startupTimeoutMs = requireDaemonStartupTimeoutMs(settings.host.env);
+  const startupTimeoutMs = resolveDaemonStartupTimeoutMs(settings.host.env);
   const deadline = Date.now() + startupTimeoutMs;
   const cleanupResults: DaemonRetirementResult[] = [];
   let failure: FailedDaemonStartup | undefined;
