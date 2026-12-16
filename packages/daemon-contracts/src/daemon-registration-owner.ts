@@ -301,7 +301,7 @@ type OwnedStartup = {
   launch: DaemonStartupLaunch;
   joined: boolean;
   startTime?: string;
-  pendingBirth?: Promise<string | null>;
+  pendingBirth?: Promise<void>;
 };
 type PrivateReplayState = {
   paths: Readonly<DaemonPaths>;
@@ -368,9 +368,8 @@ export function launchDaemonProcess(
         async readRetirementIdentity() {
           recoverStartupBirth(boundPaths, startup);
           if (!startup.startTime && !startup.joined && startup.pendingBirth) {
-            const birth = await startup.pendingBirth;
+            await startup.pendingBirth;
             recoverStartupBirth(boundPaths, startup);
-            if (!startup.joined) startup.startTime ??= birth ?? undefined;
           }
           return { pid: monitored.pid, startTime: startup.startTime ?? null };
         },
@@ -387,8 +386,12 @@ export function launchDaemonProcess(
         monitored.pid,
         STARTUP_BIRTH_PROBE_TIMEOUT_MS,
       ).then(
-        (facts) => facts.startTime,
-        () => null,
+        ({ startTime }) => {
+          if (startup.joined || !startTime) return;
+          recoverStartupBirth(boundPaths, startup);
+          startup.startTime ??= startTime;
+        },
+        () => {},
       );
     } else {
       startup.startTime = readProcessStartTime(monitored.pid) ?? undefined;
