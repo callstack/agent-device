@@ -74,7 +74,11 @@ export type CloudConnectionRecord = {
    * this revision is saved and bound, or a later connect renews it again.
    */
   attachmentRefresh?: { revision: number; issued?: true };
+  /** No outstanding create can race a broker lookup for this closing generation. */
+  createSettled?: true;
   brokerReleased?: true;
+  /** The proxy front confirmed release or absence of this generation's lease. */
+  leaseReleased?: true;
   /**
    * The generation never committed and the connect that started it is ending it. The record stays
    * until a later `disconnect` or `connect` confirms the cleanup; no command uses its state.
@@ -310,8 +314,9 @@ function isCloudConnectionRecord(
       (field) => record[field] === undefined || typeof record[field] === 'string',
     ) &&
     hasValidRefreshMarker(record.attachmentRefresh) &&
-    (record.brokerReleased === undefined || record.brokerReleased === true) &&
-    (record.rollback === undefined || record.rollback === true) &&
+    ['createSettled', 'brokerReleased', 'leaseReleased', 'rollback'].every(
+      (field) => record[field] === undefined || record[field] === true,
+    ) &&
     hasValidReadinessFields(record) &&
     hasValidStoredAccepts(record.accepts) &&
     (record.phase === 'pending' || record.phase === 'committed' || record.phase === 'closing')
@@ -597,11 +602,44 @@ function isExpired(record: CloudConnectionRecord): boolean {
   return record.deadlineAt !== undefined && Date.parse(record.deadlineAt) <= Date.now();
 }
 
+/**
+ * Whether the record belongs to a connect that did not finish. An earlier build closed a failed
+ * connect without the marker: a proxy-front record that proposed a lease its candidate never held
+ * is unfinished too. A committed record, or one whose lease the connection saw end, held its lease.
+ */
+export function isUnfinishedConnect(
+  state: RemoteConnectionState | null,
+  record: CloudConnectionRecord,
+): boolean {
+  if (record.phase === 'pending' || record.rollback === true) return true;
+  return (
+    record.phase === 'closing' &&
+    record.hostedLeaseId !== undefined &&
+    record.target === undefined &&
+    record.receipt === undefined &&
+    !state?.leaseId &&
+    state?.endedLeaseId !== record.hostedLeaseId &&
+    state?.cloudSession?.transport !== 'plugin' &&
+    record.assignment === undefined
+  );
+}
+
 function canSweepExpiredAttachment(record: CloudConnectionRecord): boolean {
   // Rollback needs the credential even after expiry to confirm a proposed or granted lease ended.
   if (record.rollback) return false;
   if (record.phase === 'pending' && record.accountBinding && record.hostedLeaseId) return false;
   return isExpired(record);
+}
+
+function canSweepSavedBooking(
+  location: ConnectionLocation,
+  record: CloudConnectionRecord,
+): boolean {
+  const observed = observeRemoteConnectionState(location);
+  if (observed.kind === 'invalid' || observed.kind === 'unknown') return false;
+  const state = observed.kind === 'valid' ? observed.state : null;
+  if (state && !samePairedBooking(state.cloudSession, record)) return false;
+  return record.phase !== 'closing' || !isUnfinishedConnect(state, record);
 }
 
 export type ExpiredBookingAdmission = { mayUseSavedCredentials: boolean };
@@ -642,16 +680,7 @@ export async function cleanExpiredCloudAttachments(
         if (!current || !canSweepExpiredAttachment(current)) return;
         admission = admits(current);
         if (!admission) return;
-        // Saved state of another or invalid booking is left for explicit local recovery.
-        const observedState = observeRemoteConnectionState(location);
-        if (
-          observedState.kind === 'invalid' ||
-          observedState.kind === 'unknown' ||
-          (observedState.kind === 'valid' &&
-            !samePairedBooking(observedState.state.cloudSession, current))
-        ) {
-          return;
-        }
+        if (!canSweepSavedBooking(location, current)) return;
         kind = readExpiredAttachmentKind(location);
         proxyFront =
           kind === 'agent-device-daemon' ? readProxyFrontAttachment(location) : undefined;

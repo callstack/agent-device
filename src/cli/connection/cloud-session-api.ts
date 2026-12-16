@@ -158,6 +158,8 @@ type CloudCreateAttempt = {
   sessionName?: string;
   observeId: (id: string) => void;
   observeInitialRejection?: () => void;
+  /** A lost or interrupted POST can still allocate, even if a replay is refused. */
+  observeUncertainPost?: () => void;
 };
 
 export async function createCloudSession(
@@ -323,9 +325,11 @@ async function postCloudSession(
       observeInitialRejection,
     );
     // A late create response must never reach observeId after cancellation released the lock.
-    const value = await awaitWithSignal(response, budget.signal, () =>
-      budget.stopError('allocation'),
-    ).finally(() => clearTimeout(timer));
+    const value = await awaitWithSignal(response, budget.signal, () => {
+      attempt.observeUncertainPost?.();
+      return budget.stopError('allocation');
+    }).finally(() => clearTimeout(timer));
+    if (value === RETRY_CREATION) attempt.observeUncertainPost?.();
     observeInitialRejection = undefined;
     const created = observeCreateResponse(value, access, attempt);
     if (created) return created;

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
+import * as retry from '@agent-device/host-kit/retry';
 import * as hostFiles from '@agent-device/host-kit/file';
 import { createTestHostEnvironment } from '@agent-device/test-kit';
 import { connectCommand } from '../cli/commands/connection.ts';
@@ -267,6 +268,81 @@ test('a disconnect that wins just before a create refusal reports cancellation a
     cleanup: 'unconfirmed',
   });
   expect(broker).toHaveBeenCalledOnce();
+  broker.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
+  const fresh = await runCliCapture(connectArgs, { env });
+  expect(fresh.code, fresh.stdout).toBeNull();
+  expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'GET', 'POST']);
+});
+
+test.each([false, true])(
+  'disconnect during rate-limit backoff accepts not_found only without a lost POST (lost=%s)',
+  async (lost) => {
+    const env = cloudEnv();
+    const location = locationOf(env);
+    const broker = stubCloudApi();
+    const waiting = Promise.withResolvers<void>();
+    const sleep = retry.sleep;
+    vi.spyOn(retry, 'sleep').mockImplementation(async (ms, signal) => {
+      if (ms === 2_000) return;
+      if (ms === 60_000) waiting.resolve();
+      await sleep(ms, signal);
+    });
+    if (lost) broker.mockRejectedValueOnce(new TypeError('Lost response'));
+    broker.mockResolvedValueOnce(
+      Response.json(
+        { error: 'rate_limited' },
+        {
+          status: 429,
+          headers: { 'Retry-After': '60' },
+        },
+      ),
+    );
+    broker.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
+    const connecting = startConnect(env);
+    const result = connecting.catch((error: unknown) => error);
+    await Promise.race([waiting.promise, connecting]);
+    const generation = readCloudConnection(location)!.generation;
+    const disconnected = await runCliCapture(['disconnect', '--json'], { env });
+    expect(await result).toMatchObject({ details: { reason: 'connect_cancelled' } });
+    expect(broker.mock.calls.at(-1)![0].searchParams.get('idempotencyKey')).toBe(generation);
+    if (lost) {
+      expect(JSON.parse(disconnected.stdout).error.details.reason).toBe(
+        'cloud_connection_allocation_unconfirmed',
+      );
+      expect(readCloudConnection(location)).toMatchObject({ generation, rollback: true });
+      return;
+    }
+    expect(disconnected.code, disconnected.stdout).toBeNull();
+    expect(readCloudConnection(location)).toBeNull();
+    const fresh = await runCliCapture(connectArgs, { env });
+    expect(fresh.code, fresh.stdout).toBeNull();
+    expect(readCloudConnection(location)?.generation).not.toBe(generation);
+    expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'GET', 'POST']);
+  },
+);
+
+test('cancellation during forced teardown leaves no outstanding create before the first POST', async () => {
+  const env = cloudEnv();
+  const broker = stubCloudApi();
+  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  broker.mockImplementationOnce(async () => {
+    process.emit('SIGINT');
+    return new Response(null, { status: 204 });
+  });
+  broker.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
+  const stopped = await runCliCapture([...connectArgs, '--force'], { env });
+  expect(JSON.parse(stopped.stdout).error.details).toMatchObject({
+    reason: 'connect_cancelled',
+    cleanup: 'released',
+  });
+  expect(readCloudConnection(locationOf(env))).toBeNull();
+  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  expect(broker.mock.calls.map(([, init]) => init.method)).toEqual([
+    'POST',
+    'DELETE',
+    'GET',
+    'POST',
+  ]);
 });
 
 test('an absent first lookup cannot clear an interrupted create before the broker sees it', async () => {

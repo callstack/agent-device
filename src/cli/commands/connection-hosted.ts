@@ -484,7 +484,7 @@ async function closeWithin(
     closeHostedGeneration(
       location,
       access,
-      () => releaseLease(params, location, abandoned.signal),
+      (record) => releaseLease(params, location, record, abandoned.signal),
       abandoned.signal,
       evidence,
     );
@@ -553,13 +553,12 @@ async function connectCloudProfile(
     if (record && record.generation !== pending.record.generation) {
       throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
     }
-    if (!ownsCleanup && record?.phase === 'pending') {
-      markUncommittedClosing(location, record);
-      throw disconnectCancellation(budget, error);
+    if (record?.phase === 'pending') {
+      markUncommittedClosing(location, record, pending.record.createSettled);
+      if (!ownsCleanup) throw disconnectCancellation(budget, error);
     }
-    const evidence = budget.signal.aborted ? undefined : 'create-answered';
     const { kind: cleanup } = await timings.measure('cleanup', () =>
-      closeWithin(params, location, access, evidence),
+      closeWithin(params, location, access),
     );
     if (record && cleanup === 'released') forgetUncommittedGeneration(location, record);
     throw withCleanupResult(error, cleanup);
@@ -702,15 +701,15 @@ async function stageHostedAttachment(
 async function releaseLease(
   params: ConnectionCommandParams,
   location: ConnectionLocation,
-  abandoned?: AbortSignal,
+  record: CloudConnectionRecord,
+  abandoned: AbortSignal,
 ): Promise<void> {
-  const record = readCloudConnectionQuietly(location);
   const state = readRemoteConnectionState(location);
-  await releaseUncommittedLease(params.client, location, state, record);
+  await releaseUncommittedLease(params.client, location, state, record, abandoned);
   // A caller that has left the lock gets no late local cleanup.
-  if (abandoned?.aborted) return;
+  if (abandoned.aborted) return;
   const transport = state?.cloudSession?.transport;
-  if (record && transport === 'plugin') {
+  if (transport === 'plugin') {
     await stopHostedPluginDaemon(location, record.generation, params.host);
   }
 }
