@@ -146,9 +146,13 @@ function androidLocalhostReverseEndpoint(target: string): AndroidPortReverseEndp
   return `tcp:${port}`;
 }
 
-async function ensureAndroidLocalhostReverse(device: DeviceInfo, target: string): Promise<void> {
+async function ensureAndroidLocalhostReverse(
+  device: DeviceInfo,
+  target: string,
+  metroRoutePort?: number,
+): Promise<void> {
   const endpoint = androidLocalhostReverseEndpoint(target);
-  if (!endpoint) return;
+  if (!endpoint || endpoint === `tcp:${metroRoutePort}`) return;
 
   const reverse = createAndroidPortReverseManager(resolveAndroidAdbProvider(device));
   try {
@@ -180,6 +184,7 @@ async function ensureAndroidLocalhostReverse(device: DeviceInfo, target: string)
 }
 
 export type OpenAndroidAppOptions = {
+  metroRoutePort?: number;
   activity?: string;
   appBundleId?: string;
   launchArgs?: string[];
@@ -360,7 +365,7 @@ async function openAndroidDeepLink(
       'Activity override is not supported when opening a deep link URL',
     );
   }
-  await ensureAndroidLocalhostReverse(device, target);
+  await ensureAndroidLocalhostReverse(device, target, options.metroRoutePort);
   return await runAndroidShell(device, [
     'am',
     'start',
@@ -389,7 +394,7 @@ async function openAndroidAppBoundDeepLink(
   if (!isDeepLinkTarget(deepLinkUrl)) {
     throw new AppError('INVALID_ARGS', 'Android app-bound open requires a valid URL target');
   }
-  await ensureAndroidLocalhostReverse(device, deepLinkUrl);
+  await ensureAndroidLocalhostReverse(device, deepLinkUrl, options.metroRoutePort);
   const resolved = await requireAndroidPackageForOpen(device, app, 'app-bound open');
   if (options.terminateRunningApp) await stopAndroidPackage(device, resolved);
   return await runAndroidShell(device, [

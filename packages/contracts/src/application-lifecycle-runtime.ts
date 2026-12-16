@@ -50,6 +50,7 @@ export type ApplicationLifecycleExecution = Readonly<{
   launchConsole?: string;
   launchArgs?: readonly string[];
   clearAppState?: boolean;
+  metroRoutePort?: number;
   iosXctestrunFile?: string;
   iosXctestDerivedDataPath?: string;
   iosXctestEnvDir?: string;

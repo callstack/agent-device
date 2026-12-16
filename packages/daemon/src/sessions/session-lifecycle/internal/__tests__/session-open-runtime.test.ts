@@ -4,10 +4,7 @@ import { test, expect, vi, beforeEach } from 'vitest';
 import path from 'node:path';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonRequest } from '../../../../core/daemon-request.ts';
-import type {
-  OpenApplicationInput,
-  OpenApplicationPreparationInput,
-} from '@agent-device/contracts/application-lifecycle-runtime';
+import type { OpenApplicationInput } from '@agent-device/contracts/application-lifecycle-runtime';
 import { fakeCreateCommandSurface } from '../../../../__tests__/support/command-surface-fake.ts';
 
 const mockResolveTargetDevice = vi.hoisted(() => vi.fn());
@@ -289,131 +286,6 @@ test('open applies launch-only flags only to the direct app launch before runtim
     },
   ]);
 });
-
-test('unsupported forwarding fails before applying hints or launching the app', async () => {
-  mockResolveTargetDevice.mockResolvedValue(makeAndroidEmulator());
-  mockResolveAndroidPackage.mockResolvedValue('com.example.demo');
-  const response = runSessionCommand(makeSessionStore(), {
-    session: 'unsupported-route',
-    command: 'open',
-    positionals: ['com.example.demo'],
-    flags: { platform: 'android', metroReverse: true },
-    runtime: { metroHost: 'localhost', metroPort: 8085 },
-  });
-  await expect(response).rejects.toMatchObject({ code: 'UNSUPPORTED_OPERATION' });
-  expect(mockDispatch).not.toHaveBeenCalled();
-  expect(mockApplyRuntimeHints).not.toHaveBeenCalled();
-});
-
-function bindMetro(create: () => Promise<() => Promise<void>>): BindDevice {
-  return async (device, use) => {
-    const binding = await mockBindDeviceRuntime(device, use);
-    return {
-      ...binding,
-      operations: {
-        ...binding.operations,
-        prepareApplicationOpen: async (input: OpenApplicationPreparationInput) => {
-          input.onMetroForward?.(create);
-          return await binding.operations.prepareApplicationOpen(input);
-        },
-      },
-    };
-  };
-}
-
-function metroSession() {
-  const store = makeSessionStore();
-  const session = 'metro-route';
-  mockResolveTargetDevice.mockResolvedValue(makeAndroidEmulator());
-  mockResolveAndroidPackage.mockResolvedValue('com.example.demo');
-  const applies = recordRuntimeHintApplies();
-  const open = (
-    metroPort: number,
-    create: () => Promise<() => Promise<void>>,
-    beforeDispatch?: () => Promise<undefined>,
-  ) =>
-    runSessionCommand(
-      store,
-      {
-        session,
-        command: 'open',
-        positionals: ['com.example.demo'],
-        flags: { platform: 'android', metroReverse: true },
-        runtime: { metroHost: 'localhost', metroPort },
-        internal: beforeDispatch ? { openLifecycle: { beforeDispatch } } : undefined,
-      },
-      bindMetro(create),
-    );
-  const close = () =>
-    runSessionCommand(store, { session, command: 'close', positionals: [], flags: {} });
-  return { store, open, close, applies, route: () => store.get(session)?.metroForward };
-}
-
-test('a failed launch releases its unpublished Metro route', async () => {
-  const { open } = metroSession();
-  mockDispatch.mockRejectedValueOnce(new Error('launch failed'));
-  const close = vi.fn(async () => {});
-  await expect(open(8085, async () => close)).rejects.toThrow('launch failed');
-  expect(close).toHaveBeenCalledTimes(1);
-});
-
-test('verified local Metro is acquired before dispatch, reused and released by session close', async () => {
-  const { open, close, applies } = metroSession();
-  const release = vi.fn(async () => {});
-  const create = vi.fn(async () => release);
-  for (let attempt = 0; attempt < 2; attempt++) {
-    expect(await open(8085, create)).toMatchObject({
-      ok: true,
-      data: { metroForwardedPort: 8085 },
-    });
-  }
-  expect(applies).toHaveLength(2);
-  expect(applies[0]).toMatchObject({ host: 'localhost', port: '8085' });
-  expect(create).toHaveBeenCalledTimes(1);
-  expect(release).not.toHaveBeenCalled();
-  expect(await close()).toMatchObject({ ok: true });
-  expect(release).toHaveBeenCalledTimes(1);
-});
-
-test.each(['finish', 'publication'])(
-  'Metro replacement recovers from failed %s without leaking either route',
-  async (stage) => {
-    const { store, open, close, route } = metroSession();
-    const previous = vi.fn(async () => {});
-    const failed = vi.fn(async () => {});
-    const retry = vi.fn(async () => {});
-    expect(await open(8085, async () => previous)).toMatchObject({ ok: true });
-    const original = route();
-    expect(original?.port).toBe(8085);
-    const failure = new Error(stage);
-    previous.mockImplementationOnce(async () => {
-      if (stage === 'finish') throw failure;
-      vi.spyOn(store, 'updateOpenDevice').mockImplementationOnce(() => {
-        throw failure;
-      });
-    });
-    const provisional = vi.fn(async () => {
-      expect(route()).toBe(original);
-      return undefined;
-    });
-    await expect(open(8086, async () => failed, provisional)).rejects.toBe(failure);
-    expect(provisional).toHaveBeenCalledTimes(1);
-    expect(previous).toHaveBeenCalledTimes(1);
-    expect(failed).toHaveBeenCalledTimes(1);
-    expect(route()).toBe(original);
-    expect(original?.closed).toBe(stage === 'publication');
-    expect(await open(8086, async () => retry)).toMatchObject({
-      ok: true,
-      data: { metroForwardedPort: 8086 },
-    });
-    expect(previous).toHaveBeenCalledTimes(stage === 'finish' ? 2 : 1);
-    expect(original?.closed).toBe(true);
-    expect(retry).not.toHaveBeenCalled();
-    expect(await close()).toMatchObject({ ok: true });
-    expect(retry).toHaveBeenCalledTimes(1);
-    expect(failed).toHaveBeenCalledTimes(1);
-  },
-);
 
 test('a port without automatic forwarding keeps the emulator loopback alias', async () => {
   const sessionStore = makeSessionStore();

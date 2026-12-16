@@ -27,10 +27,15 @@ function tempStateDir(): string {
   return dir;
 }
 
-function createOpenClient(params: { stateDir: string; session: string; sessionReused?: boolean }) {
+function createOpenClient(params: {
+  stateDir: string;
+  session: string;
+  sessionReused?: boolean;
+  runtime?: DaemonRequest['runtime'];
+}) {
   const calls: Array<Omit<DaemonRequest, 'token'>> = [];
   const client = createAgentDeviceClient(
-    { session: params.session, stateDir: params.stateDir },
+    { session: params.session, stateDir: params.stateDir, runtime: params.runtime },
     {
       transport: async (req) => {
         calls.push(req);
@@ -246,6 +251,26 @@ describe('open command metro session hints', () => {
       expect(calls).toHaveLength(0);
     },
   );
+
+  test('Node client defaults verify a local port and let a manual override take precedence', async () => {
+    const { client, calls } = createOpenClient({
+      stateDir: tempStateDir(),
+      session: 'configured',
+      runtime: { metroPort: 8085 },
+    });
+    using probe = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('packager-status:running', {
+        headers: { 'X-React-Native-Project-Root': process.cwd() },
+      }),
+    );
+    await client.apps.open({ app: 'Demo' });
+    await client.apps.open({ app: 'Demo', runtime: { metroHost: 'remote', metroPort: 8086 } });
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(calls[0]?.flags?.metroReverse).toBe(true);
+    expect(calls[0]?.meta?.cwd).toBe(process.cwd());
+    expect(calls[1]?.flags?.metroReverse).toBeUndefined();
+    expect(calls[1]?.runtime?.metroHost).toBe('remote');
+  });
 
   test('explicit reverse cannot silently downgrade to a manual host', async () => {
     const { client, calls } = createOpenClient({ stateDir: tempStateDir(), session: 'manual' });

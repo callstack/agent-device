@@ -103,6 +103,7 @@ export type RetainedExecutionHost = Readonly<{
 export type StoredRuntimeHints = Readonly<{ hints: SessionRuntimeHints; appId?: string }>;
 
 export class SessionStore {
+  private readonly pendingMetroCleanup = new Set<NonNullable<SessionState['metroForward']>>();
   private readonly sessions = new Map<string, SessionEntry>();
   private readonly journalRemovals = new Map<SessionRef['lifetime'], Promise<void>>();
   private readonly retainedExecutionHosts = new Map<string, RetainedExecutionHost>();
@@ -148,6 +149,20 @@ export class SessionStore {
    */
   get(name: string): SessionState | undefined {
     return this.sessions.get(name)?.current;
+  }
+
+  deferMetroCleanup(route: NonNullable<SessionState['metroForward']>): void {
+    this.pendingMetroCleanup.add(route);
+  }
+
+  async retryMetroCleanup(deviceId?: string): Promise<void> {
+    await Promise.all(
+      [...this.pendingMetroCleanup].map(async (route) => {
+        if (deviceId !== undefined && route.deviceId !== deviceId) return;
+        await route.close();
+        this.pendingMetroCleanup.delete(route);
+      }),
+    );
   }
 
   closeAdmission(): void {

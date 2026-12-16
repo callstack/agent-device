@@ -407,7 +407,7 @@ export function createAgentDeviceClient(
       open: async (options: AppOpenOptions) => {
         const session = resolveRequestSession(options);
         const effective = mergeClientOptions(config, options);
-        const runtime = options.runtime;
+        const runtime = effective.runtime;
         if (
           runtime?.metroPort !== undefined &&
           !runtime.metroHost?.trim() &&
@@ -417,6 +417,7 @@ export function createAgentDeviceClient(
           await devServer.requireLocalMetro(runtime.metroPort, effective.cwd ?? host.cwd);
           options = {
             ...options,
+            cwd: effective.cwd ?? host.cwd,
             metroReverse: options.metroReverse !== false,
             runtime: { ...runtime, metroHost: 'localhost' },
           };

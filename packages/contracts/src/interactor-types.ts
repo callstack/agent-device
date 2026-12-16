@@ -380,6 +380,7 @@ export type Interactor = InteractorAppActions & {
       appBundleId?: string;
       launchConsole?: string;
       launchArgs?: string[];
+      metroRoutePort?: number;
       terminateRunningApp?: boolean;
       url?: string;
     },

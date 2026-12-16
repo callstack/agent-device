@@ -280,7 +280,9 @@ export async function completeOpenCommand(params: {
     bootPerformance: params.bootPerformance,
   });
 
+  let failure: unknown;
   const forward = await planMetroForward({
+    store: sessionStore,
     session: existingSession,
     device,
     provider: lifecycle.owner.kind === 'provider-runtime',
@@ -329,11 +331,14 @@ export async function completeOpenCommand(params: {
         enableTestIme: shouldActivateAndroidTestIme(device, req),
         stateDir: sessionStore.resolveDaemonStateDir(),
         runtimeHints: openApplicationRuntimeHints(runtimeHints, applyRuntimeHints),
-        execution: applicationLifecycleExecutionFromRequest(
-          req,
-          logPath,
-          openDispatchSession?.trace?.outPath,
-        ),
+        execution: {
+          metroRoutePort: forward.routePort,
+          ...applicationLifecycleExecutionFromRequest(
+            req,
+            logPath,
+            openDispatchSession?.trace?.outPath,
+          ),
+        },
       })
       .catch((error: unknown) => {
         const effectsConfirmedOrUndispatched =
@@ -443,8 +448,11 @@ export async function completeOpenCommand(params: {
         data: { ...openResult, ...forward.report },
       },
     };
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    await forward.releaseUncommitted();
+    await forward.releaseUncommitted(failure);
   }
 }
 
@@ -493,7 +501,12 @@ function recordPublishedOpen(params: {
     command: 'open',
     positionals: params.positionals,
     flags: req.flags ?? {},
-    runtime: req.runtime !== undefined ? runtimeHints : undefined,
+    runtime:
+      req.flags?.metroReverse === true
+        ? { ...runtimeHints, metroHost: undefined }
+        : req.runtime !== undefined
+          ? runtimeHints
+          : undefined,
     result,
   });
 }

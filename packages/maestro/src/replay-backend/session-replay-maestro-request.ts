@@ -17,6 +17,7 @@ import { stripUndefined } from '@agent-device/kernel/record';
 export function maestroOperationDispatchRequest(
   replay: ReplayDispatchRequest,
   operation: MaestroDaemonOperationRequest,
+  resolvedRuntime: ReplayDispatchRequest['runtime'] = replay.runtime,
 ): ReplayDispatchRequest {
   const dispatch = stripUndefined({
     ...replay.dispatch,
@@ -24,6 +25,9 @@ export function maestroOperationDispatchRequest(
   });
   return stripUndefined({
     ...replay,
+    // An inherited open must resolve the app-bound session hints without replacing its route.
+    runtime:
+      operation.command === 'open' && replay.runtime === undefined ? undefined : resolvedRuntime,
     command: operation.command,
     positionals: operation.positionals,
     input: operation.input,

@@ -352,7 +352,7 @@ export async function probeMetroServerStatus(
   timeoutMs: number,
 ): Promise<LocalMetroServer | undefined> {
   try {
-    return await readMetroStatus(serverUrl, timeoutMs);
+    return await readMetroStatus(serverUrl, timeoutMs, 'follow');
   } catch {
     return undefined;
   }
@@ -361,10 +361,11 @@ export async function probeMetroServerStatus(
 async function readMetroStatus(
   serverUrl: URL,
   timeoutMs: number,
+  redirect: 'manual' | 'follow',
 ): Promise<LocalMetroServer | undefined> {
   const response = await fetch(new URL('status', serverUrl).href, {
     signal: AbortSignal.timeout(timeoutMs),
-    redirect: 'manual',
+    redirect,
   });
   if (!response.ok) return undefined;
   const body = await response.text();
@@ -380,7 +381,7 @@ export async function probeProjectMetro(
   timeoutMs: number,
   phase: 'preflight' | 'owned-startup' = 'preflight',
 ): Promise<boolean> {
-  const server = await readMetroStatus(serverUrl, timeoutMs).catch(() => null);
+  const server = await readMetroStatus(serverUrl, timeoutMs, 'manual').catch(() => null);
   if (server === null || (server === undefined && phase === 'owned-startup')) return false;
   if (
     server?.projectRoot &&

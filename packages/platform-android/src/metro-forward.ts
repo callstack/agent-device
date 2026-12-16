@@ -16,12 +16,7 @@ export async function forwardAndroidMetro(
   const reverse = createAndroidPortReverseManager(adb);
   const endpoint = `tcp:${port}` as const;
   const ownerId = `metro:${randomUUID()}`;
-  await reverse.ensure({ local: endpoint, remote: endpoint, ownerId }, { noRebind: true });
-  return async () => {
-    const current = (await reverse.list?.())?.find((mapping) => mapping.local === endpoint);
-    if (current?.remote === endpoint && current.ownerId === ownerId)
-      await reverse.removeAllOwned(ownerId);
-  };
+  return reverse.acquire({ local: endpoint, remote: endpoint, ownerId });
 }
 
 export async function prepareAndroidMetro(
@@ -30,11 +25,17 @@ export async function prepareAndroidMetro(
 ): Promise<OpenApplicationInput> {
   const app = input.appBundleId;
   const { metroHost, metroPort, bundleUrl } = input.runtimeHints?.values ?? {};
+  const local = metroPort && !bundleUrl && (metroHost === 'localhost' || metroHost === '127.0.0.1');
+  if (local)
+    input = { ...input, execution: { ...input.execution, metroRoutePort: Number(metroPort) } };
+  const explicit =
+    input.positionals[1] ??
+    (isDeepLinkTarget(input.target ?? '') ? input.target : input.runtimeLaunchUrl);
+  if (explicit && /^[a-z][a-z0-9+.-]*:\/\/expo-development-client(?:[/?]|$)/i.test(explicit))
+    return { ...input, runtimeHints: undefined };
   if (
+    !local ||
     !app ||
-    !metroPort ||
-    bundleUrl ||
-    (metroHost !== 'localhost' && metroHost !== '127.0.0.1') ||
     isDeepLinkTarget(input.target ?? '') ||
     input.positionals.length !== 1 ||
     input.runtimeLaunchUrl ||

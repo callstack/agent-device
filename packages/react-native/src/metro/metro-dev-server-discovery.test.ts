@@ -1,8 +1,11 @@
+import { createServer } from 'node:http';
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { AppError } from '@agent-device/kernel/errors';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
+  probeProjectMetro,
+  METRO_OPEN_REASONS,
   METRO_RELOAD_REASONS,
   canDiscoverForApp,
   discoverLocalMetroServer,
@@ -416,4 +419,37 @@ test('an attach with no signal takes the default address instead of sweeping or 
   });
   assert.equal(providerApp.resolvedBy, 'default');
   assert.deepEqual(probe.record, { appRead: 1, portsRead: 0 });
+});
+
+test('app-reported discovery follows a proxy redirect that local verification refuses', async () => {
+  const server = createServer((req, res) => {
+    if (req.url === '/status') {
+      res.writeHead(302, { Location: '/proxy/status' }).end();
+      return;
+    }
+    res.setHeader('X-React-Native-Project-Root', host.cwd);
+    res.end('packager-status:running');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = server.address();
+    assert(address && typeof address !== 'string');
+    const { serverUrl } = serverAt(address.port);
+    const resolved = await resolveMetroReloadServerUrl({
+      host,
+      app: simulatorApp,
+      probe: {
+        readAppReportedServerUrl: async () => serverUrl,
+        listListeningSockets: async () => [],
+      },
+    });
+    assert.equal(resolved.resolvedBy, 'app-reported');
+    await assert.rejects(
+      probeProjectMetro(serverUrl, host.cwd, 2000),
+      (error: unknown) =>
+        error instanceof AppError && error.details?.reason === METRO_OPEN_REASONS.unverified.reason,
+    );
+  } finally {
+    server.close();
+  }
 });

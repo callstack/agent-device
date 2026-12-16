@@ -10,7 +10,7 @@ import type { Interactor, SnapshotOptions } from '@agent-device/contracts/intera
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
 import { bindAndroidApplicationLifecycle } from './lifecycle.ts';
-import { closeAndroidApp, killAndroidApp } from './app-lifecycle.ts';
+import { openAndroidApp, closeAndroidApp, killAndroidApp } from './app-lifecycle.ts';
 import { withAndroidAdbProvider } from './adb-executor.ts';
 import { bindAndroidAdbHostStub } from './adb-host.fixtures.ts';
 
@@ -59,6 +59,8 @@ function createLifecycle(
       input: Readonly<{ stateDir: string; shutdownTarget: boolean; signal: AbortSignal }>,
     ) => Promise<void>;
     shutdownTarget?: () => Promise<unknown>;
+    open?: Interactor['open'];
+    setSetting?: Interactor['setSetting'];
     close?: Interactor['close'];
   }> = {},
 ): LifecycleFixture {
@@ -68,20 +70,22 @@ function createLifecycle(
   const localInteractors: LocalApplicationInteractorHost = {
     resolve: async () =>
       ({
-        open: async (app: string, options?: { terminateRunningApp?: boolean }) => {
-          calls.push(`open:${app}${options?.terminateRunningApp ? ' (terminate running)' : ''}`);
-          return {
-            launchedAppBundleId: app.includes('://')
-              ? 'com.example.follow-up'
-              : params.launchedAppBundleId,
-          };
-        },
+        open:
+          params.open ??
+          (async (app: string, options?: { terminateRunningApp?: boolean }) => {
+            calls.push(`open:${app}${options?.terminateRunningApp ? ' (terminate running)' : ''}`);
+            return {
+              launchedAppBundleId: app.includes('://')
+                ? 'com.example.follow-up'
+                : params.launchedAppBundleId,
+            };
+          }),
         openDevice: async () => {},
         close: async (app: string) => {
           calls.push(`close:${app}`);
           await params.close?.(app);
         },
-        setSetting: async () => {},
+        setSetting: params.setSetting ?? (async () => {}),
         snapshot: async (options: SnapshotOptions) => {
           calls.push(`observe:${options.appBundleId}`);
           return await (params.snapshot?.(options) ?? Promise.resolve({ nodes: [] }));
@@ -561,3 +565,86 @@ test('kill mode without any target fails instead of reading as success', async (
   ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
   expect(mockKillAndroidApp).not.toHaveBeenCalled();
 });
+
+const metroHints = () => ({
+  values: { metroHost: 'localhost', metroPort: '8085' },
+  apply: vi.fn(async () => {}),
+});
+test.each(['direct', 'app-bound', 'follow-up'])(
+  'the %s localhost URL respects the selected Metro route',
+  async (kind) => {
+    bindAndroidAdbHostStub();
+    const url = 'http://localhost:8085/path';
+    const app = 'com.example.app';
+    const { lifecycle } = createLifecycle({
+      open: async (target, options) => {
+        await openAndroidApp(device, target, options);
+      },
+    });
+    const commands: string[] = [];
+    await withAndroidAdbProvider(
+      {
+        exec: async (args) => {
+          commands.push(args.join(' '));
+          return {
+            exitCode: 0,
+            stdout: args[1] === 'pm' ? 'package:com.example.app' : '',
+            stderr: '',
+          };
+        },
+      },
+      { serial: device.id },
+      () =>
+        lifecycle.openApplication(
+          openInput({
+            target: kind === 'direct' ? url : app,
+            positionals: kind === 'direct' ? [url] : kind === 'app-bound' ? [app, url] : [app],
+            runtimeLaunchUrl: kind === 'follow-up' ? url : undefined,
+            runtimeHints: metroHints(),
+          }),
+        ),
+    );
+    expect(commands.some((command) => command.includes(url))).toBe(true);
+    expect(commands.some((command) => command.startsWith('reverse'))).toBe(false);
+  },
+);
+
+test.each([true, false])(
+  'Expo launch clears existing state once before delivery and skips preferences (explicit %s)',
+  async (explicit) => {
+    bindAndroidAdbHostStub();
+    const url = 'demo://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8085';
+    const effects: string[] = [];
+    let loggedIn = true;
+    const { lifecycle } = createLifecycle({
+      setSetting: async (key, value, app) => {
+        effects.push([key, value, app].join(' '));
+        loggedIn = false;
+      },
+      open: async (app, options) => {
+        expect(loggedIn).toBe(false);
+        effects.push(options?.url ?? app);
+      },
+    });
+    const runtimeHints = metroHints();
+    await withAndroidAdbProvider(
+      { exec: async () => ({ exitCode: 0, stdout: 'Scheme: "exp+demo"', stderr: '' }) },
+      { serial: device.id },
+      () =>
+        lifecycle.openApplication(
+          openInput({
+            runtimeHints,
+            execution: { clearAppState: true },
+            runtimeLaunchUrl: explicit ? url : undefined,
+          }),
+        ),
+    );
+    expect(runtimeHints.apply).not.toHaveBeenCalled();
+    expect(effects).toEqual([
+      'clear-app-state clear com.example.app',
+      ...(explicit
+        ? ['com.example.app', url]
+        : [expect.stringContaining('exp+demo://expo-development-client/')]),
+    ]);
+  },
+);

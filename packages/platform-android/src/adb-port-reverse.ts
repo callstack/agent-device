@@ -30,29 +30,58 @@ const PORT_REVERSE_REASONS = {
   // The endpoint already has a device mapping, which a `--no-rebind` reverse never replaces.
   rebindRefused: { reason: 'android_port_reverse_rebind_refused', commands: ['open'] },
 } as const satisfies ReasonTable<'android adb port reverse'>;
+type ReverseManager = AndroidPortReverseProvider & {
+  acquire(mapping: AndroidPortReverseMapping & { ownerId: string }): Promise<() => Promise<void>>;
+};
 const managedAndroidPortReverseProviders = new WeakSet<AndroidPortReverseProvider>();
 
 export function createAndroidPortReverseManager(
   provider: AndroidAdbProvider | AndroidAdbExecutor,
-): AndroidPortReverseProvider;
+): ReverseManager;
 /** Options reach only the exec-backed provider the manager builds over a bare executor. */
 export function createAndroidPortReverseManager(
   adb: AndroidAdbExecutor,
   options: AndroidExecPortReverseOptions,
-): AndroidPortReverseProvider;
+): ReverseManager;
 export function createAndroidPortReverseManager(
   provider: AndroidAdbProvider | AndroidAdbExecutor,
   options?: AndroidExecPortReverseOptions,
-): AndroidPortReverseProvider {
+): ReverseManager {
   const normalized = normalizeAndroidAdbProvider(provider);
   if (normalized.reverse && managedAndroidPortReverseProviders.has(normalized.reverse)) {
-    return normalized.reverse;
+    return normalized.reverse as ReverseManager;
   }
   const reverse =
     normalized.reverse ?? createExecAndroidPortReverseProvider(normalized.exec, options);
   const active = new Map<AndroidPortReverseEndpoint, AndroidPortReverseMapping>();
   const ensuring = new Map<string, Promise<unknown>>();
-  const manager: AndroidPortReverseProvider = {
+  const manager: ReverseManager = {
+    async acquire(mapping) {
+      const { local, remote, ownerId } = mapping;
+      try {
+        await manager.ensure(mapping, { noRebind: true });
+      } catch (error) {
+        if (
+          !(error instanceof AppError) ||
+          error.details?.reason !== PORT_REVERSE_REASONS.rebindRefused.reason
+        )
+          throw error;
+        const existing = error.details.existing as AndroidPortReverseMapping | undefined;
+        if (existing?.local !== local || existing.remote !== remote || existing.ownerId)
+          throw error;
+        return async () => {};
+      }
+      return async () =>
+        withKeyedLock(ensuring, local, async () => {
+          if (active.get(local)?.ownerId !== ownerId) return;
+          const current = reverse.list
+            ? (await reverse.list()).find((item) => item.local === local)
+            : active.get(local);
+          if (current?.remote === remote && current.ownerId === ownerId)
+            await reverse.remove(local);
+          active.delete(local);
+        });
+    },
     async ensure(mapping, options) {
       await withKeyedLock(ensuring, mapping.local, async () => {
         const current = active.get(mapping.local);
@@ -110,8 +139,14 @@ export function createExecAndroidPortReverseProvider(
       signal: options?.signal,
       timeoutMs: options?.timeoutMs,
     });
-    if (result.exitCode !== 0) return [];
-    return parseAndroidReverseList(result.stdout, bound);
+    if (result.exitCode !== 0)
+      throw androidAdbResultError('Failed to inspect Android port reverses', result, {});
+    const mappings = parseAndroidReverseList(result.stdout, bound);
+    for (const [local, mapping] of bound) {
+      if (!mappings.some((item) => item.local === local && item.remote === mapping.remote))
+        bound.delete(local);
+    }
+    return mappings;
   };
   const remove = async (
     local: AndroidPortReverseEndpoint,

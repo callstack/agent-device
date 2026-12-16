@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { ANDROID_EMULATOR, IOS_SIMULATOR } from '@agent-device/test-kit';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { makeSessionStore } from './__tests__/session-open-runtime.fixtures.ts';
 import { planMetroForward } from './session-metro-forward.ts';
 
 const localMetro = (metroPort: number) => ({ metroHost: 'localhost', metroPort });
@@ -17,6 +18,7 @@ async function setup(device: DeviceInfo = ANDROID_EMULATOR, provider = false) {
   const params = {
     device,
     provider,
+    store: makeSessionStore(),
     flags: { metroReverse: true },
     runtime: localMetro(8085),
     start,
@@ -95,6 +97,7 @@ test('local Apple simulators reach localhost without a provider tunnel', async (
   const local = await planMetroForward({
     device: IOS_SIMULATOR,
     provider: false,
+    store: makeSessionStore(),
     flags: { metroReverse: true },
     runtime: localMetro(8085),
     start,

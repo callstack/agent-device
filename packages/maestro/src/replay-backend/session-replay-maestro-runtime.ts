@@ -347,7 +347,6 @@ function createMaestroReplayPort(params: {
   const { request: req, invoke } = command;
   const replay: ReplayDispatchRequest = {
     ...req,
-    runtime: runtimeHints,
     ...(command.dispatch ? { dispatch: command.dispatch } : {}),
   };
   return createDaemonMaestroRuntimePort({
@@ -357,7 +356,7 @@ function createMaestroReplayPort(params: {
     runCommand: params.host.runCommand,
     emitDiagnostic: params.host.emitDiagnostic,
     registerSensitiveValue: params.host.registerSensitiveValue,
-    invoke: (operation) => invoke(maestroOperationDispatchRequest(replay, operation)),
+    invoke: (operation) => invoke(maestroOperationDispatchRequest(replay, operation, runtimeHints)),
     flags: maestroRuntimeDeviceFlags(device, platform, req.flags, publicNetworkOnly),
     publicNetworkOnly,
     platform,

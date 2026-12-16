@@ -94,6 +94,7 @@ export function createAndroidInteractor(
   const interactor: Interactor = {
     open: async (app, options) => ({
       launchedAppBundleId: await openAndroidApp(device, app, {
+        metroRoutePort: options?.metroRoutePort,
         activity: options?.activity,
         appBundleId: options?.appBundleId,
         launchArgs: options?.launchArgs,
