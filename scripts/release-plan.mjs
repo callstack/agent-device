@@ -343,7 +343,7 @@ async function readRun(env) {
   };
 }
 
-async function mainPackages(env, commit, version) {
+async function successfulMainBuild(env, commit) {
   const {
     workflow_runs: [run],
   } = await github(
@@ -362,6 +362,12 @@ async function mainPackages(env, commit, version) {
   ) {
     throw new Error('Unexpected main package workflow run.');
   }
+  return run;
+}
+
+async function mainPackages(env, commit, version) {
+  const run = await successfulMainBuild(env, commit);
+  if (!run) return;
   const name = `companions-${version}-${run.run_attempt}`;
   const { artifacts, total_count } = await github(
     env,
