@@ -6,12 +6,14 @@ import {
   terminateIosDeviceApp,
 } from './devicectl.ts';
 import type { IosAppInfo, IosDeviceAppProcesses } from './app-info.ts';
+import type { SimulatorAppListOptions } from './tool-provider-types.ts';
 
 export async function listCoreDeviceApps(
   device: DeviceInfo,
   filter: AppsFilter,
+  options?: SimulatorAppListOptions,
 ): Promise<IosAppInfo[]> {
-  return await listIosDeviceApps(device, filter);
+  return await listIosDeviceApps(device, filter, options);
 }
 
 export async function terminateCoreDeviceApp(device: DeviceInfo, bundleId: string): Promise<void> {

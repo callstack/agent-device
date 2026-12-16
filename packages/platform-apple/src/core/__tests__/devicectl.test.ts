@@ -213,3 +213,20 @@ test('runIosDevicectlJsonRequest still tolerates a recognized failure payload', 
 
   assert.equal(outcome.ok, true);
 });
+
+test('runIosDevicectlJsonRequest passes the caller signal to the launch boundary', async () => {
+  mockRunXcrun.mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' });
+  mockReadHostTextFile.mockResolvedValue('{}');
+  const controller = new AbortController();
+
+  // The mock stands in for exec: it must observe the signal at launch, where the real
+  // host exec kills the in-flight child on abort and rejects an aborted signal before spawn.
+  await runIosDevicectlJsonRequest({
+    jsonPrefix: 'agent-device-test',
+    args: ['devicectl', 'device', 'info', 'apps', '--device', 'UDID-1'],
+    signal: controller.signal,
+  });
+
+  const launchOptions = mockRunXcrun.mock.calls[0]?.[1];
+  assert.equal(launchOptions?.signal, controller.signal);
+});
