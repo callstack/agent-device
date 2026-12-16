@@ -11,6 +11,8 @@ import type {
   AndroidPortReverseProvider,
 } from './adb-transport.ts';
 
+export const ANDROID_LOCALHOST_URL_REVERSE_OWNER = 'localhost-url';
+
 // Port-reverse ownership: an owner-tracked manager over a provider's reverse capability (or an
 // exec-backed fallback), so concurrent sessions cannot silently steal each other's mappings.
 
@@ -59,7 +61,17 @@ export function createAndroidPortReverseManager(
     async acquire(mapping) {
       const { local, remote, ownerId } = mapping;
       try {
-        await manager.ensure(mapping, { noRebind: true });
+        await withKeyedLock(ensuring, local, async () => {
+          const current = active.get(local);
+          if (
+            current?.ownerId === ANDROID_LOCALHOST_URL_REVERSE_OWNER &&
+            current.remote === remote
+          ) {
+            const listed = (await reverse.list?.())?.find((item) => item.local === local);
+            if (listed?.remote === remote && listed.ownerId === current.ownerId) return;
+          }
+          await manager.ensure(mapping, { noRebind: true });
+        });
       } catch (error) {
         if (
           !(error instanceof AppError) ||

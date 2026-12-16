@@ -144,7 +144,7 @@ test('launchApp leaves inherited hints with the session and carries explicit rep
   const inherited = { metroHost: 'localhost', metroPort: 8085 };
   expect(
     maestroOperationDispatchRequest({ ...replay, runtime: undefined }, launch, inherited),
-  ).not.toHaveProperty('runtime');
+  ).toMatchObject({ runtime: inherited, dispatch: { inheritedOpenRuntime: true } });
   expect(maestroOperationDispatchRequest(replay, launch, replay.runtime).runtime).toEqual(
     replay.runtime,
   );

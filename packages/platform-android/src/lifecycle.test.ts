@@ -11,7 +11,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
 import { bindAndroidApplicationLifecycle } from './lifecycle.ts';
 import { openAndroidApp, closeAndroidApp, killAndroidApp } from './app-lifecycle.ts';
-import { withAndroidAdbProvider } from './adb-executor.ts';
+import { createAndroidPortReverseManager, withAndroidAdbProvider } from './adb-executor.ts';
 import { bindAndroidAdbHostStub } from './adb-host.fixtures.ts';
 
 vi.mock('./app-lifecycle.ts', async (importOriginal) => ({
@@ -597,6 +597,7 @@ test.each(['direct', 'app-bound', 'follow-up'])(
       () =>
         lifecycle.openApplication(
           openInput({
+            execution: { metroRoutePort: 8085 },
             target: kind === 'direct' ? url : app,
             positionals: kind === 'direct' ? [url] : kind === 'app-bound' ? [app, url] : [app],
             runtimeLaunchUrl: kind === 'follow-up' ? url : undefined,
@@ -648,3 +649,36 @@ test.each([true, false])(
     ]);
   },
 );
+
+test('explicit localhost URL creates a reverse and the same lease can borrow it for Metro', async () => {
+  bindAndroidAdbHostStub();
+  const url = 'http://localhost:8085/path';
+  const commands: string[] = [];
+  const exec = async (args: readonly string[]) => {
+    commands.push(args.join(' '));
+    return {
+      exitCode: 0,
+      stdout: args[1] === '--list' ? 'host tcp:8085 tcp:8085' : '',
+      stderr: '',
+    };
+  };
+  const reverse = createAndroidPortReverseManager(exec);
+  const { lifecycle } = createLifecycle({
+    open: async (target, options) => {
+      await openAndroidApp(device, target, options);
+    },
+  });
+  await withAndroidAdbProvider({ exec, reverse }, { serial: device.id }, async () => {
+    await lifecycle.openApplication(
+      openInput({ target: url, positionals: [url], runtimeHints: metroHints() }),
+    );
+    const { forwardAndroidMetro } = await import('./metro-forward.ts');
+    const release = await forwardAndroidMetro(device, 8085);
+    await release();
+  });
+  expect(commands.filter((command) => command.startsWith('reverse'))).toEqual([
+    'reverse tcp:8085 tcp:8085',
+    'reverse --list',
+  ]);
+  expect(await reverse.list?.()).toMatchObject([{ ownerId: 'localhost-url' }]);
+});

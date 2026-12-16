@@ -223,7 +223,11 @@ export function createAgentDeviceClient(
   ): Promise<T> => {
     // The configured unit decides, before the send, whether a batch step's pixel amounts may
     // carry a fraction.
-    const coordinateUnit = mergeClientOptions(config, options).coordinateUnit;
+    const effective = mergeClientOptions(config, options);
+    const { coordinateUnit } = effective;
+    if (['batch', 'replay', 'test'].includes(command) && daemonIsLocal(effective, host)) {
+      options = { ...options, cwd: effective.cwd ?? host.cwd };
+    }
     const request = await prepareDaemonCommandRequest(
       command,
       coordinateUnit === undefined ? options : { ...options, coordinateUnit },

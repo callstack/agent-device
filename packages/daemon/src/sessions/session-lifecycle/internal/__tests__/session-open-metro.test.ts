@@ -139,7 +139,7 @@ function metroSession() {
   const open = (
     metroPort: number,
     create: () => Promise<() => Promise<void>>,
-    beforeDispatch?: () => Promise<undefined>,
+    beforeDispatch?: () => Promise<DaemonResponse | undefined>,
   ) =>
     runSessionCommand(
       store,
@@ -287,6 +287,8 @@ test('an inherited launch retains the route and recorded port-only replay rechec
       command: 'open',
       positionals: action.positionals,
       flags: { platform: 'android', relaunch: true },
+      runtime: { metroHost: 'localhost', metroPort: 8085 },
+      internal: { inheritedOpenRuntime: true },
     },
     bindMetro(create),
   );
@@ -393,3 +395,90 @@ test('remote open cannot request a daemon-local probe or forward', async () => {
   expect(requireLocalMetroFixture).not.toHaveBeenCalled();
   expect(create).not.toHaveBeenCalled();
 });
+
+test('a returned recording refusal keeps its reason and defers the failed release', async () => {
+  const { open, close } = metroSession();
+  const release = vi.fn(async () => {}).mockRejectedValueOnce(new Error('offline'));
+  const refusal = {
+    ok: false as const,
+    error: {
+      code: 'COMMAND_FAILED',
+      message: 'recording refused',
+      details: { reason: 'recording_refused' },
+    },
+  };
+  expect(
+    await open(
+      8085,
+      async () => release,
+      async () => refusal,
+    ),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      code: 'COMMAND_FAILED',
+      message: 'recording refused',
+      details: { reason: 'recording_refused', metroCleanupError: 'offline' },
+    },
+  });
+  expect(mockDispatch).not.toHaveBeenCalled();
+  await open(8085, async () => {
+    expect(release).toHaveBeenCalledTimes(2);
+    return async () => {};
+  });
+  await close();
+});
+
+test.each(['url', 'launchUrl'])(
+  'a matching %s still reaches localhost after publication',
+  async (kind) => {
+    const { store, open, route, close } = metroSession();
+    const release = vi.fn(async () => {});
+    await open(8085, async () => release);
+    const original = route();
+    const url = 'http://localhost:8085/index.bundle';
+    const response = await runSessionCommand(store, {
+      session: 'metro-route',
+      command: 'open',
+      positionals: kind === 'url' ? [url] : ['com.example.demo'],
+      flags: { platform: 'android' },
+      runtime: kind === 'url' ? { metroHost: 'localhost', metroPort: 8085 } : { launchUrl: url },
+    });
+    expect(response.ok).toBe(true);
+    expect(route()).toBe(original);
+    expect(route()?.closed).toBe(false);
+    expect(release).not.toHaveBeenCalled();
+    await close();
+    expect(release).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each([true, false])(
+  'retirement drains failed routes independently (published failure %s)',
+  async (failPublished) => {
+    const { store, open, close } = metroSession();
+    const release = vi.fn(async () => {});
+    if (failPublished) release.mockRejectedValueOnce(new Error('published offline'));
+    const rollback = vi
+      .fn(async () => {})
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('still offline'));
+    await open(8085, async () => release);
+    mockDispatch.mockRejectedValueOnce(new Error('launch failed'));
+    await expect(open(8086, async () => rollback)).rejects.toThrow('launch failed');
+    await expect(close()).rejects.toMatchObject({
+      details: {
+        failedSteps: failPublished
+          ? ['deferred_metro_forward', 'metro_forward']
+          : ['deferred_metro_forward'],
+      },
+    });
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(rollback).toHaveBeenCalledTimes(2);
+    store.retire(store.lookup('metro-route')!);
+    await store.retryMetroCleanup();
+    await store.retryMetroCleanup();
+    expect(rollback).toHaveBeenCalledTimes(3);
+    expect(release).toHaveBeenCalledTimes(failPublished ? 2 : 1);
+  },
+);

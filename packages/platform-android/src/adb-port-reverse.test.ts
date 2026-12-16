@@ -185,3 +185,14 @@ test('no-rebind reports an adb failure when the device lists no mapping for the 
   });
   expect(failure).not.toMatchObject({ details: { reason: 'android_port_reverse_rebind_refused' } });
 });
+
+test.each([
+  ['other', 'tcp:8085'],
+  ['localhost-url', 'tcp:9090'],
+] as const)('Metro cannot borrow %s mapped to %s', async (ownerId, remote) => {
+  const manager = createAndroidPortReverseManager(async () => ok(`host tcp:8085 ${remote}`));
+  await manager.ensure({ ownerId, local: 'tcp:8085', remote });
+  await expect(
+    manager.acquire({ local: 'tcp:8085', remote: 'tcp:8085', ownerId: 'metro:test' }),
+  ).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+});

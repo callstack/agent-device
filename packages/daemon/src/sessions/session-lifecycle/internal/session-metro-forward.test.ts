@@ -18,13 +18,14 @@ async function setup(device: DeviceInfo = ANDROID_EMULATOR, provider = false) {
   const params = {
     device,
     provider,
+    replace: true,
     store: makeSessionStore(),
     flags: { metroReverse: true },
     runtime: localMetro(8085),
     start,
   };
   const first = await planMetroForward(params);
-  const previous = await first.finish(true);
+  const previous = await first.finish();
   first.commit();
   await first.releaseUncommitted();
   return { params: { ...params, session: { metroForward: previous } }, close };
@@ -33,7 +34,7 @@ async function setup(device: DeviceInfo = ANDROID_EMULATOR, provider = false) {
 test('reuses one port and rolls back only the failed replacement', async () => {
   const { params, close } = await setup();
   const repeat = await planMetroForward(params);
-  expect(await repeat.finish(true)).toBe(params.session.metroForward);
+  expect(await repeat.finish()).toBe(params.session.metroForward);
   repeat.commit();
   expect(params.start).toHaveBeenCalledTimes(1);
   const replacement = vi.fn(async () => {});
@@ -60,7 +61,7 @@ test.each([8085, undefined])(
       device: { ...params.device, id: 'second' },
       runtime: port ? localMetro(port) : undefined,
     });
-    const next = await change.finish(false);
+    const next = await change.finish();
     change.commit();
     expect(next?.deviceId).toBe(port ? 'second' : undefined);
     expect(close).toHaveBeenCalledTimes(1);
@@ -80,14 +81,15 @@ test('switches the single iOS tunnel before binding and releases it on manual ro
       return release;
     },
   });
-  const previous = await change.finish(true);
+  const previous = await change.finish();
   change.commit();
   const manual = await planMetroForward({
     ...params,
     session: { metroForward: previous },
     flags: { metroReverse: false },
   });
-  expect(await manual.finish(true)).toBeUndefined();
+  expect(manual.routePort).toBe(8085);
+  expect(await manual.finish()).toBeUndefined();
   manual.commit();
   expect(release).toHaveBeenCalledTimes(1);
 });
@@ -97,6 +99,7 @@ test('local Apple simulators reach localhost without a provider tunnel', async (
   const local = await planMetroForward({
     device: IOS_SIMULATOR,
     provider: false,
+    replace: true,
     store: makeSessionStore(),
     flags: { metroReverse: true },
     runtime: localMetro(8085),
@@ -122,3 +125,21 @@ test('unsupported providers and tunnel failures fail during preparation', async 
   ).rejects.toThrow('in use');
   expect(close).not.toHaveBeenCalled();
 });
+
+test.each([false, undefined])(
+  'only an opted-out port suppresses URL reverse without a route (%s)',
+  async (metroReverse) => {
+    const forward = await planMetroForward({
+      store: makeSessionStore(),
+      device: ANDROID_EMULATOR,
+      provider: true,
+      replace: true,
+      positionals: ['http://localhost:8085'],
+      runtime: localMetro(8085),
+      flags: { metroReverse },
+    });
+    expect(forward.routePort).toBe(metroReverse === false ? 8085 : undefined);
+    expect(await forward.finish()).toBeUndefined();
+    expect(forward.report).toEqual({});
+  },
+);

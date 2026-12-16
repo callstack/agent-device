@@ -21,13 +21,14 @@ export function maestroOperationDispatchRequest(
 ): ReplayDispatchRequest {
   const dispatch = stripUndefined({
     ...replay.dispatch,
+    ...(operation.command === 'open' && replay.runtime === undefined && resolvedRuntime
+      ? { inheritedOpenRuntime: true as const }
+      : {}),
     ...maestroDispatchOptions(operation.dispatch),
   });
   return stripUndefined({
     ...replay,
-    // An inherited open must resolve the app-bound session hints without replacing its route.
-    runtime:
-      operation.command === 'open' && replay.runtime === undefined ? undefined : resolvedRuntime,
+    runtime: resolvedRuntime,
     command: operation.command,
     positionals: operation.positionals,
     input: operation.input,

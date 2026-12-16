@@ -8,6 +8,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { isDeepLinkTarget } from '@agent-device/contracts/command';
 
 import { waitForAndroidBoot } from './emulator-lifecycle.ts';
+import { ANDROID_LOCALHOST_URL_REVERSE_OWNER } from './adb-port-reverse.ts';
 import { runAndroidShell } from './adb.ts';
 import type { AndroidAdbExecutorResult } from './adb-transport.ts';
 import {
@@ -64,7 +65,6 @@ const ANDROID_APP_KILL_REASONS = {
 
 const ANDROID_LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 /** Owns localhost URL reverses, so a teardown that removes only owned mappings removes them too. */
-const ANDROID_LOCALHOST_URL_REVERSE_OWNER = 'localhost-url';
 const ANDROID_CLOSE_FOCUS_TIMEOUT_MS = 2_000;
 const ANDROID_CLOSE_FOCUS_POLL_MS = 50;
 const ANDROID_CLOSE_PROCESS_TIMEOUT_MS = 2_000;

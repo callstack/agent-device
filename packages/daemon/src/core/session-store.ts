@@ -156,13 +156,18 @@ export class SessionStore {
   }
 
   async retryMetroCleanup(deviceId?: string): Promise<void> {
-    await Promise.all(
+    const outcomes = await Promise.allSettled(
       [...this.pendingMetroCleanup].map(async (route) => {
         if (deviceId !== undefined && route.deviceId !== deviceId) return;
         await route.close();
         this.pendingMetroCleanup.delete(route);
       }),
     );
+    const failures = outcomes
+      .filter((result) => result.status === 'rejected')
+      .map((result) => result.reason);
+    if (failures.length)
+      throw new AggregateError(failures, 'Failed to release deferred Metro routes');
   }
 
   closeAdmission(): void {
@@ -236,6 +241,8 @@ export class SessionStore {
   retire(ref: SessionRef, options: { retainExecutionHost?: boolean } = {}): boolean {
     const session = this.resolveCurrent(ref);
     if (!session) return false;
+    if (session.metroForward && !session.metroForward.closed)
+      this.deferMetroCleanup(session.metroForward);
     if (options.retainExecutionHost && session.lease) {
       this.retainedExecutionHosts.set(session.device.id, {
         address: ref.address,
