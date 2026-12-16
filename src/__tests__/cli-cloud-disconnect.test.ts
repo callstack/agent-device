@@ -274,9 +274,17 @@ test('a disconnect that wins just before a create refusal reports cancellation a
   expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'GET', 'POST']);
 });
 
-test.each([false, true])(
-  'disconnect during rate-limit backoff accepts not_found only without a lost POST (lost=%s)',
-  async (lost) => {
+test.each([
+  { phase: 'backoff', status: 429, lost: false, settled: true },
+  { phase: 'backoff', status: 429, lost: true, settled: false },
+  { phase: 'body', status: 429, lost: false, settled: true },
+  { phase: 'body', status: 429, lost: true, settled: false },
+  { phase: 'body', status: 400, lost: false, settled: true },
+  { phase: 'body', status: 409, lost: false, settled: false },
+  { phase: 'body', status: 201, lost: false, settled: false },
+])(
+  'disconnect during HTTP $status $phase accepts not_found only after definitive refusals (lost=$lost)',
+  async ({ phase, status, lost, settled }) => {
     const env = cloudEnv();
     const location = locationOf(env);
     const broker = stubCloudApi();
@@ -288,14 +296,24 @@ test.each([false, true])(
       await sleep(ms, signal);
     });
     if (lost) broker.mockRejectedValueOnce(new TypeError('Lost response'));
+    let finishBody: (() => void) | undefined;
+    const body =
+      phase === 'body'
+        ? new ReadableStream<Uint8Array>(
+            {
+              pull(controller) {
+                finishBody = () => controller.close();
+                waiting.resolve();
+              },
+            },
+            { highWaterMark: 0 },
+          )
+        : JSON.stringify({ error: 'rate_limited' });
     broker.mockResolvedValueOnce(
-      Response.json(
-        { error: 'rate_limited' },
-        {
-          status: 429,
-          headers: { 'Retry-After': '60' },
-        },
-      ),
+      new Response(body, {
+        status,
+        headers: { 'Retry-After': '60', 'Content-Type': 'application/json' },
+      }),
     );
     broker.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
     const connecting = startConnect(env);
@@ -303,9 +321,10 @@ test.each([false, true])(
     await Promise.race([waiting.promise, connecting]);
     const generation = readCloudConnection(location)!.generation;
     const disconnected = await runCliCapture(['disconnect', '--json'], { env });
+    finishBody?.();
     expect(await result).toMatchObject({ details: { reason: 'connect_cancelled' } });
     expect(broker.mock.calls.at(-1)![0].searchParams.get('idempotencyKey')).toBe(generation);
-    if (lost) {
+    if (!settled) {
       expect(JSON.parse(disconnected.stdout).error.details.reason).toBe(
         'cloud_connection_allocation_unconfirmed',
       );
@@ -318,6 +337,52 @@ test.each([false, true])(
     expect(fresh.code, fresh.stdout).toBeNull();
     expect(readCloudConnection(location)?.generation).not.toBe(generation);
     expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'GET', 'POST']);
+  },
+);
+
+test.each(['interrupt', 'disconnect', 'refusal'])(
+  'a failed closing write keeps the original connect failure and pending record after %s',
+  async (stop) => {
+    const env = cloudEnv();
+    const location = locationOf(env);
+    const broker = stubCloudApi();
+    broker.mockImplementationOnce(async (_url, init) => {
+      if (stop === 'interrupt') process.emit('SIGINT');
+      if (stop === 'disconnect') takePendingConnect(location, postKey(init)!);
+      return Response.json({ error: 'invalid_request', field: 'device' }, { status: 400 });
+    });
+    const writeFile = fs.writeFileSync;
+    const write = vi
+      .spyOn(fs, 'writeFileSync')
+      .mockImplementation((destination, contents, options) => {
+        if (typeof contents === 'string' && contents.includes('"phase":"closing"')) {
+          throw Object.assign(new Error('Cannot save closing record'), { code: 'EIO' });
+        }
+        writeFile(destination, contents, options);
+      });
+    const failed = await runCliCapture(connectArgs, { env });
+    write.mockRestore();
+    expect(failed.code).toBe(stop === 'refusal' ? 1 : 130);
+    const { error } = JSON.parse(failed.stdout);
+    expect(error).toMatchObject({
+      code: stop === 'refusal' ? 'INVALID_ARGS' : 'COMMAND_FAILED',
+      hint: expect.stringContaining('disconnect'),
+      details: {
+        ...(stop === 'refusal'
+          ? { reason: 'invalid_request', field: 'device', status: 400 }
+          : { reason: 'connect_cancelled', stage: 'allocation' }),
+        cleanup: 'unconfirmed',
+        cleanupError: { code: 'EIO', message: 'Cannot save closing record' },
+      },
+    });
+    expect(broker).toHaveBeenCalledOnce();
+    expect(readCloudConnection(location)).toMatchObject({
+      phase: 'pending',
+      generation: postKey(broker.mock.calls[0]![1]),
+    });
+    const retried = await runCliCapture(['disconnect', '--json'], { env });
+    expect(retried.code, retried.stdout).toBeNull();
+    expect(readCloudConnection(location)).toBeNull();
   },
 );
 

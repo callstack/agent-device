@@ -1,4 +1,5 @@
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, asAppError } from '@agent-device/kernel/errors';
+import { sanitizeErrorCause } from '@agent-device/kernel/redaction';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import { createAgentDeviceClient } from '@agent-device/client';
@@ -554,8 +555,11 @@ async function connectCloudProfile(
       throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
     }
     if (record?.phase === 'pending') {
-      markUncommittedClosing(location, record, pending.record.createSettled);
-      if (!ownsCleanup) throw disconnectCancellation(budget, error);
+      closePendingConnect(location, record, {
+        createSettled: pending.record.createSettled,
+        ownsCleanup,
+        error: ownsCleanup ? error : disconnectCancellation(budget, error),
+      });
     }
     const { kind: cleanup } = await timings.measure('cleanup', () =>
       closeWithin(params, location, access),
@@ -563,6 +567,21 @@ async function connectCloudProfile(
     if (record && cleanup === 'released') forgetUncommittedGeneration(location, record);
     throw withCleanupResult(error, cleanup);
   }
+}
+
+function closePendingConnect(
+  location: ConnectionLocation,
+  record: CloudConnectionRecord,
+  failure: { createSettled?: true; ownsCleanup: boolean; error: unknown },
+): void {
+  try {
+    markUncommittedClosing(location, record, failure.createSettled);
+  } catch (writeError) {
+    const primary = asAppError(failure.error);
+    primary.details = { ...primary.details, cleanupError: sanitizeErrorCause(writeError) };
+    throw failure.ownsCleanup ? withCleanupResult(primary, 'unconfirmed') : primary;
+  }
+  if (!failure.ownsCleanup) throw failure.error;
 }
 
 function withCleanupResult(error: unknown, cleanup: HostedGenerationClose['kind']): unknown {

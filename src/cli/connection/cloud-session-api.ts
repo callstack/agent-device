@@ -311,6 +311,8 @@ async function postCloudSession(
     const cap = Math.max(1, Math.min(CREATE_REQUEST_TIMEOUT_MS, budget.remainingMs()));
     const timer = setTimeout(() => requestCap.abort(), cap);
     progress.resume();
+    // Only this POST can be ruled out by its headers. A lost earlier POST stays uncertain.
+    let observeUncertainPost = attempt.observeUncertainPost;
     const response = requestCreateResponse(
       url,
       {
@@ -323,13 +325,16 @@ async function postCloudSession(
       request.needs,
       credentials,
       observeInitialRejection,
+      () => {
+        observeUncertainPost = undefined;
+      },
     );
     // A late create response must never reach observeId after cancellation released the lock.
     const value = await awaitWithSignal(response, budget.signal, () => {
-      attempt.observeUncertainPost?.();
+      observeUncertainPost?.();
       return budget.stopError('allocation');
     }).finally(() => clearTimeout(timer));
-    if (value === RETRY_CREATION) attempt.observeUncertainPost?.();
+    if (value === RETRY_CREATION) observeUncertainPost?.();
     observeInitialRejection = undefined;
     const created = observeCreateResponse(value, access, attempt);
     if (created) return created;
@@ -429,9 +434,12 @@ async function requestCreateResponse(
   needs: string[] | undefined,
   credentials: readonly string[],
   observeInitialRejection: (() => void) | undefined,
+  observeRefusal: () => void,
 ): Promise<CreateAnswer> {
   try {
     const response = requireCloudApiAnswer(await fetch(url, init), url.origin);
+    const { status } = response;
+    if (status === 404 || status === 405 || isDefinitiveCreateStatus(status)) observeRefusal();
     return await readCreateResponse(response, needs, url);
   } catch (error) {
     if (!(error instanceof AppError)) return RETRY_CREATION;
@@ -541,14 +549,15 @@ function isCreateRejectionStatus(status: number): status is 400 | 402 | 409 | 42
   return [400, 402, 409, 422, 429].includes(status);
 }
 
+function isDefinitiveCreateStatus(status: unknown): boolean {
+  return status === 400 || status === 402 || status === 422 || status === 429;
+}
+
 export function isDefinitiveCloudCreateRejection(error: unknown): boolean {
   if (!(error instanceof AppError)) return false;
   const { status, reason } = error.details ?? {};
   return (
-    status === 400 ||
-    status === 402 ||
-    status === 422 ||
-    status === 429 ||
+    isDefinitiveCreateStatus(status) ||
     reason === CLOUD_SETUP_REASONS.setupRequired.reason ||
     reason === CLOUD_SESSION_API_REASONS.budgetUnsupported.reason ||
     reason === CLOUD_SESSION_API_REASONS.appSourceUnsupported.reason ||
