@@ -374,6 +374,13 @@ nothing.
 
 `data` is command-specific. Common fields include snapshot nodes, text lookup results, gesture timing, visibility metadata, and screenshot or recording output details.
 
+The runner can set `snapshotQuality.reasonCode` to `ax-rejected`, `sparse-tree`, `budget`,
+`no-nodes`, `capture-failed`, `presentation-failed`, `deferred`, or `requested-backend`.
+The host router adds `bridge-fallback` when it routes a simulator capture to the runner
+because the AX bridge cannot serve it, a system surface is presented, or its host is still present.
+The router adds this code only to a `healthy` verdict without a reason code.
+It leaves the quality state unchanged.
+
 Capture-plan snapshots carry `snapshotViewport`, the acquisition's declared viewport evidence.
 Its shape is `{kind: "reported" | "derived", rect: {x, y, width, height}}` or
 `{kind: "missing", reason: "not-provided" | "invalid"}`.

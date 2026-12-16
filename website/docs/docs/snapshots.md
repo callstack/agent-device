@@ -326,8 +326,11 @@ gets renumbered along the way, so `details.indexTree` tells you which numbering 
 - `runner-quality-payload` — a quality-only tree no command lists. Match `details.frame` against a
   `snapshot --raw` capture to find that node.
 
-iOS snapshots use XCTest on simulators and physical devices. You can't pick the capture backend. `--raw` switches between two strategies, and each strategy
-decides which backends it tries.
+On a simulator, `snapshotQuality.reasonCode: "bridge-fallback"` means the XCTest runner served a
+healthy capture when the accessibility bridge was unavailable or inapplicable.
+
+You can't pick the capture backend. On simulators and physical devices, `--raw` changes which
+backends the XCTest runner tries.
 
 - Regular (non-`--raw`) capture starts with the XCTest tree. When that comes back **sparse** for a
   screen XCTest cannot read, it retries with a query sweep and then a private accessibility

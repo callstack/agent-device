@@ -41,6 +41,10 @@ export type SnapshotQualityVerdict = {
   // which only the private-AX backend can serve). Nothing degraded at all, so it
   // must never surface as a degradation — not even through the one-shot latch
   // that exists to catch internally-armed penalties.
+  // 'bridge-fallback' = the route left this capture on the XCTest runner because the AX bridge
+  // could not serve it (for example its probe circuit is disabled for this app generation). The
+  // runner served the screen; the disclosed fact is WHICH source served it, not a degradation of
+  // the served capture.
   reasonCode?:
     | 'ax-rejected'
     | 'sparse-tree'
@@ -49,7 +53,8 @@ export type SnapshotQualityVerdict = {
     | 'capture-failed'
     | 'presentation-failed'
     | 'deferred'
-    | 'requested-backend';
+    | 'requested-backend'
+    | 'bridge-fallback';
   effectiveDepth?: number;
   collapsedLeafIndexes?: number[];
   /**
