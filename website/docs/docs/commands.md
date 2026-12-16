@@ -790,7 +790,7 @@ vega virtual-device stop
 - TV targets include Apple TV and Android TV simulators, emulators, and devices, plus Fire TV devices running Fire OS. Vega OS support covers the Vega Virtual Device (VVD) and Vega OS TV hardware in developer mode.
 - TV targets are focus-first: move focus with `tv-remote` before you select a control. Do not use raw `adb shell input keyevent` in command plans.
 - `tv-remote` is TV-only. Phones, tablets, and WebDriver (Appium) sessions refuse it.
-- All TV backends support `up`, `down`, `left`, `right`, `select`, `menu`, `home`, and `back`. The other named buttons are Android TV only. For an Android TV button without a name, use `android-keycode:<n>`.
+- All TV backends support `up`, `down`, `left`, `right`, `select`, `menu`, `home`, and `back`. Vega OS also supports `channel-up` and `channel-down`. The other named buttons are Android TV only. For an Android TV button without a name, use `android-keycode:<n>`.
 - A response confirms that the button was sent. It does not verify playback, volume, or display state, and `power` and `sleep` can turn the screen off.
 - On Android TV, `longpress` has no exact hold time. On tvOS and Vega, `--duration-ms` is an exact hold.
 - Fire TV with Fire OS connects as an Android TV device over ADB: enable ADB debugging in Settings > My Fire TV > Developer options, run `adb connect <device-ip>:5555`, and use `--platform android --target tv`. Android TV snapshots need Android 6.0 or newer.
