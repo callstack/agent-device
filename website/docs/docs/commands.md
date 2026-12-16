@@ -177,6 +177,13 @@ An app that sets its own theme ignores it.
 Other settings return `UNSUPPORTED_OPERATION`. Device features such as fingerprint simulation and screen recording
 return `UNSUPPORTED_OPERATION`.
 
+Use `logs start` after `open` to save the app's log.
+The file starts with the lines the running app already wrote.
+The stream attaches again when you relaunch the app.
+Agent Device leaves out the two simulator log tags, `droidsim-ctl` and `droidsim-ime`, that repeat the text you type.
+The app can still log that text itself.
+`network dump` is not available on apksim.
+
 Device claims and the daemon:
 
 <!-- generated:command device -->

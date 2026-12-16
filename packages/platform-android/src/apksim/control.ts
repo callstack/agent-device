@@ -1,4 +1,5 @@
 import { isApksimSerial } from '@agent-device/kernel/device';
+import { once } from 'node:events';
 import net from 'node:net';
 import path from 'node:path';
 import {
@@ -88,6 +89,14 @@ export function commandRejected(error: unknown): boolean {
   return error instanceof AppError && error.details?.reason === APKSIM_REASONS.rejected.reason;
 }
 
+function noListener(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    'code' in error &&
+    (error.code === 'ENOENT' || error.code === 'ECONNREFUSED')
+  );
+}
+
 export function endpointControl(socketPath: string): Control {
   if (!unixSocketPathFits(socketPath)) {
     throw new AppError(
@@ -109,13 +118,7 @@ export function endpointControl(socketPath: string): Control {
     } catch (error) {
       signal?.throwIfAborted();
       if (error instanceof AppError) throw error;
-      if (
-        error instanceof Error &&
-        'code' in error &&
-        (error.code === 'ENOENT' || error.code === 'ECONNREFUSED')
-      ) {
-        throw unavailableControl(error);
-      }
+      if (noListener(error)) throw unavailableControl(error);
       throw new AppError(
         'COMMAND_FAILED',
         'Cannot reach apksim. Open an APK or installed package first.',
@@ -128,11 +131,74 @@ export function endpointControl(socketPath: string): Control {
   };
 }
 
-async function readHeader(source: AsyncIterator<Buffer>) {
+/** Connects without a command. Only a refused or missing socket counts as no listener. */
+export async function socketListens(socketPath: string, signal?: AbortSignal): Promise<boolean> {
+  const socket = net.createConnection({ path: socketPath, signal });
+  socket.setTimeout(2000, () => socket.destroy(new Error('No answer from the APKSim socket.')));
+  try {
+    await once(socket, 'connect');
+    return true;
+  } catch (error) {
+    signal?.throwIfAborted();
+    return !noListener(error);
+  } finally {
+    socket.destroy();
+  }
+}
+
+export type ControlStream = Readonly<{ chunks: AsyncIterable<Buffer>; close(): void }>;
+
+/** Opens a reply without a byte count. The signal and the timeout cover only the header. */
+export async function openControlStream(
+  socketPath: string,
+  command: string,
+  signal?: AbortSignal,
+): Promise<ControlStream> {
+  signal?.throwIfAborted();
+  const socket = net.createConnection({ path: socketPath });
+  const close = () => void socket.destroy();
+  signal?.addEventListener('abort', close, { once: true });
+  socket.setTimeout(15000, close);
+  // Keep the write side open: APKSim ends the stream when the client half-closes.
+  socket.write(command + '\n');
+  const source: AsyncIterator<Buffer> = socket[Symbol.asyncIterator]();
+  try {
+    const header = await readHeaderLine(source).catch((error: unknown) => {
+      throw error instanceof AppError ? error : unavailableControl(error);
+    });
+    signal?.throwIfAborted();
+    if (!header) throw unavailableControl();
+    if (header.line !== 'STREAM') throw invalidFrame();
+    socket.setTimeout(0);
+    return { chunks: streamChunks(header.remainder, source), close };
+  } catch (error) {
+    close();
+    signal?.throwIfAborted();
+    throw error;
+  } finally {
+    signal?.removeEventListener('abort', close);
+  }
+}
+
+async function* streamChunks(remainder: Buffer, source: AsyncIterator<Buffer>) {
+  if (remainder.length) yield remainder;
+  while (true) {
+    // An app that dies resets the socket, so a read error ends the stream as EOF does.
+    const next = await source.next().catch(() => undefined);
+    if (!next || next.done) return;
+    yield next.value;
+  }
+}
+
+/** Returns undefined when the socket ends before any byte. */
+async function readHeaderLine(source: AsyncIterator<Buffer>) {
   let header = Buffer.alloc(0);
   while (true) {
     const next = await source.next();
-    if (next.done) throw invalidFrame();
+    if (next.done) {
+      if (header.length) throw invalidFrame();
+      return undefined;
+    }
     const chunk = next.value;
     const newline = chunk.indexOf(10);
     const end = newline < 0 ? chunk.length : newline;
@@ -140,10 +206,15 @@ async function readHeader(source: AsyncIterator<Buffer>) {
     if (header.subarray(0, 4).toString() === 'ERR ') throw rejectedCommand();
     if (header.length > 32) throw invalidFrame();
     if (newline < 0) continue;
-    const length = Number(/^OK ([0-9]+)$/.exec(header.toString())?.[1]);
-    if (!(length <= MAX_FRAME_BYTES)) throw invalidFrame();
-    return { length, remainder: chunk.subarray(newline + 1) };
+    return { line: header.toString(), remainder: chunk.subarray(newline + 1) };
   }
+}
+
+async function readHeader(source: AsyncIterator<Buffer>) {
+  const header = await readHeaderLine(source);
+  const length = Number(/^OK ([0-9]+)$/.exec(header?.line ?? '')?.[1]);
+  if (!header || !(length <= MAX_FRAME_BYTES)) throw invalidFrame();
+  return { length, remainder: header.remainder };
 }
 
 async function readFrame(socket: net.Socket): Promise<Buffer> {

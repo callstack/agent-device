@@ -29,6 +29,7 @@ describe('Android app-log runtime', () => {
     for (const transport of [
       'android-logcat-local',
       'android-logcat-transport-composed',
+      'android-apksim-control',
     ] as const) {
       expect(
         androidAppLogDescriptorCodec.decode({

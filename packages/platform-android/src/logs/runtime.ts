@@ -5,7 +5,9 @@ import {
   createPidScopedAppLogRuntimeOwner,
   resolveFirstNumericAppLogPid,
 } from '@agent-device/capture-kit';
+import { isApksimSerial } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
+import { apksimAppLogPlan, doctorApksimAppLogs } from '../apksim/logs.ts';
 import { assertAndroidLogPackageSafe } from './package-name.ts';
 import { androidAppLogDescriptorCodec, createAndroidAppLogEnvelope } from './descriptor.ts';
 
@@ -21,26 +23,32 @@ export function createAndroidAppLogRuntime(host: AppLogRuntimeHost) {
     startUnavailableHint: START_UNAVAILABLE_HINT,
     cleanupFailureMessage: 'Android app-log cleanup did not settle every owned resource',
     doctor: async ({ host: runtimeHost, device, signal }, appBundleId) =>
-      await doctorAndroidAppLogs(runtimeHost, device.id, appBundleId, signal),
+      isApksimSerial(device.id)
+        ? await doctorApksimAppLogs(device, signal)
+        : await doctorAndroidAppLogs(runtimeHost, device.id, appBundleId, signal),
     validateStart: ({ input }) => assertAndroidLogPackageSafe(input.appBundleId),
-    process: async ({ host: runtimeHost, device, input }) => ({
-      resolvePid: async (signal) =>
-        await resolveFirstNumericAppLogPid(
-          runtimeHost,
-          androidPidRequest(device.id, input.appBundleId),
-          signal,
-        ),
-      command: (pid) => ({
-        kind: 'android-adb',
-        serial: device.id,
-        args: ['logcat', '-v', 'time', '--pid', pid],
-        options: { allowFailure: true },
-      }),
-    }),
-    descriptor: ({ artifacts, lifetimeId, transport }) =>
+    process: async ({ host: runtimeHost, device, input }) =>
+      isApksimSerial(device.id)
+        ? apksimAppLogPlan(device)
+        : {
+            resolvePid: async (signal) =>
+              await resolveFirstNumericAppLogPid(
+                runtimeHost,
+                androidPidRequest(device.id, input.appBundleId),
+                signal,
+              ),
+            command: (pid) => ({
+              kind: 'android-adb',
+              serial: device.id,
+              args: ['logcat', '-v', 'time', '--pid', pid],
+              options: { allowFailure: true },
+            }),
+          },
+    descriptor: ({ artifacts, lifetimeId, transport, device }) =>
       ({
-        transport:
-          transport.mode === 'transport-composed'
+        transport: isApksimSerial(device.id)
+          ? 'android-apksim-control'
+          : transport.mode === 'transport-composed'
             ? 'android-logcat-transport-composed'
             : 'android-logcat-local',
         ...artifacts,

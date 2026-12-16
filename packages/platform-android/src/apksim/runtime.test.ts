@@ -55,6 +55,13 @@ test('apksim binds only native capabilities without probing adb or the recorder'
         },
       },
       screenRecording: undefined,
+      // The daemon resolves a local transport for an apksim serial. App logs stream through the socket.
+      processTransports: {
+        resolve: async () => ({
+          mode: 'local',
+          start: async () => await Promise.reject(new Error('host transport used')),
+        }),
+      },
     }),
   );
   const device = { platform: 'android', kind: 'simulator', id: 'apksim:lab', name: 'lab' } as const;

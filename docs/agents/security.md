@@ -24,7 +24,8 @@ Use a local daemon with trusted APKs only.
 | A local request names an APK | Resolve the path once from the request working directory. Stage one private copy. Read its manifest and install that copy. Remove the copy when the binding closes. |
 | A command uses `control.sock` | Validate the instance name. Send one line. Check the response status and byte count. |
 | A request opens a URL | Send it only to the instance that this daemon owns. Name the app package in the intent. Without an installed package, APKSim can open the URL on the host. Do not put the URL in errors. |
-| A foreign instance is running | Refuse launch, installation, input and close. |
+| The app log stream holds `control.sock` | Make the ownership check that commands make. Connect through the hard link to the registered socket. Mute the `droidsim-ctl` and `droidsim-ime` tags, because they repeat typed text. Read without a pause, because unread data blocks all control commands. Limit the bytes that wait for the log file to 16 MiB. |
+| A foreign instance is running | Refuse launch, installation, input, app logs and close. |
 | Startup fails before registration | Stop only the spawned process group. |
 | A stopped daemon owns an instance | Check the absolute home path from the root. Reject links and replaceable ancestors before storage access. Verify that the home, APKSim storage and owner directories belong to the process user and reject links and group or world write access. Send `quit` only through the hard link to the registered socket in the directory for that daemon PID and start time. |
 | An APK supplies native libraries | Validate all ZIP entries before selection. Stage only direct `lib/<host ABI>/*.so` files. Check the install directory and its parents. Reject links and other writable owners. Preserve existing libraries. Rename the staged directory into the empty ABI directory. On failure, remove only owned staging. Keep the installation and skip launch. |

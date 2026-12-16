@@ -16,6 +16,7 @@ import {
 } from '@agent-device/contracts/platform-runtime-unavailable';
 import { bindLocalInteractorOperationSet } from '@agent-device/contracts/local-interactor-operation-set';
 import type { OpenApplicationInput } from '@agent-device/contracts/application-lifecycle-runtime';
+import type { AppLogRuntimeOperations } from '@agent-device/contracts/app-log-runtime';
 import { defaultCaptureOnly } from '@agent-device/contracts/screenshot-runtime';
 import { bindLocalSnapshotInteractor } from '@agent-device/contracts/snapshot-runtime';
 import { keyboardRuntimeOperationFacts } from '@agent-device/contracts/keyboard-runtime';
@@ -96,6 +97,11 @@ export function apksimFacts(device: DeviceInfo): RuntimeFacts<PlatformRuntimeOpe
       gestureViewport: available,
       readDisplayDensity: available,
       scrollDirection: available,
+      appLogInspect: available,
+      appLogDoctor: available,
+      appLogStart: available,
+      appLogReattach: available,
+      appLogCleanup: available,
     },
   };
 }
@@ -145,6 +151,7 @@ export function bindApksim(
   request: DeviceBindingRequest,
   instance: string,
   processes: ApksimProcesses,
+  appLogs: Partial<AppLogRuntimeOperations>,
 ): DeviceBinding<PlatformRuntimeOperations> {
   const {
     device,
@@ -175,6 +182,7 @@ export function bindApksim(
   };
   let staged: StagedApk | undefined;
   const operations: Partial<PlatformRuntimeOperations> = {
+    ...appLogs,
     ...bindLocalInteractorOperationSet({
       ...resolver,
       facts: facts.operations,

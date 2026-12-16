@@ -501,9 +501,9 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
     inspectFacts: (device, requested) =>
       inspectAndroidFacts(device, requested?.includes('readClipboard') ? 'live' : undefined),
     bind: async (request) => {
-      const instance = isAndroidAppSimulator(request.device) && apksimInstance(request.device.id);
-      if (instance) return bindApksim(request, instance, processes);
       const logs = await appLogs.bind(request);
+      const instance = isAndroidAppSimulator(request.device) && apksimInstance(request.device.id);
+      if (instance) return bindApksim(request, instance, processes, logs.operations);
       // Binding publishes all operations. Each clipboard read checks the live IME at dispatch.
       const facts = await inspectAndroidFacts(request.device, 'bound');
       const recording = await bindAndroidScreenRecordingRuntime({
