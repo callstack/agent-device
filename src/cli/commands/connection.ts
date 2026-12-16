@@ -2,12 +2,15 @@ import {
   cloudConnectionUnavailable,
   CLOUD_CONNECTION_REASONS,
   readCloudConnection,
-  refuseContendedConnection,
   removeCloudConnection,
   withConnectionLock,
 } from '../connection/cloud-connection-record.ts';
 import { admitPairedHostedCaller } from '../connection/cloud-access.ts';
-import { forgetCloudConnection, releaseCloudConnection } from '../connection/cloud-connect.ts';
+import {
+  claimCloudDisconnect,
+  forgetCloudConnection,
+  releaseCloudConnection,
+} from '../connection/cloud-connect.ts';
 import {
   connectHostedCloud,
   leaseReleaseWarning,
@@ -499,6 +502,7 @@ export const disconnectCommand: ClientCommandHandler = async ({
   client,
   host,
   claimedConnection,
+  claimedCloudGeneration,
   claimedConnectionStateDir,
 }) => {
   if (flags.forget && flags.session === undefined) throw remoteSessionRequiredError(undefined);
@@ -515,6 +519,15 @@ export const disconnectCommand: ClientCommandHandler = async ({
       ? claimRemoteConnectionState({ stateDir, session: flags.session })
       : claimedConnection;
   const location = { stateDir, session: claimed?.session ?? flags.session ?? 'default' };
+  const cloud = flags.forget
+    ? undefined
+    : claimCloudDisconnect(
+        location,
+        claimed,
+        host.env,
+        flags.session !== undefined,
+        claimedCloudGeneration,
+      );
   return await withConnectionLock(
     stateDir,
     location.session,
@@ -523,11 +536,27 @@ export const disconnectCommand: ClientCommandHandler = async ({
         const state = readRemoteConnectionState(location);
         return await disconnectForget({ client, location, state, host }, flags);
       }
-      return await disconnectClaimed({ client, host, location, claimed }, flags);
+      return await disconnectClaimed(
+        { client, host, location, claimed, generation: cloud?.generation },
+        flags,
+      );
     },
-    flags.forget ? undefined : () => refuseContendedConnection(location, 'disconnect', claimed),
+    cloud?.onContention,
   );
 };
+
+function readDisconnectTarget(
+  location: { stateDir: string; session: string },
+  expectedGeneration?: string,
+) {
+  const record = readCloudConnection(location);
+  const current = readRemoteConnectionState(location);
+  const generation = current?.cloudSession?.generation ?? record?.generation;
+  if ((record || current) && generation !== expectedGeneration) {
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+  }
+  return { record, current };
+}
 
 /** Tears down the claimed connection under its session lock, once it is still the saved one. */
 async function disconnectClaimed(
@@ -536,13 +565,13 @@ async function disconnectClaimed(
     host: HostEnvironment;
     location: { stateDir: string; session: string };
     claimed: RemoteConnectionState | null;
+    generation?: string;
   },
   flags: CliFlags,
 ): Promise<boolean> {
   const { client, host, location, claimed } = connection;
   const { stateDir } = location;
-  const record = readCloudConnection(location);
-  const current = readRemoteConnectionState(location);
+  const { record, current } = readDisconnectTarget(location, connection.generation);
   if (claimed && !claimed.cloudSession) {
     assertRemoteConnectionRecord(location, current, claimed);
   }

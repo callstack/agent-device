@@ -340,6 +340,7 @@ type CliRunContext = {
   sessionName: string;
   hadConnectionDefaults: boolean;
   claimedConnection?: RemoteConnectionState | null;
+  claimedCloudGeneration?: string;
   commandConnection: CommandConnection | null;
   cloudSession?: CloudSessionBinding;
   cloudAttachmentToken?: string;
@@ -444,6 +445,7 @@ async function resolveRunContextOrExit(
       sessionName: flags.session ?? 'default',
       hadConnectionDefaults: defaults !== null,
       claimedConnection: defaults?.claimed,
+      claimedCloudGeneration: session.claimedCloudGeneration,
       commandConnection: connection,
       explicitFlagKeys,
       effectiveFlags,
@@ -754,6 +756,7 @@ async function dispatchCliCommand(
       commandProgress,
       leaseDevice: ctx.leaseDevice,
       claimedConnection: ctx.claimedConnection,
+      claimedCloudGeneration: ctx.claimedCloudGeneration,
       claimedConnectionStateDir: ctx.daemonPaths.baseDir,
       clientFor: clients.clientFor,
     })

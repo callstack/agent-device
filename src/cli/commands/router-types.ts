@@ -24,6 +24,7 @@ export type ClientCommandParams = {
   leaseDevice?: LeaseDevice;
   /** The record `disconnect` claimed before its client was built, or `null` when it claimed none. */
   claimedConnection?: RemoteConnectionState | null;
+  claimedCloudGeneration?: string;
   /** The state root that supplied the claim, even when its profile selects another daemon root. */
   claimedConnectionStateDir?: string;
   /** Builds a client on this run's daemon transport for another daemon or host environment. */

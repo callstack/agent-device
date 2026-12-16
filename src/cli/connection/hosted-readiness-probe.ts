@@ -1,3 +1,4 @@
+import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import { AppError } from '@agent-device/kernel/errors';
 import { sleep } from '@agent-device/host-kit/retry';
 import { TEXT_SIZE_CATEGORIES } from '@agent-device/contracts/settings-catalog';
@@ -226,7 +227,8 @@ async function retryProbe<T>(
     budget.assertOpen('probe');
     try {
       const timeoutMs = Math.min(PROBE_ATTEMPT_TIMEOUT_MS, Math.max(1, budget.remainingMs()));
-      return await attempt(AbortSignal.any([budget.signal, AbortSignal.timeout(timeoutMs)]));
+      const signal = AbortSignal.any([budget.signal, AbortSignal.timeout(timeoutMs)]);
+      return await awaitWithSignal(attempt(signal), budget.signal);
     } catch (error) {
       lastError = error;
       const stop = budget.stopError('probe', error);
