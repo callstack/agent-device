@@ -100,7 +100,11 @@ export type RetainedExecutionHost = Readonly<{
 }>;
 
 // `appId` is the app an open applied the hints to; it stays absent until an open applies them.
-export type StoredRuntimeHints = Readonly<{ hints: SessionRuntimeHints; appId?: string }>;
+export type StoredRuntimeHints = Readonly<{
+  hints: SessionRuntimeHints;
+  appId?: string;
+  metroReverse?: false;
+}>;
 
 export class SessionStore {
   private readonly pendingMetroCleanup = new Set<NonNullable<SessionState['metroForward']>>();
@@ -323,8 +327,18 @@ export class SessionStore {
     return this.runtimeHints.get(name);
   }
 
-  setRuntimeHints(address: string, hints: SessionRuntimeHints | undefined, appId?: string): void {
-    if (hints) this.runtimeHints.set(address, { hints, appId });
+  setRuntimeHints(
+    address: string,
+    hints: SessionRuntimeHints | undefined,
+    appId?: string,
+    metroReverse?: boolean,
+  ): void {
+    if (hints)
+      this.runtimeHints.set(address, {
+        hints,
+        appId,
+        ...(metroReverse === false ? { metroReverse: false } : {}),
+      });
     else this.runtimeHints.delete(address);
   }
 
@@ -930,7 +944,7 @@ export function assertSameOpenOwner(req: DaemonRequest, session: SessionState): 
 }
 
 export type SessionOpenRequest = DaemonRequest & {
-  internal?: { openSlot?: AuthorizedOpenSlot };
+  internal?: { openSlot?: AuthorizedOpenSlot; verifiedLocalMetro?: true };
 };
 
 export function requireSessionOpenSlot(req: SessionOpenRequest): AuthorizedOpenSlot {

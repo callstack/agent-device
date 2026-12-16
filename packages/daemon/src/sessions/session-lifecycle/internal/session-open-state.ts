@@ -16,13 +16,15 @@ export function requireOpenSessionAdmission(
   req: SessionOpenRequest,
   store: SessionStore,
   ref: SessionRef | undefined,
-): void {
+): SessionState | undefined {
   if (ref) {
     store.assertAdmissionOpen(ref.address);
-    assertSameOpenOwner(req, store.requireCurrent(ref));
-  } else {
-    requireSessionOpenSlot(req).assertPublishable();
+    const current = store.requireCurrent(ref);
+    assertSameOpenOwner(req, current);
+    return current;
   }
+  requireSessionOpenSlot(req).assertPublishable();
+  return undefined;
 }
 
 export function publishOpenSession(params: {

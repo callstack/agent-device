@@ -143,3 +143,34 @@ test.each([false, undefined])(
     expect(forward.report).toEqual({});
   },
 );
+
+test('changing Metro retains the case-insensitive URL endpoint through dispatch and transfers only on success', async () => {
+  const { params, close } = await setup();
+  const release = vi.fn(async () => {});
+  const change = await planMetroForward({
+    ...params,
+    positionals: ['demo'],
+    runtime: { ...localMetro(8086), launchUrl: 'exp://LOCALHOST:8085/page' },
+    start: async () => release,
+  });
+  expect(change.routePort).toBe(8085);
+  expect(close).not.toHaveBeenCalled();
+  const next = await change.finish();
+  change.commit();
+  expect(close).toHaveBeenCalledWith('url');
+  expect(next?.port).toBe(8086);
+  await next?.close();
+  expect(release).toHaveBeenCalledTimes(1);
+});
+
+test('a launch URL alone keeps the matching Metro lease', async () => {
+  const { params, close } = await setup();
+  const next = await planMetroForward({
+    ...params,
+    flags: {},
+    runtime: { launchUrl: 'exp://LOCALHOST:8085/page' },
+  });
+  expect(next.routePort).toBe(8085);
+  expect(await next.finish()).toBe(params.session.metroForward);
+  expect(close).not.toHaveBeenCalled();
+});

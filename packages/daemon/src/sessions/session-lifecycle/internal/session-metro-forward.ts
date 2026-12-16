@@ -1,4 +1,5 @@
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
+import { isDeepLinkTarget, localhostUrlPort } from '@agent-device/contracts/command';
 import type { StartMetroForward } from '@agent-device/contracts/application-lifecycle-runtime';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import type { SessionRuntimeHints, SessionState } from '../../../core/session-state.ts';
@@ -19,16 +20,18 @@ export async function admitOpenMetro(
     return req;
   }
   const nestedPort =
-    (req.internal?.replayPlanStep || req.internal?.executionPlan) &&
+    (intent === false || req.internal?.replayPlanStep || req.internal?.executionPlan) &&
     metroPort !== undefined &&
     !metroHost &&
     !bundleUrl;
   if (intent !== true && !nestedPort) return req;
   if (metroPort === undefined || bundleUrl || (metroHost && metroHost !== 'localhost'))
     throw new AppError('INVALID_ARGS', 'Automatic forwarding requires a local Metro port.');
-  await services.requireLocalMetro(metroPort, root);
+  const callerRoot = req.meta?.metroProjectRoot;
+  await services.requireLocalMetro(metroPort, typeof callerRoot === 'string' ? callerRoot : root);
   return {
     ...req,
+    internal: { ...req.internal, verifiedLocalMetro: true },
     flags: { ...req.flags, metroReverse: intent ?? true },
     runtime: { ...req.runtime, metroHost: 'localhost' },
   };
@@ -42,6 +45,7 @@ type MetroForwardInput = {
   device: DeviceInfo;
   provider: boolean;
   replace: boolean;
+  storedOptOut?: boolean;
   positionals?: readonly string[];
   flags?: { metroReverse?: boolean };
   runtime?: SessionRuntimeHints;
@@ -53,30 +57,35 @@ function requestedForwardPort({ device, provider, flags, runtime }: MetroForward
   return device.platform === 'android' || provider ? runtime.metroPort : undefined;
 }
 
-function retainedRoute(
+function launchEndpoint(params: MetroForwardInput) {
+  const [target, appUrl] = params.positionals ?? [];
+  const explicit = appUrl ?? (isDeepLinkTarget(target ?? '') ? target : undefined);
+  const runtime = params.runtime;
+  const inherited = !params.replace && params.storedOptOut && !explicit;
+  const local = runtime?.metroHost === 'localhost' || runtime?.metroHost === '127.0.0.1';
+  return {
+    port: localhostUrlPort(explicit ?? runtime?.launchUrl),
+    manual:
+      (params.flags?.metroReverse === false || inherited) && local && !runtime?.bundleUrl
+        ? runtime?.metroPort
+        : undefined,
+  };
+}
+
+function routePlan(
   params: MetroForwardInput,
   previous: Forward | undefined,
   port: number | undefined,
 ) {
-  if (!previous || previous.closed || previous.deviceId !== params.device.id) return undefined;
-  if (port !== undefined) return previous.port === port ? previous : undefined;
-  if (!params.replace) return previous;
-  const [target, appUrl] = params.positionals ?? [];
-  const url = URL.parse(appUrl ?? target ?? '') ?? URL.parse(params.runtime?.launchUrl ?? '');
-  if (
-    url &&
-    ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) &&
-    Number(url.port) === previous.port
-  )
-    return previous;
-  return undefined;
-}
-
-function optedOutPort({ runtime, flags }: MetroForwardInput) {
-  if (flags?.metroReverse !== false || runtime?.bundleUrl) return undefined;
-  return runtime?.metroHost === 'localhost' || runtime?.metroHost === '127.0.0.1'
-    ? runtime.metroPort
-    : undefined;
+  const launch = launchEndpoint(params);
+  const current =
+    previous?.deviceId === params.device.id && !previous.closed ? previous : undefined;
+  const forUrl = current && current.port === launch.port ? current : undefined;
+  let retained = current;
+  if (port !== undefined) retained = current?.port === port ? current : undefined;
+  else if (params.replace) retained = forUrl;
+  const transfer = forUrl && !retained && params.device.platform === 'android';
+  return { retained, transfer, routePort: forUrl?.port ?? launch.manual ?? port ?? retained?.port };
 }
 
 export async function planMetroForward(params: MetroForwardInput) {
@@ -85,7 +94,7 @@ export async function planMetroForward(params: MetroForwardInput) {
   const deviceId = device.id;
   await params.store.retryMetroCleanup(deviceId);
   const port = requestedForwardPort(params);
-  const retained = retainedRoute(params, previous, port);
+  const { retained, transfer, routePort } = routePlan(params, previous, port);
   let created: Forward | undefined;
   if (port !== undefined) {
     if (!start)
@@ -103,20 +112,20 @@ export async function planMetroForward(params: MetroForwardInput) {
         get closed() {
           return closed;
         },
-        async close() {
+        async close(transfer) {
           if (closed) return;
-          await close();
+          await close(transfer);
           closed = true;
         },
       };
     }
   }
   return {
-    routePort: port ?? retained?.port ?? optedOutPort(params),
+    routePort,
     report: port === undefined ? {} : { metroForwardedPort: port },
     async finish() {
       if (retained) return retained;
-      await previous?.close();
+      await previous?.close(transfer ? 'url' : undefined);
       return created;
     },
     commit() {

@@ -267,7 +267,8 @@ describe('open command metro session hints', () => {
     await client.apps.open({ app: 'Demo', runtime: { metroHost: 'remote', metroPort: 8086 } });
     expect(probe).toHaveBeenCalledTimes(1);
     expect(calls[0]?.flags?.metroReverse).toBe(true);
-    expect(calls[0]?.meta?.cwd).toBe(process.cwd());
+    expect(calls[0]?.meta?.cwd).toBeUndefined();
+    expect(calls[0]?.meta?.metroProjectRoot).toBe(process.cwd());
     expect(calls[1]?.flags?.metroReverse).toBeUndefined();
     expect(calls[1]?.runtime?.metroHost).toBe('remote');
   });
@@ -297,7 +298,7 @@ describe('open command metro session hints', () => {
     await runCommand(client, 'open', readInputFromCli('open', parsed.positionals, parsed.flags));
     expect(probe).toHaveBeenCalledTimes(1);
     expect(calls[0]?.flags?.metroReverse).toBe(false);
-    expect(calls[0]?.runtime?.metroHost).toBe('localhost');
+    expect(calls[0]?.runtime?.metroHost).toBeUndefined();
   });
 
   test('a hintless open that creates the session clears a leftover same-name binding', async () => {

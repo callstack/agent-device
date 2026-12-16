@@ -58,6 +58,7 @@ export function appendOpenActionScriptArgs(
   if (action.flags.snapshot === false) {
     parts.push('--no-snapshot');
   }
+  if (action.flags.metroReverse === false) parts.push('--no-metro-reverse');
   appendRuntimeHintFlags(parts, action.runtime);
 }
 
@@ -96,6 +97,10 @@ export function parseReplayOpenFlags(args: string[]): {
     }
     if (token === '--no-test-ime') {
       flags.testIme = false;
+      continue;
+    }
+    if (token === '--no-metro-reverse') {
+      flags.metroReverse = false;
       continue;
     }
     if (token === '--no-snapshot') {

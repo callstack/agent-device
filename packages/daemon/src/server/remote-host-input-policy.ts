@@ -35,7 +35,7 @@ const HOST_PATH_FIELDS = [
 /** Remote callers choose client destinations; only the daemon chooses host output paths. */
 export function restrictRemoteHostInputs(request: DaemonRequest): DaemonRequest {
   if (!request.internal?.publicNetworkOnly) return request;
-  const { cwd: _cwd, ...meta } = request.meta ?? {};
+  const { cwd: _cwd, metroProjectRoot: _metroProjectRoot, ...meta } = request.meta ?? {};
   const command = request.command;
   const fields = [request.flags, request.input, request.runtime];
   assertRemoteHostToolingInputs(request, fields);

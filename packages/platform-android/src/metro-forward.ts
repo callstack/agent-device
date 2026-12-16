@@ -11,7 +11,7 @@ import {
 export async function forwardAndroidMetro(
   device: DeviceInfo,
   port: number,
-): Promise<() => Promise<void>> {
+): Promise<(transfer?: 'url') => Promise<void>> {
   const adb = resolveAndroidAdbProvider(device);
   const reverse = createAndroidPortReverseManager(adb);
   const endpoint = `tcp:${port}` as const;

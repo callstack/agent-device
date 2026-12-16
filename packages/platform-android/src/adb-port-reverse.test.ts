@@ -196,3 +196,23 @@ test.each([
     manager.acquire({ local: 'tcp:8085', remote: 'tcp:8085', ownerId: 'metro:test' }),
   ).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
 });
+
+test('a URL takes over the Metro endpoint without rebinding or letting the old release remove it', async () => {
+  bindAndroidAdbHostStub();
+  const calls: string[] = [];
+  const manager = createAndroidPortReverseManager(async (args) => {
+    calls.push(args.join(' '));
+    return ok('host tcp:8085 tcp:8085');
+  });
+  const endpoint = { local: 'tcp:8085', remote: 'tcp:8085' } as const;
+  const release = await manager.acquire({ ...endpoint, ownerId: 'metro:test' });
+  await release('url');
+  await manager.ensure({ ...endpoint, ownerId: 'localhost-url' });
+  await release();
+  expect(await manager.list?.()).toEqual([{ ...endpoint, ownerId: 'localhost-url' }]);
+  expect(calls.filter((call) => call !== 'reverse --list')).toEqual([
+    'reverse --no-rebind tcp:8085 tcp:8085',
+  ]);
+  await manager.removeAllOwned('localhost-url');
+  expect(calls.at(-1)).toBe('reverse --remove tcp:8085');
+});

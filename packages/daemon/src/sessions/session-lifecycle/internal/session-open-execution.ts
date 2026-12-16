@@ -228,6 +228,7 @@ type CompleteOpenInput = {
   surface: SessionSurface;
   appBundleId?: string;
   startMetroForward?: StartMetroForward;
+  storedOptOut?: boolean;
   runtimeHints: SessionRuntimeHints | undefined;
   replacedRuntimeHints?: ReplacedRuntimeHints;
   lifecycle: OpenApplicationRuntime;
@@ -244,13 +245,14 @@ type CompleteOpenInput = {
 
 export async function completeOpenCommand(params: CompleteOpenInput): Promise<SessionOpenResult> {
   const { req, sessionStore, existingRef, device, lifecycle } = params;
-  requireOpenSessionAdmission(req, sessionStore, existingRef);
+  const session = requireOpenSessionAdmission(req, sessionStore, existingRef);
   let failure: unknown;
   const forward = await planMetroForward({
     store: sessionStore,
     positionals: params.openPositionals,
+    storedOptOut: params.storedOptOut,
     replace: req.runtime !== undefined && !req.internal?.inheritedOpenRuntime,
-    session: existingRef ? sessionStore.requireCurrent(existingRef) : undefined,
+    session,
     device,
     provider: lifecycle.owner.kind === 'provider-runtime',
     flags: req.flags,
@@ -293,8 +295,7 @@ async function dispatchAndPublishOpen(
     tookOverDeviceClaim,
     selection,
   } = params;
-  requireOpenSessionAdmission(req, sessionStore, existingRef);
-  const existingSession = existingRef ? sessionStore.requireCurrent(existingRef) : undefined;
+  const existingSession = requireOpenSessionAdmission(req, sessionStore, existingRef);
   const freshnessBaseline = existingSession?.snapshot;
   const shouldRelaunch = req.flags?.relaunch === true;
   let sessionAppBundleId = appBundleId;
@@ -483,7 +484,7 @@ function shouldHidePreviousClaimOwner(
 }
 
 function recordPublishedOpen(params: {
-  req: DaemonRequest;
+  req: SessionOpenRequest;
   sessionStore: SessionStore;
   sessionName: string;
   ref: SessionRef;
@@ -498,8 +499,14 @@ function recordPublishedOpen(params: {
   sessionStore.clearCloseEffectsUnconfirmed(ref);
   const session = sessionStore.requireCurrent(ref);
   markPostOpenStabilization(session, params.postOpenObservation, req.flags);
-  if (req.runtime !== undefined) {
-    setSessionRuntimeHintsForOpen(sessionStore, sessionName, runtimeHints, appBundleId);
+  if (req.runtime !== undefined && !req.internal?.inheritedOpenRuntime) {
+    setSessionRuntimeHintsForOpen(
+      sessionStore,
+      sessionName,
+      runtimeHints,
+      appBundleId,
+      req.flags?.metroReverse,
+    );
   } else if (runtimeHints) {
     bindStoredRuntimeHintsToApp(sessionStore, sessionName, appBundleId);
   }
@@ -516,12 +523,11 @@ function recordPublishedOpen(params: {
     command: 'open',
     positionals: params.positionals,
     flags: req.flags ?? {},
-    runtime:
-      req.flags?.metroReverse === true
-        ? { ...runtimeHints, metroHost: undefined }
-        : req.runtime !== undefined
-          ? runtimeHints
-          : undefined,
+    runtime: req.internal?.verifiedLocalMetro
+      ? { ...runtimeHints, metroHost: undefined }
+      : req.runtime !== undefined
+        ? runtimeHints
+        : undefined,
     result,
   });
 }

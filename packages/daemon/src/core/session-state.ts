@@ -151,7 +151,7 @@ export type SessionState = {
     deviceId: string;
     port: number;
     readonly closed: boolean;
-    close: () => Promise<void>;
+    close: (transfer?: 'url') => Promise<void>;
   };
   name: string;
   sessionScope?: SessionScope;

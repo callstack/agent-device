@@ -5,7 +5,7 @@ import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import type { AppsFilter } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { isDeepLinkTarget } from '@agent-device/contracts/command';
+import { isDeepLinkTarget, localhostUrlPort } from '@agent-device/contracts/command';
 
 import { waitForAndroidBoot } from './emulator-lifecycle.ts';
 import { ANDROID_LOCALHOST_URL_REVERSE_OWNER } from './adb-port-reverse.ts';
@@ -15,7 +15,6 @@ import {
   androidAdbResultError,
   createAndroidPortReverseManager,
   resolveAndroidAdbProvider,
-  type AndroidPortReverseEndpoint,
 } from './adb-executor.ts';
 import {
   androidAppsDiscoveryHint,
@@ -63,8 +62,6 @@ const ANDROID_APP_KILL_REASONS = {
   },
 } as const satisfies ReasonTable<'replay'>;
 
-const ANDROID_LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
-/** Owns localhost URL reverses, so a teardown that removes only owned mappings removes them too. */
 const ANDROID_CLOSE_FOCUS_TIMEOUT_MS = 2_000;
 const ANDROID_CLOSE_FOCUS_POLL_MS = 50;
 const ANDROID_CLOSE_PROCESS_TIMEOUT_MS = 2_000;
@@ -130,29 +127,14 @@ async function listAndroidUserInstalledPackages(device: DeviceInfo): Promise<str
   return parseAndroidUserInstalledPackages(result.stdout);
 }
 
-function androidLocalhostReverseEndpoint(target: string): AndroidPortReverseEndpoint | null {
-  let url: URL;
-  try {
-    url = new URL(target);
-  } catch {
-    return null;
-  }
-
-  const hostname = url.hostname.toLowerCase();
-  if (!ANDROID_LOCALHOST_HOSTNAMES.has(hostname)) return null;
-  if (!url.port) return null;
-  const port = Number(url.port);
-  if (!Number.isInteger(port)) return null;
-  return `tcp:${port}`;
-}
-
 async function ensureAndroidLocalhostReverse(
   device: DeviceInfo,
   target: string,
   metroRoutePort?: number,
 ): Promise<void> {
-  const endpoint = androidLocalhostReverseEndpoint(target);
-  if (!endpoint || endpoint === `tcp:${metroRoutePort}`) return;
+  const port = localhostUrlPort(target);
+  if (port === undefined || port === metroRoutePort) return;
+  const endpoint = `tcp:${port}` as const;
 
   const reverse = createAndroidPortReverseManager(resolveAndroidAdbProvider(device));
   try {

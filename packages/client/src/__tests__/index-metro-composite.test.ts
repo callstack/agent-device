@@ -9,14 +9,27 @@ test('local composite commands default to the SDK cwd and keep explicit override
   const path = join(cwd, 'open.ad');
   writeFileSync(path, 'open Demo --metro-port 8085\n');
   const { calls, transport } = createClientTransport(() => ({ ok: true, data: {} }));
-  const client = createSdkClient({ session: 'caller' }, { host: { cwd, env: {} }, transport });
+  const client = createSdkClient({}, { host: { cwd, env: {} }, transport });
   await client.replay.run({ path });
   await client.replay.test({ paths: [path] });
   await client.batch.run({ steps: [{ command: 'open', input: { app: 'Demo', metroPort: 8085 } }] });
   await client.replay.run({ path, cwd: '/explicit' });
   const configured = createSdkClient({ cwd }, { host: { cwd: '/different', env: {} }, transport });
   await configured.replay.run({ path: 'open.ad' });
-  expect(calls.map((call) => call.meta?.cwd)).toEqual([cwd, cwd, cwd, '/explicit', cwd]);
+  expect(calls.map((call) => call.meta?.cwd)).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    '/explicit',
+    cwd,
+  ]);
+  expect(calls.map((call) => call.meta?.metroProjectRoot)).toEqual([
+    cwd,
+    cwd,
+    cwd,
+    '/explicit',
+    cwd,
+  ]);
 });
 
 test('batch projects flat open hints before step runtime and parent defaults', async () => {

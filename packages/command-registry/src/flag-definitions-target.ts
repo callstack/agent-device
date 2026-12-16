@@ -201,7 +201,7 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     usageDescription:
       'open: verify this project on localhost and use your existing route without creating a forward',
     projectConfig: false,
-    recorded: false,
+    recorded: true,
   },
   {
     key: 'metroProjectRoot',

@@ -8,7 +8,10 @@ import { test, expect, vi, beforeEach } from 'vitest';
 import path from 'node:path';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonRequest } from '../../../../core/daemon-request.ts';
-import type { OpenApplicationPreparationInput } from '@agent-device/contracts/application-lifecycle-runtime';
+import type {
+  OpenApplicationInput,
+  OpenApplicationPreparationInput,
+} from '@agent-device/contracts/application-lifecycle-runtime';
 import { fakeCreateCommandSurface } from '../../../../__tests__/support/command-surface-fake.ts';
 
 const mockResolveTargetDevice = vi.hoisted(() => vi.fn());
@@ -114,13 +117,20 @@ test('unsupported forwarding fails before applying hints or launching the app', 
   expect(mockApplyRuntimeHints).not.toHaveBeenCalled();
 });
 
-function bindMetro(create: () => Promise<() => Promise<void>>): BindDevice {
+function bindMetro(
+  create: () => Promise<() => Promise<void>>,
+  observe?: (input: OpenApplicationInput) => void,
+): BindDevice {
   return async (device, use) => {
     const binding = await mockBindDeviceRuntime(device, use);
     return {
       ...binding,
       operations: {
         ...binding.operations,
+        openApplication: async (input: OpenApplicationInput) => {
+          observe?.(input);
+          return binding.operations.openApplication(input);
+        },
         prepareApplicationOpen: async (input: OpenApplicationPreparationInput) => {
           input.onMetroForward?.(create);
           return await binding.operations.prepareApplicationOpen(input);
@@ -482,3 +492,54 @@ test.each([true, false])(
     expect(release).toHaveBeenCalledTimes(failPublished ? 2 : 1);
   },
 );
+
+test('app-bound opt-out survives relaunch and recorded replay, but not an explicit URL', async () => {
+  const { store, close } = metroSession();
+  const session = 'metro-route';
+  const url = 'http://localhost:8085/page';
+  const ports: Array<number | undefined> = [];
+  const create = vi.fn(async () => async () => {});
+  const binding = bindMetro(create, (input) => ports.push(input.execution.metroRoutePort));
+  const req = {
+    session,
+    command: 'open',
+    positionals: ['com.example.demo'],
+    flags: { platform: 'android' as const },
+  };
+  await runSessionCommand(
+    store,
+    {
+      ...req,
+      flags: { ...req.flags, metroReverse: false },
+      runtime: { metroPort: 8085, launchUrl: url },
+    },
+    binding,
+  );
+  const line = formatPortableActionLine(store.get(session)!.actions[0]!);
+  expect(line).toContain('--no-metro-reverse');
+  expect(line).not.toContain('--metro-host');
+  await runSessionCommand(store, { ...req, flags: { ...req.flags, relaunch: true } }, binding);
+  await runSessionCommand(store, { ...req, positionals: ['com.example.demo', url] }, binding);
+  expect(ports).toEqual([8085, 8085, undefined]);
+  await close();
+  const [step] = parseReplayScriptDetailed(line).actions;
+  expect(step!.flags.metroReverse).toBe(false);
+  const replay = () =>
+    runSessionCommand(
+      store,
+      {
+        ...req,
+        flags: { ...req.flags, ...step!.flags },
+        runtime: step!.runtime,
+        internal: { replayPlanStep: true },
+      },
+      binding,
+    );
+  requireLocalMetroFixture.mockRejectedValueOnce(new Error('wrong project'));
+  await expect(replay()).rejects.toThrow('wrong project');
+  expect(ports).toHaveLength(3);
+  await replay();
+  expect(ports.at(-1)).toBe(8085);
+  expect(create).not.toHaveBeenCalled();
+  await close();
+});

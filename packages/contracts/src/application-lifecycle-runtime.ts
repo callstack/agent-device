@@ -77,7 +77,7 @@ export type OpenTargetResolution = Readonly<{
 }>;
 
 /** Start a route on the bound device and return its session-owned cleanup. */
-export type StartMetroForward = (port: number) => Promise<() => Promise<void>>;
+export type StartMetroForward = (port: number) => Promise<(transfer?: 'url') => Promise<void>>;
 
 /** Native work that must occur before the visible open dispatch. */
 export type OpenApplicationPreparationInput = Readonly<{

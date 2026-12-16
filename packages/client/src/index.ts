@@ -183,6 +183,7 @@ export function createAgentDeviceClient(
       runtime: merged.runtime,
       meta: {
         ...buildMeta(merged),
+        ...metroProjectMeta(command, merged, host),
         requestId,
         ...(deps.devicePin ? { devicePin: deps.devicePin } : {}),
       },
@@ -225,8 +226,12 @@ export function createAgentDeviceClient(
     // carry a fraction.
     const effective = mergeClientOptions(config, options);
     const { coordinateUnit } = effective;
-    if (['batch', 'replay', 'test'].includes(command) && daemonIsLocal(effective, host)) {
-      options = { ...options, cwd: effective.cwd ?? host.cwd };
+    if (
+      ['batch', 'replay', 'test'].includes(command) &&
+      effective.cwd !== undefined &&
+      daemonIsLocal(effective, host)
+    ) {
+      options = { ...options, cwd: effective.cwd };
     }
     const request = await prepareDaemonCommandRequest(
       command,
@@ -421,9 +426,9 @@ export function createAgentDeviceClient(
           await devServer.requireLocalMetro(runtime.metroPort, effective.cwd ?? host.cwd);
           options = {
             ...options,
-            cwd: effective.cwd ?? host.cwd,
             metroReverse: options.metroReverse !== false,
-            runtime: { ...runtime, metroHost: 'localhost' },
+            runtime:
+              options.metroReverse === false ? runtime : { ...runtime, metroHost: 'localhost' },
           };
         } else if (options.metroReverse === true) {
           throw new AppError(
@@ -679,6 +684,15 @@ function centeredGestureInput(
     kind,
     ...(x === undefined && y === undefined ? {} : { origin: { x, y } }),
   };
+}
+
+function metroProjectMeta(command: string, options: InternalRequestOptions, host: HostEnvironment) {
+  const relevant =
+    ['batch', 'replay', 'test'].includes(command) ||
+    (command === 'open' && options.metroReverse !== undefined);
+  return relevant && daemonIsLocal(options, host)
+    ? { metroProjectRoot: options.cwd ?? host.cwd }
+    : {};
 }
 
 /**
