@@ -25,6 +25,7 @@ const APP_ID = 'com.example.app';
 const VIEWPORT = { width: 1920, height: 1080 };
 const FRAME = Buffer.from('png frame');
 
+const SIGN_IN_RECT = { x: 0, y: 0, width: 1920, height: 1080 };
 const CAPTURE: SnapshotCapture = {
   title: 'Example',
   truncated: false,
@@ -40,7 +41,7 @@ const CAPTURE: SnapshotCapture = {
     { index: 5, depth: 2, parentIndex: 3, type: 'p', label: 'New this week' },
   ].map((node) => ({ ...node, rect: { x: 0, y: 0, width: 200, height: 40 } })),
   covers: {
-    4: { type: 'dialog', label: 'Sign in', rect: { x: 0, y: 0, width: 1920, height: 1080 } },
+    4: { type: 'dialog', label: 'Sign in', rect: SIGN_IN_RECT },
   },
 };
 
@@ -940,11 +941,7 @@ test('a control a tap would miss is marked covered by what the page hit, and sta
   const movies = nodes.find((node) => node.label === 'Movies');
   assert.equal(movies?.hittable, false);
   assert.equal(movies?.interactionBlocked, 'covered');
-  assert.deepEqual(movies?.coveredBy, {
-    kind: 'dialog',
-    label: 'Sign in',
-    rect: { x: 0, y: 0, width: 1920, height: 1080 },
-  });
+  assert.deepEqual(movies?.coveredBy, { kind: 'dialog', label: 'Sign in', rect: SIGN_IN_RECT });
   assert.equal(nodes.find((node) => node.label === 'Sound')?.interactionBlocked, undefined);
 });
 
@@ -987,4 +984,16 @@ test('TV hit identity survives scope and interactive reindexing without leaking 
   assert.equal(nodes.length, 1);
   assert.deepEqual(nodes[0]?.coveredBy, { kind: 'input', label: 'Search', rect });
   assert.ok(!('policyCoverIndex' in nodes[0]!));
+});
+
+test('regular TV assembly fills a boolean hit from a sibling dialog and keeps named hits', async () => {
+  const tv = await openedTv();
+  const rect = { x: 0, y: 0, width: 300, height: 100 };
+  const dialog = { index: 6, parentIndex: 1, depth: 2, type: 'dialog', role: 'dialog', rect };
+  const nodesWithDialog = [...CAPTURE.nodes, dialog];
+  tv.page.show({ ...CAPTURE, nodes: nodesWithDialog, covers: { ...CAPTURE.covers, 2: true } });
+  const { nodes } = buildSnapshotState(await captureThroughBinding(tv), undefined);
+  assert.equal(nodes[2]?.interactionBlocked, 'covered');
+  assert.deepEqual(nodes[2]?.coveredBy, { kind: 'dialog', rect });
+  assert.equal(nodes[4]?.coveredBy?.label, 'Sign in');
 });

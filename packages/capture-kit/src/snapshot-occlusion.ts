@@ -134,7 +134,7 @@ export function annotateCoveredSnapshotNodes(
   };
   const coveredPositions: CoveredPosition[] = [];
   for (const [position, node] of nodes.entries()) {
-    if (options.producer === 'cdp-dom' && isSnapshotNodeInteractionBlocked(node)) continue;
+    if (node.coveredBy !== undefined) continue;
     if (!isCandidateTouchNode(node)) continue;
     const coveringNode = findCoveringNode(scan, position, node, options);
     if (!coveringNode) continue;
@@ -443,7 +443,7 @@ function visibleCoverRect(
 // `!targetRect` check (see the note above it) rejects it the same way.
 function isCandidateTouchNode(node: RawSnapshotNode): boolean {
   if (!positiveRect(node.rect)) return false;
-  if (node.hittable === true) return true;
+  if (node.hittable === true || isSnapshotNodeInteractionBlocked(node)) return true;
   if (isSemanticTouchNode(node)) return true;
   return Boolean(node.label?.trim() || node.value?.trim() || node.identifier?.trim());
 }
