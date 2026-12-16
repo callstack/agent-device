@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
-import { SNAPSHOT_COVERING_LABEL_MAX_LENGTH } from '@agent-device/kernel/snapshot';
+import { attachRefs, SNAPSHOT_COVERING_LABEL_MAX_LENGTH } from '@agent-device/kernel/snapshot';
 import {
   annotateCoveredSnapshotNodes,
   annotateSnapshotNodesCoveredByPolicy,
@@ -96,6 +96,32 @@ test('annotateCoveredSnapshotNodes still marks a touch target covered by a later
   const result = annotateCoveredSnapshotNodes([target, overlay]);
   assert.equal(result[0]?.interactionBlocked, 'covered');
   assert.equal(result[0]?.hittable, false);
+});
+
+test('one classified overlay describes every covered target without rereading role evidence', () => {
+  const nodes = attachRefs([
+    { index: 0, type: 'Button', rect: { x: 10, y: 10, width: 100, height: 40 } },
+    { index: 1, type: 'Button', rect: { x: 10, y: 70, width: 100, height: 40 } },
+    {
+      index: 2,
+      type: 'Dialog',
+      roleDescription: 'Alert',
+      rect: { x: 0, y: 0, width: 200, height: 200 },
+    },
+  ]);
+  let reads = 0;
+  Object.defineProperty(nodes[2]!, 'roleDescription', {
+    get() {
+      reads += 1;
+      return 'Alert';
+    },
+  });
+  const result = annotateCoveredSnapshotNodes(nodes);
+  assert.deepEqual(
+    result.map((node) => node.coveredBy?.kind),
+    ['alert', 'alert', undefined],
+  );
+  assert.equal(reads, 0);
 });
 
 test('annotateCoveredSnapshotNodes carries a bounded description of the covering node', () => {
@@ -732,6 +758,10 @@ test.each([
     type: 'com.example.BottomNavigationView',
     cover: { kind: 'tab-bar' },
   },
+  {
+    type: 'org.example.BottomNavigationView',
+    cover: { kind: 'tab-bar' },
+  },
 ])('Android snapshot assembly preserves qualified cover identity for $type', ({ type, cover }) => {
   const rect = { x: 0, y: 0, width: 400, height: 800 };
   const state = buildSnapshotState(
@@ -754,6 +784,7 @@ test.each([
     undefined,
   );
 
+  assert.equal(state.nodes[2]?.kind, 'tab-bar');
   assert.equal(state.nodes[1]?.interactionBlocked, 'covered');
   assert.deepEqual(state.nodes[1]?.coveredBy, { ...cover, label: 'Actions', rect });
 });

@@ -19,6 +19,7 @@ import {
   type IosTargetActivation,
   type PresentedSurface,
   type RawSnapshotNode,
+  type SnapshotNode,
   type SnapshotKeyboardBandFact,
   type SnapshotCaptureScale,
   type SnapshotViewportSize,
@@ -53,8 +54,8 @@ export function snapshotPresentationOptionsFromFlags(
 
 /**
  * The ONE daemon assembly of a captured tree (ADR 0004 / #1797): normalize, group prune,
- * post-wire scope for backends that do not scope in their own projection, occlusion annotation,
- * refs. Every consumer of a captured tree — the
+ * post-wire scope for backends that do not scope in their own projection, refs and kinds,
+ * then occlusion annotation. Every consumer of a captured tree — the
  * snapshot command, selector captures, settle observation, Android blocking-dialog recovery —
  * goes through here, so no two call sites can disagree about what a snapshot contains.
  *
@@ -107,20 +108,19 @@ export function buildSnapshotState(
       : normalizedNodes;
   const annotations = snapshotCaptureAnnotationsFrom(data);
   const presentation = snapshotPresentationOptionsFromFlags(flags);
-  const roleDialect = snapshotRoleDialect(data?.backend);
-  const nodes = attachRefs(
-    snapshotRaw
-      ? scopedNodes
-      : annotateUnmeasuredSnapshotNodes(
-          annotateCoveredSnapshotNodes(scopedNodes, {
-            ...overlayOptionsForBackend(data?.backend),
-            producer: data?.producer,
-            roleDialect,
-          }),
-        ),
+  const classified = attachRefs(
+    scopedNodes,
     snapshotRefMinting(data),
-    roleDialect,
+    snapshotRoleDialect(data?.backend),
   );
+  const nodes = snapshotRaw
+    ? classified
+    : annotateUnmeasuredSnapshotNodes(
+        annotateCoveredSnapshotNodes(classified, {
+          ...overlayOptionsForBackend(data?.backend),
+          producer: data?.producer,
+        }),
+      );
   const textInputGeometry = readSnapshotTextInputGeometry(data.nodes);
   if (textInputGeometry) attachSnapshotTextInputGeometry(nodes, textInputGeometry);
   copySnapshotViewportEvidence(data.nodes, nodes);
@@ -174,7 +174,7 @@ function isUsableUnitScale(value: number | undefined): boolean {
  */
 const UNMEASURED_PRESENTATION_HINT = 'unmeasured';
 
-function annotateUnmeasuredSnapshotNodes(nodes: RawSnapshotNode[]): RawSnapshotNode[] {
+function annotateUnmeasuredSnapshotNodes(nodes: SnapshotNode[]): SnapshotNode[] {
   return nodes.map((node) =>
     node.rect && !isPositiveFiniteRect(node.rect)
       ? {

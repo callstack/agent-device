@@ -2,11 +2,12 @@ import type {
   RawSnapshotNode,
   Rect,
   SnapshotCoveringNode,
-  SnapshotRoleDialect,
+  SnapshotNode,
 } from '@agent-device/kernel/snapshot';
 import {
   centerOfRect,
   resolveSnapshotRole,
+  snapshotNodeKind,
   SNAPSHOT_COVERING_LABEL_MAX_LENGTH,
 } from '@agent-device/kernel/snapshot';
 import { areRectsApproximatelyEqual, normalizeRect } from '@agent-device/kernel/rect-center';
@@ -74,11 +75,11 @@ const SEMANTIC_TOUCH_KIND_FRAGMENTS = [
  * never feed back into decisions.
  */
 type OcclusionScan = {
-  nodes: readonly RawSnapshotNode[];
+  nodes: readonly SnapshotNode[];
   byIndex: Map<number, RawSnapshotNode>;
   neighbourhood: NeighbourhoodIndex;
   overlayPositions: number[];
-  coverCache: Map<number, RawSnapshotNode | null>;
+  coverCache: Map<number, SnapshotNode | null>;
 };
 
 /** One-tree context for classifying a node's neighbours without rescanning the whole snapshot. */
@@ -103,8 +104,6 @@ function collectNeighbourhoodIndex(nodes: readonly RawSnapshotNode[]): Neighbour
 
 export type SnapshotOcclusionOptions = {
   producer?: SnapshotProducerIdentity;
-  /** The role dialect a cover's presented kind resolves in; see `resolveSnapshotRole`. */
-  roleDialect?: SnapshotRoleDialect;
   /** Backend-declared overlay roots that use the shared geometric scan (for example Android IME). */
   isAdditionalOverlayNode?: (node: RawSnapshotNode) => boolean;
 };
@@ -115,9 +114,9 @@ export type SnapshotOcclusionOptions = {
 // 0`) already returns `nodes` unchanged by the same reference. This one is a
 // pure allocation-avoiding fast path, not a distinct behavior.
 export function annotateCoveredSnapshotNodes(
-  nodes: RawSnapshotNode[],
+  nodes: SnapshotNode[],
   options: SnapshotOcclusionOptions = {},
-): RawSnapshotNode[] {
+): SnapshotNode[] {
   if (nodes.length < 2) return nodes;
 
   const neighbourhood = collectNeighbourhoodIndex(nodes);
@@ -142,7 +141,11 @@ export function annotateCoveredSnapshotNodes(
     const coveringNode = findCoveringNode(scan, position, node, options);
     if (!coveringNode) continue;
     const barKind = snapshotBarKind(coveringNode, options.producer);
-    const described = describeCoveringNode(coveringNode, options.roleDialect, barKind);
+    const described = describeCoveringNode(
+      coveringNode,
+      barKind ?? snapshotNodeKind(coveringNode),
+      barKind !== undefined,
+    );
     const coveredBy =
       described && barKind && scrollCanRevealTarget(scan, node, coveringNode)
         ? { ...described, scrollCanReveal: true as const }
@@ -186,19 +189,17 @@ function isViewportChromeBarNode(
  */
 function describeCoveringNode(
   node: CoveringNodeEvidence,
-  roleDialect: SnapshotRoleDialect | undefined,
-  barKind?: ReturnType<typeof snapshotBarKind>,
+  kind: string,
+  persistentBar = false,
 ): SnapshotCoveringNode | null {
   const label = node.label?.trim();
-  const typeKind = resolveSnapshotRole(node, roleDialect);
-  const anonymous = ANONYMOUS_CONTAINER_KINDS.has(typeKind);
-  if (!label && !barKind && anonymous) return null;
+  if (!label && !persistentBar && ANONYMOUS_CONTAINER_KINDS.has(kind)) return null;
   const rect = positiveRect(node.rect);
   return {
-    kind: barKind ?? typeKind,
+    kind,
     ...(label ? { label: label.slice(0, SNAPSHOT_COVERING_LABEL_MAX_LENGTH) } : {}),
     ...(rect ? { rect } : {}),
-    ...(barKind ? { persistentBar: true } : {}),
+    ...(persistentBar ? { persistentBar: true } : {}),
   };
 }
 
@@ -274,7 +275,8 @@ export function annotateSnapshotNodesCoveredByPolicy(
     if (!isCandidateTouchNode(node)) continue;
     const decision = isCovered(node);
     if (!decision) continue;
-    const coveredBy = decision === true ? null : describeCoveringNode(decision, undefined);
+    const coveredBy =
+      decision === true ? null : describeCoveringNode(decision, resolveSnapshotRole(decision));
     coveredPositions.push(coveredBy ? { position, coveredBy } : { position });
   }
   return annotateCoveredPositions(nodes, coveredPositions);
@@ -323,7 +325,7 @@ function findCoveringNode(
   targetPosition: number,
   target: RawSnapshotNode,
   options: SnapshotOcclusionOptions,
-): RawSnapshotNode | null {
+): SnapshotNode | null {
   const cached = scan.coverCache.get(targetPosition);
   if (cached !== undefined) return cached;
   // Reentrancy guard: an additional Android overlay may precede an app target
@@ -369,8 +371,8 @@ function canPositionCoverTarget(
 function finishFindCoveringNode(
   scan: OcclusionScan,
   targetPosition: number,
-  result: RawSnapshotNode | null,
-): RawSnapshotNode | null {
+  result: SnapshotNode | null,
+): SnapshotNode | null {
   scan.coverCache.set(targetPosition, result);
   return result;
 }

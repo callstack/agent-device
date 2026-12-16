@@ -9,6 +9,7 @@ import {
   resolveSnapshotRole,
   type RawSnapshotNode,
   type SnapshotRoleDialect,
+  type SnapshotRoleEvidence,
 } from './snapshot.ts';
 
 type RoleGoldenCase = {
@@ -74,6 +75,26 @@ test.each(golden.cases)('$id leaves the acquired evidence verbatim', (testCase) 
     acquired.map(({ roleContext: _roleContext, ...evidence }) => evidence),
     before.map(({ roleContext: _roleContext, ...evidence }) => evidence),
   );
+});
+
+test('only native and editable roles need the native class', () => {
+  let reads = 0;
+  const resolve = (evidence: SnapshotRoleEvidence) =>
+    resolveSnapshotRole({
+      ...evidence,
+      get type() {
+        reads += 1;
+        return 'SearchField';
+      },
+    });
+  assert.equal(resolve({ heading: true }), 'heading');
+  assert.equal(resolve({ roleDescription: 'Tab' }), 'tab');
+  assert.equal(resolve({ iosValueSemantics: { role: 'switch' } }), 'switch');
+  assert.equal(reads, 0);
+  assert.equal(resolve({}), 'search');
+  assert.equal(reads, 1);
+  assert.equal(resolve({ editable: true }), 'search');
+  assert.equal(reads, 2);
 });
 
 test('a node with no evidence keeps the released element spelling', () => {

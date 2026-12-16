@@ -498,7 +498,7 @@ export function centerOfRect(rect: Rect): Point {
 }
 
 /** Normalized class or role name → canonical kind. Keys are lowercase, prefix-free class leaves. */
-const CANONICAL_ROLES: Readonly<Record<string, string>> = {
+const CANONICAL_ROLES = {
   application: 'application',
   axapplication: 'application',
   window: 'window',
@@ -647,25 +647,20 @@ const CANONICAL_ROLES: Readonly<Record<string, string>> = {
   titlebar: 'title-bar',
   dateeditor: 'date-editor',
   radiogroup: 'radiogroup',
-};
+} as const;
 
-/** Where one producer family spells a class differently from the shared table. */
-const DIALECT_ROLES: Readonly<
-  Partial<Record<SnapshotRoleDialect, Readonly<Record<string, string>>>>
-> = {
-  android: { textview: 'text' },
-};
+type RoleKey = keyof typeof CANONICAL_ROLES;
+type CanonicalRole = (typeof CANONICAL_ROLES)[RoleKey];
+
+function ownRole<T extends string>(roles: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(roles, key) ? roles[key] : undefined;
+}
 
 /** Kinds an explicit `editable=true` keeps; any other class becomes a text field. */
-const TEXT_INPUT_ROLES: ReadonlySet<string> = new Set([
-  'text-field',
-  'text-view',
-  'search',
-  'combobox',
-]);
+const TEXT_INPUT_ROLES = new Set<CanonicalRole>(['text-field', 'text-view', 'search', 'combobox']);
 
 /** The exact, case- and whitespace-normalized English role descriptions read as declared roles. */
-const DESCRIPTION_ROLE_KEYS: Readonly<Record<string, string>> = {
+const DESCRIPTION_ROLE_KEYS: Readonly<Record<string, RoleKey>> = {
   link: 'link',
   alert: 'alert',
   checkbox: 'checkbox',
@@ -710,18 +705,22 @@ export function resolveSnapshotRole(
   node: SnapshotRoleEvidence,
   dialect?: SnapshotRoleDialect,
 ): string {
-  const native = nativeRole(node, dialect);
   if (node.editable === true) {
+    const native = nativeRole(node, dialect);
     return native !== undefined && TEXT_INPUT_ROLES.has(native) ? native : 'text-field';
   }
   if (node.heading === true) return 'heading';
-  return declaredRole(node) ?? native ?? legacySnapshotRoleSpelling(node.type ?? 'Element');
+  return (
+    declaredRole(node) ??
+    nativeRole(node, dialect) ??
+    legacySnapshotRoleSpelling(node.type ?? 'Element')
+  );
 }
 
 function nativeRole(
   node: SnapshotRoleEvidence,
   dialect: SnapshotRoleDialect | undefined,
-): string | undefined {
+): CanonicalRole | undefined {
   const type = node.type ?? 'Element';
   const role = classRole(type, dialect) ?? macosNativeRole(node, dialect);
   if (role !== 'button') return role;
@@ -734,52 +733,42 @@ function nativeRole(
 function macosNativeRole(
   node: SnapshotRoleEvidence,
   dialect: SnapshotRoleDialect | undefined,
-): string | undefined {
+): CanonicalRole | undefined {
   const role = node.role;
   if (!role?.startsWith('AX') || (dialect !== 'macos' && dialect !== undefined)) return undefined;
   return classRole(role, dialect);
 }
 
-function classRole(type: string, dialect: SnapshotRoleDialect | undefined): string | undefined {
-  const key = classKey(type, dialect);
-  const dialectRoles = dialect === undefined ? undefined : DIALECT_ROLES[dialect];
-  if (dialectRoles && Object.hasOwn(dialectRoles, key)) return dialectRoles[key];
-  if (dialect === undefined && key === 'textview') {
-    return isReleasedAndroidClass(type) ? 'text' : 'text-view';
-  }
-  return Object.hasOwn(CANONICAL_ROLES, key) ? CANONICAL_ROLES[key] : undefined;
+function classRole(
+  type: string,
+  dialect: SnapshotRoleDialect | undefined,
+): CanonicalRole | undefined {
+  const key = classKey(type);
+  const android = dialect === 'android' || (dialect === undefined && isReleasedAndroidClass(type));
+  if (!android) return ownRole(CANONICAL_ROLES, key);
+  const leaf = key.slice(key.lastIndexOf('.') + 1);
+  return leaf === 'textview' ? 'text' : ownRole(CANONICAL_ROLES, leaf);
 }
 
-/**
- * Lowercase class name without the XCUI prefix. An Android producer's dotted class resolves by its
- * leaf (`$` nested names stay whole). Without producer context only the released Android package
- * prefixes count, because a dotted name alone is not proof of Android.
- */
-function classKey(type: string, dialect: SnapshotRoleDialect | undefined): string {
-  const key = type
+function classKey(type: string): string {
+  return type
     .trim()
     .replaceAll(/XCUIElementType/gi, '')
     .toLowerCase();
-  const javaClass =
-    dialect === 'android' || (dialect === undefined && isReleasedAndroidClass(type));
-  return javaClass && key.includes('.') ? key.slice(key.lastIndexOf('.') + 1) : key;
 }
 
 /**
  * The role the app declared, when it names one. A declared `group` is dropped: the text presenter
  * hides an unlabeled `group` line, and the class spelling printed that line before #3531.
  */
-function declaredRole(node: SnapshotRoleEvidence): string | undefined {
+function declaredRole(node: SnapshotRoleEvidence): CanonicalRole | undefined {
   const semanticRole = node.iosValueSemantics?.role;
-  if (semanticRole !== undefined && Object.hasOwn(CANONICAL_ROLES, semanticRole)) {
-    const role = CANONICAL_ROLES[semanticRole];
-    if (role !== 'group') return role;
-  }
+  const role = semanticRole === undefined ? undefined : ownRole(CANONICAL_ROLES, semanticRole);
+  if (role !== undefined && role !== 'group') return role;
   const description = node.roleDescription?.trim().replaceAll(/\s+/g, ' ').toLowerCase();
-  if (description === undefined || !Object.hasOwn(DESCRIPTION_ROLE_KEYS, description)) {
-    return undefined;
-  }
-  return CANONICAL_ROLES[DESCRIPTION_ROLE_KEYS[description]!];
+  if (description === undefined) return undefined;
+  const key = ownRole(DESCRIPTION_ROLE_KEYS, description);
+  return key === undefined ? undefined : CANONICAL_ROLES[key];
 }
 
 function isSnapshotTabOwner(value: unknown): value is SnapshotTabOwner {
@@ -807,15 +796,16 @@ function iosTabOwnerOf(
   node: SnapshotRoleTreeNode,
   byIndex: ReadonlyMap<number, SnapshotRoleTreeNode>,
 ): SnapshotTabOwner | undefined {
-  if (classKey(node.type ?? '', 'apple') !== 'button') return undefined;
+  if (classKey(node.type ?? '') !== 'button') return undefined;
   const visited = new Set([node.index]);
   let parentIndex = node.parentIndex;
   while (parentIndex !== undefined && !visited.has(parentIndex)) {
     visited.add(parentIndex);
     const parent = byIndex.get(parentIndex);
     if (parent === undefined) return undefined;
-    const key = classKey(parent.type ?? '', 'apple');
-    if (Object.hasOwn(TAB_OWNERS, key)) return TAB_OWNERS[key];
+    const key = classKey(parent.type ?? '');
+    const owner = ownRole(TAB_OWNERS, key);
+    if (owner !== undefined) return owner;
     if (!IOS_STRUCTURAL_WRAPPERS.has(key)) return undefined;
     parentIndex = parent.parentIndex;
   }
@@ -843,11 +833,7 @@ export function legacySnapshotRoleSpelling(type: string): string {
     }
   }
   if (normalized === 'textview') return isAndroidClass ? 'text' : 'text-view';
-  return (
-    (Object.hasOwn(LEGACY_ROLE_LABELS, normalized) ? LEGACY_ROLE_LABELS[normalized] : undefined) ||
-    normalized ||
-    'element'
-  );
+  return ownRole(LEGACY_ROLE_LABELS, normalized) || normalized || 'element';
 }
 
 function isReleasedAndroidClass(type: string): boolean {
