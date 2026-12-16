@@ -775,7 +775,7 @@ export const SCOPE_ROWS: readonly ScopeRow[] = [
     label: 'Hosted device providers',
     commands: ['connect', 'artifacts'],
     scope:
-      'BrowserStack, AWS Device Farm, TestMu AI, Limrun, and Revyl appear as their own columns above. Provider artifact lookup after `close` works for the three WebDriver providers. The Revyl lookup returns the Revyl session page, live while the session runs and with its recording after `close`. Limrun keeps no artifacts.',
+      'BrowserStack, AWS Device Farm, TestMu AI, Limrun, and Revyl appear as their own columns above. Provider artifact lookup after `close` works for the three WebDriver providers. For a session `connect revyl` rents on the public Revyl backend, the Revyl lookup returns the session page, live while it runs and with its recording after `close`. Limrun keeps no artifacts.',
     link: docs('device-clouds', 'compare-providers'),
   },
   {

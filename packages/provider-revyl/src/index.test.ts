@@ -72,8 +72,8 @@ test('the plugin declares what a Revyl lease is and is not', () => {
     leaseKind: 'direct-device-provider',
     requiresAppAttachment: false,
     requiresRemoteDaemon: false,
-    // Revyl keeps no artifacts after a session ends, and installs the app at start rather than
-    // attaching one to a device that is already up.
+    // Revyl's artifact is the session page, live and after the session ends. Revyl installs the app at
+    // start rather than attaching one to a device that is already up.
     supportsArtifacts: true,
     supportsDeferredAppSelection: false,
     supportsDirectPortReverse: false,

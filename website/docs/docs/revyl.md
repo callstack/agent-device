@@ -88,7 +88,8 @@ disconnecting, Revyl releases the session after five idle minutes.
 
 ## Watch the session
 
-`artifacts` names the session's Revyl page while the session runs and after `close`:
+For a session that `connect revyl` rents, `artifacts` names the session's Revyl page while the
+session runs and after `close`. A session attached through DeviceRouter has no link:
 
 ```bash
 agent-device artifacts --json
@@ -96,8 +97,10 @@ agent-device artifacts --json
 
 The page shows the device live while the session runs, then the session's recording and steps. It
 opens for a signed-in member of the Revyl organization that the API key belongs to. `close` reports
-the same link as `viewerUrl`. Revyl links sessions only on its public backend, so a backend set with
-`REVYL_API_URL` gets no link.
+the same link as `viewerUrl`. Revyl links sessions only on its public backend, so a backend whose
+origin is not `https://backend.revyl.ai` gets no link. After `close`, `artifacts` finds the page only
+while the same daemon runs and the lease is among its last 64; the link never changes, so keep the
+`viewerUrl` that `close` reports.
 
 ## What works on a Revyl session
 

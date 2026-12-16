@@ -385,9 +385,14 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
     }
     const released = await this.leases.release(lease.leaseId);
     if (released === undefined) return undefined;
-    return released.session
-      ? this.allocationResult(released.session)
-      : { revylRunId: released.handle.runId, providerSessionId: released.handle.sessionId };
+    if (released.session) return this.allocationResult(released.session);
+    this.rememberSession(lease.leaseId, released.handle.sessionId);
+    const viewerUrl = this.viewerUrl(released.handle.sessionId);
+    return {
+      revylRunId: released.handle.runId,
+      providerSessionId: released.handle.sessionId,
+      ...(viewerUrl === undefined ? {} : { viewerUrl }),
+    };
   }
 
   private sessionForDevice(device: DeviceInfo): RevylSession | undefined {
@@ -574,7 +579,7 @@ function createAttachedRevylLeaseDriver(
   return { driver, end };
 }
 
-/** How many released leases keep their session id for `artifacts`; older ones fall back to `--provider-session`. */
+/** How many released leases keep their session id for `artifacts`; the `viewerUrl` from `close` outlives them. */
 const REMEMBERED_SESSIONS = 64;
 
 /** One `health` read binds an attached session, so its start needs no rental budget. */

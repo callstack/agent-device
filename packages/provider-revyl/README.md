@@ -18,6 +18,9 @@ agent-device close
 agent-device disconnect
 ```
 
+The Revyl page opens for members of the API key's organization. Sessions on another backend origin
+than `https://backend.revyl.ai`, and sessions attached through DeviceRouter, get no link.
+
 See the [Revyl guide](https://agent-device.dev/docs/revyl) for setup and supported operations.
 To update the plugin, run `agent-device plugins update @agent-device/revyl`.
 
