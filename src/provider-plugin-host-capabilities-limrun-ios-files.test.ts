@@ -17,9 +17,12 @@ test('remote app metadata resolves Expo and deep-link ownership and rejects dupl
     containers: {
       'com.example.app': { app: { 'Info.plist': plist('exp+example') } },
       'com.example.other': { app: { 'Info.plist': plist('exp+example') } },
+      'com.apple.system': { app: { 'Info.plist': plist('exp+example') } },
     },
   });
+  const system = { bundleId: 'com.apple.system', name: 'System', installType: 'System' };
   const listApps = vi.fn(async () => [
+    system,
     { bundleId: 'com.example.app', name: 'Example', installType: 'User' },
   ]);
   f.session.client.listApps = listApps;
@@ -31,6 +34,7 @@ test('remote app metadata resolves Expo and deep-link ownership and rejects dupl
     );
   });
   listApps.mockResolvedValue([
+    system,
     { bundleId: 'com.example.app', name: 'Example', installType: 'User' },
     { bundleId: 'com.example.other', name: 'Other', installType: 'User' },
   ]);
@@ -38,6 +42,13 @@ test('remote app metadata resolves Expo and deep-link ownership and rejects dupl
     expect(
       await resolveIosSimulatorDeepLinkBundleId(f.device, 'exp+example://route'),
     ).toBeUndefined();
+  });
+  expect(f.storage.calls.some((call) => call.bundleId === system.bundleId)).toBe(false);
+  listApps.mockResolvedValue([system]);
+  await withAppleToolProvider(provider(), async () => {
+    expect(await resolveIosSimulatorDeepLinkBundleId(f.device, 'exp+example://route')).toBe(
+      system.bundleId,
+    );
   });
   expect(f.storage.calls.every((call) => call.containerType === 'app')).toBe(true);
 });

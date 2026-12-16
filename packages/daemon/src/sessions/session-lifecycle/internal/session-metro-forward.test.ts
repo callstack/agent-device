@@ -1,35 +1,51 @@
 import { expect, test, vi } from 'vitest';
+import { ANDROID_EMULATOR, IOS_SIMULATOR } from '@agent-device/test-kit';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import { planMetroForward } from './session-metro-forward.ts';
 
-async function setup() {
+const localMetro = (metroPort: number) => ({ metroHost: 'localhost', metroPort });
+const limrunIos: DeviceInfo = {
+  ...IOS_SIMULATOR,
+  platform: 'apple',
+  appleOs: 'ios',
+  id: 'limrun:ios:lease-a',
+};
+
+async function setup(device: DeviceInfo = ANDROID_EMULATOR, provider = false) {
   const close = vi.fn(async () => {});
   const start = vi.fn(async () => close);
-  const params = { deviceId: 'first', port: 8085, start };
+  const params = {
+    device,
+    provider,
+    flags: { metroReverse: true },
+    runtime: localMetro(8085),
+    start,
+  };
   await using first = await planMetroForward(params);
   const previous = await first.finish(true);
   first.commit();
-  return { params: { ...params, previous }, close };
+  return { params: { ...params, session: { metroForward: previous } }, close };
 }
 
 test('reuses one port and rolls back only the failed replacement', async () => {
   const { params, close } = await setup();
   await using repeat = await planMetroForward(params);
-  expect(await repeat.finish(true)).toBe(params.previous);
+  expect(await repeat.finish(true)).toBe(params.session.metroForward);
   repeat.commit();
   expect(params.start).toHaveBeenCalledTimes(1);
   const replacement = vi.fn(async () => {});
   {
     await using change = await planMetroForward({
       ...params,
-      port: 9999,
+      runtime: localMetro(9999),
       start: async () => replacement,
     });
-    expect(change.port).toBe(9999);
+    expect(change.report).toEqual({ metroForwardedPort: 9999 });
   }
   expect(replacement).toHaveBeenCalledTimes(1);
   expect(close).not.toHaveBeenCalled();
-  await params.previous?.close();
-  await params.previous?.close();
+  await params.session.metroForward?.close();
+  await params.session.metroForward?.close();
   expect(close).toHaveBeenCalledTimes(1);
 });
 
@@ -37,7 +53,11 @@ test.each([8085, undefined])(
   'switching devices retires the previous route with port %s',
   async (port) => {
     const { params, close } = await setup();
-    await using change = await planMetroForward({ ...params, deviceId: 'second', port });
+    await using change = await planMetroForward({
+      ...params,
+      device: { ...params.device, id: 'second' },
+      runtime: port ? localMetro(port) : undefined,
+    });
     const next = await change.finish(false);
     change.commit();
     expect(next?.deviceId).toBe(port ? 'second' : undefined);
@@ -47,12 +67,11 @@ test.each([8085, undefined])(
 );
 
 test('switches the single iOS tunnel before binding and releases it on manual routing', async () => {
-  const { params, close } = await setup();
+  const { params, close } = await setup(limrunIos, true);
   const release = vi.fn(async () => {});
   await using change = await planMetroForward({
     ...params,
-    port: 8086,
-    exclusive: true,
+    runtime: localMetro(8086),
     start: async (port) => {
       expect(close).toHaveBeenCalledTimes(1);
       expect(port).toBe(8086);
@@ -61,10 +80,27 @@ test('switches the single iOS tunnel before binding and releases it on manual ro
   });
   const previous = await change.finish(true);
   change.commit();
-  await using manual = await planMetroForward({ previous, deviceId: params.deviceId });
+  await using manual = await planMetroForward({
+    ...params,
+    session: { metroForward: previous },
+    flags: { metroReverse: false },
+  });
   expect(await manual.finish(true)).toBeUndefined();
   manual.commit();
   expect(release).toHaveBeenCalledTimes(1);
+});
+
+test('local Apple simulators reach localhost without a provider tunnel', async () => {
+  const start = vi.fn(async () => async () => {});
+  await using local = await planMetroForward({
+    device: IOS_SIMULATOR,
+    provider: false,
+    flags: { metroReverse: true },
+    runtime: localMetro(8085),
+    start,
+  });
+  expect(local.report).toEqual({});
+  expect(start).not.toHaveBeenCalled();
 });
 
 test('unsupported providers and tunnel failures fail during preparation', async () => {
@@ -75,7 +111,7 @@ test('unsupported providers and tunnel failures fail during preparation', async 
   await expect(
     planMetroForward({
       ...params,
-      port: 9999,
+      runtime: localMetro(9999),
       start: async () => {
         throw new Error('in use');
       },

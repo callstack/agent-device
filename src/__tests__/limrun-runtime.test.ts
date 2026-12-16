@@ -214,7 +214,7 @@ test('Limrun refuses a refused field on a repeat allocation of its live lease', 
   }
 });
 
-test('Limrun iOS uses shared deep-link classification', async () => {
+test('Limrun iOS resolves a user deep link without fetching system plists', async () => {
   const runtime = await createTestRuntime({ apiKey: 'lim_test_key' });
   const metadata = new Map([
     ['com.apple.Preferences', '<plist version="1.0"><dict/></plist>'],
@@ -242,7 +242,6 @@ test('Limrun iOS uses shared deep-link classification', async () => {
     await interactor.open('example://screen');
 
     assert.deepEqual(fetchMetadata.mock.calls.map(([input]) => String(input)).sort(), [
-      'https://ios.example/files?name=Info.plist&bundleId=com.apple.Preferences&containerType=app',
       'https://ios.example/files?name=Info.plist&bundleId=com.example.ios&containerType=app',
     ]);
     assert.deepEqual(limrunMockState.iosLaunchApp.mock.calls, []);

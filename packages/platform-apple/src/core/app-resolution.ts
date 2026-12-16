@@ -241,24 +241,32 @@ export async function resolveIosSimulatorDeepLinkBundleId(
 
   const { remainingLookupBudget } = await import('./simulator-app-budget.ts');
   const remaining = remainingLookupBudget(options);
-  const apps = await listSimulatorAppMetadata(device, remaining());
+  const apps = (await listSimulatorAppMetadata(device, remaining())).filter(
+    (app) => !app.bundleId.startsWith(AGENT_DEVICE_RUNNER_BUNDLE_PREFIX),
+  );
   // User apps take precedence. Avoid downloading every system plist over a remote lease.
   for (const user of [true, false]) {
-    let owner: string | undefined;
-    for (const app of apps) {
-      if (
-        (app.applicationType === 'User') !== user ||
-        app.bundleId.startsWith(AGENT_DEVICE_RUNNER_BUNDLE_PREFIX)
-      )
-        continue;
-      const schemes = await readInstalledAppUrlSchemes(device, app.bundleId, remaining(), app.path);
-      if (!schemes.has(scheme)) continue;
-      if (owner) return undefined;
-      owner = app.bundleId;
-    }
-    if (owner) return owner;
+    const candidates = apps.filter((app) => (app.applicationType === 'User') === user);
+    const matches = await findSchemeOwners(device, candidates, scheme, remaining);
+    if (matches.length) return matches.length === 1 ? matches[0] : undefined;
   }
   return undefined;
+}
+
+async function findSchemeOwners(
+  device: DeviceInfo,
+  candidates: SimulatorAppMetadata[],
+  scheme: string,
+  remaining: () => SimulatorAppListOptions,
+): Promise<string[]> {
+  const matches: string[] = [];
+  for (const app of candidates) {
+    const schemes = await readInstalledAppUrlSchemes(device, app.bundleId, remaining(), app.path);
+    if (!schemes.has(scheme)) continue;
+    matches.push(app.bundleId);
+    if (matches.length === 2) break;
+  }
+  return matches;
 }
 
 const EXPO_DEV_CLIENT_SCHEME_PREFIX = 'exp+';

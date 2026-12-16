@@ -36,6 +36,16 @@ function reopen(existingSession: ReturnType<typeof makeIosSession>) {
   );
 }
 
+test('provisional publication preserves the existing Metro route until the open commits', () => {
+  const metroForward = {
+    deviceId: IOS_SIMULATOR.id,
+    port: 8085,
+    closed: false,
+    close: async () => {},
+  };
+  assert.equal(reopen(makeIosSession('s', { metroForward })).metroForward, metroForward);
+});
+
 test('#1533: a re-open leaves an aborted authoring lifecycle aborted, and not recording', () => {
   const aborted = makeIosSession('s', { scriptPublication: authoringPublication('aborted') });
 

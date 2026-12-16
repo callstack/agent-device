@@ -57,7 +57,8 @@ export function publishOpenSession(params: {
   if (existingRef) {
     store.updateOpenDevice(existingRef, device, bootOwnership, params.androidLaunchIdentity);
     const session = store.update(existingRef, {
-      metroForward: params.metroForward,
+      // Provisional publication leaves the route untouched until launch commits its replacement.
+      ...('metroForward' in params ? { metroForward: params.metroForward } : {}),
       surface,
       appBundleId,
       appName,

@@ -281,16 +281,12 @@ export async function completeOpenCommand(params: {
   });
 
   await using forward = await planMetroForward({
-    previous: existingSession?.metroForward,
-    deviceId: device.id,
-    exclusive: device.platform === 'ios',
+    session: existingSession,
+    device,
+    provider: lifecycle.owner.kind === 'provider-runtime',
+    flags: req.flags,
+    runtime: runtimeHints,
     start: params.startMetroForward,
-    port:
-      req.flags?.metroReverse &&
-      runtimeHints?.metroHost === 'localhost' &&
-      (device.platform === 'android' || lifecycle.owner.kind === 'provider-runtime')
-        ? runtimeHints.metroPort
-        : undefined,
   });
   const provisionalSession = await prepareOpenDispatchSession({
     req,
@@ -443,7 +439,7 @@ export async function completeOpenCommand(params: {
     ref: nextRef,
     response: {
       ok: true,
-      data: forward.port ? { ...openResult, metroForwardedPort: forward.port } : openResult,
+      data: { ...openResult, ...forward.report },
     },
   };
 }
@@ -547,7 +543,6 @@ async function prepareOpenDispatchSession(params: {
     return { type: 'session', ref: existingRef };
   }
   const ref = publishOpenSession({
-    metroForward: existingRef ? sessionStore.requireCurrent(existingRef).metroForward : undefined,
     req,
     sessionName,
     sessionStore,
