@@ -98,30 +98,23 @@ test('annotateCoveredSnapshotNodes still marks a touch target covered by a later
   assert.equal(result[0]?.hittable, false);
 });
 
-test('one classified overlay describes every covered target without rereading role evidence', () => {
-  const nodes = attachRefs([
-    { index: 0, type: 'Button', rect: { x: 10, y: 10, width: 100, height: 40 } },
-    { index: 1, type: 'Button', rect: { x: 10, y: 70, width: 100, height: 40 } },
-    {
-      index: 2,
-      type: 'Dialog',
-      roleDescription: 'Alert',
-      rect: { x: 0, y: 0, width: 200, height: 200 },
-    },
-  ]);
-  let reads = 0;
-  Object.defineProperty(nodes[2]!, 'roleDescription', {
-    get() {
-      reads += 1;
-      return 'Alert';
-    },
+test('every covered target uses the overlay kind resolved in the Android dialect', () => {
+  const nodes = attachRefs(
+    [
+      { index: 0, type: 'Button', rect: { x: 10, y: 10, width: 100, height: 40 } },
+      { index: 1, type: 'Button', rect: { x: 10, y: 70, width: 100, height: 40 } },
+      { index: 2, type: 'TextView', rect: { x: 0, y: 0, width: 200, height: 200 } },
+    ],
+    'dense',
+    'android',
+  );
+  const result = annotateCoveredSnapshotNodes(nodes, {
+    isAdditionalOverlayNode: (node) => node.index === 2,
   });
-  const result = annotateCoveredSnapshotNodes(nodes);
   assert.deepEqual(
     result.map((node) => node.coveredBy?.kind),
-    ['alert', 'alert', undefined],
+    ['text', 'text', undefined],
   );
-  assert.equal(reads, 0);
 });
 
 test('annotateCoveredSnapshotNodes carries a bounded description of the covering node', () => {

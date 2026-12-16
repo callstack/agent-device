@@ -76,7 +76,6 @@ const SEMANTIC_TOUCH_KIND_FRAGMENTS = [
  */
 type OcclusionScan = {
   nodes: readonly SnapshotNode[];
-  byIndex: Map<number, RawSnapshotNode>;
   neighbourhood: NeighbourhoodIndex;
   overlayPositions: number[];
   coverCache: Map<number, SnapshotNode | null>;
@@ -84,14 +83,14 @@ type OcclusionScan = {
 
 /** One-tree context for classifying a node's neighbours without rescanning the whole snapshot. */
 type NeighbourhoodIndex = {
-  byIndex: Map<number, RawSnapshotNode>;
-  childrenByParent: Map<number, RawSnapshotNode[]>;
+  byIndex: Map<number, SnapshotNode>;
+  childrenByParent: Map<number, SnapshotNode[]>;
   toolbarHostReach: Map<number, ToolbarHostReach | null>;
 };
 
-function collectNeighbourhoodIndex(nodes: readonly RawSnapshotNode[]): NeighbourhoodIndex {
-  const byIndex = new Map<number, RawSnapshotNode>();
-  const childrenByParent = new Map<number, RawSnapshotNode[]>();
+function collectNeighbourhoodIndex(nodes: readonly SnapshotNode[]): NeighbourhoodIndex {
+  const byIndex = new Map<number, SnapshotNode>();
+  const childrenByParent = new Map<number, SnapshotNode[]>();
   for (const node of nodes) {
     byIndex.set(node.index, node);
     if (typeof node.parentIndex !== 'number') continue;
@@ -120,10 +119,8 @@ export function annotateCoveredSnapshotNodes(
   if (nodes.length < 2) return nodes;
 
   const neighbourhood = collectNeighbourhoodIndex(nodes);
-  const byIndex = neighbourhood.byIndex;
   const scan: OcclusionScan = {
     nodes,
-    byIndex,
     neighbourhood,
     // Mutation-lane note: replacing the `[]` (non-overlay) branch with a
     // non-empty placeholder would only add extra, non-numeric entries to
@@ -223,7 +220,7 @@ function scrollCanRevealTarget(
   const coverRect = positiveRect(cover.rect);
   const targetRect = positiveRect(target.rect);
   if (!coverRect || !targetRect) return false;
-  for (const scroller of scrollableAncestorsOf(target, scan.byIndex)) {
+  for (const scroller of scrollableAncestorsOf(target, scan.neighbourhood.byIndex)) {
     const scrollerRect = positiveRect(scroller.rect);
     if (!scrollerRect) continue;
     // The clear strip on the side the content scrolls toward must be tall enough to hold the target.
@@ -241,7 +238,7 @@ function scrollCanRevealTarget(
 /** Every scrollable ancestor of the target, nearest first; a scroll in any of them moves the target. */
 function scrollableAncestorsOf(
   target: RawSnapshotNode,
-  byIndex: Map<number, RawSnapshotNode>,
+  byIndex: NeighbourhoodIndex['byIndex'],
 ): RawSnapshotNode[] {
   const scrollers: RawSnapshotNode[] = [];
   let current =
@@ -400,12 +397,12 @@ function visibleCoverRect(
 ): Rect | null {
   const candidate = scan.nodes[candidatePosition];
   if (!candidate || !isOverlayLikeNode(candidate, scan.neighbourhood, options)) return null;
-  if (areRelatedSnapshotNodes(target, candidate, scan.byIndex)) return null;
+  const { byIndex } = scan.neighbourhood;
+  if (areRelatedSnapshotNodes(target, candidate, byIndex)) return null;
   const candidateRect = positiveRect(candidate.rect);
   if (!candidateRect || areRectsApproximatelyEqual(targetRect, candidateRect)) return null;
   if (isInToolbarHostOwnPresentation(candidate, target, scan)) return null;
-  if (isToolbarInsideTargetNavigationBar(candidate, candidateRect, target, scan.byIndex))
-    return null;
+  if (isToolbarInsideTargetNavigationBar(candidate, candidateRect, target, byIndex)) return null;
   if (findCoveringNode(scan, candidatePosition, candidate, options)) return null;
   return candidateRect;
 }
@@ -560,7 +557,7 @@ function isInToolbarHostOwnPresentation(
 ): boolean {
   const reach = toolbarHostReach(host, scan.neighbourhood);
   if (reach?.kind !== 'over-beneath') return false;
-  const branch = branchUnderParent(target, reach.parentIndex, scan.byIndex);
+  const branch = branchUnderParent(target, reach.parentIndex, scan.neighbourhood.byIndex);
   return branch !== undefined && reach.ownBranchIndexes.has(branch.index);
 }
 
@@ -573,7 +570,7 @@ function isToolbarInsideTargetNavigationBar(
   candidate: RawSnapshotNode,
   candidateRect: Rect,
   target: RawSnapshotNode,
-  byIndex: Map<number, RawSnapshotNode>,
+  byIndex: NeighbourhoodIndex['byIndex'],
 ): boolean {
   if (!nodeKindIncludesAny(candidate, TOOLBAR_HOST_KIND_FRAGMENTS)) return false;
   let current: RawSnapshotNode | undefined = target;
@@ -593,7 +590,7 @@ function isToolbarInsideTargetNavigationBar(
 function branchUnderParent(
   node: RawSnapshotNode,
   parentIndex: number,
-  byIndex: Map<number, RawSnapshotNode>,
+  byIndex: NeighbourhoodIndex['byIndex'],
 ): RawSnapshotNode | undefined {
   let current: RawSnapshotNode | undefined = node;
   const visited = new Set<number>();
@@ -711,7 +708,7 @@ function isViewportAboveBottomBar(
 
 function isAdditionalOverlayRootNode(
   node: RawSnapshotNode,
-  byIndex: Map<number, RawSnapshotNode>,
+  byIndex: NeighbourhoodIndex['byIndex'],
   options: SnapshotOcclusionOptions,
 ): boolean {
   if (options.isAdditionalOverlayNode?.(node) !== true) return false;
@@ -726,7 +723,7 @@ function isAdditionalOverlayRootNode(
 // nothing observable.
 function hasRenderableAdditionalOverlayAncestor(
   node: RawSnapshotNode,
-  byIndex: Map<number, RawSnapshotNode>,
+  byIndex: NeighbourhoodIndex['byIndex'],
   options: SnapshotOcclusionOptions,
 ): boolean {
   let current = typeof node.parentIndex === 'number' ? byIndex.get(node.parentIndex) : undefined;
@@ -763,7 +760,7 @@ function isSemanticTouchNode(node: RawSnapshotNode): boolean {
 function areRelatedSnapshotNodes(
   left: RawSnapshotNode,
   right: RawSnapshotNode,
-  byIndex: Map<number, RawSnapshotNode>,
+  byIndex: NeighbourhoodIndex['byIndex'],
 ): boolean {
   return isSnapshotAncestor(left, right, byIndex) || isSnapshotAncestor(right, left, byIndex);
 }
@@ -771,7 +768,7 @@ function areRelatedSnapshotNodes(
 function isSnapshotAncestor(
   ancestor: RawSnapshotNode,
   node: RawSnapshotNode,
-  byIndex: Map<number, RawSnapshotNode>,
+  byIndex: NeighbourhoodIndex['byIndex'],
 ): boolean {
   let current = typeof node.parentIndex === 'number' ? byIndex.get(node.parentIndex) : undefined;
   const visited = new Set<number>();
