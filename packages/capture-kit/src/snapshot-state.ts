@@ -93,7 +93,8 @@ export function buildSnapshotState(
         Partial<Pick<CommandFlags, 'snapshotScope'>>)
     | undefined,
 ): SnapshotState {
-  const rawNodes = data?.nodes ?? [];
+  const { backend, producer } = data;
+  const rawNodes = data.nodes ?? [];
   const snapshotRaw = flags?.snapshotRaw;
   const backendAnnotatedNodes = annotateBackendReplacementSurfaces(
     data,
@@ -104,7 +105,7 @@ export function buildSnapshotState(
     snapshotRaw ? backendAnnotatedNodes : pruneGroupNodes(backendAnnotatedNodes),
   );
   const scopedNodes =
-    flags?.snapshotScope && backendScopesAfterWire(data?.backend)
+    flags?.snapshotScope && backendScopesAfterWire(backend)
       ? scopeSnapshotNodes(normalizedNodes, flags.snapshotScope)
       : normalizedNodes;
   const annotations = snapshotCaptureAnnotationsFrom(data);
@@ -112,15 +113,15 @@ export function buildSnapshotState(
   const classified = attachRefs(
     scopedNodes,
     snapshotRefMinting(data),
-    snapshotRoleDialect(data?.backend),
+    snapshotRoleDialect(backend),
   );
-  if (data?.producer === 'cdp-dom') resolvePolicyCovers(scopedNodes, classified);
+  if (producer === 'cdp-dom') resolvePolicyCovers(scopedNodes, classified);
   const nodes = snapshotRaw
     ? classified
     : annotateUnmeasuredSnapshotNodes(
         annotateCoveredSnapshotNodes(classified, {
-          ...overlayOptionsForBackend(data?.backend),
-          producer: data?.producer,
+          ...overlayOptionsForBackend(backend),
+          producer,
         }),
       );
   const textInputGeometry = readSnapshotTextInputGeometry(data.nodes);
@@ -128,7 +129,7 @@ export function buildSnapshotState(
   copySnapshotViewportEvidence(data.nodes, nodes);
   return {
     nodes,
-    truncated: data?.truncated,
+    truncated: data.truncated,
     createdAt: Date.now(),
     ...snapshotStateProvenance(data),
     ...publicSnapshotCaptureAnnotations({
@@ -146,7 +147,7 @@ export function buildSnapshotState(
     // Only broad Android snapshots become freshness baselines. If the user asked for a scoped
     // or filtered view, preserve that output contract but avoid pretending it is safe for
     // route-level comparisons on the next capture.
-    comparisonSafe: isAndroidComparisonSafeSnapshot(data?.backend, flags),
+    comparisonSafe: isAndroidComparisonSafeSnapshot(backend, flags),
   };
 }
 
