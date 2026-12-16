@@ -7,14 +7,14 @@ import {
 } from '@agent-device/capture-kit';
 import { isApksimSerial } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
-import { apksimAppLogPlan, doctorApksimAppLogs } from '../apksim/logs.ts';
+import { apksimAppLogPlan, doctorApksimAppLogs, type ApksimLogProcesses } from '../apksim/logs.ts';
 import { assertAndroidLogPackageSafe } from './package-name.ts';
 import { androidAppLogDescriptorCodec, createAndroidAppLogEnvelope } from './descriptor.ts';
 
 const START_UNAVAILABLE_HINT =
   'The selected Android transport cannot start a background adb logcat stream.';
 
-export function createAndroidAppLogRuntime(host: AppLogRuntimeHost) {
+export function createAndroidAppLogRuntime(host: AppLogRuntimeHost, apksim: ApksimLogProcesses) {
   return createPidScopedAppLogRuntimeOwner(host, {
     family: 'android',
     backend: 'android',
@@ -24,12 +24,12 @@ export function createAndroidAppLogRuntime(host: AppLogRuntimeHost) {
     cleanupFailureMessage: 'Android app-log cleanup did not settle every owned resource',
     doctor: async ({ host: runtimeHost, device, signal }, appBundleId) =>
       isApksimSerial(device.id)
-        ? await doctorApksimAppLogs(device, signal)
+        ? await doctorApksimAppLogs(device, appBundleId, signal, apksim)
         : await doctorAndroidAppLogs(runtimeHost, device.id, appBundleId, signal),
     validateStart: ({ input }) => assertAndroidLogPackageSafe(input.appBundleId),
     process: async ({ host: runtimeHost, device, input }) =>
       isApksimSerial(device.id)
-        ? apksimAppLogPlan(device)
+        ? apksimAppLogPlan(device, input.appBundleId, apksim)
         : {
             resolvePid: async (signal) =>
               await resolveFirstNumericAppLogPid(

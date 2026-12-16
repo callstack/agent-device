@@ -86,3 +86,23 @@ test('a probe that gets no answer ends with the redraw budget', async () => {
     message: 'Updated setting: appearance. The app has not finished redrawing.',
   });
 });
+
+test('a slow redraw is reported only for an app that still answers', async () => {
+  const crashed = new Error('The app crashed on apksim.');
+  const control = async (line: string, signal?: AbortSignal) => {
+    if (line === 'ping') throw crashed;
+    if (line !== 'dumpsys activity activities') return Buffer.alloc(0);
+    return await new Promise<Buffer>((_resolve, reject) =>
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true }),
+    );
+  };
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const result = setApksimAppearance(control, new AbortController().signal, 'dark').catch(
+    (error: unknown) => error,
+  );
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(await result).toBe(crashed);
+});

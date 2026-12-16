@@ -8,6 +8,8 @@ import { bestEffortAppLogCheck } from '@agent-device/capture-kit';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { apksimInstance, controlUnavailable, instanceRoot, type ControlStream } from './control.ts';
+import { crashNotice } from './crash.ts';
+import type { ApksimProcesses } from './lifecycle.ts';
 import { openOwnedApksimStream, ownedApksimControl, ownedApksimSocketId } from './owner.ts';
 
 // Both tags repeat typed text: `droidsim-ctl` logs each control line, `droidsim-ime` each commit.
@@ -15,33 +17,54 @@ const FOLLOW_ARGS = ['logcat', '-f', 'droidsim-ctl:S', 'droidsim-ime:S'];
 const MAX_PENDING_BYTES = 16 * 1024 * 1024;
 const ENDED: HostCommandResult = { stdout: '', stderr: '', exitCode: 0 };
 
+export type ApksimLogProcesses = Pick<ApksimProcesses, 'crashReport' | 'owns'>;
+
 /** Streams through a control socket the daemon holds, so a stopped daemon leaves no process. */
-export function apksimAppLogPlan(device: DeviceInfo) {
+export function apksimAppLogPlan(
+  device: DeviceInfo,
+  appBundleId: string,
+  processes: ApksimLogProcesses,
+) {
   return {
-    resolvePid: async () => await runningApp(device),
+    resolvePid: async () => {
+      const socket = await runningApp(device);
+      // Another package can take the instance while the session keeps this log.
+      return socket && processes.owns(instanceOf(device), appBundleId) ? socket : '';
+    },
     command: () => ({ kind: 'android-adb', serial: device.id, args: FOLLOW_ARGS }) as const,
     start: followControlSocket(device),
   };
 }
 
-export async function doctorApksimAppLogs(device: DeviceInfo, signal: AbortSignal) {
+export async function doctorApksimAppLogs(
+  device: DeviceInfo,
+  appBundleId: string | undefined,
+  signal: AbortSignal,
+  processes: ApksimLogProcesses,
+) {
+  const apksimControlAvailable = await bestEffortAppLogCheck(
+    async () =>
+      (await ownedApksimControl(root(device))('ping', signal)).toString().trim() === 'pong',
+    signal,
+  );
+  const crash = apksimControlAvailable
+    ? undefined
+    : await processes.crashReport(instanceOf(device), appBundleId, signal);
   return {
     backend: 'android',
-    checks: {
-      apksimControlAvailable: await bestEffortAppLogCheck(
-        async () =>
-          (await ownedApksimControl(root(device))('ping', signal)).toString().trim() === 'pong',
-        signal,
-      ),
-    },
-    notes: [],
+    checks: { apksimControlAvailable },
+    notes: crash === undefined ? [] : Object.values(crashNotice(crash.path, crash.packageName)),
   } as const;
 }
 
-function root(device: DeviceInfo): string {
+function instanceOf(device: DeviceInfo): string {
   const instance = apksimInstance(device.id);
   if (!instance) throw new AppError('INVALID_ARGS', 'App logs require an APKSim instance.');
-  return instanceRoot(instance);
+  return instance;
+}
+
+function root(device: DeviceInfo): string {
+  return instanceRoot(instanceOf(device));
 }
 
 async function runningApp(device: DeviceInfo): Promise<string> {

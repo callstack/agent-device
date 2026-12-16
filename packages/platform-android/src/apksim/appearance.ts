@@ -35,6 +35,11 @@ export async function setApksimAppearance(
   } finally {
     clearTimeout(timer);
   }
+  // A crash report can take longer than the redraw budget, so a slow redraw is reported only for
+  // an app that still answers.
+  await control('ping', signal).catch((error: unknown) => {
+    throw discloseDispatchAfterSteps(error, 1);
+  });
   return { message: 'Updated setting: appearance. The app has not finished redrawing.' };
 }
 

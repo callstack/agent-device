@@ -411,3 +411,35 @@ test('a link reaches the running app, and a restart or a stopped app takes it as
     await runtime.shutdown();
   }
 });
+
+test('commands and logs doctor name the crash that ended the app', async () => {
+  const { ApksimProcesses } = await import('./lifecycle.ts');
+  const report = '/test/apksim/lab/last_crash.txt';
+  const crash = vi
+    .spyOn(ApksimProcesses.prototype, 'crashReport')
+    .mockResolvedValue({ path: report, packageName: 'dev.example' });
+  const runtime = createAndroidPlatformRuntime(androidRuntimeHost());
+  try {
+    const { operations } = await bindOrdinary(runtime, {
+      platform: 'android',
+      kind: 'simulator',
+      id: 'apksim:lab',
+      name: 'lab',
+    });
+    const crashed = { reason: 'android_apksim_app_crashed', crashReportPath: report };
+    await expect(operations.appState?.({ appBundleId: 'dev.example' })).rejects.toMatchObject({
+      details: crashed,
+    });
+    await expect(operations.longPressPoint?.({ point: { x: 1, y: 1 } })).rejects.toMatchObject({
+      details: crashed,
+    });
+    expect(
+      (await operations.appLogDoctor?.({ appBundleId: 'dev.example' }))?.notes.join(' '),
+    ).toContain(`${report}. Then run open dev.example`);
+    expect(crash).toHaveBeenCalledWith('lab', undefined, expect.any(AbortSignal));
+    expect(crash).toHaveBeenCalledWith('lab', 'dev.example', expect.any(AbortSignal));
+  } finally {
+    vi.restoreAllMocks();
+    await runtime.shutdown();
+  }
+});

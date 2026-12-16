@@ -1,13 +1,20 @@
+import { once } from 'node:events';
+import { promises as fs } from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { runCmdBackground, type ExecBackgroundResult } from '@agent-device/host-kit/command';
 import type { OpenApplicationInput } from '@agent-device/contracts/application-lifecycle-runtime';
 import { ApksimProcesses, launchOptions } from './lifecycle.ts';
+import { mkdtempForTest } from '../__tests__/test-utils/tmp-dir.ts';
 import { unavailableControl } from './control.ts';
+import { controlFailure } from './control.fixtures.ts';
 
+const state = vi.hoisted(() => ({ base: '/test/apksim' }));
 vi.mock(import('./control.ts'), async (original) => ({
   ...(await original()),
-  instanceRoot: (name: string) => '/test/apksim/' + name,
+  instanceRoot: (name: string) => state.base + '/' + name,
 }));
 
 vi.mock('@agent-device/host-kit/command', async (importOriginal) => ({
@@ -31,6 +38,7 @@ function launch(
   processes = new ApksimProcesses(),
   instance = 'demo',
   link?: string,
+  packageName = 'dev.example',
 ) {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
@@ -49,7 +57,7 @@ function launch(
   const started = processes.launch(
     '/cli/android',
     instance,
-    'dev.example',
+    packageName,
     ['--headless'],
     control,
     controller.signal,
@@ -131,8 +139,10 @@ test.each([
   const run = launch('pong', undefined, 'demo', link);
   run.control.mockImplementation(async (line: string) => {
     if (line === 'quit') run.end(0);
-    if (line.startsWith(refused)) throw unavailableControl();
-    return Buffer.from('pong');
+    if (!line.startsWith(refused)) return Buffer.from('pong');
+    // The socket is gone because the app exited, without a crash report.
+    run.end(1);
+    throw unavailableControl();
   });
   run.stdout.write(marker);
   await expect(run.started).rejects.toMatchObject({
@@ -292,5 +302,245 @@ test('intent extras with a link are refused before launch', () => {
 test('extra types the simulator does not read stay unsupported', () => {
   expect(() => launchOptions(openInput(['--el', 'count', '5']))).toThrow(
     expect.objectContaining({ code: 'UNSUPPORTED_OPERATION' }),
+  );
+});
+
+describe('an app that crashes', () => {
+  let report: string;
+  const noAnswer = async () => await Promise.reject(unavailableControl());
+  const signal = new AbortController().signal;
+
+  beforeEach(async () => {
+    // A wait for the next launch must not see the calls of earlier tests.
+    vi.mocked(runCmdBackground).mockClear();
+    const base = await fs.realpath(await mkdtempForTest('ad-crash-'));
+    const previous = state.base;
+    state.base = base;
+    onTestFinished(async () => {
+      state.base = previous;
+      await fs.rm(base, { recursive: true, force: true });
+    });
+    await fs.mkdir(path.join(base, 'demo'));
+    report = path.join(base, 'demo', 'last_crash.txt');
+  });
+
+  const writeReport = async () => await fs.writeFile(report, 'reason: private text');
+
+  async function running() {
+    const run = launch();
+    run.stdout.write('DROIDSIM-RUN idle');
+    await run.started;
+    return { ...run, command: run.processes.reportCrashes('demo', noAnswer) };
+  }
+
+  test('the next command names its report until the app opens again', async () => {
+    const run = await running();
+    // The socket goes first, and the process exits after it wrote the report.
+    const failing = run.command('dump-views', signal);
+    await writeReport();
+    run.end(1);
+    const failure = await failing.catch((error: unknown) => error);
+    expect(failure).toMatchObject({
+      code: 'COMMAND_FAILED',
+      message: 'The app crashed on apksim.',
+      details: {
+        reason: 'android_apksim_app_crashed',
+        crashReportPath: report,
+        dispatched: 'no',
+        hint: `Read the crash report at ${report}. Then run open dev.example to start the app again.`,
+      },
+    });
+    expect(JSON.stringify(failure)).not.toContain('private text');
+    const crash = { path: report, packageName: 'dev.example' };
+    expect(await run.processes.crashReport('demo', undefined)).toEqual(crash);
+    expect(await run.processes.crashReport('demo', 'dev.example')).toEqual(crash);
+    expect(await run.processes.crashReport('demo', 'dev.other')).toBeUndefined();
+    expect(await run.processes.crashReport('other', undefined)).toBeUndefined();
+    await fs.rm(report);
+    await writeReport();
+    expect(await run.processes.crashReport('demo', undefined)).toBeUndefined();
+
+    const again = launch('pong', run.processes);
+    again.stdout.write('DROIDSIM-RUN idle');
+    await again.started;
+    again.end(0);
+    expect(await run.processes.crashReport('demo', undefined)).toBeUndefined();
+  });
+
+  test('a failed launch of another app keeps its report to that launch', async () => {
+    const first = await running();
+    // An open of another package stops the running app first.
+    await first.processes.stop('demo');
+    const other = launch('pong', first.processes, 'demo', undefined, 'dev.other');
+    await writeReport();
+    other.end(1);
+    await expect(other.started).rejects.toMatchObject({
+      details: {
+        reason: 'android_apksim_app_crashed',
+        crashReportPath: report,
+        hint: `Read the crash report at ${report}. Then run open dev.other to start the app again.`,
+      },
+    });
+    await expect(first.command('press', signal)).rejects.toMatchObject({
+      details: { reason: 'android_apksim_control_unavailable' },
+    });
+    expect(await first.processes.crashReport('demo', 'dev.example')).toBeUndefined();
+    expect(await first.processes.crashReport('demo', undefined)).toBeUndefined();
+  });
+
+  test('a failed launch of another app ends the earlier crash of the open app', async () => {
+    const first = await running();
+    await writeReport();
+    first.end(1);
+    expect(await first.processes.crashReport('demo', 'dev.example')).toMatchObject({
+      path: report,
+    });
+    // The other app exits during its launch without a report of its own.
+    const other = launch('pong', first.processes, 'demo', undefined, 'dev.other');
+    other.end(1);
+    await expect(other.started).rejects.toMatchObject({
+      message: 'apksim exited during launch.',
+    });
+    await expect(first.command('press', signal)).rejects.toMatchObject({
+      details: { reason: 'android_apksim_control_unavailable' },
+    });
+    expect(await first.processes.crashReport('demo', undefined)).toBeUndefined();
+  });
+
+  test('a close ends the crash of an app that has already exited', async () => {
+    const run = await running();
+    await writeReport();
+    run.end(1);
+    expect(await run.processes.crashReport('demo', undefined)).toMatchObject({ path: report });
+    await run.processes.stop('demo', 'dev.example');
+    expect(await run.processes.crashReport('demo', undefined)).toBeUndefined();
+    await expect(run.command('press', signal)).rejects.toMatchObject({
+      details: { reason: 'android_apksim_control_unavailable' },
+    });
+  });
+
+  test.skipIf(process.platform === 'win32')(
+    'a command that fails while the socket listens does not wait for an exit',
+    async () => {
+      const run = await running();
+      const server = net.createServer((socket) => socket.destroy());
+      server.listen(path.join(path.dirname(report), 'control.sock'));
+      await once(server, 'listening');
+      onTestFinished(() => void server.close());
+      // A timeout or a garbled reply: the app may still be alive, so nothing waits for an exit.
+      const failed = await controlFailure('garbled\n');
+      const command = run.processes.reportCrashes('demo', async () => await Promise.reject(failed));
+      const started = Date.now();
+      await expect(command('dump-views', signal)).rejects.toBe(failed);
+      expect(Date.now() - started).toBeLessThan(1000);
+      run.end(0);
+    },
+  );
+
+  test.skipIf(process.platform === 'win32')(
+    'a report that cannot be read safely fails the launch at once',
+    async () => {
+      const run = launch();
+      await vi.waitFor(() => expect(runCmdBackground).toHaveBeenCalled());
+      await writeReport();
+      await fs.chmod(path.dirname(report), 0o777);
+      run.end(1);
+      await expect(run.started).rejects.toMatchObject({
+        code: 'COMMAND_FAILED',
+        message: 'Untrusted APKSim directory.',
+      });
+      await fs.chmod(path.dirname(report), 0o700);
+    },
+  );
+
+  test.skipIf(process.platform === 'win32')(
+    'a lost reply may have reached the app, and an answered command is not a crash',
+    async () => {
+      const run = await running();
+      await writeReport();
+      run.end(1);
+      const garbled = await controlFailure('garbled\n');
+      const lost = run.processes.reportCrashes('demo', async () => {
+        throw garbled;
+      });
+      await expect(lost('input tap 1 1', signal)).rejects.toMatchObject({
+        details: { reason: 'android_apksim_app_crashed', dispatched: 'unknown' },
+      });
+      const foreign = new Error('Another process owns this APKSim instance.');
+      const inUse = run.processes.reportCrashes('demo', async () => {
+        throw foreign;
+      });
+      await expect(inUse('ping', signal)).rejects.toBe(foreign);
+    },
+  );
+
+  test.skipIf(process.platform === 'win32')(
+    'a rejected command does not wait for an exit',
+    async () => {
+      const run = await running();
+      const rejected = await controlFailure('ERR busy\n');
+      const command = run.processes.reportCrashes(
+        'demo',
+        async () => await Promise.reject(rejected),
+      );
+      await expect(command('input tap 1 1', signal)).rejects.toBe(rejected);
+      run.end(0);
+    },
+  );
+
+  test.each([
+    { when: 'a stop', whileRunning: writeReport, end: 'stop' },
+    { when: 'a kill that leaves an old report', beforeLaunch: writeReport, end: 137 },
+    { when: 'an exit without a report', end: 1 },
+    { when: 'a link in place of the report', whileRunning: linkReport, end: 1 },
+  ])('$when is not a crash', async ({ beforeLaunch, whileRunning, end }) => {
+    await beforeLaunch?.();
+    const run = await running();
+    await whileRunning?.();
+    if (typeof end === 'number') run.end(end);
+    else await run.processes.stop('demo');
+    await expect(run.command('dump-views', signal)).rejects.toMatchObject({
+      details: { reason: 'android_apksim_control_unavailable' },
+    });
+  });
+
+  async function linkReport() {
+    await fs.writeFile(report + '.target', '');
+    await fs.symlink(report + '.target', report);
+  }
+
+  test.each([{ link: undefined }, { link: 'teta://item' }])(
+    'a launch that crashes names its report, link $link',
+    async ({ link }) => {
+      const run = launch('pong', undefined, 'demo', link);
+      await vi.waitFor(() => expect(runCmdBackground).toHaveBeenCalled());
+      await writeReport();
+      run.end(1);
+      await expect(run.started).rejects.toMatchObject({
+        details: {
+          reason: 'android_apksim_app_crashed',
+          crashReportPath: report,
+          dispatched: 'unknown',
+        },
+      });
+    },
+  );
+
+  test.skipIf(process.platform === 'win32')(
+    'a crash while the link opens names its report',
+    async () => {
+      const garbled = await controlFailure('garbled\n');
+      const run = launch('pong', undefined, 'demo', 'teta://item');
+      run.control.mockImplementation(async (line) => {
+        if (line === 'ping') return Buffer.from('pong');
+        await writeReport();
+        run.end(1);
+        throw garbled;
+      });
+      run.stdout.write('DROIDSIM-RUN bound pkg=dev.example');
+      await expect(run.started).rejects.toMatchObject({
+        details: { reason: 'android_apksim_app_crashed', crashReportPath: report },
+      });
+    },
   );
 });

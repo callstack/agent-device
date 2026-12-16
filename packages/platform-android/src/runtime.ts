@@ -291,7 +291,7 @@ function androidTvRemoteFact(device: DeviceInfo): RuntimeOperationFact {
 
 export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): PlatformRuntimeOwner {
   const processes = new ApksimProcesses();
-  const appLogs = createAndroidAppLogRuntime(host);
+  const appLogs = createAndroidAppLogRuntime(host, processes);
   /**
    * `cmd clipboard` is not implemented on every Android build, and the write leg rides it. The
    * retired capability bucket admitted the clipboard on every real Android kind and the leaf

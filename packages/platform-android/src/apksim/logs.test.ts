@@ -7,6 +7,7 @@ import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { mkdtempForTest } from '../__tests__/test-utils/tmp-dir.ts';
 import { createAndroidAppLogRuntime } from '../logs/runtime.ts';
+import type { AppCrash } from './lifecycle.ts';
 import { registerApksimOwner } from './owner.ts';
 
 const state = vi.hoisted(() => ({ root: '' }));
@@ -27,10 +28,14 @@ const input = {
 const line = (tag: string, text: string) => `12-16 10:45:27.459  6694 10730750 I ${tag}: ${text}\n`;
 
 let base: string;
+let crash: AppCrash | undefined;
+let runningPackage = input.appBundleId;
 const apps: Array<{ quit(): Promise<void> }> = [];
 const handles: AppLogLiveHandle[] = [];
 
 beforeEach(async () => {
+  crash = undefined;
+  runningPackage = input.appBundleId;
   base = await fs.realpath(await mkdtempForTest('a'));
   state.root = path.join(base, 'run', 'd');
   await fs.mkdir(state.root, { recursive: true });
@@ -96,6 +101,16 @@ describe.skipIf(process.platform === 'win32')('apksim app logs', () => {
     expect(handle.inspect().state).toBe('recovering');
     await runApp({ buffer: [line('App', 'late')] });
     await vi.waitFor(() => expect(host.text()).toBe(line('App', 'late')));
+    await handle.finish();
+  });
+
+  test('ignores another package that runs on the instance', async () => {
+    runningPackage = 'dev.other';
+    const app = await runApp({ buffer: [line('App', 'other')] });
+    const host = hostFixture();
+    const { handle } = await start(host);
+    expect(handle.inspect().state).toBe('recovering');
+    expect(app.streams()).toBe(0);
     await handle.finish();
   });
 
@@ -172,20 +187,34 @@ describe.skipIf(process.platform === 'win32')('apksim app logs', () => {
     expect(await operations.appLogCleanup?.({ envelope })).toEqual({ status: 'already-missing' });
   });
 
-  test('doctor reports whether this daemon controls a running app', async () => {
+  test('doctor reports whether the app runs, and the crash that ended it', async () => {
     const { operations } = await bind(hostFixture());
     expect(await operations.appLogDoctor?.({})).toMatchObject({
       checks: { apksimControlAvailable: false },
+      notes: [],
+    });
+    crash = { path: '/run/d/last_crash.txt', packageName: 'dev.example' };
+    expect((await operations.appLogDoctor?.({ appBundleId: 'dev.example' }))?.notes).toEqual([
+      'The app crashed on apksim.',
+      'Read the crash report at /run/d/last_crash.txt. Then run open dev.example to start the app again.',
+    ]);
+    expect(await operations.appLogDoctor?.({ appBundleId: 'dev.other' })).toMatchObject({
+      notes: [],
     });
     await runApp();
     expect(await operations.appLogDoctor?.({})).toMatchObject({
       checks: { apksimControlAvailable: true },
+      notes: [],
     });
   });
 });
 
 async function bind(host: ReturnType<typeof hostFixture>, signal = new AbortController().signal) {
-  return await createAndroidAppLogRuntime(host.host).bind({
+  return await createAndroidAppLogRuntime(host.host, {
+    crashReport: async (_instance, name) =>
+      name === undefined || name === crash?.packageName ? crash : undefined,
+    owns: (_instance, name) => name === runningPackage,
+  }).bind({
     device,
     intent: { kind: 'ordinary' },
     scope: { signal, diagnostics: { emit: () => {} }, progress: { report: () => {} } },

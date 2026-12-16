@@ -184,6 +184,14 @@ Agent Device leaves out the two simulator log tags, `droidsim-ctl` and `droidsim
 The app can still log that text itself.
 `network dump` is not available on apksim.
 
+After the app crashes, commands fail with reason `android_apksim_app_crashed`.
+The hint and `details.crashReportPath` name the crash report, and `logs doctor` shows the same path.
+Later commands name only the crash of the app that the last successful `open` started.
+If an `open` fails because the app crashed, only that `open` names the report.
+The report holds stack traces and the last log lines, which can include text you typed.
+If `logs start` ran before the crash, `logs read` also shows the stack trace of a Java crash.
+Run `open <package>` to start the app again.
+
 Device claims and the daemon:
 
 <!-- generated:command device -->

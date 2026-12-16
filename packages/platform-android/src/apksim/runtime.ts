@@ -158,7 +158,7 @@ export function bindApksim(
     scope: { signal },
   } = request;
   const root = instanceRoot(instance);
-  const control = ownedApksimControl(root);
+  const control = processes.reportCrashes(instance, ownedApksimControl(root));
   const startup = apksimControl(root);
   const facts = apksimFacts(device);
   const resolver = {
