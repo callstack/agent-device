@@ -401,3 +401,26 @@ test('both fixed nightly source branches receive push CI', () => {
   const ci = parse(fs.readFileSync(path.join(repoRoot, '.github/workflows/ci.yml'), 'utf8'));
   expect(ci.on.push.branches).toEqual(['main', '0.22']);
 });
+
+test('only an isolated main push builds reusable companion packages', () => {
+  const producer = parse(
+    fs.readFileSync(path.join(repoRoot, '.github/workflows/release-companions.yml'), 'utf8'),
+  );
+  expect(producer.on).toEqual({ push: { branches: ['main'] } });
+  expect(producer.permissions).toEqual({ contents: 'read' });
+  expect(Object.keys(producer.jobs)).toEqual(['pack']);
+  const pack: Job = producer.jobs.pack;
+  expect(pack.permissions).toBeUndefined();
+  expect(pack['runs-on']).toBe('ubuntu-latest');
+  expect(pack['cache-mode']).toBe('none');
+  expect(
+    pack.steps?.find((step) => step.uses === './.github/actions/setup-node-pnpm')?.with?.[
+      'cache-store'
+    ],
+  ).toBe('false');
+  expect(secretsOf(pack)).toEqual([]);
+  const commands = workflow.jobs.build!.steps!.map((step) => step.run).join('\n');
+  expect(commands).toMatch(
+    /shasum -a 256 -c -[\s\S]+RELEASE_COMPANIONS_ZIP=[\s\S]+pnpm release:prepare/,
+  );
+});

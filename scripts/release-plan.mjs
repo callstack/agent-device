@@ -343,7 +343,50 @@ async function readRun(env) {
   };
 }
 
+async function mainPackages(env, commit, version) {
+  const {
+    workflow_runs: [run],
+  } = await github(
+    env,
+    `actions/workflows/release-companions.yml/runs?head_sha=${commit}&event=push&branch=main&per_page=1`,
+  );
+  if (!run || run.status !== 'completed' || run.conclusion !== 'success') return;
+  const repository = Number(env.GITHUB_REPOSITORY_ID);
+  if (
+    run.path !== '.github/workflows/release-companions.yml' ||
+    run.event !== 'push' ||
+    run.head_sha !== commit ||
+    run.head_branch !== 'main' ||
+    run.head_repository?.id !== repository ||
+    run.repository?.id !== repository
+  ) {
+    throw new Error('Unexpected main package workflow run.');
+  }
+  const name = `companions-${version}-${run.run_attempt}`;
+  const { artifacts, total_count } = await github(
+    env,
+    `actions/runs/${run.id}/artifacts?name=${name}`,
+  );
+  if (total_count === 0) return;
+  const [artifact] = artifacts;
+  if (
+    total_count !== 1 ||
+    artifact.name !== name ||
+    artifact.workflow_run?.id !== run.id ||
+    artifact.workflow_run.head_sha !== commit ||
+    !Number.isSafeInteger(artifact.id)
+  ) {
+    throw new Error('Unexpected main package artifact.');
+  }
+  if (artifact.expired) return;
+  if (!/^sha256:[a-f0-9]{64}$/.test(artifact.digest))
+    throw new Error('Missing main package digest.');
+  return { companionId: artifact.id, companionDigest: artifact.digest };
+}
+
 const OUTPUTS = {
+  companion_id: 'companionId',
+  companion_digest: 'companionDigest',
   mode: 'mode',
   version: 'version',
   dist_tag: 'distTag',
@@ -353,7 +396,8 @@ const OUTPUTS = {
 };
 
 async function main(env) {
-  const result = planRelease(await readRun(env));
+  const source = await readRun(env);
+  const result = planRelease(source);
   if (result.mode === 'nightly' || result.mode === 'stable') {
     const gaps = repositorySetupGaps(await readRepositorySetup(env));
     if (gaps.length > 0) {
@@ -364,6 +408,9 @@ async function main(env) {
   }
   if (result.mode === 'dry-run') result.commit = env.GITHUB_SHA;
   if (result.mode === 'nightly') result.nightlyTag = `${result.distTag}/v${result.version}`;
+  if (result.mode === 'stable' && source.rootVersion === `${result.version}-dev`) {
+    Object.assign(result, await mainPackages(env, result.commit, result.version));
+  }
   const lines = Object.entries(OUTPUTS).map(([output, key]) => `${output}=${result[key] ?? ''}\n`);
   fs.appendFileSync(env.GITHUB_OUTPUT, lines.join(''));
   const summary = result.reason ?? `${result.mode} ${result.version}`;

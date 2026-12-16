@@ -10,6 +10,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/release.yml'
+      - '.github/workflows/release-companions.yml'
       - 'scripts/release-*.mjs'
       - 'scripts/build-package-xcuitest.mjs'
       - 'scripts/*android-helper*'
@@ -53,6 +54,8 @@ jobs:
       actions: read
       contents: read
     outputs:
+      companion_id: ${{ steps.relay.outputs.artifact-id }}
+      companion_digest: ${{ steps.plan.outputs.companion_digest }}
       mode: ${{ steps.plan.outputs.mode }}
       version: ${{ steps.plan.outputs.version }}
       dist_tag: ${{ steps.plan.outputs.dist_tag }}
@@ -76,6 +79,23 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/release-plan.mjs
+
+      - name: Fetch the stable package archive without extracting it
+        if: steps.plan.outputs.companion_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ steps.plan.outputs.companion_id }}
+        run: gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ID/zip" > "$RUNNER_TEMP/companions.zip"
+
+      - id: relay
+        if: steps.plan.outputs.companion_id != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: main-packages-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/companions.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
 
   # Compiles the helper APKs from the planned source. It holds no secret, so planned-source code
   # can change the APK bytes, as it can change any npm package byte, but never reads the key.
@@ -256,6 +276,23 @@ jobs:
 
       - name: Stamp release version
         run: node .release-tools/scripts/release-version.mjs stamp "$VERSION"
+
+      - name: Download the main build
+        if: needs.plan.outputs.companion_id != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.plan.outputs.companion_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/main-build
+
+      - name: Verify the main build before use
+        if: needs.plan.outputs.companion_digest != ''
+        env:
+          DIGEST: ${{ needs.plan.outputs.companion_digest }}
+        run: |
+          archive="$RUNNER_TEMP/main-build/companions.zip"
+          echo "${DIGEST#sha256:}  $archive" | shasum -a 256 -c -
+          echo "RELEASE_COMPANIONS_ZIP=$archive" >> "$GITHUB_ENV"
 
       # The planned source can be the 0.22 branch, so this job and compile-apple-runners call only
       # scripts that every supported branch declares. On main, release:prepare leaves the Apple
