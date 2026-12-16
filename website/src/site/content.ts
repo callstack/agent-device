@@ -453,13 +453,11 @@ export const router = {
 };
 
 /**
- * The launch ribbon above every landing, docs and /depgraph/ page (src/site/ribbon.ts). It removes
- * itself after `endsAt`, and a dismissal is kept per browser under `id`, so a later ribbon needs
- * a new id.
+ * The ribbon stays on landing, docs and /depgraph/ pages until dismissed in this browser.
+ * Keep the same id when updating the copy so previous dismissals still apply.
  */
 export const ribbon = {
   id: 'devicerouter-launch-2026-12',
-  endsAt: '2026-12-24T23:59:59Z',
   lead: 'Run iOS tests from Linux CI.',
   text: 'Connect to a cloud simulator with DeviceRouter.',
   link: {

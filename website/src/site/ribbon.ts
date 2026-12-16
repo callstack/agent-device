@@ -1,20 +1,14 @@
 // The launch ribbon as one HTML string: markup, style and script. LaunchRibbon.astro renders it
 // on the landing and docs pages, and scripts/build-depgraph.mjs injects it into /depgraph/, so
-// every page shares one end date and one dismissal key. Copy comes from content.ts `ribbon`.
+// every page shares one dismissal key. Copy comes from content.ts `ribbon`.
 //
-// The ribbon ships hidden and shows only after the script finds it unexpired and undismissed,
-// so it never paints without JavaScript or before the check. The script checks again on
-// `pageshow` (back-forward cache), when the tab becomes visible, and at the end time.
+// Keep the ribbon hidden until the script checks dismissal. Recheck when a page returns
+// from the back-forward cache or a tab becomes visible.
 // Classes are prefixed and the element is a div, so host page styles for `aside` or plain
 // elements cannot restyle it.
 import { ribbon } from './content.ts';
 
 const storageKey = `ribbon-dismissed:${ribbon.id}`;
-
-/** False once the end date has passed: a build after it leaves the ribbon out. */
-export function ribbonLive(now = Date.now()): boolean {
-  return now <= Date.parse(ribbon.endsAt);
-}
 
 const escape = (text: string) =>
   text
@@ -88,9 +82,7 @@ const script = `(() => {
   const el = document.currentScript && document.currentScript.previousElementSibling;
   if (!el || !el.hasAttribute('data-ribbon')) return;
   const key = el.dataset.key;
-  const ends = Date.parse(el.dataset.ends);
   let closed = false;
-  let timer;
   const stored = () => {
     try {
       return localStorage.getItem(key) === '1';
@@ -99,11 +91,7 @@ const script = `(() => {
     }
   };
   const update = () => {
-    clearTimeout(timer);
-    const left = ends - Date.now();
-    el.hidden = closed || left <= 0 || stored();
-    // setTimeout fires at once past 2^31-1 ms, so a longer wait checks again at that point.
-    if (!el.hidden) timer = setTimeout(update, Math.min(left, 2147483647));
+    el.hidden = closed || stored();
   };
   el.querySelector('.ad-ribbon-close').addEventListener('click', () => {
     closed = true;
@@ -128,7 +116,7 @@ const script = `(() => {
 
 /** The ribbon's style, markup and script, ready to insert at the top of a page's body. */
 export const ribbonHtml = `<style>${css}</style>
-<div class="ad-ribbon" role="region" aria-label="Announcement" data-ribbon data-ends="${escape(ribbon.endsAt)}" data-key="${escape(storageKey)}" hidden>
+<div class="ad-ribbon" role="region" aria-label="Announcement" data-ribbon data-key="${escape(storageKey)}" hidden>
   <p class="ad-ribbon-text"><strong>${escape(ribbon.lead)}</strong> ${escape(ribbon.text)} <a class="ad-ribbon-link" href="${escape(ribbon.link.href)}">${escape(ribbon.link.text)} <span aria-hidden="true">→</span></a></p>
   <button class="ad-ribbon-close" type="button" aria-label="Dismiss the announcement"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M1 1l8 8M9 1l-8 8" stroke="currentColor" stroke-width="1.5"></path></svg></button>
 </div>
