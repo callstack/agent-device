@@ -180,10 +180,32 @@ test('the Windows ownership read answers all three facts from one CIM query', as
   assert.equal(mockRunCmd.mock.calls[0]![2]?.timeoutMs, 5_000);
 });
 
-test('the Windows ownership read budgets PowerShell startup over the ps default', async () => {
-  mockRunCmd.mockResolvedValue({ stdout: DAEMON_ROW, stderr: '', exitCode: 0 });
-  await windowsPlatform(() => readProcessIdentityFacts(DAEMON_PID));
-  assert.equal(mockRunCmd.mock.calls[0]![2]?.timeoutMs, 2_000);
+function slowCimQuery(_cmd: string, _args: string[], options: { timeoutMs: number }) {
+  const queryMs = 5_830;
+  if (!Number.isFinite(options.timeoutMs) || options.timeoutMs < queryMs) {
+    throw new Error('powershell.exe timed out');
+  }
+  return { stdout: DAEMON_ROW, stderr: '', exitCode: 0 };
+}
+
+test('a slow Windows CIM read returns the daemon start time and command', () => {
+  mockRunCmdSync.mockImplementation(slowCimQuery);
+  windowsPlatform(() => {
+    assert.equal(readProcessStartTime(DAEMON_PID), DAEMON_START);
+    const observations = readHostProcessIdentityObservations([DAEMON_PID]);
+    assert.equal(observations.get(DAEMON_PID)?.startTime, DAEMON_START);
+    assert.match(readProcessCommand(DAEMON_PID) ?? '', /daemon\.js$/);
+  });
+});
+
+test('async Windows identity reads allow slow CIM queries within the caller budget', async () => {
+  mockRunCmd.mockImplementation(slowCimQuery);
+  await windowsPlatform(async () => {
+    assert.equal((await readProcessIdentityFacts(DAEMON_PID)).startTime, DAEMON_START);
+    const observations = await readHostProcessIdentityObservationsAsync([DAEMON_PID]);
+    assert.equal(observations.get(DAEMON_PID)?.startTime, DAEMON_START);
+    assert.equal((await readProcessIdentityFacts(DAEMON_PID, 5_000)).startTime, null);
+  });
 });
 
 test('the Windows ownership read reports an unanswered host as unknown, not as absence', async () => {

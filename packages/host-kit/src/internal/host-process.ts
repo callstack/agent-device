@@ -58,6 +58,8 @@ const HOST_PS_COMMANDS = ['/bin/ps', '/run/current-system/sw/bin/ps'] as const;
 // PowerShell pays a fixed startup cost before the CIM query even runs, so every
 // Windows process-table read gets at least this budget instead of the `ps` one.
 const WINDOWS_PS_TIMEOUT_MS = 2_000;
+// PowerShell startup and a filtered CIM query took up to 5.83 s on Windows 11 (#5608).
+const WINDOWS_IDENTITY_TIMEOUT_MS = 8_000;
 const WINDOWS_PROCESS_TOOL = 'powershell.exe';
 const LINUX_BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id';
 
@@ -114,7 +116,7 @@ export function isProcessGroupAlive(pid: number): boolean {
 /** Off-loop ownership read for answers that decide a signal; see {@link readProcessIdentities}. */
 export async function readProcessIdentityFacts(
   pid: number,
-  timeoutMs = PS_TIMEOUT_MS,
+  timeoutMs?: number,
 ): Promise<HostProcessIdentityFacts> {
   return (await readProcessIdentities([pid], timeoutMs)).get(pid) ?? UNANSWERED_IDENTITY;
 }
@@ -137,7 +139,7 @@ const UNANSWERED_IDENTITY: HostProcessIdentityFacts = Object.freeze({
  */
 export async function readProcessIdentities(
   pids: Iterable<number>,
-  timeoutMs = PS_TIMEOUT_MS,
+  timeoutMs?: number,
 ): Promise<ReadonlyMap<number, HostProcessIdentityFacts>> {
   const selected = uniquePositivePids(pids);
   const facts = new Map<number, HostProcessIdentityFacts>();
@@ -152,10 +154,10 @@ export async function readProcessIdentities(
 
 async function readProcessIdentityRows(
   pids: readonly number[],
-  timeoutMs: number,
+  timeoutMs?: number,
 ): Promise<ReadonlyMap<number, HostProcessIdentityFacts>> {
   if (isWindowsHostPlatform()) {
-    const rows = await readWindowsProcessRowsAsync(pids, windowsBudgetMs(timeoutMs));
+    const rows = await readWindowsProcessRowsAsync(pids, timeoutMs);
     // A terminated Windows process leaves the CIM table rather than lingering unreaped.
     return new Map(
       rows.map((row) => [
@@ -164,9 +166,10 @@ async function readProcessIdentityRows(
       ]),
     );
   }
+  const psTimeoutMs = timeoutMs ?? PS_TIMEOUT_MS;
   const [identityRows, commandRows] = await Promise.all([
-    readPosixIdentityRowsAsync(pids, timeoutMs),
-    runHostPsAsync(HOST_PROCESS_COMMAND_PS_ARGS(pids), timeoutMs, parseHostProcessCommandRows),
+    readPosixIdentityRowsAsync(pids, psTimeoutMs),
+    runHostPsAsync(HOST_PROCESS_COMMAND_PS_ARGS(pids), psTimeoutMs, parseHostProcessCommandRows),
   ]);
   const identities = new Map(identityRows.map((row) => [row.pid, row]));
   const commands = new Map(commandRows.map((row) => [row.pid, row.command]));
@@ -308,11 +311,21 @@ export function processStartTimesDiffer(
 }
 
 export function readProcessStartTime(pid: number): string | null {
-  return readProcessField(pid, 'lstart=');
+  if (isWindowsHostPlatform()) return readWindowsProcessRow(pid)?.startTime ?? null;
+  return readPosixProcessField(pid, 'lstart=');
 }
 
-export function readProcessCommand(pid: number): string | null {
-  return readProcessField(pid, 'command=');
+/** Check the supplied start time before returning a command. Windows supplies both in one row. */
+export function readProcessCommand(pid: number, expectedStartTime?: string): string | null {
+  if (isWindowsHostPlatform()) {
+    const row = readWindowsProcessRow(pid);
+    if (expectedStartTime !== undefined && row?.startTime !== expectedStartTime) return null;
+    return row?.command ?? null;
+  }
+  if (expectedStartTime !== undefined && readProcessStartTime(pid) !== expectedStartTime) {
+    return null;
+  }
+  return readPosixProcessField(pid, 'command=');
 }
 
 // A terminated Windows process leaves the CIM table rather than lingering in it
@@ -320,7 +333,7 @@ export function readProcessCommand(pid: number): string | null {
 // without a process-table probe, and exit proof stays liveness-and-lifetime.
 export function isProcessZombie(pid: number): boolean {
   if (isWindowsHostPlatform()) return false;
-  return readProcessField(pid, 'state=')?.startsWith('Z') ?? false;
+  return readPosixProcessField(pid, 'state=')?.startsWith('Z') ?? false;
 }
 
 /** One blocking snapshot; unanswered pids are unknown, never absence. Use the async variant from waiting paths. */
@@ -380,7 +393,7 @@ function readHostProcessIdentityRowsSync(
   pids: readonly number[],
 ): readonly HostProcessIdentityRow[] {
   if (isWindowsHostPlatform()) {
-    return windowsProcessIdentityRows(readWindowsProcessRows(pids, WINDOWS_PS_TIMEOUT_MS));
+    return windowsProcessIdentityRows(readWindowsProcessRows(pids));
   }
   try {
     const args = HOST_PROCESS_IDENTITY_PS_ARGS(pids);
@@ -399,9 +412,7 @@ async function readHostProcessIdentityRowsAsync(
   pids: readonly number[],
 ): Promise<readonly HostProcessIdentityRow[]> {
   if (isWindowsHostPlatform()) {
-    return windowsProcessIdentityRows(
-      await readWindowsProcessRowsAsync(pids, WINDOWS_PS_TIMEOUT_MS),
-    );
+    return windowsProcessIdentityRows(await readWindowsProcessRowsAsync(pids));
   }
   return await readPosixIdentityRowsAsync(pids, PS_TIMEOUT_MS);
 }
@@ -453,9 +464,8 @@ function windowsProcessIdentityRows(
 
 type HostProcessField = 'lstart=' | 'command=' | 'state=';
 
-function readProcessField(pid: number, field: HostProcessField): string | null {
+function readPosixProcessField(pid: number, field: HostProcessField): string | null {
   if (!Number.isInteger(pid) || pid <= 0) return null;
-  if (isWindowsHostPlatform()) return readWindowsProcessField(pid, field);
   if (field === 'lstart=') {
     const token = readLinuxProcessStat(pid)?.startTime;
     if (token !== undefined) return token;
@@ -557,11 +567,11 @@ function parseWindowsProcessRows(stdout: string): WindowsProcessRow[] {
   );
 }
 
-function readWindowsProcessRows(pids: readonly number[], timeoutMs: number): WindowsProcessRow[] {
+function readWindowsProcessRows(pids: readonly number[]): WindowsProcessRow[] {
   try {
     const result = runCmdSync(WINDOWS_PROCESS_TOOL, windowsProcessQueryArgs(pids), {
       allowFailure: true,
-      timeoutMs,
+      timeoutMs: WINDOWS_IDENTITY_TIMEOUT_MS,
     });
     if (result.exitCode !== 0) return [];
     return parseWindowsProcessRows(result.stdout);
@@ -573,12 +583,12 @@ function readWindowsProcessRows(pids: readonly number[], timeoutMs: number): Win
 
 async function readWindowsProcessRowsAsync(
   pids: readonly number[],
-  timeoutMs: number,
+  timeoutMs = WINDOWS_IDENTITY_TIMEOUT_MS,
 ): Promise<WindowsProcessRow[]> {
   try {
     const result = await runCmd(WINDOWS_PROCESS_TOOL, windowsProcessQueryArgs(pids), {
       allowFailure: true,
-      timeoutMs,
+      timeoutMs: windowsBudgetMs(timeoutMs),
     });
     if (result.exitCode !== 0) return [];
     return parseWindowsProcessRows(result.stdout);
@@ -587,14 +597,9 @@ async function readWindowsProcessRowsAsync(
   }
 }
 
-function readWindowsProcessField(pid: number, field: HostProcessField): string | null {
-  const row = readWindowsProcessRows([pid], WINDOWS_PS_TIMEOUT_MS).find(
-    (candidate) => candidate.pid === pid,
-  );
-  if (!row) return null;
-  if (field === 'lstart=') return row.startTime;
-  if (field === 'command=') return row.command;
-  return 'R';
+function readWindowsProcessRow(pid: number): WindowsProcessRow | undefined {
+  if (!Number.isInteger(pid) || pid <= 0) return undefined;
+  return readWindowsProcessRows([pid]).find((candidate) => candidate.pid === pid);
 }
 
 function windowsBudgetMs(timeoutMs: number): number {
