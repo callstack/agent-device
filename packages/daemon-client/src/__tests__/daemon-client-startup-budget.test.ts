@@ -278,11 +278,10 @@ test('Windows retirement waits for birth evidence when the child never registers
 });
 
 test('Windows retirement retires a never-registering child whose CIM read outlasts the old probe', async () => {
-  // The #5608 host shape: the CIM read behind one birth probe answers after 5,830 ms, longer
-  // than the fixed 2,000 ms budget every earlier probe carried, so the birth was always lost and
-  // the live detached child could never be retired. The startup budget now reaches the probe and
-  // the child retires once the read delivers its evidence. The read's 5,830 ms wait crosses the
-  // virtual clock with the read, before the ceiling passes; no real time is waited.
+  // The #5608 host shape: the CIM read answers after 5,830 ms, longer than the fixed 2,000 ms
+  // budget every earlier probe carried, so the birth was always lost and the live detached child
+  // could never be retired. The read's wait crosses the virtual clock with the read, before the
+  // ceiling passes; no real time is waited.
   vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '20000');
   vi.spyOn(hostProcess, 'hostPlatform').mockReturnValue('win32');
   const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-slow-cim-retirement-'));
@@ -291,23 +290,15 @@ test('Windows retirement retires a never-registering child whose CIM read outlas
   const started = now.value;
   let requestedTimeoutMs: number | undefined;
   let child: ReturnType<typeof runCmdDetachedMonitored> | undefined;
-  vi.spyOn(hostProcess, 'readProcessIdentityFacts').mockImplementation(
-    async (pid: number, options) => {
-      const budget = options as { timeoutMs?: number } | undefined;
-      requestedTimeoutMs = budget?.timeoutMs;
-      const budgetMs = budget?.timeoutMs ?? 0;
-      const settledMs = Math.min(CIM_QUERY_MS, Math.max(0, budgetMs - 1));
-      now.value += settledMs;
-      await realPause(1);
-      if (budgetMs < CIM_QUERY_MS || !child || pid !== child.pid)
-        return { startTime: null, command: null, zombie: null };
-      return {
-        startTime: hostProcess.readProcessStartTime(child.pid),
-        command: null,
-        zombie: null,
-      };
-    },
-  );
+  vi.spyOn(hostProcess, 'readProcessIdentityFacts').mockImplementation(async (pid, options) => {
+    const budgetMs = (options as { timeoutMs?: number } | undefined)?.timeoutMs ?? 0;
+    requestedTimeoutMs = budgetMs;
+    now.value += Math.min(CIM_QUERY_MS, Math.max(0, budgetMs - 1));
+    await realPause(1);
+    if (budgetMs < CIM_QUERY_MS || !child || pid !== child.pid)
+      return { startTime: null, command: null, zombie: null };
+    return { startTime: hostProcess.readProcessStartTime(child.pid), command: null, zombie: null };
+  });
   spawn.mockImplementation(
     planRegisteredDaemonLaunches([
       {
@@ -333,13 +324,71 @@ test('Windows retirement retires a never-registering child whose CIM read outlas
   assert.equal(failure.details?.reason, 'startup-ceiling');
   assert.equal(spawn.mock.calls.length, 1, 'an unregistered live child is not retried');
   assert.equal(requestedTimeoutMs, 8_000, 'the probe caps at the identity read budget');
-  assert.ok(
-    (requestedTimeoutMs ?? 0) >= CIM_QUERY_MS,
-    `the birth probe must allow the slow CIM read it faces (asked ${requestedTimeoutMs} ms)`,
-  );
+  assert.ok((requestedTimeoutMs ?? 0) >= CIM_QUERY_MS, 'the probe must allow the read it faces');
   assert.equal(fs.existsSync(paths.infoPath), false);
   assert.ok(child && !isProcessAlive(child.pid), 'the verified child lifetime must be retired');
   await child.exited;
+});
+
+test('a Windows readiness connect the host refused cancels the spent birth probe', async (t) => {
+  // The connect-denied refusal keeps the registered daemon running and bypasses readiness, so
+  // nothing of this client reads the probe again: the launch must cancel its CIM query on the
+  // refusal path, exactly as it does on the ready path.
+  if (await skipWhenLoopbackUnavailable(t)) return;
+  vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '20000');
+  vi.spyOn(hostProcess, 'hostPlatform').mockReturnValue('win32');
+  const http = await startHttpDaemonFixture({ devices: [] });
+  const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-denied-probe-'));
+  const deferred = path.join(paths.baseDir, 'defer-publication');
+  fs.writeFileSync(deferred, 'wait');
+  const birth = Promise.withResolvers<hostProcess.HostProcessIdentityFacts>();
+  const probeSignals = new Map<number, AbortSignal | undefined>();
+  vi.spyOn(hostProcess, 'readProcessIdentityFacts').mockImplementation((pid: number, options) => {
+    probeSignals.set(pid, (options as { signal?: AbortSignal } | undefined)?.signal);
+    return birth.promise;
+  });
+  let child: ReturnType<typeof runCmdDetachedMonitored> | undefined;
+  spawn.mockImplementation(
+    planRegisteredDaemonLaunches([
+      {
+        kind: 'registered',
+        paths,
+        fields: fields(http.port),
+        observe(launched) {
+          child = launched;
+        },
+      },
+    ]),
+  );
+  // The child publishes through the deferred gate; the readiness probe then reports the refusal.
+  pause.mockImplementation(async () => {
+    fs.rmSync(deferred, { force: true });
+    await realPause();
+  });
+  const transport = await import('../daemon-client-transport.ts');
+  vi.spyOn(transport, 'probeDaemonReachability').mockResolvedValue({
+    reachable: false,
+    denial: { errno: 'EPERM' as const, transport: 'http' as const, port: http.port },
+  });
+  let thrown: AppError | undefined;
+  try {
+    await sendToDaemon(request(paths));
+  } catch (error) {
+    if (!(error instanceof AppError)) throw error;
+    thrown = error;
+  }
+  assert.ok(thrown, 'the connect refusal must reject the command');
+  assert.equal(thrown.details?.reason, 'daemon-connect-denied');
+  assert.ok(child, 'the launch must have spawned a child');
+  assert.equal(
+    probeSignals.get(child.pid)?.aborted,
+    true,
+    'the refusal path cancels the birth probe the ready path cancels',
+  );
+  assert.ok(isProcessAlive(child.pid), 'the refusal signals nothing it cannot see');
+  birth.resolve({ startTime: null, command: null, zombie: null });
+  fs.rmSync(deferred, { force: true });
+  await closeLoopbackServer(http.server);
 });
 
 test('a Windows retry inherits the startup deadline instead of a fresh ceiling', async () => {

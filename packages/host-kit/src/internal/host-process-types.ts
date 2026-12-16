@@ -32,16 +32,17 @@ export type HostProcessIdentityFacts = Readonly<{
 }>;
 
 /**
- * One identity read's budget and its cancellation. A signal ends the query early and reports
- * unanswered identity, the same answer a host that never replies gives: unknown evidence, never
- * absence. A bare number stays the timeout, so every existing caller keeps its meaning.
+ * One identity read's budget and its Windows cancellation: the signal ends the CIM query early
+ * and the read reports unanswered identity, the same answer a host that never replies gives, so
+ * unknown evidence rather than absence. POSIX `ps` reads never observe the signal; they are
+ * bounded by their timeout alone. A bare number stays the timeout everywhere.
  */
 export type ReadProcessIdentityOptions = Readonly<{
   timeoutMs?: number;
   signal?: AbortSignal;
 }>;
 
-/** Either shape {@link readProcessIdentityFacts} and {@link readProcessIdentities} accept. */
+/** Either shape the identity reads accept. */
 export type IdentityReadRequest = number | ReadProcessIdentityOptions | undefined;
 
 export type HostProcessRunCommand = (

@@ -744,7 +744,9 @@ async function readReadyLaunchedDaemon(
     // The host refused this client's connect to the daemon it launched, so readiness cannot be
     // observed and the outcome is terminal. It is not a failed startup: the stalled and ceiling paths
     // call `retireStartupAttempt`, which would signal a daemon this client cannot see, and a daemon
-    // that registered is healthy — this sandbox is not.
+    // that registered is healthy — this sandbox is not. The launch stays alive and unretired, so
+    // its birth probe is released here: nothing of this client's will read it again.
+    launch.releaseRetirementProbe();
     throw daemonConnectDeniedError({
       info,
       denial: probe.denial,

@@ -297,9 +297,10 @@ export type DaemonStartupLaunch = Readonly<{
   /** Resolves the startup birth before retirement; this is not authorization to signal. */
   readRetirementIdentity(): Promise<OwnerIdentity>;
   /**
-   * Ends the launch's Windows birth probe once its result can decide nothing: a startup that
-   * succeeded, or a retirement that already holds the evidence. The in-flight CIM query is the
-   * one subprocess the launch owns; recorded birth evidence is kept either way.
+   * Ends the launch's Windows birth probe once its result can decide nothing, on a terminal
+   * path that retires or keeps nothing: readiness, or the connect-denied refusal that signals
+   * no daemon. Recorded birth evidence is kept either way; the in-flight CIM query is the one
+   * subprocess the launch owns.
    */
   releaseRetirementProbe(): void;
 }>;
@@ -394,6 +395,8 @@ export function launchDaemonProcess(
             await startup.pendingBirth;
             recoverStartupBirth(boundPaths, startup);
           }
+          // The identity the retirement acts on is resolved; the CIM query is spent either way.
+          settleBirthProbe(startup);
           return { pid: monitored.pid, startTime: startup.startTime ?? null };
         },
         releaseRetirementProbe() {
@@ -459,6 +462,8 @@ function recoverStartupBirth(paths: DaemonPaths, startup: OwnedStartup): void {
   const lock = readProcessLock(paths.lockPath);
   if (!processLockHoldsDaemonIdentity(lock, registration)) return;
   startup.startTime = registration.startTime;
+  // Matching records established the birth; the probe can decide nothing more.
+  settleBirthProbe(startup);
 }
 
 function requirePrivateReplayState(
