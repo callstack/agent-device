@@ -41,10 +41,10 @@ function splitIntentExtras(launchArgs: readonly string[]) {
     }
     const key = launchArgs[index + 1];
     const value = launchArgs[index + 2];
-    if (!key || value === undefined || !accepts(value)) {
+    if (!key || value === undefined || !accepts(value) || (key + value).includes('\0')) {
       throw new AppError(
         'INVALID_ARGS',
-        'apksim intent extras are --es KEY VALUE, --ez KEY true|false and --ei KEY INT32.',
+        'apksim intent extras are --es KEY VALUE, --ez KEY true|false and --ei KEY INT32, without null bytes.',
         { flag, index },
       );
     }
@@ -83,16 +83,28 @@ export function launchOptions(input: OpenApplicationInput) {
   };
 }
 
+function systemErrorCode(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const { code, errno } = error as NodeJS.ErrnoException;
+  return typeof errno === 'number' ? code : undefined;
+}
+
 function startFailure(error: unknown): AppError {
-  if (!(error instanceof AppError)) {
-    return new AppError('COMMAND_FAILED', 'apksim did not start.', { cmd: 'android' });
+  if (error instanceof AppError) {
+    const errno = systemErrorCode(error.cause);
+    return new AppError(error.code, error.message, { cmd: 'android', ...(errno ? { errno } : {}) });
   }
-  const { cause } = error;
-  const errno =
-    cause instanceof Error && 'code' in cause && typeof cause.code === 'string'
-      ? cause.code
-      : undefined;
-  return new AppError(error.code, error.message, { cmd: 'android', ...(errno ? { errno } : {}) });
+  const errno = systemErrorCode(error);
+  return new AppError('COMMAND_FAILED', 'apksim did not start.', {
+    cmd: 'android',
+    ...(errno ? { errno, hint: startHint(errno) } : {}),
+  });
+}
+
+function startHint(errno: string): string {
+  return errno === 'E2BIG'
+    ? 'The launch arguments are too long (E2BIG). Shorten them and retry.'
+    : `The daemon host cannot start android (${errno}). Check the Android CLI installation.`;
 }
 
 export class ApksimProcesses {

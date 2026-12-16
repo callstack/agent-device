@@ -128,6 +128,9 @@ test('request disposal preserves the owned instance and relaunch checks for a fo
     await expect(open({ ...input, runtimeLaunchUrl: 'example://foo' })).rejects.toMatchObject({
       code: 'UNSUPPORTED_OPERATION',
     });
+    await expect(
+      open({ ...input, execution: { launchArgs: ['--es', 'route', 'ho\u0000me'] } }),
+    ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
     expect(stop).toHaveBeenCalledTimes(3);
     await second[Symbol.asyncDispose]();
     await expect(fs.stat(staged)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -138,15 +141,45 @@ test('request disposal preserves the owned instance and relaunch checks for a fo
 });
 
 test.each([
-  { refusal: 'a file it may not execute', value: 'q7Lm2xVb', details: { errno: 'EACCES' } },
-  { refusal: 'a value with a null byte', value: 'q7Lm\u00002xVb', details: {} },
+  {
+    refusal: 'a missing file',
+    value: 'q7Lm2xVb',
+    code: 'TOOL_MISSING',
+    message: 'android not found in PATH',
+    errno: 'ENOENT',
+  },
+  {
+    refusal: 'a file it may not execute',
+    mode: 0o644,
+    value: 'q7Lm2xVb',
+    code: 'COMMAND_FAILED',
+    message: 'Failed to run android',
+    errno: 'EACCES',
+  },
+  {
+    refusal: 'a value over the argument limit',
+    mode: 0o755,
+    value: 'q7Lm2xVb'.repeat(2 ** 18),
+    code: 'COMMAND_FAILED',
+    message: 'apksim did not start.',
+    errno: 'E2BIG',
+    hint: 'The launch arguments are too long (E2BIG). Shorten them and retry.',
+  },
+  {
+    refusal: 'an activity with a null byte',
+    mode: 0o755,
+    value: 'q7Lm2xVb',
+    activity: 'q7Lm\u00002xVb',
+    code: 'COMMAND_FAILED',
+    message: 'apksim did not start.',
+  },
 ])(
   'a launch the host refuses for $refusal keeps the intent extras out of the error and the diagnostics',
-  async ({ value, details }) => {
+  async ({ mode, value, activity, code, message, errno, hint }) => {
     const { ApksimProcesses } = await import('./lifecycle.ts');
     const packages = await import('./packages.ts');
     const bin = await mkdtempForTest('ad-apksim-bin-');
-    await fs.writeFile(path.join(bin, 'android'), '', { mode: 0o644 });
+    if (mode) await fs.writeFile(path.join(bin, 'android'), '#!/bin/sh\n', { mode });
     const logPath = path.join(await mkdtempForTest('ad-apksim-log-'), 'request.ndjson');
     const name = 'dev.example';
     const runtime = createAndroidPlatformRuntime(androidRuntimeHost());
@@ -175,6 +208,7 @@ test.each([
                 enableTestIme: false,
                 stateDir: '/state',
                 execution: {
+                  activity,
                   launchArgs: [
                     '--es',
                     'landing-route',
@@ -198,8 +232,13 @@ test.each([
           },
         ),
       );
-      expect(failure).toMatchObject({ code: 'COMMAND_FAILED' });
-      expect(failure).toHaveProperty('details', { cmd: 'android', ...details });
+      expect(failure).toMatchObject({ code, message });
+      expect(failure).toHaveProperty('details', {
+        cmd: 'android',
+        ...(errno ? { errno } : {}),
+        ...(hint ? { hint } : {}),
+      });
+      expect(failure).toHaveProperty('cause', undefined);
       const reported = [
         inspect(failure, { depth: null, showHidden: true }),
         await fs.readFile(logPath, 'utf8'),

@@ -143,6 +143,9 @@ test('intent extras follow the simulator options behind one separator', () => {
         '--ei',
         'count',
         '-2147483648',
+        '--ei',
+        'limit',
+        '2147483647',
         '--es',
         'empty',
         '',
@@ -162,6 +165,9 @@ test('intent extras follow the simulator options behind one separator', () => {
     '--ei',
     'count',
     '-2147483648',
+    '--ei',
+    'limit',
+    '2147483647',
     '--es',
     'empty',
     '',
@@ -180,6 +186,8 @@ test.each([
   ['a string extra without a value', ['--window', '--es', 'token'], 1],
   ['an extra without a key', ['--ez'], 0],
   ['an empty key', ['--es', '', 'secret'], 0],
+  ['a null byte in a key', ['--es', 'q7Lm\u00002xVb', 'home'], 0],
+  ['a null byte in a value', ['--window', '--es', 'route', 'q7Lm\u00002xVb'], 1],
   ['a boolean in upper case', ['--ez', 'reset', 'TRUE'], 0],
   ['a decimal integer extra', ['--es', 'route', 'home', '--ei', 'count', '1.5'], 3],
   ['a hexadecimal integer extra', ['--ei', 'count', '0x10'], 0],
@@ -197,7 +205,9 @@ test.each([
     details: { flag: launchArgs[index], index },
   });
   const report = JSON.stringify([String(refusal), refusal]);
-  for (const word of launchArgs.slice(index + 1).filter(Boolean)) {
+  for (const word of launchArgs
+    .slice(index + 1)
+    .flatMap((arg) => arg.split('\0').filter(Boolean))) {
     expect(report).not.toContain(word);
   }
 });
