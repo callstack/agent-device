@@ -708,6 +708,7 @@ agent-device doctor --remote --json
 ```
 
 - `doctor` is read-only: it never boots, installs, or changes the device. Without `--platform`, it checks every discoverable target.
+- A host tool can be slow on its first call, for example while the iOS simulator service starts. `doctor` has one deadline for its whole result. When a platform's device inventory has not answered by then, `doctor` stops that read and answers with the checks it has. The check `device-<platform>` then has `evidence.reason: doctor_inventory_deadline_exceeded`. Run `doctor` again after the tool has started.
 - `--app` checks whether the app is installed and enables app-specific diagnostics. To check Metro reachability, run `doctor` locally on the Metro host from your project directory.
 - `--remote` runs only the checks that don't need a booted device; use it in CI bootstrap.
 

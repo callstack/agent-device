@@ -10,9 +10,6 @@ import { installProviderDeviceAdmission } from '../../core/provider-device-admis
 import { SessionCoordinator } from '../../core/session-store.ts';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
 
-vi.mock('./session-doctor-app.ts', () => ({
-  appendAppChecks: vi.fn(async () => {}),
-}));
 vi.mock('./session-doctor-metro.ts', () => ({
   probeMetro: vi.fn(async () => ({ id: 'metro', status: 'pass', summary: 'mocked' })),
 }));

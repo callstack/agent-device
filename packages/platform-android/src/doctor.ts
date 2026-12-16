@@ -31,10 +31,11 @@ export async function androidToolchainCheck(
   environment: AndroidAdbEnvironment,
   hostPlatform: NodeJS.Platform,
   files: Pick<AndroidAdbFileHost, 'access'> = requireAndroidAdbHost().files,
+  signal?: AbortSignal,
 ): Promise<DoctorCheck> {
   const sdkRoot = environment.ANDROID_HOME || environment.ANDROID_SDK_ROOT;
   const license = await androidLicenseState(sdkRoot, files);
-  const versionOutput = await commandOutput('adb', ['version']);
+  const versionOutput = await commandOutput('adb', ['version'], signal);
   const versionLine = versionOutput === undefined ? undefined : firstOutputLine(versionOutput);
   if (!versionOutput || !versionLine) return missingAndroidAdbCheck(sdkRoot, license);
   const windowsAdb = hostPlatform === 'win32' ? undefined : detectWindowsAdb(versionOutput);

@@ -310,12 +310,17 @@ function parseUrlScheme(url: string): string | undefined {
   return match?.[1]?.toLowerCase();
 }
 
-export async function listIosApps(device: DeviceInfo, filter: AppsFilter): Promise<IosAppInfo[]> {
+/** `options` bounds a simulator's `simctl listapps`; other device kinds read without it. */
+export async function listIosApps(
+  device: DeviceInfo,
+  filter: AppsFilter,
+  options?: SimulatorAppListOptions,
+): Promise<IosAppInfo[]> {
   if (isMacOs(device)) {
     return await macOsDesktop().listApps(filter);
   }
   if (device.kind === 'simulator') {
-    const apps = await listSimulatorApps(device);
+    const apps = await listSimulatorApps(device, options);
     return filterAppleAppsByBundlePrefix(apps, filter);
   }
   return await resolveIosPhysicalDeviceControl(device).listApps(device, filter);

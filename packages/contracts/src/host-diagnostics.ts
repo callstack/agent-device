@@ -8,6 +8,7 @@ import type { DoctorCheck } from './doctor.ts';
  * the one family that owns it.
  */
 export type HostDiagnosticsContext = Readonly<{
+  signal?: AbortSignal;
   stateDir: string;
   metroPort: number;
   shouldProbeMetro: boolean;

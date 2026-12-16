@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { beforeEach, test, vi } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 
 type MockChildProcess = EventEmitter & {
   stdin: PassThrough;
@@ -59,3 +59,12 @@ function makeMockChild(): ReturnType<typeof import('node:child_process').spawn> 
 
   return child as unknown as ReturnType<typeof import('node:child_process').spawn>;
 }
+
+test('an already canceled command never spawns a child', async () => {
+  await expect(
+    runCmd('node', ['--version'], { signal: AbortSignal.abort() }),
+  ).rejects.toMatchObject({
+    details: { reason: 'request_canceled' },
+  });
+  assert.equal(spawnMock.mock.calls.length, 0);
+});

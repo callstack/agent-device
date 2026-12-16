@@ -421,7 +421,10 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           listApps: async (input: { device: DeviceInfo; filter: 'all' | 'user-installed' }) => {
             request.scope.signal.throwIfAborted();
             const { listIosApps } = await import('./core/app-resolution.ts');
-            return (await listIosApps(input.device, input.filter)).map((app) => ({
+            const apps = await listIosApps(input.device, input.filter, {
+              signal: request.scope.signal,
+            });
+            return apps.map((app) => ({
               id: app.bundleId,
               name: app.name,
             }));

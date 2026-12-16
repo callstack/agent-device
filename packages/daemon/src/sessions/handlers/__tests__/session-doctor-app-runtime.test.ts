@@ -19,6 +19,11 @@ import {
 } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import { handleDoctorCommand } from '../session-doctor.ts';
+import {
+  clearRequestAbortRegistration,
+  registerRequestAbort,
+} from '@agent-device/host-kit/request';
+import type { PlatformRequestScope } from '@agent-device/contracts/platform-runtime-host';
 import { hostDiagnosticsFixture } from '../../../__tests__/support/host-diagnostics-fixture.ts';
 
 vi.mock('../session-doctor-device.ts', async (importOriginal) => {
@@ -31,6 +36,44 @@ vi.mock('../session-doctor-device.ts', async (importOriginal) => {
 vi.mock('../session-doctor-metro.ts', () => ({
   probeMetro: vi.fn(async () => ({ id: 'metro', status: 'pass', summary: 'mocked' })),
 }));
+
+function runtimeFactsFor(
+  device: RuntimeFacts<PlatformRuntimeOperations>['device'],
+): RuntimeFacts<PlatformRuntimeOperations> {
+  const available = { available: true } as const;
+  const unavailable = { available: false, reason: 'unsupported-platform-leaf' } as const;
+  return {
+    device,
+    operations: {
+      appLogInspect: unavailable,
+      appLogDoctor: unavailable,
+      appLogStart: unavailable,
+      appLogReattach: unavailable,
+      appLogCleanup: unavailable,
+      appState: unavailable,
+      listApps: available,
+      networkDump: unavailable,
+      screenRecordingStart: unavailable,
+      screenRecordingReattach: unavailable,
+      screenRecordingCleanup: unavailable,
+      ensureReady: available,
+      bootTarget: unavailable,
+      bootTargetHeadless: unavailable,
+      ...unavailableDeploymentSnapshotAndShutdownOperationFacts,
+      ...applicationLifecycleOperationFacts({
+        resolveOpenTarget: unavailable,
+        prepareApplicationOpen: unavailable,
+        openApplication: unavailable,
+        applyRuntimeHints: unavailable,
+        clearRuntimeHints: unavailable,
+        closeApplication: unavailable,
+        finalizeApplicationClose: unavailable,
+        prepareAppleRunner: unavailable,
+        configureProviderPortReverse: unavailable,
+      }),
+    },
+  };
+}
 
 test('doctor app checks retain runtime admission failures as a failed target-app check', async () => {
   const sessionName = 'doctor-app-runtime-failure';
@@ -90,39 +133,13 @@ test('doctor preserves the legacy unsupported HarmonyOS target-app check', async
     target: 'mobile' as const,
     booted: true,
   };
-  const available = { available: true } as const;
-  const unavailable = { available: false, reason: 'unsupported-platform-leaf' } as const;
-  const runtimeFacts = (): RuntimeFacts<PlatformRuntimeOperations> => ({
-    device: { family: 'harmonyos', kind: 'device', target: 'mobile', providerMode: 'local' },
-    operations: {
-      appLogInspect: unavailable,
-      appLogDoctor: unavailable,
-      appLogStart: unavailable,
-      appLogReattach: unavailable,
-      appLogCleanup: unavailable,
-      appState: unavailable,
-      listApps: available,
-      networkDump: unavailable,
-      screenRecordingStart: unavailable,
-      screenRecordingReattach: unavailable,
-      screenRecordingCleanup: unavailable,
-      ensureReady: available,
-      bootTarget: unavailable,
-      bootTargetHeadless: unavailable,
-      ...unavailableDeploymentSnapshotAndShutdownOperationFacts,
-      ...applicationLifecycleOperationFacts({
-        resolveOpenTarget: unavailable,
-        prepareApplicationOpen: unavailable,
-        openApplication: unavailable,
-        applyRuntimeHints: unavailable,
-        clearRuntimeHints: unavailable,
-        closeApplication: unavailable,
-        finalizeApplicationClose: unavailable,
-        prepareAppleRunner: unavailable,
-        configureProviderPortReverse: unavailable,
-      }),
-    },
-  });
+  const runtimeFacts = () =>
+    runtimeFactsFor({
+      family: 'harmonyos',
+      kind: 'device',
+      target: 'mobile',
+      providerMode: 'local',
+    });
   const inspectFacts: InspectDeviceRuntimeFacts = vi.fn(async () => runtimeFacts());
   const ensureReady = vi.fn(async () => ({ ...harmonyDevice, booted: true }));
   const listApps = vi.fn(async () => [{ id: 'com.example.application', name: 'application' }]);
@@ -183,4 +200,94 @@ test('doctor preserves the legacy unsupported HarmonyOS target-app check', async
   expect(bindCount).not.toHaveBeenCalled();
   expect(ensureReady).not.toHaveBeenCalled();
   expect(listApps).not.toHaveBeenCalled();
+});
+
+test.each(['stalled', 'late'] as const)('doctor drops a %s app check', async (mode) => {
+  const simulator = {
+    platform: 'apple' as const,
+    appleOs: 'ios' as const,
+    id: 'doctor-app-deadline-sim',
+    name: 'iPhone 17',
+    kind: 'simulator' as const,
+    target: 'mobile' as const,
+    booted: true,
+  };
+  const facts = runtimeFactsFor({
+    family: 'apple',
+    kind: 'simulator',
+    target: 'mobile',
+    providerMode: 'local',
+  });
+  let bindScope: PlatformRequestScope | undefined;
+  const cutoff = Date.now() + (mode === 'late' ? 10000 : 100);
+  const clock = vi.spyOn(Date, 'now');
+  const listApps = vi.fn(async () => {
+    if (mode === 'late') {
+      clock.mockReturnValue(cutoff);
+      throw new Error('late inventory failure');
+    }
+    return await new Promise<never>((_, reject) => {
+      bindScope?.signal.addEventListener('abort', () => reject(bindScope?.signal.reason), {
+        once: true,
+      });
+    });
+  });
+  const bindDevice: BindDeviceRuntime = async (device, use, _cache, scope) => {
+    bindScope = scope;
+    return narrowDeviceBinding(
+      {
+        device,
+        owner: localRuntimeOwner('apple'),
+        facts,
+        operations: { ensureReady: async () => device, listApps },
+        [Symbol.asyncDispose]: async () => {},
+      },
+      use,
+    );
+  };
+  const sessionName = 'doctor-app-deadline';
+  const sessionStore = makeSessionStore('agent-device-doctor-app-deadline-');
+  const ref = sessionStore.publish(sessionName, {
+    name: sessionName,
+    device: simulator,
+    createdAt: Date.now(),
+    actions: [],
+  });
+  const requestId = 'doctor-app-deadline-request';
+  const registration = registerRequestAbort(requestId, undefined, {
+    resultDeadlineMs: cutoff,
+  });
+  const req = {
+    token: 't',
+    session: sessionName,
+    command: 'doctor',
+    positionals: [],
+    flags: { session: sessionName, targetApp: 'com.example.app' },
+    meta: { requestId },
+  };
+  try {
+    const response = await handleDoctorCommand({
+      // No PATH, so the agent-device PATH probe spends none of the budget.
+      host: createTestHostEnvironment({ env: {} }),
+      hostDiagnostics: hostDiagnosticsFixture(),
+      req,
+      doctorSession: new SessionCoordinator(sessionStore).authorize(req, ref, () => true),
+      sessionName,
+      sessionStore,
+      inspectFacts: async () => facts,
+      bindDevice,
+    });
+
+    expect(response?.ok).toBe(true);
+    expect(listApps).toHaveBeenCalledOnce();
+    expect(bindScope?.signal.aborted).toBe(true);
+    if (response?.ok) {
+      expect(response.data).not.toMatchObject({
+        checks: expect.arrayContaining([expect.objectContaining({ id: 'target-app' })]),
+      });
+    }
+  } finally {
+    clock.mockRestore();
+    clearRequestAbortRegistration(registration);
+  }
 });
