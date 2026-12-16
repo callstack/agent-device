@@ -18,31 +18,93 @@ type Running = {
   registration?: ReturnType<typeof registerApksimOwner>;
 };
 
+const INT32_LIMIT = 2 ** 31;
+const intentExtraValues = new Map<string, (value: string) => boolean>([
+  ['--es', () => true],
+  ['--ez', (value) => value === 'true' || value === 'false'],
+  [
+    '--ei',
+    (value) =>
+      /^-?\d+$/.test(value) && Number(value) >= -INT32_LIMIT && Number(value) < INT32_LIMIT,
+  ],
+]);
+
+function splitIntentExtras(launchArgs: readonly string[]) {
+  const options: string[] = [];
+  const extras: string[] = [];
+  for (let index = 0; index < launchArgs.length; index += 1) {
+    const flag = launchArgs[index]!;
+    const accepts = intentExtraValues.get(flag);
+    if (!accepts) {
+      options.push(flag);
+      continue;
+    }
+    const key = launchArgs[index + 1];
+    const value = launchArgs[index + 2];
+    if (!key || value === undefined || !accepts(value) || (key + value).includes('\0')) {
+      throw new AppError(
+        'INVALID_ARGS',
+        'apksim intent extras are --es KEY VALUE, --ez KEY true|false and --ei KEY INT32, without null bytes.',
+        { flag, index },
+      );
+    }
+    extras.push(flag, key, value);
+    index += 2;
+  }
+  return { options, extras };
+}
+
 export function launchOptions(input: OpenApplicationInput) {
   const { activity, launchArgs = [], clearAppState } = input.execution;
+  const { options, extras } = splitIntentExtras(launchArgs);
   if (
     input.runtimeLaunchUrl ||
     input.positionals.length > 1 ||
-    launchArgs.some(
+    options.some(
       (arg) =>
         !['--window', '--headless', '--fresh'].includes(arg) && !/^--profile=[a-z-]+$/.test(arg),
     )
   ) {
     throw new AppError(
       'UNSUPPORTED_OPERATION',
-      'apksim accepts --window, --headless, --fresh and --profile=NAME launch arguments.',
+      'apksim accepts --window, --headless, --fresh, --profile=NAME and --es, --ez or --ei KEY VALUE launch arguments.',
     );
   }
   return {
-    fresh: clearAppState || launchArgs.includes('--fresh'),
+    fresh: clearAppState || options.includes('--fresh'),
     args: [
-      ...(launchArgs.includes('--window') ? ['--window'] : ['--headless']),
+      ...(options.includes('--window') ? ['--window'] : ['--headless']),
       ...(activity ? ['--activity', activity] : []),
-      ...launchArgs
+      ...options
         .filter((arg) => arg.startsWith('--profile='))
         .flatMap((arg) => ['--profile', arg.slice(10)]),
+      ...(extras.length > 0 ? ['--', ...extras] : []),
     ],
   };
+}
+
+function systemErrorCode(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const { code, errno } = error as NodeJS.ErrnoException;
+  return typeof errno === 'number' ? code : undefined;
+}
+
+function startFailure(error: unknown): AppError {
+  if (error instanceof AppError) {
+    const errno = systemErrorCode(error.cause);
+    return new AppError(error.code, error.message, { cmd: 'android', ...(errno ? { errno } : {}) });
+  }
+  const errno = systemErrorCode(error);
+  return new AppError('COMMAND_FAILED', 'apksim did not start.', {
+    cmd: 'android',
+    ...(errno ? { errno, hint: startHint(errno) } : {}),
+  });
+}
+
+function startHint(errno: string): string {
+  return errno === 'E2BIG'
+    ? 'The launch arguments are too long (E2BIG). Shorten them and retry.'
+    : `The daemon host cannot start android (${errno}). Check the Android CLI installation.`;
 }
 
 export class ApksimProcesses {
@@ -104,16 +166,22 @@ export class ApksimProcesses {
     signal: AbortSignal,
   ): Promise<void> {
     signal.throwIfAborted();
-    const { child, wait } = runCmdBackground(
-      'android',
-      ['apksim', '--', 'run', packageName, '--instance', instance, ...args],
-      {
-        envOverrides: apksimEnv,
-        detached: true,
-        captureOutput: false,
-        allowFailure: true,
-      },
-    );
+    let background: ExecBackgroundResult;
+    try {
+      background = runCmdBackground(
+        'android',
+        ['apksim', '--', 'run', packageName, '--instance', instance, ...args],
+        {
+          envOverrides: apksimEnv,
+          detached: true,
+          captureOutput: false,
+          allowFailure: true,
+        },
+      );
+    } catch (error) {
+      throw startFailure(error);
+    }
+    const { child, wait } = background;
     const idle = Promise.withResolvers<void>();
     for (const stream of [child.stdout, child.stderr]) {
       let previous = '';
@@ -127,7 +195,7 @@ export class ApksimProcesses {
       .then(
         ({ exitCode }) =>
           idle.reject(new AppError('COMMAND_FAILED', 'apksim exited during launch.', { exitCode })),
-        idle.reject,
+        (error: unknown) => idle.reject(startFailure(error)),
       )
       .then(async () => {
         await run.registration?.release();

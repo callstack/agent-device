@@ -1,7 +1,8 @@
 import { PassThrough } from 'node:stream';
 import { expect, test, vi } from 'vitest';
 import { runCmdBackground, type ExecBackgroundResult } from '@agent-device/host-kit/command';
-import { ApksimProcesses } from './lifecycle.ts';
+import type { OpenApplicationInput } from '@agent-device/contracts/application-lifecycle-runtime';
+import { ApksimProcesses, launchOptions } from './lifecycle.ts';
 
 vi.mock(import('./control.ts'), async (original) => ({
   ...(await original()),
@@ -110,4 +111,109 @@ test('an occupied instance reports the exact recovery command without stopping i
   });
   expect(control).toHaveBeenCalledTimes(1);
   expect(control).toHaveBeenCalledWith('ping', expect.any(AbortSignal));
+});
+
+function openInput(launchArgs: string[]): OpenApplicationInput {
+  return {
+    target: 'dev.example',
+    positionals: ['dev.example'],
+    appBundleId: 'dev.example',
+    surface: 'app',
+    hasExistingSession: false,
+    relaunch: false,
+    prewarmRunnerBeforeOpen: false,
+    enableTestIme: false,
+    stateDir: '/state',
+    execution: { launchArgs },
+  };
+}
+
+test('intent extras follow the simulator options behind one separator', () => {
+  expect(
+    launchOptions(
+      openInput([
+        '--es',
+        'token',
+        'abc',
+        '--window',
+        '--ez',
+        'reset',
+        'false',
+        '--profile=tablet',
+        '--ei',
+        'count',
+        '-2147483648',
+        '--ei',
+        'limit',
+        '2147483647',
+        '--es',
+        'empty',
+        '',
+      ]),
+    ).args,
+  ).toEqual([
+    '--window',
+    '--profile',
+    'tablet',
+    '--',
+    '--es',
+    'token',
+    'abc',
+    '--ez',
+    'reset',
+    'false',
+    '--ei',
+    'count',
+    '-2147483648',
+    '--ei',
+    'limit',
+    '2147483647',
+    '--es',
+    'empty',
+    '',
+  ]);
+  expect(launchOptions(openInput(['--fresh'])).args).toEqual(['--headless']);
+});
+
+test('an extra value that reads like a simulator option stays a value', () => {
+  expect(launchOptions(openInput(['--es', 'mode', '--fresh']))).toEqual({
+    fresh: false,
+    args: ['--headless', '--', '--es', 'mode', '--fresh'],
+  });
+});
+
+test.each([
+  ['a string extra without a value', ['--window', '--es', 'token'], 1],
+  ['an extra without a key', ['--ez'], 0],
+  ['an empty key', ['--es', '', 'secret'], 0],
+  ['a null byte in a key', ['--es', 'q7Lm\u00002xVb', 'home'], 0],
+  ['a null byte in a value', ['--window', '--es', 'route', 'q7Lm\u00002xVb'], 1],
+  ['a boolean in upper case', ['--ez', 'reset', 'TRUE'], 0],
+  ['a decimal integer extra', ['--es', 'route', 'home', '--ei', 'count', '1.5'], 3],
+  ['a hexadecimal integer extra', ['--ei', 'count', '0x10'], 0],
+  ['an integer above 32 bits', ['--ei', 'count', '2147483648'], 0],
+  ['an integer below 32 bits', ['--ei', 'count', '-2147483649'], 0],
+])('%s is refused before launch and the error omits its words', (_name, launchArgs, index) => {
+  let refusal: unknown;
+  try {
+    launchOptions(openInput(launchArgs));
+  } catch (error) {
+    refusal = error;
+  }
+  expect(refusal).toMatchObject({
+    code: 'INVALID_ARGS',
+    details: { flag: launchArgs[index], index },
+  });
+  const report = JSON.stringify([String(refusal), refusal]);
+  for (const word of launchArgs
+    .slice(index + 1)
+    .flatMap((arg) => arg.split('\0').filter(Boolean))) {
+    expect(report).not.toContain(word);
+  }
+});
+
+test('extra types the simulator does not read stay unsupported', () => {
+  expect(() => launchOptions(openInput(['--el', 'count', '5']))).toThrow(
+    expect.objectContaining({ code: 'UNSUPPORTED_OPERATION' }),
+  );
 });
