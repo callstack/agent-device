@@ -311,6 +311,7 @@ extension RunnerTests {
   /// pause between reads goes through `dispatch`; the pause a typing plan takes itself follows a post.
   struct TextEntryReader {
     private(set) var target: TextEntryTarget
+    var focusedClear: (keys: String, passes: Int)?
     private var lastRead: ResolvedTextEntryInput?
     private let resolve: (TextEntryTarget) throws -> ResolvedTextEntryInput?
 
@@ -426,12 +427,22 @@ extension RunnerTests {
     do {
       return try clearBoundInput(app: app, reader: &reader)
     } catch is ClearFocusLost {
-      NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR stopped=focus-lost")
       return .clearNotObserved
     }
   }
 
-  private struct ClearFocusLost: Error {}
+  struct ClearFocusLost: Error {}
+
+  /// A missing read does not release the focus requirement. A later resolution may
+  /// find the same bound field present again, but no longer accepting keyboard input.
+  func inputForTextPost(_ reader: inout TextEntryReader) throws -> ResolvedTextEntryInput? {
+    guard let current = try reader.input() else { return nil }
+    if let clear = reader.focusedClear, current.snapshot.map({ snapshotHasKeyboardFocus($0) }) != true {
+      NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR route=element keys=%@ passes=%d stopped=focus-lost", clear.keys, clear.passes)
+      throw ClearFocusLost()
+    }
+    return current
+  }
 
   private func clearBoundInput(app: XCUIApplication, reader: inout TextEntryReader) throws -> TextEntryFailure? {
     guard let input = try reader.input() else {
@@ -492,14 +503,6 @@ extension RunnerTests {
       reader.dispatch { input.element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: burst)) }
       return nil
     }
-    var keys = ClearKeys.xCTest(requireFocus: false)
-    func clearInput() throws -> ResolvedTextEntryInput? {
-      guard let current = try reader.input() else { return nil }
-      if keys.requiresFocus && current.snapshot.map({ snapshotHasKeyboardFocus($0) }) != true {
-        throw ClearFocusLost()
-      }
-      return current
-    }
 #if os(iOS)
     // The tap aims at the end of what the field shows, which a long value has scrolled past, so
     // bursts from there reach only what is before the caret (#3851). Select all reaches all of it, but
@@ -509,29 +512,32 @@ extension RunnerTests {
       var passes = 0
       var clearStopped = false
 #if targetEnvironment(simulator)
+      var keys = ClearKeys.xCTest
       // The value before the latest HID Delete. The app handles a HID key press after it is
       // dispatched, so the read that follows waits for the value to move off it.
       var hidPassBaseline: TextValueRead?
+#else
+      let keys = ClearKeys.xCTest
 #endif
       let outcome = try Self.clearUntilEmpty(
         clearOnce: {
-          guard let input = try clearInput() else {
+          guard let input = try inputForTextPost(&reader) else {
             return .stop
           }
           passes += 1
 #if targetEnvironment(simulator)
           // Never switch routes after the first key. A failed HID dispatch can have sent key-down.
-          let focused = input.snapshot.map { snapshotHasKeyboardFocus($0) } == true
-          if passes == 1, focused { keys = Self.simulatorClearKeys() }
+          if passes == 1, input.snapshot.map({ snapshotHasKeyboardFocus($0) }) == true {
+            keys = Self.simulatorClearKeys()
+            reader.focusedClear = (keys.name, passes)
+          }
+          reader.focusedClear?.passes = passes
           if case .simulatorHIDDelete = keys {
             hidPassBaseline = textValueRead(for: input.attributes, treatingPlaceholderAsEmpty: true)
           }
-#else
-          let focused = false
 #endif
           let failure = reader.dispatch {
             keys.send(
-              focused: focused,
               selectAll: { input.element.typeKey("a", modifierFlags: .command) },
               delete: { input.element.typeText(XCUIKeyboardKey.delete.rawValue) }
             )
@@ -544,12 +550,12 @@ extension RunnerTests {
           return .posted
         },
         read: {
-          let read = textValueRead(for: try clearInput()?.attributes, treatingPlaceholderAsEmpty: true)
+          let read = textValueRead(for: try inputForTextPost(&reader)?.attributes, treatingPlaceholderAsEmpty: true)
 #if targetEnvironment(simulator)
           if let baseline = hidPassBaseline {
             return try awaitHIDClearRead(first: read, baseline: baseline) {
               reader.dispatch { sleepFor(TextEntryTiming.pollInterval) }
-              return textValueRead(for: try clearInput()?.attributes, treatingPlaceholderAsEmpty: true)
+              return textValueRead(for: try inputForTextPost(&reader)?.attributes, treatingPlaceholderAsEmpty: true)
             }
           }
 #endif
@@ -563,7 +569,7 @@ extension RunnerTests {
       if clearStopped { return .clearNotObserved }
       // Text left after every pass goes to the bursts; an input that no longer resolves is not typed into.
       guard outcome == .notCleared,
-            let remaining = try clearInput().flatMap({ editableTextValue(for: $0.attributes, treatingPlaceholderAsEmpty: true) })
+            let remaining = try inputForTextPost(&reader).flatMap({ editableTextValue(for: $0.attributes, treatingPlaceholderAsEmpty: true) })
       else {
         return nil
       }
@@ -571,29 +577,29 @@ extension RunnerTests {
     }
 #endif
     if defersCaretTap {
-      guard let fallbackInput = try clearInput() else {
+      guard let fallbackInput = try inputForTextPost(&reader) else {
         return nil
       }
 #if !os(tvOS)
       try reader.dispatch { try moveCaretToEnd(app: app, input: fallbackInput) }
 #endif
-      guard try clearInput() != nil else {
-        if keys.requiresFocus { return nil }
+      guard try inputForTextPost(&reader) != nil else {
+        if reader.focusedClear != nil { return nil }
         let burst = Self.textClearBurst(valueLength: valueLength)
         reader.dispatch { fallbackInput.element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: burst)) }
         return nil
       }
     }
     for _ in 0...(valueLength / Self.maxTextClearBurst + 1) {
-      guard let input = try clearInput() else {
+      guard let input = try inputForTextPost(&reader) else {
         return nil
       }
       let burst = Self.textClearBurst(valueLength: valueLength)
       reader.dispatch { input.element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: burst)) }
       // Even the last burst can make the field resign before replacement.
-      if keys.requiresFocus { _ = try clearInput() }
+      if reader.focusedClear != nil { _ = try inputForTextPost(&reader) }
       guard burst < valueLength + Self.textClearSlack,
-            let remaining = try clearInput().flatMap({ editableTextValue(for: $0.attributes, treatingPlaceholderAsEmpty: true) }),
+            let remaining = try inputForTextPost(&reader).flatMap({ editableTextValue(for: $0.attributes, treatingPlaceholderAsEmpty: true) }),
             Self.textClearContinues(clearedLength: valueLength, remainingLength: remaining.count)
       else {
         return nil
@@ -605,7 +611,7 @@ extension RunnerTests {
 
   /// How the element clear deletes the text its XCTest Command-A selected.
   enum ClearKeys {
-    case xCTest(requireFocus: Bool)
+    case xCTest
     case simulatorHIDDelete(() -> String?)
 
     var name: String {
@@ -615,22 +621,13 @@ extension RunnerTests {
       }
     }
 
-    var requiresFocus: Bool {
-      switch self {
-      case .xCTest(let required): return required
-      case .simulatorHIDDelete: return true
-      }
-    }
-
-    func send(focused: Bool, selectAll: () -> Void, delete: () -> Void) -> String? {
-      guard !requiresFocus || focused else { return "focus-lost" }
+    func send(selectAll: () -> Void, delete: () -> Void) -> String? {
+      selectAll()
       switch self {
       case .xCTest:
-        selectAll()
         delete()
         return nil
       case .simulatorHIDDelete(let press):
-        selectAll()
         return press()
       }
     }
@@ -643,7 +640,7 @@ extension RunnerTests {
     var failure: NSString?
     guard let keyboard = prepare(&failure) else {
       NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR keys=simulator-hid-delete outcome=unavailable fallback=xctest reason=%@", failure ?? "unknown")
-      return .xCTest(requireFocus: true)
+      return .xCTest
     }
     return .simulatorHIDDelete(keyboard.pressDelete)
   }

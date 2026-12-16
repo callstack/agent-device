@@ -5,17 +5,13 @@ extension RunnerTests {
   func testUnavailableKeyboardFallsBackToTheXCTestClearRoute() {
     let keys = Self.simulatorClearKeys { _ in nil }
     var events: [String] = []
-    func pass(focused: Bool) -> String? {
-      keys.send(focused: focused, selectAll: { events.append("select") }, delete: { events.append("delete") })
-    }
-    XCTAssertNil(pass(focused: true))
-    XCTAssertEqual(pass(focused: false), "focus-lost")
+    XCTAssertNil(keys.send(selectAll: { events.append("select") }, delete: { events.append("delete") }))
     XCTAssertEqual(events, ["select", "delete"])
   }
 
   func testFailedHIDDeleteNeverRepeatsTheKeyThroughXCTest() {
     let keys = ClearKeys.simulatorHIDDelete { "dispatch failed" }
-    let failure = keys.send(focused: true, selectAll: {}) { XCTFail("HID may already have sent key-down") }
+    let failure = keys.send(selectAll: {}) { XCTFail("HID may already have sent key-down") }
     XCTAssertEqual(failure, "dispatch failed")
   }
 

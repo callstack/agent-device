@@ -132,6 +132,30 @@ extension RunnerTests {
   }
 
   @MainActor
+  func testMissingTerminalReadKeepsTheFocusRequirementForTheNextPost() throws {
+    let field = try launchTextEntryWitness(prefilled: true)
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let unfocused = try XCTUnwrap(ResolvedTextEntryInput(reading: field, contentTranslation: .none))
+    XCTAssertFalse(keyboardFocusConfirmed(app: app, element: field))
+    let target = TextEntryTarget(
+      element: field, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none,
+      boundIdentity: try XCTUnwrap(unfocused.identity)
+    )
+    var reads = 0
+    var reader = TextEntryReader(target: target) { bound in
+      XCTAssertEqual(bound.boundIdentity, unfocused.identity)
+      reads += 1
+      return reads == 1 ? nil : unfocused
+    }
+    reader.focusedClear = ("xctest", 4)
+    XCTAssertNil(try inputForTextPost(&reader))
+    XCTAssertNotNil(try reader.input()) // The replacement baseline re-resolves the field.
+    XCTAssertThrowsError(try inputForTextPost(&reader)) { XCTAssertTrue($0 is ClearFocusLost) }
+    XCTAssertEqual(reads, 2)
+    XCTAssertEqual(field.value as? String, "seedvalue")
+  }
+
+  @MainActor
   func testUnavailableKeyboardUsesXCTestAndStopsIfDeleteResignsFocus() throws {
     let method = try XCTUnwrap(class_getClassMethod(RunnerSimulatorKeyboard.self, NSSelectorFromString("prepareWithFailure:")))
     var attempts = 0

@@ -180,9 +180,16 @@ extension RunnerTests {
     }
 
     func typeIntoCurrentTarget(_ value: String) throws -> TextEntryFailure? {
+      let currentTarget: ResolvedTextEntryInput?
+      do {
+        currentTarget = try inputForTextPost(&reader)
+      } catch is ClearFocusLost {
+        return .clearNotObserved
+      }
+      if currentTarget == nil && reader.focusedClear != nil { return .notFocused }
 #if os(iOS)
       if shouldUseSynthesizedFirstResponderType {
-        guard try reader.input() != nil else {
+        guard currentTarget != nil else {
           return .notFocused
         }
         textEntryRoute = "synthesized-first-responder"
@@ -200,7 +207,7 @@ extension RunnerTests {
         }
       }
 #endif
-      if let currentTarget = try reader.input() {
+      if let currentTarget {
         textEntryRoute = "xctest-element"
         reader.dispatch { currentTarget.element.typeText(value) }
         return nil
@@ -491,16 +498,14 @@ extension RunnerTests {
       return TextEntryResult(verified: nil, repaired: false, expectedText: expectedText, observedText: nil, failure: failure)
     }
     // An input the clear removed or let another take the place of has nowhere for the repair to go.
-    guard let input = try reader.input() else {
-      return TextEntryResult(
-        verified: nil,
-        repaired: false,
-        expectedText: expectedText,
-        observedText: nil,
-        failure: .commitNotObserved
-      )
+    do {
+      guard let input = try inputForTextPost(&reader) else {
+        return TextEntryResult(verified: nil, repaired: false, expectedText: expectedText, observedText: nil, failure: .commitNotObserved)
+      }
+      reader.dispatch { input.element.typeText(expectedText) }
+    } catch is ClearFocusLost {
+      return TextEntryResult(verified: nil, repaired: false, expectedText: expectedText, observedText: nil, failure: .clearNotObserved)
     }
-    reader.dispatch { input.element.typeText(expectedText) }
     return try verifyTextEntry(
       reader: &reader,
       expectedText: expectedText,
