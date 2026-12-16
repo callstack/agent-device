@@ -19,11 +19,15 @@ import { isSessionRecording } from '../../../../core/session-script-publication-
 // now derived from the lifecycle, so the only thing left to pin here is that a re-open carries the
 // publication state through untouched — it has no arming decision to get wrong.
 
-function reopen(existingSession: ReturnType<typeof makeIosSession>) {
+function reopen(
+  existingSession: ReturnType<typeof makeIosSession>,
+  route: { metroForward?: undefined } = {},
+) {
   const store = makeSessionStore();
   const ref = store.publish(existingSession.name, existingSession);
   return store.requireCurrent(
     publishOpenSession({
+      ...route,
       req: { token: 't', command: 'open', positionals: [], session: existingSession.name },
       sessionStore: store,
       sessionName: existingSession.name,
@@ -43,7 +47,9 @@ test('provisional publication preserves the existing Metro route until the open 
     closed: false,
     close: async () => {},
   };
-  assert.equal(reopen(makeIosSession('s', { metroForward })).metroForward, metroForward);
+  const provisional = reopen(makeIosSession('s', { metroForward }));
+  assert.equal(provisional.metroForward, metroForward);
+  assert.equal(reopen(provisional, { metroForward: undefined }).metroForward, undefined);
 });
 
 test('#1533: a re-open leaves an aborted authoring lifecycle aborted, and not recording', () => {

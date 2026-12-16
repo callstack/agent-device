@@ -26,7 +26,6 @@ export async function planMetroForward(params: MetroForwardInput) {
   const port = requestedForwardPort(params);
   const sameDevice = previous?.deviceId === deviceId && !previous.closed;
   let created: Forward | undefined;
-  let committed = false;
   if (port !== undefined) {
     if (!start)
       throw new AppError(
@@ -59,10 +58,10 @@ export async function planMetroForward(params: MetroForwardInput) {
       return created;
     },
     commit() {
-      committed = true;
+      created = undefined;
     },
-    async [Symbol.asyncDispose]() {
-      if (!committed) await created?.close();
+    async releaseUncommitted() {
+      await created?.close();
     },
   };
 }

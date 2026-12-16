@@ -21,27 +21,27 @@ async function setup(device: DeviceInfo = ANDROID_EMULATOR, provider = false) {
     runtime: localMetro(8085),
     start,
   };
-  await using first = await planMetroForward(params);
+  const first = await planMetroForward(params);
   const previous = await first.finish(true);
   first.commit();
+  await first.releaseUncommitted();
   return { params: { ...params, session: { metroForward: previous } }, close };
 }
 
 test('reuses one port and rolls back only the failed replacement', async () => {
   const { params, close } = await setup();
-  await using repeat = await planMetroForward(params);
+  const repeat = await planMetroForward(params);
   expect(await repeat.finish(true)).toBe(params.session.metroForward);
   repeat.commit();
   expect(params.start).toHaveBeenCalledTimes(1);
   const replacement = vi.fn(async () => {});
-  {
-    await using change = await planMetroForward({
-      ...params,
-      runtime: localMetro(9999),
-      start: async () => replacement,
-    });
-    expect(change.report).toEqual({ metroForwardedPort: 9999 });
-  }
+  const change = await planMetroForward({
+    ...params,
+    runtime: localMetro(9999),
+    start: async () => replacement,
+  });
+  expect(change.report).toEqual({ metroForwardedPort: 9999 });
+  await change.releaseUncommitted();
   expect(replacement).toHaveBeenCalledTimes(1);
   expect(close).not.toHaveBeenCalled();
   await params.session.metroForward?.close();
@@ -53,7 +53,7 @@ test.each([8085, undefined])(
   'switching devices retires the previous route with port %s',
   async (port) => {
     const { params, close } = await setup();
-    await using change = await planMetroForward({
+    const change = await planMetroForward({
       ...params,
       device: { ...params.device, id: 'second' },
       runtime: port ? localMetro(port) : undefined,
@@ -69,7 +69,7 @@ test.each([8085, undefined])(
 test('switches the single iOS tunnel before binding and releases it on manual routing', async () => {
   const { params, close } = await setup(limrunIos, true);
   const release = vi.fn(async () => {});
-  await using change = await planMetroForward({
+  const change = await planMetroForward({
     ...params,
     runtime: localMetro(8086),
     start: async (port) => {
@@ -80,7 +80,7 @@ test('switches the single iOS tunnel before binding and releases it on manual ro
   });
   const previous = await change.finish(true);
   change.commit();
-  await using manual = await planMetroForward({
+  const manual = await planMetroForward({
     ...params,
     session: { metroForward: previous },
     flags: { metroReverse: false },
@@ -92,7 +92,7 @@ test('switches the single iOS tunnel before binding and releases it on manual ro
 
 test('local Apple simulators reach localhost without a provider tunnel', async () => {
   const start = vi.fn(async () => async () => {});
-  await using local = await planMetroForward({
+  const local = await planMetroForward({
     device: IOS_SIMULATOR,
     provider: false,
     flags: { metroReverse: true },

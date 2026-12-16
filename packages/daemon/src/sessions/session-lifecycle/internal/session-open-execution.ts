@@ -280,7 +280,7 @@ export async function completeOpenCommand(params: {
     bootPerformance: params.bootPerformance,
   });
 
-  await using forward = await planMetroForward({
+  const forward = await planMetroForward({
     session: existingSession,
     device,
     provider: lifecycle.owner.kind === 'provider-runtime',
@@ -288,160 +288,164 @@ export async function completeOpenCommand(params: {
     runtime: runtimeHints,
     start: params.startMetroForward,
   });
-  const provisionalSession = await prepareOpenDispatchSession({
-    req,
-    sessionName,
-    sessionStore,
-    device,
-    surface,
-    sessionAppBundleId,
-    appName,
-    appFromUrlLookup,
-    existingRef,
-    bootOwnership,
-    androidLaunchIdentity: params.androidLaunchIdentity,
-  });
-  if (provisionalSession.type === 'response') return provisionalSession;
-  const openDispatchRef = provisionalSession.ref;
-  requireOpenSessionAdmission(req, sessionStore, openDispatchRef);
-  const openDispatchSession = openDispatchRef
-    ? sessionStore.requireCurrent(openDispatchRef)
-    : undefined;
-  const openStartedAtMs = Date.now();
-  const markUnconfirmedRelaunch = () => {
-    if (existingRef && shouldRelaunch && sessionStore.resolveCurrent(existingRef)) {
-      sessionStore.markCloseEffectsUnconfirmed(existingRef);
-    }
-  };
-  const outcome = await lifecycle.operations
-    .openApplication({
-      target: openTarget,
-      positionals: openPositionals,
-      outPath: req.flags?.out,
-      runtimeLaunchUrl: runtimeHints?.launchUrl,
-      appBundleId: sessionAppBundleId,
-      boundAppBundleId: namedSessionApp(existingSession),
+  try {
+    const provisionalSession = await prepareOpenDispatchSession({
+      req,
+      sessionName,
+      sessionStore,
+      device,
       surface,
-      hasExistingSession: existingSession !== undefined,
-      relaunch: shouldRelaunch,
-      prewarmRunnerBeforeOpen: req.flags?.maestro?.prewarmRunnerBeforeOpen === true,
-      enableTestIme: shouldActivateAndroidTestIme(device, req),
-      stateDir: sessionStore.resolveDaemonStateDir(),
-      runtimeHints: openApplicationRuntimeHints(runtimeHints, applyRuntimeHints),
-      execution: applicationLifecycleExecutionFromRequest(
-        req,
-        logPath,
-        openDispatchSession?.trace?.outPath,
-      ),
-    })
-    .catch((error: unknown) => {
-      const effectsConfirmedOrUndispatched =
-        error instanceof AppError && readDispatchDisclosure(error.details) === 'no';
-      if (!effectsConfirmedOrUndispatched) markUnconfirmedRelaunch();
-      throw error;
+      sessionAppBundleId,
+      appName,
+      appFromUrlLookup,
+      existingRef,
+      bootOwnership,
+      androidLaunchIdentity: params.androidLaunchIdentity,
     });
-  // One id feeds the session and the hint binding, so a later open compares one resolution. Each
-  // platform reports the prepared id back when there is one; Android reports the app it saw for a
-  // target without one, such as a deep link with no current app.
-  sessionAppBundleId ??= outcome.appBundleId;
-  const timing: OpenTiming = { ...outcome.timing };
-  const startupSample = openTarget
-    ? buildStartupPerfSample(openStartedAtMs, openTarget, sessionAppBundleId)
-    : undefined;
-  if (isRequestCanceled(req.meta?.requestId)) {
-    markUnconfirmedRelaunch();
-    const canceled = createRequestCanceledError();
-    return {
-      type: 'response',
-      response: errorResponse(canceled.code, canceled.message, canceled.details),
+    if (provisionalSession.type === 'response') return provisionalSession;
+    const openDispatchRef = provisionalSession.ref;
+    requireOpenSessionAdmission(req, sessionStore, openDispatchRef);
+    const openDispatchSession = openDispatchRef
+      ? sessionStore.requireCurrent(openDispatchRef)
+      : undefined;
+    const openStartedAtMs = Date.now();
+    const markUnconfirmedRelaunch = () => {
+      if (existingRef && shouldRelaunch && sessionStore.resolveCurrent(existingRef)) {
+        sessionStore.markCloseEffectsUnconfirmed(existingRef);
+      }
     };
-  }
+    const outcome = await lifecycle.operations
+      .openApplication({
+        target: openTarget,
+        positionals: openPositionals,
+        outPath: req.flags?.out,
+        runtimeLaunchUrl: runtimeHints?.launchUrl,
+        appBundleId: sessionAppBundleId,
+        boundAppBundleId: namedSessionApp(existingSession),
+        surface,
+        hasExistingSession: existingSession !== undefined,
+        relaunch: shouldRelaunch,
+        prewarmRunnerBeforeOpen: req.flags?.maestro?.prewarmRunnerBeforeOpen === true,
+        enableTestIme: shouldActivateAndroidTestIme(device, req),
+        stateDir: sessionStore.resolveDaemonStateDir(),
+        runtimeHints: openApplicationRuntimeHints(runtimeHints, applyRuntimeHints),
+        execution: applicationLifecycleExecutionFromRequest(
+          req,
+          logPath,
+          openDispatchSession?.trace?.outPath,
+        ),
+      })
+      .catch((error: unknown) => {
+        const effectsConfirmedOrUndispatched =
+          error instanceof AppError && readDispatchDisclosure(error.details) === 'no';
+        if (!effectsConfirmedOrUndispatched) markUnconfirmedRelaunch();
+        throw error;
+      });
+    // One id feeds the session and the hint binding, so a later open compares one resolution. Each
+    // platform reports the prepared id back when there is one; Android reports the app it saw for a
+    // target without one, such as a deep link with no current app.
+    sessionAppBundleId ??= outcome.appBundleId;
+    const timing: OpenTiming = { ...outcome.timing };
+    const startupSample = openTarget
+      ? buildStartupPerfSample(openStartedAtMs, openTarget, sessionAppBundleId)
+      : undefined;
+    if (isRequestCanceled(req.meta?.requestId)) {
+      markUnconfirmedRelaunch();
+      const canceled = createRequestCanceledError();
+      return {
+        type: 'response',
+        response: errorResponse(canceled.code, canceled.message, canceled.details),
+      };
+    }
 
-  requireOpenSessionAdmission(req, sessionStore, openDispatchRef);
-  const replacedRuntimeHintsWarning = await clearReplacedRuntimeHints(
-    replacedRuntimeHints,
-    sessionAppBundleId,
-  );
-  if (existingRef) {
-    markDeferredInteractionOutcome({
-      session: sessionStore.requireCurrent(existingRef),
-      command: 'open',
-      positionals: [],
-      flags: undefined,
-      androidFreshnessBaseline: freshnessBaseline,
+    requireOpenSessionAdmission(req, sessionStore, openDispatchRef);
+    const replacedRuntimeHintsWarning = await clearReplacedRuntimeHints(
+      replacedRuntimeHints,
+      sessionAppBundleId,
+    );
+    if (existingRef) {
+      markDeferredInteractionOutcome({
+        session: sessionStore.requireCurrent(existingRef),
+        command: 'open',
+        positionals: [],
+        flags: undefined,
+        androidFreshnessBaseline: freshnessBaseline,
+      });
+    }
+    const sessionStateDir = sessionStore.ensureSessionDir(sessionName);
+    const requestLogPath = resolveSessionRequestLogPath(
+      sessionStateDir,
+      requestDiagnosticsRecordId(req),
+      'request-records',
+    );
+    timing.totalDurationMs = Math.max(0, Date.now() - openCommandStartedAtMs);
+    emitDiagnostic({
+      level: 'info',
+      phase: 'open_timing',
+      durationMs: timing.totalDurationMs,
+      data: timing,
     });
+    const metroForward = await forward.finish(req.runtime !== undefined);
+    const nextRef = publishOpenSession({
+      metroForward,
+      req,
+      sessionStore,
+      sessionName,
+      existingRef: openDispatchRef,
+      device,
+      surface,
+      appBundleId: sessionAppBundleId,
+      appName,
+      appFromUrlLookup,
+      deviceClaim,
+      bootOwnership,
+      androidLaunchIdentity: params.androidLaunchIdentity,
+    });
+    forward.commit();
+    const openResult = buildOpenResult({
+      sessionName: openDispatchSession?.name ?? resolvePublicSessionName(req),
+      sessionStateDir,
+      runnerLogPath: resolveSessionRunnerLogPath(sessionStateDir),
+      requestLogPath,
+      eventLogPath: sessionStore.resolveEventLogPath(nextRef),
+      appName,
+      appBundleId: sessionAppBundleId,
+      surface,
+      startup: startupSample,
+      timing,
+      device,
+      runtime: runtimeHints,
+      runtimeHintCount: countConfiguredRuntimeHints,
+      sessionReused: existingSession !== undefined,
+      selection: preparedSelection,
+      outcome,
+      tookOverDeviceClaim,
+      hidePreviousClaimOwner: shouldHidePreviousClaimOwner(req, sessionStore, tookOverDeviceClaim),
+      replacedRuntimeHintsWarning,
+    });
+    recordPublishedOpen({
+      req,
+      sessionStore,
+      sessionName,
+      ref: nextRef,
+      appBundleId: sessionAppBundleId,
+      runtimeHints,
+      sessionReused: existingRef !== undefined,
+      positionals: openPositionals,
+      postOpenObservation: timing.postOpenObservation,
+      result: openResult,
+    });
+    return {
+      type: 'opened',
+      ref: nextRef,
+      response: {
+        ok: true,
+        data: { ...openResult, ...forward.report },
+      },
+    };
+  } finally {
+    await forward.releaseUncommitted();
   }
-  const sessionStateDir = sessionStore.ensureSessionDir(sessionName);
-  const requestLogPath = resolveSessionRequestLogPath(
-    sessionStateDir,
-    requestDiagnosticsRecordId(req),
-    'request-records',
-  );
-  timing.totalDurationMs = Math.max(0, Date.now() - openCommandStartedAtMs);
-  emitDiagnostic({
-    level: 'info',
-    phase: 'open_timing',
-    durationMs: timing.totalDurationMs,
-    data: timing,
-  });
-  const metroForward = await forward.finish(req.runtime !== undefined);
-  const nextRef = publishOpenSession({
-    metroForward,
-    req,
-    sessionStore,
-    sessionName,
-    existingRef: openDispatchRef,
-    device,
-    surface,
-    appBundleId: sessionAppBundleId,
-    appName,
-    appFromUrlLookup,
-    deviceClaim,
-    bootOwnership,
-    androidLaunchIdentity: params.androidLaunchIdentity,
-  });
-  forward.commit();
-  const openResult = buildOpenResult({
-    sessionName: openDispatchSession?.name ?? resolvePublicSessionName(req),
-    sessionStateDir,
-    runnerLogPath: resolveSessionRunnerLogPath(sessionStateDir),
-    requestLogPath,
-    eventLogPath: sessionStore.resolveEventLogPath(nextRef),
-    appName,
-    appBundleId: sessionAppBundleId,
-    surface,
-    startup: startupSample,
-    timing,
-    device,
-    runtime: runtimeHints,
-    runtimeHintCount: countConfiguredRuntimeHints,
-    sessionReused: existingSession !== undefined,
-    selection: preparedSelection,
-    outcome,
-    tookOverDeviceClaim,
-    hidePreviousClaimOwner: shouldHidePreviousClaimOwner(req, sessionStore, tookOverDeviceClaim),
-    replacedRuntimeHintsWarning,
-  });
-  recordPublishedOpen({
-    req,
-    sessionStore,
-    sessionName,
-    ref: nextRef,
-    appBundleId: sessionAppBundleId,
-    runtimeHints,
-    sessionReused: existingRef !== undefined,
-    positionals: openPositionals,
-    postOpenObservation: timing.postOpenObservation,
-    result: openResult,
-  });
-  return {
-    type: 'opened',
-    ref: nextRef,
-    response: {
-      ok: true,
-      data: { ...openResult, ...forward.report },
-    },
-  };
 }
 
 function shouldHidePreviousClaimOwner(

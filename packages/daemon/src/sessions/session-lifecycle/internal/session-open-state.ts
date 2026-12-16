@@ -56,15 +56,15 @@ export function publishOpenSession(params: {
   requireOpenSessionAdmission(req, store, existingRef);
   if (existingRef) {
     store.updateOpenDevice(existingRef, device, bootOwnership, params.androidLaunchIdentity);
-    const session = store.update(existingRef, {
+    const session = store.update(existingRef, (current) => ({
       // Provisional publication leaves the route untouched until launch commits its replacement.
-      ...('metroForward' in params ? { metroForward: params.metroForward } : {}),
+      metroForward: 'metroForward' in params ? params.metroForward : current.metroForward,
       surface,
       appBundleId,
       appName,
       // A targeted open owns the app it opened, so close terminates it again.
-      appProvenance: params.appFromUrlLookup ? 'url-lookup' : undefined,
-    });
+      appProvenance: params.appFromUrlLookup ? ('url-lookup' as const) : undefined,
+    }));
     if (deviceClaim) session.deviceClaim = deviceClaim;
     clearSessionSnapshot(session);
     return store.refresh(existingRef);

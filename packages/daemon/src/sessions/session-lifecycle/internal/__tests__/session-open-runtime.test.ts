@@ -305,12 +305,8 @@ test('unsupported forwarding fails before applying hints or launching the app', 
   expect(mockApplyRuntimeHints).not.toHaveBeenCalled();
 });
 
-test('verified local Metro is acquired before dispatch, reused and released by session close', async () => {
-  const store = makeSessionStore();
-  const session = 'metro-route';
-  const close = vi.fn(async () => {});
-  const create = vi.fn(async () => close);
-  const bind: BindDevice = async (device, use) => {
+function bindMetro(create: () => Promise<() => Promise<void>>): BindDevice {
+  return async (device, use) => {
     const binding = await mockBindDeviceRuntime(device, use);
     return {
       ...binding,
@@ -323,6 +319,35 @@ test('verified local Metro is acquired before dispatch, reused and released by s
       },
     };
   };
+}
+
+test('a failed launch releases its unpublished Metro route', async () => {
+  mockResolveTargetDevice.mockResolvedValue(makeAndroidEmulator());
+  mockResolveAndroidPackage.mockResolvedValue('com.example.demo');
+  mockDispatch.mockRejectedValueOnce(new Error('launch failed'));
+  const close = vi.fn(async () => {});
+  await expect(
+    runSessionCommand(
+      makeSessionStore(),
+      {
+        session: 'failed-metro',
+        command: 'open',
+        positionals: ['com.example.demo'],
+        flags: { platform: 'android', metroReverse: true },
+        runtime: { metroHost: 'localhost', metroPort: 8085 },
+      },
+      bindMetro(async () => close),
+    ),
+  ).rejects.toThrow('launch failed');
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+test('verified local Metro is acquired before dispatch, reused and released by session close', async () => {
+  const store = makeSessionStore();
+  const session = 'metro-route';
+  const close = vi.fn(async () => {});
+  const create = vi.fn(async () => close);
+  const bind = bindMetro(create);
   mockResolveTargetDevice.mockResolvedValue(makeAndroidEmulator());
   mockResolveAndroidPackage.mockResolvedValue('com.example.demo');
   const applies = recordRuntimeHintApplies();
