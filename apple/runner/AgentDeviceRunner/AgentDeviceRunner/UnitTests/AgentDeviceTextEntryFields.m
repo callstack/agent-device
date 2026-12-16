@@ -147,8 +147,9 @@ static NSUInteger AgentDeviceTextEntryValueReads = 0;
     }
     return NO;
   }
-  if (range.length > 0 && string.length == 0 &&
-      [arguments containsObject:@"--agent-device-text-entry-witness-resign-on-delete"]) {
+  if ((range.length > 0 && string.length == 0 &&
+       [arguments containsObject:@"--agent-device-text-entry-witness-resign-on-delete"]) ||
+      (string.length > 0 && [arguments containsObject:@"--agent-device-text-entry-witness-resign-on-insert"])) {
     dispatch_async(dispatch_get_main_queue(), ^{
       [textField resignFirstResponder];
     });

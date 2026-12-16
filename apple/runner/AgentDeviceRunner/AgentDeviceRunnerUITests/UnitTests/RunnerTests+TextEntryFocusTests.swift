@@ -132,6 +132,19 @@ extension RunnerTests {
   }
 
   @MainActor
+  func testPacedReplacementReportsPartialEntryWhenTheFirstCharacterResignsFocus() throws {
+    let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-witness-resign-on-insert"])
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    field.tap()
+    let failures = currentXCTestFailureCount()
+    let response = try executeWitnessEntry(field, text: "hello", delayMs: 150)
+    XCTAssertFalse(response.ok)
+    XCTAssertEqual(response.error?.code, TextEntryFailure.commitNotObserved.rawValue)
+    XCTAssertFalse(didRecordXCTestFailure(since: failures))
+    XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "h")
+  }
+
+  @MainActor
   func testMissingTerminalReadKeepsTheFocusRequirementForTheNextPost() throws {
     let field = try launchTextEntryWitness(prefilled: true)
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }

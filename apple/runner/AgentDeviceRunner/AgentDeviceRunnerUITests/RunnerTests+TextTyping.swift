@@ -184,9 +184,11 @@ extension RunnerTests {
       do {
         currentTarget = try inputForTextPost(&reader)
       } catch is ClearFocusLost {
-        return .clearNotObserved
+        return textEntryRoute == nil ? .clearNotObserved : .commitNotObserved
       }
-      if currentTarget == nil && reader.focusedClear != nil { return .notFocused }
+      if currentTarget == nil && reader.focusedClear != nil {
+        return textEntryRoute == nil ? .notFocused : .commitNotObserved
+      }
 #if os(iOS)
       if shouldUseSynthesizedFirstResponderType {
         guard currentTarget != nil else {
