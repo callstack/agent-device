@@ -277,8 +277,9 @@ the app is in, not the one a repair would leave.
 On an iOS Simulator, `fill` chooses how to clear a readable, non-empty field on the first pass.
 If the field reports keyboard focus, the runner prepares the simulator keyboard HID service for Delete.
 If preparation fails before any key is sent, the runner uses XCTest for every pass.
-Both routes require the field to retain focus. If a later pass no longer observes focus, the runner
-sends no more keys and returns `TEXT_INPUT_CLEAR_NOT_OBSERVED`. A failed HID dispatch also stops
+Both routes require the field to retain focus. If the field disappears or loses focus before the first
+replacement character, the runner returns `TEXT_INPUT_CLEAR_NOT_OBSERVED` and sends no more keys.
+A failed HID dispatch also stops
 the clear without retrying through XCTest. If typing already started, a loss of focus before the next
 post or a stopped append repair returns `TEXT_INPUT_COMMIT_NOT_OBSERVED`.
 Physical devices and simulator fields that did not report

@@ -180,15 +180,14 @@ extension RunnerTests {
     }
 
     func typeIntoCurrentTarget(_ value: String) throws -> TextEntryFailure? {
+      let interrupted: TextEntryFailure = textEntryRoute == nil ? .clearNotObserved : .commitNotObserved
       let currentTarget: ResolvedTextEntryInput?
       do {
         currentTarget = try inputForTextPost(&reader)
       } catch is ClearFocusLost {
-        return textEntryRoute == nil ? .clearNotObserved : .commitNotObserved
+        return interrupted
       }
-      if currentTarget == nil && reader.focusedClear != nil {
-        return textEntryRoute == nil ? .notFocused : .commitNotObserved
-      }
+      if currentTarget == nil && reader.focusedClear != nil { return interrupted }
 #if os(iOS)
       if shouldUseSynthesizedFirstResponderType {
         guard currentTarget != nil else {

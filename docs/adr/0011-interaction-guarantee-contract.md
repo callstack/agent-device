@@ -449,11 +449,14 @@ Rejected: accessibility activation (`AXElement press`). It reports success on a 
 
 #### Simulator text clear Delete dispatch (amendment, 2026-12)
 
-On an iOS Simulator, the `fill` clear of a readable field that reports keyboard focus selects its text with the XCTest Command-A record, then presses Delete on the simulator keyboard HID service from inside the simulator.
+On an iOS Simulator, `fill` sends no clear key to a field it confirms is empty.
+For a readable, non-empty field with keyboard focus, the runner selects the text with XCTest Command-A and presses Delete through the simulator keyboard HID service.
 UIKit handles that Delete as a hardware key press, so the field's edit callbacks can refuse or rewrite it as they do for the XCTest Delete record.
 The clear reads the field until its value moves off the value before the Delete, for a bounded window, because the app handles the key after its dispatch returns.
 The route is chosen on the first clear pass, and a later pass never switches routes; if the bound input loses keyboard focus, the clear stops without sending another key.
-After the first pass observes focus, losing it on either the HID or XCTest route refuses the fill with `TEXT_INPUT_CLEAR_NOT_OBSERVED` and types nothing. A failed HID dispatch causes the same refusal.
+If the focused field disappears or loses focus before the first replacement character, the runner returns `TEXT_INPUT_CLEAR_NOT_OBSERVED` and types nothing.
+A failed HID dispatch causes the same refusal.
+If typing has already started, an interrupted post or repair returns `TEXT_INPUT_COMMIT_NOT_OBSERVED`.
 If the simulator keyboard cannot be prepared before the first key, the clear uses XCTest for every pass. A viewer can occupy the keyboard service while XCTest still works. Once HID dispatch starts, a failure can mean a partial press, so the clear never retries it through XCTest.
 Physical devices and unreadable or masked fields keep the XCTest records.
 The reason: each XCTest key record waits for its own round trip, and the HID Delete returns once it is dispatched.

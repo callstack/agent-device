@@ -242,6 +242,23 @@ extension RunnerTests {
     }
   }
 
+  @MainActor
+  func testSimulatorFillRefusesWhenDeleteRemovesTheFieldBeforeReplacement() throws {
+    let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-populated-successor"])
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    field.tap()
+    XCTAssertTrue(keyboardFocusConfirmed(app: app, element: field))
+    let failures = currentXCTestFailureCount()
+
+    let response = try executeWitnessEntry(field, text: "hello")
+
+    XCTAssertFalse(response.ok)
+    XCTAssertEqual(response.error?.code, TextEntryFailure.clearNotObserved.rawValue)
+    XCTAssertFalse(didRecordXCTestFailure(since: failures))
+    XCTAssertFalse(field.exists)
+    XCTAssertEqual(app.textFields["agent-device-auto-submit-next-screen-input"].value as? String, "next screen value")
+  }
+
   /// A HID clear whose field loses focus after a refused pass stops with the old text in place, so
   /// the fill refuses and types nothing after it.
   @MainActor
