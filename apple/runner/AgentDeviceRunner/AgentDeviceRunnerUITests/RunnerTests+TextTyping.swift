@@ -496,27 +496,32 @@ extension RunnerTests {
       expectedText.count,
       observedText.count
     )
-    if let failure = try clearTextInput(app: app, reader: &reader) {
-      return TextEntryResult(verified: nil, repaired: false, expectedText: expectedText, observedText: nil, failure: failure)
-    }
-    // An input the clear removed or let another take the place of has nowhere for the repair to go.
-    do {
-      guard let input = try inputForTextPost(&reader) else {
-        return TextEntryResult(verified: nil, repaired: false, expectedText: expectedText, observedText: nil, failure: .commitNotObserved)
-      }
-      reader.dispatch { input.element.typeText(expectedText) }
-    } catch is ClearFocusLost {
-      return TextEntryResult(verified: nil, repaired: false, expectedText: expectedText, observedText: nil, failure: .clearNotObserved)
-    }
-    return try verifyTextEntry(
-      reader: &reader,
-      expectedText: expectedText,
-      repaired: true
-    )
+    return try repairAppendTextEntry(app: app, reader: &reader, expectedText: expectedText)
 #else
     return initialResult
 #endif
   }
+
+#if os(iOS)
+  // The original append has already posted. A stopped repair cannot claim that nothing was typed.
+  func repairAppendTextEntry(
+    app: XCUIApplication,
+    reader: inout TextEntryReader,
+    expectedText: String
+  ) throws -> TextEntryResult {
+    let unconfirmed = TextEntryResult(
+      verified: nil, repaired: false, expectedText: expectedText, observedText: nil, failure: .commitNotObserved
+    )
+    guard try clearTextInput(app: app, reader: &reader) == nil else { return unconfirmed }
+    do {
+      guard let input = try inputForTextPost(&reader) else { return unconfirmed }
+      reader.dispatch { input.element.typeText(expectedText) }
+    } catch is ClearFocusLost {
+      return unconfirmed
+    }
+    return try verifyTextEntry(reader: &reader, expectedText: expectedText, repaired: true)
+  }
+#endif
 
   private func verifyTextEntry(
     reader: inout TextEntryReader,

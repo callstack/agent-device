@@ -165,6 +165,16 @@ extension RunnerTests {
     XCTAssertNotNil(try reader.input()) // The replacement baseline re-resolves the field.
     XCTAssertThrowsError(try inputForTextPost(&reader)) { XCTAssertTrue($0 is ClearFocusLost) }
     XCTAssertEqual(reads, 2)
+
+    // The repair clear sees no field. The next read finds it again without focus.
+    reader.dispatch {}
+    reads = 0
+    let failures = currentXCTestFailureCount()
+    let repair = try repairAppendTextEntry(app: app, reader: &reader, expectedText: "seedvalue!")
+    XCTAssertEqual(repair.failure, .commitNotObserved)
+    XCTAssertFalse(repair.repaired)
+    XCTAssertFalse(didRecordXCTestFailure(since: failures))
+    XCTAssertEqual(reads, 2)
     XCTAssertEqual(field.value as? String, "seedvalue")
   }
 

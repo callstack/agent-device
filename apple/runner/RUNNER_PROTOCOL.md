@@ -279,7 +279,9 @@ If the field reports keyboard focus, the runner prepares the simulator keyboard 
 If preparation fails before any key is sent, the runner uses XCTest for every pass.
 Both routes require the field to retain focus. If a later pass no longer observes focus, the runner
 sends no more keys and returns `TEXT_INPUT_CLEAR_NOT_OBSERVED`. A failed HID dispatch also stops
-the clear without retrying through XCTest. Physical devices and simulator fields that did not report
+the clear without retrying through XCTest. If typing already started, a loss of focus before the next
+post or a stopped append repair returns `TEXT_INPUT_COMMIT_NOT_OBSERVED`.
+Physical devices and simulator fields that did not report
 focus on the first pass use XCTest without this focus requirement. An empty field gets no clear key.
 
 When the first read after a HID Delete still shows the previous value, the read repeats every
