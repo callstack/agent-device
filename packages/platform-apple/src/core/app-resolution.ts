@@ -41,8 +41,6 @@ type IosAppResolutionOptions = Readonly<{
    * through `resolveMacOsApp`.
    */
   installedOnly?: boolean;
-  /** Cancels the caller: an aborted signal launches nothing, an in-flight abort ends the app read. */
-  signal?: AbortSignal;
 }>;
 
 export async function resolveIosApp(
@@ -67,9 +65,7 @@ export async function resolveIosApp(
   const list =
     device.kind === 'simulator'
       ? await requireSimulatorApps(device)
-      : await resolveIosPhysicalDeviceControl(device).listApps(device, 'all', {
-          signal: options.signal,
-        });
+      : await resolveIosPhysicalDeviceControl(device).listApps(device, 'all');
   return lookup.set(matchInstalledIosApp(list, app, trimmed, alias));
 }
 
@@ -315,8 +311,9 @@ function parseUrlScheme(url: string): string | undefined {
 }
 
 /**
- * `options.signal` cancels the caller on every device kind: a simulator read is aborted with it,
- * and a physical read refuses an already-aborted signal or ends an in-flight `devicectl` read.
+ * `timeoutMs` bounds a simulator's `simctl listapps` read; `signal` cancels the caller on every
+ * device kind: a physical read refuses an already-aborted signal or ends an in-flight `devicectl`
+ * read. The macOS host ignores both.
  */
 export async function listIosApps(
   device: DeviceInfo,
@@ -330,7 +327,7 @@ export async function listIosApps(
     const apps = await listSimulatorApps(device, options);
     return filterAppleAppsByBundlePrefix(apps, filter);
   }
-  return await resolveIosPhysicalDeviceControl(device).listApps(device, filter, options);
+  return await resolveIosPhysicalDeviceControl(device).listApps(device, filter, options?.signal);
 }
 
 async function listSimulatorApps(

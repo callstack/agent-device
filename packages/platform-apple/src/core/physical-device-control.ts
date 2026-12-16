@@ -27,7 +27,6 @@ import {
   type IosPhysicalDeviceScreenshotOptions,
 } from './physical-device-screenshot.ts';
 import { runXcrun } from './tool-provider.ts';
-import type { SimulatorAppListOptions } from './tool-provider-types.ts';
 import type {
   AppleRunnerCommandExecutor,
   AppleRunnerCommandOptions,
@@ -45,12 +44,8 @@ type IosPhysicalDeviceLaunchOptions = {
 
 export type IosPhysicalDeviceControl = IosPhysicalDeviceRunnerControl & {
   ensureReady(device: DeviceInfo, signal?: AbortSignal): Promise<void>;
-  /** `options.signal` cancels the caller: an aborted signal launches nothing, an in-flight abort ends the read. */
-  listApps(
-    device: DeviceInfo,
-    filter: AppsFilter,
-    options?: SimulatorAppListOptions,
-  ): Promise<IosAppInfo[]>;
+  /** `signal` cancels the caller: an aborted signal launches nothing, an in-flight abort ends the read. */
+  listApps(device: DeviceInfo, filter: AppsFilter, signal?: AbortSignal): Promise<IosAppInfo[]>;
   launchApp(
     device: DeviceInfo,
     bundleId: string,
