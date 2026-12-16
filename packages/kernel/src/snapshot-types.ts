@@ -255,6 +255,8 @@ export type RawSnapshotNode = {
    * never an actionable target.
    */
   coveredBy?: SnapshotCoveringNode;
+  /** Capture-local link to a hit-tested cover. Consumed before publication. */
+  policyCoverIndex?: number;
   presentationHints?: string[];
   /**
    * Backend-minted ref for this node, when the capture backend already assigns a

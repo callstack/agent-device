@@ -34,6 +34,9 @@ export function normalizeSnapshotTree(nodes: RawSnapshotNode[]): RawSnapshotNode
       index,
       depth,
       parentIndex,
+      ...(node.policyCoverIndex !== undefined
+        ? { policyCoverIndex: originalToNormalizedIndex.get(node.policyCoverIndex) }
+        : {}),
     });
     ancestorStack.push({ depth, index });
   }

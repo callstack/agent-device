@@ -37,6 +37,7 @@ import {
 import {
   annotateCoveredSnapshotNodes,
   annotateSnapshotNodesCoveredByPolicy,
+  resolvePolicyCovers,
 } from './snapshot-occlusion.ts';
 import { coveredAndroidReplacementNodeIndexes } from './snapshot/android-replacement-surface-occlusion.ts';
 import { scopeSnapshotNodes } from './snapshot-desktop-projection.ts';
@@ -113,6 +114,7 @@ export function buildSnapshotState(
     snapshotRefMinting(data),
     snapshotRoleDialect(data?.backend),
   );
+  if (data?.producer === 'cdp-dom') resolvePolicyCovers(classified);
   const nodes = snapshotRaw
     ? classified
     : annotateUnmeasuredSnapshotNodes(

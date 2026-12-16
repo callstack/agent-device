@@ -132,8 +132,9 @@ export function annotateCoveredSnapshotNodes(
     ),
     coverCache: new Map(),
   };
-  const coveredPositions: Array<{ position: number; coveredBy?: SnapshotCoveringNode }> = [];
+  const coveredPositions: CoveredPosition[] = [];
   for (const [position, node] of nodes.entries()) {
+    if (options.producer === 'cdp-dom' && isSnapshotNodeInteractionBlocked(node)) continue;
     if (!isCandidateTouchNode(node)) continue;
     const coveringNode = findCoveringNode(scan, position, node, options);
     if (!coveringNode) continue;
@@ -253,11 +254,24 @@ function scrollableAncestorsOf(
   return scrollers;
 }
 
+/** Consume projected hit links on freshly classified nodes. A removed cover keeps its detached description. */
+export function resolvePolicyCovers(nodes: SnapshotNode[]): void {
+  for (const node of nodes) {
+    if (!('policyCoverIndex' in node)) continue;
+    const cover = node.policyCoverIndex === undefined ? undefined : nodes[node.policyCoverIndex];
+    delete node.policyCoverIndex;
+    if (!cover) continue;
+    const description = describeCoveringNode(cover, snapshotNodeKind(cover));
+    if (description) node.coveredBy = description;
+    else delete node.coveredBy;
+  }
+}
+
 /** What a backend hit test observed on top of a node, described like a scanned cover. */
 export type CoveringNodeEvidence = Pick<
   RawSnapshotNode,
   'type' | 'role' | 'subrole' | 'label' | 'rect'
->;
+> & { index?: number };
 
 /**
  * Applies backend-owned covered decisions through the same publication annotation contract. A
@@ -267,31 +281,45 @@ export function annotateSnapshotNodesCoveredByPolicy(
   nodes: RawSnapshotNode[],
   isCovered: (node: RawSnapshotNode) => boolean | CoveringNodeEvidence,
 ): RawSnapshotNode[] {
-  const coveredPositions: Array<{ position: number; coveredBy?: SnapshotCoveringNode }> = [];
+  const coveredPositions: CoveredPosition[] = [];
   for (const [position, node] of nodes.entries()) {
     if (!isCandidateTouchNode(node)) continue;
     const decision = isCovered(node);
     if (!decision) continue;
-    const coveredBy =
-      decision === true ? null : describeCoveringNode(decision, resolveSnapshotRole(decision));
-    coveredPositions.push(coveredBy ? { position, coveredBy } : { position });
+    if (decision === true) {
+      coveredPositions.push({ position });
+      continue;
+    }
+    const coveredBy = describeCoveringNode(decision, resolveSnapshotRole(decision));
+    coveredPositions.push({
+      position,
+      policyCoverIndex: decision.index,
+      coveredBy: coveredBy ?? undefined,
+    });
   }
   return annotateCoveredPositions(nodes, coveredPositions);
 }
 
+type CoveredPosition = {
+  position: number;
+  coveredBy?: SnapshotCoveringNode;
+  policyCoverIndex?: number;
+};
+
 function annotateCoveredPositions(
   nodes: RawSnapshotNode[],
-  coveredPositions: ReadonlyArray<{ position: number; coveredBy?: SnapshotCoveringNode }>,
+  coveredPositions: readonly CoveredPosition[],
 ): RawSnapshotNode[] {
   if (coveredPositions.length === 0) return nodes;
   const annotated = [...nodes];
-  for (const { position, coveredBy } of coveredPositions) {
+  for (const { position, coveredBy, policyCoverIndex } of coveredPositions) {
     const node = nodes[position]!;
     annotated[position] = {
       ...node,
       hittable: false,
       interactionBlocked: 'covered' as const,
       ...(coveredBy ? { coveredBy } : {}),
+      ...(policyCoverIndex !== undefined ? { policyCoverIndex } : {}),
       presentationHints: mergeCoveredHint(node.presentationHints),
     };
   }
