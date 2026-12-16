@@ -397,6 +397,8 @@ function clipboardReader(device: DeviceInfo, check: 'live' | 'bound') {
 
 async function resolveClipboardReader(device: DeviceInfo, check: 'live' | 'bound') {
   const { getAndroidTestImeOwnership } = await import('./ime-state.ts');
+  // The live setting confirms this daemon's activation. It cannot establish ownership
+  // after a restart or when another daemon selected the helper.
   const owner = getAndroidTestImeOwnership(device);
   if (!owner || owner.rebindUnconfirmed) return;
   const { selectAndroidImeHelperArtifact } = await import('./ime-helper.ts');

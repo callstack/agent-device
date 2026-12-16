@@ -80,10 +80,11 @@ The clipboard write rides that shell command, so `agent-device` checks each devi
 
 ## Android: clipboard read runs through the test IME
 
-Android 10+ restricts clipboard reads to the app with input focus or the current input method service, and `adb shell` is neither. `agent-device` reads the clipboard through its bundled test IME instead — an input method service may read the clipboard, and `agent-device` already installs and activates that IME. A read runs only while that IME is the device's active input method; a read never activates the IME to answer itself.
+Android 10+ restricts clipboard reads to the app with input focus or the current input method service, and `adb shell` is neither. `agent-device` reads the clipboard through its bundled test IME instead — an input method service may read the clipboard, and `agent-device` already installs and activates that IME. The current daemon must have activated the test IME. The IME must still be active. A read never activates it.
 
-- `capabilities` lists `clipboard read` only while the selected helper declares clipboard read support and is the active input method.
-- With the IME inactive, `clipboard read` fails with `UNSUPPORTED_OPERATION` and reason `android_clipboard_read_route_unavailable`. Open a session with the test IME enabled (default for emulators, `open --test-ime` to opt in on a device), then retry.
+- Check `clipboardActions.read` in the `capabilities` output. The command list includes `clipboard` even when only writes are available.
+- After a daemon restart, or if another daemon activated the helper, Android can still show the test IME as active. Reopen the session with `open --test-ime` through the daemon that will read the clipboard.
+- Without a confirmed activation, `clipboard read` fails with `UNSUPPORTED_OPERATION` and reason `android_clipboard_read_route_unavailable`. Open a session with the test IME enabled (default for emulators, `open --test-ime` to opt in on a device), then retry.
 - Clipboard reads do not require a focused editor. The active test IME returns `text: ""` when Android reports no clip and the read returns no data. If the checks disagree or Android throws an error, the read fails with `android_clipboard_read_denied`.
 - Reads over 48,000 UTF-8 bytes fail with `android_clipboard_read_too_large`. Copy smaller sections and read each separately.
 - For a clip with items, the helper reads the first text item, including an empty string. A clip with no text item fails with `android_clipboard_read_no_text`.

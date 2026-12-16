@@ -739,13 +739,16 @@ test('a host with no clipboard probe refuses rather than assuming support', asyn
   const host = androidNavigationHost();
   const withoutProbe = { ...host, androidTools: {} } as unknown as PlatformRuntimeHost;
 
-  const facts = await createAndroidPlatformRuntime(withoutProbe).inspectFacts({
-    ...ANDROID_EMULATOR,
-    id: 'android-no-probe',
-    kind: 'device',
-  });
+  const facts = await createAndroidPlatformRuntime(withoutProbe).inspectFacts(
+    { ...ANDROID_EMULATOR, id: 'android-no-probe', kind: 'device' },
+    ['readClipboard', 'writeClipboard'],
+  );
 
-  // Absence of a probe is absence of evidence, not evidence of support.
+  expect(facts.operations.readClipboard).toMatchObject({
+    available: false,
+    reason: 'owner-capability-missing',
+    hint: expect.stringContaining('provider'),
+  });
   expect(facts.operations.writeClipboard.available).toBe(false);
 });
 

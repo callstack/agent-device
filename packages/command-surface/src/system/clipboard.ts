@@ -18,7 +18,7 @@ const CLIPBOARD_COMMAND_NAME = 'clipboard';
 const CLIPBOARD_ACTION_VALUES = ['read', 'write'] as const;
 
 const clipboardCommandDescription =
-  'Read the current device clipboard text, or replace its contents with the given text. Android reads require the bundled test IME to be active and support clipboard reads. On physical devices, enable it when opening the session. Android writes require the clipboard shell command.';
+  'Read the current device clipboard text, or replace its contents with the given text. To read on Android, activate the bundled test IME through this daemon and keep it active. On physical devices, enable it when opening the session. Android writes require the clipboard shell command.';
 
 // `clipboard read` prints the clipboard content verbatim, so its warnings belong on stderr.
 const clipboardFields = {

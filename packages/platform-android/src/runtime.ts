@@ -325,7 +325,7 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
       });
     if (support === 'supported') return available;
     if (support === 'probe-failed') return clipboardReadProbeFailed;
-    if (support === 'setup-failed') {
+    if (support === undefined || support === 'setup-failed') {
       return clipboardReadSetupFailed;
     }
     return clipboardReadRouteUnavailable;
