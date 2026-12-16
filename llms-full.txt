@@ -2312,6 +2312,7 @@ agent-device doctor --remote --json
 ```
 
 * `doctor` is read-only: it never boots, installs, or changes the device. Without `--platform`, it checks every discoverable target.
+* A host tool can be slow on its first call, for example while the iOS simulator service starts. `doctor` has one deadline for its whole result. When a platform’s device inventory has not answered by then, `doctor` stops that read and answers with the checks it has. The check `device-<platform>` then has `evidence.reason: doctor_inventory_deadline_exceeded`. Run `doctor` again after the tool has started.
 * `--app` checks whether the app is installed and enables app-specific diagnostics. To check Metro reachability, run `doctor` locally on the Metro host from your project directory.
 * `--remote` runs only the checks that don’t need a booted device; use it in CI bootstrap.
 
@@ -5308,6 +5309,12 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `cloud_api_unexpected_answer` | The cloud API origin answered with a redirect, a web page, a successful response that is not JSON, or a release reply that does not confirm the session ended. The CLI does not retry the request. A 5xx answer is not one of these. Check that AGENT\_DEVICE\_CLOUD\_BASE\_URL names the cloud API origin. |
 | `connection_busy`             | A connection operation is in progress for the session.                                                                                                                                                                                                                                                      |
 | `cloud_session_not_found`     | The hosted broker could not find the session for the current credential.                                                                                                                                                                                                                                    |
+
+### `doctor`
+
+| Reason                               | Meaning                                                                                                                                            |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `doctor_inventory_deadline_exceeded` | A platform’s device inventory had not answered by the doctor request’s result deadline. Doctor stopped that read and reported the other platforms. |
 
 ### `events`
 
