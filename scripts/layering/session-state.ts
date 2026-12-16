@@ -61,7 +61,6 @@ export const SESSION_STATE_FIELD_OWNERS: Readonly<Record<string, readonly string
   deferredSurface: ['packages/daemon/src/core/deferred-interaction-outcome.ts'],
 
   // App identity follows open, deployment and observation through named patches.
-  metroForward: ['packages/daemon/src/sessions/session-lifecycle/internal/session-open-state.ts'],
   appName: [
     'packages/daemon/src/sessions/handlers/session-app-deployment.ts',
     'packages/daemon/src/sessions/session-lifecycle/internal/session-open-state.ts',
@@ -120,6 +119,8 @@ export const STORE_OWNED_SESSION_STATE_FIELDS: ReadonlySet<string> = new Set([
   // #4585: `SessionStore.updateOpenDevice` records the launch identity of the boot above in the
   // same write. Close compares it with the current emulator process before it stops the device.
   'androidLaunchIdentity',
+  // The same lifetime-checked device transition commits the route that teardown releases.
+  'metroForward',
   // #4237: `close` marks a session it keeps through `SessionStore.markCloseEffectsUnconfirmed`.
   'closeEffectsUnconfirmed',
   'createdAt',
