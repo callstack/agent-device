@@ -145,7 +145,7 @@ const devicesCommandFacet = defineCommandFacet({
     // HarmonyOS is the optional family a terminal user is most likely to name here without it, so
     // the install command is answered where the list is asked for, not on the compact card.
     cliDetail:
-      'An absent optional platform answers details.reason plugin-not-installed with its install command. Follow the command it prints.',
+      'An absent optional platform answers details.reason plugin-not-installed with its install command. Follow the command it prints. Local apksim instances are listed with the --serial value that selects them; no command selects one without it.',
   },
   metadata: devicesCommandMetadata,
   run: (client, input) => client.devices.list(input),

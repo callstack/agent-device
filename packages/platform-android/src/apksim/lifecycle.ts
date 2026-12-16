@@ -14,6 +14,7 @@ import {
   commandRejected,
   instanceRoot,
   controlUnavailable,
+  isPongReply,
   socketListens,
   type Control,
 } from './control.ts';
@@ -304,7 +305,7 @@ export class ApksimProcesses {
     try {
       await awaitWithSignal(link === undefined ? idle.promise : bound.promise, startup);
       startup.throwIfAborted();
-      if ((await watched(control)('ping', startup)).toString().trim() !== 'pong') {
+      if (!isPongReply(await watched(control)('ping', startup))) {
         throw new AppError('COMMAND_FAILED', 'Invalid apksim ping response.');
       }
       if (this.running.get(instance) !== run)

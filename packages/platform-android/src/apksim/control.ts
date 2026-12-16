@@ -46,15 +46,21 @@ export function assertApksimHome(home: string): void {
     throw new AppError('COMMAND_FAILED', 'Untrusted APKSim home.');
 }
 
+/** The instance directory parent under this home, or undefined before APKSim creates it. */
+export function apksimRunDirectory(home: string): string | undefined {
+  const storage = path.join(home, '.apksim');
+  if (!lstatIfPresent(storage)) return undefined;
+  assertApksimHome(home);
+  const run = path.join(storage, 'run');
+  return apksimDirectoryStat(storage) && apksimDirectoryStat(run) ? run : undefined;
+}
+
 export function instanceRoot(name: string): string {
   const home = hostHomeDirectory();
   assertApksimHome(home);
-  let current = home;
-  for (const segment of ['.apksim', 'run', name]) {
-    current = path.join(current, segment);
-    apksimDirectoryStat(current);
-  }
-  return current;
+  const root = path.join(apksimRunDirectory(home) ?? path.join(home, '.apksim', 'run'), name);
+  apksimDirectoryStat(root);
+  return root;
 }
 
 export type Control = (command: string, signal?: AbortSignal) => Promise<Buffer>;
@@ -79,6 +85,10 @@ export function unavailableControl(cause?: unknown) {
 
 export function apksimControl(root: string): Control {
   return endpointControl(path.join(root, 'control.sock'));
+}
+
+export function isPongReply(reply: Buffer): boolean {
+  return reply.toString().trim() === 'pong';
 }
 
 export function controlUnavailable(error: unknown): boolean {

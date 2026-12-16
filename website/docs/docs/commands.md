@@ -132,8 +132,15 @@ agent-device close --session demo
 ```
 
 Each instance keeps its packages and data under `~/.apksim/run`. Use letters, digits, underscores,
-dots and hyphens in its name. Start with a letter, digit or underscore. Numeric-only suffixes select ADB TCP ports. Discovery hides APKSim ADB endpoints and refuses direct selection of those endpoints. Discovery requires the
-explicit serial. `boot` prepares the package store. The simulator has no home screen and starts
+dots and hyphens in its name. Start with a letter, digit or underscore. Numeric-only suffixes select ADB TCP ports. Discovery hides APKSim ADB endpoints and refuses direct selection of those endpoints.
+`devices` lists your instances, running and stopped, after the ADB devices.
+Each line shows the `--serial` value to use.
+An instance counts as booted when it answers `ping`.
+Without ADB, `devices` still lists your instances. A daemon policy that names devices lists only the instances it names. If ADB fails, `devices` without `--platform` still lists them, and with `--debug` the request record names the failure (`android_adb_inventory_failed`). `devices --platform android` reports the ADB failure.
+HTTP, TCP and leased requests do not see them.
+No command selects an instance without its serial, and `--device` does not match its name.
+If your own script picks the first booted Android device from the list, skip Android rows with `kind: "simulator"`, because their apps run on your computer.
+`boot` prepares the package store. The simulator has no home screen and starts
 its process at `open`. Plain `close` stops the process this daemon launched. If the daemon
 has exited and left an orphaned instance, use `daemon stop --clean` to quit its owned instances. For manual recovery, run `ANDROID_CLI_APKSIM=1 android apksim -- ctl demo quit`
 with your instance name.

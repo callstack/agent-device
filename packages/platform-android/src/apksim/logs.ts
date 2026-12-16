@@ -7,7 +7,13 @@ import type { HostCommandResult } from '@agent-device/contracts/platform-runtime
 import { bestEffortAppLogCheck } from '@agent-device/capture-kit';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
-import { apksimInstance, controlUnavailable, instanceRoot, type ControlStream } from './control.ts';
+import {
+  apksimInstance,
+  controlUnavailable,
+  instanceRoot,
+  isPongReply,
+  type ControlStream,
+} from './control.ts';
 import { crashNotice } from './crash.ts';
 import type { ApksimProcesses } from './lifecycle.ts';
 import { openOwnedApksimStream, ownedApksimControl, ownedApksimSocketId } from './owner.ts';
@@ -43,8 +49,7 @@ export async function doctorApksimAppLogs(
   processes: ApksimLogProcesses,
 ) {
   const apksimControlAvailable = await bestEffortAppLogCheck(
-    async () =>
-      (await ownedApksimControl(root(device))('ping', signal)).toString().trim() === 'pong',
+    async () => isPongReply(await ownedApksimControl(root(device))('ping', signal)),
     signal,
   );
   const crash = apksimControlAvailable

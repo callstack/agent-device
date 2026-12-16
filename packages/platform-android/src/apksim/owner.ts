@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { lstatIfPresent } from '@agent-device/host-kit/file';
+import { lstatIfPresent, unixSocketPathFits } from '@agent-device/host-kit/file';
 import {
   ensureHostDirectorySync,
   hostHomeDirectoryFromEnv,
@@ -38,6 +38,11 @@ function ownerDir(base: string, owner: OwnerIdentity) {
 
 function endpoint(root: string, owner: OwnerIdentity) {
   return path.join(ownerDir(path.dirname(path.dirname(root)), owner), path.basename(root));
+}
+
+/** The link this daemon registers is longer than the instance's own `control.sock` path. */
+export function ownedEndpointFits(root: string): boolean {
+  return unixSocketPathFits(endpoint(root, readCurrentOwnerIdentity()));
 }
 
 function sameSocket(root: string, link: string) {

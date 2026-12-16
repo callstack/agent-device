@@ -254,6 +254,7 @@ function inventoryDeviceQuery(
       env,
     ),
     androidSerialAllowlist: resolveSortedAndroidSerialAllowlist(flags ?? {}, env),
+    ...(allowsHostDevice(req) ? { includeAppSimulators: true as const } : {}),
   };
 }
 

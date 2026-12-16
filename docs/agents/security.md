@@ -21,6 +21,7 @@ Use a local daemon with trusted APKs only.
 | Case | Rule |
 | --- | --- |
 | A request selects an Android app simulator or uses its session | Require the local Unix socket and no lease scope before discovery, locking and binding. Apply this rule to each batch step and to `close`. |
+| `devices` lists Android app simulators | Include them only for a caller that can select one. Use the inventory host home. If the host names no home, skip the scan. List only entries with a valid instance name in an owner-controlled directory that is not a link. Send only `ping`, and count only a `pong` reply as booted. Do not run the Android CLI. Do not set `includeAppSimulators` in a request that selects a device. |
 | A local request names an APK | Resolve the path once from the request working directory. Stage one private copy. Read its manifest and install that copy. Remove the copy when the binding closes. |
 | A command uses `control.sock` | Validate the instance name. Send one line. Check the response status and byte count. |
 | A request opens a URL | Send it only to the instance that this daemon owns. Name the app package in the intent. Without an installed package, APKSim can open the URL on the host. Do not put the URL in errors. |

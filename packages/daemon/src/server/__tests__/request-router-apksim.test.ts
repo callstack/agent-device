@@ -1,9 +1,14 @@
 import fs from 'node:fs';
-import { apksimAdbEndpointError } from '@agent-device/contracts/device';
+import {
+  apksimAdbEndpointError,
+  type DeviceInventoryRequest,
+} from '@agent-device/contracts/device';
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { createTestDeviceInventoryGateways } from '@agent-device/device-selection/inventory-gateways-fixtures';
 import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
+import { withLocalSocket } from '../../core/daemon-policy.ts';
+import type { DaemonRequest } from '../../core/daemon-request.ts';
 import { getResolveTargetDeviceMock } from '../../__tests__/support/request-router-dispatch-mocks.ts';
 import { fakeCreateCommandSurface } from '../../__tests__/support/command-surface-fake.ts';
 import { makeSession } from '../../__tests__/support/session-factories.ts';
@@ -156,3 +161,50 @@ test.each(['devices', 'snapshot', 'open', 'batch', 'replay'] as const)(
     expect(bind).not.toHaveBeenCalled();
   },
 );
+
+test.each<{ caller: string; socket: boolean; request: Partial<DaemonRequest>; listed: boolean }>([
+  { caller: 'a local socket', socket: true, request: {}, listed: true },
+  { caller: 'another transport', socket: false, request: {}, listed: false },
+  {
+    caller: 'a public network',
+    socket: true,
+    request: { internal: { publicNetworkOnly: true } },
+    listed: false,
+  },
+  { caller: 'a lease', socket: true, request: { meta: { tenantId: 'tenant-a' } }, listed: false },
+])('devices from $caller asks for app simulators: $listed', async (scenario) => {
+  const requests: DeviceInventoryRequest[] = [];
+  const handler = createRequestHandler({
+    host: createTestHostEnvironment(),
+    createCommandSurface: fakeCreateCommandSurface,
+    logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
+    token: 'test-token',
+    sessionStore: makeSessionStore('apksim-devices-'),
+    leaseRegistry: new LeaseRegistry(),
+    deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
+    deviceInventoryGateways: createTestDeviceInventoryGateways({
+      local: async (request) => {
+        requests.push(request);
+        return [device];
+      },
+    }),
+    trackDownloadableArtifact: () => 'artifact-id',
+  });
+  const list = async () =>
+    await handler({
+      token: 'test-token',
+      session,
+      command: 'devices',
+      positionals: [],
+      flags: { platform: 'android' },
+      ...scenario.request,
+    });
+  const response = await (scenario.socket ? withLocalSocket(list) : list());
+  expect(response).toMatchObject({
+    ok: true,
+    data: { devices: scenario.listed ? [{ id: device.id, booted: true }] : [] },
+  });
+  expect(requests.map((request) => request.includeAppSimulators)).toEqual([
+    scenario.listed ? true : undefined,
+  ]);
+});
