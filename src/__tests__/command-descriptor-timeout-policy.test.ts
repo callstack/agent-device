@@ -16,6 +16,7 @@ import {
   INSTALL_SOURCE_DAEMON_DEADLINE_MS,
   INSTALL_SOURCE_REQUEST_TIMEOUT_MS,
   MAX_ARMABLE_ALERT_WAIT_WINDOW_MS,
+  REQUEST_TIMEOUT_BUDGET_MARGIN_MS,
   resolveCommandDaemonBudgetMs,
   resolveCommandDaemonTimeoutMs,
   resolveCommandRequestTimeoutMs,
@@ -264,6 +265,16 @@ test('wait request timeout extends past the user-supplied wait budget', () => {
     resolveCommandRequestTimeoutMs(resolveCommandTimeoutPolicy('wait'), { ...base }),
     90_000,
   );
+});
+
+test('wait never arms a request timer above the Node limit', () => {
+  const policy = resolveCommandTimeoutPolicy('wait');
+  const max = 2_147_483_647 - REQUEST_TIMEOUT_BUDGET_MARGIN_MS;
+  const request = (positionals: string[]) =>
+    resolveCommandRequestTimeoutMs(policy, { positionals });
+  assert.equal(request([String(max)]), 2_147_483_647);
+  assert.equal(request([String(max + 1)]), policy.envelopeMs);
+  assert.equal(request(['text', 'Ready', String(max + 1)]), policy.envelopeMs);
 });
 
 test('interaction --settle budgets add post-action settle time on top of the normal envelope', () => {

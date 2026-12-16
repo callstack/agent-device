@@ -1014,6 +1014,8 @@ Exact behavior: `agent-device help alert`.
 
 <!-- /generated -->
 
+For `wait`, the maximum fixed duration or explicit timeout is 2,147,453,647 ms. Longer waits return `INVALID_ARGS`.
+
 ```bash
 agent-device wait 1500
 agent-device wait stable 500 2000  # Quiet window and timeout are nonnegative milliseconds

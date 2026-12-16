@@ -3,6 +3,21 @@ import { test } from 'vitest';
 import { createAgentDeviceClient } from '../index.ts';
 import { createClientTransport } from '@agent-device/test-kit';
 
+test('client.command.wait rejects oversized waits before transport', async () => {
+  const setup = createClientTransport(async () => ({ ok: true, data: { waitedMs: 0 } }));
+  const client = createAgentDeviceClient(setup.config, { transport: setup.transport });
+  const tooLong = 2_147_453_648;
+
+  await assert.rejects(client.command.wait({ durationMs: tooLong }), { code: 'INVALID_ARGS' });
+  await assert.rejects(client.command.wait({ text: 'Ready', timeoutMs: tooLong }), {
+    code: 'INVALID_ARGS',
+  });
+  assert.equal(setup.calls.length, 0);
+
+  await client.command.wait({ durationMs: tooLong - 1 });
+  assert.deepEqual(setup.calls[0]?.positionals, [String(tooLong - 1)]);
+});
+
 test('client.command.wait round-trips strict wait absent positionals', async () => {
   const setup = createClientTransport(async () => ({ ok: true, data: { waitedMs: 0 } }));
   const client = createAgentDeviceClient(setup.config, { transport: setup.transport });
