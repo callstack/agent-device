@@ -61,6 +61,10 @@ public class TestInputMethodService extends InputMethodService {
   static final int RESULT_CLIPBOARD_INDETERMINATE = 6;
   static final int RESULT_CLIPBOARD_IME_CHANGED = 7;
 
+  // The sentinel {@link #clipboardReadRouteDenial} returns for a confirmed IME switch, kept
+  // distinct from every denial detail so {@link #reportClipboardRouteDenial} can answer code 7.
+  private static final String IME_CHANGED = "ime-changed";
+
   // Senders must hold this to reach the receiver. adb shell (uid 2000) holds it — a co-installed
   // third-party app cannot be granted a signature|privileged permission, so it cannot inject text.
   private static final String REQUIRED_SENDER_PERMISSION = Manifest.permission.WRITE_SECURE_SETTINGS;
@@ -252,36 +256,26 @@ public class TestInputMethodService extends InputMethodService {
    * <p>Fails closed (#2685): the Android 16 clipboard service answers a denied OP_READ_CLIPBOARD
    * app-op, a locked device, or an unestablishable access with the same {@code false}/null pair
    * a genuinely empty clipboard produces, so the pair is never accepted on its own.
-   * {@link #clipboardAccessDenial()} must independently prove read access — lock state and the
-   * READ_CLIPBOARD app-op, read through the same paths the service uses — before a negative
-   * presence check answers `text=`. Anything denied or indeterminate answers
-   * {@link #RESULT_CLIPBOARD_INDETERMINATE} with the helper detail `clipboard-denied`.
+   * {@link #clipboardReadRouteDenial()} must independently prove the whole route — the selected
+   * IME, lock state, and the READ_CLIPBOARD app-op, read through the paths the service itself
+   * uses — before a negative presence check answers `text=`, and it runs again after the pair,
+   * because the device can lock or the app-op can be ignored between the preflight and the read.
+   * A confirmed IME switch answers {@link #RESULT_CLIPBOARD_IME_CHANGED}; anything else denied
+   * or indeterminate answers {@link #RESULT_CLIPBOARD_INDETERMINATE} with `clipboard-denied`.
    */
   private void readClipboard(BroadcastReceiver.PendingResult pending) {
     ClipboardManager clipboard;
     try {
       clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-      // The IME can change between the host's settings read and delivery of the broadcast.
-      String selected =
-          Settings.Secure.getString(getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
-      ComponentName active = selected == null ? null : ComponentName.unflattenFromString(selected);
-      if (active == null) {
-        clipboardDenied(pending, "unknown-ime");
-        return;
-      }
-      if (!new ComponentName(this, TestInputMethodService.class).equals(active)) {
-        pending.setResult(RESULT_CLIPBOARD_IME_CHANGED, "ime-changed", null);
-        return;
-      }
       if (clipboard == null) {
         clipboardDenied(pending, "no-clipboard-service");
         return;
       }
-      // Establish read access before any negative answer is believed: the service's denial and
-      // its verified-empty state are the same false/null pair otherwise.
-      String denial = clipboardAccessDenial();
+      // Establish the route before any negative answer is believed: the service's denial and its
+      // verified-empty state are the same false/null pair otherwise.
+      String denial = clipboardReadRouteDenial();
       if (denial != null) {
-        clipboardDenied(pending, denial);
+        reportClipboardRouteDenial(pending, denial);
         return;
       }
       boolean hasClip = clipboard.hasPrimaryClip();
@@ -298,6 +292,16 @@ public class TestInputMethodService extends InputMethodService {
         // Access is established and the read-back confirms absence: a verified empty clipboard.
         if (clip != null) {
           clipboardDenied(pending, "presence-contradicted");
+          return;
+        }
+        // The pair above was read under a decision that can go stale between the preflight and
+        // these calls: the device can lock, or READ_CLIPBOARD can be ignored, after the check and
+        // stay denied for both clipboard calls — the service then answers the same false/null a
+        // genuinely empty clipboard produces. Revalidate through the same decision before the
+        // empty answer is believed (#2685).
+        String revalidation = clipboardReadRouteDenial();
+        if (revalidation != null) {
+          reportClipboardRouteDenial(pending, revalidation);
           return;
         }
         pending.setResult(RESULT_COMMITTED, "text=", null);
@@ -336,16 +340,31 @@ public class TestInputMethodService extends InputMethodService {
   }
 
   /**
-   * Independently establishes that this IME may read the clipboard, mirroring the gates the
-   * Android 16 `ClipboardService` applies before it answers a read (`clipboardAccessAllowed` and
-   * `isDeviceLocked`): a locked device denies the read, and the READ_CLIPBOARD app-op must answer
-   * MODE_ALLOWED. Both gates are read through the paths the service itself uses
-   * (`KeyguardManager.isDeviceLocked`, `AppOpsManager.checkOp`), so a denial the service would
-   * answer with false/null is caught here instead of reading as an empty clipboard.
+   * Independently establishes the whole clipboard read route, the decision {@link #readClipboard}
+   * trusts: the selected input method is still this IME (the host's read and the broadcast
+   * delivery can straddle a switch), the device is unlocked, and the READ_CLIPBOARD app-op
+   * answers MODE_ALLOWED — mirroring the gates the Android 16 `ClipboardService` applies before
+   * it answers a read (`clipboardAccessAllowed`, `isDeviceLocked`), read through the paths the
+   * service itself uses (`Settings.Secure` DEFAULT_INPUT_METHOD, `KeyguardManager.isDeviceLocked`,
+   * `AppOpsManager.checkOp`). Called before the clipboard read and again after a negative pair:
+   * the device can lock, or the app-op be ignored, between the two, and the stale pair then
+   * reads as the false/null an empty clipboard produces.
    *
-   * @return null when access is established, otherwise the helper detail naming the denial.
+   * @return null when the route holds, otherwise the sentinel naming the failure:
+   *     {@link #IME_CHANGED} for a confirmed switch, any other string for a denied or
+   *     indeterminate access.
    */
-  private String clipboardAccessDenial() {
+  private String clipboardReadRouteDenial() {
+    // The IME can change between the host's settings read and delivery of the broadcast.
+    String selected =
+        Settings.Secure.getString(getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
+    ComponentName active = selected == null ? null : ComponentName.unflattenFromString(selected);
+    if (active == null) {
+      return "unknown-ime";
+    }
+    if (!new ComponentName(this, TestInputMethodService.class).equals(active)) {
+      return IME_CHANGED;
+    }
     KeyguardManager keyguard = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
     if (keyguard != null && keyguard.isDeviceLocked()) {
       return "device-locked";
@@ -358,15 +377,23 @@ public class TestInputMethodService extends InputMethodService {
       }
       // `android:read_clipboard` is the service's own op string (AppOpsManager.OPSTR_READ_CLIPBOARD,
       // a system API outside the SDK jar); checkOp throws on MODE_ERRORED, read as the denial.
-      int mode =
-          appOps.checkOp("android:read_clipboard", Process.myUid(), getPackageName());
+      int mode = appOps.checkOp("android:read_clipboard", Process.myUid(), getPackageName());
       return mode == AppOpsManager.MODE_ALLOWED ? null : "read-clip-op-mode-" + mode;
     } catch (SecurityException denial) {
       return "read-clip-op-denied";
     } catch (Throwable error) {
-      Log.w(TAG, "clipboardAccessDenial: check failed " + error.getClass().getSimpleName());
+      Log.w(TAG, "clipboardReadRouteDenial: check failed " + error.getClass().getSimpleName());
       return "appops-threw";
     }
+  }
+
+  /** Reports one route failure: a confirmed switch answers code 7, any denial code 6. */
+  private void reportClipboardRouteDenial(BroadcastReceiver.PendingResult pending, String denial) {
+    if (IME_CHANGED.equals(denial)) {
+      pending.setResult(RESULT_CLIPBOARD_IME_CHANGED, "ime-changed", null);
+      return;
+    }
+    clipboardDenied(pending, denial);
   }
 
   /** One indeterminate clipboard access, with the helper detail that names how it stayed open. */

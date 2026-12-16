@@ -766,15 +766,18 @@ describe('clipboard reads through the Android test IME', () => {
 
   // #2685: the Android 16 clipboard service answers a denied READ_CLIPBOARD access and a
   // genuinely empty clipboard with the same false/null pair, so the helper establishes access
-  // first. The boundary pair: the same selected IME and editor, verified-empty access succeeds
-  // with empty text, and a denied access to a known nonempty clip fails closed with the typed
+  // first and revalidates the route after a negative pair: the device can lock, or the app-op
+  // be ignored, between the preflight and the read. The boundary comparison the review asks
+  // for: allowed absence succeeds with empty text under the same selected IME, while a known
+  // nonempty clip whose access becomes denied after preflight fails closed with the typed
   // denial — never as a successful empty read.
   test('verified empty access succeeds while a denied access to a nonempty clip fails closed', async () => {
     const nonempty = Buffer.from('CLIPBOARD-MARKER-42').toString('base64');
-    // Verified empty: access established, presence check and read-back agree on absence.
+    // Verified empty: the route held before and after the read, so absence is proven.
     assert.equal(await readReply('Broadcast completed: result=1, data="text="'), '');
-    // Denied access (locked device, denied app-op, or a contradiction the access guard caught):
-    // the helper's code 6 ack fails closed on the typed denial even though a clip exists.
+    // Denied access discovered by the revalidation after the false/null pair (the device locked
+    // or the app-op was ignored after preflight), plus the preflight denials: every code 6 ack
+    // fails closed on the typed denial even though a clip exists.
     for (const detail of [
       'clipboard-denied:no-clipboard-service',
       'clipboard-denied:device-locked',
@@ -791,6 +794,14 @@ describe('clipboard reads through the Android test IME', () => {
         },
       );
     }
+    // A confirmed switch found by the same revalidation stays the route verdict, code 7.
+    await assertRejectsAppError(
+      () => readReply('Broadcast completed: result=7, data="ime-changed"'),
+      {
+        code: 'UNSUPPORTED_OPERATION',
+        reason: 'android_clipboard_read_route_unavailable',
+      },
+    );
     // The same nonempty clip read with access established is the clip's text, unchanged.
     assert.equal(
       await readReply(`Broadcast completed: result=1, data="text=${nonempty}"`),

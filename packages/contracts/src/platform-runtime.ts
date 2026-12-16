@@ -192,8 +192,8 @@ export const PLATFORM_RUNTIME_REASONS = {
   androidClipboardReadRouteUnavailable: { reason: 'android_clipboard_read_route_unavailable' },
   // The active test IME could not establish what the clipboard holds: the service was missing, the
   // selected IME was unknown, the device was locked, the READ_CLIPBOARD app-op was denied, or the
-  // framework access threw. A read fails closed on this instead of reporting an empty clipboard it
-  // could not verify.
+  // framework access threw — found before the read or by the revalidation after a negative pair.
+  // A read fails closed on this instead of reporting an empty clipboard it could not verify.
   androidClipboardReadDenied: { reason: 'android_clipboard_read_denied' },
   // The clipboard-read broadcast itself failed at the adb transport before the helper could
   // answer: a nonzero exit, a rejected send, or a channel error. Not the clipboard's contents and
