@@ -302,6 +302,7 @@ test('listIosApps cancels an in-flight physical listing with the caller signal',
       controller.signal.addEventListener('abort', onAbort, { once: true });
       controller.abort();
     });
+    return { exitCode: 0, stdout: '', stderr: '' };
   });
 
   await assert.rejects(
