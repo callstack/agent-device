@@ -373,14 +373,15 @@ async function readMetroStatus(
   return { serverUrl, ...(projectRoot ? { projectRoot } : {}) };
 }
 
-/** Only an unreachable endpoint may be replaced by a newly started server. */
+/** Only an owned startup may retry a service that answered without a running packager. */
 export async function probeProjectMetro(
   serverUrl: URL,
   projectRoot: string,
   timeoutMs: number,
+  phase: 'preflight' | 'owned-startup' = 'preflight',
 ): Promise<boolean> {
   const server = await readMetroStatus(serverUrl, timeoutMs).catch(() => null);
-  if (server === null) return false;
+  if (server === null || (server === undefined && phase === 'owned-startup')) return false;
   if (
     server?.projectRoot &&
     path.isAbsolute(server.projectRoot) &&

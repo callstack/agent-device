@@ -733,11 +733,12 @@ async function waitForMetroReady(
   startupTimeoutMs: number,
   probeTimeoutMs: number,
 ): Promise<boolean> {
+  const url = new URL(statusUrl);
   const deadline = Date.now() + startupTimeoutMs;
   while (Date.now() < deadline) {
     const remainingMs = deadline - Date.now();
     const requestTimeoutMs = Math.min(probeTimeoutMs, Math.max(remainingMs, 1));
-    if (await probeProjectMetro(new URL(statusUrl), projectRoot, requestTimeoutMs)) {
+    if (await probeProjectMetro(url, projectRoot, requestTimeoutMs, 'owned-startup')) {
       return true;
     }
     const sleepMs = Math.min(500, Math.max(deadline - Date.now(), 0));
@@ -816,10 +817,12 @@ async function ensureMetroProcessReady(
   settings: ResolvedMetroPrepareSettings,
 ): Promise<MetroProcessState> {
   const statusUrl = `http://${settings.statusHost}:${settings.metroPort}/status`;
-  if (
-    settings.reuseExisting &&
-    (await probeProjectMetro(new URL(statusUrl), settings.projectRoot, settings.probeTimeoutMs))
-  ) {
+  const running = await probeProjectMetro(
+    new URL(statusUrl),
+    settings.projectRoot,
+    settings.probeTimeoutMs,
+  );
+  if (running && settings.reuseExisting) {
     return { started: false, reused: true, pid: 0, statusUrl };
   }
 
