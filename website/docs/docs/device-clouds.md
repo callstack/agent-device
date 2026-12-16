@@ -61,7 +61,7 @@ agent-device disconnect --session quickstart
 
 For CI, put an API key (`dr_live_…`) from the dashboard in `AGENT_DEVICE_CLOUD_API_KEY` instead of running `auth login`. Save `screen.png` as a job artifact. Put the disconnect command in a cleanup step that runs even if a test fails.
 
-Each session costs the provider's list price per minute, with no markup. Prepaid balance. [See pricing](https://agent-device.dev/router). For every `connect cloud` option and failure reason, see [Rent a cloud device](/docs/commands#rent-a-cloud-device).
+Each session costs the provider's list price per minute, with no markup. Prepaid balance. [See pricing](https://router.agent-device.dev/pricing). For every `connect cloud` option and failure reason, see [Rent a cloud device](/docs/commands#rent-a-cloud-device).
 
 ### Metro hot reload
 
