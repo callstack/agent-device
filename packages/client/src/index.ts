@@ -275,6 +275,8 @@ export function createAgentDeviceClient(
         await executeCommand<CommandResult<'keyboard'>>('keyboard', options),
       clipboard: async (options) =>
         await executeCommand<CommandResult<'clipboard'>>('clipboard', options),
+      voiceover: async (options = {}) =>
+        await executeCommand<CommandResult<'voiceover'>>('voiceover', options),
       tvRemote: async (options) =>
         await executeCommand<CommandResult<'tv-remote'>>('tv-remote', options),
       hardwareButton: async (options) =>

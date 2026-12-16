@@ -17,7 +17,7 @@ Loop: act with `press|click|fill|longpress <target> ... --settle`, `scroll <dire
 
 For exploratory QA, read `agent-device help dogfood`; its platform checks run `agent-device audit`.
 
-For an accessibility review of a whole app, read `agent-device help accessibility`.
+For an accessibility review of a whole app, read `agent-device help accessibility`. For VoiceOver on iOS and iPadOS, read `agent-device help voiceover`.
 
 Reaching an off-screen target is one command, not a scroll-and-check loop: `scroll down --until <selector>` scrolls until that element is on screen, and `scroll bottom` runs to the end of the content. Repeated bare `scroll down` calls are the slow way to find something.
 

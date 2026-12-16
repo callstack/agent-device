@@ -289,6 +289,19 @@ test('admits Android tv-remote only for a real TV target', async () => {
   expect(binding.operations.tvRemote).toBeTypeOf('function');
 });
 
+test('Android does not expose the Apple VoiceOver service', async () => {
+  const binding = await bindOrdinary(
+    createAndroidPlatformRuntime(androidNavigationHost()),
+    ANDROID_EMULATOR,
+  );
+  expect(binding.facts.operations.voiceOver).toMatchObject({
+    available: false,
+    reason: 'unsupported-platform-leaf',
+    hint: expect.stringContaining('VoiceOver'),
+  });
+  expect(binding.operations.voiceOver).toBeUndefined();
+});
+
 test('Android refuses the action-button fact on every kind', async () => {
   for (const runtimeDevice of [
     ANDROID_EMULATOR,

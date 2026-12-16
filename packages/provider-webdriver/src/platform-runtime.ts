@@ -524,6 +524,10 @@ function webDriverFacts(
     orientation: orientationUnavailable,
     tvRemote: tvRemoteUnavailable,
     keyboard: keyboardUnavailable,
+    voiceOver: unavailableFact(
+      PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+      'WebDriver provider runtimes do not expose VoiceOver.',
+    ),
     clipboard: clipboardUnavailable,
     systemButton: systemButtonUnavailable,
     fold: foldUnavailable,

@@ -25,6 +25,11 @@ export const ANDROID_LIFECYCLE_CONTRACT_EVIDENCE: AndroidContractEvidence =
     [C.boot, C.clipboard, C.network, C.reactNative, C.reinstall, C.shutdown, C.triggerAppEvent],
     'Provider-backed integration Android Settings flow uses scripted ADB provider',
   );
+export const ANDROID_VOICEOVER_CONTRACT_EVIDENCE = defineAndroidContractEvidence(
+  'packages/platform-android/src/runtime.test.ts',
+  [C.voiceover],
+  'Android does not expose the Apple VoiceOver service',
+);
 export const ANDROID_AUDIT_CONTRACT_EVIDENCE: AndroidContractEvidence =
   defineAndroidContractEvidence(
     'test/integration/provider-scenarios/android-audit.test.ts',

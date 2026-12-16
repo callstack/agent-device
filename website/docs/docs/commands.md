@@ -2079,6 +2079,41 @@ agent-device keyboard press escape
 agent-device keyboard press tab
 ```
 
+## VoiceOver
+
+<!-- generated:command voiceover -->
+
+Read VoiceOver state and speech.
+
+```bash
+agent-device voiceover
+```
+
+Supported targets: [VoiceOver status and speech](/docs/capabilities#interact-with-the-app).
+
+Exact behavior: `agent-device help voiceover`.
+
+<!-- /generated -->
+
+Open the app full screen on iOS or iPadOS 27 or later. Use an Apple runner built with Swift 6.4 or later. Keep the same session for each command.
+
+Run `agent-device voiceover --json` to read `data.enabled` and, when available, `data.speech`. If VoiceOver is off, turn it on in Settings > Accessibility > VoiceOver. Return to the app and confirm that `enabled` is true before sending a shortcut. Use Control and Option as the VoiceOver modifier.
+
+For example, move from the end of one page to the start of the next.
+
+```bash
+agent-device keyboard press right --modifiers control,option
+agent-device voiceover --json
+# If speech still says "End of page one", read again without sending another key.
+agent-device voiceover --json
+```
+
+Speech is the latest device utterance. It can lag behind focus or predate the current screen. Compare it with the expected label. To move back, run `agent-device keyboard press left --modifiers control,option` and read again.
+
+On a physical iPhone or iPad only, run `agent-device keyboard press space --modifiers control,option` to activate the focused element. Verify the result in the app. The keyboard command does not check whether VoiceOver is enabled.
+
+If the read returns `voiceover_app_not_foreground`, check for a blocking system prompt with `agent-device alert get` and bring the session app to full screen. When the test ends, run `agent-device close` and restore the original VoiceOver setting if you changed it.
+
 ## Performance diagnostics
 
 <!-- generated:command perf -->

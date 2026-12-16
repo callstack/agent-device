@@ -256,6 +256,7 @@ export function limrunUnavailableFacts(
     orientation: liveSessionUnavailable,
     tvRemote: liveSessionUnavailable,
     keyboard: liveSessionUnavailable,
+    voiceOver: liveSessionUnavailable,
     clipboard: liveSessionUnavailable,
     systemButton: liveSessionUnavailable,
     fold: LIMRUN_FOLD_UNAVAILABLE,

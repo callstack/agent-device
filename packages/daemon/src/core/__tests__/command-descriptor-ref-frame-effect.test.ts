@@ -56,6 +56,10 @@ test('app-switcher classifies its device mutation (ADR 0014 command effects)', (
   assert.equal(resolveRefFrameEffect(makeRequest('app-switcher')), 'may-invalidate');
 });
 
+test('VoiceOver reads preserve snapshot references', () => {
+  assert.equal(resolveRefFrameEffect(makeRequest('voiceover', [])), 'preserve');
+});
+
 test('resolver commands classify per selected subaction', () => {
   // keyboard: status/get probes preserve; dismiss/enter/return mutate. enter and
   // return dispatch a real return key, so they must NOT be preserve.

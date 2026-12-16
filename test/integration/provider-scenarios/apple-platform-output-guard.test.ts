@@ -111,6 +111,7 @@ const DRIVEN_COMMANDS: Record<string, DriveSpec> = {
   [PUBLIC_COMMANDS.settings]: () => one(['appearance', 'dark']),
   [PUBLIC_COMMANDS.clipboard]: () => one(['read']),
   [PUBLIC_COMMANDS.keyboard]: () => one(['dismiss']),
+  [PUBLIC_COMMANDS.voiceover]: () => one(),
 
   // -- interactions / gestures --
   [PUBLIC_COMMANDS.click]: () => one(['10', '10']),

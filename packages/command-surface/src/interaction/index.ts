@@ -40,7 +40,11 @@ import {
   toSelectorSnapshotOptions,
 } from '../command-input.ts';
 import { commonToClientOptions } from '../common-input-fields.ts';
-import { defineCommandFacet, defineCommandFamilyFromFacets } from '../family/types.ts';
+import {
+  defineCommandFacet,
+  defineCommandFamilyFromFacets,
+  defineParameterlessCommandFacet,
+} from '../family/types.ts';
 import { gestureCliReaders, gestureDaemonWriters } from './gesture.ts';
 import { interactionCliReaders, interactionDaemonWriters } from './interactions.ts';
 import {
@@ -318,6 +322,13 @@ const gestureResponseRequired = Object.keys(gestureResponseProperties);
  * validating. The registry adds `settle` to commands with the post-action observation trait.
  */
 export const INTERACTION_COMMAND_OUTPUT_SCHEMAS = {
+  voiceover: objectSchema(
+    {
+      enabled: booleanSchema('Whether VoiceOver is enabled.'),
+      speech: stringSchema('Latest VoiceOver utterance on the device, when available.'),
+    },
+    ['enabled'],
+  ),
   gesture: objectSchema(gestureResponseProperties, gestureResponseRequired),
   swipe: objectSchema(
     {
@@ -376,7 +387,7 @@ export const INTERACTION_COMMAND_OUTPUT_SCHEMAS = {
   ),
 } satisfies Pick<
   Record<keyof CommandResultMap, JsonSchema>,
-  'press' | 'click' | 'fill' | 'longpress' | 'hover' | 'find'
+  'press' | 'click' | 'fill' | 'longpress' | 'hover' | 'find' | 'voiceover'
 > &
   Record<'gesture' | 'swipe', JsonSchema>;
 
@@ -692,6 +703,20 @@ const findCommandFacet = defineCommandFacet({
   daemonWriter: selectorDaemonWriters.find,
 });
 
+const voiceOverCommandFacet = defineParameterlessCommandFacet({
+  name: 'voiceover',
+  effect: 'read',
+  description:
+    'Read the VoiceOver state and latest utterance in an open iOS or iPadOS 27 or later session served by the Apple runner.',
+  text: {
+    summary: 'Read VoiceOver state and speech',
+    searchHint: 'accessibility a11y screen reader',
+    cliDetail:
+      'Use an app in the foreground without a system prompt. If VoiceOver is off, enable it in Settings > Accessibility > VoiceOver. To move focus, use keyboard press right or left with --modifiers control,option. On physical devices, use keyboard press space with the same modifiers to activate the focused element. If speech has not caught up, run agent-device voiceover --json again without sending another key.',
+  },
+  run: (client, input) => client.command.voiceover(input),
+});
+
 const gestureCommandFacet = defineCommandFacet({
   name: 'gesture',
   effect: 'destructive',
@@ -734,6 +759,7 @@ export const interactionCommandFamily = defineCommandFamilyFromFacets({
     getCommandFacet,
     isCommandFacet,
     findCommandFacet,
+    voiceOverCommandFacet,
     gestureCommandFacet,
   ],
 });

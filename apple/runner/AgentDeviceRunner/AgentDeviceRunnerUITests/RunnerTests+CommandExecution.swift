@@ -55,7 +55,7 @@ extension RunnerTests {
     }
     switch command.command {
     case .status, .activate, .terminate, .targetReset, .shutdown, .recordStart, .recordStop, .uptime,
-      .appState, .pasteboardWrite, .snapshot, .snapshotBridge:
+      .appState, .pasteboardWrite, .snapshot, .snapshotBridge, .voiceover:
       return Response(
         ok: false,
         error: ErrorPayload(

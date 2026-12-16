@@ -102,6 +102,7 @@ import type {
   LockScreenCommandOptions,
   TypeTextOptions,
   ViewportCommandOptions,
+  VoiceOverCommandOptions,
   WaitCommandOptions,
 } from '@agent-device/contracts/client';
 import type {
@@ -140,6 +141,7 @@ export type AgentDeviceCommandClient = {
   appState: (options?: AppStateCommandOptions) => Promise<CommandResult<'appstate'>>;
   keyboard: (options?: KeyboardCommandOptions) => Promise<CommandResult<'keyboard'>>;
   clipboard: (options: ClipboardCommandOptions) => Promise<CommandResult<'clipboard'>>;
+  voiceover: (options?: VoiceOverCommandOptions) => Promise<CommandResult<'voiceover'>>;
   reactNative: (options: ReactNativeCommandOptions) => Promise<CommandRequestResult>;
   doctor: (options?: DoctorCommandOptions) => Promise<CommandResult<'doctor'>>;
   /**

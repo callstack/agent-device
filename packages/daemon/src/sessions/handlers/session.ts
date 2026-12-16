@@ -3,6 +3,7 @@ import { handleReleaseMaterializedPathsCommand } from './session-app-source-depl
 import { handleRuntimeCommand } from './session-runtime-command.ts';
 import {
   handleKeyboardCommand,
+  handleVoiceOverCommand,
   handleAppEventCommand,
 } from '../../execution/handlers/session-selector-dispatch.ts';
 import { handleSessionAppDeploymentCommand } from './session-app-deployment-route.ts';
@@ -172,6 +173,7 @@ const SESSION_COMMAND_HANDLER_IMPLS = {
       platformServices,
     }),
   keyboard: handleKeyboardCommand,
+  voiceover: handleVoiceOverCommand,
   perf: handleSessionObservabilityCommandGroup,
   logs: handleSessionObservabilityCommandGroup,
   events: handleSessionObservabilityCommandGroup,

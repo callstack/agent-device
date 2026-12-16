@@ -151,6 +151,7 @@ export type {
   TelephonyCommandOptions,
   TvRemoteCommandOptions,
   ViewportCommandOptions,
+  VoiceOverCommandOptions,
   WaitCommandOptions,
   WaitCommandTarget,
 } from '../client-system.ts';

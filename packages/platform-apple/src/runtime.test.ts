@@ -46,8 +46,8 @@ function appleDevice(overrides: Partial<DeviceInfo> = {}): DeviceInfo {
 }
 
 const leaves = {
-  ios: appleDevice(),
-  ipados: appleDevice({ appleOs: 'ipados' }),
+  ios: appleDevice({ osVersion: '27.0' }),
+  ipados: appleDevice({ appleOs: 'ipados', osVersion: '27.2.1' }),
   tvos: appleDevice({ appleOs: 'tvos', target: 'tv' }),
   macos: appleDevice({ appleOs: 'macos', kind: 'device', target: 'desktop' }),
   visionos: appleDevice({ appleOs: 'visionos' }),
@@ -579,11 +579,10 @@ function expectNavigationAndKeyboardFacts(
   expectOperationAvailability(binding, 'unlockOrientation', false);
   expectOperationAvailability(binding, 'keyboardDismiss', mobileInputEligible);
   expectOperationAvailability(binding, 'keyboardEnter', mobileInputEligible);
-  expectOperationAvailability(
-    binding,
-    'keyboardStatus',
-    mobileInputEligible && device.appleOs !== 'visionos',
-  );
+  const statusEligible = mobileInputEligible && device.appleOs !== 'visionos';
+  expectOperationAvailability(binding, 'keyboardStatus', statusEligible);
+  const voiceOverAvailable = device.appleOs === 'ios' || device.appleOs === 'ipados';
+  expectOperationAvailability(binding, 'voiceOver', voiceOverAvailable);
   expectTvRemoteFact(binding, device);
 }
 

@@ -164,3 +164,15 @@ test('an alert choice refusal publishes its typed reason, the alert title and it
   });
   assert.equal(other.details?.alertButtons, undefined);
 });
+
+test('VoiceOver refuses to read while it cannot verify the session app owns the screen', () => {
+  const code = 'VOICEOVER_APP_NOT_FOREGROUND';
+  const error = buildRunnerResponseError({
+    ok: false,
+    error: { code, message: 'VoiceOver refused' },
+  });
+  assert.equal(error.code, 'COMMAND_FAILED');
+  assert.equal(error.details?.runnerErrorCode, code);
+  assert.equal(error.details?.reason, 'voiceover_app_not_foreground');
+  assert.equal(error.details?.dispatched, 'no');
+});

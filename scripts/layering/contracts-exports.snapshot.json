@@ -147,6 +147,8 @@
   "@agent-device/contracts/unsupported-interactor",
   "@agent-device/contracts/vega-tool-provider",
   "@agent-device/contracts/viewport-runtime",
+  "@agent-device/contracts/voiceover",
+  "@agent-device/contracts/voiceover-runtime",
   "@agent-device/contracts/wait",
   "@agent-device/contracts/web-provider"
 ]

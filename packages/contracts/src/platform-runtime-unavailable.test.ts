@@ -11,6 +11,7 @@ import { elementTextRuntimeOperationFacts } from './element-text-runtime.ts';
 import { focusRuntimeOperationFacts } from './focus-runtime.ts';
 import { gestureRuntimeOperationFacts } from './gesture-runtime.ts';
 import { keyboardRuntimeOperationFacts } from './keyboard-runtime.ts';
+import { voiceOverRuntimeOperationFacts } from './voiceover-runtime.ts';
 import { orientationRuntimeOperationFacts } from './orientation-runtime.ts';
 import { perfRuntimeOperationFacts } from './perf-runtime.ts';
 import { screenshotRuntimeOperationFacts } from './screenshot-runtime.ts';
@@ -63,6 +64,7 @@ const UNAVAILABLE_FACTS: UnavailablePlatformRuntimeFacts = {
   orientation: { available: false, reason: 'unsupported-provider-mode' },
   tvRemote: { available: false, reason: 'unsupported-provider-mode' },
   keyboard: { available: false, reason: 'unsupported-provider-mode' },
+  voiceOver: { available: false, reason: 'unsupported-platform-leaf' },
   clipboard: { available: false, reason: 'unsupported-provider-mode' },
   systemButton: { available: false, reason: 'unsupported-provider-mode' },
   fold: { available: false, reason: 'unsupported-provider-mode' },
@@ -106,6 +108,7 @@ test('generic unavailable binding preserves exact provider ownership and mode', 
     available: false,
     reason: 'unsupported-provider-mode',
   });
+  assert.deepEqual(binding.facts.operations.voiceOver, UNAVAILABLE_FACTS.voiceOver);
   for (const operation of ['keyboardStatus', 'keyboardDismiss', 'keyboardEnter'] as const) {
     assert.deepEqual(binding.facts.operations[operation], {
       available: false,
@@ -199,6 +202,7 @@ test('the operations stated by name equal what each family facts builder produce
     }),
     ...tvRemoteRuntimeOperationFacts({ tvRemote: cell('tvRemote') }),
     ...keyboardRuntimeOperationFacts({ unsupported: cell('keyboard') }),
+    ...voiceOverRuntimeOperationFacts(cell('voiceOver')),
     ...clipboardRuntimeOperationFacts({ unsupported: cell('clipboard') }),
     ...systemButtonRuntimeOperationFacts({ unsupported: cell('systemButton') }),
     ...appEventRuntimeOperationFacts({ triggerAppEvent: cell('triggerAppEvent') }),

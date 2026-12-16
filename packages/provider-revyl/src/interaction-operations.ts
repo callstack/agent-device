@@ -18,6 +18,7 @@ import { alertRuntimeOperationFacts } from '@agent-device/contracts/alert-runtim
 import { systemButtonRuntimeOperationFacts } from '@agent-device/contracts/system-button-runtime';
 import { clipboardRuntimeOperationFacts } from '@agent-device/contracts/clipboard-runtime';
 import { keyboardRuntimeOperationFacts } from '@agent-device/contracts/keyboard-runtime';
+import { voiceOverRuntimeOperationFacts } from '@agent-device/contracts/voiceover-runtime';
 import { orientationRuntimeOperationFacts } from '@agent-device/contracts/orientation-runtime';
 import { tvRemoteRuntimeOperationFacts } from '@agent-device/contracts/tv-remote-runtime';
 import {
@@ -213,6 +214,13 @@ export function revylNavigationOperationFacts(
 /** The cells with no per-device split, refused on every Revyl session. */
 export function revylUnsupportedOperationFacts(liveSession?: RuntimeOperationUnavailability) {
   return Object.freeze({
+    ...voiceOverRuntimeOperationFacts(
+      liveSession ??
+        unavailableFact(
+          PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+          'Revyl does not expose VoiceOver.',
+        ),
+    ),
     ...keyboardRuntimeOperationFacts({
       unsupported: liveSession ?? keyboardUnavailable,
     }),

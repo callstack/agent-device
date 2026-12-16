@@ -54,6 +54,7 @@ import {
 import { clipboardRuntimeOperationFacts } from '@agent-device/contracts/clipboard-runtime';
 import { bindLocalInteractorOperationSet } from '@agent-device/contracts/local-interactor-operation-set';
 import { keyboardRuntimeOperationFacts } from '@agent-device/contracts/keyboard-runtime';
+import { voiceOverRuntimeOperationFacts } from '@agent-device/contracts/voiceover-runtime';
 import { orientationRuntimeOperationFacts } from '@agent-device/contracts/orientation-runtime';
 import { tvRemoteRuntimeOperationFacts } from '@agent-device/contracts/tv-remote-runtime';
 import { isAndroidAppSimulator, type DeviceInfo } from '@agent-device/kernel/device';
@@ -426,6 +427,12 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
         ...tvRemoteRuntimeOperationFacts({ tvRemote: androidTvRemoteFact(device) }),
         // The only owner with a live IME status read; dismiss/enter share every other
         // interaction cell's kind gate (parity with the retired `keyboard` bucket).
+        ...voiceOverRuntimeOperationFacts(
+          unavailableFact(
+            PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+            'VoiceOver requires an Apple runner on iOS or iPadOS 27 or later.',
+          ),
+        ),
         ...keyboardRuntimeOperationFacts({
           unsupported: keyboardKindUnavailable,
           status: androidTouchFact(device),

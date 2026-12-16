@@ -607,6 +607,7 @@ test('boot rejects --headless outside Android directly', async () => {
         orientation: { available: false, reason: 'owner-capability-missing' },
         tvRemote: { available: false, reason: 'owner-capability-missing' },
         keyboard: { available: false, reason: 'owner-capability-missing' },
+        voiceOver: { available: false, reason: 'owner-capability-missing' },
         clipboard: { available: false, reason: 'owner-capability-missing' },
         systemButton: { available: false, reason: 'owner-capability-missing' },
         fold: { available: false, reason: 'owner-capability-missing' },

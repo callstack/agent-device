@@ -19,6 +19,7 @@ enum CommandType: String, Codable, CaseIterable {
   case touchReceiver
   case snapshot
   case accessibilityAudit
+  case voiceover
   case screenshot
   case backInApp
   case home
@@ -307,6 +308,9 @@ extension Command {
   /// rather than re-read by each consumer.
   var traits: CommandTraits {
     switch command {
+    case .voiceover:
+      return .runnerCaptureRead(retainsJournalResponseJson: true)
+
     // The gesture families, each classified with what it is built from. keyboardReturn is the
     // sibling of keyboardDismiss (missing from the historical switch — drift the table now
     // prevents). .scroll is the fused frame-resolve + drag scroll and .desktopScroll the macOS
@@ -528,6 +532,8 @@ struct TargetActivationFactPayload: Codable {
 
 struct DataPayload: Codable {
   var auditIssues: [NativeAuditIssuePayload]?
+  var enabled: Bool?
+  var speech: String?
   var message: String?
   var imageBase64: String?
   var text: String?

@@ -80,6 +80,7 @@ What a **Yes** does not claim:
 | [Hover and viewport size](/docs/commands#web-automation) | No | No | No | No | No | No |
 | [Read, accept, and dismiss system alerts](/docs/commands#wait-and-alerts) | Yes | Yes | Yes | Yes | No | No |
 | [Keyboard dismiss, enter, status, and shortcuts](/docs/commands#keyboard) | Yes | Yes | Dismiss, enter, and status only | Dismiss, enter, and status only | Dismiss and enter only | Dismiss and enter only |
+| [VoiceOver status and speech](/docs/commands#voiceover) | Yes | Yes | No | No | No | No |
 | [React Native overlay dismissal](/docs/commands#react-native-overlays) | Yes | Yes | Yes | Yes | Yes | Yes |
 
 ### Interact with the app: TV targets
@@ -94,6 +95,7 @@ What a **Yes** does not claim:
 | [Hover and viewport size](/docs/commands#web-automation) | No | No | No | No | No |
 | [Read, accept, and dismiss system alerts](/docs/commands#wait-and-alerts) | Yes | Yes | Yes | No | No |
 | [Keyboard dismiss, enter, status, and shortcuts](/docs/commands#keyboard) | Dismiss, enter, and status only | Dismiss, enter, and status only | No | No | Dismiss only; status, enter, and shortcuts unsupported |
+| [VoiceOver status and speech](/docs/commands#voiceover) | No | No | No | No | No |
 | [React Native overlay dismissal](/docs/commands#react-native-overlays) | Yes | Yes | Yes | Yes | Yes |
 
 ### Interact with the app: desktop and web targets
@@ -108,6 +110,7 @@ What a **Yes** does not claim:
 | [Hover and viewport size](/docs/commands#web-automation) | No | No | No | Yes |
 | [Read, accept, and dismiss system alerts](/docs/commands#wait-and-alerts) | Yes | Yes | No | No |
 | [Keyboard dismiss, enter, status, and shortcuts](/docs/commands#keyboard) | No | No | No | No |
+| [VoiceOver status and speech](/docs/commands#voiceover) | No | No | No | No |
 | [React Native overlay dismissal](/docs/commands#react-native-overlays) | Yes | Yes | Yes | Yes |
 
 ### Interact with the app: hosted provider sessions
@@ -122,6 +125,7 @@ What a **Yes** does not claim:
 | [Hover and viewport size](/docs/commands#web-automation) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
 | [Read, accept, and dismiss system alerts](/docs/commands#wait-and-alerts) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
 | [Keyboard dismiss, enter, status, and shortcuts](/docs/commands#keyboard) | Dismiss, enter, and status only | Dismiss only | Dismiss, enter, and status only | Dismiss only | Yes | Dismiss, enter, and status only | No | No | unverified | unverified | unverified | unverified |
+| [VoiceOver status and speech](/docs/commands#voiceover) | No | No | No | No | Yes | No | No | No | unverified | unverified | unverified | unverified |
 | [React Native overlay dismissal](/docs/commands#react-native-overlays) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | unverified | unverified | unverified | unverified |
 
 What a **Yes** does not claim:
@@ -130,6 +134,7 @@ What a **Yes** does not claim:
 - **Type into the focused field**: Revyl enters text only at a point, so it refuses `type`; use `fill` on the field instead.
 - **Gesture plans and swipes**: Multi-touch plans are part of `gesture` where the target runs them; a plan using an operation the target lacks fails at that step.
 - **Keyboard dismiss, enter, status, and shortcuts**: Use `keyboard press` for hardware shortcuts in a foreground iPhone or iPad app on the native Apple runner. For a visible keyboard, the Apple runner uses a recognized accessibility identifier to report the Return action as `returnKey` and the key's localized wording as `returnKeyLabel`. For example, the identifier `Search` gives `returnKey: "search"` even when the label is `"szukaj"`. If the runner cannot identify the action, it reports `unknown`. Only Android can report `none`.
+- **VoiceOver status and speech**: Requires an open full-screen app on iOS or iPadOS 27 or later and an Apple runner built with Swift 6.4 or later.
 - **React Native overlay dismissal**: The command runs wherever tapping runs; it answers `detected: false` on a surface with no React Native overlay. Only iOS and Android apps present dismissable development overlays.
 
 ## Apps and devices

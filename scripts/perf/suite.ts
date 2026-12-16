@@ -428,6 +428,7 @@ const COMPOSITE_RUNNERS: Partial<Record<PublicCommand, string>> = {
 export const SUITE_EXCLUSIONS: Record<Platform, Partial<Record<PublicCommand, string>>> = {
   ios: {
     ...COMPOSITE_RUNNERS,
+    [C.voiceover]: 'VoiceOver requires iOS 27 or later. The performance job uses iOS 26.2.',
     [C.boot]:
       'Simulator power cycle: CoreSimulator boot time dominates and it ends the session under test.',
     [C.shutdown]: 'Simulator power cycle: it ends the session and the runner under test.',
@@ -454,6 +455,7 @@ export const SUITE_EXCLUSIONS: Record<Platform, Partial<Record<PublicCommand, st
   },
   android: {
     ...COMPOSITE_RUNNERS,
+    [C.voiceover]: 'VoiceOver is available only on iOS and iPadOS.',
     [C.boot]:
       'Emulator power cycle: emulator boot time dominates and it ends the session under test.',
     [C.shutdown]: 'Emulator power cycle: it ends the session and the helper under test.',

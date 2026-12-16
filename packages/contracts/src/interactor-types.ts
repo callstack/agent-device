@@ -1,6 +1,7 @@
 import type { ScreenshotScreenMask } from './screenshot.ts';
 import type { AppStateRuntimeResult } from './app-state-runtime.ts';
 import type { KeyboardPress, KeyboardReturnKey } from './keyboard.ts';
+import type { VoiceOverResult } from './voiceover.ts';
 import type { ElementTextTarget } from './element-text-target.ts';
 import type { BackMode } from './back-mode.ts';
 import type { IosSystemSurfaceProvenance } from './ios-system-surface.ts';
@@ -554,6 +555,7 @@ export type Interactor = InteractorAppActions & {
   /** Optional: owners with no live keyboard status read leave it undefined. Each owner answers with
    *  its own {@link KeyboardStatusResult} kind. */
   keyboardStatus?(): Promise<KeyboardStatusResult>;
+  voiceOver?(): Promise<VoiceOverResult>;
   /** Optional: platforms with no keyboard-dismiss concept leave it undefined. */
   keyboardDismiss?(): Promise<KeyboardDismissResult>;
   /** Optional: platforms with no keyboard-return concept leave it undefined. */

@@ -201,6 +201,7 @@ const INTERACTOR_SITES: Record<string, InteractorDrive> = {
     (i) => i.keyboardPress!({ key: 'z', modifiers: ['command', 'shift'] }),
   ],
   'ios-simulator.interactor-keyboard-status.read': [IOS_SIMULATOR, (i) => i.keyboardStatus!()],
+  'ios-simulator.interactor-voiceover.read': [IOS_SIMULATOR, (i) => i.voiceOver!()],
   'ios-simulator.interactor-write-clipboard.text': [
     IOS_SIMULATOR,
     (i) => i.writeClipboard!('one-time code 246810'),

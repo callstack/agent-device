@@ -56,6 +56,7 @@ export const RUNTIME_OPERATION_EFFECTS: Readonly<
   keyboardEnter: 'mutates',
   keyboardPress: 'mutates',
   keyboardStatus: 'repeatable',
+  voiceOver: 'repeatable',
   listApps: 'repeatable',
   lockScreen: 'mutates',
   lockScreenStatus: 'repeatable',
