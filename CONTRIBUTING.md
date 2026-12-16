@@ -129,6 +129,7 @@ Each push to `main` prepares the public companion packages for the next stable v
 A stable release reuses a successful build for the same commit and version for up to seven days.
 If no matching build is available, Release packs the companions from source.
 If the archive digest or package set differs, Release stops.
+To rebuild from source, run **Release** on the same tag with `fresh_packages` selected.
 Both paths test the prepared tarballs and build the core and signed assets during Release.
 
 To retry a failed run, re-run its failed jobs, or run **Release** on the release tag. The

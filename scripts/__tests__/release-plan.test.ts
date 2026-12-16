@@ -307,6 +307,7 @@ for (const sourceBranch of ['main', '0.22'] as const) {
 
 function runPlanner(
   options: {
+    fresh?: boolean;
     producer?: Record<string, unknown>;
     artifact?: Record<string, unknown>;
     schedule?: string;
@@ -469,6 +470,7 @@ globalThis.setTimeout = (callback) => { callback(); return 0; };
         GITHUB_API_URL: 'https://api.github.test',
         GITHUB_REPOSITORY: 'owner/repo',
         GITHUB_REPOSITORY_ID: '3',
+        FRESH_PACKAGES: String(options.fresh ?? false),
         GITHUB_TOKEN: 'fixture',
         GITHUB_OUTPUT: output,
         GITHUB_STEP_SUMMARY: path.join(root, 'summary'),
@@ -595,27 +597,29 @@ test('stable uses only the successful main attempt at the tagged commit', () => 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.output, /companion_id=13\n/);
   assert.match(result.output, /companion_digest=sha256:a{64}\n/);
-  for (const options of [
-    { producer: { head_repository: { id: 4 } } },
-    { producer: { head_sha: NIGHTLY_COMMIT } },
-    { artifact: { workflow_run: { id: 8, head_sha: MAIN } } },
-    { artifact: { name: 'companions-0.21.38-1' } },
-    { artifact: { digest: null } },
-  ]) {
-    const invalid = runPlanner({ ...tag, ...options });
-    assert.notEqual(invalid.status, 0);
-    assert.match(invalid.stderr, /main package/);
-  }
 });
 
-test('other versions and unavailable builds keep fresh packaging', () => {
-  for (const options of [
-    { producer: { status: 'in_progress' } },
-    { artifact: { expired: true } },
-    { ref: 'refs/tags/v0.21.39' },
-  ]) {
-    const result = runPlanner({ source: 'main', ref: 'refs/tags/v0.21.38', ...options });
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.output, /companion_id=\n/);
-  }
+test.each([
+  { producer: { head_repository: { id: 4 } } },
+  { producer: { head_sha: NIGHTLY_COMMIT } },
+  { artifact: { workflow_run: { id: 8, head_sha: MAIN } } },
+  { artifact: { name: 'companions-0.21.38-1' } },
+  { artifact: { digest: null } },
+])('stable rejects inconsistent package metadata %j', (options) => {
+  const invalid = runPlanner({ source: 'main', ref: 'refs/tags/v0.21.38', ...options });
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /main package/);
+});
+
+test.each([
+  { producer: { status: 'in_progress' } },
+  { artifact: { expired: true } },
+  { ref: 'refs/tags/v0.21.39' },
+  { fresh: true },
+])('stable packs from source for %j', (options) => {
+  const result = runPlanner({ source: 'main', ref: 'refs/tags/v0.21.38', ...options });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.output, /companion_id=\n/);
+  if (options.fresh || options.ref)
+    assert.ok(!result.requests.some((request) => request.includes('release-companions.yml')));
 });

@@ -28,6 +28,10 @@ on:
   # On main: publish a nightly now. On a vX.Y.Z tag: retry that stable release.
   workflow_dispatch:
     inputs:
+      fresh_packages:
+        description: 'Stable retry only. Build companion packages from source.'
+        type: boolean
+        default: false
       source_branch:
         description: 'Nightly source (run on main; stable tag retries require main)'
         type: choice
@@ -77,6 +81,7 @@ jobs:
       - id: plan
         name: Plan release
         env:
+          FRESH_PACKAGES: ${{ inputs.fresh_packages }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/release-plan.mjs
 

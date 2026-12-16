@@ -414,7 +414,11 @@ async function main(env) {
   }
   if (result.mode === 'dry-run') result.commit = env.GITHUB_SHA;
   if (result.mode === 'nightly') result.nightlyTag = `${result.distTag}/v${result.version}`;
-  if (result.mode === 'stable' && source.rootVersion === `${result.version}-dev`) {
+  if (
+    result.mode === 'stable' &&
+    env.FRESH_PACKAGES !== 'true' &&
+    source.rootVersion === `${result.version}-dev`
+  ) {
     Object.assign(result, await mainPackages(env, result.commit, result.version));
   }
   const lines = Object.entries(OUTPUTS).map(([output, key]) => `${output}=${result[key] ?? ''}\n`);
