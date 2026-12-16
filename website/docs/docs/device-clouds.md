@@ -1,9 +1,19 @@
 ---
 title: Device clouds
-description: Book a hosted simulator through DeviceRouter, or choose a device cloud account for agent and CI workflows.
+description: Compare cloud simulators and physical device farms for agent testing. Run a capped iOS session from CI and capture a screenshot with agent-device.
 ---
 
 Use a device cloud or farm when an agent needs to drive a hosted mobile device without an interactive login. Book one through [DeviceRouter](#devicerouter), or bring your own account with a provider below.
+
+## Cloud simulators or a physical device farm?
+
+| What you need to test | Where to run it |
+| --- | --- |
+| Check a UI change on every pull request | Use a cloud simulator or emulator with a compatible build. A Linux runner can drive a remote iOS simulator. |
+| Verify camera hardware, Bluetooth or thermal behavior | Choose a physical device farm that exposes the hardware you need, or use a device you control. |
+| Keep a signed-in test environment between runs | Use a device you control or a provider with explicit state restoration. A new hosted session can start clean. |
+
+For an iOS simulator, build the app for the simulator on a Mac or use an existing simulator build. A device IPA targets physical hardware.
 
 ## DeviceRouter
 
@@ -43,10 +53,11 @@ npm install -g agent-device@latest
 agent-device auth login
 agent-device connect cloud --platform ios --max-minutes 10 --max-usd 0.50 --session quickstart
 agent-device snapshot -i --session quickstart
+agent-device screenshot ./screen.png --session quickstart
 agent-device disconnect --session quickstart
 ```
 
-`--max-minutes` limits how long a session runs, and `--max-usd` caps what it can charge. Always run `disconnect`: a session that isn't disconnected bills until its time limit. A session settles on a confirmed `disconnect`; an unconfirmed stop can leave it running until the router's sweep or its deadline ends it, and the charge stays capped by the session's hold. For CI, put an API key (`dr_live_…`) from the dashboard in `AGENT_DEVICE_CLOUD_API_KEY` instead of running `auth login`.
+`--max-minutes` limits how long a session runs, and `--max-usd` caps what it can charge. Always run `disconnect`: a session that isn't disconnected bills until its time limit. A session settles on a confirmed `disconnect`; an unconfirmed stop can leave it running until the router's sweep or its deadline ends it, and the charge stays capped by the session's hold. In CI, save `screen.png` as a job artifact and put the disconnect command in a cleanup step that runs even if a test fails. For CI, put an API key (`dr_live_…`) from the dashboard in `AGENT_DEVICE_CLOUD_API_KEY` instead of running `auth login`.
 
 Each session costs the provider's list price per minute, with no markup. Prepaid balance. [See pricing](https://agent-device.dev/router). For every `connect cloud` option and failure reason, see [Rent a cloud device](/docs/commands#rent-a-cloud-device).
 

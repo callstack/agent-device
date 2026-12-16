@@ -50,6 +50,11 @@ const css = `
   text-underline-offset: 0.2em;
   white-space: nowrap;
 }
+.ad-ribbon-link span { display: inline-block; }
+@media (prefers-reduced-motion: no-preference) {
+  .ad-ribbon-link span { animation: ad-ribbon-nudge 700ms ease-in-out 600ms 2; }
+  @keyframes ad-ribbon-nudge { 50% { transform: translateX(0.25rem); } }
+}
 .ad-ribbon-link:hover { text-decoration-thickness: 2px; }
 .ad-ribbon-close {
   position: absolute;

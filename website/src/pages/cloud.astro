@@ -16,7 +16,7 @@ import { inlineCode } from '../site/markup';
 
 <Site
   title="Cloud iOS simulators and Android emulators"
-  description="Cloud iOS simulators and Android emulators for AI agents through DeviceRouter, like OpenRouter for mobile devices. Or use your own device cloud account."
+  description="Run iOS simulator builds and Android APKs from Linux CI with agent-device. Compare DeviceRouter, your own device cloud account and a remote Mac."
 >
   <Nav />
   <main class="frame">
@@ -67,7 +67,7 @@ import { inlineCode } from '../site/markup';
             {cloud.quickstart.notes.map((note) => <li class="body" set:html={inlineCode(note)} />)}
           </ul>
           <div class="links">
-            <a class="label more" href={router.href}>See pricing <span aria-hidden="true">→</span></a>
+            <a class="label more" href={router.pricing}>See pricing <span aria-hidden="true">→</span></a>
             <a class="label more" href={router.docs}>Read the guide <span aria-hidden="true">→</span></a>
           </div>
         </div>
