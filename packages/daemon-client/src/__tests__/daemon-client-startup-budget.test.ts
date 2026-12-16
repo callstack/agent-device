@@ -206,7 +206,12 @@ test.for([0, 3_200])(
       assert.equal(http.rpcRequests.length, 1);
       assert.equal(spawn.mock.calls.length, 1);
       assert.ok(child && isProcessAlive(child.pid), 'the ready child must not be retired');
-      assert.deepEqual(readBirth.mock.calls, [[child.pid, 2_000]]);
+      // The probe is bound by the launch's own startup budget, never by a constant: the budget
+      // left after spawn decides it, floored at 2,000 ms so a short remainder stays bounded.
+      // With 5,000 ms in budget, a CIM read slower than the old fixed 2,000 ms still answers.
+      assert.deepEqual(readBirth.mock.calls, [
+        [child.pid, Math.max(2_000, 5_000 - spawnElapsedMs)],
+      ]);
     } finally {
       birth.resolve({ startTime: null, command: null, zombie: null });
       fs.rmSync(deferred, { force: true });
@@ -214,6 +219,76 @@ test.for([0, 3_200])(
     }
   },
 );
+
+test('Windows retirement still retires a never-registering child when the CIM read outlasts 2 s', async () => {
+  // The #5608 host shape: the CIM query behind one birth read answers after 2,977-5,830 ms, so the
+  // fixed 2,000 ms probe always times out. With the launch's startup budget the probe outlives the
+  // read, retirement still receives the birth, and the detached child is retired instead of left
+  // running behind an unproven refusal.
+  // This case waits out the reported query time for real: the slow CIM read is the subject, and
+  // no virtual clock can make a multi-second identity read answer sooner. The run stays inside
+  // the slow-test band on purpose; the reported query time is what is under test.
+  vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '20000');
+  vi.spyOn(hostProcess, 'hostPlatform').mockReturnValue('win32');
+  const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-slow-cim-retirement-'));
+  const CIM_QUERY_MS = 5_830;
+  // The startup loop's sleep is real, but its clock is virtual: the ceiling expires on the
+  // virtual clock while the probe still holds real time for the slow read.
+  const now = virtualClock();
+  const started = now.value;
+  let requestedTimeoutMs: number | undefined;
+  let child: ReturnType<typeof runCmdDetachedMonitored> | undefined;
+  vi.spyOn(hostProcess, 'readProcessIdentityFacts').mockImplementation(
+    async (_pid: number, timeoutMs?: number) => {
+      requestedTimeoutMs = timeoutMs;
+      const unanswered: hostProcess.HostProcessIdentityFacts = {
+        startTime: null,
+        command: null,
+        zombie: null,
+      };
+      // The read answers after the reported query time when its budget allows it, and is lost
+      // otherwise: only the budget the probe asked for decides whether birth evidence survives.
+      // The wait stays inside the asked budget, and the virtual clock crosses it with the read,
+      // so the retirement below waits on a probe this startup has not outrun.
+      const waitedMs = Math.min(CIM_QUERY_MS, Math.max(0, (timeoutMs ?? 0) - 1));
+      now.value += waitedMs;
+      await realPause(waitedMs);
+      if ((timeoutMs ?? 0) < CIM_QUERY_MS || !child) return unanswered;
+      return {
+        startTime: hostProcess.readProcessStartTime(child.pid),
+        command: null,
+        zombie: null,
+      };
+    },
+  );
+  spawn.mockImplementation(
+    planRegisteredDaemonLaunches([
+      {
+        ...unregisteredDaemonLaunch(paths),
+        observe(launched) {
+          child = launched;
+        },
+      },
+    ]),
+  );
+  pause.mockImplementation(async (ms) => {
+    now.value += Number(ms);
+    // Past the reported query time the probe has answered: let the remaining real work run,
+    // so retirement observes the birth the slow read delivered.
+    if (now.value - started >= CIM_QUERY_MS) await realPause();
+    return await realPause(1);
+  });
+  const failure = await expectStartupFailure(sendToDaemon(request(paths)));
+  assert.equal(failure.details?.reason, 'startup-ceiling');
+  assert.equal(spawn.mock.calls.length, 1, 'an unregistered live child is not retried');
+  assert.ok(
+    (requestedTimeoutMs ?? 0) >= CIM_QUERY_MS,
+    `the birth probe must allow the slow CIM read it faces (asked ${requestedTimeoutMs} ms)`,
+  );
+  assert.equal(fs.existsSync(paths.infoPath), false);
+  assert.ok(child && !isProcessAlive(child.pid), 'the verified child lifetime must be retired');
+  await child.exited;
+}, 15_000);
 
 test('Windows retirement waits for birth evidence when the child never registers', async () => {
   vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '5000');

@@ -64,7 +64,10 @@ import {
   resolveDaemonShutdownReportPath,
   type DaemonShutdownOutcome,
 } from './daemon-shutdown-report.ts';
-import { DAEMON_PROGRESS_CHANNEL_ENV } from './daemon-startup-phases.ts';
+import {
+  DAEMON_PROGRESS_CHANNEL_ENV,
+  resolveDaemonStartupTimeoutMs,
+} from './daemon-startup-phases.ts';
 
 /**
  * Why the daemon's owner refuses to start or observe a process it cannot prove it owns. Every row
@@ -310,7 +313,28 @@ type PrivateReplayState = {
   retirement?: Promise<DaemonRetirementResult>;
 };
 const privateReplayStates = new WeakMap<OwnedReplayStateDir, PrivateReplayState>();
-const STARTUP_BIRTH_PROBE_TIMEOUT_MS = 2_000;
+/**
+ * The floor of the Windows startup birth probe. One CIM query answered in up to 5.83 s on the
+ * reported hosts (#5608, #5629), so a probe bound only by this floor would time out on every one
+ * of them and a child that never publishes registration would retire unproven. The probe instead
+ * takes the startup budget this launch measures its readiness against, which on the default
+ * ceiling is far more than the floor; a short budget keeps the floor. The probe never gates
+ * readiness: it runs off the event loop and only retirement waits for it.
+ */
+const STARTUP_BIRTH_PROBE_MIN_TIMEOUT_MS = 2_000;
+
+/**
+ * The budget the Windows startup birth probe gives its identity read: the startup budget this
+ * launch measures readiness against, never less than the probe floor. A malformed env value
+ * resolves to no ceiling, which leaves the floor as the bound. The spawn happens before this
+ * runs, so the budget's elapsed time is already spent; the probe asks the host within the window
+ * the client still keeps for this launch.
+ */
+function startupBirthProbeTimeoutMs(env: EnvMap, startedAtMs: number): number {
+  const ceiling = resolveDaemonStartupTimeoutMs(env);
+  if (ceiling === undefined) return STARTUP_BIRTH_PROBE_MIN_TIMEOUT_MS;
+  return Math.max(STARTUP_BIRTH_PROBE_MIN_TIMEOUT_MS, ceiling - (Date.now() - startedAtMs));
+}
 
 /** Creates deletion authority only for a fresh private replay directory. */
 export function createOwnedReplayStateDir(): OwnedReplayStateDir {
@@ -341,6 +365,7 @@ export function launchDaemonProcess(
       reason: DAEMON_OWNERSHIP_REFUSAL_REASONS.startupAdmissionClosed.reason,
     });
   admitDaemonStateRoot({ paths: input.paths, mode: 'establish' });
+  const startedAtMs = Date.now();
   const logFd = fs.openSync(input.paths.logPath, 'a', 0o600);
   try {
     const monitored = runCmdDetachedMonitored(process.execPath, input.args, {
@@ -384,7 +409,7 @@ export function launchDaemonProcess(
     if (hostPlatform() === 'win32') {
       startup.pendingBirth = readProcessIdentityFacts(
         monitored.pid,
-        STARTUP_BIRTH_PROBE_TIMEOUT_MS,
+        startupBirthProbeTimeoutMs(input.env, startedAtMs),
       ).then(
         ({ startTime }) => {
           if (startup.joined || !startTime) return;
