@@ -24,23 +24,26 @@ function registerWithDeadline(requestId: string, inMs: number) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   for (const registration of registrations.splice(0)) clearRequestAbortRegistration(registration);
 });
 
 const never = <T>() => new Promise<T>(() => {});
 
-test('the deadline aborts the signal it gave the work and stays spent', async () => {
+test('one timer stops parallel and nested reads even if they ignore the signal', async () => {
+  vi.useFakeTimers();
   registerWithDeadline('doctor-deadline-spent', 20);
   const deadline = createDoctorDeadline('doctor-deadline-spent');
-  let given: AbortSignal | undefined;
-
-  const first = await deadline.within(async (signal) => {
-    given = signal;
-    return await never<string>();
-  });
-
-  assert.deepEqual(first, { kind: 'deadline' });
-  assert.equal(given?.aborted, true);
+  const read = vi.fn(async (_signal: AbortSignal) => await never<string>());
+  const nested = deadline.within(() => deadline.within(read));
+  const parallel = deadline.within(read);
+  await vi.advanceTimersByTimeAsync(19);
+  assert.equal(vi.getTimerCount(), 1);
+  assert.deepEqual(read.mock.calls, [[deadline.signal], [deadline.signal]]);
+  await vi.advanceTimersByTimeAsync(1);
+  assert.deepEqual(await parallel, { kind: 'deadline' });
+  assert.deepEqual(await nested, { kind: 'deadline' });
+  assert.equal(deadline.signal.aborted, true);
   assert.equal(deadline.spent(), true);
   let started = false;
   const later = await deadline.within(async () => {
@@ -66,22 +69,47 @@ test('work does not start once the cutoff has passed', async () => {
   assert.equal(deadline.spent(), true);
 });
 
-test('a settlement that lands after the cutoff counts as the deadline', async () => {
-  registerWithDeadline('doctor-deadline-late-settle', 10);
-  const deadline = createDoctorDeadline('doctor-deadline-late-settle');
-  let given: AbortSignal | undefined;
-
-  // The work holds the thread past the cutoff, so it settles before the deadline timer can run.
-  const outcome = await deadline.within(async (signal) => {
-    given = signal;
-    const until = Date.now() + 30;
-    while (Date.now() < until);
+test.each(['success', 'failure'])('late %s is discarded before the timer runs', async (kind) => {
+  vi.useFakeTimers();
+  registerWithDeadline('doctor-late', 10);
+  const deadline = createDoctorDeadline('doctor-late');
+  const outcome = await deadline.within(async () => {
+    vi.setSystemTime(deadline.atMs!);
+    if (kind === 'failure') throw new Error('late error');
     return 'late';
   });
-
   assert.deepEqual(outcome, { kind: 'deadline' });
-  assert.equal(given?.aborted, true);
+  assert.equal(deadline.signal.aborted, true);
+  deadline.close();
+});
+
+test('a failed check leaves time for another check and closing releases the timer', async () => {
+  vi.useFakeTimers();
+  registerWithDeadline('doctor-failure', 100);
+  const deadline = createDoctorDeadline('doctor-failure');
+  const failure = new Error('read failed');
+  await assert.rejects(
+    deadline.within(async () => {
+      throw failure;
+    }),
+    (error) => error === failure,
+  );
+  assert.deepEqual(await deadline.within(async () => 1), { kind: 'settled', value: 1 });
+  deadline.close();
+  assert.equal(vi.getTimerCount(), 0);
+});
+
+test('caller cancellation wins when the cutoff has fired before the waiter resumes', async () => {
+  vi.useFakeTimers();
+  const registration = registerWithDeadline('doctor-both', 10);
+  const deadline = createDoctorDeadline('doctor-both');
+  const waiting = deadline.within(never);
+  await Promise.resolve();
+  vi.advanceTimersByTime(10);
   assert.equal(deadline.spent(), true);
+  const reason = new Error('canceled');
+  registration.controller.abort(reason);
+  await assert.rejects(waiting, (error) => error === reason);
 });
 
 test('a canceled request rejects the wait at once with its reason, before the deadline timer', async () => {
@@ -102,10 +130,18 @@ test('a canceled request rejects the wait at once with its reason, before the de
 
 test('doctor answers at its deadline without waiting for a toolchain check that never settles', async () => {
   const requestId = 'doctor-deadline-whole-result';
+  vi.useFakeTimers();
   registerWithDeadline(requestId, 50);
-  const toolchainCheck = async () => await never<undefined>();
+  const started = Promise.withResolvers<AbortSignal | undefined>();
+  const toolchainCheck: ReturnType<typeof hostDiagnosticsFixture>['toolchainCheck'] = async (
+    _,
+    context,
+  ) => {
+    started.resolve(context.signal);
+    return await never<undefined>();
+  };
 
-  const response = await withTestDeviceInventory(
+  const pending = withTestDeviceInventory(
     {
       local: async (request) =>
         request.platform === 'android'
@@ -130,6 +166,11 @@ test('doctor answers at its deadline without waiting for a toolchain check that 
       }),
   );
 
+  const signal = await started.promise;
+  assert.equal(signal?.aborted, false);
+  await vi.advanceTimersByTimeAsync(50);
+  const response = await pending;
+  assert.equal(signal?.aborted, true);
   assert.ok(response?.ok);
   const checks = (response.data as { checks?: DoctorCheck[] }).checks ?? [];
   assert.equal(checks.find((check) => check.id === 'device')?.status, 'pass');

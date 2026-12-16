@@ -33,6 +33,7 @@ export async function vegaToolchainCheck(
   }
 
   const version = await provider.version({
+    signal: context.signal,
     allowFailure: true,
     timeoutMs: TOOLCHAIN_TIMEOUT_MS,
   });

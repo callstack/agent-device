@@ -12,7 +12,7 @@ import { readVersion } from '@agent-device/host-kit/version';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import type { SessionState } from '../../core/session-state.ts';
 import type { AuthorizedSession, SessionStore } from '../../core/session-store.ts';
-import { appendAppChecks, type DoctorAppInventory } from './session-doctor-app.ts';
+import { targetAppCheck } from './session-doctor-app.ts';
 import {
   appendDeviceInventoryCheck,
   createDoctorLocalInventory,
@@ -52,7 +52,7 @@ import type {
 } from '../../core/request-runtime-binding.ts';
 import { ensureAppsRuntimeReady, listAppsFromRuntime } from '../../execution/apps-runtime.ts';
 
-export async function handleDoctorCommand(params: {
+type DoctorParams = {
   host: HostEnvironment;
   req: DaemonRequest;
   sessionName: string;
@@ -63,9 +63,23 @@ export async function handleDoctorCommand(params: {
   doctorSession?: AuthorizedSession;
   inspectFacts?: InspectDeviceRuntimeFacts;
   bindDevice?: BindDeviceRuntime;
-}): Promise<DaemonResponse | null> {
+};
+
+export async function handleDoctorCommand(params: DoctorParams): Promise<DaemonResponse | null> {
+  if (params.req.command !== PUBLIC_COMMANDS.doctor) return null;
+  const deadline = createDoctorDeadline(params.req.meta?.requestId);
+  try {
+    const response = await runDoctor(params, deadline);
+    deadline.throwIfCanceled();
+    return response;
+  } finally {
+    deadline.close();
+  }
+}
+
+async function runDoctor(params: DoctorParams, deadline: DoctorDeadline): Promise<DaemonResponse> {
   const { req, sessionName, sessionStore, androidAdbExecutor, inspectFacts, bindDevice } = params;
-  if (req.command !== PUBLIC_COMMANDS.doctor) return null;
+
   const hostDiagnostics = requireHostDiagnostics(params.hostDiagnostics);
 
   const session = params.doctorSession?.current()?.session;
@@ -74,21 +88,39 @@ export async function handleDoctorCommand(params: {
   const checks: DoctorCheck[] = [];
   // Remote doctor keeps its connection-setup-only scope: only a local daemon
   // probes the local PATH.
-  const pathInstall = options.remote ? null : await probeFirstPathInstall(params.host.env);
+  const pathProbe = options.remote
+    ? undefined
+    : await deadline.within((signal) => probeFirstPathInstall(params.host.env, signal));
+  const install = agentDeviceCheck(
+    readVersion(),
+    stateDir,
+    pathProbe?.kind === 'settled' ? pathProbe.value : null,
+  );
   appendDoctorChecks(
     checks,
-    agentDeviceCheck(readVersion(), stateDir, pathInstall),
+    pathProbe?.kind === 'deadline'
+      ? {
+          ...install,
+          status: 'warn',
+          summary: `${install.summary}. Doctor reached its deadline while checking PATH. Device checks did not run.`,
+        }
+      : install,
     ...remoteConnectionChecks(req, { required: options.remote }),
     ...sessionChecks(req, sessionStore, sessionName, session, { remote: options.remote }),
   );
 
-  if (options.remote) {
+  if (options.remote || pathProbe?.kind === 'deadline') {
     return doctorResponse(checks, options);
   }
 
-  const deadline = createDoctorDeadline(req.meta?.requestId);
   const localInventory = createDoctorLocalInventory(deadline);
-  const context = hostDiagnosticsContext(options, stateDir, androidAdbExecutor, localInventory);
+  const context = hostDiagnosticsContext(
+    options,
+    stateDir,
+    androidAdbExecutor,
+    localInventory,
+    deadline.signal,
+  );
   const inventory = await appendDeviceInventoryCheck(
     checks,
     req,
@@ -97,8 +129,6 @@ export async function handleDoctorCommand(params: {
     deadline,
   );
   let appCheckDevice = session?.device;
-  // doctorResponse copies `checks`, so a step still running after the deadline cannot change the
-  // answer. Each step below starts only while the deadline has time left.
   const answer = () => {
     localInventory.appendLateWarnings(checks);
     return doctorResponse(checks, options, {
@@ -155,14 +185,17 @@ function hostDiagnosticsContext(
   stateDir: string,
   androidAdbExecutor: unknown,
   localInventory: ReturnType<typeof createDoctorLocalInventory>,
+  signal: AbortSignal,
 ): HostDiagnosticsContext {
   return Object.freeze({
     stateDir,
+    signal,
     metroPort: options.metroPort,
     shouldProbeMetro: options.shouldProbeMetro,
     isProviderDevice: (device: DeviceInfo) => isActiveProviderDevice(device),
-    emitProgress: (message: string) =>
-      emitRequestProgress({ type: 'command', status: 'progress', message }),
+    emitProgress: (message: string) => {
+      if (!signal.aborted) emitRequestProgress({ type: 'command', status: 'progress', message });
+    },
     listLocalDeviceInventory: localInventory.list,
     shouldPropagateInventoryProbeError: (error: unknown) =>
       isDoctorInventoryDeadlineError(error) || shouldPropagateDeviceInventoryProbeError(error),
@@ -225,70 +258,42 @@ async function appendLocalDoctorChecks(params: {
     const result = await deadline.within(read);
     if (result.kind === 'settled') appendDoctorChecks(checks, ...result.value);
   };
-  if (device) {
-    await stage(async (signal) => {
-      const rows: DoctorCheck[] = [];
-      let listInstalledApps: DoctorAppInventory | undefined;
-      try {
-        listInstalledApps = await resolveDoctorAppInventoryForDoctor({
-          signal,
-          device,
-          req,
-          targetApp: options.targetApp,
-          inspectFacts,
-          bindDevice,
-          env,
-        });
-      } catch (error) {
-        // Keep facts/bind/readiness failures inside appendAppChecks' accumulator path so doctor
-        // reports a failed target-app check and still runs the remaining device checks.
-        listInstalledApps = async () => {
-          throw error;
-        };
-      }
-      signal.throwIfAborted();
-      await appendAppChecks(rows, {
+  const { targetApp } = options;
+  if (device && targetApp) {
+    await stage(async (signal) => [
+      await targetAppCheck({
         device,
         session,
-        targetApp: options.targetApp,
-        listInstalledApps,
-      });
-      return rows;
-    });
+        targetApp,
+        listInstalledApps: () =>
+          readDoctorApps({ signal, device, req, inspectFacts, bindDevice, env }),
+      }),
+    ]);
+  }
+  if (device) {
     await stage(async () => await hostDiagnostics.deviceChecks(device, context));
   }
   if (options.shouldProbeMetro) {
-    await stage(async () => [await probeMetro(options.metroHost, options.metroPort, options.kind)]);
+    await stage(async (signal) => [
+      await probeMetro(options.metroHost, options.metroPort, options.kind, { signal }),
+    ]);
   }
   await stage(async () => await hostDiagnostics.ambientChecks(context));
 }
 
-async function resolveDoctorAppInventoryForDoctor(
-  params: Parameters<typeof resolveDoctorAppInventory>[0],
-): ReturnType<typeof resolveDoctorAppInventory> {
-  // Doctor's target-app check preserves its legacy HarmonyOS informational cell; this does not
-  // alter the apps command's facts or runtime binding, which remain available independently.
-  if (params.device.platform === 'harmonyos') return undefined;
-  return resolveDoctorAppInventory(params);
-}
-
-async function resolveDoctorAppInventory(params: {
-  /** The doctor phase signal: binding, readiness, and the app list all stop with it. */
+async function readDoctorApps(params: {
   signal: AbortSignal;
   device: DeviceInfo;
   req: DaemonRequest;
-  targetApp?: string;
   inspectFacts?: InspectDeviceRuntimeFacts;
   bindDevice?: BindDeviceRuntime;
   env: HostEnvironment['env'];
-}): Promise<
-  ((filter: 'all' | 'user-installed') => Promise<readonly InstalledAppInfo[]>) | undefined
-> {
-  const { signal, device, req, targetApp, inspectFacts, bindDevice, env } = params;
-  if (!targetApp || !inspectFacts || !bindDevice) {
-    return undefined;
-  }
+}): Promise<readonly InstalledAppInfo[] | undefined> {
+  const { signal, device, req, inspectFacts, bindDevice, env } = params;
+  // HarmonyOS keeps its informational doctor row even when the apps command is available.
+  if (device.platform === 'harmonyos' || !inspectFacts || !bindDevice) return undefined;
   const facts = await inspectFacts(device);
+  signal.throwIfAborted();
   const appFact = facts.operations.listApps;
   const readyFact = facts.operations.ensureReady;
   if (!appFact.available || !readyFact.available) return undefined;
@@ -298,11 +303,13 @@ async function resolveDoctorAppInventory(params: {
     undefined,
     { ...createPlatformRequestScope(req), signal },
   );
+  signal.throwIfAborted();
   const readyDevice = await ensureAppsRuntimeReady(
     runtime,
     resolveDeviceReadinessInput({ flags: req.flags ?? {}, env }),
   );
-  return async (filter) => await listAppsFromRuntime(runtime, readyDevice, filter);
+  signal.throwIfAborted();
+  return listAppsFromRuntime(runtime, readyDevice, 'all');
 }
 
 function doctorResponse(

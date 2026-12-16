@@ -1,74 +1,71 @@
 import { getRequestDeadlineMs, getRequestSignal } from '@agent-device/host-kit/request';
-import { settleWithin, type SettleWithinOutcome } from '@agent-device/host-kit/settle-within';
+import { openScope } from '@agent-device/host-kit/retry';
+import type { SettleWithinOutcome } from '@agent-device/host-kit/settle-within';
 
-/**
- * The one absolute deadline for a doctor result: the earlier of the request's execution and result
- * deadlines. Check the cutoff before each diagnostic and before accepting its result.
- */
-export type DoctorDeadline = Readonly<{
-  /** When the result is due, or undefined for a request with no envelope. */
-  atMs: number | undefined;
-  /** True once a wait reached the deadline. Doctor then answers with the checks it has. */
-  spent(): boolean;
-  /** Throws the caller's cancellation reason, which outranks every timeout and failure. */
-  throwIfCanceled(): void;
-  /**
-   * Runs `work` until the deadline. It rejects with the caller's cancellation reason as soon as the
-   * request is canceled, whatever the deadline timer does. When the deadline wins, the signal given
-   * to `work` aborts, so a read that honors it stops its host process.
-   */
-  within<T>(work: (signal: AbortSignal) => Promise<T>): Promise<SettleWithinOutcome<T>>;
-}>;
+export type DoctorDeadline = ReturnType<typeof createDoctorDeadline>;
 
-export function createDoctorDeadline(requestId: string | undefined): DoctorDeadline {
+/** All diagnostics share one cutoff. Expiry returns partial results. Caller cancellation rejects. */
+export function createDoctorDeadline(requestId: string | undefined) {
   const atMs = getRequestDeadlineMs(requestId);
   const request = getRequestSignal(requestId);
-  const stop = new AbortController();
-  const signal = request ? AbortSignal.any([request, stop.signal]) : stop.signal;
-  const expire = () => {
-    stop.abort();
-    return { kind: 'deadline' } as const;
-  };
-  const expired = () => stop.signal.aborted || (atMs !== undefined && Date.now() >= atMs);
-  // settleWithin still starts work after a spent budget, and a settlement can land after the cutoff
-  // but before its timer runs. The cutoff is read before the work starts and before its settlement
-  // is accepted.
-  const run = async <T>(
+  // Request deadlines are absolute. A clock rollback cannot give a spent budget back.
+  let now = Date.now();
+  const scope =
+    atMs === undefined
+      ? undefined
+      : openScope(
+          request,
+          {
+            maxMs: atMs - now,
+            expired: () => new DOMException('Doctor result deadline reached', 'TimeoutError'),
+          },
+          () => now,
+        );
+  const signal = scope?.signal ?? request ?? new AbortController().signal;
+
+  function checkpoint() {
+    request?.throwIfAborted();
+    now = Math.max(now, Date.now());
+    scope?.commit(() => undefined);
+  }
+
+  async function within<T>(
     work: (signal: AbortSignal) => Promise<T>,
-  ): Promise<SettleWithinOutcome<T>> => {
-    if (atMs === undefined) return { kind: 'settled', value: await work(signal) };
-    let outcome: SettleWithinOutcome<T>;
+  ): Promise<SettleWithinOutcome<T>> {
     try {
-      outcome = await settleWithin(async () => {
-        if (expired()) expire();
-        signal.throwIfAborted();
-        return await work(signal);
-      }, atMs - Date.now());
+      await Promise.resolve();
+      checkpoint();
+      const value = await readUntilStopped(signal, work).finally(checkpoint);
+      return { kind: 'settled', value };
     } catch (error) {
-      if (expired()) return expire();
+      request?.throwIfAborted();
+      if (signal.aborted) return { kind: 'deadline' };
       throw error;
     }
-    return outcome.kind === 'deadline' || expired() ? expire() : outcome;
-  };
+  }
+
   return Object.freeze({
     atMs,
-    spent: () => stop.signal.aborted,
+    signal,
+    within,
+    spent: () => signal.aborted && !request?.aborted,
     throwIfCanceled: () => request?.throwIfAborted(),
-    within: <T>(work: (signal: AbortSignal) => Promise<T>) =>
-      new Promise<SettleWithinOutcome<T>>((resolve, reject) => {
-        if (request?.aborted) {
-          reject(request.reason);
-          return;
-        }
-        if (expired()) {
-          resolve(expire());
-          return;
-        }
-        const onCancel = () => reject(request?.reason);
-        request?.addEventListener('abort', onCancel, { once: true });
-        void run(work)
-          .then(resolve, reject)
-          .finally(() => request?.removeEventListener('abort', onCancel));
-      }),
+    close: () => scope?.close(),
   });
+}
+
+// A diagnostic may ignore cancellation. Wake its waiter anyway, and observe any late rejection.
+async function readUntilStopped<T>(
+  signal: AbortSignal,
+  work: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const result = Promise.withResolvers<T>();
+  const onAbort = () => result.reject(signal.reason);
+  signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    work(signal).then(result.resolve, result.reject);
+    return await result.promise;
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
 }

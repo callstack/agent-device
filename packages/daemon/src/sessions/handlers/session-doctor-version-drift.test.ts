@@ -2,6 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
 import { withCommandExecutorOverride } from '@agent-device/host-kit/command';
+import {
+  registerRequestAbort,
+  clearRequestAbortRegistration,
+} from '@agent-device/host-kit/request';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { expect, test, vi } from 'vitest';
 import { withTestDeviceInventory } from '@agent-device/device-selection/inventory-gateways-fixtures';
@@ -15,9 +19,6 @@ import {
   type PathInstall,
 } from './session-doctor-version-drift.ts';
 
-vi.mock('./session-doctor-app.ts', () => ({
-  appendAppChecks: vi.fn(async () => {}),
-}));
 vi.mock('./session-doctor-metro.ts', () => ({
   probeMetro: vi.fn(async () => ({ id: 'metro', status: 'pass', summary: 'mocked' })),
 }));
@@ -60,6 +61,8 @@ test('the check passes when the first PATH install matches or is unreadable', ()
 async function runDoctorWithInstallPath(params: {
   installDirs: string[];
   versions: string[];
+  requestId?: string;
+  onProbe?: (signal: AbortSignal | undefined) => void;
 }): Promise<{ response: DaemonResponse | null; probes: string[] }> {
   const probes: string[] = [];
   const binaries = params.installDirs.map((dir) => path.join(dir, 'agent-device'));
@@ -68,11 +71,12 @@ async function runDoctorWithInstallPath(params: {
     fs.chmodSync(binary, 0o755);
   }
   const response = await withCommandExecutorOverride(
-    (command, args) => {
+    (command, args, options) => {
       if (args[0] !== '--version') return undefined;
       const index = binaries.indexOf(command);
       if (index === -1) return undefined;
       probes.push(command);
+      params.onProbe?.(options.signal);
       return Promise.resolve({ stdout: `${params.versions[index]}\n`, stderr: '', exitCode: 0 });
     },
     async () =>
@@ -83,7 +87,14 @@ async function runDoctorWithInstallPath(params: {
             host: createTestHostEnvironment({
               env: { PATH: params.installDirs.join(path.delimiter) },
             }),
-            req: { token: 't', session: 'default', command: 'doctor', positionals: [], flags: {} },
+            req: {
+              token: 't',
+              session: 'default',
+              command: 'doctor',
+              positionals: [],
+              flags: {},
+              meta: { requestId: params.requestId },
+            },
             sessionName: 'default',
             sessionStore: makeSessionStore('agent-device-doctor-drift-'),
             hostDiagnostics,
@@ -195,5 +206,37 @@ test('probeFirstPathInstall returns the first executable and skips missing direc
     expect(result).toEqual({ path: binary, version: null });
   } finally {
     fs.rmSync(first, { recursive: true, force: true });
+  }
+});
+
+test('expiry during PATH lookup stops the probe without reporting device failures', async () => {
+  installProviderDeviceAdmission({ isActive: () => false });
+  const dir = mkdtempForTestSync('agent-device-doctor-path-deadline-');
+  const requestId = 'doctor-path-deadline';
+  vi.useFakeTimers();
+  const registration = registerRequestAbort(requestId, undefined, {
+    resultDeadlineMs: Date.now() + 100,
+  });
+  let probeSignal: AbortSignal | undefined;
+  try {
+    const { response } = await runDoctorWithInstallPath({
+      requestId,
+      installDirs: [dir],
+      versions: ['9.9.9'],
+      onProbe(signal) {
+        probeSignal = signal;
+        vi.advanceTimersByTime(100);
+      },
+    });
+    expect(probeSignal?.aborted).toBe(true);
+    expect(readCheck(response, 'agent-device')).toMatchObject({
+      status: 'warn',
+      summary: expect.stringContaining('PATH'),
+    });
+    expect(readCheck(response, 'device')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+    clearRequestAbortRegistration(registration);
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -220,15 +220,8 @@ async function readInventoryUntil(
   request: DeviceInventoryRequest,
   deadline: DoctorDeadline,
 ): Promise<DeviceInventoryDiscovery> {
-  try {
-    const outcome = await deadline.within(
-      async (signal) => await readDeviceInventory(request, signal),
-    );
-    if (outcome.kind === 'settled') return outcome.value;
-  } catch (error) {
-    // Another platform's deadline stops this read too; the stop is that deadline, not a failure.
-    if (!deadline.spent()) throw error;
-  }
+  const outcome = await deadline.within((signal) => readDeviceInventory(request, signal));
+  if (outcome.kind === 'settled') return outcome.value;
   throw inventoryDeadlineError(deadline.atMs);
 }
 

@@ -34,7 +34,7 @@ export function createHostDiagnostics(
     ): Promise<DoctorCheck | undefined> => {
       if (platform === 'android') {
         const { androidToolchainCheck } = await loadAndroidMechanics();
-        return await androidToolchainCheck(env, process.platform);
+        return await androidToolchainCheck(env, process.platform, undefined, context.signal);
       }
       if (platform === 'vega') {
         const { active } = vega ?? {};
@@ -53,7 +53,7 @@ export function createHostDiagnostics(
       }
       if (platform === 'ios' || platform === 'macos' || platform === 'apple') {
         const { appleToolchainCheck } = await import('@agent-device/platform-apple/doctor');
-        return await appleToolchainCheck();
+        return await appleToolchainCheck(context.signal);
       }
       return undefined;
     },

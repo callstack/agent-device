@@ -10,12 +10,12 @@ type AppleToolchainProbe = {
   versionLine: string | undefined;
 };
 
-export async function appleToolchainCheck(): Promise<DoctorCheck> {
-  const versionLine = await commandFirstLine('xcodebuild', ['-version']);
+export async function appleToolchainCheck(signal?: AbortSignal): Promise<DoctorCheck> {
+  const versionLine = await commandFirstLine('xcodebuild', ['-version'], signal);
   if (!versionLine) return missingAppleToolchainCheck();
 
   return appleProbeCheck({
-    selectedPath: await commandFirstLine('xcode-select', ['-p']),
+    selectedPath: await commandFirstLine('xcode-select', ['-p'], signal),
     versionLine,
   });
 }
@@ -41,6 +41,7 @@ export async function appleRunnerWarmupCheck(
       summary: 'iOS runner artifact cached; first open skips the runner build',
     };
   }
+  context.signal?.throwIfAborted();
   void prewarmAppleRunnerCache(device, {});
   context.emitProgress(`Warming iOS runner build cache in the background (${device.name})...`);
   return {
