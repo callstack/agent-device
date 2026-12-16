@@ -266,8 +266,12 @@ test('Windows retirement discards a probe result after the monitored child exits
   const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-exit-during-birth-'));
   const birth = Promise.withResolvers<hostProcess.HostProcessIdentityFacts>();
   vi.spyOn(hostProcess, 'readProcessIdentityFacts').mockReturnValueOnce(birth.promise);
-  const exit = Promise.withResolvers<ExecDetachedExit>();
-  spawn.mockReturnValueOnce({ pid: 998_234, exited: exit.promise });
+  const exit = Promise.withResolvers<void>();
+  spawn.mockImplementation(
+    planRegisteredDaemonLaunches([
+      { kind: 'exit', exit: { pid: 998_234, exitCode: 0 }, exitGate: exit.promise },
+    ]),
+  );
   const launch = launchDaemonProcess({
     paths,
     args: [],
@@ -276,7 +280,8 @@ test('Windows retirement discards a probe result after the monitored child exits
     env: {},
   });
   const retirement = launch.readRetirementIdentity();
-  exit.resolve({ pid: launch.pid, exitCode: 0 });
+  exit.resolve();
+  await launch.exited;
   birth.resolve({ startTime: 'late-birth', command: null, zombie: false });
   assert.deepEqual(await retirement, { pid: launch.pid, startTime: null });
 });
