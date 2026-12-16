@@ -81,6 +81,7 @@ const PROVIDER_PLUGIN_CATALOG: readonly ProviderPluginDeclaration[] = [
       ['0.22.3', '0.2.0-next.4'],
       ['0.22.4', '0.2.0-next.4'],
       ['0.22.5-nightly.20261213.449', '0.2.0-next.4'],
+      ['0.22.5-nightly.20261216.478', '0.2.0-next.4'],
     ]),
   },
   {

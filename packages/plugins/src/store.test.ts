@@ -202,6 +202,7 @@ test('adding the router selects the missing vendors and keeps a pinned one as it
 test.each([
   ['0.22.4', '0.2.0-next.4', '0.2.0-next.5'],
   ['0.22.5-nightly.20261213.449', '0.2.0-next.4', '0.2.0-next.5'],
+  ['0.22.5-nightly.20261216.478', '0.2.0-next.4', '0.2.0-next.5'],
   ['0.22.5', '0.2.0-next.5', '0.2.0-next.4'],
 ])(
   'router %s installs missing vendors only with its exact run.cloud pin',
