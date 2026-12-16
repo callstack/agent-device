@@ -560,7 +560,8 @@ test('a refusal without gesture coordinates does not recommend a swipe', async (
         budgetMs: 5_000,
       }),
     (error: unknown) =>
-      error instanceof AppError && !/swipe x1 y1 x2 y2/.test(String(error.details?.hint)),
+      error instanceof AppError &&
+      !/gesture pan|swipe x1 y1 x2 y2/.test(String(error.details?.hint)),
   );
 });
 

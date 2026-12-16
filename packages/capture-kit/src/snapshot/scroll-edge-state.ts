@@ -325,15 +325,10 @@ export function formatScrollEdgeMessage(params: {
   return `Scrolled ${direction}`;
 }
 
-/**
- * What a caller does next when a scroll moved nothing while the container still had content to
- * reveal: one hint, because every loop that notices has the same recovery.
- *
- * `targetDirectly` names the form the failing command has for reaching an inner scroller — `scroll
- * --until` already IS that form, so it says only "target it directly". The swipe sentence
- * belongs only where the command can say where a swipe would land: a tvOS scroll is a remote
- * keypress with no coordinates to name, and advice nobody can follow is noise.
- */
+export const SCROLL_GESTURE_HINT =
+  'For a controlled scroll, start gesture pan inside the list. If the list ignores it, try swipe x1 y1 x2 y2. This fling can coast.';
+
+/** Remote keypresses have no coordinates, so omit the gesture advice for those callers. */
 export function scrollNoProgressHint(
   params: Readonly<{ targetDirectly?: string; rawDrag?: boolean }> = {},
 ): string {
@@ -344,11 +339,7 @@ export function scrollNoProgressHint(
   const reached =
     `The scroll is not reaching this container. If a field is focused, dismiss the keyboard first; ` +
     `if it is nested inside another scroller, ${target}.`;
-  if (params.rawDrag === false) return reached;
-  return (
-    reached +
-    ` For a controlled scroll, start gesture pan inside the list. If the list ignores it, try swipe x1 y1 x2 y2. This fling can coast.`
-  );
+  return params.rawDrag === false ? reached : `${reached} ${SCROLL_GESTURE_HINT}`;
 }
 
 export function buildScrollEdgeCaptureError(
