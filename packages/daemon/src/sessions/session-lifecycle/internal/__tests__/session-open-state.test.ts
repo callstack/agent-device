@@ -1,6 +1,6 @@
 import { SessionCoordinator } from '../../../../core/session-store.ts';
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 import { publishOpenSession } from '../session-open-state.ts';
 import { makeSessionStore } from './session-open-runtime.fixtures.ts';
 import { NO_BOOT_PROOF } from '../../../../__tests__/support/boot-ownership-fixtures.ts';
@@ -9,7 +9,6 @@ import {
   authoringPublication,
   makeIosSession,
 } from '../../../../__tests__/support/session-factories.ts';
-import { AppError } from '@agent-device/kernel/errors';
 import { IOS_SIMULATOR } from '@agent-device/test-kit';
 import { isSessionRecording } from '../../../../core/session-script-publication-capability.ts';
 
@@ -83,13 +82,15 @@ test('a retired device transition cannot overwrite the next session’s Metro ro
   assert.equal(store.retire(retired), true);
   const route = metroRoute(8086);
   const current = store.publish('s', makeIosSession('s', { metroForward: route }));
-  assert.throws(
-    () =>
-      store.updateOpenDevice(retired, IOS_SIMULATOR, NO_BOOT_PROOF, undefined, {
-        replace: metroRoute(8085),
-      }),
-    (error: unknown) =>
-      error instanceof AppError && error.details?.reason === 'session_lifetime_ended',
+  expect(() =>
+    store.updateOpenDevice(retired, IOS_SIMULATOR, NO_BOOT_PROOF, undefined, {
+      replace: metroRoute(8085),
+    }),
+  ).toThrow(
+    expect.objectContaining({
+      code: 'COMMAND_FAILED',
+      details: expect.objectContaining({ reason: 'session_lifetime_ended' }),
+    }),
   );
   assert.equal(store.requireCurrent(current).metroForward, route);
 });
