@@ -249,7 +249,7 @@ test('probeIosTouchReceiver: a failed read is unknown', async () => {
   assert.deepEqual(verdict, { kind: 'unknown' });
 });
 
-test('only a directly identified same-frame menu can confirm an anonymous button', () => {
+test('a same-frame menu must be the identified hit or the anonymous hit’s immediate parent', () => {
   const button = { type: 'Button', rect: TARGET };
   const menu = {
     type: 'PopUpButton',
@@ -264,6 +264,10 @@ test('only a directly identified same-frame menu can confirm an anonymous button
   };
   assert.equal(classifyTouchReceiverReading(measured(hit), button, menu).kind, 'target');
   assert.equal(
+    classifyTouchReceiverReading(measured({ rect: TARGET }, hit), button, menu).kind,
+    'target',
+  );
+  assert.equal(
     classifyTouchReceiverReading(measured({ rect: TARGET }), button, { ...menu, rect: SCREEN })
       .kind,
     'target',
@@ -273,7 +277,7 @@ test('only a directly identified same-frame menu can confirm an anonymous button
     { ...hit, identifier: '' },
     { ...hit, label: 'other' },
     { ...hit, rect: SCREEN },
-    { rect: TARGET },
+    { rect: SCREEN },
   ]) {
     assert.equal(classifyTouchReceiverReading(measured(other, hit), button, menu).kind, 'other');
   }

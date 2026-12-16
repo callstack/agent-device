@@ -10,16 +10,20 @@ const menu = { identifier: 'league.page', label: 'Portfolio' };
 const wrapper = { ...button, x: 267 };
 const hit = { ...menu, rect: { ...button, x: 269 } };
 
-for (const [scenario, parentRect, receiver, admitted] of [
-  ['identified wrapper within rounding tolerance', wrapper, hit, true],
-  [
-    'same-label overlay without an identifier',
-    wrapper,
-    { label: menu.label, rect: hit.rect },
-    false,
-  ],
-  ['shifted wrapper', { ...wrapper, x: 266 }, hit, false],
-  ['shifted hit', wrapper, { ...hit, rect: { ...button, x: 270 } }, false],
+const child = { rect: { ...button } };
+const overlay = { label: menu.label, rect: hit.rect };
+for (const [scenario, parentRect, receiverChain, admitted] of [
+  ['identified wrapper within rounding tolerance', wrapper, [hit], true],
+  ['anonymous child immediately inside the identified wrapper', wrapper, [child, hit], true],
+  ['same-label overlay without an identifier', wrapper, [overlay], false],
+  ['named cover inside the wrapper', wrapper, [overlay, hit], false],
+  ['foreign cover inside the wrapper', wrapper, [{ ...child, identifier: 'cover' }, hit], false],
+  ['anonymous hit without a parent', wrapper, [child], false],
+  ['wrapper above an intervening element', wrapper, [child, child, hit], false],
+  ['shifted wrapper', { ...wrapper, x: 266 }, [hit], false],
+  ['shifted hit', wrapper, [{ ...hit, rect: { ...button, x: 270 } }], false],
+  ['shifted child', wrapper, [{ rect: { ...button, x: 270 } }, hit], false],
+  ['shifted live parent', wrapper, [child, { ...hit, rect: { ...button, x: 270 } }], false],
 ] as const) {
   test(`anonymous menu child: ${scenario}`, async () => {
     const nodes = [
@@ -34,7 +38,7 @@ for (const [scenario, parentRect, receiver, admitted] of [
           command: 'ios.runner.touchReceiver',
           result: {
             receiverRead: 'measured',
-            receiverChain: [receiver],
+            receiverChain,
           },
         },
         ...(admitted ? [runnerTapEntry({})] : []),

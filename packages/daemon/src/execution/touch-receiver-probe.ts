@@ -28,22 +28,18 @@ export function classifyTouchReceiverReading(
   const chain = reading?.kind === 'measured' ? reading.chain : [];
   const hit = chain[0];
   if (!hit) return { kind: 'unknown' };
-  // SwiftUI exposes an anonymous Button inside a Menu. Only the direct hit can
-  // prove the wrapper's identity. A matching ancestor above a cover cannot.
   if (
     node.type === 'Button' &&
     !hasName(node) &&
     parent?.type === 'PopUpButton' &&
     areCapturedRectsAtSamePosition(parent.rect, node.rect)
   ) {
-    const id = normalizedText(parent.identifier);
-    const label = normalizedText(parent.label);
+    // The runner walks from the hit to its immediate parent. Never search past a cover.
+    const wrapper = hasName(hit) ? hit : chain[1];
     if (
-      id &&
-      id === normalizedText(hit.identifier) &&
-      label &&
-      label === normalizedText(hit.label) &&
-      areCapturedRectsAtSamePosition(hit.rect, node.rect)
+      wrapper &&
+      areCapturedRectsAtSamePosition(hit.rect, node.rect) &&
+      matchesMenuWrapper(wrapper, parent, node)
     ) {
       return { kind: 'target' };
     }
@@ -55,6 +51,22 @@ export function classifyTouchReceiverReading(
     return { kind: 'unknown' };
   }
   return { kind: 'other', receiver: hit };
+}
+
+function matchesMenuWrapper(
+  wrapper: TouchReceiverElement,
+  parent: NonNullable<TouchReceiverTarget['parent']>,
+  node: TargetNode,
+): boolean {
+  const id = normalizedText(parent.identifier);
+  const label = normalizedText(parent.label);
+  return (
+    id !== '' &&
+    id === normalizedText(wrapper.identifier) &&
+    label !== '' &&
+    label === normalizedText(wrapper.label) &&
+    areCapturedRectsAtSamePosition(wrapper.rect, node.rect)
+  );
 }
 
 // The touch reaches an element with another identifier before any ancestor, so neither it nor an
