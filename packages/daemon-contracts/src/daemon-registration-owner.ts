@@ -301,6 +301,7 @@ type PrivateReplayState = {
   retirement?: Promise<DaemonRetirementResult>;
 };
 const privateReplayStates = new WeakMap<OwnedReplayStateDir, PrivateReplayState>();
+const STARTUP_BIRTH_PROBE_TIMEOUT_MS = 2_000;
 
 /** Creates deletion authority only for a fresh private replay directory. */
 export function createOwnedReplayStateDir(): OwnedReplayStateDir {
@@ -323,6 +324,7 @@ export function launchDaemonProcess(
     /** The daemon's working directory: the one its client resolves relative paths against. */
     cwd: string;
     ownedStateDir?: OwnedReplayStateDir;
+    startupDeadline?: number;
   }>,
 ): DaemonStartupLaunch {
   const owned = input.ownedStateDir && requirePrivateReplayState(input.ownedStateDir, input.paths);
@@ -362,7 +364,14 @@ export function launchDaemonProcess(
     void monitored.exited.then(() => {
       startup.joined = true;
     });
-    startup.startTime = readProcessStartTime(monitored.pid) ?? undefined;
+    // This is opportunistic: matching registration and lock records can recover the birth later.
+    const probeTimeoutMs = Math.min(
+      STARTUP_BIRTH_PROBE_TIMEOUT_MS,
+      (input.startupDeadline ?? Infinity) - Date.now(),
+    );
+    if (probeTimeoutMs > 0) {
+      startup.startTime = readProcessStartTime(monitored.pid, probeTimeoutMs) ?? undefined;
+    }
     return startup.launch;
   } finally {
     fs.closeSync(logFd);

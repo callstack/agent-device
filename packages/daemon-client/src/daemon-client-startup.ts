@@ -447,7 +447,7 @@ async function attemptLocalDaemonStartup(
   let launch: DaemonStartupLaunch;
   const spawnedAtMs = Date.now();
   try {
-    launch = startDaemon(settings);
+    launch = startDaemon(settings, deadline);
   } catch (error) {
     return await recoverFailedDaemonLaunch(settings, error);
   }
@@ -760,7 +760,7 @@ function isLaunchedDaemon(info: DaemonInfo, launch: DaemonStartupLaunch): boolea
   );
 }
 
-function startDaemon(settings: DaemonClientSettings): DaemonStartupLaunch {
+function startDaemon(settings: DaemonClientSettings, deadline: number): DaemonStartupLaunch {
   const launchSpec = resolveDaemonLaunchSpec();
   return launchDaemonProcess({
     paths: settings.paths,
@@ -768,6 +768,7 @@ function startDaemon(settings: DaemonClientSettings): DaemonStartupLaunch {
     env: settings.host.env,
     cwd: settings.host.cwd,
     ownedStateDir: settings.ownedStateDir,
+    startupDeadline: deadline,
     args: launchSpec.useSrc
       ? ['--experimental-strip-types', launchSpec.srcPath]
       : [launchSpec.distPath],

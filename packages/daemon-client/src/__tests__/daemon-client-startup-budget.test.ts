@@ -22,6 +22,7 @@ import {
 import { captureHostEnvironment } from '@agent-device/host-kit/environment';
 import { publishFileSync } from '@agent-device/host-kit/file';
 import { isProcessAlive } from '@agent-device/host-kit/process';
+import * as hostProcess from '@agent-device/host-kit/process';
 import { readVersion } from '@agent-device/host-kit/version';
 import {
   spawnRegisteredDaemonFixture,
@@ -157,6 +158,49 @@ function registrationBooted(paths: DaemonPaths): () => boolean {
   let booted = false;
   return () => (booted ||= fs.existsSync(path.join(paths.baseDir, 'registration-held')));
 }
+
+test('a slower parent birth probe does not hide a child ready before the startup ceiling', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+  vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '5000');
+  const http = await startHttpDaemonFixture({ devices: [] });
+  const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-slow-parent-probe-'));
+  const deferred = path.join(paths.baseDir, 'defer-publication');
+  fs.writeFileSync(deferred, 'wait');
+  const now = virtualClock();
+  const started = now.value;
+  const parentQueryMs = 5_830;
+  const childReadyMs = 3_000;
+  const readBirth = hostProcess.readProcessStartTime;
+  const parentProbe = vi
+    .spyOn(hostProcess, 'readProcessStartTime')
+    // The fixture first records its own child identity for cleanup.
+    .mockImplementationOnce(readBirth)
+    .mockImplementationOnce((_, timeoutMs) => {
+      now.value += Math.min(timeoutMs ?? 8_000, parentQueryMs);
+      if (now.value >= started + childReadyMs) fs.rmSync(deferred, { force: true });
+      return null;
+    });
+  spawn.mockImplementation(
+    planRegisteredDaemonLaunches([{ kind: 'registered', paths, fields: fields(http.port) }]),
+  );
+  pause.mockImplementation(async () => {
+    // The child uses its own registration budget and publishes a matching lock and birth.
+    now.value = Math.max(now.value, started + childReadyMs);
+    fs.rmSync(deferred, { force: true });
+    await realPause();
+  });
+  try {
+    const response = await sendToDaemon(request(paths));
+    assert.equal(response.ok, true);
+    assert.equal(http.rpcRequests.length, 1);
+    assert.equal(spawn.mock.calls.length, 1);
+    assert.equal(parentProbe.mock.calls[1]?.[1], 2_000);
+  } finally {
+    parentProbe.mockRestore();
+    fs.rmSync(deferred, { force: true });
+    await closeLoopbackServer(http.server);
+  }
+});
 
 test('a daemon slower than the retired 15 s budget starts successfully while it keeps reporting phases', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;

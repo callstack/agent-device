@@ -91,7 +91,10 @@ test('Windows stop must verify both identity fields in one CIM row', async () =>
       { pid, startTime },
       { mode: 'force', termTimeoutMs: 0, killTimeoutMs: 0 },
     );
-    assert.deepEqual(kill.mock.calls.filter(([, signal]) => signal !== 0), []);
+    assert.deepEqual(
+      kill.mock.calls.filter(([, signal]) => signal !== 0),
+      [],
+    );
     assert.deepEqual(result, {
       status: 'exited',
       mode: 'already-exited',

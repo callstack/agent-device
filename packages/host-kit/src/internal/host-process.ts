@@ -310,8 +310,9 @@ export function processStartTimesDiffer(
   return source !== undefined && source === startTimeTokenSource(right) && left !== right;
 }
 
-export function readProcessStartTime(pid: number): string | null {
-  if (isWindowsHostPlatform()) return readWindowsProcessRow(pid)?.startTime ?? null;
+export function readProcessStartTime(pid: number, windowsTimeoutMs?: number): string | null {
+  if (isWindowsHostPlatform())
+    return readWindowsProcessRow(pid, windowsTimeoutMs)?.startTime ?? null;
   return readPosixProcessField(pid, 'lstart=');
 }
 
@@ -567,11 +568,11 @@ function parseWindowsProcessRows(stdout: string): WindowsProcessRow[] {
   );
 }
 
-function readWindowsProcessRows(pids: readonly number[]): WindowsProcessRow[] {
+function readWindowsProcessRows(pids: readonly number[], timeoutMs?: number): WindowsProcessRow[] {
   try {
     const result = runCmdSync(WINDOWS_PROCESS_TOOL, windowsProcessQueryArgs(pids), {
       allowFailure: true,
-      timeoutMs: WINDOWS_IDENTITY_TIMEOUT_MS,
+      timeoutMs: timeoutMs ?? WINDOWS_IDENTITY_TIMEOUT_MS,
     });
     if (result.exitCode !== 0) return [];
     return parseWindowsProcessRows(result.stdout);
@@ -597,9 +598,10 @@ async function readWindowsProcessRowsAsync(
   }
 }
 
-function readWindowsProcessRow(pid: number): WindowsProcessRow | undefined {
+function readWindowsProcessRow(pid: number, timeoutMs?: number): WindowsProcessRow | undefined {
   if (!Number.isInteger(pid) || pid <= 0) return undefined;
-  return readWindowsProcessRows([pid]).find((candidate) => candidate.pid === pid);
+  if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs < 1)) return undefined;
+  return readWindowsProcessRows([pid], timeoutMs).find((candidate) => candidate.pid === pid);
 }
 
 function windowsBudgetMs(timeoutMs: number): number {
