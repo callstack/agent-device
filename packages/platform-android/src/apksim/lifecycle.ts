@@ -83,6 +83,18 @@ export function launchOptions(input: OpenApplicationInput) {
   };
 }
 
+function startFailure(error: unknown): AppError {
+  if (!(error instanceof AppError)) {
+    return new AppError('COMMAND_FAILED', 'apksim did not start.', { cmd: 'android' });
+  }
+  const { cause } = error;
+  const errno =
+    cause instanceof Error && 'code' in cause && typeof cause.code === 'string'
+      ? cause.code
+      : undefined;
+  return new AppError(error.code, error.message, { cmd: 'android', ...(errno ? { errno } : {}) });
+}
+
 export class ApksimProcesses {
   private readonly running = new Map<string, Running>();
 
@@ -142,16 +154,22 @@ export class ApksimProcesses {
     signal: AbortSignal,
   ): Promise<void> {
     signal.throwIfAborted();
-    const { child, wait } = runCmdBackground(
-      'android',
-      ['apksim', '--', 'run', packageName, '--instance', instance, ...args],
-      {
-        envOverrides: apksimEnv,
-        detached: true,
-        captureOutput: false,
-        allowFailure: true,
-      },
-    );
+    let background: ExecBackgroundResult;
+    try {
+      background = runCmdBackground(
+        'android',
+        ['apksim', '--', 'run', packageName, '--instance', instance, ...args],
+        {
+          envOverrides: apksimEnv,
+          detached: true,
+          captureOutput: false,
+          allowFailure: true,
+        },
+      );
+    } catch (error) {
+      throw startFailure(error);
+    }
+    const { child, wait } = background;
     const idle = Promise.withResolvers<void>();
     for (const stream of [child.stdout, child.stderr]) {
       let previous = '';
@@ -165,7 +183,7 @@ export class ApksimProcesses {
       .then(
         ({ exitCode }) =>
           idle.reject(new AppError('COMMAND_FAILED', 'apksim exited during launch.', { exitCode })),
-        idle.reject,
+        (error: unknown) => idle.reject(startFailure(error)),
       )
       .then(async () => {
         await run.registration?.release();
