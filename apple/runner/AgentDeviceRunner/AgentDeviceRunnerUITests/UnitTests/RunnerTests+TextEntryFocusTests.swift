@@ -180,7 +180,7 @@ extension RunnerTests {
 
   @MainActor
   func testAppendRepairReportsUnconfirmedCommitWhenDeleteResignsFocus() throws {
-    let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-witness-resign-on-delete"])
+    let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-witness-resign-on-empty"])
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
     field.tap()
     XCTAssertTrue(keyboardFocusConfirmed(app: app, element: field))
@@ -217,7 +217,7 @@ extension RunnerTests {
 
     for (extra, expected, rejected) in [
       ([], "hello", 0),
-      (["--agent-device-text-entry-witness-resign-on-delete"], "", 0),
+      (["--agent-device-text-entry-witness-resign-on-empty"], "", 0),
       (["--agent-device-text-entry-witness-refuse-edits",
         "--agent-device-text-entry-witness-resign-on-fourth-refusal"], "seedvalue", 4)
     ] {
@@ -235,7 +235,9 @@ extension RunnerTests {
       }
       XCTAssertFalse(didRecordXCTestFailure(since: failures))
       XCTAssertTrue(field.exists)
-      XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, expected)
+      let readback = try XCTUnwrap(app.staticTexts["agent-device-text-entry-value-reads"].value as? String)
+      XCTAssertEqual(readback, expected)
+      NSLog("Keyboard fallback witness ok=%@ readback='%@'", String(response.ok), readback)
       XCTAssertEqual(try textEntryWitnessCounts().rejected, rejected)
     }
   }
