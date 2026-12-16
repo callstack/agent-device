@@ -54,23 +54,21 @@ export function publishOpenSession(params: {
     bootOwnership,
   } = params;
   requireOpenSessionAdmission(req, store, existingRef);
+  const metro = 'metroForward' in params ? { replace: params.metroForward } : 'retain';
   if (existingRef) {
-    store.updateOpenDevice(existingRef, device, bootOwnership, params.androidLaunchIdentity);
-    const session = store.update(existingRef, (current) => ({
-      // Provisional publication leaves the route untouched until launch commits its replacement.
-      metroForward: 'metroForward' in params ? params.metroForward : current.metroForward,
+    store.updateOpenDevice(existingRef, device, bootOwnership, params.androidLaunchIdentity, metro);
+    const session = store.update(existingRef, {
       surface,
       appBundleId,
       appName,
       // A targeted open owns the app it opened, so close terminates it again.
-      appProvenance: params.appFromUrlLookup ? ('url-lookup' as const) : undefined,
-    }));
+      appProvenance: params.appFromUrlLookup ? 'url-lookup' : undefined,
+    });
     if (deviceClaim) session.deviceClaim = deviceClaim;
     clearSessionSnapshot(session);
     return store.refresh(existingRef);
   }
   const draft: SessionState = {
-    ...(params.metroForward ? { metroForward: params.metroForward } : {}),
     name: resolvePublicSessionName(req),
     sessionScope: req.internal?.resolvedSessionScope ?? resolveSessionScope(req),
     device,
@@ -85,7 +83,7 @@ export function publishOpenSession(params: {
   const ref = requireSessionOpenSlot(req).publish(draft).current()!;
   // The store decides what each ownership answer records; a fresh draft carries the device already,
   // and 'none' writes nothing but its absence. No second copy of that rule belongs here.
-  store.updateOpenDevice(ref, device, bootOwnership, params.androidLaunchIdentity);
+  store.updateOpenDevice(ref, device, bootOwnership, params.androidLaunchIdentity, metro);
   return store.refresh(ref);
 }
 

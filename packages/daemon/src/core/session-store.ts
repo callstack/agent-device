@@ -525,6 +525,7 @@ export class SessionStore {
     device: DeviceInfo,
     bootOwnership: CloseBootOwnership,
     androidLaunchIdentity?: AndroidEmulatorLaunchIdentity,
+    metro: 'retain' | { replace: SessionState['metroForward'] } = 'retain',
   ): void {
     const current = this.requireCurrent(ref);
     const retainsBoot = sameDeviceIdentity(deviceIdentity(current.device), deviceIdentity(device));
@@ -532,6 +533,8 @@ export class SessionStore {
     const ownsBoot = provesBoot || (retainsBoot && current.bootedByOpen === true);
     this.update(ref, {
       device,
+      // Provisional opens keep the previous route until the new launch commits.
+      metroForward: metro === 'retain' ? current.metroForward : metro.replace,
       androidLaunchIdentity: provesBoot
         ? androidLaunchIdentity
         : retainsBoot
