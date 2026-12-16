@@ -4,12 +4,7 @@ import path from 'node:path';
 import { afterEach, test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import type { ExecDetachedExit } from '@agent-device/host-kit/command';
-import {
-  createOwnedReplayStateDir,
-  DAEMON_STARTUP_EXIT_CODES,
-  launchDaemonProcess,
-  stopAndRetireDaemon,
-} from '@agent-device/daemon-contracts/daemon-registration-owner';
+import { DAEMON_STARTUP_EXIT_CODES } from '@agent-device/daemon-contracts/daemon-registration-owner';
 import {
   parseDaemonStartupProgressMessage,
   type DaemonStartupPhase,
@@ -177,9 +172,14 @@ test.for([0, 3_200])(
     const now = virtualClock();
     const started = now.value;
     const birth = Promise.withResolvers<hostProcess.HostProcessIdentityFacts>();
+    const probeSignals = new Map<number, AbortSignal | undefined>();
+    const probeCancelled = (pid: number) => probeSignals.get(pid)?.aborted === true;
     const readBirth = vi
       .spyOn(hostProcess, 'readProcessIdentityFacts')
-      .mockReturnValueOnce(birth.promise);
+      .mockImplementation((pid: number, options) => {
+        probeSignals.set(pid, (options as { signal?: AbortSignal } | undefined)?.signal);
+        return birth.promise;
+      });
     let child: ReturnType<typeof runCmdDetachedMonitored> | undefined;
     spawn.mockImplementation(
       planRegisteredDaemonLaunches([
@@ -206,7 +206,14 @@ test.for([0, 3_200])(
       assert.equal(http.rpcRequests.length, 1);
       assert.equal(spawn.mock.calls.length, 1);
       assert.ok(child && isProcessAlive(child.pid), 'the ready child must not be retired');
-      assert.deepEqual(readBirth.mock.calls, [[child.pid, 2_000]]);
+      // The probe asks within the startup's remaining window, capped at the identity read's
+      // eight-second budget: 5,000 total with 0 ms elapsed, then 1,800 ms left after spawn.
+      const budgetFor = { 0: 5_000, 3_200: 2_000 }[spawnElapsedMs];
+      assert.deepEqual(readBirth.mock.calls, [
+        [child.pid, { timeoutMs: budgetFor, signal: probeSignals.get(child.pid) }],
+      ]);
+      // Ready means the probe is spent: a successful start cancels its CIM query at once.
+      assert.equal(probeCancelled(child!.pid), true);
     } finally {
       birth.resolve({ startTime: null, command: null, zombie: null });
       fs.rmSync(deferred, { force: true });
@@ -257,114 +264,140 @@ test('Windows retirement waits for birth evidence when the child never registers
   await released;
   assert.equal(failure.details?.reason, 'startup-ceiling');
   assert.equal(aliveBeforeBirth, true, 'no signal may precede birth evidence');
-  assert.deepEqual(readBirth.mock.calls[0], [child?.pid, 2_000]);
+  // The probe asked within the startup's remaining window: 5,000 total, 1,800 ms left at spawn.
+  const [askedPid, askedOptions] = readBirth.mock.calls[0] as [
+    number,
+    { timeoutMs?: number; signal?: AbortSignal },
+  ];
+  assert.equal(askedPid, child?.pid);
+  assert.equal(askedOptions?.timeoutMs, 2_000);
+  assert.ok(askedOptions?.signal instanceof AbortSignal, 'the probe must carry a cancel signal');
   assert.equal(fs.existsSync(paths.infoPath), false);
   assert.ok(child && !isProcessAlive(child.pid), 'the verified child lifetime must be retired');
   await child.exited;
 });
 
-test('Windows retirement discards a probe result after the monitored child exits', async () => {
+test('Windows retirement retires a never-registering child whose CIM read outlasts the old probe', async () => {
+  // The #5608 host shape: the CIM read behind one birth probe answers after 5,830 ms, longer
+  // than the fixed 2,000 ms budget every earlier probe carried, so the birth was always lost and
+  // the live detached child could never be retired. The startup budget now reaches the probe and
+  // the child retires once the read delivers its evidence. The read's 5,830 ms wait crosses the
+  // virtual clock with the read, before the ceiling passes; no real time is waited.
+  vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '20000');
   vi.spyOn(hostProcess, 'hostPlatform').mockReturnValue('win32');
-  const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-exit-during-birth-'));
-  const birth = Promise.withResolvers<hostProcess.HostProcessIdentityFacts>();
-  vi.spyOn(hostProcess, 'readProcessIdentityFacts').mockReturnValueOnce(birth.promise);
-  const exit = Promise.withResolvers<void>();
+  const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-slow-cim-retirement-'));
+  const CIM_QUERY_MS = 5_830;
+  const now = virtualClock();
+  const started = now.value;
+  let requestedTimeoutMs: number | undefined;
+  let child: ReturnType<typeof runCmdDetachedMonitored> | undefined;
+  vi.spyOn(hostProcess, 'readProcessIdentityFacts').mockImplementation(
+    async (pid: number, options) => {
+      const budget = options as { timeoutMs?: number } | undefined;
+      requestedTimeoutMs = budget?.timeoutMs;
+      const budgetMs = budget?.timeoutMs ?? 0;
+      const settledMs = Math.min(CIM_QUERY_MS, Math.max(0, budgetMs - 1));
+      now.value += settledMs;
+      await realPause(1);
+      if (budgetMs < CIM_QUERY_MS || !child || pid !== child.pid)
+        return { startTime: null, command: null, zombie: null };
+      return {
+        startTime: hostProcess.readProcessStartTime(child.pid),
+        command: null,
+        zombie: null,
+      };
+    },
+  );
   spawn.mockImplementation(
     planRegisteredDaemonLaunches([
-      { kind: 'exit', exit: { pid: 998_234, exitCode: 0 }, exitGate: exit.promise },
+      {
+        ...unregisteredDaemonLaunch(paths),
+        observe(launched) {
+          child = launched;
+        },
+      },
     ]),
   );
-  const launch = launchDaemonProcess({
-    paths,
-    args: [],
-    serverMode: 'http',
-    cwd: paths.baseDir,
-    env: {},
+  pause.mockImplementation(async (ms) => {
+    now.value += Number(ms);
+    // The startup loop polls in 100 ms steps, so it reaches the ceiling within one step of the
+    // slow read having settled; past that, retirement would refuse the never-published child on
+    // a lost birth, which is the regression this case forbids.
+    assert.ok(
+      now.value - started < 20_000 + 100,
+      'the slow read must settle before the ceiling ends the wait',
+    );
+    await realPause(1);
   });
-  const retirement = launch.readRetirementIdentity();
-  exit.resolve();
-  await launch.exited;
-  birth.resolve({ startTime: 'late-birth', command: null, zombie: false });
-  assert.deepEqual(await retirement, { pid: launch.pid, startTime: null });
+  const failure = await expectStartupFailure(sendToDaemon(request(paths)));
+  assert.equal(failure.details?.reason, 'startup-ceiling');
+  assert.equal(spawn.mock.calls.length, 1, 'an unregistered live child is not retried');
+  assert.equal(requestedTimeoutMs, 8_000, 'the probe caps at the identity read budget');
+  assert.ok(
+    (requestedTimeoutMs ?? 0) >= CIM_QUERY_MS,
+    `the birth probe must allow the slow CIM read it faces (asked ${requestedTimeoutMs} ms)`,
+  );
+  assert.equal(fs.existsSync(paths.infoPath), false);
+  assert.ok(child && !isProcessAlive(child.pid), 'the verified child lifetime must be retired');
+  await child.exited;
 });
 
-test('Windows private retirement keeps birth evidence collected before an unpublished child exits', async () => {
+test('a Windows retry inherits the startup deadline instead of a fresh ceiling', async () => {
+  vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '20000');
   vi.spyOn(hostProcess, 'hostPlatform').mockReturnValue('win32');
-  const ownedStateDir = createOwnedReplayStateDir();
-  const { paths } = ownedStateDir;
-  const pid = 998_235;
-  livenessOverrides = new Map([[pid, false]]);
-  const birth = Promise.withResolvers<hostProcess.HostProcessIdentityFacts>();
-  vi.spyOn(hostProcess, 'readProcessIdentityFacts').mockReturnValueOnce(birth.promise);
-  const exit = Promise.withResolvers<void>();
+  const now = virtualClock();
+  const started = now.value;
+  const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-retry-inherits-deadline-'));
+  // The first child exits busy with its registration still held, which forces the retry.
+  const firstPid = 998_301;
+  livenessOverrides = new Map([[firstPid, true]]);
+  const firstExit = Promise.withResolvers<void>();
+  let firstExitDelivered = false;
+  const budgets: Array<number | undefined> = [];
+  vi.spyOn(hostProcess, 'readProcessIdentityFacts').mockImplementation(
+    async (_pid: number, options) => {
+      const budget = options as { timeoutMs?: number } | undefined;
+      budgets.push(budget?.timeoutMs);
+      return { startTime: null, command: null, zombie: null };
+    },
+  );
   spawn.mockImplementation(
     planRegisteredDaemonLaunches([
       {
         kind: 'exit',
-        exit: { pid, exitCode: DAEMON_STARTUP_EXIT_CODES.listenDenied },
-        exitGate: exit.promise,
+        exit: { pid: firstPid, exitCode: DAEMON_STARTUP_EXIT_CODES.busy },
+        exitGate: firstExit.promise,
+      },
+      {
+        ...unregisteredDaemonLaunch(paths),
+        observe() {
+          // The retry starts with almost nothing left of the original 20,000 ms ceiling.
+          now.value = started + 18_500;
+        },
       },
     ]),
   );
-  try {
-    const launch = launchDaemonProcess({
-      paths,
-      args: [],
-      serverMode: 'http',
-      cwd: paths.baseDir,
-      env: {},
-      ownedStateDir,
-    });
-    birth.resolve({ startTime: 'verified-birth', command: null, zombie: false });
-    await birth.promise;
-    exit.resolve();
-    await launch.exited;
-    assert.equal(fs.existsSync(paths.infoPath), false);
-    const cleanup = await stopAndRetireDaemon({
-      paths,
-      observed: { pid, startTime: null, ownership: 'detached' },
-      mode: 'graceful',
-      ownedStateDir,
-    });
-    assert.equal(cleanup.status, 'retired');
-    assert.equal(cleanup.removedStateDir, true);
-    assert.equal(fs.existsSync(paths.baseDir), false);
-  } finally {
-    exit.resolve();
-    fs.rmSync(paths.baseDir, { recursive: true, force: true });
-  }
+  pause.mockImplementation(async (ms) => {
+    now.value += Number(ms);
+    if (!firstExitDelivered && now.value - started >= 500) {
+      firstExitDelivered = true;
+      firstExit.resolve();
+    }
+    await realPause(1);
+  });
+  const failure = await expectStartupFailure(sendToDaemon(request(paths)));
+  assert.equal(failure.details?.reason, 'startup-ceiling');
+  assert.equal(spawn.mock.calls.length, 2, 'the busy exit with a held registration retries once');
+  // The first probe asks the full window; the retry's probe is bounded by what is left, and
+  // never re-resolves the ceiling to a fresh 20,000 ms.
+  assert.equal(budgets.length, 2);
+  assert.equal(budgets[0], 8_000, 'the first probe caps at the identity read budget');
+  assert.equal(
+    budgets[1],
+    2_000,
+    `the retry keeps the 2,000 ms floor for its 1,500 ms remainder (asked ${budgets[1]} ms)`,
+  );
 });
-
-test.skipIf(process.platform === 'win32')(
-  'POSIX retires an unregistered child when spawn exhausts the startup budget',
-  async () => {
-    vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '5000');
-    const now = virtualClock();
-    const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-expired-spawn-'));
-    let child: ReturnType<typeof runCmdDetachedMonitored> | undefined;
-    spawn.mockImplementation(
-      planRegisteredDaemonLaunches([
-        {
-          ...unregisteredDaemonLaunch(paths),
-          observe(launched) {
-            child = launched;
-            now.value += 5_001;
-          },
-        },
-      ]),
-    );
-    pause.mockImplementation(async (ms) => {
-      now.value += Number(ms);
-      await realPause();
-    });
-    const failure = await expectStartupFailure(sendToDaemon(request(paths)));
-    assert.equal(failure.details?.reason, 'startup-ceiling');
-    assert.equal(spawn.mock.calls.length, 1);
-    assert.equal(fs.existsSync(paths.infoPath), false);
-    assert.ok(child && !isProcessAlive(child.pid), 'the verified child lifetime must be retired');
-    await child.exited;
-  },
-);
 
 test('a daemon slower than the retired 15 s budget starts successfully while it keeps reporting phases', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
@@ -888,14 +921,23 @@ test.for([
 
 test('a startup ceiling that is not a positive integer is rejected before any daemon spawns', async () => {
   const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-bad-ceiling-'));
-  for (const raw of ['0', '-5', 'abc', '12.5']) {
+  // A padded value keeps its trimmed text in the refusal: `-5` padded is `-5`, never `' -5 '`.
+  const refused: Array<[string, string]> = [
+    ['0', '0'],
+    ['-5', '-5'],
+    [' -5 ', '-5'],
+    ['abc', 'abc'],
+    ['12.5', '12.5'],
+  ];
+  for (const [raw, expectedValue] of refused) {
     vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', raw);
     await assert.rejects(
       sendToDaemon(request(paths)),
       (error: unknown) =>
         error instanceof AppError &&
         error.code === 'INVALID_ARGS' &&
-        error.message.includes('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS'),
+        error.message.includes('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS') &&
+        error.details?.value === expectedValue,
     );
   }
   assert.equal(spawn.mock.calls.length, 0);

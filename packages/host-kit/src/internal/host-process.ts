@@ -6,14 +6,22 @@ import type {
   HostProcessIdentityFacts,
   HostProcessIdentityObservation,
   HostProcessInfo,
+  IdentityReadRequest,
   ListHostProcessesOptions,
   ProcessIdentityVerdict,
   ProcessStopBudget,
   ProcessStopIdentity,
   ProcessStopTarget,
+  ReadProcessIdentityOptions,
   WindowsProcessRow,
 } from './host-process-types.ts';
 import type { ReasonTable } from '@agent-device/kernel/errors';
+
+export {
+  readHostCpuArch,
+  readHostCpuArchSync,
+  resolveHostCpuArch,
+} from './host-process-cpu-arch.ts';
 
 export type {
   GracefulStopSignal,
@@ -60,6 +68,8 @@ const HOST_PS_COMMANDS = ['/bin/ps', '/run/current-system/sw/bin/ps'] as const;
 const WINDOWS_PS_TIMEOUT_MS = 2_000;
 // PowerShell startup and a filtered CIM query took up to 5.83 s on Windows 11 (#5608).
 const WINDOWS_IDENTITY_TIMEOUT_MS = 8_000;
+// Node arms no timer past this delay; a larger budget would run with no deadline at all.
+const NODE_TIMER_MAX_DELAY_MS = 2_147_483_647;
 const WINDOWS_PROCESS_TOOL = 'powershell.exe';
 const LINUX_BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id';
 
@@ -116,9 +126,10 @@ export function isProcessGroupAlive(pid: number): boolean {
 /** Off-loop ownership read for answers that decide a signal; see {@link readProcessIdentities}. */
 export async function readProcessIdentityFacts(
   pid: number,
-  timeoutMs?: number,
+  options?: IdentityReadRequest,
 ): Promise<HostProcessIdentityFacts> {
-  return (await readProcessIdentities([pid], timeoutMs)).get(pid) ?? UNANSWERED_IDENTITY;
+  const facts = (await readProcessIdentities([pid], options)).get(pid);
+  return facts ?? UNANSWERED_IDENTITY;
 }
 
 const UNANSWERED_IDENTITY: HostProcessIdentityFacts = Object.freeze({
@@ -139,14 +150,14 @@ const UNANSWERED_IDENTITY: HostProcessIdentityFacts = Object.freeze({
  */
 export async function readProcessIdentities(
   pids: Iterable<number>,
-  timeoutMs?: number,
+  options?: IdentityReadRequest,
 ): Promise<ReadonlyMap<number, HostProcessIdentityFacts>> {
   const selected = uniquePositivePids(pids);
   const facts = new Map<number, HostProcessIdentityFacts>();
   if (selected.length === 0) return facts;
   // What a host says about a pid is never a toolchain command to route elsewhere.
   const rows = await withoutCommandExecutorOverride(() =>
-    readProcessIdentityRows(selected, timeoutMs),
+    readProcessIdentityRows(selected, options),
   );
   for (const pid of selected) facts.set(pid, rows.get(pid) ?? UNANSWERED_IDENTITY);
   return facts;
@@ -154,10 +165,13 @@ export async function readProcessIdentities(
 
 async function readProcessIdentityRows(
   pids: readonly number[],
-  timeoutMs?: number,
+  options?: IdentityReadRequest,
 ): Promise<ReadonlyMap<number, HostProcessIdentityFacts>> {
   if (isWindowsHostPlatform()) {
-    const rows = await readWindowsProcessRowsAsync(pids, timeoutMs);
+    const rows = await readWindowsProcessRowsAsync(
+      pids,
+      typeof options === 'number' ? { timeoutMs: options } : options,
+    );
     // A terminated Windows process leaves the CIM table rather than lingering unreaped.
     return new Map(
       rows.map((row) => [
@@ -166,7 +180,7 @@ async function readProcessIdentityRows(
       ]),
     );
   }
-  const psTimeoutMs = timeoutMs ?? PS_TIMEOUT_MS;
+  const psTimeoutMs = readTimeoutMs(options) ?? PS_TIMEOUT_MS;
   const [identityRows, commandRows] = await Promise.all([
     readPosixIdentityRowsAsync(pids, psTimeoutMs),
     runHostPsAsync(HOST_PROCESS_COMMAND_PS_ARGS(pids), psTimeoutMs, parseHostProcessCommandRows),
@@ -412,7 +426,7 @@ async function readHostProcessIdentityRowsAsync(
   pids: readonly number[],
 ): Promise<readonly HostProcessIdentityRow[]> {
   if (isWindowsHostPlatform()) {
-    return windowsProcessIdentityRows(await readWindowsProcessRowsAsync(pids));
+    return windowsProcessIdentityRows(await readWindowsProcessRowsAsync(pids, undefined));
   }
   return await readPosixIdentityRowsAsync(pids, PS_TIMEOUT_MS);
 }
@@ -583,12 +597,13 @@ function readWindowsProcessRows(pids: readonly number[]): WindowsProcessRow[] {
 
 async function readWindowsProcessRowsAsync(
   pids: readonly number[],
-  timeoutMs = WINDOWS_IDENTITY_TIMEOUT_MS,
+  options?: ReadProcessIdentityOptions,
 ): Promise<WindowsProcessRow[]> {
   try {
     const result = await runCmd(WINDOWS_PROCESS_TOOL, windowsProcessQueryArgs(pids), {
       allowFailure: true,
-      timeoutMs: windowsBudgetMs(timeoutMs),
+      timeoutMs: windowsBudgetMs(options?.timeoutMs),
+      ...(options?.signal ? { signal: options.signal } : {}),
     });
     if (result.exitCode !== 0) return [];
     return parseWindowsProcessRows(result.stdout);
@@ -602,9 +617,16 @@ function readWindowsProcessRow(pid: number): WindowsProcessRow | undefined {
   return readWindowsProcessRows([pid]).find((candidate) => candidate.pid === pid);
 }
 
-function windowsBudgetMs(timeoutMs: number): number {
-  return Math.max(timeoutMs, WINDOWS_PS_TIMEOUT_MS);
+function windowsBudgetMs(timeoutMs: number | undefined): number {
+  if (timeoutMs === undefined) return WINDOWS_IDENTITY_TIMEOUT_MS;
+  // A budget past Node's timer maximum arms no timer at all; the largest representable delay is
+  // the real bound on any spawned query.
+  return Math.min(Math.max(timeoutMs, WINDOWS_PS_TIMEOUT_MS), NODE_TIMER_MAX_DELAY_MS);
 }
+
+/** The timeout of one identity read, whatever shape its caller passed. */
+const readTimeoutMs = (options: IdentityReadRequest): number | undefined =>
+  typeof options === 'number' ? options : options?.timeoutMs;
 
 async function listWindowsHostProcesses(
   options: ListHostProcessesOptions,
@@ -928,70 +950,3 @@ function signalProcessForStop(pid: number, signal: StopSignal): string | undefin
 }
 
 const ERRNO_CODE = /^E[A-Z0-9]+$/;
-
-const SYSCTL_OPTIONS: ExecOptions = { allowFailure: true, timeoutMs: 1_000 };
-const APPLE_SILICON_SYSCTL = ['-n', 'hw.optional.arm64'] as const;
-
-let pendingHostCpuArch: Promise<string> | undefined;
-let settledHostCpuArch: string | undefined;
-
-/**
- * The machine's native CPU architecture in Apple naming (`arm64`, `x86_64`), which is what
- * simulators on a Mac run by default. Other CPUs keep Node's `process.arch` name. Resolved once
- * per process.
- */
-export function readHostCpuArch(): Promise<string> {
-  if (settledHostCpuArch !== undefined) return Promise.resolve(settledHostCpuArch);
-  pendingHostCpuArch ??= resolveHostCpuArch(process.platform, process.arch).then(settleHostCpuArch);
-  return pendingHostCpuArch;
-}
-
-/**
- * {@link readHostCpuArch} for a caller that cannot await. It shares the same per-process value,
- * resolving it with a blocking `sysctl` only when nothing has resolved it yet.
- */
-export function readHostCpuArchSync(): string {
-  return (
-    settledHostCpuArch ??
-    settleHostCpuArch(
-      hostCpuArchName(process.platform === 'darwin' && isAppleSiliconMacSync(), process.arch),
-    )
-  );
-}
-
-function settleHostCpuArch(arch: string): string {
-  settledHostCpuArch ??= arch;
-  return settledHostCpuArch;
-}
-
-export async function resolveHostCpuArch(
-  platform: NodeJS.Platform,
-  nodeArch: string,
-): Promise<string> {
-  return hostCpuArchName(platform === 'darwin' && (await isAppleSiliconMac()), nodeArch);
-}
-
-function hostCpuArchName(appleSilicon: boolean, nodeArch: string): string {
-  if (appleSilicon) return 'arm64';
-  return nodeArch === 'x64' ? 'x86_64' : nodeArch;
-}
-
-// macOS: `hw.optional.arm64` is 1 on Apple silicon even inside a Rosetta-translated process,
-// where `process.arch` reports x64; Intel Macs do not define the key.
-async function isAppleSiliconMac(): Promise<boolean> {
-  try {
-    const result = await runCmd('/usr/sbin/sysctl', APPLE_SILICON_SYSCTL, SYSCTL_OPTIONS);
-    return result.exitCode === 0 && result.stdout.trim() === '1';
-  } catch {
-    return false;
-  }
-}
-
-function isAppleSiliconMacSync(): boolean {
-  try {
-    const result = runCmdSync('/usr/sbin/sysctl', APPLE_SILICON_SYSCTL, SYSCTL_OPTIONS);
-    return result.exitCode === 0 && result.stdout.trim() === '1';
-  } catch {
-    return false;
-  }
-}

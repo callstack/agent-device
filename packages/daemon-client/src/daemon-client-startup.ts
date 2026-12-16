@@ -447,7 +447,9 @@ async function attemptLocalDaemonStartup(
   let launch: DaemonStartupLaunch;
   const spawnedAtMs = Date.now();
   try {
-    launch = startDaemon(settings);
+    // The attempt's one deadline, not a ceiling re-read per spawn: a retry inherits this
+    // startup's remaining window, and the launch's own probe spends only what is left of it.
+    launch = startDaemon(settings, deadline);
   } catch (error) {
     return await recoverFailedDaemonLaunch(settings, error);
   }
@@ -461,6 +463,8 @@ async function attemptLocalDaemonStartup(
   });
   const startup = await waitForDaemonStartup(deadline, settings, launch, observation);
   if (startup.kind === 'ready') {
+    // Ready means the launch's birth probe can decide nothing more; its CIM query is spent.
+    launch.releaseRetirementProbe();
     return { daemon: startup.daemon };
   }
   if (startup.kind === 'retry') {
@@ -760,7 +764,7 @@ function isLaunchedDaemon(info: DaemonInfo, launch: DaemonStartupLaunch): boolea
   );
 }
 
-function startDaemon(settings: DaemonClientSettings): DaemonStartupLaunch {
+function startDaemon(settings: DaemonClientSettings, deadline: number): DaemonStartupLaunch {
   const launchSpec = resolveDaemonLaunchSpec();
   return launchDaemonProcess({
     paths: settings.paths,
@@ -768,6 +772,7 @@ function startDaemon(settings: DaemonClientSettings): DaemonStartupLaunch {
     env: settings.host.env,
     cwd: settings.host.cwd,
     ownedStateDir: settings.ownedStateDir,
+    startupDeadlineMs: deadline,
     args: launchSpec.useSrc
       ? ['--experimental-strip-types', launchSpec.srcPath]
       : [launchSpec.distPath],

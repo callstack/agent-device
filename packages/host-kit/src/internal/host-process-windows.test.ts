@@ -208,6 +208,28 @@ test('the concurrent Windows startup probe uses a two-second CIM budget', async 
   assert.equal(mockRunCmdSync.mock.calls.length, 0);
 });
 
+test('a cancelled Windows identity read reports unknown evidence', async () => {
+  // The cancelled run rejects with cancellation details, which the read answers as no rows:
+  // unknown evidence, never a delivered birth after the caller moved on.
+  mockRunCmd.mockImplementation(async (_cmd: string, _args: string[]) => {
+    throw Object.assign(new Error('canceled'), { code: 'COMMAND_FAILED' });
+  });
+  const controller = new AbortController();
+  controller.abort();
+  assert.deepEqual(
+    await windowsPlatform(() =>
+      readProcessIdentityFacts(DAEMON_PID, { timeoutMs: 60_000, signal: controller.signal }),
+    ),
+    { startTime: null, command: null, zombie: null },
+  );
+});
+
+test('a Windows budget past the Node timer maximum is armed at the representable bound', async () => {
+  mockRunCmd.mockResolvedValue({ stdout: '', stderr: '', exitCode: 0 });
+  await windowsPlatform(() => readProcessIdentityFacts(DAEMON_PID, 2_500_000_000));
+  assert.equal(mockRunCmd.mock.calls[0]?.[2]?.timeoutMs, 2_147_483_647);
+});
+
 test('async Windows identity reads allow slow CIM queries within the caller budget', async () => {
   mockRunCmd.mockImplementation(slowCimQuery);
   await windowsPlatform(async () => {

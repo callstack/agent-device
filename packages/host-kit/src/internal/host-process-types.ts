@@ -31,6 +31,19 @@ export type HostProcessIdentityFacts = Readonly<{
   zombie: boolean | null;
 }>;
 
+/**
+ * One identity read's budget and its cancellation. A signal ends the query early and reports
+ * unanswered identity, the same answer a host that never replies gives: unknown evidence, never
+ * absence. A bare number stays the timeout, so every existing caller keeps its meaning.
+ */
+export type ReadProcessIdentityOptions = Readonly<{
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}>;
+
+/** Either shape {@link readProcessIdentityFacts} and {@link readProcessIdentities} accept. */
+export type IdentityReadRequest = number | ReadProcessIdentityOptions | undefined;
+
 export type HostProcessRunCommand = (
   cmd: string,
   args: string[],
