@@ -28,9 +28,7 @@ final class ElementAttributesFixture: NSObject, XCUIElementSnapshot {
   var verticalSizeClass: XCUIElement.SizeClass { .unspecified }
   var placeholderValue: String? { nil }
   var isSelected: Bool { false }
-#if !os(macOS)
-  var hasFocus: Bool { false }
-#endif
+  @objc var hasFocus = false
   var dictionaryRepresentation: [XCUIElement.AttributeName: Any] { [:] }
 }
 
@@ -127,6 +125,34 @@ extension RunnerTests {
         Self.collapsedTabRowFits(midpoints: row.midpoints, containerHeight: row.container.height),
         row.expected, row.name
       )
+    }
+  }
+
+  @MainActor
+  func testRegularTraversalForwardsDuplicateFocusOnlyOnTvOSAndReparentsChildren() throws {
+    let frame = CGRect(x: 40, y: 80, width: 80, height: 100)
+    let detail = ElementAttributesFixture(.staticText, frame, label: "Detail")
+    let duplicate = ElementAttributesFixture(.other, frame, label: "Tile", children: [detail])
+    duplicate.hasFocus = true
+    let tile = ElementAttributesFixture(.other, frame, label: "Tile", children: [duplicate])
+    let window = ElementAttributesFixture(.window, frame, label: "Window", children: [tile])
+    let context = SnapshotTraversalContext(
+      queryRoot: app, rootSnapshot: window, rootReadDuration: 0,
+      viewport: .missing(reason: .notProvided), keyboardBand: nil
+    )
+    let hint = CaptureHint(
+      projection: .regular, depth: nil, regularPresentedDepth: nil, interactiveOnly: false, customActions: false
+    )
+    for policy in [RegularSnapshotTree.Policy.tvOS, .fullBounds, .originOnly] {
+      let capture = try recursiveTreeSnapshotAcquisition(
+        context: context, policy: policy, hint: hint, processingDeadline: .distantFuture
+      )
+      let nodes = capture.acquisition.nodes
+      XCTAssertEqual(nodes.compactMap(\.label), ["Window", "Tile", "Detail"], policy.rawValue)
+      let survivor = try XCTUnwrap(nodes.first { $0.label == "Tile" })
+      XCTAssertEqual(survivor.focused == true, policy == .tvOS, policy.rawValue)
+      let child = try XCTUnwrap(nodes.first { $0.label == "Detail" })
+      XCTAssertEqual(child.parentIndex, survivor.index, policy.rawValue)
     }
   }
 }

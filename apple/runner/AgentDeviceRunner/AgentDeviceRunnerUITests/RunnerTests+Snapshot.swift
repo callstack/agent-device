@@ -247,6 +247,7 @@ extension RunnerTests {
   @MainActor
   func recursiveTreeSnapshotAcquisition(
     context: SnapshotTraversalContext,
+    policy: RegularSnapshotTree.Policy = .platformDefault,
     hint: CaptureHint,
     processingDeadline: Date
   ) throws -> (acquisition: SnapshotAcquisition, outcome: SnapshotTierOutcome) {
@@ -285,7 +286,7 @@ extension RunnerTests {
       )
     }
 
-    var regularTree = RegularSnapshotTree(policy: .platformDefault)
+    var regularTree = RegularSnapshotTree(policy: policy)
     var stack: [SnapshotTraversalEntry] = []
     if Self.canDescendAtRawDepth(0, hint: hint) {
       stack = rootChildren.map {
