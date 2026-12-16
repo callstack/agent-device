@@ -9659,6 +9659,8 @@ A node the occlusion scan finds covered carries `interactionBlocked: "covered"`,
 }
 ```
 
+On TV web apps, the page hit test identifies the element over a control. If both appear in the snapshot, `coveredBy.kind` matches the covering element’s `kind`. For example, an editable HTML input appears as `text-field`. If scope or filtering removes the input, the hit test still describes it by its role or tag, such as `input`.
+
 A persistent bar publishes `persistentBar: true`. Its `coveredBy.kind` is `tab-bar`, `toolbar`, `navigation-bar`, or `bottom-navigation`. The cover can be identified by its type, role, or subrole. Other covers use their presented role. For example, an alert’s container may publish as `group` with the alert’s accessible name. When a scroll container of the covered node reports hidden content toward the bar and its frame reaches beyond the bar on the bar-free side, the bar also publishes `scrollCanReveal: true`: a scroll can reveal the node clear of the bar.
 
 A `click`/`press`/`fill`/`find ... focus` refused on that node repeats the same description in `error.details.coveredBy` and names it in `error.hint`. For a persistent bar, use a different visible target or inspect with a snapshot or screenshot before retrying. Audit reports covered controls inside scroll containers, except a control or row under a persistent bar marked `scrollCanReveal`. `coveredBy` is diagnostic and has no ref, so the cover is not an actionable target. It is absent when nothing nameable covers — an anonymous container with no accessible name that is not a persistent bar, or a backend policy that reports only the boolean, such as an Android replacement surface — and those refusals say only that the target is covered.

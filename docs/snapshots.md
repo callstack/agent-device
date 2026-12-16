@@ -202,6 +202,11 @@ when it has one, and its `rect`:
 }
 ```
 
+On TV web apps, the page hit test identifies the element over a control. If both appear in the
+snapshot, `coveredBy.kind` matches the covering element's `kind`. For example, an editable HTML
+input appears as `text-field`. If scope or filtering removes the input, the hit test still describes
+it by its role or tag, such as `input`.
+
 A persistent bar publishes `persistentBar: true`. Its `coveredBy.kind` is `tab-bar`, `toolbar`,
 `navigation-bar`, or `bottom-navigation`. The cover can be identified by its type,
 role, or subrole. Other covers use their presented role. For example, an alert's container may
