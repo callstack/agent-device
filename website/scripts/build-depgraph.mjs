@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brandCss } from '../src/site/brand.ts';
-import { ribbonHtml, ribbonLive } from '../src/site/ribbon.ts';
+import { ribbonHtml } from '../src/site/ribbon.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const output = path.join(root, 'website/dist/depgraph');
@@ -46,7 +46,7 @@ try {
         '</head>',
         '<link rel="stylesheet" href="./brand.css" /><link rel="stylesheet" href="./fonts/font-face.css" /></head>',
       )
-      .replace('<body>', () => `<body>${ribbonLive() ? ribbonHtml : ''}`),
+      .replace('<body>', () => `<body>${ribbonHtml}`),
   );
   for (const file of readdirSync(viewer).filter((name) => name.endsWith('.js')))
     copyFileSync(path.join(viewer, file), path.join(output, file));

@@ -439,9 +439,8 @@ export const adopters: Adopter[] = [
 
 /**
  * DeviceRouter by Callstack: the hosted router behind `agent-device connect cloud`. Copy comes
- * from the DeviceRouter team. Its site, docs and pricing live behind `/router` (a redirect in
- * vercel.json), so every link uses that URL. It is absolute because the docs link check needs
- * internal links to name a built page. Paid Early Access: say "Join the waitlist". The pricing
+ * from the DeviceRouter team. The homepage uses the /router redirect in vercel.json.
+ * Pricing links go straight to the pricing page. Paid Early Access: say "Join the waitlist". The pricing
  * copy the DeviceRouter team approved is "List prices, no markup" and the per-minute sentence
  * in the quickstart notes; never state a specific price, an SLA, real devices, concurrency
  * numbers, or free use.
@@ -449,29 +448,28 @@ export const adopters: Adopter[] = [
 export const router = {
   name: 'DeviceRouter',
   href: `${site.url}/router`,
+  pricing: 'https://router.agent-device.dev/pricing',
   docs: '/docs/device-clouds#devicerouter',
 };
 
 /**
- * The launch ribbon above every landing, docs and /depgraph/ page (src/site/ribbon.ts). It removes
- * itself after `endsAt`, and a dismissal is kept per browser under `id`, so a later ribbon needs
- * a new id.
+ * The ribbon stays on landing, docs and /depgraph/ pages until dismissed in this browser.
+ * Keep the same id when updating the copy so previous dismissals still apply.
  */
 export const ribbon = {
   id: 'devicerouter-launch-2026-12',
-  endsAt: '2026-12-24T23:59:59Z',
-  lead: 'DeviceRouter is in Early Access:',
-  text: 'cloud iOS and Android devices from the CLI',
+  lead: 'Run iOS tests from Linux CI.',
+  text: 'DeviceRouter cloud simulators are in paid Early Access.',
   link: {
-    text: 'Join the waitlist',
-    href: `${router.href}?utm_source=agent-device.dev&utm_medium=ribbon&utm_campaign=launch-2026-12`,
+    text: 'See pricing',
+    href: `${router.pricing}?utm_source=agent-device.dev&utm_medium=ribbon&utm_campaign=cloud-ci-pricing`,
   },
 };
 
 /** The /cloud page: DeviceRouter first, then your own provider accounts, then the other paths. */
 export const cloud = {
-  headline: ['One endpoint.', 'Every simulator.'],
-  lede: 'A wide variety of iOS and Android devices for AI agents. We vet providers and pick the best option on price, availability and capabilities. List prices, no markup.',
+  headline: ['Cloud simulators', 'for agents and CI.'],
+  lede: 'Run your iOS simulator build or Android APK from a Linux runner. DeviceRouter finds a compatible simulator or emulator across providers at the lowest available list price.',
   status: 'Paid Early Access: join the waitlist and wait for approval. Business use only.',
   poster: {
     src: '/device-router-poster.webp',
