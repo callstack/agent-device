@@ -121,20 +121,18 @@ function classifyAndroidImeBroadcastResult(
   const unreadable = { kind: 'no-ack', cause: 'unreadable-ack' } as const;
   if (!result) return unreadable;
   if (result.resultCode === 0) return { kind: 'no-ack', cause: 'no-receiver' };
+  if (options.clipboardRead && result.resultCode === IME_RESULT_COMMITTED) {
+    const text = readClipboardReadText(result.resultData);
+    return text === null ? unreadable : { kind: 'clipboard-read', text };
+  }
   switch (result.resultCode) {
-    case IME_RESULT_COMMITTED: {
-      if (options.clipboardRead) {
-        const text = readClipboardReadText(result.resultData);
-        return text === null ? unreadable : { kind: 'clipboard-read', text };
-      }
-      const attemptedUtf16 = readAttemptedUtf16(result.resultData);
-      return attemptedUtf16 === null ? unreadable : { kind: 'committed', attemptedUtf16 };
-    }
+    case IME_RESULT_COMMITTED:
     case IME_RESULT_COMMIT_RETURNED_FALSE: {
       const attemptedUtf16 = readAttemptedUtf16(result.resultData);
-      return attemptedUtf16 === null
-        ? unreadable
-        : { kind: 'commit-returned-false', attemptedUtf16 };
+      if (attemptedUtf16 === null) return unreadable;
+      const kind =
+        result.resultCode === IME_RESULT_COMMITTED ? 'committed' : 'commit-returned-false';
+      return { kind, attemptedUtf16 };
     }
     case IME_RESULT_NO_INPUT_CONNECTION:
       return { kind: 'no-input-connection' };
