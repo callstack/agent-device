@@ -18,6 +18,7 @@ import { bindLocalInteractorOperationSet } from '@agent-device/contracts/local-i
 import { defaultCaptureOnly } from '@agent-device/contracts/screenshot-runtime';
 import { bindLocalSnapshotInteractor } from '@agent-device/contracts/snapshot-runtime';
 import { keyboardRuntimeOperationFacts } from '@agent-device/contracts/keyboard-runtime';
+import { settingsRuntimeOperationFacts } from '@agent-device/contracts/settings-runtime';
 import { sleep } from '@agent-device/host-kit/retry';
 import { resolveAndroidCli } from './android-cli.ts';
 import { apksimControl, instanceRoot } from './control.ts';
@@ -38,6 +39,10 @@ const available = { available: true } as const;
 const unsupported = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
   'This operation is unavailable on apksim.',
+);
+const settingUnsupported = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
+  'apksim supports only settings appearance light|dark|toggle.',
 );
 
 export function apksimFacts(device: DeviceInfo): RuntimeFacts<PlatformRuntimeOperations> {
@@ -77,6 +82,12 @@ export function apksimFacts(device: DeviceInfo): RuntimeFacts<PlatformRuntimeOpe
         dismiss: available,
         enter: available,
       }),
+      ...settingsRuntimeOperationFacts({
+        target: available,
+        unsupported: settingUnsupported,
+        write: { appearance: available },
+      }),
+      readSetting: unsupported,
       performGesturePlan: available,
       performDirectionalFlingPlan: available,
       gestureViewport: available,

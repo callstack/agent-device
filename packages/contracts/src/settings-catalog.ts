@@ -142,7 +142,7 @@ export const SETTINGS = {
   },
   appearance: {
     forms: [{ kind: 'choice', states: APPEARANCE_ACTIONS }],
-    help: 'Switches to light or dark mode, or toggles it, on Android, Apple simulators, and the macOS host.',
+    help: 'Switches to light or dark mode, or toggles it, on Android, Apple simulators, and the macOS host. On APKSim the mode resets when the app restarts: after close, open --relaunch, or open with --launch-args or --activity.',
   },
   'text-size': {
     forms: [{ kind: 'choice', states: TEXT_SIZE_CATEGORIES }],

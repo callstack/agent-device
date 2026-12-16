@@ -159,7 +159,14 @@ Snapshots include virtual views published by APKSim. Use `press`, `longpress`, `
 Status reports whether the active editor requests the keyboard. Dismiss moves focus with Tab
 up to twice. If an editor still requests the keyboard, dismiss returns `UNSUPPORTED_OPERATION` with reason `keyboard_dismiss_unavailable`.
 Use `orientation`
-with a fixed rotation. Device features such as fingerprint simulation and screen recording
+with a fixed rotation.
+Use `settings appearance light|dark|toggle` to change the color mode.
+The command waits up to two seconds for the app to redraw.
+If the app is still redrawing then, the command succeeds with the message `The app has not finished redrawing.`
+Take a snapshot after it to check the screen.
+The mode returns to the default whenever the app process restarts: after `close`, `open --relaunch`, or `open` with `--launch-args` or `--activity`.
+An app that sets its own theme ignores it.
+Other settings return `UNSUPPORTED_OPERATION`. Device features such as fingerprint simulation and screen recording
 return `UNSUPPORTED_OPERATION`.
 
 Device claims and the daemon:

@@ -16,6 +16,7 @@ import { containsPoint } from '@agent-device/kernel/rect';
 import { isRecord } from '@agent-device/kernel/record';
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import { isMaskedFillText } from '../fill-diagnostics.ts';
+import { setApksimAppearance } from './appearance.ts';
 import { parseApksimJson, type Control } from './control.ts';
 import { captureViews, parseViews, readDisplay } from './views.ts';
 
@@ -202,8 +203,9 @@ export function apksimInteractor(control: Control, signal: AbortSignal): Interac
   const swipe = async (x1: number, y1: number, x2: number, y2: number, ms: number) => {
     await send('input swipe ' + xy(x1, y1) + ' ' + xy(x2, y2) + ' ' + Math.round(ms));
   };
+  const unsupported = createUnsupportedInteractor('apksim');
   return {
-    ...createUnsupportedInteractor('apksim'),
+    ...unsupported,
     snapshot: async (options) => await captureViews(control, options?.signal ?? signal),
     screenshot: async (out, options) => {
       if (options?.stabilize || options?.normalizeStatusBar)
@@ -280,5 +282,9 @@ export function apksimInteractor(control: Control, signal: AbortSignal): Interac
       await send('rotate ' + deviceRotationSurfaceDegrees(orientation));
       return { orientation };
     },
+    setSetting: async (setting, state, ...rest) =>
+      setting === 'appearance'
+        ? await setApksimAppearance(control, signal, state)
+        : await unsupported.setSetting(setting, state, ...rest),
   };
 }

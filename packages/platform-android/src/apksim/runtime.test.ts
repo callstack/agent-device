@@ -70,7 +70,18 @@ test('apksim binds only native capabilities without probing adb or the recorder'
   expect(facts.operations.keyboardStatus.available).toBe(true);
   expect(facts.operations.keyboardDismiss.available).toBe(true);
   expect(facts.operations.keyboardEnter.available).toBe(true);
-  expect(facts.operations.setSetting.available).toBe(false);
+  expect(facts.operations.setSetting).toEqual({
+    available: true,
+    subjects: { appearance: { available: true } },
+    unlisted: expect.objectContaining({
+      available: false,
+      hint: 'apksim supports only settings appearance light|dark|toggle.',
+    }),
+  });
+  expect(facts.operations.readSetting).toMatchObject({
+    available: false,
+    hint: 'This operation is unavailable on apksim.',
+  });
   await expect(
     binding.operations.resolveOpenTarget?.({ target: 'dev.example', surface: 'app' }),
   ).resolves.toEqual({ appBundleId: 'dev.example' });
