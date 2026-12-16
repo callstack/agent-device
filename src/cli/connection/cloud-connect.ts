@@ -1,3 +1,4 @@
+import type { CloudCharge } from './cloud-session-charge.ts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import {
@@ -390,7 +391,10 @@ async function endBrokerSession(
     if (evidence.active) await deleteCloudSession(access, evidence.id);
     return;
   }
-  if (record.id) return await deleteCloudSession(access, record.id);
+  if (record.id) {
+    await deleteCloudSession(access, record.id);
+    return;
+  }
   const found = await lookupRecordedAllocation(access, record);
   abandoned.throwIfAborted();
   if (!found) return;
@@ -471,6 +475,7 @@ function markCloudConnectionClosing(
 }
 
 export type CloudConnectionRelease = {
+  charge?: CloudCharge;
   cloudSessionId?: string;
   /** Set when a proxy front did not confirm its lease release. Its lease ends by TTL instead. */
   leaseReleaseError?: string;
@@ -672,6 +677,7 @@ export function claimCloudDisconnect(
 }
 
 export async function releaseCloudConnection(options: {
+  waitForCharge?: boolean;
   client: AgentDeviceClient;
   location: ConnectionLocation;
   state: RemoteConnectionState | null;
@@ -681,7 +687,10 @@ export async function releaseCloudConnection(options: {
   const { client, location, record, host } = options;
   const binding = cloudBindingForTeardown(location, options.state, record);
   const state = binding ? options.state : null;
-  const releasedId = await endVerifiedBrokerSession({ location, record, host, binding });
+  const release = await endVerifiedBrokerSession(
+    { location, record, host, binding },
+    options.waitForCharge,
+  );
   // A failed or unfinished connect keeps its fence and credential until its lease release is
   // confirmed, as connect rollback requires. The broker end is confirmed once this point is reached.
   const uncommitted = record !== null && isUnfinishedConnect(state, record);
@@ -697,17 +706,20 @@ export async function releaseCloudConnection(options: {
   await stopHostedPluginDaemon(location, daemonGeneration, host);
   await stopMetroCleanup(state?.metro);
   removeCloudState(location, state, record);
-  return { cloudSessionId: releasedId ?? record?.id, leaseReleaseError };
+  return { cloudSessionId: release?.id ?? record?.id, charge: release?.charge, leaseReleaseError };
 }
 
-async function endVerifiedBrokerSession(options: Parameters<typeof verifyBrokerRelease>[0]) {
+async function endVerifiedBrokerSession(
+  options: Parameters<typeof verifyBrokerRelease>[0],
+  waitForCharge = false,
+) {
   const { location, record, binding } = options;
   const brokerRelease = await verifyBrokerRelease(options);
   if (record?.phase === 'pending') takePendingConnect(location, record.generation);
   // The broker takes a first receipt only while the session runs: one capped attempt before end.
   if (brokerRelease && record) await sendReceiptWithin(location, record, brokerRelease.access);
-  const releasedId = await releaseBrokerSession(brokerRelease);
-  if (releasedId) {
+  const release = await releaseBrokerSession(brokerRelease, waitForCharge);
+  if (release) {
     // A proof written from the state alone records the account that confirmed the release.
     const proofRecord =
       record ??
@@ -718,7 +730,7 @@ async function endVerifiedBrokerSession(options: Parameters<typeof verifyBrokerR
         });
     if (proofRecord) persistBrokerRelease(location, proofRecord);
   }
-  return releasedId;
+  return release;
 }
 
 function persistBrokerRelease(location: ConnectionLocation, record: CloudConnectionRecord): void {
@@ -745,7 +757,12 @@ function persistBrokerRelease(location: ConnectionLocation, record: CloudConnect
   }
 }
 
-type VerifiedBrokerRelease = { access: HostedCloudAccess; id: string; active: boolean };
+type VerifiedBrokerRelease = {
+  charge?: CloudCharge;
+  access: HostedCloudAccess;
+  id: string;
+  active: boolean;
+};
 
 async function verifyBrokerRelease(options: {
   location: ConnectionLocation;
@@ -799,10 +816,14 @@ async function verifyBrokerRelease(options: {
   return { access, ...found };
 }
 
-async function releaseBrokerSession(target: VerifiedBrokerRelease | undefined) {
+async function releaseBrokerSession(
+  target: VerifiedBrokerRelease | undefined,
+  waitForCharge: boolean,
+) {
   if (target?.active) {
     try {
-      await deleteCloudSession(target.access, target.id);
+      const charge = await deleteCloudSession(target.access, target.id, waitForCharge);
+      return { id: target.id, charge };
     } catch (error) {
       const failure =
         error instanceof AppError
@@ -818,7 +839,7 @@ async function releaseBrokerSession(target: VerifiedBrokerRelease | undefined) {
       throw failure;
     }
   }
-  return target?.id;
+  return target && { id: target.id, charge: target.charge };
 }
 
 function cloudBindingForTeardown(

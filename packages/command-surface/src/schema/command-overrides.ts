@@ -155,18 +155,20 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
   },
   connection: {
     text: {
-      summary: 'Inspect the saved remote connection',
-      description: 'Inspect active remote connection state',
+      summary: 'Inspect a saved connection or hosted session cost',
+      description:
+        'Read local state with status. Use cost with the cloud session ID and original cloud account to read a receipt, including after disconnect.',
     },
-    usageOverride: 'connection status',
+    usageOverride: 'connection status | connection cost <cloud-session-id>',
     listUsageOverride: 'connection',
-    positionalArgs: ['status'],
+    positionalArgs: ['status|cost', '[cloud-session-id]'],
     supportedFlags: ['remoteConfig', 'stateDir', 'session'],
   },
   disconnect: {
     text: {
       summary: 'Clear remote connection state and release leases',
-      description: 'Disconnect remote daemon state, stop owned Metro companion, and release lease',
+      description:
+        'Disconnect remote daemon state, stop owned Metro companion, and release lease. Hosted sessions report the cost when available. A pending stop waits up to two minutes and keeps the connection for retry',
     },
     listUsageOverride: 'disconnect',
     allowedFlags: ['shutdown', 'forget'],

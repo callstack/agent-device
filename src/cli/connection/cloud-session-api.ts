@@ -1,3 +1,10 @@
+import {
+  checkStopError,
+  CloudStopPending,
+  pollCloudCharge,
+  readCloudCharge,
+  type CloudCharge,
+} from './cloud-session-charge.ts';
 import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import { AppError } from '@agent-device/kernel/errors';
 import type { CliFlags } from '@agent-device/contracts/command';
@@ -31,6 +38,7 @@ import {
   isCloudTextArray,
   isUnexpectedCloudApiAnswer,
   readCloudJsonResponse,
+  readResponseText,
   requireCloudApiAnswer,
   unexpectedCloudApiAnswer,
   withholdRevealingProse,
@@ -193,7 +201,7 @@ export async function createCloudSession(
 export async function lookupCloudSession(
   access: CloudAccess,
   key: string,
-): Promise<{ id: string; active: boolean } | undefined> {
+): Promise<{ id: string; active: boolean; charge?: CloudCharge } | undefined> {
   const response = await fetchCloudSessionStatus(access, key, AbortSignal.timeout(30_000));
   if (response.status === 404) {
     const body = asCloudRecord(
@@ -222,7 +230,7 @@ export async function lookupCloudSession(
       return { id: body.id, active: true };
     case 'failed':
     case 'settled':
-      return { id: body.id, active: false };
+      return { id: body.id, active: false, charge: sessionCharge(body, access) };
     default:
       throw invalidSession();
   }
@@ -402,13 +410,16 @@ export function assertSafeAllocationId(
   access: CloudAccess,
   body?: Record<string, unknown>,
 ): void {
-  const credentials = [
+  if (containsCloudCredential(id, sessionCredentials(access, body))) throw invalidSession();
+}
+
+function sessionCredentials(access: CloudAccess, body?: Record<string, unknown>) {
+  return [
     access.accessToken,
     ...(access.credentials ?? []),
     readScopedToken(body?.attach, false),
     readScopedToken(body?.attach, true),
   ].filter((value): value is string => value !== undefined);
-  if (containsCloudCredential(id, credentials)) throw invalidSession();
 }
 
 function isInitialCreateRejection(error: unknown): boolean {
@@ -623,7 +634,11 @@ export async function postCloudReadinessReceipt(
   }
 }
 
-export async function deleteCloudSession(access: CloudAccess, id: string): Promise<void> {
+export async function deleteCloudSession(
+  access: CloudAccess,
+  id: string,
+  waitForCharge = false,
+): Promise<CloudCharge | undefined> {
   if (!isSessionId(id)) throw invalidSession();
   assertSafeAllocationId(id, access);
   const url = new URL(`${SESSIONS_PATH}/${id}`, access.cloudBaseUrl);
@@ -638,12 +653,16 @@ export async function deleteCloudSession(access: CloudAccess, id: string): Promi
   }
   const rejectedMessage = 'Cloud session API could not end the session.';
   try {
-    if (response.ok) return await confirmCloudRelease(response, url, id);
-    if (response.status === 409 && (await cloudSessionIsTerminal(url, access, id))) return;
+    if (response.ok) return await confirmCloudRelease(response, url, id, access, waitForCharge);
+    if (response.status === 409) {
+      const probe = await fetchCloudRelease(url, access, 'GET');
+      const body = asCloudRecord(await readBoundedCloudJson(probe, MAX_SESSION_RESPONSE_BYTES));
+      if (probe.ok && body && isEndedSession(body, id)) return sessionCharge(body, access);
+    }
     await readCloudJsonResponse(response, { origin: url.origin, rejectedMessage });
   } catch (error) {
     if (error instanceof AppError) {
-      error.details = { ...error.details, status: response.status };
+      error.details = { status: response.status, ...error.details };
       throw error;
     }
     throw new AppError('COMMAND_FAILED', rejectedMessage, { status: response.status }, error);
@@ -666,18 +685,77 @@ export function fetchCloudRelease(
   });
 }
 
-/** A 202 or 204 without a body confirms a release. Any other success must name the ended session. */
-async function confirmCloudRelease(response: Response, url: URL, id: string): Promise<void> {
-  const { status } = response;
-  const text = await response.text();
-  if (!text && (status === 202 || status === 204)) return;
-  if (!isEndedSession(parseJson(text), id)) throw unexpectedCloudApiAnswer(url.origin, status);
+function sessionCharge(body: Record<string, unknown>, access: CloudAccess) {
+  const credentials = sessionCredentials(access, body);
+  checkStopError(body, credentials);
+  return readCloudCharge(body.charge, credentials);
 }
 
-async function cloudSessionIsTerminal(url: URL, access: CloudAccess, id: string): Promise<boolean> {
-  const response = await fetchCloudRelease(url, access, 'GET');
-  const body = parseJson(await response.text());
-  return response.ok && isEndedSession(body, id);
+async function confirmCloudRelease(
+  response: Response,
+  url: URL,
+  id: string,
+  access: CloudAccess,
+  waitForCharge: boolean,
+) {
+  const { status } = response;
+  const text = await readResponseText(
+    response,
+    MAX_SESSION_RESPONSE_BYTES,
+    'Cloud session release response too large.',
+  );
+  if (!text && (status === 202 || status === 204)) return;
+  const body = asCloudRecord(parseJson(text));
+  if (body && isEndedSession(body, id)) return sessionCharge(body, access);
+  if (
+    status !== 202 ||
+    body?.state !== 'ending' ||
+    (body.id !== undefined && body.id !== id) ||
+    sessionCharge(body, access)?.status !== 'pending'
+  ) {
+    throw unexpectedCloudApiAnswer(url.origin, status);
+  }
+  if (!waitForCharge) throw new CloudStopPending(id);
+  return pollCloudCharge(id, (signal) => readSessionCost(access, id, signal), 'stop');
+}
+
+export async function lookupCloudCharge(access: CloudAccess, id: string) {
+  try {
+    return await pollCloudCharge(id, (signal) => readSessionCost(access, id, signal), 'lookup');
+  } catch (error) {
+    if (error instanceof CloudStopPending)
+      throw new AppError('COMMAND_FAILED', 'Could not read the cloud session cost in time.');
+    throw error;
+  }
+}
+
+async function readSessionCost(
+  access: CloudAccess,
+  id: string,
+  signal: AbortSignal,
+): Promise<CloudCharge | bigint> {
+  if (!isSessionId(id)) throw new AppError('INVALID_ARGS', 'Expected a cloud session UUID.');
+  assertSafeAllocationId(id, access);
+  const url = new URL(`${SESSIONS_PATH}/${id}`, access.cloudBaseUrl);
+  const response = await fetchCloudRelease(url, access, 'GET', signal);
+  if (response.status === 503) {
+    const error = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
+    if (error?.error === 'database_timeout')
+      return readRetryAfterMs(response.headers.get('retry-after'));
+    throw new AppError('COMMAND_FAILED', 'Cloud session API is unavailable.', { status: 503 });
+  }
+  const body = asCloudRecord(
+    await readCloudJsonResponse(response, {
+      origin: url.origin,
+      rejectedMessage: 'Could not read the cloud session cost.',
+      maxBytes: MAX_SESSION_RESPONSE_BYTES,
+    }),
+  );
+  if (body?.id !== id) throw unexpectedCloudApiAnswer(url.origin, response.status);
+  const charge = sessionCharge(body, access);
+  if (!charge || (charge.status !== 'pending' && !isEndedSession(body, id)))
+    throw unexpectedCloudApiAnswer(url.origin, response.status);
+  return charge;
 }
 
 /** The value of a JSON text, or `undefined` for a text that is not JSON. */

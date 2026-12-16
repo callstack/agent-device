@@ -1,3 +1,5 @@
+import { writeCommandOutput } from './shared.ts';
+import { renderCharge } from '../connection/cloud-session-charge.ts';
 import { AppError, asAppError } from '@agent-device/kernel/errors';
 import { sanitizeErrorCause } from '@agent-device/kernel/redaction';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
@@ -20,6 +22,8 @@ import {
 } from '../connection/cloud-access.ts';
 import {
   readCloudSessionRequest,
+  isSessionId,
+  lookupCloudCharge,
   type CloudSessionRequest,
   type CreatedCloudSession,
 } from '../connection/cloud-session-api.ts';
@@ -972,4 +976,20 @@ async function revalidateHostedConnection(
     ...(observed.device ? { device: observed.device } : {}),
     timings: timings.entries(),
   });
+}
+
+export async function hostedSessionCost(
+  { positionals, flags, host }: ConnectionCommandParams,
+  stateDir: string,
+) {
+  const id = positionals[1];
+  if (positionals.length !== 2 || !isSessionId(id))
+    throw new AppError('INVALID_ARGS', 'Use connection cost <cloud-session-id>.');
+  const access = await resolveHostedCloudAccess({ stateDir, env: host.env, interactive: false });
+  const cloudSessionId = id.toLowerCase();
+  const charge = await lookupCloudCharge(access, cloudSessionId);
+  await writeCommandOutput(flags, { cloudSessionId, charge }, () =>
+    renderCharge(cloudSessionId, charge),
+  );
+  return true;
 }
