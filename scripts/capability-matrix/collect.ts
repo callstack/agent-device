@@ -2,12 +2,13 @@
 //
 // Each column is one device shape (see targets.ts). For each one this module
 // loads the owning platform runtime against the stub host, gives a cloud column
-// its provider session first, calls the same `inspectFacts(device)` the
+// its provider session first, calls the same `inspectFacts(device, RUNTIME_OPERATION_NAMES)` the
 // `capabilities` command answers from, and keeps the public commands whose
 // required runtime operations are all available. The command list and the
 // command-to-operation requirements both come from the command registry, so the
 // matrix cannot claim a command the registry does not expose.
 
+import { RUNTIME_OPERATION_NAMES } from '@agent-device/contracts/runtime-operation-names';
 import { listRuntimeFactCommands } from '@agent-device/command-registry/registry';
 import { commandIsAvailableFromFacts } from '@agent-device/command-registry/planned-operations';
 import { runtimeModule as appleRuntimeModule } from '@agent-device/platform-apple';
@@ -351,7 +352,10 @@ export async function collectCommandSupport(host: PlatformRuntimeHost): Promise<
     if (target.kind !== 'local') continue;
     const owner = locals[localRuntimeKey(target.device)];
     await namingTarget(target, async () => {
-      record(target.id, targetFacts(await owner.inspectFacts(target.device), commands));
+      record(
+        target.id,
+        targetFacts(await owner.inspectFacts(target.device, RUNTIME_OPERATION_NAMES), commands),
+      );
     });
   }
 

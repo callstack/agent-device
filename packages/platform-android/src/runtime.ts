@@ -1,3 +1,4 @@
+import { isRequestCanceledError } from '@agent-device/kernel/errors';
 import { apksimInstance } from './apksim/control.ts';
 import { ApksimProcesses } from './apksim/lifecycle.ts';
 import { apksimFacts, bindApksim } from './apksim/runtime.ts';
@@ -65,6 +66,9 @@ import { androidTelephonyFacts, createAndroidTelephonyOperations } from './telep
 import { androidAudioProbeCaptureFact } from './audio-runtime.ts';
 import {
   androidClipboardRuntimeFact,
+  clipboardReadProbeFailed,
+  clipboardReadSetupFailed,
+  clipboardReadRouteUnavailable,
   clipboardShellUnavailable,
 } from './clipboard-shell-response.ts';
 import { createAndroidPerfOperations } from './perf/runtime.ts';
@@ -289,16 +293,17 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
   const processes = new ApksimProcesses();
   const appLogs = createAndroidAppLogRuntime(host);
   /**
-   * `cmd clipboard` is not implemented on every Android build. The retired capability bucket
-   * admitted the clipboard on every real Android kind and the leaf discovered the refusal only
-   * once a read or write had already run — a device `capabilities` advertised and execution then
-   * rejected. ADR 0019 §2 requires the opposite, so support is a fact, and the fact needs a probe.
+   * `cmd clipboard` is not implemented on every Android build, and the write leg rides it. The
+   * retired capability bucket admitted the clipboard on every real Android kind and the leaf
+   * discovered the refusal only once a write had already run — a device `capabilities` advertised
+   * and execution then rejected. ADR 0019 §2 requires the opposite, so support is a fact, and the
+   * fact needs a probe.
    *
    * Cached per device for this owner's lifetime: a build's shell command set cannot change while
    * the device is up, and admission would otherwise pay an adb round trip per request.
    */
   const clipboardShell = new Map<string, AndroidClipboardShellSupport>();
-  const clipboardFact = async (device: DeviceInfo): Promise<RuntimeOperationFact> => {
+  const clipboardWriteFact = async (device: DeviceInfo): Promise<RuntimeOperationFact> => {
     if (device.kind === 'simulator') return clipboardShellUnavailable;
     const support =
       clipboardShell.get(device.id) ?? (await probeClipboardShellSupport(host, device));
@@ -308,11 +313,32 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
     if (support !== 'probe-failed') clipboardShell.set(device.id, support);
     return androidClipboardRuntimeFact(support);
   };
-  const inspectFacts = async (device: Parameters<typeof appLogs.inspectFacts>[0]) => {
+  const clipboardReadFact = async (
+    device: DeviceInfo,
+    check: 'live' | 'bound',
+  ): Promise<RuntimeOperationFact> => {
+    if (device.kind === 'simulator') return clipboardReadRouteUnavailable;
+    const support = await host.androidTools
+      ?.probeClipboardRead?.(device, check)
+      .catch((error: unknown) => {
+        if (isRequestCanceledError(error)) throw error;
+        return 'probe-failed' as const;
+      });
+    if (support === 'supported') return available;
+    if (support === 'probe-failed') return clipboardReadProbeFailed;
+    if (support === undefined || support === 'setup-failed') {
+      return clipboardReadSetupFailed;
+    }
+    return clipboardReadRouteUnavailable;
+  };
+  const inspectAndroidFacts = async (device: DeviceInfo, readCheck?: 'live' | 'bound') => {
     if (isAndroidAppSimulator(device)) return apksimFacts(device);
     const logs = await appLogs.inspectFacts(device);
     const deployment = androidAppDeploymentFacts(device);
-    const clipboardCell = await clipboardFact(device);
+    const clipboardWriteCell = await clipboardWriteFact(device);
+    const clipboardReadCell = readCheck
+      ? await clipboardReadFact(device, readCheck)
+      : clipboardReadRouteUnavailable;
     return Object.freeze({
       device: logs.device,
       operations: {
@@ -439,12 +465,15 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
           dismiss: androidTouchFact(device),
           enter: androidTouchFact(device),
         }),
-        // Read and write share one cell: `cmd clipboard` either has a shell implementation on this
-        // build or it has none, and no Android build ships one half of it.
+        // Read and write ride separate routes (#2685): the write rides `cmd clipboard`, admitted
+        // only on a build whose clipboard service implements it; the read rides the test IME and is
+        // admitted only while that IME is this device's active input method.
         ...clipboardRuntimeOperationFacts({
-          unsupported: clipboardCell.available ? clipboardShellUnavailable : clipboardCell,
-          read: clipboardCell,
-          write: clipboardCell,
+          unsupported: clipboardWriteCell.available
+            ? clipboardShellUnavailable
+            : clipboardWriteCell,
+          read: clipboardReadCell,
+          write: clipboardWriteCell,
         }),
         ...audioProbeRuntimeOperationFacts({
           capture: androidAudioProbeCaptureFact(device),
@@ -469,12 +498,14 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
   return Object.freeze({
     owner,
     ownsDevice: (device) => device.platform === 'android',
-    inspectFacts,
+    inspectFacts: (device, requested) =>
+      inspectAndroidFacts(device, requested?.includes('readClipboard') ? 'live' : undefined),
     bind: async (request) => {
       const instance = isAndroidAppSimulator(request.device) && apksimInstance(request.device.id);
       if (instance) return bindApksim(request, instance, processes);
       const logs = await appLogs.bind(request);
-      const facts = await inspectFacts(request.device);
+      // Binding publishes all operations. Each clipboard read checks the live IME at dispatch.
+      const facts = await inspectAndroidFacts(request.device, 'bound');
       const recording = await bindAndroidScreenRecordingRuntime({
         host,
         device: request.device,

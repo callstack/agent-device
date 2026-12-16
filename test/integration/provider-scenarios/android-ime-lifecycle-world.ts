@@ -22,14 +22,23 @@ const IME_PROTOCOL = 'android-ime-helper-v2';
 
 /**
  * The v2 ordered acknowledgement the on-device helper prints for `am broadcast`, so scripted
- * providers answer exactly what the host parses: codes and lengths only, never user text.
+ * providers answer exactly what the host parses: lengths for edits and base64 text for reads.
  */
 export function androidImeBroadcastAckResult(
   args: readonly string[],
+  clipboardText?: string,
 ): AndroidImeAdbResult | undefined {
   if (!argsStartWith(args, ['shell', 'am', 'broadcast']) || !args.includes('-p')) return undefined;
   if (args[args.indexOf('-p') + 1] !== IME_PACKAGE) return undefined;
   const action = valueAfter(args, '-a');
+  if (action === IME_PACKAGE + '.ACTION_READ_CLIPBOARD_B64' && clipboardText !== undefined) {
+    const encoded = Buffer.from(clipboardText).toString('base64');
+    return {
+      stdout: `Broadcast completed: result=1, data="text=${encoded}"\n`,
+      stderr: '',
+      exitCode: 0,
+    };
+  }
   if (action === IME_CLEAR_TEXT_ACTION) {
     return { stdout: 'Broadcast completed: result=1, data="utf16=0"\n', stderr: '', exitCode: 0 };
   }

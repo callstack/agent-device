@@ -306,11 +306,20 @@ export function createAgentDeviceClient(
               (command): command is string => typeof command === 'string',
             )
           : [];
+        const clipboardActions = asOptionalRecord(data.clipboardActions);
         return {
           device: normalizeDevice(data.device),
           availableCommands,
           ...(asOptionalRecord(data.targetReadiness)?.press === 'bounded-geometry'
             ? { targetReadiness: { press: 'bounded-geometry' as const } }
+            : {}),
+          ...(clipboardActions !== undefined
+            ? {
+                clipboardActions: {
+                  read: clipboardActions.read === true,
+                  write: clipboardActions.write === true,
+                },
+              }
             : {}),
         };
       },

@@ -25,6 +25,10 @@ export function createAndroidToolHost(): AndroidToolHost {
         return 'probe-failed';
       }
     },
+    probeClipboardRead: async (device, check) => {
+      const { probeAndroidClipboardRead } = await loadAndroidMechanics();
+      return await probeAndroidClipboardRead(device, check);
+    },
     runAdb: async (device, args, options, signal) => {
       const { runAndroidAdb } = await loadAndroidMechanics();
       const result = await runAndroidAdb(device, args, {

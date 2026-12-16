@@ -186,6 +186,19 @@ export const PLATFORM_RUNTIME_REASONS = {
   // The runtime owner lacks a capability the request needs, such as a provider API, an interactor
   // member, an active provider session or a log transport.
   ownerCapabilityMissing: { reason: 'owner-capability-missing' },
+  // The Android clipboard read probe could not verify the active input method.
+  androidClipboardReadProbeFailed: { reason: 'android_clipboard_read_probe_failed' },
+  // The test IME is inactive, lacks clipboard read support or returned no valid answer.
+  androidClipboardReadRouteUnavailable: { reason: 'android_clipboard_read_route_unavailable' },
+  // The active test IME could not establish what the clipboard holds: the service was missing, the
+  // selected IME was unknown, the device was locked, the READ_CLIPBOARD app-op was denied, or the
+  // framework access threw — found before the read or by the revalidation after a negative pair.
+  // A read fails closed on this instead of reporting an empty clipboard it could not verify.
+  androidClipboardReadDenied: { reason: 'android_clipboard_read_denied' },
+  // The clipboard-read broadcast itself failed at the adb transport before the helper could
+  // answer: a nonzero exit, a rejected send, or a channel error. Not the clipboard's contents and
+  // not a route verdict — the device was reached but did not answer.
+  androidClipboardReadTransportFailed: { reason: 'android_clipboard_read_transport_failed' },
   /**
    * Where the provider records traffic at all, it publishes that report only after its own session
    * ends, on the provider's side.
@@ -207,6 +220,8 @@ const RUNTIME_OPERATION_UNAVAILABILITY_REASONS: ReadonlySet<string> = new Set([
   PLATFORM_RUNTIME_REASONS.unsupportedDeviceScope.reason,
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   PLATFORM_RUNTIME_REASONS.ownerCapabilityMissing.reason,
+  PLATFORM_RUNTIME_REASONS.androidClipboardReadProbeFailed.reason,
+  PLATFORM_RUNTIME_REASONS.androidClipboardReadRouteUnavailable.reason,
   PLATFORM_RUNTIME_REASONS.networkCapturePostSession.reason,
 ]);
 
@@ -228,6 +243,8 @@ export type RuntimeOperationUnavailability = Readonly<{
     | 'unsupportedDeviceScope'
     | 'unsupportedProviderMode'
     | 'ownerCapabilityMissing'
+    | 'androidClipboardReadProbeFailed'
+    | 'androidClipboardReadRouteUnavailable'
     | 'networkCapturePostSession'
   >;
   hint?: string;

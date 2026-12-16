@@ -60,6 +60,7 @@ export function androidNavigationHost(
   return androidRuntimeHost({
     androidTools: {
       probeClipboardShellSupport,
+      probeClipboardRead: async () => 'unsupported' as const,
       runAdb: async () => ({ stdout: '', stderr: '', exitCode: 0 }),
     },
     deviceReadiness: { android: { ensureReady: async (selected: DeviceInfo) => selected } },

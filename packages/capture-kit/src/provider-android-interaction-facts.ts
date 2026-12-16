@@ -28,9 +28,15 @@ import { type DeviceInfo } from '@agent-device/kernel/device';
 
 const available = Object.freeze({ available: true } as const);
 const unsupported = unavailableFact(PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason);
+const clipboardReadUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.androidClipboardReadRouteUnavailable.reason,
+  'This provider does not activate the agent-device test IME. Use a local Android session with `open --test-ime` to read the clipboard.',
+);
+
+/** Hosted Android leases do not activate the test IME. Shell support determines writes only. */
 export function providerAndroidInteractionFacts(
   device: DeviceInfo,
-  clipboard: RuntimeOperationFact,
+  clipboardWrite: RuntimeOperationFact,
 ) {
   const tv = device.target === 'tv';
   return {
@@ -79,7 +85,11 @@ export function providerAndroidInteractionFacts(
       dismiss: available,
       enter: available,
     }),
-    ...clipboardRuntimeOperationFacts({ unsupported, read: clipboard, write: clipboard }),
+    ...clipboardRuntimeOperationFacts({
+      unsupported,
+      read: clipboardReadUnavailable,
+      write: clipboardWrite,
+    }),
     ...systemButtonRuntimeOperationFacts({
       unsupported,
       home: available,

@@ -61,12 +61,20 @@ test('the Android leg admits back/orientation and gates tv-remote on a real TV t
   expect(tv.tvRemote).toEqual({ available: true });
 });
 
-test('a live session reads and writes the clipboard on both legs', () => {
-  for (const device of [iosDevice, androidMobileDevice]) {
-    const live = factsFor(device);
-    expect(live.readClipboard).toEqual({ available: true });
-    expect(live.writeClipboard).toEqual({ available: true });
-  }
+// The Android read leg rides the agent-device test IME, which a Limrun lease's direct open
+// never claims (#2685): inspection refuses the read on the typed route fact, so it cannot
+// advertise a read dispatch would refuse. The write keeps its own cell on both legs.
+test('a live session writes the clipboard on both legs and refuses the Android read route', () => {
+  const android = factsFor(androidMobileDevice);
+  expect(android.writeClipboard).toEqual({ available: true });
+  expect(android.readClipboard).toMatchObject({
+    available: false,
+    reason: 'android_clipboard_read_route_unavailable',
+  });
+
+  const ios = factsFor(iosDevice);
+  expect(ios.readClipboard).toEqual({ available: true });
+  expect(ios.writeClipboard).toEqual({ available: true });
 
   const stale = factsFor(iosDevice, false);
   expect(stale.readClipboard).toEqual(liveSessionUnavailable);

@@ -149,11 +149,16 @@ it.each([
       expect(unknown.operations.readClipboard.available).toBe(false);
       expect(unknown.operations.writeClipboard.available).toBe(false);
       const facts = await owner.inspectFacts(device, ['writeClipboard']);
-      expect(facts.operations.readClipboard.available).toBe(available);
+      // The ADC lease claims no test IME, so the read refuses on its typed route fact however
+      // the shell probe answered (#2685); the write keeps the probe's verdict.
+      expect(facts.operations.readClipboard).toMatchObject({
+        available: false,
+        reason: 'android_clipboard_read_route_unavailable',
+      });
       expect(facts.operations.writeClipboard.available).toBe(available);
       const binding = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
       expect(binding.facts.operations.readClipboard).toEqual(facts.operations.readClipboard);
-      expect(binding.operations.readClipboard !== undefined).toBe(available);
+      expect(binding.operations.readClipboard).toBeUndefined();
       expect(binding.operations.writeClipboard !== undefined).toBe(available);
       expect(exec).toHaveBeenCalledTimes(2);
     } finally {

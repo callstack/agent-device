@@ -70,12 +70,12 @@ export async function createPlatformOwner(
     if (!ownsDevice(device)) return base;
     const session = sessionFor(device);
     const support = session.clipboardSupport ?? 'probe-failed';
-    const clipboard = clipboardSupport.androidClipboardRuntimeFact(support);
+    const clipboardWrite = clipboardSupport.androidClipboardRuntimeFact(support);
     return {
       device: base.device,
       operations: {
         ...base.operations,
-        ...providerAndroidInteractionFacts(device, clipboard),
+        ...providerAndroidInteractionFacts(device, clipboardWrite),
         ...settingsRuntimeOperationFacts({
           target: available,
           unsupported,
@@ -108,10 +108,9 @@ export async function createPlatformOwner(
     owner,
     ownsDevice,
     async inspectFacts(device, requested) {
-      if (
-        ownsDevice(device) &&
-        (requested?.includes('readClipboard') || requested?.includes('writeClipboard'))
-      ) {
+      // Only the write leg consults the shell probe: the read has no route on this lease
+      // (#2685), so a read-only inspection must not pay for a probe its fact never reads.
+      if (ownsDevice(device) && requested?.includes('writeClipboard')) {
         const session = sessionFor(device);
         if (session.clipboardSupport === undefined) {
           session.clipboardProbe ??= probeClipboard(session);

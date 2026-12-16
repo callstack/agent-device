@@ -53,6 +53,12 @@ export type AgentDeviceCapabilitiesResult = {
   device: AgentDeviceDevice;
   availableCommands: string[];
   targetReadiness?: { press: 'bounded-geometry' };
+  /**
+   * Which `clipboard` halves the target admits, present when `clipboard` is listed. The two
+   * halves ride independent routes on Android (#2685), so a listed command alone cannot say
+   * whether a read or a write will run.
+   */
+  clipboardActions?: { read: boolean; write: boolean };
 };
 
 export type AgentDeviceSessionDevice = {
