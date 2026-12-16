@@ -166,7 +166,7 @@ export type IosValueSemantics = {
   busy?: true;
 };
 
-export type RawSnapshotNode = {
+type SnapshotNodeFields = {
   index: number;
   type?: string;
   role?: string;
@@ -336,7 +336,12 @@ export type SnapshotCaptureScaleBrand = {
   readonly [SNAPSHOT_CAPTURE_SCALE_BRAND]: 'validated';
 };
 
-export type SnapshotNode = RawSnapshotNode & {
+export type RawSnapshotNode = SnapshotNodeFields & {
+  /** Capture-local link to a hit-tested cover. Consumed before publication. */
+  policyCoverIndex?: number;
+};
+
+export type SnapshotNode = SnapshotNodeFields & {
   /**
    * Address for this node. Apple, Android, and Linux use dense `e${index}` numbering. Web
    * preserves the refs issued by its backend. A node without a ref has no `rect`. You can still

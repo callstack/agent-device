@@ -2,11 +2,12 @@ import type {
   RawSnapshotNode,
   Rect,
   SnapshotCoveringNode,
-  SnapshotRoleDialect,
+  SnapshotNode,
 } from '@agent-device/kernel/snapshot';
 import {
   centerOfRect,
   resolveSnapshotRole,
+  snapshotNodeKind,
   SNAPSHOT_COVERING_LABEL_MAX_LENGTH,
 } from '@agent-device/kernel/snapshot';
 import { areRectsApproximatelyEqual, normalizeRect } from '@agent-device/kernel/rect-center';
@@ -74,23 +75,22 @@ const SEMANTIC_TOUCH_KIND_FRAGMENTS = [
  * never feed back into decisions.
  */
 type OcclusionScan = {
-  nodes: readonly RawSnapshotNode[];
-  byIndex: Map<number, RawSnapshotNode>;
+  nodes: readonly SnapshotNode[];
   neighbourhood: NeighbourhoodIndex;
   overlayPositions: number[];
-  coverCache: Map<number, RawSnapshotNode | null>;
+  coverCache: Map<number, SnapshotNode | null>;
 };
 
 /** One-tree context for classifying a node's neighbours without rescanning the whole snapshot. */
 type NeighbourhoodIndex = {
-  byIndex: Map<number, RawSnapshotNode>;
-  childrenByParent: Map<number, RawSnapshotNode[]>;
+  byIndex: Map<number, SnapshotNode>;
+  childrenByParent: Map<number, SnapshotNode[]>;
   toolbarHostReach: Map<number, ToolbarHostReach | null>;
 };
 
-function collectNeighbourhoodIndex(nodes: readonly RawSnapshotNode[]): NeighbourhoodIndex {
-  const byIndex = new Map<number, RawSnapshotNode>();
-  const childrenByParent = new Map<number, RawSnapshotNode[]>();
+function collectNeighbourhoodIndex(nodes: readonly SnapshotNode[]): NeighbourhoodIndex {
+  const byIndex = new Map<number, SnapshotNode>();
+  const childrenByParent = new Map<number, SnapshotNode[]>();
   for (const node of nodes) {
     byIndex.set(node.index, node);
     if (typeof node.parentIndex !== 'number') continue;
@@ -103,8 +103,6 @@ function collectNeighbourhoodIndex(nodes: readonly RawSnapshotNode[]): Neighbour
 
 export type SnapshotOcclusionOptions = {
   producer?: SnapshotProducerIdentity;
-  /** The role dialect a cover's presented kind resolves in; see `resolveSnapshotRole`. */
-  roleDialect?: SnapshotRoleDialect;
   /** Backend-declared overlay roots that use the shared geometric scan (for example Android IME). */
   isAdditionalOverlayNode?: (node: RawSnapshotNode) => boolean;
 };
@@ -115,16 +113,14 @@ export type SnapshotOcclusionOptions = {
 // 0`) already returns `nodes` unchanged by the same reference. This one is a
 // pure allocation-avoiding fast path, not a distinct behavior.
 export function annotateCoveredSnapshotNodes(
-  nodes: RawSnapshotNode[],
+  nodes: SnapshotNode[],
   options: SnapshotOcclusionOptions = {},
-): RawSnapshotNode[] {
+): SnapshotNode[] {
   if (nodes.length < 2) return nodes;
 
   const neighbourhood = collectNeighbourhoodIndex(nodes);
-  const byIndex = neighbourhood.byIndex;
   const scan: OcclusionScan = {
     nodes,
-    byIndex,
     neighbourhood,
     // Mutation-lane note: replacing the `[]` (non-overlay) branch with a
     // non-empty placeholder would only add extra, non-numeric entries to
@@ -136,13 +132,18 @@ export function annotateCoveredSnapshotNodes(
     ),
     coverCache: new Map(),
   };
-  const coveredPositions: Array<{ position: number; coveredBy?: SnapshotCoveringNode }> = [];
+  const coveredPositions: CoveredPosition[] = [];
   for (const [position, node] of nodes.entries()) {
+    if (node.coveredBy !== undefined) continue;
     if (!isCandidateTouchNode(node)) continue;
     const coveringNode = findCoveringNode(scan, position, node, options);
     if (!coveringNode) continue;
     const barKind = snapshotBarKind(coveringNode, options.producer);
-    const described = describeCoveringNode(coveringNode, options.roleDialect, barKind);
+    const described = describeCoveringNode(
+      coveringNode,
+      barKind ?? snapshotNodeKind(coveringNode),
+      barKind !== undefined,
+    );
     const coveredBy =
       described && barKind && scrollCanRevealTarget(scan, node, coveringNode)
         ? { ...described, scrollCanReveal: true as const }
@@ -186,19 +187,17 @@ function isViewportChromeBarNode(
  */
 function describeCoveringNode(
   node: CoveringNodeEvidence,
-  roleDialect: SnapshotRoleDialect | undefined,
-  barKind?: ReturnType<typeof snapshotBarKind>,
+  kind: string,
+  persistentBar = false,
 ): SnapshotCoveringNode | null {
   const label = node.label?.trim();
-  const typeKind = resolveSnapshotRole(node, roleDialect);
-  const anonymous = ANONYMOUS_CONTAINER_KINDS.has(typeKind);
-  if (!label && !barKind && anonymous) return null;
+  if (!label && !persistentBar && ANONYMOUS_CONTAINER_KINDS.has(kind)) return null;
   const rect = positiveRect(node.rect);
   return {
-    kind: barKind ?? typeKind,
+    kind,
     ...(label ? { label: label.slice(0, SNAPSHOT_COVERING_LABEL_MAX_LENGTH) } : {}),
     ...(rect ? { rect } : {}),
-    ...(barKind ? { persistentBar: true } : {}),
+    ...(persistentBar ? { persistentBar: true } : {}),
   };
 }
 
@@ -222,7 +221,7 @@ function scrollCanRevealTarget(
   const coverRect = positiveRect(cover.rect);
   const targetRect = positiveRect(target.rect);
   if (!coverRect || !targetRect) return false;
-  for (const scroller of scrollableAncestorsOf(target, scan.byIndex)) {
+  for (const scroller of scrollableAncestorsOf(target, scan.neighbourhood.byIndex)) {
     const scrollerRect = positiveRect(scroller.rect);
     if (!scrollerRect) continue;
     // The clear strip on the side the content scrolls toward must be tall enough to hold the target.
@@ -240,7 +239,7 @@ function scrollCanRevealTarget(
 /** Every scrollable ancestor of the target, nearest first; a scroll in any of them moves the target. */
 function scrollableAncestorsOf(
   target: RawSnapshotNode,
-  byIndex: Map<number, RawSnapshotNode>,
+  byIndex: NeighbourhoodIndex['byIndex'],
 ): RawSnapshotNode[] {
   const scrollers: RawSnapshotNode[] = [];
   let current =
@@ -255,11 +254,27 @@ function scrollableAncestorsOf(
   return scrollers;
 }
 
+/** Consume projected hit links on freshly classified nodes. A removed cover keeps its detached description. */
+export function resolvePolicyCovers(
+  projected: readonly RawSnapshotNode[],
+  nodes: SnapshotNode[],
+): void {
+  for (const [position, target] of projected.entries()) {
+    if (target.policyCoverIndex === undefined) continue;
+    const cover = nodes[target.policyCoverIndex];
+    if (!cover) continue;
+    const node = nodes[position]!;
+    const description = describeCoveringNode(cover, snapshotNodeKind(cover));
+    if (description) node.coveredBy = description;
+    else delete node.coveredBy;
+  }
+}
+
 /** What a backend hit test observed on top of a node, described like a scanned cover. */
 export type CoveringNodeEvidence = Pick<
   RawSnapshotNode,
   'type' | 'role' | 'subrole' | 'label' | 'rect'
->;
+> & { index?: number };
 
 /**
  * Applies backend-owned covered decisions through the same publication annotation contract. A
@@ -269,30 +284,45 @@ export function annotateSnapshotNodesCoveredByPolicy(
   nodes: RawSnapshotNode[],
   isCovered: (node: RawSnapshotNode) => boolean | CoveringNodeEvidence,
 ): RawSnapshotNode[] {
-  const coveredPositions: Array<{ position: number; coveredBy?: SnapshotCoveringNode }> = [];
+  const coveredPositions: CoveredPosition[] = [];
   for (const [position, node] of nodes.entries()) {
     if (!isCandidateTouchNode(node)) continue;
     const decision = isCovered(node);
     if (!decision) continue;
-    const coveredBy = decision === true ? null : describeCoveringNode(decision, undefined);
-    coveredPositions.push(coveredBy ? { position, coveredBy } : { position });
+    if (decision === true) {
+      coveredPositions.push({ position });
+      continue;
+    }
+    const coveredBy = describeCoveringNode(decision, resolveSnapshotRole(decision));
+    coveredPositions.push({
+      position,
+      policyCoverIndex: decision.index,
+      coveredBy: coveredBy ?? undefined,
+    });
   }
   return annotateCoveredPositions(nodes, coveredPositions);
 }
 
+type CoveredPosition = {
+  position: number;
+  coveredBy?: SnapshotCoveringNode;
+  policyCoverIndex?: number;
+};
+
 function annotateCoveredPositions(
   nodes: RawSnapshotNode[],
-  coveredPositions: ReadonlyArray<{ position: number; coveredBy?: SnapshotCoveringNode }>,
+  coveredPositions: readonly CoveredPosition[],
 ): RawSnapshotNode[] {
   if (coveredPositions.length === 0) return nodes;
   const annotated = [...nodes];
-  for (const { position, coveredBy } of coveredPositions) {
+  for (const { position, coveredBy, policyCoverIndex } of coveredPositions) {
     const node = nodes[position]!;
     annotated[position] = {
       ...node,
       hittable: false,
       interactionBlocked: 'covered' as const,
       ...(coveredBy ? { coveredBy } : {}),
+      ...(policyCoverIndex !== undefined ? { policyCoverIndex } : {}),
       presentationHints: mergeCoveredHint(node.presentationHints),
     };
   }
@@ -323,7 +353,7 @@ function findCoveringNode(
   targetPosition: number,
   target: RawSnapshotNode,
   options: SnapshotOcclusionOptions,
-): RawSnapshotNode | null {
+): SnapshotNode | null {
   const cached = scan.coverCache.get(targetPosition);
   if (cached !== undefined) return cached;
   // Reentrancy guard: an additional Android overlay may precede an app target
@@ -369,8 +399,8 @@ function canPositionCoverTarget(
 function finishFindCoveringNode(
   scan: OcclusionScan,
   targetPosition: number,
-  result: RawSnapshotNode | null,
-): RawSnapshotNode | null {
+  result: SnapshotNode | null,
+): SnapshotNode | null {
   scan.coverCache.set(targetPosition, result);
   return result;
 }
@@ -398,12 +428,12 @@ function visibleCoverRect(
 ): Rect | null {
   const candidate = scan.nodes[candidatePosition];
   if (!candidate || !isOverlayLikeNode(candidate, scan.neighbourhood, options)) return null;
-  if (areRelatedSnapshotNodes(target, candidate, scan.byIndex)) return null;
+  const { byIndex } = scan.neighbourhood;
+  if (areRelatedSnapshotNodes(target, candidate, byIndex)) return null;
   const candidateRect = positiveRect(candidate.rect);
   if (!candidateRect || areRectsApproximatelyEqual(targetRect, candidateRect)) return null;
   if (isInToolbarHostOwnPresentation(candidate, target, scan)) return null;
-  if (isToolbarInsideTargetNavigationBar(candidate, candidateRect, target, scan.byIndex))
-    return null;
+  if (isToolbarInsideTargetNavigationBar(candidate, candidateRect, target, byIndex)) return null;
   if (findCoveringNode(scan, candidatePosition, candidate, options)) return null;
   return candidateRect;
 }
@@ -413,7 +443,7 @@ function visibleCoverRect(
 // `!targetRect` check (see the note above it) rejects it the same way.
 function isCandidateTouchNode(node: RawSnapshotNode): boolean {
   if (!positiveRect(node.rect)) return false;
-  if (node.hittable === true) return true;
+  if (node.hittable === true || isSnapshotNodeInteractionBlocked(node)) return true;
   if (isSemanticTouchNode(node)) return true;
   return Boolean(node.label?.trim() || node.value?.trim() || node.identifier?.trim());
 }
@@ -558,7 +588,7 @@ function isInToolbarHostOwnPresentation(
 ): boolean {
   const reach = toolbarHostReach(host, scan.neighbourhood);
   if (reach?.kind !== 'over-beneath') return false;
-  const branch = branchUnderParent(target, reach.parentIndex, scan.byIndex);
+  const branch = branchUnderParent(target, reach.parentIndex, scan.neighbourhood.byIndex);
   return branch !== undefined && reach.ownBranchIndexes.has(branch.index);
 }
 
@@ -571,7 +601,7 @@ function isToolbarInsideTargetNavigationBar(
   candidate: RawSnapshotNode,
   candidateRect: Rect,
   target: RawSnapshotNode,
-  byIndex: Map<number, RawSnapshotNode>,
+  byIndex: NeighbourhoodIndex['byIndex'],
 ): boolean {
   if (!nodeKindIncludesAny(candidate, TOOLBAR_HOST_KIND_FRAGMENTS)) return false;
   let current: RawSnapshotNode | undefined = target;
@@ -591,7 +621,7 @@ function isToolbarInsideTargetNavigationBar(
 function branchUnderParent(
   node: RawSnapshotNode,
   parentIndex: number,
-  byIndex: Map<number, RawSnapshotNode>,
+  byIndex: NeighbourhoodIndex['byIndex'],
 ): RawSnapshotNode | undefined {
   let current: RawSnapshotNode | undefined = node;
   const visited = new Set<number>();
@@ -709,7 +739,7 @@ function isViewportAboveBottomBar(
 
 function isAdditionalOverlayRootNode(
   node: RawSnapshotNode,
-  byIndex: Map<number, RawSnapshotNode>,
+  byIndex: NeighbourhoodIndex['byIndex'],
   options: SnapshotOcclusionOptions,
 ): boolean {
   if (options.isAdditionalOverlayNode?.(node) !== true) return false;
@@ -724,7 +754,7 @@ function isAdditionalOverlayRootNode(
 // nothing observable.
 function hasRenderableAdditionalOverlayAncestor(
   node: RawSnapshotNode,
-  byIndex: Map<number, RawSnapshotNode>,
+  byIndex: NeighbourhoodIndex['byIndex'],
   options: SnapshotOcclusionOptions,
 ): boolean {
   let current = typeof node.parentIndex === 'number' ? byIndex.get(node.parentIndex) : undefined;
@@ -761,7 +791,7 @@ function isSemanticTouchNode(node: RawSnapshotNode): boolean {
 function areRelatedSnapshotNodes(
   left: RawSnapshotNode,
   right: RawSnapshotNode,
-  byIndex: Map<number, RawSnapshotNode>,
+  byIndex: NeighbourhoodIndex['byIndex'],
 ): boolean {
   return isSnapshotAncestor(left, right, byIndex) || isSnapshotAncestor(right, left, byIndex);
 }
@@ -769,7 +799,7 @@ function areRelatedSnapshotNodes(
 function isSnapshotAncestor(
   ancestor: RawSnapshotNode,
   node: RawSnapshotNode,
-  byIndex: Map<number, RawSnapshotNode>,
+  byIndex: NeighbourhoodIndex['byIndex'],
 ): boolean {
   let current = typeof node.parentIndex === 'number' ? byIndex.get(node.parentIndex) : undefined;
   const visited = new Set<number>();
