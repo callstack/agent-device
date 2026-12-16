@@ -284,13 +284,21 @@ extension RunnerTests {
           error: ErrorPayload(message: "scroll could not resolve a usable interaction frame")
         )
       }
-      let viewport = try resolvedScrollViewport(app: activeApp, context: scrollContext)
+      let container = direction.isVertical ? command.scrollContainerRect?.cgRect : nil
       let defaults = runnerDragCommandDefaults(command)
-      switch viewport.gestureDispatch(
-        direction: direction,
-        amount: defaults.scrollAmount,
-        pixels: command.pixels
-      ) {
+      let occluders = command.scrollStartOccluders?.map(\.cgRect) ?? []
+      func plan(in viewport: RunnerScrollViewport) -> ScrollGestureOutcome {
+        viewport.gestureDispatch(
+          direction: direction, amount: defaults.scrollAmount, pixels: command.pixels,
+          container: container, startOccluders: occluders
+        )
+      }
+      let viewport = try resolvedScrollViewport(app: activeApp, context: scrollContext) { frame in
+        guard case .gesture(let gesture) = plan(in: .swipe(planFrame: frame, keyboardMinY: nil))
+        else { return nil }
+        return gesture
+      }
+      switch plan(in: viewport) {
       case .occluded(let occlusionKeyboardMinY, let visibleHeight):
         return scrollKeyboardOccludedResponse(
           direction: direction.rawValue,
@@ -317,10 +325,7 @@ extension RunnerTests {
         return gesture.attachingEvidence(
           to: try executeScrollDragGesture(
             activeApp: activeApp,
-            x: gesture.planFrame.minX + gesture.plan.x1,
-            y: gesture.planFrame.minY + gesture.plan.y1,
-            x2: gesture.planFrame.minX + gesture.plan.x2,
-            y2: gesture.planFrame.minY + gesture.plan.y2,
+            gesture: gesture,
             durationMs: defaults.durationMs,
             message: "scrolled",
             context: scrollContext,

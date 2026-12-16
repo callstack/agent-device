@@ -6,6 +6,7 @@ import ObjectiveC.runtime
 
 /// Fails every synthesized drag, before handing its record to XCTest unless told otherwise.
 private final class RunnerSynthesizedSwipeFailureStub: NSObject {
+  static var lastDrag: RunnerSynthesizedDrag?
   static var dispatchedBeforeFailing = false
   @objc(synthesizeDragWithApplication:resolvedWindow:interfaceOrientation:drag:dispatched:)
   class func synthesizeSwipe(
@@ -15,6 +16,7 @@ private final class RunnerSynthesizedSwipeFailureStub: NSObject {
     drag: RunnerSynthesizedDrag,
     dispatched: UnsafeMutablePointer<ObjCBool>?
   ) -> String? {
+    lastDrag = drag
     dispatched?.pointee = ObjCBool(dispatchedBeforeFailing)
     return "forced private synthesis failure"
   }
@@ -87,10 +89,27 @@ extension RunnerTests {
   }
 
   @MainActor
+  func testRefreshSynthesisReceivesTheUncoveredPull() throws {
+    _ = try flingWithFailingSynthesis(
+      dispatchedBeforeFailing: false,
+      command: """
+      {"command":"scroll","commandId":"refresh","direction":"up","pixels":320,
+       "scrollContainerRect":{"x":0,"y":300,"width":300,"height":500},
+       "scrollStartOccluders":[{"x":0,"y":300,"width":300,"height":80}]}
+      """
+    )
+    let drag = try XCTUnwrap(RunnerSynthesizedSwipeFailureStub.lastDrag)
+    XCTAssertGreaterThan(drag.start.y, 380)
+    XCTAssertLessThan(drag.end.y, 800)
+    XCTAssertGreaterThan(drag.end.y, drag.start.y)
+  }
+
+  @MainActor
   private func flingWithFailingSynthesis(
     dispatchedBeforeFailing: Bool,
     command json: String? = nil
   ) throws -> Response {
+    RunnerSynthesizedSwipeFailureStub.lastDrag = nil
     RunnerSynthesizedSwipeFailureStub.dispatchedBeforeFailing = dispatchedBeforeFailing
     let selector = NSSelectorFromString(
       "synthesizeDragWithApplication:resolvedWindow:interfaceOrientation:drag:dispatched:"

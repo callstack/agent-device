@@ -105,6 +105,8 @@ export type RunnerCommand = {
   amount?: number;
   pixels?: number;
   scrollReleaseBehavior?: ScrollReleaseBehavior;
+  scrollContainerRect?: Rect;
+  scrollStartOccluders?: Rect[];
   orientation?: DeviceRotation;
   /** Canonical pointer samples planned by the portable gesture runtime. */
   gesturePlan?: GesturePlan;

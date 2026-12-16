@@ -714,7 +714,7 @@ type NormalizedScrollOptions = {
   amount?: number;
   pixels?: number;
   durationMs?: number;
-  preferProvidedPixels?: boolean;
+  pixelPolicy?: 'planned' | 'constrained-vertical';
 };
 
 export function normalizeAppleScrollResultWithResolvedFrame(
@@ -741,8 +741,11 @@ export function normalizeAppleScrollResultWithResolvedFrame(
   return normalizeAppleScrollResult(runnerResult, {
     amount: options?.amount,
     pixels: plan.pixels,
+    pixelPolicy:
+      options?.containerRect && (direction === 'up' || direction === 'down')
+        ? 'constrained-vertical'
+        : 'planned',
     durationMs: config?.includeDuration ? options?.durationMs : undefined,
-    preferProvidedPixels: true,
   });
 }
 
@@ -803,7 +806,12 @@ function selectScrollTravelPixels(
   horizontalTravel: number | undefined,
   verticalTravel: number | undefined,
 ): number | undefined {
-  if (options?.preferProvidedPixels && options.pixels !== undefined) return options.pixels;
+  if (options?.pixelPolicy && options.pixels !== undefined) {
+    // Centering an odd span can round it up. Only shorten the reported travel.
+    return options.pixelPolicy === 'constrained-vertical' && verticalTravel !== undefined
+      ? Math.min(options.pixels, verticalTravel)
+      : options.pixels;
+  }
   if (horizontalTravel !== undefined && horizontalTravel > 0) return horizontalTravel;
   if (verticalTravel !== undefined && verticalTravel > 0) return verticalTravel;
   return undefined;

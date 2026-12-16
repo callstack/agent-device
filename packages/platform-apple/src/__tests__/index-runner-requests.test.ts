@@ -157,7 +157,14 @@ const INTERACTOR_SITES: Record<string, InteractorDrive> = {
     TVOS_SIMULATOR,
     (i) => i.scroll('down', { durationMs: 300 }),
   ],
-  'ios-simulator.interactions-scroll.amount': [IOS_SIMULATOR, (i) => i.scroll('down')],
+  'ios-simulator.interactions-scroll.amount': [
+    IOS_SIMULATOR,
+    (i) =>
+      i.scroll('down', {
+        containerRect: { x: 0, y: 0, width: 390, height: 844 },
+        startOccluders: [{ x: 0, y: 664, width: 390, height: 180 }],
+      }),
+  ],
   'ios-simulator.interactions-scroll.pixels': [
     IOS_SIMULATOR,
     (i) => i.scroll('up', { pixels: 200, durationMs: 300 }),
