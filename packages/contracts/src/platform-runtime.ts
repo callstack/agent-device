@@ -191,8 +191,9 @@ export const PLATFORM_RUNTIME_REASONS = {
   // The test IME is inactive, lacks clipboard read support or returned no valid answer.
   androidClipboardReadRouteUnavailable: { reason: 'android_clipboard_read_route_unavailable' },
   // The active test IME could not establish what the clipboard holds: the service was missing, the
-  // selected IME changed, or the framework access was denied or threw. A read fails closed on this
-  // instead of reporting an empty clipboard it could not verify.
+  // selected IME changed, the device was locked, the READ_CLIPBOARD app-op was denied, or the
+  // framework access threw. A read fails closed on this instead of reporting an empty clipboard it
+  // could not verify.
   androidClipboardReadDenied: { reason: 'android_clipboard_read_denied' },
   // The clipboard-read broadcast itself failed at the adb transport before the helper could
   // answer: a nonzero exit, a rejected send, or a channel error. Not the clipboard's contents and

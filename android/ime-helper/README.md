@@ -77,12 +77,16 @@ reports it as a rejected broadcast, so a malformed broadcast cannot crash the IM
 - `ACTION_CLEAR_TEXT` -- select-all and commit an empty string.
 - `ACTION_READ_CLIPBOARD_B64` -- read the primary clip as the current input method service (the
   route Android 10+ allows for a clipboard read) and return the first explicit text item as base64 on
-  `data="text=<base64>"`. The helper reports an empty clipboard only when the presence check and the
-  read-back agree on a null clip; a negative presence check alone is never proof of emptiness. A clip
-  with no text item returns code 4 with `clipboard-no-text`. Every indeterminate access — a missing
-  clipboard service, a changed input method, a presence check the read-back contradicts, or a
-  framework call that was denied or threw — returns code 6 with `clipboard-denied:<cause>`; the
-  helper never answers an indeterminate access with an empty clipboard.
+  `data="text=<base64>"`. The helper establishes read access first — lock state through
+  `KeyguardManager.isDeviceLocked` and the `android:read_clipboard` app-op through
+  `AppOpsManager.checkOp`, the same gates the Android 16 `ClipboardService` applies — because the
+  service answers a denied read with the same `false`/null pair a genuinely empty clipboard
+  produces. It reports an empty clipboard only when access is established and the presence check
+  and the read-back agree on a null clip. A clip with no text item returns code 4 with
+  `clipboard-no-text`. Every denied or indeterminate access — a missing clipboard service, a
+  changed input method, a locked device, a denied app-op, a presence check the read-back
+  contradicts, or a framework call that threw — returns code 6 with `clipboard-denied:<cause>`;
+  the helper never answers a denied access with an empty clipboard.
 
 Protocol `android-ime-helper-v2` makes every known action answer with an **ordered result**
 (`goAsync()` + `setResult(...)`), so `am broadcast` blocks until the receiver finishes and prints
@@ -96,7 +100,7 @@ the transport prints when no receiver answered, so it is never a valid ack:
 | 3 | no current input connection (no focused editor) |
 | 4 | rejected payload (too large / malformed base64 / empty / unknown action) |
 | 5 | protocol mismatch |
-| 6 | clipboard read indeterminate: the helper could not establish what the clipboard holds (missing service, changed IME, a presence check the read-back contradicts, or a denied/thrown framework access) and the data names how (`clipboard-denied:<cause>`). Never an empty clipboard — the host fails closed on this code |
+| 6 | clipboard read indeterminate: the helper could not establish what the clipboard holds (missing service, changed IME, a locked device or denied `android:read_clipboard` app-op, a presence check the read-back contradicts, or a denied/thrown framework access) and the data names how (`clipboard-denied:<cause>`). Never an empty clipboard — the host fails closed on this code |
 
 Result data and log lines carry **codes and lengths only** (`utf16=<n>`), never user text — except
 the clipboard read's ack, whose whole answer is the copied text. An ack proves receiver

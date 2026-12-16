@@ -1,6 +1,8 @@
 package com.callstack.agentdevice.imehelper;
 
 import android.Manifest;
+import android.app.AppOpsManager;
+import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -10,6 +12,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
+import android.os.Process;
 import android.provider.Settings;
 import android.util.Base64;
 import android.util.Log;
@@ -56,8 +59,9 @@ public class TestInputMethodService extends InputMethodService {
   static final int RESULT_REJECTED_PAYLOAD = 4; // too large / malformed / unknown action
   static final int RESULT_PROTOCOL_MISMATCH = 5;
   // The clipboard read (#2685) got no definite answer: the service is missing, the selected IME is
-  // not this one, the clip's state contradicted a presence check, or the framework threw. A denial
-  // the platform reports as a false or absent clip must not read as an empty clipboard, so every
+  // not this one, read access could not be established (locked device, denied READ_CLIPBOARD
+  // app-op), the clip's state contradicted a presence check, or the framework threw. A denial the
+  // platform reports as a false or absent clip must not read as an empty clipboard, so every
   // indeterminate access answers this distinct code and the host fails closed.
   static final int RESULT_CLIPBOARD_INDETERMINATE = 6;
 
@@ -249,13 +253,13 @@ public class TestInputMethodService extends InputMethodService {
    * Do not coerce URIs or intents to text. A non-text clip is distinct from an empty clipboard.
    * The ack bound matches the dispatch bound: a payload above it is rejected, never truncated.
    *
-   * <p>Fails closed (#2685): every path that cannot prove what happened to the clipboard — a
-   * missing service, a changed IME, a presence check the read-back contradicts, a denied or
-   * thrown framework access — answers {@link #RESULT_CLIPBOARD_INDETERMINATE} with the helper
-   * detail `clipboard-denied`. A policy denial can surface as a false or absent clip, so
-   * responsiveness of a focused editor alone never proves emptiness: a negative presence check
-   * answers `text=` only when the read-back confirms a null clip; anything indeterminate is the
-   * distinct typed denial, never an empty clipboard.
+   * <p>Fails closed (#2685): the Android 16 clipboard service answers a denied OP_READ_CLIPBOARD
+   * app-op, a locked device, or an unestablishable access with the same {@code false}/null pair
+   * a genuinely empty clipboard produces, so the pair is never accepted on its own.
+   * {@link #clipboardAccessEstablished} must independently prove read access — lock state and the
+   * READ_CLIPBOARD app-op, read through the same paths the service uses — before a negative
+   * presence check answers `text=`. Anything denied or indeterminate answers
+   * {@link #RESULT_CLIPBOARD_INDETERMINATE} with the helper detail `clipboard-denied`.
    */
   private void readClipboard(BroadcastReceiver.PendingResult pending) {
     ClipboardManager clipboard;
@@ -271,6 +275,13 @@ public class TestInputMethodService extends InputMethodService {
         clipboardDenied(pending, "no-service-or-ime-changed");
         return;
       }
+      // Establish read access before any negative answer is believed: the service's denial and
+      // its verified-empty state are the same false/null pair otherwise.
+      String denial = clipboardAccessDenial();
+      if (denial != null) {
+        clipboardDenied(pending, denial);
+        return;
+      }
       boolean hasClip = clipboard.hasPrimaryClip();
       ClipData clip;
       try {
@@ -282,8 +293,7 @@ public class TestInputMethodService extends InputMethodService {
         return;
       }
       if (!hasClip) {
-        // Absence is proven only when the read-back agrees; a responsive editor proves neither
-        // presence nor denial, so a contradiction fails closed instead of answering empty.
+        // Access is established and the read-back confirms absence: a verified empty clipboard.
         if (clip != null) {
           clipboardDenied(pending, "presence-contradicted");
           return;
@@ -320,6 +330,40 @@ public class TestInputMethodService extends InputMethodService {
       // is indeterminate, and the failure must stay distinguishable from any answered state.
       Log.w(TAG, "readClipboard: failed " + error.getClass().getSimpleName());
       clipboardDenied(pending, "handler-threw");
+    }
+  }
+
+  /**
+   * Independently establishes that this IME may read the clipboard, mirroring the gates the
+   * Android 16 `ClipboardService` applies before it answers a read (`clipboardAccessAllowed` and
+   * `isDeviceLocked`): a locked device denies the read, and the READ_CLIPBOARD app-op must answer
+   * MODE_ALLOWED. Both gates are read through the paths the service itself uses
+   * (`KeyguardManager.isDeviceLocked`, `AppOpsManager.checkOp`), so a denial the service would
+   * answer with false/null is caught here instead of reading as an empty clipboard.
+   *
+   * @return null when access is established, otherwise the helper detail naming the denial.
+   */
+  private String clipboardAccessDenial() {
+    KeyguardManager keyguard = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+    if (keyguard != null && keyguard.isDeviceLocked()) {
+      return "device-locked";
+    }
+    try {
+      AppOpsManager appOps = (AppOpsManager) getSystemService(Context.APP_OPS_SERVICE);
+      if (appOps == null) {
+        // No app-op service to consult: access cannot be established, so fail closed.
+        return "no-appops-service";
+      }
+      // `android:read_clipboard` is the service's own op string (AppOpsManager.OPSTR_READ_CLIPBOARD,
+      // a system API outside the SDK jar); checkOp throws on MODE_ERRORED, read as the denial.
+      int mode =
+          appOps.checkOp("android:read_clipboard", Process.myUid(), getPackageName());
+      return mode == AppOpsManager.MODE_ALLOWED ? null : "read-clip-op-mode-" + mode;
+    } catch (SecurityException denial) {
+      return "read-clip-op-denied";
+    } catch (Throwable error) {
+      Log.w(TAG, "clipboardAccessDenial: check failed " + error.getClass().getSimpleName());
+      return "appops-threw";
     }
   }
 

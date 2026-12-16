@@ -755,6 +755,39 @@ describe('clipboard reads through the Android test IME', () => {
     );
   });
 
+  // #2685: the Android 16 clipboard service answers a denied READ_CLIPBOARD access and a
+  // genuinely empty clipboard with the same false/null pair, so the helper establishes access
+  // first. The boundary pair: the same selected IME and editor, verified-empty access succeeds
+  // with empty text, and a denied access to a known nonempty clip fails closed with the typed
+  // denial — never as a successful empty read.
+  test('verified empty access succeeds while a denied access to a nonempty clip fails closed', async () => {
+    const nonempty = Buffer.from('CLIPBOARD-MARKER-42').toString('base64');
+    // Verified empty: access established, presence check and read-back agree on absence.
+    assert.equal(await readReply('Broadcast completed: result=1, data="text="'), '');
+    // Denied access (locked device, denied app-op, or a contradiction the access guard caught):
+    // the helper's code 6 ack fails closed on the typed denial even though a clip exists.
+    for (const detail of [
+      'clipboard-denied:device-locked',
+      'clipboard-denied:read-clip-op-denied',
+      'clipboard-denied:read-clip-op-mode-1',
+      'clipboard-denied:no-appops-service',
+      'clipboard-denied:presence-contradicted',
+    ]) {
+      await assertRejectsAppError(
+        () => readReply(`Broadcast completed: result=6, data="${detail}"`),
+        {
+          code: 'UNSUPPORTED_OPERATION',
+          reason: 'android_clipboard_read_denied',
+        },
+      );
+    }
+    // The same nonempty clip read with access established is the clip's text, unchanged.
+    assert.equal(
+      await readReply(`Broadcast completed: result=1, data="text=${nonempty}"`),
+      'CLIPBOARD-MARKER-42',
+    );
+  });
+
   test('a read-boundary timeout and cancellation keep their own settled reasons', async () => {
     // An exec-level timeout at the broadcast is rewritten with the transport reason; the settled
     // timeout evidence and the original error survive as cause (#2685).
