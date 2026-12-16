@@ -179,6 +179,26 @@ extension RunnerTests {
   }
 
   @MainActor
+  func testAppendRepairReportsUnconfirmedCommitWhenDeleteResignsFocus() throws {
+    let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-witness-resign-on-delete"])
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    field.tap()
+    XCTAssertTrue(keyboardFocusConfirmed(app: app, element: field))
+    let target = TextEntryTarget(
+      element: field, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none,
+      reusesCurrentFocus: true
+    )
+    var reader = TextEntryReader(target: target) { try self.resolveTextEntryInput(app: self.app, target: $0) }
+    let failures = currentXCTestFailureCount()
+    let repair = try repairAppendTextEntry(app: app, reader: &reader, expectedText: "seedvalue!")
+    XCTAssertEqual(repair.failure, .commitNotObserved)
+    XCTAssertFalse(repair.repaired)
+    XCTAssertFalse(didRecordXCTestFailure(since: failures))
+    XCTAssertFalse(keyboardFocusConfirmed(app: app, element: field))
+    XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "")
+  }
+
+  @MainActor
   func testUnavailableKeyboardUsesXCTestAndStopsIfDeleteResignsFocus() throws {
     let method = try XCTUnwrap(class_getClassMethod(RunnerSimulatorKeyboard.self, NSSelectorFromString("prepareWithFailure:")))
     var attempts = 0
