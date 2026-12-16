@@ -198,17 +198,14 @@ test('a slow Windows CIM read returns the daemon start time and command', () => 
   });
 });
 
-test('the Windows birth probe honors a caller budget below the normal CIM timeout', () => {
-  mockRunCmdSync.mockImplementation(slowCimQuery);
-  windowsPlatform(() => {
-    assert.equal(readProcessStartTime(DAEMON_PID, 350), null);
-    assert.equal(readProcessStartTime(DAEMON_PID, 0), null);
-    assert.equal(readProcessStartTime(DAEMON_PID), DAEMON_START);
+test('the concurrent Windows startup probe uses a two-second CIM budget', async () => {
+  mockRunCmd.mockImplementation(slowCimQuery);
+  await windowsPlatform(async () => {
+    assert.equal((await readProcessIdentityFacts(DAEMON_PID, 2_000)).startTime, null);
   });
-  assert.deepEqual(
-    mockRunCmdSync.mock.calls.map((call) => call[2]?.timeoutMs),
-    [350, 8_000],
-  );
+  assert.equal(mockRunCmd.mock.calls.length, 1);
+  assert.equal(mockRunCmd.mock.calls[0]?.[2]?.timeoutMs, 2_000);
+  assert.equal(mockRunCmdSync.mock.calls.length, 0);
 });
 
 test('async Windows identity reads allow slow CIM queries within the caller budget', async () => {

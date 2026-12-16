@@ -447,7 +447,7 @@ async function attemptLocalDaemonStartup(
   let launch: DaemonStartupLaunch;
   const spawnedAtMs = Date.now();
   try {
-    launch = startDaemon(settings, deadline);
+    launch = startDaemon(settings);
   } catch (error) {
     return await recoverFailedDaemonLaunch(settings, error);
   }
@@ -531,7 +531,7 @@ async function retireStartupAttempt(
 ): Promise<{ cleanup: DaemonRetirementResult; joined: boolean }> {
   const cleanup = await stopAndRetireDaemon({
     paths: settings.paths,
-    observed: { ...launch.readIdentity(), ownership: 'detached' as const },
+    observed: { ...(await launch.readRetirementIdentity()), ownership: 'detached' as const },
     mode: 'graceful',
     ownedStateDir: settings.ownedStateDir,
     termTimeoutMs: Math.min(3_000, remainingStartupBudget(deadline)),
@@ -760,7 +760,7 @@ function isLaunchedDaemon(info: DaemonInfo, launch: DaemonStartupLaunch): boolea
   );
 }
 
-function startDaemon(settings: DaemonClientSettings, deadline: number): DaemonStartupLaunch {
+function startDaemon(settings: DaemonClientSettings): DaemonStartupLaunch {
   const launchSpec = resolveDaemonLaunchSpec();
   return launchDaemonProcess({
     paths: settings.paths,
@@ -768,7 +768,6 @@ function startDaemon(settings: DaemonClientSettings, deadline: number): DaemonSt
     env: settings.host.env,
     cwd: settings.host.cwd,
     ownedStateDir: settings.ownedStateDir,
-    startupDeadline: deadline,
     args: launchSpec.useSrc
       ? ['--experimental-strip-types', launchSpec.srcPath]
       : [launchSpec.distPath],
