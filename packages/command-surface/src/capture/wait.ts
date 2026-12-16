@@ -92,7 +92,7 @@ export const waitCliReader: CliReader = (positionals, flags) =>
   readWaitOptionsFromPositionals(positionals, flags);
 
 export const waitDaemonWriter: DaemonWriter = direct(PUBLIC_COMMANDS.wait, (input) => {
-  const refusal = waitBudgetRefusal(input.durationMs ?? input.timeoutMs);
+  const refusal = waitBudgetRefusal(input.durationMs) ?? waitBudgetRefusal(input.timeoutMs);
   if (refusal) throw new AppError('INVALID_ARGS', refusal.message);
   return waitPositionals(input as WaitCommandOptions);
 });

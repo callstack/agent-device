@@ -47,8 +47,11 @@ export const INSTALL_SOURCE_DEPLOY_LEDGER_RESERVE_MS = 320_000;
  */
 export const MAX_ARMABLE_WAIT_WINDOW_MS = 2_147_483_647 - REQUEST_TIMEOUT_BUDGET_MARGIN_MS;
 
-/** The alert command must reserve the margin even though a single leg accepts MAX_ALERT_WINDOW_MS. */
-export const MAX_ARMABLE_ALERT_WAIT_WINDOW_MS = MAX_ARMABLE_WAIT_WINDOW_MS;
+export function parseTimeout(value: string | undefined): number | null {
+  if (!value) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
 
 /** Daemon-side runner budget for `prepare` without `--timeout` (`readPrepareIosRunnerTimeoutMs`). */
 export const PREPARE_STARTUP_BUDGET_MS = 240_000;

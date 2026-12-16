@@ -15,7 +15,7 @@ import {
   DEFAULT_TIMEOUT_POLICY,
   INSTALL_SOURCE_DAEMON_DEADLINE_MS,
   INSTALL_SOURCE_REQUEST_TIMEOUT_MS,
-  MAX_ARMABLE_ALERT_WAIT_WINDOW_MS,
+  MAX_ARMABLE_WAIT_WINDOW_MS,
   REQUEST_TIMEOUT_BUDGET_MARGIN_MS,
   resolveCommandDaemonBudgetMs,
   resolveCommandDaemonTimeoutMs,
@@ -492,13 +492,13 @@ test('alert wait widens the request envelope past its window while every other a
   assert.equal(request(['wait', '120000']), 150_000);
   // The documented accepted ceiling keeps a plain timer: the envelope it derives is the Node
   // timer ceiling exactly, never a value past it that would fire after 1 ms instead.
-  assert.equal(request(['wait', String(MAX_ARMABLE_ALERT_WAIT_WINDOW_MS)]), 2_147_483_647);
+  assert.equal(request(['wait', String(MAX_ARMABLE_WAIT_WINDOW_MS)]), 2_147_483_647);
   // A window inside the fixed envelope never shrinks it.
   assert.equal(request(['wait', '5000']), 90_000);
   // `alert wait` without a window takes the command's default, which sits inside the envelope.
   assert.equal(request(['wait']), 90_000);
   // A window the client cannot honour widens nothing: the daemon refuses it up front.
-  assert.equal(request(['wait', String(MAX_ARMABLE_ALERT_WAIT_WINDOW_MS + 1)]), 90_000);
+  assert.equal(request(['wait', String(MAX_ARMABLE_WAIT_WINDOW_MS + 1)]), 90_000);
   assert.equal(request(['wait', String(MAX_ALERT_WINDOW_MS)]), 90_000);
   // Only the wait leg widens. `alert get`'s number is the runner's read budget, capped at 25 s by
   // the owner, and accept/dismiss run their own retry window; both keep the fixed envelope.

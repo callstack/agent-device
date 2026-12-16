@@ -1,5 +1,4 @@
-import { parseTimeout } from './parse-timeout.ts';
-import { MAX_ARMABLE_WAIT_WINDOW_MS } from './timeout-policy.ts';
+import { MAX_ARMABLE_WAIT_WINDOW_MS, parseTimeout } from './timeout-policy.ts';
 import {
   detectUnknownSelectorKeyToken,
   isRoleHintWord,
