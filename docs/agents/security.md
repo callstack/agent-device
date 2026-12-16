@@ -23,6 +23,7 @@ Use a local daemon with trusted APKs only.
 | A request selects an Android app simulator or uses its session | Require the local Unix socket and no lease scope before discovery, locking and binding. Apply this rule to each batch step and to `close`. |
 | A local request names an APK | Resolve the path once from the request working directory. Stage one private copy. Read its manifest and install that copy. Remove the copy when the binding closes. |
 | A command uses `control.sock` | Validate the instance name. Send one line. Check the response status and byte count. |
+| A request opens a URL | Send it only to the instance that this daemon owns. Name the app package in the intent. Without an installed package, APKSim can open the URL on the host. Do not put the URL in errors. |
 | A foreign instance is running | Refuse launch, installation, input and close. |
 | Startup fails before registration | Stop only the spawned process group. |
 | A stopped daemon owns an instance | Check the absolute home path from the root. Reject links and replaceable ancestors before storage access. Verify that the home, APKSim storage and owner directories belong to the process user and reject links and group or world write access. Send `quit` only through the hard link to the registered socket in the directory for that daemon PID and start time. |

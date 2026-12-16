@@ -146,13 +146,21 @@ for a built-in profile.
 To start the app with intent extras, give each word in its own `--launch-args`. APKSim reads
 `--es KEY VALUE` for a string, `--ez KEY true|false` for a boolean and `--ei KEY INT32` for an
 integer. `open` returns `INVALID_ARGS` for an extra with a missing key or value, or with a value
-of the wrong type. Other extra types and deep links return `UNSUPPORTED_OPERATION`.
+of the wrong type. Other extra types return `UNSUPPORTED_OPERATION`.
 
 ```bash
 agent-device open dev.example --platform android --serial apksim:demo --session demo \
   --launch-args=--es --launch-args=route --launch-args=settings \
   --launch-args=--ez --launch-args=onboarded --launch-args=true
 ```
+
+Use `open <package> <url>` to open a link. After the app is open, `open <url>` is enough.
+A running app receives the link without a restart. If the app is not running, the link starts it.
+Agent Device opens the link only in that app, never in a browser on your Mac.
+If the app has no activity for the link, `open` fails with reason `android_apksim_link_not_opened`.
+Intent extras cannot be combined with a link, and `open` returns `INVALID_ARGS` for them.
+APKSim does not verify App Link domains, so a link that opens here can still open a browser on a device.
+`open` can return before a running app shows the linked screen. Use `wait` for something on that screen.
 
 Snapshots include virtual views published by APKSim. Use `press`, `longpress`, `swipe`, `scroll`, `fill`,
 `type`, `back`, `keyboard status`, `keyboard dismiss`, and `keyboard enter` through the control socket.

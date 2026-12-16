@@ -3,6 +3,7 @@ import { expect, test, vi } from 'vitest';
 import { runCmdBackground, type ExecBackgroundResult } from '@agent-device/host-kit/command';
 import type { OpenApplicationInput } from '@agent-device/contracts/application-lifecycle-runtime';
 import { ApksimProcesses, launchOptions } from './lifecycle.ts';
+import { unavailableControl } from './control.ts';
 
 vi.mock(import('./control.ts'), async (original) => ({
   ...(await original()),
@@ -20,11 +21,17 @@ vi.mock('@agent-device/host-kit/process', async (original) => ({
   signalProcessGroupBestEffort: kill,
 }));
 let pinned: (line: string) => Promise<Buffer>;
+let linkReply = '';
 vi.mock('./owner.ts', () => ({
   registerApksimOwner: () => ({ control: pinned, current: () => true, release: async () => {} }),
 }));
 
-function launch(pong = 'pong', processes = new ApksimProcesses(), instance = 'demo') {
+function launch(
+  pong = 'pong',
+  processes = new ApksimProcesses(),
+  instance = 'demo',
+  link?: string,
+) {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
   const exit = Promise.withResolvers<Awaited<ExecBackgroundResult['wait']>>();
@@ -33,6 +40,7 @@ function launch(pong = 'pong', processes = new ApksimProcesses(), instance = 'de
   vi.mocked(runCmdBackground).mockReturnValueOnce({ child, wait: exit.promise });
   const control = vi.fn(async (line: string) => {
     if (line === 'quit') end(0);
+    if (line.startsWith('am ')) return Buffer.from(linkReply);
     return Buffer.from(pong);
   });
   pinned = control;
@@ -45,6 +53,7 @@ function launch(pong = 'pong', processes = new ApksimProcesses(), instance = 'de
     ['--headless'],
     control,
     controller.signal,
+    link,
   );
   return { started, processes, stdout, stderr, end, control, controller };
 }
@@ -74,6 +83,66 @@ test('launch waits for a complete idle marker and ping, then close stops only th
   await run.processes.shutdown();
   await run.processes.shutdown();
   expect(run.control.mock.calls.map(([line]) => line)).toEqual(['ping', 'quit']);
+});
+
+test('a cold link starts the only activity and waits until it is idle', async () => {
+  linkReply = 'Status: ok\nActivity: dev.example/.LinkActivity\n';
+  const run = launch('pong', undefined, 'demo', 'teta://item');
+  const done = vi.fn();
+  void run.started.then(done);
+  run.stdout.write('DROIDSIM-RUN bound pkg=dev.example');
+  const link =
+    'am ["start","-W","-a","android.intent.action.VIEW","-d","teta://item","-p","dev.example"]';
+  await vi.waitFor(() =>
+    expect(run.control.mock.calls.map(([line]) => line)).toEqual(['ping', link]),
+  );
+  expect(vi.mocked(runCmdBackground).mock.lastCall?.[1]).toEqual([
+    'apksim',
+    '--',
+    'run',
+    'dev.example',
+    '--instance',
+    'demo',
+    '--no-activity',
+    '--headless',
+  ]);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(done).not.toHaveBeenCalled();
+  run.stdout.write('DROIDSIM-RUN idle component=dev.example/.LinkActivity');
+  await run.started;
+  expect(run.processes.owns('demo', 'dev.example')).toBe(true);
+});
+
+test('a cold link the app does not open stops the process', async () => {
+  linkReply = 'Status: ok\n';
+  const run = launch('pong', undefined, 'demo', 'teta://item');
+  run.stdout.write('DROIDSIM-RUN bound pkg=dev.example');
+  await expect(run.started).rejects.toMatchObject({
+    details: { reason: 'android_apksim_link_not_opened' },
+  });
+  expect(run.control.mock.lastCall?.[0]).toBe('quit');
+  expect(run.processes.owns('demo', 'dev.example')).toBe(false);
+});
+
+test.each([
+  ['link send after the bind', 'teta://item', 'DROIDSIM-RUN bound pkg=dev.example', 'am '],
+  ['ping after idle', undefined, 'DROIDSIM-RUN idle', 'ping'],
+])('a refused %s may follow a changed device', async (_name, link, marker, refused) => {
+  const run = launch('pong', undefined, 'demo', link);
+  run.control.mockImplementation(async (line: string) => {
+    if (line === 'quit') run.end(0);
+    if (line.startsWith(refused)) throw unavailableControl();
+    return Buffer.from('pong');
+  });
+  run.stdout.write(marker);
+  await expect(run.started).rejects.toMatchObject({
+    details: {
+      reason: 'android_apksim_control_unavailable',
+      dispatched: 'unknown',
+      dispatchedSteps: 1,
+    },
+  });
+  expect(run.processes.owns('demo', 'dev.example')).toBe(false);
 });
 
 test('startup exit and bad ping do not publish a running app', async () => {
@@ -212,6 +281,12 @@ test.each([
     .flatMap((arg) => arg.split('\0').filter(Boolean))) {
     expect(report).not.toContain(word);
   }
+});
+
+test('intent extras with a link are refused before launch', () => {
+  expect(() => launchOptions(openInput(['--es', 'route', 'home']), 'teta://item')).toThrow(
+    expect.objectContaining({ code: 'INVALID_ARGS', details: { dispatched: 'no' } }),
+  );
 });
 
 test('extra types the simulator does not read stay unsupported', () => {

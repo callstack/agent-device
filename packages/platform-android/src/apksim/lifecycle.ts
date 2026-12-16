@@ -5,11 +5,12 @@ import {
 } from '@agent-device/host-kit/process';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, discloseDispatchAfterSteps } from '@agent-device/kernel/errors';
 import type { OpenApplicationInput } from '@agent-device/contracts/application-lifecycle-runtime';
 import { registerApksimOwner } from './owner.ts';
 import { apksimEnv } from './packages.ts';
 import { instanceRoot, controlUnavailable, type Control } from './control.ts';
+import { startLink } from './links.ts';
 
 type Running = {
   packageName: string;
@@ -54,12 +55,15 @@ function splitIntentExtras(launchArgs: readonly string[]) {
   return { options, extras };
 }
 
-export function launchOptions(input: OpenApplicationInput) {
+export function launchOptions(input: OpenApplicationInput, link?: string) {
   const { activity, launchArgs = [], clearAppState } = input.execution;
   const { options, extras } = splitIntentExtras(launchArgs);
+  // A link launch starts no activity of its own, so it would drop the extras.
+  if (link !== undefined && extras.length > 0)
+    throw new AppError('INVALID_ARGS', 'apksim intent extras cannot be combined with a link.', {
+      dispatched: 'no',
+    });
   if (
-    input.runtimeLaunchUrl ||
-    input.positionals.length > 1 ||
     options.some(
       (arg) =>
         !['--window', '--headless', '--fresh'].includes(arg) && !/^--profile=[a-z-]+$/.test(arg),
@@ -165,13 +169,24 @@ export class ApksimProcesses {
     args: string[],
     control: Control,
     signal: AbortSignal,
+    link?: string,
   ): Promise<void> {
     signal.throwIfAborted();
     let background: ExecBackgroundResult;
     try {
       background = runCmdBackground(
         androidCli,
-        ['apksim', '--', 'run', packageName, '--instance', instance, ...args],
+        [
+          'apksim',
+          '--',
+          'run',
+          packageName,
+          '--instance',
+          instance,
+          // The link starts the first activity, so the app launches once.
+          ...(link === undefined ? [] : ['--no-activity']),
+          ...args,
+        ],
         {
           envOverrides: apksimEnv,
           detached: true,
@@ -183,20 +198,28 @@ export class ApksimProcesses {
       throw startFailure(error);
     }
     const { child, wait } = background;
+    const bound = Promise.withResolvers<void>();
     const idle = Promise.withResolvers<void>();
+    // An exit rejects both markers, and a launch awaits only the ones it needs.
+    for (const marker of [bound, idle]) marker.promise.catch(() => undefined);
     for (const stream of [child.stdout, child.stderr]) {
       let previous = '';
       stream?.on('data', (chunk: Buffer) => {
         const text = previous + chunk.toString();
+        if (text.includes('DROIDSIM-RUN bound')) bound.resolve();
         if (text.includes('DROIDSIM-RUN idle')) idle.resolve();
         previous = text.slice(-32);
       });
     }
+    const fail = (error: unknown) => {
+      bound.reject(error);
+      idle.reject(error);
+    };
     const exited = wait
       .then(
         ({ exitCode }) =>
-          idle.reject(new AppError('COMMAND_FAILED', 'apksim exited during launch.', { exitCode })),
-        (error: unknown) => idle.reject(startFailure(error)),
+          fail(new AppError('COMMAND_FAILED', 'apksim exited during launch.', { exitCode })),
+        (error: unknown) => fail(startFailure(error)),
       )
       .then(async () => {
         await run.registration?.release();
@@ -206,7 +229,7 @@ export class ApksimProcesses {
     this.running.set(instance, run);
     const startup = AbortSignal.any([signal, AbortSignal.timeout(60000)]);
     try {
-      await awaitWithSignal(idle.promise, startup);
+      await awaitWithSignal(link === undefined ? idle.promise : bound.promise, startup);
       startup.throwIfAborted();
       if ((await control('ping', startup)).toString().trim() !== 'pong') {
         throw new AppError('COMMAND_FAILED', 'Invalid apksim ping response.');
@@ -214,10 +237,15 @@ export class ApksimProcesses {
       if (this.running.get(instance) !== run)
         throw new AppError('COMMAND_FAILED', 'apksim exited before registration.');
       run.registration = registerApksimOwner(instanceRoot(instance), readCurrentOwnerIdentity());
+      if (link !== undefined) {
+        await startLink(run.registration.control, packageName, link, startup);
+        await awaitWithSignal(idle.promise, startup);
+      }
     } catch (error) {
       if (this.running.get(instance) === run) await this.stop(instance);
       signal.throwIfAborted();
-      throw error;
+      // The spawn is a completed launch step, so a later failure may follow a changed device.
+      throw discloseDispatchAfterSteps(error, 1);
     }
   }
 }

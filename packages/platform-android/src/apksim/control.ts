@@ -84,6 +84,10 @@ export function controlUnavailable(error: unknown): boolean {
   return error instanceof AppError && error.details?.reason === APKSIM_REASONS.unavailable.reason;
 }
 
+export function commandRejected(error: unknown): boolean {
+  return error instanceof AppError && error.details?.reason === APKSIM_REASONS.rejected.reason;
+}
+
 export function endpointControl(socketPath: string): Control {
   if (!unixSocketPathFits(socketPath)) {
     throw new AppError(
