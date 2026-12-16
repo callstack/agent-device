@@ -311,9 +311,9 @@ function parseUrlScheme(url: string): string | undefined {
 }
 
 /**
- * `timeoutMs` bounds a simulator's `simctl listapps` read; `signal` cancels the caller on every
- * device kind: a physical read refuses an already-aborted signal or ends an in-flight `devicectl`
- * read. The macOS host ignores both.
+ * `timeoutMs` bounds a simulator's `simctl listapps` read; `signal` cancels an iOS read: a
+ * physical read refuses an already-aborted signal or ends an in-flight `devicectl` read. The
+ * macOS host ignores both.
  */
 export async function listIosApps(
   device: DeviceInfo,
