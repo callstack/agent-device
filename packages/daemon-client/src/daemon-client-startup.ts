@@ -531,7 +531,7 @@ async function retireStartupAttempt(
 ): Promise<{ cleanup: DaemonRetirementResult; joined: boolean }> {
   const cleanup = await stopAndRetireDaemon({
     paths: settings.paths,
-    observed: { ...launch.readIdentity(), ownership: 'detached' as const },
+    observed: { ...(await launch.readRetirementIdentity()), ownership: 'detached' as const },
     mode: 'graceful',
     ownedStateDir: settings.ownedStateDir,
     termTimeoutMs: Math.min(3_000, remainingStartupBudget(deadline)),

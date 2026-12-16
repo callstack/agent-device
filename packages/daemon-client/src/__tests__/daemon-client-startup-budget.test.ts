@@ -4,7 +4,12 @@ import path from 'node:path';
 import { afterEach, test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import type { ExecDetachedExit } from '@agent-device/host-kit/command';
-import { DAEMON_STARTUP_EXIT_CODES } from '@agent-device/daemon-contracts/daemon-registration-owner';
+import {
+  createOwnedReplayStateDir,
+  DAEMON_STARTUP_EXIT_CODES,
+  launchDaemonProcess,
+  stopAndRetireDaemon,
+} from '@agent-device/daemon-contracts/daemon-registration-owner';
 import {
   parseDaemonStartupProgressMessage,
   type DaemonStartupPhase,
@@ -22,6 +27,7 @@ import {
 import { captureHostEnvironment } from '@agent-device/host-kit/environment';
 import { publishFileSync } from '@agent-device/host-kit/file';
 import { isProcessAlive } from '@agent-device/host-kit/process';
+import * as hostProcess from '@agent-device/host-kit/process';
 import { readVersion } from '@agent-device/host-kit/version';
 import {
   spawnRegisteredDaemonFixture,
@@ -157,6 +163,208 @@ function registrationBooted(paths: DaemonPaths): () => boolean {
   let booted = false;
   return () => (booted ||= fs.existsSync(path.join(paths.baseDir, 'registration-held')));
 }
+
+test.for([0, 3_200])(
+  'Windows readiness does not wait for the birth probe after spawn takes %i ms',
+  async (spawnElapsedMs, t) => {
+    if (await skipWhenLoopbackUnavailable(t)) return;
+    vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '5000');
+    vi.spyOn(hostProcess, 'hostPlatform').mockReturnValue('win32');
+    const http = await startHttpDaemonFixture({ devices: [] });
+    const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-parallel-probe-'));
+    const deferred = path.join(paths.baseDir, 'defer-publication');
+    fs.writeFileSync(deferred, 'wait');
+    const now = virtualClock();
+    const started = now.value;
+    const birth = Promise.withResolvers<hostProcess.HostProcessIdentityFacts>();
+    const readBirth = vi
+      .spyOn(hostProcess, 'readProcessIdentityFacts')
+      .mockReturnValueOnce(birth.promise);
+    let child: ReturnType<typeof runCmdDetachedMonitored> | undefined;
+    spawn.mockImplementation(
+      planRegisteredDaemonLaunches([
+        {
+          kind: 'registered',
+          paths,
+          fields: fields(http.port),
+          observe(launched) {
+            child = launched;
+            now.value += spawnElapsedMs;
+          },
+        },
+      ]),
+    );
+    pause.mockImplementation(async () => {
+      const childReadyMs = spawnElapsedMs === 0 ? 3_000 : 1_000;
+      now.value = Math.max(now.value, started + spawnElapsedMs + childReadyMs);
+      fs.rmSync(deferred, { force: true });
+      await realPause();
+    });
+    try {
+      const response = await sendToDaemon(request(paths));
+      assert.equal(response.ok, true);
+      assert.equal(http.rpcRequests.length, 1);
+      assert.equal(spawn.mock.calls.length, 1);
+      assert.ok(child && isProcessAlive(child.pid), 'the ready child must not be retired');
+      assert.deepEqual(readBirth.mock.calls, [[child.pid, 2_000]]);
+    } finally {
+      birth.resolve({ startTime: null, command: null, zombie: null });
+      fs.rmSync(deferred, { force: true });
+      await closeLoopbackServer(http.server);
+    }
+  },
+);
+
+test('Windows retirement waits for birth evidence when the child never registers', async () => {
+  vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '5000');
+  vi.spyOn(hostProcess, 'hostPlatform').mockReturnValue('win32');
+  const now = virtualClock();
+  const started = now.value;
+  const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-windows-retirement-'));
+  const birth = Promise.withResolvers<hostProcess.HostProcessIdentityFacts>();
+  const readBirth = vi
+    .spyOn(hostProcess, 'readProcessIdentityFacts')
+    .mockReturnValueOnce(birth.promise);
+  let child: ReturnType<typeof runCmdDetachedMonitored> | undefined;
+  spawn.mockImplementation(
+    planRegisteredDaemonLaunches([
+      {
+        ...unregisteredDaemonLaunch(paths),
+        observe(launched) {
+          child = launched;
+          now.value = started + 3_200;
+        },
+      },
+    ]),
+  );
+  let released: Promise<void> | undefined;
+  let aliveBeforeBirth = false;
+  pause.mockImplementation(async (ms) => {
+    now.value += Number(ms);
+    if (now.value >= started + 5_000 && !released) {
+      released = realPause(20).then(() => {
+        aliveBeforeBirth = Boolean(child && isProcessAlive(child.pid));
+        birth.resolve({
+          startTime: child ? hostProcess.readProcessStartTime(child.pid) : null,
+          command: null,
+          zombie: null,
+        });
+      });
+    }
+    await realPause();
+  });
+  const failure = await expectStartupFailure(sendToDaemon(request(paths)));
+  await released;
+  assert.equal(failure.details?.reason, 'startup-ceiling');
+  assert.equal(aliveBeforeBirth, true, 'no signal may precede birth evidence');
+  assert.deepEqual(readBirth.mock.calls[0], [child?.pid, 2_000]);
+  assert.equal(fs.existsSync(paths.infoPath), false);
+  assert.ok(child && !isProcessAlive(child.pid), 'the verified child lifetime must be retired');
+  await child.exited;
+});
+
+test('Windows retirement discards a probe result after the monitored child exits', async () => {
+  vi.spyOn(hostProcess, 'hostPlatform').mockReturnValue('win32');
+  const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-exit-during-birth-'));
+  const birth = Promise.withResolvers<hostProcess.HostProcessIdentityFacts>();
+  vi.spyOn(hostProcess, 'readProcessIdentityFacts').mockReturnValueOnce(birth.promise);
+  const exit = Promise.withResolvers<void>();
+  spawn.mockImplementation(
+    planRegisteredDaemonLaunches([
+      { kind: 'exit', exit: { pid: 998_234, exitCode: 0 }, exitGate: exit.promise },
+    ]),
+  );
+  const launch = launchDaemonProcess({
+    paths,
+    args: [],
+    serverMode: 'http',
+    cwd: paths.baseDir,
+    env: {},
+  });
+  const retirement = launch.readRetirementIdentity();
+  exit.resolve();
+  await launch.exited;
+  birth.resolve({ startTime: 'late-birth', command: null, zombie: false });
+  assert.deepEqual(await retirement, { pid: launch.pid, startTime: null });
+});
+
+test('Windows private retirement keeps birth evidence collected before an unpublished child exits', async () => {
+  vi.spyOn(hostProcess, 'hostPlatform').mockReturnValue('win32');
+  const ownedStateDir = createOwnedReplayStateDir();
+  const { paths } = ownedStateDir;
+  const pid = 998_235;
+  livenessOverrides = new Map([[pid, false]]);
+  const birth = Promise.withResolvers<hostProcess.HostProcessIdentityFacts>();
+  vi.spyOn(hostProcess, 'readProcessIdentityFacts').mockReturnValueOnce(birth.promise);
+  const exit = Promise.withResolvers<void>();
+  spawn.mockImplementation(
+    planRegisteredDaemonLaunches([
+      {
+        kind: 'exit',
+        exit: { pid, exitCode: DAEMON_STARTUP_EXIT_CODES.listenDenied },
+        exitGate: exit.promise,
+      },
+    ]),
+  );
+  try {
+    const launch = launchDaemonProcess({
+      paths,
+      args: [],
+      serverMode: 'http',
+      cwd: paths.baseDir,
+      env: {},
+      ownedStateDir,
+    });
+    birth.resolve({ startTime: 'verified-birth', command: null, zombie: false });
+    await birth.promise;
+    exit.resolve();
+    await launch.exited;
+    assert.equal(fs.existsSync(paths.infoPath), false);
+    const cleanup = await stopAndRetireDaemon({
+      paths,
+      observed: { pid, startTime: null, ownership: 'detached' },
+      mode: 'graceful',
+      ownedStateDir,
+    });
+    assert.equal(cleanup.status, 'retired');
+    assert.equal(cleanup.removedStateDir, true);
+    assert.equal(fs.existsSync(paths.baseDir), false);
+  } finally {
+    exit.resolve();
+    fs.rmSync(paths.baseDir, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(process.platform === 'win32')(
+  'POSIX retires an unregistered child when spawn exhausts the startup budget',
+  async () => {
+    vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '5000');
+    const now = virtualClock();
+    const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-expired-spawn-'));
+    let child: ReturnType<typeof runCmdDetachedMonitored> | undefined;
+    spawn.mockImplementation(
+      planRegisteredDaemonLaunches([
+        {
+          ...unregisteredDaemonLaunch(paths),
+          observe(launched) {
+            child = launched;
+            now.value += 5_001;
+          },
+        },
+      ]),
+    );
+    pause.mockImplementation(async (ms) => {
+      now.value += Number(ms);
+      await realPause();
+    });
+    const failure = await expectStartupFailure(sendToDaemon(request(paths)));
+    assert.equal(failure.details?.reason, 'startup-ceiling');
+    assert.equal(spawn.mock.calls.length, 1);
+    assert.equal(fs.existsSync(paths.infoPath), false);
+    assert.ok(child && !isProcessAlive(child.pid), 'the verified child lifetime must be retired');
+    await child.exited;
+  },
+);
 
 test('a daemon slower than the retired 15 s budget starts successfully while it keeps reporting phases', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;

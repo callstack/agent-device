@@ -20,7 +20,9 @@ import {
   DAEMON_TEARDOWN_GRACE_MS,
 } from './daemon-process.ts';
 import {
+  hostPlatform,
   readCurrentOwnerIdentity,
+  readProcessIdentityFacts,
   readProcessStartTime,
   type OwnerIdentity,
 } from '@agent-device/host-kit/process';
@@ -292,8 +294,15 @@ export type DaemonStartupLaunch = Readonly<{
    */
   channel?: ExecDetachedChannel;
   readIdentity(): OwnerIdentity;
+  /** Resolves the startup birth before retirement; this is not authorization to signal. */
+  readRetirementIdentity(): Promise<OwnerIdentity>;
 }>;
-type OwnedStartup = { launch: DaemonStartupLaunch; joined: boolean; startTime?: string };
+type OwnedStartup = {
+  launch: DaemonStartupLaunch;
+  joined: boolean;
+  startTime?: string;
+  pendingBirth?: Promise<void>;
+};
 type PrivateReplayState = {
   paths: Readonly<DaemonPaths>;
   startups: OwnedStartup[];
@@ -301,6 +310,7 @@ type PrivateReplayState = {
   retirement?: Promise<DaemonRetirementResult>;
 };
 const privateReplayStates = new WeakMap<OwnedReplayStateDir, PrivateReplayState>();
+const STARTUP_BIRTH_PROBE_TIMEOUT_MS = 2_000;
 
 /** Creates deletion authority only for a fresh private replay directory. */
 export function createOwnedReplayStateDir(): OwnedReplayStateDir {
@@ -355,6 +365,14 @@ export function launchDaemonProcess(
           recoverStartupBirth(boundPaths, startup);
           return { pid: monitored.pid, startTime: startup.startTime ?? null };
         },
+        async readRetirementIdentity() {
+          recoverStartupBirth(boundPaths, startup);
+          if (!startup.startTime && !startup.joined && startup.pendingBirth) {
+            await startup.pendingBirth;
+            recoverStartupBirth(boundPaths, startup);
+          }
+          return { pid: monitored.pid, startTime: startup.startTime ?? null };
+        },
       }),
       joined: false,
     };
@@ -362,7 +380,22 @@ export function launchDaemonProcess(
     void monitored.exited.then(() => {
       startup.joined = true;
     });
-    startup.startTime = readProcessStartTime(monitored.pid) ?? undefined;
+    // Readiness can use matching records while Windows queries the child off the event loop.
+    if (hostPlatform() === 'win32') {
+      startup.pendingBirth = readProcessIdentityFacts(
+        monitored.pid,
+        STARTUP_BIRTH_PROBE_TIMEOUT_MS,
+      ).then(
+        ({ startTime }) => {
+          if (startup.joined || !startTime) return;
+          recoverStartupBirth(boundPaths, startup);
+          startup.startTime ??= startTime;
+        },
+        () => {},
+      );
+    } else {
+      startup.startTime = readProcessStartTime(monitored.pid) ?? undefined;
+    }
     return startup.launch;
   } finally {
     fs.closeSync(logFd);
@@ -461,7 +494,7 @@ export async function stopAndRetireDaemon(
     if (input.ownedStateDir) {
       owned = requirePrivateReplayState(input.ownedStateDir, input.paths);
       owned.sealed = true;
-      observed = confirmOwnedStartupIdentity(owned, observed);
+      observed = await confirmOwnedStartupIdentity(owned, observed);
       if (owned.retirement) return await owned.retirement;
     }
   } catch (error) {
@@ -501,19 +534,19 @@ export async function stopAndRetireDaemon(
   return result;
 }
 
-function confirmOwnedStartupIdentity(
+async function confirmOwnedStartupIdentity(
   owned: PrivateReplayState,
   observed: ObservedDaemonIdentity | null,
-): ObservedDaemonIdentity | null {
+): Promise<ObservedDaemonIdentity | null> {
   if (!observed) {
     if (owned.startups.length === 0) return null;
     throw unownedStartupError();
   }
   const startup = owned.startups.find(({ launch }) => launch.pid === observed.pid);
   if (!startup) throw unownedStartupError();
-  const { launch } = startup;
-  const identity = observed.startTime ? observed : { ...observed, ...launch.readIdentity() };
-  if (launch.startTime && launch.startTime === identity.startTime) return identity;
+  const launched = await startup.launch.readRetirementIdentity();
+  const identity = observed.startTime ? observed : { ...observed, ...launched };
+  if (launched.startTime && launched.startTime === identity.startTime) return identity;
   throw unownedStartupError();
 }
 
