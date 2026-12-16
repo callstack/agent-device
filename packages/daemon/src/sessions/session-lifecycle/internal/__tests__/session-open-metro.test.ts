@@ -517,10 +517,18 @@ test('app-bound opt-out survives relaunch and recorded replay, but not an explic
   );
   const line = formatPortableActionLine(store.get(session)!.actions[0]!);
   expect(line).toContain('--no-metro-reverse');
+  const set = (flags: DaemonRequest['flags']) =>
+    runSessionCommand(store, { session, command: 'runtime', positionals: ['set'], flags }, binding);
+  expect(await set(req.flags)).toMatchObject({ ok: true });
+  expect(await set({ launchUrl: 'http://LOCALHOST:8085/next' })).toMatchObject({ ok: true });
   expect(line).not.toContain('--metro-host');
   await runSessionCommand(store, { ...req, flags: { ...req.flags, relaunch: true } }, binding);
   await runSessionCommand(store, { ...req, positionals: ['com.example.demo', url] }, binding);
   expect(ports).toEqual([8085, 8085, undefined]);
+  expect(await set({ metroPort: 8086 })).toMatchObject({ ok: true });
+  expect(await set({ metroPort: 8085 })).toMatchObject({ ok: true });
+  await runSessionCommand(store, req, binding);
+  expect(ports.at(-1)).toBeUndefined();
   await close();
   const [step] = parseReplayScriptDetailed(line).actions;
   expect(step!.flags.metroReverse).toBe(false);
@@ -537,9 +545,55 @@ test('app-bound opt-out survives relaunch and recorded replay, but not an explic
     );
   requireLocalMetroFixture.mockRejectedValueOnce(new Error('wrong project'));
   await expect(replay()).rejects.toThrow('wrong project');
-  expect(ports).toHaveLength(3);
+  expect(ports).toHaveLength(4);
   await replay();
   expect(ports.at(-1)).toBe(8085);
+  expect(
+    await runSessionCommand(
+      store,
+      { session, command: 'runtime', positionals: ['clear'], flags: {} },
+      binding,
+    ),
+  ).toMatchObject({ ok: true });
+  expect(store.getRuntimeHints(session)).toBeUndefined();
   expect(create).not.toHaveBeenCalled();
   await close();
+});
+
+test('close releases all mixed-port Android reverses, retrying only failed removals', async () => {
+  const { store, open, close } = metroSession();
+  const first = vi.fn(async () => {});
+  const second = vi.fn(async () => {});
+  const third = vi.fn(async () => {});
+  await open(8085, async () => first);
+  const routes: Array<number | undefined> = [];
+  const switchPort = (metroPort: number, release: () => Promise<void>) =>
+    runSessionCommand(
+      store,
+      {
+        session: 'metro-route',
+        command: 'open',
+        positionals: ['com.example.demo'],
+        flags: { platform: 'android', metroReverse: true },
+        runtime: { metroPort, launchUrl: 'http://localhost:' + (metroPort - 1) + '/page' },
+      },
+      bindMetro(
+        async () => release,
+        (input) => routes.push(input.execution.metroRoutePort),
+      ),
+    );
+  expect(await switchPort(8086, second)).toMatchObject({ ok: true });
+  expect(await switchPort(8087, third)).toMatchObject({ ok: true });
+  expect(routes).toEqual([8085, 8086]);
+  expect(first).not.toHaveBeenCalled();
+  expect(second).not.toHaveBeenCalled();
+  first.mockRejectedValueOnce(new Error('offline'));
+  await expect(close()).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: { reason: 'session_cleanup_incomplete', failedSteps: ['metro_forward'] },
+  });
+  expect(await close()).toMatchObject({ ok: true });
+  expect(first).toHaveBeenCalledTimes(2);
+  expect(second).toHaveBeenCalledTimes(1);
+  expect(third).toHaveBeenCalledTimes(1);
 });

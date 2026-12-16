@@ -157,9 +157,10 @@ test('changing Metro retains the case-insensitive URL endpoint through dispatch 
   expect(close).not.toHaveBeenCalled();
   const next = await change.finish();
   change.commit();
-  expect(close).toHaveBeenCalledWith('url');
+  expect(close).not.toHaveBeenCalled();
   expect(next?.port).toBe(8086);
   await next?.close();
+  expect(close).toHaveBeenCalledTimes(1);
   expect(release).toHaveBeenCalledTimes(1);
 });
 

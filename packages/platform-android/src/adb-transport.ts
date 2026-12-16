@@ -111,7 +111,6 @@ export type AndroidPortReverseOptions = {
 };
 
 export type AndroidPortReverseProvider = {
-  transferOwnership?(local: AndroidPortReverseEndpoint, ownerId: string, nextOwner: string): void;
   ensure(mapping: AndroidPortReverseMapping, options?: AndroidPortReverseOptions): Promise<void>;
   remove(local: AndroidPortReverseEndpoint, options?: AndroidPortReverseOptions): Promise<void>;
   removeAllOwned(ownerId: string, options?: AndroidPortReverseOptions): Promise<void>;

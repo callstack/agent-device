@@ -33,9 +33,7 @@ const PORT_REVERSE_REASONS = {
   rebindRefused: { reason: 'android_port_reverse_rebind_refused', commands: ['open'] },
 } as const satisfies ReasonTable<'android adb port reverse'>;
 type ReverseManager = AndroidPortReverseProvider & {
-  acquire(
-    mapping: AndroidPortReverseMapping & { ownerId: string },
-  ): Promise<(transfer?: 'url') => Promise<void>>;
+  acquire(mapping: AndroidPortReverseMapping & { ownerId: string }): Promise<() => Promise<void>>;
 };
 const managedAndroidPortReverseProviders = new WeakSet<AndroidPortReverseProvider>();
 
@@ -85,20 +83,14 @@ export function createAndroidPortReverseManager(
           throw error;
         return async () => {};
       }
-      return async (transfer) =>
+      return async () =>
         withKeyedLock(ensuring, local, async () => {
           if (active.get(local)?.ownerId !== ownerId) return;
           const current = reverse.list
             ? (await reverse.list()).find((item) => item.local === local)
             : active.get(local);
-          if (current?.remote === remote && current.ownerId === ownerId) {
-            if (transfer === 'url') {
-              reverse.transferOwnership?.(local, ownerId, ANDROID_LOCALHOST_URL_REVERSE_OWNER);
-              active.set(local, { ...current, ownerId: ANDROID_LOCALHOST_URL_REVERSE_OWNER });
-              return;
-            }
+          if (current?.remote === remote && current.ownerId === ownerId)
             await reverse.remove(local);
-          }
           active.delete(local);
         });
     },
@@ -207,10 +199,6 @@ export function createExecAndroidPortReverseProvider(
       bound.set(mapping.local, { ...mapping });
     },
     remove,
-    transferOwnership(local, ownerId, nextOwner) {
-      const mapping = bound.get(local);
-      if (mapping?.ownerId === ownerId) bound.set(local, { ...mapping, ownerId: nextOwner });
-    },
     async removeAllOwned(ownerId, options) {
       const locals = [...bound]
         .filter(([, mapping]) => mapping.ownerId === ownerId)

@@ -1,3 +1,4 @@
+import { localhostUrlPort } from '@agent-device/contracts/command';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../../core/platform-services.ts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
@@ -182,6 +183,20 @@ function sessionLeafPlatform(
   return session ? publicPlatformString(session.device) : undefined;
 }
 
+function mergedMetroIntent(stored: StoredRuntimeHints | undefined, next: SessionRuntimeHints) {
+  if (stored?.metroReverse !== false) return undefined;
+  const { metroHost, metroPort, bundleUrl, launchUrl } = stored.hints;
+  return metroHost === next.metroHost &&
+    metroPort === next.metroPort &&
+    bundleUrl === next.bundleUrl &&
+    (launchUrl === next.launchUrl ||
+      (metroPort !== undefined &&
+        localhostUrlPort(next.launchUrl) === metroPort &&
+        localhostUrlPort(launchUrl) === metroPort))
+    ? false
+    : undefined;
+}
+
 function setRuntimeCommand(params: {
   req: DaemonRequest;
   sessionName: string;
@@ -214,7 +229,12 @@ function setRuntimeCommand(params: {
       'runtime set requires at least one hint such as --metro-host, --metro-port, --bundle-url, or --launch-url.',
     );
   }
-  sessionStore.setRuntimeHints(sessionName, nextRuntime, stored?.appId);
+  sessionStore.setRuntimeHints(
+    sessionName,
+    nextRuntime,
+    stored?.appId,
+    mergedMetroIntent(stored, nextRuntime),
+  );
   return {
     ok: true,
     data: {

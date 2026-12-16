@@ -197,22 +197,26 @@ test.each([
   ).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
 });
 
-test('a URL takes over the Metro endpoint without rebinding or letting the old release remove it', async () => {
-  bindAndroidAdbHostStub();
-  const calls: string[] = [];
-  const manager = createAndroidPortReverseManager(async (args) => {
-    calls.push(args.join(' '));
-    return ok('host tcp:8085 tcp:8085');
-  });
-  const endpoint = { local: 'tcp:8085', remote: 'tcp:8085' } as const;
-  const release = await manager.acquire({ ...endpoint, ownerId: 'metro:test' });
-  await release('url');
-  await manager.ensure({ ...endpoint, ownerId: 'localhost-url' });
-  await release();
-  expect(await manager.list?.()).toEqual([{ ...endpoint, ownerId: 'localhost-url' }]);
-  expect(calls.filter((call) => call !== 'reverse --list')).toEqual([
-    'reverse --no-rebind tcp:8085 tcp:8085',
-  ]);
-  await manager.removeAllOwned('localhost-url');
-  expect(calls.at(-1)).toBe('reverse --remove tcp:8085');
-});
+test.each(['borrowed', 'replaced', 'owned'])(
+  'session release rechecks the %s Android endpoint',
+  async (kind) => {
+    bindAndroidAdbHostStub();
+    const calls: string[] = [];
+    const manager = createAndroidPortReverseManager(async (args) => {
+      calls.push(args.join(' '));
+      if (args.includes('--no-rebind') && kind === 'borrowed')
+        return { exitCode: 1, stdout: '', stderr: 'cannot rebind' };
+      return ok('host tcp:8085 ' + (kind === 'replaced' ? 'tcp:9090' : 'tcp:8085'));
+    });
+    const release = await manager.acquire({
+      local: 'tcp:8085',
+      remote: 'tcp:8085',
+      ownerId: 'metro:test',
+    });
+    await release();
+    await release();
+    expect(calls.filter((call) => call === 'reverse --remove tcp:8085')).toHaveLength(
+      kind === 'owned' ? 1 : 0,
+    );
+  },
+);
