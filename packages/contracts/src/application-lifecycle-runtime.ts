@@ -75,6 +75,9 @@ export type OpenTargetResolution = Readonly<{
   appName?: string;
 }>;
 
+/** Start a route on the bound device and return its session-owned cleanup. */
+export type StartMetroForward = (port: number) => Promise<() => Promise<void>>;
+
 /** Native work that must occur before the visible open dispatch. */
 export type OpenApplicationPreparationInput = Readonly<{
   target?: string;
@@ -83,6 +86,7 @@ export type OpenApplicationPreparationInput = Readonly<{
   surface: SessionSurface;
   prewarmRunnerOnColdBoot: boolean;
   execution: ApplicationLifecycleExecution;
+  onMetroForward?: (start: StartMetroForward) => void;
   /**
    * #4791: an owner whose preparation contains the step that could boot the device reports what that
    * step did with its own call: `performed: true` is positive proof this open booted the device, and
@@ -137,11 +141,6 @@ export type OpenApplicationInput = Readonly<{
    * operation. Absent when the open requests no transport hint.
    */
   runtimeHints?: OpenApplicationRuntimeHints;
-  /** A verified local port. The session owns the route the platform opens and releases it on teardown. */
-  metroForward?: Readonly<{
-    port: number;
-    start: (create: () => Promise<() => Promise<void>>) => Promise<void>;
-  }>;
   execution: ApplicationLifecycleExecution;
 }>;
 

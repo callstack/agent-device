@@ -16,7 +16,10 @@ import {
 } from '@agent-device/device-selection/device-selection-resolver';
 import type { BoundDeviceRuntime } from '@agent-device/contracts/platform-runtime';
 import type { SessionSurface } from '@agent-device/contracts/session';
-import type { OpenApplicationTiming } from '@agent-device/contracts/application-lifecycle-runtime';
+import type {
+  OpenApplicationTiming,
+  StartMetroForward,
+} from '@agent-device/contracts/application-lifecycle-runtime';
 import type { DeviceBootPerformance } from '@agent-device/contracts/device-boot';
 import { resolveSessionBootOwnership } from './session-boot-ownership.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -224,6 +227,7 @@ export async function completeOpenCommand(params: {
   appName?: string;
   surface: SessionSurface;
   appBundleId?: string;
+  startMetroForward?: StartMetroForward;
   runtimeHints: SessionRuntimeHints | undefined;
   replacedRuntimeHints?: ReplacedRuntimeHints;
   lifecycle: OpenApplicationRuntime;
@@ -276,6 +280,18 @@ export async function completeOpenCommand(params: {
     bootPerformance: params.bootPerformance,
   });
 
+  await using forward = await planMetroForward({
+    previous: existingSession?.metroForward,
+    deviceId: device.id,
+    exclusive: device.platform === 'ios',
+    start: params.startMetroForward,
+    port:
+      req.flags?.metroReverse &&
+      runtimeHints?.metroHost === 'localhost' &&
+      (device.platform === 'android' || lifecycle.owner.kind === 'provider-runtime')
+        ? runtimeHints.metroPort
+        : undefined,
+  });
   const provisionalSession = await prepareOpenDispatchSession({
     req,
     sessionName,
@@ -301,14 +317,6 @@ export async function completeOpenCommand(params: {
       sessionStore.markCloseEffectsUnconfirmed(existingRef);
     }
   };
-  await using forward = planMetroForward(
-    existingSession?.metroForward,
-    req.flags?.metroReverse &&
-      runtimeHints?.metroHost === 'localhost' &&
-      (device.platform === 'android' || lifecycle.owner.kind === 'provider-runtime')
-      ? runtimeHints.metroPort
-      : undefined,
-  );
   const outcome = await lifecycle.operations
     .openApplication({
       target: openTarget,
@@ -323,7 +331,6 @@ export async function completeOpenCommand(params: {
       prewarmRunnerBeforeOpen: req.flags?.maestro?.prewarmRunnerBeforeOpen === true,
       enableTestIme: shouldActivateAndroidTestIme(device, req),
       stateDir: sessionStore.resolveDaemonStateDir(),
-      metroForward: forward.request,
       runtimeHints: openApplicationRuntimeHints(runtimeHints, applyRuntimeHints),
       execution: applicationLifecycleExecutionFromRequest(
         req,
@@ -383,6 +390,7 @@ export async function completeOpenCommand(params: {
   });
   const metroForward = await forward.finish(req.runtime !== undefined);
   const nextRef = publishOpenSession({
+    metroForward,
     req,
     sessionStore,
     sessionName,
@@ -396,7 +404,6 @@ export async function completeOpenCommand(params: {
     bootOwnership,
     androidLaunchIdentity: params.androidLaunchIdentity,
   });
-  if (metroForward || existingSession?.metroForward) sessionStore.update(nextRef, { metroForward });
   forward.commit();
   const openResult = buildOpenResult({
     sessionName: openDispatchSession?.name ?? resolvePublicSessionName(req),
@@ -436,9 +443,7 @@ export async function completeOpenCommand(params: {
     ref: nextRef,
     response: {
       ok: true,
-      data: forward.request
-        ? { ...openResult, metroForwardedPort: forward.request.port }
-        : openResult,
+      data: forward.port ? { ...openResult, metroForwardedPort: forward.port } : openResult,
     },
   };
 }
@@ -542,6 +547,7 @@ async function prepareOpenDispatchSession(params: {
     return { type: 'session', ref: existingRef };
   }
   const ref = publishOpenSession({
+    metroForward: existingRef ? sessionStore.requireCurrent(existingRef).metroForward : undefined,
     req,
     sessionName,
     sessionStore,
@@ -709,6 +715,7 @@ export async function openNewSessionWithDeviceClaim(params: {
       appBundleId: details.details.appBundleId,
       appName: details.details.appName,
       runtimeHints: details.details.runtime,
+      startMetroForward: details.details.startMetroForward,
       replacedRuntimeHints: details.details.replacedRuntimeHints,
       lifecycle,
       applyRuntimeHints,

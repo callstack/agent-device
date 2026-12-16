@@ -55,18 +55,17 @@ export function bindLimrunApplicationLifecycle(
       await lifecycle.resolveOpenTarget(resolveOpenTargetInput(input, resolve)),
     applyRuntimeHints: android?.applyRuntimeHints ?? lifecycle.applyRuntimeHints,
     clearRuntimeHints: android?.clearRuntimeHints ?? lifecycle.clearRuntimeHints,
+    prepareApplicationOpen: async (input) => {
+      await lifecycle.prepareApplicationOpen(input);
+      if (session?.platform === 'ios')
+        input.onMetroForward?.((port) => startIosMetro(session, port));
+      else if (android) input.onMetroForward?.(android.forward);
+    },
     openApplication: async (input) => {
-      let launch = resolveOpenApplicationInput(input, resolve);
-      if (input.metroForward) {
-        if (session?.platform === 'ios') await startIosMetro(session, input.metroForward);
-        else if (android) launch = await android.prepare(launch);
-        else
-          throw new AppError(
-            'UNSUPPORTED_OPERATION',
-            'Local Metro requires a live Limrun session with forwarding support.',
-          );
-      }
-      return await lifecycle.openApplication(launch);
+      const launch = resolveOpenApplicationInput(input, resolve);
+      return await lifecycle.openApplication(
+        android && launch.runtimeHints ? await android.prepare(launch) : launch,
+      );
     },
     closeApplication: async (input) =>
       await lifecycle.closeApplication(resolveCloseApplicationInput(input, resolve)),
@@ -75,41 +74,39 @@ export function bindLimrunApplicationLifecycle(
 
 export async function startIosMetro(
   session: Pick<import('./ios.ts').LimrunIosSession, 'client' | 'closeMetroTunnel'>,
-  request: NonNullable<OpenApplicationInput['metroForward']>,
-): Promise<void> {
-  await request.start(async () => {
-    const selector = `localhost:${request.port}`;
-    if (session.closeMetroTunnel) {
-      throw new AppError('COMMAND_FAILED', 'Another session already owns the Limrun Metro tunnel.');
+  port: number,
+): Promise<() => Promise<void>> {
+  const selector = `localhost:${port}`;
+  if (session.closeMetroTunnel) {
+    throw new AppError('COMMAND_FAILED', 'Another session already owns the Limrun Metro tunnel.');
+  }
+  let tunnel: Awaited<ReturnType<typeof session.client.startTunnel>> | undefined;
+  const close = () => {
+    if (session.closeMetroTunnel !== close) return;
+    tunnel?.close();
+    session.closeMetroTunnel = undefined;
+  };
+  session.closeMetroTunnel = close;
+  try {
+    tunnel = await session.client.startTunnel({
+      selectors: [selector],
+      inspection: { enabled: false },
+    });
+    if (session.closeMetroTunnel !== close) {
+      tunnel.close();
+      throw new AppError('SESSION_NOT_FOUND', 'The Limrun session ended while forwarding Metro.');
     }
-    let tunnel: Awaited<ReturnType<typeof session.client.startTunnel>> | undefined;
-    const close = () => {
-      if (session.closeMetroTunnel !== close) return;
-      tunnel?.close();
-      session.closeMetroTunnel = undefined;
-    };
-    session.closeMetroTunnel = close;
-    try {
-      tunnel = await session.client.startTunnel({
-        selectors: [selector],
-        inspection: { enabled: false },
+    const binds = tunnel.selectors.flatMap((report) => report.binds ?? []);
+    if (binds.length && !binds.some((bind) => bind.status === 'ok')) {
+      throw new AppError('COMMAND_FAILED', `Limrun could not bind ${selector} for Metro.`, {
+        binds,
       });
-      if (session.closeMetroTunnel !== close) {
-        tunnel.close();
-        throw new AppError('SESSION_NOT_FOUND', 'The Limrun session ended while forwarding Metro.');
-      }
-      const binds = tunnel.selectors.flatMap((report) => report.binds ?? []);
-      if (binds.length && !binds.some((bind) => bind.status === 'ok')) {
-        throw new AppError('COMMAND_FAILED', `Limrun could not bind ${selector} for Metro.`, {
-          binds,
-        });
-      }
-      return async () => close();
-    } catch (error) {
-      close();
-      throw error;
     }
-  });
+    return async () => close();
+  } catch (error) {
+    close();
+    throw error;
+  }
 }
 
 function resolveOpenTargetInput(

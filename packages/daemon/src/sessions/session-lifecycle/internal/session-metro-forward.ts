@@ -1,53 +1,50 @@
-import type { OpenApplicationInput } from '@agent-device/contracts/application-lifecycle-runtime';
+import type { StartMetroForward } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { SessionState } from '../../../core/session-state.ts';
 import { AppError } from '@agent-device/kernel/errors';
 
 type Forward = NonNullable<SessionState['metroForward']>;
 
-export function planMetroForward(previous: Forward | undefined, port: number | undefined) {
-  let active = previous?.closed ? undefined : previous;
-  let committed = false;
-  let started = false;
+export async function planMetroForward(params: {
+  previous?: Forward;
+  deviceId: string;
+  port?: number;
+  start?: StartMetroForward;
+  exclusive?: boolean;
+}) {
+  const { previous, deviceId, port, start } = params;
+  const sameDevice = previous?.deviceId === deviceId && !previous.closed;
   let created: Forward | undefined;
-  const release = async () => {
-    await active?.close();
-    active = undefined;
-  };
-  const request: OpenApplicationInput['metroForward'] =
-    port === undefined
-      ? undefined
-      : {
-          port,
-          async start(create) {
-            started = true;
-            if (active?.port === port) return;
-            await release();
-            const close = await create();
-            let closed = false;
-            active = {
-              port,
-              get closed() {
-                return closed;
-              },
-              close: async () => {
-                if (closed) return;
-                await close();
-                closed = true;
-              },
-            };
-            created = active;
-          },
-        };
+  let committed = false;
+  if (port !== undefined) {
+    if (!start)
+      throw new AppError(
+        'UNSUPPORTED_OPERATION',
+        'The selected device cannot forward local Metro. Specify a reachable --metro-host or use --no-metro-reverse.',
+      );
+    if (!sameDevice || previous.port !== port) {
+      if (sameDevice && params.exclusive) await previous.close();
+      const close = await start(port);
+      let closed = false;
+      created = {
+        deviceId,
+        port,
+        get closed() {
+          return closed;
+        },
+        async close() {
+          if (closed) return;
+          await close();
+          closed = true;
+        },
+      };
+    }
+  }
   return {
-    request,
+    port,
     async finish(replace: boolean) {
-      if (request && (!started || active?.port !== request.port))
-        throw new AppError(
-          'UNSUPPORTED_OPERATION',
-          'The selected device cannot forward local Metro. Specify a reachable --metro-host or use --no-metro-reverse.',
-        );
-      if (!request && replace) await release();
-      return active;
+      if (sameDevice && !created && (port !== undefined || !replace)) return previous;
+      await previous?.close();
+      return created;
     },
     commit() {
       committed = true;

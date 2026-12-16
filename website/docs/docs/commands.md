@@ -273,8 +273,8 @@ Aliases: `launch`, `relaunch`.
 | `--physical` | Proxy lease: ask the backend for a physical device instead of a simulator or emulator; refused without such a backend |
 | `--surface app\|frontmost-app\|desktop\|menubar` | macOS session surface for open (defaults to app) |
 | `--metro-host <host>` | Session-scoped Metro/debug host hint |
-| `--metro-port <port>` | Metro port. On open, a port alone verifies this project and forwards localhost on Android ADB and Limrun iOS |
-| `--no-metro-reverse` | open: verify local Metro but leave port forwarding to the caller |
+| `--metro-port <port>` | Metro port. On open with a local daemon, a port alone verifies this project and forwards localhost on Android ADB and Limrun iOS until close or disconnect |
+| `--no-metro-reverse` | open: verify this project on localhost and use your existing route without creating a forward |
 | `--bundle-url <url>` | Session-scoped bundle URL hint |
 | `--launch-url <url>` | Session-scoped deep link / launch URL hint |
 | `--test-ime` | open/test/replay: activate the headless Android test IME for deterministic Unicode text entry (default on for emulators; opt-in on real devices; on test/replay it applies to the sessions the flow opens) |
@@ -325,7 +325,7 @@ Exact behavior: `agent-device help close`.
 - `open --wait <ms>` waits for a device that another session holds. A claim held by another workspace is not waited for: `open` returns the recovery command at once. `install` and `reinstall` never wait.
 - If an app on an iOS simulator shows an empty accessibility tree after an earlier XCTest session, run `open <app> --relaunch`, which prints a fresh snapshot.
 - On iOS simulators, `open` marks the keyboard's swipe-typing introduction and multilingual keyboard tip as shown before it launches the app, so neither sheet covers the keyboard on the first text entry. A failed write is logged and does not stop the launch.
-- From the project directory, run `agent-device open com.example.app --metro-port 8085`. The client checks the local server’s `/status` and `X-React-Native-Project-Root`. Android USB devices, emulators and Limrun Android use ADB reverse. Limrun iOS uses one destination tunnel without inspection. The app connects to `localhost:8085`. A detected Expo development client receives a launch URL. Bare React Native apps receive the server setting. Use `--no-metro-reverse` to manage routing yourself. An explicit `--metro-host` or `--bundle-url` bypasses automatic forwarding.
+- From the project directory, run `agent-device open com.example.app --metro-port 8085`. The client checks the local server’s `/status` and `X-React-Native-Project-Root`. Android USB devices, emulators and Limrun Android use ADB reverse. Limrun iOS uses one destination tunnel without inspection. The app connects to `localhost:8085`. A detected Expo development client receives a launch URL. Bare React Native apps receive the server setting. A successful forward adds `data.metroForwardedPort` to JSON output. Use `--no-metro-reverse` to keep local verification and manage routing yourself. An explicit `--metro-host` or `--bundle-url` bypasses automatic forwarding.
 - Android React Native: `open --relaunch` needs an installed package name, not an APK path. For Metro-served JS changes, run `metro reload` instead.
 - `--metro-host`, `--metro-port`, `--bundle-url`, and `--launch-url` apply to the app that `open` opens. A later `open` without these flags applies them again only when it opens the same app. It opens another app, such as a system app, without them. An `open` that passes these flags for another app also removes the earlier hints from the app an earlier `open` applied them to.
 - An `open` that launches a stopped Android emulator and then fails without publishing a session stops that emulator, so no unowned emulator is left running: a later `close` never learns the failed `open` booted it. The stop itself takes at most 3 seconds after the failure. The failed open's own error stays the reported error and carries `error.details.failedOpenEmulatorCleanup`: `stopped`, `kept_running` with `failedOpenEmulatorCleanupReason` (`daemon-policy-denied` when [daemon policy](/docs/remote-proxy#restrict-what-clients-can-do) denies `device-shutdown`, `device-in-use` when another session or claim took the booted device, or is in the middle of taking it, `no-process-identity` when the launch's start time could not be read), or `not_confirmed`. An emulator that was already running is never stopped. While the emulator is still booting, the failure's reason decides instead and no `failedOpenEmulatorCleanup` is reported: a boot that ran out its `--timeout` leaves the emulator booting, as above, a canceled boot stops the process it launched, and any other failure before the emulator is ready, such as a boot probe that failed inside the budget or device discovery that went wrong, stops that process because it launched it. An `open` whose boot fails while another session or claim already holds that emulator, or whose answer cannot be reached, stops nothing: a second `open` that bound to the booting serial is using it, and ownership is recorded under that serial, so `android_emulator_launch_ownership_unanswered` records the unanswered case. A boot that failed before discovery named the emulator's serial has nothing to ask about and stops the process it launched. A boot failure on a daemon whose policy denies `device-shutdown` leaves that process running too. The rest of that boot-time rule belongs to booting itself, so `boot` and app deployment follow it the same way; only `open` asks who holds the emulator.
@@ -1606,7 +1606,7 @@ agent-device replay <path> | replay export <file.ad> [--out <path>]
 | --- | --- |
 | `--force, --overwrite` | Overwrite an existing --save-script target instead of refusing |
 | `--metro-host <host>` | Session-scoped Metro/debug host hint |
-| `--metro-port <port>` | Metro port. On open, a port alone verifies this project and forwards localhost on Android ADB and Limrun iOS |
+| `--metro-port <port>` | Metro port. On open with a local daemon, a port alone verifies this project and forwards localhost on Android ADB and Limrun iOS until close or disconnect |
 | `--bundle-url <url>` | Session-scoped bundle URL hint |
 | `--test-ime` | open/test/replay: activate the headless Android test IME for deterministic Unicode text entry (default on for emulators; opt-in on real devices; on test/replay it applies to the sessions the flow opens) |
 | `--no-test-ime` | open/test/replay: keep the real Android keyboard even on emulators (opt out of the headless test IME; on test/replay it applies to the sessions the flow opens) |
@@ -1635,7 +1635,7 @@ agent-device test <path-or-glob>...
 | Option | What it does |
 | --- | --- |
 | `--metro-host <host>` | Session-scoped Metro/debug host hint |
-| `--metro-port <port>` | Metro port. On open, a port alone verifies this project and forwards localhost on Android ADB and Limrun iOS |
+| `--metro-port <port>` | Metro port. On open with a local daemon, a port alone verifies this project and forwards localhost on Android ADB and Limrun iOS until close or disconnect |
 | `--bundle-url <url>` | Session-scoped bundle URL hint |
 | `--test-ime` | open/test/replay: activate the headless Android test IME for deterministic Unicode text entry (default on for emulators; opt-in on real devices; on test/replay it applies to the sessions the flow opens) |
 | `--no-test-ime` | open/test/replay: keep the real Android keyboard even on emulators (opt out of the headless test IME; on test/replay it applies to the sessions the flow opens) |
@@ -2413,7 +2413,7 @@ agent-device metro reload [--metro-host <host>] [--metro-port <port>] [--bundle-
 | Option | What it does |
 | --- | --- |
 | `--metro-host <host>` | Session-scoped Metro/debug host hint |
-| `--metro-port <port>` | Metro port. On open, a port alone verifies this project and forwards localhost on Android ADB and Limrun iOS |
+| `--metro-port <port>` | Metro port. On open with a local daemon, a port alone verifies this project and forwards localhost on Android ADB and Limrun iOS until close or disconnect |
 | `--probe-timeout-ms <ms>` | metro prepare: timeout for /status and proxy bridge calls; metro reload: timeout for the reload request |
 | `--bundle-url <url>` | Session-scoped bundle URL hint |
 

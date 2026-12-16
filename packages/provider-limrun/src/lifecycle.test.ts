@@ -374,19 +374,13 @@ test('iOS Metro uses one exact destination without inspection and closes once', 
   const session: Parameters<typeof startIosMetro>[0] = {
     client: { startTunnel } as unknown as Parameters<typeof startIosMetro>[0]['client'],
   };
-  let release: (() => Promise<void>) | undefined;
-  await startIosMetro(session, {
-    port: 8085,
-    start: async (create) => {
-      release = await create();
-    },
-  });
+  const release = await startIosMetro(session, 8085);
   expect(startTunnel).toHaveBeenCalledExactlyOnceWith({
     selectors: ['localhost:8085'],
     inspection: { enabled: false },
   });
   session.closeMetroTunnel?.();
-  await release?.();
+  await release();
   expect(close).toHaveBeenCalledTimes(1);
 });
 
@@ -397,12 +391,7 @@ test('a late tunnel closes when the lease ended during startup', async () => {
       typeof startIosMetro
     >[0]['client'],
   };
-  const pending = startIosMetro(session, {
-    port: 8085,
-    start: async (create) => {
-      await create();
-    },
-  });
+  const pending = startIosMetro(session, 8085);
   session.closeMetroTunnel?.();
   await expect(pending).rejects.toMatchObject({ code: 'SESSION_NOT_FOUND' });
   expect(close).toHaveBeenCalledTimes(1);

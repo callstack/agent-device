@@ -131,6 +131,7 @@ export function createLimrunAppleToolProvider(
       readInfoPlist,
       list: async (_device, options) => {
         const { signal, abortError } = operation(options);
+        const { isUserInstalledIosApp } = await import('./ios.ts');
         const apps = await awaitWithSignal(session.client.listApps(), signal, () =>
           abortError({ cmd: 'listapps' }),
         );
@@ -140,7 +141,7 @@ export function createLimrunAppleToolProvider(
           apps: apps.map((app) => ({
             bundleId: app.bundleId,
             name: app.name,
-            applicationType: app.installType,
+            applicationType: isUserInstalledIosApp(app) ? 'User' : 'System',
           })),
         };
       },

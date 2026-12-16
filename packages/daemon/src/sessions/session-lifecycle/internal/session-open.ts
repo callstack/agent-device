@@ -358,6 +358,7 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
       appBundleId: details.details.appBundleId,
       appName: details.details.appName,
       runtimeHints: details.details.runtime,
+      startMetroForward: details.details.startMetroForward,
       replacedRuntimeHints: details.details.replacedRuntimeHints,
       lifecycle: admission.runtime,
       applyRuntimeHints: admission.applyRuntimeHints,

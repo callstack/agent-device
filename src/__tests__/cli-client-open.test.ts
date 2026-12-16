@@ -237,10 +237,27 @@ describe('open command metro session hints', () => {
         );
       await expect(
         client.apps.open({ app: 'MyApp', runtime: { metroPort: 8085 } }),
-      ).rejects.toThrow(/Metro/);
+      ).rejects.toMatchObject({
+        details: {
+          reason: scenario === 'missing' ? 'metro_unreachable' : 'metro_project_unverified',
+          hint: expect.stringContaining(scenario === 'missing' ? '8085' : 'Start Metro'),
+        },
+      });
       expect(calls).toHaveLength(0);
     },
   );
+
+  test('explicit reverse cannot silently downgrade to a manual host', async () => {
+    const { client, calls } = createOpenClient({ stateDir: tempStateDir(), session: 'manual' });
+    await expect(
+      client.apps.open({
+        app: 'MyApp',
+        metroReverse: true,
+        runtime: { metroHost: 'remote', metroPort: 8085 },
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+    expect(calls).toHaveLength(0);
+  });
 
   test('opt-out keeps verification and sends no automatic route', async () => {
     const { client, calls } = createOpenClient({ stateDir: tempStateDir(), session: 'manual' });
@@ -255,7 +272,7 @@ describe('open command metro session hints', () => {
     await runCommand(client, 'open', readInputFromCli('open', parsed.positionals, parsed.flags));
     expect(probe).toHaveBeenCalledTimes(1);
     expect(calls[0]?.flags?.metroReverse).toBe(false);
-    expect(calls[0]?.runtime?.metroHost).toBeUndefined();
+    expect(calls[0]?.runtime?.metroHost).toBe('localhost');
   });
 
   test('a hintless open that creates the session clears a leftover same-name binding', async () => {

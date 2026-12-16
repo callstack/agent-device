@@ -242,16 +242,23 @@ export async function resolveIosSimulatorDeepLinkBundleId(
   const { remainingLookupBudget } = await import('./simulator-app-budget.ts');
   const remaining = remainingLookupBudget(options);
   const apps = await listSimulatorAppMetadata(device, remaining());
-  const matches: SimulatorAppMetadata[] = [];
-  for (const app of apps) {
-    if (app.bundleId.startsWith(AGENT_DEVICE_RUNNER_BUNDLE_PREFIX)) continue;
-    const schemes = await readInstalledAppUrlSchemes(device, app.bundleId, remaining(), app.path);
-    if (schemes.has(scheme)) matches.push(app);
+  // User apps take precedence. Avoid downloading every system plist over a remote lease.
+  for (const user of [true, false]) {
+    let owner: string | undefined;
+    for (const app of apps) {
+      if (
+        (app.applicationType === 'User') !== user ||
+        app.bundleId.startsWith(AGENT_DEVICE_RUNNER_BUNDLE_PREFIX)
+      )
+        continue;
+      const schemes = await readInstalledAppUrlSchemes(device, app.bundleId, remaining(), app.path);
+      if (!schemes.has(scheme)) continue;
+      if (owner) return undefined;
+      owner = app.bundleId;
+    }
+    if (owner) return owner;
   }
-  const userMatches = matches.filter((app) => app.applicationType === 'User');
-  if (userMatches.length === 1) return userMatches[0]?.bundleId;
-  if (userMatches.length > 1) return undefined;
-  return matches.length === 1 ? matches[0]?.bundleId : undefined;
+  return undefined;
 }
 
 const EXPO_DEV_CLIENT_SCHEME_PREFIX = 'exp+';

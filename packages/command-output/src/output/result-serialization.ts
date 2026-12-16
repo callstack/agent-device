@@ -156,6 +156,7 @@ export function serializeOpenResult(result: AppOpenResult): Record<string, unkno
       session: result.session,
       ...serializeScriptDeliveryDisclosure(result),
       ...serializeOpenSessionPaths(result),
+      ...(result.metroForwardedPort ? { metroForwardedPort: result.metroForwardedPort } : {}),
       ...(result.appName ? { appName: result.appName } : {}),
       ...(result.appBundleId ? { appBundleId: result.appBundleId } : {}),
       ...(result.selection ? { selection: result.selection } : {}),

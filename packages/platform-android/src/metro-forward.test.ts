@@ -2,7 +2,7 @@ import { expect, test, vi } from 'vitest';
 import type { OpenApplicationInput } from '@agent-device/contracts/application-lifecycle-runtime';
 import { bindAndroidAdbHostStub } from './adb-host.fixtures.ts';
 import { withAndroidAdbProvider } from './adb-executor.ts';
-import { prepareAndroidMetro } from './metro-forward.ts';
+import { prepareAndroidMetro, forwardAndroidMetro } from './metro-forward.ts';
 
 test.each(['device', 'emulator'] as const)(
   'forwards only the selected %s port and targets the Expo client when installed',
@@ -42,16 +42,17 @@ test.each(['device', 'emulator'] as const)(
       stateDir: '/state',
       execution: {},
       runtimeHints: { values: { metroHost: 'localhost', metroPort: '8085' }, apply: vi.fn() },
-      metroForward: {
-        port: 8085,
-        start: async (create) => {
-          close = await create();
-        },
-      },
     };
-    const launch = await withAndroidAdbProvider({ exec }, { serial: device.id }, () =>
+    const manual = await withAndroidAdbProvider({ exec }, { serial: device.id }, () =>
       prepareAndroidMetro(device, input),
     );
+    expect(calls).toEqual([['shell', 'dumpsys', 'package', 'com.demo']]);
+    calls.length = 0;
+    const launch = await withAndroidAdbProvider({ exec }, { serial: device.id }, async () => {
+      close = await forwardAndroidMetro(device, 8085);
+      return prepareAndroidMetro(device, input);
+    });
+    expect(manual).toEqual(launch);
     expect(calls[0]).toEqual(['reverse', '--no-rebind', 'tcp:8085', 'tcp:8085']);
     if (kind === 'emulator') {
       expect(launch.positionals).toEqual([

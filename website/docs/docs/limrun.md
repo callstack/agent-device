@@ -181,7 +181,9 @@ agent-device close
 agent-device disconnect
 ```
 
-Before launch, agent-device checks that `localhost:8085/status` reports a running Metro and a project root matching this directory or its parent or child. Android uses ADB reverse. iOS uses the instance’s destination tunnel with only `localhost:8085` and inspection disabled. Neither route needs a public URL or a HAR capture. Close or disconnect releases the route. Use `--no-metro-reverse` for manual routing or pass `--metro-host` for a reachable server.
+Before launch, agent-device checks that `localhost:8085/status` reports a running Metro and a project root matching this directory or its parent or child. Android uses ADB reverse. iOS uses the instance’s destination tunnel with only `localhost:8085` and inspection disabled. Neither route needs a public URL or a HAR capture. Close or disconnect releases the route. With `--json`, a successful forward includes `data.metroForwardedPort`. To keep local verification and supply your own route, add `--no-metro-reverse`. To skip both verification and forwarding, pass `--metro-host` with the port.
+
+For an Expo development client, agent-device reads the installed app’s `exp+` scheme on the device. If the scheme is missing or ambiguous, pass the app’s development URL with `--launch-url`. Bare React Native builds must allow writing their dev-server settings.
 
 Automatic launch URL discovery for an installed Expo dev client requires an HTTPS Limrun instance URL, one installed owner for its `exp+` scheme, and Metro runtime information. For a plaintext attachment, pass the URL explicitly with `agent-device open <app> --launch-url <url>`. If a launch prompt appears, inspect it with `agent-device alert get` and answer it with `agent-device alert accept --label "<open button>"` or `agent-device alert dismiss --label "<cancel button>"`.
 

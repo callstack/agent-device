@@ -834,18 +834,13 @@ async function ensureMetroProcessReady(
   );
 
   let failure: unknown;
-  if (
-    await waitForMetroReady(
-      settings.projectRoot,
-      statusUrl,
-      settings.startupTimeoutMs,
-      settings.probeTimeoutMs,
-    ).catch((error: unknown) => {
-      failure = error;
-      return false;
-    })
-  ) {
-    return { started: true, reused: false, pid: startedProcess.pid, statusUrl };
+  try {
+    const { projectRoot, startupTimeoutMs, probeTimeoutMs } = settings;
+    if (await waitForMetroReady(projectRoot, statusUrl, startupTimeoutMs, probeTimeoutMs)) {
+      return { started: true, reused: false, pid: startedProcess.pid, statusUrl };
+    }
+  } catch (error) {
+    failure = error;
   }
 
   // The recorded start time is what keeps this from signaling whatever process inherits the pid

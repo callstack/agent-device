@@ -407,7 +407,7 @@ export function createAgentDeviceClient(
       open: async (options: AppOpenOptions) => {
         const session = resolveRequestSession(options);
         const effective = mergeClientOptions(config, options);
-        const runtime = effective.runtime;
+        const runtime = options.runtime;
         if (
           runtime?.metroPort !== undefined &&
           !runtime.metroHost?.trim() &&
@@ -415,15 +415,16 @@ export function createAgentDeviceClient(
           daemonIsLocal(effective, host)
         ) {
           await devServer.requireLocalMetro(runtime.metroPort, effective.cwd ?? host.cwd);
-          if (options.metroReverse !== false) {
-            options = {
-              ...options,
-              metroReverse: true,
-              runtime: { ...runtime, metroHost: 'localhost' },
-            };
-          }
-        } else if (options.metroReverse) {
-          options = { ...options, metroReverse: false };
+          options = {
+            ...options,
+            metroReverse: options.metroReverse !== false,
+            runtime: { ...runtime, metroHost: 'localhost' },
+          };
+        } else if (options.metroReverse === true) {
+          throw new AppError(
+            'INVALID_ARGS',
+            'metroReverse requires a local daemon and an explicit metroPort without metroHost or bundleUrl.',
+          );
         }
         const data = await executeCommand<Record<string, unknown>>('open', options);
         const device = normalizeOpenDevice(data);

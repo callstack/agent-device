@@ -8,33 +8,40 @@ import {
   runAdbShell,
 } from './adb-executor.ts';
 
+export async function forwardAndroidMetro(
+  device: DeviceInfo,
+  port: number,
+): Promise<() => Promise<void>> {
+  const adb = resolveAndroidAdbProvider(device);
+  const reverse = createAndroidPortReverseManager(adb);
+  const endpoint = `tcp:${port}` as const;
+  const ownerId = `metro:${randomUUID()}`;
+  await reverse.ensure({ local: endpoint, remote: endpoint, ownerId }, { noRebind: true });
+  return async () => {
+    const current = (await reverse.list?.())?.find((mapping) => mapping.local === endpoint);
+    if (current?.remote === endpoint && current.ownerId === ownerId)
+      await reverse.removeAllOwned(ownerId);
+  };
+}
+
 export async function prepareAndroidMetro(
   device: DeviceInfo,
   input: OpenApplicationInput,
 ): Promise<OpenApplicationInput> {
-  const request = input.metroForward;
-  if (!request) return input;
-  const adb = resolveAndroidAdbProvider(device);
-  await request.start(async () => {
-    const reverse = createAndroidPortReverseManager(adb);
-    const endpoint = `tcp:${request.port}` as const;
-    const ownerId = `metro:${randomUUID()}`;
-    await reverse.ensure({ local: endpoint, remote: endpoint, ownerId }, { noRebind: true });
-    return async () => {
-      const current = (await reverse.list?.())?.find((mapping) => mapping.local === endpoint);
-      if (current?.remote === endpoint && current.ownerId === ownerId)
-        await reverse.removeAllOwned(ownerId);
-    };
-  });
   const app = input.appBundleId;
+  const { metroHost, metroPort, bundleUrl } = input.runtimeHints?.values ?? {};
   if (
     !app ||
+    !metroPort ||
+    bundleUrl ||
+    (metroHost !== 'localhost' && metroHost !== '127.0.0.1') ||
     isDeepLinkTarget(input.target ?? '') ||
     input.positionals.length !== 1 ||
     input.runtimeLaunchUrl ||
     input.execution.activity
   )
     return input;
+  const adb = resolveAndroidAdbProvider(device);
   const result = await runAdbShell(adb.exec, ['dumpsys', 'package', app], {
     allowFailure: true,
     timeoutMs: 3000,
@@ -45,7 +52,7 @@ export async function prepareAndroidMetro(
   );
   const [scheme] = schemes;
   if (!scheme || schemes.size !== 1) return input;
-  const url = encodeURIComponent(`http://localhost:${request.port}`);
+  const url = encodeURIComponent(`http://${metroHost}:${metroPort}`);
   return {
     ...input,
     runtimeHints: undefined,

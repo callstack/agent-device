@@ -146,7 +146,8 @@ test('binary installed metadata uses shared Expo launch hints and explicit URL p
     },
   });
   f.session.client.listApps = async () => [
-    { bundleId: 'com.example.app', name: 'Example', installType: 'User' },
+    { bundleId: 'com.apple.system', name: 'System', installType: 'System' },
+    { bundleId: 'com.example.app', name: 'Example', installType: 'user' },
   ];
   const lifecycle = f.runner.bindApplicationLifecycle({
     signal: new AbortController().signal,
@@ -159,12 +160,12 @@ test('binary installed metadata uses shared Expo launch hints and explicit URL p
     appBundleId: 'com.example.app',
     surface: 'app' as const,
     hasExistingSession: true,
-    relaunch: false,
+    relaunch: true,
     prewarmRunnerBeforeOpen: false,
     enableTestIme: false,
     stateDir: f.directory,
     runtimeHints: {
-      values: { metroHost: 'localhost', metroPort: '8081' },
+      values: { metroHost: 'localhost', metroPort: '8085' },
       apply: async () => {},
     },
     execution: {},
@@ -173,8 +174,9 @@ test('binary installed metadata uses shared Expo launch hints and explicit URL p
   expect(vi.mocked(f.session.client.simctl).mock.calls.map(([args]) => args)).toContainEqual([
     'openurl',
     'booted',
-    'exp+example://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8081&disableAutoLaunch=1',
+    'exp+example://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8085&disableAutoLaunch=1',
   ]);
+  expect(f.storage.calls.some((call) => call.bundleId === 'com.apple.system')).toBe(false);
   await lifecycle.openApplication({ ...input, runtimeLaunchUrl: 'custom://explicit' });
   const urls = vi
     .mocked(f.session.client.simctl)

@@ -43,14 +43,16 @@ export async function requireLocalMetro(port: number, projectRoot: string): Prom
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new AppError('INVALID_ARGS', 'Metro port must be an integer from 1 to 65535.');
   }
-  const { probeProjectMetro } = await import('./metro/metro-dev-server-discovery.ts');
+  const { probeProjectMetro, METRO_OPEN_REASONS } =
+    await import('./metro/metro-dev-server-discovery.ts');
   const url = new URL(`http://localhost:${port}/`);
   if (!(await probeProjectMetro(url, projectRoot, 2000))) {
-    throw new AppError(
-      'COMMAND_FAILED',
-      `Start Metro for ${projectRoot} on localhost:${port} before opening the app.`,
-      { port, projectRoot },
-    );
+    throw new AppError('COMMAND_FAILED', `Metro is not reachable at localhost:${port}.`, {
+      reason: METRO_OPEN_REASONS.unreachable.reason,
+      port,
+      projectRoot,
+      hint: `Start Metro in ${projectRoot} on port ${port}, then retry open. Use --metro-host for a remote server.`,
+    });
   }
 }
 

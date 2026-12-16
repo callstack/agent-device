@@ -7,6 +7,7 @@ import type {
   AppleApplicationTools,
   RuntimeHintsApplicationInput,
   OpenApplicationInput,
+  StartMetroForward,
 } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { AppsFilter } from '@agent-device/contracts/device';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
@@ -65,6 +66,7 @@ export type ProviderAndroidHost = Readonly<{
     device: DeviceInfo,
     adb: AndroidAdbProvider,
   ): {
+    forward: StartMetroForward;
     prepare(input: OpenApplicationInput): Promise<OpenApplicationInput>;
     applyRuntimeHints(input: RuntimeHintsApplicationInput): Promise<void>;
     clearRuntimeHints(input: RuntimeHintsApplicationInput): Promise<void>;

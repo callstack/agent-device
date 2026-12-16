@@ -111,7 +111,7 @@ export async function openCliOutput(
   }
   if (result.metroForwardedPort) {
     lines.push(
-      `Metro forwarded from device localhost:${result.metroForwardedPort} to host localhost:${result.metroForwardedPort}.`,
+      `Metro forwarded from device localhost:${result.metroForwardedPort} to host localhost:${result.metroForwardedPort} until close or disconnect.`,
     );
   }
   // An open with a target: the composed initial snapshot renders through the SAME

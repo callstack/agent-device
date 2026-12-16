@@ -74,7 +74,10 @@ async function createProviderAndroidHost(runOnHost: RunOnHost): Promise<Provider
     bindRuntimeHints: (device, adb) => {
       const run = scoped(device, adb) as RunOnHost;
       return {
-        prepare: (input) => run(() => mechanics.prepareAndroidMetro(device, input)),
+        prepare: (input) =>
+          run(async () => (await mechanics.loadAndroidMetro()).prepareAndroidMetro(device, input)),
+        forward: (port) =>
+          run(async () => (await mechanics.loadAndroidMetro()).forwardAndroidMetro(device, port)),
         applyRuntimeHints: (input) =>
           run(async () => {
             const { applyRuntimeHintValues } = await import('./platform-runtime-runtime-hints.ts');

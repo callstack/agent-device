@@ -188,7 +188,7 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     max: 65535,
     usageLabel: '--metro-port <port>',
     usageDescription:
-      'Metro port. On open, a port alone verifies this project and forwards localhost on Android ADB and Limrun iOS',
+      'Metro port. On open with a local daemon, a port alone verifies this project and forwards localhost on Android ADB and Limrun iOS until close or disconnect',
     projectConfig: false,
     recorded: true,
   },
@@ -198,7 +198,8 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     type: 'boolean',
     setValue: false,
     usageLabel: '--no-metro-reverse',
-    usageDescription: 'open: verify local Metro but leave port forwarding to the caller',
+    usageDescription:
+      'open: verify this project on localhost and use your existing route without creating a forward',
     projectConfig: false,
     recorded: false,
   },

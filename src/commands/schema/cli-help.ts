@@ -360,7 +360,7 @@ hotspots, retained-object leak evidence, or a small runtime eval to confirm JS
 state. Do not use this as the default React Native profiler.
 
 Setup:
-  Start Metro and open the app first. For Android devices and emulators, open <app> --metro-port 8081 sets up ADB reverse.
+  Start Metro and open the app first. For Android devices/emulators, make sure Metro is reachable from the app, typically with adb reverse tcp:8081 tcp:8081. The open --metro-port 8081 option sets this up for you.
   When an iOS simulator app opened with plain open on a local device reports its dev server, target list without --url looks there instead of scanning the default ports.
   In remote bridge sessions, omit --url for target list/select after connect; agent-device derives the Metro CDP URL from the prepared remote runtime.
   agent-device cdp target list --url http://127.0.0.1:8081

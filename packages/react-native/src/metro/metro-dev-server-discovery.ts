@@ -54,6 +54,13 @@ export type ResolvedMetroReloadServer = Readonly<{
   resolvedBy: MetroServerResolutionSource;
 }>;
 
+export const METRO_OPEN_REASONS = {
+  // A local port was requested but no dev server answered.
+  unreachable: { reason: 'metro_unreachable' },
+  // A service answered without proving it serves the requested project.
+  unverified: { reason: 'metro_project_unverified', commands: ['metro'] },
+} as const satisfies ReasonTable<'open'>;
+
 export const METRO_RELOAD_REASONS = {
   // No dev server is bound to the session and none was found for its app; nothing was reloaded.
   devServerUnresolved: { reason: 'metro_dev_server_unresolved' },
@@ -385,6 +392,8 @@ export async function probeProjectMetro(
     `Cannot verify Metro for ${projectRoot} at ${serverUrl.origin}. Check /status and X-React-Native-Project-Root.`,
     {
       projectRoot,
+      reason: METRO_OPEN_REASONS.unverified.reason,
+      hint: 'Start Metro from the project directory on a free port, then retry with that port.',
       serverRoot: server?.projectRoot,
       address: serverUrl.origin,
     },

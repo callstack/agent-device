@@ -273,6 +273,12 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `APP_LOG_CURSOR_EXPIRED` | The cursor names a position that `logs clear` or rotation removed. `details.earliestCursor` is the oldest position still readable. |
 | `simulator-log-stream-launch-timeout` | The simulator log stream did not start in time. |
 
+### `metro`
+
+| Reason | Meaning |
+| --- | --- |
+| `metro_project_unverified` | A service answered without proving it serves the requested project. |
+
 ### `network`
 
 | Reason | Meaning |
@@ -301,6 +307,8 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `invalid-harmony-ability-name` | --activity is not an ability name the module.json5 format can carry. |
 | `launch-arg-not-a-plain-word` | A HarmonyOS --launch-args entry is not a nonempty plain word of letters, digits, and _@%+=:,./-. |
 | `open-not-foreground` | The launch was refused (a locked screen) or the poll answered without the app. |
+| `metro_unreachable` | A local port was requested but no dev server answered. |
+| `metro_project_unverified` | A service answered without proving it serves the requested project. |
 | `android_test_ime_recovery_fence_failed` | The recovery records that keep the IME switch safe could not be persisted, so the switch stays unsafe. |
 
 ### `orientation`

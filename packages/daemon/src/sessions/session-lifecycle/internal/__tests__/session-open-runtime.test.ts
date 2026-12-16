@@ -4,7 +4,10 @@ import { test, expect, vi, beforeEach } from 'vitest';
 import path from 'node:path';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonRequest } from '../../../../core/daemon-request.ts';
-import type { OpenApplicationInput } from '@agent-device/contracts/application-lifecycle-runtime';
+import type {
+  OpenApplicationInput,
+  OpenApplicationPreparationInput,
+} from '@agent-device/contracts/application-lifecycle-runtime';
 import { fakeCreateCommandSurface } from '../../../../__tests__/support/command-surface-fake.ts';
 
 const mockResolveTargetDevice = vi.hoisted(() => vi.fn());
@@ -287,6 +290,21 @@ test('open applies launch-only flags only to the direct app launch before runtim
   ]);
 });
 
+test('unsupported forwarding fails before applying hints or launching the app', async () => {
+  mockResolveTargetDevice.mockResolvedValue(makeAndroidEmulator());
+  mockResolveAndroidPackage.mockResolvedValue('com.example.demo');
+  const response = runSessionCommand(makeSessionStore(), {
+    session: 'unsupported-route',
+    command: 'open',
+    positionals: ['com.example.demo'],
+    flags: { platform: 'android', metroReverse: true },
+    runtime: { metroHost: 'localhost', metroPort: 8085 },
+  });
+  await expect(response).rejects.toMatchObject({ code: 'UNSUPPORTED_OPERATION' });
+  expect(mockDispatch).not.toHaveBeenCalled();
+  expect(mockApplyRuntimeHints).not.toHaveBeenCalled();
+});
+
 test('verified local Metro is acquired before dispatch, reused and released by session close', async () => {
   const store = makeSessionStore();
   const session = 'metro-route';
@@ -298,9 +316,9 @@ test('verified local Metro is acquired before dispatch, reused and released by s
       ...binding,
       operations: {
         ...binding.operations,
-        openApplication: async (input: OpenApplicationInput) => {
-          await input.metroForward?.start(create);
-          return await binding.operations.openApplication(input);
+        prepareApplicationOpen: async (input: OpenApplicationPreparationInput) => {
+          input.onMetroForward?.(create);
+          return await binding.operations.prepareApplicationOpen(input);
         },
       },
     };
