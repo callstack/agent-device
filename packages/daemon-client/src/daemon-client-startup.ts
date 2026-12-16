@@ -447,7 +447,9 @@ async function attemptLocalDaemonStartup(
   let launch: DaemonStartupLaunch;
   const spawnedAtMs = Date.now();
   try {
-    launch = startDaemon(settings);
+    // The attempt's one deadline, not a ceiling re-read per spawn: a retry inherits this
+    // startup's remaining window, and the launch's own probe spends only what is left of it.
+    launch = startDaemon(settings, deadline);
   } catch (error) {
     return await recoverFailedDaemonLaunch(settings, error);
   }
@@ -461,6 +463,8 @@ async function attemptLocalDaemonStartup(
   });
   const startup = await waitForDaemonStartup(deadline, settings, launch, observation);
   if (startup.kind === 'ready') {
+    // Ready means the launch's birth probe can decide nothing more; its CIM query is spent.
+    launch.releaseRetirementProbe();
     return { daemon: startup.daemon };
   }
   if (startup.kind === 'retry') {
@@ -740,7 +744,9 @@ async function readReadyLaunchedDaemon(
     // The host refused this client's connect to the daemon it launched, so readiness cannot be
     // observed and the outcome is terminal. It is not a failed startup: the stalled and ceiling paths
     // call `retireStartupAttempt`, which would signal a daemon this client cannot see, and a daemon
-    // that registered is healthy — this sandbox is not.
+    // that registered is healthy — this sandbox is not. The launch stays alive and unretired, so
+    // its birth probe is released here: nothing of this client's will read it again.
+    launch.releaseRetirementProbe();
     throw daemonConnectDeniedError({
       info,
       denial: probe.denial,
@@ -760,7 +766,7 @@ function isLaunchedDaemon(info: DaemonInfo, launch: DaemonStartupLaunch): boolea
   );
 }
 
-function startDaemon(settings: DaemonClientSettings): DaemonStartupLaunch {
+function startDaemon(settings: DaemonClientSettings, deadline: number): DaemonStartupLaunch {
   const launchSpec = resolveDaemonLaunchSpec();
   return launchDaemonProcess({
     paths: settings.paths,
@@ -768,6 +774,7 @@ function startDaemon(settings: DaemonClientSettings): DaemonStartupLaunch {
     env: settings.host.env,
     cwd: settings.host.cwd,
     ownedStateDir: settings.ownedStateDir,
+    startupDeadlineMs: deadline,
     args: launchSpec.useSrc
       ? ['--experimental-strip-types', launchSpec.srcPath]
       : [launchSpec.distPath],

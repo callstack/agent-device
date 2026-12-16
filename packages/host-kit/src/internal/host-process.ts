@@ -6,11 +6,13 @@ import type {
   HostProcessIdentityFacts,
   HostProcessIdentityObservation,
   HostProcessInfo,
+  IdentityReadRequest,
   ListHostProcessesOptions,
   ProcessIdentityVerdict,
   ProcessStopBudget,
   ProcessStopIdentity,
   ProcessStopTarget,
+  ReadProcessIdentityOptions,
   WindowsProcessRow,
 } from './host-process-types.ts';
 import type { ReasonTable } from '@agent-device/kernel/errors';
@@ -55,11 +57,12 @@ const PS_TIMEOUT_MS = 1_000;
 // cannot substitute another `ps`. NixOS keeps procps only in its root-owned system profile. With
 // neither present, `/bin/ps` runs and fails closed. Windows hosts take the CIM query instead.
 const HOST_PS_COMMANDS = ['/bin/ps', '/run/current-system/sw/bin/ps'] as const;
-// PowerShell pays a fixed startup cost before the CIM query even runs, so every
-// Windows process-table read gets at least this budget instead of the `ps` one.
+// PowerShell pays a fixed startup cost before the CIM query runs, so every Windows
+// process-table read gets at least this budget instead of the `ps` one. A filtered CIM
+// query took up to 5.83 s on Windows 11 (#5608); Node arms no timer past its maximum.
 const WINDOWS_PS_TIMEOUT_MS = 2_000;
-// PowerShell startup and a filtered CIM query took up to 5.83 s on Windows 11 (#5608).
 const WINDOWS_IDENTITY_TIMEOUT_MS = 8_000;
+const NODE_TIMER_MAX_DELAY_MS = 2_147_483_647;
 const WINDOWS_PROCESS_TOOL = 'powershell.exe';
 const LINUX_BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id';
 
@@ -75,9 +78,7 @@ export function hostNodeVersion(): string {
   return process.version;
 }
 
-export function hostPlatform(): NodeJS.Platform {
-  return process.platform;
-}
+export const hostPlatform = (): NodeJS.Platform => process.platform;
 
 export function hostProcessId(): number {
   return process.pid;
@@ -116,9 +117,9 @@ export function isProcessGroupAlive(pid: number): boolean {
 /** Off-loop ownership read for answers that decide a signal; see {@link readProcessIdentities}. */
 export async function readProcessIdentityFacts(
   pid: number,
-  timeoutMs?: number,
+  options?: IdentityReadRequest,
 ): Promise<HostProcessIdentityFacts> {
-  return (await readProcessIdentities([pid], timeoutMs)).get(pid) ?? UNANSWERED_IDENTITY;
+  return (await readProcessIdentities([pid], options)).get(pid) ?? UNANSWERED_IDENTITY;
 }
 
 const UNANSWERED_IDENTITY: HostProcessIdentityFacts = Object.freeze({
@@ -128,25 +129,24 @@ const UNANSWERED_IDENTITY: HostProcessIdentityFacts = Object.freeze({
 });
 
 /**
- * What the host says about each pid named, off the event loop. Every pid shares the same process
- * table reads: on POSIX one `ps` for state and start time and one for the command, run
- * concurrently so a loaded host pays one budget for the set; on Windows one CIM query. A pid the
- * host did not answer for maps to all-`null` facts, which is unknown evidence, never absence.
- *
- * Nothing about another process is cached: its identity is the fact a caller is about to act on,
- * and a pid can change hands between two reads. Only this process's own identity is reused, by
- * `readCurrentOwnerIdentity`, because a process's own start time never changes.
+ * What the host says about each pid named, off the event loop: POSIX runs one `ps` for state and
+ * start time and one for the command, Windows one CIM query. Unanswered pids map to all-`null`
+ * facts: unknown evidence, never absence. Nothing is cached across reads except this process's
+ * own identity in `readCurrentOwnerIdentity`; a pid can change hands between two reads.
  */
 export async function readProcessIdentities(
   pids: Iterable<number>,
-  timeoutMs?: number,
+  request?: IdentityReadRequest,
 ): Promise<ReadonlyMap<number, HostProcessIdentityFacts>> {
   const selected = uniquePositivePids(pids);
   const facts = new Map<number, HostProcessIdentityFacts>();
   if (selected.length === 0) return facts;
   // What a host says about a pid is never a toolchain command to route elsewhere.
   const rows = await withoutCommandExecutorOverride(() =>
-    readProcessIdentityRows(selected, timeoutMs),
+    readProcessIdentityRows(
+      selected,
+      typeof request === 'number' ? { timeoutMs: request } : request,
+    ),
   );
   for (const pid of selected) facts.set(pid, rows.get(pid) ?? UNANSWERED_IDENTITY);
   return facts;
@@ -154,10 +154,10 @@ export async function readProcessIdentities(
 
 async function readProcessIdentityRows(
   pids: readonly number[],
-  timeoutMs?: number,
+  budget?: ReadProcessIdentityOptions,
 ): Promise<ReadonlyMap<number, HostProcessIdentityFacts>> {
   if (isWindowsHostPlatform()) {
-    const rows = await readWindowsProcessRowsAsync(pids, timeoutMs);
+    const rows = await readWindowsProcessRowsAsync(pids, budget);
     // A terminated Windows process leaves the CIM table rather than lingering unreaped.
     return new Map(
       rows.map((row) => [
@@ -166,7 +166,7 @@ async function readProcessIdentityRows(
       ]),
     );
   }
-  const psTimeoutMs = timeoutMs ?? PS_TIMEOUT_MS;
+  const psTimeoutMs = budget?.timeoutMs ?? PS_TIMEOUT_MS;
   const [identityRows, commandRows] = await Promise.all([
     readPosixIdentityRowsAsync(pids, psTimeoutMs),
     runHostPsAsync(HOST_PROCESS_COMMAND_PS_ARGS(pids), psTimeoutMs, parseHostProcessCommandRows),
@@ -517,9 +517,7 @@ export function parseHostProcessList(stdout: string): HostProcessInfo[] {
    CommandLine (daemon-identity match), and a terminated process leaves the table, so no live
    row is a zombie. A failed query is unknown evidence, exactly like a failed `ps`. */
 
-function isWindowsHostPlatform(): boolean {
-  return hostPlatform() === 'win32';
-}
+const isWindowsHostPlatform = (): boolean => hostPlatform() === 'win32';
 
 // Rows are `pid|ppid|creation|command`. The creation stamp is formatted with
 // the invariant culture, so the value recorded in daemon.json compares equal
@@ -583,12 +581,14 @@ function readWindowsProcessRows(pids: readonly number[]): WindowsProcessRow[] {
 
 async function readWindowsProcessRowsAsync(
   pids: readonly number[],
-  timeoutMs = WINDOWS_IDENTITY_TIMEOUT_MS,
+  options?: ReadProcessIdentityOptions,
 ): Promise<WindowsProcessRow[]> {
+  const { timeoutMs, signal } = options ?? {};
   try {
     const result = await runCmd(WINDOWS_PROCESS_TOOL, windowsProcessQueryArgs(pids), {
       allowFailure: true,
       timeoutMs: windowsBudgetMs(timeoutMs),
+      ...(signal ? { signal } : {}),
     });
     if (result.exitCode !== 0) return [];
     return parseWindowsProcessRows(result.stdout);
@@ -602,9 +602,12 @@ function readWindowsProcessRow(pid: number): WindowsProcessRow | undefined {
   return readWindowsProcessRows([pid]).find((candidate) => candidate.pid === pid);
 }
 
-function windowsBudgetMs(timeoutMs: number): number {
-  return Math.max(timeoutMs, WINDOWS_PS_TIMEOUT_MS);
-}
+// A budget past Node's timer maximum arms no timer; the representable delay bounds a query.
+const windowsBudgetMs = (timeoutMs?: number): number =>
+  Math.min(
+    Math.max(timeoutMs ?? WINDOWS_IDENTITY_TIMEOUT_MS, WINDOWS_PS_TIMEOUT_MS),
+    NODE_TIMER_MAX_DELAY_MS,
+  );
 
 async function listWindowsHostProcesses(
   options: ListHostProcessesOptions,
