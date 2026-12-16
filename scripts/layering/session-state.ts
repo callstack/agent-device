@@ -61,6 +61,7 @@ export const SESSION_STATE_FIELD_OWNERS: Readonly<Record<string, readonly string
   deferredSurface: ['packages/daemon/src/core/deferred-interaction-outcome.ts'],
 
   // App identity follows open, deployment and observation through named patches.
+  metroForward: ['packages/daemon/src/sessions/session-lifecycle/internal/session-open-state.ts'],
   appName: [
     'packages/daemon/src/sessions/handlers/session-app-deployment.ts',
     'packages/daemon/src/sessions/session-lifecycle/internal/session-open-state.ts',
