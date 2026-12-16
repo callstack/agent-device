@@ -406,6 +406,25 @@ export function createAgentDeviceClient(
       },
       open: async (options: AppOpenOptions) => {
         const session = resolveRequestSession(options);
+        const effective = mergeClientOptions(config, options);
+        const runtime = effective.runtime;
+        if (
+          runtime?.metroPort !== undefined &&
+          !runtime.metroHost?.trim() &&
+          !runtime.bundleUrl?.trim() &&
+          daemonIsLocal(effective, host)
+        ) {
+          await devServer.requireLocalMetro(runtime.metroPort, effective.cwd ?? host.cwd);
+          if (options.metroReverse !== false) {
+            options = {
+              ...options,
+              metroReverse: true,
+              runtime: { ...runtime, metroHost: 'localhost' },
+            };
+          }
+        } else if (options.metroReverse) {
+          options = { ...options, metroReverse: false };
+        }
         const data = await executeCommand<Record<string, unknown>>('open', options);
         const device = normalizeOpenDevice(data);
         const appBundleId = readOptionalString(data, 'appBundleId');
@@ -438,6 +457,9 @@ export function createAgentDeviceClient(
           startup: normalizeStartupSample(data.startup),
           runtime: normalizeRuntimeHints(data.runtime),
           device,
+          ...(typeof data.metroForwardedPort === 'number'
+            ? { metroForwardedPort: data.metroForwardedPort }
+            : {}),
           ...normalizeLaunchConfirmation(data),
           ...normalizeOpenSnapshotComposition(data),
           ...optionalCoordinates(data),

@@ -287,7 +287,52 @@ test('open applies launch-only flags only to the direct app launch before runtim
   ]);
 });
 
-test('open --metro-port alone defaults the host to 10.0.2.2 on an Android emulator', async () => {
+test('verified local Metro is acquired before dispatch, reused and released by session close', async () => {
+  const store = makeSessionStore();
+  const session = 'metro-route';
+  const close = vi.fn(async () => {});
+  const create = vi.fn(async () => close);
+  const bind: BindDevice = async (device, use) => {
+    const binding = await mockBindDeviceRuntime(device, use);
+    return {
+      ...binding,
+      operations: {
+        ...binding.operations,
+        openApplication: async (input: OpenApplicationInput) => {
+          await input.metroForward?.start(create);
+          return await binding.operations.openApplication(input);
+        },
+      },
+    };
+  };
+  mockResolveTargetDevice.mockResolvedValue(makeAndroidEmulator());
+  mockResolveAndroidPackage.mockResolvedValue('com.example.demo');
+  const applies = recordRuntimeHintApplies();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await runSessionCommand(
+      store,
+      {
+        session,
+        command: 'open',
+        positionals: ['com.example.demo'],
+        flags: { platform: 'android', metroReverse: true },
+        runtime: { metroHost: 'localhost', metroPort: 8085 },
+      },
+      bind,
+    );
+    expect(response).toMatchObject({ ok: true, data: { metroForwardedPort: 8085 } });
+  }
+  expect(applies).toHaveLength(2);
+  expect(applies[0]).toMatchObject({ host: 'localhost', port: '8085' });
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(close).not.toHaveBeenCalled();
+  expect(
+    await runSessionCommand(store, { session, command: 'close', positionals: [], flags: {} }),
+  ).toMatchObject({ ok: true });
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+test('a port without automatic forwarding keeps the emulator loopback alias', async () => {
   const sessionStore = makeSessionStore();
   const sessionName = 'runtime-open-port-only-android';
   const runtimeApplyCalls: Array<{ host?: string; port?: string }> = [];
@@ -355,7 +400,7 @@ test('open --metro-port alone defaults the host to 127.0.0.1 on an iOS simulator
   expect(sessionStore.getRuntimeHints(sessionName)?.hints?.metroHost).toBe('127.0.0.1');
 });
 
-test('open --metro-port alone stays host-ambiguous on a physical Android device', async () => {
+test('a port without automatic forwarding stays host-ambiguous on a physical Android device', async () => {
   const sessionStore = makeSessionStore();
   const sessionName = 'runtime-open-port-only-physical';
   const runtimeApplyCalls: Array<{ host?: string; port?: string }> = [];

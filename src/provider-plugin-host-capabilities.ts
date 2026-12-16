@@ -71,6 +71,22 @@ async function createProviderAndroidHost(runOnHost: RunOnHost): Promise<Provider
       ),
     createLeaseInteractor: (device, adb) =>
       withMethodScope(createAndroidInteractor(device, adb), runOnHost),
+    bindRuntimeHints: (device, adb) => {
+      const run = scoped(device, adb) as RunOnHost;
+      return {
+        prepare: (input) => run(() => mechanics.prepareAndroidMetro(device, input)),
+        applyRuntimeHints: (input) =>
+          run(async () => {
+            const { applyRuntimeHintValues } = await import('./platform-runtime-runtime-hints.ts');
+            await applyRuntimeHintValues({ device, ...input });
+          }),
+        clearRuntimeHints: (input) =>
+          run(async () => {
+            const { clearRuntimeHintValues } = await import('./platform-runtime-runtime-hints.ts');
+            await clearRuntimeHintValues({ device, ...input });
+          }),
+      };
+    },
     bindPerformance: async (device, adb, runtimeHost, owner) => {
       const scopedHost = withMethodScope({ ...runtimeHost }, scoped(device, adb) as RunOnHost);
       const { perfFrames, perfMemorySample, perfMemorySnapshot } =

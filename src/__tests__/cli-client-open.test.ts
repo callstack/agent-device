@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
 
@@ -198,15 +198,64 @@ describe('open command metro session hints', () => {
 
   test('open with only a Metro port binds reload to the local server on that port', async () => {
     const stateDir = tempStateDir();
-    const { client } = createOpenClient({ stateDir, session: 'proj-a' });
+    const { client, calls } = createOpenClient({ stateDir, session: 'proj-a' });
+    using probe = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('packager-status:running', {
+        headers: { 'X-React-Native-Project-Root': encodeURIComponent(process.cwd()) },
+      }),
+    );
     await runCommand(
       client,
       'open',
       readInputFromCli('open', ['MyApp'], flags({ metroPort: 8082 })),
     );
+    expect(probe).toHaveBeenCalledWith('http://localhost:8082/status', expect.anything());
+    expect(calls[0]?.flags?.metroReverse).toBe(true);
+    expect(calls[0]?.runtime).toMatchObject({ metroHost: 'localhost', metroPort: 8082 });
     expect(readMetroSessionFixture({ stateDir, session: 'proj-a' })).toEqual({
       controlBaseUrl: 'http://localhost:8082/',
     });
+  });
+
+  test.each(['missing', 'wrong project', 'missing root', 'unrelated service'])(
+    'refuses %s before open',
+    async (scenario) => {
+      const { client, calls } = createOpenClient({ stateDir: tempStateDir(), session: 'verify' });
+      using probe = vi.spyOn(globalThis, 'fetch');
+      if (scenario === 'missing') probe.mockRejectedValue(new Error('offline'));
+      else
+        probe.mockResolvedValue(
+          new Response(scenario === 'unrelated service' ? 'hello' : 'packager-status:running', {
+            headers:
+              scenario === 'missing root'
+                ? {}
+                : {
+                    'X-React-Native-Project-Root':
+                      scenario === 'wrong project' ? '/other' : process.cwd(),
+                  },
+          }),
+        );
+      await expect(
+        client.apps.open({ app: 'MyApp', runtime: { metroPort: 8085 } }),
+      ).rejects.toThrow(/Metro/);
+      expect(calls).toHaveLength(0);
+    },
+  );
+
+  test('opt-out keeps verification and sends no automatic route', async () => {
+    const { client, calls } = createOpenClient({ stateDir: tempStateDir(), session: 'manual' });
+    using probe = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('packager-status:running', {
+        headers: { 'X-React-Native-Project-Root': process.cwd() },
+      }),
+    );
+    const parsed = parseArgs(['open', 'MyApp', '--metro-port', '8085', '--no-metro-reverse'], {
+      strictFlags: true,
+    });
+    await runCommand(client, 'open', readInputFromCli('open', parsed.positionals, parsed.flags));
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(calls[0]?.flags?.metroReverse).toBe(false);
+    expect(calls[0]?.runtime?.metroHost).toBeUndefined();
   });
 
   test('a hintless open that creates the session clears a leftover same-name binding', async () => {

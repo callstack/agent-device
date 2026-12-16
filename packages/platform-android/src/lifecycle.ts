@@ -110,6 +110,10 @@ async function openAndroidApplication(
   binding: ReturnType<typeof bindLocalApplicationLifecycleInteractor>,
   input: OpenApplicationInput,
 ): Promise<OpenApplicationOutcome> {
+  if (input.metroForward) {
+    const { prepareAndroidMetro } = await import('./metro-forward.ts');
+    input = await prepareAndroidMetro(binding.device, input);
+  }
   const timing: MutableOpenTiming = {};
   const relaunching = input.relaunch && Boolean(input.target);
   const relaunchOwner = relaunching ? input.appBundleId : undefined;

@@ -73,11 +73,7 @@ function metroPrepareInput(projectRoot: string) {
  * case can read the cleanup verdict off the readiness failure. Fake timers keep the budget virtual.
  */
 async function runMetroPrepareThroughTimeout(projectRoot: string): Promise<AppError> {
-  const fetchMock = vi.fn().mockResolvedValue({
-    ok: true,
-    status: 200,
-    text: async () => 'packager-status:not-running',
-  });
+  const fetchMock = vi.fn().mockRejectedValue(new Error('not listening'));
   vi.stubGlobal('fetch', fetchMock);
   vi.useFakeTimers();
   const preparePromise = prepareMetroRuntime(

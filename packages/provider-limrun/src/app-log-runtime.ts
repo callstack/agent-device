@@ -74,6 +74,9 @@ export type LimrunPlatformRuntimeOwnerOptions = Omit<
     runtimeInstance: string;
     androidInteractionFacts: ProviderAndroidInteractionFacts;
     ownsDevice(device: DeviceInfo): boolean;
+    lifecycleSession?(
+      device: DeviceInfo,
+    ): import('./lease-ownership.ts').LimrunRuntimeSession | undefined;
     getIosRunner(device: DeviceInfo): LimrunIosRunner | undefined;
     getInteractor(device: DeviceInfo, runner?: RunnerContext): Interactor | undefined;
     getDeviceSession(device: DeviceInfo): LimrunScreenRecordingSession | undefined;
@@ -229,6 +232,7 @@ function bindLimrunAppLogs(
           signal,
           getInteractor: requireLimrunInteractor,
           resolveAppReference: (app) => options.resolveAppReference?.(device, app) ?? app,
+          session: options.lifecycleSession?.(device),
           configurePortReverse: options.configurePortReverse,
         },
         options.getIosRunner(device)?.bindApplicationLifecycle({

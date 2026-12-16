@@ -170,11 +170,22 @@ To drive an existing Watch, set `LIM_IOS_INSTANCE_URL` and `LIM_IOS_INSTANCE_TOK
 
 For an unpublished build, set `AGENT_DEVICE_LIMRUN_WATCHOS_RUNNER_APP` to the watchsimulator XCTest runner `.app` built from the same checkout with Xcode 27. Stable releases with Watch support download the matching Watch runner automatically. In the Node.js SDK, pass `iosModel: 'watch'` when creating your Limrun runtime.
 
-## Connect an iOS app to Metro
+## Connect an app to local Metro
+
+Start Metro on port 8085 in the project directory. After connecting to Limrun, use the same session for each command.
+
+```bash
+agent-device open com.example.app --metro-port 8085
+agent-device metro reload
+agent-device close
+agent-device disconnect
+```
+
+Before launch, agent-device checks that `localhost:8085/status` reports a running Metro and a project root matching this directory or its parent or child. Android uses ADB reverse. iOS uses the instance’s destination tunnel with only `localhost:8085` and inspection disabled. Neither route needs a public URL or a HAR capture. Close or disconnect releases the route. Use `--no-metro-reverse` for manual routing or pass `--metro-host` for a reachable server.
 
 Automatic launch URL discovery for an installed Expo dev client requires an HTTPS Limrun instance URL, one installed owner for its `exp+` scheme, and Metro runtime information. For a plaintext attachment, pass the URL explicitly with `agent-device open <app> --launch-url <url>`. If a launch prompt appears, inspect it with `agent-device alert get` and answer it with `agent-device alert accept --label "<open button>"` or `agent-device alert dismiss --label "<cancel button>"`.
 
-For a local Metro server, connect with `--provider-network-logs` and include `localhost:8081`, or your Metro port, in `--provider-network-hosts`. While the session is open, the app can reach that port on the machine running agent-device. See [Capture session network traffic](#capture-session-network-traffic) for the network changes this option makes. Otherwise, use a publicly reachable HTTPS Metro endpoint. `port reverse` is Android-only.
+Each instance has one destination tunnel. If [network capture](#capture-session-network-traffic) already uses it on iOS, include `localhost:8085` in `--provider-network-hosts` and open with `--metro-host localhost --metro-port 8085` to use that route.
 
 ## Read Android performance data
 

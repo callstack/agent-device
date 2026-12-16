@@ -10,6 +10,8 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { OwnerIdentity } from '@agent-device/host-kit/process';
 
+export { prepareAndroidMetro } from './metro-forward.ts';
+
 export async function cleanupApksimForOwner(
   host: HostEnvironment,
   owner: OwnerIdentity,

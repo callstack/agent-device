@@ -360,7 +360,7 @@ hotspots, retained-object leak evidence, or a small runtime eval to confirm JS
 state. Do not use this as the default React Native profiler.
 
 Setup:
-  Start Metro and open the app first. For Android devices/emulators, make sure Metro is reachable from the app, typically with adb reverse tcp:8081 tcp:8081.
+  Start Metro and open the app first. For Android devices and emulators, open <app> --metro-port 8081 sets up ADB reverse.
   When an iOS simulator app opened with plain open on a local device reports its dev server, target list without --url looks there instead of scanning the default ports.
   In remote bridge sessions, omit --url for target list/select after connect; agent-device derives the Metro CDP URL from the prepared remote runtime.
   agent-device cdp target list --url http://127.0.0.1:8081
@@ -665,7 +665,7 @@ Rules:
   Provider connect requires --session or AGENT_DEVICE_SESSION. Concurrent callers must name their own session on every command.
   To replace a hosted connection, pass --session <name> --force with the existing session name.
   Prefer short-lived AWS role credentials in CI. Generated connection profiles store app/device selectors and ARNs, not Limrun API keys or instance tokens, BrowserStack or TestMu AI access keys, or AWS credentials.
-  Limrun Android supports direct ADB port reverse for local Metro. Limrun iOS requires a public Metro URL because it cannot reach local host ports directly.
+  For local Metro on Limrun Android or iOS, start Metro in this project, then run open <app> --metro-port 8085. Android uses ADB reverse. Limrun iOS forwards only localhost:8085 without inspection. Close or disconnect to remove the route.
   After closing a device cloud session, run agent-device artifacts --json to retrieve provider video/log/dashboard URLs when the provider has made them available.
   connect proxy stores the connection profile and client identity. Proxy device leases are acquired on open and expire after five minutes without commands; when a lease expires or is released, the daemon ends the session opened under it and frees its device; devices may inspect proxy inventory without allocating.
   Multiple agents can share one proxy when each uses connect proxy, open, commands, close, and disconnect.

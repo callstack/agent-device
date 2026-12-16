@@ -137,6 +137,11 @@ export type OpenApplicationInput = Readonly<{
    * operation. Absent when the open requests no transport hint.
    */
   runtimeHints?: OpenApplicationRuntimeHints;
+  /** A verified local port. The session owns the route the platform opens and releases it on teardown. */
+  metroForward?: Readonly<{
+    port: number;
+    start: (create: () => Promise<() => Promise<void>>) => Promise<void>;
+  }>;
   execution: ApplicationLifecycleExecution;
 }>;
 

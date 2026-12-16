@@ -103,7 +103,7 @@ export function createExecAndroidPortReverseProvider(
   adb: AndroidAdbExecutor,
   providerOptions: AndroidExecPortReverseOptions = {},
 ): AndroidPortReverseProvider {
-  const bound = new Map<AndroidPortReverseEndpoint, string | undefined>();
+  const bound = new Map<AndroidPortReverseEndpoint, AndroidPortReverseMapping>();
   const list = async (options?: AndroidPortReverseOptions) => {
     const result = await adb(['reverse', '--list'], {
       allowFailure: true,
@@ -131,7 +131,7 @@ export function createExecAndroidPortReverseProvider(
   };
   return {
     async ensure(mapping, options) {
-      const noRebind = providerOptions.noRebind === true;
+      const noRebind = providerOptions.noRebind === true || options?.noRebind === true;
       const result = await adb(
         ['reverse', ...(noRebind ? ['--no-rebind'] : []), mapping.local, mapping.remote],
         { allowFailure: noRebind, signal: options?.signal, timeoutMs: options?.timeoutMs },
@@ -149,12 +149,12 @@ export function createExecAndroidPortReverseProvider(
               },
             );
       }
-      bound.set(mapping.local, mapping.ownerId);
+      bound.set(mapping.local, { ...mapping });
     },
     remove,
     async removeAllOwned(ownerId, options) {
       const locals = [...bound]
-        .filter(([, boundOwnerId]) => boundOwnerId === ownerId)
+        .filter(([, mapping]) => mapping.ownerId === ownerId)
         .map(([local]) => local);
       for (const local of locals) {
         await remove(local, options);
@@ -182,7 +182,7 @@ function rebindRefusedError(
 
 function parseAndroidReverseList(
   stdout: string,
-  bound: ReadonlyMap<AndroidPortReverseEndpoint, string | undefined>,
+  bound: ReadonlyMap<AndroidPortReverseEndpoint, AndroidPortReverseMapping>,
 ): AndroidPortReverseMapping[] {
   return stdout
     .split('\n')
@@ -190,10 +190,11 @@ function parseAndroidReverseList(
     .filter((parts): parts is [string, string, string] => parts.length >= 3)
     .map(([, local, remote]) => {
       const localEndpoint = local as AndroidPortReverseEndpoint;
+      const owned = bound.get(localEndpoint);
       return {
         local: localEndpoint,
         remote: remote as AndroidPortReverseEndpoint,
-        ownerId: bound.get(localEndpoint),
+        ownerId: owned && owned.remote === remote ? owned.ownerId : undefined,
       };
     });
 }

@@ -39,6 +39,21 @@ export function resolveRuntimeTransport(
   return resolveRuntimeTransportHints(runtime);
 }
 
+export async function requireLocalMetro(port: number, projectRoot: string): Promise<void> {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new AppError('INVALID_ARGS', 'Metro port must be an integer from 1 to 65535.');
+  }
+  const { probeProjectMetro } = await import('./metro/metro-dev-server-discovery.ts');
+  const url = new URL(`http://localhost:${port}/`);
+  if (!(await probeProjectMetro(url, projectRoot, 2000))) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      `Start Metro for ${projectRoot} on localhost:${port} before opening the app.`,
+      { port, projectRoot },
+    );
+  }
+}
+
 export async function prepareMetroRuntime(
   input: PrepareMetroRuntimeOptions,
   host: HostEnvironment,

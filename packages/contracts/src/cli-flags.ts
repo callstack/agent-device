@@ -91,6 +91,7 @@ export type CliFlags = CloudProviderProfileFields &
     iosXctestrunFile?: string;
     iosXctestDerivedDataPath?: string;
     iosXctestEnvDir?: string;
+    metroReverse?: boolean;
     testIme?: boolean;
     androidDeviceAllowlist?: string;
     remote?: boolean;

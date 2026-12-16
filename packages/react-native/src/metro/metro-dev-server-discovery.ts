@@ -345,19 +345,50 @@ export async function probeMetroServerStatus(
   timeoutMs: number,
 ): Promise<LocalMetroServer | undefined> {
   try {
-    const response = await fetch(new URL('status', serverUrl), {
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!response.ok) return undefined;
-    const body = await response.text();
-    if (!isMetroStatusBody(body)) return undefined;
-    const projectRoot = parseMetroProjectRootHeader(
-      response.headers.get(METRO_PROJECT_ROOT_HEADER),
-    );
-    return { serverUrl, ...(projectRoot ? { projectRoot } : {}) };
+    return await readMetroStatus(serverUrl, timeoutMs);
   } catch {
     return undefined;
   }
+}
+
+async function readMetroStatus(
+  serverUrl: URL,
+  timeoutMs: number,
+): Promise<LocalMetroServer | undefined> {
+  const response = await fetch(new URL('status', serverUrl).href, {
+    signal: AbortSignal.timeout(timeoutMs),
+    redirect: 'manual',
+  });
+  if (!response.ok) return undefined;
+  const body = await response.text();
+  if (!isMetroStatusBody(body)) return undefined;
+  const projectRoot = parseMetroProjectRootHeader(response.headers.get(METRO_PROJECT_ROOT_HEADER));
+  return { serverUrl, ...(projectRoot ? { projectRoot } : {}) };
+}
+
+/** Only an unreachable endpoint may be replaced by a newly started server. */
+export async function probeProjectMetro(
+  serverUrl: URL,
+  projectRoot: string,
+  timeoutMs: number,
+): Promise<boolean> {
+  const server = await readMetroStatus(serverUrl, timeoutMs).catch(() => null);
+  if (server === null) return false;
+  if (
+    server?.projectRoot &&
+    path.isAbsolute(server.projectRoot) &&
+    matchesProjectRoot(server, candidateProjectRoots([projectRoot]))
+  )
+    return true;
+  throw new AppError(
+    'COMMAND_FAILED',
+    `Cannot verify Metro for ${projectRoot} at ${serverUrl.origin}. Check /status and X-React-Native-Project-Root.`,
+    {
+      projectRoot,
+      serverRoot: server?.projectRoot,
+      address: serverUrl.origin,
+    },
+  );
 }
 
 /**

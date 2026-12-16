@@ -159,6 +159,7 @@ export function sessionResourceStopSteps(params: {
   ];
   return [
     ...durableCaptureStops.map(settleCommittedRecordStop),
+    ...(session.metroForward ? [{ step: 'metro_forward', run: session.metroForward.close }] : []),
     // The snapshot helper owns no durable record, so its failures stay its own.
     {
       step: 'platform_snapshot_helper',

@@ -222,3 +222,31 @@ test('the adb invocation adapters address through the platform builders', async 
   assert.deepEqual(host, androidAdbInvocation(androidAdbHostTarget(), host.command));
   assert.deepEqual(serializeAndroidAdbInvocation(host), ['disconnect', '127.0.0.1:62001']);
 });
+
+test('Limrun Android writes the verified Metro address over the lease ADB route', async () => {
+  const { android } = await limrunRuntimeDependencies({ env: process.env, cwd: process.cwd() });
+  const writes: string[] = [];
+  const binding = android.bindRuntimeHints?.(
+    {
+      platform: 'android',
+      id: 'limrun:android:lease-a',
+      name: 'Android',
+      kind: 'emulator',
+      target: 'mobile',
+      booted: true,
+    },
+    {
+      exec: async (_args, options) => {
+        if (options?.stdin) writes.push(String(options.stdin));
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+    },
+  );
+  assert.ok(binding);
+  await binding.applyRuntimeHints({
+    appId: 'com.example.demo',
+    values: { metroHost: 'localhost', metroPort: '8085' },
+  });
+  expect(writes).toHaveLength(2);
+  expect(writes[0]).toContain('<string name="debug_http_host">localhost:8085</string>');
+});

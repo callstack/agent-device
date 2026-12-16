@@ -227,16 +227,12 @@ async function cleanupAndroidPortReverse(session: LimrunAndroidSession): Promise
   if (!reverse?.list) return;
   const mappings = await reverse.list().catch(() => []);
   const owners = new Set<string>();
-  const unownedLocals: LimrunPortReverseEndpoint[] = [];
-  const sharedDevice = session.ownership === 'attached';
   for (const mapping of mappings) {
     if (mapping.ownerId) owners.add(mapping.ownerId);
-    else if (!sharedDevice) unownedLocals.push(mapping.local);
   }
-  await Promise.allSettled([
-    ...[...owners].map(async (ownerId) => await reverse.removeAllOwned(ownerId)),
-    ...unownedLocals.map(async (local) => await reverse.remove(local)),
-  ]);
+  await Promise.allSettled(
+    [...owners].map(async (ownerId) => await reverse.removeAllOwned(ownerId)),
+  );
 }
 
 async function runLimrunAndroidAdb(

@@ -103,6 +103,7 @@ export type AppOpenOptions = AgentDeviceRequestOverrides &
     saveScript?: boolean | string;
     /** #1258: overwrite an existing --save-script target instead of refusing. Alias: --overwrite. */
     force?: boolean;
+    metroReverse?: boolean;
     testIme?: boolean;
     noRecord?: boolean;
     runtime?: SessionRuntimeHints;
@@ -116,6 +117,7 @@ export type AppOpenResult = AppOpenResultBase &
   (LaunchConfirmationClientOutcome | LaunchConfirmationAbsent);
 
 type AppOpenResultBase = {
+  metroForwardedPort?: number;
   session: string;
   warnings?: string[];
   /**

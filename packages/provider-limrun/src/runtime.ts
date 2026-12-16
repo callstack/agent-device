@@ -860,7 +860,7 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
     return this.liveSession(this.leases.get(leaseId));
   }
 
-  private getSessionForDevice(device: DeviceInfo): LimrunRuntimeSession | undefined {
+  getSessionForDevice(device: DeviceInfo): LimrunRuntimeSession | undefined {
     const parsed = parseLimrunDeviceId(device.id);
     if (!parsed) return undefined;
     const session = this.liveSessionForLease(parsed.leaseId);
@@ -911,7 +911,7 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
     if (!session || session.platform === 'android') return session;
     throw unsupported(
       'port reverse',
-      'Direct Limrun iOS sessions cannot reach local host ports; use a bridge public URL.',
+      'For local Metro on Limrun iOS, use open <app> --metro-port <port>. Generic ADB reverse is Android-only.',
     );
   }
 }
@@ -934,6 +934,7 @@ async function loadLimrunPlatformRuntime(
     hasPendingRelease: (device) => runtime.hasPendingRelease(device),
     liveNetworkCaptureEntries: (device) => runtime.liveNetworkCaptureEntries(device),
     getInteractor: (device, runner) => runtime.getInteractor(device, runner),
+    lifecycleSession: (device) => runtime.getSessionForDevice(device),
     getIosRunner: (device) => runtime.getIosRunner(device),
     getDeviceSession: (device) => runtime.getDeviceSession(device),
     resolveAppReference: (device, app) => runtime.resolveAppReference(device, app),

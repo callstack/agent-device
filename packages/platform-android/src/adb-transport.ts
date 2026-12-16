@@ -105,6 +105,7 @@ export type AndroidPortReverseMapping = {
 };
 
 export type AndroidPortReverseOptions = {
+  noRebind?: boolean;
   signal?: AbortSignal;
   timeoutMs?: number;
 };

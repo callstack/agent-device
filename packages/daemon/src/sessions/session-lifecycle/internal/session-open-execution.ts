@@ -53,6 +53,7 @@ import {
 } from '../../session-runtime.ts';
 import { STARTUP_SAMPLE_METHOD, type StartupPerfSample } from './session-startup-metrics.ts';
 import { buildOpenResult } from './session-open-surface.ts';
+import { planMetroForward } from './session-metro-forward.ts';
 import { publishOpenSession, requireOpenSessionAdmission } from './session-open-state.ts';
 import {
   markDeferredInteractionOutcome,
@@ -300,6 +301,14 @@ export async function completeOpenCommand(params: {
       sessionStore.markCloseEffectsUnconfirmed(existingRef);
     }
   };
+  await using forward = planMetroForward(
+    existingSession?.metroForward,
+    req.flags?.metroReverse &&
+      runtimeHints?.metroHost === 'localhost' &&
+      (device.platform === 'android' || lifecycle.owner.kind === 'provider-runtime')
+      ? runtimeHints.metroPort
+      : undefined,
+  );
   const outcome = await lifecycle.operations
     .openApplication({
       target: openTarget,
@@ -314,6 +323,7 @@ export async function completeOpenCommand(params: {
       prewarmRunnerBeforeOpen: req.flags?.maestro?.prewarmRunnerBeforeOpen === true,
       enableTestIme: shouldActivateAndroidTestIme(device, req),
       stateDir: sessionStore.resolveDaemonStateDir(),
+      metroForward: forward.request,
       runtimeHints: openApplicationRuntimeHints(runtimeHints, applyRuntimeHints),
       execution: applicationLifecycleExecutionFromRequest(
         req,
@@ -371,6 +381,7 @@ export async function completeOpenCommand(params: {
     durationMs: timing.totalDurationMs,
     data: timing,
   });
+  const metroForward = await forward.finish(req.runtime !== undefined);
   const nextRef = publishOpenSession({
     req,
     sessionStore,
@@ -385,6 +396,8 @@ export async function completeOpenCommand(params: {
     bootOwnership,
     androidLaunchIdentity: params.androidLaunchIdentity,
   });
+  if (metroForward || existingSession?.metroForward) sessionStore.update(nextRef, { metroForward });
+  forward.commit();
   const openResult = buildOpenResult({
     sessionName: openDispatchSession?.name ?? resolvePublicSessionName(req),
     sessionStateDir,
@@ -418,7 +431,16 @@ export async function completeOpenCommand(params: {
     postOpenObservation: timing.postOpenObservation,
     result: openResult,
   });
-  return { type: 'opened', ref: nextRef, response: { ok: true, data: openResult } };
+  return {
+    type: 'opened',
+    ref: nextRef,
+    response: {
+      ok: true,
+      data: forward.request
+        ? { ...openResult, metroForwardedPort: forward.request.port }
+        : openResult,
+    },
+  };
 }
 
 function shouldHidePreviousClaimOwner(

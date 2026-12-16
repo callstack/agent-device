@@ -34,6 +34,7 @@ export type LimrunIosSession = {
   device: DeviceInfo;
   syncCache?: LimrunSyncCache;
   client: LimrunIosClient;
+  closeMetroTunnel?: () => void;
   /** Instance bearer token; the recording download the SDK would run inline is done by the host instead. */
   readonly token: string;
   readonly dependencies: Pick<LimrunRuntimeDependencies, 'host' | 'ios'>;

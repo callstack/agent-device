@@ -308,7 +308,7 @@ export type DirectApplicationLifecycleParams = Readonly<{
 
 /**
  * The lifecycle binding for an owner whose open and close are a single dispatch through its bound
- * interactor: no readiness phase, no runner, no runtime-hint or durable device state. Owners with
+ * interactor: no readiness phase, no runner, and only the hints admitted for this open. Owners with
  * native sequencing of their own (Apple, Android) build their operations directly instead.
  */
 export function bindDirectApplicationLifecycle(
@@ -353,6 +353,9 @@ async function openDirectApplication(
       interactor,
       positionals: [input.appBundleId ?? input.target],
     });
+  }
+  if (input.runtimeHints) {
+    await input.runtimeHints.apply({ appId: input.appBundleId, values: input.runtimeHints.values });
   }
   await invokeApplicationOpen({
     device: binding.device,
