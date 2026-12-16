@@ -48,10 +48,16 @@ The router offers 30 device profiles: 21 iOS and 9 Android, covering iPhone 15 t
 
 `connect cloud` installs `@agent-device/router` and keeps its vendor plugins installed. When one of them is missing, it installs them after sign-in and prints one progress line on stderr. A vendor you already installed keeps its version. Removing a single vendor is not supported: the next `connect cloud` installs it again. If the install fails, for example offline or without npm, `connect cloud` prints the command to run on stderr and books from the providers it already has. Copy that command as printed: a source build adds a release tag to it. The JSON output does not change.
 
+### Capture an iOS app screenshot for a pull request
+
+Replace `./build/Example.app` with your extracted iOS simulator build and `com.example.app` with its bundle ID.
+
 ```bash
 npm install -g agent-device@latest
 agent-device auth login
-agent-device connect cloud --platform ios --max-minutes 10 --max-usd 0.50 --session quickstart
+agent-device connect cloud --platform ios --needs app-install --max-minutes 10 --max-usd 0.50 --session quickstart
+agent-device install com.example.app ./build/Example.app --session quickstart
+agent-device open com.example.app --session quickstart
 agent-device snapshot -i --session quickstart
 agent-device screenshot ./screen.png --session quickstart
 agent-device disconnect --session quickstart
