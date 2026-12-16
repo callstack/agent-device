@@ -159,48 +159,97 @@ function registrationBooted(paths: DaemonPaths): () => boolean {
   return () => (booted ||= fs.existsSync(path.join(paths.baseDir, 'registration-held')));
 }
 
-test('a slower parent birth probe does not hide a child ready before the startup ceiling', async (t) => {
-  if (await skipWhenLoopbackUnavailable(t)) return;
-  vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '5000');
-  const http = await startHttpDaemonFixture({ devices: [] });
-  const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-slow-parent-probe-'));
-  const deferred = path.join(paths.baseDir, 'defer-publication');
-  fs.writeFileSync(deferred, 'wait');
-  const now = virtualClock();
-  const started = now.value;
-  const parentQueryMs = 5_830;
-  const childReadyMs = 3_000;
-  const readBirth = hostProcess.readProcessStartTime;
-  const parentProbe = vi
-    .spyOn(hostProcess, 'readProcessStartTime')
-    // The fixture first records its own child identity for cleanup.
-    .mockImplementationOnce(readBirth)
-    .mockImplementationOnce((_, timeoutMs) => {
-      now.value += Math.min(timeoutMs ?? 8_000, parentQueryMs);
-      if (now.value >= started + childReadyMs) fs.rmSync(deferred, { force: true });
-      return null;
+test.for([
+  { spawnElapsedMs: 0, childStartupMs: 3_000, expectedProbeMs: 2_000 },
+  { spawnElapsedMs: 3_200, childStartupMs: 1_000, expectedProbeMs: 900 },
+])(
+  'a slower Windows birth probe leaves time for RPC after spawn takes $spawnElapsedMs ms',
+  async ({ spawnElapsedMs, childStartupMs, expectedProbeMs }, t) => {
+    if (await skipWhenLoopbackUnavailable(t)) return;
+    vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '5000');
+    const http = await startHttpDaemonFixture({ devices: [] });
+    const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-slow-parent-probe-'));
+    const deferred = path.join(paths.baseDir, 'defer-publication');
+    fs.writeFileSync(deferred, 'wait');
+    const now = virtualClock();
+    const started = now.value;
+    const parentQueryMs = 5_830;
+    const childReadyMs = spawnElapsedMs + childStartupMs;
+    const readBirth = hostProcess.readProcessStartTime;
+    const parentProbe = vi
+      .spyOn(hostProcess, 'readProcessStartTime')
+      // The fixture first records its own child identity for cleanup.
+      .mockImplementationOnce(readBirth)
+      .mockImplementationOnce((_, timeoutMs) => {
+        now.value += Math.min(timeoutMs ?? 8_000, parentQueryMs);
+        if (now.value >= started + childReadyMs) fs.rmSync(deferred, { force: true });
+        return null;
+      });
+    let child: ReturnType<typeof runCmdDetachedMonitored> | undefined;
+    spawn.mockImplementation(
+      planRegisteredDaemonLaunches([
+        {
+          kind: 'registered',
+          paths,
+          fields: fields(http.port),
+          observe(launched) {
+            child = launched;
+            now.value += spawnElapsedMs;
+          },
+        },
+      ]),
+    );
+    pause.mockImplementation(async () => {
+      // The child uses its own registration budget and publishes a matching lock and birth.
+      now.value = Math.max(now.value, started + childReadyMs);
+      fs.rmSync(deferred, { force: true });
+      await realPause();
     });
-  spawn.mockImplementation(
-    planRegisteredDaemonLaunches([{ kind: 'registered', paths, fields: fields(http.port) }]),
-  );
-  pause.mockImplementation(async () => {
-    // The child uses its own registration budget and publishes a matching lock and birth.
-    now.value = Math.max(now.value, started + childReadyMs);
-    fs.rmSync(deferred, { force: true });
-    await realPause();
-  });
-  try {
-    const response = await sendToDaemon(request(paths));
-    assert.equal(response.ok, true);
-    assert.equal(http.rpcRequests.length, 1);
+    try {
+      const response = await sendToDaemon(request(paths));
+      assert.equal(response.ok, true);
+      assert.equal(http.rpcRequests.length, 1);
+      assert.equal(spawn.mock.calls.length, 1);
+      assert.equal(parentProbe.mock.calls[1]?.[1], expectedProbeMs);
+      assert.ok(child && isProcessAlive(child.pid), 'the ready child must not be retired');
+    } finally {
+      parentProbe.mockRestore();
+      fs.rmSync(deferred, { force: true });
+      await closeLoopbackServer(http.server);
+    }
+  },
+);
+
+test.skipIf(process.platform === 'win32')(
+  'POSIX retires an unregistered child when spawn exhausts the startup budget',
+  async () => {
+    vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '5000');
+    const now = virtualClock();
+    const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-expired-spawn-'));
+    let child: ReturnType<typeof runCmdDetachedMonitored> | undefined;
+    spawn.mockImplementation(
+      planRegisteredDaemonLaunches([
+        {
+          ...unregisteredDaemonLaunch(paths),
+          observe(launched) {
+            child = launched;
+            now.value += 5_001;
+          },
+        },
+      ]),
+    );
+    pause.mockImplementation(async (ms) => {
+      now.value += Number(ms);
+      await realPause();
+    });
+    const failure = await expectStartupFailure(sendToDaemon(request(paths)));
+    assert.equal(failure.details?.reason, 'startup-ceiling');
     assert.equal(spawn.mock.calls.length, 1);
-    assert.equal(parentProbe.mock.calls[1]?.[1], 2_000);
-  } finally {
-    parentProbe.mockRestore();
-    fs.rmSync(deferred, { force: true });
-    await closeLoopbackServer(http.server);
-  }
-});
+    assert.equal(fs.existsSync(paths.infoPath), false);
+    assert.ok(child && !isProcessAlive(child.pid), 'the verified child lifetime must be retired');
+    await child.exited;
+  },
+);
 
 test('a daemon slower than the retired 15 s budget starts successfully while it keeps reporting phases', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;

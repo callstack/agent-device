@@ -364,14 +364,10 @@ export function launchDaemonProcess(
     void monitored.exited.then(() => {
       startup.joined = true;
     });
-    // This is opportunistic: matching registration and lock records can recover the birth later.
-    const probeTimeoutMs = Math.min(
-      STARTUP_BIRTH_PROBE_TIMEOUT_MS,
-      (input.startupDeadline ?? Infinity) - Date.now(),
-    );
-    if (probeTimeoutMs > 0) {
-      startup.startTime = readProcessStartTime(monitored.pid, probeTimeoutMs) ?? undefined;
-    }
+    // Leave time for readiness polling on Windows. POSIX still needs the birth for cleanup after expiry.
+    const remainingMs = (input.startupDeadline ?? Infinity) - Date.now();
+    const windowsProbeMs = Math.min(STARTUP_BIRTH_PROBE_TIMEOUT_MS, Math.floor(remainingMs / 2));
+    startup.startTime = readProcessStartTime(monitored.pid, windowsProbeMs) ?? undefined;
     return startup.launch;
   } finally {
     fs.closeSync(logFd);
