@@ -114,7 +114,7 @@ export function buildSnapshotState(
     snapshotRefMinting(data),
     snapshotRoleDialect(data?.backend),
   );
-  if (data?.producer === 'cdp-dom') resolvePolicyCovers(classified);
+  if (data?.producer === 'cdp-dom') resolvePolicyCovers(scopedNodes, classified);
   const nodes = snapshotRaw
     ? classified
     : annotateUnmeasuredSnapshotNodes(

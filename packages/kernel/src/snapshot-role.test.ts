@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test } from 'vitest';
 import {
   annotateIosTabOwnership,
+  attachRefs,
   isStaticTextNode,
   legacySnapshotRoleSpelling,
   resolveSnapshotRole,
@@ -75,6 +76,17 @@ test.each(golden.cases)('$id leaves the acquired evidence verbatim', (testCase) 
     acquired.map(({ roleContext: _roleContext, ...evidence }) => evidence),
     before.map(({ roleContext: _roleContext, ...evidence }) => evidence),
   );
+});
+
+test('classification leaves hit links on the acquisition and out of published nodes', () => {
+  const raw = [
+    { index: 0, type: 'Button', policyCoverIndex: 1 },
+    { index: 1, type: 'Input', editable: true },
+  ];
+  const published = attachRefs(raw);
+  assert.equal(raw[0]?.policyCoverIndex, 1);
+  assert.equal(published[1]?.kind, 'text-field');
+  assert.ok(!('policyCoverIndex' in published[0]!));
 });
 
 test('only native and editable roles need the native class', () => {

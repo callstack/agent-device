@@ -278,11 +278,15 @@ export function attachRefs(
   minting: SnapshotRefMinting = 'dense',
   dialect?: SnapshotRoleDialect,
 ): SnapshotNode[] {
-  return nodes.map((node, idx) => ({
-    ...node,
-    ...(node.ref === undefined && minting !== 'dense' ? {} : { ref: node.ref ?? `e${idx + 1}` }),
-    kind: resolveSnapshotRole(node, dialect),
-  }));
+  return nodes.map((node, idx) => {
+    const classified = {
+      ...node,
+      ...(node.ref === undefined && minting !== 'dense' ? {} : { ref: node.ref ?? `e${idx + 1}` }),
+      kind: resolveSnapshotRole(node, dialect),
+    };
+    if ('policyCoverIndex' in classified) delete classified.policyCoverIndex;
+    return classified;
+  });
 }
 
 /**

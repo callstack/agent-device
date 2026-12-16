@@ -255,12 +255,15 @@ function scrollableAncestorsOf(
 }
 
 /** Consume projected hit links on freshly classified nodes. A removed cover keeps its detached description. */
-export function resolvePolicyCovers(nodes: SnapshotNode[]): void {
-  for (const node of nodes) {
-    if (!('policyCoverIndex' in node)) continue;
-    const cover = node.policyCoverIndex === undefined ? undefined : nodes[node.policyCoverIndex];
-    delete node.policyCoverIndex;
+export function resolvePolicyCovers(
+  projected: readonly RawSnapshotNode[],
+  nodes: SnapshotNode[],
+): void {
+  for (const [position, target] of projected.entries()) {
+    if (target.policyCoverIndex === undefined) continue;
+    const cover = nodes[target.policyCoverIndex];
     if (!cover) continue;
+    const node = nodes[position]!;
     const description = describeCoveringNode(cover, snapshotNodeKind(cover));
     if (description) node.coveredBy = description;
     else delete node.coveredBy;
