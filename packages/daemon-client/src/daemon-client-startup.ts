@@ -447,8 +447,9 @@ async function attemptLocalDaemonStartup(
   let launch: DaemonStartupLaunch;
   const spawnedAtMs = Date.now();
   try {
-    // The attempt's one deadline, not a ceiling re-read per spawn: a retry inherits this
-    // startup's remaining window, and the launch's own probe spends only what is left of it.
+    // The startup's one absolute deadline, shared by every retry: a retry inherits the
+    // remaining window instead of re-reading the ceiling, and the launch's Windows birth
+    // probe clamps it to 2–8 s and may outlast readiness.
     launch = startDaemon(settings, deadline);
   } catch (error) {
     return await recoverFailedDaemonLaunch(settings, error);

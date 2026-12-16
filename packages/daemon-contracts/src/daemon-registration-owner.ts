@@ -352,9 +352,9 @@ export function launchDaemonProcess(
     cwd: string;
     ownedStateDir?: OwnedReplayStateDir;
     /**
-     * The absolute startup deadline this launch's client judges readiness against, as
-     * `Date.now()` milliseconds. The Windows birth probe spends only this window, never more,
-     * so a retry inherits the startup's remaining time instead of a fresh budget.
+     * The absolute readiness deadline this launch's client judges against, as `Date.now()`
+     * epoch milliseconds, shared by every retry of the startup. Windows clamps the remaining
+     * time to 2–8 s for the birth probe, which may outlast readiness.
      */
     startupDeadlineMs?: number;
   }>,
