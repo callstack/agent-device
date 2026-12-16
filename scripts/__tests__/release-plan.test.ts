@@ -470,7 +470,7 @@ globalThis.setTimeout = (callback) => { callback(); return 0; };
         GITHUB_API_URL: 'https://api.github.test',
         GITHUB_REPOSITORY: 'owner/repo',
         GITHUB_REPOSITORY_ID: '3',
-        FRESH_PACKAGES: String(options.fresh ?? false),
+        FRESH_PACKAGES: String(options.fresh === true),
         GITHUB_TOKEN: 'fixture',
         GITHUB_OUTPUT: output,
         GITHUB_STEP_SUMMARY: path.join(root, 'summary'),
