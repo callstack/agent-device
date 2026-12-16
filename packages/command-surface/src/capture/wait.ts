@@ -1,7 +1,11 @@
 import type { CliFlags } from '@agent-device/contracts/command';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
+import { MAX_ARMABLE_WAIT_WINDOW_MS } from '@agent-device/command-registry/timeout-policy';
 import type { WaitCommandOptions } from '@agent-device/contracts/client';
-import { parseWaitPositionals } from '@agent-device/command-registry/wait-positionals';
+import {
+  parseWaitPositionals,
+  waitBudgetRefusal,
+} from '@agent-device/command-registry/wait-positionals';
 import type { WaitParsed } from '@agent-device/command-registry/wait-positionals';
 import { SELECTOR_SNAPSHOT_FLAGS } from '@agent-device/command-registry/flag-groups';
 import type { CommandResultMap } from '@agent-device/command-registry/command-result';
@@ -58,8 +62,7 @@ export const WAIT_COMMAND_OUTPUT_SCHEMAS = {
   ),
 } satisfies Pick<Record<keyof CommandResultMap, JsonSchema>, 'wait'>;
 
-const waitCommandDescription =
-  'Wait for a duration, text, snapshot ref, selector to appear, selector to be strictly absent, or stable UI. Text matches a label, identifier, or value; an editable field never matches by its current value or by a label that only repeats it, so text you typed does not satisfy it. The strict absence target requires zero selector matches; stable waits until the UI stays quiet for the requested window. Use it to verify an expected result, such as text that appears after a network call, instead of polling with snapshot.';
+const waitCommandDescription = `Wait for a duration, text, snapshot ref, selector to appear, selector to be strictly absent, or stable UI. Fixed waits and explicit timeouts can be at most ${MAX_ARMABLE_WAIT_WINDOW_MS} ms. Text matches a label, identifier, or value. An editable field never matches by its current value or by a label that only repeats it, so text you typed does not satisfy it. The strict absence target requires zero selector matches. Stable waits until the UI stays quiet for the requested window. Use it to verify an expected result, such as text that appears after a network call, instead of polling with snapshot.`;
 
 const waitCommandMetadata = defineFieldCommandMetadata(WAIT_COMMAND_NAME, waitCommandDescription, {
   kind: enumField(WAIT_KIND_VALUES),
@@ -88,9 +91,11 @@ const waitCliSchema = {
 export const waitCliReader: CliReader = (positionals, flags) =>
   readWaitOptionsFromPositionals(positionals, flags);
 
-export const waitDaemonWriter: DaemonWriter = direct(PUBLIC_COMMANDS.wait, (input) =>
-  waitPositionals(input as WaitCommandOptions),
-);
+export const waitDaemonWriter: DaemonWriter = direct(PUBLIC_COMMANDS.wait, (input) => {
+  const refusal = waitBudgetRefusal(input.durationMs) ?? waitBudgetRefusal(input.timeoutMs);
+  if (refusal) throw new AppError('INVALID_ARGS', refusal.message);
+  return waitPositionals(input as WaitCommandOptions);
+});
 
 export const waitCommandFacet = defineCommandFacet({
   name: WAIT_COMMAND_NAME,

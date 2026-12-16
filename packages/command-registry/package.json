@@ -51,10 +51,6 @@
       "types": "./src/post-action-observation.ts",
       "default": "./src/post-action-observation.ts"
     },
-    "./parse-timeout": {
-      "types": "./src/parse-timeout.ts",
-      "default": "./src/parse-timeout.ts"
-    },
     "./wait-positionals": {
       "types": "./src/wait-positionals.ts",
       "default": "./src/wait-positionals.ts"

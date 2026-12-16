@@ -1,12 +1,12 @@
 import { resolvePostActionObservationSupport } from './post-action-observation.ts';
-import { parseTimeout } from './parse-timeout.ts';
 import {
   DEFAULT_TIMEOUT_POLICY,
   INSTALL_REQUEST_TIMEOUT_MS,
   INSTALL_SOURCE_DAEMON_DEADLINE_MS,
   INSTALL_SOURCE_REQUEST_TIMEOUT_MS,
   LEASE_ALLOCATE_REQUEST_TIMEOUT_MS,
-  MAX_ARMABLE_ALERT_WAIT_WINDOW_MS,
+  MAX_ARMABLE_WAIT_WINDOW_MS,
+  parseTimeout,
 } from './timeout-policy.ts';
 import type { CommandTimeoutPolicy } from './types.ts';
 
@@ -96,7 +96,7 @@ const ALERT_WAIT_ACTION = 'wait';
  *    widens anything: reading the trailing number without its subaction would turn every
  *    `alert get 120000` into a 150 s envelope the command never uses.
  *
- * A window past {@link MAX_ARMABLE_ALERT_WAIT_WINDOW_MS} resolves to no envelope rather than a
+ * A window past {@link MAX_ARMABLE_WAIT_WINDOW_MS} resolves to no envelope rather than a
  * shortened one: the alert handler refuses it with its own typed reason before it polls, so the
  * caller never watches a wait end early.
  */
@@ -105,7 +105,7 @@ function resolveAlertWaitBudgetMs(positionals: string[]): number | null {
   if (action.toLowerCase() !== ALERT_WAIT_ACTION) return null;
   const windowMs = parseTimeout(positionals[1]);
   if (windowMs === null || windowMs <= 0) return null;
-  return windowMs > MAX_ARMABLE_ALERT_WAIT_WINDOW_MS ? null : windowMs;
+  return windowMs > MAX_ARMABLE_WAIT_WINDOW_MS ? null : windowMs;
 }
 
 /**
