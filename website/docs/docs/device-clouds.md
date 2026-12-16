@@ -57,7 +57,9 @@ agent-device screenshot ./screen.png --session quickstart
 agent-device disconnect --session quickstart
 ```
 
-`--max-minutes` limits how long a session runs, and `--max-usd` caps what it can charge. Always run `disconnect`: a session that isn't disconnected bills until its time limit. A session settles on a confirmed `disconnect`; an unconfirmed stop can leave it running until the router's sweep or its deadline ends it, and the charge stays capped by the session's hold. In CI, save `screen.png` as a job artifact and put the disconnect command in a cleanup step that runs even if a test fails. For CI, put an API key (`dr_live_…`) from the dashboard in `AGENT_DEVICE_CLOUD_API_KEY` instead of running `auth login`.
+`--max-minutes` limits how long a session runs, and `--max-usd` caps what it can charge. Always run `disconnect`: a session that isn't disconnected bills until its time limit. A session settles on a confirmed `disconnect`; an unconfirmed stop can leave it running until the router's sweep or its deadline ends it, and the charge stays capped by the session's hold.
+
+For CI, put an API key (`dr_live_…`) from the dashboard in `AGENT_DEVICE_CLOUD_API_KEY` instead of running `auth login`. Save `screen.png` as a job artifact. Put the disconnect command in a cleanup step that runs even if a test fails.
 
 Each session costs the provider's list price per minute, with no markup. Prepaid balance. [See pricing](https://agent-device.dev/router). For every `connect cloud` option and failure reason, see [Rent a cloud device](/docs/commands#rent-a-cloud-device).
 
