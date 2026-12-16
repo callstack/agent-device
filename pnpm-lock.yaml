@@ -1371,8 +1371,8 @@ importers:
         specifier: workspace:*
         version: link:../provider-revyl
       '@run-cloud/agent-device':
-        specifier: 0.2.0-next.4
-        version: 0.2.0-next.4
+        specifier: 0.2.0-next.5
+        version: 0.2.0-next.5
     devDependencies:
       '@agent-device/contracts':
         specifier: workspace:*
@@ -3134,8 +3134,8 @@ packages:
   '@rolldown/pluginutils@1.0.1':
     resolution: {integrity: sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw==}
 
-  '@run-cloud/agent-device@0.2.0-next.4':
-    resolution: {integrity: sha512-O3jcEGz7sPf6BmM7E3lqrrPx4HNPfzx2f1nyYgTsagLJq4lzrTQolCLT1gI66MXWNydD1I/KxSfs6DlXxmXbkw==}
+  '@run-cloud/agent-device@0.2.0-next.5':
+    resolution: {integrity: sha512-SC8n9K6yeDdEd2535JitUSOdIsyA4gfVzfFcHJ91AVQ3+N56tV2vVC481RQCoWydIN4yZ57TKj+642+JEt7xWQ==}
     engines: {node: '>=22.12'}
 
   '@sec-ant/readable-stream@0.4.1':
@@ -7591,7 +7591,7 @@ snapshots:
 
   '@rolldown/pluginutils@1.0.1': {}
 
-  '@run-cloud/agent-device@0.2.0-next.4': {}
+  '@run-cloud/agent-device@0.2.0-next.5': {}
 
   '@sec-ant/readable-stream@0.4.1': {}
 

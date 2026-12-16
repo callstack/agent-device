@@ -18,6 +18,7 @@ import {
 import { resolveCloudAdmission } from '../cli/connection/active-connection.ts';
 import { hostedPluginDaemonDir } from '../cli/connection/cloud-plugin-attachment.ts';
 import { runCliCapture } from './cli-capture.ts';
+import { attachmentDaemon } from './cli-cloud-attachment-daemon.fixtures.ts';
 import {
   cloudEnv,
   connectArgs,
@@ -369,3 +370,23 @@ test('forget with a stale v1 login clears a paired Limrun booking locally withou
   expect(readRemoteConnectionState(location)).toBeNull();
   expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);
 });
+
+test.each(['--provider-os-version', '--os-version'])(
+  'the booked Limrun runtime refuses %s before probing the guest',
+  async (flag) => {
+    const env = limrunEnv('current');
+    const broker = stubCloudApi();
+    broker.mockResolvedValueOnce(Response.json(limrunLease('ios'), { status: 201 }));
+    const result = await runCliCapture([...args('ios'), '--vendor', 'limrun', flag, '18'], {
+      env,
+      sendToDaemon: attachmentDaemon(env),
+    });
+    expect(result.code, result.stdout).toBe(1);
+    expect(JSON.parse(result.stdout).error).toMatchObject({
+      code: 'INVALID_ARGS',
+      details: { provider: 'limrun', flags: ['--provider-os-version'], stage: 'lease' },
+    });
+    expect(result.calls.map(({ command }) => command)).toEqual(['lease_allocate']);
+    expect(broker.mock.calls.at(-1)?.[1].method).toBe('DELETE');
+  },
+);

@@ -788,6 +788,22 @@ function grantedDevice(
     : cloudReceiptDevice({ model: target.name, osVersion: target.osVersion });
 }
 
+function readinessLeaseScope(
+  bound: BoundCloudAttachment,
+  savedState: RemoteConnectionState,
+  platform: 'ios' | 'android',
+) {
+  const flags: CliFlags = { ...bound.flags, session: savedState.session, platform };
+  // As in command dispatch: a saved lease that the generation no longer names is not renewed.
+  const state = reconcileHostedLease(savedState, flags, bound.hostedLease?.id);
+  // Only a new proxy-front lease chooses a device. A plugin attaches to the broker's assignment.
+  if (!bound.proxyFront || state.leaseId) {
+    delete flags.device;
+    delete flags.osVersion;
+  }
+  return { state, flags };
+}
+
 /** Takes or renews the lease within the budget: allocation and heartbeat stop with it. */
 async function acquireReadinessLease(
   client: AgentDeviceClient,
@@ -797,11 +813,7 @@ async function acquireReadinessLease(
   budget: ConnectBudget,
   options: { onRefusedGrant?: (state: RemoteConnectionState) => void } = {},
 ): Promise<{ state: RemoteConnectionState; flags: CliFlags }> {
-  const flags: CliFlags = { ...bound.flags, session: savedState.session, platform };
-  // As in command dispatch: a saved lease that the generation no longer names is not renewed.
-  const state = reconcileHostedLease(savedState, flags, bound.hostedLease?.id);
-  // `--device` and `--os` choose the model of a new lease; a granted lease names its device.
-  if (state.leaseId) Object.assign(flags, { device: undefined, osVersion: undefined });
+  const { state, flags } = readinessLeaseScope(bound, savedState, platform);
   try {
     // Allocates as the first `open` would, without an app: connect never sends `open` itself.
     const acquired = await acquireConnectionLease({

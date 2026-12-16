@@ -29,6 +29,8 @@ export type ProviderPluginDeclaration = PluginReleaseDeclaration &
      * core's release.
      */
     release?: string;
+    /** Exact pins in published router manifests that predate the current external release. */
+    routerPins?: ReadonlyMap<string, string>;
   }>;
 
 export const AWS_DEVICE_FARM: ProviderPluginDeclaration = {
@@ -67,12 +69,20 @@ const PROVIDER_PLUGIN_CATALOG: readonly ProviderPluginDeclaration[] = [
   BROWSERSTACK,
   LIMRUN,
   { provider: 'revyl', package: '@agent-device/revyl', label: 'Revyl' },
-  // Vetted by the maintainers; the first release with the apiVersion 3 plugin contract.
   {
     provider: 'runcloud',
     package: '@run-cloud/agent-device',
     label: 'run.cloud',
-    release: '0.2.0-next.4',
+    release: '0.2.0-next.5',
+    routerPins: new Map([
+      ['0.22.1', '0.2.0-next.4'],
+      ['0.22.2-nightly.20261212.435', '0.2.0-next.4'],
+      ['0.22.2', '0.2.0-next.4'],
+      ['0.22.3', '0.2.0-next.4'],
+      ['0.22.4', '0.2.0-next.4'],
+      ['0.22.5-nightly.20261213.449', '0.2.0-next.4'],
+      ['0.22.5-nightly.20261216.478', '0.2.0-next.4'],
+    ]),
   },
   {
     provider: 'testmu',
