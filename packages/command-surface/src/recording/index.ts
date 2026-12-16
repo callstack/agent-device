@@ -82,9 +82,9 @@ const RECORD_CLI_FLAGS: readonly FlagKey[] = [
 
 const recordCliSchema = {
   usageOverride:
-    'record start [path] [--scope <app|device|system>] [--fps <n>] [--quality <medium|high>] [--hide-touches] | record stop [--hide-touches] | record contact-sheet <video.mp4> [--out <sheet.png>]',
+    'record start [path] [--scope <app|device|system>] [--fps <n>] [--quality <medium|high>] [--hide-touches] | record stop [path] [--hide-touches] | record contact-sheet <video.mp4> [--out <sheet.png>]',
   usageFlags: [],
-  listUsageOverride: 'record start [path] | record stop | record contact-sheet <video>',
+  listUsageOverride: 'record start [path] | record stop [path] | record contact-sheet <video>',
   positionalArgs: ['start|stop|contact-sheet', 'path?'],
   allowedFlags: RECORD_CLI_FLAGS,
   flagsByAction: RECORD_FLAGS_BY_ACTION,

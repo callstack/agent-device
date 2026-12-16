@@ -148,6 +148,34 @@ test('record stop uses the client video path when telemetry arrives first', asyn
   });
 });
 
+test('record stop preserves the video parent in the derived telemetry path', async (t) => {
+  await withRecordingServer(t, async (cwd, stop) => {
+    const nested = path.join(cwd, 'nested');
+    fs.mkdirSync(nested);
+    const parent = `${nested}${path.sep}..`;
+    const outPath = `${parent}${path.sep}demo.mp4`;
+    const telemetryPath = `${parent}${path.sep}demo.gesture-telemetry.json`;
+    const data = await stop([telemetryArtifact, video], outPath);
+    expect(data).toMatchObject({ outPath, telemetryPath });
+    expect(fs.readFileSync(path.join(cwd, 'demo.mp4'), 'utf8')).toBe('video');
+    expect(fs.readFileSync(path.join(cwd, 'demo.gesture-telemetry.json'), 'utf8')).toBe(
+      'telemetry',
+    );
+  });
+});
+
+test('record stop prefers an explicit telemetry destination over its derived path', async (t) => {
+  await withRecordingServer(t, async (cwd, stop) => {
+    const outPath = path.join(cwd, 'out', 'demo.mp4');
+    const telemetryPath = path.join(cwd, 'custom', 'gestures.json');
+    const derived = path.join(cwd, 'out', 'demo.gesture-telemetry.json');
+    const data = await stop([telemetryArtifact, video], outPath, undefined, { telemetryPath });
+    expect(data).toMatchObject({ outPath, telemetryPath });
+    expect(fs.readFileSync(telemetryPath, 'utf8')).toBe('telemetry');
+    expect(fs.existsSync(derived)).toBe(false);
+  });
+});
+
 test('record stop replaces a destination symlink without writing through it', async (t) => {
   await withRecordingServer(t, async (cwd, stop) => {
     const destination = path.join(cwd, 'clip.mp4');

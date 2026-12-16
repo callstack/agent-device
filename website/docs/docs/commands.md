@@ -2496,7 +2496,7 @@ Exact behavior: `agent-device help diff`.
 Start or stop screen recording.
 
 ```bash
-agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--quality <medium|high>] [--hide-touches] | record stop [--hide-touches] | record contact-sheet <video.mp4> [--out <sheet.png>]
+agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--quality <medium|high>] [--hide-touches] | record stop [path] [--hide-touches] | record contact-sheet <video.mp4> [--out <sheet.png>]
 ```
 
 **`record start`**

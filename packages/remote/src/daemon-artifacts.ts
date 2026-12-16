@@ -787,10 +787,14 @@ async function resolveRecordStopPath(
       : undefined;
   if (videoPath && artifact.field === 'outPath') return { path: videoPath, fallback: false };
   if (videoPath && artifact.field === 'telemetryPath') {
-    const { deriveRecordingTelemetryPath } = await import(
-      '@agent-device/capture-kit/recording-telemetry'
-    );
-    return { path: deriveRecordingTelemetryPath(videoPath), fallback: false };
+    const { deriveRecordingTelemetryPath } =
+      await import('@agent-device/capture-kit/recording-telemetry');
+    const sibling = deriveRecordingTelemetryPath(path.basename(videoPath));
+    // Leave parent resolution to the same filesystem publication step used for the video.
+    // Joining the parent here would normalize it before the filesystem sees it.
+    const parent = path.dirname(videoPath);
+    const separator = parent.endsWith(path.sep) ? '' : path.sep;
+    return { path: `${parent}${separator}${sibling}`, fallback: false };
   }
   if (typeof artifact.fileName === 'string' && artifact.fileName.includes('\0')) return undefined;
   const fileName = localFileName(artifact.fileName) ?? `recording-${crypto.randomUUID()}`;
