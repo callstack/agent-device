@@ -179,7 +179,7 @@ const ANDROID_CLIPBOARD_READ_DENIED_HINT =
 
 /**
  * The refusal for a read the active test IME could not establish (#2685): the helper reached the
- * clipboard access but got no definite answer — a missing service, a changed IME, a contradictory
+ * clipboard access but got no definite answer — a missing service, an unknown IME, a contradictory
  * presence check, or a denied or thrown framework access. Fails closed: never an empty clipboard.
  */
 export function androidClipboardReadDeniedError(detail?: string): AppError {

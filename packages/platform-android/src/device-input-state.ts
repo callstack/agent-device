@@ -446,6 +446,7 @@ export async function readAndroidClipboardText(device: DeviceInfo): Promise<stri
   if (!reader) throw androidClipboardReadRouteUnavailableError();
   const outcome = await readAndroidImeHelperClipboard(reader.adb, reader.packageName);
   if (outcome.kind === 'clipboard-read') return outcome.text;
+  if (outcome.kind === 'clipboard-ime-changed') throw androidClipboardReadRouteUnavailableError();
   // The helper could not establish what the clipboard holds. Fail closed on the typed denial:
   // reporting an empty clipboard here would assert a fact the helper did not prove.
   if (outcome.kind === 'clipboard-indeterminate') {

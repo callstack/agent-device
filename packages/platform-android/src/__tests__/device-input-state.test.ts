@@ -755,6 +755,15 @@ describe('clipboard reads through the Android test IME', () => {
     );
   });
 
+  test('a keyboard switch after the settings check invalidates the clipboard route', async () => {
+    const error = await readReply('Broadcast completed: result=7, data="ime-changed"').catch(
+      (error: unknown) => error,
+    );
+    assert.ok(error instanceof AppError);
+    assert.equal(error.details?.reason, 'android_clipboard_read_route_unavailable');
+    assert.equal(error.details?.helperActive, undefined);
+  });
+
   // #2685: the Android 16 clipboard service answers a denied READ_CLIPBOARD access and a
   // genuinely empty clipboard with the same false/null pair, so the helper establishes access
   // first. The boundary pair: the same selected IME and editor, verified-empty access succeeds
@@ -767,6 +776,7 @@ describe('clipboard reads through the Android test IME', () => {
     // Denied access (locked device, denied app-op, or a contradiction the access guard caught):
     // the helper's code 6 ack fails closed on the typed denial even though a clip exists.
     for (const detail of [
+      'clipboard-denied:no-clipboard-service',
       'clipboard-denied:device-locked',
       'clipboard-denied:read-clip-op-denied',
       'clipboard-denied:read-clip-op-mode-1',

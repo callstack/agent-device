@@ -49,6 +49,7 @@ const IME_RESULT_NO_INPUT_CONNECTION = 3;
 const IME_RESULT_REJECTED_PAYLOAD = 4;
 const IME_RESULT_PROTOCOL_MISMATCH = 5;
 const IME_RESULT_CLIPBOARD_INDETERMINATE = 6;
+const IME_RESULT_CLIPBOARD_IME_CHANGED = 7;
 
 /**
  * Declared per-dispatch payload bound, mirrored by the helper: a base64 extra of at most 64_000
@@ -70,7 +71,8 @@ export type AndroidImeHelperDispatchOutcome = Readonly<
   // The clipboard read's own ack: the helper's primary-clip text, base64 on `data="text=..."`.
   // A committed ack with no readable text field is `unreadable-ack`, not an empty clipboard.
   | { kind: 'clipboard-read'; text: string }
-  // The helper could not establish what the clipboard holds — missing service, changed IME, a
+  | { kind: 'clipboard-ime-changed' }
+  // The helper could not establish what the clipboard holds — missing service, unknown IME, a
   // contradictory presence check, or a thrown access. Distinct from every answered state so the
   // reader fails closed instead of reporting an empty clipboard it could not verify.
   | { kind: 'clipboard-indeterminate'; detail: string }
@@ -140,6 +142,8 @@ function classifyAndroidImeBroadcastResult(
       return { kind: 'rejected-payload', detail: result.resultData || 'rejected' };
     case IME_RESULT_PROTOCOL_MISMATCH:
       return { kind: 'protocol-mismatch' };
+    case IME_RESULT_CLIPBOARD_IME_CHANGED:
+      return options.clipboardRead ? { kind: 'clipboard-ime-changed' } : unreadable;
     case IME_RESULT_CLIPBOARD_INDETERMINATE:
       return { kind: 'clipboard-indeterminate', detail: result.resultData || 'indeterminate' };
     default:

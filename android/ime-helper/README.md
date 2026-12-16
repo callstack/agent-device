@@ -84,7 +84,7 @@ reports it as a rejected broadcast, so a malformed broadcast cannot crash the IM
   produces. It reports an empty clipboard only when access is established and the presence check
   and the read-back agree on a null clip. A clip with no text item returns code 4 with
   `clipboard-no-text`. Every denied or indeterminate access — a missing clipboard service, a
-  changed input method, a locked device, a denied app-op, a presence check the read-back
+  missing input method setting, a locked device, a denied app-op, a presence check the read-back
   contradicts, or a framework call that threw — returns code 6 with `clipboard-denied:<cause>`;
   the helper never answers a denied access with an empty clipboard.
 
@@ -100,7 +100,8 @@ the transport prints when no receiver answered, so it is never a valid ack:
 | 3 | no current input connection (no focused editor) |
 | 4 | rejected payload (too large / malformed base64 / empty / unknown action) |
 | 5 | protocol mismatch |
-| 6 | clipboard read indeterminate: the helper could not establish what the clipboard holds (missing service, changed IME, a locked device or denied `android:read_clipboard` app-op, a presence check the read-back contradicts, or a denied/thrown framework access) and the data names how (`clipboard-denied:<cause>`). Never an empty clipboard — the host fails closed on this code |
+| 6 | clipboard read indeterminate: the helper could not establish what the clipboard holds (missing service, unknown IME, a locked device or denied `android:read_clipboard` app-op, a presence check the read-back contradicts, or a denied/thrown framework access) and the data names how (`clipboard-denied:<cause>`). Never an empty clipboard — the host fails closed on this code |
+| 7 | another keyboard was selected before the helper received the clipboard request (`ime-changed`) |
 
 Result data and log lines carry **codes and lengths only** (`utf16=<n>`), never user text — except
 the clipboard read's ack, whose whole answer is the copied text. An ack proves receiver

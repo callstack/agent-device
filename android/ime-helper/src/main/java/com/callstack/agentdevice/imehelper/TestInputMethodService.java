@@ -58,12 +58,8 @@ public class TestInputMethodService extends InputMethodService {
   static final int RESULT_NO_INPUT_CONNECTION = 3;
   static final int RESULT_REJECTED_PAYLOAD = 4; // too large / malformed / unknown action
   static final int RESULT_PROTOCOL_MISMATCH = 5;
-  // The clipboard read (#2685) got no definite answer: the service is missing, the selected IME is
-  // not this one, read access could not be established (locked device, denied READ_CLIPBOARD
-  // app-op), the clip's state contradicted a presence check, or the framework threw. A denial the
-  // platform reports as a false or absent clip must not read as an empty clipboard, so every
-  // indeterminate access answers this distinct code and the host fails closed.
   static final int RESULT_CLIPBOARD_INDETERMINATE = 6;
+  static final int RESULT_CLIPBOARD_IME_CHANGED = 7;
 
   // Senders must hold this to reach the receiver. adb shell (uid 2000) holds it — a co-installed
   // third-party app cannot be granted a signature|privileged permission, so it cannot inject text.
@@ -256,7 +252,7 @@ public class TestInputMethodService extends InputMethodService {
    * <p>Fails closed (#2685): the Android 16 clipboard service answers a denied OP_READ_CLIPBOARD
    * app-op, a locked device, or an unestablishable access with the same {@code false}/null pair
    * a genuinely empty clipboard produces, so the pair is never accepted on its own.
-   * {@link #clipboardAccessEstablished} must independently prove read access — lock state and the
+   * {@link #clipboardAccessDenial()} must independently prove read access — lock state and the
    * READ_CLIPBOARD app-op, read through the same paths the service uses — before a negative
    * presence check answers `text=`. Anything denied or indeterminate answers
    * {@link #RESULT_CLIPBOARD_INDETERMINATE} with the helper detail `clipboard-denied`.
@@ -268,11 +264,17 @@ public class TestInputMethodService extends InputMethodService {
       // The IME can change between the host's settings read and delivery of the broadcast.
       String selected =
           Settings.Secure.getString(getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
-      if (clipboard == null
-          || selected == null
-          || !new ComponentName(this, TestInputMethodService.class)
-              .equals(ComponentName.unflattenFromString(selected))) {
-        clipboardDenied(pending, "no-service-or-ime-changed");
+      ComponentName active = selected == null ? null : ComponentName.unflattenFromString(selected);
+      if (active == null) {
+        clipboardDenied(pending, "unknown-ime");
+        return;
+      }
+      if (!new ComponentName(this, TestInputMethodService.class).equals(active)) {
+        pending.setResult(RESULT_CLIPBOARD_IME_CHANGED, "ime-changed", null);
+        return;
+      }
+      if (clipboard == null) {
+        clipboardDenied(pending, "no-clipboard-service");
         return;
       }
       // Establish read access before any negative answer is believed: the service's denial and
