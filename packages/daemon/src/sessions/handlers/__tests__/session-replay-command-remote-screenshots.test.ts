@@ -44,7 +44,7 @@ async function runRemoteTest(steps: string[], publicNetworkOnly = true) {
       req,
       invoke: async (req) => {
         if (req.command !== 'screenshot') return errorResponse('COMMAND_FAILED', 'step failed');
-        expect(req.positionals?.[0]).toBeUndefined();
+        expect(req.positionals).toEqual([]);
         expect(req.flags?.out).toBeUndefined();
         const directory = path.join(root, `capture-${++capture}`);
         fs.mkdirSync(directory);
