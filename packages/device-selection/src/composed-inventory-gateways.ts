@@ -131,7 +131,7 @@ function createLocalDeviceInventoryGateway(
             const devices = await discoverFamily(
               loadSource,
               familyForSelector(selector),
-              { ...request, platform: selector },
+              { ...request, platform: selector, bestEffort: true },
               scope,
             );
             return Array.isArray(devices) ? devices : [];

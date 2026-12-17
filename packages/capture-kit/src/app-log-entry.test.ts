@@ -78,6 +78,39 @@ test.each([
   });
 });
 
+// Shapes captured from an apksim control socket, with the app's own text replaced.
+test.each([
+  {
+    text: '12-16 10:45:27.459  6694 10730750 I droidsim-jobs: finished #-20 after 2123ms: done',
+    expected: { level: 'info', nativeLevel: 'I', source: 'droidsim-jobs' },
+    message: 'finished #-20 after 2123ms: done',
+  },
+  {
+    text: '12-16 10:45:27.459  6694 10730750 D Ktor    : REQUEST: https://example.com',
+    expected: { level: 'debug', nativeLevel: 'D', source: 'Ktor' },
+    message: 'REQUEST: https://example.com',
+  },
+  {
+    text: '12-16 10:47:07.657  6694 10730750 E AndroidRuntime: \tat android.os.Looper.loop(Looper.java:397)',
+    expected: { level: 'error', nativeLevel: 'E', source: 'AndroidRuntime' },
+    message: '\tat android.os.Looper.loop(Looper.java:397)',
+  },
+  {
+    text: '12-16 10:47:07.657  6694 10730750 W Tag:',
+    expected: { level: 'warning', nativeLevel: 'W', source: 'Tag' },
+    message: '',
+  },
+])('reads the apksim threadtime line: $text', ({ text, expected, message }) => {
+  expect(parseAppLogLine({ text })).toEqual({
+    kind: 'log',
+    raw: text,
+    timestamp: text.slice(0, 18),
+    ...expected,
+    pid: 6694,
+    message,
+  });
+});
+
 test('reads a logs mark line as its own kind', () => {
   const text = '[agent-device][mark][2026-11-30T16:21:30.000Z] before submit';
   expect(parseAppLogLine({ text })).toEqual({
@@ -91,6 +124,7 @@ test('reads a logs mark line as its own kind', () => {
 test.each([
   'Timestamp               Ty Process[PID:TID]',
   '--------- beginning of main',
+  '04-19 17:02:14.735  5394  5394 I A03200/testTag: hilog line',
   '    at com.facebook.react.bridge.JavaMethodWrapper.invoke(JavaMethodWrapper.java:372)',
 ])('keeps a line in no known format as raw: %s', (text) => {
   expect(parseAppLogLine({ text, clipped: true })).toEqual({

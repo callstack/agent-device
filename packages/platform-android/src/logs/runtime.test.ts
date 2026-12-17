@@ -8,6 +8,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { describe, expect, test } from 'vitest';
 import { androidAppLogDescriptorCodec, createAndroidAppLogEnvelope } from './descriptor.ts';
 import { createAndroidAppLogRuntime } from './runtime.ts';
+import { ApksimProcesses } from '../apksim/lifecycle.ts';
 
 const device: DeviceInfo = {
   platform: 'android',
@@ -29,6 +30,7 @@ describe('Android app-log runtime', () => {
     for (const transport of [
       'android-logcat-local',
       'android-logcat-transport-composed',
+      'android-apksim-control',
     ] as const) {
       expect(
         androidAppLogDescriptorCodec.decode({
@@ -55,7 +57,7 @@ describe('Android app-log runtime', () => {
 
   test('binds complete local facts and preserves logcat recovery command parity', async () => {
     const fixture = hostFixture();
-    const owner = createAndroidAppLogRuntime(fixture.host);
+    const owner = createAndroidAppLogRuntime(fixture.host, new ApksimProcesses());
     const binding = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
 
     expect(binding.facts.operations.appLogStart).toEqual({ available: true });
@@ -92,7 +94,7 @@ describe('Android app-log runtime', () => {
 
   test('keeps unsafe package names out of adb arguments', async () => {
     const fixture = hostFixture();
-    const binding = await createAndroidAppLogRuntime(fixture.host).bind({
+    const binding = await createAndroidAppLogRuntime(fixture.host, new ApksimProcesses()).bind({
       device,
       intent: { kind: 'ordinary' },
       scope,
@@ -118,7 +120,7 @@ describe('Android app-log runtime', () => {
         throw reason;
       },
     });
-    const binding = await createAndroidAppLogRuntime(fixture.host).bind({
+    const binding = await createAndroidAppLogRuntime(fixture.host, new ApksimProcesses()).bind({
       device,
       intent: { kind: 'ordinary' },
       scope: { ...scope, signal: controller.signal },
@@ -130,7 +132,7 @@ describe('Android app-log runtime', () => {
 
   test('rejects cross-session start and recovery paths before host authority is used', async () => {
     const fixture = hostFixture();
-    const runtimeOwner = createAndroidAppLogRuntime(fixture.host);
+    const runtimeOwner = createAndroidAppLogRuntime(fixture.host, new ApksimProcesses());
     const binding = await runtimeOwner.bind({ device, intent: { kind: 'ordinary' }, scope });
     const envelope = createAndroidAppLogEnvelope({
       sessionId: 'session-1',
@@ -167,7 +169,7 @@ describe('Android app-log runtime', () => {
 
   test('classifies a captured narrow provider transport while preserving marker authority', async () => {
     const fixture = hostFixture({ processTransportMode: 'transport-composed' });
-    const binding = await createAndroidAppLogRuntime(fixture.host).bind({
+    const binding = await createAndroidAppLogRuntime(fixture.host, new ApksimProcesses()).bind({
       device,
       intent: { kind: 'ordinary' },
       scope,
@@ -198,7 +200,7 @@ describe('Android app-log runtime', () => {
       processTransportMode: 'transport-composed',
       processStartAvailable: false,
     });
-    const binding = await createAndroidAppLogRuntime(fixture.host).bind({
+    const binding = await createAndroidAppLogRuntime(fixture.host, new ApksimProcesses()).bind({
       device,
       intent: { kind: 'ordinary' },
       scope,
@@ -214,7 +216,7 @@ describe('Android app-log runtime', () => {
   test('rejects before envelope adoption when initial managed process publication fails', async () => {
     const failure = new Error('marker publication failed');
     const fixture = hostFixture({ processStartError: failure });
-    const binding = await createAndroidAppLogRuntime(fixture.host).bind({
+    const binding = await createAndroidAppLogRuntime(fixture.host, new ApksimProcesses()).bind({
       device,
       intent: { kind: 'ordinary' },
       scope,

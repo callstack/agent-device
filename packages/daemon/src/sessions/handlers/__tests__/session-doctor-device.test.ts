@@ -5,9 +5,11 @@ import {
   withTestDeviceInventoryProvider as withDeviceInventoryProvider,
 } from '@agent-device/device-selection/inventory-gateways-fixtures';
 import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
+import type { DeviceInventoryRequest } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { attachAdbFailureHint } from '@agent-device/platform-android/mechanics';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
+import { withLocalSocket } from '../../../core/daemon-policy.ts';
 import {
   appendDeviceInventoryCheck,
   createDoctorLocalInventory,
@@ -79,6 +81,37 @@ test('doctor android inventory timeout surfaces the wedged-adb-server hint', asy
   assert.match(androidCheck?.summary ?? '', /timed out after 10000ms/);
   assert.match(androidCheck?.hint ?? '', /adb kill-server && adb start-server/);
 });
+
+test.each([{}, { platform: 'android' }] as const)(
+  'doctor with %j does not ask for app simulators',
+  async (flags) => {
+    const requests: DeviceInventoryRequest[] = [];
+    const req = { token: 't', session: 'default', command: 'doctor', positionals: [], flags };
+
+    await withTestDeviceInventory(
+      {
+        local: async (request) => {
+          requests.push(request);
+          return [];
+        },
+      },
+      async () =>
+        await withLocalSocket(
+          async () =>
+            await appendDeviceInventoryCheck(
+              [],
+              req,
+              undefined,
+              process.env,
+              createDoctorDeadline(undefined),
+            ),
+        ),
+    );
+
+    assert.ok(requests.length > 0);
+    for (const request of requests) assert.equal('includeAppSimulators' in request, false);
+  },
+);
 
 test('doctor unscoped sweep skips an optional family whose plugin is not installed', async () => {
   // The typed plugin-not-installed outcome means the user did not install that family, which an

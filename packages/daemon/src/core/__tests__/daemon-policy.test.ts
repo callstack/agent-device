@@ -15,7 +15,11 @@ import {
   mkdtempForTestSync,
   createTestHostEnvironment,
 } from '@agent-device/test-kit';
-import { createTestDeviceInventoryGateways } from '@agent-device/device-selection/inventory-gateways-fixtures';
+import {
+  createTestDeviceInventoryGateways,
+  testRequestScope,
+} from '@agent-device/device-selection/inventory-gateways-fixtures';
+import type { DeviceInventoryRequest } from '@agent-device/contracts/device';
 import { makeIosSession } from '../../__tests__/support/session-factories.ts';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
 import { parseDaemonPolicy } from '@agent-device/daemon-contracts/daemon-policy-file';
@@ -426,6 +430,28 @@ test('a policy that allows one app of the Mac admits that app only, never the wh
     expectPolicyDenied(await handler(denied), 'device');
   }
   expect(bind).not.toHaveBeenCalled();
+});
+
+test('app simulator discovery sees only the device ids the policy allows', async () => {
+  const requests: DeviceInventoryRequest[] = [];
+  const gateways = restrictDeviceInventoryToDaemonPolicy(
+    createTestDeviceInventoryGateways({
+      local: async (request) => {
+        requests.push(request);
+        return [];
+      },
+    }),
+    policy({ devices: { allow: [{ serial: 'phone' }, { serial: 'apksim:demo' }] } }),
+  );
+  await gateways.localOnly.discover(
+    { platform: 'android', includeAppSimulators: true },
+    testRequestScope,
+  );
+  await gateways.localOnly.discover({ platform: 'android' }, testRequestScope);
+  expect(requests.map((request) => request.appSimulatorAllowlist)).toEqual([
+    ['phone', 'apksim:demo'],
+    undefined,
+  ]);
 });
 
 test('on a Mac the policy does not allow, app resolution reports nothing the Mac has installed', async () => {

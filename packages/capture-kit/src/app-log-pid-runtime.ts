@@ -98,6 +98,7 @@ export type PidScopedAppLogRuntimeOptions<
     artifacts: AppLogSessionArtifacts;
     lifetimeId: string;
     transport: AppLogProcessTransport;
+    device: DeviceInfo;
   }): Descriptor;
   envelope(input: PidScopedAppLogEnvelopeInput<Descriptor>): DurableResourceEnvelope<'app-log'>;
 }>;
@@ -273,6 +274,11 @@ async function startPidScopedAppLogs<
     command: plan.command,
     cleanupFailureMessage: options.cleanupFailureMessage,
   });
-  const descriptor = options.descriptor({ artifacts, lifetimeId: input.lifetimeId, transport });
+  const descriptor = options.descriptor({
+    artifacts,
+    lifetimeId: input.lifetimeId,
+    transport,
+    device,
+  });
   return createAppLogStartResult(handle, options.envelope({ input, device, owner, descriptor }));
 }

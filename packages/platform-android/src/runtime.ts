@@ -291,7 +291,7 @@ function androidTvRemoteFact(device: DeviceInfo): RuntimeOperationFact {
 
 export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): PlatformRuntimeOwner {
   const processes = new ApksimProcesses();
-  const appLogs = createAndroidAppLogRuntime(host);
+  const appLogs = createAndroidAppLogRuntime(host, processes);
   /**
    * `cmd clipboard` is not implemented on every Android build, and the write leg rides it. The
    * retired capability bucket admitted the clipboard on every real Android kind and the leaf
@@ -501,9 +501,9 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
     inspectFacts: (device, requested) =>
       inspectAndroidFacts(device, requested?.includes('readClipboard') ? 'live' : undefined),
     bind: async (request) => {
-      const instance = isAndroidAppSimulator(request.device) && apksimInstance(request.device.id);
-      if (instance) return bindApksim(request, instance, processes);
       const logs = await appLogs.bind(request);
+      const instance = isAndroidAppSimulator(request.device) && apksimInstance(request.device.id);
+      if (instance) return bindApksim(request, instance, processes, logs.operations);
       // Binding publishes all operations. Each clipboard read checks the live IME at dispatch.
       const facts = await inspectAndroidFacts(request.device, 'bound');
       const recording = await bindAndroidScreenRecordingRuntime({

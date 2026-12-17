@@ -206,6 +206,19 @@ test('a view dump that never answers ends the wait at its budget', async () => {
   );
 });
 
+test('settings send only appearance to APKSim', async () => {
+  const calls: string[] = [];
+  const input = apksimInteractor(async (line) => {
+    calls.push(line);
+    return Buffer.from(line === 'dumpsys activity activities' ? 'idle=true topResumed=true' : '');
+  }, new AbortController().signal);
+  await input.setSetting('appearance', 'dark');
+  await expect(input.setSetting('location', 'on')).rejects.toMatchObject({
+    code: 'UNSUPPORTED_OPERATION',
+  });
+  expect(calls).toEqual(['night yes', 'dumpsys activity activities']);
+});
+
 test('display queries do not require the view tree', async () => {
   const input = apksimInteractor(async (line) => {
     expect(line).toBe('display');

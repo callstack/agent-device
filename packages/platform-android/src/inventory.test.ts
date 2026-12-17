@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import type { DeviceInventoryRequest } from '@agent-device/contracts/device';
 import * as hostFiles from '@agent-device/host-kit/host-file';
 import { test, vi } from 'vitest';
 import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
@@ -170,6 +172,50 @@ test.skipIf(process.platform === 'win32')(
     });
     await hostFiles.chmodHostFile(home, 0o770);
     await assert.rejects(inventory.discover({ serial }, scope), { code: 'COMMAND_FAILED' });
+  },
+);
+
+test.skipIf(process.platform === 'win32')(
+  'lists app simulators after ADB devices only when the request includes them',
+  async ({ onTestFinished }) => {
+    const home = hostFiles.realHostPathSync(await mkdtempForTest('ad-'));
+    onTestFinished(async () => await hostFiles.removeHostPath(home));
+    for (const name of ['demo', 'other'])
+      hostFiles.ensureHostDirectorySync(path.join(home, '.apksim', 'run', name));
+    const run = async ({ args }: HostCommandRequest) =>
+      result(args[0] === 'devices' ? 'phone device model:Pixel\n' : '');
+    const withHome = (host: DeviceInventoryHostFor<'android'>) => ({
+      ...host,
+      homeDirectory: home,
+    });
+    const ids = async (
+      request: DeviceInventoryRequest,
+      host: DeviceInventoryHostFor<'android'> = withHome(createHost(run)),
+    ) => (await createAndroidInventory(host).discover(request, scope)).map(({ id }) => id);
+    const list = { includeAppSimulators: true } as const;
+
+    assert.deepEqual(await ids({}), ['phone']);
+    assert.deepEqual(await ids({ deviceName: 'demo' }), ['phone']);
+    assert.deepEqual(await ids(list), ['phone', 'apksim:demo', 'apksim:other']);
+    assert.deepEqual(await ids({ ...list, serial: 'phone' }), ['phone']);
+    assert.deepEqual(await ids({ ...list, androidSerialAllowlist: ['phone', 'apksim:other'] }), [
+      'phone',
+      'apksim:other',
+    ]);
+    assert.deepEqual(await ids(list, { ...createHost(run), homeDirectory: undefined }), ['phone']);
+
+    const noAdb = withHome(
+      createHost(async () => {
+        throw new Error('unexpected adb probe');
+      }, {}),
+    );
+    assert.deepEqual(await ids({ ...list, serial: 'apksim:demo' }, noAdb), ['apksim:demo']);
+    assert.deepEqual(await ids({ ...list, serial: 'apksim:missing' }, noAdb), []);
+    assert.deepEqual(await ids(list, noAdb), ['apksim:demo', 'apksim:other']);
+    await assert.rejects(ids({}, noAdb), { code: 'TOOL_MISSING' });
+    await assert.rejects(ids({ ...list, androidSerialAllowlist: ['phone'] }, noAdb), {
+      code: 'TOOL_MISSING',
+    });
   },
 );
 

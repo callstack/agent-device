@@ -159,6 +159,7 @@ describe('composed device inventory gateway', () => {
         platform: 'ios',
         kind: 'simulator',
         booted: true,
+        includeAppSimulators: true,
         iosSimulatorSetPath: '/tmp/isolated-simulators',
         androidSerialAllowlist: ['emulator-5554'],
       },

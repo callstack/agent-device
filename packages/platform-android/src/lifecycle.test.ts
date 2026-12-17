@@ -389,6 +389,25 @@ test('an Android relaunch closes the requested package before opening it', async
   expect(calls.slice(0, 2)).toEqual(['close:com.android.settings', 'open:com.android.settings']);
 });
 
+test('a bad second argument after the relaunch close carries no dispatch verdict', async () => {
+  const { calls, lifecycle } = createLifecycle({ openedAppBundleId: 'com.example.app' });
+
+  const failure = await lifecycle
+    .openApplication(
+      openInput({
+        target: 'com.example.app',
+        positionals: ['com.example.app', 'bad'],
+        appBundleId: 'com.example.app',
+        relaunch: true,
+      }),
+    )
+    .catch((error: unknown) => error);
+
+  expect(failure).toMatchObject({ code: 'INVALID_ARGS' });
+  expect(calls).toEqual(['close:com.example.app']);
+  expect((failure as { details?: { dispatched?: unknown } }).details?.dispatched).toBeUndefined();
+});
+
 test('an Android intent relaunch has the launch terminate its handler and records the resumed owner', async () => {
   const { calls, framePerfResets, lifecycle } = createLifecycle({
     openedAppBundleId: 'com.android.settings',

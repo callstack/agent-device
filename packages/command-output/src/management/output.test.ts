@@ -517,6 +517,30 @@ describe('devices output', () => {
       'bsky-e2e (ios simulator target=mobile model="iPhone 17 Pro" os=26.5) booted=true',
     );
   });
+
+  test('prints the serial of an app simulator in the text line', async () => {
+    const output = await managementCliOutputFormatters.devices({
+      env: process.env,
+      stderrIsTTY: false,
+      input: {},
+      result: [
+        {
+          platform: 'android',
+          target: 'mobile',
+          kind: 'simulator',
+          id: 'apksim:demo',
+          name: 'demo',
+          booted: false,
+          identifiers: { deviceId: 'apksim:demo', deviceName: 'demo', serial: 'apksim:demo' },
+          claimedBy: { session: 'qa', workspace: '/worktrees/qa' },
+        },
+      ],
+    });
+
+    expect(output.text).toBe(
+      'demo (android simulator target=mobile) booted=false serial=apksim:demo claimed by session "qa" in /worktrees/qa',
+    );
+  });
 });
 
 describe('boot CLI output', () => {

@@ -55,6 +55,13 @@ test('apksim binds only native capabilities without probing adb or the recorder'
         },
       },
       screenRecording: undefined,
+      // The daemon resolves a local transport for an apksim serial. App logs stream through the socket.
+      processTransports: {
+        resolve: async () => ({
+          mode: 'local',
+          start: async () => await Promise.reject(new Error('host transport used')),
+        }),
+      },
     }),
   );
   const device = { platform: 'android', kind: 'simulator', id: 'apksim:lab', name: 'lab' } as const;
@@ -70,7 +77,18 @@ test('apksim binds only native capabilities without probing adb or the recorder'
   expect(facts.operations.keyboardStatus.available).toBe(true);
   expect(facts.operations.keyboardDismiss.available).toBe(true);
   expect(facts.operations.keyboardEnter.available).toBe(true);
-  expect(facts.operations.setSetting.available).toBe(false);
+  expect(facts.operations.setSetting).toEqual({
+    available: true,
+    subjects: { appearance: { available: true } },
+    unlisted: expect.objectContaining({
+      available: false,
+      hint: 'apksim supports only settings appearance light|dark|toggle.',
+    }),
+  });
+  expect(facts.operations.readSetting).toMatchObject({
+    available: false,
+    hint: 'This operation is unavailable on apksim.',
+  });
   await expect(
     binding.operations.resolveOpenTarget?.({ target: 'dev.example', surface: 'app' }),
   ).resolves.toEqual({ appBundleId: 'dev.example' });
@@ -167,12 +185,10 @@ test('request disposal preserves the owned instance and relaunch checks for a fo
           ['--window', '--profile', 'tablet'],
           expect.any(Function),
           expect.any(AbortSignal),
+          undefined,
         );
         // One lookup per open that reached the stop: install and launch shared it.
         expect(resolve).toHaveBeenCalledTimes(3);
-        await expect(open({ ...input, runtimeLaunchUrl: 'example://foo' })).rejects.toMatchObject({
-          code: 'UNSUPPORTED_OPERATION',
-        });
         await expect(
           open({ ...input, execution: { launchArgs: ['--es', 'route', 'ho\u0000me'] } }),
         ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
@@ -308,3 +324,122 @@ test.each([
     }
   },
 );
+
+test('a link reaches the running app, and a restart or a stopped app takes it as its launch', async () => {
+  const { ApksimProcesses } = await import('./lifecycle.ts');
+  const links = await import('./links.ts');
+  const packages = await import('./packages.ts');
+  const androidCli = await import('./android-cli.ts');
+  const processes = ApksimProcesses.prototype;
+  const name = 'dev.example';
+  // A link that ends like an APK file name is still a link.
+  const url = 'https://example.com/download.apk';
+  const input = {
+    target: name,
+    positionals: [name, url],
+    appBundleId: name,
+    surface: 'app',
+    hasExistingSession: true,
+    relaunch: false,
+    prewarmRunnerBeforeOpen: false,
+    enableTestIme: false,
+    stateDir: '/state',
+    execution: {},
+  } as const;
+  const runtime = createAndroidPlatformRuntime(androidRuntimeHost());
+  const owns = vi.spyOn(processes, 'owns').mockReturnValue(true);
+  const stop = vi.spyOn(processes, 'stop').mockResolvedValue();
+  vi.spyOn(processes, 'requireStopped').mockResolvedValue();
+  vi.spyOn(packages, 'prepareInstalledPackage').mockResolvedValue();
+  const launch = vi.spyOn(processes, 'launch').mockResolvedValue();
+  const start = vi.spyOn(links, 'startLink').mockResolvedValue();
+  vi.spyOn(androidCli, 'resolveAndroidCli').mockResolvedValue('/cli/android');
+  try {
+    const { operations } = await bindOrdinary(runtime, {
+      platform: 'android',
+      kind: 'simulator',
+      id: 'apksim:trial',
+      name: 'trial',
+    });
+    const open = async (request: Parameters<NonNullable<typeof operations.openApplication>>[0]) =>
+      await withCommandHost({ host: createTestHostEnvironment(), requestEnv: undefined }, () =>
+        operations.openApplication!(request),
+      );
+    expect(
+      await operations.resolveOpenTarget?.({
+        target: url,
+        currentAppBundleId: name,
+        surface: 'app',
+      }),
+    ).toEqual({ appBundleId: name });
+
+    const linkOnly = { ...input, target: url, positionals: [url] };
+    const launchUrl = { ...input, positionals: [name], runtimeLaunchUrl: url };
+    for (const request of [input, linkOnly, launchUrl]) {
+      start.mockClear();
+      expect(await open(request)).toEqual({ appBundleId: name, timing: {} });
+      expect(start).toHaveBeenCalledExactlyOnceWith(
+        expect.any(Function),
+        name,
+        url,
+        expect.any(AbortSignal),
+      );
+    }
+    expect(stop).not.toHaveBeenCalled();
+
+    start.mockClear();
+    const cold = async (request: Parameters<typeof open>[0]) => {
+      await open(request);
+      expect(launch.mock.lastCall?.[6]).toBe(url);
+    };
+    await cold({ ...input, relaunch: true });
+    await cold({ ...input, execution: { launchArgs: ['--window'] } });
+    owns.mockReturnValue(false);
+    await cold(input);
+    await cold(linkOnly);
+    expect(launch).toHaveBeenCalledTimes(4);
+    expect(start).not.toHaveBeenCalled();
+
+    for (const refused of [
+      { ...linkOnly, appBundleId: undefined },
+      { ...linkOnly, execution: { clearAppState: true } },
+    ])
+      await expect(open(refused)).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+    expect(launch).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.restoreAllMocks();
+    await runtime.shutdown();
+  }
+});
+
+test('commands and logs doctor name the crash that ended the app', async () => {
+  const { ApksimProcesses } = await import('./lifecycle.ts');
+  const report = '/test/apksim/lab/last_crash.txt';
+  const crash = vi
+    .spyOn(ApksimProcesses.prototype, 'crashReport')
+    .mockResolvedValue({ path: report, packageName: 'dev.example' });
+  const runtime = createAndroidPlatformRuntime(androidRuntimeHost());
+  try {
+    const { operations } = await bindOrdinary(runtime, {
+      platform: 'android',
+      kind: 'simulator',
+      id: 'apksim:lab',
+      name: 'lab',
+    });
+    const crashed = { reason: 'android_apksim_app_crashed', crashReportPath: report };
+    await expect(operations.appState?.({ appBundleId: 'dev.example' })).rejects.toMatchObject({
+      details: crashed,
+    });
+    await expect(operations.longPressPoint?.({ point: { x: 1, y: 1 } })).rejects.toMatchObject({
+      details: crashed,
+    });
+    expect(
+      (await operations.appLogDoctor?.({ appBundleId: 'dev.example' }))?.notes.join(' '),
+    ).toContain(`${report}. Then run open dev.example`);
+    expect(crash).toHaveBeenCalledWith('lab', undefined, expect.any(AbortSignal));
+    expect(crash).toHaveBeenCalledWith('lab', 'dev.example', expect.any(AbortSignal));
+  } finally {
+    vi.restoreAllMocks();
+    await runtime.shutdown();
+  }
+});

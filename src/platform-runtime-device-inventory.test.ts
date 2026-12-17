@@ -1,3 +1,4 @@
+import type { DeviceInventoryRequest } from '@agent-device/contracts/device';
 import {
   type DeviceInventorySource,
   type InventoryPlatformModule,
@@ -11,7 +12,17 @@ import {
 import { resolveTargetDeviceSelection } from '@agent-device/device-selection/dispatch-resolve';
 import { withDeviceInventoryContext } from '@agent-device/device-selection/device-inventory-context';
 import { PLATFORMS, type DeviceInfo } from '@agent-device/kernel/device';
-import { describe, expect, test, vi } from 'vitest';
+import type {
+  HostCommandRequest,
+  PlatformRequestScope,
+} from '@agent-device/contracts/platform-runtime-host';
+import { createAndroidInventoryModule } from '@agent-device/platform-android';
+import { mkdtempForTest } from '@agent-device/test-kit';
+import { once } from 'node:events';
+import { promises as fs } from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { describe, expect, onTestFinished, test, vi } from 'vitest';
 import { attachAppleSelectionProbes } from './platform-runtime-device-inventory.ts';
 
 // A core version no release channel pins, so an absent family's install hint names the bare package.
@@ -140,6 +151,118 @@ describe('production device inventory composition', () => {
       );
 
       expect(selection.device.id).toBe(expectedId);
+    },
+  );
+
+  test.skipIf(process.platform === 'win32')(
+    'keeps APKSim instances when ADB is missing or fails in a sweep, and reports an explicit ADB failure',
+    async () => {
+      const home = await fs.realpath(await mkdtempForTest('ad-'));
+      onTestFinished(async () => await fs.rm(home, { recursive: true, force: true }));
+      const run = path.join(home, '.apksim', 'run');
+      await fs.mkdir(path.join(run, 'stopped'), { recursive: true });
+      await fs.mkdir(path.join(run, 'live'));
+      const pings: string[] = [];
+      const server = net.createServer((socket) =>
+        socket.on('data', (data) => {
+          pings.push(data.toString());
+          socket.end('OK 4\npong');
+        }),
+      );
+      server.listen(path.join(run, 'live', 'control.sock'));
+      await once(server, 'listening');
+      onTestFinished(() => void server.close());
+
+      const discover = async (
+        request: DeviceInventoryRequest,
+        adb: 'failing' | 'missing',
+        emit: PlatformRequestScope['diagnostics']['emit'] = () => {},
+      ) => {
+        const modules: InventoryPlatformModule[] = PLATFORMS.map((family) =>
+          family === 'android'
+            ? createAndroidInventoryModule({ sdkRoots: [] })
+            : { family, loadInventory: async () => source([]) },
+        );
+        const gateways = await attachAppleSelectionProbes({
+          registry: createPlatformModuleRegistry(modules, (family) =>
+            missingOptionalPlatformError(family, CORE_VERSION),
+          ),
+          loadHost: async () => ({
+            ...testInventoryHost,
+            homeDirectory: home,
+            commands: {
+              which: async (tool) => (adb === 'failing' && tool === 'adb' ? 'adb' : undefined),
+              run: async (_request: HostCommandRequest) => ({
+                stdout: '',
+                stderr: 'adb server failed',
+                exitCode: 1,
+              }),
+            },
+          }),
+          env: {},
+        });
+        const devices = await gateways.localOnly.discover(request, {
+          ...testRequestScope,
+          diagnostics: { emit },
+        });
+        return devices.map(({ id, booted }) => `${id} ${booted}`);
+      };
+      const list = { includeAppSimulators: true } as const;
+
+      const emit = vi.fn<PlatformRequestScope['diagnostics']['emit']>();
+      expect(await discover(list, 'failing', emit)).toEqual([
+        'apksim:live true',
+        'apksim:stopped false',
+      ]);
+      expect(emit).toHaveBeenCalledWith({
+        level: 'warn',
+        phase: 'android_adb_inventory_failed',
+        data: { code: 'COMMAND_FAILED' },
+      });
+      await expect(
+        discover({ ...list, platform: 'android', booted: false }, 'failing'),
+      ).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+      expect(await discover({ ...list, platform: 'android', booted: false }, 'missing')).toEqual([
+        'apksim:stopped false',
+      ]);
+      await expect(
+        discover({ ...list, platform: 'android', serial: 'phone' }, 'failing'),
+      ).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+      await expect(
+        discover(
+          {
+            ...list,
+            platform: 'android',
+            booted: true,
+            androidSerialAllowlist: ['apksim:stopped'],
+          },
+          'missing',
+        ),
+      ).rejects.toMatchObject({ code: 'TOOL_MISSING' });
+
+      // A daemon policy that allows only an ADB serial: no instance is read, and ADB's error stays.
+      pings.length = 0;
+      await expect(
+        discover({ ...list, platform: 'android', appSimulatorAllowlist: ['phone'] }, 'failing'),
+      ).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+      expect(
+        await discover({ ...list, appSimulatorAllowlist: ['apksim:live'] }, 'failing'),
+      ).toEqual(['apksim:live true']);
+      expect(pings).toHaveLength(1);
+
+      pings.length = 0;
+      for (const projection of [{ target: 'tv' }, { kind: 'device' }] as const) {
+        await expect(
+          discover({ ...list, platform: 'android', ...projection }, 'missing'),
+        ).rejects.toMatchObject({ code: 'TOOL_MISSING' });
+        expect(
+          await discover(
+            { ...list, platform: 'android', serial: 'apksim:live', ...projection },
+            'missing',
+          ),
+        ).toEqual([]);
+      }
+      expect(pings).toEqual([]);
     },
   );
 });

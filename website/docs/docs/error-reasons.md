@@ -289,6 +289,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `claim-lost-during-open` | The device lost the claim this open was made with; close the session and open the device again. |
 | `runtime-hints-operation-missing` | Runtime hints were requested, but the device runtime admitted no operation to apply or clear them. |
 | `android_port_reverse_rebind_refused` | The endpoint already has a device mapping, which a `--no-rebind` reverse never replaces. |
+| `android_apksim_link_not_opened` | APKSim did not open the link in the app. The app may declare no activity for that link. |
 | `invalid-android-activity-component` | The `--activity` value is not an Android component name. |
 | `android-launch-not-foreground` | The app the helper launched never reached the foreground before the launch budget ran out. |
 | `android-app-close-timeout` | A stop fence ended before the app left the foreground or its killed processes exited. |
@@ -631,6 +632,7 @@ These reasons can come from more than one command.
 | --- | --- |
 | `android_apksim_control_unavailable` | The named APKSim instance has no available app control socket. |
 | `android_apksim_command_rejected` | APKSim answered a control command with an error. The text is withheld, as it can hold app text. |
+| `android_apksim_app_crashed` | The app crashed on APKSim. `details.crashReportPath` names the report, which can hold typed text. |
 
 ### Android helper install
 

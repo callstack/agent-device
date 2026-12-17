@@ -168,9 +168,7 @@ export async function invokeApplicationOpen(
   }>,
 ): Promise<ApplicationLaunchReport | void> {
   const { device, positionals, execution } = params;
-  assertOpenPositionals(positionals);
-  const app = positionals[0];
-  const url = positionals[1];
+  const { app, url } = parseOpenPositionals(positionals);
   if (!app) {
     await invokeDeviceOpen(params);
     return;
@@ -189,10 +187,24 @@ type DirectOpenParameters = Readonly<{
   terminateRunningApp?: boolean;
 }>;
 
-function assertOpenPositionals(positionals: readonly string[]): void {
-  if (positionals.length > 2) {
-    throw new AppError('INVALID_ARGS', 'open accepts at most two arguments: <app|url> [url]');
+/**
+ * The app and URL that `open <app|url> [url]` names. Its refusals hold for every owner. They carry no
+ * dispatch verdict, because an owner may already have closed the app for a relaunch.
+ */
+export function parseOpenPositionals(positionals: readonly string[]): {
+  app?: string;
+  url?: string;
+} {
+  const refuse = (message: string) => new AppError('INVALID_ARGS', message);
+  const [app, url, ...rest] = positionals;
+  if (rest.length > 0) throw refuse('open accepts at most two arguments: <app|url> [url]');
+  if (url !== undefined && isDeepLinkTarget(app ?? '')) {
+    throw refuse('open <app> <url> requires an app target as the first argument');
   }
+  if (url !== undefined && !isDeepLinkTarget(url)) {
+    throw refuse('open <app> <url> requires a valid URL target');
+  }
+  return { app, url };
 }
 
 async function invokeDeviceOpen(params: DirectOpenParameters): Promise<void> {
@@ -222,15 +234,6 @@ async function invokeApplicationUrlOpen(
   app: string,
   url: string,
 ): Promise<ApplicationLaunchReport | void> {
-  if (isDeepLinkTarget(app)) {
-    throw new AppError(
-      'INVALID_ARGS',
-      'open <app> <url> requires an app target as the first argument',
-    );
-  }
-  if (!isDeepLinkTarget(url)) {
-    throw new AppError('INVALID_ARGS', 'open <app> <url> requires a valid URL target');
-  }
   if (params.execution.launchConsole) {
     throw new AppError('INVALID_ARGS', LAUNCH_CONSOLE_DIRECT_APP_ONLY_MESSAGE);
   }
