@@ -5,6 +5,7 @@ import { PendingTransferGuard } from '@agent-device/contracts/async-lifecycle';
 import { applicationLifecycleOperationFacts } from '@agent-device/contracts/application-lifecycle-runtime';
 import { createDurableResourceEnvelope } from '@agent-device/capture-kit';
 import {
+  PERF_SUPPORT,
   perfRuntimeOperationFacts,
   type PerfNativeCaptureLiveHandle,
   type PerfRuntimeOperations,
@@ -151,7 +152,59 @@ test('perf refuses from owner facts before binding', async () => {
   if (response && !response.ok) {
     assert.equal(response.error.code, 'UNSUPPORTED_OPERATION');
     assert.equal(response.error.details?.reason, 'owner-capability-missing');
+    assert.equal(response.error.details?.supportedOn, undefined);
+    assert.equal(response.error.hint, undefined);
   }
+});
+
+test.each([
+  [
+    ['frames'],
+    'perf frames is available on local iOS, local tvOS, macOS, local Android, HarmonyOS, and Limrun Android.',
+    PERF_SUPPORT.perfFrames,
+  ],
+  [
+    ['memory', 'snapshot'],
+    'perf memory snapshot is available on local iOS, local tvOS, macOS, local Android, HarmonyOS, and Limrun Android.',
+    PERF_SUPPORT.perfMemorySnapshot,
+  ],
+  [
+    ['trace', 'start', 'perfetto'],
+    'perf trace start is available on local iOS, local tvOS, macOS, and local Android.',
+    PERF_SUPPORT.perfNativeCaptureStart,
+  ],
+] as const)('a provider refusal of %j names where it runs', async (positionals, where, targets) => {
+  const sessionStore = makeStore();
+  const refused = Object.freeze({
+    available: false as const,
+    reason: 'unsupported-provider-mode' as const,
+    hint: 'This provider does not expose performance data.',
+  });
+  const runtime = createPerfRuntime({}, refused);
+  const response = await handleSessionObservabilityCommands({
+    host: createTestHostEnvironment(),
+    platformServices: daemonPlatformServicesFixture(),
+    req: {
+      token: 't',
+      session: 'android',
+      command: 'perf',
+      positionals: [...positionals],
+    },
+    sessionName: 'android',
+    sessionStore,
+    inspectFacts: runtime.inspectFacts,
+    bindDevice: runtime.bindDevice,
+    perfCaptureAdmissionLedger: createPerfCaptureAdmissionLedger(),
+  });
+
+  assert.ok(response && !response.ok);
+  assert.equal(response.error.code, 'UNSUPPORTED_OPERATION');
+  assert.deepEqual(response.error.details, {
+    reason: 'unsupported-provider-mode',
+    supportedOn: targets,
+  });
+  assert.equal(response.error.hint, `This provider does not expose performance data. ${where}`);
+  assert.deepEqual(runtime.uses, []);
 });
 
 test('perf native capture is adopted durably and stop uses the live handle without rebinding', async () => {

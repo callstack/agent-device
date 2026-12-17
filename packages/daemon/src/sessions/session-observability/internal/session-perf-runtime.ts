@@ -18,11 +18,12 @@ import {
   type PerfRuntimeRequest,
   resolvePerfRuntimePlan,
 } from '@agent-device/capture-kit/perf-runtime-plan';
-import type {
-  PerfData,
-  PerfNativeCaptureSnapshot,
-  PerfProfileHandoff,
-  PerfRuntimeOperations,
+import {
+  PERF_SUPPORT,
+  type PerfData,
+  type PerfNativeCaptureSnapshot,
+  type PerfProfileHandoff,
+  type PerfRuntimeOperations,
 } from '@agent-device/contracts/perf-runtime';
 import type { SessionAction } from '@agent-device/contracts/session';
 import {
@@ -53,11 +54,17 @@ import { recordSessionAction } from '../../../core/session-action-recorder.ts';
 import {
   admitRuntimePlan,
   requireRuntimeBinding,
-  unavailableRuntimeOperationResponse,
   unwrapAdmittedRuntimePlan,
   type AdmittedRuntimePlan,
 } from '../../../core/session-runtime-admission.ts';
-import { RUNTIME_GATEWAY_REASONS } from '../../../core/runtime-admission.ts';
+import {
+  RUNTIME_GATEWAY_REASONS,
+  unsupportedOperationResponse,
+} from '../../../core/runtime-admission.ts';
+import {
+  PLATFORM_RUNTIME_REASONS,
+  type RuntimeOperationUnavailability,
+} from '@agent-device/contracts/platform-runtime';
 import { errorResponse } from '@agent-device/kernel/contracts';
 
 export type PerfRuntimeHandlerParams = Readonly<{
@@ -103,9 +110,10 @@ export async function handlePerfRuntimeCommand(
       inspectFacts: params.inspectFacts,
     });
     if (!admitted.admitted) {
-      return (
-        unavailableRuntimeOperationResponse('perf', admitted.fact) ??
-        errorResponse('UNSUPPORTED_OPERATION', 'perf is not supported on this device')
+      return unsupportedOperationResponse(
+        'perf',
+        admitted.fact,
+        perfSupport(plan, admitted.operation, admitted.fact),
       );
     }
     return recordSuccessfulPerfResponse(
@@ -114,6 +122,41 @@ export async function handlePerfRuntimeCommand(
     );
   } catch (error) {
     return { ok: false, error: normalizeError(error) };
+  }
+}
+
+/** Refusals that hold for this device's platform or provider, where another device can help. */
+const DEVICE_REFUSALS: ReadonlySet<string> = new Set([
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+  PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
+  PLATFORM_RUNTIME_REASONS.unsupportedDeviceBackend.reason,
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+]);
+
+function perfSupport(
+  plan: Exclude<PerfRuntimePlan, { kind: 'capture-stop' }>,
+  operation: string,
+  fact: RuntimeOperationUnavailability,
+) {
+  if (!DEVICE_REFUSALS.has(fact.reason) || !Object.hasOwn(PERF_SUPPORT, operation)) return;
+  return {
+    operation: perfCommandLabel(plan),
+    targets: PERF_SUPPORT[operation as keyof typeof PERF_SUPPORT],
+  };
+}
+
+function perfCommandLabel(plan: Exclude<PerfRuntimePlan, { kind: 'capture-stop' }>): string {
+  switch (plan.kind) {
+    case 'frames':
+      return 'perf frames';
+    case 'memory-sample':
+      return 'perf memory sample';
+    case 'memory-snapshot':
+      return 'perf memory snapshot';
+    case 'capture-start':
+      return plan.request.area === 'cpu' ? 'perf cpu profile start' : 'perf trace start';
+    case 'profile-report':
+      return 'perf cpu profile report';
   }
 }
 

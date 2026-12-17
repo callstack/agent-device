@@ -43,9 +43,13 @@ const viewportUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Limrun does not expose viewport resizing.',
 );
-const elementTextUnavailable = unavailableFact(
+const perfUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
-  'Read element text from the captured snapshot.',
+  'Limrun iOS does not expose performance data.',
+);
+const nativePerfUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'Native profiles and traces are unavailable through Limrun.',
 );
 const headlessUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
@@ -189,11 +193,11 @@ export function limrunAppLogFacts(
         query: audioProbeUnavailable,
       }),
       ...perfRuntimeOperationFacts({
-        frames: isAndroid ? available : elementTextUnavailable,
-        memorySample: isAndroid ? available : elementTextUnavailable,
-        memorySnapshot: isAndroid ? available : elementTextUnavailable,
-        nativeCapture: elementTextUnavailable,
-        profileReport: elementTextUnavailable,
+        frames: isAndroid ? available : perfUnavailable,
+        memorySample: isAndroid ? available : perfUnavailable,
+        memorySnapshot: isAndroid ? available : perfUnavailable,
+        nativeCapture: nativePerfUnavailable,
+        profileReport: nativePerfUnavailable,
       }),
       ensureReady: available,
       bootTarget: available,
