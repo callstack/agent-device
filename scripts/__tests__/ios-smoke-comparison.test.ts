@@ -10,7 +10,7 @@ const apple = parse(fs.readFileSync(path.join(workflows, 'apple.yml'), 'utf8'));
 
 type Step = { id?: string; if?: string; run?: string; 'continue-on-error'?: boolean };
 
-test('the manual comparison isolates its three jobs and cleans partial grants before host teardown', () => {
+test('the manual comparison isolates its three jobs and schedules cleanup before host teardown', () => {
   const manual = parse(fs.readFileSync(path.join(workflows, 'replays-manual.yml'), 'utf8'));
   expect(manual.on.workflow_dispatch.inputs['compare-ios-smoke'].default).toBe(false);
   expect(manual.jobs['compare-ios-smoke']).toEqual({
@@ -77,3 +77,63 @@ test('the comparison rejects partial reruns, duplicate jobs and API failures wit
     expect(result.summary).toContain('partial rerun');
   }
 });
+
+test.each(['none', 'worker', 'release'])(
+  'partial provisioning cleans existing workers and releases the run with failure at %s',
+  (failure) => {
+    const cwd = mkdtempForTestSync('ios-slim-release-');
+    const tools = path.join(cwd, 'ios-tools/node_modules/.bin');
+    fs.mkdirSync(tools, { recursive: true });
+    fs.mkdirSync(path.join(cwd, 'bin'));
+    fs.mkdirSync(path.join(cwd, 'state-slim-0'));
+    fs.mkdirSync(path.join(cwd, 'state-slim-3'));
+    fs.writeFileSync(path.join(cwd, 'ios-simlock-home'), cwd);
+    fs.writeFileSync(
+      path.join(cwd, 'bin/agent-device.mjs'),
+      `import fs from 'node:fs';
+       const args = process.argv.slice(2).join(' ');
+       fs.appendFileSync('calls', args + '\\n');
+       if (process.env.FAIL === 'worker' && args.includes('state-slim-0')) process.exit(1);`,
+    );
+    fs.writeFileSync(
+      path.join(tools, 'simlock'),
+      `#!/bin/sh
+       test "$SIMLOCK_HOME" = "$RUNNER_TEMP" || exit 2
+       echo "$*" >> calls
+       if [ "$FAIL" = release ] && [ "$1" = release ]; then exit 1; fi`,
+      { mode: 0o755 },
+    );
+    const script = path.resolve(import.meta.dirname, '../smoke/ios-slim.mjs');
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--import',
+        "data:text/javascript,Object.defineProperty(process,'platform',{value:'darwin'})",
+        script,
+        'release',
+      ],
+      {
+        cwd,
+        env: {
+          ...process.env,
+          FAIL: failure,
+          RUNNER_TEMP: cwd,
+          GITHUB_ACTIONS: 'true',
+          GITHUB_RUN_ID: '123',
+          GITHUB_RUN_ATTEMPT: '2',
+          IOS_SLIM_WORKERS: '4',
+          IOS_STATE_DIR: 'state',
+        },
+        encoding: 'utf8',
+        timeout: 10000,
+      },
+    );
+    expect(result.status, result.stderr).toBe(failure === 'none' ? 0 : 1);
+    const calls = fs.readFileSync(path.join(cwd, 'calls'), 'utf8').trim().split('\n');
+    expect(calls.slice(0, 2).sort()).toEqual([
+      'daemon stop --state-dir state-slim-0 --clean',
+      'daemon stop --state-dir state-slim-3 --clean',
+    ]);
+    expect(calls.slice(2)).toEqual(['release --run apple-123-2', 'daemon stop']);
+  },
+);

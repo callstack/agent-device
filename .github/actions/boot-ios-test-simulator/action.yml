@@ -84,6 +84,7 @@ runs:
       if: inputs.slim-workers != '0'
       shell: bash
       env:
+        IOS_SLIM_WORKERS: ${{ inputs.slim-workers }}
         FULL_UDID: ${{ steps.boot.outputs.simulator-udid }}
       run: |
         mkdir -p "$RUNNER_TEMP/ios-tools"

@@ -124,7 +124,7 @@ runs:
               vm_stat
               sleep 5
             done
-          ) > test/artifacts/ios-host-pressure.log &
+          ) > test/artifacts/ios-fixture-e2e-host-pressure.log &
           sampler=$!
           trap 'kill "$sampler" 2>/dev/null || true' EXIT
         fi
