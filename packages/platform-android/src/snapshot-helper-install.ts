@@ -7,6 +7,7 @@ import {
   verifyAndroidHelperApkChecksum,
 } from './helper-package-install.ts';
 import { ANDROID_HELPER_INSTALL_STATE_REASONS } from './helper-artifacts.ts';
+import { isAndroidSnapshotHelperSessionRunningBuild } from './snapshot-helper-session-lifecycle.ts';
 import {
   androidAdbResultError,
   type AndroidAdbExecutor,
@@ -93,9 +94,15 @@ export async function ensureAndroidSnapshotHelper(options: {
     : undefined;
   if (
     installPolicy !== 'always' &&
+    options.deviceKey !== undefined &&
     verifiedApkPath !== undefined &&
-    (await readAndroidHelperBaseApkPath(adb, packageName, options.signal, options.timeoutMs)) ===
-      verifiedApkPath
+    (isAndroidSnapshotHelperSessionRunningBuild(options.deviceKey, {
+      packageName,
+      versionCode,
+      sha256,
+    }) ||
+      (await readAndroidHelperBaseApkPath(adb, packageName, options.signal, options.timeoutMs)) ===
+        verifiedApkPath)
   ) {
     return {
       packageName,

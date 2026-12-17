@@ -255,6 +255,25 @@ export async function getLiveAndroidSnapshotHelperSession(
   return session;
 }
 
+/**
+ * Whether the device's session still runs this exact helper build, read from host process state
+ * alone. Replacing or removing the helper APK force-stops its process, which ends the session's
+ * `am instrument -w` child, so a running session proves its build is still installed.
+ */
+export function isAndroidSnapshotHelperSessionRunningBuild(
+  deviceKey: string,
+  build: { packageName: string; versionCode: number; sha256: string },
+): boolean {
+  const session = sessions().get(deviceKey);
+  return (
+    session !== undefined &&
+    !hasAndroidSnapshotHelperProcessEnded(session.process) &&
+    session.helper.packageName === build.packageName &&
+    session.helper.helperVersionCode === build.versionCode &&
+    session.helper.sha256 === build.sha256
+  );
+}
+
 async function resolveAndroidSnapshotHelperSession(params: {
   deviceKey: string;
   identity: string;
