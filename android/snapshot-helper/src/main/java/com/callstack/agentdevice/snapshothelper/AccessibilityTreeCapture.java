@@ -92,10 +92,11 @@ final class AccessibilityTreeCapture {
   }
 
   static boolean clearAccessibilityCache(UiAutomation automation) {
-    // Navigation 3 and any in-place content swap that keeps the same window/Activity render every
-    // destination inside one AndroidComposeView. A persistent helper session reuses a single
-    // UiAutomation connection across captures, and its per-connection accessibility node cache is
-    // not always invalidated by such a swap. Drop the cache before each traversal.
+    // The framework updates this connection's node cache only from accessibility events, and the
+    // events miss real changes: Jetpack Compose sends none unless a listed accessibility service
+    // is enabled, and UiAutomation is never listed (#1254); ViewPropertyAnimator moves and
+    // TextView hint changes notify nothing; and an event can still be in transit after a change.
+    // No event-based signal proves the cache current, so drop it before each traversal.
     //
     // Declared residue (agent-device #1832): the reset mechanism differs by API level — the public
     // clearCache() on 34+, a setServiceInfo() re-apply below — and the two are not known to be
