@@ -53,25 +53,12 @@ export function writeMetroSessionHints(
   fs.writeFileSync(filePath, `${JSON.stringify(options.hints, null, 2)}\n`, 'utf8');
 }
 
-/** The stored session record: the control address, the device addresses, and the app it opened. */
-type MetroSessionRecord = {
-  raw: Record<string, unknown>;
-  controlBaseUrl?: string;
-  deviceBaseUrls?: string[];
-  app?: MetroAppTarget;
-};
-
-function readMetroSessionRecord(options: MetroSessionScope): MetroSessionRecord | undefined {
-  const filePath = metroSessionHintsPath(options.stateDir, options.session);
-  let raw: string;
-  try {
-    raw = fs.readFileSync(filePath, 'utf8');
-  } catch {
-    return undefined;
-  }
+export function readMetroSessionHints(options: MetroSessionScope): MetroSessionHints | undefined {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = JSON.parse(
+      fs.readFileSync(metroSessionHintsPath(options.stateDir, options.session), 'utf8'),
+    );
   } catch {
     return undefined;
   }
@@ -81,14 +68,23 @@ function readMetroSessionRecord(options: MetroSessionScope): MetroSessionRecord 
   const deviceBaseUrls = Array.isArray(record.deviceBaseUrls)
     ? record.deviceBaseUrls.filter((value): value is string => typeof value === 'string')
     : undefined;
-  const controlBaseUrl =
-    typeof record.controlBaseUrl === 'string' ? record.controlBaseUrl : undefined;
-  return {
-    raw: record,
-    ...(controlBaseUrl ? { controlBaseUrl } : {}),
-    ...(deviceBaseUrls ? { deviceBaseUrls } : {}),
-    ...(app ? { app } : {}),
-  };
+  const controlBaseUrl = readControlBaseUrl(record);
+  if (!controlBaseUrl) return app ? { app } : undefined;
+  return { controlBaseUrl, ...(deviceBaseUrls ? { deviceBaseUrls } : {}), ...(app ? { app } : {}) };
+}
+
+function readControlBaseUrl(record: Record<string, unknown>): string | undefined {
+  try {
+    const address =
+      typeof record.controlBaseUrl === 'string' && record.controlBaseUrl
+        ? record.controlBaseUrl
+        : runtimeServerUrl(readStoredRuntimeHints(record));
+    if (!address) return undefined;
+    const url = new URL(address);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.toString() : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function readStoredAppTarget(value: unknown): MetroAppTarget | undefined {
@@ -118,46 +114,7 @@ function readStoredAppTarget(value: unknown): MetroAppTarget | undefined {
   };
 }
 
-/** The app a session opened, even when the session never bound a dev server. */
-export function readMetroSessionAppTarget(
-  options: MetroSessionOptions,
-): MetroAppTarget | undefined {
-  let scope: MetroSessionScope;
-  try {
-    scope = resolveMetroSessionScope(options);
-  } catch {
-    return undefined;
-  }
-  return readMetroSessionRecord(scope)?.app;
-}
-
-export function readMetroSessionHints(options: MetroSessionScope): MetroSessionHints | undefined {
-  const stored = readMetroSessionRecord(options);
-  if (!stored) return undefined;
-  // An app-only record binds no address: reload discovers the dev server instead of resolving one.
-  if (!stored.controlBaseUrl && !hasStoredRuntimeHints(stored.raw)) return undefined;
-  try {
-    const url = stored.controlBaseUrl
-      ? new URL(stored.controlBaseUrl)
-      : resolveMetroServerUrl({ runtime: readStoredRuntimeHints(stored.raw) });
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
-    return {
-      controlBaseUrl: url.toString(),
-      ...(stored.deviceBaseUrls ? { deviceBaseUrls: stored.deviceBaseUrls } : {}),
-      ...(stored.app ? { app: stored.app } : {}),
-    };
-  } catch {
-    return undefined;
-  }
-}
-
-type LegacyRuntimeHintRecord = Record<string, unknown>;
-
-function hasStoredRuntimeHints(record: LegacyRuntimeHintRecord): boolean {
-  return Object.values(readStoredRuntimeHints(record)).some((value) => value !== undefined);
-}
-
-function readStoredRuntimeHints(record: LegacyRuntimeHintRecord): {
+function readStoredRuntimeHints(record: Record<string, unknown>): {
   metroHost?: string;
   metroPort?: number;
   bundleUrl?: string;
@@ -183,36 +140,33 @@ export async function resolveSessionMetroAttachServerUrl(
   host: HostEnvironment,
   input: MetroReloadTargetInput = {},
 ): Promise<ResolvedMetroReloadServer> {
+  const { runtime, app } = readMetroSession(scope);
   const complete =
     input.bundleUrl !== undefined ||
     (input.metroHost !== undefined && input.metroPort !== undefined);
   return await resolveMetroAttachServerUrl({
     ...input,
-    runtime: (complete ? undefined : readScopedMetroSessionRuntime(scope)) ?? input.runtime,
-    app: readMetroSessionRecord(scope)?.app,
+    runtime: (complete ? undefined : runtime) ?? input.runtime,
+    app,
     host,
   });
 }
 
-function readScopedMetroSessionRuntime(scope: MetroSessionScope): SessionRuntimeHints | undefined {
+/** Reads the address and the app from the same session record. */
+export function readMetroSession(options: MetroSessionOptions | MetroSessionScope): {
+  runtime?: SessionRuntimeHints;
+  app?: MetroAppTarget;
+} {
   try {
-    const controlBaseUrl = readMetroSessionHints(scope)?.controlBaseUrl;
-    return controlBaseUrl ? { bundleUrl: controlBaseUrl } : undefined;
+    const scope = 'host' in options ? resolveMetroSessionScope(options) : options;
+    const hints = readMetroSessionHints(scope);
+    return {
+      app: hints?.app,
+      runtime: hints?.controlBaseUrl ? { bundleUrl: hints.controlBaseUrl } : undefined,
+    };
   } catch {
-    return undefined;
+    return {};
   }
-}
-
-export function readMetroSessionRuntime(
-  options: MetroSessionOptions,
-): SessionRuntimeHints | undefined {
-  let scope: MetroSessionScope;
-  try {
-    scope = resolveMetroSessionScope(options);
-  } catch {
-    return undefined;
-  }
-  return readScopedMetroSessionRuntime(scope);
 }
 
 function runtimeServerUrl(runtime: SessionRuntimeHints | undefined): string | undefined {
@@ -263,72 +217,19 @@ export function recordOpenedMetroSession(
 ): void {
   try {
     const scope = resolveMetroSessionScope(options);
-    const stored = readMetroSessionRecord(scope);
+    const stored = readMetroSessionHints(scope);
     const app = input.app ? keepProvenHost(input.app, stored?.app) : undefined;
     const url = runtimeServerUrl(input.runtime);
-    if (url) recordOpenedBinding(scope, input, url, app);
-    else recordOpenedApp(scope, input.sessionReused, app, stored);
+    // A prepared binding may publish a different device URL from the reload control address.
+    const reuse = input.sessionReused || (url && stored?.deviceBaseUrls?.includes(url));
+    if (url && (input.explicitRuntime || !stored?.controlBaseUrl || !reuse)) {
+      writeMetroSessionHints({ ...scope, hints: { controlBaseUrl: url, ...(app ? { app } : {}) } });
+    } else if (app) {
+      writeMetroSessionHints({ ...scope, hints: { ...(reuse ? stored : undefined), app } });
+    } else if (!reuse) {
+      clearMetroSessionHints(scope);
+    }
   } catch {}
-}
-
-/**
- * Records the dev-server address this open bound. A reused session, or one that re-binds an address one
- * of its devices already uses, keeps the binding it has: the address it published to those devices is
- * the one they are dialling.
- */
-function recordOpenedBinding(
-  scope: MetroSessionScope,
-  input: MetroSessionOpenInput,
-  url: string,
-  app: MetroAppTarget | undefined,
-): void {
-  const binding = input.explicitRuntime ? undefined : readMetroSessionHints(scope);
-  if (binding && (input.sessionReused || binding.deviceBaseUrls?.includes(url))) {
-    if (app) writeMetroSessionHints({ ...scope, hints: { ...binding, app } });
-    return;
-  }
-  writeMetroSessionHints({ ...scope, hints: { controlBaseUrl: url, ...(app ? { app } : {}) } });
-}
-
-/**
- * Records an open that bound no address. A fresh session keeps nothing a previous one left behind: an
- * address bound by an earlier run belongs to the project that bound it, so a flagless open of a
- * different project must not inherit it, and the record holds only the app this open launched. A
- * reused session keeps the address it bound, and only swaps the app, which may be another one.
- */
-function recordOpenedApp(
-  scope: MetroSessionScope,
-  sessionReused: boolean,
-  app: MetroAppTarget | undefined,
-  stored: MetroSessionRecord | undefined,
-): void {
-  if (!app) {
-    if (!sessionReused) clearMetroSessionHints(scope);
-    return;
-  }
-  writeMetroSessionHints({
-    ...scope,
-    hints: { ...(sessionReused ? bindingFields(stored) : {}), app },
-  });
-}
-
-/**
- * The address fields of a stored record, apart from the app recorded beside them. A record written
- * before the control address existed names its address as runtime hints instead, so the projection
- * resolves those to the same field the reader reads: one field set, never a binding that only one of
- * the two understands.
- */
-function bindingFields(stored: MetroSessionRecord | undefined): MetroSessionHints {
-  const controlBaseUrl = stored?.controlBaseUrl ?? storedBindingUrl(stored);
-  return {
-    ...(controlBaseUrl ? { controlBaseUrl } : {}),
-    ...(stored?.deviceBaseUrls ? { deviceBaseUrls: stored.deviceBaseUrls } : {}),
-  };
-}
-
-function storedBindingUrl(stored: MetroSessionRecord | undefined): string | undefined {
-  if (!stored || !hasStoredRuntimeHints(stored.raw)) return undefined;
-  return resolveMetroServerUrl({ runtime: readStoredRuntimeHints(stored.raw) }).toString();
 }
 
 /**

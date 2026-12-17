@@ -1,5 +1,5 @@
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
-import type { AppCloseOptions, AppOpenOptions } from '@agent-device/contracts/client';
+import type { AppCloseOptions } from '@agent-device/contracts/client';
 import { SESSION_SURFACES } from '@agent-device/contracts/session';
 import type { CommandSchemaOverride } from '@agent-device/command-registry/command-schema';
 import { assertResolvedAppsFilter } from '@agent-device/contracts/device';
@@ -109,18 +109,6 @@ const closeCommandMetadata = defineFieldCommandMetadata(
     ),
   },
 );
-
-// The flat metro hint flags fold into the `runtime` object open already accepts.
-function toAppOpenOptions(
-  input: AppOpenOptions & {
-    metroHost?: string;
-    metroPort?: number;
-    bundleUrl?: string;
-    launchUrl?: string;
-  },
-): AppOpenOptions {
-  return withCommandRuntimeHints(input);
-}
 
 const appsCliSchema = {
   allowedFlags: ['appsFilter'],
@@ -233,7 +221,7 @@ export const openCommandFacet = defineCommandFacet({
       "metroHost, metroPort, and bundleUrl choose the app's Metro server and save its address for later reloads. launchUrl selects the app's launch URL and does not select the reload server. A later open without hints applies them again only when it opens the same app; it opens another app without them. An open that passes hints for another app also removes the earlier hints from the app an earlier open applied them to. A fresh open without Metro hints clears an older same-name binding; close also clears it.",
   },
   metadata: openCommandMetadata,
-  run: (client, input) => client.apps.open(toAppOpenOptions(input)),
+  run: (client, input) => client.apps.open(withCommandRuntimeHints(input)),
   cliSchema: openCliSchema,
   cliReader: openCliReader,
   daemonWriter: openDaemonWriter,

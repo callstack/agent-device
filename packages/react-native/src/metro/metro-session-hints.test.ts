@@ -1,4 +1,5 @@
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
+import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -7,7 +8,7 @@ import path from 'node:path';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
   clearMetroSessionHints,
-  readMetroSessionAppTarget,
+  readMetroSession,
   readMetroSessionHints,
   recordOpenedMetroSession,
   recordPreparedMetroSession,
@@ -162,11 +163,14 @@ test('an open with no dev-server hint records the app a later reload looks up', 
     );
 
     assert.deepEqual(
-      readMetroSessionAppTarget({ stateDir, session: 'fresh', host: hostFor(stateDir) }),
+      readMetroSession({ stateDir, session: 'fresh', host: hostFor(stateDir) }).app,
       iosApp,
     );
     // An app-only record binds no address, so it is never read as a binding.
-    assert.equal(readMetroSessionHints({ stateDir, session: 'fresh' }), undefined);
+    assert.equal(
+      readMetroSession({ stateDir, session: 'fresh', host: hostFor(stateDir) }).runtime,
+      undefined,
+    );
   } finally {
     rmSync(stateDir, { recursive: true, force: true });
   }
@@ -189,7 +193,7 @@ test('a reused session that opens another app replaces the recorded app', () => 
       app: { ...iosApp, appId: 'com.other.app', deviceId: 'UDID-2' },
     });
 
-    assert.deepEqual(readMetroSessionAppTarget({ ...options }), {
+    assert.deepEqual(readMetroSession(options).app, {
       ...iosApp,
       appId: 'com.other.app',
       deviceId: 'UDID-2',
@@ -243,8 +247,8 @@ test('a fresh open with no metro flags drops a binding a previous run left behin
       app: iosApp,
     });
 
-    assert.equal(readMetroSessionHints({ stateDir, session: 'stale' }), undefined);
-    assert.deepEqual(readMetroSessionAppTarget({ ...options }), iosApp);
+    assert.equal(readMetroSession(options).runtime, undefined);
+    assert.deepEqual(readMetroSession(options).app, iosApp);
   } finally {
     rmSync(stateDir, { recursive: true, force: true });
   }
@@ -294,14 +298,14 @@ test('an open that reports no app leaves a reused session record alone and clear
       explicitRuntime: false,
       sessionReused: true,
     });
-    assert.deepEqual(readMetroSessionAppTarget({ ...options }), iosApp);
+    assert.deepEqual(readMetroSession(options).app, iosApp);
 
     recordOpenedMetroSession(options, {
       runtime: undefined,
       explicitRuntime: false,
       sessionReused: false,
     });
-    assert.equal(readMetroSessionAppTarget({ ...options }), undefined);
+    assert.equal(readMetroSession(options).app, undefined);
   } finally {
     rmSync(stateDir, { recursive: true, force: true });
   }
@@ -326,7 +330,7 @@ test('an open that proves nothing about the device keeps what an earlier open pr
       sessionReused: true,
       app: { ...unproven, appId: 'com.other.app' },
     });
-    assert.deepEqual(readMetroSessionAppTarget({ ...options }), {
+    assert.deepEqual(readMetroSession(options).app, {
       ...iosApp,
       appId: 'com.other.app',
     });
@@ -338,7 +342,7 @@ test('an open that proves nothing about the device keeps what an earlier open pr
       sessionReused: true,
       app: { ...unproven, deviceId: 'UDID-2' },
     });
-    assert.deepEqual(readMetroSessionAppTarget({ ...options }), {
+    assert.deepEqual(readMetroSession(options).app, {
       ...unproven,
       deviceId: 'UDID-2',
     });
@@ -357,11 +361,11 @@ test('the recorded app is read back only when its record names a real app on a d
   };
   try {
     write(iosApp);
-    assert.deepEqual(readMetroSessionAppTarget({ ...options }), iosApp);
+    assert.deepEqual(readMetroSession(options).app, iosApp);
 
     // A record from before the host trait, or one that says the device is elsewhere, is not local.
     write({ ...iosApp, hostedLocally: false });
-    assert.deepEqual(readMetroSessionAppTarget({ ...options }), {
+    assert.deepEqual(readMetroSession(options).app, {
       platform: 'ios',
       deviceKind: 'simulator',
       deviceId: 'UDID-1',
@@ -370,7 +374,7 @@ test('the recorded app is read back only when its record names a real app on a d
 
     // A device kind the reader does not know stays absent: discovery decides on its own.
     write({ platform: 'android', deviceId: 'emulator-5554', deviceKind: 'phone' });
-    assert.deepEqual(readMetroSessionAppTarget({ ...options }), {
+    assert.deepEqual(readMetroSession(options).app, {
       platform: 'android',
       deviceId: 'emulator-5554',
     });
@@ -386,7 +390,7 @@ test('the recorded app is read back only when its record names a real app on a d
       { deviceId: 'UDID-1' },
     ]) {
       write(app);
-      assert.equal(readMetroSessionAppTarget({ ...options }), undefined, JSON.stringify(app));
+      assert.equal(readMetroSession(options).app, undefined, JSON.stringify(app));
     }
   } finally {
     rmSync(stateDir, { recursive: true, force: true });
@@ -395,10 +399,36 @@ test('the recorded app is read back only when its record names a real app on a d
 
 test('an unusable state directory yields no recorded app instead of throwing', () => {
   assert.equal(
-    readMetroSessionAppTarget({
+    readMetroSession({
       session: 's',
       host: { env: { AGENT_DEVICE_STATE_DIR: '../escape' }, cwd: '/tmp' },
-    }),
+    }).app,
     undefined,
   );
+});
+
+test('a reused open and a reload each read one record for the prepared address and app', () => {
+  const stateDir = tempStateDir();
+  const options = { stateDir, session: 'shared', host: hostFor(stateDir) };
+  const controlBaseUrl = 'http://127.0.0.1:8081/';
+  const deviceUrl = 'https://metro.example.test/';
+  writeMetroSessionHints({ ...options, hints: { controlBaseUrl, deviceBaseUrls: [deviceUrl] } });
+  const read = vi.spyOn(fs, 'readFileSync');
+  try {
+    recordOpenedMetroSession(options, {
+      runtime: { bundleUrl: deviceUrl },
+      explicitRuntime: false,
+      sessionReused: true,
+      app: iosApp,
+    });
+    assert.deepEqual(readMetroSession(options), {
+      runtime: { bundleUrl: controlBaseUrl },
+      app: iosApp,
+    });
+    const file = path.join(stateDir, 'metro-sessions', 'shared.json');
+    assert.equal(read.mock.calls.filter(([name]) => name === file).length, 2);
+  } finally {
+    read.mockRestore();
+    rmSync(stateDir, { recursive: true, force: true });
+  }
 });

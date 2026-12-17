@@ -131,29 +131,6 @@ export function createAgentDeviceClient(
   // A pin on one daemon instance is read once, here: every request of this client authenticates with
   // it, so a value that never validated must never reach a request.
   const daemonBinding = readDaemonBinding(config.daemonBinding);
-  // The dev-server helpers take the client's host explicitly.
-  const prepareMetroRuntime = (input: Parameters<typeof devServer.prepareMetroRuntime>[0]) =>
-    devServer.prepareMetroRuntime(input, host);
-  const { reloadMetro } = devServer;
-  const withHost = <Options extends { session: string }>(options: Options) => ({
-    ...options,
-    host,
-  });
-  const clearMetroSessionHintsQuietly = (options: { session: string; stateDir?: string }) =>
-    devServer.clearMetroSessionHintsQuietly(withHost(options));
-  const recordPreparedMetroSession = (
-    options: { session: string; stateDir?: string },
-    result: Parameters<typeof devServer.recordPreparedMetroSession>[1],
-  ) => devServer.recordPreparedMetroSession(withHost(options), result);
-  const recordOpenedMetroSession = (
-    options: { session: string; stateDir?: string },
-    input: Parameters<typeof devServer.recordOpenedMetroSession>[1],
-  ) => devServer.recordOpenedMetroSession(withHost(options), input);
-  const readMetroSessionRuntime = (options: { session: string; stateDir?: string }) =>
-    devServer.readMetroSessionRuntime(withHost(options));
-  const readMetroSessionAppTarget = (options: { session: string; stateDir?: string }) =>
-    devServer.readMetroSessionAppTarget(withHost(options));
-
   // A non-default responseLevel (digest/full) makes the daemon return a leveled
   // shape; the per-command client normalizers assume the default shape, so the
   // capture methods pass the leveled payload through unnormalized instead.
@@ -227,7 +204,7 @@ export function createAgentDeviceClient(
     const effective = mergeClientOptions(config, options);
     const { coordinateUnit } = effective;
     if (
-      ['batch', 'replay', 'test'].includes(command) &&
+      METRO_COMPOSITE_COMMANDS.includes(command) &&
       effective.cwd !== undefined &&
       daemonIsLocal(effective, host)
     ) {
@@ -360,7 +337,11 @@ export function createAgentDeviceClient(
           };
         } finally {
           // Close is teardown intent: drop the dev-server binding even if the daemon call fails.
-          await clearMetroSessionHintsQuietly({ ...mergeClientOptions(config, options), session });
+          await devServer.clearMetroSessionHintsQuietly({
+            ...mergeClientOptions(config, options),
+            session,
+            host,
+          });
         }
       },
       saveScript: async (
@@ -414,9 +395,9 @@ export function createAgentDeviceClient(
           : [];
       },
       open: async (options: AppOpenOptions) => {
-        const session = resolveRequestSession(options);
         const effective = mergeClientOptions(config, options);
-        const runtime = effective.runtime;
+        const session = resolveSessionName(effective.session);
+        let runtime = effective.runtime;
         if (
           runtime?.metroPort !== undefined &&
           !runtime.metroHost?.trim() &&
@@ -424,12 +405,9 @@ export function createAgentDeviceClient(
           daemonIsLocal(effective, host)
         ) {
           await devServer.requireLocalMetro(runtime.metroPort, effective.cwd ?? host.cwd);
-          options = {
-            ...options,
-            metroReverse: options.metroReverse !== false,
-            runtime:
-              options.metroReverse === false ? runtime : { ...runtime, metroHost: 'localhost' },
-          };
+          const metroReverse = options.metroReverse !== false;
+          if (metroReverse) runtime = { ...runtime, metroHost: 'localhost' };
+          options = { ...options, metroReverse, runtime };
         } else if (options.metroReverse === true) {
           throw new AppError(
             'INVALID_ARGS',
@@ -441,11 +419,11 @@ export function createAgentDeviceClient(
         const appBundleId = readOptionalString(data, 'appBundleId');
         const appId = appBundleId;
         const selection = normalizeDeviceSelection(data.selection);
-        await recordOpenedMetroSession(
-          { ...mergeClientOptions(config, options), session },
+        await devServer.recordOpenedMetroSession(
+          { ...effective, session, host },
           {
             explicitRuntime: options.runtime !== undefined,
-            runtime: mergeClientOptions(config, options).runtime,
+            runtime,
             sessionReused: data.sessionReused === true,
             app: metroAppTargetFromOpen(
               device,
@@ -513,50 +491,36 @@ export function createAgentDeviceClient(
     leases: createLeaseClient(execute),
     metro: {
       prepare: async (options: MetroPrepareOptions) => {
-        const result = await prepareMetroRuntime({
-          projectRoot: options.projectRoot ?? config.cwd,
-          kind: options.kind,
-          publicBaseUrl: options.publicBaseUrl,
-          proxyBaseUrl: options.proxyBaseUrl,
-          proxyBearerToken: options.bearerToken,
-          bridgeScope: options.bridgeScope,
-          launchUrl: options.launchUrl,
-          companionProfileKey: options.companionProfileKey,
-          companionConsumerKey: options.companionConsumerKey,
-          metroPort: options.port,
-          listenHost: options.listenHost,
-          statusHost: options.statusHost,
-          startupTimeoutMs: options.startupTimeoutMs,
-          probeTimeoutMs: options.probeTimeoutMs,
-          reuseExisting: options.reuseExisting,
-          installDependenciesIfNeeded: options.installDependenciesIfNeeded,
-          runtimeFilePath: options.runtimeFilePath,
-          logPath: options.logPath,
-        });
-        await recordPreparedMetroSession(
-          { ...config, session: resolveSessionName(config.session) },
+        const { port, bearerToken, ...settings } = options;
+        const result = await devServer.prepareMetroRuntime(
+          {
+            ...settings,
+            env: host.env,
+            projectRoot: options.projectRoot ?? config.cwd,
+            proxyBearerToken: bearerToken,
+            metroPort: port,
+          },
+          host,
+        );
+        await devServer.recordPreparedMetroSession(
+          { ...config, session: resolveSessionName(config.session), host },
           result,
         );
         return result;
       },
       reload: async (options = {}) => {
-        const session = resolveSessionName(config.session);
-        const sessionOptions = { ...config, session };
-        // Discovery reads this machine: an app's stored address in a simulator container, and this
-        // host's listening ports. A client aimed at a non-loopback daemon drives devices on another
-        // machine, so its reload keeps the address its hints resolve to and probes nothing here.
-        if (!daemonIsLocal(config, host)) {
-          return await reloadMetro({
-            ...options,
-            runtime: (await readMetroSessionRuntime(sessionOptions)) ?? config.runtime,
-          });
-        }
-        return await reloadMetro({
-          ...options,
-          runtime: (await readMetroSessionRuntime(sessionOptions)) ?? config.runtime,
+        const { runtime, app } = await devServer.readMetroSession({
+          ...config,
           host,
-          projectRoot: config.cwd ?? host.cwd,
-          app: await readMetroSessionAppTarget(sessionOptions),
+          session: resolveSessionName(config.session),
+        });
+        // Only a local daemon can use this host's simulator containers and listening ports.
+        return devServer.reloadMetro({
+          ...options,
+          runtime: runtime ?? config.runtime,
+          ...(daemonIsLocal(config, host)
+            ? { host, projectRoot: config.cwd ?? host.cwd, app }
+            : {}),
         });
       },
     },
@@ -686,9 +650,11 @@ function centeredGestureInput(
   };
 }
 
+const METRO_COMPOSITE_COMMANDS = ['batch', 'replay', 'test'];
+
 function metroProjectMeta(command: string, options: InternalRequestOptions, host: HostEnvironment) {
   const relevant =
-    ['batch', 'replay', 'test'].includes(command) ||
+    METRO_COMPOSITE_COMMANDS.includes(command) ||
     (command === 'open' && options.metroReverse !== undefined);
   return relevant && daemonIsLocal(options, host)
     ? { metroProjectRoot: options.cwd ?? host.cwd }
