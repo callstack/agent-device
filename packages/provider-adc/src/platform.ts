@@ -90,7 +90,12 @@ export async function createPlatformOwner(
         ...settingsRuntimeOperationFacts({
           target: available,
           unsupported,
-          write: {},
+          write: {
+            location: available,
+            appearance: available,
+            locale: available,
+            permission: available,
+          },
           read: { 'text-size': available },
         }),
         ...perfRuntimeOperationFacts({

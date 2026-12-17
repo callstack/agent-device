@@ -2,7 +2,7 @@
 title: ADC
 ---
 
-ADC provides Android phones and Android TVs. Install Android SDK Platform-Tools on the Mac or Linux host running the daemon. Each lease uses a private ADB server. `settings text-size` reads the device font scale; ADC sessions do not write settings.
+ADC provides Android phones and Android TVs. Install Android SDK Platform-Tools on the Mac or Linux host running the daemon. Each lease uses a private ADB server. `settings text-size` reads the device font scale. `settings location on|off`, `settings appearance`, `settings locale` and `settings permission` change the leased device as they change a local Android phone. `settings location set` needs an emulator and fails with `UNSUPPORTED_OPERATION`. Other settings are unavailable on ADC devices.
 
 From a checkout containing the ADC plugin on `0.22`, you can build and install the plugin before its npm release.
 
