@@ -93,6 +93,10 @@ test('the resolver runs before every forward and never for health', async () => 
   const forwarded = await proxy.handle(rpcRequest());
   expect(forwarded.status).toBe(200);
   expect(resolveCalls).toBe(1);
+
+  const next = await proxy.handle(rpcRequest());
+  expect(next.status).toBe(200);
+  expect(resolveCalls).toBe(2);
 });
 
 test('a failed resolve answers the resolve failure and forwards nothing', async () => {
@@ -236,4 +240,33 @@ test('a direct upload forwards its body once to the resolved target', async () =
   );
   expect(response.status).toBe(204);
   expect(seen).toEqual([SECOND.baseUrl + '/upload/direct/abc', 'payload']);
+});
+
+test('initial upstream URLs reject userinfo at construction', () => {
+  expect(() =>
+    createDaemonProxy({
+      ...optionsWith({}),
+      upstreamBaseUrl: 'https://user@example.test',
+    }),
+  ).toThrowError(expect.objectContaining({ code: 'INVALID_ARGS' }));
+});
+
+test('a replacement URL with a password is refused without disclosing it or replacing the target', async () => {
+  const seen: string[] = [];
+  const proxy = createDaemonProxy(
+    optionsWith({
+      upstreamResolve: async () => ({ ...SECOND, baseUrl: 'https://:private-marker@example.test' }),
+      upstreamFetch: async (request) => {
+        seen.push(request.url);
+        return Response.json({ ok: true });
+      },
+    }),
+  );
+  const response = await proxy.handle(rpcRequest());
+  expect(response.status).toBe(400);
+  const payload = await response.json();
+  expect(payload).toMatchObject({ error: { data: { code: 'INVALID_ARGS' } } });
+  expect(JSON.stringify(payload)).not.toContain('private-marker');
+  await proxy.handle(healthRequest());
+  expect(seen).toEqual([FIRST.baseUrl + '/health']);
 });

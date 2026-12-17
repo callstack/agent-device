@@ -49,21 +49,23 @@ export function createProxyUpstream(options: DaemonProxyOptions) {
 
 function normalizeTarget({ baseUrl, token }: ProxyUpstreamTarget) {
   return {
-    baseUrl: normalizeBaseUrl(baseUrl, 'upstreamBaseUrl'),
+    baseUrl: normalizeBaseUrl(baseUrl),
     token: normalizeToken(token, 'upstreamToken'),
   };
 }
 
-function normalizeBaseUrl(value: string, label: string): string {
-  try {
-    const parsed = new URL(value);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new Error('unsupported protocol');
-    }
-    return parsed.toString().replace(/\/+$/, '');
-  } catch (error) {
-    throw new AppError('INVALID_ARGS', `Invalid ${label}`, { [label]: value }, error);
+function normalizeBaseUrl(value: string): string {
+  const parsed = URL.parse(value);
+  if (
+    !parsed ||
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    parsed.username ||
+    parsed.password
+  ) {
+    // The raw URL can contain credentials, including when parsing fails.
+    throw new AppError('INVALID_ARGS', 'Invalid upstreamBaseUrl');
   }
+  return parsed.toString().replace(/\/+$/, '');
 }
 
 export function normalizeToken(value: string, label: string): string {
