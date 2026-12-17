@@ -52,12 +52,13 @@ export function prepareReplayTestAttemptArtifacts(
 
 export function materializeReplayTestAttemptArtifacts(params: {
   outcome: ReplayTestAttemptOutcome;
+  artifactNames?: ReadonlyMap<string, string>;
   filePath: string;
   sessionName: string;
   attempts: number;
   maxAttempts: number;
   attemptArtifactsDir: string;
-}): void {
+}): ReplayTestAttemptOutcome {
   const { outcome, filePath, sessionName, attempts, maxAttempts, attemptArtifactsDir } = params;
   const passed = outcome.status === 'passed';
   const sourcePaths = new Set(outcome.artifactPaths);
@@ -66,10 +67,12 @@ export function materializeReplayTestAttemptArtifacts(params: {
   }
   const resultPath = path.join(attemptArtifactsDir, 'result.txt');
   const failurePath = path.join(attemptArtifactsDir, 'failure.txt');
-  const copiedArtifacts = copyReplayTestArtifacts([...sourcePaths], attemptArtifactsDir, [
-    resultPath,
-    failurePath,
-  ]);
+  const copiedArtifacts = copyReplayTestArtifacts(
+    [...sourcePaths],
+    attemptArtifactsDir,
+    [resultPath, failurePath],
+    params.artifactNames,
+  );
 
   const lines = [
     `file: ${filePath}`,
@@ -90,10 +93,9 @@ export function materializeReplayTestAttemptArtifacts(params: {
     }
   }
 
-  if (copiedArtifacts.length > 0) {
-    lines.push(
-      `copiedArtifacts: ${copiedArtifacts.map((entry) => path.basename(entry)).join(', ')}`,
-    );
+  if (copiedArtifacts.size > 0) {
+    const names = Array.from(copiedArtifacts.values(), (entry) => path.basename(entry));
+    lines.push(`copiedArtifacts: ${names.join(', ')}`);
   }
 
   const output = `${lines.join('\n')}\n`;
@@ -101,29 +103,51 @@ export function materializeReplayTestAttemptArtifacts(params: {
   if (!passed) {
     fs.writeFileSync(failurePath, output);
   }
+  if (passed || !params.artifactNames?.size) return outcome;
+  const details = outcome.error.details;
+  if (!Array.isArray(details?.artifactPaths)) return outcome;
+  const artifactPaths = details.artifactPaths.map(
+    (source) => copiedArtifacts.get(source) ?? source,
+  );
+  return { ...outcome, error: { ...outcome.error, details: { ...details, artifactPaths } } };
 }
 
 function copyReplayTestArtifacts(
   paths: string[],
   attemptArtifactsDir: string,
   manifestPaths: string[],
-): string[] {
-  const copiedPaths: string[] = [];
-  const reservedNames = new Set(manifestPaths.map((entry) => path.basename(entry).toLowerCase()));
+  artifactNames?: ReadonlyMap<string, string>,
+): Map<string, string> {
+  const copiedPaths = new Map<string, string>();
+  const manifestNames = new Set(manifestPaths.map((entry) => archiveNameKey(path.basename(entry))));
+  // The client unpacking the archive may use a case-insensitive or Unicode-normalizing volume.
+  const reservedNames = new Set(manifestNames);
+  if (artifactNames?.size) {
+    for (const name of fs.readdirSync(attemptArtifactsDir)) reservedNames.add(archiveNameKey(name));
+  }
   for (const sourcePath of paths) {
     if (!isExistingFile(sourcePath)) continue;
     const sourceName = path.basename(sourcePath);
     if (
       path.resolve(sourcePath) === path.resolve(attemptArtifactsDir, sourceName) &&
-      !reservedNames.has(sourceName.toLowerCase())
+      !manifestNames.has(archiveNameKey(sourceName))
     ) {
-      copiedPaths.push(sourcePath);
+      copiedPaths.set(sourcePath, sourcePath);
       continue;
     }
-    const fileName = buildUniqueArtifactFileName(sourceName, attemptArtifactsDir, reservedNames);
+    const requested = artifactNames?.get(sourcePath);
+    let fileName = buildUniqueArtifactFileName(
+      requested ?? sourceName,
+      attemptArtifactsDir,
+      reservedNames,
+    );
+    if (requested && Buffer.byteLength(fileName) > 255) {
+      fileName = buildUniqueArtifactFileName(sourceName, attemptArtifactsDir, reservedNames);
+    }
     const destinationPath = path.join(attemptArtifactsDir, fileName);
     fs.copyFileSync(sourcePath, destinationPath);
-    copiedPaths.push(destinationPath);
+    if (artifactNames?.size) reservedNames.add(archiveNameKey(fileName));
+    copiedPaths.set(sourcePath, destinationPath);
   }
   return copiedPaths;
 }
@@ -150,6 +174,11 @@ function copyReplaySourceFile(
   fs.writeFileSync(originalReplayPath, sourceText);
 }
 
+function archiveNameKey(name: string): string {
+  // Lowercase alone misses names such as σ and ς, which share the uppercase form Σ.
+  return name.normalize().toLowerCase().toUpperCase();
+}
+
 function buildUniqueArtifactFileName(
   fileName: string,
   attemptArtifactsDir: string,
@@ -160,7 +189,7 @@ function buildUniqueArtifactFileName(
   let candidate = fileName;
   let suffix = 2;
   while (
-    reservedNames.has(candidate.toLowerCase()) ||
+    reservedNames.has(archiveNameKey(candidate)) ||
     fs.existsSync(path.join(attemptArtifactsDir, candidate))
   ) {
     candidate = `${stem}-${suffix++}${extension}`;
