@@ -79,7 +79,7 @@ async function discoverAndroidDevices(
   if (!wantsAppSimulators(request)) return await discoverAdbDevices(host, config, request, scope);
   const [adb, appSimulators] = await Promise.allSettled([
     discoverAdbDevices(host, config, request, scope),
-    listApksimInstances(host.homeDirectory, scope, resolveSerialAllowlist(request)),
+    listApksimInstances(host.homeDirectory, scope, resolveSerialAllowlist(request, 'apksim')),
   ]);
   if (appSimulators.status === 'rejected') throw appSimulators.reason;
   if (adb.status === 'fulfilled') return [...adb.value, ...appSimulators.value];
@@ -102,7 +102,11 @@ async function discoverNamedAppSimulator(
 ): Promise<readonly DeviceInfo[]> {
   if (request.includeAppSimulators) {
     if (!wantsAppSimulators(request)) return [];
-    return await listApksimInstances(host.homeDirectory, scope, resolveSerialAllowlist(request));
+    return await listApksimInstances(
+      host.homeDirectory,
+      scope,
+      resolveSerialAllowlist(request, 'apksim'),
+    );
   }
   if (request.androidSerialAllowlist && !request.androidSerialAllowlist.includes(serial)) return [];
   apksimControl(instanceRoot(instance));
@@ -152,7 +156,7 @@ async function discoverAdbDevices(
     selectedSerial: request.serial?.trim() || undefined,
     scope,
   };
-  const allowlist = resolveSerialAllowlist(request);
+  const allowlist = resolveSerialAllowlist(request, 'adb');
   const entries = await listDeviceEntries(context, allowlist);
   const running = await mapWithConcurrency(
     entries,
@@ -169,12 +173,13 @@ async function discoverAdbDevices(
 
 function resolveSerialAllowlist(
   request: Readonly<DeviceInventoryRequest>,
+  source: 'adb' | 'apksim',
 ): ReadonlySet<string> | undefined {
   const selected = request.serial?.trim();
   const lists = [
     selected ? [selected] : undefined,
     request.androidSerialAllowlist,
-    request.appSimulatorAllowlist,
+    source === 'apksim' ? request.appSimulatorAllowlist : undefined,
   ].filter((list) => list !== undefined);
   const [first] = lists;
   return first && new Set(first.filter((serial) => lists.every((list) => list.includes(serial))));

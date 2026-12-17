@@ -211,6 +211,9 @@ test.skipIf(process.platform === 'win32')(
     );
     assert.deepEqual(await ids({ ...list, serial: 'apksim:demo' }, noAdb), ['apksim:demo']);
     assert.deepEqual(await ids({ ...list, serial: 'apksim:missing' }, noAdb), []);
+    const restricted = { ...list, appSimulatorAllowlist: ['apksim:demo'] };
+    assert.deepEqual(await ids(restricted, noAdb), ['apksim:demo']);
+    assert.deepEqual(await ids({ ...restricted, serial: 'apksim:other' }, noAdb), []);
     assert.deepEqual(await ids(list, noAdb), ['apksim:demo', 'apksim:other']);
     await assert.rejects(ids({}, noAdb), { code: 'TOOL_MISSING' });
     await assert.rejects(ids({ ...list, androidSerialAllowlist: ['phone'] }, noAdb), {
@@ -218,6 +221,25 @@ test.skipIf(process.platform === 'win32')(
     });
   },
 );
+
+test('an APKSim allowlist does not make a running AVD appear stopped', async () => {
+  const host = createHost(async ({ executable, args }) => {
+    if (executable === 'emulator') return result('Pixel_9_Pro_XL\n');
+    if (args[0] === 'devices') return result('emulator-5554 device model:Pixel_9_Pro_XL\n');
+    const probe = RUNNING_EMULATOR_PROBES.find(([fragment]) => args.join('\0').includes(fragment));
+    if (probe) return result(probe[1]);
+    throw new Error(`Unexpected command: ${executable} ${args.join(' ')}`);
+  });
+  const devices = await createAndroidInventory({ ...host, homeDirectory: undefined }).discover(
+    { includeAppSimulators: true, appSimulatorAllowlist: ['Pixel_9_Pro_XL'] },
+    scope,
+  );
+
+  assert.deepEqual(
+    devices.map(({ id, booted }) => [id, booted]),
+    [['emulator-5554', true]],
+  );
+});
 
 test.each([
   ['include-stopped', true],
