@@ -1,5 +1,6 @@
 import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diagnostics';
+import { stopAndroidSnapshotHelperSession } from './snapshot-helper-session-lifecycle.ts';
 import {
   inspectInstalledAndroidHelper,
   installAndroidHelperReplacingInstalled,
@@ -91,31 +92,59 @@ export function createAndroidSnapshotHelperInstallCheck(
   check: () => Promise<AndroidSnapshotHelperInstallResult>,
 ): AndroidSnapshotHelperInstallCheck {
   let checked: Promise<AndroidSnapshotHelperInstallResult> | undefined;
+  let answered = false;
   return {
     ensure: () => {
       const run = (checked ??= check());
+      // The run that installed the helper answers `installed` once. Every later launch in the
+      // command meets the helper that install left current.
+      const view = answered ? run.then(currentAfterInstall) : run;
+      answered = true;
       // A check that failed is not a result: the next launch runs it again.
-      return run.catch((error: unknown) => {
-        if (checked === run) checked = undefined;
+      return view.catch((error: unknown) => {
+        if (checked === run) {
+          checked = undefined;
+          answered = false;
+        }
         throw error;
       });
     },
     forget: () => {
       checked = undefined;
+      answered = false;
     },
   };
 }
 
-/** A snapshot capture command's install check: each run is timed and reports its decision. */
-export function createAndroidSnapshotCaptureInstallCheck(
+function currentAfterInstall(
+  result: AndroidSnapshotHelperInstallResult,
+): AndroidSnapshotHelperInstallResult {
+  if (!result.installed) return result;
+  return {
+    packageName: result.packageName,
+    versionCode: result.versionCode,
+    installedVersionCode: result.versionCode,
+    installed: false,
+    reason: 'current',
+  };
+}
+
+/**
+ * A command's whole install step. Each run is timed and reports its decision, and a run that
+ * installed the helper stops the device's helper session, whose process the install already ended,
+ * so no caller acts on `installed`. `command` names the diagnostic phases the step reports under.
+ */
+export function createAndroidHelperInstallStep(
   options: AndroidSnapshotHelperInstallOptions & {
+    deviceKey: string;
     installPolicy: AndroidSnapshotHelperInstallPolicy;
+    command: 'snapshot' | 'touch';
   },
 ): AndroidSnapshotHelperInstallCheck {
-  const { artifact, installPolicy } = options;
+  const { artifact, installPolicy, command, deviceKey, signal } = options;
   return createAndroidSnapshotHelperInstallCheck(async () => {
     const install = await withDiagnosticTimer(
-      'android_snapshot_helper_install',
+      `android_${command}_helper_install`,
       async () => await ensureAndroidSnapshotHelper(options),
       {
         packageName: artifact.manifest.packageName,
@@ -124,7 +153,7 @@ export function createAndroidSnapshotCaptureInstallCheck(
       },
     );
     emitDiagnostic({
-      phase: 'android_snapshot_helper_install_decision',
+      phase: `android_${command}_helper_install_decision`,
       data: {
         packageName: install.packageName,
         versionCode: install.versionCode,
@@ -135,6 +164,7 @@ export function createAndroidSnapshotCaptureInstallCheck(
         reason: install.reason,
       },
     });
+    if (install.installed) await stopAndroidSnapshotHelperSession(deviceKey, { signal });
     return install;
   });
 }

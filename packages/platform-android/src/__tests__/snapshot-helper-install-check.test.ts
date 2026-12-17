@@ -2,12 +2,21 @@
 // one-shot run both refuse to start the helper when the check fails, and a failed start makes the
 // next launch check again.
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'vitest';
+import { afterEach, beforeEach, test, vi } from 'vitest';
+
+vi.mock('../adb.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../adb.ts')>();
+  return { ...actual, sleep: vi.fn(async () => {}) };
+});
+
+import type { DeviceInfo } from '@agent-device/kernel/device';
+import { snapshotAndroid } from '../snapshot.ts';
 import { captureAndroidSnapshotWithHelper } from '../snapshot-helper-capture.ts';
 import {
   createAndroidSnapshotHelperInstallCheck,
   ensureAndroidSnapshotHelper,
   isAndroidSnapshotHelperInstallFailure,
+  resetAndroidSnapshotHelperInstallCache,
 } from '../snapshot-helper-install.ts';
 import { captureAndroidSnapshotWithHelperSession } from '../snapshot-helper-session.ts';
 import {
@@ -21,13 +30,17 @@ import {
   createAndroidSnapshotHelperExecutor,
 } from './test-utils/android-snapshot-helper.ts';
 import {
+  androidSystemWindowOnlyXml,
   createPersistentSnapshotHelperProvider,
   FakeAndroidProcess,
 } from './snapshot-helper-session.fixtures.ts';
 import { bindAndroidAdbTestHost } from './test-utils/android-host-test-setup.ts';
 
 bindAndroidAdbTestHost();
-beforeEach(resetAndroidSnapshotHelperSessions);
+beforeEach(async () => {
+  await resetAndroidSnapshotHelperSessions();
+  resetAndroidSnapshotHelperInstallCache();
+});
 afterEach(resetAndroidSnapshotHelperSessions);
 
 const DEVICE_KEY = 'android:emulator-install-check';
@@ -122,4 +135,57 @@ test('a failed session start makes the next launch check the install again', asy
 
   await check.ensure();
   assert.equal(runs(), 2);
+});
+
+test('a capture that installs the helper keeps that session across a content re-capture', async () => {
+  const device: DeviceInfo = {
+    platform: 'android',
+    id: 'emulator-install-recapture',
+    name: 'Pixel',
+    kind: 'emulator',
+    booted: true,
+  };
+  const spawnArgs: (readonly string[])[] = [];
+  const installs: (readonly string[])[] = [];
+  let helperInstalled = false;
+  const persistent = createPersistentSnapshotHelperProvider({
+    calls: [],
+    spawnArgs,
+    processes: [],
+    // The first capture sees only system windows, so the capture tries again on the same helper.
+    sessionXml: (_sessionIndex, captureCount) =>
+      captureCount === 1
+        ? androidSystemWindowOnlyXml()
+        : '<hierarchy><node package="com.example" text="ready" bounds="[0,0][10,10]" /></hierarchy>',
+  });
+  const provider: AndroidAdbProvider = {
+    ...persistent,
+    // The device starts without the helper; the first install check installs it.
+    exec: async (args, options) => {
+      const command = args.join(' ');
+      if (args[0] === 'install') {
+        installs.push(args);
+        helperInstalled = true;
+        return { exitCode: 0, stdout: 'Success', stderr: '' };
+      }
+      if (!helperInstalled && command.includes(artifact.manifest.packageName)) {
+        if (command.includes('dumpsys package')) return { exitCode: 0, stdout: '', stderr: '' };
+        if (command.includes('pm path')) return { exitCode: 1, stdout: '', stderr: '' };
+      }
+      return await persistent.exec(args, options);
+    },
+  };
+
+  const result = await snapshotAndroid(device, {
+    helperAdb: provider,
+    helperArtifact: artifact,
+    helperSessionScope: 'daemon-session',
+  });
+
+  assert.equal(installs.length, 1);
+  // The install stopped nothing the re-capture needed: one helper served both captures.
+  assert.equal(spawnArgs.length, 1);
+  assert.equal(result.androidSnapshot.helperSessionReused, true);
+  // The capture that answered met the helper the first attempt installed.
+  assert.equal(result.androidSnapshot.installReason, 'current');
 });
