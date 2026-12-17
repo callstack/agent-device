@@ -251,7 +251,7 @@ function toAndroidPlannedPointerTrajectory(
   };
 }
 
-/** A one-shot run is a launch of helper instrumentation, so it awaits the command's install check. */
+/** Prepare already ran the check; this await re-checks only after a failed session start forgot it. */
 async function runOneShotTouchHelper<Result>(options: {
   adb: AndroidAdbExecutor;
   installCheck: AndroidSnapshotHelperInstallCheck;

@@ -1,4 +1,5 @@
 import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diagnostics';
 import {
   inspectInstalledAndroidHelper,
   installAndroidHelperReplacingInstalled,
@@ -103,6 +104,39 @@ export function createAndroidSnapshotHelperInstallCheck(
       checked = undefined;
     },
   };
+}
+
+/** A snapshot capture command's install check: each run is timed and reports its decision. */
+export function createAndroidSnapshotCaptureInstallCheck(
+  options: AndroidSnapshotHelperInstallOptions & {
+    installPolicy: AndroidSnapshotHelperInstallPolicy;
+  },
+): AndroidSnapshotHelperInstallCheck {
+  const { artifact, installPolicy } = options;
+  return createAndroidSnapshotHelperInstallCheck(async () => {
+    const install = await withDiagnosticTimer(
+      'android_snapshot_helper_install',
+      async () => await ensureAndroidSnapshotHelper(options),
+      {
+        packageName: artifact.manifest.packageName,
+        versionCode: artifact.manifest.versionCode,
+        installPolicy,
+      },
+    );
+    emitDiagnostic({
+      phase: 'android_snapshot_helper_install_decision',
+      data: {
+        packageName: install.packageName,
+        versionCode: install.versionCode,
+        installedVersionCode: install.installedVersionCode,
+        artifactSha256: artifact.manifest.sha256,
+        installedSha256: install.installedSha256,
+        installed: install.installed,
+        reason: install.reason,
+      },
+    });
+    return install;
+  });
 }
 
 /** The install phase of a helper command failed: the device or adb rejected the helper install. */

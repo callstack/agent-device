@@ -30,11 +30,18 @@ import {
   isAndroidHelperRuntimeProbe,
 } from './snapshot-helper-session.fixtures.ts';
 import { mkdtempForTest } from './test-utils/tmp-dir.ts';
-import { currentInstallCheck } from './test-utils/android-snapshot-helper.ts';
 import {
   ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
   trustedInstalledSnapshotHelperResult,
+  currentInstallCheck,
 } from './test-utils/android-snapshot-helper.ts';
+
+type CaptureOptions = Parameters<typeof captureAndroidSnapshotWithHelper>[0];
+/** Each capture belongs to a command whose install check passed. */
+const captureOverSession = (options: CaptureOptions) =>
+  captureAndroidSnapshotWithHelperSession(options, currentInstallCheck());
+const captureOneShot = (options: CaptureOptions) =>
+  captureAndroidSnapshotWithHelper(options, currentInstallCheck());
 
 beforeEach(async () => {
   resetAndroidSnapshotHelperRetirements();
@@ -90,10 +97,7 @@ const emulator: DeviceInfo = {
 
 async function captureError(run: FailedRun): Promise<AppError> {
   try {
-    await captureAndroidSnapshotWithHelper(
-      { adb: async () => ({ stderr: '', ...run }) },
-      currentInstallCheck(),
-    );
+    await captureOneShot({ adb: async () => ({ stderr: '', ...run }) });
   } catch (error) {
     return error as AppError;
   }
@@ -164,14 +168,11 @@ async function sessionExit(
     const processes: FakeAndroidProcess[] = [];
     const provider = createSessionProvider({ calls: [], processes });
     const capture = () =>
-      captureAndroidSnapshotWithHelperSession(
-        {
-          adb: provider.exec,
-          adbProvider: provider,
-          deviceKey: 'android:emulator-5556',
-        },
-        currentInstallCheck(),
-      );
+      captureOverSession({
+        adb: provider.exec,
+        adbProvider: provider,
+        deviceKey: 'android:emulator-5556',
+      });
     await inScope(logPath, async () => {
       assert.ok(await capture());
       await print(processes[0]!);
@@ -565,14 +566,11 @@ test('a startup failure attaches no raw helper stream to its details or the log'
       },
     };
     await inScope(logPath, async () => {
-      await captureAndroidSnapshotWithHelperSession(
-        {
-          adb: provider.exec,
-          adbProvider: provider,
-          deviceKey: 'android:emulator-5556',
-        },
-        currentInstallCheck(),
-      );
+      await captureOverSession({
+        adb: provider.exec,
+        adbProvider: provider,
+        deviceKey: 'android:emulator-5556',
+      });
     });
   });
   assertPrivate(log);
@@ -769,14 +767,11 @@ test('a session that exits before it is ready records its exit status and the ou
       },
     };
     await inScope(logPath, async () => {
-      const output = await captureAndroidSnapshotWithHelperSession(
-        {
-          adb: provider.exec,
-          adbProvider: provider,
-          deviceKey: 'android:emulator-5556',
-        },
-        currentInstallCheck(),
-      );
+      const output = await captureOverSession({
+        adb: provider.exec,
+        adbProvider: provider,
+        deviceKey: 'android:emulator-5556',
+      });
       assert.equal(output, undefined);
     });
   });
@@ -805,14 +800,11 @@ test('a session exit result includes output that arrives after the exit event', 
     const processes: FakeAndroidProcess[] = [];
     const provider = createSessionProvider({ calls: [], processes });
     const capture = () =>
-      captureAndroidSnapshotWithHelperSession(
-        {
-          adb: provider.exec,
-          adbProvider: provider,
-          deviceKey: 'android:emulator-5556',
-        },
-        currentInstallCheck(),
-      );
+      captureOverSession({
+        adb: provider.exec,
+        adbProvider: provider,
+        deviceKey: 'android:emulator-5556',
+      });
     await inScope(logPath, async () => {
       assert.ok(await capture());
       const process = processes[0]!;
@@ -836,14 +828,11 @@ test('a session that is stopped while it is still running records no invented ca
   const { log } = await withLog(async (logPath) => {
     const provider = createSessionProvider({ calls: [], processes: [] });
     await inScope(logPath, async () => {
-      await captureAndroidSnapshotWithHelperSession(
-        {
-          adb: provider.exec,
-          adbProvider: provider,
-          deviceKey: 'android:emulator-5556',
-        },
-        currentInstallCheck(),
-      );
+      await captureOverSession({
+        adb: provider.exec,
+        adbProvider: provider,
+        deviceKey: 'android:emulator-5556',
+      });
       await resetAndroidSnapshotHelperSessions();
     });
   });
@@ -947,12 +936,9 @@ test('a helper that prints chunks and then times out in the executor leaks no st
   };
   let caught: AppError | undefined;
   try {
-    await captureAndroidSnapshotWithHelper(
-      {
-        adb: async () => await runCmd(process.execPath, ['-e', script], { timeoutMs: 600, env }),
-      },
-      currentInstallCheck(),
-    );
+    await captureOneShot({
+      adb: async () => await runCmd(process.execPath, ['-e', script], { timeoutMs: 600, env }),
+    });
   } catch (error) {
     caught = error as AppError;
   }
@@ -1000,14 +986,11 @@ test('a failed live session is retired without waiting on a timer for an exit', 
   // With timers frozen, any retirement step that waits on a timer for exit evidence never ends.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   try {
-    const output = await captureAndroidSnapshotWithHelperSession(
-      {
-        adb: provider.exec,
-        adbProvider: provider,
-        deviceKey: 'android:emulator-5556',
-      },
-      currentInstallCheck(),
-    );
+    const output = await captureOverSession({
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5556',
+    });
     assert.equal(output, undefined);
   } finally {
     vi.useRealTimers();

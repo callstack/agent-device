@@ -44,7 +44,6 @@ import {
 } from './snapshot-helper-types.ts';
 import {
   captureAndroidSnapshotWithHelper,
-  ensureAndroidSnapshotHelper,
   forgetAndroidSnapshotHelperInstall,
   stopAndroidSnapshotHelperSession,
   type AndroidAdbExecutor,
@@ -58,7 +57,7 @@ import {
 } from './snapshot-helper-session-lifecycle.ts';
 import { captureFromAndroidSnapshotHelperSession } from './snapshot-helper-session.ts';
 import {
-  createAndroidSnapshotHelperInstallCheck,
+  createAndroidSnapshotCaptureInstallCheck,
   isAndroidSnapshotHelperInstallFailure,
   isAndroidSnapshotHelperNotCurrentError,
   type AndroidSnapshotHelperInstallCheck,
@@ -399,6 +398,19 @@ async function captureAndroidHelperContentWithinWindow(params: {
       signal: options.signal,
       retireHelper: params.ownsHelperSession && options.transient === undefined,
     });
+  // One install check for the whole command: every content re-capture reuses its result.
+  const installCheck = createAndroidSnapshotCaptureInstallCheck({
+    adb: params.adb,
+    adbProvider: params.adbProvider,
+    artifact: params.artifact,
+    deviceKey: params.helperDeviceKey,
+    installPolicy:
+      params.ownsHelperSession && options.transient === undefined
+        ? 'missing-or-outdated'
+        : 'current-only',
+    timeoutMs: HELPER_INSTALL_TIMEOUT_MS,
+    signal: options.signal,
+  });
   let previousDecision: AndroidHelperContentRecoveryDecision | undefined;
   for (let attempt = 0; ; attempt += 1) {
     if (previousDecision) {
@@ -409,6 +421,7 @@ async function captureAndroidHelperContentWithinWindow(params: {
     }
     const settled = await captureAndroidHelperContentAttempt({
       ...params,
+      installCheck,
       attempt,
       previousContentReason: previousDecision?.reason,
     });
@@ -426,49 +439,6 @@ function resolveContentRecaptureDeadlineMs(options: AndroidSnapshotOptions): num
     Date.now() + HELPER_CONTENT_RECAPTURE_WINDOW_MS,
     options.transient?.settleBy ?? Number.POSITIVE_INFINITY,
   );
-}
-
-async function installAndroidSnapshotHelper(
-  options: AndroidSnapshotOptions,
-  adb: AndroidAdbExecutor,
-  adbProvider: AndroidAdbProvider,
-  artifact: AndroidSnapshotHelperArtifact,
-  deviceKey: string,
-  ownsHelperSession: boolean,
-): Promise<AndroidSnapshotHelperInstallResult> {
-  const installPolicy =
-    ownsHelperSession && options.transient === undefined ? 'missing-or-outdated' : 'current-only';
-  const install = await withDiagnosticTimer(
-    'android_snapshot_helper_install',
-    async () =>
-      await ensureAndroidSnapshotHelper({
-        adb,
-        adbProvider,
-        artifact,
-        deviceKey,
-        installPolicy,
-        timeoutMs: HELPER_INSTALL_TIMEOUT_MS,
-        signal: options.signal,
-      }),
-    {
-      packageName: artifact.manifest.packageName,
-      versionCode: artifact.manifest.versionCode,
-      installPolicy,
-    },
-  );
-  emitDiagnostic({
-    phase: 'android_snapshot_helper_install_decision',
-    data: {
-      packageName: install.packageName,
-      versionCode: install.versionCode,
-      installedVersionCode: install.installedVersionCode,
-      artifactSha256: artifact.manifest.sha256,
-      installedSha256: install.installedSha256,
-      installed: install.installed,
-      reason: install.reason,
-    },
-  });
-  return install;
 }
 
 async function captureAndroidUiHierarchyFromHelper(params: {
@@ -603,24 +573,15 @@ async function captureAndroidHelperContentAttempt(params: {
   artifact: AndroidSnapshotHelperArtifact;
   helperDeviceKey: string;
   ownsHelperSession: boolean;
+  installCheck: AndroidSnapshotHelperInstallCheck;
   attempt: number;
   previousContentReason: AndroidContentRecoveryReason | undefined;
 }): Promise<AndroidHelperContentAttempt> {
   const { options, adb, adbProvider, artifact, helperDeviceKey, attempt } = params;
   let helperCapture: AndroidUiHierarchyCapture;
   try {
-    // One check for this attempt: every launch below awaits it, and the first run is here.
-    const installCheck = createAndroidSnapshotHelperInstallCheck(
-      async () =>
-        await installAndroidSnapshotHelper(
-          options,
-          adb,
-          adbProvider,
-          artifact,
-          helperDeviceKey,
-          params.ownsHelperSession,
-        ),
-    );
+    // The command's check runs here first; every launch below awaits the same result.
+    const { installCheck } = params;
     const install = await installCheck.ensure();
     if (install.installed) {
       await stopAndroidSnapshotHelperSession(helperDeviceKey);

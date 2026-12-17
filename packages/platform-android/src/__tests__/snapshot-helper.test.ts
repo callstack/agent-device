@@ -487,6 +487,18 @@ test('ensureAndroidSnapshotHelper admits a warm helper by its verified APK path 
   assert.deepEqual(calls, [versionProbe, pathProbe, `pull ${installedPath}`]);
 });
 
+test('shared Android helper verifier rejects snapshot helper checksum mismatch', async () => {
+  const tmpDir = await mkdtempForTest('snapshot-helper-sha-');
+  const apkPath = path.join(tmpDir, 'helper.apk');
+  await fs.writeFile(apkPath, 'actual');
+
+  await assert.rejects(
+    () =>
+      verifyAndroidHelperApkChecksum(apkPath, sha256Text('expected'), 'Android snapshot helper'),
+    { message: 'Android snapshot helper APK checksum mismatch' },
+  );
+});
+
 test('ensureAndroidSnapshotHelper uninstalls and retries when signatures differ', async () => {
   const tmpDir = await mkdtempForTest('snapshot-helper-reinstall-');
   const apkPath = path.join(tmpDir, 'helper.apk');

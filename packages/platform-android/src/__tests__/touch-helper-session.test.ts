@@ -31,6 +31,7 @@ import {
 import {
   ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
   trustedInstalledSnapshotHelperResult,
+  currentInstallCheck,
 } from './test-utils/android-snapshot-helper.ts';
 import {
   ANDROID_TOUCH_HELPER_MANIFEST as manifest,
@@ -40,7 +41,6 @@ import {
   makeIsolatedDevice,
   outdatedVersionAdb,
 } from './touch-helper.fixtures.ts';
-import { currentInstallCheck } from './test-utils/android-snapshot-helper.ts';
 import {
   createFakeTouchHelperSessionProvider,
   sessionHeaderResponse,

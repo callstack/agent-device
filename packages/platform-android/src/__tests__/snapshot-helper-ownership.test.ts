@@ -7,8 +7,10 @@ import { snapshotAndroid } from '../snapshot.ts';
 import { captureAndroidSnapshotWithHelperSession } from '../snapshot-helper-session.ts';
 import { resetAndroidSnapshotHelperInstallCache } from '../snapshot-helper-install.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
-import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
-import { currentInstallCheck } from './test-utils/android-snapshot-helper.ts';
+import {
+  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+  currentInstallCheck,
+} from './test-utils/android-snapshot-helper.ts';
 import {
   androidSystemWindowOnlyXml,
   createPersistentSnapshotHelperProvider,
