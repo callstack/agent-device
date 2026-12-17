@@ -25,7 +25,8 @@ export async function writeCliOutput(
   flags: Partial<Pick<CliFlags, 'json'>>,
   output: CliOutput,
 ): Promise<void> {
-  if (!flags.json && output.stderr) writeStderr(output.stderr);
+  if (!flags.json && output.stderr)
+    writeStderr(output.stderr.endsWith('\n') ? output.stderr : `${output.stderr}\n`);
   await writeCommandOutput(
     flags,
     flags.json ? (output.jsonData ?? output.data) : output.data,
