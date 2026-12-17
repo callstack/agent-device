@@ -766,11 +766,11 @@ async function requestGracefulSessionExit(
 export async function stopAndroidSnapshotHelperSessionForDevice(
   device: Pick<DeviceInfo, 'platform' | 'id'>,
 ): Promise<void> {
-  for (const deviceKey of [...sessions().keys()]) {
-    if (isAndroidSnapshotHelperSessionKeyOfDevice(deviceKey, device)) {
-      await stopAndroidSnapshotHelperSession(deviceKey);
-    }
-  }
+  // The sessions live now: one a stop's await lets another command start is not this teardown's.
+  const deviceKeys = Array.from(sessions().keys()).filter((deviceKey) =>
+    isAndroidSnapshotHelperSessionKeyOfDevice(deviceKey, device),
+  );
+  for (const deviceKey of deviceKeys) await stopAndroidSnapshotHelperSession(deviceKey);
 }
 
 export async function resetAndroidSnapshotHelperSessions(): Promise<void> {
