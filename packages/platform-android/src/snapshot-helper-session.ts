@@ -308,7 +308,11 @@ function sessionTouchFailure(
     : discloseHelperTouchDispatch(action, failure);
 }
 
-/** A session serves a command only when it runs exactly the build the command selected. */
+/**
+ * A session serves a command only when it runs exactly the build the command selected: the same
+ * package, runner, versionCode and APK digest. `helperVersion` is the release label of that build,
+ * so it adds nothing to the match.
+ */
 function matchesSessionHelperIdentity(
   session: AndroidSnapshotHelperSessionHelperIdentity,
   requested: AndroidSnapshotHelperSessionHelperIdentity,
