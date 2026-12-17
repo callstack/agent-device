@@ -358,7 +358,7 @@ test.each([
   expect(observeId).not.toHaveBeenCalled();
 });
 
-test('reports typed device and os rejections', async () => {
+test('reports typed device, os, and maxMinutes rejections', async () => {
   const respond = (status: number, body: unknown) =>
     vi.stubGlobal(
       'fetch',
