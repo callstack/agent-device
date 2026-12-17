@@ -378,6 +378,7 @@ it('reads frames, memory and heap snapshots through the lease ADB and refuses na
       expect(facts.operations[operation]).toMatchObject({
         available: false,
         reason: 'unsupported-provider-mode',
+        hint: 'Simpleperf and Perfetto captures are unavailable on ADC devices.',
       });
     }
     const scope = {
