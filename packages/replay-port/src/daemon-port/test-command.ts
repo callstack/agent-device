@@ -533,17 +533,17 @@ function toReplayTestSuiteRequest(
   };
 }
 
+function withoutScreenshotDestination(request: DaemonWireRequest): DaemonWireRequest {
+  const { out: _out, ...flags } = request.flags ?? {};
+  return { ...request, positionals: [], flags };
+}
+
 /**
  * One attempt's replay command inherits the suite command's admission facts and dispatch options;
  * the video open-lifecycle hook, when recording, rides beside the inherited options. The
  * launch-argument capability probe is not inherited: the scheduler builds one per attempt over
  * the attempt's own session.
  */
-function withoutScreenshotDestination(request: DaemonWireRequest): DaemonWireRequest {
-  const { out: _out, ...flags } = request.flags ?? {};
-  return { ...request, positionals: request.positionals?.slice(1), flags };
-}
-
 function nestedReplayCommand(
   command: ReplayTestCommand,
   attempt: {
