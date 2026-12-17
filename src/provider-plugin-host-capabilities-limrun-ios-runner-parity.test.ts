@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { PNG } from '@agent-device/capture-kit/png';
@@ -134,14 +135,34 @@ test('remote tools execute the shared text-size, status bar and biometric settin
 });
 
 test('remote tools write and reset the shared simulator locale with simctl spawn defaults', async () => {
-  const f = await fixture({
-    simctlResult: {
-      code: 0,
-      stdout:
-        '<plist><dict><key>AppleLanguages</key><array><string>en-US</string></array>' +
-        '<key>AppleLocale</key><string>en_US</string></dict></plist>',
-      stderr: '',
-    },
+  const f = await fixture();
+  // The remote global domain: `defaults export` reads what the earlier writes left there.
+  const domain = new Map<string, string>([
+    ['AppleLanguages', '<array><string>en-US</string></array>'],
+    ['AppleLocale', '<string>en_US</string>'],
+  ]);
+  const originalSimctl = f.session.client.simctl;
+  f.session.client.simctl = vi.fn((args, options) => {
+    if (args[0] !== 'spawn' || args[2] !== 'defaults') return originalSimctl(args, options);
+    const [verb, , key, type, value] = args.slice(3);
+    if (verb === 'write') {
+      domain.set(
+        key!,
+        type === '-array'
+          ? `<array><string>${value}</string></array>`
+          : `<string>${value}</string>`,
+      );
+    } else if (verb === 'delete') {
+      domain.delete(key!);
+    }
+    const stdout =
+      verb === 'export'
+        ? `<plist><dict>${[...domain].map(([k, v]) => `<key>${k}</key>${v}`).join('')}</dict></plist>`
+        : '';
+    return Object.assign(new EventEmitter(), {
+      wait: async () => ({ code: 0, stdout, stderr: '' }),
+      stop: () => {},
+    }) as unknown as ReturnType<typeof originalSimctl>;
   });
   const interactor = f.runner.createInteractor();
   await expect(interactor.setSetting('locale', 'en-IN')).resolves.toMatchObject({
@@ -150,7 +171,12 @@ test('remote tools write and reset the shared simulator locale with simctl spawn
     previousLanguages: ['en-US'],
     warnings: ['Running apps keep the old locale until they relaunch; run open <app> --relaunch.'],
   });
-  await interactor.setSetting('locale', 'reset');
+  await expect(interactor.setSetting('locale', 'reset')).resolves.toMatchObject({
+    locale: null,
+    previousLocale: 'en-IN',
+    previousLanguages: ['en-IN'],
+  });
+  expect(domain.size).toBe(0);
   const calls = vi.mocked(f.session.client.simctl).mock.calls.map(([args]) => args);
   expect(calls.filter((args) => args[0] === 'spawn')).toEqual([
     ['spawn', 'booted', 'defaults', 'export', '-g', '-'],
