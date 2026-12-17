@@ -357,7 +357,8 @@ describe('an app that crashes', () => {
     expect(await run.processes.crashReport('demo', 'dev.other')).toBeUndefined();
     expect(await run.processes.crashReport('other', undefined)).toBeUndefined();
     await fs.rm(report);
-    await writeReport();
+    // A same-size rewrite can reuse the inode within one ctime tick, which file identity cannot tell apart.
+    await fs.writeFile(report, 'reason: a later crash');
     expect(await run.processes.crashReport('demo', undefined)).toBeUndefined();
 
     const again = launch('pong', run.processes);
