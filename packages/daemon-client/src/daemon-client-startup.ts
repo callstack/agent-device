@@ -192,27 +192,7 @@ export async function readReusableLocalDaemon(
   const { info: existing, decision } = observed;
   if (decision.kind === 'reuse') {
     if (settings.proxyStartupDeadline === undefined) return existing;
-    const owner = observedDaemonIdentityOf(existing);
-    if (!owner.startTime?.trim()) throw daemonRegistrationUnprovenError(settings.paths);
-    const verdict = isProcessAlive(owner.pid)
-      ? judgeProcessIdentity(
-          { startTime: owner.startTime },
-          await readProcessIdentityFacts(owner.pid, {
-            timeoutMs: remainingStartupBudget(deadline),
-          }),
-        )
-      : 'exited';
-    if (verdict === 'ours') return existing;
-    if (verdict === 'unverified') throw daemonRegistrationUnprovenError(settings.paths);
-    // A different listener can answer the old port. Retire only the proven abandoned lifetime.
-    const retired = await recoverAbandonedDaemonRegistration({
-      paths: settings.paths,
-      observed: owner,
-      lockTimeoutMs: Math.min(1000, remainingStartupBudget(deadline)),
-    });
-    if (retired.status === 'retained')
-      throw daemonTakeoverRetirementError(retired, existing, settings.paths);
-    return null;
+    return verifyProxyDaemonLifetime(existing, settings, deadline);
   }
   // Ordered before the contended and newer-daemon refusals: a connect the host refused is about this
   // client's sandbox, and neither re-judging the race nor replacing what it cannot see is the answer.
@@ -247,6 +227,34 @@ export async function readReusableLocalDaemon(
     'graceful',
     remainingStartupBudget(deadline),
   );
+  return null;
+}
+
+async function verifyProxyDaemonLifetime(
+  existing: DaemonInfo,
+  settings: DaemonClientSettings,
+  deadline: number | undefined,
+): Promise<DaemonInfo | null> {
+  const owner = observedDaemonIdentityOf(existing);
+  if (!owner.startTime?.trim()) throw daemonRegistrationUnprovenError(settings.paths);
+  const verdict = isProcessAlive(owner.pid)
+    ? judgeProcessIdentity(
+        { startTime: owner.startTime },
+        await readProcessIdentityFacts(owner.pid, {
+          timeoutMs: remainingStartupBudget(deadline),
+        }),
+      )
+    : 'exited';
+  if (verdict === 'ours') return existing;
+  if (verdict === 'unverified') throw daemonRegistrationUnprovenError(settings.paths);
+  // A different listener can answer the old port. Retire only the proven abandoned lifetime.
+  const retired = await recoverAbandonedDaemonRegistration({
+    paths: settings.paths,
+    observed: owner,
+    lockTimeoutMs: Math.min(1000, remainingStartupBudget(deadline)),
+  });
+  if (retired.status === 'retained')
+    throw daemonTakeoverRetirementError(retired, existing, settings.paths);
   return null;
 }
 
