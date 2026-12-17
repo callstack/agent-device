@@ -86,6 +86,8 @@ async function runMetroPrepareThroughTimeout(projectRoot: string): Promise<AppEr
   );
   await vi.advanceTimersByTimeAsync(30_000);
   await expectedFailure;
+  // One preflight plus 500 ms intervals strictly inside the 30 second startup budget.
+  assert.equal(fetchMock.mock.calls.length, 61);
   return (await preparePromise.catch((error: unknown) => error)) as AppError;
 }
 

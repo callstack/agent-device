@@ -351,11 +351,7 @@ export async function probeMetroServerStatus(
   serverUrl: URL,
   timeoutMs: number,
 ): Promise<LocalMetroServer | undefined> {
-  try {
-    return await readMetroStatus(serverUrl, timeoutMs, 'follow');
-  } catch {
-    return undefined;
-  }
+  return readMetroStatus(serverUrl, timeoutMs, 'follow').catch(() => undefined);
 }
 
 async function readMetroStatus(
@@ -386,7 +382,7 @@ export async function probeProjectMetro(
   if (
     server?.projectRoot &&
     path.isAbsolute(server.projectRoot) &&
-    matchesProjectRoot(server, candidateProjectRoots([projectRoot]))
+    matchesProjectRoot(server, [normalizeRealPath(projectRoot)])
   )
     return true;
   throw new AppError(
