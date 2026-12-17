@@ -26,6 +26,7 @@ import {
   recordAndroidSnapshotHelperReusedCapture,
   retireFailedAndroidSnapshotHelperSession,
   stopAndroidSnapshotHelperSession,
+  type AndroidSnapshotHelperSession,
   type AndroidSnapshotHelperSessionAcquisition,
   type AndroidSnapshotHelperSessionHelperIdentity,
 } from './snapshot-helper-session-lifecycle.ts';
@@ -124,58 +125,90 @@ export function discloseHelperTouchDispatch(
 
 const SESSION_COMMAND_TOO_LARGE_REASON = 'android_snapshot_helper_session_command_too_large';
 
-export async function runAndroidSnapshotHelperSessionTouchCommand(params: {
+type AndroidSnapshotHelperSessionTouchCommand = {
   deviceKey: string;
   action: AndroidTouchHelperAction;
   helper: AndroidSnapshotHelperSessionHelperIdentity;
   payloadBase64?: string;
   timeoutMs: number;
   signal?: AbortSignal;
-}): Promise<Record<string, string> | undefined> {
+};
+
+export async function runAndroidSnapshotHelperSessionTouchCommand(
+  params: AndroidSnapshotHelperSessionTouchCommand,
+): Promise<Record<string, string> | undefined> {
   params.signal?.throwIfAborted();
-  const session = await getLiveAndroidSnapshotHelperSession(params.deviceKey);
+  const session = await resolveSessionForTouchCommand(params);
   if (!session) return undefined;
-  if (!matchesSessionHelperIdentity(session.helper, params.helper)) {
-    // A different helper binary was selected for this device (e.g. a provider-supplied artifact).
-    // The live session belongs to the previous helper, so stop it and let the touch command run
-    // one-shot against the selected artifact; the next snapshot restarts the session with it.
-    emitDiagnostic({
-      level: 'warn',
-      phase: 'android_snapshot_helper_session_touch_identity_mismatch',
-      data: {
-        deviceKey: params.deviceKey,
-        sessionHelper: session.helper,
-        requestedHelper: params.helper,
-      },
-    });
-    await stopAndroidSnapshotHelperSession(params.deviceKey);
+  const frame = frameSessionTouchCommand(params);
+  if (!frame) return undefined;
+  const sentAtMs = Date.now();
+  const outcome = await sendSessionTouchCommand(session, frame.command, params);
+  if (outcome.kind === 'notSent') {
+    await retireUnreachedSession(session, outcome.error, Date.now() - sentAtMs, params);
     return undefined;
   }
+  const headers = await readSessionTouchAnswer(outcome, frame.requestId, params);
+  if (headers.ok !== 'true') throw sessionTouchFailure(headers, params.action);
+  return headers;
+}
+
+/** The live session that runs the selected helper build; any other session is stopped. */
+async function resolveSessionForTouchCommand(
+  params: AndroidSnapshotHelperSessionTouchCommand,
+): Promise<AndroidSnapshotHelperSession | undefined> {
+  const session = await getLiveAndroidSnapshotHelperSession(params.deviceKey);
+  if (!session || matchesSessionHelperIdentity(session.helper, params.helper)) return session;
+  // A different helper binary was selected for this device (e.g. a provider-supplied artifact).
+  // The live session belongs to the previous helper, so stop it and let the touch command run
+  // one-shot against the selected artifact; the next snapshot restarts the session with it.
+  emitDiagnostic({
+    level: 'warn',
+    phase: 'android_snapshot_helper_session_touch_identity_mismatch',
+    data: {
+      deviceKey: params.deviceKey,
+      sessionHelper: session.helper,
+      requestedHelper: params.helper,
+    },
+  });
+  await stopAndroidSnapshotHelperSession(params.deviceKey);
+  return undefined;
+}
+
+/** The command line for one session frame, or `undefined` when it does not fit one. */
+function frameSessionTouchCommand(
+  params: AndroidSnapshotHelperSessionTouchCommand,
+): { requestId: string; command: string } | undefined {
   const requestId = `${params.action}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const command = params.payloadBase64
     ? `${params.action} ${requestId} ${params.payloadBase64}`
     : `${params.action} ${requestId}`;
   const commandBytes = Buffer.byteLength(command);
-  if (commandBytes > ANDROID_SNAPSHOT_HELPER_SESSION_MAX_COMMAND_BYTES) {
-    // The caller's one-shot path is correct for this frame alone: the session stays live for the
-    // commands that fit. Record the decline so the fallback is visible in the request diagnostics.
-    emitDiagnostic({
-      level: 'warn',
-      phase: 'android_snapshot_helper_session_command_declined',
-      data: {
-        deviceKey: params.deviceKey,
-        action: params.action,
-        commandBytes,
-        maxCommandBytes: ANDROID_SNAPSHOT_HELPER_SESSION_MAX_COMMAND_BYTES,
-        reason: SESSION_COMMAND_TOO_LARGE_REASON,
-      },
-    });
-    return undefined;
-  }
-  const sentAtMs = Date.now();
-  let outcome: AndroidSnapshotHelperSessionSendOutcome;
+  if (commandBytes <= ANDROID_SNAPSHOT_HELPER_SESSION_MAX_COMMAND_BYTES)
+    return { requestId, command };
+  // The caller's one-shot path is correct for this frame alone: the session stays live for the
+  // commands that fit. Record the decline so the fallback is visible in the request diagnostics.
+  emitDiagnostic({
+    level: 'warn',
+    phase: 'android_snapshot_helper_session_command_declined',
+    data: {
+      deviceKey: params.deviceKey,
+      action: params.action,
+      commandBytes,
+      maxCommandBytes: ANDROID_SNAPSHOT_HELPER_SESSION_MAX_COMMAND_BYTES,
+      reason: SESSION_COMMAND_TOO_LARGE_REASON,
+    },
+  });
+  return undefined;
+}
+
+async function sendSessionTouchCommand(
+  session: AndroidSnapshotHelperSession,
+  command: string,
+  params: AndroidSnapshotHelperSessionTouchCommand,
+): Promise<AndroidSnapshotHelperSessionSendOutcome> {
   try {
-    outcome = await sendAndroidSnapshotHelperSessionCommand(
+    return await sendAndroidSnapshotHelperSessionCommand(
       session,
       command,
       params.timeoutMs,
@@ -189,55 +222,70 @@ export async function runAndroidSnapshotHelperSessionTouchCommand(params: {
     });
     throw error;
   }
-  if (outcome.kind === 'notSent') {
-    // No command byte reached a helper, so every action may run another way: the caller falls
-    // back. A listener that could not prove the secret earns the timed backoff a failed capture
-    // does, so the next commands do not restart it only to refuse it again. Any other connection
-    // that ended before the hello means the helper is gone, and the next command may start anew.
-    if (isAndroidSnapshotHelperSessionPeerUnverified(outcome.error)) {
-      await retireFailedAndroidSnapshotHelperSession({
-        deviceKey: params.deviceKey,
-        identity: session.identity,
-        failedAfterMs: Date.now() - sentAtMs,
-        fallbackBudgetMs: params.timeoutMs,
-        reusedSessionTimedOut: false,
-        signal: params.signal,
-        cause: outcome.error,
-      });
-    } else {
-      await stopAndroidSnapshotHelperSession(params.deviceKey, {
-        signal: params.signal,
-        cause: outcome.error,
-      });
-    }
-    return undefined;
+}
+
+/**
+ * No command byte reached a helper, so every action may run another way: the caller falls back. A
+ * listener that could not prove the secret earns the timed backoff a failed capture does, so the
+ * next commands do not restart it only to refuse it again. Any other connection that ended before
+ * the hello means the helper is gone, and the next command may start anew.
+ */
+async function retireUnreachedSession(
+  session: AndroidSnapshotHelperSession,
+  error: AppError,
+  failedAfterMs: number,
+  params: AndroidSnapshotHelperSessionTouchCommand,
+): Promise<void> {
+  if (isAndroidSnapshotHelperSessionPeerUnverified(error)) {
+    await retireFailedAndroidSnapshotHelperSession({
+      deviceKey: params.deviceKey,
+      identity: session.identity,
+      failedAfterMs,
+      fallbackBudgetMs: params.timeoutMs,
+      reusedSessionTimedOut: false,
+      signal: params.signal,
+      cause: error,
+    });
+    return;
   }
-  let headers: Record<string, string>;
+  await stopAndroidSnapshotHelperSession(params.deviceKey, { signal: params.signal, cause: error });
+}
+
+/**
+ * The helper's answer to a command that left this host. When the exchange failed after it, the
+ * session process can no longer be trusted and a mutation may have run, so the caller learns that
+ * instead of replaying it.
+ */
+async function readSessionTouchAnswer(
+  outcome: Exclude<AndroidSnapshotHelperSessionSendOutcome, { kind: 'notSent' }>,
+  requestId: string,
+  params: AndroidSnapshotHelperSessionTouchCommand,
+): Promise<Record<string, string>> {
   try {
     if (outcome.kind === 'sentUnknown') throw outcome.error;
-    headers = parseAndroidSnapshotHelperSessionTouchResponse(outcome.response, requestId);
+    return parseAndroidSnapshotHelperSessionTouchResponse(outcome.response, requestId);
   } catch (error) {
-    // The command left this host and the exchange failed after it: the session process can no
-    // longer be trusted, and a mutation may have run, so the caller learns that instead of
-    // replaying it.
     await stopAndroidSnapshotHelperSession(params.deviceKey, {
       signal: params.signal,
       cause: error,
     });
     throw discloseHelperTouchDispatch(params.action, error);
   }
-  if (headers.ok !== 'true') {
-    // The helper ran and reported a structured failure; the session itself stays healthy.
-    const failure = new AppError(
-      'COMMAND_FAILED',
-      headers.message || headers.errorType || `Android automation helper ${params.action} failed`,
-      { errorType: headers.errorType, helper: headers },
-    );
-    throw params.action === 'input' && headers.injected === 'false'
-      ? discloseDispatch(failure, 'no')
-      : discloseHelperTouchDispatch(params.action, failure);
-  }
-  return headers;
+}
+
+/** The helper ran and reported a structured failure; the session itself stays healthy. */
+function sessionTouchFailure(
+  headers: Record<string, string>,
+  action: AndroidTouchHelperAction,
+): unknown {
+  const failure = new AppError(
+    'COMMAND_FAILED',
+    headers.message || headers.errorType || `Android automation helper ${action} failed`,
+    { errorType: headers.errorType, helper: headers },
+  );
+  return action === 'input' && headers.injected === 'false'
+    ? discloseDispatch(failure, 'no')
+    : discloseHelperTouchDispatch(action, failure);
 }
 
 function matchesSessionHelperIdentity(

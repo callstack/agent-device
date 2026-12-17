@@ -110,7 +110,11 @@ test.each([
   '$label sends nothing, so the caller falls back without a backoff',
   async ({ closedBeforeConnect }) => {
     vi.clearAllMocks();
-    const listener = await listenOnce((socket) => socket.destroy());
+    const received: string[] = [];
+    const listener = await listenOnce((socket) => {
+      socket.on('data', (chunk) => received.push(chunk.toString('utf8')));
+      socket.destroy();
+    });
     if (closedBeforeConnect) await listener.close();
     vi.mocked(getLiveAndroidSnapshotHelperSession).mockResolvedValue({
       helper: HELPER,
@@ -131,6 +135,9 @@ test.each([
       assert.equal(vi.mocked(stopAndroidSnapshotHelperSession).mock.calls.length, 1);
       const cause = vi.mocked(stopAndroidSnapshotHelperSession).mock.calls[0]?.[1]?.cause;
       assert.ok(cause instanceof AppError && cause.details?.dispatched === 'no');
+      assert.equal(cause.details?.reason, 'android_snapshot_helper_session_not_sent');
+      // Nothing past the client nonce can have reached the listener.
+      assert.match(received.join(''), /^([0-9a-f]{64}\n)?$/);
       if (closedBeforeConnect)
         assert.match(JSON.stringify(normalizeError(cause.cause)), /ECONNREFUSED/);
     } finally {
@@ -243,6 +250,27 @@ test.each([
     assert.ok(typeof receivedBytes === 'number' && receivedBytes <= 130, `kept ${receivedBytes}`);
     // The client proof and the command never left the host.
     assert.match(received.join(''), /^[0-9a-f]{64}\n$/);
+  } finally {
+    await listener.close();
+  }
+});
+
+test('a proven helper that closes without an answer leaves the command effect unknown', async () => {
+  const listener = await listenOnce((socket) => {
+    onSessionCommand(socket, () => socket.end());
+  });
+  try {
+    const outcome = await sendAndroidSnapshotHelperSessionCommand(
+      { port: listener.port, secret: Buffer.from(FIXTURE_SESSION_SECRET, 'hex') },
+      'input req-closed e30=',
+      2_000,
+    );
+    // The command was written, so a close before any answer byte is not an empty answer.
+    assert.equal(outcome.kind, 'sentUnknown');
+    const error = outcome.kind === 'sentUnknown' ? outcome.error : undefined;
+    assert.ok(error instanceof AppError);
+    assert.equal(error.details?.reason, 'android_snapshot_helper_session_exchange_failed');
+    assert.equal(error.details?.dispatched, 'unknown');
   } finally {
     await listener.close();
   }

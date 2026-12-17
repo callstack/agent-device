@@ -72,6 +72,8 @@ export function androidSnapshotHelperSessionLaunchArgs(
 const SNAPSHOT_HELPER_SESSION_REASONS = {
   // The connection failed or closed before the helper proved the session secret.
   notSent: { reason: 'android_snapshot_helper_session_not_sent' },
+  // The command was sent, then the connection failed or closed before the helper answered.
+  exchangeFailed: { reason: 'android_snapshot_helper_session_exchange_failed' },
   // The helper accepted the session request but sent no answer before the command deadline.
   requestTimeout: { reason: 'android_snapshot_helper_session_request_timeout' },
   // The listener could not prove the session secret, so it is not the helper this session launched.
@@ -274,17 +276,35 @@ export function sendAndroidSnapshotHelperSessionCommand(
     });
     // A peer that answered without a complete, valid hello is refused; no command byte has left.
     const answeredWithoutProof = () => phase === 'nonce-sent' && hello.length > 0;
+    // After the command was written, an exchange that ends without an answer leaves its effect unknown.
+    const sentUnknown = (cause?: unknown) => {
+      cleanup();
+      resolve({
+        kind: 'sentUnknown',
+        error: new AppError(
+          'COMMAND_FAILED',
+          'Android snapshot helper session ended before the helper answered the command',
+          {
+            command: commandName,
+            port,
+            reason: SNAPSHOT_HELPER_SESSION_REASONS.exchangeFailed.reason,
+            dispatched: 'unknown',
+          },
+          cause,
+        ),
+      });
+    };
     socket.on('error', (error) => {
       if (phase === 'refused') return;
       if (answeredWithoutProof()) return refuse();
       if (phase === 'nonce-sent') return notSent(error);
-      cleanup();
-      resolve({ kind: 'sentUnknown', error });
+      sentUnknown(error);
     });
     socket.on('close', () => {
       if (phase === 'refused') return;
       if (answeredWithoutProof()) return refuse();
       if (phase === 'nonce-sent') return notSent();
+      if (responseBytes === 0) return sentUnknown();
       cleanup();
       resolve({ kind: 'answered', response: Buffer.concat(chunks).toString('utf8') });
     });
