@@ -81,17 +81,7 @@ export function materializeReplayTestAttemptArtifacts(params: {
     `status: ${passed ? 'passed' : 'failed'}`,
   ];
 
-  if (outcome.status === 'passed') {
-    lines.push(`replayed: ${outcome.replayed}`, `healed: ${outcome.healed}`);
-  } else {
-    lines.push(`code: ${outcome.error.code}`, `message: ${outcome.error.message}`);
-    if (outcome.error.hint) lines.push(`hint: ${outcome.error.hint}`);
-    if (outcome.error.diagnosticId) lines.push(`diagnosticId: ${outcome.error.diagnosticId}`);
-    if (outcome.error.logPath) lines.push(`logPath: ${outcome.error.logPath}`);
-    if (outcome.error.details?.reason === 'timeout') {
-      lines.push('timeoutMode: cooperative');
-    }
-  }
+  appendAttemptResult(lines, outcome);
 
   if (copiedArtifacts.size > 0) {
     const names = Array.from(copiedArtifacts.values(), (entry) => path.basename(entry));
@@ -110,6 +100,20 @@ export function materializeReplayTestAttemptArtifacts(params: {
     (source) => copiedArtifacts.get(source) ?? source,
   );
   return { ...outcome, error: { ...outcome.error, details: { ...details, artifactPaths } } };
+}
+
+function appendAttemptResult(lines: string[], outcome: ReplayTestAttemptOutcome): void {
+  if (outcome.status === 'passed') {
+    lines.push(`replayed: ${outcome.replayed}`, `healed: ${outcome.healed}`);
+  } else {
+    lines.push(`code: ${outcome.error.code}`, `message: ${outcome.error.message}`);
+    if (outcome.error.hint) lines.push(`hint: ${outcome.error.hint}`);
+    if (outcome.error.diagnosticId) lines.push(`diagnosticId: ${outcome.error.diagnosticId}`);
+    if (outcome.error.logPath) lines.push(`logPath: ${outcome.error.logPath}`);
+    if (outcome.error.details?.reason === 'timeout') {
+      lines.push('timeoutMode: cooperative');
+    }
+  }
 }
 
 function copyReplayTestArtifacts(
