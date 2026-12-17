@@ -144,7 +144,7 @@ beforeEach(() => {
 test('cleanup asks the platform to address the disconnect as a server-level command and hands it over unchanged', async () => {
   const calls: Array<{ argv: string[]; options: LimrunAdbCommandOptions | undefined }> = [];
   const close = vi.fn();
-  const provider: LimrunAdbProvider = { exec: async () => ok };
+  const provider: LimrunAdbProvider = { exec: async () => ok, route: { androidAdbRoute: true } };
   const hostAdbInvocation = vi.fn((command: readonly string[]) =>
     androidAdbInvocation(androidAdbHostTarget(), command),
   );

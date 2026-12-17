@@ -72,7 +72,7 @@ export type LimrunPortReverse = {
 export type LimrunAdbProvider = {
   exec: LimrunAdbExecutor;
   /** This provider session's adb route: helper state is keyed by it, never by serial alone. */
-  route?: AndroidAdbRoute;
+  route: AndroidAdbRoute;
   reverse?: LimrunPortReverse;
   text?: (request: AndroidTextInjectionRequest) => Promise<void>;
 };
