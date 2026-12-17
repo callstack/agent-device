@@ -342,6 +342,11 @@ export class SessionStore {
     else this.runtimeHints.delete(address);
   }
 
+  bindRuntimeHints(address: string, appId: string): void {
+    const stored = this.runtimeHints.get(address);
+    if (stored && stored.appId !== appId) this.setRuntimeHints(address, stored.hints, appId);
+  }
+
   clearRuntimeHints(ref: SessionRef): boolean {
     this.requireCurrent(ref);
     return this.runtimeHints.delete(ref.address);

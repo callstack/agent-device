@@ -37,12 +37,7 @@ import {
   type ReasonTable,
 } from '@agent-device/kernel/errors';
 import { SessionStore, type SessionOpenRequest } from '../../../core/session-store.ts';
-import {
-  bindStoredRuntimeHintsToApp,
-  countConfiguredRuntimeHints,
-  openApplicationRuntimeHints,
-  setSessionRuntimeHintsForOpen,
-} from '../../session-runtime.ts';
+import { countConfiguredRuntimeHints, openApplicationRuntimeHints } from '../../session-runtime.ts';
 import { STARTUP_SAMPLE_METHOD, type StartupPerfSample } from './session-startup-metrics.ts';
 import { buildOpenResult } from './session-open-surface.ts';
 import { planMetroForward } from './session-metro-forward.ts';
@@ -478,16 +473,10 @@ function recordPublishedOpen(params: {
   sessionStore.clearCloseEffectsUnconfirmed(ref);
   const session = sessionStore.requireCurrent(ref);
   markPostOpenStabilization(session, params.postOpenObservation, req.flags);
-  if (replacesOpenRuntime(req)) {
-    setSessionRuntimeHintsForOpen(
-      sessionStore,
-      sessionName,
-      runtimeHints,
-      appBundleId,
-      req.flags?.metroReverse,
-    );
-  } else if (runtimeHints) {
-    bindStoredRuntimeHintsToApp(sessionStore, sessionName, appBundleId);
+  if (runtimeHints) {
+    if (replacesOpenRuntime(req))
+      sessionStore.setRuntimeHints(sessionName, runtimeHints, appBundleId, req.flags?.metroReverse);
+    else if (appBundleId) sessionStore.bindRuntimeHints(sessionName, appBundleId);
   }
   const remoteOpen = remoteScriptOpen(req.meta);
   applyOrdinaryScriptRecordingOpenOutcome({

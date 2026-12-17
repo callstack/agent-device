@@ -13,7 +13,7 @@ import {
 } from '@agent-device/kernel/contracts';
 import { publicPlatformString, type DeviceInfo } from '@agent-device/kernel/device';
 import type { SessionRuntimeHints } from '../core/session-state.ts';
-import { SessionStore, type StoredRuntimeHints } from '../core/session-store.ts';
+import type { SessionStore, StoredRuntimeHints } from '../core/session-store.ts';
 import { trimRuntimeValue } from '@agent-device/host-kit/runtime-transport-hints';
 import { isAndroidEmulator, isIosSimulator } from './device/device-targets.ts';
 
@@ -195,9 +195,8 @@ function normalizeExplicitRuntimeHints(params: {
   runtime: unknown;
   sessionName: string;
   platform?: RuntimePlatform;
-}): SessionRuntimeHints | undefined {
+}): SessionRuntimeHints {
   const { runtime, sessionName, platform } = params;
-  if (runtime === undefined) return undefined;
   if (!runtime || typeof runtime !== 'object' || Array.isArray(runtime)) {
     throw new AppError('INVALID_ARGS', 'open runtime must be an object.');
   }
@@ -219,47 +218,6 @@ function normalizeExplicitRuntimeHints(params: {
     bundleUrl: normalizeRuntimeStringInput(runtimeRecord.bundleUrl, 'bundleUrl'),
     launchUrl: normalizeRuntimeStringInput(runtimeRecord.launchUrl, 'launchUrl'),
   };
-}
-
-export function setSessionRuntimeHintsForOpen(
-  sessionStore: SessionStore,
-  sessionName: string,
-  runtime: SessionRuntimeHints | undefined,
-  appId: string | undefined,
-  metroReverse?: boolean,
-): SessionRuntimeHints | undefined {
-  if (!runtime) return undefined;
-  if (countConfiguredRuntimeHints(runtime) === 0) {
-    sessionStore.setRuntimeHints(sessionName, undefined);
-    return undefined;
-  }
-  sessionStore.setRuntimeHints(sessionName, runtime, appId, metroReverse);
-  return runtime;
-}
-
-/** Binds stored hints that an open applied to the app it opened. */
-export function bindStoredRuntimeHintsToApp(
-  sessionStore: SessionStore,
-  sessionName: string,
-  appId: string | undefined,
-): void {
-  const stored = sessionStore.getRuntimeHints(sessionName);
-  if (stored && appId)
-    sessionStore.setRuntimeHints(
-      sessionName,
-      stored.hints,
-      appId,
-      stored.appId === appId ? stored.metroReverse : undefined,
-    );
-}
-
-/** Stored hints apply to the app they are bound to, or to any app while they are unbound. */
-export function storedRuntimeHintsForApp(
-  runtime: SessionRuntimeHints | undefined,
-  boundAppId: string | undefined,
-  appId: string | undefined,
-): SessionRuntimeHints | undefined {
-  return boundAppId === undefined || boundAppId === appId ? runtime : undefined;
 }
 
 function resolveSessionRuntimeHints(
@@ -305,32 +263,19 @@ function resolveOpenRuntimeHints(params: {
     ? toRuntimePlatform(publicPlatformString(device))
     : params.platform;
   const previous = sessionStore.getRuntimeHints(sessionName);
-  const explicitRuntime = normalizeExplicitRuntimeHints({
-    runtime: req.runtime,
-    sessionName,
-    platform: runtimePlatform,
-  });
-  if (req.runtime === undefined) {
-    const storedRuntime = resolveSessionRuntimeHints(
-      previous?.hints,
-      sessionName,
-      device,
-      runtimePlatform,
-    );
-    return {
-      runtime: device ? applyDeviceDefaultMetroHost(storedRuntime, device) : storedRuntime,
-      previous,
-      replacedStoredRuntime: false,
-    };
-  }
-  const selectedRuntime =
-    explicitRuntime && countConfiguredRuntimeHints(explicitRuntime) > 0
-      ? explicitRuntime
-      : undefined;
+  const replacedStoredRuntime = req.runtime !== undefined;
+  const hints = replacedStoredRuntime
+    ? normalizeExplicitRuntimeHints({
+        runtime: req.runtime,
+        sessionName,
+        platform: runtimePlatform,
+      })
+    : resolveSessionRuntimeHints(previous?.hints, sessionName, device, runtimePlatform);
+  const runtime = replacedStoredRuntime && !countConfiguredRuntimeHints(hints) ? undefined : hints;
   return {
-    runtime: device ? applyDeviceDefaultMetroHost(selectedRuntime, device) : selectedRuntime,
+    runtime: device ? applyDeviceDefaultMetroHost(runtime, device) : runtime,
     previous,
-    replacedStoredRuntime: true,
+    replacedStoredRuntime,
   };
 }
 

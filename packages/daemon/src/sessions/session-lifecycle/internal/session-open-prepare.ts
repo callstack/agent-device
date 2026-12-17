@@ -18,7 +18,6 @@ import {
   requiresRuntimeHintsClear,
   runtimeHintsClearInput,
   RUNTIME_HINTS_REASONS,
-  storedRuntimeHintsForApp,
   tryResolveOpenRuntimeHints,
 } from '../../session-runtime.ts';
 import { AppError } from '@agent-device/kernel/errors';
@@ -221,18 +220,15 @@ export async function prepareOpenCommandDetails(params: {
     else await clearRuntimeHints(clearInput);
   }
 
+  const { previous, replacedStoredRuntime } = runtimeHintPlan;
+  const applies =
+    replacedStoredRuntime || previous?.appId === undefined || previous.appId === appBundleId;
   return {
     appBundleId,
     appName,
     startMetroForward: prepared?.startMetroForward,
-    storedOptOut: existingSession && runtimeHintPlan.previous?.metroReverse === false,
-    runtimeHints: runtimeHintPlan.replacedStoredRuntime
-      ? runtimeHintPlan.runtime
-      : storedRuntimeHintsForApp(
-          runtimeHintPlan.runtime,
-          runtimeHintPlan.previous?.appId,
-          appBundleId,
-        ),
+    storedOptOut: existingSession && previous?.metroReverse === false,
+    runtimeHints: applies ? runtimeHintPlan.runtime : undefined,
     replacedRuntimeHints,
     bootPerformance: reportedBootPerformance,
   };
