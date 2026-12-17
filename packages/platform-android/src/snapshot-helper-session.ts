@@ -17,6 +17,7 @@ import {
   isAndroidSnapshotHelperSessionRequestTimeout,
   parseAndroidSnapshotHelperSessionTouchResponse,
   requestAndroidSnapshotHelperSessionSnapshot,
+  isAndroidSnapshotHelperSessionGenerationChanged,
   isAndroidSnapshotHelperSessionPeerUnverified,
   sendAndroidSnapshotHelperSessionCommand,
   type AndroidSnapshotHelperSessionSendOutcome,
@@ -70,6 +71,9 @@ export async function captureFromAndroidSnapshotHelperSession(
     };
   } catch (error) {
     if (options.ownsHelperSession === false) throw error;
+    // Another command replaced this generation; its failure is not this helper build's, so it earns
+    // no backoff, and the capture answers another way.
+    if (isAndroidSnapshotHelperSessionGenerationChanged(error)) return undefined;
     // Read before the retirement below, which ends the process: a process that is still running
     // has no cause of its own to report, and the retirement never waits for one.
     const instrumentation = session.processRecord.current();

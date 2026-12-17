@@ -14,15 +14,16 @@ import {
 } from '../snapshot-helper-session-lifecycle.ts';
 import {
   createPersistentSnapshotHelperProvider,
-  type FakeAndroidProcess,
+  FakeAndroidProcess,
 } from './snapshot-helper-session.fixtures.ts';
+import type { AndroidAdbProvider } from '../adb-executor.ts';
 
 beforeEach(resetAndroidSnapshotHelperSessions);
 afterEach(resetAndroidSnapshotHelperSessions);
 
 let deviceSequence = 0;
 
-function createDevice() {
+function createDevice(options: { sessionReadyDelayMs?: number } = {}) {
   deviceSequence += 1;
   const deviceKey = `android:emulator-generation-${deviceSequence}`;
   const calls: (readonly string[])[] = [];
@@ -36,12 +37,14 @@ function createDevice() {
     sessionRequests,
     sessionCommands: ['input', 'snapshot-immediate'],
     sessionInput: () => {},
+    ...options,
   });
-  const capture = async () =>
+  const capture = async (signal?: AbortSignal) =>
     await captureAndroidSnapshotWithHelperSession({
       adb: provider.exec,
       adbProvider: provider,
       deviceKey,
+      ...(signal ? { signal } : {}),
     });
   const live = async (): Promise<AndroidSnapshotHelperSession> => {
     const session = await getLiveAndroidSnapshotHelperSession(deviceKey);
@@ -109,4 +112,45 @@ test('two concurrent captures on one device start one helper', async () => {
   await Promise.all([device.capture(), device.capture()]);
 
   assert.equal(device.spawnArgs.length, 1);
+});
+
+test('captures queued behind a failed start meet its backoff instead of starting again', async () => {
+  deviceSequence += 1;
+  const deviceKey = `android:emulator-generation-${deviceSequence}`;
+  let spawns = 0;
+  const provider = {
+    exec: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+    spawn: () => {
+      spawns += 1;
+      // The helper ends before it reports readiness, so every start fails.
+      const process = new FakeAndroidProcess();
+      setImmediate(() => process.emitExit(1, null));
+      return process;
+    },
+  } as unknown as AndroidAdbProvider;
+  const capture = async () =>
+    await captureAndroidSnapshotWithHelperSession({
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey,
+      commandTimeoutMs: 5_000,
+    });
+
+  await Promise.all([capture(), capture(), capture()]);
+
+  assert.equal(spawns, 1);
+});
+
+test('a capture waiting behind another start gives up its turn when it is cancelled', async () => {
+  const device = createDevice({ sessionReadyDelayMs: 300 });
+  const first = device.capture();
+  const controller = new AbortController();
+  const cancellation = new Error('caller deadline');
+  const second = device.capture(controller.signal);
+  setTimeout(() => controller.abort(cancellation), 20);
+
+  const startedAt = Date.now();
+  await assert.rejects(second, cancellation);
+  assert.ok(Date.now() - startedAt < 250, 'the cancelled capture waited for the other start');
+  await first;
 });

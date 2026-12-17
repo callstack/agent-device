@@ -150,7 +150,12 @@ const heldTransitions = new AsyncLocalStorage<ReadonlySet<string>>();
  * two of them interleave across an await. A transition that stops a session on its way runs that
  * stop inline instead of queueing behind itself.
  */
-async function inSessionTransition<T>(deviceKey: string, run: () => Promise<T>): Promise<T> {
+async function inSessionTransition<T>(
+  deviceKey: string,
+  run: () => Promise<T>,
+  /** Ends the wait for the queue, not the transition itself. A stop passes none: it always runs. */
+  signal?: AbortSignal,
+): Promise<T> {
   const held = heldTransitions.getStore();
   if (held?.has(deviceKey)) return await run();
   const previous = transitions().get(deviceKey) ?? Promise.resolve();
@@ -158,9 +163,15 @@ async function inSessionTransition<T>(deviceKey: string, run: () => Promise<T>):
   const done = new Promise<void>((resolve) => {
     release = resolve;
   });
+  // Later transitions still wait for `previous`, even when this one gives up its turn.
   const tail = previous.then(() => done);
   transitions().set(deviceKey, tail);
-  await previous;
+  try {
+    await waitForTransitionTurn(previous, signal);
+  } catch (error) {
+    release();
+    throw error;
+  }
   try {
     return await heldTransitions.run(new Set([...(held ?? []), deviceKey]), run);
   } finally {
@@ -168,6 +179,23 @@ async function inSessionTransition<T>(deviceKey: string, run: () => Promise<T>):
     if (transitions().get(deviceKey) === tail) transitions().delete(deviceKey);
   }
 }
+async function waitForTransitionTurn(previous: Promise<void>, signal?: AbortSignal): Promise<void> {
+  if (!signal) return await previous;
+  signal.throwIfAborted();
+  let onAbort: (() => void) | undefined;
+  try {
+    await Promise.race([
+      previous,
+      new Promise<never>((_resolve, reject) => {
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener('abort', onAbort, { once: true });
+      }),
+    ]);
+  } finally {
+    if (onAbort) signal.removeEventListener('abort', onAbort);
+  }
+}
+
 /**
  * Capture identity → when this process may start that helper again after a failed start or a failed
  * session capture. Every entry here is timed, except a build whose reused session went silent twice,
@@ -351,22 +379,34 @@ async function resolveAndroidSnapshotHelperSession(params: {
       },
     );
   }
-  return await inSessionTransition(params.deviceKey, async () => {
-    await retireUnusableAndroidSnapshotHelperSession(params.deviceKey, params.identity);
-    const existing = sessions().get(params.deviceKey);
-    // Checked inside the transition but outside the start's own failure handling, so an install
-    // failure stays the command's answer instead of becoming a start backoff.
-    if (!existing) await params.installCheck.ensure();
-    const session = existing ?? (await tryStartAndroidSnapshotHelperSession(params));
-    emitDiagnostic({
-      phase: 'android_snapshot_helper_session_acquisition',
-      data: {
-        outcome: existing ? 'reused' : session ? 'created' : 'start-failed',
-        deviceKey: params.deviceKey,
-      },
-    });
-    return session;
-  });
+  return await inSessionTransition(
+    params.deviceKey,
+    async () => {
+      await retireUnusableAndroidSnapshotHelperSession(params.deviceKey, params.identity);
+      const existing = sessions().get(params.deviceKey);
+      // A start queued behind one that failed meets that failure's backoff here.
+      if (!existing && isAndroidSnapshotHelperSessionBackedOff(params.identity)) {
+        emitDiagnostic({
+          phase: 'android_snapshot_helper_session_acquisition',
+          data: { outcome: 'backed-off', deviceKey: params.deviceKey },
+        });
+        return undefined;
+      }
+      // Checked inside the transition but outside the start's own failure handling, so an install
+      // failure stays the command's answer instead of becoming a start backoff.
+      if (!existing) await params.installCheck.ensure();
+      const session = existing ?? (await tryStartAndroidSnapshotHelperSession(params));
+      emitDiagnostic({
+        phase: 'android_snapshot_helper_session_acquisition',
+        data: {
+          outcome: existing ? 'reused' : session ? 'created' : 'start-failed',
+          deviceKey: params.deviceKey,
+        },
+      });
+      return session;
+    },
+    params.options.signal,
+  );
 }
 
 /** Drops a cached session this command cannot write to, so only its forward is left behind. */

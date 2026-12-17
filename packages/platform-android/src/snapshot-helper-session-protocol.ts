@@ -104,6 +104,14 @@ export function isAndroidSnapshotHelperSessionRequestTimeout(error: unknown): bo
  */
 export type AndroidSnapshotHelperSessionEndpoint = { port: number; secret: Buffer };
 
+/** The session a command was meant for was replaced before the command was sent. */
+export function isAndroidSnapshotHelperSessionGenerationChanged(error: unknown): boolean {
+  return (
+    error instanceof AppError &&
+    error.details?.reason === SNAPSHOT_HELPER_SESSION_REASONS.generationChanged.reason
+  );
+}
+
 /**
  * The listener did not prove the session secret, so it is not the helper this session launched
  * (another process can bind a freed abstract name). No command byte was sent to it.

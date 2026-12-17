@@ -315,3 +315,28 @@ test('an input cancelled after it was written is disclosed as possibly dispatche
     await listener.close();
   }
 });
+
+test('a command whose session was replaced during the hello is never written', async () => {
+  const commands: string[] = [];
+  const listener = await listenOnce((socket) => {
+    onSessionCommand(socket, (command) => commands.push(command));
+  });
+  try {
+    const outcome = await sendAndroidSnapshotHelperSessionCommand(
+      { port: listener.port, secret: Buffer.from(FIXTURE_SESSION_SECRET, 'hex') },
+      'input req-replaced e30=',
+      2_000,
+      undefined,
+      // The proof arrived, but the session is no longer the device's current one.
+      () => false,
+    );
+    assert.equal(outcome.kind, 'notSent');
+    const error = outcome.kind === 'notSent' ? outcome.error : undefined;
+    assert.ok(error instanceof AppError);
+    assert.equal(error.details?.reason, 'android_snapshot_helper_session_generation_changed');
+    assert.equal(error.details?.dispatched, 'no');
+    assert.deepEqual(commands, []);
+  } finally {
+    await listener.close();
+  }
+});
