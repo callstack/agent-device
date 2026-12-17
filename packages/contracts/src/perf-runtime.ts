@@ -94,8 +94,17 @@ export type PerfSupportTarget =
   | 'HarmonyOS'
   | 'Limrun Android';
 
-const NATIVE_PERF_TARGETS = ['local iOS', 'local tvOS', 'macOS', 'local Android'] as const;
-const SAMPLED_PERF_TARGETS = [...NATIVE_PERF_TARGETS, 'HarmonyOS', 'Limrun Android'] as const;
+const NATIVE_PERF_TARGETS = Object.freeze([
+  'local iOS',
+  'local tvOS',
+  'macOS',
+  'local Android',
+] as const);
+const SAMPLED_PERF_TARGETS = Object.freeze([
+  ...NATIVE_PERF_TARGETS,
+  'HarmonyOS',
+  'Limrun Android',
+] as const);
 
 /**
  * The device groups whose runtime facts admit each perf operation that a request starts. A refusal
