@@ -710,6 +710,7 @@ agent-device capabilities --session checkout --json
 ```
 
 - `devices` lists available targets after `--platform` and [isolation scopes](#device-isolation-scopes). Each device shows `model` and `osVersion` when the platform reports them. These fields describe a device and are not selectors.
+- For Android emulators, the daemon policy's `devices.allow` matches the ADB serial (for example, `emulator-5554`) while running and the Android Virtual Device (AVD) name (for example, `Pixel_7`) while stopped. If the policy lists only the AVD name, the running emulator is omitted.
 - `open --json` and `session list --json` report the attached device the same way, so a CI job can record the OS a run used. A cloud provider can grant a different OS than you asked for.
 - `capabilities --json` lists the commands the target supports in `availableCommands`. Use it instead of keeping your own platform support table. On Android, `targetReadiness.press: "bounded-geometry"` means ref and selector presses already wait for moving targets, so a test harness needs no fixed delay before a tap.
 
