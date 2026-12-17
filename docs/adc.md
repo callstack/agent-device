@@ -38,4 +38,4 @@ agent-device perf memory sample --json --session phone
 agent-device perf memory snapshot --kind android-hprof --out ./heap.hprof --session phone
 ```
 
-These commands run over the lease's ADB connection. A heap snapshot downloads an HPROF file to the daemon host; the app must permit heap dumps. Reading frame statistics resets the app's frame counters, as it does locally. Simpleperf CPU profiles, their reports and Perfetto traces are unavailable on ADC devices. They fail with `UNSUPPORTED_OPERATION` and reason `unsupported-provider-mode`.
+These commands run over the lease's ADB connection. A heap snapshot downloads an HPROF file to the daemon host; the app must permit heap dumps. Reading frame statistics resets the app's frame counters, as it does locally. Simpleperf CPU profiles and Perfetto traces are unavailable on ADC devices. `perf cpu profile start --kind simpleperf` and `perf trace start --kind perfetto` fail with `UNSUPPORTED_OPERATION` and reason `unsupported-provider-mode`. `perf cpu profile report --kind simpleperf` fails the same way, with a hint that ADC devices record no profiles.
