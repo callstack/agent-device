@@ -704,8 +704,8 @@ async function killAndroidPackage(device: DeviceInfo, packageName: string): Prom
     );
   }
   await runAndroidShell(device, ['am', 'kill', packageName]);
-  // Both fences run as on close, but a survivor is classified below rather than refused as a
-  // close timeout.
+  // Kill uses its own 2-second foreground budget and the same process-exit wait as close.
+  // A surviving process is classified below instead of reported as a close timeout.
   await waitForAndroidPackageNotForeground(device, packageName, ANDROID_KILL_FOCUS_TIMEOUT_MS);
   await waitForAndroidPackageProcessGone(device, packageName);
   const process = await readAndroidPackageProcessState(device, packageName);
