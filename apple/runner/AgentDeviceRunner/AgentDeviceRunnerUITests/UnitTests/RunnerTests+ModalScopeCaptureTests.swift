@@ -27,6 +27,23 @@ extension RunnerTests {
     XCTAssertEqual(tree?.nodes.first?.frame, CGRect(x: 0, y: 0, width: 402, height: 874))
     XCTAssertEqual(tree?.truncated, false)
   }
+
+  /// #5641: the reader copies a snapshot string verbatim. Trimming lived in `stringValueForKey`,
+  /// so every key it served -- the reader's `value` and the modal scope's `label` and
+  /// `identifier` -- arrived trimmed, while the simulator AX bridge reports the attribute as the
+  /// AX server sent it. The serializer above decides what an empty string reads as.
+  func testTheReaderCopiesASnapshotStringVerbatim() {
+    XCTAssertEqual(RunnerAXSnapshotBridge.stringValue(forKey: "label", snapshot: PaddedLabelSnapshotForTesting()), " Bio ")
+    XCTAssertEqual(RunnerAXSnapshotBridge.stringValue(forKey: "value", snapshot: PaddedLabelSnapshotForTesting()), " Hi there ")
+    XCTAssertEqual(RunnerAXSnapshotBridge.stringValue(forKey: "identifier", snapshot: ModalScopeSnapshotForTesting.app(childCount: 0)), "")
+    XCTAssertNil(RunnerAXSnapshotBridge.stringValue(forKey: "missing", snapshot: PaddedLabelSnapshotForTesting()))
+  }
+}
+
+private final class PaddedLabelSnapshotForTesting: NSObject {
+  @objc let label = " Bio "
+  @objc let value = " Hi there "
+  @objc let children: [PaddedLabelSnapshotForTesting] = []
 }
 
 private final class ModalScopeElementForTesting: NSObject {

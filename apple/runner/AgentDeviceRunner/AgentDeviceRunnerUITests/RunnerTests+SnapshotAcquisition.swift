@@ -226,7 +226,7 @@ extension RunnerTests {
   }
 
   func evaluateSnapshot(_ snapshot: XCUIElementSnapshot) -> SnapshotEvaluation {
-    let label = aggregatedLabel(for: snapshot) ?? snapshot.label.trimmingCharacters(in: .whitespacesAndNewlines)
+    let label = snapshot.label.trimmingCharacters(in: .whitespacesAndNewlines)
     let identifier = snapshot.identifier.trimmingCharacters(in: .whitespacesAndNewlines)
     let valueText = Self.valueText(snapshot.value)
     return SnapshotEvaluation(
@@ -275,10 +275,13 @@ extension RunnerTests {
     }
   }
 
-  /// An element's value as the node publishes it; blank reads as no value.
+  /// An element's value as the node publishes it: the text the platform reported, verbatim, and an
+  /// empty one reads as no value (#5641). The simulator AX bridge keeps the reported value as it is
+  /// and drops only an empty one, so a runner node and a bridge node carry the same `value` for the
+  /// same element; trimming here trimmed a padded `UITextView` value the bridge published verbatim.
   static func valueText(_ value: Any?) -> String? {
     guard let value else { return nil }
-    let text = String(describing: value).trimmingCharacters(in: .whitespacesAndNewlines)
+    let text = String(describing: value)
     return text.isEmpty ? nil : text
   }
 
@@ -308,19 +311,6 @@ extension RunnerTests {
 #else
     return app.frame
 #endif
-  }
-
-  private func aggregatedLabel(for snapshot: XCUIElementSnapshot, depth: Int = 0) -> String? {
-    if depth > 4 { return nil }
-    let text = snapshot.label.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !text.isEmpty { return text }
-    if let valueText = Self.valueText(snapshot.value) { return valueText }
-    for child in snapshot.children {
-      if let childLabel = aggregatedLabel(for: child, depth: depth + 1) {
-        return childLabel
-      }
-    }
-    return nil
   }
 
   func appendCollapsedTabFallbackNodes(

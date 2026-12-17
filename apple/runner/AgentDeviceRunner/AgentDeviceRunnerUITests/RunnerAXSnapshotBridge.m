@@ -989,6 +989,10 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   return [value isKindOfClass:NSNumber.class] ? value : nil;
 }
 
+/// The snapshot's string attribute verbatim, or nil when the element reports none (#5641): the
+/// simulator AX bridge reports an attribute as the AX server sent it, and trimming here trimmed
+/// every consumer's copy -- the reader's `value` and the modal scope's `label` and `identifier`.
+/// A consumer that reads a blank string as absent decides that at its own boundary.
 + (nullable NSString *)stringValueForKey:(NSString *)key snapshot:(id)snapshot
 {
   id value = nil;
@@ -1001,9 +1005,9 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     return nil;
   }
   if ([value isKindOfClass:NSString.class]) {
-    return [(NSString *)value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    return value;
   }
-  return [[value description] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  return [value description];
 }
 
 + (NSNumber *)boolNumberForKey:(NSString *)key snapshot:(id)snapshot defaultValue:(BOOL)defaultValue

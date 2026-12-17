@@ -80,10 +80,12 @@ extension RunnerTests {
       actions: fields.actions)
   }
 
+  /// Copies the reported string verbatim (#5641): the simulator AX bridge publishes the AX server's
+  /// string as it is, so only a nil attribute reads as no string here. Emptiness is the serializer's
+  /// reading of "no value", applied where the node is built.
   private func privateAXPresentationString(_ value: Any?) -> String {
     guard let value else { return "" }
-    return (value as? String ?? String(describing: value))
-      .trimmingCharacters(in: .whitespacesAndNewlines)
+    return value as? String ?? String(describing: value)
   }
   private func privateAXPresentationInt(_ value: Any?) -> Int? {
     (value as? Int) ?? (value as? NSNumber)?.intValue

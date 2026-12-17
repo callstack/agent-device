@@ -140,6 +140,33 @@ extension RunnerTests {
     XCTAssertEqual(nodes.map(\.placeholder), [nil, "Type your name", nil])
   }
 
+  /// #5641: the private-AX backend publishes the value the AX server reported, the way the
+  /// simulator AX bridge does: padding is kept and only an empty value reads as no value.
+  /// Trimming here trimmed twice (the reader and this serializer), so a value the bridge read
+  /// verbatim arrived trimmed from the runner, and a value of only spaces arrived empty.
+  func testPrivateAXAcquisitionPublishesTheReportedValueVerbatim() {
+    let frame = Self.privateAXFrame
+    let nodes = privateAXNormalizedAcquisition(
+      rawRoot: [
+        "type": Int(XCUIElement.ElementType.application.rawValue), "frame": frame(0, 0, 402, 874),
+        "children": [
+          ["type": Int(XCUIElement.ElementType.textView.rawValue), "label": "Bio",
+            "value": " Hi there ", "frame": frame(16, 200, 370, 44), "children": []],
+          ["type": Int(XCUIElement.ElementType.textField.rawValue), "identifier": "spaces",
+            "value": " ", "frame": frame(16, 260, 370, 44), "children": []],
+          ["type": Int(XCUIElement.ElementType.textField.rawValue), "identifier": "empty",
+            "value": "", "frame": frame(16, 320, 370, 44), "children": []]
+        ]
+      ],
+      hint: CaptureHint(
+        projection: .raw, depth: nil, regularPresentedDepth: nil,
+        interactiveOnly: false, customActions: false),
+      viewport: CGRect(x: 0, y: 0, width: 402, height: 874),
+      interfaceOrientation: RunnerInterfaceOrientation.portrait)
+
+    XCTAssertEqual(nodes.map(\.value), [nil, " Hi there ", " ", nil])
+  }
+
   func testPrivateAXRegularPresentationProjectsToViewportAndKeepsScrollHint() throws {
     let nodes = try privateAXRegularPresentation(
       rawRoot: Self.privateAXScrolledFixture,
