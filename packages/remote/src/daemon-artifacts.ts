@@ -14,6 +14,7 @@ import {
 } from '@agent-device/contracts/daemon-http';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { assertScriptTargetVacant, resolveScriptDestination } from '@agent-device/host-kit/file';
+import { portableArtifactFileName } from '@agent-device/host-kit/path-resolution';
 import { leaseScopeFromRequest } from '@agent-device/contracts/lease-scope';
 import {
   appendRecordingExtensionWhenMissing,
@@ -803,7 +804,8 @@ async function resolveRecordStopPath(
     return { path: `${parent}${separator}${sibling}`, fallback: false };
   }
   if (typeof artifact.fileName === 'string' && artifact.fileName.includes('\0')) return undefined;
-  const fileName = localFileName(artifact.fileName) ?? `recording-${crypto.randomUUID()}`;
+  const fileName =
+    portableArtifactFileName(artifact.fileName) ?? `recording-${crypto.randomUUID()}`;
   return { path: path.resolve(req.meta?.cwd ?? host.cwd, fileName), fallback: true };
 }
 
@@ -845,14 +847,6 @@ function resolveOrdinaryArtifactFallbackPath(
       : `${pathRules.basename(artifact.field)}-${Date.now()}`;
   if (pathRules === path.win32 && /^[a-z]:/i.test(fileName)) return undefined;
   return pathRules.resolve(cwd, fileName);
-}
-
-function localFileName(value: unknown): string | undefined {
-  if (typeof value !== 'string' || value === '' || Buffer.byteLength(value) > 255) return;
-  if (/[<>:"/\\|?*\p{Cc}\p{Surrogate}]/u.test(value) || /[. ]$/.test(value)) return;
-  const stem = value.split('.')[0]?.trimEnd() ?? '';
-  if (/^(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³]|CONIN\$|CONOUT\$)$/i.test(stem)) return;
-  return value;
 }
 
 type DownloadRemoteArtifactParams = {

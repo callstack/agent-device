@@ -14,6 +14,7 @@ import type {
 import { REPLAY_SCRIPT_SOURCE_REQUIRED_MESSAGE } from '@agent-device/replay-port/script-source';
 import type { ReplayScriptMetadata } from '@agent-device/ad-script';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
+import { portableArtifactFileName } from '@agent-device/host-kit/path-resolution';
 import type { ReplayCommand, ReplayTestCommand } from '@agent-device/replay-port/command-types';
 import { appendReplayTraceEvent } from './session-replay-trace.ts';
 import type {
@@ -224,15 +225,22 @@ export async function runReplayTestCommand(command: ReplayTestCommand): Promise<
       requestId,
       artifactsDir,
       artifactPaths,
+      onArtifactName,
       tracePath,
       appendTimingEvent,
       shard,
       onStep,
     }) => {
-      const captureArtifacts = (response: DaemonResponse): DaemonResponse => {
-        if (!artifactPaths) return response;
-        collectReplayActionArtifactPaths(response).forEach((entry) => artifactPaths.add(entry));
-        return response;
+      const captureArtifacts = (step: DaemonWireRequest, response: DaemonResponse) => {
+        if (!artifactPaths) return;
+        for (const entry of collectReplayActionArtifactPaths(response)) artifactPaths.add(entry);
+        if (!command.publicNetworkOnly || step.command !== 'screenshot' || !response.ok) return;
+        const requested = step.positionals?.[0];
+        const source = response.data?.path;
+        if (!requested || typeof source !== 'string' || !artifactPaths.has(source)) return;
+        // The script may come from either OS. Only its final component names the archive copy.
+        const name = portableArtifactFileName(path.win32.basename(requested));
+        if (name) onArtifactName?.(source, name);
       };
 
       const nestedFlags = buildNestedReplayFlags({
@@ -289,7 +297,8 @@ export async function runReplayTestCommand(command: ReplayTestCommand): Promise<
               ? await startReplayTestVideoRecordingIfReady(videoRecordingParams)
               : undefined;
             if (startResponse && !startResponse.ok) return startResponse;
-            const response = captureArtifacts(await invoke(nestedReq));
+            const response = await invoke(nestedReq);
+            captureArtifacts(nestedReq, response);
             return response;
           },
         }),
