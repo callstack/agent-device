@@ -46,6 +46,10 @@ const nativeCaptureUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Simpleperf and Perfetto captures are unavailable on ADC devices.',
 );
+const profileReportUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'Simpleperf profile reports are unavailable on ADC devices, which record no profiles.',
+);
 
 export async function createPlatformOwner(
   owner: RuntimeOwnerRef,
@@ -94,7 +98,7 @@ export async function createPlatformOwner(
           memorySample: available,
           memorySnapshot: available,
           nativeCapture: nativeCaptureUnavailable,
-          profileReport: nativeCaptureUnavailable,
+          profileReport: profileReportUnavailable,
         }),
         captureSnapshot: available,
         captureSnapshotWithoutActiveApp: available,

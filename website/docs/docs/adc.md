@@ -32,12 +32,12 @@ Run the same connect, open and disconnect commands with the leased form factor. 
 
 ### Read performance data
 
-On an open session, use the same commands as on a local Android device:
+On an open session, use the same commands as on a local Android device. Pass the session name of your lease; these examples use `phone`:
 
 ```bash
-agent-device perf frames --json
-agent-device perf memory sample --json
-agent-device perf memory snapshot --kind android-hprof --out ./heap.hprof
+agent-device perf frames --json --session phone
+agent-device perf memory sample --json --session phone
+agent-device perf memory snapshot --kind android-hprof --out ./heap.hprof --session phone
 ```
 
-These commands run over the lease's ADB connection. A heap snapshot downloads an HPROF file to the daemon host; the app must permit heap dumps. Simpleperf CPU profiles and Perfetto traces are unavailable on ADC devices. They fail with `UNSUPPORTED_OPERATION` and reason `unsupported-provider-mode`.
+These commands run over the lease's ADB connection. A heap snapshot downloads an HPROF file to the daemon host; the app must permit heap dumps. Reading frame statistics resets the app's frame counters, as it does locally. Simpleperf CPU profiles, their reports and Perfetto traces are unavailable on ADC devices. They fail with `UNSUPPORTED_OPERATION` and reason `unsupported-provider-mode`.

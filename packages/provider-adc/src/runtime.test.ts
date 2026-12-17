@@ -374,13 +374,16 @@ it('reads frames, memory and heap snapshots through the lease ADB and refuses na
     expect(facts.operations.perfFrames.available).toBe(true);
     expect(facts.operations.perfMemorySample.available).toBe(true);
     expect(facts.operations.perfMemorySnapshot.available).toBe(true);
-    for (const operation of ['perfNativeCaptureStart', 'perfProfileReport'] as const) {
-      expect(facts.operations[operation]).toMatchObject({
-        available: false,
-        reason: 'unsupported-provider-mode',
-        hint: 'Simpleperf and Perfetto captures are unavailable on ADC devices.',
-      });
-    }
+    expect(facts.operations.perfNativeCaptureStart).toEqual({
+      available: false,
+      reason: 'unsupported-provider-mode',
+      hint: 'Simpleperf and Perfetto captures are unavailable on ADC devices.',
+    });
+    expect(facts.operations.perfProfileReport).toEqual({
+      available: false,
+      reason: 'unsupported-provider-mode',
+      hint: 'Simpleperf profile reports are unavailable on ADC devices, which record no profiles.',
+    });
     const scope = {
       signal: new AbortController().signal,
       diagnostics: { emit: vi.fn() },
