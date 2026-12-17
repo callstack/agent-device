@@ -1,4 +1,6 @@
 import fs from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { AppProfilingUnavailableError, type MemoryReport } from '@limrun/api/ios-client';
@@ -12,24 +14,44 @@ import type { LimrunRuntimeSession } from './lease-ownership.ts';
 const APP = 'com.example.app';
 const TOKEN = 'instance-secret-token';
 
-type StreamHandlers = Parameters<LimrunIosPerfSession['client']['streamPerformance']>[0];
-
-function performanceStream() {
-  const handlers: StreamHandlers[] = [];
-  const close = vi.fn();
-  const streamPerformance = vi.fn((next: StreamHandlers) => {
-    handlers.push(next);
-    return close;
+/**
+ * One local instance endpoint for the performance stream. Each test scripts what a connection
+ * receives; the endpoint records every connection and when the reader closed it.
+ */
+async function performanceEndpoint(
+  serve: (connection: http.ServerResponse) => void | Promise<void>,
+  status = 200,
+) {
+  const connections: Array<{ authorization?: string; closed: Promise<void> }> = [];
+  const server = http.createServer((request, response) => {
+    const closed = new Promise<void>((resolve) => response.on('close', () => resolve()));
+    connections.push({ authorization: request.headers.authorization, closed });
+    if (request.url !== '/session/performance/events' || status !== 200) {
+      response.writeHead(request.url === '/session/performance/events' ? status : 404).end();
+      return;
+    }
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    response.flushHeaders();
+    void serve(response);
   });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
   return {
-    streamPerformance,
-    close,
-    get handlers(): StreamHandlers {
-      const current = handlers.at(-1);
-      if (!current) throw new Error('No performance stream is open');
-      return current;
+    apiUrl: `http://127.0.0.1:${port}`,
+    connections,
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
     },
   };
+}
+
+function sendSample(connection: http.ServerResponse, overrides: Partial<PerformanceSample>) {
+  connection.write(`data: ${JSON.stringify(sample(overrides))}\n\n`);
+}
+
+function sendReplayed(connection: http.ServerResponse) {
+  connection.write('event: replayed\ndata: {}\n\n');
 }
 
 function sample(overrides: Partial<PerformanceSample>): PerformanceSample {
@@ -46,13 +68,14 @@ function sample(overrides: Partial<PerformanceSample>): PerformanceSample {
 }
 
 function iosPerf(
-  client: Partial<LimrunIosPerfSession['client']>,
+  session: Readonly<{ apiUrl?: string; memoryReport?: unknown }>,
   signal = new AbortController().signal,
 ) {
   return createLimrunIosPerfOperations(
     () => ({
       platform: 'ios' as const,
-      client: client as LimrunIosPerfSession['client'],
+      apiUrl: session.apiUrl ?? 'http://127.0.0.1:9',
+      client: { memoryReport: session.memoryReport } as LimrunIosPerfSession['client'],
       token: TOKEN,
     }),
     signal,
@@ -60,88 +83,114 @@ function iosPerf(
 }
 
 test('a memory sample reads the first live sample of the session app, never a replayed one', async () => {
-  const stream = performanceStream();
-  const pending = iosPerf(stream).perfMemorySample({ appId: APP });
-  await vi.waitFor(() => expect(stream.streamPerformance).toHaveBeenCalledTimes(1));
-  // The replay holds the app's previous run, with a larger footprint.
-  stream.handlers.onSample(sample({ ts: 900, pid: 41, footprintBytes: 99_999 }));
-  stream.handlers.onReplayed?.();
-  // Live samples of another app and of a test runner are not the session app's.
-  stream.handlers.onSample(sample({ ts: 1_900, bundleId: 'com.other.app' }));
-  stream.handlers.onSample(sample({ ts: 1_900, testRunner: true }));
-  // A reconnect replays what was already seen; it is not live either.
-  stream.handlers.onSample(sample({ ts: 900, pid: 41, footprintBytes: 99_999 }));
-  stream.handlers.onSample(sample({ ts: 2_000, pid: 43, startedAt: 1_500 }));
-
-  await expect(pending).resolves.toEqual({
-    metric: {
-      available: true,
-      footprintBytes: 10_000,
-      peakFootprintBytes: 20_000,
-      pid: 43,
-      processStartedAt: new Date(1_500).toISOString(),
-      measuredAt: new Date(2_000).toISOString(),
-    },
-    sampling: expect.objectContaining({ unit: 'bytes', primaryField: 'footprintBytes' }),
+  const endpoint = await performanceEndpoint((connection) => {
+    // The replay holds the app's previous run, with a larger footprint.
+    sendSample(connection, { ts: 900, pid: 41, footprintBytes: 99_999 });
+    sendReplayed(connection);
+    // Live samples of another app and of a test runner are not the session app's.
+    sendSample(connection, { ts: 1_900, bundleId: 'com.other.app' });
+    sendSample(connection, { ts: 1_900, testRunner: true });
+    sendSample(connection, { ts: 2_000, pid: 43, startedAt: 1_500 });
   });
-  expect(stream.close).toHaveBeenCalledTimes(1);
-});
-
-test('a memory sample closes the stream when the stream fails, and keeps the token out', async () => {
-  const stream = performanceStream();
-  const pending = iosPerf(stream).perfMemorySample({ appId: APP });
-  await vi.waitFor(() => expect(stream.streamPerformance).toHaveBeenCalledTimes(1));
-  stream.handlers.onError?.(new Error(`instance rejected Bearer ${TOKEN}`));
-
-  const result = await pending;
-  expect(result.metric).toMatchObject({ available: false });
-  expect(JSON.stringify(result)).not.toContain(TOKEN);
-  expect(stream.close).toHaveBeenCalledTimes(1);
-});
-
-test('a memory sample gives up when no live sample arrives, and closes the stream', async () => {
-  vi.useFakeTimers();
   try {
-    const stream = performanceStream();
-    const pending = iosPerf(stream).perfMemorySample({ appId: APP });
-    await vi.waitFor(() => expect(stream.streamPerformance).toHaveBeenCalledTimes(1));
-    // A runtime without the replay signal sends samples that cannot be told live.
-    stream.handlers.onSample(sample({ ts: 2_000 }));
-    await vi.advanceTimersByTimeAsync(5_000);
-
-    await expect(pending).resolves.toMatchObject({
-      metric: { available: false, reason: expect.stringContaining('No live performance sample') },
+    await expect(
+      iosPerf({ apiUrl: endpoint.apiUrl }).perfMemorySample({ appId: APP }),
+    ).resolves.toEqual({
+      metric: {
+        available: true,
+        footprintBytes: 10_000,
+        peakFootprintBytes: 20_000,
+        pid: 43,
+        processStartedAt: new Date(1_500).toISOString(),
+        measuredAt: new Date(2_000).toISOString(),
+      },
+      sampling: expect.objectContaining({ unit: 'bytes', primaryField: 'footprintBytes' }),
     });
-    expect(stream.close).toHaveBeenCalledTimes(1);
+    expect(endpoint.connections).toHaveLength(1);
+    expect(endpoint.connections[0]!.authorization).toBe(`Bearer ${TOKEN}`);
+    await endpoint.connections[0]!.closed;
+  } finally {
+    await endpoint.close();
+  }
+});
+
+test('a memory sample fails on a dropped stream instead of resuming into a stale replay', async () => {
+  const endpoint = await performanceEndpoint((connection) => {
+    sendSample(connection, { ts: 900 });
+    sendReplayed(connection);
+    // The connection drops before the app is sampled live; a resumed stream would replay
+    // samples from a process that may have exited since.
+    connection.destroy();
+  });
+  try {
+    const result = await iosPerf({ apiUrl: endpoint.apiUrl }).perfMemorySample({ appId: APP });
+    expect(result.metric).toMatchObject({
+      available: false,
+      reason: expect.stringContaining('disconnected before a live sample'),
+    });
+    expect(endpoint.connections).toHaveLength(1);
+  } finally {
+    await endpoint.close();
+  }
+});
+
+test('a refused stream names its status and keeps the token out', async () => {
+  const endpoint = await performanceEndpoint(() => {}, 404);
+  try {
+    const result = await iosPerf({ apiUrl: endpoint.apiUrl }).perfMemorySample({ appId: APP });
+    expect(result.metric).toMatchObject({
+      available: false,
+      error: { hint: expect.stringContaining('does not serve'), details: { status: 404 } },
+    });
+    expect(JSON.stringify(result)).not.toContain(TOKEN);
+    expect(endpoint.connections).toHaveLength(1);
+  } finally {
+    await endpoint.close();
+  }
+});
+
+test('a runtime without the replay marker never reports a sample as live', async () => {
+  let sent!: () => void;
+  const samplesSent = new Promise<void>((resolve) => (sent = resolve));
+  const endpoint = await performanceEndpoint((connection) => {
+    sendSample(connection, { ts: 2_000 });
+    sent();
+  });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const pending = iosPerf({ apiUrl: endpoint.apiUrl }).perfMemorySample({ appId: APP });
+    await samplesSent;
+    await vi.waitFor(() => expect(endpoint.connections).toHaveLength(1));
+    // Let the client parse the frame before the wait expires.
+    await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(pending).resolves.toMatchObject({
+      metric: {
+        available: false,
+        error: { hint: expect.stringContaining('predates live performance samples') },
+      },
+    });
+    await endpoint.connections[0]!.closed;
   } finally {
     vi.useRealTimers();
+    await endpoint.close();
   }
 });
 
 test('a canceled memory sample rejects and closes the stream', async () => {
   const controller = new AbortController();
-  const stream = performanceStream();
-  const pending = iosPerf(stream, controller.signal).perfMemorySample({ appId: APP });
-  await vi.waitFor(() => expect(stream.streamPerformance).toHaveBeenCalledTimes(1));
-  controller.abort(new Error('Request canceled'));
-
-  await expect(pending).rejects.toThrow('Request canceled');
-  expect(stream.close).toHaveBeenCalledTimes(1);
-});
-
-test('a stream that fails while opening is closed once it returns', async () => {
-  const close = vi.fn();
-  const operations = iosPerf({
-    streamPerformance: (handlers) => {
-      handlers.onError?.(new Error('performance stream unavailable'));
-      return close;
-    },
+  const endpoint = await performanceEndpoint((connection) => {
+    sendReplayed(connection);
+    controller.abort(new Error('Request canceled'));
   });
-
-  await expect(operations.perfMemorySample({ appId: APP })).resolves.toMatchObject({
-    metric: { available: false, reason: 'performance stream unavailable' },
-  });
-  expect(close).toHaveBeenCalledTimes(1);
+  try {
+    await expect(
+      iosPerf({ apiUrl: endpoint.apiUrl }, controller.signal).perfMemorySample({ appId: APP }),
+    ).rejects.toThrow('Request canceled');
+    await endpoint.connections[0]!.closed;
+  } finally {
+    await endpoint.close();
+  }
 });
 
 test('a memory snapshot saves the memory report as its own text artifact kind', async () => {
@@ -263,13 +312,17 @@ test.each([
 
 test('a live iOS owner admits memory reads only, and refuses them after the lease ends', async () => {
   let live = true;
-  const stream = performanceStream();
   const owner = createLimrunPlatformRuntimeOwner(
     limrunOwnerOptions({
       hasLiveSession: () => live,
       lifecycleSession: () =>
         live
-          ? ({ platform: 'ios', client: stream, token: TOKEN } as unknown as LimrunRuntimeSession)
+          ? ({
+              platform: 'ios',
+              apiUrl: 'http://127.0.0.1:9',
+              client: {},
+              token: TOKEN,
+            } as unknown as LimrunRuntimeSession)
           : undefined,
     }),
   );
@@ -290,6 +343,5 @@ test('a live iOS owner admits memory reads only, and refuses them after the leas
   await expect(binding.operations.perfMemorySample!({ appId: APP })).rejects.toMatchObject({
     code: 'DEVICE_NOT_FOUND',
   });
-  expect(stream.streamPerformance).not.toHaveBeenCalled();
   await binding[Symbol.asyncDispose]();
 });

@@ -632,7 +632,8 @@ async function downloadOneArtifact(
     // racing the response headers (a directory destination must never be `rm`'d wholesale; see
     // `downloadRemoteArtifact`).
     isDirectory: recording === undefined && artifact.artifactType === 'test-artifacts',
-    stagedFile: recording !== undefined,
+    // A staged download replaces an existing destination only once every byte has arrived.
+    stagedFile: recording !== undefined || isPerfMemorySnapshot(req),
   });
   recording?.add(artifact.field, materializedPath, destination.fallback);
   // Directory artifacts download into a caller-owned root, then atomically publish their one
@@ -747,6 +748,11 @@ function withoutScriptFieldOwner(
 
 function isRecordStop(req: DaemonWireRequest): boolean {
   return req.command === 'record' && req.positionals?.[0]?.toLowerCase() === 'stop';
+}
+
+function isPerfMemorySnapshot(req: DaemonWireRequest): boolean {
+  const [area, action] = (req.positionals ?? []).map((value) => value.toLowerCase());
+  return req.command === 'perf' && area === 'memory' && action === 'snapshot';
 }
 
 /**

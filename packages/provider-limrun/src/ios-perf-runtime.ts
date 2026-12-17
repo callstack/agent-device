@@ -11,6 +11,7 @@ import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import { AppError } from '@agent-device/kernel/errors';
 import type { InstanceClient, MemoryReport } from '@limrun/api/ios-client';
 import type { PerformanceSample } from '@limrun/api/resources/session-artifacts';
+import { readErrorStatus } from './error-text.ts';
 import { scrubInstanceCommandFailure } from './instance-error-scrubbing.ts';
 
 export type LimrunIosPerfOperations = Pick<
@@ -21,7 +22,9 @@ export type LimrunIosPerfOperations = Pick<
 /** The live iOS session a perf read talks to: its instance client and the token it authenticates with. */
 export type LimrunIosPerfSession = Readonly<{
   platform: 'ios';
-  client: Pick<InstanceClient, 'streamPerformance' | 'memoryReport'>;
+  /** The instance's own API URL (`status.apiUrl`). */
+  apiUrl: string;
+  client: Pick<InstanceClient, 'memoryReport'>;
   token: string;
 }>;
 
@@ -142,49 +145,80 @@ async function readMemorySample(
 }
 
 /**
- * Opens the instance's performance stream and answers with the app's first sample newer than every
- * sample the instance replayed, so a reading is never one the app's previous run left behind. The
- * stream closes on every outcome: a sample, a stream failure, the wait expiring, or cancellation.
+ * Reads the app's first live sample over one connection to the instance's performance stream. The
+ * instance replays recent samples on connect and then sends its replay marker, so only a sample after
+ * that marker on the same connection is live. A dropped connection fails the read instead of
+ * reconnecting: a resumed connection replays missed samples with no marker before them, and one of
+ * those can come from a process that has since exited. The stream closes on every outcome.
  */
 async function readLiveSample(
   session: LimrunIosPerfSession,
   appId: string,
   signal: AbortSignal,
 ): Promise<PerformanceSample> {
+  const [{ createEventSource }, { EnvHttpProxyAgent }] = await Promise.all([
+    import('eventsource-client'),
+    import('undici'),
+  ]);
+  signal.throwIfAborted();
+  // The SDK's own streams reach the instance through the same proxy-aware dispatcher.
+  const dispatcher = new EnvHttpProxyAgent();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let close: (() => void) | undefined;
+  let source: { close(): void } | undefined;
   let closed = false;
   const stop = () => {
     clearTimeout(timer);
     if (closed) return;
     closed = true;
-    close?.();
+    source?.close();
+    void dispatcher.close().catch(() => {});
   };
   const pending = new Promise<PerformanceSample>((resolve, reject) => {
     const settle = (outcome: () => void) => {
+      if (closed) return;
       stop();
       outcome();
     };
-    timer = setTimeout(() => settle(() => reject(noLiveSampleError(appId))), LIVE_SAMPLE_WAIT_MS);
-    // Nothing is live until the instance signals the end of its first replay. Every later sample
-    // is newer than that fence, so it was produced after this read began.
-    let liveAfterTs: number | undefined;
-    let newestTs = Number.NEGATIVE_INFINITY;
-    const handle = session.client.streamPerformance({
-      onSample: (sample) => {
-        const live = liveAfterTs !== undefined && sample.ts > liveAfterTs;
-        newestTs = Math.max(newestTs, sample.ts);
-        if (live && sample.bundleId === appId && !sample.testRunner) settle(() => resolve(sample));
+    const fail = (error: unknown) =>
+      settle(() => reject(scrubInstanceCommandFailure(error, [`Bearer ${session.token}`])));
+    let replayed = false;
+    let sawSamples = false;
+    timer = setTimeout(
+      () => settle(() => reject(noLiveSampleError(appId, sawSamples && !replayed))),
+      LIVE_SAMPLE_WAIT_MS,
+    );
+    source = createEventSource({
+      url: `${session.apiUrl}/session/performance/events`,
+      headers: { Authorization: `Bearer ${session.token}` },
+      // Global fetch is read per request, so a fetch policy the daemon installs still applies.
+      fetch: async (url, init) => {
+        const response = await globalThis
+          .fetch(url, { ...init, dispatcher } as RequestInit)
+          .catch((error: unknown) => {
+            fail(error);
+            throw error;
+          });
+        if (!response.ok) fail(streamRefusedError(response.status));
+        return response;
       },
-      onReplayed: () => {
-        liveAfterTs ??= newestTs;
+      // Fires once per broken connection, whether the request failed or the stream ended, before the
+      // client would reconnect.
+      onScheduleReconnect: () => fail(streamDroppedError()),
+      onMessage: (message) => {
+        if (message.event === REPLAYED_EVENT) {
+          replayed = true;
+          return;
+        }
+        const sample = parsePerformanceSample(message.data);
+        if (!sample) return;
+        sawSamples = true;
+        if (replayed && sample.bundleId === appId && !sample.testRunner) {
+          settle(() => resolve(sample));
+        }
       },
-      onError: (error) =>
-        settle(() => reject(scrubInstanceCommandFailure(error, [`Bearer ${session.token}`]))),
     });
-    // A stream that failed while opening has already settled; close it now.
-    if (closed) handle();
-    else close = handle;
+    // A connection that failed while opening has already settled; close it now.
+    if (closed) source.close();
   });
   try {
     return await awaitWithSignal(pending, signal);
@@ -193,13 +227,54 @@ async function readLiveSample(
   }
 }
 
-function noLiveSampleError(appId: string): AppError {
+/** The SSE event the instance sends once it has replayed its recent samples. */
+const REPLAYED_EVENT = 'replayed';
+
+/** The instance's sample, or nothing for a frame that does not carry one. */
+function parsePerformanceSample(data: string): PerformanceSample | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(data);
+  } catch {
+    return undefined;
+  }
+  if (!value || typeof value !== 'object') return undefined;
+  const sample = value as Record<string, unknown>;
+  const numbers = ['ts', 'pid', 'startedAt', 'footprintBytes', 'peakFootprintBytes'] as const;
+  if (typeof sample.bundleId !== 'string') return undefined;
+  if (!numbers.every((key) => Number.isFinite(sample[key]))) return undefined;
+  return value as PerformanceSample;
+}
+
+function noLiveSampleError(appId: string, replayMarkerMissing: boolean): AppError {
   return new AppError(
     'COMMAND_FAILED',
     `No live performance sample arrived for ${appId} within ${LIVE_SAMPLE_WAIT_MS / 1000} seconds.`,
     {
       appBundleId: appId,
-      hint: 'Keep the app running, or run open <app> again, then retry. An instance runtime without performance streaming sends no samples.',
+      hint: replayMarkerMissing
+        ? 'This Limrun instance runtime predates live performance samples, so retrying will not help.'
+        : 'Keep the app running, or run open <app> again, then retry.',
+    },
+  );
+}
+
+function streamRefusedError(status: number): AppError {
+  return new AppError('COMMAND_FAILED', `The performance stream answered HTTP ${status}.`, {
+    status,
+    hint:
+      status === 404
+        ? 'This Limrun instance runtime does not serve performance samples, or the instance has ended.'
+        : 'Retry once the instance answers.',
+  });
+}
+
+function streamDroppedError(): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    'The performance stream disconnected before a live sample arrived.',
+    {
+      hint: 'Retry. A sample read never resumes a dropped stream, so it cannot report a stale sample.',
     },
   );
 }
@@ -213,17 +288,12 @@ async function throwProfilingFailure(
   const scrubbed = scrubInstanceCommandFailure(error, [`Bearer ${session.token}`]);
   if (scrubbed instanceof AppError) throw scrubbed;
   const message = scrubbed instanceof Error ? scrubbed.message : String(scrubbed);
-  const status =
-    error instanceof AppProfilingUnavailableError ? 404 : readStatus(error as { status?: unknown });
+  const status = error instanceof AppProfilingUnavailableError ? 404 : readErrorStatus(error);
   throw new AppError('COMMAND_FAILED', message, {
     appBundleId: appId,
     ...(status === undefined ? {} : { status }),
     hint: profilingHint(status),
   });
-}
-
-function readStatus(error: { status?: unknown } | null | undefined): number | undefined {
-  return typeof error?.status === 'number' ? error.status : undefined;
 }
 
 function profilingHint(status: number | undefined): string {
