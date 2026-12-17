@@ -3,7 +3,7 @@ import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
 import { claimOwnerVisible } from '../../session-routing.ts';
 import { resolveRequestTargetDeviceSelection } from '../../../core/request-device-resolution.ts';
-import { resolveOpenApplicationRuntimePlan } from '@agent-device/contracts/application-lifecycle-runtime-plan';
+import { resolveOpenApplicationRuntimeUse } from '@agent-device/contracts/application-lifecycle-runtime-plan';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import {
   isAndroidAppSimulator,
@@ -31,7 +31,6 @@ import { startupDeadlineAtMs } from '../../startup-deadline.ts';
 import {
   invalidOpenArgs,
   prepareOpenCommandDetails,
-  resolveOpenRuntimeHintPlan,
   resolveOpenSurfaceResponse,
   validatePreResolvedOpenRequest,
   validateResolvedOpenRequest,
@@ -66,6 +65,7 @@ import {
   openSeesDeviceHeldByOtherUnderClaimLock,
   withFailedOpenLaunchCleanup,
 } from './session-open-launch-cleanup.ts';
+import { resolveOpenRuntimeHintPlan } from '../../session-runtime.ts';
 import { admitOpenMetro } from './session-metro-forward.ts';
 import { requireOpenSessionAdmission } from './session-open-state.ts';
 import { errorResponse } from '@agent-device/kernel/contracts';
@@ -92,13 +92,23 @@ async function admitOpenRuntime(
   device: DeviceInfo,
   existingSession?: SessionState,
 ) {
-  const hints = resolveOpenRuntimeHintPlan({ ...params, req, device, existingSession });
+  const hints = resolveOpenRuntimeHintPlan(
+    { ...params, req, device },
+    existingSession?.appBundleId,
+  );
   if (hints.type === 'response') return hints;
-  const { use } = resolveOpenApplicationRuntimePlan({
+  const use = resolveOpenApplicationRuntimeUse({
     applyRuntimeHints: hints.plan.applyRuntimeHints,
     clearRemovedRuntimeHints: hints.plan.clearInput !== undefined,
   });
-  const admitted = await admitRuntimeUse({ ...params, device, command: 'open', use });
+  const admitted = await admitRuntimeUse<typeof use.required, readonly [], readonly []>({
+    device,
+    command: 'open',
+    use,
+    bindDevice: params.bindDevice,
+    inspectFacts: params.inspectFacts,
+    platformServices: params.platformServices,
+  });
   if (admitted.type === 'response') return admitted;
   const lifecycle: OpenApplicationRuntime = admitted.runtime;
   return { type: 'runtime' as const, lifecycle, runtimeHintPlan: hints.plan };

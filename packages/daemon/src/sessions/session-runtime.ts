@@ -285,17 +285,32 @@ export function resolveEffectiveOpenRuntimeHints(
   return resolveOpenRuntimeHints(params).runtime;
 }
 
-export function tryResolveOpenRuntimeHints(
+export type ResolvedOpenRuntimeHintPlan = ReturnType<typeof resolveOpenRuntimeHints> & {
+  applyRuntimeHints: boolean;
+  clearInput?: RuntimeHintsApplicationInput;
+};
+
+/** Plan native writes before binding. The destination app is resolved only after admission. */
+export function resolveOpenRuntimeHintPlan(
   params: Parameters<typeof resolveOpenRuntimeHints>[0],
-): { ok: true; data: ReturnType<typeof resolveOpenRuntimeHints> } | DaemonFailureResponse {
+  sessionAppId?: string,
+):
+  | { type: 'plan'; plan: ResolvedOpenRuntimeHintPlan }
+  | { type: 'response'; response: DaemonFailureResponse } {
   try {
-    return {
-      ok: true,
-      data: resolveOpenRuntimeHints(params),
-    };
+    const hints = resolveOpenRuntimeHints(params);
+    const applyRuntimeHints = hasRuntimeTransportHints(hints.runtime);
+    // A replacement transport can only displace hints previously applied to a known app.
+    const input = runtimeHintsClearInput(
+      hints.previous,
+      applyRuntimeHints ? undefined : sessionAppId,
+    );
+    const clearInput =
+      hints.replacedStoredRuntime && requiresRuntimeHintsClear(input) ? input : undefined;
+    return { type: 'plan', plan: { ...hints, applyRuntimeHints, clearInput } };
   } catch (error) {
-    const appErr = asAppError(error);
-    return errorResponse(appErr.code, appErr.message, appErr.details);
+    const { code, message, details } = asAppError(error);
+    return { type: 'response', response: errorResponse(code, message, details) };
   }
 }
 

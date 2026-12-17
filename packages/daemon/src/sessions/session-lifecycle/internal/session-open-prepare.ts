@@ -11,15 +11,8 @@ import type { BoundDeviceRuntime } from '@agent-device/contracts/platform-runtim
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import type { SessionRuntimeHints, SessionState } from '../../../core/session-state.ts';
-import { SessionStore, type StoredRuntimeHints } from '../../../core/session-store.ts';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
-import {
-  hasRuntimeTransportHints,
-  requiresRuntimeHintsClear,
-  runtimeHintsClearInput,
-  RUNTIME_HINTS_REASONS,
-  tryResolveOpenRuntimeHints,
-} from '../../session-runtime.ts';
+import { RUNTIME_HINTS_REASONS, type ResolvedOpenRuntimeHintPlan } from '../../session-runtime.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import type { SessionSurface } from '@agent-device/contracts/session';
 import { resolveRunnerLogicalLeaseContext } from '../../../core/lease-context.ts';
@@ -51,21 +44,6 @@ export type OpenApplicationRuntime = BoundDeviceRuntime<typeof openApplicationRu
   >;
 };
 type ClearRuntimeHints = ApplicationLifecycleRuntimeOperations['clearRuntimeHints'];
-
-export type ResolvedOpenRuntimeHintPlan = Readonly<{
-  runtime: SessionRuntimeHints | undefined;
-  /** The stored hints this open found, with the app they are bound to. */
-  previous: StoredRuntimeHints | undefined;
-  replacedStoredRuntime: boolean;
-  // Admission may require an apply or clear operation that the open then skips because of the
-  // app the hints are bound to: the target app is resolved only after admission.
-  applyRuntimeHints: boolean;
-  clearInput?: RuntimeHintsApplicationInput;
-}>;
-
-export type OpenRuntimeHintPlanResult =
-  | Readonly<{ type: 'response'; response: DaemonResponse }>
-  | Readonly<{ type: 'plan'; plan: ResolvedOpenRuntimeHintPlan }>;
 
 export function invalidOpenArgs(message: string): DaemonResponse {
   return errorResponse('INVALID_ARGS', message);
@@ -124,37 +102,6 @@ export async function validatePreResolvedOpenRequest(params: {
     platform,
   });
   return message ? invalidOpenArgs(message) : null;
-}
-
-/**
- * Resolves daemon-owned runtime-hint policy before facts admission. It performs only request and
- * session-state reads so the selected lifecycle use can require exactly the native operations
- * this open will invoke.
- */
-export function resolveOpenRuntimeHintPlan(params: {
-  req: DaemonRequest;
-  sessionStore: SessionStore;
-  sessionName: string;
-  device: DeviceInfo;
-  existingSession?: SessionState;
-}): OpenRuntimeHintPlanResult {
-  const runtimeResult = tryResolveOpenRuntimeHints(params);
-  if (!runtimeResult.ok) return { type: 'response', response: runtimeResult };
-  const { runtime, previous, replacedStoredRuntime } = runtimeResult.data;
-  const applyRuntimeHints = hasRuntimeTransportHints(runtime);
-  // A replacement transport can only displace hints previously applied to a known app.
-  const input = runtimeHintsClearInput(
-    previous,
-    applyRuntimeHints ? undefined : params.existingSession?.appBundleId,
-  );
-  return {
-    type: 'plan',
-    plan: {
-      ...runtimeResult.data,
-      applyRuntimeHints,
-      clearInput: replacedStoredRuntime && requiresRuntimeHintsClear(input) ? input : undefined,
-    },
-  };
 }
 
 export async function prepareOpenCommandDetails(params: {

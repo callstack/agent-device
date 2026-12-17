@@ -37,7 +37,11 @@ import {
   type ReasonTable,
 } from '@agent-device/kernel/errors';
 import { SessionStore, type SessionOpenRequest } from '../../../core/session-store.ts';
-import { countConfiguredRuntimeHints, openApplicationRuntimeHints } from '../../session-runtime.ts';
+import {
+  countConfiguredRuntimeHints,
+  openApplicationRuntimeHints,
+  type ResolvedOpenRuntimeHintPlan,
+} from '../../session-runtime.ts';
 import { STARTUP_SAMPLE_METHOD, type StartupPerfSample } from './session-startup-metrics.ts';
 import { buildOpenResult } from './session-open-surface.ts';
 import { planMetroForward } from './session-metro-forward.ts';
@@ -56,7 +60,6 @@ import {
   type OpenApplicationRuntime,
   type OpenCommandDetails,
   type ReplacedRuntimeHints,
-  type ResolvedOpenRuntimeHintPlan,
 } from './session-open-prepare.ts';
 import { findSessionDeviceConflict } from '../../open-device-contention-wait.ts';
 import {
