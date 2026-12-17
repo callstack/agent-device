@@ -3,7 +3,7 @@
 // `/health` never re-resolves: a public probe must not start or take over a daemon. A forward that
 // reached the upstream keeps its own failure: nothing here claims a command did not run.
 import http from 'node:http';
-import { expect, onTestFinished, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import {
   createDaemonProxy,
   type DaemonProxyOptions,
@@ -41,7 +41,7 @@ function healthRequest(): Request {
 }
 
 function optionsWith(
-  overrides: Partial<DaemonProxyOptions> & { upstreamFetch?: DaemonProxyUpstreamFetch },
+  overrides: Pick<DaemonProxyOptions, 'upstreamFetch' | 'upstreamResolve'>,
 ): DaemonProxyOptions {
   return {
     upstreamBaseUrl: FIRST.baseUrl,
@@ -159,10 +159,12 @@ test('an upstream that took the command and closed before headers stays one exec
       if (address && typeof address !== 'string') resolve(`http://127.0.0.1:${address.port}`);
     });
   });
-  onTestFinished(() => daemon.close());
+  onTestFinished(() => {
+    daemon.close();
+  });
 
   const proxy = createDaemonProxy(
-    optionsWith({ upstreamBaseUrl: origin, upstreamToken: FIRST.token }),
+    optionsWith({ upstreamResolve: async () => ({ baseUrl: origin, token: FIRST.token }) }),
   );
 
   const response = await proxy.handle(rpcRequest());
@@ -173,4 +175,65 @@ test('an upstream that took the command and closed before headers stays one exec
   expect(executions).toBe(1);
   expect(text).not.toContain('dispatched');
   expect(text).not.toContain('proxy_upstream_unavailable');
+});
+
+test('concurrent forwards share one resolution and health follows the replacement', async () => {
+  const gate = Promise.withResolvers<typeof SECOND>();
+  const resolve = vi.fn(() => gate.promise);
+  const seen: string[] = [];
+  const proxy = createDaemonProxy(
+    optionsWith({
+      upstreamResolve: resolve,
+      upstreamFetch: async (request) => {
+        seen.push(request.url);
+        expect(request.headers.get('authorization')).toBe('Bearer daemon-secret-2');
+        return Response.json({ ok: true });
+      },
+    }),
+  );
+  const forwards = [proxy.handle(rpcRequest()), proxy.handle(rpcRequest())];
+  await vi.waitFor(() => expect(resolve).toHaveBeenCalledOnce());
+  gate.resolve(SECOND);
+  expect((await Promise.all(forwards)).map((r) => r.status)).toEqual([200, 200]);
+  await proxy.handle(healthRequest());
+  expect(resolve).toHaveBeenCalledOnce();
+  expect(seen).toEqual(['rpc', 'rpc', 'health'].map((route) => SECOND.baseUrl + '/' + route));
+});
+
+test('a replacement must pass credential admission before binding', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ ok: true }));
+  onTestFinished(() => {
+    fetch.mockRestore();
+  });
+  const proxy = createDaemonProxy(
+    optionsWith({
+      upstreamResolve: async () => ({ ...SECOND, baseUrl: 'http://upstream.example.test' }),
+    }),
+  );
+  expect((await proxy.handle(rpcRequest())).status).toBe(400);
+  expect(fetch).not.toHaveBeenCalled();
+  await proxy.handle(healthRequest());
+  expect(fetch.mock.calls[0]?.[0]).toMatchObject({ url: FIRST.baseUrl + '/health' });
+});
+
+test('a direct upload forwards its body once to the resolved target', async () => {
+  const seen: string[] = [];
+  const proxy = createDaemonProxy(
+    optionsWith({
+      upstreamResolve: async () => SECOND,
+      upstreamFetch: async (request) => {
+        seen.push(request.url, await request.text());
+        return new Response(null, { status: 204 });
+      },
+    }),
+  );
+  const response = await proxy.handle(
+    new Request(PROXY_ORIGIN + '/agent-device/upload/direct/abc', {
+      method: 'PUT',
+      headers: { authorization: 'Bearer client-secret' },
+      body: 'payload',
+    }),
+  );
+  expect(response.status).toBe(204);
+  expect(seen).toEqual([SECOND.baseUrl + '/upload/direct/abc', 'payload']);
 });

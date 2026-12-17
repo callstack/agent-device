@@ -536,6 +536,7 @@ Direct proxy flow for a remote Mac/simulator:
     cloudflared tunnel --url http://127.0.0.1:4310
     # In a second terminal, after the tunnel reports its public name:
     agent-device proxy --port 4310 --public-origin https://example.trycloudflare.com
+  If the local daemon exits after an idle period, the proxy starts a replacement before forwarding the next authenticated request. A health check alone does not start a daemon.
   Forwarding headers do not set upload ticket origins. For an ephemeral tunnel, obtain its public name, then configure and restart the proxy.
   On the remote client:
     export AGENT_DEVICE_SESSION=checkout-agent

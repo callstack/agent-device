@@ -8,7 +8,4 @@ export {
   type DaemonProxyOptions,
   type DaemonProxyUpstreamFetch,
 } from './daemon-proxy.ts';
-export type {
-  ProxyUpstreamResolve,
-  ProxyUpstreamTarget,
-} from './daemon-proxy-upstream-target.ts';
+export type { ProxyUpstreamResolve, ProxyUpstreamTarget } from './daemon-proxy-upstream-target.ts';

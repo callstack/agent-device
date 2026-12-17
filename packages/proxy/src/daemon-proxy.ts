@@ -37,10 +37,10 @@ import {
   hostPathInstallSourceRefusedResponse,
 } from './install-source-admission.ts';
 import {
-  createProxyUpstreamRebind,
-  type ProxyUpstreamRebind,
+  createProxyUpstream,
+  INSECURE_UPSTREAM_HINT,
+  normalizeToken,
   type ProxyUpstreamResolve,
-  type ProxyUpstreamTarget,
 } from './daemon-proxy-upstream-target.ts';
 
 /**
@@ -97,13 +97,7 @@ export type DaemonProxyOptions = {
   upstreamTimeoutMs?: number;
   /** Overrides the transport for every upstream route. See `DaemonProxyUpstreamFetch`. */
   upstreamFetch?: DaemonProxyUpstreamFetch;
-  /**
-   * #5640: re-resolves the forward target before the proxy forwards a request, and the proxy
-   * rebinds endpoint and token together before it builds the forwarded request. The embedder's
-   * managed-daemon rules — reuse, ownership, idle policy — live behind the resolver; the proxy
-   * decides when it runs: once per forwarded request, shared by concurrent callers, and never on
-   * `/health`, whose public probe starts nothing.
-   */
+  /** Concurrent authenticated forwards share a resolution. Public health probes only read the last target. */
   upstreamResolve?: ProxyUpstreamResolve;
 } & (
   | {
@@ -135,16 +129,12 @@ export type DaemonProxy = {
 };
 
 type NormalizedProxyOptions = {
-  /** The forward target every route reads per request; rebinds through `upstreamResolve` (#5640). */
-  upstream: ProxyUpstreamRebind | undefined;
-  /** The target fixed at construction, read when there is no resolver. */
-  fixedUpstream: ProxyUpstreamTarget;
+  upstream: ReturnType<typeof createProxyUpstream>;
   publicOrigin: string | undefined;
   clientToken: string | undefined;
   authenticate: DaemonProxyAuthenticate | undefined;
   maxRpcBodyBytes: number;
   upstreamTimeoutMs: number | undefined;
-  upstreamAdmission: Promise<void> | undefined;
   upstreamFetch: DaemonProxyUpstreamFetch;
   upstreamTransport: (route: string, request: Request) => Promise<Response>;
 };
@@ -158,7 +148,6 @@ const DEFAULT_UPLOAD_CREDENTIAL_HEADERS = Object.keys(buildDaemonHttpAuthHeaders
 const DEFAULT_MAX_RPC_BODY_BYTES = DAEMON_REQUEST_MAX_BYTES;
 /** `/health` answers quickly or not at all; its probe never waits on `upstreamTimeoutMs`. */
 const UPSTREAM_HEALTH_TIMEOUT_MS = 5_000;
-const INSECURE_UPSTREAM_HINT = 'Use https, a loopback upstream, or your own upstreamFetch.';
 const DAEMON_PROXY_PREFIX = `${DAEMON_HTTP_BASE_PATH}/`;
 const FORWARDED_REQUEST_HEADERS = [
   'content-type',
@@ -431,10 +420,7 @@ async function readUpstreamHealth(
   request: Request,
   options: NormalizedProxyOptions,
 ): Promise<unknown> {
-  if (options.upstreamAdmission) await options.upstreamAdmission;
-  // `/health` reads the target a forward last bound; it never re-resolves, so a public probe
-  // starts nothing.
-  const target = fixedUpstreamTarget(options);
+  const target = await options.upstream.current();
   try {
     const response = await options.upstreamFetch(
       forwardedRequest(request, buildDaemonHttpUrl(target.baseUrl, 'health'), {
@@ -449,7 +435,9 @@ async function readUpstreamHealth(
     } catch {
       return { ok: response.ok, status: response.status };
     }
-  } catch {
+  } catch (error) {
+    // Managed clients must reach the authenticated forward to restart an idle daemon.
+    if (!options.upstream.managed) throw error;
     return { ok: false, status: 502 };
   }
 }
@@ -462,13 +450,7 @@ async function forwardProxyRequest(params: {
   caller: ProxyCaller;
 }): Promise<Response> {
   const { request, route, options, rpcBody, caller } = params;
-  if (options.upstreamAdmission) await options.upstreamAdmission;
-  // #5640: the target is resolved BEFORE the forwarded request is built, so the first legitimate
-  // request after an idle exit reaches the replacement daemon itself — no replay, no second
-  // command. The resolution failed, the resolve error answers and nothing was forwarded.
-  const target = options.upstream
-    ? await options.upstream.resolve()
-    : fixedUpstreamTarget(options);
+  const target = await options.upstream.resolve();
   const body = resolveUpstreamBody(request, route, rpcBody, target.token, caller.tenantId);
   const checked = route === DAEMON_HTTP_CHECKED_RPC_ROUTE;
   const upstreamResponse = await options.upstreamTransport(
@@ -657,30 +639,13 @@ function rewriteUploadDirectUrl(
 }
 
 function normalizeProxyOptions(options: DaemonProxyOptions): NormalizedProxyOptions {
-  const upstreamBaseUrl = normalizeBaseUrl(options.upstreamBaseUrl, 'upstreamBaseUrl');
-  const upstreamToken = normalizeToken(options.upstreamToken, 'upstreamToken');
   const clientToken = options.authenticate
     ? undefined
     : normalizeToken(options.clientToken ?? '', 'clientToken');
   const customUpstreamFetch = options.upstreamFetch;
-  // Judge the default upstream once. Wait for the verdict before building any upstream request.
-  const upstreamAdmission = customUpstreamFetch
-    ? undefined
-    : import('@agent-device/host-kit/credential-admission').then((module) =>
-        // No environment overrides the rule here: an embedder that needs another route owns it.
-        module.admitCredentialDestination(upstreamBaseUrl, {}, INSECURE_UPSTREAM_HINT),
-      );
-  // A refusal reaches every request that waits for the verdict.
-  upstreamAdmission?.catch(() => {});
   const upstreamFetch = customUpstreamFetch ?? ((request: Request) => fetch(request));
-  // #5640: with a resolver, every forward target reads what the last resolution bound, never the
-  // URL captured here; without one, the target is fixed at construction.
-  const upstream = options.upstreamResolve
-    ? createProxyUpstreamRebind({ baseUrl: upstreamBaseUrl, token: upstreamToken }, options.upstreamResolve)
-    : undefined;
   return {
-    upstream,
-    fixedUpstream: { baseUrl: upstreamBaseUrl, token: upstreamToken },
+    upstream: createProxyUpstream(options),
     publicOrigin:
       options.publicOrigin === undefined
         ? undefined
@@ -689,7 +654,6 @@ function normalizeProxyOptions(options: DaemonProxyOptions): NormalizedProxyOpti
     authenticate: options.authenticate,
     maxRpcBodyBytes: options.maxRpcBodyBytes ?? DEFAULT_MAX_RPC_BODY_BYTES,
     upstreamTimeoutMs: options.upstreamTimeoutMs,
-    upstreamAdmission,
     upstreamFetch,
     upstreamTransport: async (route, request) => {
       if (!isTransferRoute(route, request.method)) return upstreamFetch(request);
@@ -704,31 +668,6 @@ function normalizeProxyOptions(options: DaemonProxyOptions): NormalizedProxyOpti
       return createNodeTransferFetch()(request);
     },
   };
-}
-
-/** The forward target of a proxy built without a resolver: fixed at construction. */
-function fixedUpstreamTarget(options: NormalizedProxyOptions): ProxyUpstreamTarget {
-  return options.fixedUpstream;
-}
-
-function normalizeBaseUrl(value: string, label: string): string {
-  try {
-    const parsed = new URL(value);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new Error('unsupported protocol');
-    }
-    return parsed.toString().replace(/\/+$/, '');
-  } catch (error) {
-    throw new AppError('INVALID_ARGS', `Invalid ${label}`, { [label]: value }, error);
-  }
-}
-
-function normalizeToken(value: string, label: string): string {
-  const token = value.trim();
-  if (!token) {
-    throw new AppError('INVALID_ARGS', `Proxy ${label} is required.`);
-  }
-  return token;
 }
 
 function resolveProxyRoute(requestUrl: string): string {

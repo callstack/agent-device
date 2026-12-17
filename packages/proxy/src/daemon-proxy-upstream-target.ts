@@ -1,42 +1,75 @@
-/** The forward target one upstream daemon answers at. Endpoint and token are one fact. */
-export type ProxyUpstreamTarget = Readonly<{ baseUrl: string; token: string }>;
+import { AppError } from '@agent-device/kernel/errors';
+import type { DaemonProxyOptions } from './daemon-proxy.ts';
 
-/**
- * Re-resolves the daemon to forward to before the proxy forwards a request. The embedder owns the
- * resolution behind it — its managed-daemon rules, ownership and idle policy; the proxy owns when
- * it runs. One resolution runs at a time and every caller shares its result, so a burst of requests
- * neither duplicates the work nor forwards through the stale target while a replacement is being
- * resolved.
- */
+export const INSECURE_UPSTREAM_HINT = 'Use https, a loopback upstream, or your own upstreamFetch.';
+
+export type ProxyUpstreamTarget = Readonly<{ baseUrl: string; token: string }>;
 export type ProxyUpstreamResolve = () => Promise<ProxyUpstreamTarget>;
 
-export type ProxyUpstreamRebind = Readonly<{
-  /** The forward target every route reads per request, so one rebind reaches requests in flight. */
-  current(): ProxyUpstreamTarget;
-  /** Resolves the target through the shared resolution and rebinds it. */
-  resolve(): Promise<ProxyUpstreamTarget>;
-}>;
-
-export function createProxyUpstreamRebind(
-  initial: ProxyUpstreamTarget,
-  resolve: ProxyUpstreamResolve,
-): ProxyUpstreamRebind {
-  let target = initial;
+export function createProxyUpstream(options: DaemonProxyOptions) {
+  const { upstreamResolve, upstreamFetch } = options;
+  let target = normalizeTarget({ baseUrl: options.upstreamBaseUrl, token: options.upstreamToken });
+  const admission = admit(target.baseUrl);
+  // Admission can finish before the first request awaits its verdict.
+  void admission.catch(() => {});
   let pending: Promise<ProxyUpstreamTarget> | undefined;
+
+  async function admit(url: string) {
+    if (upstreamFetch) return;
+    const { admitCredentialDestination } =
+      await import('@agent-device/host-kit/credential-admission');
+    await admitCredentialDestination(url, {}, INSECURE_UPSTREAM_HINT);
+  }
+
+  async function current() {
+    await admission;
+    return target;
+  }
+
+  async function refresh(resolve: ProxyUpstreamResolve) {
+    await admission;
+    const next = normalizeTarget(await resolve());
+    if (next.baseUrl !== target.baseUrl) await admit(next.baseUrl);
+    target = next;
+    return target;
+  }
+
   return {
-    current: () => target,
-    resolve: () => {
-      pending ??= resolve()
-        .then((resolved) => {
-          // The assignment is the rebind: every route reads `current()` per request.
-          target = resolved;
-          return resolved;
-        })
-        .finally(() => {
-          // A finished resolution is dropped, so a later re-resolution runs again.
-          pending = undefined;
-        });
+    managed: Boolean(upstreamResolve),
+    current,
+    resolve() {
+      if (!upstreamResolve) return current();
+      pending ??= refresh(upstreamResolve).finally(() => {
+        pending = undefined;
+      });
       return pending;
     },
   };
+}
+
+function normalizeTarget({ baseUrl, token }: ProxyUpstreamTarget) {
+  return {
+    baseUrl: normalizeBaseUrl(baseUrl, 'upstreamBaseUrl'),
+    token: normalizeToken(token, 'upstreamToken'),
+  };
+}
+
+function normalizeBaseUrl(value: string, label: string): string {
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('unsupported protocol');
+    }
+    return parsed.toString().replace(/\/+$/, '');
+  } catch (error) {
+    throw new AppError('INVALID_ARGS', `Invalid ${label}`, { [label]: value }, error);
+  }
+}
+
+export function normalizeToken(value: string, label: string): string {
+  const token = value.trim();
+  if (!token) {
+    throw new AppError('INVALID_ARGS', `Proxy ${label} is required.`);
+  }
+  return token;
 }
