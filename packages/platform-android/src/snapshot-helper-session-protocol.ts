@@ -122,6 +122,28 @@ function sessionProof(secret: Buffer, label: string, first: string, second: stri
 }
 
 /**
+ * The cancellation of a command that was already written: a copy of the caller's cancellation that
+ * keeps its code and typed reason and adds `dispatched: unknown`. The caller's own error is shared
+ * by everything else its signal cancels, so it is not changed.
+ */
+function cancelledAfterSend(cancellation: unknown, command: string | undefined): AppError {
+  if (cancellation instanceof AppError) {
+    return new AppError(
+      cancellation.code,
+      cancellation.message,
+      { ...cancellation.details, command, dispatched: 'unknown' },
+      cancellation,
+    );
+  }
+  return new AppError(
+    'COMMAND_FAILED',
+    'Android snapshot helper session command was cancelled after it was sent',
+    { command, dispatched: 'unknown' },
+    cancellation,
+  );
+}
+
+/**
  * What one session command did on the wire. `notSent`: no command byte left this host, so the
  * caller may fall back or relaunch. `sentUnknown`: the command was written after a proven hello and
  * the exchange then failed, so a mutation may have run. `answered`: the helper's complete answer,
@@ -180,7 +202,11 @@ export function sendAndroidSnapshotHelperSessionCommand(
     const onAbort = () => {
       cleanup();
       socket.destroy();
-      reject(signal?.reason ?? new DOMException('The operation was aborted', 'AbortError'));
+      const cancellation =
+        signal?.reason ?? new DOMException('The operation was aborted', 'AbortError');
+      // Once the command was written, the helper may already have run it: the cancellation still
+      // rejects, but it says so, and a mutation is never replayed.
+      reject(phase === 'proven' ? cancelledAfterSend(cancellation, commandName) : cancellation);
     };
     const refuse = () => {
       if (phase === 'refused') return;

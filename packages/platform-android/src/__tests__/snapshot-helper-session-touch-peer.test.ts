@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import net from 'node:net';
 import { test, vi } from 'vitest';
-import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  createRequestCanceledError,
+  isRequestCanceledError,
+  normalizeError,
+} from '@agent-device/kernel/errors';
 import {
   getLiveAndroidSnapshotHelperSession,
   retireFailedAndroidSnapshotHelperSession,
@@ -271,6 +276,40 @@ test('a proven helper that closes without an answer leaves the command effect un
     assert.ok(error instanceof AppError);
     assert.equal(error.details?.reason, 'android_snapshot_helper_session_exchange_failed');
     assert.equal(error.details?.dispatched, 'unknown');
+  } finally {
+    await listener.close();
+  }
+});
+
+test('an input cancelled after it was written is disclosed as possibly dispatched', async () => {
+  vi.clearAllMocks();
+  const controller = new AbortController();
+  const cancellation = createRequestCanceledError();
+  const commands: string[] = [];
+  const listener = await listenOnce((socket) => {
+    // The helper takes the command; the caller cancels before any answer arrives.
+    onSessionCommand(socket, (command) => {
+      commands.push(command);
+      controller.abort(cancellation);
+    });
+  });
+  liveSessionOn(listener.port, Buffer.from(FIXTURE_SESSION_SECRET, 'hex'));
+  try {
+    const outcome = await runAndroidSnapshotHelperSessionTouchCommand({
+      deviceKey: 'android:emulator-touch-cancelled',
+      action: 'input',
+      helper: HELPER,
+      payloadBase64: Buffer.from('{"kind":"key","keyCode":4}').toString('base64'),
+      timeoutMs: 2_000,
+      signal: controller.signal,
+    }).catch((error: unknown) => error);
+
+    assert.equal(commands.length, 1);
+    // Still the request's cancellation, now saying the input may have run.
+    assert.ok(isRequestCanceledError(outcome));
+    assert.equal((outcome as AppError).details?.dispatched, 'unknown');
+    // The shared cancellation that every other waiter sees is left as it was.
+    assert.equal(cancellation.details?.dispatched, undefined);
   } finally {
     await listener.close();
   }
