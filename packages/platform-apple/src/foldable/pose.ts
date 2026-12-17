@@ -310,7 +310,12 @@ async function awaitPoseLitPanel(
   signal: AbortSignal | undefined,
 ): Promise<AppleDeviceDisplay | undefined> {
   const posePanel = (inventory: AppleDisplayInventory) => {
-    const panel = litPanelOf(inventory);
+    // Closing lights the primary panel at once, but the inner backlight stays on for seconds while
+    // that panel shows nothing, so a lit primary panel is the closed pose's panel even beside it.
+    const panel =
+      pose === 'closed'
+        ? inventory.displays.find((display) => display.primary && display.power === 'lit')
+        : litPanelOf(inventory);
     return panel?.primary === (pose === 'closed') ? panel : undefined;
   };
   // CONSERVATIVE: The guest switches panel power after the hinge stop, so the first read can name
