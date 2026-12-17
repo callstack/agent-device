@@ -32,6 +32,9 @@ export const DOCUMENTED_COLUMNS: readonly DocumentedColumn[] = [
     install: perDocs('Install: yes'),
     settings: perDocs('No writes'),
     clipboard: perDocs('Refused on Android 16'),
+    perf: perDocs(
+      'Frame and memory samples and HPROF heap snapshots; native captures and CPU profiles are unavailable',
+    ),
   }),
   documented('expo', 'Expo Simulators', {
     install: perDocs('Install: yes'),
