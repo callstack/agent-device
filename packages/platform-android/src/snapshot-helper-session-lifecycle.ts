@@ -179,21 +179,19 @@ async function inSessionTransition<T>(
     if (transitions().get(deviceKey) === tail) transitions().delete(deviceKey);
   }
 }
+/** Waits for the transitions queued before this one; a cancellation ends only this wait. */
 async function waitForTransitionTurn(previous: Promise<void>, signal?: AbortSignal): Promise<void> {
   if (!signal) return await previous;
   signal.throwIfAborted();
-  let onAbort: (() => void) | undefined;
-  try {
-    await Promise.race([
-      previous,
-      new Promise<never>((_resolve, reject) => {
-        onAbort = () => reject(signal.reason);
-        signal.addEventListener('abort', onAbort, { once: true });
-      }),
-    ]);
-  } finally {
-    if (onAbort) signal.removeEventListener('abort', onAbort);
-  }
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    // `previous` never rejects: each transition releases its turn in a `finally`.
+    void previous.then(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    });
+  });
 }
 
 /**
