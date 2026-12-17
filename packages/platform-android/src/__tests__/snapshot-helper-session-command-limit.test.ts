@@ -16,6 +16,7 @@ import { runAndroidSnapshotHelperSessionTouchCommand } from '../snapshot-helper-
 import { mkdtempForTest } from './test-utils/tmp-dir.ts';
 
 vi.mock('../snapshot-helper-session-lifecycle.ts', () => ({
+  isCurrentAndroidSnapshotHelperSession: vi.fn(() => true),
   getLiveAndroidSnapshotHelperSession: vi.fn(),
   stopAndroidSnapshotHelperSession: vi.fn(),
 }));

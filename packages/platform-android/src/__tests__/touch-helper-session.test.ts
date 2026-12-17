@@ -220,11 +220,16 @@ test('a command-scoped viewport read stays one-shot and starts no session', asyn
 async function startFakeTouchHelperSession(
   device: DeviceInfo,
   handleCommand: TouchSessionCommandHandler,
+  // A session serves only the exact build a command selects: by default, the artifact the
+  // mocked resolver hands to every touch command in this file.
   helperIdentity: {
     helperVersion?: string;
     helperVersionCode?: number;
     helperSha256?: string;
-  } = {},
+  } = {
+    helperVersionCode: manifest.versionCode,
+    helperSha256: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.sha256,
+  },
 ): Promise<{
   deviceKey: string;
   route: AndroidAdbProvider['route'];
@@ -740,6 +745,8 @@ test('input actions reuse the live automation socket without adb input calls', a
           deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device),
           packageName: manifest.packageName,
           instrumentationRunner: manifest.instrumentationRunner,
+          helperVersionCode: manifest.versionCode,
+          helperSha256: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.sha256,
         },
         currentInstallCheck(),
       );
@@ -793,6 +800,8 @@ test('a failed helper input is not resent through adb', async () => {
           deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device),
           packageName: manifest.packageName,
           instrumentationRunner: manifest.instrumentationRunner,
+          helperVersionCode: manifest.versionCode,
+          helperSha256: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.sha256,
         },
         currentInstallCheck(),
       );
@@ -846,6 +855,8 @@ test('fresh helper focus answers app guards while system windows retain ANR diag
           deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device),
           packageName: manifest.packageName,
           instrumentationRunner: manifest.instrumentationRunner,
+          helperVersionCode: manifest.versionCode,
+          helperSha256: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.sha256,
         },
         currentInstallCheck(),
       );

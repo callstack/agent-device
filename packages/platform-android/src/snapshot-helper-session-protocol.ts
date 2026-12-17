@@ -74,6 +74,8 @@ const SNAPSHOT_HELPER_SESSION_REASONS = {
   notSent: { reason: 'android_snapshot_helper_session_not_sent' },
   // The command was sent, then the connection failed or closed before the helper answered.
   exchangeFailed: { reason: 'android_snapshot_helper_session_exchange_failed' },
+  // The session this command was meant for is no longer the device's ready session.
+  generationChanged: { reason: 'android_snapshot_helper_session_generation_changed' },
   // The helper accepted the session request but sent no answer before the command deadline.
   requestTimeout: { reason: 'android_snapshot_helper_session_request_timeout' },
   // The listener could not prove the session secret, so it is not the helper this session launched.
@@ -165,6 +167,8 @@ export function sendAndroidSnapshotHelperSessionCommand(
   command: string,
   timeoutMs: number,
   signal?: AbortSignal,
+  /** Checked right before the command is written: a stale session gets nothing. */
+  stillCurrent?: () => boolean,
 ): Promise<AndroidSnapshotHelperSessionSendOutcome> {
   const { port, secret } = endpoint;
   const commandName = command.split(' ', 1)[0];
@@ -297,6 +301,24 @@ export function sendAndroidSnapshotHelperSessionCommand(
       const [, serverNonce = '', proof = ''] = fields;
       const expected = Buffer.from(sessionProof(secret, SERVER_LABEL, clientNonce, serverNonce));
       if (!timingSafeEqual(expected, Buffer.from(proof))) return refuse();
+      if (stillCurrent && !stillCurrent()) {
+        phase = 'refused';
+        cleanup();
+        socket.destroy();
+        return resolve({
+          kind: 'notSent',
+          error: new AppError(
+            'COMMAND_FAILED',
+            'Android snapshot helper session was replaced before the command was sent',
+            {
+              command: commandName,
+              port,
+              reason: SNAPSHOT_HELPER_SESSION_REASONS.generationChanged.reason,
+              dispatched: 'no',
+            },
+          ),
+        });
+      }
       phase = 'proven';
       socket.write(`${sessionProof(secret, CLIENT_LABEL, serverNonce, clientNonce)}\n${command}\n`);
     });
@@ -339,6 +361,7 @@ export function sendAndroidSnapshotHelperSessionCommand(
 
 export async function requestAndroidSnapshotHelperSessionSnapshot(params: {
   endpoint: AndroidSnapshotHelperSessionEndpoint;
+  stillCurrent?: () => boolean;
   commandTimeoutMs: number;
   signal?: AbortSignal;
   idleWait?: AndroidSnapshotHelperCaptureOptions['idleWait'];
@@ -359,6 +382,7 @@ export async function requestAndroidSnapshotHelperSessionSnapshot(params: {
     `${command} ${requestId}`,
     params.commandTimeoutMs,
     params.signal,
+    params.stillCurrent,
   );
   // A capture is a read: whatever the wire did, the caller retires the session and falls back.
   if (outcome.kind !== 'answered') throw outcome.error;

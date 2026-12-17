@@ -3,6 +3,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 const SESSION_HELPER = { packageName: 'snapshot-helper', runner: 'runner' };
 
 vi.mock('./snapshot-helper-session-lifecycle.ts', () => ({
+  isCurrentAndroidSnapshotHelperSession: vi.fn(() => true),
   getLiveAndroidSnapshotHelperSession: vi.fn(async () => ({
     helper: SESSION_HELPER,
     port: 1234,

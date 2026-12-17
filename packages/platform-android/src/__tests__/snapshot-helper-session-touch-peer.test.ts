@@ -21,6 +21,7 @@ import { runAndroidSnapshotHelperSessionTouchCommand } from '../snapshot-helper-
 import { FIXTURE_SESSION_SECRET, onSessionCommand } from './snapshot-helper-session.fixtures.ts';
 
 vi.mock('../snapshot-helper-session-lifecycle.ts', () => ({
+  isCurrentAndroidSnapshotHelperSession: vi.fn(() => true),
   getLiveAndroidSnapshotHelperSession: vi.fn(),
   retireFailedAndroidSnapshotHelperSession: vi.fn(),
   stopAndroidSnapshotHelperSession: vi.fn(),
