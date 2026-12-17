@@ -18,6 +18,34 @@ vi.mock(import('./control.ts'), async (original) => ({
   instanceRoot: (name: string) => '/test/apksim/' + name,
 }));
 
+test('a canceled request reports its cancellation before it looks for the Android CLI', async () => {
+  const runtime = createAndroidPlatformRuntime(androidRuntimeHost());
+  const canceled = new AbortController();
+  canceled.abort(new Error('canceled'));
+  const binding = await runtime.bind({
+    device: { platform: 'android', kind: 'simulator', id: 'apksim:lab', name: 'lab' },
+    intent: { kind: 'ordinary' },
+    scope: {
+      signal: canceled.signal,
+      diagnostics: { emit: () => {} },
+      progress: { report: () => {} },
+    },
+  });
+  try {
+    await withCommandHost(
+      { host: createTestHostEnvironment({ env: { PATH: '' } }), requestEnv: undefined },
+      async () => {
+        await expect(binding.operations.listApps!({} as never)).rejects.toBe(
+          canceled.signal.reason,
+        );
+      },
+    );
+  } finally {
+    await binding[Symbol.asyncDispose]();
+    await runtime.shutdown();
+  }
+});
+
 test('apksim binds only native capabilities without probing adb or the recorder', async () => {
   const runtime = createAndroidPlatformRuntime(
     androidRuntimeHost({
@@ -53,6 +81,7 @@ test('apksim binds only native capabilities without probing adb or the recorder'
 test('request disposal preserves the owned instance and relaunch checks for a foreign socket', async () => {
   const { ApksimProcesses } = await import('./lifecycle.ts');
   const packages = await import('./packages.ts');
+  const androidCli = await import('./android-cli.ts');
   const processes = ApksimProcesses.prototype;
   const device = {
     platform: 'android',
@@ -80,60 +109,78 @@ test('request disposal preserves the owned instance and relaunch checks for a fo
   const launch = vi.spyOn(processes, 'launch').mockResolvedValue();
   const prepare = vi.spyOn(packages, 'prepareInstalledPackage').mockResolvedValue();
   const install = vi.spyOn(packages, 'installPackage').mockResolvedValue();
+  const cli = '/cli/android';
+  const resolve = vi.spyOn(androidCli, 'resolveAndroidCli').mockResolvedValue(cli);
   try {
-    const first = await bindOrdinary(runtime, device);
-    expect(await first.operations.openApplication?.(input)).toMatchObject({
-      alreadyForeground: true,
-    });
-    await first[Symbol.asyncDispose]();
-    expect(owns).toHaveBeenCalledWith('trial', name);
-    expect(stop).not.toHaveBeenCalled();
-    const second = await bindOrdinary(runtime, device);
-    const open = second.operations.openApplication!;
-    await open({ ...input, relaunch: true });
-    expect(stop.mock.contexts[0]).toBe(owns.mock.contexts[0]);
-    expect(prepare).toHaveBeenCalledWith('trial', name, expect.any(AbortSignal), false);
-    expect(launch).toHaveBeenCalledTimes(1);
-    const dir = await mkdtempForTest('ad-stage-');
-    const target = path.join(dir, 'app.apk');
-    const original = buildStoredZipArchive(
-      new Map([['AndroidManifest.xml', Buffer.from('<manifest package="dev.example"/>')]]),
+    await withCommandHost(
+      { host: createTestHostEnvironment(), requestEnv: undefined },
+      async () => {
+        const first = await bindOrdinary(runtime, device);
+        expect(await first.operations.openApplication?.(input)).toMatchObject({
+          alreadyForeground: true,
+        });
+        await first[Symbol.asyncDispose]();
+        expect(owns).toHaveBeenCalledWith('trial', name);
+        expect(stop).not.toHaveBeenCalled();
+        const second = await bindOrdinary(runtime, device);
+        const open = second.operations.openApplication!;
+        await open({ ...input, relaunch: true });
+        expect(stop.mock.contexts[0]).toBe(owns.mock.contexts[0]);
+        expect(prepare).toHaveBeenCalledWith(cli, 'trial', name, expect.any(AbortSignal), false);
+        expect(launch).toHaveBeenCalledTimes(1);
+        expect(resolve).toHaveBeenCalledTimes(1);
+        const dir = await mkdtempForTest('ad-stage-');
+        const target = path.join(dir, 'app.apk');
+        const original = buildStoredZipArchive(
+          new Map([['AndroidManifest.xml', Buffer.from('<manifest package="dev.example"/>')]]),
+        );
+        await fs.writeFile(target, original);
+        expect(await second.operations.resolveOpenTarget?.({ target, surface: 'app' })).toEqual({
+          appBundleId: name,
+        });
+        await fs.writeFile(target, 'changed after inspection');
+        await expect(open({ ...input, target: target + '.apk' })).rejects.toMatchObject({
+          code: 'INVALID_ARGS',
+        });
+        stopped.mockRejectedValueOnce(new Error('occupied'));
+        await expect(open({ ...input, target })).rejects.toThrow('occupied');
+        expect(install).not.toHaveBeenCalled();
+        await open({
+          ...input,
+          target,
+          execution: { launchArgs: ['--fresh', '--window', '--profile=tablet'] },
+        });
+        const staged = install.mock.calls[0]![2];
+        expect(install).toHaveBeenCalledWith(
+          cli,
+          'trial',
+          staged,
+          name,
+          expect.any(AbortSignal),
+          true,
+        );
+        expect(await fs.readFile(staged)).toEqual(original);
+        expect(launch).toHaveBeenLastCalledWith(
+          cli,
+          'trial',
+          name,
+          ['--window', '--profile', 'tablet'],
+          expect.any(Function),
+          expect.any(AbortSignal),
+        );
+        // One lookup per open that reached the stop: install and launch shared it.
+        expect(resolve).toHaveBeenCalledTimes(3);
+        await expect(open({ ...input, runtimeLaunchUrl: 'example://foo' })).rejects.toMatchObject({
+          code: 'UNSUPPORTED_OPERATION',
+        });
+        await expect(
+          open({ ...input, execution: { launchArgs: ['--es', 'route', 'ho\u0000me'] } }),
+        ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+        expect(stop).toHaveBeenCalledTimes(3);
+        await second[Symbol.asyncDispose]();
+        await expect(fs.stat(staged)).rejects.toMatchObject({ code: 'ENOENT' });
+      },
     );
-    await fs.writeFile(target, original);
-    expect(await second.operations.resolveOpenTarget?.({ target, surface: 'app' })).toEqual({
-      appBundleId: name,
-    });
-    await fs.writeFile(target, 'changed after inspection');
-    await expect(open({ ...input, target: target + '.apk' })).rejects.toMatchObject({
-      code: 'INVALID_ARGS',
-    });
-    stopped.mockRejectedValueOnce(new Error('occupied'));
-    await expect(open({ ...input, target })).rejects.toThrow('occupied');
-    expect(install).not.toHaveBeenCalled();
-    await open({
-      ...input,
-      target,
-      execution: { launchArgs: ['--fresh', '--window', '--profile=tablet'] },
-    });
-    const staged = install.mock.calls[0]![1];
-    expect(install).toHaveBeenCalledWith('trial', staged, name, expect.any(AbortSignal), true);
-    expect(await fs.readFile(staged)).toEqual(original);
-    expect(launch).toHaveBeenLastCalledWith(
-      'trial',
-      name,
-      ['--window', '--profile', 'tablet'],
-      expect.any(Function),
-      expect.any(AbortSignal),
-    );
-    await expect(open({ ...input, runtimeLaunchUrl: 'example://foo' })).rejects.toMatchObject({
-      code: 'UNSUPPORTED_OPERATION',
-    });
-    await expect(
-      open({ ...input, execution: { launchArgs: ['--es', 'route', 'ho\u0000me'] } }),
-    ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
-    expect(stop).toHaveBeenCalledTimes(3);
-    await second[Symbol.asyncDispose]();
-    await expect(fs.stat(staged)).rejects.toMatchObject({ code: 'ENOENT' });
   } finally {
     vi.restoreAllMocks();
     await runtime.shutdown();
@@ -145,16 +192,16 @@ test.each([
     refusal: 'a missing file',
     value: 'q7Lm2xVb',
     code: 'TOOL_MISSING',
-    message: 'android not found in PATH',
-    errno: 'ENOENT',
+    message: 'Install the Android CLI with apksim support.',
+    spawned: false,
   },
   {
     refusal: 'a file it may not execute',
     mode: 0o644,
     value: 'q7Lm2xVb',
-    code: 'COMMAND_FAILED',
-    message: 'Failed to run android',
-    errno: 'EACCES',
+    code: 'TOOL_MISSING',
+    message: 'Install the Android CLI with apksim support.',
+    spawned: false,
   },
   {
     refusal: 'a value over the argument limit',
@@ -175,7 +222,7 @@ test.each([
   },
 ])(
   'a launch the host refuses for $refusal keeps the intent extras out of the error and the diagnostics',
-  async ({ mode, value, activity, code, message, errno, hint }) => {
+  async ({ mode, value, activity, code, message, errno, hint, spawned = true }) => {
     const { ApksimProcesses } = await import('./lifecycle.ts');
     const packages = await import('./packages.ts');
     const bin = await mkdtempForTest('ad-apksim-bin-');
@@ -233,17 +280,19 @@ test.each([
         ),
       );
       expect(failure).toMatchObject({ code, message });
-      expect(failure).toHaveProperty('details', {
-        cmd: 'android',
-        ...(errno ? { errno } : {}),
-        ...(hint ? { hint } : {}),
-      });
+      expect(failure).toHaveProperty(
+        'details',
+        spawned
+          ? { cmd: 'android', ...(errno ? { errno } : {}), ...(hint ? { hint } : {}) }
+          : undefined,
+      );
       expect(failure).toHaveProperty('cause', undefined);
       const reported = [
         inspect(failure, { depth: null, showHidden: true }),
-        await fs.readFile(logPath, 'utf8'),
+        // A lookup that finds no CLI spawns nothing, so it writes no diagnostics.
+        spawned ? await fs.readFile(logPath, 'utf8') : '',
       ].join('\n');
-      expect(reported).toContain('exec_command');
+      if (spawned) expect(reported).toContain('exec_command');
       for (const word of [
         'landing-route',
         'q7Lm',

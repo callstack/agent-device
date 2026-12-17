@@ -6,6 +6,7 @@ import path from 'node:path';
 import {
   coerceExecResult,
   commandDeveloperDir,
+  executablePaths,
   commandHostEnvironment,
   isCommandTimeoutError,
   requireExecSuccess,
@@ -204,6 +205,35 @@ test('whichCmd rejects suspicious command strings', async () => {
   assert.equal(await whichCmd('node; rm -rf /', process.env), false);
   assert.equal(await whichCmd('./node', process.env), false);
 });
+
+test.runIf(process.platform !== 'win32')(
+  'executablePaths yields every executable match in PATH order as an absolute path',
+  async () => {
+    const root = mkdtempForTestSync('agent-device-executable-paths-');
+    for (const name of ['folder/fake-tool', 'first', 'plain', 'second'])
+      fs.mkdirSync(path.join(root, name), { recursive: true });
+    fs.writeFileSync(path.join(root, 'first/fake-tool'), '', { mode: 0o755 });
+    fs.writeFileSync(path.join(root, 'plain/fake-tool'), '', { mode: 0o644 });
+    fs.writeFileSync(path.join(root, 'second/fake-tool'), '', { mode: 0o755 });
+
+    try {
+      const PATH = [
+        path.join(root, 'folder'),
+        path.join(root, 'plain'),
+        path.relative(process.cwd(), path.join(root, 'second')),
+        path.join(root, 'first'),
+      ].join(path.delimiter);
+      const found: string[] = [];
+      for await (const executable of executablePaths('fake-tool', { PATH })) found.push(executable);
+      assert.deepEqual(found, [
+        path.join(root, 'second/fake-tool'),
+        path.join(root, 'first/fake-tool'),
+      ]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test('whichCmd ignores directories that match a command name in PATH', async () => {
   const root = mkdtempForTestSync('agent-device-whichcmd-');

@@ -10,6 +10,8 @@ async function exchange(chunks: Array<string | Buffer>) {
   const root = await mkdtempForTest('ad-sock-');
   let request = '';
   const server = net.createServer({ allowHalfOpen: true }, (socket) => {
+    // The client may close before the last chunk, as it does on an ERR reply.
+    socket.on('error', () => undefined);
     socket.on('data', (data) => {
       request += data.toString();
     });
@@ -45,11 +47,17 @@ test.skipIf(process.platform === 'win32')(
 test.skipIf(process.platform === 'win32')(
   'redacts ERR payloads and bounds malformed or truncated frames',
   async () => {
-    await expect(exchange(['ERR 3\n', '雪'])).rejects.toMatchObject({
-      code: 'COMMAND_FAILED',
-      details: { dispatched: 'unknown' },
-    });
+    const reply = 'ERR input: java.lang.IllegalArgumentException: private text 雪\n';
+    for (const chunks of [[reply], ['E', 'RR', ' ', reply.slice(4)], [reply.trimEnd()]]) {
+      await expect(exchange(chunks)).rejects.toMatchObject({
+        code: 'COMMAND_FAILED',
+        message: 'apksim rejected the command.',
+        details: { reason: 'android_apksim_command_rejected', dispatched: 'unknown' },
+      });
+    }
     for (const frame of [
+      'OK 0',
+      'ERR',
       'OK 4\nx',
       'OK 1\nxx',
       'OK -2\n',
@@ -57,7 +65,10 @@ test.skipIf(process.platform === 'win32')(
       'OK 999999999\n',
       'x'.repeat(64),
     ]) {
-      await expect(exchange([frame])).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+      await expect(exchange([frame])).rejects.toMatchObject({
+        code: 'COMMAND_FAILED',
+        message: 'Invalid or incomplete apksim control response.',
+      });
     }
   },
 );

@@ -19,6 +19,7 @@ import { defaultCaptureOnly } from '@agent-device/contracts/screenshot-runtime';
 import { bindLocalSnapshotInteractor } from '@agent-device/contracts/snapshot-runtime';
 import { keyboardRuntimeOperationFacts } from '@agent-device/contracts/keyboard-runtime';
 import { sleep } from '@agent-device/host-kit/retry';
+import { resolveAndroidCli } from './android-cli.ts';
 import { apksimControl, instanceRoot } from './control.ts';
 import { ownedApksimControl } from './owner.ts';
 import { readApksimState } from './views.ts';
@@ -103,8 +104,14 @@ export function bindApksim(
     signal,
     resolveInteractor: async () => apksimInteractor(control, signal),
   };
+  // Each operation resolves the CLI once, so every step of one open runs the same binary.
+  // A canceled request reports its cancellation, not a missing CLI.
+  const androidCli = async () => {
+    signal.throwIfAborted();
+    return await resolveAndroidCli();
+  };
   const ready = async () => {
-    await listPackages(instance, signal);
+    await listPackages(await androidCli(), instance, signal);
     return { ...device, booted: true };
   };
   const stop = async (target?: string) => {
@@ -124,7 +131,7 @@ export function bindApksim(
     ensureReady: async () => ({ ...device, booted: true }),
     bootTarget: ready,
     bootTargetHeadless: ready,
-    listApps: async () => await listPackages(instance, signal),
+    listApps: async () => await listPackages(await androidCli(), instance, signal),
     resolveOpenTarget: async ({ target, currentAppBundleId }) => {
       await staged?.dispose();
       staged = undefined;
@@ -156,10 +163,11 @@ export function bindApksim(
       const apk = staged?.target === input.target && staged.name === name ? staged.apk : undefined;
       if (!apk && input.target.toLowerCase().endsWith('.apk'))
         throw new AppError('INVALID_ARGS', 'Open requires the inspected APK.');
+      const cli = await androidCli();
       await stop();
-      if (apk) await installPackage(instance, apk, name, signal, fresh);
-      else await prepareInstalledPackage(instance, name, signal, fresh);
-      await processes.launch(instance, name, args, startup, signal);
+      if (apk) await installPackage(cli, instance, apk, name, signal, fresh);
+      else await prepareInstalledPackage(cli, instance, name, signal, fresh);
+      await processes.launch(cli, instance, name, args, startup, signal);
       return { appBundleId: name, timing: {} };
     },
     deployApp: async (input) => {
@@ -170,8 +178,9 @@ export function bindApksim(
       const { name, apk } = staged;
       if (input.replaceExisting && input.app !== name)
         throw new AppError('INVALID_ARGS', 'Reinstall requires the APK package name.');
+      const cli = await androidCli();
       await stop();
-      await installPackage(instance, apk, name, signal, input.replaceExisting);
+      await installPackage(cli, instance, apk, name, signal, input.replaceExisting);
       return { packageName: name, launchTarget: name };
     },
     closeApplication: async (input) => await stop(input.positionals[0] ?? input.appBundleId),

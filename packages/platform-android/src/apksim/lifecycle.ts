@@ -159,6 +159,7 @@ export class ApksimProcesses {
   }
 
   async launch(
+    androidCli: string,
     instance: string,
     packageName: string,
     args: string[],
@@ -169,7 +170,7 @@ export class ApksimProcesses {
     let background: ExecBackgroundResult;
     try {
       background = runCmdBackground(
-        'android',
+        androidCli,
         ['apksim', '--', 'run', packageName, '--instance', instance, ...args],
         {
           envOverrides: apksimEnv,

@@ -19,7 +19,7 @@ test.skipIf(process.platform === 'win32')(
     const server = net.createServer((socket) => {
       socket.on('data', (data) => {
         requests.push(data.toString());
-        socket.end(requests.length === 1 ? 'ERR 4\nbusy' : 'OK 3\nbye');
+        socket.end(requests.length === 1 ? 'ERR busy\n' : 'OK 3\nbye');
       });
     });
     try {

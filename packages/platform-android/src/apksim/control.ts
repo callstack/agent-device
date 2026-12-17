@@ -13,6 +13,8 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 const APKSIM_REASONS = {
   // The named APKSim instance has no available app control socket.
   unavailable: { reason: 'android_apksim_control_unavailable' },
+  // APKSim answered a control command with an error. The text is withheld, as it can hold app text.
+  rejected: { reason: 'android_apksim_command_rejected' },
 } as const satisfies ReasonTable<'android apksim'>;
 
 const MAX_FRAME_BYTES = 64 * 1024 * 1024;
@@ -130,18 +132,19 @@ async function readHeader(source: AsyncIterator<Buffer>) {
     const chunk = next.value;
     const newline = chunk.indexOf(10);
     const end = newline < 0 ? chunk.length : newline;
-    if (header.length + end > 32) throw invalidFrame();
-    header = Buffer.concat([header, chunk.subarray(0, end)]);
+    header = Buffer.concat([header, chunk.subarray(0, Math.min(end, 33 - header.length))]);
+    if (header.subarray(0, 4).toString() === 'ERR ') throw rejectedCommand();
+    if (header.length > 32) throw invalidFrame();
     if (newline < 0) continue;
-    const match = /^(OK|ERR) ([0-9]+)$/.exec(header.toString());
-    if (!match || Number(match[2]) > MAX_FRAME_BYTES) throw invalidFrame();
-    return { status: match[1], length: Number(match[2]), remainder: chunk.subarray(newline + 1) };
+    const length = Number(/^OK ([0-9]+)$/.exec(header.toString())?.[1]);
+    if (!(length <= MAX_FRAME_BYTES)) throw invalidFrame();
+    return { length, remainder: chunk.subarray(newline + 1) };
   }
 }
 
 async function readFrame(socket: net.Socket): Promise<Buffer> {
   const source: AsyncIterator<Buffer> = socket[Symbol.asyncIterator]();
-  const { status, length, remainder } = await readHeader(source);
+  const { length, remainder } = await readHeader(source);
   const chunks = [remainder];
   let received = remainder.length;
   while (received < length) {
@@ -151,12 +154,15 @@ async function readFrame(socket: net.Socket): Promise<Buffer> {
     received += next.value.length;
   }
   if (received !== length) throw invalidFrame();
-  const payload = Buffer.concat(chunks, length);
-  if (status === 'ERR')
-    throw new AppError('COMMAND_FAILED', 'apksim rejected the command.', {
-      dispatched: 'unknown',
-    });
-  return payload;
+  return Buffer.concat(chunks, length);
+}
+
+// An ERR reply has no byte count. Its message can repeat private app text, so it is never read.
+function rejectedCommand(): AppError {
+  return new AppError('COMMAND_FAILED', 'apksim rejected the command.', {
+    reason: APKSIM_REASONS.rejected.reason,
+    dispatched: 'unknown',
+  });
 }
 
 function invalidFrame(): AppError {
