@@ -92,9 +92,10 @@ export function createLimrunIosPerfOperations(
       const outputPath =
         outPath ?? path.join(artifactsDir, `memory-report-${timestampToken()}.txt`);
       const text = formatMemoryReport(report);
+      // Cancellation is checked once, before the write: an aborted write would leave a truncated file.
       signal.throwIfAborted();
       await fs.mkdir(path.dirname(outputPath), { recursive: true });
-      await fs.writeFile(outputPath, text, { mode: 0o600, signal });
+      await fs.writeFile(outputPath, text, { mode: 0o600 });
       return {
         artifact: {
           available: true,
