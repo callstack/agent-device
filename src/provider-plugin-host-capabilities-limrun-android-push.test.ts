@@ -4,8 +4,8 @@ import type { DeviceLease } from '@agent-device/contracts/device';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { runCmd } from '@agent-device/host-kit/command';
-import { limrunRuntimeDependencies } from '../provider-plugin-host-capabilities.fixtures.ts';
-import { createAndroidToolHost } from '../platform-runtime-android-tool-host.ts';
+import { limrunRuntimeDependencies } from './provider-plugin-host-capabilities.fixtures.ts';
+import { createAndroidToolHost } from './platform-runtime-android-tool-host.ts';
 
 // The daemon's own composition: the provider runtime over the host adapters the daemon builds,
 // with the Limrun SDK and the host `adb` replaced at their edges.
