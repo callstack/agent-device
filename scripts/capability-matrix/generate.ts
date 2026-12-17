@@ -240,8 +240,9 @@ function exceptionPlacementFailures({
 }
 
 /**
- * On a mirrored column, the subjects the local column admits and this column refuses must equal
- * the cell's exceptions, for every advertised operation the cell neither lists nor refuses.
+ * On a mirrored column, for every advertised operation the cell neither lists nor refuses, the
+ * subjects the local column admits and this column refuses must equal the cell's exceptions, and
+ * this column must admit no subject the local column refuses.
  */
 function mirroredSubjectFailures(context: SubjectContext): string[] {
   const { advertised, admitted, mirror, qualification, data } = context;
@@ -252,9 +253,13 @@ function mirroredSubjectFailures(context: SubjectContext): string[] {
   );
   return checked.flatMap((operation) => {
     const local = admittedFor(data.subjects.get(mirror), operation);
-    const refused = new Set(without(local, admittedFor(admitted, operation)));
+    const actual = admittedFor(admitted, operation);
+    const refused = new Set(without(local, actual));
     const excepted = qualification?.exceptSubjects?.[operation] ?? [];
     return [
+      ...without(actual, local).map(
+        (subject) => `${operation} admits ${subject}, which ${mirror} refuses`,
+      ),
       ...without(refused, new Set(excepted)).map(
         (subject) => `${operation} refuses ${subject}, which ${mirror} admits`,
       ),

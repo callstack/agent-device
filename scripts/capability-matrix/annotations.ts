@@ -40,7 +40,8 @@ export type CellQualification = Readonly<{
   /**
    * For a column that mirrors a local column, the exact subjects the text names as exceptions, by
    * subject-scoped advertised operation: what the local column admits and this column refuses.
-   * Any other difference, or an exception that no longer differs, fails generation.
+   * Any other difference, an exception that no longer differs, or a subject this column admits
+   * that the local column refuses, fails generation.
    */
   exceptSubjects?: Readonly<Record<string, readonly string[]>>;
 }>;

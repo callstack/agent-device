@@ -200,6 +200,11 @@ describe('capabilities page matches runtime facts', () => {
       () => renderPage(withSubjects('limrun-android', (admitted) => admitted.delete('locale'))),
       /"settings" x "limrun-android".*refuses locale, which android-emulator admits/s,
     );
+    // The mirror is an equality: a subject the provider admits beyond the local column fails too.
+    assert.throws(
+      () => renderPage(withSubjects('limrun-android', (admitted) => admitted.add('faceid'))),
+      /"settings" x "limrun-android".*admits faceid, which android-emulator refuses/s,
+    );
   });
 
   test('a plain Yes cell fails generation when an advertised operation stops holding', () => {
