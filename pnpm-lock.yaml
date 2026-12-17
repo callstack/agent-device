@@ -1055,9 +1055,6 @@ importers:
       proxy-from-env:
         specifier: ^2.1.0
         version: 2.1.0
-      tar-stream:
-        specifier: ^3.1.7
-        version: 3.2.0
       undici:
         specifier: 7.30.1
         version: 7.30.1
@@ -1098,6 +1095,9 @@ importers:
       agent-device:
         specifier: workspace:*
         version: link:../..
+      tar-stream:
+        specifier: ^3.1.7
+        version: 3.2.0
 
   packages/provider-revyl:
     devDependencies:

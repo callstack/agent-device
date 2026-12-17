@@ -42,7 +42,6 @@
     "https-proxy-agent": "7.0.6",
     "ignore": "^7.0.5",
     "proxy-from-env": "^2.1.0",
-    "tar-stream": "^3.1.7",
     "undici": "7.30.1",
     "ws": "^8.21.1",
     "yauzl": "^3.4.0"
@@ -57,7 +56,8 @@
     "@agent-device/test-kit": "workspace:*",
     "@agent-device/xml": "workspace:*",
     "@limrun/api": "0.102.0",
-    "agent-device": "workspace:*"
+    "agent-device": "workspace:*",
+    "tar-stream": "^3.1.7"
   },
   "publishConfig": {
     "exports": {

@@ -7,7 +7,17 @@ await build({
   config: false,
   cwd: fileURLToPath(new URL('../../packages/provider-limrun', import.meta.url)),
   ...providerPluginWithBundledDependencies(
-    ['@limrun/api'],
+    // The iOS client loads tar-stream. Bundling it, and the pure-JS packages it reaches on Node,
+    // keeps its Bare-runtime dependencies (bare-fs and others, about 6.4 MB) out of the install.
+    [
+      '@limrun/api',
+      'tar-stream',
+      'streamx',
+      'events-universal',
+      'fast-fifo',
+      'b4a',
+      'text-decoder',
+    ],
     bundledLicenseNotices(fileURLToPath(new URL('../..', import.meta.url))),
   ),
   dts: true,
