@@ -58,7 +58,7 @@ export function runtimeHintValues(runtime: SessionRuntimeHints | undefined): Run
   return values;
 }
 
-export function hasRuntimeTransportHints(runtime: SessionRuntimeHints | undefined): boolean {
+function hasRuntimeTransportHints(runtime: SessionRuntimeHints | undefined): boolean {
   return hasRuntimeTransportHintValues(runtimeHintValues(runtime));
 }
 

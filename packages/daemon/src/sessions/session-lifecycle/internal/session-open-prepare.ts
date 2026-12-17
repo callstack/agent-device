@@ -115,12 +115,11 @@ export async function prepareOpenCommandDetails(params: {
   runtimeHintPlan: ResolvedOpenRuntimeHintPlan;
 }): Promise<OpenCommandDetails> {
   const { req, logPath, surface, openTarget, existingSession, runtime, runtimeHintPlan } = params;
+  const target = { target: openTarget, currentAppBundleId: existingSession?.appBundleId, surface };
   let reportedBootPerformance: DeviceBootPerformance | undefined;
   const prepared = await runtime.operations.prepareApplicationOpen({
-    target: openTarget,
-    currentAppBundleId: existingSession?.appBundleId,
+    ...target,
     hasExistingSession: existingSession !== undefined,
-    surface,
     prewarmRunnerOnColdBoot:
       surface === 'app' && Boolean(openTarget) && !isDeepLinkTarget(openTarget ?? ''),
     // #4791: this is the call that can boot the device for this open, so it is the call that has to
@@ -140,33 +139,11 @@ export async function prepareOpenCommandDetails(params: {
       runnerLeaseContext: resolveRunnerLogicalLeaseContext(req),
     },
   });
-  const { appBundleId, appName } = await runtime.operations.resolveOpenTarget({
-    target: openTarget,
-    currentAppBundleId: existingSession?.appBundleId,
-    surface,
-  });
-  const { clearInput } = runtimeHintPlan;
-  let replacedRuntimeHints: ReplacedRuntimeHints | undefined;
-  if (clearInput) {
-    const { clearRuntimeHints } = runtime.operations;
-    if (!clearRuntimeHints) {
-      // prepareApplicationOpen above may already have booted the device — a device-reaching
-      // step of this operation — so the disclosure is 'unknown', not 'no' ('no' holds only
-      // while no step was dispatched).
-      throw new AppError(
-        'COMMAND_FAILED',
-        'Runtime hint clear operation was not admitted for this open.',
-        {
-          reason: RUNTIME_HINTS_REASONS.operationMissing.reason,
-          dispatched: 'unknown',
-        },
-      );
-    }
-    if (runtimeHintPlan.applyRuntimeHints)
-      replacedRuntimeHints = { input: clearInput, clear: clearRuntimeHints };
-    else await clearRuntimeHints(clearInput);
-  }
-
+  const { appBundleId, appName } = await runtime.operations.resolveOpenTarget(target);
+  const replacedRuntimeHints = await prepareRuntimeHintCleanup(
+    runtimeHintPlan,
+    runtime.operations.clearRuntimeHints,
+  );
   const { previous, replacedStoredRuntime } = runtimeHintPlan;
   const applies =
     replacedStoredRuntime || previous?.appId === undefined || previous.appId === appBundleId;
@@ -179,4 +156,22 @@ export async function prepareOpenCommandDetails(params: {
     replacedRuntimeHints,
     bootPerformance: reportedBootPerformance,
   };
+}
+
+async function prepareRuntimeHintCleanup(
+  { clearInput, applyRuntimeHints }: ResolvedOpenRuntimeHintPlan,
+  clear: ClearRuntimeHints | undefined,
+): Promise<ReplacedRuntimeHints | undefined> {
+  if (!clearInput) return undefined;
+  if (!clear) {
+    // Device preparation may already have booted the device.
+    throw new AppError(
+      'COMMAND_FAILED',
+      'Runtime hint clear operation was not admitted for this open.',
+      { reason: RUNTIME_HINTS_REASONS.operationMissing.reason, dispatched: 'unknown' },
+    );
+  }
+  if (applyRuntimeHints) return { input: clearInput, clear };
+  await clear(clearInput);
+  return undefined;
 }

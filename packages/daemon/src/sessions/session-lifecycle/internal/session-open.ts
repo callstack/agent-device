@@ -30,6 +30,7 @@ import type { AndroidEmulatorLaunchIdentity } from '@agent-device/contracts/devi
 import { startupDeadlineAtMs } from '../../startup-deadline.ts';
 import {
   invalidOpenArgs,
+  type OpenApplicationRuntime,
   prepareOpenCommandDetails,
   resolveOpenSurfaceResponse,
   validatePreResolvedOpenRequest,
@@ -58,7 +59,6 @@ import {
   completeOpenCommand,
   openNewSessionWithDeviceClaim,
   renewOpenSessionClaim,
-  type OpenApplicationRuntime,
   type SessionOpenResult,
 } from './session-open-execution.ts';
 import {

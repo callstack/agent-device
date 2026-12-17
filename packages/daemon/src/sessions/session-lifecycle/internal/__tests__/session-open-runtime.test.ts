@@ -862,6 +862,10 @@ test('removing unbound transport hints clears the current app before launching a
     effects.push(`${command} ${positionals[0]}`);
     return {};
   });
+  const failure = new Error('clear failed');
+  mockClearRuntimeHints.mockRejectedValueOnce(failure);
+  await expect(open('com.example.next', { launchUrl: 'demo://next' })).rejects.toBe(failure);
+  expect(effects).toEqual([]);
   const result = await open('com.example.next', { launchUrl: 'demo://next' });
   expect(result.ok).toBe(true);
   expect(effects).toEqual([
