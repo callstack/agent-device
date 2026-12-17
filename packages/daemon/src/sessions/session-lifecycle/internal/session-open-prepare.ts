@@ -1,6 +1,7 @@
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { isDeepLinkTarget } from '@agent-device/contracts/command';
 import type {
+  ApplicationLifecycleRuntimeOperations,
   RuntimeHintsApplicationInput,
   StartMetroForward,
 } from '@agent-device/contracts/application-lifecycle-runtime';
@@ -13,11 +14,9 @@ import type { SessionRuntimeHints, SessionState } from '../../../core/session-st
 import { SessionStore, type StoredRuntimeHints } from '../../../core/session-store.ts';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
 import {
-  type AppliedRuntimeHints,
   hasRuntimeTransportHints,
-  mayClearRemovedRuntimeTransportHints,
-  maybeClearRemovedRuntimeTransportHints,
-  replacedAppliedRuntimeTransport,
+  requiresRuntimeHintsClear,
+  runtimeHintsClearInput,
   RUNTIME_HINTS_REASONS,
   storedRuntimeHintsForApp,
   tryResolveOpenRuntimeHints,
@@ -43,12 +42,16 @@ export type OpenCommandDetails = {
  * The open clears them after its launch succeeds, unless it binds the new hints to the same app.
  */
 export type ReplacedRuntimeHints = Readonly<{
-  applied: AppliedRuntimeHints;
+  input: RuntimeHintsApplicationInput;
   clear: ClearRuntimeHints;
 }>;
 
-type OpenApplicationRuntime = BoundDeviceRuntime<typeof openApplicationRuntimeUse>;
-type ClearRuntimeHints = (input: RuntimeHintsApplicationInput) => Promise<void>;
+export type OpenApplicationRuntime = BoundDeviceRuntime<typeof openApplicationRuntimeUse> & {
+  readonly operations: Partial<
+    Pick<ApplicationLifecycleRuntimeOperations, 'applyRuntimeHints' | 'clearRuntimeHints'>
+  >;
+};
+type ClearRuntimeHints = ApplicationLifecycleRuntimeOperations['clearRuntimeHints'];
 
 export type ResolvedOpenRuntimeHintPlan = Readonly<{
   runtime: SessionRuntimeHints | undefined;
@@ -58,7 +61,7 @@ export type ResolvedOpenRuntimeHintPlan = Readonly<{
   // Admission may require an apply or clear operation that the open then skips because of the
   // app the hints are bound to: the target app is resolved only after admission.
   applyRuntimeHints: boolean;
-  clearRemovedRuntimeHints: boolean;
+  clearInput?: RuntimeHintsApplicationInput;
 }>;
 
 export type OpenRuntimeHintPlanResult =
@@ -139,19 +142,18 @@ export function resolveOpenRuntimeHintPlan(params: {
   const runtimeResult = tryResolveOpenRuntimeHints(params);
   if (!runtimeResult.ok) return { type: 'response', response: runtimeResult };
   const { runtime, previous, replacedStoredRuntime } = runtimeResult.data;
+  const applyRuntimeHints = hasRuntimeTransportHints(runtime);
+  // A replacement transport can only displace hints previously applied to a known app.
+  const input = runtimeHintsClearInput(
+    previous,
+    applyRuntimeHints ? undefined : params.existingSession?.appBundleId,
+  );
   return {
     type: 'plan',
     plan: {
-      runtime,
-      previous,
-      replacedStoredRuntime,
-      applyRuntimeHints: hasRuntimeTransportHints(runtime),
-      clearRemovedRuntimeHints: mayClearRemovedRuntimeTransportHints({
-        replacedStoredRuntime,
-        previous,
-        runtime,
-        session: params.existingSession,
-      }),
+      ...runtimeResult.data,
+      applyRuntimeHints,
+      clearInput: replacedStoredRuntime && requiresRuntimeHintsClear(input) ? input : undefined,
     },
   };
 }
@@ -165,18 +167,8 @@ export async function prepareOpenCommandDetails(params: {
   existingSession?: SessionState;
   runtime: OpenApplicationRuntime;
   runtimeHintPlan: ResolvedOpenRuntimeHintPlan;
-  clearRuntimeHints?: ClearRuntimeHints;
 }): Promise<OpenCommandDetails> {
-  const {
-    req,
-    logPath,
-    surface,
-    openTarget,
-    existingSession,
-    runtime,
-    runtimeHintPlan,
-    clearRuntimeHints,
-  } = params;
+  const { req, logPath, surface, openTarget, existingSession, runtime, runtimeHintPlan } = params;
   let reportedBootPerformance: DeviceBootPerformance | undefined;
   const prepared = await runtime.operations.prepareApplicationOpen({
     target: openTarget,
@@ -207,14 +199,10 @@ export async function prepareOpenCommandDetails(params: {
     currentAppBundleId: existingSession?.appBundleId,
     surface,
   });
-  const policy = {
-    replacedStoredRuntime: runtimeHintPlan.replacedStoredRuntime,
-    previous: runtimeHintPlan.previous,
-    runtime: runtimeHintPlan.runtime,
-    session: existingSession,
-  };
+  const { clearInput } = runtimeHintPlan;
   let replacedRuntimeHints: ReplacedRuntimeHints | undefined;
-  if (runtimeHintPlan.clearRemovedRuntimeHints) {
+  if (clearInput) {
+    const { clearRuntimeHints } = runtime.operations;
     if (!clearRuntimeHints) {
       // prepareApplicationOpen above may already have booted the device — a device-reaching
       // step of this operation — so the disclosure is 'unknown', not 'no' ('no' holds only
@@ -228,9 +216,9 @@ export async function prepareOpenCommandDetails(params: {
         },
       );
     }
-    await maybeClearRemovedRuntimeTransportHints({ ...policy, clearRuntimeHints });
-    const applied = replacedAppliedRuntimeTransport(policy);
-    if (applied) replacedRuntimeHints = { applied, clear: clearRuntimeHints };
+    if (runtimeHintPlan.applyRuntimeHints)
+      replacedRuntimeHints = { input: clearInput, clear: clearRuntimeHints };
+    else await clearRuntimeHints(clearInput);
   }
 
   return {

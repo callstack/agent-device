@@ -12,7 +12,7 @@ import {
   isSessionRuntimePlatform,
 } from '@agent-device/kernel/contracts';
 import { publicPlatformString, type DeviceInfo } from '@agent-device/kernel/device';
-import type { SessionRuntimeHints, SessionState } from '../core/session-state.ts';
+import type { SessionRuntimeHints } from '../core/session-state.ts';
 import { SessionStore, type StoredRuntimeHints } from '../core/session-store.ts';
 import { trimRuntimeValue } from '@agent-device/host-kit/runtime-transport-hints';
 import { isAndroidEmulator, isIosSimulator } from './device/device-targets.ts';
@@ -352,68 +352,6 @@ export function tryResolveOpenRuntimeHints(
     const appErr = asAppError(error);
     return errorResponse(appErr.code, appErr.message, appErr.details);
   }
-}
-
-type RemovedRuntimeHintsPolicyInput = Readonly<{
-  replacedStoredRuntime: boolean;
-  previous: StoredRuntimeHints | undefined;
-  runtime: SessionRuntimeHints | undefined;
-  session: SessionState | undefined;
-}>;
-
-/** Stored hints that an open applied to an app; that app keeps their native transport. */
-export type AppliedRuntimeHints = StoredRuntimeHints & Readonly<{ appId: string }>;
-
-/**
- * An open without transport hints removes the transport of the stored hints it replaces before it
- * launches.
- */
-function clearsRemovedRuntimeTransportBeforeOpen(params: RemovedRuntimeHintsPolicyInput): boolean {
-  return (
-    params.replacedStoredRuntime &&
-    !hasRuntimeTransportHints(params.runtime) &&
-    requiresRuntimeHintsClear(removedRuntimeHintsClearInput(params))
-  );
-}
-
-/** The applied hints that this open replaces with new transport hints. */
-export function replacedAppliedRuntimeTransport(
-  params: RemovedRuntimeHintsPolicyInput,
-): AppliedRuntimeHints | undefined {
-  const { previous } = params;
-  if (!params.replacedStoredRuntime || previous?.appId === undefined) return undefined;
-  if (!hasRuntimeTransportHints(previous.hints) || !hasRuntimeTransportHints(params.runtime)) {
-    return undefined;
-  }
-  return { hints: previous.hints, appId: previous.appId };
-}
-
-/**
- * Whether an open may have to remove the native transport of the stored hints it replaces.
- * Admission runs before the open resolves its app, so it admits the clear for replaced applied
- * hints whichever app the open reaches.
- */
-export function mayClearRemovedRuntimeTransportHints(
-  params: RemovedRuntimeHintsPolicyInput,
-): boolean {
-  return (
-    clearsRemovedRuntimeTransportBeforeOpen(params) ||
-    replacedAppliedRuntimeTransport(params) !== undefined
-  );
-}
-
-export async function maybeClearRemovedRuntimeTransportHints(
-  params: RemovedRuntimeHintsPolicyInput &
-    Readonly<{ clearRuntimeHints(input: RuntimeHintsApplicationInput): Promise<void> }>,
-): Promise<void> {
-  if (!clearsRemovedRuntimeTransportBeforeOpen(params)) return;
-  await params.clearRuntimeHints(removedRuntimeHintsClearInput(params));
-}
-
-function removedRuntimeHintsClearInput(
-  params: Pick<RemovedRuntimeHintsPolicyInput, 'previous' | 'session'>,
-): RuntimeHintsApplicationInput {
-  return runtimeHintsClearInput(params.previous, params.session?.appBundleId);
 }
 
 /** Clearing stored hints targets the app they are bound to, else the session's current app. */
