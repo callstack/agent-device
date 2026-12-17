@@ -40,12 +40,7 @@ import {
   commitRepairScriptBeforeClose,
   finalizeOrdinaryCloseScript,
 } from './session-close-script.ts';
-import {
-  admitCloseRuntime,
-  type CloseRuntime,
-  type CloseRuntimeWithRuntimeHintClear,
-  type RuntimeHintClearOperation,
-} from './session-close-runtime-admission.ts';
+import { admitCloseRuntime, type CloseRuntime } from './session-close-runtime-admission.ts';
 import { appendResponseWarning } from './session-open-warnings.ts';
 import { closeCleanupError, runSessionCloseTeardown } from './session-close-lifecycle-teardown.ts';
 import type { PlatformResourceCleanup } from '../../../core/platform-resource-cleanup.ts';
@@ -100,7 +95,7 @@ async function prepareRepairClose(params: {
   ref: SessionRef;
   logPath: string;
   sessionStore: SessionStore;
-  lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear;
+  lifecycle: CloseRuntime;
 }): Promise<RepairClosePreparation> {
   const { req, ref, logPath, sessionStore, lifecycle } = params;
   const session = sessionStore.requireCurrent(ref);
@@ -142,10 +137,7 @@ async function prepareRepairClose(params: {
   };
 }
 
-function providerShutdownRequested(
-  req: DaemonRequest,
-  lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear,
-): boolean {
+function providerShutdownRequested(req: DaemonRequest, lifecycle: CloseRuntime): boolean {
   return (
     req.flags?.shutdown === true &&
     lifecycle.operations.shutdownTarget !== undefined &&
@@ -161,7 +153,7 @@ async function releaseProviderLeaseForClose(params: {
   session: SessionState;
   leaseRegistry: LeaseRegistry;
   leaseLifecycleProvider: LeaseLifecycleProvider | undefined;
-  lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear;
+  lifecycle: CloseRuntime;
 }): Promise<{
   endedLeaseId?: string;
   providerData?: Record<string, unknown>;
@@ -219,7 +211,7 @@ async function dispatchTargetedPlatformClose(params: {
   req: DaemonRequest;
   session: SessionState;
   logPath: string;
-  lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear;
+  lifecycle: CloseRuntime;
 }): Promise<unknown> {
   const { req, session, logPath, lifecycle } = params;
   const positionals = platformCloseTarget(req, session);
@@ -381,7 +373,6 @@ export async function handleSessionCloseCommands(
       leaseRegistry,
       leaseLifecycleProvider,
       lifecycle: admission.runtime,
-      clearRuntimeHints: admission.clearRuntimeHints,
       repairArmed: repair.repairArmed,
       platformResourceCleanup,
       observeLocalAndroidAdbSerials: params.platformServices.observeLocalAndroidAdbSerials,
@@ -448,13 +439,7 @@ function requireReleasableSession(
   cleanupFailures: SessionCleanupFailure[],
   platformCloseError: unknown,
 ): void {
-  if (
-    !session.deviceClaim &&
-    !cleanupFailures.some(
-      ({ step }) => step === 'metro_forward' || step === 'deferred_metro_forward',
-    )
-  )
-    return;
+  if (!session.deviceClaim && !cleanupFailures.some((failure) => failure.retryOnClose)) return;
   const cleanupError = closeCleanupError(sessionName, cleanupFailures, { sessionKept: true });
   const blockingError = platformCloseError ?? cleanupError;
   if (!blockingError) return;
@@ -482,8 +467,7 @@ async function runCloseTeardownAndRelease(params: {
   sessionStore: SessionStore;
   leaseRegistry: LeaseRegistry;
   leaseLifecycleProvider: LeaseLifecycleProvider | undefined;
-  lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear;
-  clearRuntimeHints?: RuntimeHintClearOperation;
+  lifecycle: CloseRuntime;
   repairArmed: boolean;
   platformResourceCleanup: PlatformResourceCleanup;
   observeLocalAndroidAdbSerials: DaemonPlatformServices['observeLocalAndroidAdbSerials'];
@@ -491,16 +475,8 @@ async function runCloseTeardownAndRelease(params: {
   /** The host process this session's `open` launched, as the root-composed owner answers for it. */
   launchedProcess: LaunchedDeviceProcessService;
 }): Promise<SessionCloseFinalization> {
-  const {
-    req,
-    ref,
-    logPath,
-    sessionStore,
-    leaseRegistry,
-    leaseLifecycleProvider,
-    lifecycle,
-    clearRuntimeHints,
-  } = params;
+  const { req, ref, logPath, sessionStore, leaseRegistry, leaseLifecycleProvider, lifecycle } =
+    params;
   const { address: sessionName } = ref;
   const cleanupFailures: SessionCleanupFailure[] = [];
   const {
@@ -523,7 +499,6 @@ async function runCloseTeardownAndRelease(params: {
     logPath,
     sessionStore,
     lifecycle,
-    clearRuntimeHints,
     cleanupFailures,
     repairArmed: params.repairArmed,
     dispatchTargetedPlatformClose,
@@ -592,7 +567,7 @@ async function isAndroidCloseSerialAbsent(
     req: DaemonRequest;
     ref: SessionRef;
     sessionStore: SessionStore;
-    lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear;
+    lifecycle: CloseRuntime;
     observeLocalAndroidAdbSerials: DaemonPlatformServices['observeLocalAndroidAdbSerials'];
   },
 ): Promise<boolean> {
@@ -769,7 +744,7 @@ async function closeAppWithoutEndingSession(params: {
   req: DaemonRequest;
   session: SessionState;
   logPath: string;
-  lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear;
+  lifecycle: CloseRuntime;
   app: string;
 }): Promise<DaemonResponse> {
   const { req, session, logPath, lifecycle, app } = params;
