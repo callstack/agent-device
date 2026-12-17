@@ -989,6 +989,9 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   return [value isKindOfClass:NSNumber.class] ? value : nil;
 }
 
+/// The snapshot's string attribute. The value is copied verbatim (#5641), the way the simulator
+/// AX bridge reports it; every other key keeps the trimmed reading, including the modal scope's
+/// label and identifier.
 + (nullable NSString *)stringValueForKey:(NSString *)key snapshot:(id)snapshot
 {
   id value = nil;
@@ -1000,10 +1003,11 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   if (nil == value || value == NSNull.null) {
     return nil;
   }
-  if ([value isKindOfClass:NSString.class]) {
-    return [(NSString *)value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  NSString *text = [value isKindOfClass:NSString.class] ? value : [value description];
+  if ([key isEqualToString:@"value"]) {
+    return text;
   }
-  return [[value description] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  return [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 
 + (NSNumber *)boolNumberForKey:(NSString *)key snapshot:(id)snapshot defaultValue:(BOOL)defaultValue

@@ -27,6 +27,22 @@ extension RunnerTests {
     XCTAssertEqual(tree?.nodes.first?.frame, CGRect(x: 0, y: 0, width: 402, height: 874))
     XCTAssertEqual(tree?.truncated, false)
   }
+
+  /// #5641: the reader copies the snapshot's value verbatim, and keeps its trimmed reading for
+  /// the identity keys the modal-scope tree publishes.
+  func testTheReaderCopiesTheValueVerbatimAndTrimsTheIdentityKeys() {
+    XCTAssertEqual(RunnerAXSnapshotBridge.stringValue(forKey: "value", snapshot: PaddedLabelSnapshotForTesting()), " Hi there ")
+    XCTAssertEqual(RunnerAXSnapshotBridge.stringValue(forKey: "label", snapshot: PaddedLabelSnapshotForTesting()), "Bio")
+    XCTAssertEqual(RunnerAXSnapshotBridge.stringValue(forKey: "identifier", snapshot: PaddedLabelSnapshotForTesting()), "")
+    XCTAssertNil(RunnerAXSnapshotBridge.stringValue(forKey: "missing", snapshot: PaddedLabelSnapshotForTesting()))
+  }
+}
+
+private final class PaddedLabelSnapshotForTesting: NSObject {
+  @objc let label = " Bio "
+  @objc let value = " Hi there "
+  @objc let identifier = "  "
+  @objc let children: [PaddedLabelSnapshotForTesting] = []
 }
 
 private final class ModalScopeElementForTesting: NSObject {
