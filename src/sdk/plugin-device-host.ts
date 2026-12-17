@@ -5,7 +5,7 @@ import type {
 } from '@agent-device/contracts/app-deployment-runtime';
 import type {
   AppleApplicationTools,
-  RuntimeHintsApplicationInput,
+  ApplicationLifecycleRuntimeOperations,
   OpenApplicationInput,
   StartMetroForward,
 } from '@agent-device/contracts/application-lifecycle-runtime';
@@ -65,11 +65,9 @@ export type ProviderAndroidHost = Readonly<{
   bindRuntimeHints(
     device: DeviceInfo,
     adb: AndroidAdbProvider,
-  ): {
+  ): Pick<ApplicationLifecycleRuntimeOperations, 'applyRuntimeHints' | 'clearRuntimeHints'> & {
     forward: StartMetroForward;
     prepare(input: OpenApplicationInput): Promise<OpenApplicationInput>;
-    applyRuntimeHints(input: RuntimeHintsApplicationInput): Promise<void>;
-    clearRuntimeHints(input: RuntimeHintsApplicationInput): Promise<void>;
   };
   bindPerformance(
     device: DeviceInfo,

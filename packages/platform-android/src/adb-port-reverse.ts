@@ -57,6 +57,23 @@ export function createAndroidPortReverseManager(
     normalized.reverse ?? createExecAndroidPortReverseProvider(normalized.exec, options);
   const active = new Map<AndroidPortReverseEndpoint, AndroidPortReverseMapping>();
   const ensuring = new Map<string, Promise<unknown>>();
+  const ensure: AndroidPortReverseProvider['ensure'] = async (mapping, options) => {
+    const current = active.get(mapping.local);
+    if (current && current.ownerId !== mapping.ownerId) {
+      throw new AppError(
+        'COMMAND_FAILED',
+        `Android port reverse ${mapping.local} is already owned by ${current.ownerId ?? 'another session'}`,
+        { current, requested: mapping },
+      );
+    }
+    if (current?.remote === mapping.remote) {
+      return;
+    }
+    await reverse.ensure(mapping, options);
+    active.set(mapping.local, { ...mapping });
+  };
+  const listed = async (local: AndroidPortReverseEndpoint) =>
+    (await reverse.list?.())?.find((item) => item.local === local);
   const manager: ReverseManager = {
     async acquire(mapping) {
       const { local, remote, ownerId } = mapping;
@@ -67,10 +84,10 @@ export function createAndroidPortReverseManager(
             current?.ownerId === ANDROID_LOCALHOST_URL_REVERSE_OWNER &&
             current.remote === remote
           ) {
-            const listed = (await reverse.list?.())?.find((item) => item.local === local);
-            if (listed?.remote === remote && listed.ownerId === current.ownerId) return;
+            const live = await listed(local);
+            if (live?.remote === remote && live.ownerId === current.ownerId) return;
           }
-          await manager.ensure(mapping, { noRebind: true });
+          await ensure(mapping, { noRebind: true });
         });
       } catch (error) {
         if (
@@ -85,52 +102,24 @@ export function createAndroidPortReverseManager(
       }
       return async () =>
         withKeyedLock(ensuring, local, async () => {
-          if (active.get(local)?.ownerId !== ownerId) return;
-          const current = reverse.list
-            ? (await reverse.list()).find((item) => item.local === local)
-            : active.get(local);
+          const owned = active.get(local);
+          if (owned?.ownerId !== ownerId) return;
+          const current = reverse.list ? await listed(local) : owned;
           if (current?.remote === remote && current.ownerId === ownerId)
             await reverse.remove(local);
           active.delete(local);
         });
     },
-    async ensure(mapping, options) {
-      await withKeyedLock(ensuring, mapping.local, async () => {
-        const current = active.get(mapping.local);
-        if (current && current.ownerId !== mapping.ownerId) {
-          throw new AppError(
-            'COMMAND_FAILED',
-            `Android port reverse ${mapping.local} is already owned by ${current.ownerId ?? 'another session'}`,
-            { current, requested: mapping },
-          );
-        }
-        if (current?.remote === mapping.remote) {
-          return;
-        }
-        await reverse.ensure(mapping, options);
-        active.set(mapping.local, { ...mapping });
-      });
-    },
+    ensure: (mapping, options) =>
+      withKeyedLock(ensuring, mapping.local, () => ensure(mapping, options)),
     async remove(local, options) {
-      if (!active.has(local)) {
-        await reverse.remove(local, options);
-        return;
-      }
       await reverse.remove(local, options);
       active.delete(local);
     },
     async removeAllOwned(ownerId, options) {
-      const locals = [...active.values()]
-        .filter((mapping) => mapping.ownerId === ownerId)
-        .map((mapping) => mapping.local);
-      if (locals.length === 0) {
-        await reverse.removeAllOwned(ownerId, options);
-        return;
-      }
-      for (const local of locals) {
-        await reverse.remove(local, options);
-        active.delete(local);
-      }
+      const owned = [...active.values()].filter((mapping) => mapping.ownerId === ownerId);
+      if (!owned.length) return reverse.removeAllOwned(ownerId, options);
+      for (const { local } of owned) await manager.remove(local, options);
     },
     async list(options) {
       return reverse.list ? await reverse.list(options) : [...active.values()];
@@ -200,11 +189,8 @@ export function createExecAndroidPortReverseProvider(
     },
     remove,
     async removeAllOwned(ownerId, options) {
-      const locals = [...bound]
-        .filter(([, mapping]) => mapping.ownerId === ownerId)
-        .map(([local]) => local);
-      for (const local of locals) {
-        await remove(local, options);
+      for (const mapping of [...bound.values()]) {
+        if (mapping.ownerId === ownerId) await remove(mapping.local, options);
       }
     },
     list,

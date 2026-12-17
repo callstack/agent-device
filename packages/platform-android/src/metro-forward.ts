@@ -26,15 +26,12 @@ export async function prepareAndroidMetro(
   const app = input.appBundleId;
   const { metroHost, metroPort, bundleUrl } = input.runtimeHints?.values ?? {};
   const local = metroPort && !bundleUrl && (metroHost === 'localhost' || metroHost === '127.0.0.1');
-  if (hasExplicitExpoUrl(input)) return { ...input, runtimeHints: undefined };
-  if (
-    !local ||
-    !app ||
-    isDeepLinkTarget(input.target ?? '') ||
-    input.positionals.length !== 1 ||
-    input.runtimeLaunchUrl ||
-    input.execution.activity
-  )
+  const explicit =
+    input.positionals[1] ??
+    (isDeepLinkTarget(input.target ?? '') ? input.target : input.runtimeLaunchUrl);
+  if (explicit && /^[a-z][a-z0-9+.-]*:\/\/expo-development-client(?:[/?]|$)/i.test(explicit))
+    return { ...input, runtimeHints: undefined };
+  if (!local || !app || explicit || input.positionals.length !== 1 || input.execution.activity)
     return input;
   const adb = resolveAndroidAdbProvider(device);
   const result = await runAdbShell(adb.exec, ['dumpsys', 'package', app], {
@@ -53,13 +50,4 @@ export async function prepareAndroidMetro(
     runtimeHints: undefined,
     positionals: [app, `${scheme}://expo-development-client/?url=${url}&disableAutoLaunch=1`],
   };
-}
-
-function hasExplicitExpoUrl(input: OpenApplicationInput): boolean {
-  const explicit =
-    input.positionals[1] ??
-    (isDeepLinkTarget(input.target ?? '') ? input.target : input.runtimeLaunchUrl);
-  return Boolean(
-    explicit && /^[a-z][a-z0-9+.-]*:\/\/expo-development-client(?:[/?]|$)/i.test(explicit),
-  );
 }
