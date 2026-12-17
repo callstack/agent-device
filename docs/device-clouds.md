@@ -68,11 +68,11 @@ Each session costs the provider's list price per minute, with no markup. Prepaid
 
 ### Metro hot reload
 
-Metro hot reload runs through the `metro-tunnel` capability:
+With a local daemon and a Limrun device, start Metro in your project and run `agent-device open <app> --metro-port 8085` after `connect cloud`. Substitute your port. The client verifies the project before opening the app. No public tunnel is needed. Close or disconnect to remove the route. The capability table above lists what the cloud catalog schedules on, so `metro-tunnel` does not appear for Limrun iOS even though `--metro-port` forwards Metro there.
 
 - **Limrun Android:** verified live with a development client and Metro over `adb reverse`.
+- **Limrun iOS:** verified live. `--metro-port` forwards `localhost:<port>` through the instance's destination tunnel with network inspection off. Network capture uses the same tunnel, so a session that already captures traffic must route Metro through it. See [local Metro on Limrun](/docs/limrun#connect-an-app-to-local-metro).
 - **Expo Simulators iOS:** verified live. Run the app in Expo Go and start Metro with `expo start --tunnel`.
-- **Limrun iOS:** not offered.
 - **Expo Simulators Android:** not offered.
 
 ## Bring your own account
