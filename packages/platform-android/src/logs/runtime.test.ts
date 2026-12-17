@@ -7,8 +7,11 @@ import type { PlatformRequestScope } from '@agent-device/contracts/platform-runt
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { describe, expect, test } from 'vitest';
 import { androidAppLogDescriptorCodec, createAndroidAppLogEnvelope } from './descriptor.ts';
-import { createAndroidAppLogRuntime } from './runtime.ts';
+import { providerRuntimeOwner } from '@agent-device/contracts/platform-runtime';
+import { createAndroidAppLogRuntime, createLeaseAndroidAppLogRuntime } from './runtime.ts';
 import { ApksimProcesses } from '../apksim/lifecycle.ts';
+import { withAndroidAdbProvider } from '../adb-executor.ts';
+import '../__tests__/test-utils/android-host-test-setup.ts';
 
 const device: DeviceInfo = {
   platform: 'android',
@@ -193,6 +196,79 @@ describe('Android app-log runtime', () => {
     });
     expect(fixture.markerPaths).toEqual(['/tmp/app-log.pid']);
     await started?.pendingHandle.transfer().finish();
+  });
+
+  test('a lease runtime reads the PID and runs the doctor over the lease ADB only', async () => {
+    const fixture = hostFixture({
+      processTransportMode: 'transport-composed',
+      commandRun: async () => {
+        throw new Error('Host ADB must not run');
+      },
+    });
+    const leaseCalls: string[] = [];
+    const lease = {
+      exec: async (args: readonly string[]) => {
+        leaseCalls.push(args.join(' '));
+        const stdout = args.includes('pidof') ? '123\n' : 'ok\n';
+        return { stdout, stderr: '', exitCode: 0 };
+      },
+    };
+    const owner = providerRuntimeOwner('adc', 'default');
+    const leased = { ...device, id: 'localfilesystem:/lease', kind: 'device' as const };
+    const started = await withAndroidAdbProvider(lease, { serial: leased.id }, async () => {
+      const binding = await createLeaseAndroidAppLogRuntime(fixture.host, owner).bind({
+        device: leased,
+        intent: { kind: 'exact-owner', owner, fence: { token: 'fence', generation: 1 } },
+        scope,
+      });
+      await expect(
+        binding.operations.appLogDoctor?.({ appBundleId: 'com.example.app' }),
+      ).resolves.toMatchObject({ checks: { adbAvailable: true, androidPidVisible: true } });
+      return await binding.operations.appLogStart?.({
+        sessionId: 'session-1',
+        lifetimeId: 'lifetime-1',
+        appBundleId: 'com.example.app',
+        outputPath: '/tmp/app.log',
+        pidPath: '/tmp/app-log.pid',
+        fence: { token: 'fence', generation: 1 },
+      });
+    });
+
+    expect(started?.envelope.owner).toEqual(owner);
+    expect(started?.envelope.descriptor.body).toMatchObject({
+      transport: 'android-logcat-transport-composed',
+    });
+    expect(leaseCalls).toEqual([
+      'shell echo ok',
+      'shell pidof com.example.app',
+      'shell pidof com.example.app',
+    ]);
+    expect(fixture.commands).toEqual([]);
+    expect(fixture.backgroundCommands).toEqual([
+      ['adb', '-s', leased.id, 'logcat', '-v', 'time', '--pid', '123'],
+    ]);
+    await started?.pendingHandle.transfer().finish();
+  });
+
+  test('a lease runtime refuses outside the lease ADB scope', async () => {
+    const fixture = hostFixture({ processTransportMode: 'transport-composed' });
+    const owner = providerRuntimeOwner('adc', 'default');
+    const binding = await createLeaseAndroidAppLogRuntime(fixture.host, owner).bind({
+      device,
+      intent: { kind: 'ordinary' },
+      scope,
+    });
+    await expect(
+      binding.operations.appLogStart?.({
+        sessionId: 'session-1',
+        lifetimeId: 'lifetime-1',
+        appBundleId: 'com.example.app',
+        outputPath: '/tmp/app.log',
+        pidPath: '/tmp/app-log.pid',
+        fence: { token: 'fence', generation: 1 },
+      }),
+    ).rejects.toMatchObject({ code: 'DEVICE_NOT_FOUND' });
+    expect(fixture.commands).toEqual([]);
   });
 
   test('fails closed when a narrow provider transport cannot spawn logcat', async () => {

@@ -43,7 +43,11 @@ export function createRegistration(
   env: NodeJS.ProcessEnv,
   android: Pick<
     ProviderAndroidHost,
-    'createLeaseInteractor' | 'bindDeployment' | 'bindPerformance' | 'getForegroundApp'
+    | 'createLeaseInteractor'
+    | 'bindDeployment'
+    | 'bindPerformance'
+    | 'bindCaptures'
+    | 'getForegroundApp'
   >,
 ) {
   const client = config.kind === 'direct' ? adcClient(config) : undefined;

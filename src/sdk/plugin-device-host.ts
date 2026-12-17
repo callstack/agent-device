@@ -12,7 +12,12 @@ import type {
 import type { AppsFilter } from '@agent-device/contracts/device';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
-import type { RuntimeOwnerRef } from '@agent-device/contracts/platform-runtime';
+import type {
+  DeviceBindingRequest,
+  RuntimeOwnerRef,
+} from '@agent-device/contracts/platform-runtime';
+import type { AppLogRuntimeOperations } from '@agent-device/contracts/app-log-runtime';
+import type { ScreenRecordingRuntimeOperations } from '@agent-device/contracts/screen-recording-runtime';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { AppError } from '@agent-device/kernel/errors';
 import type { ProviderPluginHost } from '@agent-device/plugins/host';
@@ -79,6 +84,16 @@ export type ProviderAndroidHost = Readonly<{
     host: AndroidPerfHost,
     owner: RuntimeOwnerRef,
   ): Promise<AndroidPerfOperations>;
+  /**
+   * Screen recording and app logs for one leased device. Every capture keeps this lease's executor
+   * for its later stop, pull and cleanup, and never reaches host adb.
+   */
+  bindCaptures(
+    adb: AndroidAdbProvider,
+    host: PlatformRuntimeHost,
+    owner: RuntimeOwnerRef,
+    request: DeviceBindingRequest,
+  ): Promise<ScreenRecordingRuntimeOperations & AppLogRuntimeOperations>;
   bindDeployment(
     device: DeviceInfo,
     adb: AndroidAdbProvider,

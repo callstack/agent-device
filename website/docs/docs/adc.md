@@ -52,3 +52,18 @@ These commands run over the lease's ADB connection, including a stop or cleanup 
 The device must provide the `simpleperf` or `perfetto` binary; otherwise start fails with `UNSUPPORTED_OPERATION`. Simpleperf records only debuggable or profileable apps, in the app's own context with `--app`, whatever the device's perf hardening. For any other app, start fails with `COMMAND_FAILED` and a hint to use a debuggable or profileable build. Perfetto needs the device's trace service.
 
 Stop a capture before you disconnect. Disconnect stops the profiler and deletes its device file before it releases the lease. Like other session resources, a cleaned capture adds nothing to the close output: close reports only the cleanup steps that failed. If the lease connection ended first, that cleanup cannot reach the device. When the app close fails too, as it does without the connection, the close error names that failure, for example reason `android-process-probe-unavailable`; the lease is still released. The capture record stays `cleanup-pending` with reason `cleanup-unconfirmed`. A daemon restart ends the lease connection too; the daemon keeps the capture record but cannot clean the device. In both cases the profiler stops by itself after one hour, and its file stays on the device.
+
+### Record the screen and stream app logs
+
+Use the same `record` and `logs` commands as on a local Android device:
+
+```bash
+agent-device record start ./phone.mp4 --session phone
+agent-device record stop --session phone
+agent-device logs start --session phone
+agent-device logs stop --session phone
+```
+
+`record` runs `screenrecord` on the device, and `logs` streams `logcat` for the session's app. Both run over the lease's ADB connection, including the stop, the video download and the cleanup in a later command. Recordings longer than 180 seconds return as several MP4 chunks, as they do locally.
+
+Stop a recording and a log stream before you disconnect. A daemon restart also ends the lease connection. When the lease connection ends first, the daemon cannot download the video, and the recording's cleanup reports `cleanup-pending`. Its files stay on the device. The log lines written before the connection ended stay in the session's `app.log`.

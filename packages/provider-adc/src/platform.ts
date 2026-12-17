@@ -53,7 +53,10 @@ export async function createPlatformOwner(
   owner: RuntimeOwnerRef,
   runtime: ProviderDeviceRuntime,
   host: PlatformRuntimeHost,
-  android: Pick<ProviderAndroidHost, 'getForegroundApp' | 'bindDeployment' | 'bindPerformance'>,
+  android: Pick<
+    ProviderAndroidHost,
+    'getForegroundApp' | 'bindDeployment' | 'bindPerformance' | 'bindCaptures'
+  >,
   sessionFor: (device: DeviceInfo) => AdcSession,
 ): Promise<PlatformRuntimeOwner> {
   const [providerAndroidInteractionFacts, clipboardSupport] = await Promise.all([
@@ -107,6 +110,14 @@ export async function createPlatformOwner(
           nativeCapture: available,
           profileReport: available,
         }),
+        screenRecordingStart: available,
+        screenRecordingReattach: available,
+        screenRecordingCleanup: available,
+        appLogInspect: available,
+        appLogDoctor: available,
+        appLogStart: available,
+        appLogReattach: available,
+        appLogCleanup: available,
         captureSnapshot: available,
         captureSnapshotWithoutActiveApp: available,
         captureScreenshot: available,
@@ -174,6 +185,8 @@ export async function createPlatformOwner(
       // Binding reads no host state; the perf host is read when a perf operation runs.
       const performance = async () =>
         await android.bindPerformance(device, adb, host.perf.android, owner);
+      const captures = async () =>
+        await android.bindCaptures(adb, host, owner, { device, intent, scope });
       const lifecycle = bindDirectApplicationLifecycle({
         binding,
         owner: 'ADC',
@@ -220,6 +233,17 @@ export async function createPlatformOwner(
           perfNativeCaptureCleanup: async (input) =>
             await (await performance()).perfNativeCaptureCleanup(input),
           perfProfileReport: async (input) => await (await performance()).perfProfileReport(input),
+          screenRecordingStart: async (input) =>
+            await (await captures()).screenRecordingStart(input),
+          screenRecordingReattach: async (input) =>
+            await (await captures()).screenRecordingReattach(input),
+          screenRecordingCleanup: async (input) =>
+            await (await captures()).screenRecordingCleanup(input),
+          appLogInspect: async () => await (await captures()).appLogInspect(),
+          appLogDoctor: async (input) => await (await captures()).appLogDoctor(input),
+          appLogStart: async (input) => await (await captures()).appLogStart(input),
+          appLogReattach: async (input) => await (await captures()).appLogReattach(input),
+          appLogCleanup: async (input) => await (await captures()).appLogCleanup(input),
           ensureReady: async () => device,
           bootTarget: async () => device,
           shutdownTarget: async ({ releaseLease }) => {

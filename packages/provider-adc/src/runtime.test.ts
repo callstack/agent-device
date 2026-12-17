@@ -56,6 +56,7 @@ it('attaches an Android TV and closes only its local tunnel', async () => {
       getForegroundApp: vi.fn(),
       bindDeployment: vi.fn(),
       bindPerformance: vi.fn(),
+      bindCaptures: vi.fn(),
     },
   );
   expect(platformModule.owner.provider).toBe('adc');
@@ -117,6 +118,7 @@ it.each([
       getForegroundApp: vi.fn().mockResolvedValue({ appId: 'com.example.foreground' }),
       bindDeployment: vi.fn(),
       bindPerformance: vi.fn(),
+      bindCaptures: vi.fn(),
     };
     const { runtime, platformModule } = createRegistration(config, {}, android);
     try {
@@ -221,6 +223,7 @@ it('releases a direct ADC booking when its tunnel fails', async () => {
       getForegroundApp: vi.fn(),
       bindDeployment: vi.fn(),
       bindPerformance: vi.fn(),
+      bindCaptures: vi.fn(),
     },
   );
   expect(platformModule.owner.provider).toBe('adc');
@@ -268,6 +271,7 @@ it('reserves one broker device before dialing and frees it when the endpoint clo
     getForegroundApp: vi.fn(),
     bindDeployment: vi.fn(),
     bindPerformance: vi.fn(),
+    bindCaptures: vi.fn(),
   };
   const { runtime } = createRegistration(config, {}, host);
   const first = runtime.leaseLifecycle.allocate!(lease);
@@ -311,6 +315,7 @@ it('keeps an ambiguous create pending and recovers its confirmed ADC booking aft
     getForegroundApp: vi.fn(),
     bindDeployment: vi.fn(),
     bindPerformance: vi.fn(),
+    bindCaptures: vi.fn(),
   };
   const { runtime } = createRegistration(config, {}, host);
   const beforeCreate = vi.fn();
@@ -352,6 +357,7 @@ it.each([402, 429])(
       getForegroundApp: vi.fn(),
       bindDeployment: vi.fn(),
       bindPerformance: vi.fn(),
+      bindCaptures: vi.fn(),
     };
     const { runtime } = createRegistration(config, {}, host);
     await expect(runtime.leaseLifecycle.allocate!(lease)).rejects.toMatchObject({
@@ -379,6 +385,7 @@ it('binds every perf operation to the lease ADB', async () => {
     getForegroundApp: vi.fn(),
     bindDeployment: vi.fn(),
     bindPerformance: vi.fn().mockResolvedValue(perf),
+    bindCaptures: vi.fn(),
   };
   const config = credentials({
     ADC_LEASE_TOKEN: 'lease',
@@ -417,6 +424,78 @@ it('binds every perf operation to the lease ADB', async () => {
     expect(adb.exec).toBe(exec);
     expect(androidPerfHost).toBe(perfHost.android);
     expect(boundOwner).toBe(owner.owner);
+  } finally {
+    provider.mockRestore();
+    await runtime.leaseLifecycle.release!(lease);
+  }
+});
+
+const CAPTURE_OPERATIONS = [
+  'screenRecordingStart',
+  'screenRecordingReattach',
+  'screenRecordingCleanup',
+  'appLogInspect',
+  'appLogDoctor',
+  'appLogStart',
+  'appLogReattach',
+  'appLogCleanup',
+] as const;
+
+it('binds screen recording and app logs to the lease ADB', async () => {
+  const exec = vi.fn();
+  const provider = vi.spyOn(adbModule, 'createAdbProvider').mockReturnValue({ exec });
+  vi.mocked(connectAdb).mockResolvedValueOnce({
+    serial: 'localfilesystem:/test-device',
+    socketSpec: 'localfilesystem:/test-server',
+    closed: new AbortController().signal,
+    close: async () => {},
+  });
+  const captures = Object.fromEntries(
+    CAPTURE_OPERATIONS.map((name) => [name, vi.fn().mockResolvedValue({ name })]),
+  );
+  const android = {
+    createLeaseInteractor: vi.fn(),
+    getForegroundApp: vi.fn(),
+    bindDeployment: vi.fn(),
+    bindPerformance: vi.fn(),
+    bindCaptures: vi.fn().mockResolvedValue(captures),
+  };
+  const config = credentials({
+    ADC_LEASE_TOKEN: 'lease',
+    ADC_ADB_WEBSOCKET_URL: url,
+    ADC_API_URL: 'https://adc.test',
+  });
+  const { runtime, platformModule } = createRegistration(config, {}, android);
+  try {
+    await runtime.leaseLifecycle.allocate!(lease, { flags: { target: 'mobile' } });
+    const [device] =
+      (await runtime.deviceInventoryProvider({ leaseProvider: 'adc', leaseId: lease.leaseId })) ??
+      [];
+    if (!device) throw new Error('Expected the leased device.');
+    const host = {} as PlatformRuntimeHost;
+    const owner = await platformModule.loadRuntime(host);
+    const facts = await owner.inspectFacts(device, ['screenRecordingStart']);
+    for (const name of CAPTURE_OPERATIONS) {
+      expect(facts.operations[name]).toEqual({ available: true });
+    }
+    const scope = {
+      signal: new AbortController().signal,
+      diagnostics: { emit: vi.fn() },
+      progress: { report: vi.fn() },
+    };
+    const intent = { kind: 'ordinary' } as const;
+    const binding = await owner.bind({ device, intent, scope });
+    expect(android.bindCaptures).not.toHaveBeenCalled();
+    for (const name of CAPTURE_OPERATIONS) {
+      const input = { input: name };
+      const operation = binding.operations[name] as (value: unknown) => Promise<unknown>;
+      await expect(operation(input)).resolves.toEqual({ name });
+    }
+    const [adb, boundHost, boundOwner, request] = android.bindCaptures.mock.calls[0]!;
+    expect(adb.exec).toBe(exec);
+    expect(boundHost).toBe(host);
+    expect(boundOwner).toBe(owner.owner);
+    expect(request).toEqual({ device, intent, scope });
   } finally {
     provider.mockRestore();
     await runtime.leaseLifecycle.release!(lease);

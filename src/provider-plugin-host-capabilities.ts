@@ -1,6 +1,7 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { withMethodScope } from '@agent-device/kernel/scoped-provider';
+import { AppError } from '@agent-device/kernel/errors';
 import { execFailureDetails, withCommandHost } from '@agent-device/host-kit/command';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import type {
@@ -97,6 +98,31 @@ async function createProviderAndroidHost(runOnHost: RunOnHost): Promise<Provider
         owner,
         resolveHost: () => scopedHost,
       });
+    },
+    bindCaptures: async (adb, runtimeHost, owner, request) => {
+      const run = scoped(request.device, adb) as RunOnHost;
+      // Both bind in the lease scope, so the recording transport and the logcat spawner they keep
+      // answer through this lease for every later step.
+      const [recording, logs] = await run(
+        async () =>
+          await Promise.all([
+            mechanics.bindAndroidScreenRecordingRuntime({
+              host: runtimeHost,
+              device: request.device,
+              owner,
+              signal: request.scope.signal,
+            }),
+            (await mechanics.createLeaseAndroidAppLogRuntime(runtimeHost, owner)).bind(request),
+          ]),
+      );
+      const { appLogInspect, appLogDoctor, appLogStart, appLogReattach, appLogCleanup } =
+        logs.operations;
+      if (!appLogInspect || !appLogDoctor || !appLogStart || !appLogReattach || !appLogCleanup)
+        throw new AppError('UNSUPPORTED_OPERATION', 'This Android lease cannot stream app logs.');
+      return withMethodScope(
+        { ...recording, appLogInspect, appLogDoctor, appLogStart, appLogReattach, appLogCleanup },
+        run,
+      );
     },
     bindDeployment: async (device, adb, request) => {
       const operations = await mechanics.createAndroidAppDeploymentOperations({
