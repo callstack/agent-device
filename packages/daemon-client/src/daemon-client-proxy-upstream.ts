@@ -1,3 +1,5 @@
+import { isProcessAlive } from '@agent-device/host-kit/process';
+import { readRegisteredDaemon } from './daemon-client-metadata.ts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
   ensureStartedDaemon,
@@ -16,6 +18,7 @@ export type ProxyUpstreamDaemon = {
   httpPort: number | undefined;
   token: string;
   stateDir: string;
+  isCurrent(): Promise<boolean>;
 };
 
 export async function ensureProxyUpstreamDaemon(
@@ -44,10 +47,21 @@ export async function ensureProxyUpstreamDaemon(
     retireIncompatibleContender: true,
     ...(options.onTakeover ? { onTakeover: options.onTakeover } : {}),
   };
-  const daemon = await ensureStartedDaemon(settings);
+  const { info } = await ensureStartedDaemon(settings);
   return {
-    httpPort: daemon.info.httpPort,
-    token: daemon.info.token,
+    httpPort: info.httpPort,
+    token: info.token,
     stateDir: settings.paths.baseDir,
+    async isCurrent() {
+      const current = await readRegisteredDaemon(settings.paths);
+      return (
+        current !== null &&
+        current.pid === info.pid &&
+        current.processStartTime === info.processStartTime &&
+        current.httpPort === info.httpPort &&
+        current.token === info.token &&
+        isProcessAlive(info.pid)
+      );
+    },
   };
 }

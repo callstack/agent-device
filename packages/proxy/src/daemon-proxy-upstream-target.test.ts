@@ -265,8 +265,32 @@ test('a replacement URL with a password is refused without disclosing it or repl
   const response = await proxy.handle(rpcRequest());
   expect(response.status).toBe(400);
   const payload = await response.json();
-  expect(payload).toMatchObject({ error: { data: { code: 'INVALID_ARGS' } } });
+  expect(payload).toMatchObject({
+    error: { data: { code: 'INVALID_ARGS', message: 'Invalid upstreamResolve.baseUrl' } },
+  });
   expect(JSON.stringify(payload)).not.toContain('private-marker');
   await proxy.handle(healthRequest());
   expect(seen).toEqual([FIRST.baseUrl + '/health']);
+});
+
+test('managed health distinguishes an idle daemon from a canceled probe', async () => {
+  const proxy = createDaemonProxy(
+    optionsWith({
+      upstreamResolve: async () => SECOND,
+      upstreamFetch: refusedConnect,
+    }),
+  );
+  const idle = await proxy.handle(healthRequest());
+  expect(await idle.json()).toMatchObject({ upstream: { ok: false, status: 502 } });
+  const controller = new AbortController();
+  const canceled = proxy.handle(new Request(healthRequest(), { signal: controller.signal }));
+  controller.abort();
+  expect((await canceled).status).toBe(500);
+
+  const timer = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timer.signal);
+  onTestFinished(() => timeout.mockRestore());
+  const expired = proxy.handle(healthRequest());
+  timer.abort();
+  expect((await expired).status).toBe(500);
 });

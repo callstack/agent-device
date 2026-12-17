@@ -438,7 +438,7 @@ async function readUpstreamHealth(
     }
   } catch (error) {
     // Managed clients must reach the authenticated forward to restart an idle daemon.
-    if (!options.upstream.managed) throw error;
+    if (!options.upstream.managed || signal.aborted) throw error;
     return { ok: false, status: 502 };
   }
 }

@@ -53,7 +53,7 @@ async function startProxy(flags: CliFlags, clientHost: HostEnvironment): Promise
       host: clientHost,
       onTakeover: writeDaemonTakeoverNotice,
     });
-  const daemon = await ensureUpstream();
+  let daemon = await ensureUpstream();
   const upstreamBaseUrl = resolveLocalDaemonBaseUrl(daemon.httpPort);
   const token = resolveProxyClientToken(flags);
   const server = createDaemonProxyServer({
@@ -62,10 +62,10 @@ async function startProxy(flags: CliFlags, clientHost: HostEnvironment): Promise
     clientToken: token,
     publicOrigin,
     upstreamResolve: async () => {
-      const resolved = await ensureUpstream();
+      if (!(await daemon.isCurrent())) daemon = await ensureUpstream();
       return {
-        baseUrl: resolveLocalDaemonBaseUrl(resolved.httpPort),
-        token: resolved.token,
+        baseUrl: resolveLocalDaemonBaseUrl(daemon.httpPort),
+        token: daemon.token,
       };
     },
   });

@@ -8,7 +8,10 @@ export type ProxyUpstreamResolve = () => Promise<ProxyUpstreamTarget>;
 
 export function createProxyUpstream(options: DaemonProxyOptions) {
   const { upstreamResolve, upstreamFetch } = options;
-  let target = normalizeTarget({ baseUrl: options.upstreamBaseUrl, token: options.upstreamToken });
+  let target = normalizeTarget(
+    { baseUrl: options.upstreamBaseUrl, token: options.upstreamToken },
+    'initial',
+  );
   const admission = admit(target.baseUrl);
   // Admission can finish before the first request awaits its verdict.
   void admission.catch(() => {});
@@ -28,7 +31,7 @@ export function createProxyUpstream(options: DaemonProxyOptions) {
 
   async function refresh(resolve: ProxyUpstreamResolve) {
     await admission;
-    const next = normalizeTarget(await resolve());
+    const next = normalizeTarget(await resolve(), 'resolved');
     if (next.baseUrl !== target.baseUrl) await admit(next.baseUrl);
     target = next;
     return target;
@@ -47,14 +50,17 @@ export function createProxyUpstream(options: DaemonProxyOptions) {
   };
 }
 
-function normalizeTarget({ baseUrl, token }: ProxyUpstreamTarget) {
+function normalizeTarget({ baseUrl, token }: ProxyUpstreamTarget, source: 'initial' | 'resolved') {
   return {
-    baseUrl: normalizeBaseUrl(baseUrl),
-    token: normalizeToken(token, 'upstreamToken'),
+    baseUrl: normalizeBaseUrl(
+      baseUrl,
+      source === 'initial' ? 'upstreamBaseUrl' : 'upstreamResolve.baseUrl',
+    ),
+    token: normalizeToken(token, source === 'initial' ? 'upstreamToken' : 'upstreamResolve.token'),
   };
 }
 
-function normalizeBaseUrl(value: string): string {
+function normalizeBaseUrl(value: string, label: string): string {
   const parsed = URL.parse(value);
   if (
     !parsed ||
@@ -63,7 +69,7 @@ function normalizeBaseUrl(value: string): string {
     parsed.password
   ) {
     // The raw URL can contain credentials, including when parsing fails.
-    throw new AppError('INVALID_ARGS', 'Invalid upstreamBaseUrl');
+    throw new AppError('INVALID_ARGS', `Invalid ${label}`);
   }
   return parsed.toString().replace(/\/+$/, '');
 }

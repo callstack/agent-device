@@ -214,6 +214,7 @@ test('proxy flag selects the public origin for an authenticated upload ticket', 
   const port = await listenOnLoopback(upstream);
   try {
     mocks.ensureProxyUpstreamDaemon.mockResolvedValue({
+      isCurrent: async () => true,
       httpPort: port,
       token: 'daemon-secret',
       stateDir: '/tmp',
@@ -235,6 +236,49 @@ test('proxy flag selects the public origin for an authenticated upload ticket', 
     );
     assert.equal(ticket.upload.headers.authorization, 'Bearer client-secret');
     assert.doesNotMatch(JSON.stringify(ticket), /daemon-secret/);
+  } finally {
+    await closeLoopbackServer(upstream);
+  }
+});
+
+test('proxy only ensures again after the bound registration changes', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+  const seen: (string | undefined)[] = [];
+  const upstream = http.createServer((req, res) => {
+    seen.push(req.headers.authorization);
+    res.end('{}');
+  });
+  const httpPort = await listenOnLoopback(upstream);
+  try {
+    let current = true;
+    const initial = { httpPort, token: 'first', stateDir: '/tmp', isCurrent: async () => current };
+    mocks.ensureProxyUpstreamDaemon
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValue({ ...initial, token: 'second', isCurrent: async () => true });
+    runProxy({ daemonAuthToken: 'client-secret' });
+    const { data } = await waitForStartupOutput();
+    const forward = async () => {
+      const response = await fetch(`${data.agentDeviceBaseUrl}/rpc`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer client-secret', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'agent_device.command',
+          params: { command: 'devices' },
+        }),
+      });
+      assert.equal(response.status, 200);
+      await response.text();
+    };
+    await forward();
+    await forward();
+    assert.equal(mocks.ensureProxyUpstreamDaemon.mock.calls.length, 1);
+    current = false;
+    await forward();
+    await forward();
+    assert.equal(mocks.ensureProxyUpstreamDaemon.mock.calls.length, 2);
+    assert.deepEqual(seen, ['Bearer first', 'Bearer first', 'Bearer second', 'Bearer second']);
   } finally {
     await closeLoopbackServer(upstream);
   }
