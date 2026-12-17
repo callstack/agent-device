@@ -67,7 +67,7 @@ test('Apple smoke gives each platform an independent runner and cleanup', () => 
   expect(steps.filter((step) => step.with?.gate === 'build')).toHaveLength(1);
   const ios = steps.find((step) => step.id === 'ios')!;
   const macos = steps.find((step) => step.id === 'macos')!;
-  expect(ios.uses).toBe('./.github/actions/smoke-ios-run');
+  expect(ios.uses).toBe('./.github/actions/smoke-ios-e2e');
   expect(macos.uses).toBe('./.github/actions/smoke-macos');
   expect(macos.if).not.toContain('steps.ios-cleanup');
   for (const variable of ['AGENT_DEVICE_STATE_DIR', 'AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH']) {
@@ -295,7 +295,7 @@ if (name === 'osascript' && args.join(' ').includes('get bundle identifier')) co
 test('the workflow resolves the optional physical device variable before entering composites', () => {
   const ios = appleJob().steps.find((step) => step.id === 'ios')!;
   expect(ios.env?.IOS_UDID).toBe('${{ vars.IOS_UDID }}');
-  for (const action of ['smoke-ios-run']) {
+  for (const action of ['smoke-ios-run', 'smoke-ios-e2e']) {
     const source = fs.readFileSync(
       path.join(repoRoot, `.github/actions/${action}/action.yml`),
       'utf8',
@@ -470,6 +470,7 @@ test('iOS smoke uses affected-check ownership and fails open on uncertain diffs'
     'packages/platform-apple/src/index.ts',
     'src/index.ts',
     '.github/actions/smoke-ios-run/action.yml',
+    '.github/actions/smoke-ios-e2e/action.yml',
     'examples/test-app/src/App.tsx',
   ]) {
     expect(selectIosSmoke('pull_request', [file]).run, file).toBe(true);
@@ -817,13 +818,22 @@ test('device-free iOS setup overlaps as one group and readiness stays mandatory 
 // out of the phase too, so a host that cannot hand focus to Finder must stop the phase here.
 test('the iOS phase requires every hoisted setup step to have succeeded', () => {
   const ios = appleJob().steps.find((step) => step.id === 'ios')!;
+  const full = runnableSteps(appleJob().steps).find((step) => step.id === 'ios-full')!;
+  expect(full.if).toBe(ios.if);
+  expect(full.env).toEqual(ios.env);
+  expect(full.with).toEqual({
+    'simulator-udid': '${{ steps.ios-simulator.outputs.simulator-udid }}',
+    'boot-timeout-seconds': '${{ steps.ios-simulator.outputs.boot-timeout-seconds }}',
+    'fixture-app-path': '${{ steps.fixture-app.outputs.app-path }}',
+    'fixture-source': '${{ steps.fixture-app.outputs.source }}',
+  });
   expect(ios.with).toEqual(
     expect.objectContaining({
       'simulator-udid': '${{ steps.ios-simulator.outputs.simulator-udid }}',
-      'boot-timeout-seconds': '${{ steps.ios-simulator.outputs.boot-timeout-seconds }}',
+      'full-outcome': '${{ steps.ios-full.outcome }}',
       'fixture-app-path': '${{ steps.fixture-app.outputs.app-path }}',
       'fixture-app-id': '${{ steps.fixture-app.outputs.app-id }}',
-      'fixture-source': '${{ steps.fixture-app.outputs.source }}',
+      'lease-outcome': '${{ steps.ios-lease.outcome }}',
     }),
   );
   for (const member of ['host-focus-canary', 'ios-simulator', 'ios-runner-build', 'fixture-app']) {

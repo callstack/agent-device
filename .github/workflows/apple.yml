@@ -143,7 +143,6 @@ jobs:
               runtime-version: ${{ env.IOS_RUNTIME_VERSION }}
               preferred-device-name: iPhone 17 Pro
               wait-for-boot: 'false'
-              slim-workers: ${{ env.IOS_SLIM_WORKERS }}
 
           - name: Restore and build iOS XCTest runner
             id: ios-runner-build
@@ -176,26 +175,56 @@ jobs:
       # guard would report an unexplained skip instead of the member that caused it.
       - if: steps.build.outcome == 'success'
         run: node --experimental-strip-types scripts/install-workspace-replay-plugins.ts
-      - name: iOS smoke tests
+      # Only fixture E2E needs the slim leases. Join both outcomes before it so a failed
+      # sibling still reaches the focus assertion and the ordered cleanup steps.
+      - parallel:
+          - name: Run full-simulator smoke checks
+            id: ios-full
+            uses: ./.github/actions/smoke-ios-run
+            continue-on-error: true
+            timeout-minutes: 80
+            with:
+              simulator-udid: ${{ steps.ios-simulator.outputs.simulator-udid }}
+              boot-timeout-seconds: ${{ steps.ios-simulator.outputs.boot-timeout-seconds }}
+              fixture-app-path: ${{ steps.fixture-app.outputs.app-path }}
+              fixture-source: ${{ steps.fixture-app.outputs.source }}
+            env: &ios-smoke-env
+              IOS_UDID: ${{ vars.IOS_UDID }}
+              AGENT_DEVICE_STATE_DIR: ${{ env.IOS_STATE_DIR }}
+              AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH: ${{ env.IOS_DERIVED_PATH }}
+              AGENT_DEVICE_IOS_PREPARE_TIMEOUT_MS: '420000'
+              AGENT_DEVICE_XCUITEST_INCLUDE_UNIT_TESTS: '1'
+              AGENT_DEVICE_XCUITEST_ARCHS: arm64
+              AGENT_DEVICE_IOS_APP_EVENT_URL_TEMPLATE: agent-device-test-app:///automation?event={event}&payload={payload}
+            if: &ios-ready ${{ !cancelled() && steps.build.outcome == 'success' && steps.host-focus-canary.outcome == 'success' && steps.ios-simulator.outcome == 'success' && steps.ios-runner-build.outcome == 'success' && steps.fixture-app.outcome == 'success' && steps.ios-impact.outputs.run != 'false' }}
+
+          - name: Lease slim simulators during full-simulator checks
+            id: ios-lease
+            continue-on-error: true
+            timeout-minutes: 14
+            if: ${{ !cancelled() && env.IOS_SLIM_WORKERS != '0' && steps.build.outcome == 'success' && steps.host-focus-canary.outcome == 'success' && steps.ios-simulator.outcome == 'success' && steps.ios-runner-build.outcome == 'success' && steps.fixture-app.outcome == 'success' && steps.ios-impact.outputs.run != 'false' }}
+            shell: bash
+            env:
+              FULL_UDID: ${{ steps.ios-simulator.outputs.simulator-udid }}
+            run: |
+              mkdir -p "$RUNNER_TEMP/ios-tools"
+              echo '{"private":true}' > "$RUNNER_TEMP/ios-tools/package.json"
+              pnpm --dir "$RUNNER_TEMP/ios-tools" add --ignore-scripts simlock@0.11.0
+              node scripts/smoke/ios-slim.mjs lease
+
+      - name: Run iOS fixture E2E and verify host focus
         id: ios
-        uses: ./.github/actions/smoke-ios-run
+        if: *ios-ready
+        uses: ./.github/actions/smoke-ios-e2e
         continue-on-error: true
         timeout-minutes: 80
+        env: *ios-smoke-env
         with:
+          full-outcome: ${{ steps.ios-full.outcome }}
+          lease-outcome: ${{ steps.ios-lease.outcome }}
           simulator-udid: ${{ steps.ios-simulator.outputs.simulator-udid }}
-          boot-timeout-seconds: ${{ steps.ios-simulator.outputs.boot-timeout-seconds }}
           fixture-app-path: ${{ steps.fixture-app.outputs.app-path }}
           fixture-app-id: ${{ steps.fixture-app.outputs.app-id }}
-          fixture-source: ${{ steps.fixture-app.outputs.source }}
-        env:
-          IOS_UDID: ${{ vars.IOS_UDID }}
-          AGENT_DEVICE_STATE_DIR: ${{ env.IOS_STATE_DIR }}
-          AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH: ${{ env.IOS_DERIVED_PATH }}
-          AGENT_DEVICE_IOS_PREPARE_TIMEOUT_MS: '420000'
-          AGENT_DEVICE_XCUITEST_INCLUDE_UNIT_TESTS: '1'
-          AGENT_DEVICE_XCUITEST_ARCHS: arm64
-          AGENT_DEVICE_IOS_APP_EVENT_URL_TEMPLATE: agent-device-test-app:///automation?event={event}&payload={payload}
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.host-focus-canary.outcome == 'success' && steps.ios-simulator.outcome == 'success' && steps.ios-runner-build.outcome == 'success' && steps.fixture-app.outcome == 'success' && steps.ios-impact.outputs.run != 'false' }}
       - name: Release slim simulators
         if: always() && env.IOS_SLIM_WORKERS != '0'
         timeout-minutes: 4

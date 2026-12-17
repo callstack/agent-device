@@ -137,3 +137,35 @@ test.each(['none', 'worker', 'release'])(
     expect(calls.slice(2)).toEqual(['release --run apple-123-2', 'daemon stop']);
   },
 );
+
+test('slim provisioning overlaps full checks and both finish before fixture E2E and focus verification', () => {
+  const steps: (Step & { parallel?: (Step & { uses?: string })[] })[] =
+    apple.jobs['smoke-apple-platform'].steps;
+  const group = steps.find((step) => step.parallel?.some((member) => member.id === 'ios-full'))!;
+  const full = group.parallel!.find((member) => member.id === 'ios-full')!;
+  const lease = group.parallel!.find((member) => member.id === 'ios-lease')!;
+  expect(full.uses).toBe('./.github/actions/smoke-ios-run');
+  expect(lease.run).toContain('ios-slim.mjs lease');
+  expect(lease.if).toContain("env.IOS_SLIM_WORKERS != '0'");
+  expect(steps.indexOf(group)).toBeLessThan(steps.findIndex((step) => step.id === 'ios'));
+  const action = parse(
+    fs.readFileSync(path.join(workflows, '../actions/smoke-ios-e2e/action.yml'), 'utf8'),
+  );
+  const [guard, fixture, focus] = action.runs.steps;
+  expect(fixture.run).toContain('ios-slim.mjs prepare');
+  expect(focus.if).toBe('${{ always() }}');
+  expect(focus.run).toContain('ios-host-focus-before');
+  for (const [workers, checks, leases, status] of [
+    ['0', 'success', '', 0],
+    ['2', 'success', 'success', 0],
+    ['4', 'success', 'failure', 1],
+    ['4', 'success', '', 1],
+    ['4', 'failure', 'success', 1],
+    ['0', 'skipped', '', 1],
+  ] as const) {
+    const result = spawnSync('/bin/bash', ['-c', guard.run], {
+      env: { IOS_SLIM_WORKERS: workers, FULL_OUTCOME: checks, LEASE_OUTCOME: leases },
+    });
+    expect(result.status).toBe(status);
+  }
+});

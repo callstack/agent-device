@@ -93,7 +93,7 @@ gh workflow run replays-manual.yml --ref <branch> -f compare-ios-smoke=true
 This dispatch starts three paid Mac jobs.
 Each job runs Apple smoke with one full simulator.
 The serial job uses that simulator for all tests.
-The other jobs add two or four local slim simulators during setup.
+The other jobs lease two or four local slim simulators while the full simulator runs XCTest, preflight, log checks and replays.
 Only the fixture smoke scenarios run in parallel.
 The full simulator retains inventory, installation and screen recording.
 Each slim simulator gets a copy of the prebuilt runner and the same fixture.
