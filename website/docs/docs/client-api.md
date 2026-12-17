@@ -466,7 +466,7 @@ Pass `platform: 'web'`, `'macos'`, `'ios'` (simulators), or `'android'` (emulato
 `client.observability.perf()` requires an options object with an explicit `area`; a call without one fails with an error that names the replacement. The option shapes mirror the `perf` CLI forms:
 
 - Frame health: `{ area: 'frames' }`
-- Memory: `{ area: 'memory', action: 'sample' }`, or `{ area: 'memory', action: 'snapshot', kind: 'android-hprof' | 'memgraph' | 'memory-report', out }` to write an artifact to disk
+- Memory: `{ area: 'memory', action: 'sample' }`, or `{ area: 'memory', action: 'snapshot', kind: 'android-hprof' | 'memgraph' | 'memory-report', out }` to write an artifact to disk. `memory-report` is the Limrun iOS kind; Limrun iOS has no `memgraph`
 - CPU profile: `{ area: 'cpu', subject: 'profile', action: 'start' | 'stop' | 'report', kind: 'xctrace' | 'simpleperf', out }`
 - Trace: `{ area: 'trace', action: 'start' | 'stop', kind: 'perfetto' | 'xctrace', out }`
 

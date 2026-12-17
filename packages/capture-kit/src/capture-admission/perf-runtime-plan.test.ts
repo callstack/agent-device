@@ -22,7 +22,7 @@ describe('perf runtime grammar', () => {
       parsePerfRuntimeRequest({ positionals: ['memory', 'snapshot'], kind: 'memgraph' }),
     ).toEqual({ area: 'memory', action: 'snapshot', kind: 'memgraph' });
     expect(
-      parsePerfRuntimeRequest({ positionals: ['memory', 'snapshot', 'memory-report'] }),
+      parsePerfRuntimeRequest({ positionals: ['memory', 'snapshot'], kind: 'memory-report' }),
     ).toEqual({ area: 'memory', action: 'snapshot', kind: 'memory-report' });
     expect(() =>
       parsePerfRuntimeRequest({ positionals: ['memory', 'snapshot'], kind: 'perfetto' }),

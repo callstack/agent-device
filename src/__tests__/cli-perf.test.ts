@@ -168,7 +168,7 @@ test('perf forwards shared perf kind values through CLI parsing', async () => {
       ok: false,
       error: {
         code: 'INVALID_ARGS',
-        message: 'perf memory snapshot --kind must be android-hprof or memgraph',
+        message: 'perf memory snapshot --kind must be android-hprof, memgraph, or memory-report',
       },
     }),
   );

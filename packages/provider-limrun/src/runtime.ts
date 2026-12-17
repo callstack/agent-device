@@ -43,7 +43,6 @@ import type {
 import { providerRuntimeOwner } from '@agent-device/contracts/platform-runtime';
 import type { LimrunAppLogDescriptor } from './app-log-descriptor.ts';
 import type { LimrunAppLogReader } from './app-log-runtime.ts';
-import type { LimrunIosPerfSession } from './ios-perf-runtime.ts';
 import {
   deleteLimrunInstance,
   LIMRUN_ORG_CLIENT_LOGGING,
@@ -293,11 +292,6 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
   getDeviceSession(device: DeviceInfo): LimrunDeviceSession | undefined {
     const session = this.getSessionForDevice(device);
     return session ? createLimrunDeviceSession(session) : undefined;
-  }
-
-  getIosPerfSession(device: DeviceInfo): LimrunIosPerfSession | undefined {
-    const session = this.getSessionForDevice(device);
-    return session?.platform === 'ios' ? session : undefined;
   }
 
   async bindPerformance(host: PlatformRuntimeHost, device: DeviceInfo, owner: RuntimeOwnerRef) {
@@ -966,7 +960,6 @@ async function loadLimrunPlatformRuntime(
     },
     bindPerformance: (device) =>
       runtime.bindPerformance(host, device, providerRuntimeOwner(LIMRUN_PROVIDER, runtimeInstance)),
-    getIosPerfSession: (device) => runtime.getIosPerfSession(device),
     bindDeployment: (device, signal, operationDrain) =>
       runtime.bindDeployment(host, device, signal, operationDrain),
     configurePortReverse: async (options) => await runtime.configurePortReverse(options),

@@ -2280,7 +2280,7 @@ agent-device perf trace stop --kind xctrace --out hitches.trace
 - App startup duration is in the `startup` result of `open`.
 - Platform limits that decide which command to use:
   - `perf frames`: Android, and connected iOS devices. iOS simulators and macOS report it unavailable.
-  - `perf memory snapshot --kind android-hprof`: Android, for a debuggable or profileable process. `--kind memgraph`: iOS simulators and macOS. `--kind memory-report`: Limrun iOS.
+  - `perf memory snapshot --kind android-hprof`: Android, for a debuggable or profileable process. `--kind memgraph`: local iOS simulators and macOS. `--kind memory-report`: Limrun iOS.
   - `--kind xctrace`: iOS simulators, connected iOS devices, and macOS. It does not profile Android; use `--kind simpleperf` or `--kind perfetto` there. All three need the app running.
   - HarmonyOS is memory-only.
 

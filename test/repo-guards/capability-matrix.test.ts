@@ -316,6 +316,7 @@ describe('capabilities page matches runtime facts', () => {
         'android-tv-device',
       ],
       HarmonyOS: ['harmonyos-emulator', 'harmonyos-device'],
+      'Limrun iOS': ['limrun-ios'],
       'Limrun Android': ['limrun-android'],
     };
     // Every operation a perf request starts has an entry, so a new perf form cannot skip one.

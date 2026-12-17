@@ -20,6 +20,7 @@ export type LimrunIosPerfOperations = Pick<
 
 /** The live iOS session a perf read talks to: its instance client and the token it authenticates with. */
 export type LimrunIosPerfSession = Readonly<{
+  platform: 'ios';
   client: Pick<InstanceClient, 'streamPerformance' | 'memoryReport'>;
   token: string;
 }>;
@@ -50,13 +51,14 @@ const MEMORY_REPORT_SUPPORT: PerfData = Object.freeze({
  * read instead of reaching an instance it no longer owns.
  */
 export function createLimrunIosPerfOperations(
-  resolveSession: () => LimrunIosPerfSession | undefined,
+  resolveSession: () => LimrunIosPerfSession | Readonly<{ platform: 'android' }> | undefined,
   signal: AbortSignal,
 ): LimrunIosPerfOperations {
   const requireSession = () => {
     signal.throwIfAborted();
     const session = resolveSession();
-    if (!session) throw new AppError('DEVICE_NOT_FOUND', 'Limrun iOS session is unavailable');
+    if (session?.platform !== 'ios')
+      throw new AppError('DEVICE_NOT_FOUND', 'Limrun iOS session is unavailable');
     return session;
   };
   return {
@@ -90,8 +92,9 @@ export function createLimrunIosPerfOperations(
       const outputPath =
         outPath ?? path.join(artifactsDir, `memory-report-${timestampToken()}.txt`);
       const text = formatMemoryReport(report);
+      signal.throwIfAborted();
       await fs.mkdir(path.dirname(outputPath), { recursive: true });
-      await fs.writeFile(outputPath, text, { mode: 0o600 });
+      await fs.writeFile(outputPath, text, { mode: 0o600, signal });
       return {
         artifact: {
           available: true,
@@ -159,7 +162,8 @@ async function readLiveSample(
       outcome();
     };
     timer = setTimeout(() => settle(() => reject(noLiveSampleError(appId))), LIVE_SAMPLE_WAIT_MS);
-    // Nothing is live until the instance signals the end of its first replay.
+    // Nothing is live until the instance signals the end of its first replay. Every later sample
+    // is newer than that fence, so it was produced after this read began.
     let liveAfterTs: number | undefined;
     let newestTs = Number.NEGATIVE_INFINITY;
     const handle = session.client.streamPerformance({

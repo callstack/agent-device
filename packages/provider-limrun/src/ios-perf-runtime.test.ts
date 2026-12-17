@@ -7,6 +7,7 @@ import { createLimrunPlatformRuntimeOwner } from './app-log-runtime.ts';
 import { limrunIosSimulator, limrunOwnerOptions, limrunScope } from './app-log-runtime.fixtures.ts';
 import { createLimrunIosPerfOperations, type LimrunIosPerfSession } from './ios-perf-runtime.ts';
 import { mkdtempForTest } from './tmp-dir.fixtures.ts';
+import type { LimrunRuntimeSession } from './lease-ownership.ts';
 
 const APP = 'com.example.app';
 const TOKEN = 'instance-secret-token';
@@ -49,7 +50,11 @@ function iosPerf(
   signal = new AbortController().signal,
 ) {
   return createLimrunIosPerfOperations(
-    () => ({ client: client as LimrunIosPerfSession['client'], token: TOKEN }),
+    () => ({
+      platform: 'ios' as const,
+      client: client as LimrunIosPerfSession['client'],
+      token: TOKEN,
+    }),
     signal,
   );
 }
@@ -174,6 +179,25 @@ test('a memory snapshot saves the memory report as its own text artifact kind', 
   expect(artifact.sizeBytes).toBe(Buffer.byteLength(text));
 });
 
+test('a memory snapshot canceled while the report runs writes no artifact', async () => {
+  const artifactsDir = await mkdtempForTest('limrun-memory-report-');
+  const controller = new AbortController();
+  const operations = iosPerf(
+    {
+      memoryReport: async () => {
+        controller.abort(new Error('Request canceled'));
+        return {} as MemoryReport;
+      },
+    },
+    controller.signal,
+  );
+
+  await expect(operations.perfMemorySnapshot({ appId: APP, artifactsDir })).rejects.toThrow(
+    'Request canceled',
+  );
+  expect(await fs.readdir(artifactsDir)).toEqual([]);
+});
+
 test('a memgraph snapshot on Limrun iOS reports unavailable without calling the instance', async () => {
   const memoryReport = vi.fn();
   const result = await iosPerf({ memoryReport }).perfMemorySnapshot({
@@ -215,9 +239,9 @@ test('a live iOS owner admits memory reads only, and refuses them after the leas
   const owner = createLimrunPlatformRuntimeOwner(
     limrunOwnerOptions({
       hasLiveSession: () => live,
-      getIosPerfSession: () =>
+      lifecycleSession: () =>
         live
-          ? { client: stream as unknown as LimrunIosPerfSession['client'], token: TOKEN }
+          ? ({ platform: 'ios', client: stream, token: TOKEN } as unknown as LimrunRuntimeSession)
           : undefined,
     }),
   );
