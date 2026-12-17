@@ -53,9 +53,7 @@ export type SettingsRuntimeOperationFacts = Readonly<{
  * permission change for any app other than the session's, including a change with no session app.
  * An owner that lists neither serves both with the setting.
  */
-export const SETTING_WRITE_FORMS = ['location-coordinates', 'permission-other-app'] as const;
-
-export type SettingWriteForm = (typeof SETTING_WRITE_FORMS)[number];
+export type SettingWriteForm = 'location-coordinates' | 'permission-other-app';
 
 /**
  * Builds an owner's settings facts from the settings it serves. `target` gates every setting on the
