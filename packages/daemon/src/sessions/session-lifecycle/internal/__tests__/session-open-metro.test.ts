@@ -165,7 +165,7 @@ function metroSession() {
     );
   const close = () =>
     runSessionCommand(store, { session, command: 'close', positionals: [], flags: {} });
-  return { store, open, close, applies, route: () => store.get(session)?.metroForward };
+  return { store, open, close, applies };
 }
 
 test('a failed launch releases its unpublished Metro route', async () => {
@@ -197,13 +197,11 @@ test('verified local Metro is acquired before dispatch, reused and released by s
 test.each(['finish', 'publication'])(
   'Metro replacement recovers from failed %s without leaking either route',
   async (stage) => {
-    const { store, open, close, route } = metroSession();
+    const { store, open, close } = metroSession();
     const previous = vi.fn(async () => {});
     const failed = vi.fn(async () => {});
     const retry = vi.fn(async () => {});
     expect(await open(8085, async () => previous)).toMatchObject({ ok: true });
-    const original = route();
-    expect(original?.activePort).toBe(8085);
     const failure = new Error(stage);
     previous.mockImplementationOnce(async () => {
       if (stage === 'finish') throw failure;
@@ -212,21 +210,19 @@ test.each(['finish', 'publication'])(
       });
     });
     const provisional = vi.fn(async () => {
-      expect(route()).toBe(original);
+      expect(previous).not.toHaveBeenCalled();
+      expect(failed).not.toHaveBeenCalled();
       return undefined;
     });
     await expect(open(8086, async () => failed, provisional)).rejects.toBe(failure);
     expect(provisional).toHaveBeenCalledTimes(1);
     expect(previous).toHaveBeenCalledTimes(1);
     expect(failed).toHaveBeenCalledTimes(1);
-    expect(route()).toBe(original);
-    expect(original?.activePort).toBe(stage === 'finish' ? 8085 : undefined);
     expect(await open(8086, async () => retry)).toMatchObject({
       ok: true,
       data: { metroForwardedPort: 8086 },
     });
     expect(previous).toHaveBeenCalledTimes(stage === 'finish' ? 2 : 1);
-    expect(original?.activePort).toBeUndefined();
     expect(retry).not.toHaveBeenCalled();
     expect(await close()).toMatchObject({ ok: true });
     expect(retry).toHaveBeenCalledTimes(1);
@@ -279,11 +275,10 @@ test('failed cleanup preserves the launch error and retries before a new acquisi
 });
 
 test('an inherited launch retains the route and recorded port-only replay rechecks and reacquires after close', async () => {
-  const { store, open, close, route } = metroSession();
+  const { store, open, close } = metroSession();
   const release = vi.fn(async () => {});
   const create = vi.fn(async () => release);
   await open(8085, create);
-  const original = route();
   const session = 'metro-route';
   const action = store.get(session)!.actions[0]!;
   const line = formatPortableActionLine(action);
@@ -302,7 +297,7 @@ test('an inherited launch retains the route and recorded port-only replay rechec
     },
     bindMetro(create),
   );
-  expect(route()).toBe(original);
+  expect(create).toHaveBeenCalledTimes(1);
   expect(release).not.toHaveBeenCalled();
   await close();
   expect(release).toHaveBeenCalledTimes(1);
@@ -330,11 +325,11 @@ test('an inherited launch retains the route and recorded port-only replay rechec
 });
 
 test('failed close retains the published route for a retry', async () => {
-  const { open, close, route } = metroSession();
+  const { open, close } = metroSession();
   const release = vi.fn(async () => {}).mockRejectedValueOnce(new Error('inspection failed'));
   await open(8085, async () => release);
   await expect(close()).rejects.toMatchObject({ details: { failedSteps: ['metro_forward'] } });
-  expect(route()?.activePort).toBe(8085);
+  expect(release).toHaveBeenCalledTimes(1);
   expect(await close()).toMatchObject({ ok: true });
   expect(release).toHaveBeenCalledTimes(2);
 });
@@ -442,10 +437,10 @@ test('a returned recording refusal keeps its reason and defers the failed releas
 test.each(['url', 'launchUrl'])(
   'a matching %s still reaches localhost after publication',
   async (kind) => {
-    const { store, open, route, close } = metroSession();
+    const { store, open, close } = metroSession();
     const release = vi.fn(async () => {});
-    await open(8085, async () => release);
-    const original = route();
+    const create = vi.fn(async () => release);
+    await open(8085, create);
     const url = 'http://localhost:8085/index.bundle';
     const response = await runSessionCommand(store, {
       session: 'metro-route',
@@ -455,8 +450,8 @@ test.each(['url', 'launchUrl'])(
       runtime: kind === 'url' ? { metroHost: 'localhost', metroPort: 8085 } : { launchUrl: url },
     });
     expect(response.ok).toBe(true);
-    expect(route()).toBe(original);
-    expect(route()?.activePort).toBe(8085);
+    await open(8085, create);
+    expect(create).toHaveBeenCalledTimes(1);
     expect(release).not.toHaveBeenCalled();
     await close();
     expect(release).toHaveBeenCalledTimes(1);

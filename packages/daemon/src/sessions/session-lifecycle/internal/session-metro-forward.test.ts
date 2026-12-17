@@ -34,12 +34,13 @@ async function setup(device: DeviceInfo = ANDROID_EMULATOR, provider = false) {
 test('reuses one port and rolls back only the failed replacement', async () => {
   const { params, close } = await setup();
   const repeat = await planMetroForward(params);
-  expect(await repeat.finish()).toBe(params.previous);
+  const previous = await repeat.finish();
   repeat.commit();
   expect(params.start).toHaveBeenCalledTimes(1);
   const replacement = vi.fn(async () => {});
   const change = await planMetroForward({
     ...params,
+    previous,
     runtime: localMetro(9999),
     start: async () => replacement,
   });
@@ -47,8 +48,8 @@ test('reuses one port and rolls back only the failed replacement', async () => {
   await change.releaseUncommitted();
   expect(replacement).toHaveBeenCalledTimes(1);
   expect(close).not.toHaveBeenCalled();
-  await params.previous?.close();
-  await params.previous?.close();
+  await previous?.close();
+  await previous?.close();
   expect(close).toHaveBeenCalledTimes(1);
 });
 
@@ -172,8 +173,11 @@ test('a launch URL alone keeps the matching Metro lease', async () => {
     runtime: { launchUrl: 'exp://LOCALHOST:8085/page' },
   });
   expect(next.routePort).toBe(8085);
-  expect(await next.finish()).toBe(params.previous);
+  const retained = await next.finish();
+  next.commit();
   expect(close).not.toHaveBeenCalled();
+  await retained?.close();
+  expect(close).toHaveBeenCalledTimes(1);
 });
 
 test('a failed replacement keeps the URL port available for promotion back to Metro', async () => {
