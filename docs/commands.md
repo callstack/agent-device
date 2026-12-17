@@ -140,6 +140,17 @@ Use `install` with a local APK, then `open` with its package name. To reset one 
 headless. Add `--launch-args=--window` for a window or `--launch-args=--profile=tablet`
 for a built-in profile.
 
+To start the app with intent extras, give each word in its own `--launch-args`. APKSim reads
+`--es KEY VALUE` for a string, `--ez KEY true|false` for a boolean and `--ei KEY INT32` for an
+integer. `open` returns `INVALID_ARGS` for an extra with a missing key or value, or with a value
+of the wrong type. Other extra types and deep links return `UNSUPPORTED_OPERATION`.
+
+```bash
+agent-device open dev.example --platform android --serial apksim:demo --session demo \
+  --launch-args=--es --launch-args=route --launch-args=settings \
+  --launch-args=--ez --launch-args=onboarded --launch-args=true
+```
+
 Snapshots include virtual views published by APKSim. Use `press`, `longpress`, `swipe`, `scroll`, `fill`,
 `type`, `back`, `keyboard status`, `keyboard dismiss`, and `keyboard enter` through the control socket.
 Status reports whether the active editor requests the keyboard. Dismiss moves focus with Tab
@@ -488,7 +499,7 @@ Remote daemons and tenants:
 
 - `--tenant`, `--session-isolation tenant`, `--run-id`, and `--lease-id` enforce lease admission on tenant-scoped daemons.
 - `--daemon-base-url http(s)://host:port[/base-path]` calls a remote HTTP daemon instead of a local one. Add `--daemon-auth-token <token>` (or `AGENT_DEVICE_DAEMON_AUTH_TOKEN`) for a non-loopback URL.
-- Remote screenshots download to the path you pass. When a remote `record stop` names no destination, the client saves the file in your working directory and warns.
+- Remote screenshots download to the path you pass. For a remote recording, `record stop ./out/demo.mp4` downloads the video there and any gesture telemetry to `./out/demo.gesture-telemetry.json`. Without a path on `record stop`, the client saves the files in your working directory and warns.
 - To drive a Mac's simulators from another machine, see [Remote proxy](#remote-proxy). For hosted devices in CI, see [BrowserStack](/docs/browserstack), [AWS Device Farm](/docs/aws-device-farm), or [TestMu AI](/docs/testmu). For `connect --remote-config`, see [Remote Metro workflow](#remote-metro-workflow).
 
 ## Human Takeover
@@ -2494,7 +2505,7 @@ Exact behavior: `agent-device help diff`.
 Start or stop screen recording.
 
 ```bash
-agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--quality <medium|high>] [--hide-touches] | record stop [--hide-touches] | record contact-sheet <video.mp4> [--out <sheet.png>]
+agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--quality <medium|high>] [--hide-touches] | record stop [path] [--hide-touches] | record contact-sheet <video.mp4> [--out <sheet.png>]
 ```
 
 **`record start`**
