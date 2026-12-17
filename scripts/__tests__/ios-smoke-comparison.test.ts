@@ -152,6 +152,10 @@ test('slim provisioning overlaps full checks and both finish before fixture E2E 
     fs.readFileSync(path.join(workflows, '../actions/smoke-ios-e2e/action.yml'), 'utf8'),
   );
   const [guard, fixture, focus] = action.runs.steps;
+  expect(action.inputs['slim-workers'].default).toBe('0');
+  for (const step of [guard, fixture]) {
+    expect(step.env.IOS_SLIM_WORKERS).toBe('${{ inputs.slim-workers }}');
+  }
   expect(fixture.run).toContain('ios-slim.mjs prepare');
   expect(focus.if).toBe('${{ always() }}');
   expect(focus.run).toContain('ios-host-focus-before');

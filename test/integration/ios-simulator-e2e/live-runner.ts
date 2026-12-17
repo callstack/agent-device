@@ -40,6 +40,7 @@ import {
   verifyCommand,
   writeCoverageReport,
 } from './live-harness.ts';
+import { mergeEvidence } from './live-coverage-report.ts';
 import { bindIosSimulatorScenarios, smokeShards } from './scenarios.ts';
 import {
   assertSnapshotBackendConformance,
@@ -124,8 +125,8 @@ export async function runIosSimulatorE2E(testContext?: TestContext): Promise<voi
     artifactDir: path.join(context.artifactDir, 'aggregate'),
     completedScenarios: devices.flatMap((device) => device.completedScenarios),
     timings: devices.flatMap((device) => device.timings),
-    commandEvidence: Object.assign({}, ...devices.map((device) => device.commandEvidence)),
-    behaviorEvidence: Object.assign({}, ...devices.map((device) => device.behaviorEvidence)),
+    commandEvidence: mergeEvidence(devices.map((device) => device.commandEvidence)),
+    behaviorEvidence: mergeEvidence(devices.map((device) => device.behaviorEvidence)),
   };
   fs.mkdirSync(aggregate.artifactDir);
   writeCoverageReport(aggregate);

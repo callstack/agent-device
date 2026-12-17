@@ -830,6 +830,7 @@ test('the iOS phase requires every hoisted setup step to have succeeded', () => 
   expect(ios.with).toEqual(
     expect.objectContaining({
       'simulator-udid': '${{ steps.ios-simulator.outputs.simulator-udid }}',
+      'slim-workers': '${{ env.IOS_SLIM_WORKERS }}',
       'full-outcome': '${{ steps.ios-full.outcome }}',
       'fixture-app-path': '${{ steps.fixture-app.outputs.app-path }}',
       'fixture-app-id': '${{ steps.fixture-app.outputs.app-id }}',

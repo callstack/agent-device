@@ -20,6 +20,7 @@ import {
 } from './ios-simulator-e2e/coverage.ts';
 import { collectPagedEventTimeline } from './live-device-e2e/event-timeline.ts';
 import { findMissingFixtureIdentifiers } from './ios-simulator-e2e/fixture-identifier-coverage.ts';
+import { mergeEvidence } from './ios-simulator-e2e/live-coverage-report.ts';
 import { IOS_SIMULATOR_LIVE_SCENARIOS, smokeShards } from './ios-simulator-e2e/scenarios.ts';
 
 test('iOS simulator coverage declarations cover exactly the public catalog with an assertion and owner', () => {
@@ -326,4 +327,11 @@ test('slim workers partition every smoke scenario once and leave capture on the 
     }
   }
   assert.throws(() => smokeShards(smoke, 3));
+});
+
+test('aggregate coverage retains every worker observation without changing worker reports', () => {
+  const first = { open: ['first'] };
+  const merged = mergeEvidence([first, { open: ['second', 'third'] }, { close: ['last'] }]);
+  assert.deepEqual(merged, { open: ['first', 'second', 'third'], close: ['last'] });
+  assert.deepEqual(first.open, ['first']);
 });

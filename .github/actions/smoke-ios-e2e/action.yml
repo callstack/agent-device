@@ -1,6 +1,9 @@
 name: Run iOS fixture E2E and finish smoke tests
 description: Require the parallel checks, run the fixture suite and verify host focus
 inputs:
+  slim-workers:
+    description: Number of additional slim simulators
+    default: '0'
   full-outcome:
     description: Outcome of the full-simulator smoke checks
     required: true
@@ -23,6 +26,7 @@ runs:
     - name: Require full-simulator checks and any requested leases
       shell: bash
       env:
+        IOS_SLIM_WORKERS: ${{ inputs.slim-workers }}
         FULL_OUTCOME: ${{ inputs.full-outcome }}
         LEASE_OUTCOME: ${{ inputs.lease-outcome }}
       run: |
@@ -34,6 +38,7 @@ runs:
         fi
     - name: Run fixture-backed iOS simulator E2E smoke
       env:
+        IOS_SLIM_WORKERS: ${{ inputs.slim-workers }}
         AGENT_DEVICE_FIXTURE_APP_ID: ${{ inputs.fixture-app-id }}
         AGENT_DEVICE_FIXTURE_APP_PATH: ${{ inputs.fixture-app-path }}
         AGENT_DEVICE_IOS_E2E: '1'

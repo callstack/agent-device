@@ -100,7 +100,10 @@ Each slim simulator gets a copy of the prebuilt runner and the same fixture.
 The manual full tier stays sequential.
 
 Read the Smoke Tests summary for job seconds and estimated Mac costs.
-The estimate uses the [benchmark rate](https://github.com/callstackincubator/ios-ci-benchmark/blob/main/FIXED.md) of $0.08 per minute.
+The summary prints the [benchmark rate](https://github.com/callstackincubator/ios-ci-benchmark/blob/main/FIXED.md) used for both estimates.
+The [first comparison](https://github.com/callstack/agent-device/actions/runs/50001400006) took 268, 314 and 378 seconds with zero, two and four additional simulators.
+When provisioning overlapped the full-simulator checks, the [second comparison](https://github.com/callstack/agent-device/actions/runs/50002848295) took 284, 350 and 365 seconds respectively.
+All six jobs passed. Keep the serial default for this workload unless new measurements show an improvement.
 Compare jobs with the same SHA, runtime, runner cache result and fixture source.
 Check each job conclusion before you compare speed.
 In each Apple artifact, read the coverage reports under `test/artifacts/ios-simulator`.
