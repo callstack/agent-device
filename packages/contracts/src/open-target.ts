@@ -31,10 +31,7 @@ export function isDeepLinkTarget(input: string): boolean {
 
 export function localhostUrlPort(target?: string): number | undefined {
   const url = target ? URL.parse(target) : null;
-  if (
-    !url?.port ||
-    !['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname.toLowerCase())
-  )
+  if (!url?.port || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname.toLowerCase()))
     return undefined;
   return Number(url.port);
 }

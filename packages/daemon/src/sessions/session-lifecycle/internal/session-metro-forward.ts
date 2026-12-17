@@ -7,29 +7,38 @@ import type { SessionOpenRequest, SessionStore } from '../../../core/session-sto
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
 import { AppError, asAppError } from '@agent-device/kernel/errors';
 
+function localMetroPort({ runtime, flags, internal }: SessionOpenRequest) {
+  const { metroPort, metroHost, bundleUrl } = runtime ?? {};
+  const intent = flags?.metroReverse;
+  if (internal?.publicNetworkOnly) {
+    if (intent === true)
+      throw new AppError('INVALID_ARGS', 'Automatic Metro forwarding requires a local daemon.');
+    return undefined;
+  }
+  if (intent === true) {
+    if (metroPort === undefined || bundleUrl || (metroHost && metroHost !== 'localhost'))
+      throw new AppError('INVALID_ARGS', 'Automatic forwarding requires a local Metro port.');
+    return metroPort;
+  }
+  if (metroHost || bundleUrl) return undefined;
+  return intent === false || internal?.replayPlanStep || internal?.executionPlan
+    ? metroPort
+    : undefined;
+}
+
 export async function admitOpenMetro(
   req: SessionOpenRequest,
   services: DaemonPlatformServices,
   root: string,
 ): Promise<SessionOpenRequest> {
-  const { metroPort, metroHost, bundleUrl } = req.runtime ?? {};
-  const intent = req.flags?.metroReverse;
-  if (req.internal?.publicNetworkOnly) {
-    if (intent === true)
-      throw new AppError('INVALID_ARGS', 'Automatic Metro forwarding requires a local daemon.');
-    return req;
-  }
-  const nested = req.internal?.replayPlanStep || req.internal?.executionPlan;
-  const portOnly = metroPort !== undefined && !metroHost && !bundleUrl;
-  if (intent !== true && !(portOnly && (intent === false || nested))) return req;
-  if (metroPort === undefined || bundleUrl || (metroHost && metroHost !== 'localhost'))
-    throw new AppError('INVALID_ARGS', 'Automatic forwarding requires a local Metro port.');
+  const metroPort = localMetroPort(req);
+  if (metroPort === undefined) return req;
   const callerRoot = req.meta?.metroProjectRoot;
   await services.requireLocalMetro(metroPort, typeof callerRoot === 'string' ? callerRoot : root);
   return {
     ...req,
     internal: { ...req.internal, verifiedLocalMetro: true },
-    flags: { ...req.flags, metroReverse: intent ?? true },
+    flags: { ...req.flags, metroReverse: req.flags?.metroReverse ?? true },
     runtime: { ...req.runtime, metroHost: 'localhost' },
   };
 }
