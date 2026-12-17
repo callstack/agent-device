@@ -46,6 +46,14 @@ const nativeCaptureUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Simpleperf and Perfetto captures are unavailable on ADC devices.',
 );
+const locationCoordinatesUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
+  'ADC devices are physical. Use an Android emulator to set location coordinates.',
+);
+const permissionOtherAppUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'ADC changes permissions only for the session app. Open the app first, and name no other app.',
+);
 const profileReportUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Simpleperf profile reports are unavailable on ADC devices, which record no profiles.',
@@ -95,6 +103,10 @@ export async function createPlatformOwner(
             appearance: available,
             locale: available,
             permission: available,
+          },
+          refusedWriteForms: {
+            'location-coordinates': locationCoordinatesUnavailable,
+            'permission-other-app': permissionOtherAppUnavailable,
           },
           read: { 'text-size': available },
         }),

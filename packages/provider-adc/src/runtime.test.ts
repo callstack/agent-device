@@ -149,6 +149,8 @@ it.each([
           appearance: { available: true },
           locale: { available: true },
           permission: { available: true },
+          'location-coordinates': { available: false, reason: 'unsupported-device-kind' },
+          'permission-other-app': { available: false, reason: 'unsupported-provider-mode' },
         },
         unlisted: { available: false, reason: 'unsupported-provider-mode' },
       });

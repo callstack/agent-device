@@ -48,6 +48,16 @@ export type SettingsRuntimeOperationFacts = Readonly<{
 }>;
 
 /**
+ * Narrower writes an owner may refuse while it serves the setting itself, checked before a write
+ * expires the ref frame. `location-coordinates` is `location set`. `permission-other-app` is a
+ * permission change for any app other than the session's, including a change with no session app.
+ * An owner that lists neither serves both with the setting.
+ */
+export const SETTING_WRITE_FORMS = ['location-coordinates', 'permission-other-app'] as const;
+
+export type SettingWriteForm = (typeof SETTING_WRITE_FORMS)[number];
+
+/**
  * Builds an owner's settings facts from the settings it serves. `target` gates every setting on the
  * device in hand; each listed setting may narrow it further, and a setting the owner does not list
  * answers with `unsupported`. An operation is available while any of its settings is; otherwise it
@@ -58,11 +68,20 @@ export function settingsRuntimeOperationFacts(
     target: RuntimeOperationFact;
     unsupported: RuntimeOperationUnavailability;
     write: Readonly<Partial<Record<SettingName, RuntimeOperationFact>>>;
+    /** The write forms this owner refuses although it serves their setting. */
+    refusedWriteForms?: Readonly<Partial<Record<SettingWriteForm, RuntimeOperationUnavailability>>>;
     read?: Readonly<Partial<Record<ReadableSetting, RuntimeOperationFact>>>;
   }>,
 ): SettingsRuntimeOperationFacts {
+  const setSetting = settingSubjectsFact(input, input.write);
   return Object.freeze({
-    setSetting: settingSubjectsFact(input, input.write),
+    setSetting:
+      setSetting.available && input.refusedWriteForms
+        ? Object.freeze({
+            ...setSetting,
+            subjects: Object.freeze({ ...setSetting.subjects, ...input.refusedWriteForms }),
+          })
+        : setSetting,
     readSetting: settingSubjectsFact(input, input.read ?? {}),
   });
 }

@@ -31,7 +31,7 @@ export const DOCUMENTED_COLUMNS: readonly DocumentedColumn[] = [
   documented('adc', 'ADC', {
     install: perDocs('Install: yes'),
     settings: perDocs(
-      'Location on and off, appearance, locale, and permission; location coordinates are unavailable',
+      'Location on and off, appearance, locale, and permission for the session app; location coordinates are unavailable',
     ),
     clipboard: perDocs('Refused on Android 16'),
     perf: perDocs(
