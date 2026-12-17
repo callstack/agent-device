@@ -18,6 +18,7 @@ import {
   requestAndroidSnapshotHelperSessionSnapshot,
   isAndroidSnapshotHelperSessionPeerUnverified,
   sendAndroidSnapshotHelperSessionCommand,
+  type AndroidSnapshotHelperSessionSendOutcome,
 } from './snapshot-helper-session-protocol.ts';
 import {
   acquireAndroidSnapshotHelperSession,
@@ -171,20 +172,29 @@ export async function runAndroidSnapshotHelperSessionTouchCommand(params: {
     });
     return undefined;
   }
-  let headers: Record<string, string>;
   const sentAtMs = Date.now();
+  let outcome: AndroidSnapshotHelperSessionSendOutcome;
   try {
-    const response = await sendAndroidSnapshotHelperSessionCommand(
+    outcome = await sendAndroidSnapshotHelperSessionCommand(
       session,
       command,
       params.timeoutMs,
       params.signal,
     );
-    headers = parseAndroidSnapshotHelperSessionTouchResponse(response, requestId);
   } catch (error) {
-    if (isAndroidSnapshotHelperSessionPeerUnverified(error)) {
-      // The listener got no command, so this call runs one-shot, and the session earns the timed
-      // backoff a failed capture does: the next commands do not restart it only to refuse it again.
+    // Cancelled mid-exchange: the helper may still be running the command, so it is not reused.
+    await stopAndroidSnapshotHelperSession(params.deviceKey, {
+      signal: params.signal,
+      cause: error,
+    });
+    throw error;
+  }
+  if (outcome.kind === 'notSent') {
+    // No command byte reached a helper, so every action may run another way: the caller falls
+    // back. A listener that could not prove the secret earns the timed backoff a failed capture
+    // does, so the next commands do not restart it only to refuse it again. Any other connection
+    // that ended before the hello means the helper is gone, and the next command may start anew.
+    if (isAndroidSnapshotHelperSessionPeerUnverified(outcome.error)) {
       await retireFailedAndroidSnapshotHelperSession({
         deviceKey: params.deviceKey,
         identity: session.identity,
@@ -192,12 +202,24 @@ export async function runAndroidSnapshotHelperSessionTouchCommand(params: {
         fallbackBudgetMs: params.timeoutMs,
         reusedSessionTimedOut: false,
         signal: params.signal,
-        cause: error,
+        cause: outcome.error,
       });
-      return undefined;
+    } else {
+      await stopAndroidSnapshotHelperSession(params.deviceKey, {
+        signal: params.signal,
+        cause: outcome.error,
+      });
     }
-    // Transport-level failure: the session process can no longer be trusted. Stop it so the next
-    // command runs against a fresh helper instead of a wedged socket.
+    return undefined;
+  }
+  let headers: Record<string, string>;
+  try {
+    if (outcome.kind === 'sentUnknown') throw outcome.error;
+    headers = parseAndroidSnapshotHelperSessionTouchResponse(outcome.response, requestId);
+  } catch (error) {
+    // The command left this host and the exchange failed after it: the session process can no
+    // longer be trusted, and a mutation may have run, so the caller learns that instead of
+    // replaying it.
     await stopAndroidSnapshotHelperSession(params.deviceKey, {
       signal: params.signal,
       cause: error,

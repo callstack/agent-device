@@ -203,19 +203,18 @@ test('helper timeout diagnostics omit encoded text input', async () => {
   assert(address && typeof address !== 'string');
   const encoded = Buffer.from(JSON.stringify({ text: 'private fill value' })).toString('base64');
   try {
-    await assert.rejects(
-      sendAndroidSnapshotHelperSessionCommand(
-        { port: address.port, secret: Buffer.alloc(32) },
-        `input request-1 ${encoded}`,
-        20,
-      ),
-      (error) => {
-        assert(error instanceof AppError);
-        assert(!JSON.stringify(error).includes(encoded));
-        assert.equal(error.details?.command, 'input');
-        return true;
-      },
+    const outcome = await sendAndroidSnapshotHelperSessionCommand(
+      { port: address.port, secret: Buffer.alloc(32) },
+      `input request-1 ${encoded}`,
+      20,
     );
+    // The listener never proved the secret, so the timed-out command never left the host.
+    assert.equal(outcome.kind, 'notSent');
+    const error = outcome.kind === 'notSent' ? outcome.error : undefined;
+    assert(error instanceof AppError);
+    assert(!JSON.stringify(error).includes(encoded));
+    assert.equal(error.details?.command, 'input');
+    assert.equal(error.details?.dispatched, 'no');
   } finally {
     for (const socket of sockets) socket.destroy();
     await new Promise((resolve) => server.close(resolve));

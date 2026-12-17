@@ -35,7 +35,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(sendAndroidSnapshotHelperSessionCommand).mockImplementation(async (_port, command) => {
     const requestId = command.split(' ')[1];
-    return `agentDeviceProtocol=${ANDROID_SNAPSHOT_HELPER_PROTOCOL}\nrequestId=${requestId}\nok=true\n\n`;
+    return {
+      kind: 'answered',
+      response: `agentDeviceProtocol=${ANDROID_SNAPSHOT_HELPER_PROTOCOL}\nrequestId=${requestId}\nok=true\n\n`,
+    };
   });
 });
 

@@ -721,13 +721,15 @@ async function requestGracefulSessionExit(
   if (force) return { acknowledged: false, exited: false };
   const requestId = `quit-${Date.now()}`;
   try {
-    const response = await sendAndroidSnapshotHelperSessionCommand(
+    const outcome = await sendAndroidSnapshotHelperSessionCommand(
       session,
       `quit ${requestId}`,
       SESSION_STOP_TIMEOUT_MS,
       signal,
     );
-    const acknowledged = isAndroidSnapshotHelperSessionCommandAcknowledged(response, requestId);
+    const acknowledged =
+      outcome.kind === 'answered' &&
+      isAndroidSnapshotHelperSessionCommandAcknowledged(outcome.response, requestId);
     const exited =
       acknowledged &&
       (await waitForAndroidSnapshotHelperProcessExit(

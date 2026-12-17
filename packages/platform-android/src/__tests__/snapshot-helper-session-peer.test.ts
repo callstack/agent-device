@@ -90,11 +90,13 @@ test('the session secret appears in no diagnostic and no error', async () => {
   const address = server.address();
   assert(address && typeof address !== 'string');
   try {
-    const refusal = await sendAndroidSnapshotHelperSessionCommand(
+    const outcome = await sendAndroidSnapshotHelperSessionCommand(
       { port: address.port, secret: Buffer.from(FIXTURE_SESSION_SECRET, 'hex') },
       'snapshot req-1',
       2_000,
-    ).catch((error: unknown) => error);
+    );
+    assert.equal(outcome.kind, 'notSent');
+    const refusal = outcome.kind === 'notSent' ? outcome.error : undefined;
     assert.ok(isAndroidSnapshotHelperSessionPeerUnverified(refusal));
     assert.equal(JSON.stringify(normalizeError(refusal)).includes(FIXTURE_SESSION_SECRET), false);
   } finally {

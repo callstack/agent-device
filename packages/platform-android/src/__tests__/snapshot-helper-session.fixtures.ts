@@ -61,6 +61,8 @@ export type PersistentSnapshotHelperProviderOptions = {
   calls: (readonly string[])[];
   spawnArgs: (readonly string[])[];
   processes: FakeAndroidProcess[];
+  /** Each session's listener, so a test can take it away without the process reporting an exit. */
+  servers?: net.Server[];
   sessionResponseMode?: 'ok' | 'malformed';
   sessionXml?: (sessionIndex: number, snapshotCount: number) => string;
   sessionRequests?: string[];
@@ -156,6 +158,7 @@ export function createPersistentSnapshotHelperProvider(
           setTimeout(answer, options.captureResponseDelayMs?.(snapshotCount) ?? 0);
         });
       });
+      options.servers?.push(server);
       server.listen(port, '127.0.0.1', () => {
         setTimeout(() => {
           process.stdout.write(

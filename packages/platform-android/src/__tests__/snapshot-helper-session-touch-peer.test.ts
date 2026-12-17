@@ -86,14 +86,16 @@ test('authenticated helper response stops at its byte ceiling', async () => {
     });
   });
   try {
-    await assert.rejects(
-      sendAndroidSnapshotHelperSessionCommand(
-        { port: listener.port, secret: Buffer.from(FIXTURE_SESSION_SECRET, 'hex') },
-        'snapshot req-oversized',
-        5_000,
-      ),
-      (error: unknown) =>
-        error instanceof AppError &&
+    const outcome = await sendAndroidSnapshotHelperSessionCommand(
+      { port: listener.port, secret: Buffer.from(FIXTURE_SESSION_SECRET, 'hex') },
+      'snapshot req-oversized',
+      5_000,
+    );
+    // The command was sent, so an oversized answer leaves its effect unknown.
+    assert.equal(outcome.kind, 'sentUnknown');
+    const error = outcome.kind === 'sentUnknown' ? outcome.error : undefined;
+    assert.ok(
+      error instanceof AppError &&
         error.details?.reason === 'android_snapshot_helper_session_response_too_large',
     );
   } finally {
@@ -104,32 +106,38 @@ test('authenticated helper response stops at its byte ceiling', async () => {
 test.each([
   { label: 'a refused connection', closedBeforeConnect: true },
   { label: 'a socket that closes before the hello', closedBeforeConnect: false },
-])('$label is a transport failure, not an unverified peer', async ({ closedBeforeConnect }) => {
-  vi.clearAllMocks();
-  const listener = await listenOnce((socket) => socket.destroy());
-  if (closedBeforeConnect) await listener.close();
-  vi.mocked(getLiveAndroidSnapshotHelperSession).mockResolvedValue({
-    helper: HELPER,
-    port: listener.port,
-    secret: Buffer.alloc(32, 5),
-  } as NonNullable<Awaited<ReturnType<typeof getLiveAndroidSnapshotHelperSession>>>);
-  try {
-    const outcome = await runAndroidSnapshotHelperSessionTouchCommand({
-      deviceKey: 'android:emulator-touch-transport',
-      action: 'viewport',
+])(
+  '$label sends nothing, so the caller falls back without a backoff',
+  async ({ closedBeforeConnect }) => {
+    vi.clearAllMocks();
+    const listener = await listenOnce((socket) => socket.destroy());
+    if (closedBeforeConnect) await listener.close();
+    vi.mocked(getLiveAndroidSnapshotHelperSession).mockResolvedValue({
       helper: HELPER,
-      timeoutMs: 2_000,
-    }).catch((error: unknown) => error);
-    // The transport failure reaches the caller as before; it earns no unverified-peer backoff.
-    assert.ok(outcome instanceof Error, `expected a transport failure, got ${String(outcome)}`);
-    if (closedBeforeConnect) assert.match(JSON.stringify(normalizeError(outcome)), /ECONNREFUSED/);
-    assert.equal(isAndroidSnapshotHelperSessionPeerUnverified(outcome), false);
-    assert.equal(vi.mocked(retireFailedAndroidSnapshotHelperSession).mock.calls.length, 0);
-    assert.equal(vi.mocked(stopAndroidSnapshotHelperSession).mock.calls.length, 1);
-  } finally {
-    if (!closedBeforeConnect) await listener.close();
-  }
-});
+      port: listener.port,
+      secret: Buffer.alloc(32, 5),
+    } as NonNullable<Awaited<ReturnType<typeof getLiveAndroidSnapshotHelperSession>>>);
+    try {
+      const outcome = await runAndroidSnapshotHelperSessionTouchCommand({
+        deviceKey: 'android:emulator-touch-transport',
+        action: 'input',
+        helper: HELPER,
+        timeoutMs: 2_000,
+      });
+      // No command byte left the host, so even a mutation falls back: the session is stopped and the
+      // caller runs the action another way. A gone helper earns no unverified-peer backoff.
+      assert.equal(outcome, undefined);
+      assert.equal(vi.mocked(retireFailedAndroidSnapshotHelperSession).mock.calls.length, 0);
+      assert.equal(vi.mocked(stopAndroidSnapshotHelperSession).mock.calls.length, 1);
+      const cause = vi.mocked(stopAndroidSnapshotHelperSession).mock.calls[0]?.[1]?.cause;
+      assert.ok(cause instanceof AppError && cause.details?.dispatched === 'no');
+      if (closedBeforeConnect)
+        assert.match(JSON.stringify(normalizeError(cause.cause)), /ECONNREFUSED/);
+    } finally {
+      if (!closedBeforeConnect) await listener.close();
+    }
+  },
+);
 
 const SECRET = Buffer.alloc(32, 5);
 
@@ -178,32 +186,36 @@ test.each([
 });
 
 test.each([
-  { label: 'before the hello', proveHello: false, dispatched: 'no' },
-  { label: 'after a proven hello', proveHello: true, dispatched: 'unknown' },
-])(
-  'an input timeout $label discloses dispatched=$dispatched',
-  async ({ proveHello, dispatched }) => {
-    vi.clearAllMocks();
-    const listener = await listenOnce((socket) => {
-      // The fixture helper proves the secret and then never answers the command.
-      if (proveHello) onSessionCommand(socket, () => {});
-    });
-    liveSessionOn(listener.port, Buffer.from(FIXTURE_SESSION_SECRET, 'hex'));
-    try {
-      const outcome = await runAndroidSnapshotHelperSessionTouchCommand({
-        deviceKey: 'android:emulator-touch-timeout',
-        action: 'input',
-        helper: HELPER,
-        payloadBase64: Buffer.from('{"kind":"key","keyCode":4}').toString('base64'),
-        timeoutMs: 100,
-      }).catch((error: unknown) => error);
+  { label: 'before the hello falls back', proveHello: false },
+  { label: 'after a proven hello discloses dispatched=unknown', proveHello: true },
+])('an input timeout $label', async ({ proveHello }) => {
+  vi.clearAllMocks();
+  const listener = await listenOnce((socket) => {
+    // The fixture helper proves the secret and then never answers the command.
+    if (proveHello) onSessionCommand(socket, () => {});
+  });
+  liveSessionOn(listener.port, Buffer.from(FIXTURE_SESSION_SECRET, 'hex'));
+  try {
+    const outcome = await runAndroidSnapshotHelperSessionTouchCommand({
+      deviceKey: 'android:emulator-touch-timeout',
+      action: 'input',
+      helper: HELPER,
+      payloadBase64: Buffer.from('{"kind":"key","keyCode":4}').toString('base64'),
+      timeoutMs: 100,
+    }).catch((error: unknown) => error);
+    if (proveHello) {
       assert.ok(outcome instanceof AppError);
-      assert.equal(outcome.details?.dispatched, dispatched);
-    } finally {
-      await listener.close();
+      assert.equal(outcome.details?.dispatched, 'unknown');
+    } else {
+      // The command never left the host, so the caller runs the input another way.
+      assert.equal(outcome, undefined);
+      const cause = vi.mocked(stopAndroidSnapshotHelperSession).mock.calls[0]?.[1]?.cause;
+      assert.ok(cause instanceof AppError && cause.details?.dispatched === 'no');
     }
-  },
-);
+  } finally {
+    await listener.close();
+  }
+});
 
 test.each([
   {
@@ -219,11 +231,13 @@ test.each([
     socket.once('data', (chunk) => socket.write(answer(chunk.toString('utf8').trim())));
   });
   try {
-    const refusal = await sendAndroidSnapshotHelperSessionCommand(
+    const outcome = await sendAndroidSnapshotHelperSessionCommand(
       { port: listener.port, secret: SECRET },
       'input req-1 e30=',
       2_000,
-    ).catch((error: unknown) => error);
+    );
+    assert.equal(outcome.kind, 'notSent');
+    const refusal = outcome.kind === 'notSent' ? outcome.error : undefined;
     assert.ok(isAndroidSnapshotHelperSessionPeerUnverified(refusal));
     const receivedBytes = (refusal as AppError).details?.receivedBytes;
     assert.ok(typeof receivedBytes === 'number' && receivedBytes <= 130, `kept ${receivedBytes}`);
