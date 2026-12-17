@@ -1,7 +1,7 @@
 import path from 'node:path';
 
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
 import { type ExecResult, execFailureDetails } from '@agent-device/host-kit/command';
 import {
   hostTemporaryDirectory,
@@ -86,12 +86,17 @@ export async function runIosDevicectl(
 export async function listIosDeviceApps(
   device: DeviceInfo,
   filter: 'user-installed' | 'all',
+  options: { signal?: AbortSignal } = {},
 ): Promise<IosAppInfo[]> {
+  if (options.signal?.aborted) {
+    throw createRequestCanceledError({ deviceId: device.id });
+  }
   const payload = await runIosDevicectlJsonCommand(device, {
     jsonPrefix: 'agent-device-ios-apps',
     args: ['devicectl', 'device', 'info', 'apps', '--device', device.id, '--include-all-apps'],
     failureMessage: 'Failed to list iOS apps',
     parseFailureMessage: 'Failed to parse iOS apps list',
+    signal: options.signal,
   });
   return filterIosDeviceApps(parseIosDeviceAppsPayload(payload), filter);
 }

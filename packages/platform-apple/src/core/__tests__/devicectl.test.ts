@@ -1,7 +1,11 @@
 import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 
-import { AppError } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  createRequestCanceledError,
+  isRequestCanceledError,
+} from '@agent-device/kernel/errors';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 
 vi.mock('../tool-provider.ts', async (importOriginal) => {
@@ -28,7 +32,17 @@ import {
   resolveIosDevicectlHint,
   runIosDevicectlJsonRequest,
 } from '../devicectl.ts';
+import { listIosApps } from '../app-resolution.ts';
 import { runXcrun } from '../tool-provider.ts';
+import type { DeviceInfo } from '@agent-device/kernel/device';
+
+const PHYSICAL_DEVICE: DeviceInfo = {
+  platform: 'apple',
+  id: 'physical-device-list-1',
+  name: 'iPhone',
+  kind: 'device',
+  booted: true,
+};
 
 const mockRunXcrun = vi.mocked(runXcrun);
 const mockReadHostTextFile = vi.mocked(readHostTextFile);
@@ -212,4 +226,93 @@ test('runIosDevicectlJsonRequest still tolerates a recognized failure payload', 
   });
 
   assert.equal(outcome.ok, true);
+});
+
+test('runIosDevicectlJsonRequest passes the caller signal to the launch boundary', async () => {
+  mockRunXcrun.mockClear();
+  mockRunXcrun.mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' });
+  mockReadHostTextFile.mockResolvedValue('{}');
+  const controller = new AbortController();
+
+  // The mock stands in for exec: it must observe the signal at launch, where the real
+  // host exec kills the in-flight child on abort and rejects an aborted signal before spawn.
+  await runIosDevicectlJsonRequest({
+    jsonPrefix: 'agent-device-test',
+    args: ['devicectl', 'device', 'info', 'apps', '--device', 'UDID-1'],
+    signal: controller.signal,
+  });
+
+  assert.equal(mockRunXcrun.mock.calls.length, 1);
+  const launchOptions = mockRunXcrun.mock.lastCall?.[1];
+  assert.equal(launchOptions?.signal, controller.signal);
+});
+
+test('listIosApps answers a normal physical listing without a signal', async () => {
+  mockRunXcrun.mockClear();
+  mockRunXcrun.mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' });
+  mockReadHostTextFile.mockResolvedValue(
+    JSON.stringify({
+      result: {
+        apps: [{ bundleIdentifier: 'com.apple.Maps', name: 'Maps' }],
+      },
+    }),
+  );
+
+  const apps = await listIosApps(PHYSICAL_DEVICE, 'all');
+
+  assert.deepEqual(apps, [{ bundleId: 'com.apple.Maps', name: 'Maps', url: undefined }]);
+  assert.equal(mockRunXcrun.mock.calls.length, 1);
+  const launchOptions = mockRunXcrun.mock.lastCall?.[1];
+  assert.equal(launchOptions?.signal, undefined);
+});
+
+test('listIosApps refuses an already-aborted signal before launching devicectl', async () => {
+  mockRunXcrun.mockClear();
+  const controller = new AbortController();
+  controller.abort();
+
+  await assert.rejects(
+    () => listIosApps(PHYSICAL_DEVICE, 'all', { signal: controller.signal }),
+    (error: unknown) => isRequestCanceledError(error),
+  );
+  assert.equal(mockRunXcrun.mock.calls.length, 0);
+});
+
+test('listIosApps cancels an in-flight physical listing with the caller signal', async () => {
+  const controller = new AbortController();
+  const jsonPaths: string[] = [];
+  mockRunXcrun.mockClear();
+  mockUnlinkHostFile.mockClear();
+  mockRunXcrun.mockImplementation(async (args, options) => {
+    const flagIndex = args.indexOf('--json-output');
+    assert.ok(flagIndex >= 0, 'the devicectl launch must carry --json-output');
+    const jsonPath = args[flagIndex + 1];
+    assert.ok(jsonPath, '--json-output must carry a path');
+    jsonPaths.push(jsonPath);
+    assert.equal(controller.signal.aborted, false, 'the listing starts before the abort');
+    assert.equal(
+      options?.signal,
+      controller.signal,
+      'the caller signal reaches the devicectl launch',
+    );
+    // Stand in for the host exec: after it registers its abort handler, the abort
+    // ends an in-flight child and exec answers with its own typed cancellation.
+    await new Promise((_resolve, reject) => {
+      const onAbort = () => reject(createRequestCanceledError({ deviceId: PHYSICAL_DEVICE.id }));
+      controller.signal.addEventListener('abort', onAbort, { once: true });
+      controller.abort();
+    });
+    return { exitCode: 0, stdout: '', stderr: '' };
+  });
+
+  await assert.rejects(
+    () => listIosApps(PHYSICAL_DEVICE, 'all', { signal: controller.signal }),
+    (error: unknown) => isRequestCanceledError(error),
+  );
+  assert.equal(mockRunXcrun.mock.calls.length, 1);
+  // The canceled launch's `--json-output` payload path is unlinked by cleanup. No real file exists.
+  assert.deepEqual(
+    mockUnlinkHostFile.mock.calls.map(([path]) => path),
+    jsonPaths,
+  );
 });

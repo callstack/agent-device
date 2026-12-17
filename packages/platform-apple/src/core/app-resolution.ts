@@ -310,7 +310,11 @@ function parseUrlScheme(url: string): string | undefined {
   return match?.[1]?.toLowerCase();
 }
 
-/** `options` bounds a simulator's `simctl listapps`; other device kinds read without it. */
+/**
+ * `timeoutMs` bounds a simulator's `simctl listapps` read; `signal` cancels an iOS read: a
+ * physical read refuses an already-aborted signal or ends an in-flight `devicectl` read. The
+ * macOS host ignores both.
+ */
 export async function listIosApps(
   device: DeviceInfo,
   filter: AppsFilter,
@@ -323,7 +327,7 @@ export async function listIosApps(
     const apps = await listSimulatorApps(device, options);
     return filterAppleAppsByBundlePrefix(apps, filter);
   }
-  return await resolveIosPhysicalDeviceControl(device).listApps(device, filter);
+  return await resolveIosPhysicalDeviceControl(device).listApps(device, filter, options?.signal);
 }
 
 async function listSimulatorApps(
