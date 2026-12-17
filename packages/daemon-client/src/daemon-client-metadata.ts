@@ -22,6 +22,7 @@ export type DaemonInfo = {
   localSocketIdentity?: string;
   port?: number;
   httpPort?: number;
+  httpInstanceId?: string;
   transport?: DaemonServerMode;
   token: string;
   pid: number;
@@ -169,6 +170,7 @@ function readDaemonInfoFromRecord(
   return {
     token,
     ...ports,
+    ...(typeof parsed.httpInstanceId === 'string' ? { httpInstanceId: parsed.httpInstanceId } : {}),
     ...(parsed.localSocket === true
       ? { localSocket: true, localSocketIdentity: readOptionalString(parsed.localSocketIdentity) }
       : {}),

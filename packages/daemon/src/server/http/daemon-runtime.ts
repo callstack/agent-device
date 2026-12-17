@@ -614,12 +614,14 @@ async function startDaemonRuntimeOnHost(
     }
   });
 
+  const httpInstanceId = crypto.randomUUID();
   const publishDaemonInfo = (socketPort: number | undefined, httpPort: number | undefined) => {
     attachment?.assertCurrent();
     registration.publish({
       localSocket,
       socketPort,
       httpPort,
+      httpInstanceId: httpPort ? httpInstanceId : undefined,
       token,
       version,
       codeOrigin: codeIdentity.origin,
@@ -693,6 +695,7 @@ async function startDaemonRuntimeOnHost(
     daemonServerMode,
     {
       handleRequest,
+      instanceId: httpInstanceId,
       startupRecovered,
       hostAdminEnabled: !attachment,
       admitAuxiliary,
