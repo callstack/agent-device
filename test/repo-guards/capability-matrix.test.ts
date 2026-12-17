@@ -177,12 +177,22 @@ describe('capabilities page matches runtime facts', () => {
     };
     // A declared subject list is exact: a new admission and a lost one both fail.
     assert.throws(
-      () => renderPage(withSubjects('limrun-ios', (admitted) => admitted.add('locale'))),
-      /"settings" x "limrun-ios".*admits undeclared subject locale/s,
+      () => renderPage(withSubjects('revyl-ios', (admitted) => admitted.add('wifi'))),
+      /"settings" x "revyl-ios".*admits undeclared subject wifi/s,
     );
     assert.throws(
       () => renderPage(withSubjects('revyl-ios', (admitted) => admitted.delete('reset-keychain'))),
       /"settings" x "revyl-ios".*refuses declared subject reset-keychain/s,
+    );
+    // The Limrun iOS exceptions are exactly what the simulator admits and Limrun refuses: a write
+    // the simulator gains that Limrun refuses fails, and so does an exception Limrun now admits.
+    assert.throws(
+      () => renderPage(withSubjects('ios-sim', (admitted) => admitted.add('bluetooth'))),
+      /"settings" x "limrun-ios".*refuses bluetooth, which ios-sim admits/s,
+    );
+    assert.throws(
+      () => renderPage(withSubjects('limrun-ios', (admitted) => admitted.add('locale'))),
+      /"settings" x "limrun-ios".*declares exception locale/s,
     );
     // A provider's plain Yes reads as "as on the local device", so a subject the matching local
     // column admits must not be refused there.

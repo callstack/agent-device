@@ -37,6 +37,12 @@ export type CellQualification = Readonly<{
    * subject the facts refuse, or one they admit that the list leaves out, fails generation.
    */
   subjects?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * For a column that mirrors a local column, the exact subjects the text names as exceptions, by
+   * subject-scoped advertised operation: what the local column admits and this column refuses.
+   * Any other difference, or an exception that no longer differs, fails generation.
+   */
+  exceptSubjects?: Readonly<Record<string, readonly string[]>>;
 }>;
 
 export type FactRow = Readonly<{
@@ -614,19 +620,7 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
           'limrun-ios': {
             text: 'As on the iOS Simulator, except locale, time zone, and reset keychain',
             admits: ['setSetting', 'readSetting'],
-            subjects: {
-              setSetting: [
-                'airplane',
-                'appearance',
-                'clear-app-state',
-                'faceid',
-                'location',
-                'permission',
-                'text-size',
-                'touchid',
-                'wifi',
-              ],
-            },
+            exceptSubjects: { setSetting: ['locale', 'reset-keychain', 'timezone'] },
           },
           'revyl-ios': {
             text: 'Appearance, location coordinates, permission, clear app state, and reset keychain; no reads',

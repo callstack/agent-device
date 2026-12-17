@@ -156,9 +156,10 @@ function answer(row: FactRow, column: Column, data: MatrixData): string {
 
 /**
  * The subject check for subject-scoped operations, such as the settings `setSetting` changes. A
- * cell's declared `subjects` must equal what the facts admit. Without a declaration, a provider
- * column that runs the same device shape as a local column must admit every subject the local
- * column admits, because its `Yes` reads as "as on a local device".
+ * cell's declared `subjects` must equal what the facts admit. Otherwise a provider column that
+ * runs the same device shape as a local column reads as "as on a local device": the subjects the
+ * local column admits and this column refuses must equal the cell's `exceptSubjects`, which a
+ * plain `Yes` leaves empty.
  */
 function assertSubjects(
   row: FactRow,
@@ -182,20 +183,40 @@ function assertSubjects(
         .map((subject) => `${operation} admits undeclared subject ${subject}`),
     );
   }
+  for (const operation of Object.keys(qualification?.exceptSubjects ?? {})) {
+    if (!mirror) failing.push(`${operation} declares exceptions, but no local column mirrors it`);
+    else if (!advertised.includes(operation)) {
+      failing.push(`${operation} is not advertised by the row`);
+    }
+  }
   for (const operation of advertised) {
-    if (!mirror || qualification?.subjects?.[operation]) continue;
+    if (
+      !mirror ||
+      qualification?.subjects?.[operation] ||
+      qualification?.refuses?.includes(operation)
+    ) {
+      continue;
+    }
     const local = data.subjects.get(mirror)?.get(operation) ?? new Set<string>();
     const actual = admitted?.get(operation) ?? new Set<string>();
+    const refused = [...local].filter((subject) => !actual.has(subject));
+    const excepted = qualification?.exceptSubjects?.[operation] ?? [];
     failing.push(
-      ...[...local]
-        .filter((subject) => !actual.has(subject))
+      ...refused
+        .filter((subject) => !excepted.includes(subject))
         .map((subject) => `${operation} refuses ${subject}, which ${mirror} admits`),
+      ...excepted
+        .filter((subject) => !refused.includes(subject))
+        .map(
+          (subject) =>
+            `${operation} declares exception ${subject}, which ${mirror} and this column agree on`,
+        ),
     );
   }
   if (failing.length > 0) {
     throw new Error(
       `Cell "${row.id}" x "${columnId}" does not hold against the subject facts: ` +
-        `[${failing.join(', ')}]. Declare the admitted subjects in ` +
+        `[${failing.join(', ')}]. Update the cell's subjects or exceptions in ` +
         'scripts/capability-matrix/annotations.ts and regenerate the page.',
     );
   }
