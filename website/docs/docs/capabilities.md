@@ -243,7 +243,7 @@ What a **Yes** does not claim:
 | [Screen recording](/docs/commands#media-and-logs) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | Refused by its plugin (per plugin docs) | unverified |
 | [App logs](/docs/debugging-profiling#logs) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | Refused by its plugin (per plugin docs) | unverified |
 | [HTTP(S) request inspection](/docs/debugging-profiling#network-inspection) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
-| [Performance samples (frames, memory, CPU profiles)](/docs/debugging-profiling#performance-snapshots) | No | No | No | No | No | Frame and memory samples and HPROF heap snapshots; native captures and CPU profiles are unavailable | No | No | unverified | unverified | unverified | unverified |
+| [Performance samples (frames, memory, CPU profiles)](/docs/debugging-profiling#performance-snapshots) | No | No | No | No | No | Frame and memory samples and HPROF heap snapshots; native captures and CPU profiles are unavailable | No | No | Frame and memory samples and HPROF heap snapshots; native captures and CPU profiles are unavailable (per plugin docs) | unverified | unverified | unverified |
 | [Audio probe](/docs/debugging-profiling#audio-probes) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
 
 What a **Yes** does not claim:
