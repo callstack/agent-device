@@ -134,17 +134,23 @@ test('remote tools execute the shared text-size, status bar and biometric settin
   ]);
 });
 
-test('remote tools write and reset the shared simulator locale with simctl spawn defaults', async () => {
-  const f = await fixture();
-  // The remote global domain: `defaults export` reads what the earlier writes left there.
+/**
+ * Serves the remote global domain to `simctl spawn booted defaults`, so `defaults export` reads
+ * what earlier writes left there. `deleteExitCode` is what a refused delete exits with.
+ */
+function withRemoteDefaults(
+  f: Awaited<ReturnType<typeof fixture>>,
+  options: { deleteExitCode?: number } = {},
+): Map<string, string> {
   const domain = new Map<string, string>([
     ['AppleLanguages', '<array><string>en-US</string></array>'],
     ['AppleLocale', '<string>en_US</string>'],
   ]);
   const originalSimctl = f.session.client.simctl;
-  f.session.client.simctl = vi.fn((args, options) => {
-    if (args[0] !== 'spawn' || args[2] !== 'defaults') return originalSimctl(args, options);
+  f.session.client.simctl = vi.fn((args, simctlOptions) => {
+    if (args[0] !== 'spawn' || args[2] !== 'defaults') return originalSimctl(args, simctlOptions);
     const [verb, , key, type, value] = args.slice(3);
+    let result = { code: 0, stdout: '', stderr: '' };
     if (verb === 'write') {
       domain.set(
         key!,
@@ -152,18 +158,24 @@ test('remote tools write and reset the shared simulator locale with simctl spawn
           ? `<array><string>${value}</string></array>`
           : `<string>${value}</string>`,
       );
+    } else if (verb === 'delete' && options.deleteExitCode !== undefined) {
+      result = { code: options.deleteExitCode, stdout: '', stderr: 'defaults delete refused' };
     } else if (verb === 'delete') {
       domain.delete(key!);
+    } else if (verb === 'export') {
+      result.stdout = `<plist><dict>${[...domain].map(([k, v]) => `<key>${k}</key>${v}`).join('')}</dict></plist>`;
     }
-    const stdout =
-      verb === 'export'
-        ? `<plist><dict>${[...domain].map(([k, v]) => `<key>${k}</key>${v}`).join('')}</dict></plist>`
-        : '';
     return Object.assign(new EventEmitter(), {
-      wait: async () => ({ code: 0, stdout, stderr: '' }),
+      wait: async () => result,
       stop: () => {},
     }) as unknown as ReturnType<typeof originalSimctl>;
   });
+  return domain;
+}
+
+test('remote tools write and reset the shared simulator locale with simctl spawn defaults', async () => {
+  const f = await fixture();
+  const domain = withRemoteDefaults(f);
   const interactor = f.runner.createInteractor();
   await expect(interactor.setSetting('locale', 'en-IN')).resolves.toMatchObject({
     locale: 'en-IN',
@@ -186,6 +198,16 @@ test('remote tools write and reset the shared simulator locale with simctl spawn
     ['spawn', 'booted', 'defaults', 'delete', '-g', 'AppleLanguages'],
     ['spawn', 'booted', 'defaults', 'delete', '-g', 'AppleLocale'],
   ]);
+});
+
+test('a remote locale reset whose defaults delete exits non-zero fails the command', async () => {
+  const f = await fixture();
+  const domain = withRemoteDefaults(f, { deleteExitCode: 1 });
+  await expect(f.runner.createInteractor().setSetting('locale', 'reset')).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    message: 'Failed to set the iOS simulator locale',
+  });
+  expect([...domain.keys()]).toEqual(['AppleLanguages', 'AppleLocale']);
 });
 
 test('shared deployment prepares before uninstalling and uploading a replacement', async () => {
