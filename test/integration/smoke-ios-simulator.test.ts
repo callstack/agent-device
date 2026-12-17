@@ -7,6 +7,7 @@ const enabled = process.env.AGENT_DEVICE_IOS_E2E === '1';
 test(
   'live iOS simulator fixture E2E',
   {
+    concurrency: Boolean(process.env.IOS_SLIM_UDIDS),
     skip: enabled
       ? false
       : 'Set AGENT_DEVICE_IOS_E2E=1 with fixture path/id and simulator UDID to run.',

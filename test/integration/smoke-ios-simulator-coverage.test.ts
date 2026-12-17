@@ -20,7 +20,8 @@ import {
 } from './ios-simulator-e2e/coverage.ts';
 import { collectPagedEventTimeline } from './live-device-e2e/event-timeline.ts';
 import { findMissingFixtureIdentifiers } from './ios-simulator-e2e/fixture-identifier-coverage.ts';
-import { IOS_SIMULATOR_LIVE_SCENARIOS } from './ios-simulator-e2e/scenarios.ts';
+import { mergeEvidence } from './ios-simulator-e2e/live-coverage-report.ts';
+import { IOS_SIMULATOR_LIVE_SCENARIOS, smokeShards } from './ios-simulator-e2e/scenarios.ts';
 
 test('iOS simulator coverage declarations cover exactly the public catalog with an assertion and owner', () => {
   const publicCommands = Object.values(PUBLIC_COMMANDS).sort();
@@ -298,4 +299,39 @@ test('event timeline coverage fails fast on runaway pagination', async () => {
     })),
     /events pagination exceeded 100 pages/,
   );
+});
+
+test('slim workers partition every smoke scenario once and leave capture on the full simulator', () => {
+  const smoke = IOS_SIMULATOR_LIVE_SCENARIOS.filter((scenario) => scenario.tier === 'smoke');
+  for (const workers of [2, 4]) {
+    const shards = smokeShards(IOS_SIMULATOR_LIVE_SCENARIOS, workers);
+    assert.equal(shards.length, workers + 1);
+    assert.ok(shards.every((shard) => shard.length > 0));
+    assert.deepEqual(
+      shards
+        .flat()
+        .map((scenario) => scenario.id)
+        .sort(),
+      smoke.map((scenario) => scenario.id).sort(),
+    );
+    assert.deepEqual(
+      shards[0]?.map((scenario) => scenario.id),
+      ['smoke:inventory-install', 'smoke:capture-close'],
+    );
+    assert.equal(shards[1]?.[0]?.id, 'smoke:automation-input');
+    for (const shard of shards) {
+      assert.deepEqual(
+        shard,
+        smoke.filter((scenario) => shard.includes(scenario)),
+      );
+    }
+  }
+  assert.throws(() => smokeShards(smoke, 3));
+});
+
+test('aggregate coverage retains every worker observation without changing worker reports', () => {
+  const first = { open: ['first'] };
+  const merged = mergeEvidence([first, { open: ['second', 'third'] }, { close: ['last'] }]);
+  assert.deepEqual(merged, { open: ['first', 'second', 'third'], close: ['last'] });
+  assert.deepEqual(first.open, ['first']);
 });
