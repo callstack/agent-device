@@ -11,6 +11,7 @@ import { execFailureDetails } from '@agent-device/host-kit/command';
 import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diagnostics';
 
 import { runAdbShell, type AndroidAdbExecutor } from './adb-executor.ts';
+import type { AndroidSnapshotHelperInstallCheck } from './snapshot-helper-install.ts';
 import {
   parseInstrumentationRecords,
   readInstrumentationResultNumber,
@@ -145,6 +146,7 @@ async function executeAndroidTouchHelperRequest(
       return {
         ...(await runOneShotTouchHelper({
           adb: prepared.adb,
+          installCheck: prepared.installCheck,
           runner: prepared.artifact.manifest.instrumentationRunner,
           action: 'gesture',
           extraArgs: ['-e', 'payloadBase64', payloadBase64],
@@ -193,6 +195,7 @@ export async function readAndroidTouchHelperViewportReading(
         artifact: prepared.artifact,
         deviceKey: prepared.deviceKey,
       }),
+      prepared.installCheck,
     );
   }
   try {
@@ -216,6 +219,7 @@ export async function readAndroidTouchHelperViewportReading(
   }
   return await runOneShotTouchHelper({
     adb: prepared.adb,
+    installCheck: prepared.installCheck,
     runner: prepared.artifact.manifest.instrumentationRunner,
     action: 'viewport',
     extraArgs: [],
@@ -247,8 +251,10 @@ function toAndroidPlannedPointerTrajectory(
   };
 }
 
+/** A one-shot run is a launch of helper instrumentation, so it awaits the command's install check. */
 async function runOneShotTouchHelper<Result>(options: {
   adb: AndroidAdbExecutor;
+  installCheck: AndroidSnapshotHelperInstallCheck;
   runner: string;
   action: AndroidTouchHelperAction;
   extraArgs: string[];
@@ -257,6 +263,7 @@ async function runOneShotTouchHelper<Result>(options: {
   signal?: AbortSignal;
   retireCanceled?: (cause: unknown) => Promise<void>;
 }): Promise<Result> {
+  await options.installCheck.ensure();
   const result = await runAdbShell(
     options.adb,
     ['am', 'instrument', '-w', '-e', 'mode', options.action, ...options.extraArgs, options.runner],

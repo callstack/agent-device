@@ -37,6 +37,7 @@ import type {
   AndroidSnapshotHelperOutput,
 } from './snapshot-helper-types.ts';
 import type { AndroidAdbProvider } from './adb-executor.ts';
+import type { AndroidSnapshotHelperInstallCheck } from './snapshot-helper-install.ts';
 import {
   recoverAndroidSnapshotHelperRetirement,
   retireCanceledAndroidSnapshotHelperCommand,
@@ -80,9 +81,12 @@ function readHelperMessage(helper: unknown): string | undefined {
   return message && message !== 'null' ? message : undefined;
 }
 
+/** A one-shot capture is a launch of helper instrumentation, so it awaits the command's install check. */
 export async function captureAndroidSnapshotWithHelper(
   options: AndroidSnapshotHelperCaptureOptions,
+  installCheck: AndroidSnapshotHelperInstallCheck,
 ): Promise<AndroidSnapshotHelperOutput> {
+  await installCheck.ensure();
   const resolved = resolveAndroidSnapshotHelperCaptureOptions(options);
   const deviceKey = options.deviceKey ?? 'android:default';
   await recoverAndroidSnapshotHelperRetirement({

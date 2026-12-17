@@ -49,7 +49,6 @@ import {
   stopAndroidSnapshotHelperSession,
   type AndroidAdbExecutor,
   type AndroidSnapshotHelperArtifact,
-  type AndroidSnapshotHelperInstallPolicy,
   type AndroidSnapshotHelperInstallResult,
   type AndroidSnapshotHelperOutput,
 } from './snapshot-helper.ts';
@@ -58,7 +57,12 @@ import {
   resolveAndroidSnapshotHelperCaptureOwnership,
 } from './snapshot-helper-session-lifecycle.ts';
 import { captureFromAndroidSnapshotHelperSession } from './snapshot-helper-session.ts';
-import { isAndroidSnapshotHelperNotCurrentError } from './snapshot-helper-install.ts';
+import {
+  createAndroidSnapshotHelperInstallCheck,
+  isAndroidSnapshotHelperInstallFailure,
+  isAndroidSnapshotHelperNotCurrentError,
+  type AndroidSnapshotHelperInstallCheck,
+} from './snapshot-helper-install.ts';
 import {
   getAndroidSnapshotHelperSessionDeviceKey,
   isAndroidSnapshotHelperRuntimeOccupiedError,
@@ -134,7 +138,6 @@ export type AndroidSnapshotOptions = SnapshotOptions & {
   appBundleId?: string;
   signal?: AbortSignal;
   helperArtifact?: AndroidSnapshotHelperArtifact;
-  helperInstallPolicy?: AndroidSnapshotHelperInstallPolicy;
   helperSessionScope?: AndroidHelperSessionScope;
   /** The interactor contract's one-off read: no install, no kept session, no re-capture after `settleBy`. */
   transient?: InteractorSnapshotOptions['transient'];
@@ -434,9 +437,7 @@ async function installAndroidSnapshotHelper(
   ownsHelperSession: boolean,
 ): Promise<AndroidSnapshotHelperInstallResult> {
   const installPolicy =
-    ownsHelperSession && options.transient === undefined
-      ? (options.helperInstallPolicy ?? 'missing-or-outdated')
-      : 'current-only';
+    ownsHelperSession && options.transient === undefined ? 'missing-or-outdated' : 'current-only';
   const install = await withDiagnosticTimer(
     'android_snapshot_helper_install',
     async () =>
@@ -478,8 +479,9 @@ async function captureAndroidUiHierarchyFromHelper(params: {
   artifact: AndroidSnapshotHelperArtifact;
   helperDeviceKey: string;
   ownsHelperSession: boolean;
+  installCheck: AndroidSnapshotHelperInstallCheck;
 }): Promise<AndroidSnapshotHelperOutput> {
-  const { signal, adb, adbProvider, artifact, helperDeviceKey } = params;
+  const { signal, adb, adbProvider, artifact, helperDeviceKey, installCheck } = params;
   const captureOptions = buildAndroidSnapshotHelperCaptureOptions({
     adb,
     adbProvider,
@@ -496,7 +498,7 @@ async function captureAndroidUiHierarchyFromHelper(params: {
     await withDiagnosticTimer(
       ANDROID_SNAPSHOT_HELPER_SESSION_CAPTURE_PHASE,
       async () => {
-        const acquired = await acquireAndroidSnapshotHelperSession(captureOptions);
+        const acquired = await acquireAndroidSnapshotHelperSession(captureOptions, installCheck);
         sessionReady = acquired !== undefined;
         if (acquired) {
           sessionCapture = await captureFromAndroidSnapshotHelperSession(acquired, captureOptions);
@@ -519,7 +521,12 @@ async function captureAndroidUiHierarchyFromHelper(params: {
   } catch (error) {
     signal?.throwIfAborted();
     if (params.ownsHelperSession === false) throw error;
-    if (isAndroidSnapshotHelperRuntimeOccupiedError(error)) {
+    // A refused install is the command's answer, not a session failure to fall back from.
+    if (
+      isAndroidSnapshotHelperRuntimeOccupiedError(error) ||
+      isAndroidSnapshotHelperInstallFailure(error) ||
+      isAndroidSnapshotHelperNotCurrentError(error)
+    ) {
       throw error;
     }
     emitDiagnostic({
@@ -532,7 +539,7 @@ async function captureAndroidUiHierarchyFromHelper(params: {
   const captureOneShot = async () =>
     await withDiagnosticTimer(
       ANDROID_SNAPSHOT_HELPER_CAPTURE_PHASE,
-      async () => await captureAndroidSnapshotWithHelper(captureOptions),
+      async () => await captureAndroidSnapshotWithHelper(captureOptions, installCheck),
       {
         packageName: artifact.manifest.packageName,
         version: artifact.manifest.version,
@@ -543,6 +550,7 @@ async function captureAndroidUiHierarchyFromHelper(params: {
     );
   return await captureRetryingRefusedAndroidSnapshotHelperStart({
     capture: captureOneShot,
+    installCheck,
     sessionReady,
     adb,
     packageName: artifact.manifest.packageName,
@@ -601,14 +609,19 @@ async function captureAndroidHelperContentAttempt(params: {
   const { options, adb, adbProvider, artifact, helperDeviceKey, attempt } = params;
   let helperCapture: AndroidUiHierarchyCapture;
   try {
-    const install = await installAndroidSnapshotHelper(
-      options,
-      adb,
-      adbProvider,
-      artifact,
-      helperDeviceKey,
-      params.ownsHelperSession,
+    // One check for this attempt: every launch below awaits it, and the first run is here.
+    const installCheck = createAndroidSnapshotHelperInstallCheck(
+      async () =>
+        await installAndroidSnapshotHelper(
+          options,
+          adb,
+          adbProvider,
+          artifact,
+          helperDeviceKey,
+          params.ownsHelperSession,
+        ),
     );
+    const install = await installCheck.ensure();
     if (install.installed) {
       await stopAndroidSnapshotHelperSession(helperDeviceKey);
     }
@@ -620,6 +633,7 @@ async function captureAndroidHelperContentAttempt(params: {
       artifact,
       helperDeviceKey,
       ownsHelperSession: params.ownsHelperSession,
+      installCheck,
     });
     helperCapture = formatAndroidHelperCaptureResult(capture, artifact, install.reason);
   } catch (error) {

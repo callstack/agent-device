@@ -25,6 +25,7 @@ import type {
   AndroidHelperSessionScope,
   AndroidSnapshotHelperCaptureOptions,
 } from './snapshot-helper-types.ts';
+import type { AndroidSnapshotHelperInstallCheck } from './snapshot-helper-install.ts';
 import {
   buildAndroidSnapshotHelperArgs,
   resolveAndroidSnapshotHelperCaptureOptions,
@@ -193,12 +194,18 @@ export async function resolveAndroidSnapshotHelperCaptureOwnership(
  */
 export async function ensureAndroidSnapshotHelperSession(
   options: AndroidSnapshotHelperCaptureOptions,
+  installCheck: AndroidSnapshotHelperInstallCheck,
 ): Promise<boolean> {
-  return (await acquireAndroidSnapshotHelperSession(options)) !== undefined;
+  return (await acquireAndroidSnapshotHelperSession(options, installCheck)) !== undefined;
 }
 
+/**
+ * Reuses the device's session or starts one. A start is a launch of helper instrumentation, so it
+ * awaits the command's install check first; a reused session was started after its own.
+ */
 export async function acquireAndroidSnapshotHelperSession(
   options: AndroidSnapshotHelperCaptureOptions,
+  installCheck: AndroidSnapshotHelperInstallCheck,
 ): Promise<AndroidSnapshotHelperSessionAcquisition | undefined> {
   const deviceKey = options.deviceKey ?? 'android:default';
   await recoverAndroidSnapshotHelperRetirement({
@@ -234,6 +241,7 @@ export async function acquireAndroidSnapshotHelperSession(
     deviceKey,
     identity: createSessionIdentity(build, resolved),
     options,
+    installCheck,
     resolved,
     startBudgetMs: resolveAndroidSnapshotHelperSessionBudgetMs(callerResolved.commandTimeoutMs),
   });
@@ -259,6 +267,7 @@ async function resolveAndroidSnapshotHelperSession(params: {
   deviceKey: string;
   identity: string;
   options: AndroidSnapshotHelperCaptureOptions;
+  installCheck: AndroidSnapshotHelperInstallCheck;
   resolved: AndroidSnapshotHelperResolvedCaptureOptions;
   startBudgetMs: number;
 }): Promise<AndroidSnapshotHelperSession | undefined> {
@@ -282,6 +291,9 @@ async function resolveAndroidSnapshotHelperSession(params: {
   }
   await retireUnusableAndroidSnapshotHelperSession(params.deviceKey, params.identity);
   const existing = sessions().get(params.deviceKey);
+  // Checked outside the start's own failure handling, so an install failure stays the command's
+  // answer instead of becoming a start backoff.
+  if (!existing) await params.installCheck.ensure();
   const session = existing ?? (await tryStartAndroidSnapshotHelperSession(params));
   emitDiagnostic({
     phase: 'android_snapshot_helper_session_acquisition',
@@ -315,6 +327,7 @@ async function tryStartAndroidSnapshotHelperSession(params: {
   deviceKey: string;
   identity: string;
   options: AndroidSnapshotHelperCaptureOptions;
+  installCheck: AndroidSnapshotHelperInstallCheck;
   resolved: AndroidSnapshotHelperResolvedCaptureOptions;
   startBudgetMs: number;
 }): Promise<AndroidSnapshotHelperSession | undefined> {
@@ -322,6 +335,8 @@ async function tryStartAndroidSnapshotHelperSession(params: {
   try {
     return await startAndroidSnapshotHelperSession(params);
   } catch (error) {
+    // The launch failed, so the one-shot run that answers instead checks the install again.
+    params.installCheck.forget();
     params.options.signal?.throwIfAborted();
     const reason = error instanceof AppError ? error.details?.reason : undefined;
     failedSessions().set(

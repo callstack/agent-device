@@ -8,6 +8,7 @@ import {
 } from '../snapshot-helper-capture.ts';
 import { resetAndroidSnapshotHelperRetirements } from '../snapshot-helper-retirement.ts';
 import type { AndroidAdbExecutor } from '../snapshot-helper-types.ts';
+import { currentInstallCheck } from './test-utils/android-snapshot-helper.ts';
 import {
   androidHelperRuntimeProbeResult,
   isAndroidHelperRuntimeProbe,
@@ -54,11 +55,14 @@ test('one-shot capture that resolves during cancellation retires before rejectin
     events.push('retirement-finished');
     return { exitCode: 0, stdout: '', stderr: '' };
   };
-  const capture = captureAndroidSnapshotWithHelper({
-    adb,
-    deviceKey: 'android:emulator-5554',
-    signal: controller.signal,
-  });
+  const capture = captureAndroidSnapshotWithHelper(
+    {
+      adb,
+      deviceKey: 'android:emulator-5554',
+      signal: controller.signal,
+    },
+    currentInstallCheck(),
+  );
   let rejected = false;
   void capture.catch(() => {
     rejected = true;
@@ -110,19 +114,25 @@ test('canceled one-shot capture reports the cancellation and the next capture re
       stderr: '',
     };
   };
-  const canceledCapture = captureAndroidSnapshotWithHelper({
-    adb,
-    deviceKey: 'android:emulator-5554',
-    signal: controller.signal,
-  });
+  const canceledCapture = captureAndroidSnapshotWithHelper(
+    {
+      adb,
+      deviceKey: 'android:emulator-5554',
+      signal: controller.signal,
+    },
+    currentInstallCheck(),
+  );
   controller.abort(cancellation);
 
   // The ownership question never replaces the reason this command stopped.
   await assert.rejects(canceledCapture, cancellation);
-  const recovered = await captureAndroidSnapshotWithHelper({
-    adb,
-    deviceKey: 'android:emulator-5554',
-  });
+  const recovered = await captureAndroidSnapshotWithHelper(
+    {
+      adb,
+      deviceKey: 'android:emulator-5554',
+    },
+    currentInstallCheck(),
+  );
 
   assert.match(recovered.xml, /recovered/);
   assert.deepEqual(events, [
@@ -154,7 +164,10 @@ test('a helper failure reported under a zero am exit status keeps its own reason
   };
 
   await assert.rejects(
-    captureAndroidSnapshotWithHelper({ adb, deviceKey: 'android:emulator-5554' }),
+    captureAndroidSnapshotWithHelper(
+      { adb, deviceKey: 'android:emulator-5554' },
+      currentInstallCheck(),
+    ),
     (error: unknown) =>
       error instanceof AppError &&
       readAndroidCaptureFailureReason(error) === 'accessibility-timeout' &&
