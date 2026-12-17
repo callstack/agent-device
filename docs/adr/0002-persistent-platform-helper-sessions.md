@@ -17,7 +17,7 @@ Accepted
 - The daemon owns helper lifetime policy. Platform modules own helper-manager mechanics.
 - Unless a separate cache contract has explicit invalidation, a helper must execute each command against fresh platform state.
 - On Android, snapshot capture, pointer and key input, text replacement, screenshots, window-focus reads, gesture viewport resolution, and instrumentation-backed planned-touch injection share one bundled automation helper.
-- On Android, after a failed session command, retry one-shot only for idempotent reads, and only after the failed session has stopped. A command that was never sent may fall back for every action ([ADR 0043](0043-route-owned-android-helper-sessions.md)).
+- On Android, after a failed session command, retry one-shot only for idempotent reads, and only after the failed session has stopped. A command that was never sent may fall back for every action ([ADR 0043](0043-route-owned-android-helper-sessions.md); accepted, implementation pending).
 - On Android, return a session gesture failure directly once the gesture was sent. Do not retry it one-shot.
 - For Android snapshots, if the packaged helper is unavailable or invalid, agent-device must fail closed. It must not substitute the legacy `adb uiautomator dump` snapshot engine.
 
