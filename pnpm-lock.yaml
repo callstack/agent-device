@@ -151,8 +151,8 @@ importers:
         specifier: 1.0.15
         version: 1.0.15
       '@limrun/api':
-        specifier: ^0.69.1
-        version: 0.69.1(supports-color@7.2.0)
+        specifier: ^0.102.0
+        version: 0.102.0(supports-color@7.2.0)
       '@nkzw/eslint-plugin':
         specifier: ^2.0.0
         version: 2.0.0(eslint@10.9.1(supports-color@7.2.0))
@@ -1055,6 +1055,9 @@ importers:
       proxy-from-env:
         specifier: ^2.1.0
         version: 2.1.0
+      tar-stream:
+        specifier: ^3.1.7
+        version: 3.2.0
       undici:
         specifier: 7.30.1
         version: 7.30.1
@@ -1090,8 +1093,8 @@ importers:
         specifier: workspace:*
         version: link:../xml
       '@limrun/api':
-        specifier: 0.69.1
-        version: 0.69.1(supports-color@7.2.0)
+        specifier: 0.102.0
+        version: 0.102.0(supports-color@7.2.0)
       agent-device:
         specifier: workspace:*
         version: link:../..
@@ -2474,8 +2477,9 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@limrun/api@0.69.1':
-    resolution: {integrity: sha512-aPxWiE+ZTclJO4kM/qhHRkn00E7CtsNP3+QrKO0XowNWgoA8pATxD/hoQURiruQTW1nmWQ9L21mwxrZ44ZBKlg==}
+  '@limrun/api@0.102.0':
+    resolution: {integrity: sha512-eZwoyc3ENDAhKXAqZcBFlNEFxldRr9O4QHe6arteAtsaiCTZP4zp6mmq0w1DthCTaymt37h/sOk8Av27Zn6JDg==}
+    engines: {node: '>=20.9.0'}
 
   '@limrun/xdelta3-wasm@0.2.0':
     resolution: {integrity: sha512-mEohO7CYj4Gdc0v1Gr/AjlBhfbXQnIz6+2wmMhRfwz8hXZrsIC/yqYQhfoDhu1ysqQwBnU5lDDLPUGdUu+8hPQ==}
@@ -7213,7 +7217,7 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@limrun/api@0.69.1(supports-color@7.2.0)':
+  '@limrun/api@0.102.0(supports-color@7.2.0)':
     dependencies:
       '@limrun/xdelta3-wasm': 0.2.0
       '@types/har-format': 1.2.16
@@ -7221,11 +7225,15 @@ snapshots:
       https-proxy-agent: 7.0.6(supports-color@7.2.0)
       ignore: 7.0.6
       proxy-from-env: 2.1.0
+      tar-stream: 3.2.0
       undici: 7.30.1
       ws: 8.21.3
       yauzl: 3.4.0
     transitivePeerDependencies:
+      - bare-abort-controller
+      - bare-buffer
       - bufferutil
+      - react-native-b4a
       - supports-color
       - utf-8-validate
 
