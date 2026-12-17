@@ -120,7 +120,11 @@ export type AppErrorDetails = Record<string, unknown> & {
   logPathUnavailable?: string;
   diagnosticsRecord?: DiagnosticsRecordRef;
   retriable?: boolean;
-  supportedOn?: string;
+  /**
+   * A string is the legacy summary that `normalizeError` lifts to the top level. A list names the
+   * device groups that run a refused operation and stays in `details`.
+   */
+  supportedOn?: string | readonly string[];
   processExitError?: boolean;
   stdout?: string;
   stderr?: string;
@@ -246,7 +250,7 @@ export function throwDaemonError(error: DaemonError): never {
       logPathUnavailable: error.logPathUnavailable,
       diagnosticsRecord: error.diagnosticsRecord,
       retriable: error.retriable,
-      supportedOn: error.supportedOn,
+      ...(error.supportedOn === undefined ? {} : { supportedOn: error.supportedOn }),
     },
     error.cause,
   );
@@ -800,7 +804,7 @@ function stripDiagnosticMeta(
   delete output.logPathUnavailable;
   delete output.diagnosticsRecord;
   delete output.retriable;
-  delete output.supportedOn;
+  if (typeof output.supportedOn === 'string') delete output.supportedOn;
   return Object.keys(output).length > 0 ? output : undefined;
 }
 

@@ -62,19 +62,27 @@ export function ownerHoldsNoLiveSession(reason: unknown): boolean {
  * The one refusal the daemon reports when a device's exact runtime owner did not admit an
  * operation. Both seams — this generic route and the request-scoped session handlers — build their
  * `UNSUPPORTED_OPERATION` here, so the `<command> is not supported on this device` sentence, the
- * typed `details.reason`, and the hint have a single owner and one wire shape.
+ * typed `details.reason`, and the hint have a single owner and one wire shape. `support` names
+ * where the refused operation runs, in `details.supportedOn` and after the owner's hint.
  */
 export function unsupportedOperationResponse(
   command: string,
   unavailable: RuntimeOperationUnavailability,
+  support?: Readonly<{ operation: string; targets: readonly string[] }>,
 ): DaemonFailureResponse {
+  const where = support
+    ? `${support.operation} is available on ${TARGET_LIST.format(support.targets)}.`
+    : undefined;
+  const hint = [unavailable.hint, where].filter(Boolean).join(' ');
   return errorResponse(
     'UNSUPPORTED_OPERATION',
     `${command} is not supported on this device`,
-    { reason: unavailable.reason },
-    unavailable.hint ? { hint: unavailable.hint } : undefined,
+    { reason: unavailable.reason, ...(support ? { supportedOn: support.targets } : {}) },
+    hint ? { hint } : undefined,
   );
 }
+
+const TARGET_LIST = new Intl.ListFormat('en', { type: 'conjunction' });
 
 /**
  * The one facts-admission seam every migrated command route shares. It performs exactly one

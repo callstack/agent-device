@@ -94,7 +94,7 @@ export const perfCommandFacet = defineCommandFacet({
     summary: 'Check frames, memory, or native profiles',
     searchHint: 'performance fps profile',
     cliDetail:
-      'Use perf frames for bounded frame-health evidence and perf memory sample for a compact process-memory reading. On iOS simulators and macOS, process sampling and captures target the resolved app executable and exclude other copies with the same name. Apple xctrace and Android Simpleperf/Perfetto captures keep raw artifacts on disk; report produces bounded agent-readable evidence. For React render performance, run agent-device react-devtools profile start before the interaction and react-devtools profile stop after it.',
+      'Use perf frames for bounded frame-health evidence and perf memory sample for a compact process-memory reading. On iOS simulators and macOS, process sampling and captures target the resolved app executable and exclude other copies with the same name. Apple xctrace and Android Simpleperf/Perfetto captures keep raw artifacts on disk; report produces bounded agent-readable evidence. When the device cannot run a perf form, the error hint and details.supportedOn name the device groups that can. For React render performance, run agent-device react-devtools profile start before the interaction and react-devtools profile stop after it.',
     mcpDetail:
       'For CPU profiles, start and stop write the raw artifact while report writes a compact summary for readable native CPU evidence. Profiling output is evidence only: compact state, artifact path, and size.',
   },

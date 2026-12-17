@@ -85,6 +85,48 @@ export type PerfRuntimeOperations = Readonly<{
   perfProfileReport(input: PerfProfileReportInput): Promise<PerfData>;
 }>;
 
+/** A device group that a perf refusal hint names. */
+export type PerfSupportTarget =
+  | 'local iOS'
+  | 'local tvOS'
+  | 'macOS'
+  | 'local Android'
+  | 'HarmonyOS'
+  | 'Limrun Android';
+
+const NATIVE_PERF_TARGETS = Object.freeze([
+  'local iOS',
+  'local tvOS',
+  'macOS',
+  'local Android',
+] as const);
+const SAMPLED_PERF_TARGETS = Object.freeze([
+  ...NATIVE_PERF_TARGETS,
+  'HarmonyOS',
+  'Limrun Android',
+] as const);
+
+/**
+ * The device groups whose runtime facts admit each perf operation that a request starts. A refusal
+ * hint names them. The capability-matrix guard compares each list with the declared facts.
+ */
+export const PERF_SUPPORT: Readonly<
+  Record<
+    | 'perfFrames'
+    | 'perfMemorySample'
+    | 'perfMemorySnapshot'
+    | 'perfNativeCaptureStart'
+    | 'perfProfileReport',
+    readonly PerfSupportTarget[]
+  >
+> = Object.freeze({
+  perfFrames: SAMPLED_PERF_TARGETS,
+  perfMemorySample: SAMPLED_PERF_TARGETS,
+  perfMemorySnapshot: SAMPLED_PERF_TARGETS,
+  perfNativeCaptureStart: NATIVE_PERF_TARGETS,
+  perfProfileReport: NATIVE_PERF_TARGETS,
+});
+
 export function perfRuntimeOperationFacts(
   cells: Readonly<{
     frames: RuntimeOperationFact;

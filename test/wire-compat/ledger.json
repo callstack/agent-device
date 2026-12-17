@@ -60,7 +60,7 @@
     "packages/daemon-client/src/daemon-client-progress.ts#ProgressResponseFormat": "sha256:6d7a99ac13fd422671fd86f8fe093efa40ca369f4ae1f97c98d40a7132543637",
     "packages/daemon-client/src/daemon-client-progress.ts#createInvalidDaemonResponseError": "sha256:6601e3c83a7a92c4bab8cb440881ad7608b2bea52e883a5f619ceea7509269a6",
     "packages/daemon-client/src/daemon-client-progress.ts#shouldReadDaemonProgressStream": "sha256:27ac0a5299324aab39fa2c4fe0e0d32b1eb1515df47c7f4aa75a75d66b8b5a3e",
-    "packages/daemon-client/src/daemon-client-rpc.ts#appErrorFromDaemonError": "sha256:ac4761006c71d93ccba9f8e37cbd4cf48283dbb22737c163dc9c1a878e154eea",
+    "packages/daemon-client/src/daemon-client-rpc.ts#appErrorFromDaemonError": "sha256:fa98555e62eb98859f27d9603b5dbaacde721270e49046befb7a46f99478af1a",
     "packages/daemon-client/src/daemon-client-rpc.ts#buildHttpRpcPayload": "sha256:8978ef89d3af866bd94fec52c586a0cbf3217ee9e60952fbc826e8208e5fa158",
     "packages/daemon-client/src/daemon-client-rpc.ts#handleDaemonHttpResponseBody": "sha256:3865f87abef8fc9a7e72c85aa62ffc5074ad79b32628e5f9f1b8e9b009a1a201",
     "packages/daemon-client/src/daemon-client-rpc.ts#parseDaemonHttpResponseBody": "sha256:0cbe39dbd09e321ec00854a1626a7d89b6344e59c6faabe2fe02504268b2d886",
@@ -359,8 +359,8 @@
     },
     {
       "declaration": "packages/daemon-client/src/daemon-client-rpc.ts#appErrorFromDaemonError",
-      "digest": "sha256:ac4761006c71d93ccba9f8e37cbd4cf48283dbb22737c163dc9c1a878e154eea",
-      "rationale": "#1862 client-side only: this rehydrates the new optional structured `cause` when present. Released daemons that omit it follow the unchanged path, and no request field or existing response field is narrowed."
+      "digest": "sha256:fa98555e62eb98859f27d9603b5dbaacde721270e49046befb7a46f99478af1a",
+      "rationale": "Client-side only: rehydration no longer overwrites `details.supportedOn` with an absent top-level `supportedOn`, so a list a newer daemon puts in `details` reaches the caller. Released daemons send no such list, and their top-level string is still mapped as before. A released client drops the list and keeps the hint that names the same device groups."
     },
     {
       "declaration": "packages/daemon-client/src/daemon-client-transport.ts#readHealthPayload",

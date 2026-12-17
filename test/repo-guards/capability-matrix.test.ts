@@ -17,6 +17,11 @@ import {
 import { TARGETS } from '../../scripts/capability-matrix/targets.ts';
 import { listCliCommandNames } from '@agent-device/command-registry/catalog';
 import type { CollectedMatrix } from '../../scripts/capability-matrix/run.ts';
+import { PERF_SUPPORT, type PerfSupportTarget } from '@agent-device/contracts/perf-runtime';
+import {
+  perfNativeCaptureRecoveryUse,
+  perfRuntimePlanUses,
+} from '@agent-device/contracts/platform-runtime-operations';
 
 // Guards `website/docs/docs/capabilities.md`. The page's cells come from the same
 // runtime facts the `capabilities` command answers from (see
@@ -297,5 +302,34 @@ describe('capabilities page matches runtime facts', () => {
     // Every heading is distinct, so search results and anchors name one table each.
     const headings = committed.split('\n').filter((line) => line.startsWith('#'));
     assert.deepEqual(headings, [...new Set(headings)], 'the page repeats a heading');
+  });
+
+  test('each perf refusal hint names exactly the columns whose facts admit the operation', () => {
+    const columns: Readonly<Record<PerfSupportTarget, readonly string[]>> = {
+      'local iOS': ['ios-sim', 'ios-device'],
+      'local tvOS': ['tvos-sim', 'tvos-device'],
+      macOS: ['macos-desktop', 'macos-app'],
+      'local Android': [
+        'android-emulator',
+        'android-device',
+        'android-tv-emulator',
+        'android-tv-device',
+      ],
+      HarmonyOS: ['harmonyos-emulator', 'harmonyos-device'],
+      'Limrun Android': ['limrun-android'],
+    };
+    // Every operation a perf request starts has an entry, so a new perf form cannot skip one.
+    const started = perfRuntimePlanUses
+      .filter((use) => use !== perfNativeCaptureRecoveryUse)
+      .flatMap((use) => use.required);
+    assert.deepEqual(Object.keys(PERF_SUPPORT).sort(), [...started].sort());
+    for (const [operation, targets] of Object.entries(PERF_SUPPORT)) {
+      const admitted = TARGETS.filter((target) => operations.get(target.id)?.has(operation));
+      assert.deepEqual(
+        targets.flatMap((target) => columns[target]).sort(),
+        admitted.map((target) => target.id).sort(),
+        `PERF_SUPPORT.${operation} disagrees with the declared facts`,
+      );
+    }
   });
 });
