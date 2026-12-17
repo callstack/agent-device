@@ -179,7 +179,7 @@ test('closeAndroidApp waits past 2s for a killed process that exits slowly', asy
 });
 
 test.each([
-  ['foreground', 2_000, 1],
+  ['foreground', 10_000, 1],
   ['exit', 10_000, 201],
 ] as const)(
   'closeAndroidApp refuses an exhausted %s fence',
@@ -218,10 +218,10 @@ test.each([
                 ...(phase === 'foreground'
                   ? {
                       initialProcessCount: 1,
-                      foregroundObservations: [1750, 1800, 1850, 1900, 1950].map((ms) => ({
+                      foregroundObservations: [9750, 9800, 9850, 9900, 9950].map((ms) => ({
                         startMs: ms,
                         endMs: ms,
-                        remainingMs: 2000 - ms,
+                        remainingMs: timeoutMs - ms,
                         result: 'target',
                       })),
                     }
@@ -242,9 +242,11 @@ test.each([
 );
 
 test.each([
-  [1_999, true],
-  [2_000, false],
-  [2_001, false],
+  [2_000, true],
+  [2_001, true],
+  [9_999, true],
+  [10_000, false],
+  [10_001, false],
 ] as const)(
   'closeAndroidApp admits a foreground probe completing at %ims only within its fence (success=%s)',
   async (completionMs, succeeds) => {
@@ -277,7 +279,7 @@ test.each([
                 assert.equal(error.code, 'COMMAND_FAILED');
                 assert.equal(error.details?.reason, 'android-app-close-timeout');
                 assert.equal(error.details?.phase, 'foreground');
-                assert.equal(error.details?.timeoutMs, 2_000);
+                assert.equal(error.details?.timeoutMs, 10_000);
                 assert.deepEqual(normalizeError(error).details?.foregroundObservations, [
                   { startMs: 0, endMs: completionMs, remainingMs: 0, result: 'other' },
                 ]);
@@ -291,6 +293,38 @@ test.each([
     }
   },
 );
+
+test('openAndroidApp relaunches as soon as a slow app leaves the foreground', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(0);
+  const launches: number[] = [];
+  try {
+    await withAndroidAdbProvider(
+      {
+        exec: async (args) => {
+          if (args[2] === 'start') launches.push(Date.now());
+          const focus =
+            Date.now() < 3_000 ? 'com.example.app/.MainActivity' : 'com.android.launcher/.Launcher';
+          return {
+            stdout: args[1] === 'dumpsys' ? `mCurrentFocus=Window{42 u0 ${focus}}\n` : '',
+            stderr: '',
+            exitCode: 0,
+          };
+        },
+      },
+      { serial: ANDROID_EMULATOR.id },
+      async () => {
+        await Promise.all([
+          openAndroidApp(ANDROID_EMULATOR, 'com.example.app', { terminateRunningApp: true }),
+          vi.runAllTimersAsync(),
+        ]);
+      },
+    );
+    assert.deepEqual(launches, [3_000]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 test('openAndroidApp refuses to relaunch a package whose stop fence expires', async () => {
   vi.useFakeTimers();
@@ -621,10 +655,10 @@ test('foreground probe failure retains bounded history in request diagnostics an
         ...[100, 150, 200, 250].map((ms) => ({
           startMs: ms,
           endMs: ms,
-          remainingMs: 2000 - ms,
+          remainingMs: 10_000 - ms,
           result: 'target',
         })),
-        { startMs: 300, endMs: 300, remainingMs: 1700, result: 'error' },
+        { startMs: 300, endMs: 300, remainingMs: 9700, result: 'error' },
       ],
     });
   } finally {
