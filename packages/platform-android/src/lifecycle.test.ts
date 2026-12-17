@@ -570,11 +570,11 @@ const metroHints = () => ({
   values: { metroHost: 'localhost', metroPort: '8085' },
   apply: vi.fn(async () => {}),
 });
-test.each(['direct', 'app-bound', 'follow-up'])(
+test.each(['direct', 'app-bound', 'follow-up', 'unrelated'])(
   'the %s localhost URL respects the selected Metro route',
   async (kind) => {
     bindAndroidAdbHostStub();
-    const url = 'http://localhost:8085/path';
+    const url = kind === 'unrelated' ? 'http://localhost:9090/path' : 'http://localhost:8085/path';
     const app = 'com.example.app';
     const { lifecycle } = createLifecycle({
       open: async (target, options) => {
@@ -600,13 +600,15 @@ test.each(['direct', 'app-bound', 'follow-up'])(
             execution: { metroRoutePort: 8085 },
             target: kind === 'direct' ? url : app,
             positionals: kind === 'direct' ? [url] : kind === 'app-bound' ? [app, url] : [app],
-            runtimeLaunchUrl: kind === 'follow-up' ? url : undefined,
+            runtimeLaunchUrl: kind === 'follow-up' || kind === 'unrelated' ? url : undefined,
             runtimeHints: metroHints(),
           }),
         ),
     );
     expect(commands.some((command) => command.includes(url))).toBe(true);
-    expect(commands.some((command) => command.startsWith('reverse'))).toBe(false);
+    expect(commands.filter((command) => command.startsWith('reverse'))).toEqual(
+      kind === 'unrelated' ? ['reverse tcp:9090 tcp:9090'] : [],
+    );
   },
 );
 

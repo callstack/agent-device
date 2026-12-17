@@ -493,7 +493,7 @@ test.each([true, false])(
   },
 );
 
-test('app-bound opt-out survives relaunch and recorded replay, but not an explicit URL', async () => {
+test.each([true, false])('opt-out survives hint merges and replay (URL %s)', async (initialUrl) => {
   const { store, close } = metroSession();
   const session = 'metro-route';
   const url = 'http://localhost:8085/page';
@@ -511,7 +511,7 @@ test('app-bound opt-out survives relaunch and recorded replay, but not an explic
     {
       ...req,
       flags: { ...req.flags, metroReverse: false },
-      runtime: { metroPort: 8085, launchUrl: url },
+      runtime: { metroPort: 8085, launchUrl: initialUrl ? url : undefined },
     },
     binding,
   );
@@ -525,6 +525,12 @@ test('app-bound opt-out survives relaunch and recorded replay, but not an explic
   await runSessionCommand(store, { ...req, flags: { ...req.flags, relaunch: true } }, binding);
   await runSessionCommand(store, { ...req, positionals: ['com.example.demo', url] }, binding);
   expect(ports).toEqual([8085, 8085, undefined]);
+  expect(await set({ launchUrl: 'http://localhost:9090/unrelated' })).toMatchObject({ ok: true });
+  await runSessionCommand(store, req, binding);
+  expect(ports.at(-1)).toBe(8085);
+  expect(await set({ launchUrl: url })).toMatchObject({ ok: true });
+  await runSessionCommand(store, req, binding);
+  expect(ports.at(-1)).toBe(8085);
   expect(await set({ metroPort: 8086 })).toMatchObject({ ok: true });
   expect(await set({ metroPort: 8085 })).toMatchObject({ ok: true });
   await runSessionCommand(store, req, binding);
@@ -545,7 +551,7 @@ test('app-bound opt-out survives relaunch and recorded replay, but not an explic
     );
   requireLocalMetroFixture.mockRejectedValueOnce(new Error('wrong project'));
   await expect(replay()).rejects.toThrow('wrong project');
-  expect(ports).toHaveLength(4);
+  expect(ports).toHaveLength(6);
   await replay();
   expect(ports.at(-1)).toBe(8085);
   expect(

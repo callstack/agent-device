@@ -1,4 +1,3 @@
-import { localhostUrlPort } from '@agent-device/contracts/command';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../../core/platform-services.ts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
@@ -185,16 +184,10 @@ function sessionLeafPlatform(
 
 function mergedMetroIntent(stored: StoredRuntimeHints | undefined, next: SessionRuntimeHints) {
   if (stored?.metroReverse !== false) return undefined;
-  const { metroHost, metroPort, bundleUrl, launchUrl } = stored.hints;
-  return metroHost === next.metroHost &&
-    metroPort === next.metroPort &&
-    bundleUrl === next.bundleUrl &&
-    (launchUrl === next.launchUrl ||
-      (metroPort !== undefined &&
-        localhostUrlPort(next.launchUrl) === metroPort &&
-        localhostUrlPort(launchUrl) === metroPort))
-    ? false
-    : undefined;
+  const { metroHost, metroPort, bundleUrl } = stored.hints;
+  if (metroPort === undefined || metroPort !== next.metroPort) return undefined;
+  if (metroHost !== next.metroHost || bundleUrl !== next.bundleUrl) return undefined;
+  return stored.metroReverse;
 }
 
 function setRuntimeCommand(params: {
