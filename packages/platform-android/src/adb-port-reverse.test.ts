@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest';
 import { bindAndroidAdbHostStub } from './adb-host.fixtures.ts';
-import { createAndroidPortReverseManager } from './adb-port-reverse.ts';
+import {
+  createAndroidPortReverseManager,
+  createExecAndroidPortReverseProvider,
+} from './adb-port-reverse.ts';
 import type { AndroidAdbExecutorResult, AndroidPortReverseProvider } from './adb-transport.ts';
 
 const ok = (stdout = ''): AndroidAdbExecutorResult => ({ exitCode: 0, stdout, stderr: '' });
@@ -24,6 +27,26 @@ test('the manager enforces per-owner mapping ownership and dedupes identical ens
 
   await manager.removeAllOwned('a');
   expect(calls.at(-1)).toEqual(['reverse', '--remove', 'tcp:8081']);
+});
+
+test('cleanup skips mappings added while an earlier removal is in flight', async () => {
+  const removed: string[] = [];
+  const pending = Promise.withResolvers<void>();
+  const reverse = createExecAndroidPortReverseProvider(async (args) => {
+    if (args[1] === '--remove') {
+      removed.push(args[2]!);
+      await pending.promise;
+    }
+    return ok();
+  });
+  await reverse.ensure({ local: 'tcp:8081', remote: 'tcp:8081', ownerId: 'metro' });
+  const cleanup = reverse.removeAllOwned('metro');
+  await reverse.ensure({ local: 'tcp:8082', remote: 'tcp:8082', ownerId: 'metro' });
+  pending.resolve();
+  await cleanup;
+  expect(removed).toEqual(['tcp:8081']);
+  await reverse.removeAllOwned('metro');
+  expect(removed).toEqual(['tcp:8081', 'tcp:8082']);
 });
 
 test('remove tolerates an already-missing listener but rethrows real failures', async () => {

@@ -1,8 +1,7 @@
 import { test, vi } from 'vitest';
-import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 
 import path from 'node:path';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';

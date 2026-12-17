@@ -37,6 +37,10 @@ type ReverseManager = AndroidPortReverseProvider & {
 };
 const managedAndroidPortReverseProviders = new WeakSet<AndroidPortReverseProvider>();
 
+function ownedMappings(mappings: Iterable<AndroidPortReverseMapping>, ownerId: string) {
+  return [...mappings].filter((mapping) => mapping.ownerId === ownerId);
+}
+
 export function createAndroidPortReverseManager(
   provider: AndroidAdbProvider | AndroidAdbExecutor,
 ): ReverseManager;
@@ -117,7 +121,7 @@ export function createAndroidPortReverseManager(
       active.delete(local);
     },
     async removeAllOwned(ownerId, options) {
-      const owned = [...active.values()].filter((mapping) => mapping.ownerId === ownerId);
+      const owned = ownedMappings(active.values(), ownerId);
       if (!owned.length) return reverse.removeAllOwned(ownerId, options);
       for (const { local } of owned) await manager.remove(local, options);
     },
@@ -189,9 +193,7 @@ export function createExecAndroidPortReverseProvider(
     },
     remove,
     async removeAllOwned(ownerId, options) {
-      for (const mapping of [...bound.values()]) {
-        if (mapping.ownerId === ownerId) await remove(mapping.local, options);
-      }
+      for (const { local } of ownedMappings(bound.values(), ownerId)) await remove(local, options);
     },
     list,
   };
