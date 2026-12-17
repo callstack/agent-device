@@ -167,52 +167,18 @@ function assertSubjects(
   qualification: CellQualification | undefined,
   data: MatrixData,
 ): void {
-  const advertised = advertisedOperations(row);
-  const admitted = data.subjects.get(columnId);
-  const mirror = mirroredLocalTarget(columnId);
-  const failing: string[] = [];
-  for (const [operation, declared] of Object.entries(qualification?.subjects ?? {})) {
-    if (!advertised.includes(operation)) failing.push(`${operation} is not advertised by the row`);
-    const actual = admitted?.get(operation) ?? new Set<string>();
-    failing.push(
-      ...declared
-        .filter((subject) => !actual.has(subject))
-        .map((subject) => `${operation} refuses declared subject ${subject}`),
-      ...[...actual]
-        .filter((subject) => !declared.includes(subject))
-        .map((subject) => `${operation} admits undeclared subject ${subject}`),
-    );
-  }
-  for (const operation of Object.keys(qualification?.exceptSubjects ?? {})) {
-    if (!mirror) failing.push(`${operation} declares exceptions, but no local column mirrors it`);
-    else if (!advertised.includes(operation)) {
-      failing.push(`${operation} is not advertised by the row`);
-    }
-  }
-  for (const operation of advertised) {
-    if (
-      !mirror ||
-      qualification?.subjects?.[operation] ||
-      qualification?.refuses?.includes(operation)
-    ) {
-      continue;
-    }
-    const local = data.subjects.get(mirror)?.get(operation) ?? new Set<string>();
-    const actual = admitted?.get(operation) ?? new Set<string>();
-    const refused = [...local].filter((subject) => !actual.has(subject));
-    const excepted = qualification?.exceptSubjects?.[operation] ?? [];
-    failing.push(
-      ...refused
-        .filter((subject) => !excepted.includes(subject))
-        .map((subject) => `${operation} refuses ${subject}, which ${mirror} admits`),
-      ...excepted
-        .filter((subject) => !refused.includes(subject))
-        .map(
-          (subject) =>
-            `${operation} declares exception ${subject}, which ${mirror} and this column agree on`,
-        ),
-    );
-  }
+  const context: SubjectContext = {
+    advertised: advertisedOperations(row),
+    admitted: data.subjects.get(columnId),
+    mirror: mirroredLocalTarget(columnId),
+    qualification,
+    data,
+  };
+  const failing = [
+    ...declaredSubjectFailures(context),
+    ...exceptionPlacementFailures(context),
+    ...mirroredSubjectFailures(context),
+  ];
   if (failing.length > 0) {
     throw new Error(
       `Cell "${row.id}" x "${columnId}" does not hold against the subject facts: ` +
@@ -220,6 +186,84 @@ function assertSubjects(
         'scripts/capability-matrix/annotations.ts and regenerate the page.',
     );
   }
+}
+
+type SubjectContext = Readonly<{
+  advertised: readonly string[];
+  admitted: ReadonlyMap<string, ReadonlySet<string>> | undefined;
+  mirror: string | undefined;
+  qualification: CellQualification | undefined;
+  data: MatrixData;
+}>;
+
+function admittedFor(
+  subjects: ReadonlyMap<string, ReadonlySet<string>> | undefined,
+  operation: string,
+): ReadonlySet<string> {
+  return subjects?.get(operation) ?? new Set<string>();
+}
+
+function without(items: Iterable<string>, other: ReadonlySet<string>): string[] {
+  return [...items].filter((item) => !other.has(item));
+}
+
+/** A declared `subjects` list must equal what the facts admit. */
+function declaredSubjectFailures({
+  advertised,
+  admitted,
+  qualification,
+}: SubjectContext): string[] {
+  return Object.entries(qualification?.subjects ?? {}).flatMap(([operation, declared]) => {
+    const actual = admittedFor(admitted, operation);
+    return [
+      ...(advertised.includes(operation) ? [] : [`${operation} is not advertised by the row`]),
+      ...without(declared, actual).map(
+        (subject) => `${operation} refuses declared subject ${subject}`,
+      ),
+      ...without(actual, new Set(declared)).map(
+        (subject) => `${operation} admits undeclared subject ${subject}`,
+      ),
+    ];
+  });
+}
+
+/** `exceptSubjects` belongs only on a mirrored column, for an advertised operation. */
+function exceptionPlacementFailures({
+  advertised,
+  mirror,
+  qualification,
+}: SubjectContext): string[] {
+  return Object.keys(qualification?.exceptSubjects ?? {}).flatMap((operation) => {
+    if (!mirror) return [`${operation} declares exceptions, but no local column mirrors it`];
+    return advertised.includes(operation) ? [] : [`${operation} is not advertised by the row`];
+  });
+}
+
+/**
+ * On a mirrored column, the subjects the local column admits and this column refuses must equal
+ * the cell's exceptions, for every advertised operation the cell neither lists nor refuses.
+ */
+function mirroredSubjectFailures(context: SubjectContext): string[] {
+  const { advertised, admitted, mirror, qualification, data } = context;
+  if (!mirror) return [];
+  const checked = advertised.filter(
+    (operation) =>
+      !qualification?.subjects?.[operation] && !qualification?.refuses?.includes(operation),
+  );
+  return checked.flatMap((operation) => {
+    const local = admittedFor(data.subjects.get(mirror), operation);
+    const refused = new Set(without(local, admittedFor(admitted, operation)));
+    const excepted = qualification?.exceptSubjects?.[operation] ?? [];
+    return [
+      ...without(refused, new Set(excepted)).map(
+        (subject) => `${operation} refuses ${subject}, which ${mirror} admits`,
+      ),
+      ...without(excepted, refused).map(
+        (subject) =>
+          `${operation} declares exception ${subject}, which ${mirror} and this column agree on`,
+      ),
+    ];
+  });
 }
 
 /** The local target with the same device shape as a provider target, if the matrix has one. */
