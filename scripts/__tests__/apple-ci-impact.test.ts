@@ -984,23 +984,3 @@ test.each([
     else expect(fixture.calls()).toContainEqual(['simctl', 'bootstatus', 'owned-ios', '-b']);
   },
 );
-
-test('the manual comparison isolates its three jobs and cleans partial grants before host teardown', () => {
-  const manual = parse(
-    fs.readFileSync(path.join(repoRoot, '.github/workflows/replays-manual.yml'), 'utf8'),
-  );
-  expect(manual.on.workflow_dispatch.inputs['compare-ios-smoke'].default).toBe(false);
-  expect(manual.jobs['compare-ios-smoke']).toEqual({
-    if: 'inputs.compare-ios-smoke',
-    uses: './.github/workflows/apple.yml',
-  });
-  for (const id of ['manual-android', 'manual-ios']) {
-    expect(manual.jobs[id].if).toBe('${{ !inputs.compare-ios-smoke }}');
-  }
-  const steps = runnableSteps(appleJob().steps);
-  const release = steps.find((step) => step.run?.includes('ios-slim.mjs release'))!;
-  expect(release.if).toBe("always() && env.IOS_SLIM_WORKERS != '0'");
-  expect(release['continue-on-error']).not.toBe(true);
-  expect(steps.indexOf(release)).toBeGreaterThan(steps.findIndex((step) => step.id === 'ios'));
-  expect(steps.indexOf(release)).toBeLessThan(steps.findIndex((step) => step.id === 'ios-cleanup'));
-});

@@ -33,6 +33,7 @@ export function writeCoverageReport(context: LiveContext): void {
     tier: context.tier,
     udid: context.udid,
     startedAtMs: context.startedAtMs,
+    endedAtMs: context.endedAtMs,
   });
 }
 

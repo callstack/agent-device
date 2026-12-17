@@ -20,7 +20,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ inputs.compare-ios-smoke && 'comparison' || 'replay' }}
   cancel-in-progress: true
 
 jobs:

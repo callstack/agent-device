@@ -105,5 +105,7 @@ Compare jobs with the same SHA, runtime, runner cache result and fixture source.
 Check each job conclusion before you compare speed.
 In each Apple artifact, read the coverage reports under `test/artifacts/ios-simulator`.
 For a parallel run, check the aggregate report for complete coverage.
+Use each worker report to compare `startedAtMs` and `endedAtMs` for the worker and its scenarios.
+If the latest scenario start precedes the earliest end across the selected scenarios, their execution overlapped.
 Use the worker timings and `ios-host-pressure.log` to check contention.
 For the grant times, read `ios-slim.json`.

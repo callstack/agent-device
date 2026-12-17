@@ -119,6 +119,8 @@ export async function runIosSimulatorE2E(testContext?: TestContext): Promise<voi
   const aggregate = {
     ...context,
     shard: undefined,
+    startedAtMs: Math.min(...devices.map((device) => device.startedAtMs)),
+    endedAtMs: Date.now(),
     artifactDir: path.join(context.artifactDir, 'aggregate'),
     completedScenarios: devices.flatMap((device) => device.completedScenarios),
     timings: devices.flatMap((device) => device.timings),
@@ -136,6 +138,7 @@ async function runDevice(
   verifyCapture: boolean,
   testContext?: TestContext,
 ): Promise<void> {
+  context.startedAtMs = Date.now();
   let primaryError: unknown;
   try {
     await prepareRunner(context);
@@ -260,6 +263,7 @@ async function finalizeLiveRun(context: LiveContext): Promise<unknown> {
   } catch (error) {
     cleanupError = combineErrors(cleanupError, error, 'cleanup and daemon stop failed');
   }
+  context.endedAtMs = Date.now();
   try {
     writeCoverageReport(context);
   } catch (error) {

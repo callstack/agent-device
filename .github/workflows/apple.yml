@@ -328,15 +328,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          echo 'Mac jobs at $0.08/min. Failed attempts include time spent before failure.' >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          echo "Attempt $GITHUB_RUN_ATTEMPT at \$0.08/min. Failed jobs include time spent before failure." >> "$GITHUB_STEP_SUMMARY"
           echo >> "$GITHUB_STEP_SUMMARY"
           echo '| Job | SHA | Result | Seconds | Prorated USD | Rounded USD |' >> "$GITHUB_STEP_SUMMARY"
           echo '|---|---|---|---:|---:|---:|' >> "$GITHUB_STEP_SUMMARY"
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" --jq '
-            .jobs[] | select(.name | contains("Smoke Tests (ios) slim-")) |
-            ((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601)) as $seconds |
-            [.name, .head_sha, .conclusion, $seconds, ($seconds / 60 * 0.08), (($seconds / 60 | ceil) * 0.08)] | map(tostring) | "| " + join(" | ") + " |"
-          ' | tee -a "$GITHUB_STEP_SUMMARY"
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" |
+            jq -er '
+              [.jobs[] | select(.name | contains("Smoke Tests (ios) slim-"))] |
+              if (map(.name | split(" / ") | last) | sort) !=
+                 (["0", "2", "4"] | map("Smoke Tests (ios) slim-" + .))
+                 or any(.head_sha != env.GITHUB_SHA or .status != "completed" or (.run_attempt | tostring) != env.GITHUB_RUN_ATTEMPT)
+              then error("Expected one completed Mac job per configuration at the current SHA") else .[] end |
+              ((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601)) as $seconds |
+              [.name, .head_sha, .conclusion, $seconds, ($seconds / 60 * 0.08), (($seconds / 60 | ceil) * 0.08)] |
+              map(tostring) | "| " + join(" | ") + " |"
+            ' | tee -a "$GITHUB_STEP_SUMMARY"; then
+            echo "Incomplete comparison. Check for a partial rerun or an Actions API failure. Rerun all jobs together." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
   select-runner-build:
     name: Select Apple SDK builds

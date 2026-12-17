@@ -25,6 +25,7 @@ export type LiveContext = LiveDeviceContext<IosSimulatorBehaviorId> & {
   appPath: string;
   stateDir: string;
   runnerLogPath?: string;
+  endedAtMs?: number;
   shard?: readonly { id: string }[];
   tier: Tier;
   udid: string;
