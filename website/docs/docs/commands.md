@@ -2977,7 +2977,7 @@ agent-device connect [cloud] list [--platform ios|android] [--form <form>] [--de
 | `--force, --overwrite` | Replace an active connection |
 | `--no-login` | Connect: fail instead of starting implicit cloud login |
 | `--vendor <id>` | Connect cloud: choose a device vendor |
-| `--max-minutes <minutes>` | Connect cloud: request a maximum session duration in minutes, at least 5 |
+| `--max-minutes <minutes>` | Connect cloud: request a maximum session duration in minutes; the cloud service requires at least 5 |
 | `--max-usd <decimal>` | Connect cloud: cap the charge for this session in USD, for example 0.50 |
 | `--app-url <url>` | Connect cloud: preload an app from an HTTPS archive |
 | `--needs <capability,...>` | Connect cloud: require each of these comma-separated capabilities |
