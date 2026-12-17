@@ -33,10 +33,6 @@ import {
   DAEMON_RPC_PROTOCOL_VERSION,
 } from '@agent-device/contracts/daemon-http';
 import {
-  carriesUnbackedHostPathInstallSource,
-  hostPathInstallSourceRefusedResponse,
-} from './install-source-admission.ts';
-import {
   createProxyUpstream,
   INSECURE_UPSTREAM_HINT,
   normalizeToken,
@@ -310,8 +306,12 @@ async function handleDaemonRoute(
   );
   if (staleInstance) return staleInstance;
 
-  if (carriesUnbackedHostPathInstallSource(rpcBody)) {
-    return hostPathInstallSourceRefusedResponse(readJsonRpcId(rpcBody));
+  if (rpcBody !== undefined) {
+    const { carriesUnbackedHostPathInstallSource, hostPathInstallSourceRefusedResponse } =
+      await import('./install-source-admission.ts');
+    if (carriesUnbackedHostPathInstallSource(rpcBody)) {
+      return hostPathInstallSourceRefusedResponse(readJsonRpcId(rpcBody));
+    }
   }
 
   return await forwardProxyRequest({ request, route, options, rpcBody, caller });
@@ -420,13 +420,14 @@ async function readUpstreamHealth(
   request: Request,
   options: NormalizedProxyOptions,
 ): Promise<unknown> {
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(UPSTREAM_HEALTH_TIMEOUT_MS)]);
   const target = await options.upstream.current();
   try {
     const response = await options.upstreamFetch(
       forwardedRequest(request, buildDaemonHttpUrl(target.baseUrl, 'health'), {
         method: 'GET',
         headers: buildUpstreamHeaders(new Headers(), target.token, '/health'),
-        signal: AbortSignal.any([request.signal, AbortSignal.timeout(UPSTREAM_HEALTH_TIMEOUT_MS)]),
+        signal,
       }),
     );
     const text = await response.text();
