@@ -219,6 +219,14 @@ extension RunnerTests {
     )
     XCTAssertEqual(evaluateSnapshot(button).label, "Sign in")
 
+    var nested = ElementAttributesFixture(.staticText, frame, label: "Deep text")
+    for _ in 0..<4 {
+      nested = ElementAttributesFixture(.other, frame, children: [nested])
+    }
+    XCTAssertEqual(evaluateSnapshot(nested).label, "Deep text")
+    let outer = ElementAttributesFixture(.button, frame, children: [nested])
+    XCTAssertEqual(evaluateSnapshot(outer).label, "")
+
     let valuedCell = ElementAttributesFixture(.cell, frame, value: " 42 ")
     XCTAssertEqual(evaluateSnapshot(valuedCell).label, "42", "the value fallback is trimmed")
   }

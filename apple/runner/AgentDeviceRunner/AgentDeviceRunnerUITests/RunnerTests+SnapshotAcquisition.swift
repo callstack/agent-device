@@ -226,7 +226,7 @@ extension RunnerTests {
   }
 
   func evaluateSnapshot(_ snapshot: XCUIElementSnapshot) -> SnapshotEvaluation {
-    let label = Self.labelText(for: snapshot, ownLabel: snapshot.label)
+    let label = aggregatedLabel(for: snapshot) ?? ""
     let identifier = snapshot.identifier.trimmingCharacters(in: .whitespacesAndNewlines)
     let valueText = Self.valueText(snapshot.value)
     return SnapshotEvaluation(
@@ -237,28 +237,6 @@ extension RunnerTests {
       focused: snapshotHasFocus(snapshot),
       selected: snapshotIsSelected(snapshot)
     )
-  }
-
-  /// The element types named by their own label only (#5641): the simulator AX bridge reports a
-  /// text input's label as the element's own, never its value's or a descendant's, so a client
-  /// mixing the readers resolves the same field. Every other element keeps the aggregated label.
-  static let ownLabelOnlyElementTypes: Set<XCUIElement.ElementType> = [
-    .textField, .secureTextField, .searchField, .textView,
-  ]
-
-  static func labelText(for snapshot: XCUIElementSnapshot, ownLabel: String) -> String {
-    let text = ownLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !text.isEmpty { return text }
-    if ownLabelOnlyElementTypes.contains(snapshot.elementType) { return "" }
-    if let value = snapshot.value {
-      let valueText = String(describing: value).trimmingCharacters(in: .whitespacesAndNewlines)
-      if !valueText.isEmpty { return valueText }
-    }
-    for child in snapshot.children {
-      let childLabel = labelText(for: child, ownLabel: child.label)
-      if !childLabel.isEmpty { return childLabel }
-    }
-    return ""
   }
 
   func makeSnapshotNode(
@@ -316,12 +294,12 @@ extension RunnerTests {
   /// The element types whose `placeholderValue` the element sweeps read. On a live `XCUIElement`
   /// every attribute is one more lookup inside the sweep's deadline, so only text entry pays for
   /// it; a snapshot-based producer reads the attribute off the snapshot it already holds.
-  static let placeholderElementTypes: Set<XCUIElement.ElementType> = [
+  static let textEntryElementTypes: Set<XCUIElement.ElementType> = [
     .textField, .secureTextField, .searchField, .textView,
   ]
 
   func elementPlaceholderText(_ element: XCUIElement, type: XCUIElement.ElementType) -> String? {
-    guard Self.placeholderElementTypes.contains(type) else { return nil }
+    guard Self.textEntryElementTypes.contains(type) else { return nil }
     return placeholderText(element.placeholderValue)
   }
 
@@ -331,6 +309,22 @@ extension RunnerTests {
 #else
     return app.frame
 #endif
+  }
+
+  private func aggregatedLabel(for snapshot: XCUIElementSnapshot, depth: Int = 0) -> String? {
+    if depth > 4 { return nil }
+    let text = snapshot.label.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !text.isEmpty { return text }
+    // Typed content and scroll indicators do not name a text input.
+    if Self.textEntryElementTypes.contains(snapshot.elementType) { return nil }
+    if let value = Self.valueText(snapshot.value)?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !value.isEmpty { return value }
+    for child in snapshot.children {
+      if let childLabel = aggregatedLabel(for: child, depth: depth + 1) {
+        return childLabel
+      }
+    }
+    return nil
   }
 
   func appendCollapsedTabFallbackNodes(

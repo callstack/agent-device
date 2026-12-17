@@ -992,7 +992,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
 /// The snapshot's string attribute. The value is copied verbatim (#5641), the way the simulator
 /// AX bridge reports it; every other key keeps the trimmed reading, including the modal scope's
 /// label and identifier.
-+ (NSString *)stringValueForKey:(NSString *)key snapshot:(id)snapshot
++ (nullable NSString *)stringValueForKey:(NSString *)key snapshot:(id)snapshot
 {
   id value = nil;
   @try {
