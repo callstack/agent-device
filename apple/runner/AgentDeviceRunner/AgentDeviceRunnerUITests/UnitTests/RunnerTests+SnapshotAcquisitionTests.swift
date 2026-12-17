@@ -231,6 +231,18 @@ extension RunnerTests {
     XCTAssertEqual(evaluateSnapshot(valuedCell).label, "42", "the value fallback is trimmed")
   }
 
+  @MainActor
+  private func regularTreeFixture(_ window: XCUIElementSnapshot) -> (SnapshotTraversalContext, CaptureHint) {
+    let context = SnapshotTraversalContext(
+      queryRoot: app, rootSnapshot: window, rootReadDuration: 0,
+      viewport: .missing(reason: .notProvided), keyboardBand: nil
+    )
+    let hint = CaptureHint(
+      projection: .regular, depth: nil, regularPresentedDepth: nil, interactiveOnly: false, customActions: false
+    )
+    return (context, hint)
+  }
+
   /// The unlabelled rule reaches the full regular walk, not just the per-node evaluation: the
   /// empty text view with its scroll-indicator child survives the fold unnamed and without value.
   @MainActor
@@ -244,13 +256,7 @@ extension RunnerTests {
       ]
     )
     let window = ElementAttributesFixture(.window, frame, children: [textView])
-    let context = SnapshotTraversalContext(
-      queryRoot: app, rootSnapshot: window, rootReadDuration: 0,
-      viewport: .missing(reason: .notProvided), keyboardBand: nil
-    )
-    let hint = CaptureHint(
-      projection: .regular, depth: nil, regularPresentedDepth: nil, interactiveOnly: false, customActions: false
-    )
+    let (context, hint) = regularTreeFixture(window)
     let capture = try recursiveTreeSnapshotAcquisition(
       context: context, policy: .fullBounds, hint: hint, processingDeadline: .distantFuture
     )
@@ -269,13 +275,7 @@ extension RunnerTests {
     duplicate.hasFocus = true
     let tile = ElementAttributesFixture(.other, frame, label: "Tile", children: [duplicate])
     let window = ElementAttributesFixture(.window, frame, label: "Window", children: [tile])
-    let context = SnapshotTraversalContext(
-      queryRoot: app, rootSnapshot: window, rootReadDuration: 0,
-      viewport: .missing(reason: .notProvided), keyboardBand: nil
-    )
-    let hint = CaptureHint(
-      projection: .regular, depth: nil, regularPresentedDepth: nil, interactiveOnly: false, customActions: false
-    )
+    let (context, hint) = regularTreeFixture(window)
     for policy in [RegularSnapshotTree.Policy.tvOS, .fullBounds, .originOnly] {
       let capture = try recursiveTreeSnapshotAcquisition(
         context: context, policy: policy, hint: hint, processingDeadline: .distantFuture
