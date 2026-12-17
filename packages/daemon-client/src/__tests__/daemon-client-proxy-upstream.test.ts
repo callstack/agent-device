@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { unlinkSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { expect, test, vi } from 'vitest';
 import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
@@ -43,7 +43,13 @@ test('the proxy upstream is the managed local HTTP daemon of the resolved state 
 
 test('the bound daemon must still own the registered endpoint and token', async () => {
   const stateDir = mkdtempForTestSync('proxy-current-');
-  const info = { pid: process.pid, httpPort: 54321, token: 'original', port: 54322 };
+  const info = {
+    pid: process.pid,
+    httpPort: 54321,
+    token: 'original',
+    port: 54322,
+    processStartTime: 'start',
+  };
   mocks.ensureStartedDaemon.mockResolvedValue({ info, startedByClient: false });
   const upstream = await ensureProxyUpstreamDaemon({ stateDir, host: createTestHostEnvironment() });
   expect(await upstream.isCurrent()).toBe(false);
@@ -55,8 +61,44 @@ test('the bound daemon must still own the registered endpoint and token', async 
     { token: 'changed' },
     { pid: process.pid + 1 },
     { processStartTime: 'changed' },
+    { processStartTime: undefined },
   ]) {
     writeFileSync(infoPath, JSON.stringify({ ...info, ...change }));
     expect(await upstream.isCurrent()).toBe(false);
   }
+});
+
+test('matching registrations without a start time require a full ensure', async () => {
+  const stateDir = mkdtempForTestSync('proxy-missing-start-');
+  const info = { pid: process.pid, httpPort: 54321, token: 'original', port: 54322 };
+  mocks.ensureStartedDaemon.mockResolvedValue({ info, startedByClient: false });
+  const upstream = await ensureProxyUpstreamDaemon({ stateDir, host: createTestHostEnvironment() });
+  writeFileSync(resolveDaemonPaths(stateDir).infoPath, JSON.stringify(info));
+  expect(await upstream.isCurrent()).toBe(false);
+});
+
+test('registration refusals survive the reuse check and clear on repair', async () => {
+  const stateDir = mkdtempForTestSync('proxy-repair-');
+  const info = {
+    pid: process.pid,
+    httpPort: 54321,
+    token: 'original',
+    port: 54322,
+    processStartTime: 'start',
+  };
+  mocks.ensureStartedDaemon.mockResolvedValue({ info, startedByClient: false });
+  const upstream = await ensureProxyUpstreamDaemon({ stateDir, host: createTestHostEnvironment() });
+  const { infoPath, lockPath } = resolveDaemonPaths(stateDir);
+  writeFileSync(infoPath, '{');
+  await expect(upstream.isCurrent()).rejects.toMatchObject({
+    details: { reason: 'daemon-record-unreadable' },
+  });
+  writeFileSync(infoPath, JSON.stringify(info));
+  expect(await upstream.isCurrent()).toBe(true);
+  writeFileSync(lockPath, 'not a lock directory');
+  await expect(upstream.isCurrent()).rejects.toMatchObject({
+    details: { reason: 'daemon_registration_unproven' },
+  });
+  unlinkSync(lockPath);
+  expect(await upstream.isCurrent()).toBe(true);
 });

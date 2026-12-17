@@ -57,6 +57,7 @@ export async function ensureProxyUpstreamDaemon(
       return (
         current !== null &&
         current.pid === info.pid &&
+        Boolean(info.processStartTime?.trim()) &&
         current.processStartTime === info.processStartTime &&
         current.httpPort === info.httpPort &&
         current.token === info.token &&
