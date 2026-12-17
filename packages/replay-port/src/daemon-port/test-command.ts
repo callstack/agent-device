@@ -12,7 +12,7 @@ import type {
   ReplayScriptSourceBundle,
 } from '@agent-device/contracts/replay';
 import { REPLAY_SCRIPT_SOURCE_REQUIRED_MESSAGE } from '@agent-device/replay-port/script-source';
-import type { ReplayScriptMetadata } from '@agent-device/ad-script';
+import { resolveReplayFormat, type ReplayScriptMetadata } from '@agent-device/ad-script';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import { portableArtifactFileName } from '@agent-device/host-kit/path-resolution';
 import type { ReplayCommand, ReplayTestCommand } from '@agent-device/replay-port/command-types';
@@ -189,6 +189,9 @@ export async function runReplayTestCommand(command: ReplayTestCommand): Promise<
   // Translating flags can reject them (mutually exclusive or non-positive shard counts).
   // That rejection has always surfaced as an INVALID_ARGS response, so it is caught here
   // rather than escaping the handler now that translation happens before the suite runs.
+  const remoteSuite = Boolean(
+    command.publicNetworkOnly || req.meta?.clientArtifactPaths?.artifactsDir,
+  );
   let suiteRequest: ReplayTestSuiteRequest;
   // #1802: the caller expanded its own paths/globs and sent one script source bundle per
   // discovered source. `sourceBundles` is that list, keyed below by entry path so each nested
@@ -197,9 +200,7 @@ export async function runReplayTestCommand(command: ReplayTestCommand): Promise<
   try {
     suiteRequest = {
       ...toReplayTestSuiteRequest(req, sessionName, command.host.cwd),
-      ...(command.publicNetworkOnly || req.meta?.clientArtifactPaths?.artifactsDir
-        ? { suiteInvocationId: randomUUID() }
-        : {}),
+      ...(remoteSuite ? { suiteInvocationId: randomUUID() } : {}),
     };
     sourceBundles = requireReplayTestScriptSources(req);
   } catch (error) {
@@ -231,16 +232,23 @@ export async function runReplayTestCommand(command: ReplayTestCommand): Promise<
       shard,
       onStep,
     }) => {
-      const captureArtifacts = (step: DaemonWireRequest, response: DaemonResponse) => {
+      const retainScreenshotNames =
+        remoteSuite && resolveReplayFormat(filePath, req.flags?.replayBackend) === 'ad';
+      const captureArtifacts = (
+        remoteScreenshot: boolean,
+        requested: string | undefined,
+        response: DaemonResponse,
+      ) => {
         if (!artifactPaths) return;
         for (const entry of collectReplayActionArtifactPaths(response)) artifactPaths.add(entry);
-        if (!command.publicNetworkOnly || step.command !== 'screenshot' || !response.ok) return;
-        const requested = step.positionals?.[0];
+        if (!remoteScreenshot || !response.ok) return;
         const source = response.data?.path;
-        if (!requested || typeof source !== 'string' || !artifactPaths.has(source)) return;
+        if (typeof source !== 'string' || !artifactPaths.has(source)) return;
         // The script may come from either OS. Only its final component names the archive copy.
-        const name = portableArtifactFileName(path.win32.basename(requested));
-        if (name) onArtifactName?.(source, name);
+        const name = requested
+          ? portableArtifactFileName(path.win32.basename(requested))
+          : undefined;
+        onArtifactName?.(source, name ?? path.basename(source));
       };
 
       const nestedFlags = buildNestedReplayFlags({
@@ -297,8 +305,15 @@ export async function runReplayTestCommand(command: ReplayTestCommand): Promise<
               ? await startReplayTestVideoRecordingIfReady(videoRecordingParams)
               : undefined;
             if (startResponse && !startResponse.ok) return startResponse;
-            const response = await invoke(nestedReq);
-            captureArtifacts(nestedReq, response);
+            // The resolved path supplies the archive name, not the daemon capture destination.
+            const remoteScreenshot = retainScreenshotNames && nestedReq.command === 'screenshot';
+            const requested = remoteScreenshot
+              ? (nestedReq.positionals?.[0] ?? nestedReq.flags?.out)
+              : undefined;
+            const response = await invoke(
+              remoteScreenshot ? withoutScreenshotDestination(nestedReq) : nestedReq,
+            );
+            captureArtifacts(remoteScreenshot, requested, response);
             return response;
           },
         }),
@@ -524,6 +539,11 @@ function toReplayTestSuiteRequest(
  * launch-argument capability probe is not inherited: the scheduler builds one per attempt over
  * the attempt's own session.
  */
+function withoutScreenshotDestination(request: DaemonWireRequest): DaemonWireRequest {
+  const { out: _out, ...flags } = request.flags ?? {};
+  return { ...request, positionals: request.positionals?.slice(1), flags };
+}
+
 function nestedReplayCommand(
   command: ReplayTestCommand,
   attempt: {
