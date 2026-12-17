@@ -2804,7 +2804,7 @@ agent-device open com.apple.Preferences
 agent-device disconnect
 ```
 
-Use `--vendor <id>` to select a vendor. Without `--platform`, `connect cloud` reads the catalog after sign-in, within the connect budget, and uses the vendor's platform when exactly one of its platforms is one `connect cloud` can book (`ios` or `android`). Otherwise it fails and lists the bookable platforms the vendor offers, or says it offers none and points to `connect cloud list`. Use `--max-minutes <minutes>` to request a duration. The JSON output includes the rental deadline. Pass `--show-viewer` to open the live viewer in your browser.
+Use `--vendor <id>` to select a vendor. Without `--platform`, `connect cloud` reads the catalog after sign-in, within the connect budget, and uses the vendor's platform when exactly one of its platforms is one `connect cloud` can book (`ios` or `android`). Otherwise it fails and lists the bookable platforms the vendor offers, or says it offers none and points to `connect cloud list`. Use `--max-minutes <minutes>` to request a duration of at least 5 minutes. A shorter duration fails with `INVALID_ARGS`, `details.reason` `invalid_request` and `details.field` `maxMinutes`. The JSON output includes the rental deadline. Pass `--show-viewer` to open the live viewer in your browser.
 
 Use `--max-usd <decimal>` to cap what the session can charge, for example `--max-usd 0.50`. Pass a positive amount in USD with at most six decimal places. The flag is CLI-only: a project config file cannot set it. The capped request uses a separate endpoint, and a server without that endpoint fails with `budget_cap_unsupported` before it starts a device. The CLI never retries without the cap. A cap can shorten the session below `--max-minutes`.
 
@@ -2977,7 +2977,7 @@ agent-device connect [cloud] list [--platform ios|android] [--form <form>] [--de
 | `--force, --overwrite` | Replace an active connection |
 | `--no-login` | Connect: fail instead of starting implicit cloud login |
 | `--vendor <id>` | Connect cloud: choose a device vendor |
-| `--max-minutes <minutes>` | Connect cloud: request a maximum session duration in minutes |
+| `--max-minutes <minutes>` | Connect cloud: request a maximum session duration in minutes, at least 5 |
 | `--max-usd <decimal>` | Connect cloud: cap the charge for this session in USD, for example 0.50 |
 | `--app-url <url>` | Connect cloud: preload an app from an HTTPS archive |
 | `--needs <capability,...>` | Connect cloud: require each of these comma-separated capabilities |
