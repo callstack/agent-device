@@ -10,6 +10,7 @@ import { getAndroidSnapshotHelperSessionDeviceKey } from './snapshot-helper-reti
 import { runAndroidSnapshotHelperSessionTouchCommand } from './snapshot-helper-session.ts';
 import {
   prepareAndroidAutomationHelper,
+  resolveAndroidAutomationHelper,
   androidAutomationHelperIdentity,
 } from './automation-helper-artifact.ts';
 
@@ -82,10 +83,14 @@ export async function runAndroidAutomationHelper(
 > {
   const { action } = request;
   const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
-  if (!(await getLiveAndroidSnapshotHelperSession(deviceKey))?.commands.has(action))
-    return undefined;
+  const session = await getLiveAndroidSnapshotHelperSession(deviceKey);
+  if (!session?.commands.has(action)) return undefined;
   const timeoutMs = action === 'input' ? admitInputTimeoutMs() : ACTION_POLICY[action].timeoutMs;
-  const prepared = await prepareAndroidAutomationHelper(device);
+  // This command never launches instrumentation: an admitted session already runs the verified
+  // artifact, so only a session started without an install check pays for one here.
+  const prepared = session.admitted
+    ? await resolveAndroidAutomationHelper(device)
+    : await prepareAndroidAutomationHelper(device);
   try {
     const headers = await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey,

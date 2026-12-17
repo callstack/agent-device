@@ -101,6 +101,12 @@ export type AndroidSnapshotHelperSession = {
   startedAtMs: number;
   capturedCount: number;
   commands: ReadonlySet<string>;
+  /**
+   * The session started right after a checked install. Android ends the helper process when its
+   * APK is replaced or removed, and only that process can answer the session handshake, so a
+   * command served by an admitted session needs no install check of its own.
+   */
+  admitted: boolean;
 };
 
 /** A session this caller may run commands on, with the budgets it was started under. */
@@ -253,25 +259,6 @@ export async function getLiveAndroidSnapshotHelperSession(
     return undefined;
   }
   return session;
-}
-
-/**
- * Whether the device's session still runs this exact helper build, read from host process state
- * alone. Replacing or removing the helper APK force-stops its process, which ends the session's
- * `am instrument -w` child, so a running session proves its build is still installed.
- */
-export function isAndroidSnapshotHelperSessionRunningBuild(
-  deviceKey: string,
-  build: { packageName: string; versionCode: number; sha256: string },
-): boolean {
-  const session = sessions().get(deviceKey);
-  return (
-    session !== undefined &&
-    !hasAndroidSnapshotHelperProcessEnded(session.process) &&
-    session.helper.packageName === build.packageName &&
-    session.helper.helperVersionCode === build.versionCode &&
-    session.helper.sha256 === build.sha256
-  );
 }
 
 async function resolveAndroidSnapshotHelperSession(params: {
@@ -489,6 +476,7 @@ async function startAndroidSnapshotHelperSession(params: {
     startedAtMs: Date.now(),
     capturedCount: 0,
     commands: new Set(),
+    admitted: params.options.installAdmitted === true,
   };
   try {
     // A helper that announces itself late is a slow `am instrument`, which the one-shot transport it

@@ -33,6 +33,7 @@ import type {
   AndroidAdbExecutor,
   AndroidSnapshotHelperArtifact,
   AndroidSnapshotHelperCaptureOptions,
+  AndroidSnapshotHelperInstallResult,
   AndroidSnapshotHelperMetadata,
   AndroidSnapshotHelperOutput,
 } from './snapshot-helper-types.ts';
@@ -212,6 +213,8 @@ export function buildAndroidSnapshotHelperCaptureOptions(params: {
   artifact: AndroidSnapshotHelperArtifact;
   deviceKey: string;
   signal?: AbortSignal;
+  /** The install check this command ran before it may start a session. */
+  install?: AndroidSnapshotHelperInstallResult;
 }): AndroidSnapshotHelperCaptureOptions {
   return {
     adb: params.adb,
@@ -226,6 +229,7 @@ export function buildAndroidSnapshotHelperCaptureOptions(params: {
     timeoutMs: ANDROID_SNAPSHOT_HELPER_CAPTURE_TIMEOUT_MS,
     commandTimeoutMs: ANDROID_SNAPSHOT_HELPER_COMMAND_TIMEOUT_MS,
     ...(params.signal ? { signal: params.signal } : {}),
+    ...(params.install && params.install.reason !== 'skipped' ? { installAdmitted: true } : {}),
   };
 }
 

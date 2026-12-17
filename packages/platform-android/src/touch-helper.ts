@@ -192,6 +192,7 @@ export async function readAndroidTouchHelperViewportReading(
         adbProvider: prepared.adbProvider,
         artifact: prepared.artifact,
         deviceKey: prepared.deviceKey,
+        install: prepared.install,
       }),
     );
   }

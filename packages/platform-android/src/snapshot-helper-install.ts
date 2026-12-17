@@ -7,7 +7,6 @@ import {
   verifyAndroidHelperApkChecksum,
 } from './helper-package-install.ts';
 import { ANDROID_HELPER_INSTALL_STATE_REASONS } from './helper-artifacts.ts';
-import { isAndroidSnapshotHelperSessionRunningBuild } from './snapshot-helper-session-lifecycle.ts';
 import {
   androidAdbResultError,
   type AndroidAdbExecutor,
@@ -66,44 +65,6 @@ function forgetInstalledSnapshotHelper(cacheKey: string | undefined): void {
   }
 }
 
-/**
- * Whether the install this process verified for the device still holds, without inspecting the APK
- * again. A live session that runs this build proves it, because replacing or removing the APK ends
- * the session's process. Otherwise an unchanged base APK path proves it.
- */
-async function isVerifiedInstallCurrent(
-  options: {
-    adb: AndroidAdbExecutor;
-    artifact: AndroidSnapshotHelperArtifact;
-    deviceKey?: string;
-    timeoutMs?: number;
-    signal?: AbortSignal;
-  },
-  installCacheKey: string | undefined,
-): Promise<boolean> {
-  const verifiedApkPath = installCacheKey
-    ? verifiedSnapshotHelperApkPaths.get(installCacheKey)
-    : undefined;
-  if (options.deviceKey === undefined || verifiedApkPath === undefined) return false;
-  options.signal?.throwIfAborted();
-  const { packageName, versionCode, sha256 } = options.artifact.manifest;
-  if (
-    isAndroidSnapshotHelperSessionRunningBuild(options.deviceKey, {
-      packageName,
-      versionCode,
-      sha256,
-    })
-  )
-    return true;
-  const installedApkPath = await readAndroidHelperBaseApkPath(
-    options.adb,
-    packageName,
-    options.signal,
-    options.timeoutMs,
-  );
-  return installedApkPath === verifiedApkPath;
-}
-
 export async function ensureAndroidSnapshotHelper(options: {
   adb: AndroidAdbExecutor;
   adbProvider?: AndroidAdbProvider | AndroidAdbExecutor;
@@ -127,7 +88,15 @@ export async function ensureAndroidSnapshotHelper(options: {
     };
   }
   const installCacheKey = getInstallCacheKey(options.deviceKey, packageName, versionCode, sha256);
-  if (installPolicy !== 'always' && (await isVerifiedInstallCurrent(options, installCacheKey))) {
+  const verifiedApkPath = installCacheKey
+    ? verifiedSnapshotHelperApkPaths.get(installCacheKey)
+    : undefined;
+  if (
+    installPolicy !== 'always' &&
+    verifiedApkPath !== undefined &&
+    (await readAndroidHelperBaseApkPath(adb, packageName, options.signal, options.timeoutMs)) ===
+      verifiedApkPath
+  ) {
     return {
       packageName,
       versionCode,

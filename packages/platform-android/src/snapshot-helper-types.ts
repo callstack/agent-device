@@ -101,6 +101,11 @@ export type AndroidSnapshotHelperCaptureOptions = {
   idleWait?: 'full' | 'short' | 'none';
   /** A read that reuses another caller's helper cannot retire or replace that session. */
   ownsHelperSession?: boolean;
+  /**
+   * This command checked the helper install just before it may start a session, so a session it
+   * starts runs the verified artifact.
+   */
+  installAdmitted?: boolean;
 };
 
 export type AndroidSnapshotHelperMetadata = {

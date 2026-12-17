@@ -44,10 +44,14 @@ export function androidAutomationHelperIdentity(artifact: AndroidSnapshotHelperA
   };
 }
 
-export async function prepareAndroidAutomationHelper(
+/**
+ * The helper this command selects for the device, without checking its install. Only a command
+ * that never launches instrumentation may stop here: one served by an admitted session.
+ */
+export async function resolveAndroidAutomationHelper(
   device: DeviceInfo,
   signal?: AbortSignal,
-): Promise<PreparedAndroidAutomationHelper> {
+): Promise<Omit<PreparedAndroidAutomationHelper, 'install'>> {
   signal?.throwIfAborted();
   const adbProvider = resolveAndroidAdbProvider(device);
   // Same artifact precedence as snapshot capture: a provider-supplied helper artifact overrides
@@ -60,6 +64,14 @@ export async function prepareAndroidAutomationHelper(
     adb: adbProvider.exec,
     signal,
   });
+  return { adb: adbProvider.exec, adbProvider, artifact, deviceKey };
+}
+
+export async function prepareAndroidAutomationHelper(
+  device: DeviceInfo,
+  signal?: AbortSignal,
+): Promise<PreparedAndroidAutomationHelper> {
+  const { adbProvider, artifact, deviceKey } = await resolveAndroidAutomationHelper(device, signal);
   const install = await withDiagnosticTimer(
     'android_touch_helper_install',
     async () =>

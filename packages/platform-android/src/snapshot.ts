@@ -478,14 +478,16 @@ async function captureAndroidUiHierarchyFromHelper(params: {
   artifact: AndroidSnapshotHelperArtifact;
   helperDeviceKey: string;
   ownsHelperSession: boolean;
+  install: AndroidSnapshotHelperInstallResult;
 }): Promise<AndroidSnapshotHelperOutput> {
-  const { signal, adb, adbProvider, artifact, helperDeviceKey } = params;
+  const { signal, adb, adbProvider, artifact, helperDeviceKey, install } = params;
   const captureOptions = buildAndroidSnapshotHelperCaptureOptions({
     adb,
     adbProvider,
     artifact,
     deviceKey: helperDeviceKey,
     signal,
+    install,
   });
   captureOptions.idleWait = params.idleWait;
   captureOptions.ownsHelperSession = params.ownsHelperSession;
@@ -620,6 +622,7 @@ async function captureAndroidHelperContentAttempt(params: {
       artifact,
       helperDeviceKey,
       ownsHelperSession: params.ownsHelperSession,
+      install,
     });
     helperCapture = formatAndroidHelperCaptureResult(capture, artifact, install.reason);
   } catch (error) {
