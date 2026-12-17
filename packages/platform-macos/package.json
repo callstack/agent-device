@@ -1,6 +1,6 @@
 {
   "name": "@agent-device/macos",
-  "version": "0.22.6-dev",
+  "version": "0.22.7-dev",
   "type": "module",
   "description": "Managed macOS desktop platform plugin for agent-device.",
   "exports": {
