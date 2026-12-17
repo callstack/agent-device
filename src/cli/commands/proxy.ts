@@ -59,6 +59,20 @@ async function startProxy(flags: CliFlags, clientHost: HostEnvironment): Promise
     upstreamToken: daemon.token,
     clientToken: token,
     publicOrigin,
+    // #5640: the daemon behind this proxy can exit after its idle timeout while the proxy keeps
+    // listening. Every forward re-resolves the managed daemon through the same ensure this startup
+    // went through, so the first request after the exit reaches the replacement itself.
+    upstreamResolve: async () => {
+      const resolved = await ensureProxyUpstreamDaemon({
+        stateDir: flags.stateDir,
+        host: clientHost,
+        onTakeover: writeDaemonTakeoverNotice,
+      });
+      return {
+        baseUrl: resolveLocalDaemonBaseUrl(resolved.httpPort),
+        token: resolved.token,
+      };
+    },
   });
   const host = flags.proxyHost?.trim() || '127.0.0.1';
   const port = flags.proxyPort ?? 0;
