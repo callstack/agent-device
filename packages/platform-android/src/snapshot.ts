@@ -346,7 +346,7 @@ async function captureAndroidUiHierarchyWithHelper(
   adb: AndroidAdbExecutor,
   artifact: AndroidSnapshotHelperArtifact,
 ): Promise<AndroidUiHierarchyCapture> {
-  const helperDeviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
+  const helperDeviceKey = getAndroidSnapshotHelperSessionDeviceKey(device, options.helperAdb);
   const { ownsHelperSession, releaseHelperSession } =
     await resolveAndroidSnapshotHelperCaptureOwnership(helperDeviceKey, {
       transient: options.transient !== undefined,

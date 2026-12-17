@@ -5,7 +5,9 @@ import { shellFragment } from '@agent-device/kernel/device-shell';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { sleep } from '@agent-device/host-kit/retry';
 import { findPidToken } from './perf-native-process.ts';
-import { runAdbShell, type AndroidAdbProcess } from './adb-executor.ts';
+import { runAdbShell, type AndroidAdbProcess, type AndroidAdbProvider } from './adb-executor.ts';
+import { resolveAndroidAdbRoute } from './adb-provider-scope.ts';
+import type { AndroidAdbRoute } from './adb-transport.ts';
 import type { AndroidAdbExecutor } from './snapshot-helper-types.ts';
 
 const RETIREMENT_RECOVERY_TIMEOUT_MS = 5_000;
@@ -49,10 +51,40 @@ const pendingRetirementsSlot = Symbol('androidPendingRetirements');
 const pendingRetirements = (): Map<string, PendingRetirement> =>
   runtimeSlot(pendingRetirementsSlot, () => new Map<string, PendingRetirement>());
 
+const routeIds = new WeakMap<AndroidAdbRoute, number>();
+let nextRouteId = 1;
+
+/**
+ * The key of a device's helper state on the route a command takes: the install memo, the session,
+ * the backoff, the holds and the pending retirement. A known route gets keys of its own, so two
+ * routes that use the same serial never share them. The host adb and an unknown route key by serial.
+ */
 export function getAndroidSnapshotHelperSessionDeviceKey(
   device: Pick<DeviceInfo, 'platform' | 'id'>,
+  provider?: AndroidAdbProvider | AndroidAdbExecutor,
 ): string {
-  return `${device.platform}:${device.id}`;
+  const route = resolveAndroidAdbRoute(device, provider);
+  if (!route) return `${device.platform}:${device.id}`;
+  let routeId = routeIds.get(route);
+  if (routeId === undefined) {
+    routeId = nextRouteId++;
+    routeIds.set(route, routeId);
+  }
+  return `${device.platform}:route-${routeId}:${device.id}`;
+}
+
+/** Whether a helper-state key belongs to this device on any route. */
+export function isAndroidSnapshotHelperSessionKeyOfDevice(
+  key: string,
+  device: Pick<DeviceInfo, 'platform' | 'id'>,
+): boolean {
+  if (key === `${device.platform}:${device.id}`) return true;
+  const routePrefix = `${device.platform}:route-`;
+  if (!key.startsWith(routePrefix)) return false;
+  const rest = key.slice(routePrefix.length);
+  const separator = rest.indexOf(':');
+  if (separator < 0) return false;
+  return /^\d+$/.test(rest.slice(0, separator)) && rest.slice(separator + 1) === device.id;
 }
 
 /**

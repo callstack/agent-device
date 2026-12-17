@@ -26,12 +26,14 @@ export {
   androidAdbHostTarget,
   androidAdbInvocation,
   androidAdbSerialTarget,
+  createAndroidAdbRoute,
   lowerAndroidAdbInvocation,
   parseAndroidAdbArgv,
   requireManagedAndroidAdbCommand,
   requireManagedAndroidAdbSerial,
   serializeAndroidAdbInvocation,
   type AndroidAdbInvocation,
+  type AndroidAdbRoute,
 } from './adb-transport.ts';
 export {
   androidAdbResultError,

@@ -168,12 +168,26 @@ export type AndroidTouchInjector = (
 
 export type AndroidGestureViewportProvider = () => Promise<Rect>;
 
+/**
+ * One adb route's identity. The owner of a lease or provider session creates it once and sets it on
+ * the provider it hands out; every wrapper keeps it, because object spread copies it. Helper state is
+ * keyed by route, so two routes that use the same serial never share a helper session or install
+ * memo. A provider without one is an unknown route and keeps serial keying.
+ */
+export type AndroidAdbRoute = Readonly<{ androidAdbRoute: true }>;
+
+export function createAndroidAdbRoute(): AndroidAdbRoute {
+  return Object.freeze({ androidAdbRoute: true });
+}
+
 type AndroidAdbProviderBase = {
   /**
    * Fallback executor for device-scoped adb arguments. Providers may omit explicit
    * methods to keep the legacy exec-shaped pull/install fallback.
    */
   exec: AndroidAdbExecutor;
+  /** The route this provider reaches its device through; absent for an unknown route. */
+  route?: AndroidAdbRoute;
   spawn?: AndroidAdbSpawner;
   reverse?: AndroidPortReverseProvider;
   pull?: AndroidAdbPuller;

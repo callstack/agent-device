@@ -20,6 +20,7 @@ import {
   type AndroidAdbInvocation,
   type AndroidAdbProvider,
   type AndroidAdbProviderScopeOptions,
+  type AndroidAdbRoute,
   type AndroidAdbSpawner,
   type AndroidTextInjector,
   type AndroidTouchProvider,
@@ -285,6 +286,19 @@ export function resolveScopedAndroidAdbExecutor(
 ): AndroidAdbExecutor | undefined {
   const scoped = androidAdbProviderScope.getStore();
   return scoped?.serial === device.id ? guardDeviceShell(scoped.provider.exec) : undefined;
+}
+
+/**
+ * The known route a device's commands take: the explicit provider's, else the request-scoped
+ * provider's. The host adb and a provider without a route answer `undefined`.
+ */
+export function resolveAndroidAdbRoute(
+  device: Pick<DeviceInfo, 'id'>,
+  provider?: AndroidAdbProvider | AndroidAdbExecutor,
+): AndroidAdbRoute | undefined {
+  if (provider) return typeof provider === 'function' ? undefined : provider.route;
+  const scoped = androidAdbProviderScope.getStore();
+  return scoped?.serial === device.id ? scoped.provider.route : undefined;
 }
 
 export function resolveAndroidAdbProvider(

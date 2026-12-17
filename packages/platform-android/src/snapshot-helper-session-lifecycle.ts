@@ -42,8 +42,8 @@ import {
   type AndroidSnapshotHelperProcessExit,
   ANDROID_SNAPSHOT_HELPER_DEVICE_RETIREMENT_TIMEOUT_MS,
   ANDROID_SNAPSHOT_HELPER_HOST_PROCESS_EXIT_GRACE_MS,
-  getAndroidSnapshotHelperSessionDeviceKey,
   hasAndroidSnapshotHelperProcessEnded,
+  isAndroidSnapshotHelperSessionKeyOfDevice,
   observeAndroidSnapshotHelperProcessExit,
   recoverAndroidSnapshotHelperRetirement,
   recordAndroidSnapshotHelperRelease,
@@ -759,10 +759,18 @@ async function requestGracefulSessionExit(
   }
 }
 
+/**
+ * Stops the device's helper sessions on every route. Session teardown names only the device, not
+ * the route its commands took, so it cannot tell one route's session from another's.
+ */
 export async function stopAndroidSnapshotHelperSessionForDevice(
   device: Pick<DeviceInfo, 'platform' | 'id'>,
 ): Promise<void> {
-  await stopAndroidSnapshotHelperSession(getAndroidSnapshotHelperSessionDeviceKey(device));
+  for (const deviceKey of [...sessions().keys()]) {
+    if (isAndroidSnapshotHelperSessionKeyOfDevice(deviceKey, device)) {
+      await stopAndroidSnapshotHelperSession(deviceKey);
+    }
+  }
 }
 
 export async function resetAndroidSnapshotHelperSessions(): Promise<void> {

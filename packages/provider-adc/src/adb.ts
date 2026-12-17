@@ -7,6 +7,7 @@ import {
 } from '@agent-device/host-kit/command';
 import { AppError } from '@agent-device/kernel/errors';
 import {
+  createAndroidAdbRoute,
   parseAndroidAdbArgv,
   requireManagedAndroidAdbCommand,
   requireManagedAndroidAdbSerial,
@@ -59,6 +60,8 @@ export function createAdbProvider(
       const terminal = () => withoutCommandExecutorOverride(run);
       return await withCommandHost(scope, terminal);
     },
+    // One route per lease: this lease's helper state never meets another route's on the same serial.
+    route: createAndroidAdbRoute(),
     spawn: (args, options) => {
       const argv = route(args, options?.serverPort);
       return spawn(adb, argv, {

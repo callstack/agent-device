@@ -9,6 +9,7 @@ import type {
   AndroidAdbExecutorResult,
   AndroidAdbFailureClassification,
   AndroidAdbInvocation,
+  AndroidAdbRoute,
   AndroidTextInjectionRequest,
 } from '@agent-device/platform-android/mechanics';
 import type {
@@ -70,6 +71,8 @@ export type LimrunPortReverse = {
 
 export type LimrunAdbProvider = {
   exec: LimrunAdbExecutor;
+  /** This provider session's adb route: helper state is keyed by it, never by serial alone. */
+  route?: AndroidAdbRoute;
   reverse?: LimrunPortReverse;
   text?: (request: AndroidTextInjectionRequest) => Promise<void>;
 };

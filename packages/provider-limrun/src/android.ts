@@ -103,6 +103,7 @@ export async function createLimrunAndroidSession(
   };
   const adbProvider: LimrunAdbProvider = {
     exec: async (args, execOptions) => await runLimrunAndroidAdb(session, args, execOptions),
+    route: { androidAdbRoute: true },
     text: async (request) => {
       // Loaded on the text-entry path to keep this provider's declared import-time closure budget.
       const { createLimrunAndroidTextInjector } = await import('./android-text-entry.ts');
