@@ -53,19 +53,20 @@ export function bindAndroidApplicationLifecycle(
     resolveOpenTarget: async (input) =>
       await host.androidApplications.resolveOpenTarget(device, input),
     prepareApplicationOpen: async (input) => {
-      input.onMetroForward?.(async (port) =>
-        (await import('./metro-forward.ts')).forwardAndroidMetro(device, port),
-      );
       if (!input.hasExistingSession && device.booted === true) {
         await confirmAndroidDeviceOnline(host, device, input.execution.startupDeadlineAtMs, signal);
-        return;
+      } else {
+        await ensureAndroidReady(
+          host,
+          device,
+          { headless: false, deadlineAtMs: input.execution.startupDeadlineAtMs },
+          signal,
+        );
       }
-      await ensureAndroidReady(
-        host,
-        device,
-        { headless: false, deadlineAtMs: input.execution.startupDeadlineAtMs },
-        signal,
-      );
+      return {
+        startMetroForward: async (port: number) =>
+          (await import('./metro-forward.ts')).forwardAndroidMetro(device, port),
+      };
     },
     openApplication: async (input) => await openAndroidApplication(host, binding, input),
     applyRuntimeHints: async (input) =>

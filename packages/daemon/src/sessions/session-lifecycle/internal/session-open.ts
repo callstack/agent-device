@@ -334,7 +334,6 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
       runtimeHintPlan,
       clearRuntimeHints: admission.clearRuntimeHints,
     });
-    if (details.type === 'response') return { type: 'response', response: details.response };
 
     requireOpenSessionAdmission(req, sessionStore, existingRef);
     const reclaimed = await renewOpenSessionClaim(
@@ -357,18 +356,12 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
         : openTarget
           ? [openTarget]
           : [],
-      appBundleId: details.details.appBundleId,
-      appName: details.details.appName,
-      runtimeHints: details.details.runtime,
-      storedOptOut: runtimeHintPlan.previous?.metroReverse === false,
-      startMetroForward: details.details.startMetroForward,
-      replacedRuntimeHints: details.details.replacedRuntimeHints,
+      ...details,
       lifecycle: admission.runtime,
       applyRuntimeHints: admission.applyRuntimeHints,
       surface: surfaceResult,
       existingRef,
       selection,
-      bootPerformance: details.details.bootPerformance,
     });
   }
 

@@ -674,8 +674,14 @@ test('explicit localhost URL creates a reverse and the same lease can borrow it 
     await lifecycle.openApplication(
       openInput({ target: url, positionals: [url], runtimeHints: metroHints() }),
     );
-    const { forwardAndroidMetro } = await import('./metro-forward.ts');
-    const release = await forwardAndroidMetro(device, 8085);
+    const prepared = await lifecycle.prepareApplicationOpen({
+      hasExistingSession: true,
+      surface: 'app',
+      prewarmRunnerOnColdBoot: false,
+      execution: {},
+    });
+    if (!prepared) throw new Error('Missing Android Metro capability');
+    const release = await prepared.startMetroForward(8085);
     await release();
   });
   expect(commands.filter((command) => command.startsWith('reverse'))).toEqual([

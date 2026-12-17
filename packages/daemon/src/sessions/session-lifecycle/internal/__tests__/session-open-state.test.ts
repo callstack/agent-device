@@ -37,7 +37,12 @@ function reopen(existingSession: ReturnType<typeof makeIosSession>) {
 }
 
 function metroRoute(port: number) {
-  return { deviceId: IOS_SIMULATOR.id, port, closed: false, close: async () => {} };
+  return {
+    deviceId: IOS_SIMULATOR.id,
+    activePort: port,
+    releases: new Map([[port, async () => {}]]),
+    close: async () => {},
+  };
 }
 
 test('device publication retains a provisional route, then commits replacement and explicit clear', () => {
@@ -54,7 +59,7 @@ test('device publication retains a provisional route, then commits replacement a
   const existingRef = publishOpenSession({
     ...open,
     req: firstOpenRequest(store),
-    metroForward: first,
+    metro: { replace: first },
   });
   assert.equal(existingRef.session.metroForward, first);
   const req = { token: 't', command: 'open', positionals: [], session: 's' };
@@ -64,14 +69,14 @@ test('device publication retains a provisional route, then commits replacement a
     ...open,
     req,
     existingRef: provisional,
-    metroForward: replacement,
+    metro: { replace: replacement },
   });
   assert.equal(committed.session.metroForward, replacement);
   const cleared = publishOpenSession({
     ...open,
     req,
     existingRef: committed,
-    metroForward: undefined,
+    metro: { replace: undefined },
   });
   assert.equal(cleared.session.metroForward, undefined);
 });

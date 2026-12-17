@@ -13,6 +13,7 @@ import type { ProviderPortReverseOptions } from '@agent-device/contracts/device'
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import type { LimrunRuntimeSession } from './lease-ownership.ts';
+import type { LimrunIosSession } from './ios.ts';
 
 type LimrunLifecycleParams = Readonly<{
   session?: LimrunRuntimeSession;
@@ -58,8 +59,8 @@ export function bindLimrunApplicationLifecycle(
     prepareApplicationOpen: async (input) => {
       await lifecycle.prepareApplicationOpen(input);
       if (session?.platform === 'ios')
-        input.onMetroForward?.((port) => startIosMetro(session, port));
-      else if (android) input.onMetroForward?.(android.forward);
+        return { startMetroForward: (port: number) => startIosMetro(session, port) };
+      if (android) return { startMetroForward: android.forward };
     },
     openApplication: async (input) => {
       const launch = resolveOpenApplicationInput(input, resolve);
@@ -72,8 +73,8 @@ export function bindLimrunApplicationLifecycle(
   });
 }
 
-export async function startIosMetro(
-  session: Pick<import('./ios.ts').LimrunIosSession, 'client' | 'closeMetroTunnel'>,
+async function startIosMetro(
+  session: LimrunIosSession,
   port: number,
 ): Promise<() => Promise<void>> {
   const selector = `localhost:${port}`;

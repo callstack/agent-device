@@ -1,4 +1,4 @@
-import { startIosMetro } from './lifecycle.ts';
+import type { LimrunIosSession } from './ios.ts';
 import type { DeviceBinding, RuntimeFacts } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
@@ -368,30 +368,46 @@ test.each(['ios', 'android'] as const)(
   },
 );
 
-test('iOS Metro uses one exact destination without inspection and closes once', async () => {
+async function prepareIosMetro() {
   const close = vi.fn();
   const startTunnel = vi.fn(async () => ({ close, selectors: [] }));
-  const session: Parameters<typeof startIosMetro>[0] = {
-    client: { startTunnel } as unknown as Parameters<typeof startIosMetro>[0]['client'],
-  };
-  const release = await startIosMetro(session, 8085);
+  const session = {
+    platform: 'ios',
+    device,
+    client: { startTunnel },
+  } as unknown as LimrunIosSession;
+  const owner = createLimrunPlatformRuntimeOwner(
+    limrunOwnerOptions({ lifecycleSession: () => session }),
+  );
+  const binding = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
+  const prepared = await binding.operations.prepareApplicationOpen!({
+    hasExistingSession: true,
+    surface: 'app',
+    prewarmRunnerOnColdBoot: false,
+    execution: {},
+  });
+  if (!prepared) throw new Error('Missing iOS Metro capability');
+  return { session, startTunnel, close, start: prepared.startMetroForward };
+}
+
+test('iOS Metro uses one exact destination without inspection and closes once', async () => {
+  const { session, startTunnel, close, start } = await prepareIosMetro();
+  expect(startTunnel).not.toHaveBeenCalled();
+  const release = await start(8085);
   expect(startTunnel).toHaveBeenCalledExactlyOnceWith({
     selectors: ['localhost:8085'],
     inspection: { enabled: false },
   });
-  session.closeMetroTunnel?.();
+  const disconnect = session.closeMetroTunnel;
   await release();
+  expect(close).toHaveBeenCalledTimes(1);
+  disconnect?.();
   expect(close).toHaveBeenCalledTimes(1);
 });
 
 test('a late tunnel closes when the lease ended during startup', async () => {
-  const close = vi.fn();
-  const session: Parameters<typeof startIosMetro>[0] = {
-    client: { startTunnel: async () => ({ close, selectors: [] }) } as unknown as Parameters<
-      typeof startIosMetro
-    >[0]['client'],
-  };
-  const pending = startIosMetro(session, 8085);
+  const { session, start, close } = await prepareIosMetro();
+  const pending = start(8085);
   session.closeMetroTunnel?.();
   await expect(pending).rejects.toMatchObject({ code: 'SESSION_NOT_FOUND' });
   expect(close).toHaveBeenCalledTimes(1);

@@ -16,11 +16,7 @@ import {
 } from '@agent-device/device-selection/device-selection-resolver';
 import type { BoundDeviceRuntime } from '@agent-device/contracts/platform-runtime';
 import type { SessionSurface } from '@agent-device/contracts/session';
-import type {
-  OpenApplicationTiming,
-  StartMetroForward,
-} from '@agent-device/contracts/application-lifecycle-runtime';
-import type { DeviceBootPerformance } from '@agent-device/contracts/device-boot';
+import type { OpenApplicationTiming } from '@agent-device/contracts/application-lifecycle-runtime';
 import { resolveSessionBootOwnership } from './session-boot-ownership.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
@@ -69,6 +65,7 @@ import {
 } from '../../../resources/artifact-tracking.ts';
 import {
   prepareOpenCommandDetails,
+  type OpenCommandDetails,
   type ReplacedRuntimeHints,
   type ResolvedOpenRuntimeHintPlan,
 } from './session-open-prepare.ts';
@@ -216,7 +213,7 @@ export async function renewOpenSessionClaim(
   );
 }
 
-type CompleteOpenInput = {
+type CompleteOpenInput = OpenCommandDetails & {
   req: SessionOpenRequest;
   sessionName: string;
   sessionStore: SessionStore;
@@ -224,13 +221,7 @@ type CompleteOpenInput = {
   device: DeviceInfo;
   openTarget?: string;
   openPositionals: string[];
-  appName?: string;
   surface: SessionSurface;
-  appBundleId?: string;
-  startMetroForward?: StartMetroForward;
-  storedOptOut?: boolean;
-  runtimeHints: SessionRuntimeHints | undefined;
-  replacedRuntimeHints?: ReplacedRuntimeHints;
   lifecycle: OpenApplicationRuntime;
   applyRuntimeHints?: RuntimeHintApplyOperation;
   existingRef?: SessionRef;
@@ -239,9 +230,11 @@ type CompleteOpenInput = {
   tookOverDeviceClaim?: TakenOverDeviceClaim;
   selection?: DeviceSelectionResult;
   androidLaunchIdentity?: AndroidEmulatorLaunchIdentity;
-  /** #4791: what the platform's own boot step reported about the preparation call this open made. */
-  bootPerformance?: DeviceBootPerformance;
 };
+
+function replacesOpenRuntime(req: SessionOpenRequest) {
+  return req.runtime !== undefined && !req.internal?.inheritedOpenRuntime;
+}
 
 export async function completeOpenCommand(params: CompleteOpenInput): Promise<SessionOpenResult> {
   const { req, sessionStore, existingRef, device, lifecycle } = params;
@@ -251,11 +244,11 @@ export async function completeOpenCommand(params: CompleteOpenInput): Promise<Se
     store: sessionStore,
     positionals: params.openPositionals,
     storedOptOut: params.storedOptOut,
-    replace: req.runtime !== undefined && !req.internal?.inheritedOpenRuntime,
-    session,
+    replace: replacesOpenRuntime(req),
+    previous: session?.metroForward,
     device,
     provider: lifecycle.owner.kind === 'provider-runtime',
-    flags: req.flags,
+    metroReverse: req.flags?.metroReverse,
     runtime: params.runtimeHints,
     start: params.startMetroForward,
   });
@@ -412,9 +405,8 @@ async function dispatchAndPublishOpen(
     durationMs: timing.totalDurationMs,
     data: timing,
   });
-  const metroForward = await forward.finish();
   const nextRef = publishOpenSession({
-    metroForward,
+    metro: { replace: await forward.finish() },
     req,
     sessionStore,
     sessionName,
@@ -499,7 +491,7 @@ function recordPublishedOpen(params: {
   sessionStore.clearCloseEffectsUnconfirmed(ref);
   const session = sessionStore.requireCurrent(ref);
   markPostOpenStabilization(session, params.postOpenObservation, req.flags);
-  if (req.runtime !== undefined && !req.internal?.inheritedOpenRuntime) {
+  if (replacesOpenRuntime(req)) {
     setSessionRuntimeHintsForOpen(
       sessionStore,
       sessionName,
@@ -715,10 +707,6 @@ export async function openNewSessionWithDeviceClaim(params: {
       runtimeHintPlan,
       clearRuntimeHints,
     });
-    if (details.type === 'response') {
-      await rollbackClaim();
-      return { type: 'response', response: details.response };
-    }
     // Preparation can boot the device or warm caches, but it cannot establish session ownership.
     // Stamping here is what covers a boot preparation caused for this very open; from
     // `completeOpenCommand` on, a relaunch-close or a runtime-hint write may already have touched the
@@ -731,7 +719,7 @@ export async function openNewSessionWithDeviceClaim(params: {
     const requestedPositionals = req.positionals ?? [];
     // `open <app> <url>` carries both positionals. Collapsing to the resolved target would drop the
     // URL of every deep-linked first open.
-    const resolvedOpenTarget = openTarget ?? details.details.appBundleId;
+    const resolvedOpenTarget = openTarget ?? details.appBundleId;
     const response = await completeOpenCommand({
       req,
       sessionName,
@@ -745,11 +733,7 @@ export async function openNewSessionWithDeviceClaim(params: {
           : resolvedOpenTarget
             ? [resolvedOpenTarget]
             : [],
-      appBundleId: details.details.appBundleId,
-      appName: details.details.appName,
-      runtimeHints: details.details.runtime,
-      startMetroForward: details.details.startMetroForward,
-      replacedRuntimeHints: details.details.replacedRuntimeHints,
+      ...details,
       lifecycle,
       applyRuntimeHints,
       surface,
@@ -757,7 +741,6 @@ export async function openNewSessionWithDeviceClaim(params: {
       tookOverDeviceClaim,
       selection,
       androidLaunchIdentity: params.androidLaunchIdentity,
-      bootPerformance: details.details.bootPerformance,
     });
     if (!response.response.ok) await rollbackClaim();
     return response;

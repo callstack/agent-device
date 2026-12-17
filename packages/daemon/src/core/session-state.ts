@@ -146,20 +146,15 @@ export type SessionRef = Readonly<{
  */
 export type CloseBootOwnership = 'proved' | 'inferred' | 'disproved' | 'none';
 
-export type SessionMetroRoute = {
+export type SessionMetroRoutes = Readonly<{
   deviceId: string;
-  port: number;
-  readonly closed: boolean;
-  close: () => Promise<void>;
-};
+  activePort?: number;
+  releases: ReadonlyMap<number, () => Promise<void>>;
+  close(port?: number): Promise<void>;
+}>;
 
 export type SessionState = {
-  metroForward?:
-    | SessionMetroRoute
-    | (Omit<SessionMetroRoute, 'port'> & {
-        port?: number;
-        routes: readonly SessionMetroRoute[];
-      });
+  metroForward?: SessionMetroRoutes;
   name: string;
   sessionScope?: SessionScope;
   readonly lease?: SessionLease;

@@ -27,14 +27,15 @@ import type { SessionSurface } from '@agent-device/contracts/session';
 import { resolveRunnerLogicalLeaseContext } from '../../../core/lease-context.ts';
 import { errorResponse } from '@agent-device/kernel/contracts';
 
-type OpenCommandDetails = {
+export type OpenCommandDetails = {
   startMetroForward?: StartMetroForward;
   appBundleId?: string;
   appName?: string;
-  runtime: SessionRuntimeHints | undefined;
+  runtimeHints: SessionRuntimeHints | undefined;
+  storedOptOut?: boolean;
   replacedRuntimeHints?: ReplacedRuntimeHints;
   /** #4791: what the platform's own boot step reported about the call this open made. */
-  bootPerformance: DeviceBootPerformance | undefined;
+  bootPerformance?: DeviceBootPerformance;
 };
 
 /**
@@ -45,10 +46,6 @@ export type ReplacedRuntimeHints = Readonly<{
   applied: AppliedRuntimeHints;
   clear: ClearRuntimeHints;
 }>;
-
-export type PreparedOpenCommandDetailsResult =
-  | { type: 'response'; response: DaemonResponse }
-  | { type: 'details'; details: OpenCommandDetails };
 
 type OpenApplicationRuntime = BoundDeviceRuntime<typeof openApplicationRuntimeUse>;
 type ClearRuntimeHints = (input: RuntimeHintsApplicationInput) => Promise<void>;
@@ -169,7 +166,7 @@ export async function prepareOpenCommandDetails(params: {
   runtime: OpenApplicationRuntime;
   runtimeHintPlan: ResolvedOpenRuntimeHintPlan;
   clearRuntimeHints?: ClearRuntimeHints;
-}): Promise<PreparedOpenCommandDetailsResult> {
+}): Promise<OpenCommandDetails> {
   const {
     req,
     logPath,
@@ -181,15 +178,7 @@ export async function prepareOpenCommandDetails(params: {
     clearRuntimeHints,
   } = params;
   let reportedBootPerformance: DeviceBootPerformance | undefined;
-  let startMetroForward: StartMetroForward | undefined;
-  await runtime.operations.prepareApplicationOpen({
-    ...(req.flags?.metroReverse
-      ? {
-          onMetroForward: (start: StartMetroForward) => {
-            startMetroForward = start;
-          },
-        }
-      : {}),
+  const prepared = await runtime.operations.prepareApplicationOpen({
     target: openTarget,
     currentAppBundleId: existingSession?.appBundleId,
     hasExistingSession: existingSession !== undefined,
@@ -213,11 +202,10 @@ export async function prepareOpenCommandDetails(params: {
       runnerLeaseContext: resolveRunnerLogicalLeaseContext(req),
     },
   });
-  const { appBundleId, appName } = await resolvePreparedOpenIdentity({
-    runtime,
+  const { appBundleId, appName } = await runtime.operations.resolveOpenTarget({
+    target: openTarget,
+    currentAppBundleId: existingSession?.appBundleId,
     surface,
-    openTarget,
-    existingAppBundleId: existingSession?.appBundleId,
   });
   const policy = {
     replacedStoredRuntime: runtimeHintPlan.replacedStoredRuntime,
@@ -246,38 +234,18 @@ export async function prepareOpenCommandDetails(params: {
   }
 
   return {
-    type: 'details',
-    details: {
-      startMetroForward,
-      appBundleId,
-      appName,
-      runtime: runtimeHintPlan.replacedStoredRuntime
-        ? runtimeHintPlan.runtime
-        : storedRuntimeHintsForApp(
-            runtimeHintPlan.runtime,
-            runtimeHintPlan.previous?.appId,
-            appBundleId,
-          ),
-      replacedRuntimeHints,
-      bootPerformance: reportedBootPerformance,
-    },
-  };
-}
-
-async function resolvePreparedOpenIdentity(params: {
-  runtime: OpenApplicationRuntime;
-  surface: SessionSurface;
-  openTarget: string | undefined;
-  existingAppBundleId?: string;
-}): Promise<{ appBundleId?: string; appName?: string }> {
-  const { runtime, surface, openTarget, existingAppBundleId } = params;
-  const resolved = await runtime.operations.resolveOpenTarget({
-    target: openTarget,
-    currentAppBundleId: existingAppBundleId,
-    surface,
-  });
-  return {
-    appBundleId: resolved.appBundleId,
-    appName: resolved.appName,
+    appBundleId,
+    appName,
+    startMetroForward: prepared?.startMetroForward,
+    storedOptOut: existingSession && runtimeHintPlan.previous?.metroReverse === false,
+    runtimeHints: runtimeHintPlan.replacedStoredRuntime
+      ? runtimeHintPlan.runtime
+      : storedRuntimeHintsForApp(
+          runtimeHintPlan.runtime,
+          runtimeHintPlan.previous?.appId,
+          appBundleId,
+        ),
+    replacedRuntimeHints,
+    bootPerformance: reportedBootPerformance,
   };
 }

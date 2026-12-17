@@ -132,8 +132,8 @@ function bindMetro(
           return binding.operations.openApplication(input);
         },
         prepareApplicationOpen: async (input: OpenApplicationPreparationInput) => {
-          input.onMetroForward?.(create);
-          return await binding.operations.prepareApplicationOpen(input);
+          await binding.operations.prepareApplicationOpen(input);
+          return { startMetroForward: create };
         },
       },
     };
@@ -203,7 +203,7 @@ test.each(['finish', 'publication'])(
     const retry = vi.fn(async () => {});
     expect(await open(8085, async () => previous)).toMatchObject({ ok: true });
     const original = route();
-    expect(original?.port).toBe(8085);
+    expect(original?.activePort).toBe(8085);
     const failure = new Error(stage);
     previous.mockImplementationOnce(async () => {
       if (stage === 'finish') throw failure;
@@ -220,13 +220,13 @@ test.each(['finish', 'publication'])(
     expect(previous).toHaveBeenCalledTimes(1);
     expect(failed).toHaveBeenCalledTimes(1);
     expect(route()).toBe(original);
-    expect(original?.closed).toBe(stage === 'publication');
+    expect(original?.activePort).toBe(stage === 'finish' ? 8085 : undefined);
     expect(await open(8086, async () => retry)).toMatchObject({
       ok: true,
       data: { metroForwardedPort: 8086 },
     });
     expect(previous).toHaveBeenCalledTimes(stage === 'finish' ? 2 : 1);
-    expect(original?.closed).toBe(true);
+    expect(original?.activePort).toBeUndefined();
     expect(retry).not.toHaveBeenCalled();
     expect(await close()).toMatchObject({ ok: true });
     expect(retry).toHaveBeenCalledTimes(1);
@@ -334,7 +334,7 @@ test('failed close retains the published route for a retry', async () => {
   const release = vi.fn(async () => {}).mockRejectedValueOnce(new Error('inspection failed'));
   await open(8085, async () => release);
   await expect(close()).rejects.toMatchObject({ details: { failedSteps: ['metro_forward'] } });
-  expect(route()?.closed).toBe(false);
+  expect(route()?.activePort).toBe(8085);
   expect(await close()).toMatchObject({ ok: true });
   expect(release).toHaveBeenCalledTimes(2);
 });
@@ -456,7 +456,7 @@ test.each(['url', 'launchUrl'])(
     });
     expect(response.ok).toBe(true);
     expect(route()).toBe(original);
-    expect(route()?.closed).toBe(false);
+    expect(route()?.activePort).toBe(8085);
     expect(release).not.toHaveBeenCalled();
     await close();
     expect(release).toHaveBeenCalledTimes(1);
