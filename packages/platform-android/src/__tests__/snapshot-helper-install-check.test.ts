@@ -15,7 +15,6 @@ import { captureAndroidSnapshotWithHelper } from '../snapshot-helper-capture.ts'
 import {
   createAndroidSnapshotHelperInstallCheck,
   ensureAndroidSnapshotHelper,
-  isAndroidSnapshotHelperInstallFailure,
   resetAndroidSnapshotHelperInstallCache,
 } from '../snapshot-helper-install.ts';
 import { captureAndroidSnapshotWithHelperSession } from '../snapshot-helper-session.ts';
@@ -44,6 +43,14 @@ beforeEach(async () => {
 afterEach(resetAndroidSnapshotHelperSessions);
 
 const DEVICE_KEY = 'android:emulator-install-check';
+
+/** The typed detail the install step sets on every failure of the helper install. */
+function isInstallFailure(error: unknown): boolean {
+  return (
+    (error as { details?: Record<string, unknown> } | undefined)?.details
+      ?.androidSnapshotHelperInstallFailure === true
+  );
+}
 
 /** The device has no helper and rejects the install, as an adb or OEM policy refusal does. */
 function refusedInstallCheck() {
@@ -85,7 +92,7 @@ test('a session start whose install check fails launches no helper', async () =>
       { adb: provider.exec, adbProvider: provider, deviceKey: DEVICE_KEY },
       refusedInstallCheck(),
     ),
-    isAndroidSnapshotHelperInstallFailure,
+    isInstallFailure,
   );
 
   assert.equal(spawnArgs.length, 0);
@@ -107,7 +114,7 @@ test('a one-shot capture whose install check fails runs no instrumentation', asy
 
   await assert.rejects(
     captureAndroidSnapshotWithHelper({ adb, deviceKey: DEVICE_KEY }, refusedInstallCheck()),
-    isAndroidSnapshotHelperInstallFailure,
+    isInstallFailure,
   );
 
   assert.equal(instrumentations.length, 0);

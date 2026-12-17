@@ -169,11 +169,6 @@ export function createAndroidHelperInstallStep(
   });
 }
 
-/** The install phase of a helper command failed: the device or adb rejected the helper install. */
-export function isAndroidSnapshotHelperInstallFailure(error: unknown): boolean {
-  return asAppError(error).details?.androidSnapshotHelperInstallFailure === true;
-}
-
 export async function ensureAndroidSnapshotHelper(
   options: AndroidSnapshotHelperInstallOptions,
 ): Promise<AndroidSnapshotHelperInstallResult> {
