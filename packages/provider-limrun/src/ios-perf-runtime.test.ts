@@ -179,23 +179,51 @@ test('a memory snapshot saves the memory report as its own text artifact kind', 
   expect(artifact.sizeBytes).toBe(Buffer.byteLength(text));
 });
 
-test('a memory snapshot canceled while the report runs writes no artifact', async () => {
-  const artifactsDir = await mkdtempForTest('limrun-memory-report-');
-  const controller = new AbortController();
-  const operations = iosPerf(
-    {
-      memoryReport: async () => {
-        controller.abort(new Error('Request canceled'));
-        return {} as MemoryReport;
-      },
-    },
-    controller.signal,
-  );
+const REPORT: MemoryReport = {
+  bundleId: APP,
+  pid: 42,
+  footprintBytes: 10_000,
+  peakFootprintBytes: 20_000,
+  leaks: 'leaks report',
+  heap: 'heap report',
+  regions: 'vmmap report',
+};
 
-  await expect(operations.perfMemorySnapshot({ appId: APP, artifactsDir })).rejects.toThrow(
-    'Request canceled',
-  );
-  expect(await fs.readdir(artifactsDir)).toEqual([]);
+test('a memory snapshot canceled at its last step before the write keeps the existing file', async () => {
+  const artifactsDir = await mkdtempForTest('limrun-memory-report-');
+  const outPath = path.join(artifactsDir, 'memory-report.txt');
+  await fs.writeFile(outPath, 'previous report');
+  const controller = new AbortController();
+  const mkdir = fs.mkdir;
+  // The directory step is the last await before the synchronous publish; cancel during it.
+  const spy = vi.spyOn(fs, 'mkdir').mockImplementation(async (...args) => {
+    controller.abort(new Error('Request canceled'));
+    return await mkdir(...args);
+  });
+  try {
+    const operations = iosPerf({ memoryReport: async () => REPORT }, controller.signal);
+    await expect(
+      operations.perfMemorySnapshot({ appId: APP, artifactsDir, outPath }),
+    ).rejects.toThrow('Request canceled');
+  } finally {
+    spy.mockRestore();
+  }
+  expect(await fs.readFile(outPath, 'utf8')).toBe('previous report');
+  expect(await fs.readdir(artifactsDir)).toEqual(['memory-report.txt']);
+});
+
+test('a memory snapshot that cannot publish leaves no temporary file', async () => {
+  const artifactsDir = await mkdtempForTest('limrun-memory-report-');
+  // A directory at the destination makes the rename fail after the temporary file is written.
+  const outPath = path.join(artifactsDir, 'occupied');
+  await fs.mkdir(outPath);
+  const operations = iosPerf({ memoryReport: async () => REPORT });
+
+  await expect(
+    operations.perfMemorySnapshot({ appId: APP, artifactsDir, outPath }),
+  ).rejects.toThrow();
+  expect(await fs.readdir(artifactsDir)).toEqual(['occupied']);
+  expect(await fs.readdir(outPath)).toEqual([]);
 });
 
 test('a memgraph snapshot on Limrun iOS reports unavailable without calling the instance', async () => {

@@ -92,10 +92,13 @@ export function createLimrunIosPerfOperations(
       const outputPath =
         outPath ?? path.join(artifactsDir, `memory-report-${timestampToken()}.txt`);
       const text = formatMemoryReport(report);
-      // Cancellation is checked once, before the write: an aborted write would leave a truncated file.
-      signal.throwIfAborted();
+      const { publishDurableFileSync } = await import('@agent-device/host-kit/file');
       await fs.mkdir(path.dirname(outputPath), { recursive: true });
-      await fs.writeFile(outputPath, text, { mode: 0o600 });
+      // The publish is synchronous: it writes an exclusive 0600 sibling and renames it over the
+      // destination, so a request canceled before this check leaves any existing file untouched, and
+      // nothing can cancel between the check and the rename.
+      signal.throwIfAborted();
+      publishDurableFileSync({ destination: outputPath, contents: text, mode: 0o600 });
       return {
         artifact: {
           available: true,
