@@ -33,6 +33,20 @@ By default the proxy binds `127.0.0.1`. Use `--host 0.0.0.0` only when you want 
 
 Reach the proxy from another machine over an `https://` tunnel URL, or forward a local port with `ssh -L 4310:127.0.0.1:4310 <host>` and connect to `http://127.0.0.1:4310`. Agent-device 0.22 refuses to send the token over plain HTTP to a non-loopback host and returns `details.reason: "insecure_credential_transport"`. `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1` in the client's environment allows plain HTTP. See [Remote access](./security-trust.md#remote-access).
 
+### Keep the proxy available between requests
+
+The proxy starts or reuses a daemon once, at startup. By default, the daemon exits after five idle minutes. Polling `/health` does not reset that timer. The daemon can also time out while the proxy is still receiving a long upload. If the daemon exits, the proxy keeps listening, but `/agent-device/health` can return HTTP 500 and clients can report `Remote daemon is unavailable`.
+
+For a long-running proxy, disable idle exit on the device host when starting a **new daemon**. Use a dedicated `--state-dir` with no daemon running in it. A reused daemon keeps its original timeout. For example, replace the proxy command above with this one, using your tunnel origin.
+
+```bash
+AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS=0 agent-device proxy \
+  --state-dir "$HOME/.agent-device-remote" --port 4310 \
+  --public-origin https://example.trycloudflare.com
+```
+
+If the daemon already exited, restart the proxy and reconnect with the token it prints. Disabling idle exit leaves lease expiry unchanged.
+
 ## Connect from the agent machine
 
 On the machine running the agent, connect to the public tunnel URL with the `/agent-device` base path and the printed token. The connection profile stores only routing metadata, never the token, so export the token once and every command in the shell picks it up. Name the session the same way:
@@ -427,3 +441,9 @@ A remote request cannot use the managed browser on the daemon host, because that
 ## Clean up
 
 Run `agent-device disconnect` when you finish the remote session. Stop the tunnel and the `agent-device proxy` process only when the host should stop accepting remote clients. Restarting the proxy generates a fresh token unless you supplied `--daemon-auth-token` explicitly.
+
+If you disabled idle exit, the daemon keeps running after the proxy stops. Once its clients have finished, stop it on the device host with the same state directory you used at startup.
+
+```bash
+agent-device daemon stop --state-dir "$HOME/.agent-device-remote"
+```
