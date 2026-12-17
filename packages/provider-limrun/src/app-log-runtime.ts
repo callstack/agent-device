@@ -5,6 +5,7 @@ import {
 } from '@agent-device/capture-kit/provider-interaction';
 import { createLimrunAndroidPerfOperations } from './android-perf-runtime.ts';
 import type { LimrunAndroidPerfOperations } from './android-perf-runtime.ts';
+import { createLimrunIosPerfOperations, type LimrunIosPerfSession } from './ios-perf-runtime.ts';
 import type { LimrunIosRunner } from './runtime-dependencies.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { DestinationTunnelHAREntry } from '@limrun/api/destination-tunnel-har';
@@ -70,6 +71,8 @@ export type LimrunPlatformRuntimeOwnerOptions = Omit<
 > &
   Readonly<{
     bindPerformance(device: DeviceInfo): Promise<LimrunAndroidPerfOperations | undefined>;
+    /** The live iOS session a perf read talks to, or nothing once the lease has ended. */
+    getIosPerfSession(device: DeviceInfo): LimrunIosPerfSession | undefined;
     host: PlatformRuntimeHost;
     runtimeInstance: string;
     androidInteractionFacts: ProviderAndroidInteractionFacts;
@@ -245,8 +248,10 @@ function bindLimrunAppLogs(
     ),
     ...interaction,
     ...runnerOperations,
-    ...whenAdmitted(runtimeFacts.operations.perfFrames, () =>
-      createLimrunAndroidPerfOperations(() => options.bindPerformance(device), signal),
+    ...whenAdmitted(runtimeFacts.operations.perfMemorySample, () =>
+      device.platform === 'android'
+        ? createLimrunAndroidPerfOperations(() => options.bindPerformance(device), signal)
+        : createLimrunIosPerfOperations(() => options.getIosPerfSession(device), signal),
     ),
     appState: async (input) => {
       const state = await runnerOperations?.appState(input);

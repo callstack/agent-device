@@ -34,6 +34,7 @@ export function limrunOwnerOptions(
   return {
     androidInteractionFacts,
     bindPerformance: async () => undefined,
+    getIosPerfSession: () => undefined,
     host: unusedLimrunHost(),
     runtimeInstance: 'default',
     ownsDevice: () => true,

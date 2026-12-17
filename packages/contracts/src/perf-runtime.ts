@@ -92,6 +92,7 @@ export type PerfSupportTarget =
   | 'macOS'
   | 'local Android'
   | 'HarmonyOS'
+  | 'Limrun iOS'
   | 'Limrun Android';
 
 const NATIVE_PERF_TARGETS = Object.freeze([
@@ -105,6 +106,7 @@ const SAMPLED_PERF_TARGETS = Object.freeze([
   'HarmonyOS',
   'Limrun Android',
 ] as const);
+const MEMORY_PERF_TARGETS = Object.freeze([...SAMPLED_PERF_TARGETS, 'Limrun iOS'] as const);
 
 /**
  * The device groups whose runtime facts admit each perf operation that a request starts. A refusal
@@ -121,8 +123,8 @@ export const PERF_SUPPORT: Readonly<
   >
 > = Object.freeze({
   perfFrames: SAMPLED_PERF_TARGETS,
-  perfMemorySample: SAMPLED_PERF_TARGETS,
-  perfMemorySnapshot: SAMPLED_PERF_TARGETS,
+  perfMemorySample: MEMORY_PERF_TARGETS,
+  perfMemorySnapshot: MEMORY_PERF_TARGETS,
   perfNativeCaptureStart: NATIVE_PERF_TARGETS,
   perfProfileReport: NATIVE_PERF_TARGETS,
 });

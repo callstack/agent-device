@@ -206,6 +206,17 @@ unavailable through the Limrun provider.
 
 Android `get text` also uses the shared live text reader when the selected element supports it.
 
+## Read iOS memory data
+
+On an open iOS session, read the app's memory:
+
+```bash
+agent-device perf memory sample --json
+agent-device perf memory snapshot --kind memory-report --out ./memory-report.txt
+```
+
+A memory sample waits up to five seconds for the next live sample of the session app. It reports the physical footprint and its peak in bytes, the figures Xcode's memory gauge shows. Footprint is not resident memory, so do not compare it with a local simulator sample. A memory report is a text file with the simulator's `leaks`, `heap -s`, and `vmmap --summary` output for the app process. The app must be running, and only apps you installed can be inspected. One report or stack sample runs at a time on an instance. Frame statistics, memgraph files, CPU profiles, and native traces remain unavailable on Limrun iOS.
+
 ## Read iOS app logs
 
 After opening your app, use `logs start` to collect its stdout, stderr, and matching simulator logs. Use `open <app> --launch-console <path>` to capture its initial launch output. Runner logs contain the test results Limrun provides, but native XCTest stdout is unavailable.

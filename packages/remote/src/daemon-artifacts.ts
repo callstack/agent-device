@@ -812,6 +812,7 @@ const CAPTURE_KIND_SUFFIXES = new Map([
   ['simpleperf', '.perf.data'],
   ['android-hprof', '.hprof'],
   ['memgraph', '.memgraph'],
+  ['memory-report', '.txt'],
 ]);
 
 /** The suffix comes from the local command and capture kind, never from a daemon-supplied name. */

@@ -21,9 +21,12 @@ describe('perf runtime grammar', () => {
     expect(
       parsePerfRuntimeRequest({ positionals: ['memory', 'snapshot'], kind: 'memgraph' }),
     ).toEqual({ area: 'memory', action: 'snapshot', kind: 'memgraph' });
+    expect(
+      parsePerfRuntimeRequest({ positionals: ['memory', 'snapshot', 'memory-report'] }),
+    ).toEqual({ area: 'memory', action: 'snapshot', kind: 'memory-report' });
     expect(() =>
       parsePerfRuntimeRequest({ positionals: ['memory', 'snapshot'], kind: 'perfetto' }),
-    ).toThrow('--kind must be android-hprof or memgraph');
+    ).toThrow('--kind must be android-hprof, memgraph, or memory-report');
   });
 
   test('maps every accepted request to its single runtime use', () => {
