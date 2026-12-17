@@ -463,7 +463,8 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     min: 1,
     max: Number.MAX_SAFE_INTEGER,
     usageLabel: '--max-minutes <minutes>',
-    usageDescription: 'Connect cloud: request a maximum session duration in minutes; the cloud service requires at least 5',
+    usageDescription:
+      'Connect cloud: request a maximum session duration in minutes; the cloud service requires at least 5',
     projectConfig: false,
     recorded: false,
   },
