@@ -102,9 +102,15 @@ The daemon itself cannot pick a device by these keys, so it refuses a named key 
 
 Remote screenshots, recordings, performance captures, and trace logs use generated output paths on
 the daemon. When you specify an output path through the CLI, SDK, or MCP, it selects the download
-destination on your machine. A recording is different: it downloads to the path named by the
-`record stop` request, or otherwise to the working directory with a warning. The directory of a
-`record start` path does not carry over; the working-directory fallback keeps only its file name. A `trace stop <path>` or `perf ... stop --out <path>` download uses its own path; the path of the earlier `start` does not carry over, and without one the file goes to the working directory under a generated `trace-<uuid>` or `perf-<uuid>` name. A trace gets `.log`. A perf download gets a suffix only when the command names it: `.json` for a CPU profile report, `.tar.gz` for an xctrace capture, or `.perfetto-trace`, `.perf.data`, `.hprof`, or `.memgraph` for an explicit `--kind`; otherwise the file has no extension. Direct RPC callers receive artifact IDs and download each result with
+destination on your machine.
+
+For a recording, `record stop ./out/demo.mp4` downloads the video to `./out/demo.mp4` and any
+gesture telemetry to `./out/demo.gesture-telemetry.json`. If you omit the path on `record stop`,
+the client saves the files in the working directory and warns. Only the file name from
+`record start` carries over in that case. For chunked Android recordings, only the first chunk
+uses the requested path; later chunks are saved in the working directory with a warning.
+
+A `trace stop <path>` or `perf ... stop --out <path>` download uses its own path; the path of the earlier `start` does not carry over, and without one the file goes to the working directory under a generated `trace-<uuid>` or `perf-<uuid>` name. A trace gets `.log`. A perf download gets a suffix only when the command names it: `.json` for a CPU profile report, `.tar.gz` for an xctrace capture, or `.perfetto-trace`, `.perf.data`, `.hprof`, or `.memgraph` for an explicit `--kind`; otherwise the file has no extension. Direct RPC callers receive artifact IDs and download each result with
 `GET /artifacts/<id>` using the same authentication. For an artifact from a leased session, also
 send the lease id in the `x-agent-device-lease-id` header: without it, `GET /artifacts` does not
 list the artifact and the download fails with `UNAUTHORIZED` and reason `LEASE_OUTPUT_MISMATCH`.

@@ -617,7 +617,7 @@ async function downloadOneArtifact(
       { reason: REMOTE_CAPTURE_OUTPUT_REASONS.directoryShaped.reason },
     );
   }
-  const destination = resolveMaterializedArtifactPath(artifact, req, host);
+  const destination = await resolveMaterializedArtifactPath(artifact, req, host);
   if (!destination || destination.path.includes('\0')) {
     dropped.push({ field: artifact.field, reason: 'artifact_name_invalid' });
     return;
@@ -754,14 +754,14 @@ function isRecordStop(req: DaemonWireRequest): boolean {
  * Trace and perf output without one goes to a locally named file in cwd.
  * A NUL in a response file name cannot provide a fallback destination.
  */
-function resolveMaterializedArtifactPath(
+async function resolveMaterializedArtifactPath(
   artifact: DaemonArtifact,
   req: DaemonWireRequest,
   host: HostEnvironment,
-): { path: string; fallback: boolean } | undefined {
+): Promise<{ path: string; fallback: boolean } | undefined> {
   const requestedPath = req.meta?.clientArtifactPaths?.[artifact.field];
   if (hasNonEmptyString(requestedPath)) return { path: requestedPath, fallback: false };
-  if (isRecordStop(req)) return resolveRecordStopPath(artifact, req, host);
+  if (isRecordStop(req)) return await resolveRecordStopPath(artifact, req, host);
   if (isCaptureOutPath(req, artifact)) {
     return { path: generatedCapturePath(req, host), fallback: false };
   }
@@ -773,14 +773,28 @@ function isCaptureOutPath(req: DaemonWireRequest, artifact: DaemonArtifact): boo
   return (req.command === 'trace' || req.command === 'perf') && artifact.field === 'outPath';
 }
 
-function resolveRecordStopPath(
+async function resolveRecordStopPath(
   artifact: DaemonArtifact,
   req: DaemonWireRequest,
   host: HostEnvironment,
-): { path: string; fallback: boolean } | undefined {
-  const requested = artifact.field === 'outPath' ? req.positionals?.[1] : undefined;
-  if (hasNonEmptyString(requested)) {
-    return { path: resolveAbsoluteClientPath(requested, req.meta?.cwd, host), fallback: false };
+): Promise<{ path: string; fallback: boolean } | undefined> {
+  const registered = req.meta?.clientArtifactPaths?.outPath;
+  const requested = req.positionals?.[1];
+  const videoPath = hasNonEmptyString(registered)
+    ? registered
+    : hasNonEmptyString(requested)
+      ? resolveAbsoluteClientPath(requested, req.meta?.cwd, host)
+      : undefined;
+  if (videoPath && artifact.field === 'outPath') return { path: videoPath, fallback: false };
+  if (videoPath && artifact.field === 'telemetryPath') {
+    const { deriveRecordingTelemetryPath } =
+      await import('@agent-device/capture-kit/recording-telemetry');
+    const sibling = deriveRecordingTelemetryPath(path.basename(videoPath));
+    // Leave parent resolution to the same filesystem publication step used for the video.
+    // Joining the parent here would normalize it before the filesystem sees it.
+    const parent = path.dirname(videoPath);
+    const separator = parent.endsWith(path.sep) ? '' : path.sep;
+    return { path: `${parent}${separator}${sibling}`, fallback: false };
   }
   if (typeof artifact.fileName === 'string' && artifact.fileName.includes('\0')) return undefined;
   const fileName = localFileName(artifact.fileName) ?? `recording-${crypto.randomUUID()}`;
