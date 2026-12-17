@@ -213,7 +213,7 @@ function appErrorFromDaemonError(error: DaemonError, requestId: string | undefin
       logPathUnavailable: error.logPathUnavailable,
       diagnosticsRecord: error.diagnosticsRecord,
       retriable: error.retriable,
-      supportedOn: error.supportedOn,
+      ...(error.supportedOn === undefined ? {} : { supportedOn: error.supportedOn }),
       requestId,
     },
     error.cause,

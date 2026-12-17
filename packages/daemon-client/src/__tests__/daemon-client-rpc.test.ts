@@ -195,6 +195,44 @@ test('HTTP RPC errors sanitize an untrusted cause before rehydration', () => {
   assert.match(cause.code ?? '', /<truncated>$/);
 });
 
+test('HTTP RPC errors keep a supportedOn list in details and a legacy string at the top', () => {
+  const rehydrate = (data: Record<string, unknown>) => {
+    let rejected: unknown;
+    handleDaemonHttpResponseBody(JSON.stringify({ error: { data } }), {
+      host: createTestHostEnvironment(),
+      info: { token: 'daemon-token', pid: 1 },
+      req: { command: 'perf', positionals: ['frames'], token: 'daemon-token', session: 's' },
+      stateDir: '/tmp/agent-device-test',
+      resolve: () => undefined,
+      reject: (error) => {
+        rejected = error;
+      },
+    });
+    assert.ok(rejected instanceof AppError);
+    return rejected;
+  };
+  const listed = rehydrate({
+    code: 'UNSUPPORTED_OPERATION',
+    message: 'perf is not supported on this device',
+    hint: 'perf frames is available on local Android and Limrun Android.',
+    details: {
+      reason: 'unsupported-provider-mode',
+      supportedOn: ['local Android', 'Limrun Android'],
+    },
+  });
+  assert.deepEqual(listed.details?.supportedOn, ['local Android', 'Limrun Android']);
+  assert.equal(
+    listed.details?.hint,
+    'perf frames is available on local Android and Limrun Android.',
+  );
+  const legacy = rehydrate({
+    code: 'UNSUPPORTED_PLATFORM',
+    message: 'Apple tools are only available on macOS',
+    supportedOn: 'macOS',
+  });
+  assert.equal(legacy.details?.supportedOn, 'macOS');
+});
+
 test('lease allocation carries the device spec a proxy backend picks by', () => {
   const payload = buildHttpRpcPayload(
     {

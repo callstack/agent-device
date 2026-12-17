@@ -18,6 +18,10 @@ import { TARGETS } from '../../scripts/capability-matrix/targets.ts';
 import { listCliCommandNames } from '@agent-device/command-registry/catalog';
 import type { CollectedMatrix } from '../../scripts/capability-matrix/run.ts';
 import { PERF_SUPPORT, type PerfSupportTarget } from '@agent-device/contracts/perf-runtime';
+import {
+  perfNativeCaptureRecoveryUse,
+  perfRuntimePlanUses,
+} from '@agent-device/contracts/platform-runtime-operations';
 
 // Guards `website/docs/docs/capabilities.md`. The page's cells come from the same
 // runtime facts the `capabilities` command answers from (see
@@ -314,6 +318,11 @@ describe('capabilities page matches runtime facts', () => {
       HarmonyOS: ['harmonyos-emulator', 'harmonyos-device'],
       'Limrun Android': ['limrun-android'],
     };
+    // Every operation a perf request starts has an entry, so a new perf form cannot skip one.
+    const started = perfRuntimePlanUses
+      .filter((use) => use !== perfNativeCaptureRecoveryUse)
+      .flatMap((use) => use.required);
+    assert.deepEqual(Object.keys(PERF_SUPPORT).sort(), [...started].sort());
     for (const [operation, targets] of Object.entries(PERF_SUPPORT)) {
       const admitted = TARGETS.filter((target) => operations.get(target.id)?.has(operation));
       assert.deepEqual(
