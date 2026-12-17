@@ -133,6 +133,35 @@ test('remote tools execute the shared text-size, status bar and biometric settin
   ]);
 });
 
+test('remote tools write and reset the shared simulator locale with simctl spawn defaults', async () => {
+  const f = await fixture({
+    simctlResult: {
+      code: 0,
+      stdout:
+        '<plist><dict><key>AppleLanguages</key><array><string>en-US</string></array>' +
+        '<key>AppleLocale</key><string>en_US</string></dict></plist>',
+      stderr: '',
+    },
+  });
+  const interactor = f.runner.createInteractor();
+  await expect(interactor.setSetting('locale', 'en-IN')).resolves.toMatchObject({
+    locale: 'en-IN',
+    previousLocale: 'en-US',
+    previousLanguages: ['en-US'],
+    warnings: ['Running apps keep the old locale until they relaunch; run open <app> --relaunch.'],
+  });
+  await interactor.setSetting('locale', 'reset');
+  const calls = vi.mocked(f.session.client.simctl).mock.calls.map(([args]) => args);
+  expect(calls.filter((args) => args[0] === 'spawn')).toEqual([
+    ['spawn', 'booted', 'defaults', 'export', '-g', '-'],
+    ['spawn', 'booted', 'defaults', 'write', '-g', 'AppleLanguages', '-array', 'en-IN'],
+    ['spawn', 'booted', 'defaults', 'write', '-g', 'AppleLocale', '-string', 'en_IN'],
+    ['spawn', 'booted', 'defaults', 'export', '-g', '-'],
+    ['spawn', 'booted', 'defaults', 'delete', '-g', 'AppleLanguages'],
+    ['spawn', 'booted', 'defaults', 'delete', '-g', 'AppleLocale'],
+  ]);
+});
+
 test('shared deployment prepares before uninstalling and uploading a replacement', async () => {
   const f = await fixture();
   const { createAppleToolHost } = await import('./platform-runtime-apple-tool-host.ts');
