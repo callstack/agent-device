@@ -115,7 +115,8 @@ Select a device:
 
 #### Run an Android app with apksim (experimental)
 
-Install Google Android CLI 1.1.17205650 or later on your PATH. Agent Device sets
+Install Google Android CLI 1.1.17205650 or later on your PATH. Agent Device ignores the deprecated
+`android` command in the SDK `tools` directory. Agent Device sets
 `ANDROID_CLI_APKSIM=1` for the experimental simulator. Select a local instance with
 `--platform android --serial apksim:<instance>`. Use the same `serial` value in the Node SDK
 or MCP. Run only APKs you trust. The app executes on the daemon host. Use the local Unix socket transport and a short state directory. HTTP, TCP and leased requests cannot use APKSim.

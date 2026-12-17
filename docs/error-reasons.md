@@ -627,6 +627,7 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `android_apksim_control_unavailable` | The named APKSim instance has no available app control socket. |
+| `android_apksim_command_rejected` | APKSim answered a control command with an error. The text is withheld, as it can hold app text. |
 
 ### Android helper install
 
