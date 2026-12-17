@@ -226,13 +226,14 @@ export function setSessionRuntimeHintsForOpen(
   sessionName: string,
   runtime: SessionRuntimeHints | undefined,
   appId: string | undefined,
+  metroReverse?: boolean,
 ): SessionRuntimeHints | undefined {
   if (!runtime) return undefined;
   if (countConfiguredRuntimeHints(runtime) === 0) {
     sessionStore.setRuntimeHints(sessionName, undefined);
     return undefined;
   }
-  sessionStore.setRuntimeHints(sessionName, runtime, appId);
+  sessionStore.setRuntimeHints(sessionName, runtime, appId, metroReverse);
   return runtime;
 }
 
@@ -243,7 +244,13 @@ export function bindStoredRuntimeHintsToApp(
   appId: string | undefined,
 ): void {
   const stored = sessionStore.getRuntimeHints(sessionName);
-  if (stored && appId) sessionStore.setRuntimeHints(sessionName, stored.hints, appId);
+  if (stored && appId)
+    sessionStore.setRuntimeHints(
+      sessionName,
+      stored.hints,
+      appId,
+      stored.appId === appId ? stored.metroReverse : undefined,
+    );
 }
 
 /** Stored hints apply to the app they are bound to, or to any app while they are unbound. */

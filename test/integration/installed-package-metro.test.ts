@@ -249,6 +249,7 @@ test('installed package exposes Node APIs and packaged companion tunnel entrypoi
   let remoteConfigPath = '';
   const metroServer = http.createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/status') {
+      res.setHeader('X-React-Native-Project-Root', projectRoot);
       res.writeHead(200, { 'content-type': 'text/plain' });
       res.end('packager-status:running');
       return;

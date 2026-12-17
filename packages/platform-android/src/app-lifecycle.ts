@@ -5,16 +5,16 @@ import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import type { AppsFilter } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { isDeepLinkTarget } from '@agent-device/contracts/command';
+import { isDeepLinkTarget, localhostUrlPort } from '@agent-device/contracts/command';
 
 import { waitForAndroidBoot } from './emulator-lifecycle.ts';
+import { ANDROID_LOCALHOST_URL_REVERSE_OWNER } from './adb-port-reverse.ts';
 import { runAndroidShell } from './adb.ts';
 import type { AndroidAdbExecutorResult } from './adb-transport.ts';
 import {
   androidAdbResultError,
   createAndroidPortReverseManager,
   resolveAndroidAdbProvider,
-  type AndroidPortReverseEndpoint,
 } from './adb-executor.ts';
 import {
   androidAppsDiscoveryHint,
@@ -62,9 +62,6 @@ const ANDROID_APP_KILL_REASONS = {
   },
 } as const satisfies ReasonTable<'replay'>;
 
-const ANDROID_LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
-/** Owns localhost URL reverses, so a teardown that removes only owned mappings removes them too. */
-const ANDROID_LOCALHOST_URL_REVERSE_OWNER = 'localhost-url';
 const ANDROID_CLOSE_FOCUS_TIMEOUT_MS = 2_000;
 const ANDROID_CLOSE_FOCUS_POLL_MS = 50;
 const ANDROID_CLOSE_PROCESS_TIMEOUT_MS = 2_000;
@@ -130,25 +127,14 @@ async function listAndroidUserInstalledPackages(device: DeviceInfo): Promise<str
   return parseAndroidUserInstalledPackages(result.stdout);
 }
 
-function androidLocalhostReverseEndpoint(target: string): AndroidPortReverseEndpoint | null {
-  let url: URL;
-  try {
-    url = new URL(target);
-  } catch {
-    return null;
-  }
-
-  const hostname = url.hostname.toLowerCase();
-  if (!ANDROID_LOCALHOST_HOSTNAMES.has(hostname)) return null;
-  if (!url.port) return null;
-  const port = Number(url.port);
-  if (!Number.isInteger(port)) return null;
-  return `tcp:${port}`;
-}
-
-async function ensureAndroidLocalhostReverse(device: DeviceInfo, target: string): Promise<void> {
-  const endpoint = androidLocalhostReverseEndpoint(target);
-  if (!endpoint) return;
+async function ensureAndroidLocalhostReverse(
+  device: DeviceInfo,
+  target: string,
+  metroRoutePort?: number,
+): Promise<void> {
+  const port = localhostUrlPort(target);
+  if (port === undefined || port === metroRoutePort) return;
+  const endpoint = `tcp:${port}` as const;
 
   const reverse = createAndroidPortReverseManager(resolveAndroidAdbProvider(device));
   try {
@@ -180,6 +166,7 @@ async function ensureAndroidLocalhostReverse(device: DeviceInfo, target: string)
 }
 
 export type OpenAndroidAppOptions = {
+  metroRoutePort?: number;
   activity?: string;
   appBundleId?: string;
   launchArgs?: string[];
@@ -360,7 +347,7 @@ async function openAndroidDeepLink(
       'Activity override is not supported when opening a deep link URL',
     );
   }
-  await ensureAndroidLocalhostReverse(device, target);
+  await ensureAndroidLocalhostReverse(device, target, options.metroRoutePort);
   return await runAndroidShell(device, [
     'am',
     'start',
@@ -389,7 +376,7 @@ async function openAndroidAppBoundDeepLink(
   if (!isDeepLinkTarget(deepLinkUrl)) {
     throw new AppError('INVALID_ARGS', 'Android app-bound open requires a valid URL target');
   }
-  await ensureAndroidLocalhostReverse(device, deepLinkUrl);
+  await ensureAndroidLocalhostReverse(device, deepLinkUrl, options.metroRoutePort);
   const resolved = await requireAndroidPackageForOpen(device, app, 'app-bound open');
   if (options.terminateRunningApp) await stopAndroidPackage(device, resolved);
   return await runAndroidShell(device, [

@@ -185,3 +185,38 @@ test('no-rebind reports an adb failure when the device lists no mapping for the 
   });
   expect(failure).not.toMatchObject({ details: { reason: 'android_port_reverse_rebind_refused' } });
 });
+
+test.each([
+  ['other', 'tcp:8085'],
+  ['localhost-url', 'tcp:9090'],
+] as const)('Metro cannot borrow %s mapped to %s', async (ownerId, remote) => {
+  const manager = createAndroidPortReverseManager(async () => ok(`host tcp:8085 ${remote}`));
+  await manager.ensure({ ownerId, local: 'tcp:8085', remote });
+  await expect(
+    manager.acquire({ local: 'tcp:8085', remote: 'tcp:8085', ownerId: 'metro:test' }),
+  ).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+});
+
+test.each(['borrowed', 'replaced', 'owned'])(
+  'session release rechecks the %s Android endpoint',
+  async (kind) => {
+    bindAndroidAdbHostStub();
+    const calls: string[] = [];
+    const manager = createAndroidPortReverseManager(async (args) => {
+      calls.push(args.join(' '));
+      if (args.includes('--no-rebind') && kind === 'borrowed')
+        return { exitCode: 1, stdout: '', stderr: 'cannot rebind' };
+      return ok('host tcp:8085 ' + (kind === 'replaced' ? 'tcp:9090' : 'tcp:8085'));
+    });
+    const release = await manager.acquire({
+      local: 'tcp:8085',
+      remote: 'tcp:8085',
+      ownerId: 'metro:test',
+    });
+    await release();
+    await release();
+    expect(calls.filter((call) => call === 'reverse --remove tcp:8085')).toHaveLength(
+      kind === 'owned' ? 1 : 0,
+    );
+  },
+);

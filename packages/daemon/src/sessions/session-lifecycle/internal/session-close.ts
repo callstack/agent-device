@@ -442,6 +442,32 @@ type SessionCloseFinalization =
       shutdownStopUnconfirmed: boolean;
     };
 
+function requireReleasableSession(
+  session: SessionState,
+  sessionName: string,
+  cleanupFailures: SessionCleanupFailure[],
+  platformCloseError: unknown,
+): void {
+  if (
+    !session.deviceClaim &&
+    !cleanupFailures.some(
+      ({ step }) => step === 'metro_forward' || step === 'deferred_metro_forward',
+    )
+  )
+    return;
+  const cleanupError = closeCleanupError(sessionName, cleanupFailures, { sessionKept: true });
+  const blockingError = platformCloseError ?? cleanupError;
+  if (!blockingError) return;
+  if (session.deviceClaim) {
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'device_claim_close_effects_unconfirmed',
+      data: { deviceKey: session.deviceClaim.deviceKey, session: sessionName },
+    });
+  }
+  throw blockingError;
+}
+
 // Everything between a settled repair decision and a success response:
 // failure-isolated resource teardown, provider lease release, then (only
 // once both are known) the device-claim clear and session delete. A failed
@@ -512,27 +538,7 @@ async function runCloseTeardownAndRelease(params: {
   let session = sessionStore.resolveCurrent(ref);
   if (!session && appStopError) throw appStopError;
   session ??= sessionStore.requireCurrent(ref);
-  // Each cleanup report is built where the session's fate is decided, so its diagnostic and hint
-  // describe what actually happened to the session. It is built even when a platform-close error
-  // takes precedence, so that error never hides the cleanup failures.
-  if (session.deviceClaim) {
-    const cleanupError = closeCleanupError(sessionName, cleanupFailures, { sessionKept: true });
-    const claimBlockingError = platformCloseError ?? cleanupError;
-    if (claimBlockingError) {
-      emitDiagnostic({
-        level: 'warn',
-        phase: 'device_claim_close_effects_unconfirmed',
-        data: {
-          deviceKey: session.deviceClaim.deviceKey,
-          session: sessionName,
-        },
-      });
-      // The withheld claim names a live owner, so `--stale` cannot reclaim it. Retiring the
-      // session would leave nothing able to release it; keeping it, and its lease, lets a retried
-      // close rerun the teardown.
-      throw claimBlockingError;
-    }
-  }
+  requireReleasableSession(session, sessionName, cleanupFailures, platformCloseError);
   const leaseRelease = await releaseProviderLeaseForClose({
     req,
     session,

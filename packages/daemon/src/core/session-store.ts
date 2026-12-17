@@ -100,9 +100,14 @@ export type RetainedExecutionHost = Readonly<{
 }>;
 
 // `appId` is the app an open applied the hints to; it stays absent until an open applies them.
-export type StoredRuntimeHints = Readonly<{ hints: SessionRuntimeHints; appId?: string }>;
+export type StoredRuntimeHints = Readonly<{
+  hints: SessionRuntimeHints;
+  appId?: string;
+  metroReverse?: false;
+}>;
 
 export class SessionStore {
+  private readonly pendingMetroCleanup = new Set<NonNullable<SessionState['metroForward']>>();
   private readonly sessions = new Map<string, SessionEntry>();
   private readonly journalRemovals = new Map<SessionRef['lifetime'], Promise<void>>();
   private readonly retainedExecutionHosts = new Map<string, RetainedExecutionHost>();
@@ -148,6 +153,25 @@ export class SessionStore {
    */
   get(name: string): SessionState | undefined {
     return this.sessions.get(name)?.current;
+  }
+
+  deferMetroCleanup(route: NonNullable<SessionState['metroForward']>): void {
+    this.pendingMetroCleanup.add(route);
+  }
+
+  async retryMetroCleanup(deviceId?: string): Promise<void> {
+    const outcomes = await Promise.allSettled(
+      [...this.pendingMetroCleanup].map(async (route) => {
+        if (deviceId !== undefined && route.deviceId !== deviceId) return;
+        await route.close();
+        this.pendingMetroCleanup.delete(route);
+      }),
+    );
+    const failures = outcomes
+      .filter((result) => result.status === 'rejected')
+      .map((result) => result.reason);
+    if (failures.length)
+      throw new AggregateError(failures, 'Failed to release deferred Metro routes');
   }
 
   closeAdmission(): void {
@@ -221,6 +245,8 @@ export class SessionStore {
   retire(ref: SessionRef, options: { retainExecutionHost?: boolean } = {}): boolean {
     const session = this.resolveCurrent(ref);
     if (!session) return false;
+    if (session.metroForward && !session.metroForward.closed)
+      this.deferMetroCleanup(session.metroForward);
     if (options.retainExecutionHost && session.lease) {
       this.retainedExecutionHosts.set(session.device.id, {
         address: ref.address,
@@ -301,8 +327,18 @@ export class SessionStore {
     return this.runtimeHints.get(name);
   }
 
-  setRuntimeHints(address: string, hints: SessionRuntimeHints | undefined, appId?: string): void {
-    if (hints) this.runtimeHints.set(address, { hints, appId });
+  setRuntimeHints(
+    address: string,
+    hints: SessionRuntimeHints | undefined,
+    appId?: string,
+    metroReverse?: boolean,
+  ): void {
+    if (hints)
+      this.runtimeHints.set(address, {
+        hints,
+        appId,
+        ...(metroReverse === false ? { metroReverse: false } : {}),
+      });
     else this.runtimeHints.delete(address);
   }
 
@@ -525,6 +561,7 @@ export class SessionStore {
     device: DeviceInfo,
     bootOwnership: CloseBootOwnership,
     androidLaunchIdentity?: AndroidEmulatorLaunchIdentity,
+    metro: 'retain' | { replace: SessionState['metroForward'] } = 'retain',
   ): void {
     const current = this.requireCurrent(ref);
     const retainsBoot = sameDeviceIdentity(deviceIdentity(current.device), deviceIdentity(device));
@@ -532,6 +569,8 @@ export class SessionStore {
     const ownsBoot = provesBoot || (retainsBoot && current.bootedByOpen === true);
     this.update(ref, {
       device,
+      // Provisional opens keep the previous route until the new launch commits.
+      metroForward: metro === 'retain' ? current.metroForward : metro.replace,
       androidLaunchIdentity: provesBoot
         ? androidLaunchIdentity
         : retainsBoot
@@ -905,7 +944,7 @@ export function assertSameOpenOwner(req: DaemonRequest, session: SessionState): 
 }
 
 export type SessionOpenRequest = DaemonRequest & {
-  internal?: { openSlot?: AuthorizedOpenSlot };
+  internal?: { openSlot?: AuthorizedOpenSlot; verifiedLocalMetro?: true };
 };
 
 export function requireSessionOpenSlot(req: SessionOpenRequest): AuthorizedOpenSlot {

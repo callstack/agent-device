@@ -411,6 +411,9 @@ export async function teardownDaemonSessions(
       return result?.closed ?? false;
     }),
   );
+  await sessionStore
+    .retryMetroCleanup()
+    .catch(() => emitDiagnostic({ phase: 'metro_cleanup_failed', level: 'warn' }));
   await sessionStore.flushJournalRemovals();
   const closedCount = outcomes.filter(Boolean).length;
   return {

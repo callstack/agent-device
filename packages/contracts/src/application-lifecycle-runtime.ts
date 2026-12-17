@@ -50,6 +50,7 @@ export type ApplicationLifecycleExecution = Readonly<{
   launchConsole?: string;
   launchArgs?: readonly string[];
   clearAppState?: boolean;
+  metroRoutePort?: number;
   iosXctestrunFile?: string;
   iosXctestDerivedDataPath?: string;
   iosXctestEnvDir?: string;
@@ -75,6 +76,9 @@ export type OpenTargetResolution = Readonly<{
   appName?: string;
 }>;
 
+/** Start a route on the bound device and return its session-owned cleanup. */
+export type StartMetroForward = (port: number) => Promise<() => Promise<void>>;
+
 /** Native work that must occur before the visible open dispatch. */
 export type OpenApplicationPreparationInput = Readonly<{
   target?: string;
@@ -83,6 +87,7 @@ export type OpenApplicationPreparationInput = Readonly<{
   surface: SessionSurface;
   prewarmRunnerOnColdBoot: boolean;
   execution: ApplicationLifecycleExecution;
+  onMetroForward?: (start: StartMetroForward) => void;
   /**
    * #4791: an owner whose preparation contains the step that could boot the device reports what that
    * step did with its own call: `performed: true` is positive proof this open booted the device, and

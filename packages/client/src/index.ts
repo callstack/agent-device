@@ -183,6 +183,7 @@ export function createAgentDeviceClient(
       runtime: merged.runtime,
       meta: {
         ...buildMeta(merged),
+        ...metroProjectMeta(command, merged, host),
         requestId,
         ...(deps.devicePin ? { devicePin: deps.devicePin } : {}),
       },
@@ -223,7 +224,15 @@ export function createAgentDeviceClient(
   ): Promise<T> => {
     // The configured unit decides, before the send, whether a batch step's pixel amounts may
     // carry a fraction.
-    const coordinateUnit = mergeClientOptions(config, options).coordinateUnit;
+    const effective = mergeClientOptions(config, options);
+    const { coordinateUnit } = effective;
+    if (
+      ['batch', 'replay', 'test'].includes(command) &&
+      effective.cwd !== undefined &&
+      daemonIsLocal(effective, host)
+    ) {
+      options = { ...options, cwd: effective.cwd };
+    }
     const request = await prepareDaemonCommandRequest(
       command,
       coordinateUnit === undefined ? options : { ...options, coordinateUnit },
@@ -406,6 +415,27 @@ export function createAgentDeviceClient(
       },
       open: async (options: AppOpenOptions) => {
         const session = resolveRequestSession(options);
+        const effective = mergeClientOptions(config, options);
+        const runtime = effective.runtime;
+        if (
+          runtime?.metroPort !== undefined &&
+          !runtime.metroHost?.trim() &&
+          !runtime.bundleUrl?.trim() &&
+          daemonIsLocal(effective, host)
+        ) {
+          await devServer.requireLocalMetro(runtime.metroPort, effective.cwd ?? host.cwd);
+          options = {
+            ...options,
+            metroReverse: options.metroReverse !== false,
+            runtime:
+              options.metroReverse === false ? runtime : { ...runtime, metroHost: 'localhost' },
+          };
+        } else if (options.metroReverse === true) {
+          throw new AppError(
+            'INVALID_ARGS',
+            'metroReverse requires a local daemon and an explicit metroPort without metroHost or bundleUrl.',
+          );
+        }
         const data = await executeCommand<Record<string, unknown>>('open', options);
         const device = normalizeOpenDevice(data);
         const appBundleId = readOptionalString(data, 'appBundleId');
@@ -438,6 +468,9 @@ export function createAgentDeviceClient(
           startup: normalizeStartupSample(data.startup),
           runtime: normalizeRuntimeHints(data.runtime),
           device,
+          ...(typeof data.metroForwardedPort === 'number'
+            ? { metroForwardedPort: data.metroForwardedPort }
+            : {}),
           ...normalizeLaunchConfirmation(data),
           ...normalizeOpenSnapshotComposition(data),
           ...optionalCoordinates(data),
@@ -651,6 +684,15 @@ function centeredGestureInput(
     kind,
     ...(x === undefined && y === undefined ? {} : { origin: { x, y } }),
   };
+}
+
+function metroProjectMeta(command: string, options: InternalRequestOptions, host: HostEnvironment) {
+  const relevant =
+    ['batch', 'replay', 'test'].includes(command) ||
+    (command === 'open' && options.metroReverse !== undefined);
+  return relevant && daemonIsLocal(options, host)
+    ? { metroProjectRoot: options.cwd ?? host.cwd }
+    : {};
 }
 
 /**

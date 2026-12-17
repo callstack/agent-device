@@ -109,6 +109,11 @@ export async function openCliOutput(
   if (reader === 'terminal' && typeof data.sessionStateDir === 'string') {
     lines.push(`Session state: ${data.sessionStateDir}`);
   }
+  if (result.metroForwardedPort) {
+    lines.push(
+      `Metro forwarded from device localhost:${result.metroForwardedPort} to host localhost:${result.metroForwardedPort} until close or disconnect.`,
+    );
+  }
   // An open with a target: the composed initial snapshot renders through the SAME
   // path `snapshot -i` uses (label dedupe + interactive tree text), after the
   // open confirmation — the one-call promise holds on default stdout, not just

@@ -3,7 +3,12 @@ import type {
   AppDeploymentInstaller,
   AppDeploymentRuntimeOperations,
 } from '@agent-device/contracts/app-deployment-runtime';
-import type { AppleApplicationTools } from '@agent-device/contracts/application-lifecycle-runtime';
+import type {
+  AppleApplicationTools,
+  RuntimeHintsApplicationInput,
+  OpenApplicationInput,
+  StartMetroForward,
+} from '@agent-device/contracts/application-lifecycle-runtime';
 import type { AppsFilter } from '@agent-device/contracts/device';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
@@ -57,6 +62,15 @@ export type ProviderAndroidHost = Readonly<{
    * the interactor; the provider owns only the executor it answers through.
    */
   createLeaseInteractor(device: DeviceInfo, adb: AndroidAdbProvider): Interactor;
+  bindRuntimeHints(
+    device: DeviceInfo,
+    adb: AndroidAdbProvider,
+  ): {
+    forward: StartMetroForward;
+    prepare(input: OpenApplicationInput): Promise<OpenApplicationInput>;
+    applyRuntimeHints(input: RuntimeHintsApplicationInput): Promise<void>;
+    clearRuntimeHints(input: RuntimeHintsApplicationInput): Promise<void>;
+  };
   bindPerformance(
     device: DeviceInfo,
     adb: AndroidAdbProvider,

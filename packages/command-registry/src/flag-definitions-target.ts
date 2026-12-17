@@ -188,7 +188,18 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     max: 65535,
     usageLabel: '--metro-port <port>',
     usageDescription:
-      'Session-scoped Metro/debug port hint; on an emulator/simulator the host defaults to the loopback alias, physical devices still need --metro-host',
+      'Metro port. On open with a local daemon, a port alone verifies this project and forwards localhost on Android ADB and Limrun iOS until close or disconnect',
+    projectConfig: false,
+    recorded: true,
+  },
+  {
+    key: 'metroReverse',
+    names: ['--no-metro-reverse'],
+    type: 'boolean',
+    setValue: false,
+    usageLabel: '--no-metro-reverse',
+    usageDescription:
+      'open: verify this project on localhost and use your existing route without creating a forward',
     projectConfig: false,
     recorded: true,
   },

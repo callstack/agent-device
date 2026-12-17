@@ -156,7 +156,8 @@ test('a local teardown that refuses beside a pending delete is reported, not loo
 
 test('release clears reverse mappings before disconnect closes their ADB endpoint', async () => {
   const disconnectsBefore = state.disconnects;
-  const removed = vi.fn(async () => {});
+  const removed = vi.fn(async (_owner: string) => {});
+  const removeUnowned = vi.fn(async () => {});
   const dependencies = testDependencies();
   dependencies.android.createPortReverse = async (adb) => ({
     ensure: async () => {
@@ -164,10 +165,13 @@ test('release clears reverse mappings before disconnect closes their ADB endpoin
     },
     list: async () => {
       if (state.disconnects !== disconnectsBefore) throw new Error('ADB endpoint is disconnected');
-      return [{ local: 'tcp:18441', remote: 'tcp:18441' }];
+      return [
+        { local: 'tcp:18441', remote: 'tcp:18441', ownerId: 'live-regression' },
+        { local: 'tcp:9999', remote: 'tcp:9999' },
+      ];
     },
-    remove: removed,
-    removeAllOwned: async () => {},
+    remove: removeUnowned,
+    removeAllOwned: removed,
   });
   const runtime = createLimrunRuntime({ apiKey: 'lim_test_key' }, dependencies);
   const lease = androidLease('lease-reverse-before-disconnect');
@@ -184,7 +188,8 @@ test('release clears reverse mappings before disconnect closes their ADB endpoin
     await vi.waitFor(() => expect(state.deletes).toHaveLength(1));
     state.deletes[0]?.report();
     expect((await released)?.provider).toMatchObject({ limrunInstanceId: 'android-instance-1' });
-    expect(removed).toHaveBeenCalledWith('tcp:18441');
+    expect(removed).toHaveBeenCalledExactlyOnceWith('live-regression');
+    expect(removeUnowned).not.toHaveBeenCalled();
     expect(state.disconnects - disconnectsBefore).toBe(1);
   } finally {
     state.deletes.forEach(({ report }) => report());

@@ -182,6 +182,14 @@ function sessionLeafPlatform(
   return session ? publicPlatformString(session.device) : undefined;
 }
 
+function mergedMetroIntent(stored: StoredRuntimeHints | undefined, next: SessionRuntimeHints) {
+  if (stored?.metroReverse !== false) return undefined;
+  const { metroHost, metroPort, bundleUrl } = stored.hints;
+  if (metroPort === undefined || metroPort !== next.metroPort) return undefined;
+  if (metroHost !== next.metroHost || bundleUrl !== next.bundleUrl) return undefined;
+  return stored.metroReverse;
+}
+
 function setRuntimeCommand(params: {
   req: DaemonRequest;
   sessionName: string;
@@ -214,7 +222,12 @@ function setRuntimeCommand(params: {
       'runtime set requires at least one hint such as --metro-host, --metro-port, --bundle-url, or --launch-url.',
     );
   }
-  sessionStore.setRuntimeHints(sessionName, nextRuntime, stored?.appId);
+  sessionStore.setRuntimeHints(
+    sessionName,
+    nextRuntime,
+    stored?.appId,
+    mergedMetroIntent(stored, nextRuntime),
+  );
   return {
     ok: true,
     data: {

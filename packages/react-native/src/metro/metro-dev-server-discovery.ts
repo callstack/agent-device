@@ -54,6 +54,13 @@ export type ResolvedMetroReloadServer = Readonly<{
   resolvedBy: MetroServerResolutionSource;
 }>;
 
+export const METRO_OPEN_REASONS = {
+  // A local port was requested but no dev server answered.
+  unreachable: { reason: 'metro_unreachable' },
+  // A service answered without proving it serves the requested project.
+  unverified: { reason: 'metro_project_unverified', commands: ['metro'] },
+} as const satisfies ReasonTable<'open'>;
+
 export const METRO_RELOAD_REASONS = {
   // No dev server is bound to the session and none was found for its app; nothing was reloaded.
   devServerUnresolved: { reason: 'metro_dev_server_unresolved' },
@@ -345,19 +352,54 @@ export async function probeMetroServerStatus(
   timeoutMs: number,
 ): Promise<LocalMetroServer | undefined> {
   try {
-    const response = await fetch(new URL('status', serverUrl), {
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!response.ok) return undefined;
-    const body = await response.text();
-    if (!isMetroStatusBody(body)) return undefined;
-    const projectRoot = parseMetroProjectRootHeader(
-      response.headers.get(METRO_PROJECT_ROOT_HEADER),
-    );
-    return { serverUrl, ...(projectRoot ? { projectRoot } : {}) };
+    return await readMetroStatus(serverUrl, timeoutMs, 'follow');
   } catch {
     return undefined;
   }
+}
+
+async function readMetroStatus(
+  serverUrl: URL,
+  timeoutMs: number,
+  redirect: 'manual' | 'follow',
+): Promise<LocalMetroServer | undefined> {
+  const response = await fetch(new URL('status', serverUrl).href, {
+    signal: AbortSignal.timeout(timeoutMs),
+    redirect,
+  });
+  if (!response.ok) return undefined;
+  const body = await response.text();
+  if (!isMetroStatusBody(body)) return undefined;
+  const projectRoot = parseMetroProjectRootHeader(response.headers.get(METRO_PROJECT_ROOT_HEADER));
+  return { serverUrl, ...(projectRoot ? { projectRoot } : {}) };
+}
+
+/** Only an owned startup may retry a service that answered without a running packager. */
+export async function probeProjectMetro(
+  serverUrl: URL,
+  projectRoot: string,
+  timeoutMs: number,
+  phase: 'preflight' | 'owned-startup' = 'preflight',
+): Promise<boolean> {
+  const server = await readMetroStatus(serverUrl, timeoutMs, 'manual').catch(() => null);
+  if (server === null || (server === undefined && phase === 'owned-startup')) return false;
+  if (
+    server?.projectRoot &&
+    path.isAbsolute(server.projectRoot) &&
+    matchesProjectRoot(server, candidateProjectRoots([projectRoot]))
+  )
+    return true;
+  throw new AppError(
+    'COMMAND_FAILED',
+    `Cannot verify Metro for ${projectRoot} at ${serverUrl.origin}. Check /status and X-React-Native-Project-Root.`,
+    {
+      projectRoot,
+      reason: METRO_OPEN_REASONS.unverified.reason,
+      hint: 'Start Metro from the project directory on a free port, then retry with that port.',
+      serverRoot: server?.projectRoot,
+      address: serverUrl.origin,
+    },
+  );
 }
 
 /**

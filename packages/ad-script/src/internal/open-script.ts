@@ -58,6 +58,7 @@ export function appendOpenActionScriptArgs(
   if (action.flags.snapshot === false) {
     parts.push('--no-snapshot');
   }
+  if (action.flags.metroReverse === false) parts.push('--no-metro-reverse');
   appendRuntimeHintFlags(parts, action.runtime);
 }
 
@@ -71,6 +72,14 @@ const OPEN_SCRIPT_REFUSAL_REASONS = {
   // The script still passes `--foreground`, which 0.22 removed.
   foregroundRemoved: { reason: 'open_foreground_removed' },
 } as const satisfies ReasonTable<'replay'>;
+
+const OPEN_TOGGLES = new Map<string, SessionAction['flags']>([
+  ['--relaunch', { relaunch: true }],
+  ['--test-ime', { testIme: true }],
+  ['--no-test-ime', { testIme: false }],
+  ['--no-metro-reverse', { metroReverse: false }],
+  ['--no-snapshot', { snapshot: false }],
+]);
 
 export function parseReplayOpenFlags(args: string[]): {
   positionals: string[];
@@ -86,20 +95,9 @@ export function parseReplayOpenFlags(args: string[]): {
       index += 1;
       continue;
     }
-    if (token === '--relaunch') {
-      flags.relaunch = true;
-      continue;
-    }
-    if (token === '--test-ime') {
-      flags.testIme = true;
-      continue;
-    }
-    if (token === '--no-test-ime') {
-      flags.testIme = false;
-      continue;
-    }
-    if (token === '--no-snapshot') {
-      flags.snapshot = false;
+    const toggle = OPEN_TOGGLES.get(token);
+    if (toggle) {
+      Object.assign(flags, toggle);
       continue;
     }
     if (token === REMOVED_OPEN_FOREGROUND_TOKEN) {

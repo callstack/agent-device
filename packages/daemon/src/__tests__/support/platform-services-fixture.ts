@@ -40,6 +40,7 @@ export function daemonPlatformServicesFixture(
     }),
     ensureLocalDeviceReady: ensureLocalDeviceReadyFixture,
     resolveRequestedOpenSurface: resolveRequestedOpenSurfaceFixture,
+    requireLocalMetro: requireLocalMetroFixture,
     validateOpenRelaunchTarget: validateOpenRelaunchTargetFixture,
     resolveSessionAppBundleIdForTarget: resolveSessionAppBundleIdForTargetFixture,
     prepareAppleRunnerCacheWithoutDevice: prepareAppleRunnerCacheWithoutDeviceFixture,
@@ -80,6 +81,10 @@ const resolveRequestedOpenSurfaceFixture = vi.fn(
     openTarget: string | undefined;
     existingSurface?: SessionSurface;
   }): SessionSurface => params.existingSurface ?? 'app',
+);
+
+export const requireLocalMetroFixture = vi.fn(
+  async (_port: number, _root: string): Promise<void> => {},
 );
 
 /** The canned relaunch answer: every requested relaunch target is acceptable. */

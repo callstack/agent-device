@@ -97,6 +97,7 @@ export type LimrunDeploymentRequest = {
 };
 
 export type LimrunAndroidRuntimeAdapter = {
+  bindRuntimeHints?: import('agent-device/plugins/device-host').ProviderAndroidHost['bindRuntimeHints'];
   bindPerformance(
     device: DeviceInfo,
     adb: LimrunAdbProvider,

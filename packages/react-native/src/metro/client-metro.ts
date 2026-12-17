@@ -58,8 +58,11 @@ import {
   resolveMetroReloadEndpoints,
   type MetroReloadEndpoints,
 } from './metro-reload-endpoints.ts';
-import { resolveMetroReloadServerUrl, type MetroAppTarget } from './metro-dev-server-discovery.ts';
-const DEV_SERVER_STATUS_READY_TEXT = 'packager-status:running';
+import {
+  probeProjectMetro,
+  resolveMetroReloadServerUrl,
+  type MetroAppTarget,
+} from './metro-dev-server-discovery.ts';
 const METRO_TERM_TIMEOUT_MS = 1_000;
 const METRO_KILL_TIMEOUT_MS = 1_000;
 
@@ -311,15 +314,6 @@ async function fetchText(
       throw new AppError('COMMAND_FAILED', `Timed out fetching ${url} after ${timeoutMs}ms`);
     }
     throw error;
-  }
-}
-
-async function isMetroReady(statusUrl: string, timeoutMs: number): Promise<boolean> {
-  try {
-    const response = await fetchText(statusUrl, timeoutMs);
-    return response.ok && response.body.includes(DEV_SERVER_STATUS_READY_TEXT);
-  } catch {
-    return false;
   }
 }
 
@@ -734,15 +728,17 @@ function resolveMetroPrepareSettings(
 }
 
 async function waitForMetroReady(
+  projectRoot: string,
   statusUrl: string,
   startupTimeoutMs: number,
   probeTimeoutMs: number,
 ): Promise<boolean> {
+  const url = new URL(statusUrl);
   const deadline = Date.now() + startupTimeoutMs;
   while (Date.now() < deadline) {
     const remainingMs = deadline - Date.now();
     const requestTimeoutMs = Math.min(probeTimeoutMs, Math.max(remainingMs, 1));
-    if (await isMetroReady(statusUrl, requestTimeoutMs)) {
+    if (await probeProjectMetro(url, projectRoot, requestTimeoutMs, 'owned-startup')) {
       return true;
     }
     const sleepMs = Math.min(500, Math.max(deadline - Date.now(), 0));
@@ -821,7 +817,12 @@ async function ensureMetroProcessReady(
   settings: ResolvedMetroPrepareSettings,
 ): Promise<MetroProcessState> {
   const statusUrl = `http://${settings.statusHost}:${settings.metroPort}/status`;
-  if (settings.reuseExisting && (await isMetroReady(statusUrl, settings.probeTimeoutMs))) {
+  const running = await probeProjectMetro(
+    new URL(statusUrl),
+    settings.projectRoot,
+    settings.probeTimeoutMs,
+  );
+  if (running && settings.reuseExisting) {
     return { started: false, reused: true, pid: 0, statusUrl };
   }
 
@@ -835,8 +836,14 @@ async function ensureMetroProcessReady(
     settings.env,
   );
 
-  if (await waitForMetroReady(statusUrl, settings.startupTimeoutMs, settings.probeTimeoutMs)) {
-    return { started: true, reused: false, pid: startedProcess.pid, statusUrl };
+  let failure: unknown;
+  try {
+    const { projectRoot, startupTimeoutMs, probeTimeoutMs } = settings;
+    if (await waitForMetroReady(projectRoot, statusUrl, startupTimeoutMs, probeTimeoutMs)) {
+      return { started: true, reused: false, pid: startedProcess.pid, statusUrl };
+    }
+  } catch (error) {
+    failure = error;
   }
 
   // The recorded start time is what keeps this from signaling whatever process inherits the pid
@@ -848,6 +855,7 @@ async function ensureMetroProcessReady(
       killTimeoutMs: METRO_KILL_TIMEOUT_MS,
     },
   ).catch((error: unknown) => ({ throws: error }));
+  if (failure) throw failure;
   throw metroStartupFailure(statusUrl, settings, startedProcess.pid, stop);
 }
 

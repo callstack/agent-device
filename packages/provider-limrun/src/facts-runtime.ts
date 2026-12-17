@@ -101,11 +101,11 @@ export function limrunLifecycleFacts(device: DeviceInfo, live: boolean) {
     prepareApplicationOpen: openTarget,
     openApplication: openTarget,
     applyRuntimeHints:
-      isHandheldAppleSimulator(device) && openTarget.available
+      (device.platform === 'android' || isHandheldAppleSimulator(device)) && openTarget.available
         ? available
         : runtimeHintsUnavailable,
     clearRuntimeHints:
-      isHandheldAppleSimulator(device) && openTarget.available
+      (device.platform === 'android' || isHandheldAppleSimulator(device)) && openTarget.available
         ? available
         : runtimeHintsUnavailable,
     closeApplication: closeTarget,

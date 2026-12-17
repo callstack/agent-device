@@ -1,3 +1,4 @@
+import { startIosMetro } from './lifecycle.ts';
 import type { DeviceBinding, RuntimeFacts } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
@@ -30,7 +31,7 @@ const LIMRUN_SUPPORTED_ANDROID_LIFECYCLE_CELL: LifecycleCell = {
   openTarget: true,
   prepareAppleRunner: false,
   closeTarget: true,
-  runtimeHints: false,
+  runtimeHints: true,
   portReverse: true,
 };
 const LIMRUN_UNSUPPORTED_LIFECYCLE_CELL: LifecycleCell = {
@@ -366,3 +367,32 @@ test.each(['ios', 'android'] as const)(
     );
   },
 );
+
+test('iOS Metro uses one exact destination without inspection and closes once', async () => {
+  const close = vi.fn();
+  const startTunnel = vi.fn(async () => ({ close, selectors: [] }));
+  const session: Parameters<typeof startIosMetro>[0] = {
+    client: { startTunnel } as unknown as Parameters<typeof startIosMetro>[0]['client'],
+  };
+  const release = await startIosMetro(session, 8085);
+  expect(startTunnel).toHaveBeenCalledExactlyOnceWith({
+    selectors: ['localhost:8085'],
+    inspection: { enabled: false },
+  });
+  session.closeMetroTunnel?.();
+  await release();
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+test('a late tunnel closes when the lease ended during startup', async () => {
+  const close = vi.fn();
+  const session: Parameters<typeof startIosMetro>[0] = {
+    client: { startTunnel: async () => ({ close, selectors: [] }) } as unknown as Parameters<
+      typeof startIosMetro
+    >[0]['client'],
+  };
+  const pending = startIosMetro(session, 8085);
+  session.closeMetroTunnel?.();
+  await expect(pending).rejects.toMatchObject({ code: 'SESSION_NOT_FOUND' });
+  expect(close).toHaveBeenCalledTimes(1);
+});

@@ -35,6 +35,7 @@ export async function createLimrunRuntimeDependencies(
   return {
     clientVersion: host.clientVersion,
     android: {
+      bindRuntimeHints: android.bindRuntimeHints,
       bindPerformance: android.bindPerformance,
       bindDeployment: android.bindDeployment,
       createInteractor: android.createLeaseInteractor,

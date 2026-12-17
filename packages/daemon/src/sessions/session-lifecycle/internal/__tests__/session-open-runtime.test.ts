@@ -287,7 +287,7 @@ test('open applies launch-only flags only to the direct app launch before runtim
   ]);
 });
 
-test('open --metro-port alone defaults the host to 10.0.2.2 on an Android emulator', async () => {
+test('a port without automatic forwarding keeps the emulator loopback alias', async () => {
   const sessionStore = makeSessionStore();
   const sessionName = 'runtime-open-port-only-android';
   const runtimeApplyCalls: Array<{ host?: string; port?: string }> = [];
@@ -355,7 +355,7 @@ test('open --metro-port alone defaults the host to 127.0.0.1 on an iOS simulator
   expect(sessionStore.getRuntimeHints(sessionName)?.hints?.metroHost).toBe('127.0.0.1');
 });
 
-test('open --metro-port alone stays host-ambiguous on a physical Android device', async () => {
+test('a port without automatic forwarding stays host-ambiguous on a physical Android device', async () => {
   const sessionStore = makeSessionStore();
   const sessionName = 'runtime-open-port-only-physical';
   const runtimeApplyCalls: Array<{ host?: string; port?: string }> = [];

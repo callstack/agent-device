@@ -1,4 +1,4 @@
-import { afterEach, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -73,11 +73,7 @@ function metroPrepareInput(projectRoot: string) {
  * case can read the cleanup verdict off the readiness failure. Fake timers keep the budget virtual.
  */
 async function runMetroPrepareThroughTimeout(projectRoot: string): Promise<AppError> {
-  const fetchMock = vi.fn().mockResolvedValue({
-    ok: true,
-    status: 200,
-    text: async () => 'packager-status:not-running',
-  });
+  const fetchMock = vi.fn().mockRejectedValue(new Error('not listening'));
   vi.stubGlobal('fetch', fetchMock);
   vi.useFakeTimers();
   const preparePromise = prepareMetroRuntime(
@@ -207,3 +203,73 @@ test('prepareMetroRuntime keeps the readiness failure when cleanup faults', asyn
     fs.rmSync(path.dirname(projectRoot), { recursive: true, force: true });
   }
 });
+
+function runningMetro(root?: string) {
+  return new Response('packager-status:running', {
+    headers: root ? { 'X-React-Native-Project-Root': root } : {},
+  });
+}
+
+test('only an owned startup polls through non-ready responses until this project is ready', async () => {
+  const root = createMetroProject('warming');
+  vi.useFakeTimers();
+  vi.mocked(runCmdDetached).mockReturnValue(SPAWNED_METRO_PID);
+  const probe = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('not listening'))
+    .mockResolvedValueOnce(new Response('starting', { status: 503 }))
+    .mockResolvedValueOnce(new Response('packager-status:starting'))
+    .mockResolvedValueOnce(runningMetro(root));
+  vi.stubGlobal('fetch', probe);
+  const pending = prepareMetroRuntime(metroPrepareInput(root), createTestHostEnvironment());
+  await vi.advanceTimersByTimeAsync(1000);
+  const result = await pending;
+  assert.equal(result.started, true);
+  assert.equal(result.reused, false);
+  assert.equal(probe.mock.calls.length, 4);
+  assert.equal(vi.mocked(runCmdDetached).mock.calls.length, 1);
+  assert.equal(vi.mocked(stopProcessAndConfirmExit).mock.calls.length, 0);
+});
+
+test.each([undefined, 'relative', '/another-project'])(
+  'running Metro with root %s fails immediately and cleans up the owned process',
+  async (root) => {
+    const project = createMetroProject('identity');
+    vi.mocked(runCmdDetached).mockReturnValue(SPAWNED_METRO_PID);
+    vi.mocked(readProcessStartTime).mockReturnValue(SPAWNED_METRO_START);
+    vi.mocked(stopProcessAndConfirmExit).mockResolvedValue({ status: 'stopped' });
+    const probe = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('not listening'))
+      .mockResolvedValueOnce(runningMetro(root));
+    vi.stubGlobal('fetch', probe);
+    await expect(
+      prepareMetroRuntime(metroPrepareInput(project), createTestHostEnvironment()),
+    ).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      details: { reason: 'metro_project_unverified' },
+    });
+    assert.equal(probe.mock.calls.length, 2);
+    assert.deepEqual(vi.mocked(stopProcessAndConfirmExit).mock.calls, [
+      [{ pid: SPAWNED_METRO_PID, identity: { startTime: SPAWNED_METRO_START } }, METRO_STOP_BUDGET],
+    ]);
+  },
+);
+
+test.each([true, false])(
+  'existing unrelated HTTP service blocks launch with reuseExisting=%s',
+  async (reuseExisting) => {
+    const input = metroPrepareInput(createMetroProject('occupied'));
+    const probe = vi.fn().mockResolvedValueOnce(new Response('other service'));
+    vi.stubGlobal('fetch', probe);
+    await expect(
+      prepareMetroRuntime({ ...input, reuseExisting }, createTestHostEnvironment()),
+    ).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      details: { reason: 'metro_project_unverified' },
+    });
+    assert.equal(probe.mock.calls.length, 1);
+    assert.equal(vi.mocked(runCmdDetached).mock.calls.length, 0);
+    assert.equal(vi.mocked(stopProcessAndConfirmExit).mock.calls.length, 0);
+  },
+);

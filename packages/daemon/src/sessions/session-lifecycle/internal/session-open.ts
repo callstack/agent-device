@@ -75,6 +75,7 @@ import {
   openSeesDeviceHeldByOtherUnderClaimLock,
   withFailedOpenLaunchCleanup,
 } from './session-open-launch-cleanup.ts';
+import { admitOpenMetro } from './session-metro-forward.ts';
 import { requireOpenSessionAdmission } from './session-open-state.ts';
 import { errorResponse } from '@agent-device/kernel/contracts';
 import type { CreateDaemonCommandSurface } from '@agent-device/contracts/daemon-command-surface';
@@ -270,6 +271,7 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
   }
 
   requireOpenSessionAdmission(req, sessionStore, existingRef);
+  req = await admitOpenMetro(req, params.platformServices, requestCwd(req, params.host));
   // One `--timeout` budget covers the whole startup: a cold AVD boot and the open preparation.
   const startupDeadline = startupDeadlineAtMs(req.flags?.timeoutMs);
   if (existingRef) {
@@ -358,6 +360,8 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
       appBundleId: details.details.appBundleId,
       appName: details.details.appName,
       runtimeHints: details.details.runtime,
+      storedOptOut: runtimeHintPlan.previous?.metroReverse === false,
+      startMetroForward: details.details.startMetroForward,
       replacedRuntimeHints: details.details.replacedRuntimeHints,
       lifecycle: admission.runtime,
       applyRuntimeHints: admission.applyRuntimeHints,

@@ -19,6 +19,20 @@ import type { AppOpenResult } from '@agent-device/contracts/client';
 bindTestCommandHost();
 
 describe('openCliOutput', () => {
+  test('reports a successful forward once in text and as a port in JSON', async () => {
+    const plain = await openCliOutput({ identifiers: { session: 'metro' }, session: 'metro' });
+    const forwarded = await openCliOutput({
+      identifiers: { session: 'metro' },
+      session: 'metro',
+      metroForwardedPort: 8085,
+    });
+    expect(forwarded.text?.split('\n').filter((line) => line.includes('forwarded'))).toEqual([
+      'Metro forwarded from device localhost:8085 to host localhost:8085 until close or disconnect.',
+    ]);
+    expect(forwarded.data).toMatchObject({ metroForwardedPort: 8085 });
+    expect(plain.data).not.toHaveProperty('metroForwardedPort');
+    expect(forwarded.stderr).toBeUndefined();
+  });
   test('prints session state directory on a second line', async () => {
     const output = await openCliOutput({
       session: 'default',

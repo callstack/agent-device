@@ -53,6 +53,9 @@ export function bindAndroidApplicationLifecycle(
     resolveOpenTarget: async (input) =>
       await host.androidApplications.resolveOpenTarget(device, input),
     prepareApplicationOpen: async (input) => {
+      input.onMetroForward?.(async (port) =>
+        (await import('./metro-forward.ts')).forwardAndroidMetro(device, port),
+      );
       if (!input.hasExistingSession && device.booted === true) {
         await confirmAndroidDeviceOnline(host, device, input.execution.startupDeadlineAtMs, signal);
         return;
@@ -110,6 +113,10 @@ async function openAndroidApplication(
   binding: ReturnType<typeof bindLocalApplicationLifecycleInteractor>,
   input: OpenApplicationInput,
 ): Promise<OpenApplicationOutcome> {
+  if (input.runtimeHints) {
+    const { prepareAndroidMetro } = await import('./metro-forward.ts');
+    input = await prepareAndroidMetro(binding.device, input);
+  }
   const timing: MutableOpenTiming = {};
   const relaunching = input.relaunch && Boolean(input.target);
   const relaunchOwner = relaunching ? input.appBundleId : undefined;

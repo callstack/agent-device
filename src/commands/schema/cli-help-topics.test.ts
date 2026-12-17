@@ -480,7 +480,7 @@ test('usageForCommand resolves remote help topic', async () => {
   assert.match(revylFlow, /agent-device disconnect/);
   assert.match(help, /BrowserStack uses BROWSERSTACK_USERNAME and BROWSERSTACK_ACCESS_KEY/);
   assert.match(help, /Generated connection profiles store app\/device selectors and ARNs/);
-  assert.match(help, /Limrun Android supports direct ADB port reverse/);
+  assert.match(help, /Limrun iOS forwards only localhost:8085 without inspection/);
   assert.match(help, /local\/proxy iOS reports that the runner is already owned/);
   assert.match(help, /same --remote-config to every operational command/);
   assert.match(help, /Do not use --config as a remote profile flag/);
@@ -606,7 +606,7 @@ test('usageForCommand resolves react-native help topic', async () => {
   assert.match(help, /help debugging/);
   assert.match(help, /help react-devtools/);
   assert.match(help, /Help workflow owns the full Expo URL command shapes/);
-  assert.match(help, /For app\/package launches, run metro prepare/);
+  assert.match(help, /For app\/package launches, use open <app> --metro-port 8085/);
   assert.match(help, /Do not run doctor as routine QA\/dogfood prep/);
   assert.match(help, /Use doctor only when the user asks for setup diagnostics/);
   assert.match(help, /same host context that owns the dev server/);

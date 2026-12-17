@@ -29,6 +29,16 @@ export function isDeepLinkTarget(input: string): boolean {
   return true;
 }
 
+export function localhostUrlPort(target?: string): number | undefined {
+  const url = target ? URL.parse(target) : null;
+  if (
+    !url?.port ||
+    !['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname.toLowerCase())
+  )
+    return undefined;
+  return Number(url.port);
+}
+
 export function isWebUrl(input: string): boolean {
   const scheme = input.trim().split(':')[0]?.toLowerCase();
   return scheme === 'http' || scheme === 'https';

@@ -237,7 +237,10 @@ async function invokeApplicationUrlOpen(
   if (params.execution.launchConsole) {
     throw new AppError('INVALID_ARGS', LAUNCH_CONSOLE_DIRECT_APP_ONLY_MESSAGE);
   }
+  if (params.execution.clearAppState)
+    await params.interactor.setSetting('clear-app-state', 'clear', app);
   return await params.interactor.open(app, {
+    ...(params.execution.metroRoutePort ? { metroRoutePort: params.execution.metroRoutePort } : {}),
     activity: params.execution.activity,
     appBundleId: params.appBundleId,
     launchArgs: params.execution.launchArgs ? [...params.execution.launchArgs] : undefined,
@@ -264,6 +267,7 @@ async function invokeApplicationTargetOpen(
     await interactor.setSetting('clear-app-state', 'clear', app);
   }
   return await interactor.open(app, {
+    ...(execution.metroRoutePort ? { metroRoutePort: execution.metroRoutePort } : {}),
     activity: execution.activity,
     appBundleId: params.appBundleId,
     launchConsole: execution.launchConsole,
@@ -308,7 +312,7 @@ export type DirectApplicationLifecycleParams = Readonly<{
 
 /**
  * The lifecycle binding for an owner whose open and close are a single dispatch through its bound
- * interactor: no readiness phase, no runner, no runtime-hint or durable device state. Owners with
+ * interactor: no readiness phase, no runner, and only the hints admitted for this open. Owners with
  * native sequencing of their own (Apple, Android) build their operations directly instead.
  */
 export function bindDirectApplicationLifecycle(
@@ -353,6 +357,9 @@ async function openDirectApplication(
       interactor,
       positionals: [input.appBundleId ?? input.target],
     });
+  }
+  if (input.runtimeHints) {
+    await input.runtimeHints.apply({ appId: input.appBundleId, values: input.runtimeHints.values });
   }
   await invokeApplicationOpen({
     device: binding.device,

@@ -74,6 +74,7 @@ function buildFlags(options: InternalRequestOptions): CommandFlags {
     relaunch: options.relaunch,
     shutdown: options.shutdown,
     saveScript: options.saveScript,
+    metroReverse: options.metroReverse,
     testIme: options.testIme,
     noRecord: options.noRecord,
     recordAs: options.recordAs,

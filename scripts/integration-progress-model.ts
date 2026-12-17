@@ -335,6 +335,7 @@ function summarizeProviderScenarioFlagExclusions() {
       keys: [
         'metroHost',
         'metroPort',
+        'metroReverse',
         'metroProjectRoot',
         'metroKind',
         'metroPublicBaseUrl',

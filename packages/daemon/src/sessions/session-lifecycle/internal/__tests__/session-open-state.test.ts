@@ -1,6 +1,6 @@
 import { SessionCoordinator } from '../../../../core/session-store.ts';
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 import { publishOpenSession } from '../session-open-state.ts';
 import { makeSessionStore } from './session-open-runtime.fixtures.ts';
 import { NO_BOOT_PROOF } from '../../../../__tests__/support/boot-ownership-fixtures.ts';
@@ -35,6 +35,65 @@ function reopen(existingSession: ReturnType<typeof makeIosSession>) {
     }),
   );
 }
+
+function metroRoute(port: number) {
+  return { deviceId: IOS_SIMULATOR.id, port, closed: false, close: async () => {} };
+}
+
+test('device publication retains a provisional route, then commits replacement and explicit clear', () => {
+  const store = makeSessionStore();
+  const first = metroRoute(8085);
+  const replacement = metroRoute(8086);
+  const open = {
+    sessionStore: store,
+    sessionName: 's',
+    device: IOS_SIMULATOR,
+    surface: 'app' as const,
+    bootOwnership: NO_BOOT_PROOF,
+  };
+  const existingRef = publishOpenSession({
+    ...open,
+    req: firstOpenRequest(store),
+    metroForward: first,
+  });
+  assert.equal(existingRef.session.metroForward, first);
+  const req = { token: 't', command: 'open', positionals: [], session: 's' };
+  const provisional = publishOpenSession({ ...open, req, existingRef });
+  assert.equal(provisional.session.metroForward, first);
+  const committed = publishOpenSession({
+    ...open,
+    req,
+    existingRef: provisional,
+    metroForward: replacement,
+  });
+  assert.equal(committed.session.metroForward, replacement);
+  const cleared = publishOpenSession({
+    ...open,
+    req,
+    existingRef: committed,
+    metroForward: undefined,
+  });
+  assert.equal(cleared.session.metroForward, undefined);
+});
+
+test('a retired device transition cannot overwrite the next session’s Metro route', () => {
+  const store = makeSessionStore();
+  const retired = store.publish('s', makeIosSession('s'));
+  assert.equal(store.retire(retired), true);
+  const route = metroRoute(8086);
+  const current = store.publish('s', makeIosSession('s', { metroForward: route }));
+  expect(() =>
+    store.updateOpenDevice(retired, IOS_SIMULATOR, NO_BOOT_PROOF, undefined, {
+      replace: metroRoute(8085),
+    }),
+  ).toThrow(
+    expect.objectContaining({
+      code: 'COMMAND_FAILED',
+      details: expect.objectContaining({ reason: 'session_lifetime_ended' }),
+    }),
+  );
+  assert.equal(store.requireCurrent(current).metroForward, route);
+});
 
 test('#1533: a re-open leaves an aborted authoring lifecycle aborted, and not recording', () => {
   const aborted = makeIosSession('s', { scriptPublication: authoringPublication('aborted') });
