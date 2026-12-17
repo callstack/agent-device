@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import type { AppError } from '@agent-device/kernel/errors';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { resolveHostedCloudAccess } from './cloud-access.ts';
 import { HOSTED_CONNECT_BUDGET_MS, startConnectBudget } from './hosted-readiness.ts';
@@ -358,7 +359,7 @@ test.each([
   expect(observeId).not.toHaveBeenCalled();
 });
 
-test('reports typed device and os rejections', async () => {
+test('reports typed device, os, and maxMinutes rejections', async () => {
   const respond = (status: number, body: unknown) =>
     vi.stubGlobal(
       'fetch',
@@ -371,6 +372,31 @@ test('reports typed device and os rejections', async () => {
     code: 'INVALID_ARGS',
     details: { status: 400, reason: 'invalid_request', field: 'os' },
   });
+  respond(400, { error: 'invalid_request', field: 'maxMinutes', detail: 'too short' });
+  const rejected = await create().catch((error: unknown) => error);
+  expect(rejected).toMatchObject({
+    code: 'INVALID_ARGS',
+    message: 'The cloud session API rejected --max-minutes.',
+    details: {
+      status: 400,
+      reason: 'invalid_request',
+      field: 'maxMinutes',
+      hint: expect.stringContaining('--max-minutes 5'),
+    },
+  });
+  expect(JSON.stringify(rejected)).not.toContain('too short');
+  for (const field of [undefined, 7, 'region']) {
+    respond(400, {
+      error: 'invalid_request',
+      ...(field === undefined ? {} : { field }),
+      detail: 'Region eu-north is closed.',
+      hint: 'Pick another region.',
+    });
+    const unnamed = (await create().catch((error: unknown) => error)) as AppError;
+    expect(unnamed.code).toBe('COMMAND_FAILED');
+    expect(unnamed.message).toBe('Cloud session API could not create a session.');
+    expect(unnamed.details).toEqual({ status: 400, reason: 'invalid_request' });
+  }
   respond(422, { error: 'device_unavailable', device: 'ipad', os: 'iOS 27' });
   await expect(create()).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
