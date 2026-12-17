@@ -61,8 +61,13 @@ async function startProxy(flags: CliFlags, clientHost: HostEnvironment): Promise
     upstreamToken: daemon.token,
     clientToken: token,
     publicOrigin,
+    upstreamIsCurrent: () => daemon.isCurrent(),
     upstreamResolve: async () => {
-      if (!(await daemon.isCurrent())) daemon = await ensureUpstream();
+      if (!(await daemon.isCurrent())) {
+        const candidate = await ensureUpstream();
+        await candidate.assertCurrent();
+        daemon = candidate;
+      }
       return {
         baseUrl: resolveLocalDaemonBaseUrl(daemon.httpPort),
         token: daemon.token,

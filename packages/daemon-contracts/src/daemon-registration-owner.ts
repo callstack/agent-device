@@ -93,6 +93,7 @@ export type DaemonRegistrationFields = Readonly<{
   localSocket?: true;
   socketPort?: number;
   httpPort?: number;
+  httpInstanceId?: string;
   token: string;
   version: string;
   codeOrigin: DaemonCodeOrigin;

@@ -59,6 +59,7 @@ export type DaemonClientSettings = {
    * only through a quiesce and judges the winner again instead.
    */
   retireIncompatibleContender: boolean;
+  proxyStartupDeadline?: number;
   /** Told when this client retires an incompatible daemon to start its own; stderr gets a notice otherwise. */
   onTakeover?: (notice: DaemonTakeoverNotice) => void;
   transportPreference: DaemonTransportPreference;
@@ -353,7 +354,9 @@ export async function ensureStartedDaemon(
 }
 
 async function startOrReuseLocalDaemon(settings: DaemonClientSettings): Promise<EnsuredDaemon> {
-  const reusable = await readReusableLocalDaemon(settings);
+  const reusable = await readReusableLocalDaemon(settings, {
+    deadline: settings.proxyStartupDeadline,
+  });
   if (reusable) return { info: reusable, startedByClient: false };
 
   return await startLocalDaemon(settings);

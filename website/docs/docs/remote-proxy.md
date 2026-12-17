@@ -7,7 +7,7 @@ Use `agent-device proxy` when the machine running your agent cannot access the i
 
 The proxy authenticates clients with a bearer token. You do not need `agent-device auth`.
 
-If the local daemon exits after an idle period, the proxy starts a replacement before forwarding the next authenticated request. A health check alone does not start a daemon.
+If the local daemon exits after an idle period, the proxy starts a replacement before forwarding the next authenticated request. An authenticated health check can start the replacement. An anonymous health check cannot.
 
 ## Start the proxy on the device host
 

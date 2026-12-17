@@ -4,7 +4,18 @@ import { expect, test, vi } from 'vitest';
 import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 
-const mocks = vi.hoisted(() => ({ ensureStartedDaemon: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  ensureStartedDaemon: vi.fn(),
+  health: vi.fn(async () => ({
+    service: 'agent-device-daemon',
+    statusCode: 200,
+    instanceId: 'listener',
+  })),
+}));
+vi.mock('../daemon-client-transport.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../daemon-client-transport.ts')>()),
+  readRemoteDaemonHealth: mocks.health,
+}));
 
 vi.mock('../daemon-client-lifecycle.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../daemon-client-lifecycle.ts')>()),
@@ -49,6 +60,7 @@ test('the bound daemon must still own the registered endpoint and token', async 
     token: 'original',
     port: 54322,
     processStartTime: 'start',
+    httpInstanceId: 'listener',
   };
   mocks.ensureStartedDaemon.mockResolvedValue({ info, startedByClient: false });
   const upstream = await ensureProxyUpstreamDaemon({ stateDir, host: createTestHostEnvironment() });
@@ -56,7 +68,18 @@ test('the bound daemon must still own the registered endpoint and token', async 
   const { infoPath } = resolveDaemonPaths(stateDir);
   writeFileSync(infoPath, JSON.stringify(info));
   expect(await upstream.isCurrent()).toBe(true);
+  mocks.health.mockResolvedValueOnce({
+    service: 'agent-device-daemon',
+    statusCode: 200,
+    instanceId: 'other',
+  });
+  expect(await upstream.isCurrent()).toBe(false);
+  mocks.health.mockResolvedValueOnce({ service: '', statusCode: 404, instanceId: '' });
+  await expect(upstream.assertCurrent()).rejects.toMatchObject({
+    details: { reason: 'daemon_registration_unproven' },
+  });
   for (const change of [
+    { httpInstanceId: 'replacement' },
     { httpPort: 54323 },
     { token: 'changed' },
     { pid: process.pid + 1 },
@@ -70,7 +93,13 @@ test('the bound daemon must still own the registered endpoint and token', async 
 
 test('matching registrations without a start time require a full ensure', async () => {
   const stateDir = mkdtempForTestSync('proxy-missing-start-');
-  const info = { pid: process.pid, httpPort: 54321, token: 'original', port: 54322 };
+  const info = {
+    pid: process.pid,
+    httpPort: 54321,
+    token: 'original',
+    port: 54322,
+    httpInstanceId: 'listener',
+  };
   mocks.ensureStartedDaemon.mockResolvedValue({ info, startedByClient: false });
   const upstream = await ensureProxyUpstreamDaemon({ stateDir, host: createTestHostEnvironment() });
   writeFileSync(resolveDaemonPaths(stateDir).infoPath, JSON.stringify(info));
@@ -85,6 +114,7 @@ test('registration refusals survive the reuse check and clear on repair', async 
     token: 'original',
     port: 54322,
     processStartTime: 'start',
+    httpInstanceId: 'listener',
   };
   mocks.ensureStartedDaemon.mockResolvedValue({ info, startedByClient: false });
   const upstream = await ensureProxyUpstreamDaemon({ stateDir, host: createTestHostEnvironment() });

@@ -190,7 +190,9 @@ test('concurrent forwards share one resolution and health follows the replacemen
       upstreamResolve: resolve,
       upstreamFetch: async (request) => {
         seen.push(request.url);
-        expect(request.headers.get('authorization')).toBe('Bearer daemon-secret-2');
+        expect(request.headers.get('authorization')).toBe(
+          request.method === 'GET' ? null : 'Bearer daemon-secret-2',
+        );
         return Response.json({ ok: true });
       },
     }),
@@ -199,7 +201,9 @@ test('concurrent forwards share one resolution and health follows the replacemen
   await vi.waitFor(() => expect(resolve).toHaveBeenCalledOnce());
   gate.resolve(SECOND);
   expect((await Promise.all(forwards)).map((r) => r.status)).toEqual([200, 200]);
-  await proxy.handle(healthRequest());
+  expect(await (await proxy.handle(healthRequest())).json()).toMatchObject({
+    upstream: { ok: true },
+  });
   expect(resolve).toHaveBeenCalledOnce();
   expect(seen).toEqual(['rpc', 'rpc', 'health'].map((route) => SECOND.baseUrl + '/' + route));
 });
@@ -293,4 +297,17 @@ test('managed health distinguishes an idle daemon from a canceled probe', async 
   const expired = proxy.handle(healthRequest());
   timer.abort();
   expect((await expired).status).toBe(500);
+});
+
+test('an expired public health probe neither resolves nor contacts the old listener', async () => {
+  const resolve = vi.fn(async () => SECOND);
+  const fetch = vi.fn(async () => Response.json({ ok: true }));
+  const proxy = createDaemonProxy({
+    ...optionsWith({ upstreamFetch: fetch, upstreamResolve: resolve }),
+    upstreamIsCurrent: async () => false,
+  });
+  const answer = await proxy.handle(healthRequest());
+  expect(await answer.json()).toMatchObject({ upstream: { ok: false, status: 502 } });
+  expect(resolve).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
 });

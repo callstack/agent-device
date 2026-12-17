@@ -93,7 +93,9 @@ export type DaemonProxyOptions = {
   upstreamTimeoutMs?: number;
   /** Overrides the transport for every upstream route. See `DaemonProxyUpstreamFetch`. */
   upstreamFetch?: DaemonProxyUpstreamFetch;
-  /** Concurrent authenticated forwards share a resolution. Public health probes only read the last target. */
+  /** Read-only check for the last bound listener on public health probes. */
+  upstreamIsCurrent?: () => Promise<boolean>;
+  /** Authenticated requests share a resolution. Public probes never start a daemon. */
   upstreamResolve?: ProxyUpstreamResolve;
 } & (
   | {
@@ -421,12 +423,30 @@ async function readUpstreamHealth(
   options: NormalizedProxyOptions,
 ): Promise<unknown> {
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(UPSTREAM_HEALTH_TIMEOUT_MS)]);
-  const target = await options.upstream.current();
+  const managed = options.upstream.managed;
+  const authenticated =
+    managed && options.clientToken && isAuthorized(request, options.clientToken, undefined);
   try {
+    const { awaitWithSignal } = await import('@agent-device/kernel/await-with-signal');
+    signal.throwIfAborted();
+    const target = await awaitWithSignal(
+      authenticated ? options.upstream.resolve() : options.upstream.current(),
+      signal,
+    );
+    if (
+      !authenticated &&
+      options.upstream.isCurrent &&
+      !(await awaitWithSignal(options.upstream.isCurrent(), signal))
+    )
+      return { ok: false, status: 502 };
+    signal.throwIfAborted();
     const response = await options.upstreamFetch(
       forwardedRequest(request, buildDaemonHttpUrl(target.baseUrl, 'health'), {
         method: 'GET',
-        headers: buildUpstreamHeaders(new Headers(), target.token, '/health'),
+        headers: managed
+          ? new Headers()
+          : buildUpstreamHeaders(new Headers(), target.token, '/health'),
+        ...(managed ? { redirect: 'error' as const } : {}),
         signal,
       }),
     );
@@ -437,7 +457,7 @@ async function readUpstreamHealth(
       return { ok: response.ok, status: response.status };
     }
   } catch (error) {
-    // Managed clients must reach the authenticated forward to restart an idle daemon.
+    // A public probe can report an expired binding without starting a replacement.
     if (!options.upstream.managed || signal.aborted) throw error;
     return { ok: false, status: 502 };
   }

@@ -39,6 +39,7 @@ export function createProxyUpstream(options: DaemonProxyOptions) {
 
   return {
     managed: Boolean(upstreamResolve),
+    isCurrent: options.upstreamIsCurrent,
     current,
     resolve() {
       if (!upstreamResolve) return current();

@@ -219,7 +219,12 @@ export function undispatchedWithoutEndpoint(error: unknown): unknown {
  * identify as a daemon: no upstream, or another proxy behind it, is refused rather than guessed at.
  */
 export function assertHealthServesCheckedRpc(health: RemoteDaemonHealth): void {
-  if (!health.reachable)
+  if (
+    !health.reachable ||
+    (health.service === 'agent-device-proxy' &&
+      health.upstream?.ok === false &&
+      !health.upstream.service)
+  )
     throw remoteDaemonUnavailableError({ daemonBaseUrl: undefined, attempts: 1 });
   const proxied = health.service === 'agent-device-proxy';
   if (proxied && health.upstream?.service !== 'agent-device-daemon') {
