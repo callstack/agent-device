@@ -18,10 +18,14 @@ import {
 const PM_PATH = `shell pm path ${ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.packageName}`;
 
 beforeEach(async () => {
+  delete process.env.AGENT_DEVICE_ANDROID_SNAPSHOT_HELPER_SESSION;
   await resetAndroidSnapshotHelperSessions();
   resetAndroidSnapshotHelperInstallCache();
 });
-afterEach(resetAndroidSnapshotHelperSessions);
+afterEach(async () => {
+  delete process.env.AGENT_DEVICE_ANDROID_SNAPSHOT_HELPER_SESSION;
+  await resetAndroidSnapshotHelperSessions();
+});
 
 type World = {
   calls: (readonly string[])[];

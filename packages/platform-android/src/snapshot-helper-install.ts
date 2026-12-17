@@ -85,6 +85,7 @@ async function isVerifiedInstallCurrent(
     ? verifiedSnapshotHelperApkPaths.get(installCacheKey)
     : undefined;
   if (options.deviceKey === undefined || verifiedApkPath === undefined) return false;
+  options.signal?.throwIfAborted();
   const { packageName, versionCode, sha256 } = options.artifact.manifest;
   if (
     isAndroidSnapshotHelperSessionRunningBuild(options.deviceKey, {
