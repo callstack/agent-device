@@ -321,6 +321,7 @@ Keep the saved Simpleperf profile at its stop output path until you generate the
 - After an Android URL or deep-link `open`, including Expo Go and dev-client shells, agent-device tries to detect the foreground package. If the session still has no package, package-bound metrics stay unavailable until you run `open <app>`.
 - The Simpleperf report artifact keeps up to 50 parsed rows.
 - Without `--json`, each perf area prints a compact summary.
+- When a device cannot run a perf form, the command fails with `UNSUPPORTED_OPERATION`. If its platform or provider lacks the form, the hint and `details.supportedOn` name the device groups that run it, for example `local Android` or `Limrun Android`.
 
 ## Where to go deeper
 
