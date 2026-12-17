@@ -44,7 +44,12 @@ export type CommandSupport = Readonly<{
   support: ReadonlyMap<string, ReadonlySet<string>>;
   /** Available runtime operations per target id, the finer read the qualified cells use. */
   operations: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Admitted subjects per subject-scoped operation (the settings), per target id. */
+  subjects: ReadonlyMap<string, SubjectSupport>;
 }>;
+
+/** Admitted subjects by operation, for the available operations that list subjects. */
+type SubjectSupport = ReadonlyMap<string, ReadonlySet<string>>;
 
 type LocalRuntimeKey = 'apple' | 'android' | 'web' | 'vega' | 'harmonyos' | 'linux';
 
@@ -94,13 +99,43 @@ function availableOperations(
   return available;
 }
 
-type TargetFacts = Readonly<{ commands: Set<string>; operations: Set<string> }>;
+/**
+ * Subjects each available operation admits. A subject the facts do not list answers with the
+ * operation's `unlisted` refusal, so the listed available subjects are the whole admitted set.
+ */
+function admittedSubjects(
+  facts: Awaited<ReturnType<PlatformRuntimeOwner['inspectFacts']>>,
+): SubjectSupport {
+  const subjects = new Map<string, ReadonlySet<string>>();
+  for (const [operation, fact] of Object.entries(facts.operations)) {
+    if (fact?.available !== true || fact.subjects === undefined) continue;
+    subjects.set(
+      operation,
+      new Set(
+        Object.entries(fact.subjects)
+          .filter(([, subject]) => subject.available)
+          .map(([subject]) => subject),
+      ),
+    );
+  }
+  return subjects;
+}
+
+type TargetFacts = Readonly<{
+  commands: Set<string>;
+  operations: Set<string>;
+  subjects: SubjectSupport;
+}>;
 
 function targetFacts(
   facts: Awaited<ReturnType<PlatformRuntimeOwner['inspectFacts']>>,
   commands: readonly string[],
 ): TargetFacts {
-  return { commands: supportedCommands(facts, commands), operations: availableOperations(facts) };
+  return {
+    commands: supportedCommands(facts, commands),
+    operations: availableOperations(facts),
+    subjects: admittedSubjects(facts),
+  };
 }
 
 type LocalRuntimes = Readonly<Record<LocalRuntimeKey, PlatformRuntimeOwner>>;
@@ -342,9 +377,11 @@ export async function collectCommandSupport(host: PlatformRuntimeHost): Promise<
   const commands = listRuntimeFactCommands();
   const support = new Map<string, ReadonlySet<string>>();
   const operations = new Map<string, ReadonlySet<string>>();
+  const subjects = new Map<string, SubjectSupport>();
   const record = (id: string, facts: TargetFacts) => {
     support.set(id, facts.commands);
     operations.set(id, facts.operations);
+    subjects.set(id, facts.subjects);
   };
   const locals = await loadLocalRuntimes(host);
 
@@ -381,5 +418,5 @@ export async function collectCommandSupport(host: PlatformRuntimeHost): Promise<
     });
   }
 
-  return { commands, support, operations };
+  return { commands, support, operations, subjects };
 }

@@ -32,6 +32,11 @@ export type CellQualification = Readonly<{
   admits?: readonly string[];
   /** Advertised operations the text names as unavailable; any presence fails generation. */
   refuses?: readonly string[];
+  /**
+   * The exact subjects the text names as admitted, by subject-scoped advertised operation. A
+   * subject the facts refuse, or one they admit that the list leaves out, fails generation.
+   */
+  subjects?: Readonly<Record<string, readonly string[]>>;
 }>;
 
 export type FactRow = Readonly<{
@@ -592,26 +597,56 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
             text: 'Clear app state only; other settings and reads unsupported',
             admits: ['setSetting'],
             refuses: ['readSetting'],
+            subjects: { setSetting: ['clear-app-state'] },
           },
           'harmonyos-device': {
             text: 'Clear app state only; other settings and reads unsupported',
             admits: ['setSetting'],
             refuses: ['readSetting'],
+            subjects: { setSetting: ['clear-app-state'] },
           },
           'ios-device': {
             text: 'USB-connected CoreDevice phones: Wi-Fi and Airplane Mode switches; other settings and reads unsupported',
             admits: ['setSetting'],
             refuses: ['readSetting'],
+            subjects: { setSetting: ['airplane', 'wifi'] },
+          },
+          'limrun-ios': {
+            text: 'As on the iOS Simulator, except locale, time zone, and reset keychain',
+            admits: ['setSetting', 'readSetting'],
+            subjects: {
+              setSetting: [
+                'airplane',
+                'appearance',
+                'clear-app-state',
+                'faceid',
+                'location',
+                'permission',
+                'text-size',
+                'touchid',
+                'wifi',
+              ],
+            },
           },
           'revyl-ios': {
             text: 'Appearance, location coordinates, permission, clear app state, and reset keychain; no reads',
             admits: ['setSetting'],
             refuses: ['readSetting'],
+            subjects: {
+              setSetting: [
+                'appearance',
+                'clear-app-state',
+                'location',
+                'permission',
+                'reset-keychain',
+              ],
+            },
           },
           'revyl-android': {
             text: 'Appearance, location coordinates, permission, and clear app state; no reads',
             admits: ['setSetting'],
             refuses: ['readSetting'],
+            subjects: { setSetting: ['appearance', 'clear-app-state', 'location', 'permission'] },
           },
         },
       },

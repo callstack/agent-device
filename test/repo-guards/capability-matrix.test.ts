@@ -7,6 +7,7 @@ import {
   annotationSymmetry,
   driftReport,
   renderPage,
+  subjectMaps,
   type MatrixData,
 } from '../../scripts/capability-matrix/generate.ts';
 import {
@@ -69,6 +70,7 @@ const data: MatrixData = {
   commands: matrix.commands,
   support,
   operations,
+  subjects: subjectMaps(matrix.subjects),
 };
 const factRows = MATRIX_SECTIONS.flatMap((section) => section.rows);
 const linkedRows: ReadonlyArray<{ id: string; link: string }> = [...factRows, ...SCOPE_ROWS];
@@ -161,6 +163,33 @@ describe('capabilities page matches runtime facts', () => {
       new Set([...(operations.get('harmonyos-emulator') as Set<string>), 'keyboardStatus']),
     );
     assert.throws(() => renderPage({ ...data, operations: gained }), /keyboardStatus/);
+  });
+
+  test('settings cells fail generation when a subject fact stops holding', () => {
+    const withSubjects = (id: string, change: (admitted: Set<string>) => void) => {
+      const subjects = new Map(data.subjects);
+      const byOperation = new Map(subjects.get(id));
+      const admitted = new Set(byOperation.get('setSetting'));
+      change(admitted);
+      byOperation.set('setSetting', admitted);
+      subjects.set(id, byOperation);
+      return { ...data, subjects };
+    };
+    // A declared subject list is exact: a new admission and a lost one both fail.
+    assert.throws(
+      () => renderPage(withSubjects('limrun-ios', (admitted) => admitted.add('locale'))),
+      /"settings" x "limrun-ios".*admits undeclared subject locale/s,
+    );
+    assert.throws(
+      () => renderPage(withSubjects('revyl-ios', (admitted) => admitted.delete('reset-keychain'))),
+      /"settings" x "revyl-ios".*refuses declared subject reset-keychain/s,
+    );
+    // A provider's plain Yes reads as "as on the local device", so a subject the matching local
+    // column admits must not be refused there.
+    assert.throws(
+      () => renderPage(withSubjects('limrun-android', (admitted) => admitted.delete('locale'))),
+      /"settings" x "limrun-android".*refuses locale, which android-emulator admits/s,
+    );
   });
 
   test('a plain Yes cell fails generation when an advertised operation stops holding', () => {

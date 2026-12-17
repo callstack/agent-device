@@ -13,7 +13,12 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { commandRuntimeUseRequirements } from '@agent-device/command-registry/registry';
 import { DOCUMENTED_COLUMNS, unknownDocumentedRows } from './documented-columns.ts';
-import { MATRIX_SECTIONS, SCOPE_ROWS, type FactRow } from './annotations.ts';
+import {
+  MATRIX_SECTIONS,
+  SCOPE_ROWS,
+  type CellQualification,
+  type FactRow,
+} from './annotations.ts';
 import { collectMatrix } from './run.ts';
 import { groupIdenticalColumns, TARGETS, type Target, type TargetGroup } from './targets.ts';
 
@@ -30,17 +35,31 @@ export type MatrixData = Readonly<{
   commands: readonly string[];
   support: ReadonlyMap<string, ReadonlySet<string>>;
   operations: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Admitted subjects by subject-scoped operation, per target id. */
+  subjects: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>;
 }>;
 
 async function collectPageData(): Promise<MatrixData> {
-  const { commands, support, operations } = await collectMatrix();
+  const { commands, support, operations, subjects } = await collectMatrix();
   return {
     commands,
     support: new Map(Object.entries(support).map(([id, list]) => [id, new Set<string>(list)])),
     operations: new Map(
       Object.entries(operations).map(([id, list]) => [id, new Set<string>(list)]),
     ),
+    subjects: subjectMaps(subjects),
   };
+}
+
+export function subjectMaps(
+  subjects: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>>,
+): MatrixData['subjects'] {
+  return new Map(
+    Object.entries(subjects).map(([id, byOperation]) => [
+      id,
+      new Map(Object.entries(byOperation).map(([operation, list]) => [operation, new Set(list)])),
+    ]),
+  );
 }
 
 export type Column = Readonly<{
@@ -130,8 +149,71 @@ function answer(row: FactRow, column: Column, data: MatrixData): string {
       qualification?.refuses ?? [],
       data.operations.get(column.id) ?? new Set<string>(),
     );
+    assertSubjects(row, column.id, qualification, data);
   }
   return qualification ? qualification.text : base;
+}
+
+/**
+ * The subject check for subject-scoped operations, such as the settings `setSetting` changes. A
+ * cell's declared `subjects` must equal what the facts admit. Without a declaration, a provider
+ * column that runs the same device shape as a local column must admit every subject the local
+ * column admits, because its `Yes` reads as "as on a local device".
+ */
+function assertSubjects(
+  row: FactRow,
+  columnId: string,
+  qualification: CellQualification | undefined,
+  data: MatrixData,
+): void {
+  const advertised = advertisedOperations(row);
+  const admitted = data.subjects.get(columnId);
+  const mirror = mirroredLocalTarget(columnId);
+  const failing: string[] = [];
+  for (const [operation, declared] of Object.entries(qualification?.subjects ?? {})) {
+    if (!advertised.includes(operation)) failing.push(`${operation} is not advertised by the row`);
+    const actual = admitted?.get(operation) ?? new Set<string>();
+    failing.push(
+      ...declared
+        .filter((subject) => !actual.has(subject))
+        .map((subject) => `${operation} refuses declared subject ${subject}`),
+      ...[...actual]
+        .filter((subject) => !declared.includes(subject))
+        .map((subject) => `${operation} admits undeclared subject ${subject}`),
+    );
+  }
+  for (const operation of advertised) {
+    if (!mirror || qualification?.subjects?.[operation]) continue;
+    const local = data.subjects.get(mirror)?.get(operation) ?? new Set<string>();
+    const actual = admitted?.get(operation) ?? new Set<string>();
+    failing.push(
+      ...[...local]
+        .filter((subject) => !actual.has(subject))
+        .map((subject) => `${operation} refuses ${subject}, which ${mirror} admits`),
+    );
+  }
+  if (failing.length > 0) {
+    throw new Error(
+      `Cell "${row.id}" x "${columnId}" does not hold against the subject facts: ` +
+        `[${failing.join(', ')}]. Declare the admitted subjects in ` +
+        'scripts/capability-matrix/annotations.ts and regenerate the page.',
+    );
+  }
+}
+
+/** The local target with the same device shape as a provider target, if the matrix has one. */
+function mirroredLocalTarget(columnId: string): string | undefined {
+  const target = targetById(columnId);
+  if (target.kind !== 'limrun') return undefined;
+  const { platform, appleOs, kind } = target.device;
+  return TARGETS.find(
+    (local) =>
+      local.kind === 'local' &&
+      local.device.platform === platform &&
+      local.device.appleOs === appleOs &&
+      local.device.kind === kind &&
+      local.device.target === target.device.target,
+  )?.id;
 }
 
 /**
