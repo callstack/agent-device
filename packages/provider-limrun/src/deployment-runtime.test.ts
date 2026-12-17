@@ -186,6 +186,32 @@ test.each([
   },
 );
 
+test('an admitted Limrun push fails typed when the bound deployment has no push operation', async () => {
+  const operations = createLimrunAppDeploymentOperations(
+    {
+      host: unusedLimrunRuntimeHost(),
+      ownsDevice: () => true,
+      bindDeployment: async () => ({
+        deployApp: async () => ({ packageName: 'com.example.app' }),
+        materializeAppSource: async () => ({
+          installablePath: '/tmp/app.apk',
+          cleanup: async () => {},
+        }),
+        deployMaterializedApp: async () => ({ packageName: 'com.example.app' }),
+        uninstallApp: async () => ({ wasInstalled: false as const }),
+      }),
+    },
+    androidDevice,
+    new AbortController().signal,
+  );
+  await expect(
+    operations.sendPushNotification!({ appId: 'com.example.app', payload: {} }),
+  ).rejects.toMatchObject({
+    code: 'UNSUPPORTED_OPERATION',
+    message: 'Limrun push operation is unavailable',
+  });
+});
+
 async function rejectWhenAborted(signal: AbortSignal | undefined): Promise<never> {
   return await new Promise<never>((_resolve, reject) => {
     if (!signal) {
