@@ -142,18 +142,18 @@ extension RunnerTests {
 
   /// #5641: the private-AX backend publishes the value the AX server reported, the way the
   /// simulator AX bridge does: padding is kept and only an empty value reads as no value.
-  /// Trimming here trimmed twice (the reader and this serializer), so a value the bridge read
-  /// verbatim arrived trimmed from the runner, and a value of only spaces arrived empty.
+  /// The identity keys keep their trimmed reading: a padded label, identifier, or placeholder
+  /// arrives trimmed, and a blank one reads as no value.
   func testPrivateAXAcquisitionPublishesTheReportedValueVerbatim() {
     let frame = Self.privateAXFrame
     let nodes = privateAXNormalizedAcquisition(
       rawRoot: [
         "type": Int(XCUIElement.ElementType.application.rawValue), "frame": frame(0, 0, 402, 874),
         "children": [
-          ["type": Int(XCUIElement.ElementType.textView.rawValue), "label": "Bio",
+          ["type": Int(XCUIElement.ElementType.textView.rawValue), "label": "  Bio  ",
             "value": " Hi there ", "frame": frame(16, 200, 370, 44), "children": []],
-          ["type": Int(XCUIElement.ElementType.textField.rawValue), "identifier": "spaces",
-            "value": " ", "frame": frame(16, 260, 370, 44), "children": []],
+          ["type": Int(XCUIElement.ElementType.textField.rawValue), "identifier": " padded ",
+            "value": " ", "placeholder": " Name ", "frame": frame(16, 260, 370, 44), "children": []],
           ["type": Int(XCUIElement.ElementType.textField.rawValue), "identifier": "empty",
             "value": "", "frame": frame(16, 320, 370, 44), "children": []]
         ]
@@ -165,6 +165,9 @@ extension RunnerTests {
       interfaceOrientation: RunnerInterfaceOrientation.portrait)
 
     XCTAssertEqual(nodes.map(\.value), [nil, " Hi there ", " ", nil])
+    XCTAssertEqual(nodes.compactMap(\.label), ["Bio"])
+    XCTAssertEqual(nodes.compactMap(\.identifier), ["padded", "empty"])
+    XCTAssertEqual(nodes.compactMap(\.placeholder), ["Name"])
   }
 
   func testPrivateAXRegularPresentationProjectsToViewportAndKeepsScrollHint() throws {

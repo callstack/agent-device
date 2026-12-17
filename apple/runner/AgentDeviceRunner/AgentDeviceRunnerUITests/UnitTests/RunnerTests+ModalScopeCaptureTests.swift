@@ -28,14 +28,12 @@ extension RunnerTests {
     XCTAssertEqual(tree?.truncated, false)
   }
 
-  /// #5641: the reader copies a snapshot string verbatim. Trimming lived in `stringValueForKey`,
-  /// so every key it served -- the reader's `value` and the modal scope's `label` and
-  /// `identifier` -- arrived trimmed, while the simulator AX bridge reports the attribute as the
-  /// AX server sent it. The serializer above decides what an empty string reads as.
-  func testTheReaderCopiesASnapshotStringVerbatim() {
-    XCTAssertEqual(RunnerAXSnapshotBridge.stringValue(forKey: "label", snapshot: PaddedLabelSnapshotForTesting()), " Bio ")
+  /// #5641: the reader copies the snapshot's value verbatim, and keeps its trimmed reading for
+  /// the identity keys the modal-scope tree publishes.
+  func testTheReaderCopiesTheValueVerbatimAndTrimsTheIdentityKeys() {
     XCTAssertEqual(RunnerAXSnapshotBridge.stringValue(forKey: "value", snapshot: PaddedLabelSnapshotForTesting()), " Hi there ")
-    XCTAssertEqual(RunnerAXSnapshotBridge.stringValue(forKey: "identifier", snapshot: ModalScopeSnapshotForTesting.app(childCount: 0)), "")
+    XCTAssertEqual(RunnerAXSnapshotBridge.stringValue(forKey: "label", snapshot: PaddedLabelSnapshotForTesting()), "Bio")
+    XCTAssertEqual(RunnerAXSnapshotBridge.stringValue(forKey: "identifier", snapshot: PaddedLabelSnapshotForTesting()), "")
     XCTAssertNil(RunnerAXSnapshotBridge.stringValue(forKey: "missing", snapshot: PaddedLabelSnapshotForTesting()))
   }
 }
@@ -43,6 +41,7 @@ extension RunnerTests {
 private final class PaddedLabelSnapshotForTesting: NSObject {
   @objc let label = " Bio "
   @objc let value = " Hi there "
+  @objc let identifier = "  "
   @objc let children: [PaddedLabelSnapshotForTesting] = []
 }
 

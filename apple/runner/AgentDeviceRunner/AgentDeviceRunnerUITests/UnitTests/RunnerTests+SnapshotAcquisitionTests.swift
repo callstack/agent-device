@@ -205,6 +205,24 @@ extension RunnerTests {
     XCTAssertFalse(labelledEvaluation.selected)
   }
 
+  /// Only text entries are named by their own label; every other element keeps the aggregated
+  /// label: its own, else a trimmed value, else a labelled descendant's.
+  @MainActor
+  func testNonTextEntryElementsKeepTheAggregatedLabel() {
+    let frame = CGRect(x: 16, y: 200, width: 370, height: 44)
+    let button = ElementAttributesFixture(
+      .button,
+      frame,
+      children: [
+        ElementAttributesFixture(.staticText, frame, label: "Sign in")
+      ]
+    )
+    XCTAssertEqual(evaluateSnapshot(button).label, "Sign in")
+
+    let valuedCell = ElementAttributesFixture(.cell, frame, value: " 42 ")
+    XCTAssertEqual(evaluateSnapshot(valuedCell).label, "42", "the value fallback is trimmed")
+  }
+
   /// The unlabelled rule reaches the full regular walk, not just the per-node evaluation: the
   /// empty text view with its scroll-indicator child survives the fold unnamed and without value.
   @MainActor

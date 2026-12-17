@@ -226,7 +226,7 @@ extension RunnerTests {
   }
 
   func evaluateSnapshot(_ snapshot: XCUIElementSnapshot) -> SnapshotEvaluation {
-    let label = snapshot.label.trimmingCharacters(in: .whitespacesAndNewlines)
+    let label = Self.labelText(for: snapshot, ownLabel: snapshot.label)
     let identifier = snapshot.identifier.trimmingCharacters(in: .whitespacesAndNewlines)
     let valueText = Self.valueText(snapshot.value)
     return SnapshotEvaluation(
@@ -237,6 +237,28 @@ extension RunnerTests {
       focused: snapshotHasFocus(snapshot),
       selected: snapshotIsSelected(snapshot)
     )
+  }
+
+  /// The element types named by their own label only (#5641): the simulator AX bridge reports a
+  /// text input's label as the element's own, never its value's or a descendant's, so a client
+  /// mixing the readers resolves the same field. Every other element keeps the aggregated label.
+  static let ownLabelOnlyElementTypes: Set<XCUIElement.ElementType> = [
+    .textField, .secureTextField, .searchField, .textView,
+  ]
+
+  static func labelText(for snapshot: XCUIElementSnapshot, ownLabel: String) -> String {
+    let text = ownLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !text.isEmpty { return text }
+    if ownLabelOnlyElementTypes.contains(snapshot.elementType) { return "" }
+    if let value = snapshot.value {
+      let valueText = String(describing: value).trimmingCharacters(in: .whitespacesAndNewlines)
+      if !valueText.isEmpty { return valueText }
+    }
+    for child in snapshot.children {
+      let childLabel = labelText(for: child, ownLabel: child.label)
+      if !childLabel.isEmpty { return childLabel }
+    }
+    return ""
   }
 
   func makeSnapshotNode(
@@ -275,10 +297,8 @@ extension RunnerTests {
     }
   }
 
-  /// An element's value as the node publishes it: the text the platform reported, verbatim, and an
-  /// empty one reads as no value (#5641). The simulator AX bridge keeps the reported value as it is
-  /// and drops only an empty one, so a runner node and a bridge node carry the same `value` for the
-  /// same element; trimming here trimmed a padded `UITextView` value the bridge published verbatim.
+  /// An element's value as the node publishes it: the reported text verbatim, and an empty one
+  /// reads as no value (#5641).
   static func valueText(_ value: Any?) -> String? {
     guard let value else { return nil }
     let text = String(describing: value)
