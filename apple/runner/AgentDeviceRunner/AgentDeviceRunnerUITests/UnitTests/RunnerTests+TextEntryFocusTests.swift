@@ -131,6 +131,134 @@ extension RunnerTests {
     XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "hello")
   }
 
+  @MainActor
+  func testPacedReplacementReportsPartialEntryWhenTheFirstCharacterResignsFocus() throws {
+    let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-witness-resign-on-insert"])
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    field.tap()
+    let failures = currentXCTestFailureCount()
+    let response = try executeWitnessEntry(field, text: "hello", delayMs: 150)
+    XCTAssertFalse(response.ok)
+    XCTAssertEqual(response.error?.code, TextEntryFailure.commitNotObserved.rawValue)
+    XCTAssertFalse(didRecordXCTestFailure(since: failures))
+    XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "h")
+  }
+
+  @MainActor
+  func testMissingTerminalReadKeepsTheFocusRequirementForTheNextPost() throws {
+    let field = try launchTextEntryWitness(prefilled: true)
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let unfocused = try XCTUnwrap(ResolvedTextEntryInput(reading: field, contentTranslation: .none))
+    XCTAssertFalse(keyboardFocusConfirmed(app: app, element: field))
+    let target = TextEntryTarget(
+      element: field, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none,
+      boundIdentity: try XCTUnwrap(unfocused.identity)
+    )
+    var reads = 0
+    var reader = TextEntryReader(target: target) { bound in
+      XCTAssertEqual(bound.boundIdentity, unfocused.identity)
+      reads += 1
+      return reads == 1 ? nil : unfocused
+    }
+    reader.focusedClear = ("xctest", 4)
+    XCTAssertNil(try inputForTextPost(&reader))
+    XCTAssertNotNil(try reader.input()) // The replacement baseline re-resolves the field.
+    XCTAssertThrowsError(try inputForTextPost(&reader)) { XCTAssertTrue($0 is ClearFocusLost) }
+    XCTAssertEqual(reads, 2)
+
+    // The repair clear sees no field. The next read finds it again without focus.
+    reader.dispatch {}
+    reads = 0
+    let failures = currentXCTestFailureCount()
+    let repair = try repairAppendTextEntry(app: app, reader: &reader, expectedText: "seedvalue!")
+    XCTAssertEqual(repair.failure, .commitNotObserved)
+    XCTAssertFalse(repair.repaired)
+    XCTAssertFalse(didRecordXCTestFailure(since: failures))
+    XCTAssertEqual(reads, 2)
+    XCTAssertEqual(field.value as? String, "seedvalue")
+  }
+
+  @MainActor
+  func testAppendRepairReportsUnconfirmedCommitWhenDeleteResignsFocus() throws {
+    let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-witness-resign-on-empty"])
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    field.tap()
+    XCTAssertTrue(keyboardFocusConfirmed(app: app, element: field))
+    let target = TextEntryTarget(
+      element: field, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none,
+      reusesCurrentFocus: true
+    )
+    var reader = TextEntryReader(target: target) { try self.resolveTextEntryInput(app: self.app, target: $0) }
+    let failures = currentXCTestFailureCount()
+    let repair = try repairAppendTextEntry(app: app, reader: &reader, expectedText: "seedvalue!")
+    XCTAssertEqual(repair.failure, .commitNotObserved)
+    XCTAssertFalse(repair.repaired)
+    XCTAssertFalse(didRecordXCTestFailure(since: failures))
+    XCTAssertFalse(keyboardFocusConfirmed(app: app, element: field))
+    XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "")
+  }
+
+  @MainActor
+  func testUnavailableKeyboardUsesXCTestAndStopsIfDeleteResignsFocus() throws {
+    let method = try XCTUnwrap(class_getClassMethod(RunnerSimulatorKeyboard.self, NSSelectorFromString("prepareWithFailure:")))
+    var attempts = 0
+    let stub = imp_implementationWithBlock({ (
+      _: AnyObject, failure: AutoreleasingUnsafeMutablePointer<NSString?>
+    ) -> AnyObject? in
+      attempts += 1
+      failure.pointee = "no keyboard service in fixture"
+      return nil
+    } as @convention(block) (AnyObject, AutoreleasingUnsafeMutablePointer<NSString?>) -> AnyObject?)
+    let original = method_setImplementation(method, stub)
+    defer {
+      method_setImplementation(method, original)
+      imp_removeBlock(stub)
+    }
+
+    for (extra, expected, rejected) in [
+      ([], "hello", 0),
+      (["--agent-device-text-entry-witness-resign-on-empty"], "", 0),
+      (["--agent-device-text-entry-witness-refuse-edits",
+        "--agent-device-text-entry-witness-resign-on-fourth-refusal"], "seedvalue", 4)
+    ] {
+      let field = try launchTextEntryWitness(prefilled: true, extra: extra)
+      defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+      field.tap()
+      let failures = currentXCTestFailureCount()
+      attempts = 0
+      let response = try executeWitnessEntry(field, text: "hello")
+      XCTAssertEqual(attempts, 1)
+      XCTAssertEqual(response.ok, extra.isEmpty, String(describing: response.error))
+      if !extra.isEmpty {
+        XCTAssertEqual(response.error?.code, TextEntryFailure.clearNotObserved.rawValue)
+        XCTAssertFalse(keyboardFocusConfirmed(app: app, element: field))
+      }
+      XCTAssertFalse(didRecordXCTestFailure(since: failures))
+      XCTAssertTrue(field.exists)
+      let readback = try XCTUnwrap(app.staticTexts["agent-device-text-entry-value-reads"].value as? String)
+      XCTAssertEqual(readback, expected)
+      NSLog("Keyboard fallback witness ok=%@ readback='%@'", String(response.ok), readback)
+      XCTAssertEqual(try textEntryWitnessCounts().rejected, rejected)
+    }
+  }
+
+  @MainActor
+  func testSimulatorFillRefusesWhenDeleteRemovesTheFieldBeforeReplacement() throws {
+    let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-populated-successor"])
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    field.tap()
+    XCTAssertTrue(keyboardFocusConfirmed(app: app, element: field))
+    let failures = currentXCTestFailureCount()
+
+    let response = try executeWitnessEntry(field, text: "hello")
+
+    XCTAssertFalse(response.ok)
+    XCTAssertEqual(response.error?.code, TextEntryFailure.clearNotObserved.rawValue)
+    XCTAssertFalse(didRecordXCTestFailure(since: failures))
+    XCTAssertFalse(field.exists)
+    XCTAssertEqual(app.textFields["agent-device-auto-submit-next-screen-input"].value as? String, "next screen value")
+  }
+
   /// A HID clear whose field loses focus after a refused pass stops with the old text in place, so
   /// the fill refuses and types nothing after it.
   @MainActor

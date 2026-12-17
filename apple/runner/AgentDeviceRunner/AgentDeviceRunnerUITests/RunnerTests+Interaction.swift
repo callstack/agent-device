@@ -10,7 +10,6 @@ struct RunnerUnsupportedOperationRefusal: Error {
   enum Kind: Equatable {
     case coordinate
     case gestureNotSent
-    case simulatorKeyboardUnavailable
   }
 
   let kind: Kind
