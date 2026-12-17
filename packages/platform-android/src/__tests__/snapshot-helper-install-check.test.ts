@@ -3,10 +3,10 @@
 // next launch check again.
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'vitest';
-import { AppError } from '@agent-device/kernel/errors';
 import { captureAndroidSnapshotWithHelper } from '../snapshot-helper-capture.ts';
 import {
   createAndroidSnapshotHelperInstallCheck,
+  ensureAndroidSnapshotHelper,
   isAndroidSnapshotHelperInstallFailure,
 } from '../snapshot-helper-install.ts';
 import { captureAndroidSnapshotWithHelperSession } from '../snapshot-helper-session.ts';
@@ -32,12 +32,20 @@ afterEach(resetAndroidSnapshotHelperSessions);
 
 const DEVICE_KEY = 'android:emulator-install-check';
 
+/** The device has no helper and rejects the install, as an adb or OEM policy refusal does. */
 function refusedInstallCheck() {
-  return createAndroidSnapshotHelperInstallCheck(async () => {
-    throw new AppError('COMMAND_FAILED', 'Failed to install Android snapshot helper', {
-      androidSnapshotHelperInstallFailure: true,
-    });
-  });
+  const rejectingDevice: AndroidAdbExecutor = async (args) =>
+    args[0] === 'install'
+      ? { exitCode: 1, stdout: '', stderr: 'Failure [INSTALL_FAILED_USER_RESTRICTED]' }
+      : { exitCode: 0, stdout: '', stderr: '' };
+  return createAndroidSnapshotHelperInstallCheck(
+    async () =>
+      await ensureAndroidSnapshotHelper({
+        adb: rejectingDevice,
+        artifact,
+        deviceKey: DEVICE_KEY,
+      }),
+  );
 }
 
 function countedCurrentInstallCheck() {
