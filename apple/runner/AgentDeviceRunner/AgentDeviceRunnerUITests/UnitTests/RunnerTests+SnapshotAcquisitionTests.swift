@@ -80,6 +80,18 @@ extension RunnerTests {
   }
 
   @MainActor
+  func testCollapsedTabPredicateRequiresNonblankContent() {
+    let item = CGRect(x: 30, y: 800, width: 100, height: 30)
+    var matched: [String] = []
+    let predicate = Self.collapsedTabCandidatePredicate(containerFrames: [Self.containerFrame]) {
+      matched.append($0.value as? String ?? "")
+    }
+    XCTAssertFalse(predicate.evaluate(with: ElementAttributesFixture(.button, item, value: " \n ")))
+    XCTAssertTrue(predicate.evaluate(with: ElementAttributesFixture(.button, item, value: " Home ")))
+    XCTAssertEqual(matched, [" Home "])
+  }
+
+  @MainActor
   func testCollapsedTabCandidatePredicateRefusesTheContainerOtherTypesAndOutsiders() {
     // Closest negatives, each labeled unless it tests content: the container's own frame and a
     // wrapper centered on it, both too large; an unlabeled view over it; a non-candidate type over

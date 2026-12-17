@@ -283,6 +283,13 @@ extension RunnerTests {
     return text.isEmpty ? nil : text
   }
 
+  /// Labels and tab identity ignore padding, while published node values retain it.
+  private static func nonblankValue(_ value: Any?) -> String? {
+    guard let text = valueText(value)?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !text.isEmpty else { return nil }
+    return text
+  }
+
   /// The placeholder as the node publishes it: XCTest answers `placeholderValue` for a text field
   /// whether or not the field is empty, and an empty string for everything else, which reads as
   /// no placeholder. The private-AX bridge asks the AX server the same attribute.
@@ -317,8 +324,7 @@ extension RunnerTests {
     if !text.isEmpty { return text }
     // Typed content and scroll indicators do not name a text input.
     if Self.textEntryElementTypes.contains(snapshot.elementType) { return nil }
-    if let value = Self.valueText(snapshot.value)?.trimmingCharacters(in: .whitespacesAndNewlines),
-      !value.isEmpty { return value }
+    if let value = Self.nonblankValue(snapshot.value) { return value }
     for child in snapshot.children {
       if let childLabel = aggregatedLabel(for: child, depth: depth + 1) {
         return childLabel
@@ -466,7 +472,7 @@ extension RunnerTests {
   static func hasCollapsedTabContent(_ attributes: XCUIElementAttributes) -> Bool {
     [attributes.label, attributes.identifier]
       .contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-      || valueText(attributes.value) != nil
+      || nonblankValue(attributes.value) != nil
   }
 
   private func collapsedTabFallbackNodes(
@@ -504,7 +510,7 @@ extension RunnerTests {
 
     var seen = Set<String>()
     let uniqueCandidates = candidates.filter { node in
-      let key = "\(node.type)-\(node.label ?? "")-\(node.identifier ?? "")-\(node.value ?? "")-\(node.rect.x)-\(node.rect.y)-\(node.rect.width)-\(node.rect.height)"
+      let key = "\(node.type)-\(node.label ?? "")-\(node.identifier ?? "")-\(Self.nonblankValue(node.value) ?? "")-\(node.rect.x)-\(node.rect.y)-\(node.rect.width)-\(node.rect.height)"
       if seen.contains(key) { return false }
       seen.insert(key)
       return true
