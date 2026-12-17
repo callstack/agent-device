@@ -185,8 +185,14 @@ export async function createPlatformOwner(
       // Binding reads no host state; the perf host is read when a perf operation runs.
       const performance = async () =>
         await android.bindPerformance(device, adb, host.perf.android, owner);
-      const captures = async () =>
-        await android.bindCaptures(adb, host, owner, { device, intent, scope });
+      let bound: ReturnType<typeof android.bindCaptures> | undefined;
+      const captures = () =>
+        (bound ??= android
+          .bindCaptures(adb, host, owner, { device, intent, scope })
+          .catch((error: unknown) => {
+            bound = undefined;
+            throw error;
+          }));
       const lifecycle = bindDirectApplicationLifecycle({
         binding,
         owner: 'ADC',

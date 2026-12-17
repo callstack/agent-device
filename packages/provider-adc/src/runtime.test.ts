@@ -490,7 +490,9 @@ it('binds screen recording and app logs to the lease ADB', async () => {
       const input = { input: name };
       const operation = binding.operations[name] as (value: unknown) => Promise<unknown>;
       await expect(operation(input)).resolves.toEqual({ name });
+      expect(captures[name]).toHaveBeenCalledWith(...(name === 'appLogInspect' ? [] : [input]));
     }
+    expect(android.bindCaptures).toHaveBeenCalledOnce();
     const [adb, boundHost, boundOwner, request] = android.bindCaptures.mock.calls[0]!;
     expect(adb.exec).toBe(exec);
     expect(boundHost).toBe(host);

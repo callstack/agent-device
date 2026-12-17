@@ -199,9 +199,11 @@ describe('Android app-log runtime', () => {
   });
 
   test('a lease runtime reads the PID and runs the doctor over the lease ADB only', async () => {
+    let hostCommands = 0;
     const fixture = hostFixture({
       processTransportMode: 'transport-composed',
       commandRun: async () => {
+        hostCommands += 1;
         throw new Error('Host ADB must not run');
       },
     });
@@ -209,7 +211,11 @@ describe('Android app-log runtime', () => {
     const lease = {
       exec: async (args: readonly string[]) => {
         leaseCalls.push(args.join(' '));
-        const stdout = args.includes('pidof') ? '123\n' : 'ok\n';
+        const stdout = args.includes('pidof')
+          ? '123\n'
+          : args.includes('date')
+            ? '1734450000\n'
+            : 'ok\n';
         return { stdout, stderr: '', exitCode: 0 };
       },
     };
@@ -241,13 +247,90 @@ describe('Android app-log runtime', () => {
     expect(leaseCalls).toEqual([
       'shell echo ok',
       'shell pidof com.example.app',
+      'shell date +%s',
       'shell pidof com.example.app',
     ]);
-    expect(fixture.commands).toEqual([]);
+    expect(hostCommands).toBe(0);
     expect(fixture.backgroundCommands).toEqual([
-      ['adb', '-s', leased.id, 'logcat', '-v', 'time', '--pid', '123'],
+      ['adb', '-s', leased.id, 'logcat', '-v', 'time', '-T', '1734450000.000', '--pid', '123'],
     ]);
     await started?.pendingHandle.transfer().finish();
+  });
+
+  test.each([
+    { name: 'its clock', failing: 'date' },
+    { name: 'the app process lookup', failing: 'pidof' },
+  ])('a lease runtime refuses to start when the lease cannot answer $name', async (row) => {
+    const fixture = hostFixture({ processTransportMode: 'transport-composed' });
+    const lease = {
+      exec: async (args: readonly string[]) =>
+        args.includes(row.failing)
+          ? { stdout: '', stderr: 'adb: cannot connect to daemon', exitCode: 1 }
+          : { stdout: args.includes('date') ? '1734450000\n' : '123\n', stderr: '', exitCode: 0 },
+    };
+    const owner = providerRuntimeOwner('adc', 'default');
+    const leased = { ...device, id: 'localfilesystem:/lease', kind: 'device' as const };
+    const start = withAndroidAdbProvider(lease, { serial: leased.id }, async () => {
+      const binding = await createLeaseAndroidAppLogRuntime(fixture.host, owner).bind({
+        device: leased,
+        intent: { kind: 'ordinary' },
+        scope,
+      });
+      return await binding.operations.appLogStart?.({
+        sessionId: 'session-1',
+        lifetimeId: 'lifetime-1',
+        appBundleId: 'com.example.app',
+        outputPath: '/tmp/app.log',
+        pidPath: '/tmp/app-log.pid',
+        fence: { token: 'fence', generation: 1 },
+      });
+    });
+
+    await expect(start).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      details: { reason: 'owner-unavailable' },
+    });
+    expect(fixture.backgroundCommands).toEqual([]);
+  });
+
+  test('a lease runtime reattaches and cleans up from the local marker, without any ADB', async () => {
+    let hostCommands = 0;
+    const fixture = hostFixture({
+      processTransportMode: 'transport-composed',
+      commandRun: async () => {
+        hostCommands += 1;
+        throw new Error('Host ADB must not run');
+      },
+    });
+    const owner = providerRuntimeOwner('adc', 'default');
+    const leased = { ...device, id: 'localfilesystem:/lease', kind: 'device' as const };
+    // Recovery runs in a later request, after the lease connection may be gone.
+    const binding = await createLeaseAndroidAppLogRuntime(fixture.host, owner).bind({
+      device: leased,
+      intent: { kind: 'exact-owner', owner, fence: { token: 'fence', generation: 1 } },
+      scope,
+    });
+    const envelope = createAndroidAppLogEnvelope({
+      sessionId: 'session-1',
+      device: leased,
+      owner,
+      fence: { token: 'fence', generation: 1 },
+      descriptor: {
+        transport: 'android-logcat-transport-composed',
+        outputPath: '/tmp/app.log',
+        pidPath: '/tmp/app-log.pid',
+        lifetimeId: 'lifetime-1',
+      },
+    });
+
+    await expect(binding.operations.appLogReattach?.({ envelope })).resolves.toMatchObject({
+      status: 'missing',
+    });
+    await expect(binding.operations.appLogCleanup?.({ envelope })).resolves.toMatchObject({
+      status: 'already-missing',
+    });
+    expect(fixture.markerReads()).toBe(2);
+    expect(hostCommands).toBe(0);
   });
 
   test('a lease runtime refuses outside the lease ADB scope', async () => {

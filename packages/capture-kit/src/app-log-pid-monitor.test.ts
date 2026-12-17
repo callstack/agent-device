@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import type { AppLogBackgroundProcess } from '@agent-device/contracts/app-log-runtime';
+import { AppError } from '@agent-device/kernel/errors';
 import { monitorPidScopedProcess } from './app-log-pid-monitor.ts';
 import { controlledSleeps, processFixture } from './app-log-pid-process.fixtures.ts';
 
@@ -43,5 +44,35 @@ describe('PID-scoped app-log monitor', () => {
     expect(first.dispose).toHaveBeenCalledOnce();
     expect(second.terminate).toHaveBeenCalledOnce();
     expect(second.dispose).toHaveBeenCalledOnce();
+  });
+
+  test('retries a failed poll but ends the stream when its owner cannot reach the device', async () => {
+    const live = processFixture(
+      Promise.withResolvers<{ stdout: string; stderr: string; exitCode: number }>(),
+    );
+    const sleeps = controlledSleeps();
+    const lost = new AppError('COMMAND_FAILED', 'lease gone', { reason: 'owner-unavailable' });
+    const resolvePid = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('pidof timed out'))
+      .mockRejectedValueOnce(lost);
+    const monitor = monitorPidScopedProcess({
+      initialProcess: { pid: '123', process: live.process },
+      stopped: () => false,
+      setActive: vi.fn(),
+      setState: vi.fn(),
+      resolvePid,
+      startProcess: vi.fn(),
+      sleep: sleeps.sleep,
+    });
+
+    await vi.waitFor(() => expect(sleeps.pending()).toBe(1));
+    sleeps.releaseNext();
+    await vi.waitFor(() => expect(sleeps.pending()).toBe(1));
+    sleeps.releaseNext();
+    await expect(monitor).rejects.toBe(lost);
+    expect(resolvePid).toHaveBeenCalledTimes(2);
+    expect(live.terminate).toHaveBeenCalledOnce();
+    expect(live.dispose).toHaveBeenCalledOnce();
   });
 });

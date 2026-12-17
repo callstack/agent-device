@@ -115,12 +115,20 @@ async function createProviderAndroidHost(runOnHost: RunOnHost): Promise<Provider
             (await mechanics.createLeaseAndroidAppLogRuntime(runtimeHost, owner)).bind(request),
           ]),
       );
-      const { appLogInspect, appLogDoctor, appLogStart, appLogReattach, appLogCleanup } =
-        logs.operations;
-      if (!appLogInspect || !appLogDoctor || !appLogStart || !appLogReattach || !appLogCleanup)
+      // A lease without a background spawner still records; only its app-log operations refuse.
+      const refuse = async (): Promise<never> => {
         throw new AppError('UNSUPPORTED_OPERATION', 'This Android lease cannot stream app logs.');
+      };
+      const log = logs.operations;
       return withMethodScope(
-        { ...recording, appLogInspect, appLogDoctor, appLogStart, appLogReattach, appLogCleanup },
+        {
+          ...recording,
+          appLogInspect: log.appLogInspect ?? refuse,
+          appLogDoctor: log.appLogDoctor ?? refuse,
+          appLogStart: log.appLogStart ?? refuse,
+          appLogReattach: log.appLogReattach ?? refuse,
+          appLogCleanup: log.appLogCleanup ?? refuse,
+        },
         run,
       );
     },

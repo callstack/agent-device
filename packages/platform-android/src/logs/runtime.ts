@@ -7,13 +7,15 @@ import {
   firstNumericAppLogPid,
   resolveFirstNumericAppLogPid,
 } from '@agent-device/capture-kit';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import { isApksimSerial, type DeviceInfo } from '@agent-device/kernel/device';
 import type { AndroidAdbExecutor } from '../adb-transport.ts';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import { apksimAppLogPlan, doctorApksimAppLogs, type ApksimLogProcesses } from '../apksim/logs.ts';
 import { assertAndroidLogPackageSafe } from './package-name.ts';
 import { androidAppLogDescriptorCodec, createAndroidAppLogEnvelope } from './descriptor.ts';
+
+const ADB_LOOKUP_TIMEOUT_MS = 5_000;
 
 const START_UNAVAILABLE_HINT =
   'The selected Android transport cannot start a background adb logcat stream.';
@@ -54,22 +56,24 @@ function createAppLogRuntime(
             signal,
           ),
     validateStart: ({ input }) => assertAndroidLogPackageSafe(input.appBundleId),
-    process: async ({ host: runtimeHost, device, input }) =>
-      apksim && isApksimSerial(device.id)
-        ? apksimAppLogPlan(device, input.appBundleId, apksim)
-        : {
-            resolvePid: androidPidResolver(
-              owner ? await requireLeaseAdb(device) : runtimeHost,
-              device.id,
-              input.appBundleId,
-            ),
-            command: (pid) => ({
-              kind: 'android-adb',
-              serial: device.id,
-              args: ['logcat', '-v', 'time', '--pid', pid],
-              options: { allowFailure: true },
-            }),
-          },
+    process: async ({ host: runtimeHost, device, input }) => {
+      if (apksim && isApksimSerial(device.id)) {
+        return apksimAppLogPlan(device, input.appBundleId, apksim);
+      }
+      const lease = owner ? await requireLeaseAdb(device) : undefined;
+      // A leased device's buffer can hold an earlier session's lines for the same process, so every
+      // spawn starts at the device time this stream began.
+      const since = lease ? await readLeaseClock(lease) : undefined;
+      return {
+        resolvePid: androidPidResolver(lease ?? runtimeHost, device.id, input.appBundleId),
+        command: (pid) => ({
+          kind: 'android-adb',
+          serial: device.id,
+          args: ['logcat', '-v', 'time', ...(since ? ['-T', since] : []), '--pid', pid],
+          options: { allowFailure: true },
+        }),
+      };
+    },
     descriptor: ({ artifacts, lifetimeId, transport, device }) =>
       ({
         transport: isApksimSerial(device.id)
@@ -111,11 +115,51 @@ function androidPidResolver(route: AndroidLogRoute, deviceId: string, appBundleI
     const { runAdbShell } = await import('../adb-executor.ts');
     const result = await runAdbShell(route, ['pidof', appBundleId], {
       allowFailure: true,
-      timeoutMs: 5_000,
+      timeoutMs: ADB_LOOKUP_TIMEOUT_MS,
       signal,
     });
-    return firstNumericAppLogPid(result.stdout);
+    const pid = firstNumericAppLogPid(result.stdout);
+    // `pidof` exits 1 with no output when the app has no process; anything else is the lease.
+    if (pid || result.exitCode === 0 || (result.exitCode === 1 && !result.stderr.trim())) {
+      return pid;
+    }
+    throw await leaseLookupFailure(
+      'The Android lease did not answer the app process lookup.',
+      result,
+    );
   };
+}
+
+/** The device clock in the `logcat -T` epoch form, read through the lease. */
+async function readLeaseClock(adb: AndroidAdbExecutor): Promise<string> {
+  const { runAdbShell } = await import('../adb-executor.ts');
+  const result = await runAdbShell(adb, ['date', '+%s'], {
+    allowFailure: true,
+    timeoutMs: ADB_LOOKUP_TIMEOUT_MS,
+  });
+  const seconds = result.exitCode === 0 ? result.stdout.trim() : '';
+  if (!/^\d+$/.test(seconds)) {
+    throw await leaseLookupFailure('The Android lease did not report its clock.', result);
+  }
+  return `${seconds}.000`;
+}
+
+/**
+ * A lease command that reached no answer. Unless adb names a failure it retries, the lease's
+ * connection is gone, so the error carries `owner-unavailable` and ends the stream's PID polling.
+ */
+async function leaseLookupFailure(
+  message: string,
+  result: Readonly<{ stdout: string; stderr: string; exitCode: number | null }>,
+): Promise<AppError> {
+  const { classifyAdbFailure } = await import('../adb-executor.ts');
+  const failure = classifyAdbFailure(result.stderr, result.stdout);
+  return new AppError('COMMAND_FAILED', message, {
+    ...(failure?.retriable ? {} : { reason: DURABLE_RESOURCE_REASONS.ownerUnavailable.reason }),
+    ...(failure ? { adbFailure: failure.reason } : {}),
+    exitCode: result.exitCode,
+    stderr: result.stderr.trim(),
+  });
 }
 
 async function androidAdbAnswers(route: AndroidLogRoute, deviceId: string, signal: AbortSignal) {
@@ -133,12 +177,9 @@ async function androidAdbAnswers(route: AndroidLogRoute, deviceId: string, signa
     );
   }
   const { runAdbShell } = await import('../adb-executor.ts');
-  const result = await runAdbShell(route, ['echo', 'ok'], {
-    allowFailure: true,
-    timeoutMs: 1_000,
-    signal,
-  });
-  return result.exitCode === 0;
+  return appLogCommandSucceeded(
+    await runAdbShell(route, ['echo', 'ok'], { allowFailure: true, timeoutMs: 1_000, signal }),
+  );
 }
 
 async function doctorAndroidAppLogs(
@@ -173,6 +214,6 @@ function androidPidRequest(deviceId: string, appBundleId: string) {
     executable: 'adb',
     args: deviceShellArgv('adb', 'shell', ['pidof', appBundleId], ['-s', deviceId]),
     allowFailure: true,
-    timeoutMs: 5_000,
+    timeoutMs: ADB_LOOKUP_TIMEOUT_MS,
   } as const;
 }
