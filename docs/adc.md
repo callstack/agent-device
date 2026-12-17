@@ -27,3 +27,15 @@ Use `--target mobile` for a phone. The provider verifies the workspace key at co
 The lease owner creates a lease with its ADC workspace key and calls `POST /v2/leases/{id}/access` when the lease becomes active. Give the client the returned `websocket_url` as `ADC_ADB_WEBSOCKET_URL` and the lease's `token` as `ADC_LEASE_TOKEN`. Use a daemon environment containing only these scoped credentials for ADC. Start a separate daemon state directory for each attached lease.
 
 Run the same connect, open and disconnect commands with the leased form factor. Disconnect closes your local ADB tunnel. The lease owner handles release and billing.
+
+### Read performance data
+
+On an open session, use the same commands as on a local Android device. Pass the session name of your lease; these examples use `phone`:
+
+```bash
+agent-device perf frames --json --session phone
+agent-device perf memory sample --json --session phone
+agent-device perf memory snapshot --kind android-hprof --out ./heap.hprof --session phone
+```
+
+These commands run over the lease's ADB connection. A heap snapshot downloads an HPROF file to the daemon host; the app must permit heap dumps. Reading frame statistics resets the app's frame counters, as it does locally. Simpleperf CPU profiles, their reports and Perfetto traces are unavailable on ADC devices. They fail with `UNSUPPORTED_OPERATION` and reason `unsupported-provider-mode`.
