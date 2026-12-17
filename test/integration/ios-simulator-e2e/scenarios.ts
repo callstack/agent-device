@@ -68,3 +68,23 @@ export function bindIosSimulatorScenarios<Context>(
     run: runners[runner],
   }));
 }
+
+export function smokeShards<T extends IosSimulatorScenario>(
+  scenarios: readonly T[],
+  workers: number,
+): T[][] {
+  if (workers !== 2 && workers !== 4) throw new Error('Expected two or four slim workers');
+  const slimGroups = [
+    ['smoke:automation-input'],
+    ['smoke:form-input'],
+    ['smoke:regular-visible-depth-frontier', 'smoke:webview-remote-content'],
+    ['smoke:deep-link-navigation'],
+  ];
+  const shards = Array.from({ length: workers + 1 }, (): T[] => []);
+  for (const scenario of scenarios) {
+    if (scenario.tier !== 'smoke') continue;
+    const group = slimGroups.findIndex((ids) => ids.includes(scenario.id));
+    shards[group === -1 ? 0 : 1 + (group % workers)]!.push(scenario);
+  }
+  return shards;
+}

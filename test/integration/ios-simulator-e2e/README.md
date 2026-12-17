@@ -81,3 +81,29 @@ Run the changed scenario through the checked-in smoke entry point and preserve i
 Record the source SHA, device, command, and semantic result under [device verification](../../../docs/agents/device-verification.md).
 For regressions, prove the test fails without the fix using [isolated experiments](../../../docs/agents/test-experiments.md).
 Do not count skipped device tests as passed.
+
+## Compare Apple smoke jobs
+
+To compare simulator counts on one revision, run the Replay Manual workflow.
+
+```sh
+gh workflow run replays-manual.yml --ref <branch> -f compare-ios-smoke=true
+```
+
+This dispatch starts three paid Mac jobs.
+Each job runs Apple smoke with one full simulator.
+The serial job uses that simulator for all tests.
+The other jobs add two or four local slim simulators during setup.
+Only the fixture smoke scenarios run in parallel.
+The full simulator retains inventory, installation and screen recording.
+Each slim simulator gets a copy of the prebuilt runner and the same fixture.
+The manual full tier stays sequential.
+
+Read the Smoke Tests summary for job seconds and estimated Mac costs.
+The estimate uses the [benchmark rate](https://github.com/callstackincubator/ios-ci-benchmark/blob/main/FIXED.md) of $0.08 per minute.
+Compare jobs with the same SHA, runtime, runner cache result and fixture source.
+Check each job conclusion before you compare speed.
+In each Apple artifact, read the coverage reports under `test/artifacts/ios-simulator`.
+For a parallel run, check the aggregate report for complete coverage.
+Use the worker timings and `ios-host-pressure.log` to check contention.
+For the grant times, read `ios-slim.json`.

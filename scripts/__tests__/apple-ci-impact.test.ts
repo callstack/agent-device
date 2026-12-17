@@ -36,7 +36,7 @@ function appleWorkflow() {
       string,
       {
         steps: AppleStep[];
-        strategy?: { matrix: { platform: string[] }; 'fail-fast': boolean };
+        strategy?: { matrix: string; 'fail-fast': boolean };
         needs?: string;
         outputs?: Record<string, string>;
         if?: string;
@@ -56,7 +56,12 @@ function appleJob() {
 test('Apple smoke gives each platform an independent runner and cleanup', () => {
   const { strategy } = appleJob();
   const steps = runnableSteps(appleJob().steps);
-  expect(strategy).toEqual({ 'fail-fast': false, matrix: { platform: ['ios', 'macos'] } });
+  expect(strategy?.['fail-fast']).toBe(false);
+  expect(strategy?.matrix).toBe(
+    `\${{ fromJSON(github.event_name == 'workflow_dispatch'
+  && '{"platform":["ios"],"slim":[0,2,4]}'
+  || '{"platform":["ios","macos"]}') }}`,
+  );
   expect(steps.filter((step) => step.uses?.startsWith('actions/checkout@'))).toHaveLength(1);
   expect(steps.filter((step) => step.uses === './.github/actions/setup-node-pnpm')).toHaveLength(1);
   expect(steps.filter((step) => step.with?.gate === 'build')).toHaveLength(1);
@@ -113,7 +118,7 @@ test('the tvOS/visionOS/watchOS runner build job compiles only on runner-owning 
   const job = jobs['build-runner-tvos-visionos-watchos']!;
   expect(job.needs).toBe('select-runner-build');
   expect(job.if).toBe(
-    "${{ !cancelled() && !github.event.pull_request.draft && needs.select-runner-build.outputs.run != 'false' }}",
+    "${{ !cancelled() && !github.event.pull_request.draft && github.event_name != 'workflow_dispatch' && needs.select-runner-build.outputs.run != 'false' }}",
   );
   expect(job['runs-on']).toBe('blacksmith-6vcpu-macos-26');
   const steps = job.steps.flatMap((step) => [step, ...(step.parallel ?? [])]);
@@ -322,6 +327,10 @@ test('Apple uploads shared diagnostics once and retains both platform logs after
         `${state}/sessions/**`,
         `${derived}/.agent-device-runner-cache.json`,
         `${derived}/Logs/**`,
+        '${{ env.IOS_STATE_DIR }}-slim-*/daemon.log',
+        '${{ env.IOS_STATE_DIR }}-slim-*/sessions/**',
+        '${{ env.IOS_DERIVED_PATH }}-slim-*/.agent-device-runner-cache.json',
+        '${{ env.IOS_DERIVED_PATH }}-slim-*/Logs/**',
       ]);
     }
     const action = fs.readFileSync(
@@ -975,3 +984,23 @@ test.each([
     else expect(fixture.calls()).toContainEqual(['simctl', 'bootstatus', 'owned-ios', '-b']);
   },
 );
+
+test('the manual comparison isolates its three jobs and cleans partial grants before host teardown', () => {
+  const manual = parse(
+    fs.readFileSync(path.join(repoRoot, '.github/workflows/replays-manual.yml'), 'utf8'),
+  );
+  expect(manual.on.workflow_dispatch.inputs['compare-ios-smoke'].default).toBe(false);
+  expect(manual.jobs['compare-ios-smoke']).toEqual({
+    if: 'inputs.compare-ios-smoke',
+    uses: './.github/workflows/apple.yml',
+  });
+  for (const id of ['manual-android', 'manual-ios']) {
+    expect(manual.jobs[id].if).toBe('${{ !inputs.compare-ios-smoke }}');
+  }
+  const steps = runnableSteps(appleJob().steps);
+  const release = steps.find((step) => step.run?.includes('ios-slim.mjs release'))!;
+  expect(release.if).toBe("always() && env.IOS_SLIM_WORKERS != '0'");
+  expect(release['continue-on-error']).not.toBe(true);
+  expect(steps.indexOf(release)).toBeGreaterThan(steps.findIndex((step) => step.id === 'ios'));
+  expect(steps.indexOf(release)).toBeLessThan(steps.findIndex((step) => step.id === 'ios-cleanup'));
+});

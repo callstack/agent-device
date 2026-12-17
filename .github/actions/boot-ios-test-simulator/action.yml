@@ -14,6 +14,9 @@ inputs:
     required: false
     default: '300'
 
+  slim-workers:
+    description: Additional slim simulators for the Apple smoke comparison
+    default: '0'
   wait-for-boot:
     description: 'Wait for boot completion before returning'
     required: false
@@ -76,3 +79,14 @@ runs:
           bash scripts/wait-for-ios-simulator.sh "$UDID" "${{ inputs.boot-timeout-seconds }}"
         fi
       shell: bash
+
+    - name: Lease slim simulators alongside the full simulator
+      if: inputs.slim-workers != '0'
+      shell: bash
+      env:
+        FULL_UDID: ${{ steps.boot.outputs.simulator-udid }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/ios-tools"
+        echo '{"private":true}' > "$RUNNER_TEMP/ios-tools/package.json"
+        pnpm --dir "$RUNNER_TEMP/ios-tools" add --ignore-scripts simlock@0.11.0
+        node scripts/smoke/ios-slim.mjs lease

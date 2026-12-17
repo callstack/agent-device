@@ -14,7 +14,7 @@ import { IOS_SIMULATOR_LIVE_SCENARIOS, type IosSimulatorScenario } from './scena
 export function assertCoverageComplete(context: LiveContext): void {
   assertLiveCoverageComplete(
     context,
-    scenariosForTier(context.tier),
+    context.shard ?? scenariosForTier(context.tier),
     liveCommandsForScenario,
     liveBehaviorsForScenario,
     'iOS simulator E2E coverage is incomplete',
@@ -22,7 +22,7 @@ export function assertCoverageComplete(context: LiveContext): void {
 }
 
 export function writeCoverageReport(context: LiveContext): void {
-  const scenarios = scenariosForTier(context.tier);
+  const scenarios = context.shard ?? scenariosForTier(context.tier);
   writeLiveCoverageReport(context, {
     ...computeMissingCoverage(
       context,
@@ -31,6 +31,8 @@ export function writeCoverageReport(context: LiveContext): void {
       liveBehaviorsForScenario,
     ),
     tier: context.tier,
+    udid: context.udid,
+    startedAtMs: context.startedAtMs,
   });
 }
 

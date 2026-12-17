@@ -111,6 +111,23 @@ runs:
         AGENT_DEVICE_IOS_UDID: ${{ inputs.simulator-udid }}
       run: |
         xcrun simctl spawn "$AGENT_DEVICE_IOS_UDID" defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false
+        if [[ "$IOS_SLIM_WORKERS" != 0 ]]; then
+          IOS_SLIM_UDIDS="$(node scripts/smoke/ios-slim.mjs prepare)"
+          export IOS_SLIM_UDIDS
+        fi
+        if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          mkdir -p test/artifacts
+          (
+            while true; do
+              date -u
+              uptime
+              vm_stat
+              sleep 5
+            done
+          ) > test/artifacts/ios-host-pressure.log &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
+        fi
         node --experimental-strip-types scripts/node-test-tmpdir.ts --test test/integration/smoke-ios-simulator-coverage.test.ts test/integration/smoke-ios-simulator.test.ts
       shell: bash
     - name: Assert simulator automation preserved host focus
