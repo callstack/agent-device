@@ -8,6 +8,8 @@ Accepted
 > In this ADR, "daemon-owned" means that the daemon owns helper lifetime policy.
 > Platform modules own process-lived helper managers and helper mechanics.
 > Request bindings attach to healthy helper generations but never own or stop them.
+>
+> **Amended by [ADR 0043](0043-route-owned-android-helper-sessions.md)** for Android: an adb route owns its helper state, a session command that was never sent may fall back for every action, and only a launch checks the helper install.
 
 ## Rules at a glance
 
@@ -15,8 +17,8 @@ Accepted
 - The daemon owns helper lifetime policy. Platform modules own helper-manager mechanics.
 - Unless a separate cache contract has explicit invalidation, a helper must execute each command against fresh platform state.
 - On Android, snapshot capture, pointer and key input, text replacement, screenshots, window-focus reads, gesture viewport resolution, and instrumentation-backed planned-touch injection share one bundled automation helper.
-- On Android, after a failed session command, retry one-shot only for idempotent reads, and only after the failed session has stopped.
-- On Android, return a session gesture failure directly. Do not retry it one-shot.
+- On Android, after a failed session command, retry one-shot only for idempotent reads, and only after the failed session has stopped. A command that was never sent may fall back for every action ([ADR 0043](0043-route-owned-android-helper-sessions.md)).
+- On Android, return a session gesture failure directly once the gesture was sent. Do not retry it one-shot.
 - For Android snapshots, if the packaged helper is unavailable or invalid, agent-device must fail closed. It must not substitute the legacy `adb uiautomator dump` snapshot engine.
 
 ## Context
