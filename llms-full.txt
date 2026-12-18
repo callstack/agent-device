@@ -56,7 +56,20 @@ In short: install the CLI, let the agent start with the requested app, and have 
 npm install -g agent-device@latest
 ```
 
-Use a global or project-local install so every agent command runs the same version. For Node, Xcode, Android SDK, macOS, and iOS device prerequisites, and for when one-off `npx` use is safe, see [Installation](/docs/installation).
+Use a global or project-local install so every agent command runs the same version.
+
+## Give a cloud agent a mobile device
+
+If your sandbox has no simulator, [copy the DeviceRouter prompt](https://router.agent-device.dev/docs/quickstart) to take an iOS screenshot without building an app. DeviceRouter is in paid Early Access.
+
+* In an interactive terminal, run `agent-device auth login` and approve access in your browser.
+* In CI, store an API key in your secret manager. Set `AGENT_DEVICE_CLOUD_API_KEY` from that secret in the job. Skip browser login.
+
+[Check the available devices](/docs/device-clouds#devicerouter) before you book. Set a time limit and a spending limit. Choose a unique session name for each job or agent. Pass the same `--session <name>` to `connect cloud` and every device command. If the job started a session, run `agent-device disconnect --session <name>` in cleanup even if the test fails.
+
+## Use a local device
+
+For Node, Xcode, Android SDK, macOS, and iOS device prerequisites, and for when one-off `npx` use is safe, see [Installation](/docs/installation).
 
 ## Install the skills
 
@@ -1976,7 +1989,7 @@ Exact behavior: `agent-device help close`.
 * An `open` that launches a stopped Android emulator and then fails without publishing a session stops that emulator, so no unowned emulator is left running: a later `close` never learns the failed `open` booted it. The stop itself takes at most 3 seconds after the failure. The failed open’s own error stays the reported error and carries `error.details.failedOpenEmulatorCleanup`: `stopped`, `kept_running` with `failedOpenEmulatorCleanupReason` (`daemon-policy-denied` when [daemon policy](/docs/remote-proxy#restrict-what-clients-can-do) denies `device-shutdown`, `device-in-use` when another session or claim took the booted device, or is in the middle of taking it, `no-process-identity` when the launch’s start time could not be read), or `not_confirmed`. An emulator that was already running is never stopped. While the emulator is still booting, the failure’s reason decides instead and no `failedOpenEmulatorCleanup` is reported: a boot that ran out its `--timeout` leaves the emulator booting, as above, a canceled boot stops the process it launched, and any other failure before the emulator is ready, such as a boot probe that failed inside the budget or device discovery that went wrong, stops that process because it launched it. An `open` whose boot fails while another session or claim already holds that emulator, or whose answer cannot be reached, stops nothing: a second `open` that bound to the booting serial is using it, and ownership is recorded under that serial, so `android_emulator_launch_ownership_unanswered` records the unanswered case. A boot that failed before discovery named the emulator’s serial has nothing to ask about and stops the process it launched. A boot failure on a daemon whose policy denies `device-shutdown` leaves that process running too. The rest of that boot-time rule belongs to booting itself, so `boot` and app deployment follow it the same way; only `open` asks who holds the emulator.
 * ADB-backed Android: `open settings --relaunch` restarts the app that the intent opened. It fails when the intent matches more than one activity.
 * `close` stops the local Apple simulator or Android emulator that session’s `open` booted, and reports it in `data.shutdown` — the same field `close --shutdown` reports. A device that was already running when the session opened keeps running unless you pass `--shutdown`. For an Apple simulator, the proof that `open` booted it is that open’s own boot step performed the boot. When something else booted the simulator first, such as a concurrent `xcrun simctl boot`, plain `close` leaves it running and reports `boot-owner-unverified` in `warnings`. For an Android emulator, that stop is owed to the emulator process the session’s `open` launched, which `close` checks first; when that process is gone or the host cannot answer for it, plain `close` leaves the emulator running and reports why in `warnings`. `close --shutdown` skips that check and stops the emulator anyway, then confirms the process its `open` launched exited; when the session recorded no emulator process, such as a session on an already-running emulator, there is no process to confirm and the command returns once the device was asked to stop. A daemon whose policy denies `device-shutdown` stops nothing: `close --shutdown` fails with `UNAUTHORIZED` and `error.details.reason: DAEMON_POLICY_DENIED`, and a plain `close` succeeds and says in `warnings` that it left the device running. Plain `close` never stops a physical or provider-owned device. Explicit provider shutdown follows the provider release action; with [Limrun](/docs/limrun), it can delete an instance.
-* ADB-backed Android: `close` fails with `android-app-close-timeout` when the app does not leave the foreground or its processes do not exit in time. It fails with `android-process-probe-unavailable` when it cannot list the app’s processes; if that happens before the stop, the app keeps running. If `adb devices` returns a valid list that omits the session’s serial, plain `close` can still end that local session and release its claim. An empty list counts if ADB returned it successfully.
+* When `close` or `open --relaunch` runs `am force-stop` on ADB-backed Android, it checks that the app has left the foreground before and after waiting for its stopped processes to exit. Each of these three waits has its own 10-second polling deadline. A foreground probe already in flight can finish after its deadline, so the command can take longer. If a wait expires, the command fails with `android-app-close-timeout`. If the command cannot list the app’s processes, it fails with `android-process-probe-unavailable`. If that happens before the stop, the app keeps running. If `adb devices` returns a valid list that omits the session’s serial, plain `close` can still end that local session and release its claim. An empty list counts if ADB returned it successfully.
 * To diagnose an Android foreground-close timeout (`details.phase: foreground`), inspect `details.foregroundObservations` and `details.initialProcessCount` in the JSON error. The observations retain at most the last five probes: `startMs` and `endMs` are milliseconds from the start of the foreground check, `remainingMs` is the budget left when the probe ends, and `result` is `target`, `other`, or `unknown`. The process count is read before force-stop. In the [session request log](/docs/sessions#find-a-sessions-logs-and-artifacts), the `android_close_foreground_fence` diagnostic records this history as `data.observations` with `data.initialProcessCount`. If a foreground probe throws, that diagnostic also retains the history with an `error` result for the failed probe; the command reports the probe failure.
 * On HarmonyOS, `open` reads the foreground app after the launch dispatch, for up to 5 seconds. When the opened app never holds the foreground, the open succeeds and `warnings` name it `open-not-foreground` with the app that holds the foreground, or the fact that no mission is foreground. A lock screen is a typical cause: unlock the device, then run the open again. When no read of the mission list succeeds in that budget, the warning says the probe could not read the device instead, and claims nothing about the app: check the device connection.
 * If a session holds a device claim and `close` cannot confirm its remaining cleanup, it keeps the session and its claim. Run `close` again with the same options to release the device, without `--save-script` if the first attempt saved the script. The same applies when `open --relaunch` cannot confirm its effects.
@@ -4307,7 +4320,7 @@ agent-device disconnect --remote-config ./agent-device.remote.json
 
 Use `connect cloud list` to pick a device. It prints each device, its OS versions, and the offers for each OS. The cloud service decides the groups, labels, and order. Use `connect cloud list` for the catalog when a provider owns the name `list`.
 
-Each offer row ends with a `book` hint. Pass those flags to `connect cloud` with a session name. If the hint omits `--platform` or `--os`, also pass the platform and OS version shown for the offer. A default `osVersion` would otherwise change the booked OS.
+Skip offers without a `book` hint. Pass the hint’s flags to `connect cloud` with a unique session name. If the hint omits `--platform`, specify the offer’s platform. If it omits `--os`, use a configuration without an `osVersion` default. Do not infer `--os` from the display. [Fixed images and pools](/docs/device-clouds#devicerouter) can list versions you cannot select.
 
 ```bash
 agent-device connect cloud list --platform ios
@@ -5047,25 +5060,37 @@ Today the router picks from these providers:
 
 All DeviceRouter devices are virtual: simulators and emulators. There are no physical devices yet. Expo Simulators and Simlock pools need no plugin. Capabilities differ by provider:
 
-| Provider        | Platform                      | Capabilities                                                                  |
-| --------------- | ----------------------------- | ----------------------------------------------------------------------------- |
-| Expo Simulators | iOS                           | `app-install`, `viewer`, `startup-app-url`, `expo-go`, `metro-tunnel`         |
-| Expo Simulators | Android                       | `app-install`, `viewer`, `startup-app-url`, `expo-go`, `google-play-services` |
-| Limrun          | iOS                           | `app-install`, `viewer`, `startup-app-url`                                    |
-| Limrun          | Android                       | `app-install`, `viewer`, `startup-app-url`, `adb`, `metro-tunnel`             |
-| Revyl           | iOS and Android               | `app-install`; no viewer and no start-time app URL                            |
-| ADC             | Android phones and Android TV | `app-install`, `adb`, `viewer`                                                |
-| run.cloud       | iOS and Android               | `viewer`                                                                      |
+| Provider        | Platform                      | Capabilities                                                          |
+| --------------- | ----------------------------- | --------------------------------------------------------------------- |
+| Expo Simulators | iOS                           | `app-install`, `viewer`, `startup-app-url`, `expo-go`, `metro-tunnel` |
+| Expo Simulators | Android                       | `app-install`, `viewer`, `startup-app-url`, `google-play-services`    |
+| Limrun          | iOS                           | `app-install`, `viewer`, `startup-app-url`                            |
+| Limrun          | Android                       | `app-install`, `viewer`, `startup-app-url`, `adb`, `metro-tunnel`     |
+| Revyl           | iOS and Android               | `app-install`; no viewer and no start-time app URL                    |
+| ADC             | Android phones and Android TV | `app-install`, `adb`, `viewer`                                        |
+| run.cloud       | iOS and Android               | `viewer`                                                              |
 
-Use `--needs` with these names to require a capability, for example `--needs adb,viewer`. A Simlock pool declares its own capabilities.
+### How do I choose an Android emulator for an AI agent?
+
+Run `agent-device connect cloud list --json` after sign-in. Check the target’s `needs` for every required capability. For example, if you need ADB and a live viewer, look for both `adb` and `viewer`. A supported feature does not guarantee capacity. Skip targets without `book`.
+
+Choose a unique session name for each agent or job. Pass the target’s `book` flags to `agent-device connect cloud --session <name>` with your time and cost limits. Repeat your requirements with `--needs`, for example `--needs adb,viewer`.
+
+If `--platform` is missing, specify the offer’s platform. If `--os` is missing, check for a conflicting `osVersion` default before booking. Use a configuration without that default. A fixed image can show its OS without accepting `--os`. A pool chooses the version and rejects `--os`. If you need to select a specific version, choose an offer whose flags include it.
+
+Use the same `--session <name>` for every device command. If you started the session, run `agent-device disconnect --session <name>` even on failure.
 
 The router offers 30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). `@agent-device/router` adds the Limrun, Revyl, ADC and run.cloud plugins in one step. The plugins from this repository match your agent-device release, and the run.cloud plugin is pinned to a release the maintainers vetted. To install run.cloud on its own, use `agent-device plugins add @run-cloud/agent-device`, which picks the vetted release. Do not use `npm install @run-cloud/agent-device`: it does not register the plugin with agent-device.
 
 `connect cloud` installs `@agent-device/router` and keeps its vendor plugins installed. When one of them is missing, it installs them after sign-in and prints one progress line on stderr. A vendor you already installed keeps its version. Removing a single vendor is not supported: the next `connect cloud` installs it again. If the install fails, for example offline or without npm, `connect cloud` prints the command to run on stderr and books from the providers it already has. Copy that command as printed: a source build adds a release tag to it. The JSON output does not change.
 
+### How do I run an iOS simulator from a Linux sandbox?
+
+Your agent calls the DeviceRouter API through the CLI. The simulator runs on a remote Mac. To check the connection without an app build, [take a screenshot of Settings](https://router.agent-device.dev/docs/quickstart).
+
 ### Capture an iOS app screenshot for a pull request
 
-Replace `./build/Example.app` with your extracted iOS simulator build and `com.example.app` with its bundle ID.
+On a shared host, replace `quickstart` with a unique session name throughout. Replace `./build/Example.app` with your extracted iOS simulator build and `com.example.app` with its bundle ID.
 
 ```bash
 npm install -g agent-device@latest
@@ -6729,12 +6754,14 @@ See [Node.js API](/docs/client-api) for the complete client surface.
 
 Install `agent-device` on the machine where your coding agent runs terminal commands.
 
+If your Linux runner has no local device, use a [hosted iOS simulator or Android emulator](/docs/device-clouds#devicerouter) through DeviceRouter (paid Early Access). You can [try it with Settings](https://router.agent-device.dev/docs/quickstart) before you build an app.
+
 ## Requirements
 
 * Node.js 22.12 or newer
 * Node.js 24 or newer for web automation. Web commands fail on older Node.js versions, so check `node --version` in the shell that runs `agent-device web setup` and `agent-device doctor` before you trust a web result.
-* Xcode for iOS simulator and device automation (`simctl` and `devicectl`). `agent-device` uses the Xcode in `DEVELOPER_DIR`, otherwise the one from `xcode-select -p`. A `DEVELOPER_DIR` exported in the shell where you run `agent-device` applies to that command, even when a local daemon is already running; without it, the daemon uses the environment it started in. Set `DEVELOPER_DIR=""` to use the daemon host’s `xcode-select` selection instead.
-* Android SDK and ADB for Android, Android TV, and Fire TV devices running Fire OS
+* Xcode for local iOS simulator and device automation (`simctl` and `devicectl`). `agent-device` uses the Xcode in `DEVELOPER_DIR`, otherwise the one from `xcode-select -p`. A `DEVELOPER_DIR` exported in the shell where you run `agent-device` applies to that command, even when a local daemon is already running; without it, the daemon uses the environment it started in. Set `DEVELOPER_DIR=""` to use the daemon host’s `xcode-select` selection instead.
+* Android SDK and ADB for local Android, Android TV, and Fire TV devices running Fire OS. Some hosted providers, such as [ADC](/docs/adc), also require Android SDK Platform-Tools on the host that runs the daemon.
 * HarmonyOS Command Line Tools for HarmonyOS (`hdc` available through `HDC_SDK_PATH`, `DEVECO_SDK_HOME`, or `HARMONYOS_COMMAND_LINE_TOOLS`), plus the HarmonyOS platform plugin (see [HarmonyOS prerequisites](#harmonyos-prerequisites))
 * Amazon Vega Developer Tools, and an SDK-matched Vega Virtual Device or Vega OS TV hardware in developer mode, for Vega OS TV
 * Linux desktop tools (`xdotool` or `ydotool`, a clipboard tool, a screenshot tool, and `python3` with `python3-gi`) plus the Linux platform plugin for Linux desktop targets (see [Linux prerequisites](#linux-prerequisites))
@@ -8062,7 +8089,9 @@ The archive must contain an npm package with a name, an exact version, and an `.
 
 Open an app, read its UI, and interact with it from the command line.
 
-Before you start, [install `agent-device`](/docs/installation) and the platform tools for your target: Xcode for iOS, the Android SDK and ADB for Android, or the HarmonyOS Command Line Tools plus the `@agent-device/harmonyos` plugin for HarmonyOS. To set up Cursor, Codex, Claude Code, Windsurf, Cline, Goose, or another coding agent, see [AI agent setup](/docs/agent-setup). To give an agent the whole documentation as one text file, use [llms-full.txt](https://agent-device.dev/llms-full.txt).
+**No local device?** [Try DeviceRouter](https://router.agent-device.dev/docs/quickstart) from Linux or a cloud coding agent. The paid example opens Settings on an iOS simulator, takes a screenshot and disconnects. It caps the session at five minutes and $0.50. For your own build, see [Device clouds](/docs/device-clouds#devicerouter).
+
+For a local device, [install `agent-device`](/docs/installation) and the platform tools for your target: Xcode for iOS, the Android SDK and ADB for Android, or the HarmonyOS Command Line Tools plus the `@agent-device/harmonyos` plugin for HarmonyOS. To set up Cursor, Codex, Claude Code, Windsurf, Cline, Goose, or another coding agent, see [AI agent setup](/docs/agent-setup). To give an agent the whole documentation as one text file, use [llms-full.txt](https://agent-device.dev/llms-full.txt).
 
 Device automation follows this pattern:
 
@@ -8107,8 +8136,6 @@ agent-device boot --platform android --device Pixel_9_Pro_XL --headless
 agent-device shutdown --platform ios
 agent-device shutdown --platform android --device Pixel_9_Pro_XL
 ```
-
-No local simulator? Book a hosted iOS or Android device with [DeviceRouter](https://agent-device.dev/router), and drive it with the same commands. DeviceRouter is in paid Early Access. [Device clouds](/docs/device-clouds#devicerouter) has the full workflow, from `connect cloud` to `disconnect`.
 
 ## Common commands
 
