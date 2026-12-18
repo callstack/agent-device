@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
 import { runCliCapture } from './cli-capture.ts';
 import {
@@ -11,6 +12,7 @@ import {
   readCloudConnection,
   writeCloudConnection,
 } from '../cli/connection/cloud-connection-record.ts';
+import { endCloudSession } from '../cli/connection/cloud-session-api.ts';
 
 const { id } = hostedDevice;
 const final = { status: 'final', usd: 0.16, usdMicros: '160000', billedSeconds: 60 };
@@ -264,4 +266,50 @@ test('a rolled-back connect reports the charge of the session its cleanup ended'
     cleanup: 'released',
     charge: final,
   });
+});
+
+const conflict = () => Response.json({ error: 'session_not_running' }, { status: 409 });
+
+test('a stop conflict keeps its 409 when the session read stays busy without a wait', async () => {
+  const fetchMock = vi.fn().mockResolvedValueOnce(conflict()).mockResolvedValueOnce(busy('5'));
+  vi.stubGlobal('fetch', fetchMock);
+  const access = { cloudBaseUrl: 'https://cloud.example', accessToken: 'test-cloud-key' };
+  await expect(endCloudSession(access, { id, phase: 'active' })).rejects.toMatchObject({
+    details: { status: 409 },
+  });
+  expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['DELETE', 'GET']);
+});
+
+test('a waiting disconnect keeps the 409 when the session read stays busy', async () => {
+  const { env, broker } = await connected();
+  vi.useFakeTimers();
+  broker.mockImplementation(async (_url, init) =>
+    init.method === 'DELETE' ? conflict() : busy('30'),
+  );
+  const result = runCliCapture(['disconnect', '--json'], { env });
+  await vi.advanceTimersByTimeAsync(120_001);
+  const reply = await result;
+  expect(reply.code).toBe(1);
+  expect(JSON.parse(reply.stdout).error.details).toMatchObject({ status: 409 });
+  expect(readCloudConnection(locationOf(env))?.id).toBe(id);
+});
+
+test('a charge resolved after a pending end is saved before a failed cleanup and reported on retry', async () => {
+  const { env, broker } = await connected();
+  vi.useFakeTimers();
+  broker.mockResolvedValueOnce(settled({ status: 'pending' })).mockResolvedValueOnce(settled());
+  const writeFile = fs.writeFileSync;
+  const write = vi.spyOn(fs, 'writeFileSync').mockImplementation((file, contents, options) => {
+    if (typeof contents === 'string' && contents.includes('"phase":"closing"')) {
+      throw Object.assign(new Error('fixture closing write failure'), { code: 'EIO' });
+    }
+    writeFile(file, contents, options);
+  });
+  const failed = runCliCapture(['disconnect', '--json'], { env });
+  await vi.advanceTimersByTimeAsync(2001);
+  expect((await failed).code).toBe(1);
+  write.mockRestore();
+  const retried = await runCliCapture(['disconnect', '--json'], { env });
+  expect(JSON.parse(retried.stdout).data).toMatchObject({ released: true, charge: final });
+  expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(['DELETE', 'GET']);
 });

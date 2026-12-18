@@ -738,9 +738,12 @@ async function endVerifiedBrokerSession(
         });
     if (proofRecord) persistBrokerRelease(location, proofRecord, release.charge);
     // The confirmed end is saved before billing reads, so a failed read never repeats the stop.
-    if (waitForCharge && brokerRelease) {
+    if (waitForCharge && brokerRelease && release.charge?.status === 'pending') {
       release.charge = (await settleCloudCharge(brokerRelease.access, release)).charge;
-      if (proofRecord && release.charge) proofRecord.charge = release.charge;
+      // A resolved charge is saved on the proof before local cleanup, so a retry reports it.
+      if (proofRecord && release.charge && release.charge.status !== 'pending') {
+        persistBrokerRelease(location, proofRecord, release.charge);
+      }
     }
   }
   return release;

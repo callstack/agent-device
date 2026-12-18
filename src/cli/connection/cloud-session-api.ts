@@ -634,6 +634,7 @@ export async function postCloudReadinessReceipt(
 async function deleteCloudSession(
   access: CloudAccess,
   id: string,
+  wait: boolean,
 ): Promise<CloudSessionObservation> {
   const url = sessionUrl(access, id);
   const response = await fetchCloudRelease(url, access, 'DELETE');
@@ -649,13 +650,8 @@ async function deleteCloudSession(
   try {
     if (response.ok) return await confirmCloudRelease(response, url, id, access);
     if (response.status === 409) {
-      // Only an observed stop or end answers a conflict. A read that the broker refuses or that
-      // names no session leaves the 409 as the failure.
-      const observed = await readCloudSession(access, id).catch((error: unknown) => {
-        if (error instanceof AppError && error.details?.status !== undefined) return undefined;
-        throw error;
-      });
-      if (observed && observed.phase !== 'active') return observed;
+      const observed = await observeConflict(access, id, wait);
+      if (observed) return observed;
     }
     await readCloudJsonResponse(response, { origin: url.origin, rejectedMessage });
     throw unexpectedCloudApiAnswer(url.origin, response.status);
@@ -680,7 +676,8 @@ export async function endCloudSession(
   wait = false,
 ): Promise<CloudSessionObservation> {
   const { id } = observed;
-  const stopped = observed.phase === 'active' ? await deleteCloudSession(access, id) : observed;
+  const stopped =
+    observed.phase === 'active' ? await deleteCloudSession(access, id, wait) : observed;
   const last = wait
     ? await settleCloudSession(stopped, () => readCloudSession(access, id), stopSettled)
     : stopped;
@@ -699,6 +696,25 @@ export async function settleCloudCharge(
 ): Promise<CloudSessionObservation> {
   const read = () => readCloudSession(access, ended.id);
   return await settleCloudSession(ended, read, chargeSettled).catch(() => ended);
+}
+
+/**
+ * The session read after a DELETE conflict: a matching stop or end, or undefined to keep the 409.
+ * A database timeout is read again only when the caller waits. A read that the broker refuses or
+ * that names no session gives no answer; a stop refusal and a transport failure propagate.
+ */
+async function observeConflict(access: CloudAccess, id: string, wait: boolean) {
+  const read = async (): Promise<CloudSessionObservation> =>
+    await readCloudSession(access, id).catch((error: unknown) => {
+      if (!(error instanceof AppError) || error.details?.status === undefined) throw error;
+      return { id, phase: 'active' };
+    });
+  const first = await read();
+  const last =
+    wait && first.phase === 'busy'
+      ? await settleCloudSession(first, read, ({ phase }) => phase !== 'busy')
+      : first;
+  return last.phase === 'ending' || last.phase === 'ended' ? last : undefined;
 }
 
 export function fetchCloudRelease(
