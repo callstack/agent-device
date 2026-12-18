@@ -4404,6 +4404,7 @@ agent-device connect [cloud] list [--platform ios|android] [--form <form>] [--de
 | `--provider-no-resign-app`                                                                     | iOS only: keep an Enterprise-signed app as uploaded instead of letting the provider re-sign it, which strips entitlements such as push notifications                                                                                                                                                                                                                                                             |
 | `--provider-network-logs`                                                                      | Limrun: capture session network traffic; artifacts and close write it as a HAR file on the daemon host and print its path and any capture failures. Pass –provider-network-hosts with your app API hosts. Captured traffic exits through the daemon host, the HAR holds raw headers and bodies, certificate-pinned hosts and HTTPS hosts without HTTP/2 fail to connect, and DNS-over-HTTPS bypasses the capture |
 | `--provider-network-hosts <list>`                                                              | With –provider-network-logs: comma-separated hosts to capture, such as your app API hosts (exact hosts, wildcards like \*.example.com, or localhost:\<port> routes). Replaces the noisy default of common public domains plus localhost:8081                                                                                                                                                                     |
+| `--provider-egress-hosts <list>`                                                               | Limrun: route only these comma-separated hosts (exact hosts, wildcards like \*.example.com, or localhost:\<port> routes; at most 64 domains) through the daemon host, without inspection or a HAR file. Traffic exits from the machine running the daemon, which must stay connected, and DNS-over-HTTPS in the app bypasses the routing. Cannot be combined with –provider-network-logs                         |
 | `--aws-project-arn <arn>`                                                                      | AWS Device Farm project ARN for hosted WebDriver sessions                                                                                                                                                                                                                                                                                                                                                        |
 | `--aws-device-arn <arn>`                                                                       | AWS Device Farm device ARN for hosted WebDriver sessions                                                                                                                                                                                                                                                                                                                                                         |
 | `--aws-app-arn <arn>`                                                                          | AWS Device Farm app ARN attached to hosted remote access sessions                                                                                                                                                                                                                                                                                                                                                |
@@ -6382,16 +6383,22 @@ These reasons can come from more than one command.
 
 ### Limrun provider
 
-| Reason                                 | Meaning                                                                                   |
-| -------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `limrun_adb_tunnel_cleaned_up`         | The ADB tunnel of this lease was already cleaned up, so nothing can be typed over it.     |
-| `limrun_instance_unreachable`          | The instance stopped answering, so its app state cannot be read.                          |
-| `limrun_instance_delete_unconfirmed`   | A release could not confirm Limrun deleted the instance, so it may still be billed.       |
-| `limrun_lease_released_mid_allocation` | The lease was released while its instance was still being prepared for the allocation.    |
-| `limrun_lease_not_live`                | The lease holds no live session, so the command that addresses it has nothing to act on.  |
-| `limrun_runtime_shut_down`             | This runtime is shut down, so it refuses to allocate a lease into it.                     |
-| `limrun_app_sync_retired`              | The app-sync session of this lease has ended, so no further sync runs on it.              |
-| `limrun_app_sync_failed`               | App sync or local cache maintenance failed; check the device for the app before retrying. |
+| Reason                                 | Meaning                                                                                         |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `limrun_adb_tunnel_cleaned_up`         | The ADB tunnel of this lease was already cleaned up, so nothing can be typed over it.           |
+| `limrun_instance_unreachable`          | The instance stopped answering, so its app state cannot be read.                                |
+| `limrun_egress_empty_entry`            | The –provider-egress-hosts list has an empty entry, such as a doubled or trailing comma.        |
+| `limrun_egress_too_many_domains`       | The –provider-egress-hosts list names more than 64 domains, the destination tunnel’s limit.     |
+| `limrun_egress_with_capture`           | Egress routing and network capture were both asked for; an instance has one destination tunnel. |
+| `limrun_egress_hosts_changed`          | The lease already routes, or is opening a route for, another –provider-egress-hosts list.       |
+| `limrun_egress_invalid_hosts`          | The destination tunnel refused an entry of the –provider-egress-hosts list as a host.           |
+| `limrun_egress_route_failed`           | The destination tunnel for the egress route could not be opened.                                |
+| `limrun_instance_delete_unconfirmed`   | A release could not confirm Limrun deleted the instance, so it may still be billed.             |
+| `limrun_lease_released_mid_allocation` | The lease was released while its instance was still being prepared for the allocation.          |
+| `limrun_lease_not_live`                | The lease holds no live session, so the command that addresses it has nothing to act on.        |
+| `limrun_runtime_shut_down`             | This runtime is shut down, so it refuses to allocate a lease into it.                           |
+| `limrun_app_sync_retired`              | The app-sync session of this lease has ended, so no further sync runs on it.                    |
+| `limrun_app_sync_failed`               | App sync or local cache maintenance failed; check the device for the app before retrying.       |
 
 ### Macos helper
 
@@ -7335,7 +7342,7 @@ For an Expo development client, agent-device reads the installed app’s `exp+` 
 
 On iOS, automatic launch URL discovery for an installed Expo dev client requires an HTTPS Limrun instance URL, one installed owner for its `exp+` scheme, and Metro runtime information. For a plaintext attachment, pass the URL explicitly with `agent-device open <app> --launch-url <url>`. If a launch prompt appears, inspect it with `agent-device alert get` and answer it with `agent-device alert accept --label "<open button>"` or `agent-device alert dismiss --label "<cancel button>"`.
 
-Each instance has one destination tunnel. If [network capture](#capture-session-network-traffic) already uses it on iOS, include `localhost:8085` in `--provider-network-hosts` and open with `--metro-host localhost --metro-port 8085` to use that route.
+Each instance has one destination tunnel. If [network capture](#capture-session-network-traffic) or an [egress route](#route-hosts-through-the-daemon-host) already uses it on iOS, include `localhost:8085` in `--provider-network-hosts` or `--provider-egress-hosts`, and open with `--metro-host localhost --metro-port 8085` to use that route.
 
 ## Read Android performance data
 
@@ -7377,6 +7384,25 @@ On iOS, `settings` supports `appearance`, `permission`, `location`, `wifi`, `air
 Wi-Fi and airplane settings change the status-bar appearance; they do not disconnect the simulator. `clear-app-state` stops your app and removes its data. Use `open` when you are ready to launch it again. `reset-keychain`, `mobile-data`, and `timezone` are unavailable on Limrun iOS. On Android, `settings mobile-data on|off`, `settings locale <locale-id|reset>`, and `settings timezone <iana-zone|reset>` work as on a local device. Fold commands are unavailable on Limrun.
 
 To drive Limrun only through MCP, see [Use a provider only through MCP](/docs/device-clouds#use-a-provider-only-through-mcp). For Limrun, `artifacts` lists the network capture file only when you connect with `--provider-network-logs`; otherwise there are no provider artifacts to fetch.
+
+## Route hosts through the daemon host
+
+Some backends accept requests only from an allowlisted network. Use `--provider-egress-hosts` to send the device’s traffic for those hosts out through the machine that runs the agent-device daemon:
+
+```bash
+agent-device connect limrun --platform android \
+  --provider-egress-hosts "api.example.com,*.internal.example.com"
+agent-device open com.example.app
+```
+
+* Only the listed hosts are routed. Other traffic uses the device’s own network.
+* Traffic exits from the machine running the daemon, so servers see that machine’s public IP. That machine must stay connected while the session runs.
+* Traffic is not inspected and no HAR file is written, so certificate-pinned hosts and hosts that speak only HTTP/1.1 connect. `artifacts` has no provider artifacts for the route, and `network dump` reads the session app log.
+* Apps that resolve names over DNS-over-HTTPS bypass the route.
+* The list takes exact hosts, wildcards such as `*.example.com`, and `localhost:<port>` routes. It can name at most 64 domains. An empty entry or a 65th domain is refused with `INVALID_ARGS`.
+* You can’t combine `--provider-egress-hosts` with `--provider-network-logs`, because an instance has one destination tunnel. To inspect the same hosts, use `--provider-network-logs --provider-network-hosts <hosts>` instead.
+
+If the route can’t open, the first device command fails with reason `limrun_egress_route_failed`, or `limrun_egress_invalid_hosts` for an entry the tunnel does not accept, and its lease is released.
 
 ## Capture session network traffic
 
