@@ -21,7 +21,7 @@ const deploymentUnavailable = unavailableFact(
 );
 const pushUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
-  'Push notifications are unavailable for Limrun provider-owned devices.',
+  'Limrun push requires an iPhone or iPad simulator or an Android emulator.',
 );
 export type LimrunAppDeploymentRuntimeOptions = Readonly<{
   host: PlatformRuntimeHost;
@@ -48,11 +48,12 @@ export function limrunAppDeploymentFacts(
     materializeAppSource: deployment,
     deployMaterializedApp: deployment,
     uninstallApp: deployment,
-    sendPushNotification: isHandheldAppleSimulator(device)
-      ? deployment
-      : sessionActive
-        ? pushUnavailable
-        : deploymentUnavailable,
+    sendPushNotification:
+      isHandheldAppleSimulator(device) || device.platform === 'android'
+        ? deployment
+        : sessionActive
+          ? pushUnavailable
+          : deploymentUnavailable,
   });
 }
 
@@ -96,7 +97,7 @@ export function createLimrunAppDeploymentOperations(
           ) => {
             const operation = (await load()).sendPushNotification;
             if (!operation)
-              throw new AppError('UNSUPPORTED_OPERATION', 'Apple push operation is unavailable');
+              throw new AppError('UNSUPPORTED_OPERATION', 'Limrun push operation is unavailable');
             return await operation(input);
           },
         }
