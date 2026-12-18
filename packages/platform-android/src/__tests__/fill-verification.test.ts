@@ -8,12 +8,13 @@
 // whether any of a commit reached the field, which both the soft-success guard and the IME rebind
 // share.
 
-import { afterEach, beforeEach, test } from 'vitest';
+import { afterEach, beforeAll, beforeEach, test } from 'vitest';
 import './test-utils/android-host-test-setup.ts';
 import assert from 'node:assert/strict';
 import { underFakeTimers } from './test-utils/fake-timers.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { withAndroidAdbProvider, type AndroidAdbProvider } from '../adb-executor.ts';
+import { createAndroidAdbRoute } from '../adb-transport.ts';
 import type { AndroidFillVerificationNode } from '../fill-diagnostics.ts';
 import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
 import {
@@ -21,6 +22,8 @@ import {
   readAndroidFillTargetBeforeMutation,
   verifyAndroidFilledText,
 } from '../fill-verification.ts';
+import { ensureAndroidSnapshotHelper } from '../snapshot-helper-install.ts';
+import { getAndroidSnapshotHelperSessionDeviceKey } from '../snapshot-helper-retirement.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
 import {
   createPersistentSnapshotHelperProvider,
@@ -35,6 +38,20 @@ const device: DeviceInfo = {
   kind: 'emulator',
   booted: true,
 };
+
+// One lease route for the file, whose install is verified before any test times its samples: the
+// timed tests advance the fake clock while real I/O runs, so a digest check must not land in them.
+const route = createAndroidAdbRoute();
+
+beforeAll(async () => {
+  const provider = { ...createFillHelperSession().provider, route };
+  await ensureAndroidSnapshotHelper({
+    adb: provider.exec,
+    adbProvider: provider,
+    artifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+    deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device, provider),
+  });
+});
 
 beforeEach(async () => {
   await resetAndroidSnapshotHelperSessions();
@@ -219,7 +236,7 @@ async function withFillHelperProvider<T>(
   fn: () => Promise<T>,
 ): Promise<T> {
   return await withAndroidAdbProvider(
-    { ...provider, snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT },
+    { ...provider, route, snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT },
     { serial: device.id },
     fn,
   );
