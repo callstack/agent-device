@@ -102,8 +102,9 @@ it.each([
       close: async () => {},
     });
     const readSetting = vi.fn().mockResolvedValue({});
+    const setSetting = vi.fn().mockResolvedValue(undefined);
     const android = {
-      createLeaseInteractor: vi.fn().mockReturnValue({ readSetting }),
+      createLeaseInteractor: vi.fn().mockReturnValue({ readSetting, setSetting }),
       getForegroundApp: vi.fn().mockResolvedValue({ appId: 'com.example.foreground' }),
       bindDeployment: vi.fn(),
       bindPerformance: vi.fn(),
@@ -141,7 +142,24 @@ it.each([
       const settings = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
       await settings.operations.readSetting?.({ setting: 'text-size' });
       expect(readSetting).toHaveBeenCalledWith('text-size');
-      expect(settings.operations.setSetting).toBeUndefined();
+      expect(settings.facts.operations.setSetting).toMatchObject({
+        available: true,
+        subjects: {
+          location: { available: true },
+          appearance: { available: true },
+          locale: { available: true },
+          permission: { available: true },
+          'location-coordinates': { available: false, reason: 'unsupported-device-kind' },
+          'permission-other-app': { available: false, reason: 'unsupported-provider-mode' },
+        },
+        unlisted: { available: false, reason: 'unsupported-provider-mode' },
+      });
+      await settings.operations.setSetting?.({ setting: 'appearance', state: 'dark' });
+      expect(setSetting).toHaveBeenCalledWith('appearance', 'dark', undefined, undefined);
+      // The interactor that wrote the setting is the one built on this lease's ADB connection.
+      const [interactorDevice, interactorAdb] = android.createLeaseInteractor.mock.calls[0]!;
+      expect(interactorDevice).toBe(device);
+      expect(interactorAdb.exec).toBe(exec);
 
       const reading = owner.inspectFacts(device, ['readClipboard']);
       const writing = owner.inspectFacts(device, ['writeClipboard']);

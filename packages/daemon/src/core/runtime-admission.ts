@@ -47,6 +47,8 @@ export type RuntimeAdmissionRequest = RuntimeAdmissionBindings &
     required: readonly RuntimeOperationKey<PlatformRuntimeOperations>[];
     /** The subject every required operation must serve, such as the setting `settings` names. */
     subject?: string;
+    /** Narrower forms of `subject` this request takes; an owner refuses only the forms it lists. */
+    subjectForms?: readonly string[];
     unavailableResponse?: UnavailableRuntimeResponse;
     readinessScope?: PlatformRequestScope;
   }>;
@@ -100,7 +102,7 @@ export async function admitRuntimeOperations(
     const fact =
       request.subject === undefined
         ? operationFact
-        : runtimeSubjectFact(operationFact, request.subject);
+        : runtimeSubjectFact(operationFact, request.subject, request.subjectForms);
     if (fact.available) continue;
     const response = request.unavailableResponse
       ? request.unavailableResponse(fact)

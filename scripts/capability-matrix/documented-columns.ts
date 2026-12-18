@@ -30,7 +30,9 @@ function documented(
 export const DOCUMENTED_COLUMNS: readonly DocumentedColumn[] = [
   documented('adc', 'ADC', {
     install: perDocs('Install: yes'),
-    settings: perDocs('No writes'),
+    settings: perDocs(
+      'Location on and off, appearance, locale, and permission for the session app; location coordinates are unavailable',
+    ),
     clipboard: perDocs('Refused on Android 16'),
     perf: perDocs(
       'Frame and memory samples and HPROF heap snapshots; native captures and CPU profiles are unavailable',
