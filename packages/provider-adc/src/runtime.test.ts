@@ -207,6 +207,64 @@ it.each([
   },
 );
 
+it('passes each request signal and app identity to the leased interactor', async () => {
+  vi.mocked(connectAdb).mockResolvedValueOnce({
+    serial: 'localfilesystem:/test-device',
+    socketSpec: 'localfilesystem:/test-server',
+    closed: new AbortController().signal,
+    close: async () => {},
+  });
+  const config = credentials({
+    ADC_LEASE_TOKEN: 'lease',
+    ADC_ADB_WEBSOCKET_URL: url,
+    ADC_API_URL: 'https://adc.test',
+  });
+  const createLeaseInteractor = vi.fn().mockReturnValue({ setSetting: vi.fn(), type: vi.fn() });
+  const { runtime, platformModule } = createRegistration(
+    config,
+    {},
+    {
+      createLeaseInteractor,
+      createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+      closeAdbRoute: vi.fn(async () => {}),
+      bindAppLogs: vi.fn(),
+      getForegroundApp: vi.fn(),
+      bindDeployment: vi.fn(),
+      bindPerformance: vi.fn(),
+    },
+  );
+  try {
+    await runtime.leaseLifecycle.allocate!(lease);
+    const devices = await runtime.deviceInventoryProvider({
+      leaseProvider: 'adc',
+      leaseId: lease.leaseId,
+    });
+    const device = devices?.[0];
+    if (!device) throw new Error('Expected the leased device.');
+    const owner = await platformModule.loadRuntime({} as PlatformRuntimeHost);
+    const bind = (signal: AbortSignal) =>
+      owner.bind({
+        device,
+        intent: { kind: 'ordinary' },
+        scope: { signal, diagnostics: { emit: vi.fn() }, progress: { report: vi.fn() } },
+      });
+    const first = new AbortController();
+    const settings = await bind(first.signal);
+    await settings.operations.setSetting?.({ setting: 'locale', state: 'fr-FR' });
+    expect(createLeaseInteractor.mock.lastCall?.[2]?.signal).toBe(first.signal);
+    first.abort();
+
+    const second = new AbortController();
+    const typing = await bind(second.signal);
+    const appBundleId = 'com.example.app';
+    await typing.operations.typeText?.({ text: 'abc', delayMs: 0, options: { appBundleId } });
+    expect(createLeaseInteractor.mock.lastCall?.[2]?.signal).toBe(second.signal);
+    expect(createLeaseInteractor.mock.lastCall?.[2]?.appBundleId).toBe(appBundleId);
+  } finally {
+    await runtime.leaseLifecycle.release!(lease);
+  }
+});
+
 it('releases a direct ADC booking when its tunnel fails', async () => {
   const requests: string[] = [];
   vi.stubGlobal('fetch', async (input: URL, init: RequestInit) => {
