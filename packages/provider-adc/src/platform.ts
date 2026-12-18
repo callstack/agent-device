@@ -57,7 +57,8 @@ export async function createPlatformOwner(
     ProviderAndroidHost,
     'getForegroundApp' | 'bindDeployment' | 'bindPerformance' | 'bindAppLogs'
   >,
-  sessionFor: (device: DeviceInfo) => AdcSession,
+  sessionFor: (device: DeviceInfo, expectedLeaseId?: string) => AdcSession,
+  liveSessionFor: (device: DeviceInfo) => AdcSession | undefined,
 ): Promise<PlatformRuntimeOwner> {
   const [providerAndroidInteractionFacts, clipboardSupport] = await Promise.all([
     loadProviderAndroidInteractionFacts(),
@@ -79,8 +80,8 @@ export async function createPlatformOwner(
 
   function factsFor(device: DeviceInfo) {
     const base = createUnavailablePlatformRuntimeFacts(device, owner, unavailable);
-    if (!ownsDevice(device)) return base;
-    const session = sessionFor(device);
+    const session = liveSessionFor(device);
+    if (!session) return base;
     const support = session.clipboardSupport ?? 'probe-failed';
     const clipboardWrite = clipboardSupport.androidClipboardRuntimeFact(support);
     return {
@@ -143,9 +144,9 @@ export async function createPlatformOwner(
     async inspectFacts(device, requested) {
       // Only the write leg consults the shell probe: the read has no route on this lease
       // (#2685), so a read-only inspection must not pay for a probe its fact never reads.
-      if (ownsDevice(device) && requested?.includes('writeClipboard')) {
-        const session = sessionFor(device);
-        if (session.clipboardSupport === undefined) {
+      if (requested?.includes('writeClipboard')) {
+        const session = liveSessionFor(device);
+        if (session && session.clipboardSupport === undefined) {
           session.clipboardProbe ??= probeClipboard(session);
           await session.clipboardProbe;
         }
@@ -160,8 +161,9 @@ export async function createPlatformOwner(
         throw new AppError('DEVICE_NOT_FOUND', 'No active ADC lease owns this device.');
       const facts = factsFor(device);
       const signal = scope.signal;
-      const { adb } = sessionFor(device);
+      const { adb, leaseId } = sessionFor(device);
       function requireInteractor() {
+        sessionFor(device, leaseId);
         const interactor = runtime.getInteractor(device);
         if (!interactor) throw new AppError('DEVICE_NOT_FOUND', 'ADC lease is closed.');
         return interactor;
@@ -244,7 +246,7 @@ export async function createPlatformOwner(
           ensureReady: async () => device,
           bootTarget: async () => device,
           shutdownTarget: async ({ releaseLease }) => {
-            const { leaseId } = sessionFor(device);
+            sessionFor(device, leaseId);
             return await releaseLease(leaseId);
           },
           async listApps({ filter }) {
