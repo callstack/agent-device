@@ -406,7 +406,7 @@ async function dispatchAndPublishOpen(
     bootOwnership,
     androidLaunchIdentity: params.androidLaunchIdentity,
   });
-  forward.commit();
+  await forward.commit();
   const openResult = buildOpenResult({
     sessionName: openDispatchSession?.name ?? resolvePublicSessionName(req),
     sessionStateDir,

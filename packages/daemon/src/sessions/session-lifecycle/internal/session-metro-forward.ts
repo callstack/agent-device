@@ -141,9 +141,11 @@ export async function planMetroForward(params: MetroForwardInput) {
   // #5682: a single-route transport (an iOS-family tunnel) holds one route for the session, so its
   // replacement must close the previous forward before the new one starts. When that swap happens
   // and the open then fails, the session holds neither route: the open reports the route it lost.
-  // A multi-route transport (adb reverse) keeps every route, so its old forward stays active.
+  // A multi-route transport (adb reverse) keeps every route: its replaced port retires only when
+  // the open commits, so a failed publication leaves the previous route active.
   const singleRoute = isIosFamily(device);
   let lostPort: number | undefined;
+  let retiredPort: number | undefined;
   if (port !== undefined) {
     if (!start)
       throw new AppError(
@@ -161,27 +163,47 @@ export async function planMetroForward(params: MetroForwardInput) {
   return {
     routePort: urlPort ?? launch.manual ?? activePort,
     report: port === undefined ? {} : { metroForwardedPort: port },
+    /**
+     * Builds the route the open publishes. A multi-route replacement closes the old port only
+     * through {@link commit}, so a failed open — at publication or after — leaves the old route
+     * active instead of having released both routes (#5682).
+     */
     async finish() {
       if (!current) await previous?.close();
       if (!current?.releases.size) return created;
       const old = current.activePort;
       if (old === activePort) return current;
       const keepForUrl = old === urlPort && device.platform === 'android';
-      if (old !== undefined && !keepForUrl) await current.close(old);
+      if (old !== undefined && !keepForUrl && singleRoute) await current.close(old);
+      if (old !== undefined && !keepForUrl) retiredPort = old;
       if (!current.releases.size) return created;
-      return metroRoutes(
-        deviceId,
-        activePort,
-        new Map([...current.releases, ...(created?.releases ?? [])]),
-      );
+      const published = new Map(current.releases);
+      if (old !== undefined && !keepForUrl && !singleRoute) published.delete(old);
+      return metroRoutes(deviceId, activePort, new Map([...published, ...(created?.releases ?? [])]));
     },
-    commit() {
+    /**
+     * Retires the old port a multi-route replacement superseded. Only the committed open calls
+     * this, so the retirement follows the record swap; a failed removal defers to the store's
+     * retry cadence instead of failing the committed open.
+     */
+    async commit() {
       created = undefined;
       // A committed open keeps its replacement: the swap it made is the session's route now.
       lostPort = undefined;
+      const retired = retiredPort;
+      retiredPort = undefined;
+      if (retired === undefined || !current) return;
+      try {
+        await current.close(retired);
+      } catch {
+        params.store.deferMetroCleanup(current);
+      }
     },
     async releaseUncommitted(primary?: unknown, refusal?: DaemonResponse) {
       const refused = refusal && !refusal.ok ? refusal.error : undefined;
+      // A failed open never reaches {@link commit}: the deferred retirement is cancelled, so the
+      // session's retained previous route stays active (#5682).
+      retiredPort = undefined;
       if (created) {
         try {
           await created.close();
