@@ -212,9 +212,10 @@ function createAndroidCaptureHandle(
   return createCaptureHandle({
     initialOutPath: capture.outPath,
     inspect: () => compactAndroidCapture(capture),
+    acceptOutputPath: leaseStop ? leaseStop.acceptOutputPath : undefined,
     finish: async (outPath) =>
       leaseStop
-        ? await leaseStop(outPath)
+        ? await leaseStop.finish(outPath)
         : ({
             status: 'completed',
             result: compactAndroidCapture(await stop(outPath, { adb })),
@@ -241,29 +242,35 @@ function createLeaseCaptureStop(
   ) => Promise<AndroidNativePerfStopResult>,
 ) {
   let stopped: AndroidNativePerfStopResult | undefined;
-  return async (outPath: string): Promise<FinishOutcome<PerfNativeCaptureSnapshot>> => {
-    const android = await loadAndroidPerf();
-    if (!stopped) {
-      stopped = await stop(outPath, { adb, leaveRemoteArtifact: true });
-    } else if (stopped.outPath !== outPath) {
-      throw new AppError(
-        'INVALID_ARGS',
-        `This capture was already downloaded to ${stopped.outPath}; stop it with that output path.`,
-        { outPath: stopped.outPath },
-      );
-    }
-    try {
-      await android.cleanupAndroidNativePerfSession(device, stopped, { adb });
-    } catch (error) {
-      return cleanupPending(error);
-    }
-    return { status: 'completed', result: compactAndroidCapture(stopped) };
+  const acceptOutputPath = (outPath: string) => {
+    if (!stopped || stopped.outPath === outPath) return;
+    throw new AppError(
+      'INVALID_ARGS',
+      `This capture was already downloaded to ${stopped.outPath}; stop it with that output path.`,
+      { outPath: stopped.outPath },
+    );
   };
+  return Object.freeze({
+    acceptOutputPath,
+    finish: async (outPath: string): Promise<FinishOutcome<PerfNativeCaptureSnapshot>> => {
+      const android = await loadAndroidPerf();
+      acceptOutputPath(outPath);
+      stopped ??= await stop(outPath, { adb, leaveRemoteArtifact: true });
+      try {
+        await android.cleanupAndroidNativePerfSession(device, stopped, { adb });
+      } catch (error) {
+        return cleanupPending(error);
+      }
+      return { status: 'completed', result: compactAndroidCapture(stopped) };
+    },
+  });
 }
 
 function createCaptureHandle(
   steps: Readonly<{
     initialOutPath: string;
+    /** Refuses an output path the capture can no longer honor, before it replaces the current one. */
+    acceptOutputPath?(outPath: string): void;
     inspect(): PerfNativeCaptureSnapshot;
     finish(outPath: string): Promise<FinishOutcome<PerfNativeCaptureSnapshot>>;
     cleanup(): Promise<void>;
@@ -276,6 +283,7 @@ function createCaptureHandle(
   return Object.freeze({
     inspect: steps.inspect,
     setOutputPath: (value: string) => {
+      steps.acceptOutputPath?.(value);
       outPath = value;
     },
     finish: async () =>

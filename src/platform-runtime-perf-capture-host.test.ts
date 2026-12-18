@@ -666,14 +666,19 @@ describe('a lease capture whose removal is unconfirmed', () => {
     }
   });
 
-  test('a retry to a different output path is refused before the removal', async () => {
+  test('a refused output path leaves the download path as the default for a bare retry', async () => {
     const handle = await stopWithUnconfirmedRemoval();
-    handle.setOutputPath('/tmp/moved');
-    await expect(handle.finish()).rejects.toMatchObject({
-      code: 'INVALID_ARGS',
-      details: { outPath: '/tmp/capture' },
+    expect(() => handle.setOutputPath('/tmp/moved')).toThrow(
+      expect.objectContaining({ code: 'INVALID_ARGS', details: { outPath: '/tmp/capture' } }),
+    );
+    await expect(handle.finish()).resolves.toMatchObject({
+      status: 'completed',
+      result: { state: 'stopped', outPath: '/tmp/capture' },
     });
     expect(androidNative.stopAndroidSimpleperfProfile).toHaveBeenCalledTimes(1);
-    expect(androidNative.cleanupAndroidNativePerfSession).toHaveBeenCalledTimes(1);
+    expect(androidNative.cleanupAndroidNativePerfSession).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(androidNative.cleanupAndroidNativePerfSession.mock.calls)).not.toContain(
+      '/tmp/moved',
+    );
   });
 });
