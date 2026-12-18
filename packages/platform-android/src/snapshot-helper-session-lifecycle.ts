@@ -33,7 +33,6 @@ import {
   ANDROID_SNAPSHOT_HELPER_HOST_PROCESS_EXIT_GRACE_MS,
   forgetAndroidSnapshotHelperRetirement,
   hasPendingAndroidSnapshotHelperRetirement,
-  hasAndroidSnapshotHelperProcessEnded,
   observeAndroidSnapshotHelperProcessExit,
   recoverAndroidSnapshotHelperRetirement,
   recordAndroidSnapshotHelperRelease,
@@ -876,11 +875,21 @@ async function stopCurrentAndroidSnapshotHelperSession(
   const session = sessions().get(deviceKey);
   if (!session) return false;
   if (options.generation !== undefined && options.generation !== session) return false;
-  const adb = options.adb ?? session.adb;
   sessions().delete(deviceKey);
   const exitedOnItsOwn = session.state.kind === 'dead';
   session.state = { kind: 'stopping' };
   if (exitedOnItsOwn) await reportSessionExitedOnItsOwn(deviceKey, session);
+  await retireStoppingSession(deviceKey, session, options);
+  return true;
+}
+
+/** Quits the stopping generation, cleans up after it and records what its release proved. */
+async function retireStoppingSession(
+  deviceKey: string,
+  session: AndroidSnapshotHelperSession,
+  options: NonNullable<Parameters<typeof stopAndroidSnapshotHelperSession>[1]>,
+): Promise<void> {
+  const adb = options.adb ?? session.adb;
   const processExit = observeAndroidSnapshotHelperProcessExit(session.process);
   const force = options.force === true || options.signal?.aborted === true;
   const graceful = await requestGracefulSessionExit(session, processExit, force, options.signal);
@@ -899,14 +908,10 @@ async function stopCurrentAndroidSnapshotHelperSession(
       ...(isAndroidHelperStateShared(deviceKey) ? { deviceKey } : {}),
       signal: options.signal,
     }));
-  const cleanupTimeoutMs = !force
-    ? FORWARD_TIMEOUT_MS
-    : options.signal?.aborted === true
-      ? ANDROID_SNAPSHOT_HELPER_HOST_PROCESS_EXIT_GRACE_MS
-      : ANDROID_SNAPSHOT_HELPER_DEVICE_RETIREMENT_TIMEOUT_MS;
-  const processExitTimeoutMs = force
-    ? ANDROID_SNAPSHOT_HELPER_HOST_PROCESS_EXIT_GRACE_MS
-    : SESSION_PROCESS_EXIT_TIMEOUT_MS;
+  const { cleanupTimeoutMs, processExitTimeoutMs } = sessionStopBudgets(
+    force,
+    options.signal?.aborted === true,
+  );
   const [processStopped, cleanup] = await Promise.all([
     stopAndroidSnapshotHelperHostProcess({
       process: session.process,
@@ -948,7 +953,25 @@ async function stopCurrentAndroidSnapshotHelperSession(
       externalCleanupTimedOut: cleanup.timedOut,
     },
   });
-  return true;
+}
+
+/** A graceful stop waits for the helper; a forced one waits only the grace, less when cancelled. */
+function sessionStopBudgets(
+  force: boolean,
+  cancelled: boolean,
+): { cleanupTimeoutMs: number; processExitTimeoutMs: number } {
+  if (!force) {
+    return {
+      cleanupTimeoutMs: FORWARD_TIMEOUT_MS,
+      processExitTimeoutMs: SESSION_PROCESS_EXIT_TIMEOUT_MS,
+    };
+  }
+  return {
+    cleanupTimeoutMs: cancelled
+      ? ANDROID_SNAPSHOT_HELPER_HOST_PROCESS_EXIT_GRACE_MS
+      : ANDROID_SNAPSHOT_HELPER_DEVICE_RETIREMENT_TIMEOUT_MS,
+    processExitTimeoutMs: ANDROID_SNAPSHOT_HELPER_HOST_PROCESS_EXIT_GRACE_MS,
+  };
 }
 
 /**
