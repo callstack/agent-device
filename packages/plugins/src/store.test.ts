@@ -9,6 +9,7 @@ import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   changePlugin,
+  installInProject,
   listPlugins,
   createPluginSelectionGuard,
   storePluginCandidates,
@@ -786,5 +787,55 @@ test('a release failure after publication preserves the selected installation', 
     assert.ok(fs.existsSync(path.join(selected.directory, 'package.json')));
   } finally {
     spy.mockRestore();
+  }
+});
+
+test('installInProject on windows runs npm-cli.js under node instead of bare npm', async () => {
+  const { home } = pluginHome();
+  const nodeDir = path.join(home, 'nodejs');
+  const fakeNode = path.join(nodeDir, 'node.exe');
+  const bundledNpmCli = path.join(nodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  const advertisedNpmCli = path.join(home, 'advertised', 'npm-cli.js');
+  fs.mkdirSync(path.dirname(bundledNpmCli), { recursive: true });
+  fs.writeFileSync(bundledNpmCli, '');
+  fs.mkdirSync(path.dirname(advertisedNpmCli), { recursive: true });
+  fs.writeFileSync(advertisedNpmCli, '');
+
+  const origPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const origExecPath = Object.getOwnPropertyDescriptor(process, 'execPath');
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  Object.defineProperty(process, 'execPath', { value: fakeNode, configurable: true });
+
+  try {
+    vi.mocked(runCmd).mockResolvedValue({ stdout: '', stderr: '', exitCode: 0 });
+
+    // 1. Advertised npm_execpath pointing to npm-cli.js
+    await installInProject(home, { npm_execpath: advertisedNpmCli });
+    assert.equal(vi.mocked(runCmd).mock.calls[0]?.[0], fakeNode);
+    assert.equal(vi.mocked(runCmd).mock.calls[0]?.[1]?.[0], advertisedNpmCli);
+    assert.equal(vi.mocked(runCmd).mock.calls[0]?.[1]?.[1], 'install');
+
+    // 2. Fallback to bundled npm-cli.js beside node when npm_execpath is absent or not npm-cli.js
+    vi.mocked(runCmd).mockClear();
+    await installInProject(home, { npm_execpath: path.join(home, 'pnpm.cjs') });
+    assert.equal(vi.mocked(runCmd).mock.calls[0]?.[0], fakeNode);
+    assert.equal(vi.mocked(runCmd).mock.calls[0]?.[1]?.[0], bundledNpmCli);
+    assert.equal(vi.mocked(runCmd).mock.calls[0]?.[1]?.[1], 'install');
+
+    // 3. Missing npm-cli.js fails with TOOL_MISSING without spawning
+    vi.mocked(runCmd).mockClear();
+    fs.rmSync(bundledNpmCli);
+    await assert.rejects(
+      installInProject(home, {}),
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.code === 'TOOL_MISSING' &&
+        error.message === 'npm not found in PATH' &&
+        typeof error.details?.hint === 'string',
+    );
+    assert.equal(vi.mocked(runCmd).mock.calls.length, 0);
+  } finally {
+    if (origPlatform) Object.defineProperty(process, 'platform', origPlatform);
+    if (origExecPath) Object.defineProperty(process, 'execPath', origExecPath);
   }
 });

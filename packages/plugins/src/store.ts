@@ -357,6 +357,56 @@ function parsePluginRequest(action: PluginAction, input: string) {
   return { name: match[1], version: match[2] };
 }
 
+function isFile(filePath: string): boolean {
+  try {
+    return fs.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function resolveWindowsNpmCliScript(
+  env: NodeJS.ProcessEnv,
+  nodeExecutablePath: string,
+): string | undefined {
+  const advertised = env.npm_execpath?.trim();
+  if (advertised) {
+    const scriptPath = path.resolve(advertised);
+    // pnpm and yarn advertise their own launcher through the same variable.
+    if (path.basename(scriptPath) === 'npm-cli.js' && isFile(scriptPath)) return scriptPath;
+  }
+  const bundled = path.join(
+    path.dirname(nodeExecutablePath),
+    'node_modules',
+    'npm',
+    'bin',
+    'npm-cli.js',
+  );
+  return isFile(bundled) ? bundled : undefined;
+}
+
+/**
+ * POSIX spawns `npm` from PATH directly. On Windows, npm ships as `npm.cmd`,
+ * which `child_process.spawn` rejects without a shell since CVE-2024-27980, so
+ * run its JS entry under the current Node runtime instead.
+ */
+function npmCommand(
+  env: NodeJS.ProcessEnv,
+  args: string[],
+  hostOs: NodeJS.Platform = process.platform,
+  nodeExecutablePath: string = process.execPath,
+): { command: string; args: string[] } {
+  if (hostOs !== 'win32') return { command: 'npm', args };
+  const npmCliScript = resolveWindowsNpmCliScript(env, nodeExecutablePath);
+  if (!npmCliScript) {
+    throw new AppError('TOOL_MISSING', 'npm not found in PATH', {
+      nodeExecPath: nodeExecutablePath,
+      hint: 'Install Node.js with npm, or add npm to PATH, and retry the plugin installation.',
+    });
+  }
+  return { command: nodeExecutablePath, args: [npmCliScript, ...args] };
+}
+
 export async function installInProject(
   project: string,
   env: NodeJS.ProcessEnv,
@@ -366,31 +416,28 @@ export async function installInProject(
   // and stops npm when its caller is interrupted.
   automatic?: { signal?: AbortSignal },
 ) {
-  await runCmd(
-    'npm',
-    [
-      'install',
-      '--ignore-scripts',
-      '--no-audit',
-      '--no-fund',
-      '--global=false',
-      '--prefix',
-      project,
-      '--workspaces=false',
-      '--package-lock=true',
-      // The store reads each plugin from the top-level node_modules, whatever the npm config says.
-      '--install-strategy=hoisted',
-      ...(reportJson ? ['--json'] : []),
-      ...(automatic ? ['--logs-max=0', '--timing=false'] : []),
-      ...(artifact ? ['--', artifact] : []),
-    ],
-    {
-      cwd: project,
-      env,
-      timeoutMs: 120_000,
-      ...(automatic?.signal ? { signal: automatic.signal } : {}),
-    },
-  );
+  const npm = npmCommand(env, [
+    'install',
+    '--ignore-scripts',
+    '--no-audit',
+    '--no-fund',
+    '--global=false',
+    '--prefix',
+    project,
+    '--workspaces=false',
+    '--package-lock=true',
+    // The store reads each plugin from the top-level node_modules, whatever the npm config says.
+    '--install-strategy=hoisted',
+    ...(reportJson ? ['--json'] : []),
+    ...(automatic ? ['--logs-max=0', '--timing=false'] : []),
+    ...(artifact ? ['--', artifact] : []),
+  ]);
+  await runCmd(npm.command, npm.args, {
+    cwd: project,
+    env,
+    timeoutMs: 120_000,
+    ...(automatic?.signal ? { signal: automatic.signal } : {}),
+  });
 }
 
 export type PluginStage = { home: string; installation: string; project: string };
