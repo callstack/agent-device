@@ -53,7 +53,10 @@ export async function createPlatformOwner(
   owner: RuntimeOwnerRef,
   runtime: ProviderDeviceRuntime,
   host: PlatformRuntimeHost,
-  android: Pick<ProviderAndroidHost, 'getForegroundApp' | 'bindDeployment' | 'bindPerformance'>,
+  android: Pick<
+    ProviderAndroidHost,
+    'getForegroundApp' | 'bindDeployment' | 'bindPerformance' | 'bindAppLogs'
+  >,
   sessionFor: (device: DeviceInfo) => AdcSession,
 ): Promise<PlatformRuntimeOwner> {
   const [providerAndroidInteractionFacts, clipboardSupport] = await Promise.all([
@@ -107,6 +110,11 @@ export async function createPlatformOwner(
           nativeCapture: available,
           profileReport: available,
         }),
+        appLogInspect: available,
+        appLogDoctor: available,
+        appLogStart: available,
+        appLogReattach: available,
+        appLogCleanup: available,
         captureSnapshot: available,
         captureSnapshotWithoutActiveApp: available,
         captureScreenshot: available,
@@ -174,6 +182,14 @@ export async function createPlatformOwner(
       // Binding reads no host state; the perf host is read when a perf operation runs.
       const performance = async () =>
         await android.bindPerformance(device, adb, host.perf.android, owner);
+      let bound: ReturnType<typeof android.bindAppLogs> | undefined;
+      const appLogs = () =>
+        (bound ??= android
+          .bindAppLogs(adb, host, owner, { device, intent, scope })
+          .catch((error: unknown) => {
+            bound = undefined;
+            throw error;
+          }));
       const lifecycle = bindDirectApplicationLifecycle({
         binding,
         owner: 'ADC',
@@ -220,6 +236,11 @@ export async function createPlatformOwner(
           perfNativeCaptureCleanup: async (input) =>
             await (await performance()).perfNativeCaptureCleanup(input),
           perfProfileReport: async (input) => await (await performance()).perfProfileReport(input),
+          appLogInspect: async () => await (await appLogs()).appLogInspect(),
+          appLogDoctor: async (input) => await (await appLogs()).appLogDoctor(input),
+          appLogStart: async (input) => await (await appLogs()).appLogStart(input),
+          appLogReattach: async (input) => await (await appLogs()).appLogReattach(input),
+          appLogCleanup: async (input) => await (await appLogs()).appLogCleanup(input),
           ensureReady: async () => device,
           bootTarget: async () => device,
           shutdownTarget: async ({ releaseLease }) => {

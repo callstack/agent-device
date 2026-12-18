@@ -43,7 +43,11 @@ export function createRegistration(
   env: NodeJS.ProcessEnv,
   android: Pick<
     ProviderAndroidHost,
-    'createLeaseInteractor' | 'bindDeployment' | 'bindPerformance' | 'getForegroundApp'
+    | 'createLeaseInteractor'
+    | 'bindDeployment'
+    | 'bindPerformance'
+    | 'bindAppLogs'
+    | 'getForegroundApp'
   >,
 ) {
   const client = config.kind === 'direct' ? adcClient(config) : undefined;
@@ -126,7 +130,10 @@ export function createRegistration(
         void table.release(leaseId).catch(() => {});
       };
       tunnel.closed.addEventListener('abort', terminal, { once: true });
-      if (tunnel.closed.aborted) throw new AppError('DEVICE_NOT_FOUND', 'ADC tunnel closed.');
+      if (tunnel.closed.aborted)
+        throw new AppError('DEVICE_NOT_FOUND', 'ADC tunnel closed.', {
+          reason: LEASE_REASONS.connectionClosed.reason,
+        });
       const adb = createAdbProvider(device.id, () => sessionFor(device).socketSpec, env);
       const session = { leaseId, socketSpec: tunnel.socketSpec, device, adb };
       return { status: 'ready', session, handle };
@@ -168,7 +175,10 @@ export function createRegistration(
   function sessionFor(device: DeviceInfo) {
     const leaseId = deviceLeases.get(device.id);
     const session = leaseId && table.live(leaseId);
-    if (!session) throw new AppError('DEVICE_NOT_FOUND', 'ADC lease is closed.');
+    if (!session)
+      throw new AppError('DEVICE_NOT_FOUND', 'ADC lease is closed.', {
+        reason: LEASE_REASONS.connectionClosed.reason,
+      });
     return session;
   }
   async function reportClosedTunnel(leaseId: string): Promise<never> {

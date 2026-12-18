@@ -129,6 +129,41 @@ describe('PID-scoped app-log process lifecycle', () => {
     expect(started.terminate).toHaveBeenCalledOnce();
   });
 
+  test('a stop cancels a PID lookup in flight instead of waiting for it', async () => {
+    const output = outputFixture();
+    const lookupSignals: AbortSignal[] = [];
+    const resolvePid = vi
+      .fn()
+      .mockResolvedValueOnce('')
+      .mockImplementation(
+        async (signal: AbortSignal) =>
+          await new Promise<string>((_, reject) => {
+            lookupSignals.push(signal);
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          }),
+      );
+    const handle = await createPidScopedAppLogProcess({
+      host: hostFixture(output.sink),
+      backend: 'android',
+      outputPath: '/tmp/app.log',
+      pidPath: '/tmp/app-log.pid',
+      processStart: vi.fn(),
+      setupSignal: new AbortController().signal,
+      resolvePid,
+      command: (pid) => ({
+        kind: 'host',
+        request: { executable: 'adb', args: ['logcat', '--pid', pid] },
+      }),
+      cleanupFailureMessage: 'cleanup failed',
+    });
+
+    await vi.waitFor(() => expect(lookupSignals).toHaveLength(1));
+    expect(lookupSignals[0]?.aborted).toBe(false);
+    await expect(handle.finish()).resolves.toMatchObject({ status: 'completed' });
+    expect(lookupSignals[0]?.aborted).toBe(true);
+    expect(handle.inspect().failure).toBeUndefined();
+  });
+
   test('settles an initially started process before disposing output after cancellation', async () => {
     const controller = new AbortController();
     const reason = new Error('cancelled after process start');

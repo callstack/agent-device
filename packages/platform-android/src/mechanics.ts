@@ -404,6 +404,13 @@ export async function createAndroidAppDeploymentOperations(
   return bind(params);
 }
 
+export async function createLeaseAndroidAppLogRuntime(
+  ...params: Parameters<typeof import('./logs/runtime.ts').createLeaseAndroidAppLogRuntime>
+) {
+  const { createLeaseAndroidAppLogRuntime: create } = await import('./logs/runtime.ts');
+  return create(...params);
+}
+
 export async function createAndroidPerfOperations(
   params: Parameters<typeof import('./perf/runtime.ts').createAndroidPerfOperations>[0],
 ) {

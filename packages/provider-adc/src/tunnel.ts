@@ -7,6 +7,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import WebSocket, { createWebSocketStream } from 'ws';
 import { AppError } from '@agent-device/kernel/errors';
+import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
 import { adbEnvironment, adbExecutable } from './adb.ts';
 import type { Attach } from './client.ts';
 
@@ -27,7 +28,11 @@ export async function connectAdb(access: Attach, env: NodeJS.ProcessEnv, signal:
   const sockets = new Set<Socket>();
   const closed = new AbortController();
   const fault = () =>
-    closed.abort(new AppError('DEVICE_NOT_FOUND', 'ADC device connection ended.'));
+    closed.abort(
+      new AppError('DEVICE_NOT_FOUND', 'ADC device connection ended.', {
+        reason: LEASE_REASONS.connectionClosed.reason,
+      }),
+    );
   function track(socket: Socket) {
     sockets.add(socket);
     socket.once('close', () => sockets.delete(socket));

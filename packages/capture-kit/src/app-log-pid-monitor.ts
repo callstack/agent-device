@@ -2,6 +2,7 @@ import type {
   AppLogBackgroundProcess,
   AppLogLiveSnapshot,
 } from '@agent-device/contracts/app-log-runtime';
+import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 
 export type PidScopedProcess = Readonly<{
   pid: string;
@@ -13,7 +14,8 @@ export type PidScopedProcessMonitor = Readonly<{
   stopped(): boolean;
   setActive(process: AppLogBackgroundProcess | undefined): void;
   setState(state: AppLogLiveSnapshot['state']): void;
-  resolvePid(): Promise<string>;
+  /** `signal` aborts when the polled child exits; the owner adds its own stop. */
+  resolvePid(signal?: AbortSignal): Promise<string>;
   startProcess(pid: string): Promise<AppLogBackgroundProcess>;
   sleep(milliseconds: number, signal?: AbortSignal): Promise<void>;
 }>;
@@ -102,7 +104,17 @@ async function pollActiveProcessPid(
 ): Promise<void> {
   while (!input.stopped() && !wait.settled()) {
     if (!(await waitForPidPoll(input, wait))) return;
-    const observedPid = await resolvePidOrUnknown(input);
+    const observedPid = await resolvePidOrUnknown(input, wait.controller.signal).catch(
+      async (error: unknown) => {
+        // The sink closes after this, so it waits for the child to exit even when terminate fails.
+        try {
+          await scopedProcess.process.terminate();
+        } finally {
+          await scopedProcess.process.wait.catch(() => {});
+        }
+        throw error;
+      },
+    );
     if (input.stopped()) return;
     // An unanswered poll is inconclusive, so retain the stream and retry on the next tick.
     if (observedPid === undefined || observedPid === scopedProcess.pid) continue;
@@ -163,12 +175,22 @@ async function startAndAdoptSubsequentProcess(
 
 /**
  * A PID poll is a best-effort probe (one `pidof` under its own timeout). A failed poll is retried on
- * the next tick instead of ending capture for the rest of the session.
+ * the next tick instead of ending capture for the rest of the session. A lookup whose owner can no
+ * longer reach the device ends the stream instead: no later poll can answer.
  */
-async function resolvePidOrUnknown(input: PidScopedProcessMonitor): Promise<string | undefined> {
+async function resolvePidOrUnknown(
+  input: PidScopedProcessMonitor,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
   try {
-    return await input.resolvePid();
-  } catch {
+    return await input.resolvePid(signal);
+  } catch (error) {
+    if (
+      error instanceof AppError &&
+      error.details?.reason === DURABLE_RESOURCE_REASONS.ownerUnavailable.reason
+    ) {
+      throw error;
+    }
     return undefined;
   }
 }

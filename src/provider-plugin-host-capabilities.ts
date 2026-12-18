@@ -1,6 +1,7 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { withMethodScope } from '@agent-device/kernel/scoped-provider';
+import { AppError } from '@agent-device/kernel/errors';
 import { execFailureDetails, withCommandHost } from '@agent-device/host-kit/command';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import type {
@@ -97,6 +98,29 @@ async function createProviderAndroidHost(runOnHost: RunOnHost): Promise<Provider
         owner,
         resolveHost: () => scopedHost,
       });
+    },
+    bindAppLogs: async (adb, runtimeHost, owner, request) => {
+      const run = scoped(request.device, adb) as RunOnHost;
+      // Bound in the lease scope, so the logcat spawner and PID lookup it keeps answer through this
+      // lease for every later step.
+      const logs = await run(
+        async () =>
+          await (await mechanics.createLeaseAndroidAppLogRuntime(runtimeHost, owner)).bind(request),
+      );
+      const refuse = async (): Promise<never> => {
+        throw new AppError('UNSUPPORTED_OPERATION', 'This Android lease cannot stream app logs.');
+      };
+      const log = logs.operations;
+      return withMethodScope(
+        {
+          appLogInspect: log.appLogInspect ?? refuse,
+          appLogDoctor: log.appLogDoctor ?? refuse,
+          appLogStart: log.appLogStart ?? refuse,
+          appLogReattach: log.appLogReattach ?? refuse,
+          appLogCleanup: log.appLogCleanup ?? refuse,
+        },
+        run,
+      );
     },
     bindDeployment: async (device, adb, request) => {
       const operations = await mechanics.createAndroidAppDeploymentOperations({

@@ -14,7 +14,7 @@ import {
 } from '@agent-device/contracts/logs-runtime-plan';
 import type { RuntimeOwnerRef } from '@agent-device/contracts/platform-runtime';
 import { uniqueStrings } from '@agent-device/kernel/collections';
-import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import { AppError, DURABLE_RESOURCE_REASONS, normalizeError } from '@agent-device/kernel/errors';
 import { appendAppLogMarker, getAppLogPathMetadata } from '../../../resources/app-log.ts';
 import type { AppLogAdmissionLedger } from '../../../resources/app-log-admission-ledger.ts';
 import { type AudioProbeAdmissionLedger } from '@agent-device/capture-kit/audio-probe-admission-ledger';
@@ -90,7 +90,9 @@ function resolveSessionLogStatus(
     notes:
       snapshot.state === 'failed' && session.appLogFailure
         ? [buildAppLogFailureNote(session.appLogFailure)]
-        : buildAppLogStateNotes(snapshot.state),
+        : snapshot.state === 'failed' && snapshot.failureMessage
+          ? [snapshot.failureMessage]
+          : buildAppLogStateNotes(snapshot.state),
   };
 }
 
@@ -270,6 +272,7 @@ function handleLogsPath(params: LogsHandlerParams, backend: LogBackend): DaemonR
       modifiedAt: metadata.modifiedAt,
       startedAt: status.startedAt ? new Date(status.startedAt).toISOString() : undefined,
       failureCode: status.failureCode,
+      failureReason: status.failureReason,
       failureMessage: status.failureMessage,
       hint:
         status.hint ??
@@ -299,6 +302,7 @@ async function handleLogsDoctor(
       backend: status.backend,
       checks: doctor.checks,
       failureCode: status.failureCode,
+      failureReason: status.failureReason,
       failureMessage: status.failureMessage,
       hint: status.hint,
       notes: mergeLogDoctorNotes(doctor.notes, status),
@@ -391,12 +395,57 @@ async function handleLogsStop(params: LogsHandlerParams): Promise<DaemonResponse
     return errorResponse('INVALID_ARGS', 'no app log stream active');
   }
   const outPath = sessionStore.resolveAppLogPath(ref);
-  await finishSessionAppLog({
-    intent: 'capture',
-    ref: params.ref,
-    sessionStore,
-  });
-  return { ok: true, data: { path: outPath, stopped: true } };
+  // A stream that failed on its own reports why, read before the stop clears it.
+  const failed = inspectSessionAppLog(session);
+  const failure =
+    failed.state === 'failed' && failed.failureCode
+      ? {
+          state: 'failed',
+          failureCode: failed.failureCode,
+          failureReason: failed.failureReason,
+          failureMessage: failed.failureMessage,
+        }
+      : {};
+  // Bound to this request's session lifetime, so a successor that takes the name is never judged.
+  const binding = bindSessionAppLog(sessionStore, ref);
+  let pending: AppError | undefined;
+  try {
+    await finishSessionAppLog({ intent: 'capture', ref: params.ref, sessionStore });
+  } catch (error) {
+    if (!(error instanceof AppError) || error.details?.cleanupStatus !== 'cleanup-pending') {
+      throw error;
+    }
+    pending = error;
+  }
+  // Cleanup is owed while the stream stays bound, whether the finish threw or a completion replayed
+  // from the record returned; the next `logs stop` retries it. A stream the follow-up cleanup
+  // released has stopped.
+  if (binding.readCurrent()) {
+    return logsStopCleanupPending(
+      pending?.message ?? 'App log cleanup could not be confirmed',
+      pending?.details ?? {
+        reason: DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason,
+        cleanupStatus: 'cleanup-pending',
+      },
+      failure,
+    );
+  }
+  return { ok: true, data: { path: outPath, stopped: true, ...failure } };
+}
+
+/** `logs stop` whose cleanup is owed: a retryable refusal that keeps the stream for the retry. */
+function logsStopCleanupPending(
+  message: string,
+  details: Readonly<Record<string, unknown>> | undefined,
+  failure: Readonly<Record<string, unknown>>,
+): DaemonResponse {
+  const hint = details?.hint;
+  return errorResponse(
+    'COMMAND_FAILED',
+    message,
+    { ...details, ...failure, retriable: true },
+    { retriable: true, ...(typeof hint === 'string' ? { hint } : {}) },
+  );
 }
 
 async function startSessionAppLog(
