@@ -63,6 +63,7 @@ import {
   normalizeInstallFromSourceResult,
   normalizeLaunchConfirmation,
   normalizeMaterializationReleaseResult,
+  normalizeMetroPreferencesNotWritten,
   normalizeOpenDevice,
   normalizeRuntimeHints,
   normalizeSession,
@@ -449,6 +450,7 @@ export function createAgentDeviceClient(
           ...(typeof data.metroForwardedPort === 'number'
             ? { metroForwardedPort: data.metroForwardedPort }
             : {}),
+          ...normalizeMetroPreferencesNotWritten(data.metroPreferencesNotWritten),
           ...normalizeLaunchConfirmation(data),
           ...normalizeOpenSnapshotComposition(data),
           ...optionalCoordinates(data),

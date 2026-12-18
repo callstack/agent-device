@@ -246,6 +246,11 @@ export function normalizeRuntimeHints(value: unknown): SessionRuntimeHints | und
   };
 }
 
+export function normalizeMetroPreferencesNotWritten(value: unknown) {
+  const reason = isRecord(value) ? value.reason : undefined;
+  return reason === 'android_run_as_unavailable' ? { metroPreferencesNotWritten: { reason } } : {};
+}
+
 export function normalizeOpenDevice(
   value: Record<string, unknown>,
 ): AgentDeviceSessionDevice | undefined {

@@ -1,6 +1,11 @@
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { isDeepLinkTarget, localhostUrlPort } from '@agent-device/contracts/command';
-import type { StartMetroForward } from '@agent-device/contracts/application-lifecycle-runtime';
+import {
+  RUNTIME_HINT_WRITE_REASONS,
+  type RuntimeHintsApplicationInput,
+  type RuntimeHintWriteReason,
+  type StartMetroForward,
+} from '@agent-device/contracts/application-lifecycle-runtime';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import type { SessionMetroRoutes, SessionRuntimeHints } from '../../../core/session-state.ts';
 import type { SessionOpenRequest, SessionStore } from '../../../core/session-store.ts';
@@ -82,6 +87,9 @@ function launchEndpoint(params: MetroForwardInput) {
   };
 }
 
+const REACT_NATIVE_DEFAULT_METRO_PORT = 8081;
+type ApplyRuntimeHints = (input: RuntimeHintsApplicationInput) => Promise<void>;
+
 function metroRoutes(
   deviceId: string,
   activePort: number | undefined,
@@ -158,9 +166,31 @@ export async function planMetroForward(params: MetroForwardInput) {
   const activePort = port ?? (params.replace ? urlPort : current?.activePort);
   let { created, lostPort } = await prepareMetroRoute(params, current, port);
   let retirement = current ? undefined : previous;
+  const report: {
+    metroForwardedPort?: number;
+    metroPreferencesNotWritten?: { reason: RuntimeHintWriteReason };
+  } = port === undefined ? {} : { metroForwardedPort: port };
   return {
     routePort: urlPort ?? launch.manual ?? activePort,
-    report: port === undefined ? {} : { metroForwardedPort: port },
+    report,
+    /** A forward on the app's default Metro port needs no dev-server preferences when run-as is unavailable. */
+    skipDefaultPortPreferences(
+      apply: ApplyRuntimeHints | undefined,
+    ): ApplyRuntimeHints | undefined {
+      const { reason } = RUNTIME_HINT_WRITE_REASONS.androidRunAsUnavailable;
+      return (
+        apply &&
+        (async (input) => {
+          try {
+            await apply(input);
+          } catch (error) {
+            const refused = (error as Partial<AppError> | null)?.details?.reason === reason;
+            if (!refused || port !== REACT_NATIVE_DEFAULT_METRO_PORT) throw error;
+            report.metroPreferencesNotWritten = { reason };
+          }
+        })
+      );
+    },
     finish() {
       if (!current?.releases.size) return created;
       const old = current.activePort;
