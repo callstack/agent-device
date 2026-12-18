@@ -31,8 +31,10 @@ import {
 import { createNextAppLogFence } from '../../../resources/app-log-start-preflight.ts';
 import type {
   BindDeviceRuntime,
+  BindExactDeviceRuntime,
   InspectDeviceRuntimeFacts,
 } from '../../../core/request-runtime-binding.ts';
+import type { PlatformRequestScope } from '@agent-device/contracts/platform-runtime-host';
 import type { SessionStore } from '../../../core/session-store.ts';
 import {
   RUNTIME_GATEWAY_REASONS,
@@ -55,6 +57,8 @@ export type SessionObservabilityCommandInput = {
   sessionName: string;
   sessionStore: SessionStore;
   bindDevice?: BindDeviceRuntime;
+  bindExactDevice?: BindExactDeviceRuntime;
+  requestScope?: PlatformRequestScope;
   platformServices: DaemonPlatformServices;
   inspectFacts?: InspectDeviceRuntimeFacts;
   appLogAdmissionLedger?: AppLogAdmissionLedger;

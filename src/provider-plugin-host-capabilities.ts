@@ -92,13 +92,11 @@ async function createProviderAndroidHost(runOnHost: RunOnHost): Promise<Provider
       ),
     bindPerformance: async (device, adb, runtimeHost, owner) => {
       const scopedHost = withMethodScope({ ...runtimeHost }, scoped(device, adb));
-      const { perfFrames, perfMemorySample, perfMemorySnapshot } =
-        await mechanics.createAndroidPerfOperations({
-          device,
-          owner,
-          resolveHost: () => scopedHost,
-        });
-      return { perfFrames, perfMemorySample, perfMemorySnapshot };
+      return await mechanics.createAndroidPerfOperations({
+        device,
+        owner,
+        resolveHost: () => scopedHost,
+      });
     },
     bindDeployment: async (device, adb, request) => {
       const operations = await mechanics.createAndroidAppDeploymentOperations({

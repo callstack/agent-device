@@ -34,9 +34,13 @@ function request(command: DaemonRequest['command']): DaemonRequest {
   };
 }
 
+const requestScope = platformRequestScopeFixture();
+const bindExactDevice = vi.fn();
+
 async function run(command: DaemonRequest['command']): Promise<DaemonResponse | null> {
   return await handleSessionCommands({
-    requestScope: platformRequestScopeFixture(),
+    requestScope,
+    bindExactDevice,
     host: createTestHostEnvironment(),
     createCommandSurface: fakeCreateCommandSurface,
     platformServices: daemonPlatformServicesFixture(),
@@ -64,11 +68,13 @@ test('observability commands retain their route response and narrow facade input
         'appLogAdmissionLedger',
         'audioProbeAdmissionLedger',
         'bindDevice',
+        'bindExactDevice',
         'host',
         'inspectFacts',
         'perfCaptureAdmissionLedger',
         'platformServices',
         'req',
+        'requestScope',
         'sessionName',
         'sessionStore',
         'throwIfCanceled',
@@ -78,5 +84,8 @@ test('observability commands retain their route response and narrow facade input
       req: expect.objectContaining({ command }),
       sessionName: 'default',
     });
+    // A provider profile report binds its recording owner under this request's own scope.
+    expect(forwarded?.bindExactDevice).toBe(bindExactDevice);
+    expect(forwarded?.requestScope).toBe(requestScope);
   }
 });

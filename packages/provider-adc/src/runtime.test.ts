@@ -19,6 +19,15 @@ const lease: DeviceLease = {
   heartbeatAt: 1,
 };
 const url = 'wss://adc.test/v2/leases/a0000000-0000-4000-8000-000000000001/adb';
+const PERF_OPERATIONS = [
+  'perfFrames',
+  'perfMemorySample',
+  'perfMemorySnapshot',
+  'perfNativeCaptureStart',
+  'perfNativeCaptureReattach',
+  'perfNativeCaptureCleanup',
+  'perfProfileReport',
+] as const;
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.resetAllMocks();
@@ -353,7 +362,7 @@ it.each([402, 429])(
   },
 );
 
-it('reads frames, memory and heap snapshots through the lease ADB and refuses native captures', async () => {
+it('binds every perf operation to the lease ADB', async () => {
   const exec = vi.fn();
   const provider = vi.spyOn(adbModule, 'createAdbProvider').mockReturnValue({ exec });
   vi.mocked(connectAdb).mockResolvedValueOnce({
@@ -362,16 +371,14 @@ it('reads frames, memory and heap snapshots through the lease ADB and refuses na
     closed: new AbortController().signal,
     close: async () => {},
   });
-  const perfFrames = vi.fn().mockResolvedValue({ metric: { available: true } });
-  const perfMemorySample = vi.fn().mockResolvedValue({ metric: { available: true } });
-  const perfMemorySnapshot = vi.fn().mockResolvedValue({ artifact: { available: true } });
+  const perf = Object.fromEntries(
+    PERF_OPERATIONS.map((name) => [name, vi.fn().mockResolvedValue({ name })]),
+  );
   const android = {
     createLeaseInteractor: vi.fn(),
     getForegroundApp: vi.fn(),
     bindDeployment: vi.fn(),
-    bindPerformance: vi
-      .fn()
-      .mockResolvedValue({ perfFrames, perfMemorySample, perfMemorySnapshot }),
+    bindPerformance: vi.fn().mockResolvedValue(perf),
   };
   const config = credentials({
     ADC_LEASE_TOKEN: 'lease',
@@ -389,19 +396,9 @@ it('reads frames, memory and heap snapshots through the lease ADB and refuses na
     const host = { perf: perfHost } as unknown as PlatformRuntimeHost;
     const owner = await platformModule.loadRuntime(host);
     const facts = await owner.inspectFacts(device, ['perfFrames']);
-    expect(facts.operations.perfFrames.available).toBe(true);
-    expect(facts.operations.perfMemorySample.available).toBe(true);
-    expect(facts.operations.perfMemorySnapshot.available).toBe(true);
-    expect(facts.operations.perfNativeCaptureStart).toEqual({
-      available: false,
-      reason: 'unsupported-provider-mode',
-      hint: 'Simpleperf and Perfetto captures are unavailable on ADC devices.',
-    });
-    expect(facts.operations.perfProfileReport).toEqual({
-      available: false,
-      reason: 'unsupported-provider-mode',
-      hint: 'Simpleperf profile reports are unavailable on ADC devices, which record no profiles.',
-    });
+    for (const name of PERF_OPERATIONS) {
+      expect(facts.operations[name]).toEqual({ available: true });
+    }
     const scope = {
       signal: new AbortController().signal,
       diagnostics: { emit: vi.fn() },
@@ -409,17 +406,12 @@ it('reads frames, memory and heap snapshots through the lease ADB and refuses na
     };
     const binding = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
     expect(android.bindPerformance).not.toHaveBeenCalled();
-    expect(binding.operations.perfNativeCaptureStart).toBeUndefined();
-    const input = { appId: 'com.example.app' };
-    await expect(binding.operations.perfFrames?.(input)).resolves.toEqual({
-      metric: { available: true },
-    });
-    await binding.operations.perfMemorySample?.(input);
-    const snapshot = { ...input, artifactsDir: '/artifacts' };
-    await binding.operations.perfMemorySnapshot?.(snapshot);
-    expect(perfFrames).toHaveBeenCalledWith(input);
-    expect(perfMemorySample).toHaveBeenCalledWith(input);
-    expect(perfMemorySnapshot).toHaveBeenCalledWith(snapshot);
+    for (const name of PERF_OPERATIONS) {
+      const input = { input: name };
+      const operation = binding.operations[name] as (value: unknown) => Promise<unknown>;
+      await expect(operation(input)).resolves.toEqual({ name });
+      expect(perf[name]).toHaveBeenCalledWith(input);
+    }
     const [boundDevice, adb, androidPerfHost, boundOwner] = android.bindPerformance.mock.calls[0]!;
     expect(boundDevice).toBe(device);
     expect(adb.exec).toBe(exec);

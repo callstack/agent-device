@@ -35,7 +35,7 @@ export const DOCUMENTED_COLUMNS: readonly DocumentedColumn[] = [
     ),
     clipboard: perDocs('Refused on Android 16'),
     perf: perDocs(
-      'Frame and memory samples and HPROF heap snapshots; native captures and CPU profiles are unavailable',
+      'Yes. Frame reads reset the app’s frame counters; an HPROF snapshot needs an app that permits heap dumps; native captures need the device’s `simpleperf` or `perfetto` binary, and a missing binary fails with `UNSUPPORTED_OPERATION` ([requirements](/docs/adc#read-performance-data))',
     ),
   }),
   documented('expo', 'Expo Simulators', {

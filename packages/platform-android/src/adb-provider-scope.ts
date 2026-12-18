@@ -271,10 +271,20 @@ export function resolveAndroidAdbExecutor(
   device: DeviceInfo,
   executor?: AndroidAdbExecutor,
 ): AndroidAdbExecutor {
-  const scoped = androidAdbProviderScope.getStore();
   if (executor) return guardDeviceShell(executor);
-  if (scoped?.serial === device.id) return guardDeviceShell(scoped.provider.exec);
-  return createDeviceAdbExecutor(device);
+  return resolveScopedAndroidAdbExecutor(device) ?? createDeviceAdbExecutor(device);
+}
+
+/**
+ * Returns only the request-scoped provider executor for this device, or `undefined` outside a
+ * provider scope. A handle that outlives its request keeps this executor so later steps reach the
+ * same device connection instead of host adb.
+ */
+export function resolveScopedAndroidAdbExecutor(
+  device: DeviceInfo,
+): AndroidAdbExecutor | undefined {
+  const scoped = androidAdbProviderScope.getStore();
+  return scoped?.serial === device.id ? guardDeviceShell(scoped.provider.exec) : undefined;
 }
 
 export function resolveAndroidAdbProvider(

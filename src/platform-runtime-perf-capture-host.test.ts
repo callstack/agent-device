@@ -1,4 +1,4 @@
-import { beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createDurableResourceEnvelope } from '@agent-device/capture-kit';
 import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
 import type { EncodedDurableDescriptor } from '@agent-device/contracts/durable-resource-envelope';
@@ -19,6 +19,7 @@ const androidNative = vi.hoisted(() => ({
   stopAndroidSimpleperfProfile: vi.fn(),
   stopAndroidPerfettoTrace: vi.fn(),
   cleanupAndroidNativePerfSession: vi.fn(),
+  resolveScopedAndroidAdbExecutor: vi.fn(),
 }));
 
 const appleXctrace = vi.hoisted(() => ({
@@ -152,6 +153,7 @@ test('starts, retargets, finishes, and cleans a Simpleperf profile through one l
     device,
     capture,
     '/tmp/retargeted.data',
+    { adb: undefined },
   );
   expect(androidNative.cleanupAndroidNativePerfSession).toHaveBeenCalledTimes(1);
 });
@@ -615,3 +617,63 @@ function envelope(body: EncodedDurableDescriptor['body']) {
     descriptor: { version: 1, body },
   });
 }
+
+describe('a lease capture whose removal is unconfirmed', () => {
+  const leaseAdb = vi.fn();
+  const removalLost = new Error('adb: command timed out');
+  afterEach(() => androidNative.resolveScopedAndroidAdbExecutor.mockReset());
+
+  async function stopWithUnconfirmedRemoval() {
+    const capture = androidCapture({ kind: 'simpleperf', type: 'cpu-profile' });
+    androidNative.resolveScopedAndroidAdbExecutor.mockReturnValue(leaseAdb);
+    androidNative.startAndroidSimpleperfProfile.mockResolvedValue(capture);
+    androidNative.stopAndroidSimpleperfProfile.mockImplementation(
+      async (_device: DeviceInfo, current: typeof capture, outPath: string) => ({
+        ...current,
+        action: 'stop',
+        state: 'stopped',
+        outPath,
+        sizeBytes: 64,
+      }),
+    );
+    androidNative.cleanupAndroidNativePerfSession.mockRejectedValueOnce(removalLost);
+    const started = await startAndroidPerfCapture(
+      device,
+      localRuntimeOwner('android'),
+      captureInput({ kind: 'simpleperf', mode: 'cpu-profile' }),
+    );
+    const handle = started.pendingHandle.transfer();
+    await expect(handle.finish()).resolves.toMatchObject({
+      status: 'cleanup-pending',
+      reason: 'cleanup-unconfirmed',
+    });
+    return handle;
+  }
+
+  test('a retry repeats only the removal and returns the saved result', async () => {
+    const handle = await stopWithUnconfirmedRemoval();
+    androidNative.cleanupAndroidNativePerfSession.mockRejectedValueOnce(removalLost);
+    await expect(handle.finish()).resolves.toMatchObject({ status: 'cleanup-pending' });
+    await expect(handle.finish()).resolves.toMatchObject({
+      status: 'completed',
+      result: { kind: 'simpleperf', state: 'stopped', outPath: '/tmp/capture', sizeBytes: 64 },
+    });
+    expect(androidNative.stopAndroidSimpleperfProfile).toHaveBeenCalledTimes(1);
+    expect(androidNative.cleanupAndroidNativePerfSession).toHaveBeenCalledTimes(3);
+    for (const [, session, options] of androidNative.cleanupAndroidNativePerfSession.mock.calls) {
+      expect(session).toMatchObject({ state: 'stopped', outPath: '/tmp/capture' });
+      expect(options).toEqual({ adb: leaseAdb });
+    }
+  });
+
+  test('a retry to a different output path is refused before the removal', async () => {
+    const handle = await stopWithUnconfirmedRemoval();
+    handle.setOutputPath('/tmp/moved');
+    await expect(handle.finish()).rejects.toMatchObject({
+      code: 'INVALID_ARGS',
+      details: { outPath: '/tmp/capture' },
+    });
+    expect(androidNative.stopAndroidSimpleperfProfile).toHaveBeenCalledTimes(1);
+    expect(androidNative.cleanupAndroidNativePerfSession).toHaveBeenCalledTimes(1);
+  });
+});

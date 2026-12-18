@@ -335,12 +335,20 @@ test('parseAndroidFramePerfSample treats a reset idle window as an available zer
   assert.equal(sample.source, 'android-gfxinfo-summary');
 });
 
+const APP_TARGET = /'--app' 'com\.example\.app'/;
+const PID_TARGET = /'-p' '1234'/;
 test.each([
-  { buildType: 'user', target: /'--app' 'com\.example\.app'/, other: /'-p'/ },
-  { buildType: 'userdebug', target: /'-p' '1234'/, other: /'--app'/ },
+  { buildType: 'user', paranoid: '-1', target: APP_TARGET, other: /'-p'/ },
+  { buildType: 'userdebug', paranoid: '1', target: PID_TARGET, other: /'--app'/ },
+  // security.perf_harden=1 raises the level to 3, so shell cannot open perf events on an app pid.
+  { buildType: 'userdebug', paranoid: '3', target: APP_TARGET, other: /'-p'/ },
+  // A device that set perf_harden=1 but lowered the level again still allows pid attach.
+  { buildType: 'userdebug', paranoid: '-1', target: PID_TARGET, other: /'--app'/ },
+  // A level that cannot be read is treated as restricted.
+  { buildType: 'userdebug', paranoid: undefined, target: APP_TARGET, other: /'-p'/ },
 ])(
-  'startAndroidSimpleperfProfile starts a bounded simpleperf recorder on a $buildType build',
-  async ({ buildType, target, other }) => {
+  'startAndroidSimpleperfProfile starts a bounded simpleperf recorder on a $buildType build with perf_event_paranoid=$paranoid',
+  async ({ buildType, paranoid, target, other }) => {
     const calls: (readonly string[])[] = [];
     const adb: AndroidAdbExecutor = async (args) => {
       calls.push(args);
@@ -349,6 +357,11 @@ test.each([
       }
       if (args.join('\0') === ['shell', 'getprop', 'ro.build.type'].join('\0')) {
         return { exitCode: 0, stdout: `${buildType}\n`, stderr: '' };
+      }
+      if (args.join('\0') === ['shell', 'cat', '/proc/sys/kernel/perf_event_paranoid'].join('\0')) {
+        return paranoid === undefined
+          ? { exitCode: 1, stdout: '', stderr: 'Permission denied' }
+          : { exitCode: 0, stdout: `${paranoid}\n`, stderr: '' };
       }
       if (args[0] === 'shell' && args[1]?.includes("command -v 'simpleperf'")) {
         return { exitCode: 0, stdout: '/system/bin/simpleperf\n', stderr: '' };

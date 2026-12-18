@@ -152,17 +152,27 @@ async function startAndroidSimpleperfBackgroundTool(
   }
 }
 
-// On `user` builds shell cannot attach to an app pid; `--app` records from the app's own context.
+// Shell can attach to an app pid only on non-`user` builds whose `perf_event_paranoid` is 1 or lower;
+// `security.perf_harden=1` raises it, but a device may lower it again. Otherwise `--app` records
+// from the app's own context, so the app must be debuggable or profileable. A paranoid level that
+// cannot be read is treated as restricted.
 async function resolveSimpleperfRecordTarget(
   adb: AndroidAdbExecutor,
   appPid: string,
   packageName: string,
 ): Promise<string[]> {
-  const result = await runAdbShell(adb, ['getprop', 'ro.build.type'], {
-    allowFailure: true,
-    timeoutMs: ANDROID_PERF_TIMEOUT_MS,
-  });
-  return result.stdout.trim() === 'user' ? ['--app', packageName] : ['-p', appPid];
+  const read = async (words: string[]) => {
+    const result = await runAdbShell(adb, words, {
+      allowFailure: true,
+      timeoutMs: ANDROID_PERF_TIMEOUT_MS,
+    });
+    return result.exitCode === 0 ? result.stdout.trim() : undefined;
+  };
+  if ((await read(['getprop', 'ro.build.type'])) === 'user') return ['--app', packageName];
+  const paranoid = await read(['cat', '/proc/sys/kernel/perf_event_paranoid']);
+  const pidAttachAllowed =
+    paranoid !== undefined && /^-?\d+$/.test(paranoid) && Number(paranoid) <= 1;
+  return pidAttachAllowed ? ['-p', appPid] : ['--app', packageName];
 }
 
 function buildSimpleperfStartCommand(target: string[], remotePath: string): string {

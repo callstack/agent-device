@@ -69,12 +69,16 @@ export type ProviderAndroidHost = Readonly<{
     forward: StartMetroForward;
     prepare(input: OpenApplicationInput): Promise<OpenApplicationInput>;
   };
+  /**
+   * The Android perf operations for one leased device. Native captures keep this lease's executor
+   * for their stop and cleanup, which run in later requests.
+   */
   bindPerformance(
     device: DeviceInfo,
     adb: AndroidAdbProvider,
     host: AndroidPerfHost,
     owner: RuntimeOwnerRef,
-  ): Promise<Pick<AndroidPerfOperations, 'perfFrames' | 'perfMemorySample' | 'perfMemorySnapshot'>>;
+  ): Promise<AndroidPerfOperations>;
   bindDeployment(
     device: DeviceInfo,
     adb: AndroidAdbProvider,
