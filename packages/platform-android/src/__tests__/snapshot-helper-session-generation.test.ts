@@ -11,6 +11,7 @@ import {
   acquireAndroidSnapshotHelperSession,
   closeAndroidAdbRoute,
   getLiveAndroidSnapshotHelperSession,
+  holdAndroidSnapshotHelperSessionForOperation,
   resetAndroidSnapshotHelperSessions,
   retireFailedAndroidSnapshotHelperSession,
   stopAndroidSnapshotHelperSession,
@@ -24,9 +25,15 @@ import { ANDROID_EMULATOR } from './test-utils/device-fixtures.ts';
 import {
   createPersistentSnapshotHelperProvider,
   FakeAndroidProcess,
+  isAndroidHelperRuntimeForceStop,
 } from './snapshot-helper-session.fixtures.ts';
-import type { AndroidAdbProvider } from '../adb-executor.ts';
-import { currentInstallCheck } from './test-utils/android-snapshot-helper.ts';
+import { captureAndroidUiHierarchy } from '../snapshot.ts';
+import { retireAndroidSnapshotHelperAfterContentFailure } from '../snapshot-helper-runtime.ts';
+import { withAndroidAdbProvider, type AndroidAdbProvider } from '../adb-executor.ts';
+import {
+  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+  currentInstallCheck,
+} from './test-utils/android-snapshot-helper.ts';
 
 beforeEach(resetAndroidSnapshotHelperSessions);
 afterEach(resetAndroidSnapshotHelperSessions);
@@ -253,4 +260,75 @@ test('a retirement that lost to another stop writes no backoff', async () => {
     2,
     'the next capture starts a helper instead of backing off',
   );
+});
+
+/** A device on a lease route, where captures run through the provider scope as commands do. */
+function createScopedDevice(sessionReadyDelayMs = 0) {
+  const spawnArgs: (readonly string[])[] = [];
+  const calls: (readonly string[])[] = [];
+  const provider: AndroidAdbProvider = {
+    ...createPersistentSnapshotHelperProvider({
+      calls,
+      spawnArgs,
+      processes: [],
+      sessionCommands: ['snapshot-immediate'],
+      sessionReadyDelayMs,
+    }),
+    snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+  };
+  const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(ANDROID_EMULATOR, provider);
+  const inScope = async <T>(run: () => Promise<T>) =>
+    await withAndroidAdbProvider(provider, { serial: ANDROID_EMULATOR.id }, run);
+  const daemonCapture = async () =>
+    await inScope(
+      async () =>
+        await captureAndroidUiHierarchy(ANDROID_EMULATOR, { helperSessionScope: 'daemon-session' }),
+    );
+  return { provider, deviceKey, spawnArgs, calls, inScope, daemonCapture };
+}
+
+test('a command capture that reused a starting session leaves it to its owner', async () => {
+  const device = createScopedDevice(100);
+  const owner = device.daemonCapture();
+  await vi.waitFor(() => assert.equal(device.spawnArgs.length, 1));
+
+  // No session is registered yet, so this command capture expects to release what it uses.
+  await device.inScope(async () => await captureAndroidUiHierarchy(ANDROID_EMULATOR));
+  await owner;
+
+  assert.ok(await getLiveAndroidSnapshotHelperSession(device.deviceKey));
+  assert.equal(device.spawnArgs.length, 1);
+});
+
+test('a hold releases only the generation it started', async () => {
+  const device = createScopedDevice();
+  let startOther!: () => void;
+  // Registered outside the hold, so this capture runs as another operation.
+  const other = new Promise<void>((resolve) => {
+    startOther = resolve;
+  }).then(async () => await device.daemonCapture());
+
+  await holdAndroidSnapshotHelperSessionForOperation(device.deviceKey, async () => {
+    startOther();
+    await other;
+  });
+
+  assert.ok(await getLiveAndroidSnapshotHelperSession(device.deviceKey));
+});
+
+test('content recovery leaves alone a live helper another operation owns', async () => {
+  const device = createScopedDevice();
+  await device.daemonCapture();
+  const session = await getLiveAndroidSnapshotHelperSession(device.deviceKey);
+  device.calls.length = 0;
+
+  await retireAndroidSnapshotHelperAfterContentFailure({
+    adb: device.provider.exec,
+    deviceKey: device.deviceKey,
+    packageName: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.packageName,
+    cause: new Error('unusable content from a one-shot run'),
+  });
+
+  assert.equal(await getLiveAndroidSnapshotHelperSession(device.deviceKey), session);
+  assert.equal(device.calls.filter(isAndroidHelperRuntimeForceStop).length, 0);
 });

@@ -29,10 +29,12 @@ import {
 } from './snapshot-helper-session.ts';
 import {
   ensureAndroidSnapshotHelperSession,
+  getLiveAndroidSnapshotHelperSession,
   stopAndroidSnapshotHelperSession,
   trackAndroidHelperRouteOperation,
 } from './snapshot-helper-session-lifecycle.ts';
 import { buildAndroidSnapshotHelperCaptureOptions } from './snapshot-helper-capture.ts';
+import { isAndroidSnapshotHelperSessionGenerationChanged } from './snapshot-helper-session-protocol.ts';
 import {
   ANDROID_SNAPSHOT_HELPER_PROTOCOL,
   type AndroidHelperSessionOptions,
@@ -200,9 +202,11 @@ export async function readAndroidTouchHelperViewportReading(
       prepared.installCheck,
     );
   }
+  const session = await getLiveAndroidSnapshotHelperSession(prepared.deviceKey);
   try {
     const sessionHeaders = await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey: prepared.deviceKey,
+      ...(session ? { session } : {}),
       action: 'viewport',
       helper: androidAutomationHelperIdentity(prepared.artifact),
       timeoutMs: HELPER_VIEWPORT_TIMEOUT_MS,
@@ -211,8 +215,11 @@ export async function readAndroidTouchHelperViewportReading(
   } catch (error) {
     // Viewport reads are idempotent, so a fresh one-shot run may still answer. The session must
     // be stopped first: Android permits one instrumentation owner of UiAutomation, and a helper
-    // left alive after a structured failure would contend with the one-shot instrumentation.
-    await stopAndroidSnapshotHelperSession(prepared.deviceKey);
+    // left alive after a structured failure would contend with the one-shot instrumentation. A
+    // replaced generation belongs to another owner, so neither it nor a one-shot run is this read's.
+    if (isAndroidSnapshotHelperSessionGenerationChanged(error)) throw error;
+    if (session)
+      await stopAndroidSnapshotHelperSession(prepared.deviceKey, { generation: session });
     emitDiagnostic({
       level: 'warn',
       phase: 'android_touch_helper_viewport_session_fallback',

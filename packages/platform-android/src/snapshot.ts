@@ -53,7 +53,9 @@ import {
 } from './snapshot-helper.ts';
 import {
   acquireAndroidSnapshotHelperSession,
+  mayRecoverAndroidHelperRuntime,
   resolveAndroidSnapshotHelperCaptureOwnership,
+  runAndroidHelperOperation,
   trackAndroidHelperRouteOperation,
   type AndroidSnapshotHelperSessionAcquisition,
 } from './snapshot-helper-session-lifecycle.ts';
@@ -351,21 +353,21 @@ async function captureAndroidUiHierarchyWithHelper(
       transient: options.transient !== undefined,
       helperSessionScope: options.helperSessionScope,
     });
-  try {
-    return await captureAndroidHelperContentWithinWindow({
-      device,
-      options,
-      adb: adbProvider.exec,
-      adbProvider,
-      artifact,
-      helperDeviceKey,
-      ownsHelperSession,
-    });
-  } finally {
-    if (releaseHelperSession) {
-      await stopAndroidSnapshotHelperSession(helperDeviceKey);
-    }
-  }
+  // A releasing capture stops only the generation it started, never one another owner started.
+  return await runAndroidHelperOperation(
+    helperDeviceKey,
+    releaseHelperSession,
+    async () =>
+      await captureAndroidHelperContentWithinWindow({
+        device,
+        options,
+        adb: adbProvider.exec,
+        adbProvider,
+        artifact,
+        helperDeviceKey,
+        ownsHelperSession,
+      }),
+  );
 }
 
 /**
@@ -734,11 +736,13 @@ async function rejectAndroidHelperCaptureFailure(params: {
       instrumentation: normalizeError(params.error).details?.instrumentation,
     },
   });
-  await stopAndroidSnapshotHelperSession(params.helperDeviceKey);
-  await resetAndroidSnapshotHelperRuntime({
-    adb: params.adb,
-    packageName: params.artifact.manifest.packageName,
-  });
+  if (mayRecoverAndroidHelperRuntime(params.helperDeviceKey)) {
+    await stopAndroidSnapshotHelperSession(params.helperDeviceKey);
+    await resetAndroidSnapshotHelperRuntime({
+      adb: params.adb,
+      packageName: params.artifact.manifest.packageName,
+    });
+  }
   forgetAndroidSnapshotHelperInstall({
     deviceKey: params.helperDeviceKey,
     packageName: params.artifact.manifest.packageName,

@@ -250,13 +250,11 @@ const silentReusedSessionsSlot = Symbol('androidSnapshotHelperSilentReusedSessio
 const silentReusedSessions = (): Set<string> =>
   runtimeSlot(silentReusedSessionsSlot, () => new Set<string>());
 
-/**
- * Device key → the operations holding the device and the session generation that was live when the
- * first of them began. Concurrent and nested operations share one hold.
- */
+/** Device key → the operations holding the device. Concurrent and nested operations share one hold. */
 type AndroidSnapshotHelperOperationHold = {
   holders: number;
-  foundGeneration: AndroidSnapshotHelperSession | undefined;
+  /** The generations the holders started; a generation another owner started keeps running. */
+  started: Set<AndroidSnapshotHelperSession>;
 };
 const operationHoldsSlot = Symbol('androidSnapshotHelperOperationHolds');
 const operationHolds = (): Map<string, AndroidSnapshotHelperOperationHold> =>
@@ -281,24 +279,71 @@ export async function holdAndroidSnapshotHelperSessionForOperation<T>(
 }
 
 async function holdForOperation<T>(deviceKey: string, operation: () => Promise<T>): Promise<T> {
-  const hold = operationHolds().get(deviceKey) ?? {
-    holders: 0,
-    foundGeneration: sessions().get(deviceKey),
-  };
+  const hold = operationHolds().get(deviceKey) ?? { holders: 0, started: new Set() };
   hold.holders += 1;
   operationHolds().set(deviceKey, hold);
+  const scope = openHelperOperationScope();
   try {
-    return await operation();
+    return await helperOperationScope.run(scope, operation);
   } finally {
+    for (const started of scope.started) hold.started.add(started);
     hold.holders -= 1;
     if (hold.holders === 0 && operationHolds().get(deviceKey) === hold) {
       operationHolds().delete(deviceKey);
-      const current = sessions().get(deviceKey);
-      if (current && current !== hold.foundGeneration) {
-        await stopAndroidSnapshotHelperSession(deviceKey, { generation: current });
-      }
+      await stopAndroidHelperGenerations(deviceKey, hold.started);
     }
   }
+}
+
+/** The generations one operation started and used, so its release and recovery touch only those. */
+type HelperOperationScope = Readonly<{
+  parent: HelperOperationScope | undefined;
+  started: Set<AndroidSnapshotHelperSession>;
+  used: Set<AndroidSnapshotHelperSession>;
+}>;
+const helperOperationScope = new AsyncLocalStorage<HelperOperationScope>();
+
+function openHelperOperationScope(): HelperOperationScope {
+  return { parent: helperOperationScope.getStore(), started: new Set(), used: new Set() };
+}
+
+/** Runs one capture as an operation, and stops on release only the generations it started. */
+export async function runAndroidHelperOperation<T>(
+  deviceKey: string,
+  release: boolean,
+  run: () => Promise<T>,
+): Promise<T> {
+  const scope = openHelperOperationScope();
+  try {
+    return await helperOperationScope.run(scope, run);
+  } finally {
+    if (release) await stopAndroidHelperGenerations(deviceKey, scope.started);
+  }
+}
+
+async function stopAndroidHelperGenerations(
+  deviceKey: string,
+  generations: ReadonlySet<AndroidSnapshotHelperSession>,
+): Promise<void> {
+  for (const generation of generations) {
+    await stopAndroidSnapshotHelperSession(deviceKey, { generation });
+  }
+}
+
+function recordHelperGeneration(session: AndroidSnapshotHelperSession, created: boolean): void {
+  for (let scope = helperOperationScope.getStore(); scope; scope = scope.parent) {
+    scope.used.add(session);
+    if (created) scope.started.add(session);
+  }
+}
+
+/**
+ * Destructive recovery (a stop and a package-wide reset) may run only when no generation is
+ * registered, or the registered one is this operation's: any other is a live owner's helper.
+ */
+export function mayRecoverAndroidHelperRuntime(deviceKey: string): boolean {
+  const current = sessions().get(deviceKey);
+  return current === undefined || helperOperationScope.getStore()?.used.has(current) === true;
 }
 
 /** A capture can start a helper without taking over an existing generation. */
@@ -444,6 +489,7 @@ async function resolveAndroidSnapshotHelperSession(params: {
       // failure stays the command's answer instead of becoming a start backoff.
       if (!existing) await params.installCheck.ensure();
       const session = existing ?? (await tryStartAndroidSnapshotHelperSession(params));
+      if (session) recordHelperGeneration(session, !existing);
       emitDiagnostic({
         phase: 'android_snapshot_helper_session_acquisition',
         data: {
@@ -803,6 +849,10 @@ export async function stopAndroidSnapshotHelperSession(
     adb?: AndroidAdbExecutor;
   } = {},
 ): Promise<boolean> {
+  // A generation that is no longer registered is already stopped; it waits for no queued start.
+  if (options.generation !== undefined && sessions().get(deviceKey) !== options.generation) {
+    return false;
+  }
   return await inSessionTransition(
     deviceKey,
     async () => await stopCurrentAndroidSnapshotHelperSession(deviceKey, options),
@@ -1002,6 +1052,8 @@ export async function closeAndroidAdbRoute(route: AndroidAdbRoute): Promise<void
 
 export async function resetAndroidSnapshotHelperSessions(): Promise<void> {
   try {
+    // A start still waiting for readiness registers after this reset otherwise; let it land first.
+    await Promise.allSettled([...transitions().values()]);
     await Promise.allSettled(
       [...sessions().keys()].map(async (deviceKey) => {
         await stopAndroidSnapshotHelperSession(deviceKey);

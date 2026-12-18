@@ -181,6 +181,8 @@ async function runSessionTouchCommand(
   const sentAtMs = Date.now();
   const outcome = await sendSessionTouchCommand(session, frame.command, params);
   if (outcome.kind === 'notSent') {
+    // A replaced generation is not this command's to retire, nor a reason to run one-shot over it.
+    if (isAndroidSnapshotHelperSessionGenerationChanged(outcome.error)) throw outcome.error;
     await retireUnreachedSession(session, outcome.error, Date.now() - sentAtMs, params);
     return undefined;
   }
