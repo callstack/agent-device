@@ -6,6 +6,12 @@ extension RunnerTests {
   enum TextEntryKeyboardSettleTiming {
     static let timeout: TimeInterval = 2.0
     static let pollInterval: TimeInterval = 0.05
+    /// The keyboard frame returns to its settled position when the restore animation starts, but
+    /// the app's layout keeps animating around it for a few hundred milliseconds after (#5658: a
+    /// press 0.28 s after the frame returned was still measured behind the keyboard). Once the
+    /// keyboard left its settled position during this settle, hold the returning read for this
+    /// long before answering. A settle that never saw the keyboard leave answers at once.
+    static let stabilizationHold: TimeInterval = 0.5
   }
 
   enum TextEntryKeyboardSettleOutcome: Equatable {
@@ -13,6 +19,13 @@ extension RunnerTests {
     case expired
   }
 
+  /// One verdict over one read. `baseline` is the on-screen frame the command observed right
+  /// after focus: a read equal to it settles without a wait. With a baseline, a frame stable away
+  /// from it is a keyboard that has not returned to where the command observed it — iOS 27 reports
+  /// the minimized keyboard as a stable on-screen frame (#5658) — so the wait runs on inside the
+  /// window. Only a nil baseline lets two matching reads settle, because then a baseline match is
+  /// unavailable and the matching reads are the whole stability signal. A keyboard whose frame
+  /// lies wholly below the screen is hidden, not settled.
   static func textEntryKeyboardSettleStep(
     frame: CGRect?,
     previousFrame: CGRect?,
@@ -26,9 +39,8 @@ extension RunnerTests {
       if frame.minY >= (screenHeight ?? .infinity) {
         return elapsed >= timeout ? .expired : nil
       }
-      if frame == baseline || frame == previousFrame {
-        return .settled
-      }
+      if frame == baseline { return .settled }
+      if baseline == nil && frame == previousFrame { return .settled }
       return elapsed >= timeout ? .expired : nil
     }
     if baseline == nil && !keyboardUpAtFocus { return .settled }
@@ -49,6 +61,11 @@ extension RunnerTests {
     }
     let startedAt = now()
     var keyboardObserved = keyboardUpAtFocus
+    // Whether the keyboard left the position the settle would accept during this run, and since
+    // when the returning read has been held. A settle that never saw a departure answers at once;
+    // one that did holds the returning read for the stabilization window before answering.
+    var deviated = false
+    var heldSince: TimeInterval?
     var previousFrame: CGRect?
     while true {
       let frame = observe()
@@ -61,7 +78,29 @@ extension RunnerTests {
         elapsed: elapsed,
         keyboardUpAtFocus: keyboardObserved
       ) {
-        return outcome
+        let settlingReadVisible = frame.map { $0.minY < (screenHeight ?? .infinity) } ?? false
+        if outcome == .expired || !deviated || !settlingReadVisible {
+          return outcome
+        }
+        // The window is a bound: at the deadline the answer stands even if the hold did not run.
+        if let heldSince,
+           elapsed - heldSince >= TextEntryKeyboardSettleTiming.stabilizationHold || elapsed >= TextEntryKeyboardSettleTiming.timeout {
+          return outcome
+        }
+      }
+      // The hold tracks reads at the position the settle would accept: a baseline match, or for a
+      // missing baseline two matching reads. Any other read is a departure that voids the hold.
+      if let frame {
+        let atSettledPosition = frame == baseline || (baseline == nil && frame == previousFrame)
+        if atSettledPosition {
+          if deviated && heldSince == nil { heldSince = elapsed }
+        } else {
+          deviated = true
+          heldSince = nil
+        }
+      } else {
+        if baseline != nil || keyboardObserved { deviated = true }
+        heldSince = nil
       }
       keyboardObserved = true
       previousFrame = frame

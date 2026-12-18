@@ -41,7 +41,9 @@ extension RunnerTests {
     let response = try executeWitnessEntry(field, text: "settled")
 
     XCTAssertTrue(response.ok, String(describing: response.error))
-    XCTAssertEqual(polls, 5, "expected a baseline and four reads through recovery")
+    // The returning frame is held for the stabilization window before the command answers, so
+    // the poll count is the baseline plus the departure reads plus the hold's polls.
+    XCTAssertGreaterThanOrEqual(polls, 12, "expected the settle to hold the returning frame")
     XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "settled")
     XCTAssertEqual(try textEntryWitnessCounts().rejected, 0)
   }
@@ -87,7 +89,7 @@ extension RunnerTests {
 
     XCTAssertTrue(response.ok, String(describing: response.error))
     try XCTSkipUnless(app.keyboards.firstMatch.exists, "The simulator did not present a software keyboard")
-    XCTAssertEqual(polls, 5, "expected a baseline and four reads through the keyboard's return")
+    XCTAssertGreaterThanOrEqual(polls, 12, "expected the settle to hold the returning keyboard")
     XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "settled")
     XCTAssertEqual(try textEntryWitnessCounts().rejected, 0)
   }
@@ -146,6 +148,9 @@ extension RunnerTests {
   private static let keyboardSettleMovedFrame = CGRect(x: 0, y: 480, width: 402, height: 356)
   /// A frame the keyboard reports while it is minimized off the bottom of the screen.
   private static let keyboardSettleOffscreenFrame = CGRect(x: 0, y: 900, width: 402, height: 336)
+  /// The frame iOS 27.2 reports for the minimized keyboard: on screen, stable, away from the
+  /// baseline the command observed after focus (#5658).
+  private static let keyboardSettleMinimizedFrame = CGRect(x: 0, y: 722, width: 402, height: 245)
 
   /// The keyboard matches the baseline the command observed after focus: the settle answers on
   /// the first read with no wait. This is the ordinary stable path.
@@ -167,7 +172,7 @@ extension RunnerTests {
     )
     let (outcome, readCount) = script.run(self)
     XCTAssertEqual(outcome, .settled)
-    XCTAssertEqual(readCount, 4)
+    XCTAssertEqual(readCount, 14)
   }
 
   /// A keyboard minimized off the bottom of the screen is hidden, not settled: its frame reports
@@ -180,7 +185,7 @@ extension RunnerTests {
     )
     let (outcome, readCount) = script.run(self)
     XCTAssertEqual(outcome, .settled)
-    XCTAssertEqual(readCount, 4)
+    XCTAssertEqual(readCount, 14)
   }
 
   func testKeyboardSettleWaitsForRecoveryBelowTheLandscapeScreen() {
@@ -190,7 +195,7 @@ extension RunnerTests {
       let script = keyboardSettleScript([hidden, hidden, visible], baseline: visible, orientation: orientation)
       let (outcome, readCount) = script.run(self)
       XCTAssertEqual(outcome, .settled)
-      XCTAssertEqual(readCount, 3)
+      XCTAssertEqual(readCount, 13)
     }
   }
 
@@ -214,7 +219,7 @@ extension RunnerTests {
     )
     let (outcome, readCount) = script.run(self)
     XCTAssertEqual(outcome, .settled)
-    XCTAssertEqual(readCount, 4)
+    XCTAssertEqual(readCount, 14)
   }
 
   /// The same expected keyboard never arrives: the window bounds the wait and expires, so the
@@ -236,7 +241,34 @@ extension RunnerTests {
     )
     let (outcome, readCount) = script.run(self)
     XCTAssertEqual(outcome, .settled)
-    XCTAssertEqual(readCount, 3)
+    XCTAssertEqual(readCount, 13)
+  }
+
+  /// The iOS 27.2 shape of #5658 that a stable away-from-baseline read must not settle: the
+  /// minimized keyboard reports an on-screen frame that holds across reads while the layout has
+  /// not returned. The settle waits for the baseline frame instead of answering on the hold.
+  func testKeyboardSettleWaitsOutAStableKeyboardAwayFromItsBaseline() {
+    let script = keyboardSettleScript(
+      [Self.keyboardSettleMinimizedFrame, Self.keyboardSettleMinimizedFrame, Self.keyboardSettleFrame, Self.keyboardSettleFrame],
+      baseline: Self.keyboardSettleFrame
+    )
+    let (outcome, readCount) = script.run(self)
+    XCTAssertEqual(outcome, .settled)
+    XCTAssertEqual(readCount, 13)
+  }
+
+  /// The hold measures the return, not the first glimpse of it: a keyboard that leaves again
+  /// while its return is held voids the hold, and the next return is held from its own start.
+  func testKeyboardSettleRestartsTheHoldWhenTheKeyboardLeavesAgain() {
+    let script = keyboardSettleScript(
+      [nil, Self.keyboardSettleFrame, Self.keyboardSettleMinimizedFrame, Self.keyboardSettleFrame],
+      baseline: Self.keyboardSettleFrame
+    )
+    let (outcome, readCount) = script.run(self)
+    XCTAssertEqual(outcome, .settled)
+    // The first return starts a hold at elapsed 0.05; the departure at 0.10 voids it; the second
+    // return starts a hold at 0.15 and settles when 0.5 s have passed since.
+    XCTAssertEqual(readCount, 14)
   }
 
   /// The window is a bound, not a promise: a keyboard that never holds one frame expires the
@@ -257,7 +289,7 @@ extension RunnerTests {
   func testKeyboardSettleRemembersAFrameAcrossLaterMissingReads() {
     let frame = Self.keyboardSettleFrame
     let script = keyboardSettleScript([frame, nil, nil, frame, frame], baseline: nil)
-    XCTAssertEqual(script.run(self).readCount, 5)
+    XCTAssertEqual(script.run(self).readCount, 15)
   }
 
   func testKeyboardSettleAdmissionByModeAndText() {
@@ -350,6 +382,29 @@ extension RunnerTests {
       Self.textEntryKeyboardSettleStep(
         frame: Self.keyboardSettleOffscreenFrame, previousFrame: nil, baseline: nil,
         screenHeight: 874, elapsed: TextEntryKeyboardSettleTiming.timeout
+      ),
+      .expired
+    )
+    // A stable frame away from the baseline is a keyboard that has not returned to where the
+    // command observed it, so it keeps waiting inside the window and expires at the deadline.
+    // Two matching reads there are not a settled layout.
+    XCTAssertEqual(
+      Self.textEntryKeyboardSettleStep(
+        frame: Self.keyboardSettleMinimizedFrame,
+        previousFrame: .some(Self.keyboardSettleMinimizedFrame),
+        baseline: Self.keyboardSettleFrame,
+        screenHeight: 874,
+        elapsed: 0.05
+      ),
+      nil
+    )
+    XCTAssertEqual(
+      Self.textEntryKeyboardSettleStep(
+        frame: Self.keyboardSettleMinimizedFrame,
+        previousFrame: .some(Self.keyboardSettleMinimizedFrame),
+        baseline: Self.keyboardSettleFrame,
+        screenHeight: 874,
+        elapsed: TextEntryKeyboardSettleTiming.timeout
       ),
       .expired
     )
