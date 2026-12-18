@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import { bindLocalApplicationLifecycleInteractor } from '@agent-device/contracts/application-lifecycle-interaction';
 import {
   readSnapshotClickabilityEvidence,
   readSnapshotOcclusionContextEvidence,
@@ -171,6 +172,26 @@ test('a transient snapshot reaches the Android capture with its settle deadline'
       appBundleId: 'com.example.app',
       transient: { settleBy: 1_000 },
     }),
+  );
+});
+
+test('a local Android open passes the request deadline and signal to the launch', async () => {
+  const { signal } = new AbortController();
+  const binding = bindLocalApplicationLifecycleInteractor({
+    device,
+    signal,
+    resolveInteractor: async (target, runner) => createAndroidInteractor(target, undefined, runner),
+  });
+  const interactor = await binding.resolveInteractor({
+    requestDeadlineAtMs: 12_000,
+    startupDeadlineAtMs: 3_000,
+  });
+  await interactor.open('com.example.app');
+
+  expect(openAndroidAppMock).toHaveBeenCalledWith(
+    device,
+    'com.example.app',
+    expect.objectContaining({ signal, requestDeadlineAtMs: 12_000 }),
   );
 });
 

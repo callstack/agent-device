@@ -74,7 +74,7 @@ function refuseAlertLabel(options: AlertInteractorOptions | undefined): void {
 export function createAndroidInteractor(
   device: DeviceInfo,
   provider?: AndroidAdbProvider,
-  runnerContext?: Pick<RunnerContext, 'signal' | 'appBundleId'>,
+  runnerContext?: Pick<RunnerContext, 'signal' | 'requestDeadlineAtMs' | 'appBundleId'>,
 ): Interactor {
   const helperSessionScope = androidHelperSessionScope(runnerContext?.appBundleId);
   const alertOptions = (timeoutMs?: number) => ({
@@ -94,6 +94,8 @@ export function createAndroidInteractor(
   const interactor: Interactor = {
     open: async (app, options) => ({
       launchedAppBundleId: await openAndroidApp(device, app, {
+        signal: runnerContext?.signal,
+        requestDeadlineAtMs: runnerContext?.requestDeadlineAtMs,
         metroRoutePort: options?.metroRoutePort,
         activity: options?.activity,
         appBundleId: options?.appBundleId,

@@ -1,4 +1,8 @@
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  createRequestDeadlineError,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
 import type { AppStateRuntimeResult } from '@agent-device/contracts/app-state-runtime';
 import { Deadline, sleep } from '@agent-device/host-kit/retry';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
@@ -167,7 +171,12 @@ async function ensureAndroidLocalhostReverse(
   }
 }
 
-export type OpenAndroidAppOptions = {
+type AndroidLaunchRequest = {
+  signal?: AbortSignal;
+  requestDeadlineAtMs?: number;
+};
+
+export type OpenAndroidAppOptions = AndroidLaunchRequest & {
   metroRoutePort?: number;
   activity?: string;
   appBundleId?: string;
@@ -437,13 +446,40 @@ async function openAndroidPackageActivity(
   }
 }
 
+function remainingAndroidLaunchMs(request: AndroidLaunchRequest): number | undefined {
+  request.signal?.throwIfAborted();
+  if (request.requestDeadlineAtMs === undefined) return undefined;
+  const remainingMs = Math.floor(request.requestDeadlineAtMs - Date.now());
+  // A zero timeout disables the host command timer.
+  if (remainingMs < 1) throw createRequestDeadlineError();
+  return remainingMs;
+}
+
+async function runAndroidLaunchShell(
+  device: DeviceInfo,
+  words: readonly string[],
+  request: AndroidLaunchRequest,
+  options?: { allowFailure: true },
+): Promise<AndroidAdbExecutorResult> {
+  if (!request.signal && request.requestDeadlineAtMs === undefined) {
+    return await runAndroidShell(device, words, options);
+  }
+  const result = await runAndroidShell(device, words, {
+    ...options,
+    signal: request.signal,
+    timeoutMs: remainingAndroidLaunchMs(request),
+  });
+  remainingAndroidLaunchMs(request);
+  return result;
+}
+
 async function openAndroidPackage(
   device: DeviceInfo,
   packageName: string,
   launchCategory: string,
   options: OpenAndroidAppOptions,
 ): Promise<AndroidAdbExecutorResult> {
-  const primaryResult = await runAndroidShell(
+  const primaryResult = await runAndroidLaunchShell(
     device,
     [
       'am',
@@ -457,27 +493,29 @@ async function openAndroidPackage(
       packageName,
       ...androidLaunchArgs(options),
     ],
+    options,
     { allowFailure: true },
   );
   if (primaryResult.exitCode === 0 && !isAmStartError(primaryResult.stdout, primaryResult.stderr)) {
     return primaryResult;
   }
-  const resolvedComponent = await resolveAndroidLaunchComponent(device, packageName);
+  const resolvedComponent = await resolveAndroidLaunchComponent(device, packageName, options);
   if (!resolvedComponent) {
-    if (!(await isAndroidPackageInstalled(device, packageName))) {
+    if (!(await isAndroidPackageInstalled(device, packageName, options))) {
       throw buildAndroidPackageNotInstalledError(packageName);
     }
     throw androidAdbResultError(`Failed to launch ${packageName}`, primaryResult);
   }
   // The fallback launches under the category the component actually resolved under, which on a TV
   // target can be LAUNCHER for an app that declares no LEANBACK_LAUNCHER activity.
-  const fallbackResult = await runAndroidShell(
+  const fallbackResult = await runAndroidLaunchShell(
     device,
     buildAndroidActivityLaunchArgs(
       resolvedComponent.component,
       resolvedComponent.category,
       options,
     ),
+    options,
   );
   if (isAmStartError(fallbackResult.stdout, fallbackResult.stderr)) {
     throw androidAdbResultError(`Failed to launch ${packageName}`, fallbackResult);
@@ -538,8 +576,9 @@ function buildAndroidPackageNotInstalledError(packageName: string): AppError {
 async function isAndroidPackageInstalled(
   device: DeviceInfo,
   packageName: string,
+  request: AndroidLaunchRequest = {},
 ): Promise<boolean> {
-  const result = await runAndroidShell(device, ['pm', 'path', packageName], {
+  const result = await runAndroidLaunchShell(device, ['pm', 'path', packageName], request, {
     allowFailure: true,
   });
   const output = `${result.stdout}\n${result.stderr}`;
@@ -581,12 +620,13 @@ function looksLikeMissingAndroidPackageOutput(output: string): boolean {
 async function resolveAndroidLaunchComponent(
   device: DeviceInfo,
   packageName: string,
+  request: AndroidLaunchRequest,
 ): Promise<{ component: string; category: string } | null> {
   const categories = androidLauncherCategories(device.target, {
     includeFallbackCategories: true,
   });
   for (const category of categories) {
-    const result = await runAndroidShell(
+    const result = await runAndroidLaunchShell(
       device,
       [
         'cmd',
@@ -599,6 +639,7 @@ async function resolveAndroidLaunchComponent(
         category,
         packageName,
       ],
+      request,
       { allowFailure: true },
     );
     if (result.exitCode !== 0) {
