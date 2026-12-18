@@ -262,21 +262,28 @@ async function setMacOsHostSetting(
   }
 }
 
-/**
- * The Apple read leg, exhaustive over the readable list: a setting joins `READABLE_SETTINGS` only
- * with an answer here, so a new readable name is a compile error on this map rather than a runtime
- * refusal hidden in a default case. The leaf that holds the value still refuses on its own fact.
- */
 const IOS_READABLE_SETTINGS = {
   'text-size': readIosTextSize,
-} as const satisfies Record<ReadableSetting, (device: DeviceInfo) => Promise<ReadSettingResult>>;
+  dnd: undefined,
+} satisfies Record<
+  ReadableSetting,
+  ((device: DeviceInfo) => Promise<ReadSettingResult>) | undefined
+>;
 
 /** Answers `settings <setting>` with the value the Apple leaf holds. */
 export async function readIosSetting(
   device: DeviceInfo,
   setting: ReadableSetting,
 ): Promise<ReadSettingResult> {
-  return await IOS_READABLE_SETTINGS[setting](device);
+  const reader = IOS_READABLE_SETTINGS[setting];
+  if (reader === undefined) {
+    throw new AppError(
+      'UNSUPPORTED_OPERATION',
+      `settings ${setting} is not supported on Apple targets.`,
+      { deviceId: device.id },
+    );
+  }
+  return await reader(device);
 }
 
 /**

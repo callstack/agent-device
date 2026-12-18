@@ -14,6 +14,7 @@ import {
   SETTING_RESET_STATE,
   TEXT_SIZE_CATEGORIES,
   type AppearanceAction,
+  type DndMode,
   type MobilePermissionTarget,
   type PermissionAction,
   type SettingDefinition,
@@ -43,7 +44,7 @@ export type TextSizeSettingPayload = Readonly<{
  * assuming every setting is a ladder rung. A second readable setting joins this union and supplies
  * its own sentence in `describeSettingRead`, which is where the compiler then asks for it.
  */
-export type ReadSettingResult = TextSizeSettingPayload;
+export type ReadSettingResult = TextSizeSettingPayload | DndSettingPayload;
 
 /** Builds the ladder's read payload, so no owner renames its keys or drops the platform value. */
 export function textSizeSettingPayload(
@@ -53,8 +54,28 @@ export function textSizeSettingPayload(
   return Object.freeze({ setting: 'text-size', category, platformValue });
 }
 
+export type DndSettingPayload = Readonly<{
+  setting: 'dnd';
+  mode: DndMode;
+  on: boolean | null;
+  platformValue: string;
+}>;
+
+/** Builds the dnd read payload, so no owner renames its keys or drops the platform value. */
+export function dndSettingPayload(mode: DndMode, platformValue: string): DndSettingPayload {
+  return Object.freeze({
+    setting: 'dnd',
+    mode,
+    on: mode === 'unknown' ? null : mode !== 'off',
+    platformValue,
+  });
+}
+
 /** The one sentence a settings read answers with, per payload shape rather than per call site. */
 export function describeSettingRead(result: ReadSettingResult): string {
+  if (result.setting === 'dnd') {
+    return `Do Not Disturb is ${result.mode}`;
+  }
   return `Text size is ${result.category}`;
 }
 
@@ -239,14 +260,16 @@ function settingsUsageForms(): string[] {
   const namesByForm = new Map<string, string[]>();
   for (const name of SETTING_NAMES) {
     const definition: SettingDefinition = SETTINGS[name];
-    for (const form of definition.forms) {
-      const usage = formUsage(form, definition.readable === true);
+    const usages = definition.forms.map((form) => formUsage(form, definition.readable === true));
+    if (definition.readable && !usages.length) usages.push('');
+    for (const usage of usages) {
       namesByForm.set(usage, [...(namesByForm.get(usage) ?? []), name]);
     }
   }
-  return [...namesByForm].map(([usage, names]) =>
-    names.length === 1 ? `${names[0]} ${usage}` : `<${names.join('|')}> ${usage}`,
-  );
+  return [...namesByForm].map(([usage, names]) => {
+    const subject = names.length === 1 ? names[0] : `<${names.join('|')}>`;
+    return `${subject}${usage ? ` ${usage}` : ''}`;
+  });
 }
 
 export const SETTINGS_USAGE_OVERRIDE = settingsUsageForms()
@@ -290,6 +313,12 @@ export function parseSettingsMutation(positionals: readonly string[]): SettingsM
     if (positionals.length > (explicitClear ? 3 : 2)) throw invalidSettingsArgs();
     const app = explicitClear ? positionals[2] : positionals[1];
     return { setting, state: 'clear', ...(app === undefined ? {} : { app }) };
+  }
+  if (definition.readable && definition.forms.length === 0) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `settings ${setting} is read-only. Omit the state to read it.`,
+    );
   }
   const form = definition.forms.find((candidate) => formAcceptsState(candidate, state));
   if (form === undefined || state === undefined)

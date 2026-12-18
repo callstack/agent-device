@@ -459,6 +459,11 @@ test('admits both clipboard halves and the app switcher on every real Android ki
     });
     expect(binding.operations.setSetting).toBeTypeOf('function');
     expect(runtimeSubjectFact(readSetting, 'text-size')).toEqual({ available: true });
+    expect(runtimeSubjectFact(setSetting, 'dnd')).toMatchObject({
+      available: false,
+      reason: 'unsupported-platform-leaf',
+    });
+    expect(runtimeSubjectFact(readSetting, 'dnd')).toEqual({ available: true });
     expect(binding.operations.readSetting).toBeTypeOf('function');
     // R59: all four alert legs read the same dump and tap with the same `input tap`.
     for (const operation of ['readAlert', 'awaitAlert', 'acceptAlert', 'dismissAlert'] as const) {
