@@ -81,19 +81,30 @@ async function readGlobalDefault(device: DeviceInfo, key: string): Promise<strin
     ['spawn', device.id, 'defaults', 'read', '-g', key],
     { allowFailure: true },
   );
-  if (isMissingDefaultsKey(result)) return undefined;
+  if (isMissingGlobalKey(result, key)) return undefined;
   return requireExecSuccess(result, 'Failed to read the iOS simulator locale').stdout;
 }
 
+const GLOBAL_DOMAIN = 'kCFPreferencesAnyApplication';
+
 /**
- * `defaults read` exits 1 for a key the domain does not hold, and says so in one of two ways:
- * - a local simulator's `defaults`: "The domain/default pair of (…, <key>) does not exist";
- * - a Limrun instance's `defaults`: "Could not find key '<key>' in domain '…'".
+ * `defaults read -g <key>` exits 1 for a key the global domain does not hold. Its last stderr line
+ * then names that key in one of two complete messages, with an optional "Error: " prefix and
+ * trailing period:
+ * - a local simulator's `defaults`: "The domain/default pair of (kCFPreferencesAnyApplication, <key>) does not exist";
+ * - a Limrun instance's `defaults`: "Could not find key '<key>' in domain 'kCFPreferencesAnyApplication'".
+ * Any other exit or message, such as a missing domain, is a failure.
  */
-function isMissingDefaultsKey(result: { exitCode: number; stderr: string }): boolean {
+function isMissingGlobalKey(result: { exitCode: number; stderr: string }, key: string): boolean {
+  if (result.exitCode !== 1) return false;
+  const lastLine = result.stderr.trim().split('\n').at(-1) ?? '';
+  const message = lastLine
+    .trim()
+    .replace(/^Error:\s*/, '')
+    .replace(/\.$/, '');
   return (
-    result.exitCode === 1 &&
-    (result.stderr.includes(') does not exist') || result.stderr.includes('Could not find key '))
+    message === `The domain/default pair of (${GLOBAL_DOMAIN}, ${key}) does not exist` ||
+    message === `Could not find key '${key}' in domain '${GLOBAL_DOMAIN}'`
   );
 }
 

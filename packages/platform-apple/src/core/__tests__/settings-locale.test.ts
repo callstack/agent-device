@@ -20,7 +20,8 @@ function readDefault(key: string, value: string): string {
 }
 
 const absentKey = (key: string): FakeAppleToolResponse => ({
-  stderr: `\nThe domain/default pair of (kCFPreferencesAnyApplication, ${key}) does not exist\n`,
+  // A local `defaults` prints a log line before the message.
+  stderr: `2026-12-18 08:00:00.000 defaults[4242:4242] \nThe domain/default pair of (kCFPreferencesAnyApplication, ${key}) does not exist\n`,
   exitCode: 1,
 });
 
@@ -137,14 +138,27 @@ test('settings locale reads unquoted language items as they are', async () => {
   });
 });
 
-test('a defaults read that fails for another reason fails the setting', async () => {
+test.each([
+  ['an unrelated failure', 'cfprefsd unavailable'],
+  ['a missing domain', 'The domain (kCFPreferencesAnyApplication) does not exist'],
+  ['a key store error', 'Could not find key store'],
+  [
+    'a missing-key message for another key',
+    "Could not find key 'AppleKeyboards' in domain 'kCFPreferencesAnyApplication'",
+  ],
+])('a defaults read that fails with %s fails the setting', async (_name, stderr) => {
+  // AppleLocale reads; the AppleLanguages read fails, so nothing may be written or deleted.
   const script = (args: string[]): FakeAppleToolResponse =>
-    args.includes('read') ? { stderr: 'cfprefsd unavailable', exitCode: 1 } : simulator()(args);
+    args.includes('AppleLanguages') && args.includes('read')
+      ? { stderr, exitCode: 1 }
+      : simulator({ locale: 'en_US' })(args);
   await withFakeAppleTool(script, async ({ calls }) => {
-    await expect(set('en-IN')).rejects.toMatchObject({
-      code: 'COMMAND_FAILED',
-      message: 'Failed to read the iOS simulator locale',
-    });
-    expect(calls.some((args) => args.includes('write'))).toBe(false);
+    for (const state of ['en-IN', 'reset']) {
+      await expect(set(state)).rejects.toMatchObject({
+        code: 'COMMAND_FAILED',
+        message: 'Failed to read the iOS simulator locale',
+      });
+    }
+    expect(calls.some((args) => args.includes('write') || args.includes('delete'))).toBe(false);
   });
 });
