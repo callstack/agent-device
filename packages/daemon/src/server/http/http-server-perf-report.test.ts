@@ -32,6 +32,7 @@ import { trackTestArtifact } from '../../__tests__/support/track-test-artifact.t
 
 const tenantId = 'report-tenant';
 const positionals = ['cpu', 'profile', 'report', 'xctrace'];
+const invalidKindFlags = [false, '', null, 'invalid'];
 
 function reportFixture() {
   const root = mkdtempForTestSync('daemon-perf-report-');
@@ -182,22 +183,40 @@ test.each(['xctrace', 'simpleperf'] as const)(
     );
     const other = kind === 'xctrace' ? 'simpleperf' : 'xctrace';
     await withHttp(fixture.handler, async (post) => {
-      const profile = (...args: string[]) =>
+      const profile = (args: string[], flags?: { kind: unknown }) =>
         post(
-          { command: 'perf', session: 'capture', positionals: ['cpu', 'profile', ...args] },
+          { command: 'perf', session: 'capture', positionals: ['cpu', 'profile', ...args], flags },
           false,
         );
       for (const action of ['start', 'stop', 'report']) {
-        expect((await profile(action)).error?.data?.code).toBe('INVALID_ARGS');
+        expect((await profile([action])).error?.data?.code).toBe('INVALID_ARGS');
       }
-      successfulData(await profile('start', kind));
-      expect((await profile('stop', other)).error?.data?.code).toBe('INVALID_ARGS');
-      expect((await profile('report')).error?.data?.code).toBe('INVALID_ARGS');
+      expect((await profile(['start', kind], { kind: other })).error?.data?.code).toBe(
+        'INVALID_ARGS',
+      );
+      successfulData(await profile(['start', kind], { kind: kind.toUpperCase() }));
+      expect((await profile(['stop', other])).error?.data?.code).toBe('INVALID_ARGS');
+      expect((await profile(['stop', kind], { kind: other })).error?.data?.code).toBe(
+        'INVALID_ARGS',
+      );
+      for (const invalid of invalidKindFlags) {
+        expect((await profile(['stop'], { kind: invalid })).error?.data?.code).toBe('INVALID_ARGS');
+      }
+      expect((await profile(['report'])).error?.data?.code).toBe('INVALID_ARGS');
       expect(fixture.perfProfileReport).not.toHaveBeenCalled();
-      expect(successfulData(await profile('stop')).kind).toBe(kind);
-      expect((await profile('stop')).error?.data?.code).toBe('INVALID_ARGS');
-      expect((await profile('report', other)).error?.data?.code).toBe('INVALID_ARGS');
-      successfulData(await profile('report'));
+      expect(successfulData(await profile(['stop'])).kind).toBe(kind);
+      expect((await profile(['stop'])).error?.data?.code).toBe('INVALID_ARGS');
+      expect((await profile(['report', other])).error?.data?.code).toBe('INVALID_ARGS');
+      expect((await profile(['report', kind], { kind: other })).error?.data?.code).toBe(
+        'INVALID_ARGS',
+      );
+      for (const invalid of invalidKindFlags) {
+        expect((await profile(['report'], { kind: invalid })).error?.data?.code).toBe(
+          'INVALID_ARGS',
+        );
+      }
+      expect(fixture.perfProfileReport).not.toHaveBeenCalled();
+      successfulData(await profile(['report']));
     });
     expect(fixture.perfProfileReport).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ kind, profile: expect.objectContaining({ kind }) }),
@@ -215,15 +234,24 @@ test.each(['xctrace', 'perfetto'] as const)(
       makeSession('capture', { appBundleId: 'com.example.app' }),
     );
     await withHttp(fixture.handler, async (post) => {
-      const trace = (...args: string[]) =>
-        post({ command: 'perf', session: 'capture', positionals: ['trace', ...args] }, false);
-      expect((await trace('start')).error?.data?.code).toBe('INVALID_ARGS');
-      expect((await trace('stop')).error?.data?.code).toBe('INVALID_ARGS');
-      successfulData(await trace('start', kind));
-      expect(
-        (await trace('stop', kind === 'xctrace' ? 'perfetto' : 'xctrace')).error?.data?.code,
-      ).toBe('INVALID_ARGS');
-      expect(successfulData(await trace('stop')).kind).toBe(kind);
+      const trace = (args: string[], flags?: { kind: unknown }) =>
+        post(
+          { command: 'perf', session: 'capture', positionals: ['trace', ...args], flags },
+          false,
+        );
+      const other = kind === 'xctrace' ? 'perfetto' : 'xctrace';
+      expect((await trace(['start'])).error?.data?.code).toBe('INVALID_ARGS');
+      expect((await trace(['stop'])).error?.data?.code).toBe('INVALID_ARGS');
+      expect((await trace(['start', kind], { kind: other })).error?.data?.code).toBe(
+        'INVALID_ARGS',
+      );
+      successfulData(await trace(['start', kind], { kind: kind.toUpperCase() }));
+      expect((await trace(['stop', other])).error?.data?.code).toBe('INVALID_ARGS');
+      expect((await trace(['stop', kind], { kind: other })).error?.data?.code).toBe('INVALID_ARGS');
+      for (const invalid of invalidKindFlags) {
+        expect((await trace(['stop'], { kind: invalid })).error?.data?.code).toBe('INVALID_ARGS');
+      }
+      expect(successfulData(await trace(['stop'])).kind).toBe(kind);
     });
   },
 );

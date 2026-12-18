@@ -126,7 +126,7 @@ export { perfNativeCaptureRecoveryUse };
 export function parsePerfRuntimeRequest(
   input: Readonly<{
     positionals?: readonly string[];
-    kind?: string;
+    kind?: unknown;
     outPath?: string;
   }>,
 ): ParsedPerfRequest {
@@ -156,7 +156,7 @@ export function parsePerfRuntimeRequest(
 // fallow-ignore-next-line complexity
 function parseMemoryRequest(
   values: readonly string[],
-  input: Readonly<{ kind?: string; outPath?: string }>,
+  input: Readonly<{ kind?: unknown; outPath?: string }>,
 ): PerfRuntimeRequest {
   const action = (values[1] ?? 'sample').toLowerCase();
   if (action !== 'sample' && action !== 'snapshot') {
@@ -172,7 +172,7 @@ function parseMemoryRequest(
     throw new AppError('INVALID_ARGS', 'perf memory snapshot accepts at most one positional kind');
   }
   const kind = input.kind ?? values[2];
-  if (kind !== undefined && !isPerfMemoryKind(kind)) {
+  if (kind !== undefined && (typeof kind !== 'string' || !isPerfMemoryKind(kind))) {
     throw new AppError(
       'INVALID_ARGS',
       'perf memory snapshot --kind must be android-hprof, memgraph, or memory-report',
@@ -186,12 +186,25 @@ function parseMemoryRequest(
   });
 }
 
+function readNativeKind(positional: string | undefined, flagged: unknown): string | undefined {
+  const positionalKind = positional ? positional.toLowerCase() : undefined;
+  if (flagged === undefined) return positionalKind;
+  if (typeof flagged !== 'string' || flagged.length === 0) {
+    throw new AppError('INVALID_ARGS', '--kind must be a nonempty string');
+  }
+  const flaggedKind = flagged.toLowerCase();
+  if (positionalKind !== undefined && positionalKind !== flaggedKind) {
+    throw new AppError('INVALID_ARGS', 'Positional capture kind and --kind must agree');
+  }
+  return flaggedKind;
+}
+
 // This is the finite CLI grammar boundary; each branch rejects one unsupported surface form.
 // fallow-ignore-next-line complexity
 function parseCpuRequest(
   values: readonly string[],
   flaggedOut: string | undefined,
-  flaggedKind: string | undefined,
+  flaggedKind: unknown,
 ): ParsedPerfRequest {
   if (values[1]?.toLowerCase() !== 'profile') {
     throw new AppError('INVALID_ARGS', 'perf cpu requires profile');
@@ -200,7 +213,7 @@ function parseCpuRequest(
   if (action !== 'start' && action !== 'stop' && action !== 'report') {
     throw new AppError('INVALID_ARGS', 'perf cpu profile action must be start, stop, or report');
   }
-  const kind = (values[3] || flaggedKind)?.toLowerCase();
+  const kind = readNativeKind(values[3], flaggedKind);
   const outPath = flaggedOut ?? values[5];
   const fields = {
     area: 'cpu',
@@ -218,13 +231,13 @@ function parseCpuRequest(
 function parseTraceRequest(
   values: readonly string[],
   flaggedOut: string | undefined,
-  flaggedKind: string | undefined,
+  flaggedKind: unknown,
 ): ParsedPerfRequest {
   const action = values[1]?.toLowerCase();
   if (action !== 'start' && action !== 'stop') {
     throw new AppError('INVALID_ARGS', 'perf trace action must be start or stop');
   }
-  const kind = (values[2] || flaggedKind)?.toLowerCase();
+  const kind = readNativeKind(values[2], flaggedKind);
   const outPath = flaggedOut ?? values[4];
   const fields = {
     area: 'trace',
