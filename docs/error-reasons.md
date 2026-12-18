@@ -664,6 +664,8 @@ These reasons can come from more than one command.
 | --- | --- |
 | `android-snapshot-helper-not-current` | A current-only check found no current helper: nothing ran, so there is nothing to recover. |
 | `android_snapshot_helper_runtime_occupied` | Another helper process still holds UiAutomation, so nothing can take the runtime. |
+| `android_snapshot_helper_session_not_sent` | The connection failed or closed before the helper proved the session secret. |
+| `android_snapshot_helper_session_exchange_failed` | The command was sent, then the connection failed or closed before the helper answered. |
 | `android_snapshot_helper_session_request_timeout` | The helper accepted the session request but sent no answer before the command deadline. |
 | `android_snapshot_helper_session_peer_unverified` | The listener could not prove the session secret, so it is not the helper this session launched. |
 | `android_snapshot_helper_session_response_too_large` | The helper answer passed the host byte limit, so the host dropped it. |
