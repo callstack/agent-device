@@ -57,6 +57,7 @@ export function parseAndroidFramePerfSample(
   stdout: string,
   packageName: string,
   measuredAt: string,
+  refreshRateHz?: number,
 ): AndroidFramePerfSample {
   assertAndroidGfxInfoProcessFound(stdout, packageName);
   const summary = parseAndroidFrameSummary(stdout);
@@ -86,7 +87,7 @@ export function parseAndroidFramePerfSample(
   return {
     ...counts,
     sampleWindowMs,
-    ...buildAndroidFrameRateFields(frameDeadlineNs),
+    ...buildAndroidFrameRateFields(refreshRateHz),
     windowStartedAt: timing.windowStartedAt,
     windowEndedAt: timing.windowEndedAt,
     timestampSource: timing.timestampSource,
@@ -160,14 +161,19 @@ function buildAndroidFrameCounts(
 }
 
 function buildAndroidFrameRateFields(
-  frameDeadlineNs: number | undefined,
+  refreshRateHz: number | undefined,
 ): Pick<AndroidFramePerfSample, 'frameDeadlineMs' | 'refreshRateHz'> {
   return {
     frameDeadlineMs:
-      frameDeadlineNs === undefined ? undefined : roundOneDecimal(frameDeadlineNs / 1_000_000),
-    refreshRateHz:
-      frameDeadlineNs === undefined ? undefined : roundOneDecimal(1_000_000_000 / frameDeadlineNs),
+      refreshRateHz === undefined ? undefined : roundOneDecimal(1000 / refreshRateHz),
+    refreshRateHz,
   };
+}
+
+export function parseAndroidDisplayRefreshRateHz(dumpsysDisplay: string): number | undefined {
+  const token = dumpsysDisplay.match(/^\s*mActiveRenderFrameRate=([0-9]+(?:\.[0-9]+)?)/m)?.[1];
+  const refreshRateHz = token === undefined ? undefined : roundOneDecimal(Number(token));
+  return refreshRateHz !== undefined && refreshRateHz > 0 ? refreshRateHz : undefined;
 }
 
 function buildAndroidWorstWindows(options: {

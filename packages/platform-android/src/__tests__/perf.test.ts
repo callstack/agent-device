@@ -5,7 +5,10 @@ import { test, vi } from 'vitest';
 import './test-utils/android-host-test-setup.ts';
 import type { AndroidAdbExecutor } from '../adb-executor.ts';
 import { androidAdbResultError } from '../adb-failure.ts';
-import { parseAndroidFramePerfSample } from '../perf-frame-parser.ts';
+import {
+  parseAndroidDisplayRefreshRateHz,
+  parseAndroidFramePerfSample,
+} from '../perf-frame-parser.ts';
 import { captureAndroidHeapSnapshot, parseAndroidMemInfoSample } from '../perf.ts';
 import {
   cleanupAndroidNativePerfSession,
@@ -199,6 +202,7 @@ test('parseAndroidFramePerfSample summarizes dropped frame percentage from frame
     ].join('\n'),
     'com.example.app',
     '2026-04-01T10:00:00.000Z',
+    60,
   );
 
   assert.equal(sample.droppedFrameCount, 2);
@@ -209,6 +213,17 @@ test('parseAndroidFramePerfSample summarizes dropped frame percentage from frame
   assert.equal(sample.method, 'adb-shell-dumpsys-gfxinfo-framestats');
   assert.equal(sample.source, 'framestats-rows');
   assert.equal(sample.worstWindows?.[0]?.missedDeadlineFrameCount, 2);
+});
+
+test('parseAndroidDisplayRefreshRateHz reads the active render frame rate', () => {
+  const dumpsys = [
+    '  mActiveModeId=1',
+    '  mActiveRenderFrameRate=30.000002',
+    '  mBaseDisplayInfo=x',
+  ];
+  assert.equal(parseAndroidDisplayRefreshRateHz(dumpsys.join('\n')), 30);
+  assert.equal(parseAndroidDisplayRefreshRateHz('mActiveRenderFrameRate=60.000004'), 60);
+  assert.equal(parseAndroidDisplayRefreshRateHz(''), undefined);
 });
 
 test('parseAndroidFramePerfSample prefers Android gfxinfo janky frame summary', () => {
@@ -238,7 +253,7 @@ test('parseAndroidFramePerfSample prefers Android gfxinfo janky frame summary', 
   assert.equal(sample.source, 'android-gfxinfo-summary');
 });
 
-test('parseAndroidFramePerfSample omits frame deadline when rows are too sparse', () => {
+test('parseAndroidFramePerfSample omits refresh rate when the display rate is unknown', () => {
   const sample = parseAndroidFramePerfSample(
     [
       'Applications Graphics Acceleration Info:',
@@ -703,6 +718,10 @@ function makePerfettoTraceAdbExecutor(
     staticAdbResponse(containsAdbArg('kill -INT')),
     staticAdbResponse(containsAdbArg('stat -c %s'), '5\n'),
     pullAdbResponse(outPath, 'trace'),
+    staticAdbResponse(
+      exactAdbArgs('shell', 'dumpsys', 'display'),
+      '  mActiveRenderFrameRate=60.0\n',
+    ),
     staticAdbResponse(
       exactAdbArgs('shell', 'dumpsys', 'gfxinfo', 'com.example.app', 'framestats'),
       [

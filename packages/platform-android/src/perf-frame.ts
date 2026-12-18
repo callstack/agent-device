@@ -1,7 +1,11 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { resolveAndroidAdbExecutor, runAdbShell, type AndroidAdbExecutor } from './adb-executor.ts';
-import { parseAndroidFramePerfSample, type AndroidFramePerfSample } from './perf-frame-parser.ts';
+import {
+  parseAndroidDisplayRefreshRateHz,
+  parseAndroidFramePerfSample,
+  type AndroidFramePerfSample,
+} from './perf-frame-parser.ts';
 
 export type { AndroidFramePerfSample } from './perf-frame-parser.ts';
 
@@ -22,10 +26,15 @@ export async function sampleAndroidFramePerf(
     const result = await runAdbShell(adb, ['dumpsys', 'gfxinfo', packageName, 'framestats'], {
       timeoutMs: ANDROID_FRAME_PERF_TIMEOUT_MS,
     });
+    const display = await runAdbShell(adb, ['dumpsys', 'display'], {
+      allowFailure: true,
+      timeoutMs: ANDROID_FRAME_PERF_TIMEOUT_MS,
+    });
     const sample = parseAndroidFramePerfSample(
       result.stdout,
       packageName,
       new Date().toISOString(),
+      parseAndroidDisplayRefreshRateHz(display.stdout),
     );
     await resetAndroidFramePerfStats(device, packageName, options);
     return sample;
