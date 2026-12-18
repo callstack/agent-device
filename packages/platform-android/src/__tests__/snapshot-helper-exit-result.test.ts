@@ -1,15 +1,8 @@
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, test, vi } from 'vitest';
+import { afterEach, beforeEach, onTestFinished, test, vi } from 'vitest';
 import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
-
-// The runtime-retire settle delay is a device fact this file never observes (the seam is pinned in
-// the snapshot-helper-runtime, snapshot-results and start-retry tests).
-vi.mock('../adb.ts', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../adb.ts')>()),
-  sleep: vi.fn(async () => {}),
-}));
 import {
   captureAndroidSnapshotWithHelper,
   parseAndroidSnapshotHelperOutput,
@@ -23,6 +16,7 @@ import {
 import { recordInstrumentationProcess } from '../instrumentation-helper.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
 import { resetAndroidSnapshotHelperRetirements } from '../snapshot-helper-retirement.ts';
+import * as adb from '../adb.ts';
 import { snapshotAndroid } from '../snapshot.ts';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { readAndroidCaptureFailureReason } from '@agent-device/contracts/android-snapshot-quality';
@@ -49,14 +43,13 @@ const captureOverSession = (options: CaptureOptions) =>
   captureAndroidSnapshotWithHelperSession(options, currentInstallCheck());
 const captureOneShot = (options: CaptureOptions) =>
   captureAndroidSnapshotWithHelper(options, currentInstallCheck());
-type FailedRun = { exitCode: number; stdout: string; stderr?: string; signal?: string };
+
 beforeEach(async () => {
   resetAndroidSnapshotHelperRetirements();
   await resetAndroidSnapshotHelperSessions();
 });
-afterEach(async () => {
-  await resetAndroidSnapshotHelperSessions();
-});
+
+afterEach(() => resetAndroidSnapshotHelperSessions());
 
 // Instrumentation outputs as `am instrument -w` prints them when the helper never reports.
 const ABORTED_RUN = [
@@ -65,12 +58,15 @@ const ABORTED_RUN = [
   'INSTRUMENTATION_ABORTED: System has crashed.',
   '',
 ].join('\n');
+
 const CRASHED_RUN = [
   'INSTRUMENTATION_RESULT: shortMsg=java.lang.IllegalStateException',
   'INSTRUMENTATION_RESULT: longMsg=java.lang.IllegalStateException: UiAutomation not connected',
   'INSTRUMENTATION_CODE: 0',
   '',
 ].join('\n');
+
+type FailedRun = { exitCode: number; stdout: string; stderr?: string; signal?: string };
 
 type ExitResultFields = {
   withheldFields?: string[];
@@ -89,6 +85,7 @@ type ExitResultFields = {
 const SECRET = 'hunter2-account-number';
 const SECRET_XML = `<hierarchy rotation="0"><node text="${SECRET}" bounds="[0,0][10,10]" /></hierarchy>`;
 const SECRET_BASE64 = Buffer.from(SECRET_XML).toString('base64');
+
 const emulator: DeviceInfo = {
   platform: 'android',
   id: 'emulator-5556',
@@ -105,6 +102,7 @@ async function captureError(run: FailedRun): Promise<AppError> {
   }
   throw new Error('expected the capture to fail');
 }
+
 async function captureExitResult(run: FailedRun): Promise<ExitResultFields> {
   return (await captureError(run)).details?.instrumentation as ExitResultFields;
 }
@@ -339,9 +337,11 @@ test('stdout is never copied: only parsed protocol fields reach the details', as
 });
 
 test('a sensitive value never reaches the instrumentation detail or the log wherever the helper printed it', async () => {
+  // Each failing capture resets the helper. Only skip the device settle delay in this matrix.
+  const sleep = vi.spyOn(adb, 'sleep').mockResolvedValue(undefined);
+  onTestFinished(() => sleep.mockRestore());
   const quoted = `${'p'.repeat(1_015)}password="${SECRET}" trailing`;
   const onStdout: FailedRun[] = [
-    // A complete encoded payload.
     { exitCode: 1, stdout: `${encodedPayload(SECRET_XML)}\nINSTRUMENTATION_STATUS_CODE: 1` },
     // An unknown status key carrying raw XML.
     { exitCode: 1, stdout: `INSTRUMENTATION_STATUS: stream=${SECRET_XML}\n` },
@@ -350,7 +350,6 @@ test('a sensitive value never reaches the instrumentation detail or the log wher
       exitCode: 1,
       stdout: `INSTRUMENTATION_STATUS: detail=ret" text="${SECRET}" bounds="[0,0][1,1]" />\n`,
     },
-    // A tagless fragment as a free line.
     { exitCode: 1, stdout: `ret" text="${SECRET}" bounds="[0,0][1,1]" />\n` },
     // A fragment as a continuation of an open message, and inline in each retained value.
     {
