@@ -75,10 +75,12 @@ export async function createPidScopedAppLogProcess(
   // close is retried by the next finish.
   let outputDisposal: Promise<void> | undefined;
   const disposeOutput = async () =>
-    await (outputDisposal ??= output[Symbol.asyncDispose]().catch((error: unknown) => {
-      outputDisposal = undefined;
-      throw error;
-    }));
+    await (outputDisposal ??= Promise.resolve(output[Symbol.asyncDispose]()).catch(
+      (error: unknown) => {
+        outputDisposal = undefined;
+        throw error;
+      },
+    ));
   const monitor = monitorPidScopedProcess({
     initialProcess: active && initialPid ? { pid: initialPid, process: active } : undefined,
     stopped: () => stopped,
