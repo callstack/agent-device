@@ -1,8 +1,8 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { EnvMap } from '@agent-device/kernel/source-value';
-import { hostFileStatSync } from './host-file.ts';
 
 /** The host-path refusals this module answers with. */
 const HOST_PATH_REASONS = {
@@ -143,7 +143,7 @@ function resolveWindowsNpmCliScript(
 
 function isHostFile(filePath: string): boolean {
   try {
-    return hostFileStatSync(filePath).isFile();
+    return fs.statSync(filePath).isFile();
   } catch {
     return false;
   }
