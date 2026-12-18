@@ -267,6 +267,40 @@ test('classifyTouchReceiverReading: an unnamed non-ancestor overlay containing t
     ]),
     { kind: 'other', receiver: toast },
   );
+  // A different-identifier or named element later in the chain prevents host fallback.
+  assert.deepEqual(
+    classifyTouchReceiverReading(
+      measured(overlay, { identifier: 'settle-overlay-panel', rect: SCREEN }),
+      photoCell,
+      undefined,
+      [{ type: 'Other', rect: hostRect }],
+    ),
+    { kind: 'other', receiver: overlay },
+  );
+  assert.deepEqual(
+    classifyTouchReceiverReading(
+      measured(overlay, { label: 'Overlay', rect: SCREEN }),
+      photoCell,
+      undefined,
+      [{ type: 'Other', rect: hostRect }],
+    ),
+    { kind: 'other', receiver: overlay },
+  );
+  // A target-sized unnamed overlay matching a target-sized unnamed Other ancestor does not confirm.
+  const sameSizeOverlay = { rect: photoCell.rect };
+  assert.deepEqual(
+    classifyTouchReceiverReading(measured(sameSizeOverlay), photoCell, undefined, [
+      { type: 'Other', rect: photoCell.rect },
+    ]),
+    { kind: 'other', receiver: sameSizeOverlay },
+  );
+  // A non-Other unnamed container ancestor does not confirm the target.
+  assert.deepEqual(
+    classifyTouchReceiverReading(measured(overlay), photoCell, undefined, [
+      { type: 'ScrollView', rect: hostRect },
+    ]),
+    { kind: 'other', receiver: overlay },
+  );
 });
 
 test('classifyTouchReceiverReading: a named different-identifier overlay still gives other with host ancestors', () => {

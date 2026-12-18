@@ -21,11 +21,17 @@ import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts
 import type { TouchReceiverElement } from '@agent-device/contracts/selector-observation-runtime';
 import {
   buildSnapshotNodeMap,
+  collectViewportRects,
   findNearestScrollableAncestor,
   findSnapshotAncestor,
   isViewportRootNode,
+  normalizeType,
 } from '@agent-device/contracts/snapshot';
 import { intersectRects, isPositiveFiniteRect } from '@agent-device/kernel/rect';
+import {
+  areCapturedRectsAtSamePosition,
+  isCapturedRectWithin,
+} from '@agent-device/kernel/rect-center';
 import {
   SNAPSHOT_COVERING_LABEL_MAX_LENGTH,
   type SnapshotCoveringNode,
@@ -310,27 +316,45 @@ function touchReceiverHostAncestors(
   nodes: SnapshotNode[] | undefined,
   node: SnapshotNode,
 ): NonNullable<TouchReceiverTarget['ancestors']> {
-  if (!nodes || isNestedTouchControl(nodes, node)) return [];
-  const ancestors: Array<NonNullable<TouchReceiverTarget['ancestors']>[number]> = [];
+  if (!nodes || !isPositiveFiniteRect(node.rect) || isNestedTouchControl(nodes, node)) return [];
+  const targetRect = node.rect;
+  const viewportRects = collectViewportRects(nodes);
+  const ancestorChain: SnapshotNode[] = [];
+  const ancestorIndexes = new Set<number>([node.index]);
   findSnapshotAncestor(nodes, node, buildSnapshotNodeMap(nodes), (parent) => {
-    if (
-      isPositiveFiniteRect(parent.rect) &&
-      !isViewportRootNode(parent) &&
-      !isSemanticTouchTarget(parent) &&
-      !parent.label?.trim() &&
-      !parent.identifier?.trim()
-    ) {
-      ancestors.push({
-        ...(parent.type !== undefined ? { type: parent.type } : {}),
-        ...(parent.role !== undefined ? { role: parent.role } : {}),
-        ...(parent.subrole !== undefined ? { subrole: parent.subrole } : {}),
-        ...(parent.identifier !== undefined ? { identifier: parent.identifier } : {}),
-        ...(parent.label !== undefined ? { label: parent.label } : {}),
-        rect: parent.rect,
-      });
-    }
+    ancestorIndexes.add(parent.index);
+    ancestorChain.push(parent);
     return null;
   });
+  const ancestors: Array<NonNullable<TouchReceiverTarget['ancestors']>[number]> = [];
+  for (const parent of ancestorChain) {
+    const parentRect = parent.rect;
+    if (
+      !isPositiveFiniteRect(parentRect) ||
+      normalizeType(parent.type ?? '') !== 'other' ||
+      isViewportRootNode(parent) ||
+      isSemanticTouchTarget(parent) ||
+      parent.label?.trim() ||
+      parent.identifier?.trim() ||
+      !isCapturedRectWithin(targetRect, parentRect) ||
+      areCapturedRectsAtSamePosition(parentRect, targetRect) ||
+      viewportRects.some((viewport) => isCapturedRectWithin(viewport, parentRect)) ||
+      nodes.some(
+        (candidate) =>
+          !ancestorIndexes.has(candidate.index) &&
+          isPositiveFiniteRect(candidate.rect) &&
+          areCapturedRectsAtSamePosition(candidate.rect, parentRect),
+      )
+    ) {
+      continue;
+    }
+    ancestors.push({
+      ...(parent.type !== undefined ? { type: parent.type } : {}),
+      ...(parent.role !== undefined ? { role: parent.role } : {}),
+      ...(parent.subrole !== undefined ? { subrole: parent.subrole } : {}),
+      rect: parentRect,
+    });
+  }
   return ancestors;
 }
 
