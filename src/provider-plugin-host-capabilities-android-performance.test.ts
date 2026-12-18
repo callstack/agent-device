@@ -109,8 +109,6 @@ test('a lease native capture stops and cleans up through the lease ADB in later 
   const ok = { exitCode: 0, stdout: '', stderr: '' };
   const answerProbe = (line: string) => {
     if (line === 'shell pidof com.example.app') return { ...ok, stdout: '123' };
-    if (line === 'shell dumpsys package com.example.app')
-      return { ...ok, stdout: '    pkgFlags=[ DEBUGGABLE HAS_CODE ]' };
     if (line.includes('command -v')) return { ...ok, stdout: '/system/bin/simpleperf' };
     return undefined;
   };

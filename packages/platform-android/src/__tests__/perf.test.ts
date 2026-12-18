@@ -336,160 +336,134 @@ test('parseAndroidFramePerfSample treats a reset idle window as an available zer
   assert.equal(sample.source, 'android-gfxinfo-summary');
 });
 
-const APP_TARGET = /'--app' 'com\.example\.app'/;
-const PID_TARGET = /'-p' '1234'/;
-const DEBUGGABLE = '    pkgFlags=[ DEBUGGABLE HAS_CODE ALLOW_CLEAR_USER_DATA ]\n';
-const PROFILEABLE =
-  '    pkgFlags=[ HAS_CODE ]\n    privatePkgFlags=[ PROFILEABLE_BY_SHELL PRIVATE_FLAG_ACTIVITIES ]\n';
-const NEITHER = '    pkgFlags=[ HAS_CODE ALLOW_CLEAR_USER_DATA ]\n    privatePkgFlags=[ ]\n';
+type StartAnswer = { exitCode: number; stdout: string; stderr: string } | Error;
 
-function simpleperfAdb(
-  calls: (readonly string[])[],
-  packageDump: string | undefined,
-  start: { exitCode: number; stdout: string; stderr: string } | Error,
-  buildType = 'userdebug',
-): AndroidAdbExecutor {
-  return async (args) => {
+const started = (pid: string): StartAnswer => ({ exitCode: 0, stdout: `${pid}\n`, stderr: '' });
+// The start command forwards simpleperf's stderr with exit 1, which the ADB executor raises.
+const startExit = (stderr: string, details?: Record<string, unknown>) =>
+  androidAdbResultError('adb exited with code 1', { exitCode: 1, stdout: '', stderr }, details);
+
+/** A device whose `--app` and `-p` starts answer as scripted, recording every adb call. */
+function simpleperfAdb(answers: { app: StartAnswer; pid?: StartAnswer }) {
+  const calls: (readonly string[])[] = [];
+  const starts: Array<{ target: 'app' | 'pid'; remotePath: string }> = [];
+  const removed: string[] = [];
+  const adb: AndroidAdbExecutor = async (args) => {
     calls.push(args);
-    if (args.join('\0') === ['shell', 'getprop', 'ro.build.type'].join('\0')) {
-      return { exitCode: 0, stdout: `${buildType}\n`, stderr: '' };
-    }
     if (args.join('\0') === ['shell', 'pidof', 'com.example.app'].join('\0')) {
       return { exitCode: 0, stdout: '1234\n', stderr: '' };
-    }
-    if (args.join('\0') === ['shell', 'dumpsys', 'package', 'com.example.app'].join('\0')) {
-      return packageDump === undefined
-        ? { exitCode: 1, stdout: '', stderr: 'dumpsys unavailable' }
-        : {
-            exitCode: 0,
-            stdout: `Packages:\n  Package [com.example.app]:\n${packageDump}`,
-            stderr: '',
-          };
     }
     if (args[0] === 'shell' && args[1]?.includes("command -v 'simpleperf'")) {
       return { exitCode: 0, stdout: '/system/bin/simpleperf\n', stderr: '' };
     }
+    if (args.slice(0, 3).join(' ') === 'shell rm -f') {
+      removed.push(args[3]!);
+      return { exitCode: 0, stdout: '', stderr: '' };
+    }
     if (args[0] === 'shell' && args[1]?.includes('simpleperf')) {
-      if (start instanceof Error) throw start;
-      return start;
+      const target = args[1].includes("'--app' 'com.example.app'") ? 'app' : 'pid';
+      const remotePath = /'-o' '([^']+)'/.exec(args[1])?.[1] ?? '';
+      starts.push({ target, remotePath });
+      const answer = target === 'app' ? answers.app : answers.pid;
+      if (!answer) throw new Error('Unexpected pid attach');
+      if (answer instanceof Error) throw answer;
+      return answer;
     }
     throw new Error(`Unexpected adb call: ${args.join(' ')}`);
   };
+  return { adb, calls, starts, removed };
 }
 
-// Readable flags decide on every build; only unreadable flags fall back to the build type.
-test.each([
-  { app: 'debuggable', packageDump: DEBUGGABLE, buildType: 'user', target: APP_TARGET },
-  { app: 'debuggable', packageDump: DEBUGGABLE, buildType: 'userdebug', target: APP_TARGET },
-  {
-    app: 'profileable from shell',
-    packageDump: PROFILEABLE,
-    buildType: 'userdebug',
-    target: APP_TARGET,
-  },
-  {
-    app: 'neither debuggable nor profileable',
-    packageDump: NEITHER,
-    buildType: 'user',
-    target: PID_TARGET,
-  },
-  { app: 'with unreadable flags', packageDump: undefined, buildType: 'user', target: APP_TARGET },
-  {
-    app: 'with unreadable flags',
-    packageDump: undefined,
-    buildType: 'userdebug',
-    target: PID_TARGET,
-  },
-  { app: 'with unreadable flags', packageDump: undefined, buildType: 'eng', target: PID_TARGET },
-])(
-  'startAndroidSimpleperfProfile records a $app app on a $buildType build with the matching target',
-  async ({ packageDump, buildType, target }) => {
-    const calls: (readonly string[])[] = [];
-    const adb = simpleperfAdb(
-      calls,
-      packageDump,
-      { exitCode: 0, stdout: '5678\n', stderr: '' },
-      buildType,
-    );
-
-    const result = await startAndroidSimpleperfProfile(
-      ANDROID_EMULATOR,
-      'com.example.app',
-      '/tmp/cpu.perf.data',
-      { adb },
-    );
-
-    assert.equal(result.kind, 'simpleperf');
-    assert.equal(result.type, 'cpu-profile');
-    assert.equal(result.appPid, '1234');
-    assert.equal(result.profilerPid, '5678');
-    const command = calls.at(-1)?.[1] ?? '';
-    assert.match(command, /simpleperf.+record/);
-    assert.match(command, target);
-    assert.doesNotMatch(command, target === APP_TARGET ? PID_TARGET : APP_TARGET);
-    assert.equal(
-      calls.some((args) => args.includes('getprop')),
-      packageDump === undefined,
-    );
-  },
-);
-
-// The start command forwards simpleperf's stderr with exit 1, which the ADB executor raises.
-const startExit = (stderr: string, details?: Record<string, unknown>) =>
-  androidAdbResultError('adb exited with code 1', { exitCode: 1, stdout: '', stderr }, details);
-const REFUSED_ATTACH =
-  'simpleperf E event_selection_set.cpp:742] failed to open perf event file for event_type cpu-clock:u: Permission denied';
-
-async function startFailure(
-  packageDump: string,
-  start: Error | { exitCode: number; stdout: string; stderr: string },
-) {
-  const adb = simpleperfAdb([], packageDump, start);
+async function startSimpleperf(adb: AndroidAdbExecutor) {
   return await startAndroidSimpleperfProfile(
     ANDROID_EMULATOR,
     'com.example.app',
     '/tmp/cpu.perf.data',
     { adb },
-  ).then(
-    () => assert.fail('start should fail'),
-    (error: { message: string; details?: Record<string, unknown> }) => error,
   );
 }
 
-// Simpleperf gives no typed evidence of a refused attach, so it keeps the generic start error.
-test('a refused pid attach keeps the generic start error and its profileability hint', async () => {
-  const error = await startFailure(NEITHER, startExit(REFUSED_ATTACH));
-  assert.equal(error.message, 'adb exited with code 1');
-  assert.equal(error.details?.reason, undefined);
-  assert.equal(error.details?.action, 'start');
-  assert.match(String(error.details?.hint), /debuggable\/profileable/);
+function assertNoTargetProbe(calls: (readonly string[])[]): void {
+  assert.ok(!calls.some((args) => args.includes('dumpsys') || args.includes('getprop')));
+}
+
+test('startAndroidSimpleperfProfile records with --app when the app context allows it', async () => {
+  const device = simpleperfAdb({ app: started('5678') });
+  const result = await startSimpleperf(device.adb);
+  assert.equal(result.kind, 'simpleperf');
+  assert.equal(result.type, 'cpu-profile');
+  assert.equal(result.appPid, '1234');
+  assert.equal(result.profilerPid, '5678');
+  assert.deepEqual(
+    device.starts.map(({ target }) => target),
+    ['app'],
+  );
+  assert.equal(result.remotePath, device.starts[0]?.remotePath);
+  assertNoTargetProbe(device.calls);
+});
+
+test('a failed --app start retries once by pid with its own device file', async () => {
+  const device = simpleperfAdb({
+    app: startExit('simpleperf E cmd_record.cpp] app is not debuggable or profileable'),
+    pid: started('6789'),
+  });
+  const result = await startSimpleperf(device.adb);
+  assert.equal(result.profilerPid, '6789');
+  assert.deepEqual(
+    device.starts.map(({ target }) => target),
+    ['app', 'pid'],
+  );
+  const [appStart, pidStart] = device.starts;
+  assert.notEqual(appStart?.remotePath, pidStart?.remotePath);
+  assert.deepEqual(device.removed, [appStart?.remotePath]);
+  assert.equal(result.remotePath, pidStart?.remotePath);
+  assertNoTargetProbe(device.calls);
+});
+
+test('when both starts fail, the pid attach error is returned with the generic hint', async () => {
+  const device = simpleperfAdb({
+    app: startExit('app context refused'),
+    pid: startExit('pid attach refused'),
+  });
+  const error = await startSimpleperf(device.adb).then(
+    () => assert.fail('start should fail'),
+    (failure: { details?: Record<string, unknown> }) => failure,
+  );
+  assert.equal(error.details?.stderr, 'pid attach refused');
+  assert.equal(
+    error.details?.hint,
+    'Verify simpleperf is available, the app process is running, and the app/device permits native CPU profiling.',
+  );
+  assert.deepEqual(
+    device.starts.map(({ target }) => target),
+    ['app', 'pid'],
+  );
+  assert.equal(device.removed.length, 2);
+  assertNoTargetProbe(device.calls);
 });
 
 test.each([
-  {
-    failure: 'a lease transport failure',
-    start: startExit('', { reason: 'owner-unavailable' }),
-    reason: 'owner-unavailable',
-    message: 'adb exited with code 1',
-  },
-  {
-    failure: 'an unwritable output path',
-    start: startExit(
-      "simpleperf E record_file_writer.cpp:52] failed to open record file '/data/local/tmp/x': Permission denied",
-    ),
-    reason: undefined,
-    message: 'adb exited with code 1',
-  },
-  {
-    failure: 'a missing profiler pid',
-    start: { exitCode: 0, stdout: '', stderr: '' },
-    reason: undefined,
-    message: 'Android simpleperf did not return a profiler pid',
-  },
-])('a pid attach start keeps its own error for $failure', async ({ start, reason, message }) => {
-  const error = await startFailure(NEITHER, start);
-  assert.equal(error.message, message);
+  { failure: 'a canceled request', reason: 'request_canceled' },
+  { failure: 'a lost lease', reason: 'provider-instance-ended' },
+  { failure: 'an unavailable owner', reason: 'owner-unavailable' },
+])('$failure during the --app start propagates without a pid attach', async ({ reason }) => {
+  const device = simpleperfAdb({ app: startExit('', { reason }) });
+  const error = await startSimpleperf(device.adb).then(
+    () => assert.fail('start should fail'),
+    (failure: { details?: Record<string, unknown> }) => failure,
+  );
   assert.equal(error.details?.reason, reason);
+  assert.deepEqual(
+    device.starts.map(({ target }) => target),
+    ['app'],
+  );
+  assertNoTargetProbe(device.calls);
+});
+
+test('a missing profiler pid from the --app start retries by pid', async () => {
+  const device = simpleperfAdb({ app: started(''), pid: started('6789') });
+  const result = await startSimpleperf(device.adb);
+  assert.equal(result.profilerPid, '6789');
 });
 
 test('stopAndroidSimpleperfProfile pulls the profile artifact and reports compact metadata', async () => {

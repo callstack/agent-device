@@ -21,7 +21,6 @@ import {
   ANDROID_NATIVE_MAX_SECONDS,
   ANDROID_NATIVE_PROFILE_TIMEOUT_MS,
   ANDROID_NATIVE_REMOTE_DIR,
-  ANDROID_PERF_TIMEOUT_MS,
   ANDROID_SIMPLEPERF_METHOD,
   type AndroidNativePerfOptions,
   type AndroidNativePerfSession,
@@ -41,14 +40,30 @@ export async function startAndroidSimpleperfProfile(
   const adb = resolveAndroidAdbExecutor(device, options.adb);
   const appPid = await resolveAndroidAppPid(adb, packageName);
   await assertAndroidNativeToolAvailable(adb, 'simpleperf', packageName);
-  const remotePath = buildAndroidNativeRemotePath(packageName, 'cpu.perf.data');
-  let profilerPid: string;
-  try {
-    profilerPid = await startAndroidSimpleperfBackgroundTool(adb, appPid, remotePath, packageName);
-  } catch (error) {
-    await cleanupAndroidRemotePath(adb, remotePath);
-    throw error;
-  }
+  // Each attempt records to its own device file and removes it when the attempt fails.
+  const attempt = async (target: string[]) => {
+    const remotePath = buildAndroidNativeRemotePath(packageName, 'cpu.perf.data');
+    try {
+      const profilerPid = await startAndroidSimpleperfBackgroundTool(
+        adb,
+        target,
+        remotePath,
+        packageName,
+      );
+      return { remotePath, profilerPid };
+    } catch (error) {
+      await cleanupAndroidRemotePath(adb, remotePath);
+      throw error;
+    }
+  };
+  // `--app` records from the app's own context, which a debuggable or profileable app permits on
+  // every build. When that start fails, attaching by pid may still work for any other app.
+  const { remotePath, profilerPid } = await attempt(['--app', packageName]).catch(
+    async (error: unknown) => {
+      if (!retriesWithPidAttach(error)) throw error;
+      return await attempt(['-p', appPid]);
+    },
+  );
   const session = {
     type: 'cpu-profile',
     kind: 'simpleperf',
@@ -127,12 +142,11 @@ export async function writeAndroidSimpleperfReport(
 
 async function startAndroidSimpleperfBackgroundTool(
   adb: AndroidAdbExecutor,
-  appPid: string,
+  target: string[],
   remotePath: string,
   packageName: string,
 ): Promise<string> {
   try {
-    const target = await resolveSimpleperfRecordTarget(adb, appPid, packageName);
     const result = await runAdbShell(
       adb,
       [shellFragment(buildSimpleperfStartCommand(target, remotePath))],
@@ -152,29 +166,15 @@ async function startAndroidSimpleperfBackgroundTool(
   }
 }
 
-// A debuggable app, or one profileable from shell, records from its own context with `--app` on
-// every build, whatever the device's perf hardening; an app with neither flag is attached by pid.
-// When the flags cannot be read, the build type decides: shell cannot attach to an app pid on
-// `user` builds.
-async function resolveSimpleperfRecordTarget(
-  adb: AndroidAdbExecutor,
-  appPid: string,
-  packageName: string,
-): Promise<string[]> {
-  const read = async (words: string[]) =>
-    await runAdbShell(adb, words, { allowFailure: true, timeoutMs: ANDROID_PERF_TIMEOUT_MS });
-  const flags = await read(['dumpsys', 'package', packageName]);
-  const appContext =
-    flags.exitCode === 0
-      ? isDebuggableOrShellProfileable(flags.stdout)
-      : (await read(['getprop', 'ro.build.type'])).stdout.trim() === 'user';
-  return appContext ? ['--app', packageName] : ['-p', appPid];
-}
-
-function isDebuggableOrShellProfileable(packageDump: string): boolean {
+/**
+ * Only an untyped command failure of the app-context start retries by pid. A canceled request, a
+ * lost lease or connection, and every other failure that carries its own code or reason propagate.
+ */
+function retriesWithPidAttach(error: unknown): boolean {
   return (
-    /^\s*pkgFlags=\[[^\]]*\bDEBUGGABLE\b/m.test(packageDump) ||
-    /^\s*privatePkgFlags=\[[^\]]*\bPROFILEABLE_BY_SHELL\b/m.test(packageDump)
+    error instanceof AppError &&
+    error.code === 'COMMAND_FAILED' &&
+    error.details?.reason === undefined
   );
 }
 
