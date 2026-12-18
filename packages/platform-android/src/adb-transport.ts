@@ -589,6 +589,11 @@ export function requireManagedAndroidAdbSerial(
   serial: string,
 ): Readonly<AndroidAdbTarget> {
   requireUnconflictedAndroidAdbSelector(target.selector, serial);
+  // A later `-s` stays in the globals, where adb lets it win, so each one must name this device too.
+  const globals = target.hostGlobals ?? [];
+  for (let index = 0; index < globals.length; index += 1) {
+    if (globals[index] === '-s' && globals[index + 1] !== serial) throw transportMismatch('device');
+  }
   return { ...target, selector: { kind: 'serial', serial } };
 }
 

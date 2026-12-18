@@ -313,26 +313,71 @@ describe('serializeAndroidAdbInvocation', () => {
 });
 
 describe('a local device request', () => {
-  it('refuses a payload whose later -s names another device', async () => {
-    const { createDeviceAdbExecutor } = await import('./adb-provider-scope.ts');
+  const device = {
+    platform: 'android',
+    id: 'emulator-5554',
+    name: 'Pixel',
+    kind: 'emulator',
+  } as const;
+  const conflicting = [
+    ['-s', '127.0.0.1:62001', 'get-state'],
+    ['-s', 'emulator-5554', '-s', '127.0.0.1:62001', 'get-state'],
+  ];
+
+  async function bindRecordingHost() {
+    const { createLocalAndroidAdbProvider } = await import('./adb-provider-scope.ts');
     const { bindAndroidAdbHostStub } = await import('./adb-host.fixtures.ts');
     const calls: string[] = [];
+    const record = (invocation: Parameters<typeof serializeAndroidAdbInvocation>[0]) =>
+      calls.push(serializeAndroidAdbInvocation(invocation).join(' '));
     bindAndroidAdbHostStub({
       execAdb: async (invocation) => {
-        calls.push(serializeAndroidAdbInvocation(invocation).join(' '));
+        record(invocation);
         return { exitCode: 0, stdout: '', stderr: '' };
       },
+      spawnAdb: (invocation) => {
+        record(invocation);
+        return {} as never;
+      },
     });
-    const exec = createDeviceAdbExecutor({
-      platform: 'android',
-      id: 'emulator-5554',
-      name: 'Pixel',
-      kind: 'emulator',
-    });
-    await expect(exec(['-s', '127.0.0.1:62001', 'get-state'])).rejects.toThrow();
+    return { calls, provider: createLocalAndroidAdbProvider(device) };
+  }
+
+  it.each(conflicting)(
+    'refuses exec and spawn of %j, which reach another device',
+    async (...args) => {
+      const { calls, provider } = await bindRecordingHost();
+      await expect(provider.exec(args)).rejects.toThrow();
+      expect(() => provider.spawn!(args)).toThrow();
+      expect(calls).toEqual([]);
+    },
+  );
+
+  it('sends a payload whose every -s names this device', async () => {
+    const { calls, provider } = await bindRecordingHost();
+    await provider.exec(['get-state']);
+    await provider.exec(['-s', 'emulator-5554', 'get-state']);
+    provider.spawn!(['-s', 'emulator-5554', '-s', 'emulator-5554', 'logcat']);
+    expect(calls).toEqual([
+      '-s emulator-5554 get-state',
+      '-s emulator-5554 -s emulator-5554 get-state',
+      '-s emulator-5554 -s emulator-5554 -s emulator-5554 logcat',
+    ]);
+  });
+
+  it('refuses this device once a provider holds its serial', async () => {
+    const { excludeAndroidHostSerial } = await import('./adb-failure.ts');
+    const { calls, provider } = await bindRecordingHost();
+    const release = excludeAndroidHostSerial('emulator-5554');
+    try {
+      await expect(provider.exec(['-s', 'emulator-5554', 'get-state'])).rejects.toMatchObject({
+        details: { reason: 'android-host-serial-held-by-provider' },
+      });
+      expect(() => provider.spawn!(['logcat'])).toThrow();
+    } finally {
+      release();
+    }
     expect(calls).toEqual([]);
-    await exec(['get-state']);
-    expect(calls).toEqual(['-s emulator-5554 get-state']);
   });
 });
 
