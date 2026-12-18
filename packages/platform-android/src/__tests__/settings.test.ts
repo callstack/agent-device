@@ -511,7 +511,7 @@ test('readAndroidSetting dnd reads the exact mode from the zen_mode row and writ
     '3': 'alarms',
   };
   for (const [row, mode] of Object.entries(ladder)) {
-    await withFakeAdb(zenModeAdb(row), async ({ calls, device }) => {
+    await withFakeAdb(zenModeAdb(` ${row} \n`), async ({ calls, device }) => {
       const result = await readAndroidSetting(device, 'dnd');
       assert.deepEqual(result, {
         setting: 'dnd',
