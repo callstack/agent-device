@@ -63,13 +63,16 @@ test('declining an over-limit frame answers one fitting frame and keeps the sess
   mockLiveHelperSession();
   vi.mocked(sendAndroidSnapshotHelperSessionCommand).mockImplementation(async (_port, command) => {
     const [, requestId = ''] = command.split(' ', 2);
-    return [
-      `agentDeviceProtocol=${ANDROID_SNAPSHOT_HELPER_PROTOCOL}`,
-      `requestId=${requestId}`,
-      'ok=true',
-      '',
-      '',
-    ].join('\n');
+    return {
+      kind: 'answered',
+      response: [
+        `agentDeviceProtocol=${ANDROID_SNAPSHOT_HELPER_PROTOCOL}`,
+        `requestId=${requestId}`,
+        'ok=true',
+        '',
+        '',
+      ].join('\n'),
+    };
   });
 
   await expect(runTouchCommand(OVER_LIMIT_PAYLOAD)).resolves.toBeUndefined();
