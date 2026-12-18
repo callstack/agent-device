@@ -922,6 +922,9 @@ export function buildCommandUsageText(commandName: string): string | null {
     sections.push(replayPluginInstallHelp(native, installCommand));
     sections.push(getReplayBackendDeclaration(native, native, installCommand).help.body);
     sections.push(replayPluginInstallHelp(getReplayPluginInstallation('maestro'), installCommand));
+    sections.push(
+      'For plugin-backed cloud sessions, the daemon loads only the assigned provider package. If it lacks the required replay backend, execution fails with hosted_replay_unavailable.',
+    );
   }
   if (commandName === 'connect') {
     sections.push(`Optional provider plugins:\n${providerPluginHelp()}`);

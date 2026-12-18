@@ -21,6 +21,8 @@ export const PLUGIN_REASONS = {
   duplicateProvider: { reason: 'duplicate_provider' },
   // Two plugins claim the same replay backend.
   duplicateReplayBackend: { reason: 'duplicate_replay_backend' },
+  // The cloud session's provider package does not supply the requested replay backend.
+  hostedReplayUnavailable: { reason: 'hosted_replay_unavailable', commands: ['replay', 'test'] },
   // A request tries to load a plugin after the registry closed.
   registryClosed: { reason: 'plugin-registry-closed' },
   // The package exports no plugin entry or declares no provider contract this build can load.
