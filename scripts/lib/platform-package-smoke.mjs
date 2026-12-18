@@ -1,3 +1,4 @@
+import { stagePluginTarball } from '../release-package-smoke.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { runCmdSync } from '@agent-device/host-kit/command';
@@ -13,11 +14,9 @@ export function preparePlatformPackage(platform, scratch, env, timeoutMs = 120_0
   const packed = parseNpmPackOutput(
     run('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', scratch], repo),
   );
-  run(
-    'pnpm',
-    ['pack', '--out', path.join(scratch, `${platform}.tgz`)],
-    path.join(repo, 'packages', `platform-${platform}`),
-  );
+  const directory = path.join(repo, 'packages', `platform-${platform}`);
+  const tarball = path.join(scratch, `${platform}.tgz`);
+  stagePluginTarball(directory, tarball, () => run('pnpm', ['pack', '--out', tarball], directory));
   fs.writeFileSync(path.join(scratch, 'package.json'), '{"private":true}');
   run(
     'npm',
