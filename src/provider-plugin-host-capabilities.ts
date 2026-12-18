@@ -69,8 +69,8 @@ async function createProviderAndroidHost(runOnHost: RunOnHost): Promise<Provider
           ? { command: `adb ${mechanics.serializeAndroidAdbInvocation(invocation).join(' ')}` }
           : undefined,
       ),
-    createLeaseInteractor: (device, adb) =>
-      withMethodScope(createAndroidInteractor(device, adb), runOnHost),
+    createLeaseInteractor: (device, adb, runner) =>
+      withMethodScope(createAndroidInteractor(device, adb, runner), runOnHost),
     bindRuntimeHints: (device, adb) => {
       const run = scoped(device, adb) as RunOnHost;
       return {
