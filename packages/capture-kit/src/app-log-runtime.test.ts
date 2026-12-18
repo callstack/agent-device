@@ -260,3 +260,37 @@ test('the PID monitor retries a failed poll but ends when its owner cannot reach
   assert.equal(live.terminate.mock.calls.length, 1);
   assert.equal(live.dispose.mock.calls.length, 1);
 });
+
+test('an ending PID monitor waits for its child to exit even when terminate fails', async () => {
+  const exit = Promise.withResolvers<{ stdout: string; stderr: string; exitCode: number }>();
+  const live = processFixture(exit);
+  const refused = new Error('terminate refused');
+  live.terminate.mockImplementationOnce(async () => {
+    throw refused;
+  });
+  const sleeps = controlledSleeps();
+  const lost = new AppError('COMMAND_FAILED', 'lease gone', { reason: 'owner-unavailable' });
+  let settled = false;
+  const monitor = monitorPidScopedProcess({
+    initialProcess: { pid: '123', process: live.process },
+    stopped: () => false,
+    setActive: vi.fn(),
+    setState: vi.fn(),
+    resolvePid: vi.fn().mockRejectedValue(lost),
+    startProcess: vi.fn(),
+    sleep: sleeps.sleep,
+  }).finally(() => {
+    settled = true;
+  });
+
+  await vi.waitFor(() => assert.equal(sleeps.pending(), 1));
+  sleeps.releaseNext();
+  await vi.waitFor(() => assert.equal(live.terminate.mock.calls.length, 1));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(settled, false);
+  assert.equal(live.dispose.mock.calls.length, 0);
+
+  exit.resolve({ stdout: '', stderr: '', exitCode: 0 });
+  await assert.rejects(monitor, (error) => error === refused);
+  assert.equal(live.dispose.mock.calls.length, 1);
+});

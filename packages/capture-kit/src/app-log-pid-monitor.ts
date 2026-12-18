@@ -104,8 +104,12 @@ async function pollActiveProcessPid(
   while (!input.stopped() && !wait.settled()) {
     if (!(await waitForPidPoll(input, wait))) return;
     const observedPid = await resolvePidOrUnknown(input).catch(async (error: unknown) => {
-      await scopedProcess.process.terminate();
-      await scopedProcess.process.wait.catch(() => {});
+      // The sink closes after this, so it waits for the child to exit even when terminate fails.
+      try {
+        await scopedProcess.process.terminate();
+      } finally {
+        await scopedProcess.process.wait.catch(() => {});
+      }
       throw error;
     });
     if (input.stopped()) return;
