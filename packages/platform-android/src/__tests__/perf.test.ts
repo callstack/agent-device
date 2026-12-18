@@ -337,40 +337,54 @@ test('parseAndroidFramePerfSample treats a reset idle window as an available zer
 
 const APP_TARGET = /'--app' 'com\.example\.app'/;
 const PID_TARGET = /'-p' '1234'/;
+const DEBUGGABLE = '    pkgFlags=[ DEBUGGABLE HAS_CODE ALLOW_CLEAR_USER_DATA ]\n';
+const PROFILEABLE =
+  '    pkgFlags=[ HAS_CODE ]\n    privatePkgFlags=[ PROFILEABLE_BY_SHELL PRIVATE_FLAG_ACTIVITIES ]\n';
+const NEITHER = '    pkgFlags=[ HAS_CODE ALLOW_CLEAR_USER_DATA ]\n    privatePkgFlags=[ ]\n';
+
+function simpleperfAdb(
+  calls: (readonly string[])[],
+  packageDump: string | undefined,
+  start: { exitCode: number; stdout: string; stderr: string },
+): AndroidAdbExecutor {
+  return async (args) => {
+    calls.push(args);
+    if (args.join('\0') === ['shell', 'pidof', 'com.example.app'].join('\0')) {
+      return { exitCode: 0, stdout: '1234\n', stderr: '' };
+    }
+    if (args.join('\0') === ['shell', 'dumpsys', 'package', 'com.example.app'].join('\0')) {
+      return packageDump === undefined
+        ? { exitCode: 1, stdout: '', stderr: 'dumpsys unavailable' }
+        : {
+            exitCode: 0,
+            stdout: `Packages:\n  Package [com.example.app]:\n${packageDump}`,
+            stderr: '',
+          };
+    }
+    if (args[0] === 'shell' && args[1]?.includes("command -v 'simpleperf'")) {
+      return { exitCode: 0, stdout: '/system/bin/simpleperf\n', stderr: '' };
+    }
+    if (args[0] === 'shell' && args[1]?.includes('simpleperf')) return start;
+    throw new Error(`Unexpected adb call: ${args.join(' ')}`);
+  };
+}
+
+// The build type, perf_harden and perf_event_paranoid are never read: the app's own flags decide.
 test.each([
-  { buildType: 'user', paranoid: '-1', target: APP_TARGET, other: /'-p'/ },
-  { buildType: 'userdebug', paranoid: '1', target: PID_TARGET, other: /'--app'/ },
-  // security.perf_harden=1 raises the level to 3, so shell cannot open perf events on an app pid.
-  { buildType: 'userdebug', paranoid: '3', target: APP_TARGET, other: /'-p'/ },
-  // A device that set perf_harden=1 but lowered the level again still allows pid attach.
-  { buildType: 'userdebug', paranoid: '-1', target: PID_TARGET, other: /'--app'/ },
-  // A level that cannot be read is treated as restricted.
-  { buildType: 'userdebug', paranoid: undefined, target: APP_TARGET, other: /'-p'/ },
+  { app: 'debuggable', packageDump: DEBUGGABLE, target: APP_TARGET, other: /'-p'/ },
+  { app: 'profileable from shell', packageDump: PROFILEABLE, target: APP_TARGET, other: /'-p'/ },
+  {
+    app: 'neither debuggable nor profileable',
+    packageDump: NEITHER,
+    target: PID_TARGET,
+    other: /'--app'/,
+  },
+  { app: 'with unreadable flags', packageDump: undefined, target: APP_TARGET, other: /'-p'/ },
 ])(
-  'startAndroidSimpleperfProfile starts a bounded simpleperf recorder on a $buildType build with perf_event_paranoid=$paranoid',
-  async ({ buildType, paranoid, target, other }) => {
+  'startAndroidSimpleperfProfile records a $app app with the matching target',
+  async ({ packageDump, target, other }) => {
     const calls: (readonly string[])[] = [];
-    const adb: AndroidAdbExecutor = async (args) => {
-      calls.push(args);
-      if (args.join('\0') === ['shell', 'pidof', 'com.example.app'].join('\0')) {
-        return { exitCode: 0, stdout: '1234\n', stderr: '' };
-      }
-      if (args.join('\0') === ['shell', 'getprop', 'ro.build.type'].join('\0')) {
-        return { exitCode: 0, stdout: `${buildType}\n`, stderr: '' };
-      }
-      if (args.join('\0') === ['shell', 'cat', '/proc/sys/kernel/perf_event_paranoid'].join('\0')) {
-        return paranoid === undefined
-          ? { exitCode: 1, stdout: '', stderr: 'Permission denied' }
-          : { exitCode: 0, stdout: `${paranoid}\n`, stderr: '' };
-      }
-      if (args[0] === 'shell' && args[1]?.includes("command -v 'simpleperf'")) {
-        return { exitCode: 0, stdout: '/system/bin/simpleperf\n', stderr: '' };
-      }
-      if (args[0] === 'shell' && args[1]?.includes('simpleperf')) {
-        return { exitCode: 0, stdout: '5678\n', stderr: '' };
-      }
-      throw new Error(`Unexpected adb call: ${args.join(' ')}`);
-    };
+    const adb = simpleperfAdb(calls, packageDump, { exitCode: 0, stdout: '5678\n', stderr: '' });
 
     const result = await startAndroidSimpleperfProfile(
       ANDROID_EMULATOR,
@@ -387,8 +401,29 @@ test.each([
     assert.match(command, /simpleperf.+record/);
     assert.match(command, target);
     assert.doesNotMatch(command, other);
+    assert.ok(!calls.some((args) => args.includes('getprop') || args.includes('cat')));
   },
 );
+
+test('a refused pid attach names the debuggable or profileable requirement', async () => {
+  const calls: (readonly string[])[] = [];
+  const adb = simpleperfAdb(calls, NEITHER, {
+    exitCode: 1,
+    stdout: '',
+    stderr:
+      'simpleperf E event_selection_set.cpp:742] failed to open perf event file for event_type cpu-clock:u: Permission denied',
+  });
+
+  await assert.rejects(
+    startAndroidSimpleperfProfile(ANDROID_EMULATOR, 'com.example.app', '/tmp/cpu.perf.data', {
+      adb,
+    }),
+    (error: { details?: { reason?: unknown; hint?: unknown } }) =>
+      error.details?.reason === 'android_simpleperf_app_not_profileable' &&
+      typeof error.details.hint === 'string' &&
+      error.details.hint.includes('debuggable or profileable'),
+  );
+});
 
 test('stopAndroidSimpleperfProfile pulls the profile artifact and reports compact metadata', async () => {
   const tmpDir = await mkdtempForTest('agent-device-simpleperf-test-');

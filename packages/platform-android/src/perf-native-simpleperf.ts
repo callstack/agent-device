@@ -10,7 +10,10 @@ import {
   stopAndroidNativePerfSession,
   writeJsonArtifact,
 } from './perf-native-artifacts.ts';
-import { annotateAndroidNativePerfError } from './perf-native-errors.ts';
+import {
+  ANDROID_SIMPLEPERF_REASONS,
+  annotateAndroidNativePerfError,
+} from './perf-native-errors.ts';
 import { parseSimpleperfReportEntries } from './perf-native-report.ts';
 import {
   assertAndroidNativeToolAvailable,
@@ -131,8 +134,9 @@ async function startAndroidSimpleperfBackgroundTool(
   remotePath: string,
   packageName: string,
 ): Promise<string> {
+  let target: string[] | undefined;
   try {
-    const target = await resolveSimpleperfRecordTarget(adb, appPid, packageName);
+    target = await resolveSimpleperfRecordTarget(adb, appPid, packageName);
     const result = await runAdbShell(
       adb,
       [shellFragment(buildSimpleperfStartCommand(target, remotePath))],
@@ -148,31 +152,42 @@ async function startAndroidSimpleperfBackgroundTool(
       hint: 'Retry perf. If simpleperf exits immediately, verify the app is profileable and the device permits native profiling.',
     });
   } catch (error) {
-    throw annotateAndroidNativePerfError('start', 'simpleperf', packageName, error);
+    const annotated = annotateAndroidNativePerfError('start', 'simpleperf', packageName, error);
+    if (target?.[0] !== '-p') throw annotated;
+    throw new AppError(
+      annotated.code,
+      annotated.message,
+      {
+        ...annotated.details,
+        reason: ANDROID_SIMPLEPERF_REASONS.appNotProfileable.reason,
+        hint: `${packageName} is neither debuggable nor profileable, so Simpleperf attached to its process, which this device refused. Install a debuggable or profileable build, then retry perf cpu profile start.`,
+      },
+      annotated,
+    );
   }
 }
 
-// Shell can attach to an app pid only on non-`user` builds whose `perf_event_paranoid` is 1 or lower;
-// `security.perf_harden=1` raises it, but a device may lower it again. Otherwise `--app` records
-// from the app's own context, so the app must be debuggable or profileable. A paranoid level that
-// cannot be read is treated as restricted.
+// A debuggable app, or one profileable from shell, records from its own context with `--app` on
+// every build, whatever the device's perf hardening. Only an app with neither flag is attached by
+// pid, which a hardened device refuses. Flags that cannot be read are treated as profileable.
 async function resolveSimpleperfRecordTarget(
   adb: AndroidAdbExecutor,
   appPid: string,
   packageName: string,
 ): Promise<string[]> {
-  const read = async (words: string[]) => {
-    const result = await runAdbShell(adb, words, {
-      allowFailure: true,
-      timeoutMs: ANDROID_PERF_TIMEOUT_MS,
-    });
-    return result.exitCode === 0 ? result.stdout.trim() : undefined;
-  };
-  if ((await read(['getprop', 'ro.build.type'])) === 'user') return ['--app', packageName];
-  const paranoid = await read(['cat', '/proc/sys/kernel/perf_event_paranoid']);
-  const pidAttachAllowed =
-    paranoid !== undefined && /^-?\d+$/.test(paranoid) && Number(paranoid) <= 1;
-  return pidAttachAllowed ? ['-p', appPid] : ['--app', packageName];
+  const result = await runAdbShell(adb, ['dumpsys', 'package', packageName], {
+    allowFailure: true,
+    timeoutMs: ANDROID_PERF_TIMEOUT_MS,
+  });
+  const appContext = result.exitCode !== 0 || isDebuggableOrShellProfileable(result.stdout);
+  return appContext ? ['--app', packageName] : ['-p', appPid];
+}
+
+function isDebuggableOrShellProfileable(packageDump: string): boolean {
+  return (
+    /^\s*pkgFlags=\[[^\]]*\bDEBUGGABLE\b/m.test(packageDump) ||
+    /^\s*privatePkgFlags=\[[^\]]*\bPROFILEABLE_BY_SHELL\b/m.test(packageDump)
+  );
 }
 
 function buildSimpleperfStartCommand(target: string[], remotePath: string): string {

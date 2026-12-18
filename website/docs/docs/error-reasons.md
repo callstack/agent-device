@@ -322,6 +322,12 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `orientation-unverified` | The orientation was sent, but the panel table does not report it afterwards. |
 | `orientation-panel-table-unavailable` | The foldable's guest panel table could not be read. |
 
+### `perf`
+
+| Reason | Meaning |
+| --- | --- |
+| `android_simpleperf_app_not_profileable` | The app is neither debuggable nor profileable from shell, so Simpleperf attached to its process, and the start failed. Install a debuggable or profileable build of the app. |
+
 ### `plugins`
 
 | Reason | Meaning |
@@ -660,6 +666,12 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `android-input-budget-exhausted` | The request had no room left for one helper input attempt, so nothing was sent. |
+
+### Android simpleperf
+
+| Reason | Meaning |
+| --- | --- |
+| `android_simpleperf_app_not_profileable` | The app is neither debuggable nor profileable from shell, so Simpleperf attached to its process, and the start failed. Install a debuggable or profileable build of the app. |
 
 ### Android snapshot helper
 
