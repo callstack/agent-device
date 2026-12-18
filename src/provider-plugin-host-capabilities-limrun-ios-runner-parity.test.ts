@@ -137,7 +137,7 @@ test('remote tools execute the shared text-size, status bar and biometric settin
 /**
  * Serves the remote global domain to `simctl spawn booted defaults` as a Limrun instance does: only
  * `defaults read|write|delete` pass its spawn allowlist, so `defaults export` is refused. A read
- * of an absent key exits 1 the way `defaults` does. `deleteExitCode` is what a refused delete
+ * of an absent key exits 1 with the instance's own wording. `deleteExitCode` is what a refused delete
  * exits with.
  */
 function withRemoteDefaults(
@@ -177,7 +177,7 @@ function defaultsResult(
         ? {
             code: 1,
             stdout: '',
-            stderr: `The domain/default pair of (kCFPreferencesAnyApplication, ${key}) does not exist\n`,
+            stderr: `Could not find key '${key}' in domain 'kCFPreferencesAnyApplication'\n`,
           }
         : { ...ok, stdout: stored };
     }

@@ -72,8 +72,8 @@ async function readLocaleDefaults(device: DeviceInfo): Promise<{
 }
 
 /**
- * One key of the global domain, or undefined when the domain does not hold it: `defaults read`
- * then exits 1 and says the domain/default pair does not exist. Any other failure fails the read.
+ * One key of the global domain, or undefined when the domain does not hold it. Any other failure
+ * fails the read.
  */
 async function readGlobalDefault(device: DeviceInfo, key: string): Promise<string | undefined> {
   const result = await runSimctlForDevice(
@@ -81,8 +81,20 @@ async function readGlobalDefault(device: DeviceInfo, key: string): Promise<strin
     ['spawn', device.id, 'defaults', 'read', '-g', key],
     { allowFailure: true },
   );
-  if (result.exitCode === 1 && result.stderr.includes('does not exist')) return undefined;
+  if (isMissingDefaultsKey(result)) return undefined;
   return requireExecSuccess(result, 'Failed to read the iOS simulator locale').stdout;
+}
+
+/**
+ * `defaults read` exits 1 for a key the domain does not hold, and says so in one of two ways:
+ * - a local simulator's `defaults`: "The domain/default pair of (…, <key>) does not exist";
+ * - a Limrun instance's `defaults`: "Could not find key '<key>' in domain '…'".
+ */
+function isMissingDefaultsKey(result: { exitCode: number; stderr: string }): boolean {
+  return (
+    result.exitCode === 1 &&
+    (result.stderr.includes(') does not exist') || result.stderr.includes('Could not find key '))
+  );
 }
 
 /** `defaults read` prints an array as an old-style plist, quoting only some items: `(\n    "en-US",\n    en\n)`. */
