@@ -391,7 +391,7 @@ async function dispatchAndPublishOpen(
     data: timing,
   });
   const nextRef = publishOpenSession({
-    metro: { replace: await forward.finish() },
+    metro: { replace: forward.finish() },
     req,
     sessionStore,
     sessionName,
@@ -405,7 +405,7 @@ async function dispatchAndPublishOpen(
     bootOwnership,
     androidLaunchIdentity: params.androidLaunchIdentity,
   });
-  forward.commit();
+  await forward.commit();
   const openResult = buildOpenResult({
     sessionName: openDispatchSession?.name ?? resolvePublicSessionName(req),
     sessionStateDir,

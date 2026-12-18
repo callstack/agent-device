@@ -47,6 +47,7 @@ import {
   dispatchApplicationLifecycleEffect,
   resolveOpenTargetFixture,
 } from '../../../../__tests__/support/application-lifecycle-runtime-fixture.ts';
+import { providerRuntimeOwner } from '@agent-device/contracts/platform-runtime';
 import { resolveAndroidPackageForOpen } from '@agent-device/platform-android/mechanics';
 import {
   makeAndroidEmulator,
@@ -120,11 +121,13 @@ test('unsupported forwarding fails before applying hints or launching the app', 
 function bindMetro(
   create: () => Promise<() => Promise<void>>,
   observe?: (input: OpenApplicationInput) => void,
+  provider = false,
 ): BindDevice {
   return async (device, use) => {
     const binding = await mockBindDeviceRuntime(device, use);
     return {
       ...binding,
+      owner: provider ? providerRuntimeOwner('limrun', 'lease-a') : binding.owner,
       operations: {
         ...binding.operations,
         openApplication: async (input: OpenApplicationInput) => {
@@ -176,6 +179,50 @@ test('a failed launch releases its unpublished Metro route', async () => {
   expect(close).toHaveBeenCalledTimes(1);
 });
 
+test('a single-route replacement that fails after the swap names the route it lost', async () => {
+  const store = makeSessionStore();
+  const device = { ...makeAndroidEmulator(), platform: 'apple' as const, appleOs: 'ios' as const };
+  mockResolveTargetDevice.mockResolvedValue(device);
+  mockResolveAndroidPackage.mockResolvedValue('com.example.demo');
+  const firstRelease = vi.fn(async () => {});
+  const session = 'metro-tunnel';
+  const open = (metroPort: number, create: () => Promise<() => Promise<void>>) =>
+    runSessionCommand(
+      store,
+      {
+        session,
+        command: 'open',
+        positionals: ['com.example.demo'],
+        flags: { metroReverse: true },
+        runtime: { metroHost: 'localhost', metroPort },
+      },
+      bindMetro(create, undefined, true),
+    );
+  expect(await open(8085, async () => firstRelease)).toMatchObject({ ok: true });
+  mockDispatch.mockRejectedValueOnce(new Error('launch failed'));
+  const releaseReplacement = vi.fn(async () => {});
+  const failedCreate = vi.fn(async () => releaseReplacement);
+  await expect(open(8086, failedCreate)).rejects.toMatchObject({
+    message: 'launch failed',
+    details: {
+      reason: 'metro_route_replacement_lost',
+      lostPort: 8085,
+      requestedPort: 8086,
+    },
+  });
+  expect(firstRelease).toHaveBeenCalledTimes(1);
+  expect(failedCreate).toHaveBeenCalledTimes(1);
+  expect(releaseReplacement).toHaveBeenCalledTimes(1);
+  expect(store.get(session)?.metroForward?.activePort).toBeUndefined();
+  expect(await open(8085, async () => async () => {})).toMatchObject({
+    ok: true,
+    data: { metroForwardedPort: 8085 },
+  });
+  expect(firstRelease).toHaveBeenCalledTimes(1);
+  await runSessionCommand(store, { session, command: 'close', positionals: [], flags: {} });
+  expect(firstRelease).toHaveBeenCalledTimes(1);
+});
+
 test('verified local Metro is acquired before dispatch, reused and released by session close', async () => {
   const { open, close, applies } = metroSession();
   const release = vi.fn(async () => {});
@@ -194,41 +241,38 @@ test('verified local Metro is acquired before dispatch, reused and released by s
   expect(release).toHaveBeenCalledTimes(1);
 });
 
-test.each(['finish', 'publication'])(
-  'Metro replacement recovers from failed %s without leaking either route',
-  async (stage) => {
-    const { store, open, close } = metroSession();
-    const previous = vi.fn(async () => {});
-    const failed = vi.fn(async () => {});
-    const retry = vi.fn(async () => {});
-    expect(await open(8085, async () => previous)).toMatchObject({ ok: true });
-    const failure = new Error(stage);
-    previous.mockImplementationOnce(async () => {
-      if (stage === 'finish') throw failure;
-      vi.spyOn(store, 'updateOpenDevice').mockImplementationOnce(() => {
-        throw failure;
-      });
+test('a failed Metro replacement keeps the previous route active until a commit retires it', async () => {
+  const { store, open, close } = metroSession();
+  const previous = vi.fn(async () => {});
+  const failed = vi.fn(async () => {});
+  const retry = vi.fn(async () => {});
+  expect(await open(8085, async () => previous)).toMatchObject({ ok: true });
+  const failure = new Error('publication');
+  const provisional = vi.fn(async () => {
+    vi.spyOn(store, 'updateOpenDevice').mockImplementationOnce(() => {
+      throw failure;
     });
-    const provisional = vi.fn(async () => {
-      expect(previous).not.toHaveBeenCalled();
-      expect(failed).not.toHaveBeenCalled();
-      return undefined;
-    });
-    await expect(open(8086, async () => failed, provisional)).rejects.toBe(failure);
-    expect(provisional).toHaveBeenCalledTimes(1);
-    expect(previous).toHaveBeenCalledTimes(1);
-    expect(failed).toHaveBeenCalledTimes(1);
-    expect(await open(8086, async () => retry)).toMatchObject({
-      ok: true,
-      data: { metroForwardedPort: 8086 },
-    });
-    expect(previous).toHaveBeenCalledTimes(stage === 'finish' ? 2 : 1);
-    expect(retry).not.toHaveBeenCalled();
-    expect(await close()).toMatchObject({ ok: true });
-    expect(retry).toHaveBeenCalledTimes(1);
-    expect(failed).toHaveBeenCalledTimes(1);
-  },
-);
+    expect(previous).not.toHaveBeenCalled();
+    expect(failed).not.toHaveBeenCalled();
+    return undefined;
+  });
+  await expect(open(8086, async () => failed, provisional)).rejects.toBe(failure);
+  expect(provisional).toHaveBeenCalledTimes(1);
+  expect(previous).not.toHaveBeenCalled();
+  expect(failed).toHaveBeenCalledTimes(1);
+  expect(store.get('metro-route')?.metroForward?.activePort).toBe(8085);
+  expect(await open(8086, async () => retry)).toMatchObject({
+    ok: true,
+    data: { metroForwardedPort: 8086 },
+  });
+  expect(previous).toHaveBeenCalledTimes(1);
+  expect(retry).not.toHaveBeenCalled();
+  expect(store.get('metro-route')?.metroForward?.activePort).toBe(8086);
+  expect(await close()).toMatchObject({ ok: true });
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(failed).toHaveBeenCalledTimes(1);
+  expect(previous).toHaveBeenCalledTimes(1);
+});
 
 test.each([true, undefined])(
   'nested open verifies the requested project before selecting a device (intent %s)',
