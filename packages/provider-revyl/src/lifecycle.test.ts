@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'vitest';
-import { AppError } from '@agent-device/kernel/errors';
 import { bindRevylApplicationLifecycle } from './lifecycle.ts';
 import {
   revylLease,
@@ -162,11 +161,15 @@ test('the lifecycle refuses a close naming another app, even when the command re
         surface: 'app',
         execution: { requestId: 'request-2' },
       }),
-    (error: unknown) =>
-      error instanceof AppError && error.details?.reason === 'unsupported-provider-mode',
+    (error: unknown) => isUnsupportedProviderMode(error),
   );
   assert.equal(
     fixture.paths().some((request) => request.endsWith('/kill_app')),
     false,
   );
 });
+
+function isUnsupportedProviderMode(error: unknown): boolean {
+  const { code, details } = error as { code?: string; details?: { reason?: string } };
+  return code === 'UNSUPPORTED_OPERATION' && details?.reason === 'unsupported-provider-mode';
+}

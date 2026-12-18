@@ -161,8 +161,8 @@ class RevylInteractor implements Interactor {
   async close(app: string): Promise<void> {
     const target = app.trim();
     if (target) this.requireCloseableApp(target, this.session.launchedApp.bundleId);
-    await this.workerAction('kill_app');
     this.session.launchedApp.running = false;
+    await this.workerAction('kill_app');
   }
 
   /** Refuses a close naming an app this session cannot be ending, and names the one it would end. */
