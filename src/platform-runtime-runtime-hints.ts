@@ -28,11 +28,11 @@ const ANDROID_PROBE_HINT =
 /** Why an Android runtime hint step failed; `details.phase` names the step. */
 const ANDROID_RUNTIME_HINTS_REASONS = {
   // `adb shell run-as` refused the app sandbox, usually because the app is not debuggable.
-  runAsDenied: { reason: 'android-run-as-denied' },
+  runAsDenied: { reason: 'android-run-as-denied', commands: ['close'] },
   // The `run-as` probe of the app sandbox failed for another reason, such as an adb failure.
-  probeFailed: { reason: 'android-runtime-hints-probe-failed' },
+  probeFailed: { reason: 'android-runtime-hints-probe-failed', commands: ['close'] },
   // The app sandbox answered the probe, but writing the dev-server preferences failed.
-  writeFailed: { reason: 'android-runtime-hints-write-failed' },
+  writeFailed: { reason: 'android-runtime-hints-write-failed', commands: ['close'] },
 } as const satisfies ReasonTable<'open'>;
 const ANDROID_RUNTIME_HINTS_STEPS = {
   probe: {
@@ -181,8 +181,19 @@ async function assertAndroidAppSandboxAccessible(
     const { androidAdbResultError } = await loadAndroidMechanics();
     throw androidAdbResultError('adb run-as probe failed', probeResult, { args: probeArgs });
   } catch (error) {
-    throw androidRuntimeHintsError(error, packageName, 'probe');
+    throw isUntypedAdbFailure(error)
+      ? androidRuntimeHintsError(error, packageName, 'probe')
+      : error;
   }
+}
+
+/** A cancellation, deadline or other typed error keeps its own message and hint. */
+function isUntypedAdbFailure(error: unknown): error is AppError {
+  return (
+    error instanceof AppError &&
+    error.code === 'COMMAND_FAILED' &&
+    error.details?.reason === undefined
+  );
 }
 
 async function writeAndroidDevPrefsFiles(
@@ -223,7 +234,7 @@ function androidRuntimeHintsError(
       ...(appErr.details ?? {}),
       package: packageName,
       cmd: 'adb',
-      // A cancellation or deadline keeps its own reason.
+      // A write cancelled or past its deadline keeps its own reason.
       reason:
         appErr.details?.reason ??
         (runAsDenied ? ANDROID_RUNTIME_HINTS_REASONS.runAsDenied.reason : reason),

@@ -95,6 +95,9 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `android-process-probe-unavailable` | `adb pidof` or the resumed-activity read did not answer, so process state is unknown. |
 | `MACOS_APP_TERMINATION_TIMEOUT` | The macOS app was still running after every termination attempt. |
 | `android_test_ime_restore_incomplete` | The IME could not be restored, so the device may still send test-helper text. |
+| `android-run-as-denied` | `adb shell run-as` refused the app sandbox, usually because the app is not debuggable. |
+| `android-runtime-hints-probe-failed` | The `run-as` probe of the app sandbox failed for another reason, such as an adb failure. |
+| `android-runtime-hints-write-failed` | The app sandbox answered the probe, but writing the dev-server preferences failed. |
 
 ### `connect`
 

@@ -2,7 +2,12 @@ import { bindTestCommandHost } from '@agent-device/test-kit';
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
-import { AppError } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  createRequestCanceledError,
+  createRequestDeadlineError,
+} from '@agent-device/kernel/errors';
+import { withAndroidAdbProvider } from '@agent-device/platform-android/mechanics';
 import {
   applyRuntimeHintValues,
   clearRuntimeHintValues,
@@ -312,6 +317,52 @@ test('applyRuntimeHintValues uses generic probe hint when probe fails without ru
     }
   });
 });
+
+for (const [name, createError] of [
+  ['cancellation', createRequestCanceledError],
+  ['deadline', createRequestDeadlineError],
+] as const) {
+  test(`applyRuntimeHintValues passes a probe ${name} through unchanged`, async () => {
+    const thrown = createError();
+    const device: DeviceInfo = {
+      platform: 'android',
+      id: 'emulator-5554',
+      name: 'Pixel',
+      kind: 'emulator',
+      target: 'mobile',
+      booted: true,
+    };
+    await withAndroidAdbProvider(
+      {
+        exec: async (args: readonly string[]) => {
+          // Reading the current prefs succeeds; only the `run-as <pkg> id` probe throws.
+          if (!/run-as com\.example\.demo id\b/.test(args.join(' '))) {
+            return { stdout: '', stderr: '', exitCode: 1 };
+          }
+          throw thrown;
+        },
+      },
+      { serial: device.id },
+      async () => {
+        await assert.rejects(
+          applyRuntimeHintValues({
+            device,
+            appId: 'com.example.demo',
+            values: { metroHost: '10.0.0.10', metroPort: '8081' },
+          }),
+          (error: unknown) => {
+            assert.ok(error instanceof AppError);
+            assert.equal(error.message, thrown.message);
+            assert.equal(error.details?.reason, thrown.details?.reason);
+            assert.equal(error.details?.hint, thrown.details?.hint);
+            assert.equal(error.details?.phase, undefined);
+            return true;
+          },
+        );
+      },
+    );
+  });
+}
 
 test('applyRuntimeHintValues preserves write failures after a successful run-as probe', async () => {
   await withMockedAdb(async ({ device }) => {
