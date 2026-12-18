@@ -630,9 +630,9 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
             subjects: { setSetting: ['airplane', 'wifi'] },
           },
           'limrun-ios': {
-            text: 'As on the iOS Simulator, except locale, time zone, and reset keychain',
+            text: 'As on the iOS Simulator, except time zone and reset keychain',
             admits: ['setSetting', 'readSetting'],
-            exceptSubjects: { setSetting: ['locale', 'reset-keychain', 'timezone'] },
+            exceptSubjects: { setSetting: ['reset-keychain', 'timezone'] },
           },
           'revyl-ios': {
             text: 'Appearance, location coordinates, permission, clear app state, and reset keychain; no reads',

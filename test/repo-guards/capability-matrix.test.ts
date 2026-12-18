@@ -191,8 +191,8 @@ describe('capabilities page matches runtime facts', () => {
       /"settings" x "limrun-ios".*refuses bluetooth, which ios-sim admits/s,
     );
     assert.throws(
-      () => renderPage(withSubjects('limrun-ios', (admitted) => admitted.add('locale'))),
-      /"settings" x "limrun-ios".*declares exception locale/s,
+      () => renderPage(withSubjects('limrun-ios', (admitted) => admitted.add('timezone'))),
+      /"settings" x "limrun-ios".*declares exception timezone/s,
     );
     // A provider's plain Yes reads as "as on the local device", so a subject the matching local
     // column admits must not be refused there.
