@@ -47,6 +47,7 @@ import {
   dispatchApplicationLifecycleEffect,
   resolveOpenTargetFixture,
 } from '../../../../__tests__/support/application-lifecycle-runtime-fixture.ts';
+import { providerRuntimeOwner } from '@agent-device/contracts/platform-runtime';
 import { resolveAndroidPackageForOpen } from '@agent-device/platform-android/mechanics';
 import {
   makeAndroidEmulator,
@@ -120,11 +121,13 @@ test('unsupported forwarding fails before applying hints or launching the app', 
 function bindMetro(
   create: () => Promise<() => Promise<void>>,
   observe?: (input: OpenApplicationInput) => void,
+  provider = false,
 ): BindDevice {
   return async (device, use) => {
     const binding = await mockBindDeviceRuntime(device, use);
     return {
       ...binding,
+      owner: provider ? providerRuntimeOwner('limrun', 'lease-a') : binding.owner,
       operations: {
         ...binding.operations,
         openApplication: async (input: OpenApplicationInput) => {
@@ -174,6 +177,53 @@ test('a failed launch releases its unpublished Metro route', async () => {
   const close = vi.fn(async () => {});
   await expect(open(8085, async () => close)).rejects.toThrow('launch failed');
   expect(close).toHaveBeenCalledTimes(1);
+});
+
+// #5682: an open that replaces a single-route tunnel while the session already holds one loses the
+// old route the moment the transport accepts the new one. A failed launch after that swap must
+// report the route it lost, not a bare launch error.
+
+test('a single-route replacement that fails after the swap names the route it lost', async () => {
+  const store = makeSessionStore();
+  const device = { ...makeAndroidEmulator(), platform: 'apple' as const, appleOs: 'ios' as const };
+  mockResolveTargetDevice.mockResolvedValue(device);
+  mockResolveAndroidPackage.mockResolvedValue('com.example.demo');
+  const firstRelease = vi.fn(async () => {});
+  const session = 'metro-tunnel';
+  const open = (metroPort: number, create: () => Promise<() => Promise<void>>) =>
+    runSessionCommand(
+      store,
+      {
+        session,
+        command: 'open',
+        positionals: ['com.example.demo'],
+        flags: { metroReverse: true },
+        runtime: { metroHost: 'localhost', metroPort },
+      },
+      bindMetro(create, undefined, true),
+    );
+  expect(await open(8085, async () => firstRelease)).toMatchObject({ ok: true });
+  mockDispatch.mockRejectedValueOnce(new Error('launch failed'));
+  const failedCreate = vi.fn(async () => async () => {});
+  await expect(open(8086, failedCreate)).rejects.toMatchObject({
+    message: 'launch failed',
+    details: {
+      reason: 'metro_route_replacement_lost',
+      lostPort: 8085,
+      requestedPort: 8086,
+    },
+  });
+  expect(firstRelease).toHaveBeenCalledTimes(1);
+  expect(failedCreate).toHaveBeenCalledTimes(1);
+  // The lost route is released exactly once: the failed open reported it and cleared the
+  // session's stale record, so a later open and close release nothing more.
+  expect(await open(8085, async () => async () => {})).toMatchObject({
+    ok: true,
+    data: { metroForwardedPort: 8085 },
+  });
+  expect(firstRelease).toHaveBeenCalledTimes(1);
+  await runSessionCommand(store, { session, command: 'close', positionals: [], flags: {} });
+  expect(firstRelease).toHaveBeenCalledTimes(1);
 });
 
 test('verified local Metro is acquired before dispatch, reused and released by session close', async () => {

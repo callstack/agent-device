@@ -180,6 +180,99 @@ test('a launch URL alone keeps the matching Metro lease', async () => {
   expect(close).toHaveBeenCalledTimes(1);
 });
 
+// #5682: a single-route transport owns one route for its session, so its replacement closes the
+// previous forward before the new one exists. A failed launch after that swap must report the
+// route it lost, typed, instead of failing like an ordinary launch error.
+
+async function committedTunnel(device: DeviceInfo, provider = true) {
+  const close = vi.fn(async () => {});
+  const params = {
+    device,
+    provider,
+    replace: true,
+    store: makeSessionStore(),
+    metroReverse: true,
+    runtime: localMetro(8085),
+    start: vi.fn(async () => close),
+  };
+  const first = await planMetroForward(params);
+  const previous = await first.finish();
+  first.commit();
+  await first.releaseUncommitted();
+  return { close, previous };
+}
+
+test('a failed launch after a single-route swap reports the route it lost', async () => {
+  const { close, previous } = await committedTunnel(limrunIos);
+  const failure = new Error('launch failed');
+  const change = await planMetroForward({
+    device: limrunIos,
+    provider: true,
+    replace: true,
+    store: makeSessionStore(),
+    metroReverse: true,
+    runtime: localMetro(9999),
+    previous,
+    start: vi.fn(async () => async () => {}),
+  });
+  // The swap closes the previous tunnel as the new one starts.
+  expect(close).toHaveBeenCalledTimes(1);
+  await expect(change.releaseUncommitted(failure)).rejects.toMatchObject({
+    message: 'launch failed',
+    details: {
+      reason: 'metro_route_replacement_lost',
+      lostPort: 8085,
+      requestedPort: 9999,
+    },
+  });
+});
+
+test('a returned refusal after a single-route swap also names the lost route', async () => {
+  const { close, previous } = await committedTunnel(limrunIos);
+  const change = await planMetroForward({
+    device: limrunIos,
+    provider: true,
+    replace: true,
+    store: makeSessionStore(),
+    metroReverse: true,
+    runtime: localMetro(9999),
+    previous,
+    start: vi.fn(async () => async () => {}),
+  });
+  expect(close).toHaveBeenCalledTimes(1);
+  const refusal = {
+    ok: false as const,
+    error: { code: 'COMMAND_FAILED', message: 'recording refused' },
+  };
+  await expect(change.releaseUncommitted(undefined, refusal)).rejects.toMatchObject({
+    message: 'recording refused',
+    details: {
+      reason: 'metro_route_replacement_lost',
+      lostPort: 8085,
+      requestedPort: 9999,
+    },
+  });
+});
+
+test('a multi-route transport keeps its old route through a failed launch', async () => {
+  const { close, previous } = await committedTunnel(ANDROID_EMULATOR, false);
+  const failure = new Error('launch failed');
+  const change = await planMetroForward({
+    device: ANDROID_EMULATOR,
+    provider: false,
+    replace: true,
+    store: makeSessionStore(),
+    metroReverse: true,
+    runtime: localMetro(9999),
+    previous,
+    start: vi.fn(async () => async () => {}),
+  });
+  // The failed replacement is released without cleanup error; the old adb reverse is
+  // never closed, so the session keeps its previous forward.
+  await expect(change.releaseUncommitted(failure)).resolves.toBeUndefined();
+  expect(close).not.toHaveBeenCalled();
+});
+
 test('a failed replacement keeps the URL port available for promotion back to Metro', async () => {
   const { params, close } = await setup();
   const second = vi.fn(async () => {});

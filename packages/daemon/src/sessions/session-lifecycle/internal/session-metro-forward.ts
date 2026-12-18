@@ -5,7 +5,13 @@ import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import type { SessionMetroRoutes, SessionRuntimeHints } from '../../../core/session-state.ts';
 import type { SessionOpenRequest, SessionStore } from '../../../core/session-store.ts';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
-import { AppError, asAppError } from '@agent-device/kernel/errors';
+import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/errors';
+
+const METRO_FORWARD_REASONS = {
+  // A single-route transport owns one route for the session, so its replacement closed the previous
+  // forward before the new route existed and the open then failed; the open reports the route it lost.
+  replacementLost: { reason: 'metro_route_replacement_lost', commands: ['open'] },
+} as const satisfies ReasonTable<'metro'>;
 
 function localMetroPort({ runtime, flags, internal }: SessionOpenRequest) {
   const { metroPort, metroHost, bundleUrl } = runtime ?? {};
@@ -45,6 +51,8 @@ export async function admitOpenMetro(
 
 type MetroForwardInput = {
   store: SessionStore;
+  /** The session address a replacement failure clears its stale route record from (#5682). */
+  session?: string;
   previous?: SessionMetroRoutes;
   device: DeviceInfo;
   provider: boolean;
@@ -100,6 +108,25 @@ function metroRoutes(
   };
 }
 
+/**
+ * #5682: the typed outcome a single-route replacement failure carries. The swap closed the
+ * previous forward before the new route existed and the open then failed, so the session holds
+ * neither route: the error names the route the open lost and keeps the open's own code and
+ * message. The launch already ran, so no `dispatched` disclosure narrows this error.
+ */
+function lostRouteError(
+  failure: { code: string; message: string; details?: Record<string, unknown> },
+  lostPort: number,
+  requestedPort: number | undefined,
+) {
+  return new AppError(failure.code, failure.message, {
+    ...failure.details,
+    reason: METRO_FORWARD_REASONS.replacementLost.reason,
+    lostPort,
+    requestedPort,
+  });
+}
+
 export async function planMetroForward(params: MetroForwardInput) {
   const { device, start, previous } = params;
   const deviceId = device.id;
@@ -111,6 +138,12 @@ export async function planMetroForward(params: MetroForwardInput) {
     launch.port !== undefined && current?.releases.has(launch.port) ? launch.port : undefined;
   const activePort = port ?? (params.replace ? urlPort : current?.activePort);
   let created: SessionMetroRoutes | undefined;
+  // #5682: a single-route transport (an iOS-family tunnel) holds one route for the session, so its
+  // replacement must close the previous forward before the new one starts. When that swap happens
+  // and the open then fails, the session holds neither route: the open reports the route it lost.
+  // A multi-route transport (adb reverse) keeps every route, so its old forward stays active.
+  const singleRoute = isIosFamily(device);
+  let lostPort: number | undefined;
   if (port !== undefined) {
     if (!start)
       throw new AppError(
@@ -118,7 +151,10 @@ export async function planMetroForward(params: MetroForwardInput) {
         'The selected device cannot forward local Metro. Specify a reachable --metro-host or use --no-metro-reverse.',
       );
     if (!current?.releases.has(port)) {
-      if (isIosFamily(device)) await current?.close();
+      if (singleRoute && current) {
+        lostPort = current.activePort;
+        await current.close();
+      }
       created = metroRoutes(deviceId, port, new Map([[port, await start(port)]]));
     }
   }
@@ -141,18 +177,31 @@ export async function planMetroForward(params: MetroForwardInput) {
     },
     commit() {
       created = undefined;
+      // A committed open keeps its replacement: the swap it made is the session's route now.
+      lostPort = undefined;
     },
     async releaseUncommitted(primary?: unknown, refusal?: DaemonResponse) {
-      if (!created) return;
-      try {
-        await created.close();
-      } catch (error) {
-        params.store.deferMetroCleanup(created);
-        const refused = refusal && !refusal.ok ? refusal.error : undefined;
-        if (!refused && primary === undefined) throw error;
-        const failure = refused ?? asAppError(primary);
-        failure.details = { ...failure.details, metroCleanupError: asAppError(error).message };
-        if (!refused) throw failure;
+      const refused = refusal && !refusal.ok ? refusal.error : undefined;
+      if (created) {
+        try {
+          await created.close();
+        } catch (error) {
+          params.store.deferMetroCleanup(created);
+          if (!refused && primary === undefined) throw error;
+          const failure = refused ?? asAppError(primary);
+          failure.details = { ...failure.details, metroCleanupError: asAppError(error).message };
+          if (!refused) throw failure;
+        }
+      }
+      // #5682: a single-route swap already closed the previous route, so a failed open after it
+      // left the session with neither route. Report the one the replacement lost, carrying the
+      // open's own failure or refusal, and clear the session's stale record of the lost route so
+      // close does not release it a second time.
+      if (lostPort !== undefined) {
+        const failure = refused ?? (primary !== undefined ? asAppError(primary) : undefined);
+        if (!failure) return;
+        if (params.session !== undefined) params.store.clearMetroRoute(params.session, lostPort);
+        throw lostRouteError(failure, lostPort, port);
       }
     },
   };
