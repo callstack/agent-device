@@ -310,7 +310,10 @@ async function resolveAndroidSnapshotHelperSession(params: {
   const session = existing ?? (await tryStartAndroidSnapshotHelperSession(params));
   emitDiagnostic({
     phase: 'android_snapshot_helper_session_acquisition',
-    data: { outcome: existing ? 'reused' : session ? 'created' : 'start-failed' },
+    data: {
+      outcome: existing ? 'reused' : session ? 'created' : 'start-failed',
+      deviceKey: params.deviceKey,
+    },
   });
   return session;
 }
