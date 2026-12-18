@@ -882,15 +882,39 @@ test('npm pack rejects ambiguous archives', () => {
   }
 });
 
+/**
+ * The packed root's only `node_modules` content: the one build dependency `packRelease` resolves
+ * (`@gfx/zopfli`, with its `base64-js`) linked in. Linking the repository's whole node_modules
+ * instead made each of this test's two `npm pack` runs walk the entire workspace graph — a
+ * traversal the packed tree never reads, because `files` limits the tar to the fixture's two
+ * files. The links keep `createRequire(root/package.json)` resolvable, which is the boundary the
+ * test stands in for: the size lane's standalone copy resolves the measured revision's dependency.
+ */
+async function packedRootDependencyTree(root: string): Promise<void> {
+  const repositoryModules = join(import.meta.dirname, '../../node_modules');
+  const pnpmStore = join(repositoryModules, '.pnpm');
+  const base64StoreEntry = (await readdir(pnpmStore)).find((entry) =>
+    entry.startsWith('base64-js@'),
+  );
+  assert.ok(base64StoreEntry, 'the repository install carries base64-js for @gfx/zopfli');
+  await mkdir(join(root, 'node_modules', '@gfx'), { recursive: true });
+  await symlink(
+    join(repositoryModules, '@gfx', 'zopfli'),
+    join(root, 'node_modules', '@gfx', 'zopfli'),
+    'junction',
+  );
+  await symlink(
+    join(pnpmStore, base64StoreEntry, 'node_modules', 'base64-js'),
+    join(root, 'node_modules', 'base64-js'),
+    'junction',
+  );
+}
+
 test('release compression preserves the complete npm tar and reports final bytes', async () => {
   const temp = await mkdtempForTest('pack-release-');
   const root = join(temp, 'source');
   await mkdir(root);
-  await symlink(
-    join(import.meta.dirname, '../../node_modules'),
-    join(root, 'node_modules'),
-    'junction',
-  );
+  await packedRootDependencyTree(root);
   await writeFile(
     join(root, 'package.json'),
     JSON.stringify({ name: 'compression-test', version: '1.0.0', files: ['sample.txt'] }),

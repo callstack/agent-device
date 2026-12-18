@@ -3,6 +3,13 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
+
+// The runtime-retire settle delay is a device fact this file never observes (the seam is pinned in
+// the snapshot-helper-runtime, snapshot-results and start-retry tests).
+vi.mock('../adb.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../adb.ts')>()),
+  sleep: vi.fn(async () => {}),
+}));
 import {
   captureAndroidSnapshotWithHelper,
   parseAndroidSnapshotHelperOutput,
@@ -42,12 +49,11 @@ const captureOverSession = (options: CaptureOptions) =>
   captureAndroidSnapshotWithHelperSession(options, currentInstallCheck());
 const captureOneShot = (options: CaptureOptions) =>
   captureAndroidSnapshotWithHelper(options, currentInstallCheck());
-
+type FailedRun = { exitCode: number; stdout: string; stderr?: string; signal?: string };
 beforeEach(async () => {
   resetAndroidSnapshotHelperRetirements();
   await resetAndroidSnapshotHelperSessions();
 });
-
 afterEach(async () => {
   await resetAndroidSnapshotHelperSessions();
 });
@@ -59,15 +65,12 @@ const ABORTED_RUN = [
   'INSTRUMENTATION_ABORTED: System has crashed.',
   '',
 ].join('\n');
-
 const CRASHED_RUN = [
   'INSTRUMENTATION_RESULT: shortMsg=java.lang.IllegalStateException',
   'INSTRUMENTATION_RESULT: longMsg=java.lang.IllegalStateException: UiAutomation not connected',
   'INSTRUMENTATION_CODE: 0',
   '',
 ].join('\n');
-
-type FailedRun = { exitCode: number; stdout: string; stderr?: string; signal?: string };
 
 type ExitResultFields = {
   withheldFields?: string[];
@@ -86,7 +89,6 @@ type ExitResultFields = {
 const SECRET = 'hunter2-account-number';
 const SECRET_XML = `<hierarchy rotation="0"><node text="${SECRET}" bounds="[0,0][10,10]" /></hierarchy>`;
 const SECRET_BASE64 = Buffer.from(SECRET_XML).toString('base64');
-
 const emulator: DeviceInfo = {
   platform: 'android',
   id: 'emulator-5556',
@@ -103,7 +105,6 @@ async function captureError(run: FailedRun): Promise<AppError> {
   }
   throw new Error('expected the capture to fail');
 }
-
 async function captureExitResult(run: FailedRun): Promise<ExitResultFields> {
   return (await captureError(run)).details?.instrumentation as ExitResultFields;
 }
