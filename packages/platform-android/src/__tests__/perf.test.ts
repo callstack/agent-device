@@ -425,13 +425,13 @@ test('when both starts fail, the pid attach error is returned with the generic h
     app: startExit('app context refused'),
     pid: startExit('pid attach refused'),
   });
-  const error = await startSimpleperf(device.adb).then(
+  const caught = await startSimpleperf(device.adb).then(
     () => assert.fail('start should fail'),
-    (failure: { details?: Record<string, unknown> }) => failure,
+    (error: { details?: Record<string, unknown> }) => error,
   );
-  assert.equal(error.details?.stderr, 'pid attach refused');
+  assert.equal(caught.details?.stderr, 'pid attach refused');
   assert.equal(
-    error.details?.hint,
+    caught.details?.hint,
     'Verify simpleperf is available, the app process is running, and the app/device permits native CPU profiling.',
   );
   assert.deepEqual(
@@ -448,11 +448,11 @@ test.each([
   { failure: 'an unavailable owner', reason: 'owner-unavailable' },
 ])('$failure during the --app start propagates without a pid attach', async ({ reason }) => {
   const device = simpleperfAdb({ app: startExit('', { reason }) });
-  const error = await startSimpleperf(device.adb).then(
+  const caught = await startSimpleperf(device.adb).then(
     () => assert.fail('start should fail'),
-    (failure: { details?: Record<string, unknown> }) => failure,
+    (error: { details?: Record<string, unknown> }) => error,
   );
-  assert.equal(error.details?.reason, reason);
+  assert.equal(caught.details?.reason, reason);
   assert.deepEqual(
     device.starts.map(({ target }) => target),
     ['app'],
