@@ -115,6 +115,12 @@ extension RunnerTests {
         tapContext: treeContext
       )
     }
+    // The keyboard baseline the settle at the end of this command compares against: the software
+    // keyboard's on-screen frame right after the focus step. Nil when none is up, which makes the
+    // settle skip a keyboard that was never there.
+#if os(iOS) && targetEnvironment(simulator)
+    let keyboardBaselineForSettle = visibleKeyboardFrame(app: activeApp)
+#endif
     NSLog(
       "AGENT_DEVICE_RUNNER_TEXT_ENTRY_PHASE commandId=%@ phase=focus durationMs=%.1f chars=%d mode=%@",
       command.commandId ?? "",
@@ -165,6 +171,20 @@ extension RunnerTests {
         )
       )
     }
+    // The text is in the field and the command succeeded, so the keyboard the typing left is the
+    // layout the next command will see. On an iOS Simulator the XCTest key records this command
+    // posted can minimize that keyboard and the system restores it about a second later (#5658):
+    // give the transition a bounded window to finish before answering.
+#if os(iOS) && targetEnvironment(simulator)
+    settleTextEntryKeyboard(
+      app: activeApp,
+      text: text,
+      repairMode: textEntryMode,
+      baseline: keyboardBaselineForSettle,
+      screenHeight: soleDisplayPortraitSize()?.height,
+      commandId: command.commandId
+    )
+#endif
     let point = target.refreshPoint
     let frame: CGRect
     if let resolvedCoordinateContext {

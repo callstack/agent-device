@@ -249,6 +249,10 @@ final class RunnerTests: XCTestCase {
   // Runs before a fill pauses after reading its warmup character back, so a test can change the app's
   // inputs in that pause.
   var textEntryWarmupPauseForTesting: (() -> Void)?
+  // Replaces the keyboard-frame read a successful text entry's keyboard settle makes, so a test can
+  // drive the settle's production loop with recorded frames while the command around it stays real.
+  // nil keeps the production read.
+  var textEntryKeyboardSettleReadForTesting: (() -> CGRect?)?
   #endif
   // Observability for the record(_:) suppression below: how many AX-broken-screen snapshot
   // issues this session muted, so wedge investigations see the volume without grepping logs.
