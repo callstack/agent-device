@@ -84,7 +84,9 @@ test('a hosted attachment daemon does not call an installed package it never loa
     delete config.plugins['second-plugin'];
     fs.writeFileSync(configPath, JSON.stringify(config));
     expect(() => composition.assertSelectionCurrent?.('second-plugin')).toThrowError(
-      expect.objectContaining({ details: expect.objectContaining({ reason: 'daemon-plugin-set-stale' }) }),
+      expect.objectContaining({
+        details: expect.objectContaining({ reason: 'daemon-plugin-set-stale' }),
+      }),
     );
   } finally {
     await composition.shutdown();
