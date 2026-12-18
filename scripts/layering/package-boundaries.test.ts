@@ -491,6 +491,7 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/capture-kit/durable-capture-runtime-recovery',
     '@agent-device/capture-kit/durable-capture/session-binding',
     '@agent-device/capture-kit/durable-json',
+    '@agent-device/capture-kit/har-redaction',
     '@agent-device/capture-kit/ios-ax-tree',
     '@agent-device/capture-kit/ios-node-interpretation',
     '@agent-device/capture-kit/ios-snapshot-acquisition',

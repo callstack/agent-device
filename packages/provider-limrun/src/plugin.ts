@@ -1,4 +1,3 @@
-import path from 'node:path';
 import { AppError, CLOUD_ATTACHMENT_REASONS } from '@agent-device/kernel/errors';
 import type {
   AttachmentInput,
@@ -88,19 +87,7 @@ async function createRegistration(
           module.createLimrunRuntimeDependencies(host),
         ),
   ]);
-  return register.createLimrunRuntime(
-    {
-      ...credentials,
-      ...(host.stateDir === undefined
-        ? {}
-        : {
-            // HAR captures land beside the session files, under the daemon's state dir.
-            networkHarDir: path.join(host.stateDir, 'network-har'),
-          }),
-    },
-    dependencies,
-    { includePlatformModule: true },
-  );
+  return register.createLimrunRuntime(credentials, dependencies, { includePlatformModule: true });
 }
 
 /**

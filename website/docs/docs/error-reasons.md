@@ -909,6 +909,7 @@ These reasons can come from more than one command.
 | --- | --- |
 | `RESOURCE_EXPIRED` | The artifact, upload, or path id expired or never existed; the daemon cannot tell which. |
 | `TENANT_OUTPUT_MISMATCH` | The artifact, upload, path, or capture belongs to another tenant than the one the request sends. |
+| `har-expired` | The network HAR was downloaded, replaced by newer ones, retired with its lease, or passed its lifetime. Only a request that owns the HAR gets this reason. |
 
 ### Daemon runtime
 

@@ -176,6 +176,8 @@ export type RequestRouterDeps = {
   providerCredentials: DaemonProviderCredentials;
   leaseLifecycleProvider?: LeaseLifecycleProvider;
   cloudArtifactProvider?: CloudArtifactProvider;
+  /** The daemon's state directory. Without it a lease's provider gets no output port. */
+  stateDir?: string;
   /** Ends sessions and clears their claims when a lease is released or its provider instance ends. */
   endSessionsForLease?: (leaseId: string, reason?: LeaseEndReason) => Promise<void>;
   providerAppCatalog?: ProviderAppCatalog;
@@ -212,6 +214,7 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
     providerCredentials,
     leaseLifecycleProvider,
     cloudArtifactProvider,
+    stateDir,
     endSessionsForLease,
     providerAppCatalog,
     androidObservation,
@@ -488,6 +491,7 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
       pluginInventory,
       providerCredentials,
       cloudArtifactProvider,
+      stateDir,
       endSessionsForLease,
       providerAppCatalog,
       invoke: handDownRequestLeaseScope(

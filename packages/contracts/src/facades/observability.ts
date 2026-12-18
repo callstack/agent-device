@@ -10,6 +10,7 @@ export type {
   CloudProviderSessionResult,
   DaemonArtifactInventoryEntry,
   DaemonArtifactsResult,
+  ExpiredDaemonArtifact,
 } from '../cloud-artifacts.ts';
 export type {
   DebugSymbolsCrashFrame,

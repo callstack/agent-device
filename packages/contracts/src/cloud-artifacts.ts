@@ -22,6 +22,8 @@ export type CloudArtifact = {
   url?: string;
   providerSessionId?: string;
   providerArtifactId?: string;
+  /** The daemon artifact id, when the daemon holds the file: download it through `/artifacts/<id>`. */
+  artifactId?: string;
   contentType?: string;
   extension?: string;
   availability?: CloudArtifactAvailability;
@@ -57,10 +59,20 @@ export type DaemonArtifactInventoryEntry = {
   sessionName?: string;
 };
 
+/** A download id that ended. It is listed only to a reader that could download it. */
+export type ExpiredDaemonArtifact = {
+  id: string;
+  filename?: string;
+  reason: 'har-expired';
+  expiredAt: string;
+};
+
 export type DaemonArtifactsResult = {
   source: 'daemon';
   status: 'ready';
   artifacts: DaemonArtifactInventoryEntry[];
+  /** Absent when no id of this reader ended lately. */
+  expired?: ExpiredDaemonArtifact[];
   message?: string;
 };
 

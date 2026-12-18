@@ -5,14 +5,18 @@ import type { DestinationTunnelHAREntry } from '@limrun/api/destination-tunnel-h
 import type { DestinationTunnelInspectionEvent } from '@limrun/api/destination-tunnel-inspection';
 import type { DestinationTcpTunnel } from '@limrun/api/destination-tunnel-dialer';
 import type { CloudArtifactsResult } from '@agent-device/contracts/observability';
+import type { CommittedOutput, OutputReservation } from '@agent-device/contracts/device';
 import fs from 'node:fs';
-import path from 'node:path';
+import { redactHarEntry } from '@agent-device/capture-kit/har-redaction';
+import { errorMessage } from '@agent-device/kernel/errors';
 import { LIMRUN_PROVIDER } from './device.ts';
+import { awaitLimrunWithinBudget } from './lifecycle-budget.ts';
 
 /**
  * The Limrun network capture: one destination tunnel with inspection. Completed requests stay in
  * memory, with each body cut to `HAR_BODY_LIMIT_BYTES` and at most `HAR_MAX_ENTRIES` entries, and
- * `writeLimrunHar` writes them as a HAR 1.2 file when `artifacts` or close asks for it.
+ * `artifacts` or close writes them as a HAR 1.2 file to the daemon output the capture reserved, and then
+ * publishes it as a download.
  *
  * One instance carries one destination tunnel, so the Metro route rides this tunnel: the default
  * selectors include `localhost:8081`.
@@ -69,7 +73,13 @@ export type LimrunNetworkFailures = Readonly<{
 }>;
 
 export type LimrunHarCapture = Readonly<{
+  /** The requests as they were captured. They may hold credentials. */
   entries(): readonly DestinationTunnelHAREntry[];
+  /**
+   * The same requests, redacted for the HAR file. Each is redacted when it arrives, so a teardown does not
+   * spend its budget on a full capture.
+   */
+  harEntries(): readonly DestinationTunnelHAREntry[];
   failures(): Promise<LimrunNetworkFailures>;
   close(): void;
 }>;
@@ -84,6 +94,7 @@ export async function startLimrunHarCapture(
   hosts: readonly string[] | undefined,
 ): Promise<LimrunHarCaptureResult> {
   const entries: DestinationTunnelHAREntry[] = [];
+  const harEntries: DestinationTunnelHAREntry[] = [];
   let failures: { count: number; last?: LimrunNetworkFailures['last'] } = { count: 0 };
   let truncated = 0;
   const fail = (kind: LimrunNetworkFailureKind, host?: unknown, port?: unknown): void => {
@@ -107,9 +118,13 @@ export async function startLimrunHarCapture(
       onInspectionEvent: (event) => {
         if (closed) return;
         const entry = assembler.add(event);
-        if (entry) entries.push(entry);
+        if (entry) {
+          harEntries.push(redactLimrunEntry(entry));
+          entries.push(entry);
+        }
         if (entries.length > HAR_MAX_ENTRIES) {
           entries.shift();
+          harEntries.shift();
           truncated += 1;
         }
         if (event.type === 'complete' && event.data._limrun.error) {
@@ -127,6 +142,7 @@ export async function startLimrunHarCapture(
       ok: true,
       capture: {
         entries: () => [...entries],
+        harEntries: () => [...harEntries],
         failures: async () => {
           const lastDialFailure = closed ? undefined : await readLastDialFailure(client, tunnel);
           return { ...failures, ...(lastDialFailure ? { lastDialFailure } : {}), truncated };
@@ -149,18 +165,33 @@ export async function startLimrunHarCapture(
   }
 }
 
-/** Writes the entries as a HAR 1.2 file that only the daemon's user can read. */
+/** Writes the redacted entries as a HAR 1.2 file that only the daemon's user can read. */
 async function writeLimrunHar(
   harPath: string,
   entries: readonly DestinationTunnelHAREntry[],
 ): Promise<void> {
-  await fs.promises.mkdir(path.dirname(harPath), { recursive: true, mode: 0o700 });
   const har = {
     log: { version: '1.2', creator: { name: 'agent-device', version: '1' }, entries },
   };
   await fs.promises.writeFile(harPath, `${JSON.stringify(har)}\n`, { mode: 0o600 });
-  // `mode` applies only when the file is created.
-  await fs.promises.chmod(harPath, 0o600);
+}
+
+function redactLimrunEntry(entry: DestinationTunnelHAREntry): DestinationTunnelHAREntry {
+  const { requestBodyEncoding, requestBodyTruncated, responseBodyTruncated } = entry._limrun;
+  const redacted = redactHarEntry(
+    entry,
+    {
+      request: { truncated: requestBodyTruncated, base64: requestBodyEncoding === 'base64' },
+      response: {
+        truncated: responseBodyTruncated,
+        base64: entry.response.content.encoding === 'base64',
+      },
+    },
+    HAR_BODY_LIMIT_BYTES,
+  );
+  // The size that stands in for a base64 body is plain text.
+  delete redacted._limrun.requestBodyEncoding;
+  return redacted;
 }
 
 /** The status read takes no signal, so a slow read is abandoned after the budget. */
@@ -185,12 +216,28 @@ function defaultPort(url: URL | null): number | undefined {
   return url.protocol === 'https:' ? 443 : url.protocol === 'http:' ? 80 : undefined;
 }
 
+/**
+ * - `har-expired`: the HAR was written, but its download id ended: it was downloaded, newer snapshots or
+ *   the lease's end retired it, or the daemon's retention passed.
+ */
+export type LimrunNetworkUnavailableReason =
+  | 'outputs-unavailable'
+  | 'tunnel-in-use'
+  | 'tunnel-start-failed'
+  | 'har-write-failed'
+  | 'har-expired';
+
 /** What one lease's capture came to once it was written or refused. */
 export type SettledNetworkCapture = (
-  | Readonly<{ phase: 'written'; harPath: string; failures: LimrunNetworkFailures }>
+  | Readonly<{
+      phase: 'written';
+      /** The published HAR: its host path and the daemon artifact id a remote or proxy client downloads it by. */
+      output: CommittedOutput;
+      failures: LimrunNetworkFailures;
+    }>
   | Readonly<{
       phase: 'unavailable';
-      reason: 'capture-dir-unset' | 'tunnel-in-use' | 'tunnel-start-failed' | 'har-write-failed';
+      reason: LimrunNetworkUnavailableReason;
       message?: string;
     }>
 ) &
@@ -199,30 +246,91 @@ export type SettledNetworkCapture = (
 /** What one lease has in capture terms: what it is capturing now, or what its capture came to. */
 export type NetworkCapture =
   | SettledNetworkCapture
-  | Readonly<{ phase: 'capturing'; harPath: string; capture: LimrunHarCapture }>;
+  | Readonly<{ phase: 'capturing'; output: OutputReservation; capture: LimrunHarCapture }>;
 
-/** Where one lease's HAR goes, so the lease id is the only name a capture's file needs. */
-export function limrunHarPath(harDir: string, leaseId: string): string {
-  return path.join(harDir, `${leaseId}.har`);
+/** Names no lease: an inventory shows it, and a lease id is a credential. */
+export const LIMRUN_HAR_FILE_NAME = 'network.har';
+
+/**
+ * How long a teardown gives the last HAR. A write that misses it publishes nothing later, because its
+ * reservation is discarded.
+ */
+export const FINAL_HAR_BUDGET_MS = 8_000;
+
+type LiveCapture = Extract<NetworkCapture, { phase: 'capturing' }>;
+
+/**
+ * One capture's writes, which share one reserved destination and so run one at a time. `final` is set when
+ * a teardown takes the capture: reads that still wait for their turn are dropped, and every read that has not
+ * answered yet answers with the final record, whose id stays downloadable after the lease.
+ */
+type CaptureWrites = { last: Promise<unknown>; final?: Promise<SettledNetworkCapture> };
+const captureWrites = new WeakMap<LimrunHarCapture, CaptureWrites>();
+
+function writesOf({ capture }: LiveCapture): CaptureWrites {
+  const writes = captureWrites.get(capture) ?? { last: Promise.resolve() };
+  captureWrites.set(capture, writes);
+  return writes;
 }
 
 /**
- * Writes one capture's HAR and answers with the record it came to. The capture itself is left alone, so an
- * artifacts read can snapshot a live lease's traffic without ending the capture. A settled capture is
- * already its own record.
+ * Writes a live capture's HAR for an `artifacts` read and leaves the capture running. Answers nothing while
+ * the lease is ending and its teardown has not taken the capture yet. A settled capture is its own record.
  */
-export async function writeCaptureRecord(capture: NetworkCapture): Promise<SettledNetworkCapture> {
+export async function snapshotCapture(
+  capture: NetworkCapture,
+): Promise<SettledNetworkCapture | undefined> {
   if (capture.phase !== 'capturing') return capture;
-  const failures = await capture.capture.failures();
+  const writes = writesOf(capture);
+  const snapshot = writes.last.then(async () =>
+    writes.final === undefined && capture.output.live()
+      ? await writeHar(capture, async () => await capture.output.commit())
+      : undefined,
+  );
+  writes.last = snapshot.catch(() => undefined);
+  const record = await snapshot;
+  if (writes.final !== undefined) return await writes.final;
+  return capture.output.live() ? record : undefined;
+}
+
+/** Writes a capture's last HAR and delivers it. Only the teardown that owns the capture calls this. */
+export async function finalizeCapture(capture: NetworkCapture): Promise<SettledNetworkCapture> {
+  if (capture.phase !== 'capturing') return capture;
+  const writes = writesOf(capture);
+  return await (writes.final ??= deliverFinalHar(capture, writes.last));
+}
+
+async function deliverFinalHar(
+  capture: LiveCapture,
+  lastSnapshot: Promise<unknown>,
+): Promise<SettledNetworkCapture> {
+  const delivered = await awaitLimrunWithinBudget(
+    lastSnapshot.then(
+      async () => await writeHar(capture, async () => await capture.output.deliver()),
+    ),
+    FINAL_HAR_BUDGET_MS,
+  );
+  if (delivered.ok && delivered.value.phase === 'written') return delivered.value;
+  await capture.output.discard().catch(() => undefined);
+  if (delivered.ok) return delivered.value;
+  if ('rejected' in delivered) throw delivered.error;
+  return {
+    phase: 'unavailable',
+    reason: 'har-write-failed',
+    message: `the HAR was not written within ${FINAL_HAR_BUDGET_MS / 1_000} seconds`,
+  };
+}
+
+async function writeHar(
+  { capture, output }: LiveCapture,
+  publish: () => Promise<CommittedOutput>,
+): Promise<SettledNetworkCapture> {
+  const failures = await capture.failures();
   try {
-    await writeLimrunHar(capture.harPath, capture.capture.entries());
-    return { phase: 'written', harPath: capture.harPath, failures };
+    await writeLimrunHar(output.sink.destination, capture.harEntries());
+    return { phase: 'written', output: await publish(), failures };
   } catch (error) {
-    return {
-      phase: 'unavailable',
-      reason: 'har-write-failed',
-      message: error instanceof Error ? error.message : String(error),
-    };
+    return { phase: 'unavailable', reason: 'har-write-failed', message: errorMessage(error) };
   }
 }
 
@@ -241,21 +349,12 @@ export function networkArtifacts(capture: SettledNetworkCapture): CloudArtifacts
 }
 
 function captureRecordArtifacts(capture: SettledNetworkCapture): CloudArtifactsResult {
-  if (capture.phase === 'unavailable') {
-    return {
-      provider: LIMRUN_PROVIDER,
-      status: 'unavailable',
-      message: `Network capture unavailable (${capture.reason})${capture.message ? `: ${capture.message}` : ''}`,
-      cloudArtifacts: [
-        {
-          provider: LIMRUN_PROVIDER,
-          kind: 'network',
-          name: NETWORK_ARTIFACT_NAME,
-          availability: 'unavailable',
-          metadata: { reason: capture.reason },
-        },
-      ],
-    };
+  if (capture.phase === 'unavailable') return unavailableArtifacts(capture.reason, capture.message);
+  if (!capture.output.available()) {
+    return unavailableArtifacts(
+      'har-expired',
+      'the HAR was downloaded, replaced by newer snapshots, or passed its retention',
+    );
   }
   const { count, last, lastDialFailure, truncated } = capture.failures;
   const summary = [
@@ -275,11 +374,32 @@ function captureRecordArtifacts(capture: SettledNetworkCapture): CloudArtifactsR
         provider: LIMRUN_PROVIDER,
         kind: 'network',
         name: NETWORK_ARTIFACT_NAME,
-        url: capture.harPath,
+        url: capture.output.path,
+        artifactId: capture.output.artifactId,
         extension: 'har',
         contentType: 'application/json',
         availability: 'ready',
         metadata: { failures: capture.failures },
+      },
+    ],
+  };
+}
+
+function unavailableArtifacts(
+  reason: LimrunNetworkUnavailableReason,
+  message: string | undefined,
+): CloudArtifactsResult {
+  return {
+    provider: LIMRUN_PROVIDER,
+    status: 'unavailable',
+    message: `Network capture unavailable (${reason})${message ? `: ${message}` : ''}`,
+    cloudArtifacts: [
+      {
+        provider: LIMRUN_PROVIDER,
+        kind: 'network',
+        name: NETWORK_ARTIFACT_NAME,
+        availability: 'unavailable',
+        metadata: { reason },
       },
     ],
   };

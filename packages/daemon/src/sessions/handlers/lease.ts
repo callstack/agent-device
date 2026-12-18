@@ -55,7 +55,11 @@ import {
 } from '@agent-device/kernel/errors';
 import { LEASE_ALLOCATION_BUDGET_MS } from '@agent-device/command-registry/timeout-policy';
 import { getRequestSignal, isRequestCanceled } from '@agent-device/host-kit/request';
-import { listDownloadableArtifacts } from '../../resources/artifact-tracking.ts';
+import {
+  listDownloadableArtifacts,
+  listExpiredArtifacts,
+} from '../../resources/artifact-tracking.ts';
+import { leaseProducerOutputs, retainedNetworkArtifacts } from '../../resources/lease-outputs.ts';
 import type { DaemonProviderCredentials } from '@agent-device/daemon-contracts/provider-credentials';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 
@@ -84,6 +88,8 @@ type LeaseHandlerArgs = {
   leaseLifecycleProvider?: LeaseLifecycleProvider;
   cloudArtifactProvider?: CloudArtifactProvider;
   endSessionsForLease?: (leaseId: string, reason?: LeaseEndReason) => Promise<void>;
+  /** The daemon's state directory. Without it a lease's provider gets no output port. */
+  stateDir?: string;
 };
 
 export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<DaemonResponse | null> {
@@ -171,6 +177,7 @@ export async function handleLeaseCommands(args: LeaseHandlerArgs): Promise<Daemo
             rental: leaseRegistry.providerRentalContext(lease),
             signal: getRequestSignal(requestId),
             deadline: Date.now() + LEASE_ALLOCATION_BUDGET_MS,
+            ...(args.stateDir ? { outputs: leaseProducerOutputs(args.stateDir, lease) } : {}),
           });
           leaseRegistry.persistProviderRentalInstance(lease);
           recordProviderSession(leaseRegistry, lease, providerData);
@@ -527,6 +534,7 @@ async function listArtifactsForRequest(
     providerSessionId,
     leaseRegistry,
     cloudArtifactProvider,
+    hostEnv,
   );
 }
 
@@ -542,10 +550,12 @@ async function listDaemonArtifacts(
   hostEnv: NodeJS.ProcessEnv,
 ): Promise<AgentArtifactsResult> {
   const artifacts = await listDownloadableArtifacts(reader, hostEnv);
+  const expired = listExpiredArtifacts(reader);
   return {
     source: 'daemon',
     status: 'ready',
     artifacts,
+    ...(expired.length > 0 ? { expired } : {}),
     ...(artifacts.length === 0 ? { message: 'No daemon artifacts available.' } : {}),
   };
 }
@@ -556,6 +566,7 @@ async function listCloudArtifactsForRequest(
   providerSessionId: string | undefined,
   leaseRegistry: LeaseRegistry,
   cloudArtifactProvider: CloudArtifactProvider | undefined,
+  hostEnv: NodeJS.ProcessEnv,
 ): Promise<AgentArtifactsResult> {
   if (!leaseScope.leaseProvider) {
     throw new AppError(
@@ -569,16 +580,28 @@ async function listCloudArtifactsForRequest(
       'artifacts requires an active cloud lease or --provider-session <id>.',
     );
   }
-  // A presented active lease id is checked with its labels first, before any tenant-filtered lookup.
-  const activeLeaseId = leaseScope.leaseId
-    ? assertRequestHoldsActiveProviderLease(leaseRegistry, req, leaseScope.leaseId)
+  // A presented lease id is checked with its labels first, before any tenant-filtered lookup.
+  const heldLeaseId = leaseScope.leaseId
+    ? assertRequestHoldsProviderLease(leaseRegistry, req, leaseScope.leaseId)
     : undefined;
   const providerSession = resolveProviderSession(req, leaseRegistry, leaseScope, providerSessionId);
-  const result = await cloudArtifactProvider?.listCloudArtifacts?.({
-    provider: leaseScope.leaseProvider,
-    leaseId: providerSession?.leaseId ?? activeLeaseId ?? leaseScope.leaseId,
-    providerSessionId,
-  });
+  const leaseId = providerSession?.leaseId ?? heldLeaseId;
+  const provided =
+    leaseId === undefined
+      ? undefined
+      : await cloudArtifactProvider?.listCloudArtifacts?.({
+          provider: leaseScope.leaseProvider,
+          leaseId,
+          providerSessionId,
+        });
+  const result =
+    provided ?? (await retainedNetworkArtifacts(leaseScope.leaseProvider, leaseScope, hostEnv));
+  if (!result && leaseId === undefined) {
+    throw new AppError('UNAUTHORIZED', 'Lease is not known to this daemon', {
+      reason: LEASE_REASONS.notFound.reason,
+      hint: 'Check the lease id. A daemon forgets its ended leases when it restarts, and the oldest of them past 10,000: find their files on the provider dashboard.',
+    });
+  }
   if (!result) {
     throw new AppError(
       'UNSUPPORTED_OPERATION',
@@ -588,6 +611,11 @@ async function listCloudArtifactsForRequest(
   return result;
 }
 
+/**
+ * While its lease is active, a provider session belongs to the client that holds that lease: the
+ * lookup needs the lease id and matching labels, as any request on the leased session does
+ * (ADR 0007). A released provider session keeps its tenant-scoped retention lookup.
+ */
 function resolveProviderSession(
   req: DaemonRequest,
   leaseRegistry: LeaseRegistry,
@@ -601,7 +629,8 @@ function resolveProviderSession(
     tenantId: leaseScope.tenantId,
   });
   if (providerSession) {
-    assertRequestHoldsActiveProviderLease(leaseRegistry, req, providerSession.leaseId);
+    const active = leaseRegistry.inspectActiveLease(providerSession.leaseId);
+    if (active) assertRequestPresentsLease(req, active);
     return providerSession;
   }
   throw new AppError('UNAUTHORIZED', 'Provider session is not owned by the request tenant', {
@@ -610,17 +639,17 @@ function resolveProviderSession(
 }
 
 /**
- * While its lease is active, a provider session belongs to the client that holds that lease: the
- * lookup needs the lease id and matching labels, as any request on the leased session does
- * (ADR 0007). A released provider session keeps its tenant-scoped retention lookup. Returns the
- * active lease's canonical id.
+ * Checks the request against the lease that its raw id names, also after that lease ended, so no
+ * provider is asked about another tenant's lease. Returns the canonical id, or `undefined` for an id
+ * this daemon holds no proof of.
  */
-function assertRequestHoldsActiveProviderLease(
+function assertRequestHoldsProviderLease(
   leaseRegistry: LeaseRegistry,
   req: DaemonRequest,
   leaseId: string,
 ): string | undefined {
-  const lease = leaseRegistry.inspectActiveLease(leaseId);
+  const lease =
+    leaseRegistry.inspectActiveLease(leaseId) ?? leaseRegistry.inspectEndedProviderLease(leaseId);
   if (!lease) return undefined;
   assertRequestPresentsLease(req, lease);
   return lease.leaseId;
