@@ -1,5 +1,5 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import type { LimrunEgressRouteFailure } from './network-har.ts';
+import type { LimrunEgressRouteFailure } from './network-egress.ts';
 
 /** The destination tunnel's own limit on domain selectors. */
 const LIMRUN_EGRESS_MAX_DOMAINS = 64;

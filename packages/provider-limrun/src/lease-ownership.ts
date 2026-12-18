@@ -2,7 +2,8 @@ import type { DeviceLease } from '@agent-device/contracts/device';
 import type { LimrunPlatform } from './device.ts';
 import type { LimrunAndroidSession } from './android.ts';
 import type { LimrunIosSession } from './ios.ts';
-import type { LimrunEgressRoute, NetworkCapture, SettledNetworkCapture } from './network-har.ts';
+import type { LimrunEgressRoute } from './network-egress.ts';
+import type { NetworkCapture, SettledNetworkCapture } from './network-har.ts';
 
 /**
  * One lease's resources in this runtime, and the phase it is in: the create that is making its instance

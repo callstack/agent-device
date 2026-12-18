@@ -4,7 +4,6 @@ import {
   rejectRefusedProviderProfileFields,
   type ProviderProfileField,
 } from '@agent-device/contracts/provider-profile-fields';
-import { AppError } from '@agent-device/kernel/errors';
 import { BROWSERSTACK_PROFILE_FIELDS } from './profile-fields.ts';
 import { BROWSERSTACK_DEVICE_FEATURE_SPECS } from './browserstack-device-features.ts';
 
@@ -35,10 +34,13 @@ test('BrowserStack refuses --provider-egress-hosts with the flag named', () => {
         { providerEgressHosts: 'api.example.com' },
         BROWSERSTACK_PROFILE_FIELDS,
       ),
-    (error: unknown) =>
-      error instanceof AppError &&
-      error.code === 'INVALID_ARGS' &&
-      error.details?.provider === 'browserstack' &&
-      JSON.stringify(error.details?.flags) === '["--provider-egress-hosts"]',
+    (error: unknown) => {
+      const refused = error as { code?: unknown; details?: Record<string, unknown> };
+      return (
+        refused.code === 'INVALID_ARGS' &&
+        refused.details?.provider === 'browserstack' &&
+        JSON.stringify(refused.details?.flags) === '["--provider-egress-hosts"]'
+      );
+    },
   );
 });

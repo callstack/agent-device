@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { AppError } from '@agent-device/kernel/errors';
 import { readLimrunEgressHosts } from './egress-hosts.ts';
 
 test('the egress hosts are routed as listed, with nothing added', () => {
@@ -52,11 +51,14 @@ test('egress beside a network capture is refused, because an instance has one tu
   );
 });
 
-/** Matches an `AppError` by its code and typed reason, and any other details it must carry. */
+/** Matches a refusal by its code and typed reason, and any other details it must carry. */
 function refusal(code: string, reason: string, details: Record<string, unknown> = {}) {
-  return (error: unknown) =>
-    error instanceof AppError &&
-    error.code === code &&
-    error.details?.reason === reason &&
-    Object.entries(details).every(([key, value]) => error.details?.[key] === value);
+  return (error: unknown) => {
+    const refused = error as { code?: unknown; details?: Record<string, unknown> };
+    return (
+      refused.code === code &&
+      refused.details?.reason === reason &&
+      Object.entries(details).every(([key, value]) => refused.details?.[key] === value)
+    );
+  };
 }

@@ -69,7 +69,7 @@ import type {
   LimrunRuntimeSession,
   LimrunTeardownRoute,
 } from './lease-ownership.ts';
-import type { LimrunCaptureLifecycle, LimrunTunnelRequest } from './capture-lifecycle.ts';
+import type { LimrunCaptureLifecycle } from './capture-lifecycle.ts';
 import type { DestinationTunnelHAREntry } from '@limrun/api/destination-tunnel-har';
 import type { LimrunDisposalHost } from './lease-release.ts';
 
@@ -438,17 +438,14 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
     await this.joinCreation(owner, context);
     // A repeat allocation can ask for the capture or the egress route, or retry one that could not start. A
     // lease a teardown has already taken starts nothing: `captures.start` reads the owner's own live session,
-    // and what this lease has is that teardown's to end. This caller's flags were checked before its create,
-    // so they never ask for both.
+    // and what this lease has is that teardown's to end.
     const flags = context?.flags;
     if (flags?.providerNetworkLogs === true && owner.capture?.phase !== 'capturing') {
-      await this.startTunnel(owner, { kind: 'capture', hostList: flags.providerNetworkHosts });
-    } else if (
-      typeof flags?.providerEgressHosts === 'string' &&
-      owner.capture?.phase !== 'routing'
-    ) {
-      const { readLimrunEgressHosts } = await import('./egress-hosts.ts');
-      await this.startTunnel(owner, { kind: 'egress', hosts: readLimrunEgressHosts(flags) ?? [] });
+      const captures = await this.captures();
+      await captures.start(owner, { kind: 'capture', hostList: flags.providerNetworkHosts });
+    } else if (typeof flags?.providerEgressHosts === 'string') {
+      const { openLimrunEgressRoute } = await import('./network-egress.ts');
+      await openLimrunEgressRoute(await this.captures(), owner, flags);
     }
     // A release or shutdown that took the lease while this call waited owns the instance the create made, and
     // answers for it. This caller is refused for that teardown, with what it came to, rather than being handed
@@ -462,31 +459,6 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
     }
     const session = this.requireLiveSession(owner);
     return { limrunInstanceId: session.instanceId, device: session.device };
-  }
-
-  /**
-   * Opens the one destination tunnel of a lease for a capture or an egress route. A lease whose tunnel already
-   * carries the other kind is refused rather than given a second tunnel. An egress route that could not open
-   * refuses the caller: an app whose backend accepts only the daemon host's network would otherwise fail later
-   * with nothing to say why. A first allocation refused here is released by the daemon, which ends the instance.
-   */
-  private async startTunnel(owner: LimrunLeaseOwner, request: LimrunTunnelRequest): Promise<void> {
-    const held = owner.capture?.phase;
-    if (held === 'capturing' || held === 'routing') {
-      const { egressWithCaptureRefused } = await import('./egress-hosts.ts');
-      throw egressWithCaptureRefused();
-    }
-    const captures = await this.captures();
-    const refused = await captures.start(owner, request);
-    // A lease a teardown took is refused below for that teardown, not for the route it no longer needs.
-    if (
-      request.kind === 'egress' &&
-      owner.capture?.phase !== 'routing' &&
-      owner.state.phase !== 'releasing'
-    ) {
-      const { egressRouteRefused } = await import('./egress-hosts.ts');
-      throw egressRouteRefused(refused);
-    }
   }
 
   /**

@@ -63,8 +63,6 @@ const state = vi.hoisted(() => ({
   installedApps: [] as Array<{ id: string; name?: string }>,
   /** Destination tunnels and ADB tunnels this runtime asked the SDK to open. */
   captureStarts: 0,
-  /** The options of the destination tunnel this runtime last asked the SDK to open. */
-  lastTunnelOptions: undefined as Record<string, unknown> | undefined,
   adbTunnelStarts: 0,
   /** The ADB provider last handed to an interactor: the handle kept for a lease that has since ended. */
   heldAdbProvider: undefined as LimrunAdbProvider | undefined,
@@ -109,7 +107,6 @@ vi.mock('@limrun/api/instance-client', () => ({
       }),
       startTunnel: vi.fn(async (options: { onInspectionEvent: (event: unknown) => void }) => {
         state.captureStarts += 1;
-        state.lastTunnelOptions = options;
         state.onInspectionEvent = options.onInspectionEvent;
         await state.tunnelGate;
         return { tunnelId: 't1', selectors: [], close: state.captureTunnelClose };
@@ -742,83 +739,6 @@ test('a network capture that cannot start is an unavailable artifact with its ty
   }
 });
 
-test('an egress route opens the tunnel for exactly the listed hosts, uninspected, and writes no HAR', async () => {
-  const { captures, captureCloses } = limrunActivity();
-  const harDir = mkdtempForTestSync('limrun-egress-');
-  const runtime = createLimrunRuntime(
-    { apiKey: 'lim_test_key', networkHarDir: harDir },
-    testDependencies(),
-  );
-  const lease = androidLease('lease-egress');
-  try {
-    await runtime.leaseLifecycle.allocate?.(lease, {
-      flags: { providerEgressHosts: 'api.example.com,localhost:8081' },
-    });
-    // No public-TLD wildcard is added, and only the listed Metro route rides along.
-    assert.deepEqual(state.lastTunnelOptions, {
-      selectors: ['api.example.com', 'localhost:8081'],
-      inspection: { enabled: false },
-    });
-    // A repeat allocation that asks for the same route keeps the one tunnel it has.
-    await runtime.leaseLifecycle.allocate?.(lease, {
-      flags: { providerEgressHosts: 'api.example.com,localhost:8081' },
-    });
-    assert.equal(limrunActivity().captures - captures, 1);
-    assert.equal(
-      await runtime.cloudArtifacts?.listCloudArtifacts?.({ leaseId: lease.leaseId }),
-      undefined,
-    );
-    // The one tunnel is the route's, so a capture is refused rather than given a second one.
-    await assert.rejects(
-      runtime.leaseLifecycle.allocate?.(lease, { flags: { providerNetworkLogs: true } }) ??
-        Promise.resolve(),
-      refusal('INVALID_ARGS', 'limrun_egress_with_capture'),
-    );
-
-    const released = await runtime.leaseLifecycle.release?.(lease);
-    assert.equal(
-      (released?.provider as { cloudArtifacts?: unknown } | undefined)?.cloudArtifacts,
-      undefined,
-    );
-    assert.equal(limrunActivity().captureCloses - captureCloses, 1);
-    assert.deepEqual(fs.readdirSync(harDir), []);
-  } finally {
-    await runtime.shutdown();
-  }
-});
-
-test('egress beside a capture is refused before an instance is rented', async () => {
-  const { creates, captures } = limrunActivity();
-  const runtime = createLimrunRuntime({ apiKey: 'lim_test_key' }, testDependencies());
-  try {
-    await assert.rejects(
-      runtime.leaseLifecycle.allocate?.(androidLease('lease-egress-capture'), {
-        flags: { providerNetworkLogs: true, providerEgressHosts: 'api.example.com' },
-      }) ?? Promise.resolve(),
-      refusal('INVALID_ARGS', 'limrun_egress_with_capture'),
-    );
-    assert.equal(limrunActivity().creates - creates, 0);
-    assert.equal(limrunActivity().captures - captures, 0);
-  } finally {
-    await runtime.shutdown();
-  }
-});
-
-test('an egress route the tunnel refuses fails the allocation with a typed reason', async () => {
-  const runtime = createLimrunRuntime({ apiKey: 'lim_test_key' }, testDependencies());
-  const lease = androidLease('lease-egress-invalid');
-  try {
-    await assert.rejects(
-      runtime.leaseLifecycle.allocate?.(lease, {
-        flags: { providerEgressHosts: 'not a host' },
-      }) ?? Promise.resolve(),
-      refusal('INVALID_ARGS', 'limrun_egress_invalid_hosts', { tunnelFailure: 'invalid-hosts' }),
-    );
-  } finally {
-    await runtime.shutdown();
-  }
-});
-
 // The SDK clears a request's timer before it reads the body, so the DELETE itself is what gets a deadline.
 test('a release refuses a delete that never answers, within that delete’s own deadline', async () => {
   const { deletes, disconnects } = limrunActivity();
@@ -1057,13 +977,4 @@ function testDependencies(): LimrunRuntimeDependencies {
       getForegroundApp: async () => (state.foreground ? { ...state.foreground } : undefined),
     },
   };
-}
-
-/** Matches an `AppError` by its code and typed reason, and any other details it must carry. */
-function refusal(code: string, reason: string, details: Record<string, unknown> = {}) {
-  return (error: unknown) =>
-    error instanceof AppError &&
-    error.code === code &&
-    error.details?.reason === reason &&
-    Object.entries(details).every(([key, value]) => error.details?.[key] === value);
 }

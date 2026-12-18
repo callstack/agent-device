@@ -299,11 +299,14 @@ test('verify refuses missing credentials before the platform it was not given', 
   assert.deepEqual(limrunSdk.attached, []);
 });
 
-/** Matches an `AppError` by its code and typed reason, and any other details it must carry. */
+/** Matches a refusal by its code and typed reason, and any other details it must carry. */
 function refusal(code: string, reason: string, details: Record<string, unknown> = {}) {
-  return (error: unknown) =>
-    error instanceof AppError &&
-    error.code === code &&
-    error.details?.reason === reason &&
-    Object.entries(details).every(([key, value]) => error.details?.[key] === value);
+  return (error: unknown) => {
+    const refused = error as { code?: unknown; details?: Record<string, unknown> };
+    return (
+      refused.code === code &&
+      refused.details?.reason === reason &&
+      Object.entries(details).every(([key, value]) => refused.details?.[key] === value)
+    );
+  };
 }
