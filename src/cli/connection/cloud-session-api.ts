@@ -1,9 +1,11 @@
 import {
+  chargeSettled,
   checkStopError,
   CloudStopPending,
   pendingCharge,
   readCloudCharge,
   settleCloudSession,
+  stopSettled,
   type CloudSessionObservation,
 } from './cloud-session-charge.ts';
 import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
@@ -647,9 +649,10 @@ async function deleteCloudSession(
   try {
     if (response.ok) return await confirmCloudRelease(response, url, id, access);
     if (response.status === 409) {
-      // A conflict ends the request only when the session read names a stop or an end.
+      // Only an observed stop or end answers a conflict. A read that the broker refuses or that
+      // names no session leaves the 409 as the failure.
       const observed = await readCloudSession(access, id).catch((error: unknown) => {
-        if (isUnexpectedCloudApiAnswer(error)) return undefined;
+        if (error instanceof AppError && error.details?.status !== undefined) return undefined;
         throw error;
       });
       if (observed && observed.phase !== 'active') return observed;
@@ -668,8 +671,8 @@ async function deleteCloudSession(
 }
 
 /**
- * Stops a session that still runs and returns its confirmed end. With `wait`, a pending stop or
- * charge is read again for up to two minutes. An unconfirmed end throws CloudStopPending.
+ * Stops a session that still runs and returns its confirmed end. With `wait`, a pending stop is
+ * read again for up to two minutes. A stop still in progress throws CloudStopPending.
  */
 export async function endCloudSession(
   access: CloudAccess,
@@ -679,10 +682,23 @@ export async function endCloudSession(
   const { id } = observed;
   const stopped = observed.phase === 'active' ? await deleteCloudSession(access, id) : observed;
   const last = wait
-    ? await settleCloudSession(stopped, () => readCloudSession(access, id))
+    ? await settleCloudSession(stopped, () => readCloudSession(access, id), stopSettled)
     : stopped;
-  if (last.phase !== 'ended') throw new CloudStopPending(id);
-  return last;
+  if (last.phase === 'ended') return last;
+  if (last.phase === 'ending') throw new CloudStopPending(id);
+  throw new AppError(
+    'COMMAND_FAILED',
+    'Could not confirm that the hosted broker ended the session.',
+  );
+}
+
+/** Reads an ended session again while its charge is pending. A failed read keeps `ended`. */
+export async function settleCloudCharge(
+  access: CloudAccess,
+  ended: CloudSessionObservation,
+): Promise<CloudSessionObservation> {
+  const read = () => readCloudSession(access, ended.id);
+  return await settleCloudSession(ended, read, chargeSettled).catch(() => ended);
 }
 
 export function fetchCloudRelease(
@@ -751,7 +767,9 @@ async function confirmCloudRelease(
   // An accepted stop may omit the id of the session that the URL names.
   const named = body?.state === 'ending' ? { id, ...body } : body;
   const observed = observeSession(named, id, access, response.headers.get('retry-after'));
-  if (!observed || observed.phase === 'active') throw unexpectedCloudApiAnswer(url.origin, status);
+  // Only an accepted stop (202) may still be ending.
+  const accepted = observed?.phase === 'ended' || (observed?.phase === 'ending' && status === 202);
+  if (!observed || !accepted) throw unexpectedCloudApiAnswer(url.origin, status);
   return observed;
 }
 
@@ -778,9 +796,8 @@ async function readCloudSession(access: CloudAccess, id: string): Promise<CloudS
 
 /** The session's charge, read again while it is pending for up to two minutes. */
 export async function lookupCloudCharge(access: CloudAccess, id: string) {
-  const last = await settleCloudSession(await readCloudSession(access, id), () =>
-    readCloudSession(access, id),
-  );
+  const read = () => readCloudSession(access, id);
+  const last = await settleCloudSession(await read(), read, chargeSettled);
   if (last.phase === 'busy')
     throw new AppError('COMMAND_FAILED', 'Could not read the cloud session cost in time.');
   return last.charge ?? pendingCharge;

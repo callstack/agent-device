@@ -176,9 +176,10 @@ test('an ended session with a pending charge is read again until the charge sett
   const { result, times } = await stopping(() =>
     ++count === 1 ? settled({ status: 'pending' }) : settled(),
   );
-  await vi.advanceTimersByTimeAsync(6001);
+  await vi.advanceTimersByTimeAsync(4001);
   expect(JSON.parse((await result).stdout).data).toMatchObject({ released: true, charge: final });
-  expect(times).toEqual([2000, 6000]);
+  // The confirmed end is saved first; the charge reads then start their own backoff.
+  expect(times).toEqual([2000, 4000]);
 });
 
 test('a stop conflict waits out a database timeout before it confirms the end', async () => {
@@ -233,4 +234,34 @@ test.each([
   const reply = await runCliCapture(args, { env });
   expect(reply.code).toBe(code);
   if (code) expect(reply.stderr).toContain('INVALID_ARGS');
+});
+
+test('a failed charge read after a confirmed end keeps the release without another stop', async () => {
+  const { env, broker } = await connected();
+  vi.useFakeTimers();
+  broker
+    .mockResolvedValueOnce(settled({ status: 'pending' }))
+    .mockResolvedValueOnce(Response.json({ error: 'internal' }, { status: 500 }));
+  const result = runCliCapture(['disconnect', '--json'], { env });
+  await vi.advanceTimersByTimeAsync(2001);
+  const reply = await result;
+  expect(JSON.parse(reply.stdout).data).toMatchObject({
+    released: true,
+    charge: { status: 'pending' },
+  });
+  expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(['DELETE', 'GET']);
+  expect(readCloudConnection(locationOf(env))).toBeNull();
+});
+
+test('a rolled-back connect reports the charge of the session its cleanup ended', async () => {
+  const env = cloudEnv();
+  const broker = stubCloudApi();
+  broker
+    .mockResolvedValueOnce(Response.json({ error: 'invalid_request' }, { status: 400 }))
+    .mockResolvedValueOnce(settled());
+  const reply = await runCliCapture([...connectArgs], { env });
+  expect(JSON.parse(reply.stdout).error.details).toMatchObject({
+    cleanup: 'released',
+    charge: final,
+  });
 });

@@ -67,10 +67,10 @@ test.each([
   { status: 200, body: { id: response.id, state: 'settled' }, released: true },
   { status: 200, body: { id: response.id, state: 'stopping' }, released: false },
   { status: 200, body: { id: 'other-session', state: 'settled' }, released: false },
-  { status: 404, body: { id: response.id, state: 'settled' }, released: false, refused: 404 },
+  { status: 404, body: { id: response.id, state: 'settled' }, released: false },
 ])(
   'requires an authoritative terminal state after a release conflict (%j)',
-  async ({ status, body, released, refused = 409 }) => {
+  async ({ status, body, released }) => {
     const fetchMock = vi.fn(async (_url: URL, init: RequestInit) =>
       init.method === 'DELETE'
         ? Response.json({ error: 'still_stopping' }, { status: 409 })
@@ -80,7 +80,7 @@ test.each([
 
     const release = stopSession();
     if (released) await expect(release).resolves.toMatchObject({ phase: 'ended' });
-    else await expect(release).rejects.toMatchObject({ details: { status: refused } });
+    else await expect(release).rejects.toMatchObject({ details: { status: 409 } });
     expect(
       fetchMock.mock.calls.map(([url, { method, redirect }]) => [url.pathname, method, redirect]),
     ).toEqual([

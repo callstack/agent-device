@@ -565,10 +565,8 @@ async function connectCloudProfile(
         error: ownsCleanup ? error : disconnectCancellation(budget, error),
       });
     }
-    const { kind: cleanup } = await timings.measure('cleanup', () =>
-      closeWithin(params, location, access),
-    );
-    if (record && cleanup === 'released') forgetUncommittedGeneration(location, record);
+    const cleanup = await timings.measure('cleanup', () => closeWithin(params, location, access));
+    if (record && cleanup.kind === 'released') forgetUncommittedGeneration(location, record);
     throw withCleanupResult(error, cleanup);
   }
 }
@@ -583,17 +581,19 @@ function closePendingConnect(
   } catch (writeError) {
     const primary = asAppError(failure.error);
     primary.details = { ...primary.details, cleanupError: sanitizeErrorCause(writeError) };
-    throw failure.ownsCleanup ? withCleanupResult(primary, 'unconfirmed') : primary;
+    throw failure.ownsCleanup ? withCleanupResult(primary, { kind: 'unconfirmed' }) : primary;
   }
   if (!failure.ownsCleanup) throw failure.error;
 }
 
-function withCleanupResult(error: unknown, cleanup: HostedGenerationClose['kind']): unknown {
+function withCleanupResult(error: unknown, cleanup: HostedGenerationClose): unknown {
   if (error instanceof AppError) {
     error.details = {
       ...error.details,
-      cleanup,
-      ...(cleanup === 'unconfirmed' ? { hint: unconfirmedCleanupHint(error) } : {}),
+      cleanup: cleanup.kind,
+      ...(cleanup.kind === 'unconfirmed'
+        ? { hint: unconfirmedCleanupHint(error) }
+        : cleanup.charge && { charge: cleanup.charge }),
     };
   }
   return error;

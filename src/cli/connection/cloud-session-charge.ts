@@ -109,18 +109,22 @@ export type CloudSessionObservation = {
 
 const SETTLE_BUDGET_MS = 120_000;
 
-function isSettled({ phase, charge }: CloudSessionObservation) {
-  return phase === 'active' || (phase === 'ended' && charge?.status !== 'pending');
-}
+type SettledWhen = (observation: CloudSessionObservation) => boolean;
+/** The broker answered the stop: the session runs or ended. */
+export const stopSettled: SettledWhen = ({ phase }) => phase === 'active' || phase === 'ended';
+/** The session runs, or it ended with a resolved charge. */
+export const chargeSettled: SettledWhen = ({ phase, charge }) =>
+  phase === 'active' || (phase === 'ended' && charge?.status !== 'pending');
 
-/** Reads the session with backoff until it ends with a resolved charge, within two minutes. */
+/** Reads the session with backoff until `settled` holds, within two minutes. */
 export async function settleCloudSession(
   first: CloudSessionObservation,
   read: () => Promise<CloudSessionObservation>,
+  settled: SettledWhen,
 ): Promise<CloudSessionObservation> {
   const deadline = performance.now() + SETTLE_BUDGET_MS;
   let last = first;
-  for (let backoff = 2000; !isSettled(last); backoff = Math.min(30_000, backoff * 2)) {
+  for (let backoff = 2000; !settled(last); backoff = Math.min(30_000, backoff * 2)) {
     const delay = Math.max(backoff, last.retryAfterMs ?? 0);
     if (delay >= deadline - performance.now()) break;
     await sleep(delay);

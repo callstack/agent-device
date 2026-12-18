@@ -20,6 +20,7 @@ import { settleWithin } from '@agent-device/host-kit/settle-within';
 import {
   createCloudSession,
   endCloudSession,
+  settleCloudCharge,
   lookupCloudSession,
   postCloudReadinessReceipt,
   type CloudSessionRequest,
@@ -232,22 +233,27 @@ export async function closeHostedGeneration(
     releaseLease(record),
     // A confirmed end is saved at once, so a later absence of that booking counts as released.
     record.brokerReleased
-      ? Promise.resolve()
-      : endBrokerSession(location, access, record, abandoned, evidence).then(() => {
+      ? Promise.resolve(undefined)
+      : endBrokerSession(location, access, record, abandoned, evidence).then((ended) => {
           // The caller has left the lock: a late confirmation is logged below, never saved.
-          if (abandoned.aborted) return;
+          if (abandoned.aborted) return ended;
           const current = readCloudConnectionQuietly(location);
-          if (current?.generation === record.generation) persistBrokerRelease(location, record);
+          if (current?.generation === record.generation) {
+            persistBrokerRelease(location, record, ended?.charge);
+          }
+          return ended;
         }),
   ]);
   if (abandoned.aborted) logLateClose(location, lease, broker);
   if (broker.status !== 'fulfilled') return { kind: 'unconfirmed', cause: broker.reason };
   if (lease.status !== 'fulfilled') return { kind: 'unconfirmed', cause: lease.reason };
-  return { kind: 'released' };
+  return { kind: 'released', charge: broker.value?.charge ?? record.charge };
 }
 
 /** How the cleanup of an uncommitted generation ended, with the first failure when unconfirmed. */
-export type HostedGenerationClose = { kind: 'released' } | { kind: 'unconfirmed'; cause?: unknown };
+export type HostedGenerationClose =
+  | { kind: 'released'; charge?: CloudCharge }
+  | { kind: 'unconfirmed'; cause?: unknown };
 
 const CLEANUP_REASONS: ReadonlySet<string> = new Set(
   [CLOUD_CONNECTION_REASONS, CLOUD_SESSION_API_REASONS].flatMap((table) =>
@@ -267,10 +273,10 @@ export function cleanupFailureCodes(error: unknown): ReturnType<typeof recognize
 /** A cleanup that settled after its caller gave up: its outcome, success or failure, is only logged. */
 function logLateClose(
   location: ConnectionLocation,
-  lease: PromiseSettledResult<void>,
-  broker: PromiseSettledResult<void>,
+  lease: PromiseSettledResult<unknown>,
+  broker: PromiseSettledResult<unknown>,
 ): void {
-  const outcome = (result: PromiseSettledResult<void>) =>
+  const outcome = (result: PromiseSettledResult<unknown>) =>
     result.status === 'fulfilled'
       ? { outcome: 'released' }
       : { outcome: 'failed', ...cleanupFailureCodes(result.reason) };
@@ -347,7 +353,8 @@ export async function verifyUncommittedGenerationCleanup(
   cloudBindingForTeardown(location, state, record);
   if (record.phase === 'pending') takePendingConnect(location, record.generation);
   if (record.accountBinding !== undefined || record.brokerReleased) return { kind: 'close' };
-  const found = await lookupCloudSession(access, record.generation).catch(() => {
+  const found = await lookupCloudSession(access, record.generation).catch((error: unknown) => {
+    if (error instanceof CloudStopRefused) throw error;
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.allocationUnconfirmed.reason);
   });
   if (
@@ -381,27 +388,21 @@ export function forgetUncommittedGeneration(
 
 export type HostedCleanupEvidence = CloudSessionObservation;
 
-/** Ends the session by its id, or finds it by the generation key first. */
+/** Ends the session by its id, or finds it by the generation key first. Returns the confirmed end. */
 async function endBrokerSession(
   location: ConnectionLocation,
   access: HostedCloudAccess,
   record: CloudConnectionRecord,
   abandoned: AbortSignal,
   evidence?: HostedCleanupEvidence,
-): Promise<void> {
-  if (evidence) {
-    await endCloudSession(access, evidence);
-    return;
-  }
-  if (record.id) {
-    await endCloudSession(access, { id: record.id, phase: 'active' });
-    return;
-  }
+): Promise<CloudSessionObservation | undefined> {
+  if (evidence) return await endCloudSession(access, evidence);
+  if (record.id) return await endCloudSession(access, { id: record.id, phase: 'active' });
   const found = await lookupRecordedAllocation(access, record);
   abandoned.throwIfAborted();
-  if (!found) return;
+  if (!found) return undefined;
   rememberAllocation(location, record, access, found.id);
-  await endCloudSession(access, found);
+  return await endCloudSession(access, found);
 }
 
 function rememberAllocation(
@@ -736,6 +737,11 @@ async function endVerifiedBrokerSession(
           accountBinding: hostedCloudAccountBinding(brokerRelease.access),
         });
     if (proofRecord) persistBrokerRelease(location, proofRecord, release.charge);
+    // The confirmed end is saved before billing reads, so a failed read never repeats the stop.
+    if (waitForCharge && brokerRelease) {
+      release.charge = (await settleCloudCharge(brokerRelease.access, release)).charge;
+      if (proofRecord && release.charge) proofRecord.charge = release.charge;
+    }
   }
   return release;
 }

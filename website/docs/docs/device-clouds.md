@@ -91,7 +91,7 @@ agent-device connection cost <cloud-session-id> --json
 
 Both commands return the receipt in `data.charge` with `--json` when the broker reports one. If disconnect shows no cost, read it with `connection cost`. Use `data.cloudSessionId` for later reads, including sessions that ended at their deadline. To add charges, use `BigInt(charge.usdMicros)` for each settled amount. Use `usd` for display. A pending charge has no amount yet.
 
-If a stop or a charge is pending, both commands wait up to two minutes. If the stop is still pending, disconnect exits normally with `released: false` and keeps the connection. Retry disconnect to finish cleanup. If only the charge is still pending, read it later with `connection cost`. If the provider refuses the stop, follow the error message.
+If a stop or a charge is pending, the commands wait up to two minutes for each. If the stop is still pending, disconnect exits normally with `released: false` and keeps the connection. Retry disconnect to finish cleanup. If only the charge is still pending, read it later with `connection cost`. If the provider refuses the stop, follow the error message.
 
 Device Router shows waived amounts separately. It charges $0 for device pools and for sessions with your own provider key. Your provider bills key usage separately.
 
