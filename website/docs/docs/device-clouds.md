@@ -30,7 +30,9 @@ Today the router picks from these providers:
 | run.cloud | iOS and Android | `@agent-device/router` |
 | Your own device pool, through Simlock | The devices in your pool | An explicit `--vendor` |
 
-All DeviceRouter devices are virtual: simulators and emulators. There are no physical devices yet. Expo Simulators and Simlock pools need no plugin. Capabilities differ by provider:
+DeviceRouter offers iOS simulators and Android emulators. [Compare providers](https://router.agent-device.dev/providers) by price per minute, median time to connect, isolation and capabilities before you sign in.
+
+Expo Simulators and Simlock pools need no plugin. The table shows which capabilities you can request with `--needs` on each platform.
 
 | Provider | Platform | Capabilities |
 | --- | --- | --- |

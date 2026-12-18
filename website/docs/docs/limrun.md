@@ -5,6 +5,8 @@ description: Drive Limrun iOS and watchOS simulators and Android emulators with 
 
 Use Limrun to run agent-device on remote iOS and watchOS simulators and Android emulators. You need a Limrun API key, or the URL and token of an instance someone else created. Limrun does not use local or physical-device selectors such as `--udid`, `--serial`, or `--device`.
 
+For iOS and Android without a Limrun account, [compare hosted providers](https://router.agent-device.dev/providers) and [book through DeviceRouter](/docs/device-clouds#devicerouter).
+
 ## Install the plugin
 
 Install the plugin on the host that runs the daemon.
