@@ -44,7 +44,11 @@ All DeviceRouter devices are virtual: simulators and emulators. There are no phy
 
 ### How do I choose an Android emulator for an AI agent?
 
-Run `agent-device connect cloud list --json` after sign-in. Check the target’s `needs` for every required capability. For example, if you need ADB and a live viewer, look for both `adb` and `viewer`. A supported feature does not guarantee capacity. Skip targets without `book`. Pass the selected target’s `book` flags to `agent-device connect cloud` with your time and cost limits.
+Run `agent-device connect cloud list --json` after sign-in. Check the target’s `needs` for every required capability. For example, if you need ADB and a live viewer, look for both `adb` and `viewer`. A supported feature does not guarantee capacity. Skip targets without `book`.
+
+Choose a unique session name for each agent or job. Pass the selected target’s `book` flags to `agent-device connect cloud --session <name>` with your time and cost limits. If the flags omit `--platform` or `--os`, add the missing option with the platform or OS version shown for that offer. If the offer lists several versions, choose one. Otherwise your configured default can select a different OS.
+
+Use the same `--session <name>` for every device command. If you started the session, run `agent-device disconnect --session <name>` even on failure.
 
 Use `--needs` with these names to require a capability, for example `--needs adb,viewer`. A Simlock pool declares its own capabilities.
 
@@ -58,7 +62,7 @@ Your agent calls the DeviceRouter API through the CLI. The simulator runs on a r
 
 ### Capture an iOS app screenshot for a pull request
 
-Replace `./build/Example.app` with your extracted iOS simulator build and `com.example.app` with its bundle ID.
+On a shared host, replace `quickstart` with a unique session name throughout. Replace `./build/Example.app` with your extracted iOS simulator build and `com.example.app` with its bundle ID.
 
 ```bash
 npm install -g agent-device@latest
