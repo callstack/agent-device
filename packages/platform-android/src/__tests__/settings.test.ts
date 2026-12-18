@@ -507,8 +507,8 @@ function zenModeAdb(reported: string): FakeAdbScript {
 test('readAndroidSetting dnd reads the exact mode from the zen_mode row and writes nothing', async () => {
   const ladder: Readonly<Record<string, string>> = {
     '0': 'off',
-    '1': 'all',
-    '2': 'priority',
+    '1': 'priority',
+    '2': 'no-interruptions',
     '3': 'alarms',
   };
   for (const [row, mode] of Object.entries(ladder)) {
@@ -528,29 +528,14 @@ test('readAndroidSetting dnd reads the exact mode from the zen_mode row and writ
   }
 });
 
-test('readAndroidSetting dnd reports the off default for the null sentinel', async () => {
-  // `settings get global zen_mode` prints `null` for a row that was never written, and the
-  // framework reads that row as ZEN_MODE_OFF (0).
-  for (const reported of ['null', ' null \n']) {
-    await withFakeAdb(
-      (args) => (args.join(' ') === GET_ZEN_MODE ? reported : { exitCode: 1 }),
-      async ({ device }) => {
-        const result = await readAndroidSetting(device, 'dnd');
-        assert.deepEqual(result, { setting: 'dnd', mode: 'off', on: false, platformValue: '0' });
-      },
-    );
-  }
-});
-
-test('readAndroidSetting dnd names a row outside the framework vocabulary unknown and keeps it', async () => {
-  // A device OEM's value is not folded into a known mode: the raw row rides along.
-  for (const held of ['7', '-1', '2.5']) {
+test('readAndroidSetting dnd keeps missing and unrecognized rows distinct from off', async () => {
+  for (const held of ['null', '7', '-1', '2.5']) {
     await withFakeAdb(zenModeAdb(held), async ({ device }) => {
       const result = await readAndroidSetting(device, 'dnd');
       assert.deepEqual(result, {
         setting: 'dnd',
         mode: 'unknown',
-        on: false,
+        on: null,
         platformValue: held,
       });
     });
@@ -558,7 +543,6 @@ test('readAndroidSetting dnd names a row outside the framework vocabulary unknow
 });
 
 test('readAndroidSetting dnd does not treat empty output as a mode', async () => {
-  // A read that saw nothing is not the off default; only the `null` sentinel means that.
   for (const held of ['', '   ']) {
     await withFakeAdb(
       (args) => (args.join(' ') === GET_ZEN_MODE ? held : { exitCode: 1 }),

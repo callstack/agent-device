@@ -10,7 +10,6 @@ import {
   PERMISSION_ACTIONS,
   SETTINGS,
   settingDefinition,
-  settingIsReadOnly,
   SETTING_NAMES,
   SETTING_RESET_STATE,
   TEXT_SIZE_CATEGORIES,
@@ -55,16 +54,10 @@ export function textSizeSettingPayload(
   return Object.freeze({ setting: 'text-size', category, platformValue });
 }
 
-/**
- * What `dnd` answers with. The row is the framework's persisted mode for the current user; `mode`
- * names it against the framework vocabulary and `platformValue` keeps the raw row so an `unknown`
- * answer stays auditable. `on` is true for every mode that suppresses notifications, `priority`
- * included: a `priority` mode still lets some banners through, so a read must not claim quiet.
- */
 export type DndSettingPayload = Readonly<{
   setting: 'dnd';
   mode: DndMode;
-  on: boolean;
+  on: boolean | null;
   platformValue: string;
 }>;
 
@@ -73,7 +66,7 @@ export function dndSettingPayload(mode: DndMode, platformValue: string): DndSett
   return Object.freeze({
     setting: 'dnd',
     mode,
-    on: mode === 'priority' || mode === 'alarms' || mode === 'all',
+    on: mode === 'unknown' ? null : mode !== 'off',
     platformValue,
   });
 }
@@ -81,7 +74,7 @@ export function dndSettingPayload(mode: DndMode, platformValue: string): DndSett
 /** The one sentence a settings read answers with, per payload shape rather than per call site. */
 export function describeSettingRead(result: ReadSettingResult): string {
   if (result.setting === 'dnd') {
-    return result.mode === 'off' ? 'Do Not Disturb is off' : `Do Not Disturb is ${result.mode}`;
+    return `Do Not Disturb is ${result.mode}`;
   }
   return `Text size is ${result.category}`;
 }
@@ -267,21 +260,16 @@ function settingsUsageForms(): string[] {
   const namesByForm = new Map<string, string[]>();
   for (const name of SETTING_NAMES) {
     const definition: SettingDefinition = SETTINGS[name];
-    for (const form of definition.forms) {
-      // A read-only setting publishes its bare name, not the write form.
-      const usage = settingIsReadOnly(name) ? '' : formUsage(form, definition.readable === true);
+    const usages = definition.forms.map((form) => formUsage(form, definition.readable === true));
+    if (definition.readable && !usages.length) usages.push('');
+    for (const usage of usages) {
       namesByForm.set(usage, [...(namesByForm.get(usage) ?? []), name]);
     }
   }
-  return [...namesByForm].map(([usage, names]) =>
-    usage === ''
-      ? names.length === 1
-        ? (names[0] ?? '')
-        : `<${names.join('|')}>`
-      : names.length === 1
-        ? `${names[0] ?? ''} ${usage}`
-        : `<${names.join('|')}> ${usage}`,
-  );
+  return [...namesByForm].map(([usage, names]) => {
+    const subject = names.length === 1 ? names[0] : `<${names.join('|')}>`;
+    return `${subject}${usage ? ` ${usage}` : ''}`;
+  });
 }
 
 export const SETTINGS_USAGE_OVERRIDE = settingsUsageForms()
@@ -326,12 +314,10 @@ export function parseSettingsMutation(positionals: readonly string[]): SettingsM
     const app = explicitClear ? positionals[2] : positionals[1];
     return { setting, state: 'clear', ...(app === undefined ? {} : { app }) };
   }
-  // A read-only setting serves no state; a bare name is the read leg, which
-  // `resolveSettingsRuntimePlan` routes before this runs, so any state here is the refused write.
-  if (settingIsReadOnly(setting)) {
+  if (definition.readable && definition.forms.length === 0) {
     throw new AppError(
       'INVALID_ARGS',
-      `settings ${setting} reads only; exact restoration of a prior mode is not established, so agent-device does not change it.`,
+      `settings ${setting} is read-only. Omit the state to read it.`,
     );
   }
   const form = definition.forms.find((candidate) => formAcceptsState(candidate, state));

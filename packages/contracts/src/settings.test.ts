@@ -237,24 +237,23 @@ describe('text-size', () => {
 
 describe('dnd', () => {
   test('the read payload is frozen and names the mode with its platform value', () => {
-    const payload = dndSettingPayload('priority', '2');
+    const payload = dndSettingPayload('priority', '1');
     expect(payload).toEqual({
       setting: 'dnd',
       mode: 'priority',
       on: true,
-      platformValue: '2',
+      platformValue: '1',
     });
     expect(Object.isFrozen(payload)).toBe(true);
     expect(describeSettingRead(payload)).toBe('Do Not Disturb is priority');
     expect(dndSettingPayload('off', '0')).toMatchObject({ on: false });
-    // `unknown` reports the raw row without claiming a mode, so it is never `on`.
-    expect(dndSettingPayload('unknown', '7')).toMatchObject({ on: false });
+    expect(dndSettingPayload('unknown', '7')).toMatchObject({ on: null });
     expect(describeSettingRead(dndSettingPayload('off', '0'))).toBe('Do Not Disturb is off');
   });
 
   test('a dnd state is the refused write leg: agent-device changes no mode', () => {
-    expectInvalidArgs(() => parseSettingsMutation(['dnd', 'on']), 'settings dnd reads only');
-    expectInvalidArgs(() => parseSettingsMutation(['dnd', 'off']), 'settings dnd reads only');
+    expectInvalidArgs(() => parseSettingsMutation(['dnd', 'on']), 'settings dnd is read-only');
+    expectInvalidArgs(() => parseSettingsMutation(['dnd', 'off']), 'settings dnd is read-only');
   });
 });
 

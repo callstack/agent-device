@@ -262,16 +262,13 @@ async function setMacOsHostSetting(
   }
 }
 
-/**
- * The Apple read leg, keyed by the readable names Apple serves: iOS has no `zen_mode` row, so
- * `dnd` is not one of them. The Android owner answers `dnd`; this map stays exhaustive over the
- * settings Apple serves, and a setting Apple cannot read is refused at its own fact, not here.
- */
-const IOS_READABLE_SETTINGS: Partial<
-  Record<ReadableSetting, (device: DeviceInfo) => Promise<ReadSettingResult>>
-> = {
+const IOS_READABLE_SETTINGS = {
   'text-size': readIosTextSize,
-};
+  dnd: undefined,
+} satisfies Record<
+  ReadableSetting,
+  ((device: DeviceInfo) => Promise<ReadSettingResult>) | undefined
+>;
 
 /** Answers `settings <setting>` with the value the Apple leaf holds. */
 export async function readIosSetting(

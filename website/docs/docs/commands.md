@@ -1963,7 +1963,7 @@ Device settings:
 - On iOS simulators, `settings wifi` and `settings airplane` change only the status bar, and the output prints a warning that says so. The simulator keeps using the Mac's network, so these settings cannot test offline behavior.
 - Pair `settings mobile-data on` with `settings wifi off` to move a session, such as a video stream, from Wi-Fi to cellular. On a multi-SIM device, or one without an active SIM, the command can fail even when the switch took effect.
 - `settings text-size` without a category reads the current size. It works on iPhone and iPad simulators and on Android. A running app picks up a new size only after `open <app> --relaunch`.
-- `settings dnd` reads the exact Do Not Disturb mode Android holds (`off`, `priority`, `alarms`, `all`, or `unknown` for a value outside the framework vocabulary, with the raw row kept as `platformValue`). A `priority` mode still lets some banners through, so a read alone does not promise a quiet run. Setting `on|off` is not served yet: an automatic rule or DND policy can own the mode, so agent-device does not change it.
+- Android only. `settings dnd` reads Do Not Disturb (`off`, `priority`, `no-interruptions`, or `alarms`). Priority mode can allow banners. A missing or unrecognized `zen_mode` returns `mode: "unknown"` and `on: null`. `platformValue` preserves the reported value. This command cannot change DND.
 
 Language and region:
 

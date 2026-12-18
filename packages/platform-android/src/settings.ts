@@ -272,41 +272,24 @@ async function resolveAndroidSettingsPackage(
   return resolved.value;
 }
 
-/**
- * Android's `zen_mode` row values, spelled by `NotificationManager`: `ZEN_MODE_OFF` (0),
- * `ZEN_MODE_PRIORITY` (2), `ZEN_MODE_ALARMS` (3), and `ZEN_MODE_ALL` (1). The row is the
- * interruption filter the notification service holds for the current user.
- */
-const ZEN_MODE_ROWS: Readonly<Record<string, DndMode>> = Object.freeze({
-  '0': 'off',
-  '1': 'all',
-  '2': 'priority',
-  '3': 'alarms',
-});
+// Settings.Global.ZEN_MODE_* differ from NotificationManager.INTERRUPTION_FILTER_*.
+const ZEN_MODE_ROWS = new Map<string, DndMode>([
+  ['0', 'off'],
+  ['1', 'priority'],
+  ['2', 'no-interruptions'],
+  ['3', 'alarms'],
+]);
 
-/**
- * Reads the exact Do Not Disturb mode from the global `zen_mode` row. The `null` sentinel `settings
- * get` prints for a row that was never written is the off default, and the same value means the
- * framework read the row as `ZEN_MODE_OFF`. A value outside the framework vocabulary is reported
- * as `unknown` with the raw row kept as `platformValue`, never folded into a known mode.
- */
 async function readAndroidDndMode(device: DeviceInfo): Promise<DndSettingPayload> {
   const result = await runAndroidShell(device, ['settings', 'get', 'global', 'zen_mode']);
-  const reported = result.stdout.trim();
-  // `null` is the sentinel `settings get` prints for a row that was never written, and the
-  // framework reads that row as `ZEN_MODE_OFF`. Empty output is a read that saw nothing: only
-  // the sentinel means off, and guessing would report a mode nobody set.
-  const platformValue = reported === 'null' ? '0' : reported;
+  const platformValue = result.stdout.trim();
   if (platformValue === '') {
     throw new AppError('COMMAND_FAILED', 'Android reported an unusable zen_mode value: (empty)', {
       deviceId: device.id,
       hint: 'Run `adb shell settings get global zen_mode` to see what the device holds.',
     });
   }
-  const mode = Object.hasOwn(ZEN_MODE_ROWS, platformValue)
-    ? ZEN_MODE_ROWS[platformValue]!
-    : 'unknown';
-  return dndSettingPayload(mode, platformValue);
+  return dndSettingPayload(ZEN_MODE_ROWS.get(platformValue) ?? 'unknown', platformValue);
 }
 
 async function setAndroidTextSize(
