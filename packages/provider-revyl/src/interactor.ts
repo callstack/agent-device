@@ -118,8 +118,11 @@ class RevylInteractor implements Interactor {
     options?: { url?: string; launchArgs?: string[] },
   ): Promise<ApplicationLaunchReport | void> {
     const target = app.trim();
+    refuseLaunchArguments(options?.launchArgs);
     if (options?.url) {
-      await this.launch(target, options.launchArgs);
+      // Launching an app that is already running can restart it on iOS, so an app this session
+      // launched and has not closed is addressed by the URL alone.
+      if (!this.isRunning(target)) await this.launch(target);
       await this.workerAction('open_url', { url: options.url });
       return target ? { launchedAppBundleId: target } : undefined;
     }
@@ -127,25 +130,26 @@ class RevylInteractor implements Interactor {
       await this.workerAction('open_url', { url: target });
       return;
     }
-    await this.launch(target, options?.launchArgs);
+    await this.launch(target);
     return target ? { launchedAppBundleId: target } : undefined;
+  }
+
+  private isRunning(app: string): boolean {
+    const launched = this.session.launchedApp;
+    return app !== '' && launched.bundleId === app && launched.running === true;
   }
 
   /**
    * Revyl's worker launches the app the session installed when the body names none, so a blank
    * target is the honest request here rather than a guessed bundle id. That choice is recorded, since
-   * it is the app `/kill_app` will end. Launch arguments have no transport: the worker starts the app
-   * the way the platform does, with no process arguments.
+   * it is the app `/kill_app` will end.
    */
-  private async launch(app: string, launchArgs?: string[]): Promise<void> {
-    if (launchArgs?.length) {
-      throw new AppError('UNSUPPORTED_OPERATION', 'Revyl launches an app without arguments.', {
-        reason: PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
-        hint: 'Open a deep link instead: open <url>.',
-      });
-    }
+  private async launch(app: string): Promise<void> {
     await this.workerAction('launch', app ? { bundle_id: app } : {});
-    if (app) this.session.launchedApp.bundleId = app;
+    if (app) {
+      this.session.launchedApp.bundleId = app;
+      this.session.launchedApp.running = true;
+    }
   }
 
   /** Revyl rents the device to this session alone; there is no local app or viewer to raise. */
@@ -162,6 +166,7 @@ class RevylInteractor implements Interactor {
     const target = app.trim();
     if (target) this.requireCloseableApp(target, this.session.launchedApp.bundleId);
     await this.workerAction('kill_app');
+    this.session.launchedApp.running = false;
   }
 
   /** Refuses a close naming an app this session cannot be ending, and names the one it would end. */
@@ -676,6 +681,18 @@ function relativeToViewport(
     width,
     height,
   };
+}
+
+/**
+ * Launch arguments have no transport: the worker starts the app the way the platform does, with no
+ * process arguments. Every open form refuses them before it sends a request or ends an app.
+ */
+export function refuseLaunchArguments(launchArgs: readonly string[] | undefined): void {
+  if (!launchArgs?.length) return;
+  throw new AppError('UNSUPPORTED_OPERATION', 'Revyl launches an app without arguments.', {
+    reason: PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+    hint: 'Open a deep link instead: open <url>.',
+  });
 }
 
 function unsupported(command: string, message: string): AppError {
