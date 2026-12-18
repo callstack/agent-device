@@ -12,6 +12,7 @@
  * point (`refuseUnreachedTarget` below). Another receiver refuses here, since the tap would land on
  * it, and so does a read that cannot tell.
  */
+import type { TouchReceiverTarget } from '@agent-device/contracts/backend';
 import type {
   InteractionRequestTarget,
   ResolvedInteractionTarget,
@@ -21,11 +22,14 @@ import type { TouchReceiverElement } from '@agent-device/contracts/selector-obse
 import {
   buildSnapshotNodeMap,
   findNearestScrollableAncestor,
+  findSnapshotAncestor,
+  isViewportRootNode,
 } from '@agent-device/contracts/snapshot';
 import { intersectRects, isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import {
   SNAPSHOT_COVERING_LABEL_MAX_LENGTH,
   type SnapshotCoveringNode,
+  type SnapshotNode,
 } from '@agent-device/kernel/snapshot';
 import {
   AppError,
@@ -37,6 +41,7 @@ import { observeUntil, type ObservationClock } from '@agent-device/capture-kit/o
 import { now, sleep, toBackendContext } from '../../runtime-common.ts';
 import { INTERACTION_ERROR_REASONS } from '@agent-device/selectors/interaction-error';
 import { isNestedTouchControl } from '@agent-device/selectors/interaction-targeting';
+import { isSemanticTouchTarget } from '@agent-device/selectors/touch-semantics';
 import {
   judgeMotionLook,
   motionRefusal,
@@ -258,12 +263,14 @@ async function refuseUnreachedTarget(
     node.type === 'Button' && node.parentIndex !== undefined
       ? resolved.preAction?.nodes.find((candidate) => candidate.index === node.parentIndex)
       : undefined;
+  const ancestors = touchReceiverHostAncestors(resolved.preAction?.nodes, node);
   const verdict = await read(
     (signal) =>
       probe.call(runtime.backend, toBackendContext(runtime, { ...options, signal }), {
         node: { ...node, rect },
         ...(parent?.type === 'PopUpButton' ? { parent } : {}),
         point,
+        ...(ancestors.length > 0 ? { ancestors } : {}),
       }),
     'deadline',
   );
@@ -297,6 +304,34 @@ async function refuseUnreachedTarget(
       );
     }
   }
+}
+
+function touchReceiverHostAncestors(
+  nodes: SnapshotNode[] | undefined,
+  node: SnapshotNode,
+): NonNullable<TouchReceiverTarget['ancestors']> {
+  if (!nodes || isNestedTouchControl(nodes, node)) return [];
+  const ancestors: Array<NonNullable<TouchReceiverTarget['ancestors']>[number]> = [];
+  findSnapshotAncestor(nodes, node, buildSnapshotNodeMap(nodes), (parent) => {
+    if (
+      isPositiveFiniteRect(parent.rect) &&
+      !isViewportRootNode(parent) &&
+      !isSemanticTouchTarget(parent) &&
+      !parent.label?.trim() &&
+      !parent.identifier?.trim()
+    ) {
+      ancestors.push({
+        ...(parent.type !== undefined ? { type: parent.type } : {}),
+        ...(parent.role !== undefined ? { role: parent.role } : {}),
+        ...(parent.subrole !== undefined ? { subrole: parent.subrole } : {}),
+        ...(parent.identifier !== undefined ? { identifier: parent.identifier } : {}),
+        ...(parent.label !== undefined ? { label: parent.label } : {}),
+        rect: parent.rect,
+      });
+    }
+    return null;
+  });
+  return ancestors;
 }
 
 function unnamedTargetAtScrollEdge(resolved: ResolvedElementTarget): boolean {
