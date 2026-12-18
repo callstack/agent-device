@@ -21,6 +21,7 @@ import type {
 } from '../snapshot-helper-types.ts';
 import type { AndroidAdbProvider } from '../adb-executor.ts';
 import { resetAndroidSnapshotHelperRetirements } from '../snapshot-helper-retirement.ts';
+import { currentInstallCheck } from './test-utils/android-snapshot-helper.ts';
 import { mkdtempForTest } from './test-utils/android-host-test-setup.ts';
 
 const manifest: AndroidSnapshotHelperManifest = {
@@ -486,38 +487,6 @@ test('ensureAndroidSnapshotHelper admits a warm helper by its verified APK path 
   assert.deepEqual(calls, [versionProbe, pathProbe, `pull ${installedPath}`]);
 });
 
-test('ensureAndroidSnapshotHelper always policy bypasses cached install result', async () => {
-  const tmpDir = await mkdtempForTest('snapshot-helper-install-always-');
-  const apkPath = path.join(tmpDir, 'helper.apk');
-  await fs.writeFile(apkPath, 'helper-apk');
-  const artifact = { apkPath, manifest: { ...manifest, sha256: sha256Text('helper-apk') } };
-  const { packageName } = artifact.manifest;
-  const { adb, adbProvider, calls } = installedHelperDevice(
-    packageName,
-    () => '/data/app/helper-1/base.apk',
-  );
-
-  const cached = await ensureAndroidSnapshotHelper({
-    adb,
-    adbProvider,
-    artifact,
-    deviceKey: 'android:emulator-5554',
-  });
-  calls.length = 0;
-  const forced = await ensureAndroidSnapshotHelper({
-    adb,
-    adbProvider,
-    artifact,
-    deviceKey: 'android:emulator-5554',
-    installPolicy: 'always',
-  });
-
-  assert.equal(cached.reason, 'current');
-  assert.equal(forced.reason, 'forced');
-  assert.equal(forced.installed, true);
-  assert.deepEqual(calls, [`shell dumpsys package ${packageName}`, `install ${apkPath}`]);
-});
-
 test('shared Android helper verifier rejects snapshot helper checksum mismatch', async () => {
   const tmpDir = await mkdtempForTest('snapshot-helper-sha-');
   const apkPath = path.join(tmpDir, 'helper.apk');
@@ -528,22 +497,6 @@ test('shared Android helper verifier rejects snapshot helper checksum mismatch',
       verifyAndroidHelperApkChecksum(apkPath, sha256Text('expected'), 'Android snapshot helper'),
     { message: 'Android snapshot helper APK checksum mismatch' },
   );
-});
-
-test('ensureAndroidSnapshotHelper never policy does not probe device', async () => {
-  let called = false;
-  const result = await ensureAndroidSnapshotHelper({
-    adb: async () => {
-      called = true;
-      return { exitCode: 0, stdout: '', stderr: '' };
-    },
-    artifact: { apkPath: '/tmp/helper.apk', manifest },
-    installPolicy: 'never',
-  });
-
-  assert.equal(called, false);
-  assert.equal(result.installed, false);
-  assert.equal(result.reason, 'skipped');
 });
 
 test('ensureAndroidSnapshotHelper uninstalls and retries when signatures differ', async () => {
@@ -668,28 +621,31 @@ test('ensureAndroidSnapshotHelper retry install also uses provider install capab
 test('captureAndroidSnapshotWithHelper gives adb command overhead and an output cap', async () => {
   let commandTimeoutMs: number | undefined;
   let maxBuffer: number | undefined;
-  await captureAndroidSnapshotWithHelper({
-    adb: async (args, options) => {
-      if (args[0] === 'shell' && args[1] === 'rm') {
-        return { exitCode: 0, stdout: '', stderr: '' };
-      }
-      commandTimeoutMs = options?.timeoutMs;
-      maxBuffer = options?.maxBuffer;
-      return {
-        exitCode: 0,
-        stdout: helperOutput({
-          chunks: ['<hierarchy><node index="0" /></hierarchy>'],
-          result: {
-            ok: 'true',
-            outputFormat: 'uiautomator-xml',
-            timeoutMs: '8000',
-          },
-        }),
-        stderr: '',
-      };
+  await captureAndroidSnapshotWithHelper(
+    {
+      adb: async (args, options) => {
+        if (args[0] === 'shell' && args[1] === 'rm') {
+          return { exitCode: 0, stdout: '', stderr: '' };
+        }
+        commandTimeoutMs = options?.timeoutMs;
+        maxBuffer = options?.maxBuffer;
+        return {
+          exitCode: 0,
+          stdout: helperOutput({
+            chunks: ['<hierarchy><node index="0" /></hierarchy>'],
+            result: {
+              ok: 'true',
+              outputFormat: 'uiautomator-xml',
+              timeoutMs: '8000',
+            },
+          }),
+          stderr: '',
+        };
+      },
+      timeoutMs: 8000,
     },
-    timeoutMs: 8000,
-  });
+    currentInstallCheck(),
+  );
 
   assert.equal(commandTimeoutMs, 13000);
   // The app under test controls the helper output, so the host bounds what it buffers.
@@ -699,13 +655,16 @@ test('captureAndroidSnapshotWithHelper gives adb command overhead and an output 
 test('captureAndroidSnapshotWithHelper wraps unparseable failed output with adb details', async () => {
   await assert.rejects(
     () =>
-      captureAndroidSnapshotWithHelper({
-        adb: async () => ({
-          exitCode: 1,
-          stdout: '',
-          stderr: 'instrumentation failed',
-        }),
-      }),
+      captureAndroidSnapshotWithHelper(
+        {
+          adb: async () => ({
+            exitCode: 1,
+            stdout: '',
+            stderr: 'instrumentation failed',
+          }),
+        },
+        currentInstallCheck(),
+      ),
     (error) => {
       assert.equal(
         (error as Error).message,

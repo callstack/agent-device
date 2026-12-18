@@ -11,6 +11,7 @@ import type {
   AndroidSnapshotHelperOutput,
 } from './snapshot-helper-types.ts';
 import { resolveAndroidSnapshotHelperCaptureOptions } from './snapshot-helper-capture.ts';
+import type { AndroidSnapshotHelperInstallCheck } from './snapshot-helper-install.ts';
 import {
   ANDROID_SNAPSHOT_HELPER_SESSION_MAX_COMMAND_BYTES,
   isAndroidSnapshotHelperSessionRequestTimeout,
@@ -33,8 +34,9 @@ import {
 
 export async function captureAndroidSnapshotWithHelperSession(
   options: AndroidSnapshotHelperCaptureOptions,
+  installCheck: AndroidSnapshotHelperInstallCheck,
 ): Promise<AndroidSnapshotHelperOutput | undefined> {
-  const acquired = await acquireAndroidSnapshotHelperSession(options);
+  const acquired = await acquireAndroidSnapshotHelperSession(options, installCheck);
   return acquired ? await captureFromAndroidSnapshotHelperSession(acquired, options) : undefined;
 }
 

@@ -7,6 +7,7 @@ import {
   stopAndroidSnapshotHelperSession,
 } from '../snapshot-helper-session-lifecycle.ts';
 import { captureAndroidSnapshotWithHelperSession } from '../snapshot-helper-session.ts';
+import { currentInstallCheck } from './test-utils/android-snapshot-helper.ts';
 import {
   createSessionProvider,
   type SessionProviderOptions,
@@ -28,11 +29,14 @@ function runtimeOnDevice(deviceKey: string, options: Partial<SessionProviderOpti
     capture: async () =>
       await state.run(
         async () =>
-          await captureAndroidSnapshotWithHelperSession({
-            adb: provider.exec,
-            adbProvider: provider,
-            deviceKey,
-          }),
+          await captureAndroidSnapshotWithHelperSession(
+            {
+              adb: provider.exec,
+              adbProvider: provider,
+              deviceKey,
+            },
+            currentInstallCheck(),
+          ),
       ),
   };
 }

@@ -31,6 +31,7 @@ import {
 import {
   ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
   trustedInstalledSnapshotHelperResult,
+  currentInstallCheck,
 } from './test-utils/android-snapshot-helper.ts';
 import {
   ANDROID_TOUCH_HELPER_MANIFEST as manifest,
@@ -80,11 +81,14 @@ test('touch helper does not run one-shot while the device still runs the helper'
 
   // A malformed response retires the session; the device then answers that the helper process is
   // still running, which is the only fact that may hold the next command.
-  const failed = await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey,
-  });
+  const failed = await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey,
+    },
+    currentInstallCheck(),
+  );
   assert.equal(failed, undefined);
 
   let oneShotCalled = false;
@@ -227,12 +231,15 @@ async function startFakeTouchHelperSession(
     return handleCommand(command, requestId);
   });
   const capture = async () =>
-    await captureAndroidSnapshotWithHelperSession({
-      adb: provider.exec,
-      adbProvider: provider,
-      deviceKey,
-      ...helperIdentity,
-    });
+    await captureAndroidSnapshotWithHelperSession(
+      {
+        adb: provider.exec,
+        adbProvider: provider,
+        deviceKey,
+        ...helperIdentity,
+      },
+      currentInstallCheck(),
+    );
   const output = await capture();
   assert.ok(output, 'expected the fake snapshot helper session to start');
   return {
@@ -708,13 +715,16 @@ test('input actions reuse the live automation socket without adb input calls', a
     },
     { serial: device.id },
     async () => {
-      await captureAndroidSnapshotWithHelperSession({
-        adb: provider.exec,
-        adbProvider: provider,
-        deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device),
-        packageName: manifest.packageName,
-        instrumentationRunner: manifest.instrumentationRunner,
-      });
+      await captureAndroidSnapshotWithHelperSession(
+        {
+          adb: provider.exec,
+          adbProvider: provider,
+          deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device),
+          packageName: manifest.packageName,
+          instrumentationRunner: manifest.instrumentationRunner,
+        },
+        currentInstallCheck(),
+      );
       await pressAndroid(device, 12, 34);
       await backAndroid(device);
       await pressAndroidEnter(device);
@@ -758,13 +768,16 @@ test('a failed helper input is not resent through adb', async () => {
     },
     { serial: device.id },
     async () => {
-      await captureAndroidSnapshotWithHelperSession({
-        adb: provider.exec,
-        adbProvider: provider,
-        deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device),
-        packageName: manifest.packageName,
-        instrumentationRunner: manifest.instrumentationRunner,
-      });
+      await captureAndroidSnapshotWithHelperSession(
+        {
+          adb: provider.exec,
+          adbProvider: provider,
+          deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device),
+          packageName: manifest.packageName,
+          instrumentationRunner: manifest.instrumentationRunner,
+        },
+        currentInstallCheck(),
+      );
       await assert.rejects(
         pressAndroid(device, 12, 34),
         (error: AppError) => error.details?.dispatched === 'unknown',
@@ -808,13 +821,16 @@ test('fresh helper focus answers app guards while system windows retain ANR diag
     { ...provider, exec: currentVersionAdb(async () => ({ exitCode: 0, stdout: '', stderr: '' })) },
     { serial: device.id },
     async () => {
-      await captureAndroidSnapshotWithHelperSession({
-        adb: provider.exec,
-        adbProvider: provider,
-        deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device),
-        packageName: manifest.packageName,
-        instrumentationRunner: manifest.instrumentationRunner,
-      });
+      await captureAndroidSnapshotWithHelperSession(
+        {
+          adb: provider.exec,
+          adbProvider: provider,
+          deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device),
+          packageName: manifest.packageName,
+          instrumentationRunner: manifest.instrumentationRunner,
+        },
+        currentInstallCheck(),
+      );
       assert.deepEqual(await observer.readBlockingDialog(device), {
         status: 'clear',
         focusedPackage: 'com.example.app',

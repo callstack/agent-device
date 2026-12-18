@@ -2,6 +2,10 @@ import { fileURLToPath } from 'node:url';
 import type { AndroidAdbExecutor, AndroidAdbExecutorResult } from '../../adb-executor.ts';
 import { trustedInstalledSnapshotHelperResult as installedHelperResult } from '@agent-device/test-kit';
 import type { AndroidSnapshotHelperArtifact } from '../../snapshot-helper-types.ts';
+import {
+  createAndroidSnapshotHelperInstallCheck,
+  type AndroidSnapshotHelperInstallCheck,
+} from '../../snapshot-helper-install.ts';
 
 const SNAPSHOT_HELPER_PACKAGE = 'com.callstack.agentdevice.snapshothelper';
 const SNAPSHOT_HELPER_FIXTURE_APK_PATH = fileURLToPath(
@@ -81,4 +85,21 @@ export function androidSnapshotHelperScriptResponse(
   if (installedHelper) return installedHelper.stdout;
   if (isAndroidSnapshotHelperCapture(args)) return androidSnapshotHelperOutput(captureXml());
   return undefined;
+}
+
+/**
+ * A command's install check that found the fixture helper current, for tests that call a launch
+ * function directly. Each call returns a fresh check, as each command creates its own.
+ */
+export function currentInstallCheck(
+  artifact: AndroidSnapshotHelperArtifact = ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+): AndroidSnapshotHelperInstallCheck {
+  return createAndroidSnapshotHelperInstallCheck(async () => ({
+    packageName: artifact.manifest.packageName,
+    versionCode: artifact.manifest.versionCode,
+    installedVersionCode: artifact.manifest.versionCode,
+    installedSha256: artifact.manifest.sha256,
+    installed: false,
+    reason: 'current',
+  }));
 }

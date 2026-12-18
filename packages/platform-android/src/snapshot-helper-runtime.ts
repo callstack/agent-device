@@ -3,6 +3,7 @@ import { normalizeError } from '@agent-device/kernel/errors';
 import { sleep } from './adb.ts';
 import type { AndroidAdbExecutor } from './adb-executor.ts';
 import type { AndroidSnapshotHelperOutput } from './snapshot-helper-types.ts';
+import type { AndroidSnapshotHelperInstallCheck } from './snapshot-helper-install.ts';
 import { stopAndroidSnapshotHelperRuntime } from './snapshot-helper-retirement.ts';
 import { isAndroidSnapshotHelperStartFailure } from './snapshot-helper-capture.ts';
 import { stopAndroidSnapshotHelperSession } from './snapshot-helper-session-lifecycle.ts';
@@ -56,6 +57,8 @@ export async function resetAndroidSnapshotHelperRuntime(params: {
  */
 export async function captureRetryingRefusedAndroidSnapshotHelperStart(params: {
   capture: () => Promise<AndroidSnapshotHelperOutput>;
+  /** Forgotten before the retry, so the second start checks the install again. */
+  installCheck: AndroidSnapshotHelperInstallCheck;
   sessionReady: boolean;
   adb: AndroidAdbExecutor;
   packageName: string;
@@ -73,6 +76,7 @@ export async function captureRetryingRefusedAndroidSnapshotHelperStart(params: {
     });
     await resetAndroidSnapshotHelperRuntime(params);
     params.signal?.throwIfAborted();
+    params.installCheck.forget();
     return await params.capture();
   }
 }

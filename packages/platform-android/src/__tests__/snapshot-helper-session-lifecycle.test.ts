@@ -20,6 +20,7 @@ import type { AndroidSnapshotHelperCaptureOptions } from '../snapshot-helper-typ
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { mkdtempForTest } from './test-utils/tmp-dir.ts';
+import { currentInstallCheck } from './test-utils/android-snapshot-helper.ts';
 import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
 
 beforeEach(async () => {
@@ -38,10 +39,13 @@ test('returns undefined when persistent sessions are disabled', async () => {
   const calls: (readonly string[])[] = [];
   const provider = createSessionProvider({ calls });
 
-  const output = await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-  });
+  const output = await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+    },
+    currentInstallCheck(),
+  );
 
   assert.equal(output, undefined);
   assert.deepEqual(calls, []);
@@ -54,7 +58,7 @@ test('returns undefined when the adb provider cannot spawn a helper process', as
     return { exitCode: 0, stdout: '', stderr: '' };
   };
 
-  const output = await captureAndroidSnapshotWithHelperSession({ adb });
+  const output = await captureAndroidSnapshotWithHelperSession({ adb }, currentInstallCheck());
 
   assert.equal(output, undefined);
   assert.deepEqual(calls, []);
@@ -79,11 +83,20 @@ test('a session-capable helper that never answers readiness earns only finite ba
     commandTimeoutMs: 50,
   };
 
-  assert.equal(await captureAndroidSnapshotWithHelperSession(options), undefined);
-  assert.equal(await captureAndroidSnapshotWithHelperSession(options), undefined);
+  assert.equal(
+    await captureAndroidSnapshotWithHelperSession(options, currentInstallCheck()),
+    undefined,
+  );
+  assert.equal(
+    await captureAndroidSnapshotWithHelperSession(options, currentInstallCheck()),
+    undefined,
+  );
   assert.equal(spawnArgs.length, 1);
   skewClockPastSessionBackoff();
-  assert.equal(await captureAndroidSnapshotWithHelperSession(options), undefined);
+  assert.equal(
+    await captureAndroidSnapshotWithHelperSession(options, currentInstallCheck()),
+    undefined,
+  );
   assert.equal(spawnArgs.length, 2);
 });
 
@@ -103,12 +116,15 @@ test('a helper that never starts is not spawned again on every command', async (
   };
 
   for (let command = 0; command < 3; command += 1) {
-    const output = await captureAndroidSnapshotWithHelperSession({
-      adb: provider.exec,
-      adbProvider,
-      deviceKey: 'android:emulator-5554',
-      commandTimeoutMs: 50,
-    });
+    const output = await captureAndroidSnapshotWithHelperSession(
+      {
+        adb: provider.exec,
+        adbProvider,
+        deviceKey: 'android:emulator-5554',
+        commandTimeoutMs: 50,
+      },
+      currentInstallCheck(),
+    );
     assert.equal(output, undefined, 'the one-shot transport answers every command');
   }
 
@@ -119,13 +135,16 @@ test('a helper that never starts is not spawned again on every command', async (
   );
 
   // The backoff belongs to one helper build under one set of budgets, not to the device forever.
-  const otherBuild = await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider,
-    deviceKey: 'android:emulator-5554',
-    commandTimeoutMs: 50,
-    waitForIdleTimeoutMs: 40,
-  });
+  const otherBuild = await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider,
+      deviceKey: 'android:emulator-5554',
+      commandTimeoutMs: 50,
+      waitForIdleTimeoutMs: 40,
+    },
+    currentInstallCheck(),
+  );
 
   assert.equal(otherBuild, undefined);
   assert.equal(spawnArgs.length, 2, 'a different capture identity is not covered by the backoff');
@@ -138,18 +157,21 @@ test('a session start waits only as long as the caller budgeted for one helper c
 
   // The spawned instrumentation never announces readiness, so only the caller's own command budget
   // ends the wait. A fixed floor above it would starve the one-shot transport this call falls back to.
-  const output = await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: {
-      ...provider,
-      spawn: (args) => {
-        spawnArgs.push(args);
-        return new FakeAndroidProcess();
+  const output = await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: {
+        ...provider,
+        spawn: (args) => {
+          spawnArgs.push(args);
+          return new FakeAndroidProcess();
+        },
       },
+      deviceKey: 'android:emulator-5554',
+      commandTimeoutMs: 50,
     },
-    deviceKey: 'android:emulator-5554',
-    commandTimeoutMs: 50,
-  });
+    currentInstallCheck(),
+  );
 
   assert.equal(output, undefined);
   assert.equal(spawnArgs.length, 1);
@@ -203,32 +225,41 @@ test('a session that reaches ready settles a release the device could not confir
     runtimeRelease: 'closed',
   });
 
-  await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey,
-    commandTimeoutMs: 400,
-  });
+  await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey,
+      commandTimeoutMs: 400,
+    },
+    currentInstallCheck(),
+  );
   await stopAndroidSnapshotHelperSession(deviceKey);
 
-  const started = await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey,
-    commandTimeoutMs: 400,
-  });
+  const started = await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey,
+      commandTimeoutMs: 400,
+    },
+    currentInstallCheck(),
+  );
   assert.equal(started?.metadata.sessionReused, false);
   const forceStopsWhilePending = calls.filter(isAndroidHelperRuntimeForceStop).length;
 
   // `am instrument` force-stops whatever is already instrumenting the helper package, so the helper
   // that just reported itself ready is the only one the device has, and the pending release went
   // away with the process that owed it.
-  const reused = await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey,
-    commandTimeoutMs: 400,
-  });
+  const reused = await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey,
+      commandTimeoutMs: 400,
+    },
+    currentInstallCheck(),
+  );
 
   assert.equal(reused?.metadata.sessionReused, true);
   assert.equal(
@@ -243,12 +274,15 @@ test('a session whose capture timed out is not restarted by the next command', a
   const spawnArgs: (readonly string[])[] = [];
   const provider = createSessionProvider({ calls, spawnArgs, stalledSnapshots: 1 });
   const capture = () =>
-    captureAndroidSnapshotWithHelperSession({
-      adb: provider.exec,
-      adbProvider: provider,
-      deviceKey: 'android:emulator-5554',
-      commandTimeoutMs: 400,
-    });
+    captureAndroidSnapshotWithHelperSession(
+      {
+        adb: provider.exec,
+        adbProvider: provider,
+        deviceKey: 'android:emulator-5554',
+        commandTimeoutMs: 400,
+      },
+      currentInstallCheck(),
+    );
 
   assert.equal(await capture(), undefined, 'the timed-out session falls back to one-shot');
   assert.equal(await capture(), undefined, 'the next command answers one-shot as well');
@@ -272,12 +306,15 @@ test('a reused session whose restart also times out keeps the helper build one-s
     stallingHelpers: 2,
   });
   const capture = (deviceKey: string) =>
-    captureAndroidSnapshotWithHelperSession({
-      adb: provider.exec,
-      adbProvider: provider,
-      deviceKey,
-      commandTimeoutMs: 400,
-    });
+    captureAndroidSnapshotWithHelperSession(
+      {
+        adb: provider.exec,
+        adbProvider: provider,
+        deviceKey,
+        commandTimeoutMs: 400,
+      },
+      currentInstallCheck(),
+    );
   const logPath = path.join(
     await mkdtempForTest('agent-device-android-session-disable-diag-'),
     'diag.ndjson',
@@ -319,12 +356,15 @@ test('a reused session that times out once is restarted after the backoff', asyn
     stalledSnapshots: 1,
   });
   const capture = () =>
-    captureAndroidSnapshotWithHelperSession({
-      adb: provider.exec,
-      adbProvider: provider,
-      deviceKey: 'android:emulator-5554',
-      commandTimeoutMs: 400,
-    });
+    captureAndroidSnapshotWithHelperSession(
+      {
+        adb: provider.exec,
+        adbProvider: provider,
+        deviceKey: 'android:emulator-5554',
+        commandTimeoutMs: 400,
+      },
+      currentInstallCheck(),
+    );
 
   assert.equal((await capture())?.metadata.transport, 'persistent-session');
   assert.equal(await capture(), undefined, 'the silent session falls back');
@@ -346,12 +386,15 @@ test('a reused capture that answers clears the earlier timeout of its helper bui
     stallingHelpers: 2,
   });
   const capture = () =>
-    captureAndroidSnapshotWithHelperSession({
-      adb: provider.exec,
-      adbProvider: provider,
-      deviceKey: 'android:emulator-5554',
-      commandTimeoutMs: 400,
-    });
+    captureAndroidSnapshotWithHelperSession(
+      {
+        adb: provider.exec,
+        adbProvider: provider,
+        deviceKey: 'android:emulator-5554',
+        commandTimeoutMs: 400,
+      },
+      currentInstallCheck(),
+    );
 
   for (let helper = 1; helper <= 2; helper += 1) {
     assert.equal((await capture())?.metadata.transport, 'persistent-session');
@@ -367,12 +410,15 @@ test('a first capture that times out on a fresh session only earns the ordinary 
   const spawnArgs: (readonly string[])[] = [];
   const provider = createSessionProvider({ calls: [], spawnArgs, stalledSnapshots: 1 });
   const capture = () =>
-    captureAndroidSnapshotWithHelperSession({
-      adb: provider.exec,
-      adbProvider: provider,
-      deviceKey: 'android:emulator-5554',
-      commandTimeoutMs: 400,
-    });
+    captureAndroidSnapshotWithHelperSession(
+      {
+        adb: provider.exec,
+        adbProvider: provider,
+        deviceKey: 'android:emulator-5554',
+        commandTimeoutMs: 400,
+      },
+      currentInstallCheck(),
+    );
   const logPath = path.join(
     await mkdtempForTest('agent-device-android-session-first-timeout-diag-'),
     'diag.ndjson',
@@ -408,12 +454,15 @@ test('a retirement whose forward removal stalls still falls back to one-shot', a
 
   await withDiagnosticsScope({ debug: true, logPath }, async () => {
     assert.equal(
-      await captureAndroidSnapshotWithHelperSession({
-        adb: provider.exec,
-        adbProvider: provider,
-        deviceKey: 'android:emulator-5554',
-        commandTimeoutMs: 400,
-      }),
+      await captureAndroidSnapshotWithHelperSession(
+        {
+          adb: provider.exec,
+          adbProvider: provider,
+          deviceKey: 'android:emulator-5554',
+          commandTimeoutMs: 400,
+        },
+        currentInstallCheck(),
+      ),
       undefined,
       'the stalled cleanup still falls back to one-shot',
     );
@@ -438,20 +487,26 @@ test('starts and reuses a persistent Android snapshot helper session', async () 
   const spawnArgs: (readonly string[])[] = [];
   const provider = createSessionProvider({ calls, spawnArgs });
 
-  const first = await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey: 'android:emulator-5554',
-    helperVersion: '0.16.2',
-    helperVersionCode: 16002,
-  });
-  const second = await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey: 'android:emulator-5554',
-    helperVersion: '0.16.2',
-    helperVersionCode: 16002,
-  });
+  const first = await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+      helperVersion: '0.16.2',
+      helperVersionCode: 16002,
+    },
+    currentInstallCheck(),
+  );
+  const second = await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+      helperVersion: '0.16.2',
+      helperVersionCode: 16002,
+    },
+    currentInstallCheck(),
+  );
 
   assert.match(first?.xml ?? '', /snapshot 1/);
   assert.equal(first?.metadata.transport, 'persistent-session');
@@ -481,18 +536,24 @@ test('restarts the helper session when capture options change', async () => {
   const spawnArgs: (readonly string[])[] = [];
   const provider = createSessionProvider({ calls, spawnArgs });
 
-  await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey: 'android:emulator-5554',
-    waitForIdleTimeoutMs: 25,
-  });
-  const restarted = await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey: 'android:emulator-5554',
-    waitForIdleTimeoutMs: 50,
-  });
+  await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+      waitForIdleTimeoutMs: 25,
+    },
+    currentInstallCheck(),
+  );
+  const restarted = await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+      waitForIdleTimeoutMs: 50,
+    },
+    currentInstallCheck(),
+  );
 
   assert.equal(restarted?.metadata.sessionReused, false);
   assert.equal(spawnArgs.length, 2);
@@ -508,18 +569,24 @@ test('a session whose helper process died is not written to again', async () => 
   const processes: FakeAndroidProcess[] = [];
   const provider = createSessionProvider({ calls, spawnArgs, processes });
 
-  await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey: 'android:emulator-5554',
-  });
+  await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+    },
+    currentInstallCheck(),
+  );
   processes[0]!.emitExit(137, null);
 
-  const restarted = await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey: 'android:emulator-5554',
-  });
+  const restarted = await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+    },
+    currentInstallCheck(),
+  );
 
   assert.equal(restarted?.metadata.sessionReused, false);
   assert.equal(spawnArgs.length, 2);
@@ -534,11 +601,14 @@ test('a quit acknowledged and followed by process exit skips the force-stop roun
   const processes: FakeAndroidProcess[] = [];
   const provider = createSessionProvider({ calls, processes, quitExitDelayMs: 25 });
 
-  await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey: 'android:emulator-5554',
-  });
+  await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+    },
+    currentInstallCheck(),
+  );
   await resetAndroidSnapshotHelperSessions();
 
   assert.equal(processes.length, 1);
@@ -557,11 +627,14 @@ test('a quit acknowledged by a helper the host then killed still force-stops the
     quitExit: { code: null, signal: 'SIGKILL' },
   });
 
-  await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey: 'android:emulator-5554',
-  });
+  await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+    },
+    currentInstallCheck(),
+  );
   await resetAndroidSnapshotHelperSessions();
 
   // The ack alone only says the helper heard us. A host process that ended on a signal says the
@@ -575,11 +648,14 @@ test('a quit acknowledged after the host process already died still force-stops 
   const processes: FakeAndroidProcess[] = [];
   const provider = createSessionProvider({ calls, processes });
 
-  await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey: 'android:emulator-5554',
-  });
+  await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+    },
+    currentInstallCheck(),
+  );
   // The host `am instrument` child is gone before the teardown starts, yet the device-side helper
   // answers `quit` through the still-open forward: positive evidence that it OUTLIVED its host.
   processes[0]?.emitExit(0, null);
@@ -593,11 +669,14 @@ test('force terminates the helper when quit is not acknowledged', async () => {
   const processes: FakeAndroidProcess[] = [];
   const provider = createSessionProvider({ calls, processes, quitResponseMode: 'malformed' });
 
-  await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey: 'android:emulator-5554',
-  });
+  await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+    },
+    currentInstallCheck(),
+  );
   await resetAndroidSnapshotHelperSessions();
 
   assert.equal(processes.length, 1);
@@ -611,11 +690,14 @@ test('keeps the device-side stop when the transport cannot prove the device exit
   const processes: FakeAndroidProcess[] = [];
   const provider = createSessionProvider({ calls, processes, shellProtocolV2: false });
 
-  await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey: 'android:emulator-5554',
-  });
+  await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+    },
+    currentInstallCheck(),
+  );
   await resetAndroidSnapshotHelperSessions();
 
   // Same host-side evidence as the skip above — acknowledged quit, host child exited 0 — but this
@@ -629,11 +711,14 @@ test('keeps the device-side stop when the transport capability is unknown', asyn
   const processes: FakeAndroidProcess[] = [];
   const provider = createSessionProvider({ calls, processes, featureProbeFailure: true });
 
-  await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey: 'android:emulator-5554',
-  });
+  await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+    },
+    currentInstallCheck(),
+  );
   await resetAndroidSnapshotHelperSessions();
 
   // An adb that cannot answer the probe never proved anything either.
@@ -646,11 +731,14 @@ test('probes the adb transport once per device instead of once per teardown', as
   const deviceKey = 'android:emulator-5554';
 
   for (let teardown = 0; teardown < 2; teardown += 1) {
-    await captureAndroidSnapshotWithHelperSession({
-      adb: provider.exec,
-      adbProvider: provider,
-      deviceKey,
-    });
+    await captureAndroidSnapshotWithHelperSession(
+      {
+        adb: provider.exec,
+        adbProvider: provider,
+        deviceKey,
+      },
+      currentInstallCheck(),
+    );
     await stopAndroidSnapshotHelperSession(deviceKey);
   }
 
@@ -667,11 +755,14 @@ test('whole-module reset clears a release the last teardown left pending', async
   const provider = createSessionProvider(options);
   const deviceKey = 'android:emulator-5554';
 
-  await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey,
-  });
+  await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey,
+    },
+    currentInstallCheck(),
+  );
   await resetAndroidSnapshotHelperSessions();
   const forceStopsAfterReset = countForceStops(options);
 
@@ -702,10 +793,13 @@ test('records a declined acquisition in its request diagnostics', async () => {
       { debug: true, logPath, session: 'fixture', requestId: 'req-decline', command: 'snapshot' },
       async () => {
         assert.equal(
-          await captureAndroidSnapshotWithHelperSession({
-            adb: provider.exec,
-            adbProvider: provider,
-          }),
+          await captureAndroidSnapshotWithHelperSession(
+            {
+              adb: provider.exec,
+              adbProvider: provider,
+            },
+            currentInstallCheck(),
+          ),
           undefined,
         );
       },

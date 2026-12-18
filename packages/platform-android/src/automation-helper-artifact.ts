@@ -4,11 +4,12 @@ import {
   type AndroidAdbExecutor,
   type AndroidAdbProvider,
 } from './adb-executor.ts';
-import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diagnostics';
 import { resolveAndroidHelperArtifact } from './helper-package-install.ts';
 import { parseAndroidSnapshotHelperManifest } from './snapshot-helper-artifact.ts';
-import { ensureAndroidSnapshotHelper } from './snapshot-helper-install.ts';
-import { stopAndroidSnapshotHelperSession } from './snapshot-helper-session-lifecycle.ts';
+import {
+  createAndroidHelperInstallStep,
+  type AndroidSnapshotHelperInstallCheck,
+} from './snapshot-helper-install.ts';
 import {
   getAndroidSnapshotHelperSessionDeviceKey,
   recoverAndroidSnapshotHelperRetirement,
@@ -23,6 +24,8 @@ export type PreparedAndroidAutomationHelper = {
   adbProvider: AndroidAdbProvider;
   artifact: AndroidSnapshotHelperArtifact;
   install: AndroidSnapshotHelperInstallResult;
+  /** The command's install check, already run once; every launch of this command awaits it. */
+  installCheck: AndroidSnapshotHelperInstallCheck;
   deviceKey: string;
 };
 
@@ -60,33 +63,19 @@ export async function prepareAndroidAutomationHelper(
     adb: adbProvider.exec,
     signal,
   });
-  const install = await withDiagnosticTimer(
-    'android_touch_helper_install',
-    async () =>
-      await ensureAndroidSnapshotHelper({
-        adb: adbProvider.exec,
-        adbProvider,
-        artifact,
-        deviceKey,
-        timeoutMs: HELPER_INSTALL_TIMEOUT_MS,
-        signal,
-      }),
-    {
-      packageName: artifact.manifest.packageName,
-      versionCode: artifact.manifest.versionCode,
-    },
-  );
-  emitDiagnostic({
-    phase: 'android_touch_helper_install_decision',
-    data: install,
+  const installCheck = createAndroidHelperInstallStep({
+    adb: adbProvider.exec,
+    adbProvider,
+    artifact,
+    deviceKey,
+    installPolicy: 'missing-or-outdated',
+    command: 'touch',
+    timeoutMs: HELPER_INSTALL_TIMEOUT_MS,
+    signal,
   });
-  if (install.installed) {
-    // An APK replacement kills the running instrumentation, so a persistent session started
-    // against the previous binary must not serve this command; the next snapshot restarts it.
-    await stopAndroidSnapshotHelperSession(deviceKey, { signal });
-  }
+  const install = await installCheck.ensure();
   signal?.throwIfAborted();
-  return { adb: adbProvider.exec, adbProvider, artifact, install, deviceKey };
+  return { adb: adbProvider.exec, adbProvider, artifact, install, installCheck, deviceKey };
 }
 
 async function resolveAndroidAutomationHelperArtifact(): Promise<AndroidSnapshotHelperArtifact> {
