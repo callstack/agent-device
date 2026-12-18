@@ -167,14 +167,24 @@ async function startAndroidSimpleperfBackgroundTool(
 }
 
 /**
- * Only an untyped command failure of the app-context start retries by pid. A canceled request, a
- * lost lease or connection, and every other failure that carries its own code or reason propagate.
+ * The start wrapper's exit status when the profiler started and had already exited at the settle
+ * check, so no recorder of that attempt is left running. Shell and adb failures use other statuses.
+ */
+const SIMPLEPERF_START_EXITED_STATUS = 86;
+
+/**
+ * Only the wrapper's proof that the app-context profiler exited retries by pid. A timeout, a
+ * transport failure, a missing pid, a canceled request or a lost lease may leave that profiler
+ * running, so each propagates.
  */
 function retriesWithPidAttach(error: unknown): boolean {
+  if (!(error instanceof AppError)) return false;
+  const details = error.details ?? {};
   return (
-    error instanceof AppError &&
-    error.code === 'COMMAND_FAILED' &&
-    error.details?.reason === undefined
+    details.processExitError === true &&
+    details.exitCode === SIMPLEPERF_START_EXITED_STATUS &&
+    details.timeoutMs === undefined &&
+    details.reason === undefined
   );
 }
 
@@ -205,7 +215,7 @@ function buildBackgroundShellCommand(argv: string[], label: string): string {
     'if kill -0 "$pid" 2>/dev/null; then rm -f "$err"; echo "$pid"; exit 0; fi',
     'cat "$err" >&2',
     'rm -f "$err"',
-    'exit 1',
+    `exit ${SIMPLEPERF_START_EXITED_STATUS}`,
   ].join('; ');
 }
 
