@@ -216,6 +216,7 @@ export type SettingName = keyof typeof SETTINGS;
 
 export const SETTING_NAMES = Object.keys(SETTINGS) as readonly SettingName[];
 
+/** Settings that accept a bare `settings <name>` read. An empty forms list excludes writes. */
 export type ReadableSetting = {
   [Name in SettingName]: (typeof SETTINGS)[Name] extends { readable: true } ? Name : never;
 }[SettingName];
