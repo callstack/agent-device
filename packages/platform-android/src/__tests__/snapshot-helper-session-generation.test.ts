@@ -17,6 +17,7 @@ import {
   FakeAndroidProcess,
 } from './snapshot-helper-session.fixtures.ts';
 import type { AndroidAdbProvider } from '../adb-executor.ts';
+import { currentInstallCheck } from './test-utils/android-snapshot-helper.ts';
 
 beforeEach(resetAndroidSnapshotHelperSessions);
 afterEach(resetAndroidSnapshotHelperSessions);
@@ -40,12 +41,10 @@ function createDevice(options: { sessionReadyDelayMs?: number } = {}) {
     ...options,
   });
   const capture = async (signal?: AbortSignal) =>
-    await captureAndroidSnapshotWithHelperSession({
-      adb: provider.exec,
-      adbProvider: provider,
-      deviceKey,
-      ...(signal ? { signal } : {}),
-    });
+    await captureAndroidSnapshotWithHelperSession(
+      { adb: provider.exec, adbProvider: provider, deviceKey, ...(signal ? { signal } : {}) },
+      currentInstallCheck(),
+    );
   const live = async (): Promise<AndroidSnapshotHelperSession> => {
     const session = await getLiveAndroidSnapshotHelperSession(deviceKey);
     assert.ok(session, 'expected a live helper session');
@@ -129,12 +128,10 @@ test('captures queued behind a failed start meet its backoff instead of starting
     },
   } as unknown as AndroidAdbProvider;
   const capture = async () =>
-    await captureAndroidSnapshotWithHelperSession({
-      adb: provider.exec,
-      adbProvider: provider,
-      deviceKey,
-      commandTimeoutMs: 5_000,
-    });
+    await captureAndroidSnapshotWithHelperSession(
+      { adb: provider.exec, adbProvider: provider, deviceKey, commandTimeoutMs: 5_000 },
+      currentInstallCheck(),
+    );
 
   await Promise.all([capture(), capture(), capture()]);
 
