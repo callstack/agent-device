@@ -114,7 +114,22 @@ test('resolve names the platform, its lease backend, and the capture opt-in it c
     runId: 'limrun-803cad858538d077',
     providerNetworkLogs: true,
     providerNetworkHosts: 'api.example',
+    providerEgressHosts: undefined,
   });
+});
+
+test('resolve carries the egress hosts forward and refuses them beside a capture', async () => {
+  const resolved = await resolve({
+    platform: 'android',
+    session: 'ci',
+    providerEgressHosts: 'api.example.com,localhost:8081',
+  });
+  assert.equal(resolved.profile.providerEgressHosts, 'api.example.com,localhost:8081');
+  assert.equal(resolved.profile.providerNetworkLogs, undefined);
+  await assert.rejects(
+    resolve({ platform: 'ios', providerNetworkLogs: true, providerEgressHosts: 'api.example.com' }),
+    refusal('INVALID_ARGS', 'limrun_egress_with_capture'),
+  );
 });
 
 test('resolve refuses the call until the platform names the one Limrun rents', async () => {
@@ -283,3 +298,12 @@ test('verify refuses missing credentials before the platform it was not given', 
   assert.deepEqual(limrunSdk.clients, []);
   assert.deepEqual(limrunSdk.attached, []);
 });
+
+/** Matches an `AppError` by its code and typed reason, and any other details it must carry. */
+function refusal(code: string, reason: string, details: Record<string, unknown> = {}) {
+  return (error: unknown) =>
+    error instanceof AppError &&
+    error.code === code &&
+    error.details?.reason === reason &&
+    Object.entries(details).every(([key, value]) => error.details?.[key] === value);
+}

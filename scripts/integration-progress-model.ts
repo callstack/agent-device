@@ -322,6 +322,7 @@ function summarizeProviderScenarioFlagExclusions() {
         'providerNoResignApp',
         'providerNetworkLogs',
         'providerNetworkHosts',
+        'providerEgressHosts',
         'awsProjectArn',
         'awsDeviceArn',
         'awsAppArn',

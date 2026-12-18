@@ -45,6 +45,7 @@ function buildFlags(options: InternalRequestOptions): CommandFlags {
     providerNoResignApp: options.providerNoResignApp,
     providerNetworkLogs: options.providerNetworkLogs,
     providerNetworkHosts: options.providerNetworkHosts,
+    providerEgressHosts: options.providerEgressHosts,
     awsProjectArn: options.awsProjectArn,
     awsDeviceArn: options.awsDeviceArn,
     awsAppArn: options.awsAppArn,

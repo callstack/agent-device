@@ -2,7 +2,7 @@ import type { DeviceLease } from '@agent-device/contracts/device';
 import type { LimrunPlatform } from './device.ts';
 import type { LimrunAndroidSession } from './android.ts';
 import type { LimrunIosSession } from './ios.ts';
-import type { NetworkCapture, SettledNetworkCapture } from './network-har.ts';
+import type { LimrunEgressRoute, NetworkCapture, SettledNetworkCapture } from './network-har.ts';
 
 /**
  * One lease's resources in this runtime, and the phase it is in: the create that is making its instance
@@ -82,15 +82,19 @@ export type LimrunTeardownRoute = 'release' | 'shutdown' | 'create';
  * What one lease's app alias maps: the uploaded asset's name, and what Limrun installed it under. */
 export type LimrunAppAlias = Readonly<{ assetName: string; installedAppId: string }>;
 
+/** What one lease's destination tunnel is: a capture, or a routing-only egress route. */
+export type LimrunOwnerTunnel = NetworkCapture | LimrunEgressRoute;
+
 /**
  * What one lease has in capture terms: the start that is still opening its destination tunnel
- * (`starting`), the capture that start came to, or what a settled capture was written as. `starting` is
- * published before the start can answer, so a duplicate allocation joins it instead of opening a second
- * tunnel, and a teardown finds a tunnel that is not there yet and ends it where it lands.
+ * (`starting`), the capture or egress route that start came to, or what a settled capture was written as.
+ * `starting` is published before the start can answer, so a duplicate allocation joins it instead of
+ * opening a second tunnel, and a teardown finds a tunnel that is not there yet and ends it where it lands.
+ * An egress route that could not open leaves nothing: it opened no tunnel and has no record to keep.
  */
 export type LimrunOwnerCapture =
-  | Readonly<{ phase: 'starting'; readonly opening: Promise<NetworkCapture> }>
-  | NetworkCapture;
+  | Readonly<{ phase: 'starting'; readonly opening: Promise<LimrunOwnerTunnel | undefined> }>
+  | LimrunOwnerTunnel;
 
 /**
  * What ending one lease came to. `cleanup` answers whether this lease's instance is certainly gone:

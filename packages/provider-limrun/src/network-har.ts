@@ -5,6 +5,7 @@ import type { DestinationTunnelHAREntry } from '@limrun/api/destination-tunnel-h
 import type { DestinationTunnelInspectionEvent } from '@limrun/api/destination-tunnel-inspection';
 import type { DestinationTcpTunnel } from '@limrun/api/destination-tunnel-dialer';
 import type { CloudArtifactsResult } from '@agent-device/contracts/observability';
+import { errorMessage } from '@agent-device/kernel/errors';
 import fs from 'node:fs';
 import path from 'node:path';
 import { LIMRUN_PROVIDER } from './device.ts';
@@ -138,15 +139,46 @@ export async function startLimrunHarCapture(
       },
     };
   } catch (error) {
-    return {
-      ok: false,
-      reason:
-        error instanceof DestinationTunnelSessionError && error.code === 'already_active'
-          ? 'tunnel-in-use'
-          : 'tunnel-start-failed',
-      message: error instanceof Error ? error.message : String(error),
-    };
+    return { ok: false, reason: tunnelStartFailure(error), message: errorMessage(error) };
   }
+}
+
+/**
+ * A routing-only destination tunnel: traffic to its hosts leaves through the daemon host. Nothing is
+ * inspected or kept, so certificate-pinned and HTTP/1.1-only hosts connect and no HAR exists.
+ */
+export type LimrunEgressRoute = Readonly<{ phase: 'routing'; close(): void }>;
+
+export type LimrunEgressRouteFailure = Readonly<{
+  reason: 'invalid-hosts' | 'tunnel-in-use' | 'tunnel-start-failed';
+  message: string;
+}>;
+
+/** Opens the instance's destination tunnel for exactly `hosts`, with inspection off. */
+export async function startLimrunEgressRoute(
+  client: LimrunHarTunnelClient,
+  hosts: readonly string[],
+): Promise<
+  Readonly<{ ok: true; route: LimrunEgressRoute }> | (LimrunEgressRouteFailure & { ok: false })
+> {
+  const selectors = [...hosts];
+  try {
+    validateDestinationTunnelSelectors(selectors);
+  } catch (error) {
+    return { ok: false, reason: 'invalid-hosts', message: errorMessage(error) };
+  }
+  try {
+    const tunnel = await client.startTunnel({ selectors, inspection: { enabled: false } });
+    return { ok: true, route: { phase: 'routing', close: () => tunnel.close() } };
+  } catch (error) {
+    return { ok: false, reason: tunnelStartFailure(error), message: errorMessage(error) };
+  }
+}
+
+function tunnelStartFailure(error: unknown): 'tunnel-in-use' | 'tunnel-start-failed' {
+  return error instanceof DestinationTunnelSessionError && error.code === 'already_active'
+    ? 'tunnel-in-use'
+    : 'tunnel-start-failed';
 }
 
 /** Writes the entries as a HAR 1.2 file that only the daemon's user can read. */

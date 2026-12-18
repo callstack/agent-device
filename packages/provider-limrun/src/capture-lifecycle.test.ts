@@ -18,7 +18,7 @@ test('a repeat allocation stops waiting on a destination tunnel that never answe
   const lifecycle = new LimrunCaptureLifecycle(captureHost());
   const owner = ownerWithCapture();
   let joined = false;
-  const joining = lifecycle.start(owner, undefined).then(() => {
+  const joining = lifecycle.start(owner, { kind: 'capture', hostList: undefined }).then(() => {
     joined = true;
   });
   try {

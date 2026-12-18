@@ -12,6 +12,7 @@ import {
   type LimrunIosModel,
 } from './device.ts';
 import { createLimrunIosSession, type LimrunIosSession } from './ios.ts';
+import { readLimrunEgressHosts } from './egress-hosts.ts';
 import {
   assertLimrunUploadedAppAccess,
   resolveInstalledAppIdForAsset,
@@ -62,6 +63,7 @@ export function limrunRentalMetadata(lease: DeviceLease, rentalKey?: string) {
 
 export function rejectRefusedLimrunProfileFields(context?: LeaseLifecycleContext): void {
   rejectRefusedProviderProfileFields(context?.flags, LIMRUN_PROFILE_FIELDS);
+  readLimrunEgressHosts(context?.flags);
 }
 
 export async function resolveRequestedLimrunAppAsset(
