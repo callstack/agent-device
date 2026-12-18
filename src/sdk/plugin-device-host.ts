@@ -10,7 +10,7 @@ import type {
   StartMetroForward,
 } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { AppsFilter } from '@agent-device/contracts/device';
-import type { Interactor } from '@agent-device/contracts/interactor-types';
+import type { Interactor, RunnerContext } from '@agent-device/contracts/interactor-types';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { RuntimeOwnerRef } from '@agent-device/contracts/platform-runtime';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -58,10 +58,15 @@ export type ProviderAndroidHost = Readonly<{
     invocation?: AndroidAdbInvocation,
   ): AppError;
   /**
-   * The Android interactor for one leased device, bound to that lease's executor. The platform owns
-   * the interactor; the provider owns only the executor it answers through.
+   * The Android interactor for one leased device, bound to that lease's executor. Pass the current
+   * request's runner for cancellation and app-scoped helper sessions. The platform owns the
+   * interactor and the provider owns the executor.
    */
-  createLeaseInteractor(device: DeviceInfo, adb: AndroidAdbProvider): Interactor;
+  createLeaseInteractor(
+    device: DeviceInfo,
+    adb: AndroidAdbProvider,
+    runner?: Pick<RunnerContext, 'signal' | 'appBundleId'>,
+  ): Interactor;
   bindRuntimeHints(
     device: DeviceInfo,
     adb: AndroidAdbProvider,

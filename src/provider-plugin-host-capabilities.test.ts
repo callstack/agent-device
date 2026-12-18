@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { limrunRuntimeDependencies } from './provider-plugin-host-capabilities.fixtures.ts';
+import { createProviderHostCapabilities } from './provider-plugin-host-capabilities.ts';
 import { expect, test, vi } from 'vitest';
 
 const moduleLoads = vi.hoisted(() => ({
@@ -120,6 +121,28 @@ test('Limrun appstate forwards an in-flight abort through the provider ADB execu
 
   await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
   assert.equal(observedSignal, controller.signal);
+});
+
+test('cancelling a lease request interrupts the Android locale probe', async () => {
+  const android = await createProviderHostCapabilities({
+    env: process.env,
+    cwd: process.cwd(),
+  }).loadAndroid();
+  const controller = new AbortController();
+  const cancelled = new Error('request cancelled');
+  const interactor = android.createLeaseInteractor(
+    { platform: 'android', id: 'lease-device', name: 'Phone', kind: 'device', booted: true },
+    {
+      exec: async (args, options) => {
+        expect(args).toEqual(['shell', 'getprop', 'ro.build.version.sdk']);
+        controller.abort(cancelled);
+        options?.signal?.throwIfAborted();
+        throw new Error('The locale probe missed the request cancellation');
+      },
+    },
+    { signal: controller.signal },
+  );
+  await expect(interactor.setSetting('locale', 'fr-FR')).rejects.toBe(cancelled);
 });
 
 test('host.runAdb carries addressing apart from payload and routes through the host transport', async () => {

@@ -3,6 +3,7 @@ import type { ProviderAndroidHost } from 'agent-device/plugins/device-host';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import type { ProviderDeviceRuntime } from '@agent-device/contracts/device';
+import type { RunnerContext } from '@agent-device/contracts/interactor-types';
 import type {
   PlatformRuntimeHost,
   PlatformRuntimeOwner,
@@ -146,8 +147,8 @@ export async function createPlatformOwner(
       const facts = factsFor(device);
       const signal = scope.signal;
       const { adb } = sessionFor(device);
-      function requireInteractor() {
-        const interactor = runtime.getInteractor(device);
+      function requireInteractor(runner?: RunnerContext) {
+        const interactor = runtime.getInteractor(device, runner);
         if (!interactor) throw new AppError('DEVICE_NOT_FOUND', 'ADC lease is closed.');
         return interactor;
       }
@@ -156,7 +157,7 @@ export async function createPlatformOwner(
         device,
         signal,
         facts: facts.operations,
-        getInteractor: requireInteractor,
+        getInteractor: (_device, runner) => requireInteractor(runner),
         screenshotHint: 'ADC captures the leased Android display.',
       });
       const binding = bindProviderApplicationLifecycleInteractor({
