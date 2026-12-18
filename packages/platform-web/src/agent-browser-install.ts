@@ -42,7 +42,7 @@ export async function installManagedAgentBrowserPackage(params: {
       '--no-save',
       params.packageSpec,
     ],
-    hint: 'Could not locate npm-cli.js (or a native npm.exe on PATH). Install npm alongside the active Node runtime or set npm_execpath to npm-cli.js, then run `agent-device web setup` again.',
+    hint: 'Could not locate npm-cli.js. Install npm alongside the active Node runtime or set npm_execpath to npm-cli.js, then run `agent-device web setup` again.',
   });
   await params.commands.run(npm.command, npm.args, {
     env: params.env,
