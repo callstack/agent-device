@@ -167,6 +167,8 @@ private or staging backend that returns private storage URLs cannot install loca
 
 ## Book a Revyl device through DeviceRouter
 
+[Compare Revyl with other hosted providers](https://router.agent-device.dev/providers) by price, connect time and supported features.
+
 `agent-device connect cloud` can book a Revyl device through [DeviceRouter](/docs/device-clouds#devicerouter)
 without a Revyl API key. `REVYL_API_KEY` is not used, and `disconnect` ends the session through
 DeviceRouter. DeviceRouter issues a token that works only for that session. The plugin sends device

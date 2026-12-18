@@ -13,6 +13,8 @@ agent-device plugins add /tmp/agent-device-adc-0.22.0-dev.2.tgz
 
 ### Rent a device
 
+For Android phones without an ADC account, [compare hosted providers](https://router.agent-device.dev/providers) and [book through DeviceRouter](/docs/device-clouds#devicerouter).
+
 Create an ADC workspace API key under Cloud Devices on [Callstack Platform](https://platform.callstack.com). Set `ADC_API_KEY` in the daemon environment, then connect and open an app.
 
 ```bash
@@ -5087,7 +5089,9 @@ Today the router picks from these providers:
 | run.cloud                             | iOS and Android               | `@agent-device/router` |
 | Your own device pool, through Simlock | The devices in your pool      | An explicit `--vendor` |
 
-All DeviceRouter devices are virtual: simulators and emulators. There are no physical devices yet. Expo Simulators and Simlock pools need no plugin. Capabilities differ by provider:
+DeviceRouter offers iOS simulators and Android emulators. [Compare providers](https://router.agent-device.dev/providers) by price per minute, median time to connect, isolation and capabilities before you sign in.
+
+Expo Simulators and Simlock pools need no plugin. The table shows which capabilities you can request with `--needs` on each platform.
 
 | Provider        | Platform                      | Capabilities                                                          |
 | --------------- | ----------------------------- | --------------------------------------------------------------------- |
@@ -7160,6 +7164,8 @@ A copy-then-paste check on HarmonyOS therefore fails silently. The long-press pa
 
 Use Limrun to run agent-device on remote iOS and watchOS simulators and Android emulators. You need a Limrun API key, or the URL and token of an instance someone else created. Limrun does not use local or physical-device selectors such as `--udid`, `--serial`, or `--device`.
 
+For iOS and Android without a Limrun account, [compare hosted providers](https://router.agent-device.dev/providers) and [book through DeviceRouter](/docs/device-clouds#devicerouter).
+
 ## Install the plugin
 
 Install the plugin on the host that runs the daemon.
@@ -9132,6 +9138,8 @@ A running daemon keeps the `REVYL_API_KEY` it started with. If your shell holds 
 To use a staging or private Revyl backend, set `REVYL_API_URL` to its origin, for example `https://backend.example.com`. It must be HTTPS; plain HTTP is accepted only for a loopback address, which is what a local fake of the API is for. Build uploads go only to public HTTPS storage, so a private or staging backend that returns private storage URLs cannot install local builds.
 
 ## Book a Revyl device through DeviceRouter
+
+[Compare Revyl with other hosted providers](https://router.agent-device.dev/providers) by price, connect time and supported features.
 
 `agent-device connect cloud` can book a Revyl device through [DeviceRouter](/docs/device-clouds#devicerouter) without a Revyl API key. `REVYL_API_KEY` is not used, and `disconnect` ends the session through DeviceRouter. DeviceRouter issues a token that works only for that session. The plugin sends device actions straight to Revyl with that token. For `install`, it asks DeviceRouter at `https://api.agent-device.dev` for an upload URL and to start the install, with a second token that works only there. The app uploads to the returned URL without either token, and the plugin checks the install status on Revyl with the session token. Each token goes only to its own destination. DeviceRouter books Revyl only for agent-device 0.22.2 or later.
 
