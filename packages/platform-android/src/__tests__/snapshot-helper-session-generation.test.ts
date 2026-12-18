@@ -1,6 +1,7 @@
 // A helper session generation is a held object: death is observed from its process, a stop or a
 // send aimed at one generation never reaches the next, and two starts on one device never overlap.
 import assert from 'node:assert/strict';
+import type net from 'node:net';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 import {
   captureAndroidSnapshotWithHelperSession,
@@ -19,13 +20,19 @@ import {
   type AndroidSnapshotHelperSession,
 } from '../snapshot-helper-session-lifecycle.ts';
 import { isAndroidSnapshotHelperSessionGenerationChanged } from '../snapshot-helper-session-protocol.ts';
-import { getAndroidSnapshotHelperSessionDeviceKey } from '../snapshot-helper-retirement.ts';
+import {
+  getAndroidSnapshotHelperSessionDeviceKey,
+  recordAndroidSnapshotHelperRelease,
+  recoverAndroidSnapshotHelperRetirement,
+} from '../snapshot-helper-retirement.ts';
 import { createAndroidAdbRoute } from '../adb-transport.ts';
 import { ANDROID_EMULATOR } from './test-utils/device-fixtures.ts';
 import {
   createPersistentSnapshotHelperProvider,
   FakeAndroidProcess,
+  androidHelperRuntimeProbeResult,
   isAndroidHelperRuntimeForceStop,
+  isAndroidHelperRuntimeProbe,
 } from './snapshot-helper-session.fixtures.ts';
 import { captureAndroidUiHierarchy } from '../snapshot.ts';
 import { retireAndroidSnapshotHelperAfterContentFailure } from '../snapshot-helper-runtime.ts';
@@ -40,7 +47,7 @@ afterEach(resetAndroidSnapshotHelperSessions);
 
 let deviceSequence = 0;
 
-function createDevice(options: { sessionReadyDelayMs?: number } = {}) {
+function createDevice(options: { sessionReadyDelayMs?: number; servers?: net.Server[] } = {}) {
   deviceSequence += 1;
   const deviceKey = `android:emulator-generation-${deviceSequence}`;
   const calls: (readonly string[])[] = [];
@@ -331,4 +338,65 @@ test('content recovery leaves alone a live helper another operation owns', async
 
   assert.equal(await getLiveAndroidSnapshotHelperSession(device.deviceKey), session);
   assert.equal(device.calls.filter(isAndroidHelperRuntimeForceStop).length, 0);
+});
+
+test('two entries that meet one pending release recover it once', async () => {
+  const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(ANDROID_EMULATOR, {
+    exec: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+    route: createAndroidAdbRoute(),
+  });
+  const calls: (readonly string[])[] = [];
+  const adb: AndroidAdbProvider['exec'] = async (args) => {
+    calls.push(args);
+    return isAndroidHelperRuntimeProbe(args)
+      ? androidHelperRuntimeProbeResult('released')
+      : { exitCode: 0, stdout: '', stderr: '' };
+  };
+  await recordAndroidSnapshotHelperRelease({
+    deviceKey,
+    packageName: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.packageName,
+    adb,
+    cause: new Error('release not proven'),
+    release: 'unknown',
+  });
+
+  await Promise.all([
+    recoverAndroidSnapshotHelperRetirement({ deviceKey, adb }),
+    recoverAndroidSnapshotHelperRetirement({ deviceKey, adb }),
+  ]);
+
+  assert.equal(calls.filter(isAndroidHelperRuntimeForceStop).length, 1);
+});
+
+test('a reset during a start leaves no session and ends the started helper', async () => {
+  const device = createDevice({ sessionReadyDelayMs: 100 });
+  const capture = device.capture();
+  await vi.waitFor(() => assert.equal(device.spawnArgs.length, 1));
+
+  await resetAndroidSnapshotHelperSessions();
+  await capture;
+
+  assert.equal(await getLiveAndroidSnapshotHelperSession(device.deviceKey), undefined);
+  assert.equal(device.processes[0]!.killed, true);
+});
+
+test('a read that fails on the wire marks its generation dead for every later command', async () => {
+  const servers: net.Server[] = [];
+  const device = createDevice({ servers });
+  await device.capture();
+  const options = {
+    adb: device.provider.exec,
+    adbProvider: device.provider,
+    deviceKey: device.deviceKey,
+    ownsHelperSession: false,
+  };
+  const held = await acquireAndroidSnapshotHelperSession(options, currentInstallCheck());
+  assert.ok(held);
+  // The listener goes away while the process keeps running, so no exit event marks it dead.
+  await new Promise<void>((resolve) => servers[0]!.close(() => resolve()));
+
+  await assert.rejects(captureFromAndroidSnapshotHelperSession(held, options));
+
+  assert.deepEqual(held.session.state, { kind: 'dead', reason: 'exchange-failed' });
+  assert.equal(device.processes[0]!.killed, false, 'the owner, not this read, retires it');
 });

@@ -26,6 +26,7 @@ import {
   acquireAndroidSnapshotHelperSession,
   getLiveAndroidSnapshotHelperSession,
   isCurrentAndroidSnapshotHelperSession,
+  markAndroidSnapshotHelperSessionDead,
   recordAndroidSnapshotHelperReusedCapture,
   retireFailedAndroidSnapshotHelperSession,
   stopAndroidSnapshotHelperSession,
@@ -73,6 +74,7 @@ async function captureFromHeldSession(
       idleWait: options.idleWait,
       commands: session.commands,
       stillCurrent: () => isCurrentAndroidSnapshotHelperSession(session),
+      onWireFailure: () => markAndroidSnapshotHelperSessionDead(session),
     });
     session.capturedCount += 1;
     if (reused) recordAndroidSnapshotHelperReusedCapture(session.identity);

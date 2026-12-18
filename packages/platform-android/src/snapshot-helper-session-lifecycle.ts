@@ -122,7 +122,7 @@ export type AndroidSnapshotHelperSession = {
 export type AndroidSnapshotHelperSessionState =
   | { kind: 'starting' }
   | { kind: 'ready' }
-  | { kind: 'dead'; reason: 'process-exit' }
+  | { kind: 'dead'; reason: 'process-exit' | 'exchange-failed' }
   | { kind: 'stopping' };
 
 /** A session this caller may run commands on, with the budgets it was started under. */
@@ -135,6 +135,11 @@ export type AndroidSnapshotHelperSessionAcquisition = {
 const sessionsSlot = Symbol('androidSnapshotHelperSessions');
 const sessions = (): Map<string, AndroidSnapshotHelperSession> =>
   runtimeSlot(sessionsSlot, () => new Map<string, AndroidSnapshotHelperSession>());
+
+/** A failed exchange ends the generation for every later command; its owner still retires it. */
+export function markAndroidSnapshotHelperSessionDead(session: AndroidSnapshotHelperSession): void {
+  if (session.state.kind === 'ready') session.state = { kind: 'dead', reason: 'exchange-failed' };
+}
 
 /** The generation a caller holds is still the device's ready session. */
 export function isCurrentAndroidSnapshotHelperSession(
@@ -653,6 +658,7 @@ async function startAndroidSnapshotHelperSession(params: {
   resolved: AndroidSnapshotHelperResolvedCaptureOptions;
   startBudgetMs: number;
 }): Promise<AndroidSnapshotHelperSession> {
+  const startedInEpoch = resetEpoch().value;
   const port = await allocateAndroidSnapshotHelperSessionPort();
   // The host names the abstract socket the helper binds, so the forward and the helper cannot end up
   // describing different sockets, and nothing is left for a helper to derive (#4519).
@@ -714,9 +720,13 @@ async function startAndroidSnapshotHelperSession(params: {
     );
     session.commands = ready.commands;
     session.secret = ready.secret;
-    // Published only while its route is open and its process lives: a close or an exit during the
-    // start leaves nothing for a later command to reach.
-    if (!isAndroidHelperStateShared(params.deviceKey) || session.state.kind !== 'starting') {
+    // Published only while its route is open, its process lives and no reset began: a close, an exit
+    // or a reset during the start leaves nothing for a later command to reach.
+    if (
+      !isAndroidHelperStateShared(params.deviceKey) ||
+      session.state.kind !== 'starting' ||
+      resetEpoch().value !== startedInEpoch
+    ) {
       throw new AppError('COMMAND_FAILED', 'The helper session ended before it was published.', {
         reason: SNAPSHOT_HELPER_OWNERSHIP_REASONS.unpublished.reason,
       });
@@ -978,11 +988,13 @@ async function requestGracefulSessionExit(
   if (force) return { acknowledged: false, exited: false };
   const requestId = `quit-${Date.now()}`;
   try {
+    // Written only to the generation this stop retires, checked right before the write.
     const outcome = await sendAndroidSnapshotHelperSessionCommand(
       session,
       `quit ${requestId}`,
       SESSION_STOP_TIMEOUT_MS,
       signal,
+      () => session.state.kind === 'stopping',
     );
     const acknowledged =
       outcome.kind === 'answered' &&
@@ -1050,7 +1062,12 @@ export async function closeAndroidAdbRoute(route: AndroidAdbRoute): Promise<void
   }
 }
 
+/** Bumped by each reset, so a start that was waiting for readiness when it began is not published. */
+const resetEpochSlot = Symbol('androidSnapshotHelperResetEpoch');
+const resetEpoch = (): { value: number } => runtimeSlot(resetEpochSlot, () => ({ value: 0 }));
+
 export async function resetAndroidSnapshotHelperSessions(): Promise<void> {
+  resetEpoch().value += 1;
   try {
     // A start still waiting for readiness registers after this reset otherwise; let it land first.
     await Promise.allSettled([...transitions().values()]);

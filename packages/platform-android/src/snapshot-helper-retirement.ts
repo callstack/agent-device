@@ -159,6 +159,25 @@ export async function recoverAndroidSnapshotHelperRetirement(params: {
   adb: AndroidAdbExecutor;
   signal?: AbortSignal;
 }): Promise<void> {
+  // Concurrent entries share one recovery, so no second force-stop lands on the start that follows.
+  const running = recoveries().get(params.deviceKey);
+  if (running) return await running;
+  const recovery = recoverPendingRetirement(params).finally(() => {
+    if (recoveries().get(params.deviceKey) === recovery) recoveries().delete(params.deviceKey);
+  });
+  recoveries().set(params.deviceKey, recovery);
+  return await recovery;
+}
+
+const recoveriesSlot = Symbol('androidSnapshotHelperRecoveries');
+const recoveries = (): Map<string, Promise<void>> =>
+  runtimeSlot(recoveriesSlot, () => new Map<string, Promise<void>>());
+
+async function recoverPendingRetirement(params: {
+  deviceKey: string;
+  adb: AndroidAdbExecutor;
+  signal?: AbortSignal;
+}): Promise<void> {
   const retirement = pendingRetirements().get(params.deviceKey);
   if (!retirement) return;
   await stopAndroidSnapshotHelperRuntime({

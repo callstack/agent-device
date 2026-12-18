@@ -377,6 +377,8 @@ export async function requestAndroidSnapshotHelperSessionSnapshot(params: {
   signal?: AbortSignal;
   idleWait?: AndroidSnapshotHelperCaptureOptions['idleWait'];
   commands: ReadonlySet<string>;
+  /** Called when the exchange failed on the wire, not for a replaced generation or a cancellation. */
+  onWireFailure?: () => void;
 }): Promise<AndroidSnapshotHelperOutput> {
   const requestId = `snapshot-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const requestedCommand = {
@@ -396,7 +398,15 @@ export async function requestAndroidSnapshotHelperSessionSnapshot(params: {
     params.stillCurrent,
   );
   // A capture is a read: whatever the wire did, the caller retires the session and falls back.
-  if (outcome.kind !== 'answered') throw outcome.error;
+  if (outcome.kind !== 'answered') {
+    if (
+      !isAndroidSnapshotHelperSessionGenerationChanged(outcome.error) &&
+      !params.signal?.aborted
+    ) {
+      params.onWireFailure?.();
+    }
+    throw outcome.error;
+  }
   return parseAndroidSnapshotHelperSessionSnapshotResponse(outcome.response, requestId);
 }
 
