@@ -1,11 +1,9 @@
 import { expect, test, vi } from 'vitest';
 import { mkdtempForTest } from '@agent-device/test-kit';
-import type { AndroidScreenRecordingTransport } from '@agent-device/contracts/screen-recording-runtime-host';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import { providerRuntimeOwner } from '@agent-device/contracts/platform-runtime';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { createProviderHostCapabilities } from './provider-plugin-host-capabilities.ts';
-import { createAndroidScreenRecordingTransport } from './platform-runtime-screen-recording-android-host.ts';
 import { resolveAndroidAppLogProcessTransport } from './platform-runtime-app-log-android-transport.ts';
 
 const device: DeviceInfo = {
@@ -25,30 +23,22 @@ vi.mock('@agent-device/host-kit/command', async (original) => ({
   },
 }));
 
-test('lease captures keep the lease ADB for steps after the binding request', async () => {
+test('lease app logs answer through the lease ADB, and refuse once it is gone', async () => {
   const hostEnvironment = { env: process.env, cwd: process.cwd() };
   const android = await createProviderHostCapabilities(hostEnvironment).loadAndroid();
-  const sessionsDir = await mkdtempForTest('lease-captures-');
+  const sessionsDir = await mkdtempForTest('lease-app-logs-');
   const calls: string[] = [];
   let connected = true;
   const adb = {
     exec: async (args: readonly string[]) => {
       calls.push(args.join(' '));
-      if (!connected)
-        return { stdout: '', stderr: 'error: no devices/emulators found', exitCode: 1 };
+      if (!connected) return { stdout: '', stderr: 'adb: cannot connect to daemon', exitCode: 1 };
       const stdout = args.includes('pidof') ? '123\n' : 'ok\n';
       return { stdout, stderr: '', exitCode: 0 };
     },
     spawn: vi.fn(),
   };
-  let transport: AndroidScreenRecordingTransport | undefined;
   const runtimeHost = {
-    screenRecording: {
-      android: {
-        resolve: async (target: DeviceInfo) =>
-          (transport = await createAndroidScreenRecordingTransport(target, hostEnvironment)),
-      },
-    },
     processTransports: {
       resolve: async (target: DeviceInfo) =>
         await resolveAndroidAppLogProcessTransport(
@@ -57,6 +47,12 @@ test('lease captures keep the lease ADB for steps after the binding request', as
           { mode: 'local' },
           process.env,
         ),
+    },
+    artifacts: {
+      resolveSession: () => ({
+        outputPath: `${sessionsDir}/app.log`,
+        pidPath: `${sessionsDir}/app-log.pid`,
+      }),
     },
     commands: {
       run: async () => {
@@ -70,32 +66,32 @@ test('lease captures keep the lease ADB for steps after the binding request', as
     progress: { report: vi.fn() },
   };
 
-  const captures = await android.bindCaptures(
-    adb,
-    runtimeHost,
-    providerRuntimeOwner('adc', 'default'),
-    { device, intent: { kind: 'ordinary' }, scope },
-  );
-  await expect(captures.appLogDoctor({ appBundleId: 'com.example.app' })).resolves.toMatchObject({
+  const logs = await android.bindAppLogs(adb, runtimeHost, providerRuntimeOwner('adc', 'default'), {
+    device,
+    intent: { kind: 'ordinary' },
+    scope,
+  });
+  await expect(logs.appLogDoctor({ appBundleId: 'com.example.app' })).resolves.toMatchObject({
     checks: { adbAvailable: true, androidPidVisible: true },
   });
-  expect(transport?.mode).toBe('transport-composed');
-  // A recording stops, pulls and cleans up in later requests, outside the scope it was bound in.
-  await expect(transport?.exists('/sdcard/clip.mp4')).resolves.toBe(true);
-  await transport?.pullPlayable({ remotePath: '/sdcard/clip.mp4', outputPath: '/tmp/clip.mp4' });
 
-  // A lost lease connection reads as an unavailable device, which recovery reports as
-  // `owner-unavailable`; nothing falls back to host adb.
   connected = false;
-  await expect(transport?.readManifest('/sdcard/manifest.json')).resolves.toMatchObject({
-    status: 'unavailable',
+  await expect(logs.appLogDoctor({ appBundleId: 'com.example.app' })).resolves.toMatchObject({
+    checks: { adbAvailable: false },
   });
+  await expect(
+    logs.appLogStart({
+      sessionId: 'session-1',
+      lifetimeId: 'lifetime-1',
+      appBundleId: 'com.example.app',
+      outputPath: `${sessionsDir}/app.log`,
+      pidPath: `${sessionsDir}/app-log.pid`,
+      fence: { token: 'fence', generation: 1 },
+    }),
+  ).rejects.toMatchObject({ details: { reason: 'owner-unavailable' } });
 
-  expect(calls).toEqual([
-    'shell echo ok',
-    'shell pidof com.example.app',
-    'shell test -e /sdcard/clip.mp4',
-    'pull /sdcard/clip.mp4 /tmp/clip.mp4',
-    'shell test -e /sdcard/manifest.json',
-  ]);
+  expect(adb.spawn).not.toHaveBeenCalled();
+  expect(calls.every((call) => call.startsWith('shell '))).toBe(true);
+  expect(calls.slice(0, 2)).toEqual(['shell echo ok', 'shell pidof com.example.app']);
+  expect(calls.at(-1)).toBe('shell date +%s');
 });

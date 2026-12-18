@@ -46,7 +46,7 @@ export function createRegistration(
     | 'createLeaseInteractor'
     | 'bindDeployment'
     | 'bindPerformance'
-    | 'bindCaptures'
+    | 'bindAppLogs'
     | 'getForegroundApp'
   >,
 ) {
