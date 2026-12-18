@@ -38,6 +38,17 @@ On an open session, use the same commands as on a local Android device. Pass the
 agent-device perf frames --json --session phone
 agent-device perf memory sample --json --session phone
 agent-device perf memory snapshot --kind android-hprof --out ./heap.hprof --session phone
+agent-device perf cpu profile start --kind simpleperf --out ./cpu.perf.data --session phone
+agent-device perf cpu profile stop --kind simpleperf --out ./cpu.perf.data --session phone
+agent-device perf cpu profile report --kind simpleperf --out ./cpu-report.json --session phone
+agent-device perf trace start --kind perfetto --out ./app.perfetto-trace --session phone
+agent-device perf trace stop --kind perfetto --out ./app.perfetto-trace --session phone
 ```
 
-These commands run over the lease's ADB connection. A heap snapshot downloads an HPROF file to the daemon host; the app must permit heap dumps. Reading frame statistics resets the app's frame counters, as it does locally. Simpleperf CPU profiles and Perfetto traces are unavailable on ADC devices. `perf cpu profile start --kind simpleperf` and `perf trace start --kind perfetto` fail with `UNSUPPORTED_OPERATION` and reason `unsupported-provider-mode`. `perf cpu profile report --kind simpleperf` fails the same way, with a hint that ADC devices record no profiles.
+These commands run over the lease's ADB connection, including a stop or cleanup in a later command. Artifacts download to the daemon host. A heap snapshot needs an app that permits heap dumps. Reading frame statistics resets the app's frame counters, as it does locally.
+
+`stop` ends the capture, downloads its artifact and deletes the device file. If the deletion cannot be confirmed, `stop` fails with reason `cleanup-unconfirmed`. Run `stop` again with the same output path: it repeats only the device file deletion, never stops the profiler twice, and returns the first stop's result. The download is yours once `stop` has pulled it. `perf cpu profile report` then summarizes the stopped Simpleperf profile on the same lease device; keep the profile at its stop path until the report runs. If the lease no longer holds that device, the report fails with `DEVICE_NOT_FOUND`.
+
+The device must provide the `simpleperf` or `perfetto` binary; otherwise start fails with `UNSUPPORTED_OPERATION`. Simpleperf records only debuggable or profileable apps, in the app's own context with `--app`, whatever the device's perf hardening. For any other app, start fails with `COMMAND_FAILED` and a hint to use a debuggable or profileable build. Perfetto needs the device's trace service.
+
+Stop a capture before you disconnect. Disconnect stops the profiler and deletes its device file before it releases the lease. Like other session resources, a cleaned capture adds nothing to the close output: close reports only the cleanup steps that failed. If the lease connection ended first, that cleanup cannot reach the device. When the app close fails too, as it does without the connection, the close error names that failure, for example reason `android-process-probe-unavailable`; the lease is still released. The capture record stays `cleanup-pending` with reason `cleanup-unconfirmed`. A daemon restart ends the lease connection too; the daemon keeps the capture record but cannot clean the device. In both cases the profiler stops by itself after one hour, and its file stays on the device.

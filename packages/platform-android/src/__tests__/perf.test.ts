@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test, vi } from 'vitest';
 import './test-utils/android-host-test-setup.ts';
 import type { AndroidAdbExecutor } from '../adb-executor.ts';
+import { androidAdbResultError } from '../adb-failure.ts';
 import { parseAndroidFramePerfSample } from '../perf-frame-parser.ts';
 import { captureAndroidHeapSnapshot, parseAndroidMemInfoSample } from '../perf.ts';
 import {
@@ -335,47 +336,100 @@ test('parseAndroidFramePerfSample treats a reset idle window as an available zer
   assert.equal(sample.source, 'android-gfxinfo-summary');
 });
 
+type StartAnswer = { exitCode: number; stdout: string; stderr: string } | Error;
+
+const started = (pid: string): StartAnswer => ({ exitCode: 0, stdout: `${pid}\n`, stderr: '' });
+// The start command forwards simpleperf's stderr with exit 1, which the ADB executor raises.
+const startExit = (stderr: string, details?: Record<string, unknown>) =>
+  androidAdbResultError('adb exited with code 1', { exitCode: 1, stdout: '', stderr }, details);
+
+/** A device whose Simpleperf start answers as scripted, recording every adb call. */
+function simpleperfAdb(answer: StartAnswer) {
+  const calls: (readonly string[])[] = [];
+  const starts: string[] = [];
+  const removed: string[] = [];
+  const adb: AndroidAdbExecutor = async (args) => {
+    calls.push(args);
+    if (args.join('\0') === ['shell', 'pidof', 'com.example.app'].join('\0')) {
+      return { exitCode: 0, stdout: '1234\n', stderr: '' };
+    }
+    if (args[0] === 'shell' && args[1]?.includes("command -v 'simpleperf'")) {
+      return { exitCode: 0, stdout: '/system/bin/simpleperf\n', stderr: '' };
+    }
+    if (args.slice(0, 3).join(' ') === 'shell rm -f') {
+      removed.push(args[3]!);
+      return { exitCode: 0, stdout: '', stderr: '' };
+    }
+    if (args[0] === 'shell' && args[1]?.includes('simpleperf')) {
+      starts.push(args[1]);
+      if (answer instanceof Error) throw answer;
+      return answer;
+    }
+    throw new Error(`Unexpected adb call: ${args.join(' ')}`);
+  };
+  return { adb, calls, starts, removed };
+}
+
+async function startSimpleperf(adb: AndroidAdbExecutor) {
+  return await startAndroidSimpleperfProfile(
+    ANDROID_EMULATOR,
+    'com.example.app',
+    '/tmp/cpu.perf.data',
+    { adb },
+  );
+}
+
+/** Simpleperf records only with `--app`: one start, no pid attach and no target probe. */
+function assertAppContextOnly(device: ReturnType<typeof simpleperfAdb>): void {
+  assert.equal(device.starts.length, 1);
+  assert.match(device.starts[0]!, /'--app' 'com\.example\.app'/);
+  assert.doesNotMatch(device.starts[0]!, /'-p'/);
+  assert.ok(!device.calls.some((args) => args.includes('dumpsys') || args.includes('getprop')));
+}
+
+test('startAndroidSimpleperfProfile records the app with --app', async () => {
+  const device = simpleperfAdb(started('5678'));
+  const result = await startSimpleperf(device.adb);
+  assert.equal(result.kind, 'simpleperf');
+  assert.equal(result.type, 'cpu-profile');
+  assert.equal(result.appPid, '1234');
+  assert.equal(result.profilerPid, '5678');
+  assert.deepEqual(device.removed, []);
+  assertAppContextOnly(device);
+});
+
+test('an --app start failure returns the generic start error and its profileability hint', async () => {
+  const device = simpleperfAdb(
+    startExit(
+      "simpleperf E environment.cpp:854] Package com.example.app doesn't exist or isn't debuggable/profileable.",
+    ),
+  );
+  const caught = await startSimpleperf(device.adb).then(
+    () => assert.fail('start should fail'),
+    (error: { message: string; details?: Record<string, unknown> }) => error,
+  );
+  assert.equal(caught.message, 'adb exited with code 1');
+  assert.equal(caught.details?.reason, undefined);
+  assert.equal(
+    caught.details?.hint,
+    'Use a debuggable/profileable Android app or a device image that permits simpleperf for the target process, then retry perf cpu profile start.',
+  );
+  assert.equal(device.removed.length, 1);
+  assertAppContextOnly(device);
+});
+
 test.each([
-  { buildType: 'user', target: /'--app' 'com\.example\.app'/, other: /'-p'/ },
-  { buildType: 'userdebug', target: /'-p' '1234'/, other: /'--app'/ },
-])(
-  'startAndroidSimpleperfProfile starts a bounded simpleperf recorder on a $buildType build',
-  async ({ buildType, target, other }) => {
-    const calls: (readonly string[])[] = [];
-    const adb: AndroidAdbExecutor = async (args) => {
-      calls.push(args);
-      if (args.join('\0') === ['shell', 'pidof', 'com.example.app'].join('\0')) {
-        return { exitCode: 0, stdout: '1234\n', stderr: '' };
-      }
-      if (args.join('\0') === ['shell', 'getprop', 'ro.build.type'].join('\0')) {
-        return { exitCode: 0, stdout: `${buildType}\n`, stderr: '' };
-      }
-      if (args[0] === 'shell' && args[1]?.includes("command -v 'simpleperf'")) {
-        return { exitCode: 0, stdout: '/system/bin/simpleperf\n', stderr: '' };
-      }
-      if (args[0] === 'shell' && args[1]?.includes('simpleperf')) {
-        return { exitCode: 0, stdout: '5678\n', stderr: '' };
-      }
-      throw new Error(`Unexpected adb call: ${args.join(' ')}`);
-    };
-
-    const result = await startAndroidSimpleperfProfile(
-      ANDROID_EMULATOR,
-      'com.example.app',
-      '/tmp/cpu.perf.data',
-      { adb },
-    );
-
-    assert.equal(result.kind, 'simpleperf');
-    assert.equal(result.type, 'cpu-profile');
-    assert.equal(result.appPid, '1234');
-    assert.equal(result.profilerPid, '5678');
-    const command = calls.at(-1)?.[1] ?? '';
-    assert.match(command, /simpleperf.+record/);
-    assert.match(command, target);
-    assert.doesNotMatch(command, other);
-  },
-);
+  { failure: 'a canceled request', reason: 'request_canceled' },
+  { failure: 'a lost lease', reason: 'provider-instance-ended' },
+])('$failure during the --app start propagates', async ({ reason }) => {
+  const device = simpleperfAdb(startExit('', { reason }));
+  const caught = await startSimpleperf(device.adb).then(
+    () => assert.fail('start should fail'),
+    (error: { details?: Record<string, unknown> }) => error,
+  );
+  assert.equal(caught.details?.reason, reason);
+  assertAppContextOnly(device);
+});
 
 test('stopAndroidSimpleperfProfile pulls the profile artifact and reports compact metadata', async () => {
   const tmpDir = await mkdtempForTest('agent-device-simpleperf-test-');

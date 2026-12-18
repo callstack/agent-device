@@ -48,6 +48,7 @@ export {
   resolveAndroidTextInjector,
   resolveAndroidTouchProvider,
   resolveScopedAndroidAdbBackgroundTransport,
+  resolveScopedAndroidAdbExecutor,
   runAdbExecOut,
   runAdbShell,
   runAndroidHostAdb,
@@ -252,6 +253,7 @@ export {
   type AndroidFramePerfSample,
 } from './perf-frame.ts';
 export type {
+  AndroidNativePerfOptions,
   AndroidNativePerfStartResult,
   AndroidNativePerfStopResult,
 } from './perf-native-types.ts';

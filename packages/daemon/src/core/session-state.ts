@@ -12,6 +12,10 @@ import type { SessionAction, SessionScope, SessionSurface } from '@agent-device/
 import type { MovingTargetBaseline } from '@agent-device/contracts/runtime-contract';
 import type { SessionRuntimeHints as PublicSessionRuntimeHints } from '@agent-device/kernel/contracts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import type {
+  ResourceOwnershipFence,
+  RuntimeOwnerRef,
+} from '@agent-device/contracts/platform-runtime';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import type { PostGesturePreActionBaseline } from '@agent-device/capture-kit/post-gesture-stability';
 import type { SnapshotFreshnessWindow } from '@agent-device/capture-kit/snapshot-freshness';
@@ -279,6 +283,12 @@ export type SessionState = {
   lastPerfProfile?: {
     profile: PerfProfileHandoff;
     owner: ArtifactOwner;
+    /** A provider-recorded profile reports only through the runtime owner that recorded it. */
+    providerRuntime?: Readonly<{
+      device: DeviceInfo;
+      owner: RuntimeOwnerRef;
+      fence: ResourceOwnershipFence;
+    }>;
   };
   /** Native sampler mechanics stay behind the adopted runtime handle. */
   audioProbe?: {

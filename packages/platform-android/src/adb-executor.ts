@@ -14,6 +14,7 @@ export {
   resolveAndroidTextInjector,
   resolveAndroidTouchProvider,
   resolveScopedAndroidAdbBackgroundTransport,
+  resolveScopedAndroidAdbExecutor,
   runAdbExecOut,
   runAdbShell,
   withAndroidAdbProvider,

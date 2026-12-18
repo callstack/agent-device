@@ -21,6 +21,8 @@ import { deviceIdentity, isPublicPlatform, type DeviceInfo } from '@agent-device
 import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import { isRecord } from '@agent-device/kernel/record';
 import type {
+  AndroidAdbExecutor,
+  AndroidNativePerfOptions,
   AndroidNativePerfSession,
   AndroidNativePerfStartResult,
   AndroidNativePerfStopResult,
@@ -104,6 +106,9 @@ export async function startAndroidPerfCapture(
   input: PerfNativeCaptureStartInput,
 ): Promise<PerfNativeCaptureStartResult> {
   const android = await loadAndroidPerf();
+  // A provider lease answers stop and cleanup only through its own connection, and those steps run
+  // in later requests, so the handle keeps the executor of the request that started the capture.
+  const adb = android.resolveScopedAndroidAdbExecutor(device);
   let capture: AndroidNativePerfStartResult;
   if (input.mode === 'cpu-profile') {
     if (input.kind !== 'simpleperf') throw wrongNativeKind('Android', 'simpleperf', input.kind);
@@ -118,7 +123,7 @@ export async function startAndroidPerfCapture(
       owner,
       input,
       { family: 'android', capture },
-      createAndroidCaptureHandle(device, capture),
+      createAndroidCaptureHandle(device, capture, adb),
       compactAndroidCapture(capture),
     );
   } catch (error) {
@@ -183,7 +188,7 @@ function createAppleCaptureHandle(capture: AppleXctracePerfCapture): PerfNativeC
     finish: async (outPath) =>
       await loadAppleXctrace().then(async (apple) => {
         const result = await apple.stopAppleXctracePerfCapture(capture, outPath);
-        return compactAppleCapture('stopped', result);
+        return { status: 'completed', result: compactAppleCapture('stopped', result) } as const;
       }),
     cleanup: async () =>
       await loadAppleXctrace().then(async (apple) => {
@@ -195,21 +200,68 @@ function createAppleCaptureHandle(capture: AppleXctracePerfCapture): PerfNativeC
 function createAndroidCaptureHandle(
   device: DeviceInfo,
   capture: AndroidNativePerfStartResult,
+  adb: AndroidAdbExecutor | undefined,
 ): PerfNativeCaptureLiveHandle {
+  const stop = async (outPath: string, options: AndroidNativePerfOptions) => {
+    const android = await loadAndroidPerf();
+    return capture.kind === 'simpleperf'
+      ? await android.stopAndroidSimpleperfProfile(device, capture, outPath, options)
+      : await android.stopAndroidPerfettoTrace(device, capture, outPath, options);
+  };
+  const leaseStop = adb && createLeaseCaptureStop(device, adb, stop);
   return createCaptureHandle({
     initialOutPath: capture.outPath,
     inspect: () => compactAndroidCapture(capture),
-    finish: async (outPath) => {
-      const android = await loadAndroidPerf();
-      const result =
-        capture.kind === 'simpleperf'
-          ? await android.stopAndroidSimpleperfProfile(device, capture, outPath)
-          : await android.stopAndroidPerfettoTrace(device, capture, outPath);
-      return compactAndroidCapture(result);
-    },
+    acceptOutputPath: leaseStop ? leaseStop.acceptOutputPath : undefined,
+    finish: async (outPath) =>
+      leaseStop
+        ? await leaseStop.finish(outPath)
+        : ({
+            status: 'completed',
+            result: compactAndroidCapture(await stop(outPath, { adb })),
+          } as const),
     cleanup: async () => {
       const android = await loadAndroidPerf();
-      await android.cleanupAndroidNativePerfSession(device, capture);
+      await android.cleanupAndroidNativePerfSession(device, capture, { adb });
+    },
+  });
+}
+
+/**
+ * A lease's device file has no later sweep, so its stop commits only after a confirmed removal.
+ * Once a stop succeeds, its result is kept and the profiler is never stopped or waited on again: a
+ * retry repeats only the idempotent removal through this lease. The download belongs to the caller
+ * from the moment the pull succeeded.
+ */
+function createLeaseCaptureStop(
+  device: DeviceInfo,
+  adb: AndroidAdbExecutor,
+  stop: (
+    outPath: string,
+    options: AndroidNativePerfOptions,
+  ) => Promise<AndroidNativePerfStopResult>,
+) {
+  let stopped: AndroidNativePerfStopResult | undefined;
+  const acceptOutputPath = (outPath: string) => {
+    if (!stopped || stopped.outPath === outPath) return;
+    throw new AppError(
+      'INVALID_ARGS',
+      `This capture was already downloaded to ${stopped.outPath}; stop it with that output path.`,
+      { outPath: stopped.outPath },
+    );
+  };
+  return Object.freeze({
+    acceptOutputPath,
+    finish: async (outPath: string): Promise<FinishOutcome<PerfNativeCaptureSnapshot>> => {
+      const android = await loadAndroidPerf();
+      acceptOutputPath(outPath);
+      stopped ??= await stop(outPath, { adb, leaveRemoteArtifact: true });
+      try {
+        await android.cleanupAndroidNativePerfSession(device, stopped, { adb });
+      } catch (error) {
+        return cleanupPending(error);
+      }
+      return { status: 'completed', result: compactAndroidCapture(stopped) };
     },
   });
 }
@@ -217,8 +269,10 @@ function createAndroidCaptureHandle(
 function createCaptureHandle(
   steps: Readonly<{
     initialOutPath: string;
+    /** Refuses an output path the capture can no longer honor, before it replaces the current one. */
+    acceptOutputPath?(outPath: string): void;
     inspect(): PerfNativeCaptureSnapshot;
-    finish(outPath: string): Promise<PerfNativeCaptureSnapshot>;
+    finish(outPath: string): Promise<FinishOutcome<PerfNativeCaptureSnapshot>>;
     cleanup(): Promise<void>;
   }>,
 ): PerfNativeCaptureLiveHandle {
@@ -229,13 +283,18 @@ function createCaptureHandle(
   return Object.freeze({
     inspect: steps.inspect,
     setOutputPath: (value: string) => {
+      steps.acceptOutputPath?.(value);
       outPath = value;
     },
     finish: async () =>
-      // Only a collected capture stays memoized. A stop the profiler refused has to be re-driven by
-      // the next `perf stop`, which re-pulls the artifact ADR 0024 rule 6 leaves on the device.
+      // Only a collected capture stays memoized. A stop the profiler refused, or one whose device
+      // file removal is unconfirmed, has to be re-driven by the next `perf stop`, which re-pulls the
+      // artifact ADR 0024 rule 6 leaves on the device.
       (finish ??= steps.finish(outPath).then(
-        (result) => ({ status: 'completed', result }) as const,
+        (outcome) => {
+          if (outcome.status !== 'completed') finish = undefined;
+          return outcome;
+        },
         (error: unknown) => {
           finish = undefined;
           throw error;
@@ -373,7 +432,7 @@ function compactAndroidCapture(
     : { ...common, kind: 'perfetto', mode: 'trace' };
 }
 
-function cleanupPending(error: unknown): CleanupOutcome {
+function cleanupPending(error: unknown): Extract<CleanupOutcome, { status: 'cleanup-pending' }> {
   return {
     status: 'cleanup-pending',
     reason: DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason,
