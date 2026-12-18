@@ -237,10 +237,10 @@ What a **Yes** does not claim:
 
 | Capability and reference | BrowserStack Android / TestMu AI Android | BrowserStack iOS / TestMu AI iOS | AWS Device Farm Android | AWS Device Farm iOS | Limrun iOS | Limrun Android | Revyl iOS | Revyl Android | ADC | Expo Simulators | run.cloud | Simlock pools |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Screen recording](/docs/commands#media-and-logs) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | Refused by its plugin (per plugin docs) | unverified |
-| [App logs](/docs/debugging-profiling#logs) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | Refused by its plugin (per plugin docs) | unverified |
+| [Screen recording](/docs/commands#media-and-logs) | No | No | No | No | Yes | Yes | No | No | No (per plugin docs) | unverified | Refused by its plugin (per plugin docs) | unverified |
+| [App logs](/docs/debugging-profiling#logs) | No | No | No | No | Yes | Yes | No | No | Yes, over the lease connection; stop before disconnect (per plugin docs) | unverified | Refused by its plugin (per plugin docs) | unverified |
 | [HTTP(S) request inspection](/docs/debugging-profiling#network-inspection) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
-| [Performance samples (frames, memory, CPU profiles)](/docs/debugging-profiling#performance-snapshots) | No | No | No | No | Memory footprint samples and memory-report text snapshots; frames, memgraph files, native captures, and CPU profiles are unavailable | Frame and memory samples and HPROF heap snapshots; native captures and CPU profiles are unavailable | No | No | Frame and memory samples and HPROF heap snapshots; native captures and CPU profiles are unavailable (per plugin docs) | unverified | unverified | unverified |
+| [Performance samples (frames, memory, CPU profiles)](/docs/debugging-profiling#performance-snapshots) | No | No | No | No | Memory footprint samples and memory-report text snapshots; frames, memgraph files, native captures, and CPU profiles are unavailable | Frame and memory samples and HPROF heap snapshots; native captures and CPU profiles are unavailable | No | No | Yes. Frame reads reset the app’s frame counters; an HPROF snapshot needs an app that permits heap dumps; native captures need the device’s `simpleperf` or `perfetto` binary, and a missing binary fails with `UNSUPPORTED_OPERATION` ([requirements](/docs/adc#read-performance-data)) (per plugin docs) | unverified | unverified | unverified |
 | [Audio probe](/docs/debugging-profiling#audio-probes) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
 
 What a **Yes** does not claim:
