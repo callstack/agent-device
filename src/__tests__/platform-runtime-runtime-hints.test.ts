@@ -263,6 +263,8 @@ test('applyRuntimeHintValues distinguishes run-as denial from general write fail
             error.details?.hint,
             'React Native runtime hints require adb run-as access to the app sandbox. Verify the app is debuggable and the selected package/device are correct.',
           );
+          assert.equal(error.details?.reason, 'android-run-as-denied');
+          assert.equal(error.details?.phase, 'probe-runtime-hints');
           assert.equal(error.details?.exitCode, 1);
           assert.match(String(error.details?.stderr), /not debuggable/);
           return true;
@@ -296,6 +298,9 @@ test('applyRuntimeHintValues uses generic probe hint when probe fails without ru
             error.details?.hint,
             'adb shell run-as probe failed. Check adb connectivity and that the device is reachable. Inspect stderr/details for more information.',
           );
+          assert.equal(error.details?.reason, 'android-runtime-hints-probe-failed');
+          assert.equal(error.details?.phase, 'probe-runtime-hints');
+          assert.equal(error.details?.adbFailure, 'device_not_found');
           assert.equal(error.details?.exitCode, 1);
           assert.match(String(error.details?.stderr), /device not found/);
           return true;
@@ -330,6 +335,7 @@ test('applyRuntimeHintValues preserves write failures after a successful run-as 
             error.details?.hint,
             'adb run-as succeeded, but writing React Native dev-server preferences failed. Inspect stderr/details for the failing shell command.',
           );
+          assert.equal(error.details?.reason, 'android-runtime-hints-write-failed');
           assert.equal(error.details?.phase, 'write-runtime-hints');
           assert.equal(error.details?.exitCode, 1);
           assert.match(String(error.details?.stderr), /permission denied/i);
