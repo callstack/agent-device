@@ -135,42 +135,69 @@ test('remote tools execute the shared text-size, status bar and biometric settin
 });
 
 /**
- * Serves the remote global domain to `simctl spawn booted defaults`, so `defaults export` reads
- * what earlier writes left there. `deleteExitCode` is what a refused delete exits with.
+ * Serves the remote global domain to `simctl spawn booted defaults` as a Limrun instance does: only
+ * `defaults read|write|delete` pass its spawn allowlist, so `defaults export` is refused. A read
+ * of an absent key exits 1 the way `defaults` does. `deleteExitCode` is what a refused delete
+ * exits with.
  */
 function withRemoteDefaults(
   f: Awaited<ReturnType<typeof fixture>>,
   options: { deleteExitCode?: number } = {},
 ): Map<string, string> {
   const domain = new Map<string, string>([
-    ['AppleLanguages', '<array><string>en-US</string></array>'],
-    ['AppleLocale', '<string>en_US</string>'],
+    ['AppleLanguages', '(\n    "en-US"\n)\n'],
+    ['AppleLocale', 'en_US\n'],
   ]);
   const originalSimctl = f.session.client.simctl;
   f.session.client.simctl = vi.fn((args, simctlOptions) => {
     if (args[0] !== 'spawn' || args[2] !== 'defaults') return originalSimctl(args, simctlOptions);
     const [verb, , key, type, value] = args.slice(3);
-    let result = { code: 0, stdout: '', stderr: '' };
-    if (verb === 'write') {
-      domain.set(
-        key!,
-        type === '-array'
-          ? `<array><string>${value}</string></array>`
-          : `<string>${value}</string>`,
-      );
-    } else if (verb === 'delete' && options.deleteExitCode !== undefined) {
-      result = { code: options.deleteExitCode, stdout: '', stderr: 'defaults delete refused' };
-    } else if (verb === 'delete') {
-      domain.delete(key!);
-    } else if (verb === 'export') {
-      result.stdout = `<plist><dict>${[...domain].map(([k, v]) => `<key>${k}</key>${v}`).join('')}</dict></plist>`;
-    }
+    const result = defaultsResult(domain, options, verb, key!, type, value);
     return Object.assign(new EventEmitter(), {
       wait: async () => result,
       stop: () => {},
     }) as unknown as ReturnType<typeof originalSimctl>;
   });
   return domain;
+}
+
+function defaultsResult(
+  domain: Map<string, string>,
+  options: { deleteExitCode?: number },
+  verb: string | undefined,
+  key: string,
+  type: string | undefined,
+  value: string | undefined,
+): { code: number; stdout: string; stderr: string } {
+  const ok = { code: 0, stdout: '', stderr: '' };
+  switch (verb) {
+    case 'read': {
+      const stored = domain.get(key);
+      return stored === undefined
+        ? {
+            code: 1,
+            stdout: '',
+            stderr: `The domain/default pair of (kCFPreferencesAnyApplication, ${key}) does not exist\n`,
+          }
+        : { ...ok, stdout: stored };
+    }
+    case 'write':
+      domain.set(key, type === '-array' ? `(\n    "${value}"\n)\n` : `${value}\n`);
+      return ok;
+    case 'delete':
+      if (options.deleteExitCode !== undefined) {
+        return { code: options.deleteExitCode, stdout: '', stderr: 'defaults delete refused' };
+      }
+      domain.delete(key);
+      return ok;
+    default:
+      return {
+        code: 1,
+        stdout: '',
+        stderr:
+          'spawn supports only: spawn <device> defaults read|write|delete ..., spawn <device> notifyutil -p|-s|-g ..., spawn <device> limproxy set <host> <port> | clear\n',
+      };
+  }
 }
 
 test('remote tools write and reset the shared simulator locale with simctl spawn defaults', async () => {
@@ -191,12 +218,30 @@ test('remote tools write and reset the shared simulator locale with simctl spawn
   expect(domain.size).toBe(0);
   const calls = vi.mocked(f.session.client.simctl).mock.calls.map(([args]) => args);
   expect(calls.filter((args) => args[0] === 'spawn')).toEqual([
-    ['spawn', 'booted', 'defaults', 'export', '-g', '-'],
+    ['spawn', 'booted', 'defaults', 'read', '-g', 'AppleLocale'],
+    ['spawn', 'booted', 'defaults', 'read', '-g', 'AppleLanguages'],
     ['spawn', 'booted', 'defaults', 'write', '-g', 'AppleLanguages', '-array', 'en-IN'],
     ['spawn', 'booted', 'defaults', 'write', '-g', 'AppleLocale', '-string', 'en_IN'],
-    ['spawn', 'booted', 'defaults', 'export', '-g', '-'],
+    ['spawn', 'booted', 'defaults', 'read', '-g', 'AppleLocale'],
+    ['spawn', 'booted', 'defaults', 'read', '-g', 'AppleLanguages'],
     ['spawn', 'booted', 'defaults', 'delete', '-g', 'AppleLanguages'],
     ['spawn', 'booted', 'defaults', 'delete', '-g', 'AppleLocale'],
+  ]);
+  // A second reset finds both keys absent, deletes nothing, and succeeds.
+  vi.mocked(f.session.client.simctl).mockClear();
+  await expect(interactor.setSetting('locale', 'reset')).resolves.toMatchObject({
+    locale: null,
+    previousLocale: null,
+    previousLanguages: null,
+  });
+  expect(
+    vi
+      .mocked(f.session.client.simctl)
+      .mock.calls.map(([args]) => args)
+      .filter((args) => args[0] === 'spawn'),
+  ).toEqual([
+    ['spawn', 'booted', 'defaults', 'read', '-g', 'AppleLocale'],
+    ['spawn', 'booted', 'defaults', 'read', '-g', 'AppleLanguages'],
   ]);
 });
 

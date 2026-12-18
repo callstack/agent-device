@@ -48,33 +48,51 @@ function appleLocaleIdentifier(languageTag: string): string {
 }
 
 /**
- * The locale keys the global domain holds. `defaults export` answers with the whole domain as an XML
- * plist, so an absent key is just absent rather than a failure whose wording varies by runtime.
- * The locale is reported as a tag `settings locale` accepts, so a reset can be undone with it:
- * Foundation keeps keywords such as `@rg=inzzzz` that the command does not take, and the full
- * list of preferred languages is reported beside it.
+ * The locale keys the global domain holds, read one key at a time with `defaults read`, the read a
+ * hosted simulator's restricted `simctl spawn` also serves. The locale is reported as a tag
+ * `settings locale` accepts, so a reset can be undone with it: Foundation keeps keywords such as
+ * `@rg=inzzzz` that the command does not take, and the full list of preferred languages is
+ * reported beside it.
  */
 async function readLocaleDefaults(device: DeviceInfo): Promise<{
   locale: string | null;
   languages: readonly string[] | null;
   keys: readonly string[];
 }> {
-  const { stdout } = await runSimctlChecked(
-    device,
-    ['defaults', 'export', '-g', '-'],
-    'Failed to read the iOS simulator locale',
-  );
-  const keys = LOCALE_KEYS.filter((key) => stdout.includes(`<key>${key}</key>`));
-  const appleLocale = /<key>AppleLocale<\/key>\s*<string>([^<]*)<\/string>/.exec(stdout)?.[1];
-  const languages = /<key>AppleLanguages<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(stdout)?.[1];
+  const appleLocale = await readGlobalDefault(device, 'AppleLocale');
+  const languages = await readGlobalDefault(device, 'AppleLanguages');
   return {
-    locale: appleLocale === undefined ? null : acceptedLocale(appleLocale.split('@')[0] ?? ''),
-    languages:
-      languages === undefined
-        ? null
-        : [...languages.matchAll(/<string>([^<]*)<\/string>/g)].map((match) => match[1] ?? ''),
-    keys,
+    locale:
+      appleLocale === undefined ? null : acceptedLocale(appleLocale.trim().split('@')[0] ?? ''),
+    languages: languages === undefined ? null : parseDefaultsArray(languages),
+    keys: LOCALE_KEYS.filter(
+      (key) => (key === 'AppleLocale' ? appleLocale : languages) !== undefined,
+    ),
   };
+}
+
+/**
+ * One key of the global domain, or undefined when the domain does not hold it: `defaults read`
+ * then exits 1 and says the domain/default pair does not exist. Any other failure fails the read.
+ */
+async function readGlobalDefault(device: DeviceInfo, key: string): Promise<string | undefined> {
+  const result = await runSimctlForDevice(
+    device,
+    ['spawn', device.id, 'defaults', 'read', '-g', key],
+    { allowFailure: true },
+  );
+  if (result.exitCode === 1 && result.stderr.includes('does not exist')) return undefined;
+  return requireExecSuccess(result, 'Failed to read the iOS simulator locale').stdout;
+}
+
+/** `defaults read` prints an array as an old-style plist, quoting only some items: `(\n    "en-US",\n    en\n)`. */
+function parseDefaultsArray(output: string): string[] {
+  return output
+    .trim()
+    .replaceAll(/^\(|\)$/g, '')
+    .split(',')
+    .map((item) => item.trim().replace(/^"(.*)"$/, '$1'))
+    .filter(Boolean);
 }
 
 function acceptedLocale(appleLocale: string): string | null {
