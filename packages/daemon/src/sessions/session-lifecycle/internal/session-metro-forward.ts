@@ -190,6 +190,10 @@ export async function planMetroForward(params: MetroForwardInput) {
           if (!refused && primary === undefined) throw error;
           const failure = refused ?? asAppError(primary);
           failure.details = { ...failure.details, metroCleanupError: asAppError(error).message };
+          // #5682: a failed rollback on a single-route swap still owes the lost-route report;
+          // the deferred cleanup retries the replacement release.
+          if (lostPort !== undefined && !refused)
+            throw lostRouteError(failure, lostPort, port);
           if (!refused) throw failure;
         }
       }

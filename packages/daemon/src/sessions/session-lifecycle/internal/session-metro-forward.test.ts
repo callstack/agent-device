@@ -254,6 +254,37 @@ test('a returned refusal after a single-route swap also names the lost route', a
   });
 });
 
+test('a single-route swap that also fails its rollback still names the lost route', async () => {
+  const { close, previous } = await committedTunnel(limrunIos);
+  const rollback = vi.fn(async () => {}).mockRejectedValueOnce(new Error('offline'));
+  const change = await planMetroForward({
+    device: limrunIos,
+    provider: true,
+    replace: true,
+    store: makeSessionStore(),
+    session: 'metro-tunnel',
+    metroReverse: true,
+    runtime: localMetro(9999),
+    previous,
+    start: vi.fn(async () => rollback),
+  });
+  expect(close).toHaveBeenCalledTimes(1);
+  await expect(change.releaseUncommitted(new Error('launch failed'))).rejects.toMatchObject({
+    message: 'launch failed',
+    details: {
+      reason: 'metro_route_replacement_lost',
+      lostPort: 8085,
+      requestedPort: 9999,
+      metroCleanupError: 'offline',
+    },
+  });
+  // The deferred cleanup retries the failed rollback release.
+  await expect(change.releaseUncommitted(new Error('launch failed'))).rejects.toMatchObject({
+    details: { reason: 'metro_route_replacement_lost' },
+  });
+  expect(rollback).toHaveBeenCalledTimes(2);
+});
+
 test('a multi-route transport keeps its old route through a failed launch', async () => {
   const { close, previous } = await committedTunnel(ANDROID_EMULATOR, false);
   const failure = new Error('launch failed');
