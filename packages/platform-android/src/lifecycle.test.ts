@@ -60,6 +60,7 @@ function createLifecycle(
     ) => Promise<void>;
     shutdownTarget?: () => Promise<unknown>;
     open?: Interactor['open'];
+    onResolve?: (signal?: AbortSignal) => void;
     setSetting?: Interactor['setSetting'];
     close?: Interactor['close'];
   }> = {},
@@ -68,8 +69,9 @@ function createLifecycle(
   const framePerfResets: string[] = [];
   const launchReports: Array<string | undefined> = [];
   const localInteractors: LocalApplicationInteractorHost = {
-    resolve: async () =>
-      ({
+    resolve: async (_, runner) => {
+      params.onResolve?.(runner.signal);
+      return {
         open:
           params.open ??
           (async (app: string, options?: { terminateRunningApp?: boolean }) => {
@@ -90,7 +92,8 @@ function createLifecycle(
           calls.push(`observe:${options.appBundleId}`);
           return await (params.snapshot?.(options) ?? Promise.resolve({ nodes: [] }));
         },
-      }) as unknown as Interactor,
+      } as unknown as Interactor;
+    },
   };
   const host = {
     localInteractors,
@@ -694,4 +697,58 @@ test('explicit localhost URL creates a reverse and the same lease can borrow it 
     'reverse --list',
   ]);
   expect(await reverse.list?.()).toMatchObject([{ ownerId: 'localhost-url' }]);
+});
+
+test('a result deadline alone stops the relaunch before it can open', async () => {
+  vi.useFakeTimers();
+  let signal: AbortSignal | undefined;
+  const { calls, lifecycle } = createLifecycle({
+    onResolve: (bound) => {
+      signal = bound;
+    },
+    close: async () => {
+      await vi.advanceTimersByTimeAsync(80);
+      if (signal?.aborted) throw createRequestCanceledError();
+    },
+  });
+  await expect(
+    lifecycle.openApplication(
+      openInput({
+        relaunch: true,
+        execution: { requestDeadlineAtMs: Date.now() + 75 },
+      }),
+    ),
+  ).rejects.toMatchObject({ details: { reason: 'daemon_request_timeout' } });
+  expect(signal?.aborted).toBe(true);
+  expect(calls).toEqual(['close:com.example.app']);
+});
+
+test('an expired result deadline admits neither the stop nor the launch', async () => {
+  const { calls, lifecycle } = createLifecycle();
+  await expect(
+    lifecycle.openApplication(
+      openInput({
+        relaunch: true,
+        execution: { requestDeadlineAtMs: Date.now() },
+      }),
+    ),
+  ).rejects.toMatchObject({ details: { reason: 'daemon_request_timeout' } });
+  expect(calls).toEqual([]);
+});
+
+test('a completed launch keeps its original signal for post-open observation', async () => {
+  vi.useFakeTimers();
+  const { signal } = new AbortController();
+  const { lifecycle } = createLifecycle({
+    signal,
+    snapshot: async (options) => {
+      await vi.advanceTimersByTimeAsync(90);
+      expect(options.signal).toBe(signal);
+      return { nodes: [] };
+    },
+  });
+  const result = await lifecycle.openApplication(
+    openInput({ execution: { requestDeadlineAtMs: Date.now() + 75 } }),
+  );
+  expect(result.timing.postOpenObservation).toBe('observable');
 });

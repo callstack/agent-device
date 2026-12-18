@@ -34,7 +34,6 @@ import type { SnapshotProvenance } from '@agent-device/contracts/snapshot-model'
 
 export type RunnerContext = {
   requestId?: string;
-  requestDeadlineAtMs?: number;
   signal?: AbortSignal;
   appBundleId?: string;
   verbose?: boolean;

@@ -20,7 +20,7 @@ export type AndroidHelperInput =
 
 type AndroidAutomationRequest =
   | { action: 'input'; input: AndroidHelperInput }
-  | { action: 'app'; input: { kind: 'open'; packageName: string } }
+  | { action: 'app'; input: { kind: 'open'; packageName: string }; signal: AbortSignal }
   | { action: 'screenshot' }
   | { action: 'focus' };
 
@@ -81,16 +81,19 @@ export async function runAndroidAutomationHelper(
   true | AndroidHelperAppResult | AndroidHelperScreenshot | AndroidHelperFocus | undefined
 > {
   const { action } = request;
+  const signal = request.action === 'app' ? request.signal : undefined;
+  signal?.throwIfAborted();
   const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
   if (!(await getLiveAndroidSnapshotHelperSession(deviceKey))?.commands.has(action))
     return undefined;
   const timeoutMs = action === 'input' ? admitInputTimeoutMs() : ACTION_POLICY[action].timeoutMs;
-  const prepared = await prepareAndroidAutomationHelper(device);
+  const prepared = await prepareAndroidAutomationHelper(device, signal);
   try {
     const headers = await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey,
       action,
       helper: androidAutomationHelperIdentity(prepared.artifact),
+      signal,
       payloadBase64: encodeHelperPayload(request, timeoutMs),
       timeoutMs,
     });

@@ -183,12 +183,20 @@ export async function setAndroidSetting(
           sessionAppRequiredDetails(),
         );
       }
-      const packageName = await resolveAndroidSettingsPackage(device, normalized, appPackage);
+      const packageName = await resolveAndroidSettingsPackage(
+        device,
+        normalized,
+        appPackage,
+        undefined,
+        signal,
+      );
       await runAndroidShell(device, ['am', 'force-stop', packageName], {
         allowFailure: true,
+        signal,
       });
       const result = await runAndroidShell(device, ['pm', 'clear', packageName], {
         allowFailure: true,
+        signal,
       });
       if (result.exitCode !== 0 || !/\bSuccess\b/i.test(result.stdout)) {
         // exec-guard-allow: pm clear can exit 0 without printing Success; the
@@ -250,9 +258,10 @@ async function resolveAndroidSettingsPackage(
   setting: string,
   app: string,
   userId?: number,
+  signal?: AbortSignal,
 ): Promise<string> {
   const resolved = await resolveSettingsApp(app, (target) =>
-    resolveAndroidApp(device, target, { installedOnly: true, userId }),
+    resolveAndroidApp(device, target, { installedOnly: true, userId, signal }),
   );
   if (resolved.type === 'intent') {
     throw new AppError(

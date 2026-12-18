@@ -55,7 +55,6 @@ function applicationLifecycleRunnerContext(
 ): RunnerContext {
   return {
     requestId: execution.requestId,
-    requestDeadlineAtMs: execution.requestDeadlineAtMs,
     signal,
     appBundleId,
     verbose: execution.verbose,

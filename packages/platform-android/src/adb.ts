@@ -28,6 +28,7 @@ export async function runAndroidShell(
   words: readonly ShellWord[],
   options?: AndroidAdbExecutorOptions,
 ): Promise<AndroidAdbExecutorResult> {
+  options?.signal?.throwIfAborted();
   return await runAdbShell(resolveAndroidAdbExecutor(device), words, options);
 }
 

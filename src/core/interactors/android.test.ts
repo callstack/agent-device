@@ -175,7 +175,7 @@ test('a transient snapshot reaches the Android capture with its settle deadline'
   );
 });
 
-test('a local Android open passes the request deadline and signal to the launch', async () => {
+test('a local Android open passes the lifecycle signal to the launch', async () => {
   const { signal } = new AbortController();
   const binding = bindLocalApplicationLifecycleInteractor({
     device,
@@ -183,7 +183,6 @@ test('a local Android open passes the request deadline and signal to the launch'
     resolveInteractor: async (target, runner) => createAndroidInteractor(target, undefined, runner),
   });
   const interactor = await binding.resolveInteractor({
-    requestDeadlineAtMs: 12_000,
     startupDeadlineAtMs: 3_000,
   });
   await interactor.open('com.example.app');
@@ -191,7 +190,7 @@ test('a local Android open passes the request deadline and signal to the launch'
   expect(openAndroidAppMock).toHaveBeenCalledWith(
     device,
     'com.example.app',
-    expect.objectContaining({ signal, requestDeadlineAtMs: 12_000 }),
+    expect.objectContaining({ signal }),
   );
 });
 

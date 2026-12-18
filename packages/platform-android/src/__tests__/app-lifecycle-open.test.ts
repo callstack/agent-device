@@ -1,9 +1,9 @@
-import { onTestFinished, test, vi } from 'vitest';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { listAndroidApps, openAndroidApp } from '../app-lifecycle.ts';
 import { withAndroidAdbProvider } from '../adb-executor.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
+import { AppError } from '@agent-device/kernel/errors';
 import { assertRejectsAppError } from './test-utils/app-error.ts';
 import { ANDROID_EMULATOR } from './test-utils/device-fixtures.ts';
 import { withFakeAdb, type FakeAdbResponse } from './test-utils/fake-adb.ts';
@@ -671,62 +671,6 @@ test('openAndroidApp uses LEANBACK category for Android TV targets', async () =>
       ]);
     },
     { device: { ...ANDROID_EMULATOR, target: 'tv' } },
-  );
-});
-
-test('openAndroidApp shares the request deadline across resolution and fallback', async () => {
-  vi.useFakeTimers({ toFake: ['Date'], now: 1_000 });
-  onTestFinished(() => {
-    vi.useRealTimers();
-  });
-  const { signal } = new AbortController();
-  const timeouts: Array<number | undefined> = [];
-  await withFakeAdb(
-    (args, options) => {
-      assert.equal(options?.signal, signal);
-      timeouts.push(options?.timeoutMs);
-      vi.setSystemTime(Date.now() + 100);
-      if (args.includes('-p')) return { exitCode: 1 };
-      if (args.includes('resolve-activity')) return 'com.example.app/.Main';
-      return 'Status: timeout\nActivity: com.example.app/.Main';
-    },
-    async ({ device }) => {
-      const opened = await openAndroidApp(device, 'com.example.app', {
-        signal,
-        requestDeadlineAtMs: 2_000,
-      });
-      assert.equal(opened, 'com.example.app');
-      assert.deepEqual(timeouts, [1_000, 900, 800]);
-    },
-  );
-});
-
-test('openAndroidApp refuses an expired request before sending a package launch', async () => {
-  await withFakeAdb(androidOpenFakeAdb, async ({ calls, device }) => {
-    await assertRejectsAppError(
-      () => openAndroidApp(device, 'com.example.app', { requestDeadlineAtMs: Date.now() }),
-      { code: 'COMMAND_FAILED', reason: 'daemon_request_timeout' },
-    );
-    assert.deepEqual(calls, []);
-  });
-});
-
-test('openAndroidApp does not launch a component resolved after cancellation', async () => {
-  const controller = new AbortController();
-  const canceled = createRequestCanceledError();
-  await withFakeAdb(
-    (args) => {
-      if (args.includes('-p')) return { exitCode: 1 };
-      controller.abort(canceled);
-      return 'com.example.app/.Main';
-    },
-    async ({ calls, device }) => {
-      await assert.rejects(
-        openAndroidApp(device, 'com.example.app', { signal: controller.signal }),
-        (error) => error === canceled,
-      );
-      assert.equal(calls.length, 2);
-    },
   );
 });
 
