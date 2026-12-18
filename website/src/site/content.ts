@@ -449,6 +449,7 @@ export const router = {
   name: 'DeviceRouter',
   href: `${site.url}/router`,
   pricing: 'https://router.agent-device.dev/pricing',
+  providers: 'https://router.agent-device.dev/providers',
   docs: '/docs/device-clouds#devicerouter',
 };
 
