@@ -17,7 +17,10 @@ import {
 } from './plugin-sync.ts';
 import { changePlugin, createPluginSelectionGuard, storePluginCandidates } from './store.ts';
 
-vi.mock('@agent-device/host-kit/command', () => ({ runCmd: vi.fn() }));
+vi.mock('@agent-device/host-kit/command', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@agent-device/host-kit/command')>();
+  return { ...actual, runCmd: vi.fn() };
+});
 // A cold launch coordinates only on a published core.
 vi.mock('@agent-device/host-kit/version', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/version')>()),
