@@ -44,7 +44,7 @@ All DeviceRouter devices are virtual: simulators and emulators. There are no phy
 
 ### How do I choose an Android emulator for an AI agent?
 
-Run `agent-device connect cloud list --json` after sign-in. Check the target’s `needs` for every required capability. For example, if you need ADB and a live viewer, look for both `adb` and `viewer`. A supported feature does not guarantee capacity. If the target has no `book` command, do not assume you can book it.
+Run `agent-device connect cloud list --json` after sign-in. Check the target’s `needs` for every required capability. For example, if you need ADB and a live viewer, look for both `adb` and `viewer`. A supported feature does not guarantee capacity. Skip targets without `book`. Pass the selected target’s `book` flags to `agent-device connect cloud` with your time and cost limits.
 
 Use `--needs` with these names to require a capability, for example `--needs adb,viewer`. A Simlock pool declares its own capabilities.
 
