@@ -62,7 +62,9 @@ const ANDROID_APP_KILL_REASONS = {
   },
 } as const satisfies ReasonTable<'replay'>;
 
-const ANDROID_CLOSE_FOCUS_TIMEOUT_MS = 2_000;
+// A loaded emulator can take several seconds to report the launcher after force-stop.
+const ANDROID_CLOSE_FOCUS_TIMEOUT_MS = 10_000;
+const ANDROID_KILL_FOCUS_TIMEOUT_MS = 2_000;
 const ANDROID_CLOSE_FOCUS_POLL_MS = 50;
 const ANDROID_CLOSE_PROCESS_TIMEOUT_MS = 2_000;
 /**
@@ -702,9 +704,9 @@ async function killAndroidPackage(device: DeviceInfo, packageName: string): Prom
     );
   }
   await runAndroidShell(device, ['am', 'kill', packageName]);
-  // Both fences run as on close, but a survivor is classified below rather than refused as a
-  // close timeout.
-  await waitForAndroidPackageNotForeground(device, packageName);
+  // Kill uses its own 2-second foreground budget and the same process-exit wait as close.
+  // A surviving process is classified below instead of reported as a close timeout.
+  await waitForAndroidPackageNotForeground(device, packageName, ANDROID_KILL_FOCUS_TIMEOUT_MS);
   await waitForAndroidPackageProcessGone(device, packageName);
   const process = await readAndroidPackageProcessState(device, packageName);
   if (process === 'running') {
@@ -741,7 +743,12 @@ async function waitForAndroidPackageStopped(
 ): Promise<AndroidStopFencePhase | undefined> {
   let notForeground: boolean;
   try {
-    notForeground = await waitForAndroidPackageNotForeground(device, packageName, observations);
+    notForeground = await waitForAndroidPackageNotForeground(
+      device,
+      packageName,
+      ANDROID_CLOSE_FOCUS_TIMEOUT_MS,
+      observations,
+    );
   } catch (error) {
     emitForegroundFenceEvidence(observations, killed.size);
     throw error;
@@ -749,8 +756,12 @@ async function waitForAndroidPackageStopped(
   if (!notForeground) return 'foreground';
   if (!(await waitForAndroidKilledProcessesExit(device, packageName, killed))) return 'exit';
   // Read again last: a relaunch that is on screen once the killed processes exit still fails.
-  if (!(await waitForAndroidPackageNotForeground(device, packageName))) return 'foreground';
-  return undefined;
+  const stillNotForeground = await waitForAndroidPackageNotForeground(
+    device,
+    packageName,
+    ANDROID_CLOSE_FOCUS_TIMEOUT_MS,
+  );
+  return stillNotForeground ? undefined : 'foreground';
 }
 
 const ANDROID_CLOSE_TIMEOUTS: Record<
@@ -805,11 +816,12 @@ function emitForegroundFenceEvidence(
 function waitForAndroidPackageNotForeground(
   device: DeviceInfo,
   packageName: string,
+  timeoutMs: number,
   observations?: ForegroundObservation[],
 ): Promise<boolean> {
   return waitForAndroidForegroundPackage(
     device,
-    Deadline.fromTimeoutMs(ANDROID_CLOSE_FOCUS_TIMEOUT_MS),
+    Deadline.fromTimeoutMs(timeoutMs),
     ANDROID_CLOSE_FOCUS_POLL_MS,
     (foregroundPackage) => foregroundPackage !== packageName,
     observations,
