@@ -347,9 +347,13 @@ function simpleperfAdb(
   calls: (readonly string[])[],
   packageDump: string | undefined,
   start: { exitCode: number; stdout: string; stderr: string } | Error,
+  buildType = 'userdebug',
 ): AndroidAdbExecutor {
   return async (args) => {
     calls.push(args);
+    if (args.join('\0') === ['shell', 'getprop', 'ro.build.type'].join('\0')) {
+      return { exitCode: 0, stdout: `${buildType}\n`, stderr: '' };
+    }
     if (args.join('\0') === ['shell', 'pidof', 'com.example.app'].join('\0')) {
       return { exitCode: 0, stdout: '1234\n', stderr: '' };
     }
@@ -373,22 +377,40 @@ function simpleperfAdb(
   };
 }
 
-// The build type, perf_harden and perf_event_paranoid are never read: the app's own flags decide.
+// Readable flags decide on every build; only unreadable flags fall back to the build type.
 test.each([
-  { app: 'debuggable', packageDump: DEBUGGABLE, target: APP_TARGET, other: /'-p'/ },
-  { app: 'profileable from shell', packageDump: PROFILEABLE, target: APP_TARGET, other: /'-p'/ },
+  { app: 'debuggable', packageDump: DEBUGGABLE, buildType: 'user', target: APP_TARGET },
+  { app: 'debuggable', packageDump: DEBUGGABLE, buildType: 'userdebug', target: APP_TARGET },
+  {
+    app: 'profileable from shell',
+    packageDump: PROFILEABLE,
+    buildType: 'userdebug',
+    target: APP_TARGET,
+  },
   {
     app: 'neither debuggable nor profileable',
     packageDump: NEITHER,
+    buildType: 'user',
     target: PID_TARGET,
-    other: /'--app'/,
   },
-  { app: 'with unreadable flags', packageDump: undefined, target: APP_TARGET, other: /'-p'/ },
+  { app: 'with unreadable flags', packageDump: undefined, buildType: 'user', target: APP_TARGET },
+  {
+    app: 'with unreadable flags',
+    packageDump: undefined,
+    buildType: 'userdebug',
+    target: PID_TARGET,
+  },
+  { app: 'with unreadable flags', packageDump: undefined, buildType: 'eng', target: PID_TARGET },
 ])(
-  'startAndroidSimpleperfProfile records a $app app with the matching target',
-  async ({ packageDump, target, other }) => {
+  'startAndroidSimpleperfProfile records a $app app on a $buildType build with the matching target',
+  async ({ packageDump, buildType, target }) => {
     const calls: (readonly string[])[] = [];
-    const adb = simpleperfAdb(calls, packageDump, { exitCode: 0, stdout: '5678\n', stderr: '' });
+    const adb = simpleperfAdb(
+      calls,
+      packageDump,
+      { exitCode: 0, stdout: '5678\n', stderr: '' },
+      buildType,
+    );
 
     const result = await startAndroidSimpleperfProfile(
       ANDROID_EMULATOR,
@@ -404,8 +426,11 @@ test.each([
     const command = calls.at(-1)?.[1] ?? '';
     assert.match(command, /simpleperf.+record/);
     assert.match(command, target);
-    assert.doesNotMatch(command, other);
-    assert.ok(!calls.some((args) => args.includes('getprop') || args.includes('cat')));
+    assert.doesNotMatch(command, target === APP_TARGET ? PID_TARGET : APP_TARGET);
+    assert.equal(
+      calls.some((args) => args.includes('getprop')),
+      packageDump === undefined,
+    );
   },
 );
 
@@ -414,7 +439,6 @@ const startExit = (stderr: string, details?: Record<string, unknown>) =>
   androidAdbResultError('adb exited with code 1', { exitCode: 1, stdout: '', stderr }, details);
 const REFUSED_ATTACH =
   'simpleperf E event_selection_set.cpp:742] failed to open perf event file for event_type cpu-clock:u: Permission denied';
-const NOT_PROFILEABLE = 'android_simpleperf_app_not_profileable';
 
 async function startFailure(
   packageDump: string,
@@ -432,10 +456,13 @@ async function startFailure(
   );
 }
 
-test('a refused pid attach names the debuggable or profileable requirement', async () => {
+// Simpleperf gives no typed evidence of a refused attach, so it keeps the generic start error.
+test('a refused pid attach keeps the generic start error and its profileability hint', async () => {
   const error = await startFailure(NEITHER, startExit(REFUSED_ATTACH));
-  assert.equal(error.details?.reason, NOT_PROFILEABLE);
-  assert.match(String(error.details?.hint), /debuggable or profileable/);
+  assert.equal(error.message, 'adb exited with code 1');
+  assert.equal(error.details?.reason, undefined);
+  assert.equal(error.details?.action, 'start');
+  assert.match(String(error.details?.hint), /debuggable\/profileable/);
 });
 
 test.each([
@@ -463,7 +490,6 @@ test.each([
   const error = await startFailure(NEITHER, start);
   assert.equal(error.message, message);
   assert.equal(error.details?.reason, reason);
-  assert.notEqual(error.details?.reason, NOT_PROFILEABLE);
 });
 
 test('stopAndroidSimpleperfProfile pulls the profile artifact and reports compact metadata', async () => {

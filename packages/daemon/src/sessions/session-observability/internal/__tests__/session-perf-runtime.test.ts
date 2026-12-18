@@ -508,12 +508,34 @@ test('a perf result does not record into a successor occupying the same address'
   assert.deepEqual(sessionStore.get('android')!.actions, []);
 });
 
+const refusedReport = Object.freeze({
+  available: false as const,
+  reason: 'unsupported-provider-mode' as const,
+});
 test.each([
-  { outcome: 'reports through it', ownsDevice: true },
-  { outcome: 'refuses after it lost the device', ownsDevice: false },
+  { outcome: 'reports through it', ownsDevice: true, admission: available, exact: available },
+  {
+    outcome: 'refuses after it lost the device',
+    ownsDevice: false,
+    admission: available,
+    exact: available,
+  },
+  // Admission and execution must read the same owner: the device's ordinary owner never decides.
+  {
+    outcome: 'refuses when its own facts refuse the report',
+    ownsDevice: true,
+    admission: available,
+    exact: refusedReport,
+  },
+  {
+    outcome: 'reports when only the ordinary owner refuses',
+    ownsDevice: true,
+    admission: refusedReport,
+    exact: available,
+  },
 ])(
   'a provider-recorded Simpleperf profile binds report to its recording owner and $outcome',
-  async ({ ownsDevice }) => {
+  async ({ ownsDevice, admission, exact }) => {
     const sessionStore = makeStore();
     const device = sessionStore.get('android')!.device;
     const owner = providerRuntimeOwner('adc', 'lease');
@@ -560,6 +582,7 @@ test.each([
     );
     const perfProfileReport = vi.fn(async () => ({ entryCount: 3 }));
     const exactBinds: unknown[][] = [];
+    let inspections = 0;
     const bindExactDevice: BindExactDeviceRuntime = async (target, exactOwner, exactFence, use) => {
       exactBinds.push([target.id, exactOwner, exactFence, [...use.required]]);
       if (!ownsDevice)
@@ -568,7 +591,7 @@ test.each([
         {
           device: target,
           owner: exactOwner,
-          facts: await runtime.inspectFacts(target),
+          facts: withReportFact(await runtime.inspectFacts(target), exact),
           operations: { perfProfileReport },
           [Symbol.asyncDispose]: async () => {},
         } satisfies import('@agent-device/contracts/platform-runtime').DeviceBinding<PlatformRuntimeOperations>,
@@ -582,7 +605,10 @@ test.each([
         req: { token: 't', session: 'android', command: 'perf', positionals },
         sessionName: 'android',
         sessionStore,
-        inspectFacts: runtime.inspectFacts,
+        inspectFacts: async (target, requested) => {
+          inspections += 1;
+          return withReportFact(await runtime.inspectFacts(target, requested), admission);
+        },
         bindDevice: runtime.bindDevice,
         bindExactDevice,
         requestScope: {
@@ -598,18 +624,29 @@ test.each([
     assert.equal(started?.ok, true, JSON.stringify(started));
     const stopped = await perf(['cpu', 'profile', 'stop', 'simpleperf']);
     assert.equal(stopped?.ok, true, JSON.stringify(stopped));
+    const inspectionsBeforeReport = inspections;
     const report = await perf(['cpu', 'profile', 'report', 'simpleperf']);
 
     // The ordinary route would pick whichever owner claims the device now, such as host adb.
     assert.deepEqual(runtime.uses, [['perfNativeCaptureStart']]);
     assert.deepEqual(exactBinds, [[device.id, owner, fence, ['perfProfileReport']]]);
-    if (ownsDevice) {
+    assert.equal(inspections, inspectionsBeforeReport);
+    if (ownsDevice && exact.available) {
       assert.equal(report?.ok, true, JSON.stringify(report));
       assert.equal(perfProfileReport.mock.calls.length, 1);
     } else {
       assert.equal(report?.ok, false);
-      if (report && !report.ok) assert.equal(report.error.code, 'DEVICE_NOT_FOUND');
+      if (report && !report.ok) {
+        assert.equal(report.error.code, ownsDevice ? 'UNSUPPORTED_OPERATION' : 'DEVICE_NOT_FOUND');
+      }
       assert.equal(perfProfileReport.mock.calls.length, 0);
     }
   },
 );
+
+function withReportFact<Facts extends { operations: object }>(
+  facts: Facts,
+  perfProfileReport: RuntimeOperationFact,
+): Facts {
+  return { ...facts, operations: { ...facts.operations, perfProfileReport } };
+}

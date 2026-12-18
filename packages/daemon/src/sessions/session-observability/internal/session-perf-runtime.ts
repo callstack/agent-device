@@ -66,6 +66,7 @@ import {
 } from '../../../core/runtime-admission.ts';
 import {
   PLATFORM_RUNTIME_REASONS,
+  type BoundDeviceRuntime,
   type RuntimeOperationUnavailability,
 } from '@agent-device/contracts/platform-runtime';
 import { errorResponse } from '@agent-device/kernel/contracts';
@@ -107,6 +108,20 @@ export async function handlePerfRuntimeCommand(
       return recordSuccessfulPerfResponse(
         bound,
         await stopPerfCapture(bound, session, plan.request),
+      );
+    }
+    const recorded =
+      plan.kind === 'profile-report' && plan.request.kind !== 'xctrace'
+        ? session.lastPerfProfile?.providerRuntime
+        : undefined;
+    if (plan.kind === 'profile-report' && recorded) {
+      // A provider profile is admitted and reported by the exact owner that recorded it: its own
+      // facts decide, and no other owner of the device is inspected or bound.
+      return recordSuccessfulPerfResponse(
+        bound,
+        await reportStoppedProfile(bound, session, plan, () =>
+          bindRecordingProvider(params, session, recorded),
+        ),
       );
     }
     const admitted = await admitRuntimePlan({
@@ -227,64 +242,99 @@ async function executeAdmittedPerfPlan(
       const runtime = await bindDevice(device, plan.use);
       return await startPerfCapture(params, session, runtime, plan.request);
     }
-    case 'profile-report': {
-      const isXctrace = plan.request.kind === 'xctrace';
-      const requestedPath = plan.request.tracePath
-        ? expandSessionPath(plan.request.tracePath, requestCwd(params.req, params.host))
-        : undefined;
-      const explicit =
-        isXctrace && requestedPath ? resolveExplicitPerfSource(requestedPath) : undefined;
-      const saved = session.lastPerfProfile;
-      const retained =
-        explicit &&
-        saved &&
-        !canReadPerfOutput(params.req, saved.owner) &&
-        !samePerfSource(explicit, saved.profile.outPath)
-          ? undefined
-          : saved;
-      const tracePath = requestedPath ?? retained?.profile.outPath;
-      if (retained) assertRequestOwnsCapture(retained.owner, params.req, 'Performance capture');
-      const last = retained?.profile;
-      if (!tracePath) {
-        throw new AppError(
-          'INVALID_ARGS',
-          'perf cpu profile report requires a stopped profile trace or tracePath option',
-        );
-      }
-      if (session.perfCapture) {
-        throw new AppError(
-          'INVALID_ARGS',
-          'perf cpu profile report requires a stopped profile trace; stop the active capture first.',
-        );
-      }
-      if (!isXctrace && (!last || last.type !== 'cpu-profile' || !isAndroidProfileHandoff(last))) {
-        throw new AppError('INVALID_ARGS', 'Stopped Simpleperf profile metadata is malformed.');
-      }
-      const source =
-        isXctrace || requestedPath ? (explicit ?? readPerfSource(tracePath)) : undefined;
-      if (source) assertPerfSourceLease(params, source);
-      const recorded = retained?.providerRuntime;
-      const runtime = recorded
-        ? await bindRecordingProvider(params, session, recorded)
-        : await bindDevice(device, plan.use);
-      const outPath = resolveNativeOutPath(params, plan.request.outPath, 'cpu-report.json');
-      const data = await runtime.operations.perfProfileReport({
-        appId: session.appBundleId,
-        kind: plan.request.kind,
-        tracePath: isXctrace ? (source?.path ?? tracePath) : tracePath,
-        outPath,
-        template: plan.request.template ?? (last?.kind === 'xctrace' ? last.template : undefined),
-        profile: last,
-      });
-      return {
-        ok: true,
-        data: withCaptureOutputOwnership(
-          { perf: 'reported', ...data },
-          params.req.internal?.publicNetworkOnly ? 'daemon' : 'caller',
-          requestArtifactOwner(params.req),
-        ),
-      };
-    }
+    case 'profile-report':
+      return await reportStoppedProfile(params, session, plan, () => bindDevice(device, plan.use));
+  }
+}
+
+type ProfileReportPlan = Extract<PerfRuntimePlan, { kind: 'profile-report' }>;
+
+/**
+ * Reports a stopped CPU profile through the runtime `bind` returns. The caller decides the owner:
+ * the ordinary admitted route, or the exact provider owner that recorded the profile.
+ */
+async function reportStoppedProfile(
+  params: PerfRuntimeHandlerParams & { ref: SessionRef },
+  session: SessionState,
+  plan: ProfileReportPlan,
+  bind: () => Promise<BoundDeviceRuntime<typeof perfProfileReportUse>>,
+): Promise<DaemonResponse> {
+  const { isXctrace, last, tracePath, source } = selectReportProfile(params, session, plan);
+  const runtime = await bind();
+  const outPath = resolveNativeOutPath(params, plan.request.outPath, 'cpu-report.json');
+  const data = await runtime.operations.perfProfileReport({
+    appId: session.appBundleId,
+    kind: plan.request.kind,
+    tracePath: isXctrace ? (source?.path ?? tracePath) : tracePath,
+    outPath,
+    template: plan.request.template ?? (last?.kind === 'xctrace' ? last.template : undefined),
+    profile: last,
+  });
+  return {
+    ok: true,
+    data: withCaptureOutputOwnership(
+      { perf: 'reported', ...data },
+      params.req.internal?.publicNetworkOnly ? 'daemon' : 'caller',
+      requestArtifactOwner(params.req),
+    ),
+  };
+}
+
+function selectReportProfile(
+  params: PerfRuntimeHandlerParams,
+  session: SessionState,
+  plan: ProfileReportPlan,
+) {
+  const isXctrace = plan.request.kind === 'xctrace';
+  const requestedPath = plan.request.tracePath
+    ? expandSessionPath(plan.request.tracePath, requestCwd(params.req, params.host))
+    : undefined;
+  const explicit =
+    isXctrace && requestedPath ? resolveExplicitPerfSource(requestedPath) : undefined;
+  const retained = retainedReportProfile(params, session, explicit);
+  const tracePath = requestedPath ?? retained?.profile.outPath;
+  if (retained) assertRequestOwnsCapture(retained.owner, params.req, 'Performance capture');
+  const last = retained?.profile;
+  assertReportable(session, isXctrace, tracePath, last);
+  const source = isXctrace || requestedPath ? (explicit ?? readPerfSource(tracePath)) : undefined;
+  if (source) assertPerfSourceLease(params, source);
+  return { isXctrace, last, tracePath, source };
+}
+
+function retainedReportProfile(
+  params: PerfRuntimeHandlerParams,
+  session: SessionState,
+  explicit: PerfReportSource | undefined,
+): SessionState['lastPerfProfile'] {
+  const saved = session.lastPerfProfile;
+  return explicit &&
+    saved &&
+    !canReadPerfOutput(params.req, saved.owner) &&
+    !samePerfSource(explicit, saved.profile.outPath)
+    ? undefined
+    : saved;
+}
+
+function assertReportable(
+  session: SessionState,
+  isXctrace: boolean,
+  tracePath: string | undefined,
+  last: PerfProfileHandoff | undefined,
+): asserts tracePath is string {
+  if (!tracePath) {
+    throw new AppError(
+      'INVALID_ARGS',
+      'perf cpu profile report requires a stopped profile trace or tracePath option',
+    );
+  }
+  if (session.perfCapture) {
+    throw new AppError(
+      'INVALID_ARGS',
+      'perf cpu profile report requires a stopped profile trace; stop the active capture first.',
+    );
+  }
+  if (!isXctrace && (!last || last.type !== 'cpu-profile' || !isAndroidProfileHandoff(last))) {
+    throw new AppError('INVALID_ARGS', 'Stopped Simpleperf profile metadata is malformed.');
   }
 }
 

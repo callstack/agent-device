@@ -10,10 +10,7 @@ import {
   stopAndroidNativePerfSession,
   writeJsonArtifact,
 } from './perf-native-artifacts.ts';
-import {
-  ANDROID_SIMPLEPERF_REASONS,
-  annotateAndroidNativePerfError,
-} from './perf-native-errors.ts';
+import { annotateAndroidNativePerfError } from './perf-native-errors.ts';
 import { parseSimpleperfReportEntries } from './perf-native-report.ts';
 import {
   assertAndroidNativeToolAvailable,
@@ -134,9 +131,8 @@ async function startAndroidSimpleperfBackgroundTool(
   remotePath: string,
   packageName: string,
 ): Promise<string> {
-  let target: string[] | undefined;
   try {
-    target = await resolveSimpleperfRecordTarget(adb, appPid, packageName);
+    const target = await resolveSimpleperfRecordTarget(adb, appPid, packageName);
     const result = await runAdbShell(
       adb,
       [shellFragment(buildSimpleperfStartCommand(target, remotePath))],
@@ -152,51 +148,26 @@ async function startAndroidSimpleperfBackgroundTool(
       hint: 'Retry perf. If simpleperf exits immediately, verify the app is profileable and the device permits native profiling.',
     });
   } catch (error) {
-    const annotated = annotateAndroidNativePerfError('start', 'simpleperf', packageName, error);
-    if (target?.[0] !== '-p' || !isRefusedSimpleperfPidAttach(error)) throw annotated;
-    throw new AppError(
-      annotated.code,
-      annotated.message,
-      {
-        ...annotated.details,
-        reason: ANDROID_SIMPLEPERF_REASONS.appNotProfileable.reason,
-        hint: `${packageName} is neither debuggable nor profileable, so Simpleperf attached to its process, which this device refused. Install a debuggable or profileable build, then retry perf cpu profile start.`,
-      },
-      annotated,
-    );
+    throw annotateAndroidNativePerfError('start', 'simpleperf', packageName, error);
   }
 }
 
-// Simpleperf's event_selection_set.cpp prints "failed to open perf event file for event_type
-// <event>: Permission denied" when the kernel refuses perf_event_open for the target. The start
-// command forwards that stderr with a non-zero exit, which the ADB executor raises in its details.
-const SIMPLEPERF_PERF_EVENT_REFUSED =
-  /failed to open perf event file for event_type \S+: Permission denied/;
-
-function isRefusedSimpleperfPidAttach(error: unknown): boolean {
-  if (!(error instanceof AppError)) return false;
-  const { exitCode, stderr } = error.details ?? {};
-  return (
-    typeof exitCode === 'number' &&
-    exitCode !== 0 &&
-    typeof stderr === 'string' &&
-    SIMPLEPERF_PERF_EVENT_REFUSED.test(stderr)
-  );
-}
-
 // A debuggable app, or one profileable from shell, records from its own context with `--app` on
-// every build, whatever the device's perf hardening. Only an app with neither flag is attached by
-// pid, which a hardened device refuses. Flags that cannot be read are treated as profileable.
+// every build, whatever the device's perf hardening; an app with neither flag is attached by pid.
+// When the flags cannot be read, the build type decides: shell cannot attach to an app pid on
+// `user` builds.
 async function resolveSimpleperfRecordTarget(
   adb: AndroidAdbExecutor,
   appPid: string,
   packageName: string,
 ): Promise<string[]> {
-  const result = await runAdbShell(adb, ['dumpsys', 'package', packageName], {
-    allowFailure: true,
-    timeoutMs: ANDROID_PERF_TIMEOUT_MS,
-  });
-  const appContext = result.exitCode !== 0 || isDebuggableOrShellProfileable(result.stdout);
+  const read = async (words: string[]) =>
+    await runAdbShell(adb, words, { allowFailure: true, timeoutMs: ANDROID_PERF_TIMEOUT_MS });
+  const flags = await read(['dumpsys', 'package', packageName]);
+  const appContext =
+    flags.exitCode === 0
+      ? isDebuggableOrShellProfileable(flags.stdout)
+      : (await read(['getprop', 'ro.build.type'])).stdout.trim() === 'user';
   return appContext ? ['--app', packageName] : ['-p', appPid];
 }
 
