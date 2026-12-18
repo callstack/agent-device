@@ -57,11 +57,13 @@ export function parseAndroidFramePerfSample(
   stdout: string,
   packageName: string,
   measuredAt: string,
+  displayRefreshRateHz?: number,
 ): AndroidFramePerfSample {
   assertAndroidGfxInfoProcessFound(stdout, packageName);
   const summary = parseAndroidFrameSummary(stdout);
   const frames = parseAndroidFrameStatsRows(stdout);
-  const frameDeadlineNs = readAndroidFrameDeadlineNs(frames, summary, packageName);
+  const refreshRateHz = confirmRefreshRateHz(displayRefreshRateHz, frames);
+  const frameDeadlineNs = readAndroidFrameDeadlineNs(frames, summary, packageName, refreshRateHz);
   const measuredAtMs = Date.parse(measuredAt);
   const timing = buildAndroidFrameTiming({
     frames,
@@ -86,7 +88,7 @@ export function parseAndroidFramePerfSample(
   return {
     ...counts,
     sampleWindowMs,
-    ...buildAndroidFrameRateFields(frameDeadlineNs),
+    ...buildAndroidFrameRateFields(refreshRateHz),
     windowStartedAt: timing.windowStartedAt,
     windowEndedAt: timing.windowEndedAt,
     timestampSource: timing.timestampSource,
@@ -126,8 +128,10 @@ function readAndroidFrameDeadlineNs(
   frames: AndroidFrameStatsRow[],
   summary: AndroidFrameSummary | undefined,
   packageName: string,
+  refreshRateHz: number | undefined,
 ): number | undefined {
-  const frameDeadlineNs = deriveFrameDeadlineNs(frames);
+  const frameDeadlineNs =
+    refreshRateHz === undefined ? deriveFrameDeadlineNs(frames) : 1_000_000_000 / refreshRateHz;
   if (!summary && frames.length === 0) {
     throwFrameParseError(packageName);
   }
@@ -160,14 +164,53 @@ function buildAndroidFrameCounts(
 }
 
 function buildAndroidFrameRateFields(
-  frameDeadlineNs: number | undefined,
+  refreshRateHz: number | undefined,
 ): Pick<AndroidFramePerfSample, 'frameDeadlineMs' | 'refreshRateHz'> {
   return {
     frameDeadlineMs:
-      frameDeadlineNs === undefined ? undefined : roundOneDecimal(frameDeadlineNs / 1_000_000),
-    refreshRateHz:
-      frameDeadlineNs === undefined ? undefined : roundOneDecimal(1_000_000_000 / frameDeadlineNs),
+      refreshRateHz === undefined ? undefined : roundOneDecimal(1000 / refreshRateHz),
+    refreshRateHz: refreshRateHz === undefined ? undefined : roundOneDecimal(refreshRateHz),
   };
+}
+
+// Rates differing by less than this are one rate printed with float noise.
+const DISPLAY_RATE_NOISE_HZ = 0.001;
+// FrameInterval is an integer nanosecond count of the display period.
+const FRAME_INTERVAL_NOISE_NS = 1_000;
+
+// The reported rate comes from the display dump, one record per display. Omit it when the
+// records name different rates or the window's own frame intervals contradict it.
+export function parseAndroidDisplayRefreshRateHz(dumpsysDisplay: string): number | undefined {
+  const rates = dumpsysDisplay
+    .split(/^(?=\s*mActiveModeId=)/m)
+    .flatMap(readAndroidDisplayRecordRatesHz);
+  const [rate] = rates;
+  const agrees = rates.every((other) => Math.abs(other - (rate ?? 0)) <= DISPLAY_RATE_NOISE_HZ);
+  return rate !== undefined && agrees ? rate : undefined;
+}
+
+// Android 12 and 13 omit the render frame rate and expose the SurfaceFlinger mode instead.
+function readAndroidDisplayRecordRatesHz(record: string): number[] {
+  const render = record.matchAll(/^\s*mActiveRenderFrameRate=([0-9.]+)/gm);
+  const rates = [...render].map((match) => Number(match[1]));
+  const modes = record.matchAll(/^\s*mActiveSfDisplayMode=.*?\brefreshRate=([0-9.]+)/gm);
+  return (rates.length > 0 ? rates : [...modes].map((match) => Number(match[1]))).filter(
+    (rate) => rate > 0,
+  );
+}
+
+function confirmRefreshRateHz(
+  refreshRateHz: number | undefined,
+  frames: AndroidFrameStatsRow[],
+): number | undefined {
+  if (refreshRateHz === undefined) return undefined;
+  const periodNs = 1_000_000_000 / refreshRateHz;
+  const agrees = frames.every(
+    ({ frameIntervalNs }) =>
+      frameIntervalNs === undefined ||
+      Math.abs(frameIntervalNs - periodNs) <= FRAME_INTERVAL_NOISE_NS,
+  );
+  return agrees ? refreshRateHz : undefined;
 }
 
 function buildAndroidWorstWindows(options: {
@@ -219,6 +262,7 @@ function parseFrameStatsDataRow(
   const flags = readFrameStatsNumber(cells, columnIndex, 'Flags');
   const intendedVsyncNs = readFrameStatsNumber(cells, columnIndex, 'IntendedVsync');
   const frameCompletedNs = readFrameStatsNumber(cells, columnIndex, 'FrameCompleted');
+  const frameIntervalNs = readFrameStatsNumber(cells, columnIndex, 'FrameInterval');
   if (
     flags !== 0 ||
     intendedVsyncNs === null ||
@@ -232,6 +276,7 @@ function parseFrameStatsDataRow(
     intendedVsyncNs,
     frameCompletedNs,
     durationNs: frameCompletedNs - intendedVsyncNs,
+    frameIntervalNs: frameIntervalNs !== null && frameIntervalNs > 0 ? frameIntervalNs : undefined,
   };
 }
 
