@@ -22,17 +22,51 @@ type TargetNode = TouchReceiverTarget['node'];
 export function classifyTouchReceiverReading(
   reading: TouchReceiverReading | undefined,
   node: TargetNode,
+  parent?: TouchReceiverTarget['parent'],
 ): TouchReceiverVerdict {
   if (reading?.kind === 'windowed') return { kind: 'inapplicable' };
   const chain = reading?.kind === 'measured' ? reading.chain : [];
   const hit = chain[0];
   if (!hit) return { kind: 'unknown' };
+  if (
+    node.type === 'Button' &&
+    !hasName(node) &&
+    parent?.type === 'PopUpButton' &&
+    areCapturedRectsAtSamePosition(parent.rect, node.rect)
+  ) {
+    // The runner walks from the hit to its immediate parent. Never search past a cover.
+    const wrapper = hasName(hit) ? hit : chain[1];
+    if (
+      wrapper &&
+      areCapturedRectsAtSamePosition(hit.rect, node.rect) &&
+      matchesMenuWrapper(wrapper, parent, node)
+    ) {
+      return { kind: 'target' };
+    }
+    return { kind: 'other', receiver: hit };
+  }
   const reachable = reachableElements(chain, node);
   if (reachable.some((element) => isTargetElement(element, node))) return { kind: 'target' };
   if (!hasName(node) && reachable.some((element) => !hasName(element) && nests(element, node))) {
     return { kind: 'unknown' };
   }
   return { kind: 'other', receiver: hit };
+}
+
+function matchesMenuWrapper(
+  wrapper: TouchReceiverElement,
+  parent: NonNullable<TouchReceiverTarget['parent']>,
+  node: TargetNode,
+): boolean {
+  const id = normalizedText(parent.identifier);
+  const label = normalizedText(parent.label);
+  return (
+    id !== '' &&
+    id === normalizedText(wrapper.identifier) &&
+    label !== '' &&
+    label === normalizedText(wrapper.label) &&
+    areCapturedRectsAtSamePosition(wrapper.rect, node.rect)
+  );
 }
 
 // The touch reaches an element with another identifier before any ancestor, so neither it nor an
@@ -94,7 +128,7 @@ export async function probeIosTouchReceiver(params: {
         : { options: { appBundleId: session.appBundleId } }),
       execution,
     });
-    return classifyTouchReceiverReading(touchReceiver, target.node);
+    return classifyTouchReceiverReading(touchReceiver, target.node, target.parent);
   } catch {
     return { kind: 'unknown' };
   }
