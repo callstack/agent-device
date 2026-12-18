@@ -98,9 +98,11 @@ export async function handlePerfRuntimeCommand(
       throw new AppError('INVALID_ARGS', PERF_AGGREGATE_REMOVED_ERROR_MESSAGE);
     }
     validatePerfFlagPlacement(params.req);
+    const area = params.req.positionals?.[0]?.toLowerCase();
+    const kind = params.req.flags?.kind;
     const request = parsePerfRuntimeRequest({
       positionals: params.req.positionals,
-      kind: readString(params.req.flags?.kind),
+      kind: area === 'cpu' || area === 'trace' ? kind : readString(kind),
       outPath: readString(params.req.flags?.out),
     });
     const plan = resolvePerfRuntimePlan(request, (action) => {
