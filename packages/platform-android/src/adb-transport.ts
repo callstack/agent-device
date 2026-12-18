@@ -368,14 +368,6 @@ export function androidAdbInvocation(
   return { target, command, ...(rawArgv ? { rawArgv } : {}) };
 }
 
-/** Addresses `target` at `serial`, the device an ambient transport was built to answer for. */
-export function adoptAndroidAdbSerial(
-  target: AndroidAdbTarget,
-  serial: string,
-): Readonly<AndroidAdbTarget> {
-  return { ...target, selector: { kind: 'serial', serial } };
-}
-
 /**
  * The only place adb global options are emitted for an invocation whose addressing was rewritten.
  * `command` is appended, never re-parsed.

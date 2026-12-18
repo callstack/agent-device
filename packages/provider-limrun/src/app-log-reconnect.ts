@@ -6,7 +6,11 @@ import type { LimrunAppLogDescriptor } from './app-log-descriptor.ts';
 import type { LimrunAppLogReader, LimrunAppLogReconnectOutcome } from './app-log-runtime.ts';
 import { fromLimrunOrgApi, isLimrunApiNotFound, requireLimrunOrgClient } from './client-options.ts';
 import { connectLimrunInstanceClient } from './instance-error-scrubbing.ts';
-import { readLimrunAndroidLogs, runLimrunAndroidAdbCommand } from './android.ts';
+import {
+  connectLimrunHostAdbSerial,
+  readLimrunAndroidLogs,
+  runLimrunAndroidAdbCommand,
+} from './android.ts';
 import { attachedLimrunInstanceId } from './device.ts';
 import type {
   LimrunAndroidInstanceAccess,
@@ -173,6 +177,8 @@ async function openAndroidReader(
       adbUrl: access.adbUrl,
       token: access.token,
       dependencies,
+      connect: async (serial) =>
+        await connectLimrunHostAdbSerial(dependencies, access.token, serial),
     });
     rollback.defer(async () => {
       if (adopted) return;

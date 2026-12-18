@@ -1,5 +1,4 @@
 import type { LimrunRuntimeDependencies } from './runtime-dependencies.ts';
-import { requireSuccessfulLimrunAndroidAdb, runLimrunAndroidAdbCommand } from './android.ts';
 
 export type LimrunHostAdbTunnel = Awaited<
   ReturnType<typeof import('@limrun/api/tunnel').startTcpTunnel>
@@ -16,12 +15,14 @@ type PublishedLimrunHostAdbTunnel = Readonly<{
  * Raises a tunnel to an instance's adb endpoint and publishes it on the host adb server. The serial
  * is excluded from host discovery and host use before `adb connect` publishes it, so no host caller
  * can select the lease's device; the owner releases the exclusion after its disconnect. A `retired`
- * owner gets the tunnel back unpublished, so it can still end it.
+ * owner gets the tunnel back unpublished, so it can still end it. `connect` runs `adb connect` for
+ * the serial through the host adb.
  */
 export async function publishLimrunHostAdbTunnel(options: {
   adbUrl: string;
   token: string;
-  dependencies: Pick<LimrunRuntimeDependencies, 'android' | 'host'>;
+  dependencies: Pick<LimrunRuntimeDependencies, 'android'>;
+  connect: (serial: string) => Promise<void>;
   retired?: () => boolean;
 }): Promise<PublishedLimrunHostAdbTunnel> {
   const { adbUrl, token, dependencies } = options;
@@ -37,12 +38,8 @@ export async function publishLimrunHostAdbTunnel(options: {
   const releaseHostSerial = dependencies.android.excludeHostSerial(serial);
   const published = { tunnel, serial, releaseHostSerial };
   if (options.retired?.()) return published;
-  const connect = dependencies.android.hostAdbInvocation(['connect', serial]);
   try {
-    const result = await runLimrunAndroidAdbCommand(dependencies, token, connect, {
-      timeoutMs: 30_000,
-    });
-    await requireSuccessfulLimrunAndroidAdb(connect, result, false, dependencies);
+    await options.connect(serial);
   } catch (error) {
     try {
       tunnel.close();

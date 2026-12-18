@@ -1,7 +1,7 @@
 import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diagnostics';
 import { stopAndroidSnapshotHelperSession } from './snapshot-helper-session-lifecycle.ts';
-import { isAndroidHelperStateShared } from './snapshot-helper-route-key.ts';
+import { isAndroidHelperStateShared } from './snapshot-helper-retirement.ts';
 import {
   inspectInstalledAndroidHelper,
   installAndroidHelperReplacingInstalled,
@@ -22,14 +22,6 @@ import type {
 
 /** The device base APK path whose bytes matched the artifact, by route key, package, and artifact. */
 const verifiedSnapshotHelperApkPaths = new Map<string, string>();
-
-/** Forgets every install a closed route verified. */
-export function forgetAndroidSnapshotHelperInstallsOfRoute(deviceKey: string): void {
-  const prefix = `${deviceKey}\0`;
-  for (const cacheKey of verifiedSnapshotHelperApkPaths.keys()) {
-    if (cacheKey.startsWith(prefix)) forgetInstalledSnapshotHelper(cacheKey);
-  }
-}
 
 export function forgetAndroidSnapshotHelperInstall(options: {
   deviceKey: string;

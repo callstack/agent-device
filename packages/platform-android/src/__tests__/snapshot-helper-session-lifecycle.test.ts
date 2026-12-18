@@ -43,6 +43,7 @@ test('returns undefined when persistent sessions are disabled', async () => {
     {
       adb: provider.exec,
       adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
     },
     currentInstallCheck(),
   );
@@ -58,7 +59,10 @@ test('returns undefined when the adb provider cannot spawn a helper process', as
     return { exitCode: 0, stdout: '', stderr: '' };
   };
 
-  const output = await captureAndroidSnapshotWithHelperSession({ adb }, currentInstallCheck());
+  const output = await captureAndroidSnapshotWithHelperSession(
+    { adb, deviceKey: 'android:emulator-5554' },
+    currentInstallCheck(),
+  );
 
   assert.equal(output, undefined);
   assert.deepEqual(calls, []);
@@ -797,6 +801,7 @@ test('records a declined acquisition in its request diagnostics', async () => {
             {
               adb: provider.exec,
               adbProvider: provider,
+              deviceKey: 'android:emulator-5554',
             },
             currentInstallCheck(),
           ),

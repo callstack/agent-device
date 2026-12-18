@@ -347,7 +347,20 @@ export async function readLimrunAndroidLogs(
   return safeInstanceErrorText(await dependencies.android.readLogs(adb, lineLimit), [token]);
 }
 
-export async function requireSuccessfulLimrunAndroidAdb(
+/** Publishes a tunnel serial on the host adb server: a server-level `adb connect`. */
+export async function connectLimrunHostAdbSerial(
+  dependencies: Pick<LimrunRuntimeDependencies, 'android' | 'host'>,
+  token: string,
+  serial: string,
+): Promise<void> {
+  const connect = dependencies.android.hostAdbInvocation(['connect', serial]);
+  const result = await runLimrunAndroidAdbCommand(dependencies, token, connect, {
+    timeoutMs: 30_000,
+  });
+  await requireSuccessfulLimrunAndroidAdb(connect, result, false, dependencies);
+}
+
+async function requireSuccessfulLimrunAndroidAdb(
   invocation: AndroidAdbInvocation,
   result: LimrunAdbCommandResult,
   allowFailure: boolean | undefined,
@@ -386,6 +399,8 @@ async function startAndroidAdbTunnel(session: LimrunAndroidAdbSession): Promise<
     adbUrl: session.adbUrl,
     token: session.token,
     dependencies: session.dependencies,
+    connect: async (serial) =>
+      await connectLimrunHostAdbSerial(session.dependencies, session.token, serial),
     retired: () => session.adbTunnelRetired === true,
   });
   // Nothing between this call's start and the publication below lets a second tunnel be raised, so a session

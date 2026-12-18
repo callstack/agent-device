@@ -275,6 +275,9 @@ export const limrunTestDependencies: LimrunRuntimeDependencies = {
       command,
     }),
     classifyAdbFailure,
+    createAdbRoute: () => ({ androidAdbRoute: true }),
+    closeAdbRoute: async () => {},
+    excludeHostSerial: () => () => {},
     adbError: async () => {
       throw new Error('unused');
     },

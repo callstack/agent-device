@@ -1,7 +1,3 @@
-import {
-  assertAndroidHostSerialAvailable,
-  isAndroidHostSerialExcluded,
-} from './adb-host-serial-exclusion.ts';
 import path from 'node:path';
 import { apksimInstance, instanceRoot, apksimControl } from './apksim/control.ts';
 import { listApksimInstances } from './apksim/instances.ts';
@@ -19,7 +15,12 @@ import {
   filterDeviceInventoryProjection,
   type DeviceInventoryRequest,
 } from '@agent-device/contracts/device';
-import { androidDiscoveryCommandError, attachAndroidDiscoveryTimeout } from './adb-failure.ts';
+import {
+  androidDiscoveryCommandError,
+  assertAndroidHostSerialAvailable,
+  attachAndroidDiscoveryTimeout,
+  isAndroidHostSerialExcluded,
+} from './adb-failure.ts';
 import type { AndroidInventoryConfig } from './inventory-config.ts';
 import {
   inferAndroidAvdTarget,

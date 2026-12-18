@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { ProviderAndroidHost } from 'agent-device/plugins/device-host';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
+import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
 import type { ProviderDeviceRuntime } from '@agent-device/contracts/device';
 import type {
   PlatformRuntimeHost,
@@ -160,10 +161,16 @@ export async function createPlatformOwner(
         throw new AppError('DEVICE_NOT_FOUND', 'No active ADC lease owns this device.');
       const facts = factsFor(device);
       const signal = scope.signal;
-      const { adb } = sessionFor(device);
+      // The binding keeps the lease it was made for. A later lease that reuses the serial is not
+      // this binding's, so a call after the lease ends is refused rather than resolved again.
+      const session = sessionFor(device);
+      const { adb } = session;
+      const interactor = runtime.getInteractor(device);
       function requireInteractor() {
-        const interactor = runtime.getInteractor(device);
-        if (!interactor) throw new AppError('DEVICE_NOT_FOUND', 'ADC lease is closed.');
+        if (!interactor || sessionFor(device) !== session)
+          throw new AppError('DEVICE_NOT_FOUND', 'ADC lease is closed.', {
+            reason: LEASE_REASONS.connectionClosed.reason,
+          });
         return interactor;
       }
       const interaction = bindProviderInteractionOperations({
@@ -243,10 +250,7 @@ export async function createPlatformOwner(
           appLogCleanup: async (input) => await (await appLogs()).appLogCleanup(input),
           ensureReady: async () => device,
           bootTarget: async () => device,
-          shutdownTarget: async ({ releaseLease }) => {
-            const { leaseId } = sessionFor(device);
-            return await releaseLease(leaseId);
-          },
+          shutdownTarget: async ({ releaseLease }) => await releaseLease(session.leaseId),
           async listApps({ filter }) {
             const apps = await listAndroidAppsWithAdb(adb.exec, {
               filter,

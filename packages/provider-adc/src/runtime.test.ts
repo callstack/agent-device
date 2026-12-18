@@ -621,3 +621,58 @@ it('keeps a lease ADB call on its own lease after another lease takes the same s
     await runtime.leaseLifecycle.release!(second);
   }
 });
+
+it('refuses a binding kept from an ended lease instead of reaching the lease that reuses its serial', async () => {
+  const tunnel = (socketSpec: string) => ({
+    serial: 'localfilesystem:/reused-device',
+    socketSpec,
+    closed: new AbortController().signal,
+    close: async () => {},
+  });
+  vi.mocked(connectAdb)
+    .mockResolvedValueOnce(tunnel('localfilesystem:/first-server'))
+    .mockResolvedValueOnce(tunnel('localfilesystem:/second-server'));
+  const config = credentials({
+    ADC_LEASE_TOKEN: 'lease',
+    ADC_ADB_WEBSOCKET_URL: url,
+    ADC_API_URL: 'https://adc.test',
+  });
+  const readSetting = vi.fn(async () => ({ setting: 'text-size', value: '1.0' }));
+  const android = {
+    createLeaseInteractor: vi.fn().mockReturnValue({ readSetting }),
+    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+    closeAdbRoute: vi.fn(async () => {}),
+    getForegroundApp: vi.fn(),
+    bindDeployment: vi.fn(async () => ({})),
+    bindPerformance: vi.fn(),
+    bindAppLogs: vi.fn(),
+  };
+  const second = { ...lease, leaseId: 'session-two' };
+  const { runtime, platformModule } = createRegistration(config, {}, android);
+  const scope = {
+    signal: new AbortController().signal,
+    diagnostics: { emit: vi.fn() },
+    progress: { report: vi.fn() },
+  };
+  try {
+    await runtime.leaseLifecycle.allocate!(lease, { flags: { target: 'mobile' } });
+    const [device] =
+      (await runtime.deviceInventoryProvider({ leaseProvider: 'adc', leaseId: lease.leaseId })) ??
+      [];
+    if (!device) throw new Error('Expected the leased device.');
+    const owner = await platformModule.loadRuntime({} as PlatformRuntimeHost);
+    const retained = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
+    await runtime.leaseLifecycle.release!(lease);
+    await runtime.leaseLifecycle.allocate!(second, { flags: { target: 'mobile' } });
+
+    await expect(retained.operations.readSetting?.({ setting: 'text-size' })).rejects.toMatchObject(
+      {
+        code: 'DEVICE_NOT_FOUND',
+        details: { reason: 'lease-connection-closed' },
+      },
+    );
+    expect(readSetting).not.toHaveBeenCalled();
+  } finally {
+    await runtime.leaseLifecycle.release!(second);
+  }
+});

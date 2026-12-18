@@ -19,8 +19,10 @@ import {
 import { withAndroidAdbProvider, type AndroidAdbProvider } from '../adb-executor.ts';
 import { captureAndroidSnapshotWithHelperSession } from '../snapshot-helper-session.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
-import { isAndroidSnapshotHelperRuntimeOccupiedError } from '../snapshot-helper-retirement.ts';
-import { getAndroidSnapshotHelperSessionDeviceKey } from '../snapshot-helper-route-key.ts';
+import {
+  isAndroidSnapshotHelperRuntimeOccupiedError,
+  getAndroidSnapshotHelperSessionDeviceKey,
+} from '../snapshot-helper-retirement.ts';
 import { lowerAndroidTouchPlan } from '../touch-plan-lowering.ts';
 import {
   executeAndroidTouchHelperPlan,

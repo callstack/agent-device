@@ -323,7 +323,6 @@ export {
   type AndroidSnapshotHelperOutput,
 } from './snapshot-helper.ts';
 export { resetAndroidSnapshotHelperInstallCache } from './snapshot-helper-install.ts';
-export { excludeAndroidHostSerial } from './adb-host-serial-exclusion.ts';
 export { runAndroidSnapshotHelperSessionTouchCommand } from './snapshot-helper-session.ts';
 export {
   resetAndroidSnapshotHelperRuntime,
@@ -359,6 +358,7 @@ export type {
 } from './snapshot-helper-types.ts';
 export type { AndroidImeHelperArtifact, AndroidImeHelperManifest } from './helper-artifacts.ts';
 export type { AndroidAdbEnvironment, AndroidAdbFileHost, AndroidAdbHost } from './adb-host.ts';
+export { excludeAndroidHostSerial } from './adb-failure.ts';
 export { ensureAndroidSdkPathConfigured } from './sdk.ts';
 export { fillAndroid, typeAndroid } from './text-input.ts';
 export {

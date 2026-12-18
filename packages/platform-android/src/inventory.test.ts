@@ -692,7 +692,7 @@ function result(stdout: string, stderr = '', exitCode = 0) {
 }
 
 test('a serial a provider publishes on the host adb stays out of host discovery and selection', async () => {
-  const { excludeAndroidHostSerial } = await import('./adb-host-serial-exclusion.ts');
+  const { excludeAndroidHostSerial } = await import('./adb-failure.ts');
   const release = excludeAndroidHostSerial('127.0.0.1:62001');
   const inventory = createAndroidInventory(
     createHost(async ({ args }) => {

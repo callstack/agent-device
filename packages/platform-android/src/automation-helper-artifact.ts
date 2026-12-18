@@ -10,8 +10,10 @@ import {
   createAndroidHelperInstallStep,
   type AndroidSnapshotHelperInstallCheck,
 } from './snapshot-helper-install.ts';
-import { recoverAndroidSnapshotHelperRetirement } from './snapshot-helper-retirement.ts';
-import { getAndroidSnapshotHelperSessionDeviceKey } from './snapshot-helper-route-key.ts';
+import {
+  recoverAndroidSnapshotHelperRetirement,
+  getAndroidSnapshotHelperSessionDeviceKey,
+} from './snapshot-helper-retirement.ts';
 import type {
   AndroidSnapshotHelperArtifact,
   AndroidSnapshotHelperInstallResult,

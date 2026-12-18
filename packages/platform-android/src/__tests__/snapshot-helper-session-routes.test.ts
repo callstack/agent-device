@@ -23,11 +23,11 @@ import { createAndroidAdbRoute, serializeAndroidAdbInvocation } from '../adb-tra
 import { pressAndroid } from '../input-actions.ts';
 import { captureAndroidUiHierarchy } from '../snapshot.ts';
 import { resetAndroidSnapshotHelperInstallCache } from '../snapshot-helper-install.ts';
-import { recordAndroidSnapshotHelperRelease } from '../snapshot-helper-retirement.ts';
 import {
+  recordAndroidSnapshotHelperRelease,
   getAndroidSnapshotHelperSessionDeviceKey,
   isAndroidHelperStateShared,
-} from '../snapshot-helper-route-key.ts';
+} from '../snapshot-helper-retirement.ts';
 import {
   closeAndroidAdbRoute,
   getLiveAndroidSnapshotHelperSession,
@@ -315,7 +315,8 @@ test('a pending release and an exit probe stay with the route that recorded them
   await withAndroidAdbProvider(b.provider, { serial: device.id }, async () => {
     await captureAndroidUiHierarchy(device).catch(() => undefined);
   });
-  await captureAndroidUiHierarchy(device).catch(() => undefined);
+  // The host has no provider artifact, so the capture names the fixture one, as CI builds no helper.
+  await captureAndroidUiHierarchy(device, { helperArtifact: artifact }).catch(() => undefined);
 
   // A recovery stops the runtime and asks who holds it before the launch it guards. Neither route B
   // nor the host did that for route A's release.
@@ -347,7 +348,7 @@ test('a pending release and an exit probe stay with the route that recorded them
 });
 
 test('a host command for a serial a provider holds is refused, not redirected to the provider', async () => {
-  const { excludeAndroidHostSerial } = await import('../adb-host-serial-exclusion.ts');
+  const { excludeAndroidHostSerial } = await import('../adb-failure.ts');
   const { createDeviceAdbExecutor } = await import('../adb-provider-scope.ts');
   const hostCalls = bindRecordingHost();
   const release = excludeAndroidHostSerial(device.id);

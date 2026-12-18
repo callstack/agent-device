@@ -12,7 +12,6 @@ import {
   applyManagedAndroidAdbServer,
   normalizeAndroidAdbInstallOptions,
   parseAndroidAdbArgv,
-  adoptAndroidAdbSerial,
   requireManagedAndroidAdbSerial,
   type AndroidAdbExecutor,
   type AndroidAdbExecutorOptions,
@@ -27,9 +26,9 @@ import {
   type AndroidTouchProvider,
   type ScopedAndroidAdbBackgroundTransport,
 } from './adb-transport.ts';
-import { assertAndroidHostSerialAvailable } from './adb-host-serial-exclusion.ts';
 import { requireAndroidAdbHost, type AndroidAdbCommandExecutorOverride } from './adb-host.ts';
 import {
+  assertAndroidHostSerialAvailable,
   attachAdbFailureHint,
   classifyAndroidAdbFailure,
   withAdbFailureHints,
@@ -55,7 +54,6 @@ export function createDeviceAdbExecutor(device: DeviceInfo): AndroidAdbExecutor 
 function createSerialAdbExecutor(serial: string): AndroidAdbExecutor {
   return withAdbFailureHints(async (args, options) => {
     const host = requireAndroidAdbHost();
-    assertAndroidHostSerialAvailable(serial);
     const exec = async (
       argv: readonly string[],
       execOptions: AndroidAdbExecutorOptions | undefined,
@@ -223,12 +221,17 @@ function createSerialAdbSpawner(serial: string): AndroidAdbSpawner {
   });
 }
 
-/** One device-scoped request: addressing decided once, and the server's option channel removed. */
+/**
+ * One device-scoped request: addressing decided once, and the server's option channel removed.
+ * Every local exec, spawn, offline wait and retry builds one, so each refuses a serial a provider
+ * holds right before it reaches adb.
+ */
 function deviceAdbRouteRequest<Options extends { serverPort?: number }>(
   serial: string,
   args: readonly string[],
   options: Options | undefined,
 ): { invocation: AndroidAdbInvocation; options: Omit<Options, 'serverPort'> } {
+  assertAndroidHostSerialAvailable(serial);
   const { serverPort, ...rest } = options ?? ({} as Options);
   return { invocation: androidDeviceAdbInvocation(serial, args, serverPort), options: rest };
 }
@@ -237,7 +240,7 @@ function deviceAdbRouteRequest<Options extends { serverPort?: number }>(
  * Addresses `args` for `serial`, carrying the per-call adb server on the target and nowhere else.
  * A private server re-reads the argv through the shared private-server rules, so the payload it
  * spawns is the parsed command by reference. An ambient transport keeps the caller's argv as the
- * emitted form, because ambient adb lets a later `-s` win.
+ * emitted form; ambient adb lets a later `-s` win, so a payload naming another device is refused.
  */
 function androidDeviceAdbInvocation(
   serial: string,
@@ -245,7 +248,7 @@ function androidDeviceAdbInvocation(
   port: number | undefined,
 ): AndroidAdbInvocation {
   const parsed = parseAndroidAdbArgv(args);
-  const selector = adoptAndroidAdbSerial(parsed.target, serial);
+  const selector = requireManagedAndroidAdbSerial(parsed.target, serial);
   if (port === undefined) {
     return androidAdbInvocation(selector, parsed.command, ['-s', serial, ...args]);
   }

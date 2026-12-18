@@ -15,7 +15,6 @@ import {
   requireSameAndroidAdbServer,
   applyManagedAndroidAdbServer,
   parseAndroidAdbArgv,
-  adoptAndroidAdbSerial,
   requireAndroidAdbServerPort,
   requireManagedAndroidAdbCommand,
   requireManagedAndroidAdbSerial,
@@ -313,15 +312,27 @@ describe('serializeAndroidAdbInvocation', () => {
   });
 });
 
-describe('adoptAndroidAdbSerial', () => {
-  it('addresses an ambient target at the device it was built for', () => {
-    const target = adoptAndroidAdbSerial(
-      parseAndroidAdbArgv(['shell', 'getprop']).target,
-      'emulator-5554',
-    );
-    expect(
-      serializeAndroidAdbInvocation(androidAdbInvocation(target, ['shell', 'getprop'])),
-    ).toEqual(['-s', 'emulator-5554', 'shell', 'getprop']);
+describe('a local device request', () => {
+  it('refuses a payload whose later -s names another device', async () => {
+    const { createDeviceAdbExecutor } = await import('./adb-provider-scope.ts');
+    const { bindAndroidAdbHostStub } = await import('./adb-host.fixtures.ts');
+    const calls: string[] = [];
+    bindAndroidAdbHostStub({
+      execAdb: async (invocation) => {
+        calls.push(serializeAndroidAdbInvocation(invocation).join(' '));
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+    });
+    const exec = createDeviceAdbExecutor({
+      platform: 'android',
+      id: 'emulator-5554',
+      name: 'Pixel',
+      kind: 'emulator',
+    });
+    await expect(exec(['-s', '127.0.0.1:62001', 'get-state'])).rejects.toThrow();
+    expect(calls).toEqual([]);
+    await exec(['get-state']);
+    expect(calls).toEqual(['-s emulator-5554 get-state']);
   });
 });
 

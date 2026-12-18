@@ -24,12 +24,13 @@ vi.mock('@limrun/api', () => ({
 }));
 
 vi.mock('@limrun/api/instance-client', () => ({
-  createInstanceClient: async () => ({
-    disconnect: async () => undefined,
-    startAdbTunnel: async () => ({
-      address: { address: '127.0.0.1', port: 62001 },
-      close: async () => undefined,
-    }),
+  createInstanceClient: async () => ({ disconnect: async () => undefined }),
+}));
+// The session raises its ADB tunnel itself and publishes it with a host `adb connect`.
+vi.mock('@limrun/api/tunnel', () => ({
+  startTcpTunnel: async () => ({
+    address: { address: '127.0.0.1', port: 62001 },
+    close: async () => undefined,
   }),
 }));
 
@@ -51,7 +52,7 @@ test('Limrun Android memory sampling reaches the allocated session ADB through d
       settingsStopped = true;
       return ok;
     }
-    if (args[0] === 'disconnect') return ok;
+    if (args[0] === 'disconnect' || args[0] === 'connect') return ok;
     expect(invocation.target.selector).toEqual({ kind: 'serial', serial: '127.0.0.1:62001' });
     if (args.join(' ') === 'shell dumpsys meminfo com.android.settings') {
       return { ...ok, stdout: 'TOTAL PSS: 52000 TOTAL RSS: 100112 TOTAL SWAP PSS: 0' };
