@@ -158,10 +158,8 @@ export const SETTINGS = {
   },
   dnd: {
     forms: [{ kind: 'on-off' }],
-    app: 'input',
-    appScope: { mobile: 'device-level' },
     readable: true,
-    help: 'Android only, and read-only so far: a bare `settings dnd` reads the exact Do Not Disturb mode the device holds from the global `zen_mode` row and reports it as `mode` (`off`, `priority`, `alarms`, `all`, or `unknown` for a value outside the framework vocabulary, which keeps the raw `platformValue`), with `on` true for every mode that suppresses notifications. `priority` still lets banners through, so a read alone does not promise a quiet run. Setting `on|off` is not served yet: an automatic rule or DND policy can own the mode, so agent-device does not change it. `--app` is refused.',
+    help: 'Android only, and read-only so far: a bare `settings dnd` reads the exact Do Not Disturb mode the device holds from the global `zen_mode` row and reports it as `mode` (`off`, `priority`, `alarms`, `all`, or `unknown` for a value outside the framework vocabulary, which keeps the raw `platformValue`), with `on` true for every mode that suppresses notifications. `priority` still lets banners through, so a read alone does not promise a quiet run. Setting `on|off` is not served yet: an automatic rule or DND policy can own the mode, so agent-device does not change it.',
   },
   timezone: {
     forms: [{ kind: 'value', placeholder: 'iana-zone' }],
