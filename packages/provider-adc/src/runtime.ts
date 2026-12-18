@@ -8,8 +8,7 @@ import {
   providerRuntimeInstance,
 } from '@agent-device/contracts/platform-runtime';
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
-import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import { createAdbProvider, type AdcAdbProvider } from './adb.ts';
+import { createAdbProvider } from './adb.ts';
 import type { AndroidClipboardShellSupport } from '@agent-device/contracts/android-clipboard-support';
 import type { AndroidAdbProvider } from '@agent-device/platform-android/mechanics';
 import { matchesPlatformSelector, type DeviceInfo } from '@agent-device/kernel/device';
@@ -53,7 +52,6 @@ export function createRegistration(
 ) {
   const client = config.kind === 'direct' ? adcClient(config) : undefined;
   const tunnels = new Map<string, Awaited<ReturnType<typeof connectAdb>>>();
-  const providers = new Map<string, AdcAdbProvider>();
   const deviceLeases = new Map<string, string>();
   let attachedOwner: string | undefined;
   const endedTunnels = new Set<string>();
@@ -92,18 +90,6 @@ export function createRegistration(
     if (record.status !== 'active')
       throw new AppError('COMMAND_FAILED', 'The ADC booking is no longer active.');
     return await client.access(id, signal);
-  }
-  async function restoreInstallVerification(leaseId: string, socketSpec: string) {
-    try {
-      await providers.get(leaseId)?.restoreInstallVerification(socketSpec);
-    } catch (error) {
-      // The lease still closes. Its device may keep adb install verification off.
-      emitDiagnostic({
-        level: 'warn',
-        phase: 'adc_install_verification_restore_failed',
-        data: { error: error instanceof Error ? error.message : String(error) },
-      });
-    }
   }
   const table = createProviderLeaseTable<AdcSession, Handle, Allocation>({
     startTimeoutMs: 180_000,
@@ -149,15 +135,12 @@ export function createRegistration(
           reason: LEASE_REASONS.connectionClosed.reason,
         });
       const adb = createAdbProvider(device.id, () => sessionFor(device).socketSpec, env);
-      providers.set(leaseId, adb);
       const session = { leaseId, socketSpec: tunnel.socketSpec, device, adb };
       return { status: 'ready', session, handle };
     },
     async stop(handle) {
       const tunnel = tunnels.get(handle.leaseId);
       try {
-        if (tunnel && !tunnel.closed.aborted)
-          await restoreInstallVerification(handle.leaseId, tunnel.socketSpec);
         if (client && handle.adcId) await client.end(handle.adcId);
       } finally {
         if (tunnel) {
@@ -165,7 +148,6 @@ export function createRegistration(
           await tunnel.close();
           tunnels.delete(handle.leaseId);
         }
-        providers.delete(handle.leaseId);
         if (attachedOwner === handle.leaseId) attachedOwner = undefined;
       }
       submitted.delete(handle.leaseId);

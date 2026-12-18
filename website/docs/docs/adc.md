@@ -4,8 +4,6 @@ title: ADC
 
 ADC provides Android phones and Android TVs. Install Android SDK Platform-Tools on the Mac or Linux host running the daemon. Each lease uses a private ADB server. `settings text-size` reads the device font scale. `settings location on|off`, `settings appearance` and `settings locale` change the leased device as they change a local Android phone. `settings permission` changes only the session app: open the app first, and do not name another app with `--app`. `settings location set` needs an emulator and fails with `UNSUPPORTED_OPERATION` and reason `unsupported-device-kind`. Other settings are unavailable on ADC devices.
 
-The first install on a lease, including an agent-device helper app, turns off the device's adb install verification. Closing the lease restores the previous value. On Google Play images, this stops a Play Protect scan dialog from covering the app. If the device does not confirm the change, the install fails with `COMMAND_FAILED` and does not run.
-
 From a checkout containing the ADC plugin on `0.22`, you can build and install the plugin before its npm release.
 
 ```bash
