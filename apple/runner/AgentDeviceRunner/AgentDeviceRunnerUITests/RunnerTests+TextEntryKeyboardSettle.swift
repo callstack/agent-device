@@ -71,7 +71,7 @@ extension RunnerTests {
 
   // A trailing Return can intentionally dismiss the keyboard.
   static func textEntryKeyboardSettleApplies(repairMode: TextTypingRepairMode, text: String) -> Bool {
-    if let last = text.last, last == "\n" || last == "\r" || last == "\r\n" { return false }
+    if textEntryRequestWithoutSubmitKeys(text) != text { return false }
     return !text.isEmpty || repairMode == .replacement
   }
 
