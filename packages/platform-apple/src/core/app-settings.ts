@@ -263,20 +263,30 @@ async function setMacOsHostSetting(
 }
 
 /**
- * The Apple read leg, exhaustive over the readable list: a setting joins `READABLE_SETTINGS` only
- * with an answer here, so a new readable name is a compile error on this map rather than a runtime
- * refusal hidden in a default case. The leaf that holds the value still refuses on its own fact.
+ * The Apple read leg, keyed by the readable names Apple serves: iOS has no `zen_mode` row, so
+ * `dnd` is not one of them. The Android owner answers `dnd`; this map stays exhaustive over the
+ * settings Apple serves, and a setting Apple cannot read is refused at its own fact, not here.
  */
-const IOS_READABLE_SETTINGS = {
+const IOS_READABLE_SETTINGS: Partial<
+  Record<ReadableSetting, (device: DeviceInfo) => Promise<ReadSettingResult>>
+> = {
   'text-size': readIosTextSize,
-} as const satisfies Record<ReadableSetting, (device: DeviceInfo) => Promise<ReadSettingResult>>;
+};
 
 /** Answers `settings <setting>` with the value the Apple leaf holds. */
 export async function readIosSetting(
   device: DeviceInfo,
   setting: ReadableSetting,
 ): Promise<ReadSettingResult> {
-  return await IOS_READABLE_SETTINGS[setting](device);
+  const reader = IOS_READABLE_SETTINGS[setting];
+  if (reader === undefined) {
+    throw new AppError(
+      'UNSUPPORTED_OPERATION',
+      `settings ${setting} is not supported on Apple targets.`,
+      { deviceId: device.id },
+    );
+  }
+  return await reader(device);
 }
 
 /**

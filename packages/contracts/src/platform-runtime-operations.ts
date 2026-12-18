@@ -893,7 +893,7 @@ export const settingsRuntimePlanUses = Object.freeze([settingsRuntimeUse, settin
  * because the CLI's eager command-registry closure evaluates this module and not the catalog; the
  * `Record` key type makes a readable setting missing here, or an extra one, a compile error.
  */
-const READABLE_SETTING_SET: Record<ReadableSetting, true> = { 'text-size': true };
+const READABLE_SETTING_SET: Record<ReadableSetting, true> = { 'text-size': true, dnd: true };
 export const READABLE_SETTINGS = Object.keys(READABLE_SETTING_SET) as readonly ReadableSetting[];
 
 /** The leg one `settings` request is on, and the owner fact that leg admits. */

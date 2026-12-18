@@ -9,17 +9,20 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import { requireLocationCoordinates } from '@agent-device/kernel/location-coordinates';
 import {
+  dndSettingPayload,
   parseAppearanceAction,
   parseSettingState,
   parseTextSizeCategory,
   resolveSettingsApp,
   textSizeSettingPayload,
+  type DndSettingPayload,
   type ReadSettingResult,
   type SettingOptions,
   type TextSizeSettingPayload,
 } from '@agent-device/contracts/settings';
 import {
   TEXT_SIZE_CATEGORIES,
+  type DndMode,
   type ReadableSetting,
   type SettingName,
 } from '@agent-device/contracts/settings-catalog';
@@ -269,17 +272,41 @@ async function resolveAndroidSettingsPackage(
   return resolved.value;
 }
 
-/** Exhaustive over the readable settings, so a new one is a compile error here. */
-const ANDROID_READABLE_SETTINGS = {
-  'text-size': readAndroidTextSize,
-} as const satisfies Record<ReadableSetting, (device: DeviceInfo) => Promise<ReadSettingResult>>;
+/**
+ * Android's `zen_mode` row values, spelled by `NotificationManager`: `ZEN_MODE_OFF` (0),
+ * `ZEN_MODE_PRIORITY` (2), `ZEN_MODE_ALARMS` (3), and `ZEN_MODE_ALL` (1). The row is the
+ * interruption filter the notification service holds for the current user.
+ */
+const ZEN_MODE_ROWS: Readonly<Record<string, DndMode>> = Object.freeze({
+  '0': 'off',
+  '1': 'all',
+  '2': 'priority',
+  '3': 'alarms',
+});
 
-/** Answers `settings <setting>` with the value the Android target holds. */
-export async function readAndroidSetting(
-  device: DeviceInfo,
-  setting: ReadableSetting,
-): Promise<ReadSettingResult> {
-  return await ANDROID_READABLE_SETTINGS[setting](device);
+/**
+ * Reads the exact Do Not Disturb mode from the global `zen_mode` row. The `null` sentinel `settings
+ * get` prints for a row that was never written is the off default, and the same value means the
+ * framework read the row as `ZEN_MODE_OFF`. A value outside the framework vocabulary is reported
+ * as `unknown` with the raw row kept as `platformValue`, never folded into a known mode.
+ */
+export async function readAndroidDndMode(device: DeviceInfo): Promise<DndSettingPayload> {
+  const result = await runAndroidShell(device, ['settings', 'get', 'global', 'zen_mode']);
+  const reported = result.stdout.trim();
+  // `null` is the sentinel `settings get` prints for a row that was never written, and the
+  // framework reads that row as `ZEN_MODE_OFF`. Empty output is a read that saw nothing: only
+  // the sentinel means off, and guessing would report a mode nobody set.
+  const platformValue = reported === 'null' ? '0' : reported;
+  if (platformValue === '') {
+    throw new AppError('COMMAND_FAILED', 'Android reported an unusable zen_mode value: (empty)', {
+      deviceId: device.id,
+      hint: 'Run `adb shell settings get global zen_mode` to see what the device holds.',
+    });
+  }
+  const mode = Object.hasOwn(ZEN_MODE_ROWS, platformValue)
+    ? ZEN_MODE_ROWS[platformValue]!
+    : 'unknown';
+  return dndSettingPayload(mode, platformValue);
 }
 
 async function setAndroidTextSize(
@@ -290,6 +317,23 @@ async function setAndroidTextSize(
   const fontScale = TEXT_SIZE_FONT_SCALES[category];
   await runAndroidShell(device, ['settings', 'put', 'system', 'font_scale', fontScale]);
   return textSizeSettingPayload(category, fontScale);
+}
+
+/** Exhaustive over the readable settings, so a new one is a compile error here. */
+const ANDROID_READABLE_SETTINGS = {
+  'text-size': readAndroidTextSize,
+  dnd: readAndroidDndMode,
+} as const satisfies Record<ReadableSetting, (device: DeviceInfo) => Promise<ReadSettingResult>>;
+
+/**
+ * Answers `settings <setting>` with the value the Android target holds. The return type is the
+ * union of the readable payloads; a caller that asked for one setting narrows on its discriminant.
+ */
+export async function readAndroidSetting(
+  device: DeviceInfo,
+  setting: ReadableSetting,
+): Promise<ReadSettingResult> {
+  return await ANDROID_READABLE_SETTINGS[setting](device);
 }
 
 /**

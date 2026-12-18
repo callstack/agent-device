@@ -10,10 +10,12 @@ import {
   PERMISSION_ACTIONS,
   SETTINGS,
   settingDefinition,
+  settingIsReadOnly,
   SETTING_NAMES,
   SETTING_RESET_STATE,
   TEXT_SIZE_CATEGORIES,
   type AppearanceAction,
+  type DndMode,
   type MobilePermissionTarget,
   type PermissionAction,
   type SettingDefinition,
@@ -43,7 +45,7 @@ export type TextSizeSettingPayload = Readonly<{
  * assuming every setting is a ladder rung. A second readable setting joins this union and supplies
  * its own sentence in `describeSettingRead`, which is where the compiler then asks for it.
  */
-export type ReadSettingResult = TextSizeSettingPayload;
+export type ReadSettingResult = TextSizeSettingPayload | DndSettingPayload;
 
 /** Builds the ladder's read payload, so no owner renames its keys or drops the platform value. */
 export function textSizeSettingPayload(
@@ -53,8 +55,34 @@ export function textSizeSettingPayload(
   return Object.freeze({ setting: 'text-size', category, platformValue });
 }
 
+/**
+ * What `dnd` answers with. The row is the framework's persisted mode for the current user; `mode`
+ * names it against the framework vocabulary and `platformValue` keeps the raw row so an `unknown`
+ * answer stays auditable. `on` is true for every mode that suppresses notifications, `priority`
+ * included: a `priority` mode still lets some banners through, so a read must not claim quiet.
+ */
+export type DndSettingPayload = Readonly<{
+  setting: 'dnd';
+  mode: DndMode;
+  on: boolean;
+  platformValue: string;
+}>;
+
+/** Builds the dnd read payload, so no owner renames its keys or drops the platform value. */
+export function dndSettingPayload(mode: DndMode, platformValue: string): DndSettingPayload {
+  return Object.freeze({
+    setting: 'dnd',
+    mode,
+    on: mode === 'priority' || mode === 'alarms' || mode === 'all',
+    platformValue,
+  });
+}
+
 /** The one sentence a settings read answers with, per payload shape rather than per call site. */
 export function describeSettingRead(result: ReadSettingResult): string {
+  if (result.setting === 'dnd') {
+    return result.mode === 'off' ? 'Do Not Disturb is off' : `Do Not Disturb is ${result.mode}`;
+  }
   return `Text size is ${result.category}`;
 }
 
@@ -240,12 +268,19 @@ function settingsUsageForms(): string[] {
   for (const name of SETTING_NAMES) {
     const definition: SettingDefinition = SETTINGS[name];
     for (const form of definition.forms) {
-      const usage = formUsage(form, definition.readable === true);
+      // A read-only setting publishes its bare name, not the write form.
+      const usage = settingIsReadOnly(name) ? '' : formUsage(form, definition.readable === true);
       namesByForm.set(usage, [...(namesByForm.get(usage) ?? []), name]);
     }
   }
   return [...namesByForm].map(([usage, names]) =>
-    names.length === 1 ? `${names[0]} ${usage}` : `<${names.join('|')}> ${usage}`,
+    usage === ''
+      ? names.length === 1
+        ? (names[0] ?? '')
+        : `<${names.join('|')}>`
+      : names.length === 1
+        ? `${names[0] ?? ''} ${usage}`
+        : `<${names.join('|')}> ${usage}`,
   );
 }
 
@@ -290,6 +325,14 @@ export function parseSettingsMutation(positionals: readonly string[]): SettingsM
     if (positionals.length > (explicitClear ? 3 : 2)) throw invalidSettingsArgs();
     const app = explicitClear ? positionals[2] : positionals[1];
     return { setting, state: 'clear', ...(app === undefined ? {} : { app }) };
+  }
+  // A read-only setting serves no state; a bare name is the read leg, which
+  // `resolveSettingsRuntimePlan` routes before this runs, so any state here is the refused write.
+  if (settingIsReadOnly(setting)) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `settings ${setting} reads only; exact restoration of a prior mode is not established, so agent-device does not change it.`,
+    );
   }
   const form = definition.forms.find((candidate) => formAcceptsState(candidate, state));
   if (form === undefined || state === undefined)

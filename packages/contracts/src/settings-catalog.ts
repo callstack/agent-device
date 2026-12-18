@@ -52,6 +52,15 @@ export const TEXT_SIZE_CATEGORIES = [
 
 export const APPEARANCE_ACTIONS = ['light', 'dark', 'toggle'] as const;
 
+/**
+ * The exact Do Not Disturb mode Android holds, named against the framework's own `zen_mode`
+ * vocabulary (`NotificationManager` interruption filters). `unknown` names a row value outside
+ * that vocabulary — a device OEM's — without inventing a match for it.
+ */
+export const DND_MODES = ['off', 'priority', 'alarms', 'all', 'unknown'] as const;
+
+export type DndMode = (typeof DND_MODES)[number];
+
 /** The state a `value` setting takes to hand the value back to the device's own default. */
 export const SETTING_RESET_STATE = 'reset';
 
@@ -149,6 +158,13 @@ export const SETTINGS = {
     readable: true,
     help: 'Reads the preferred text size without a category and applies one with it, on iPhone and iPad simulators (simctl content size) and Android (system font_scale). Android has no ladder of its own: a read names the nearest rung and reports the multiplier as platformValue. A running app adopts a new size at its next configuration change, so relaunch it.',
   },
+  dnd: {
+    forms: [{ kind: 'on-off' }],
+    app: 'input',
+    appScope: { mobile: 'device-level' },
+    readable: true,
+    help: 'Android only, and read-only so far: a bare `settings dnd` reads the exact Do Not Disturb mode the device holds from the global `zen_mode` row and reports it as `mode` (`off`, `priority`, `alarms`, `all`, or `unknown` for a value outside the framework vocabulary, which keeps the raw `platformValue`), with `on` true for every mode that suppresses notifications. `priority` still lets banners through, so a read alone does not promise a quiet run. Setting `on|off` is not served yet: an automatic rule or DND policy can own the mode, so agent-device does not change it. `--app` is refused.',
+  },
   timezone: {
     forms: [{ kind: 'value', placeholder: 'iana-zone' }],
     app: 'input',
@@ -209,7 +225,26 @@ export type SettingName = keyof typeof SETTINGS;
 
 export const SETTING_NAMES = Object.keys(SETTINGS) as readonly SettingName[];
 
-/** The settings whose definition is `readable`. */
+/**
+ * The settings whose definition is `readable`.
+ *
+ * A setting that is `readable` and named in `READ_ONLY_SETTINGS` serves no write anywhere, so it
+ * leaves the writable union: a write-side switch is exhaustive over the writable names, and a
+ * read-only name must be a compile error there rather than a runtime refusal hidden in a default.
+ */
+export const READ_ONLY_SETTINGS = ['dnd'] as const satisfies readonly SettingName[];
+
+const readOnlySettings: ReadonlySet<string> = new Set(READ_ONLY_SETTINGS);
+
+/** Whether a catalog name publishes only its bare read form and serves no write. */
+export function settingIsReadOnly(name: string): boolean {
+  return readOnlySettings.has(name);
+}
+
+export type ReadOnlySettingName = (typeof READ_ONLY_SETTINGS)[number];
+
+export type WritableSettingName = Exclude<SettingName, ReadOnlySettingName>;
+
 export type ReadableSetting = {
   [Name in SettingName]: (typeof SETTINGS)[Name] extends { readable: true } ? Name : never;
 }[SettingName];

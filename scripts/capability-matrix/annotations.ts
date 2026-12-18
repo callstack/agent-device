@@ -634,6 +634,11 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
             admits: ['setSetting', 'readSetting'],
             exceptSubjects: { setSetting: ['reset-keychain', 'timezone'] },
           },
+          'limrun-android': {
+            text: 'As on the Android Emulator, except the Do Not Disturb read',
+            admits: ['setSetting', 'readSetting'],
+            exceptSubjects: { readSetting: ['dnd'] },
+          },
           'revyl-ios': {
             text: 'Appearance, location coordinates, permission, clear app state, and reset keychain; no reads',
             admits: ['setSetting'],

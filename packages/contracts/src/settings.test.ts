@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import {
   describeSettingRead,
   describeSettingWrite,
+  dndSettingPayload,
   parseAppearanceAction,
   parseLocaleId,
   parsePermissionAction,
@@ -46,6 +47,7 @@ describe('settings usage', () => {
       'settings location set <lat> <lon>',
       'settings appearance <light|dark|toggle>',
       `settings text-size [${TEXT_SIZE_CATEGORIES.join('|')}]`,
+      'settings dnd',
       'settings timezone <iana-zone|reset>',
       'settings locale <locale-id|reset>',
       'settings <faceid|touchid> <match|nonmatch|enroll|unenroll>',
@@ -230,6 +232,29 @@ describe('text-size', () => {
       'Cleared user data for com.example.app',
     );
     expect(describeSettingWrite('wifi', 'on', undefined)).toBe('Updated setting: wifi');
+  });
+});
+
+describe('dnd', () => {
+  test('the read payload is frozen and names the mode with its platform value', () => {
+    const payload = dndSettingPayload('priority', '2');
+    expect(payload).toEqual({
+      setting: 'dnd',
+      mode: 'priority',
+      on: true,
+      platformValue: '2',
+    });
+    expect(Object.isFrozen(payload)).toBe(true);
+    expect(describeSettingRead(payload)).toBe('Do Not Disturb is priority');
+    expect(dndSettingPayload('off', '0')).toMatchObject({ on: false });
+    // `unknown` reports the raw row without claiming a mode, so it is never `on`.
+    expect(dndSettingPayload('unknown', '7')).toMatchObject({ on: false });
+    expect(describeSettingRead(dndSettingPayload('off', '0'))).toBe('Do Not Disturb is off');
+  });
+
+  test('a dnd state is the refused write leg: agent-device changes no mode', () => {
+    expectInvalidArgs(() => parseSettingsMutation(['dnd', 'on']), 'settings dnd reads only');
+    expectInvalidArgs(() => parseSettingsMutation(['dnd', 'off']), 'settings dnd reads only');
   });
 });
 

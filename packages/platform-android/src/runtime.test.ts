@@ -459,6 +459,8 @@ test('admits both clipboard halves and the app switcher on every real Android ki
     });
     expect(binding.operations.setSetting).toBeTypeOf('function');
     expect(runtimeSubjectFact(readSetting, 'text-size')).toEqual({ available: true });
+    // #5661: dnd is read-only — its fact admits the read but the write leg never serves it.
+    expect(runtimeSubjectFact(readSetting, 'dnd')).toEqual({ available: true });
     expect(binding.operations.readSetting).toBeTypeOf('function');
     // R59: all four alert legs read the same dump and tap with the same `input tap`.
     for (const operation of ['readAlert', 'awaitAlert', 'acceptAlert', 'dismissAlert'] as const) {

@@ -435,7 +435,7 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
             'clear-app-state': available,
             permission: available,
           } satisfies Record<AndroidSetting, RuntimeOperationFact>,
-          read: { 'text-size': available },
+          read: { 'text-size': available, dnd: available },
         }),
         // R59: Android reads alerts out of the same accessibility dump every interaction cell
         // depends on and presses their buttons with the same `input tap`, so all four legs take
