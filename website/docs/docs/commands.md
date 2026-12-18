@@ -2911,7 +2911,7 @@ agent-device disconnect --remote-config ./agent-device.remote.json
 
 Use `connect cloud list` to pick a device. It prints each device, its OS versions, and the offers for each OS. The cloud service decides the groups, labels, and order. Use `connect cloud list` for the catalog when a provider owns the name `list`.
 
-Each offer row ends with a `book` hint. Pass those flags to `connect cloud` with a session name. If the hint omits `--platform` or `--os`, also pass the platform and OS version shown for the offer. A default `osVersion` would otherwise change the booked OS.
+Skip offers without a `book` hint. Pass the hint’s flags to `connect cloud` with a unique session name. If the hint omits `--platform`, specify the offer’s platform. If it omits `--os`, use a configuration without an `osVersion` default. Do not infer `--os` from the display. [Fixed images and pools](/docs/device-clouds#devicerouter) can list versions you cannot select.
 
 ```bash
 agent-device connect cloud list --platform ios

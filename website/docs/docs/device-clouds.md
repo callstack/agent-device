@@ -35,22 +35,34 @@ All DeviceRouter devices are virtual: simulators and emulators. There are no phy
 | Provider | Platform | Capabilities |
 | --- | --- | --- |
 | Expo Simulators | iOS | `app-install`, `viewer`, `startup-app-url`, `expo-go`, `metro-tunnel` |
-| Expo Simulators | Android | `app-install`, `viewer`, `startup-app-url`, `expo-go`, `google-play-services` |
+| Expo Simulators | Android | `app-install`, `viewer`, `startup-app-url`, `google-play-services` |
 | Limrun | iOS | `app-install`, `viewer`, `startup-app-url` |
 | Limrun | Android | `app-install`, `viewer`, `startup-app-url`, `adb`, `metro-tunnel` |
 | Revyl | iOS and Android | `app-install`; no viewer and no start-time app URL |
 | ADC | Android phones and Android TV | `app-install`, `adb`, `viewer` |
 | run.cloud | iOS and Android | `viewer` |
 
-Use `--needs` with these names to require a capability, for example `--needs adb,viewer`. A Simlock pool declares its own capabilities.
+### How do I choose an Android emulator for an AI agent?
+
+Run `agent-device connect cloud list --json` after sign-in. Check the target’s `needs` for every required capability. For example, if you need ADB and a live viewer, look for both `adb` and `viewer`. A supported feature does not guarantee capacity. Skip targets without `book`.
+
+Choose a unique session name for each agent or job. Pass the target’s `book` flags to `agent-device connect cloud --session <name>` with your time and cost limits. Repeat your requirements with `--needs`, for example `--needs adb,viewer`.
+
+If `--platform` is missing, specify the offer’s platform. If `--os` is missing, check for a conflicting `osVersion` default before booking. Use a configuration without that default. A fixed image can show its OS without accepting `--os`. A pool chooses the version and rejects `--os`. If you need to select a specific version, choose an offer whose flags include it.
+
+Use the same `--session <name>` for every device command. If you started the session, run `agent-device disconnect --session <name>` even on failure.
 
 The router offers 30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). `@agent-device/router` adds the Limrun, Revyl, ADC and run.cloud plugins in one step. The plugins from this repository match your agent-device release, and the run.cloud plugin is pinned to a release the maintainers vetted. To install run.cloud on its own, use `agent-device plugins add @run-cloud/agent-device`, which picks the vetted release. Do not use `npm install @run-cloud/agent-device`: it does not register the plugin with agent-device.
 
 `connect cloud` installs `@agent-device/router` and keeps its vendor plugins installed. When one of them is missing, it installs them after sign-in and prints one progress line on stderr. A vendor you already installed keeps its version. Removing a single vendor is not supported: the next `connect cloud` installs it again. If the install fails, for example offline or without npm, `connect cloud` prints the command to run on stderr and books from the providers it already has. Copy that command as printed: a source build adds a release tag to it. The JSON output does not change.
 
+### How do I run an iOS simulator from a Linux sandbox?
+
+Your agent calls the DeviceRouter API through the CLI. The simulator runs on a remote Mac. To check the connection without an app build, [take a screenshot of Settings](https://router.agent-device.dev/docs/quickstart).
+
 ### Capture an iOS app screenshot for a pull request
 
-Replace `./build/Example.app` with your extracted iOS simulator build and `com.example.app` with its bundle ID.
+On a shared host, replace `quickstart` with a unique session name throughout. Replace `./build/Example.app` with your extracted iOS simulator build and `com.example.app` with its bundle ID.
 
 ```bash
 npm install -g agent-device@latest

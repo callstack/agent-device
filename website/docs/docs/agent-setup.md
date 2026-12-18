@@ -13,7 +13,20 @@ In short: install the CLI, let the agent start with the requested app, and have 
 npm install -g agent-device@latest
 ```
 
-Use a global or project-local install so every agent command runs the same version. For Node, Xcode, Android SDK, macOS, and iOS device prerequisites, and for when one-off `npx` use is safe, see [Installation](/docs/installation).
+Use a global or project-local install so every agent command runs the same version.
+
+## Give a cloud agent a mobile device
+
+If your sandbox has no simulator, [copy the DeviceRouter prompt](https://router.agent-device.dev/docs/quickstart) to take an iOS screenshot without building an app. DeviceRouter is in paid Early Access.
+
+- In an interactive terminal, run `agent-device auth login` and approve access in your browser.
+- In CI, store an API key in your secret manager. Set `AGENT_DEVICE_CLOUD_API_KEY` from that secret in the job. Skip browser login.
+
+[Check the available devices](/docs/device-clouds#devicerouter) before you book. Set a time limit and a spending limit. Choose a unique session name for each job or agent. Pass the same `--session <name>` to `connect cloud` and every device command. If the job started a session, run `agent-device disconnect --session <name>` in cleanup even if the test fails.
+
+## Use a local device
+
+For Node, Xcode, Android SDK, macOS, and iOS device prerequisites, and for when one-off `npx` use is safe, see [Installation](/docs/installation).
 
 ## Install the skills
 

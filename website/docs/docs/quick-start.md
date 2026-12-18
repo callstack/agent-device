@@ -4,7 +4,9 @@ title: Quick start
 
 Open an app, read its UI, and interact with it from the command line.
 
-Before you start, [install `agent-device`](/docs/installation) and the platform tools for your target: Xcode for iOS, the Android SDK and ADB for Android, or the HarmonyOS Command Line Tools plus the `@agent-device/harmonyos` plugin for HarmonyOS. To set up Cursor, Codex, Claude Code, Windsurf, Cline, Goose, or another coding agent, see [AI agent setup](/docs/agent-setup). To give an agent the whole documentation as one text file, use [llms-full.txt](https://agent-device.dev/llms-full.txt).
+**No local device?** [Try DeviceRouter](https://router.agent-device.dev/docs/quickstart) from Linux or a cloud coding agent. The paid example opens Settings on an iOS simulator, takes a screenshot and disconnects. It caps the session at five minutes and $0.50. For your own build, see [Device clouds](/docs/device-clouds#devicerouter).
+
+For a local device, [install `agent-device`](/docs/installation) and the platform tools for your target: Xcode for iOS, the Android SDK and ADB for Android, or the HarmonyOS Command Line Tools plus the `@agent-device/harmonyos` plugin for HarmonyOS. To set up Cursor, Codex, Claude Code, Windsurf, Cline, Goose, or another coding agent, see [AI agent setup](/docs/agent-setup). To give an agent the whole documentation as one text file, use [llms-full.txt](https://agent-device.dev/llms-full.txt).
 
 Device automation follows this pattern:
 
@@ -45,8 +47,6 @@ agent-device boot --platform android --device Pixel_9_Pro_XL --headless
 agent-device shutdown --platform ios
 agent-device shutdown --platform android --device Pixel_9_Pro_XL
 ```
-
-No local simulator? Book a hosted iOS or Android device with [DeviceRouter](https://agent-device.dev/router), and drive it with the same commands. DeviceRouter is in paid Early Access. [Device clouds](/docs/device-clouds#devicerouter) has the full workflow, from `connect cloud` to `disconnect`.
 
 ## Common commands
 
