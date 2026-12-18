@@ -1,6 +1,6 @@
 {
   "name": "@agent-device/replay",
-  "version": "0.22.7-dev",
+  "version": "0.22.8-dev",
   "engines": {
     "node": ">=22.12"
   },
