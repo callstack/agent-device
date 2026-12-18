@@ -1,6 +1,7 @@
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { escapeXmlTextAndAttribute } from '@agent-device/xml';
 import type { RuntimeHintValues } from '@agent-device/contracts/application-lifecycle-runtime';
 import {
@@ -223,13 +224,18 @@ function androidRuntimeHintsError(
   if (appErr.code === 'TOOL_MISSING') return appErr;
   const stdout = typeof appErr.details?.stdout === 'string' ? appErr.details.stdout : '';
   const stderr = typeof appErr.details?.stderr === 'string' ? appErr.details.stderr : '';
-  const runAsDenied = isAndroidRunAsDeniedOutput(stdout, stderr);
+  // A command timeout keeps its own message and hint: the killed process's partial output is
+  // not a run-as verdict.
+  const timedOut = isCommandTimeoutError(appErr);
+  const runAsDenied = !timedOut && isAndroidRunAsDeniedOutput(stdout, stderr);
   const { phase, message, reason, hint } = ANDROID_RUNTIME_HINTS_STEPS[step];
   return new AppError(
     'COMMAND_FAILED',
-    runAsDenied
-      ? `Failed to access Android app sandbox for ${packageName}`
-      : `${message} for ${packageName}`,
+    timedOut
+      ? appErr.message
+      : runAsDenied
+        ? `Failed to access Android app sandbox for ${packageName}`
+        : `${message} for ${packageName}`,
     {
       ...(appErr.details ?? {}),
       package: packageName,
@@ -239,7 +245,7 @@ function androidRuntimeHintsError(
         appErr.details?.reason ??
         (runAsDenied ? ANDROID_RUNTIME_HINTS_REASONS.runAsDenied.reason : reason),
       phase,
-      hint: runAsDenied ? ANDROID_RUN_AS_HINT : hint,
+      hint: timedOut ? (appErr.details?.hint ?? hint) : runAsDenied ? ANDROID_RUN_AS_HINT : hint,
     },
     appErr,
   );

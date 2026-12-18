@@ -364,6 +364,60 @@ for (const [name, createError] of [
   });
 }
 
+for (const [name, partialStdout] of [
+  ['without output', ''],
+  ['with partial run-as denial output', 'run-as: package not debuggable: com.example.demo'],
+] as const) {
+  test(`applyRuntimeHintValues keeps a probe command timeout ${name}`, async () => {
+    const device: DeviceInfo = {
+      platform: 'android',
+      id: 'emulator-5554',
+      name: 'Pixel',
+      kind: 'emulator',
+      target: 'mobile',
+      booted: true,
+    };
+    await withAndroidAdbProvider(
+      {
+        exec: async (args: readonly string[]) => {
+          if (!/run-as com\.example\.demo id\b/.test(args.join(' '))) {
+            return { stdout: '', stderr: '', exitCode: 1 };
+          }
+          // The exec layer's timeout error: the killed process's output is partial.
+          throw new AppError('COMMAND_FAILED', 'adb timed out after 30000ms', {
+            cmd: 'adb',
+            args: [...args],
+            stdout: partialStdout,
+            stderr: '',
+            exitCode: -1,
+            timeoutMs: 30000,
+          });
+        },
+      },
+      { serial: device.id },
+      async () => {
+        await assert.rejects(
+          applyRuntimeHintValues({
+            device,
+            appId: 'com.example.demo',
+            values: { metroHost: '10.0.0.10', metroPort: '8081' },
+          }),
+          (error: unknown) => {
+            assert.ok(error instanceof AppError);
+            assert.equal(error.message, 'adb timed out after 30000ms');
+            assert.match(String(error.details?.hint), /adb timed out/);
+            assert.equal(error.details?.reason, 'android-runtime-hints-probe-failed');
+            assert.equal(error.details?.phase, 'probe-runtime-hints');
+            assert.equal(error.details?.adbFailure, 'timeout');
+            assert.equal(error.details?.timeoutMs, 30000);
+            return true;
+          },
+        );
+      },
+    );
+  });
+}
+
 test('applyRuntimeHintValues preserves write failures after a successful run-as probe', async () => {
   await withMockedAdb(async ({ device }) => {
     process.env.AGENT_DEVICE_TEST_RUN_AS_WRITE_EXIT_CODE = '1';
