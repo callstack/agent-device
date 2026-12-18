@@ -29,6 +29,16 @@ test.each([
   },
   {
     command: 'perf',
+    positionals: ['cpu', 'profile', 'report', '', '', 'summary.json'],
+    expected: '/client/summary.json',
+  },
+  {
+    command: 'perf',
+    positionals: ['trace', 'stop', '', '', 'trace.data'],
+    expected: '/client/trace.data',
+  },
+  {
+    command: 'perf',
     positionals: ['trace', 'stop', 'perfetto', '', 'trace.data'],
     expected: '/client/trace.data',
   },

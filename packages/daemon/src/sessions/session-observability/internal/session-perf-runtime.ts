@@ -92,12 +92,28 @@ export async function handlePerfRuntimeCommand(
       throw new AppError('INVALID_ARGS', PERF_AGGREGATE_REMOVED_ERROR_MESSAGE);
     }
     validatePerfFlagPlacement(params.req);
+    const area = params.req.positionals?.[0]?.toLowerCase();
+    const kind = params.req.flags?.kind;
     const request = parsePerfRuntimeRequest({
       positionals: params.req.positionals,
-      kind: readString(params.req.flags?.kind),
+      kind: area === 'cpu' || area === 'trace' ? kind : readString(kind),
       outPath: readString(params.req.flags?.out),
     });
-    const plan = resolvePerfRuntimePlan(request);
+    const plan = resolvePerfRuntimePlan(request, (action) => {
+      const active = session.perfCapture;
+      if (active) {
+        assertRequestOwnsCapture(
+          storedPerfCaptureOwner(active.envelope.metadata),
+          params.req,
+          'Performance capture',
+        );
+        return active.handle.inspect();
+      }
+      const last = session.lastPerfProfile;
+      if (action !== 'report' || !last) return undefined;
+      assertRequestOwnsCapture(last.owner, params.req, 'Performance capture');
+      return last.profile;
+    });
     if (plan.kind === 'capture-stop') {
       return recordSuccessfulPerfResponse(
         bound,
@@ -240,16 +256,22 @@ async function executeAdmittedPerfPlan(
       const tracePath = requestedPath ?? retained?.profile.outPath;
       if (retained) assertRequestOwnsCapture(retained.owner, params.req, 'Performance capture');
       const last = retained?.profile;
+      if (session.perfCapture) {
+        throw new AppError(
+          'INVALID_ARGS',
+          'perf cpu profile report requires a stopped profile trace; stop the active capture first.',
+        );
+      }
       if (!tracePath) {
         throw new AppError(
           'INVALID_ARGS',
           'perf cpu profile report requires a stopped profile trace or tracePath option',
         );
       }
-      if (session.perfCapture) {
+      if (!requestedPath && last && plan.request.kind !== last.kind) {
         throw new AppError(
           'INVALID_ARGS',
-          'perf cpu profile report requires a stopped profile trace; stop the active capture first.',
+          'The requested kind does not match the stopped CPU profile.',
         );
       }
       if (!isXctrace && (!last || last.type !== 'cpu-profile' || !isAndroidProfileHandoff(last))) {
