@@ -9,7 +9,10 @@ import {
 } from '@agent-device/capture-kit';
 import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import { isApksimSerial, type DeviceInfo } from '@agent-device/kernel/device';
-import { isProviderInstanceEndedError } from '@agent-device/contracts/lease-scope';
+import {
+  isLeaseConnectionClosedError,
+  isProviderInstanceEndedError,
+} from '@agent-device/contracts/lease-scope';
 import type { AndroidAdbExecutor } from '../adb-transport.ts';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import { apksimAppLogPlan, doctorApksimAppLogs, type ApksimLogProcesses } from '../apksim/logs.ts';
@@ -98,7 +101,8 @@ function createAppLogRuntime(
 
 /**
  * The lease's ADB executor from the active scope, kept for steps that run after this request. A
- * call the closed lease refuses ends as `owner-unavailable`, however the provider reports it.
+ * call the provider refuses because the lease's connection closed, or its instance ended, ends as
+ * `owner-unavailable`; every other failure stays the caller's to retry.
  */
 async function requireLeaseAdb(device: DeviceInfo): Promise<AndroidAdbExecutor> {
   const { resolveScopedAndroidAdbExecutor } = await import('../adb-executor.ts');
@@ -108,7 +112,7 @@ async function requireLeaseAdb(device: DeviceInfo): Promise<AndroidAdbExecutor> 
     try {
       return await adb(args, options);
     } catch (error) {
-      if (!isClosedLeaseError(error)) throw error;
+      if (!isLeaseConnectionClosedError(error) && !isProviderInstanceEndedError(error)) throw error;
       throw new AppError(
         'COMMAND_FAILED',
         'The Android lease connection is closed.',
@@ -117,12 +121,6 @@ async function requireLeaseAdb(device: DeviceInfo): Promise<AndroidAdbExecutor> 
       );
     }
   };
-}
-
-/** A provider refuses a closed lease's call with `DEVICE_NOT_FOUND` or an ended instance. */
-function isClosedLeaseError(error: unknown): boolean {
-  const code = typeof error === 'object' && error !== null ? Reflect.get(error, 'code') : undefined;
-  return code === 'DEVICE_NOT_FOUND' || isProviderInstanceEndedError(error);
 }
 
 /** Host commands for a local device, or the lease's own executor for a leased one. */
@@ -171,9 +169,9 @@ async function readLeaseClock(adb: AndroidAdbExecutor, signal?: AbortSignal): Pr
 }
 
 /**
- * A lease command that got no usable answer. A failure adb names and does not retry means the
- * lease's device is gone, so the error carries `owner-unavailable` and ends the stream's PID
- * polling; any other failed answer leaves the poll to retry.
+ * A lease command that got no usable answer. An answer, even an adb refusal such as an
+ * unauthorized or missing device, does not prove the lease ended, so the stream's PID polling
+ * retries it; only the provider's typed closed-lease refusal ends the stream.
  */
 async function leaseLookupFailure(
   message: string,
@@ -182,9 +180,6 @@ async function leaseLookupFailure(
   const { classifyAdbFailure } = await import('../adb-executor.ts');
   const failure = classifyAdbFailure(result.stderr, result.stdout);
   return new AppError('COMMAND_FAILED', message, {
-    ...(failure && !failure.retriable
-      ? { reason: DURABLE_RESOURCE_REASONS.ownerUnavailable.reason }
-      : {}),
     ...(failure ? { adbFailure: failure.reason } : {}),
     exitCode: result.exitCode,
     stderr: result.stderr.trim(),

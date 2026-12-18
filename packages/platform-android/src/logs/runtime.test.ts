@@ -278,9 +278,12 @@ describe('Android app-log runtime', () => {
     pidPath: '/tmp/app-log.pid',
     fence: { token: 'fence', generation: 1 },
   };
-  // The provider's refusal for a call on a lease it already released.
+  // The provider's typed refusal for a call on a lease whose connection closed.
   const closedLease = () =>
-    Object.assign(new Error('The lease is closed.'), { code: 'DEVICE_NOT_FOUND' });
+    Object.assign(new Error('The lease is closed.'), {
+      code: 'DEVICE_NOT_FOUND',
+      details: { reason: 'lease-connection-closed' },
+    });
   type LeaseAnswer = { stdout: string; stderr: string; exitCode: number };
   const answer = (stdout: string): LeaseAnswer => ({ stdout, stderr: '', exitCode: 0 });
 
@@ -349,6 +352,37 @@ describe('Android app-log runtime', () => {
     expect(lookupSignals.every((signal) => signal instanceof AbortSignal)).toBe(true);
     expect(fixture.terminated()).toBe(true);
     await vi.waitFor(() => expect(fixture.outputDisposed()).toBe(true));
+  });
+
+  test('a lease stream keeps polling through adb refusals and an untyped device error', async () => {
+    const fixture = hostFixture({ processTransportMode: 'transport-composed' });
+    (fixture.host as { clock: AppLogRuntimeHost['clock'] }).clock = {
+      now: () => 100,
+      sleep: async () => await new Promise<void>((resolve) => setTimeout(resolve, 0)),
+    };
+    const refusal = (stderr: string): LeaseAnswer => ({ stdout: '', stderr, exitCode: 1 });
+    const lookups: Array<LeaseAnswer | Error> = [
+      answer('123\n'),
+      refusal('adb: device unauthorized'),
+      refusal('adb: no devices/emulators found'),
+      Object.assign(new Error('device busy'), { code: 'DEVICE_NOT_FOUND' }),
+    ];
+    let recovered = 0;
+    const started = await startLeaseLogs(fixture, async (args) => {
+      if (args.includes('date')) return answer('1734450000.250\n');
+      const next = lookups.shift();
+      if (next instanceof Error) throw next;
+      if (next) return next;
+      recovered += 1;
+      return answer('123\n');
+    });
+    const handle = started?.pendingHandle.transfer();
+
+    await vi.waitFor(() => expect(recovered).toBeGreaterThan(0));
+    expect(handle?.inspect()).toMatchObject({ state: 'active' });
+    expect(handle?.inspect().failure).toBeUndefined();
+    expect(fixture.terminated()).toBe(false);
+    await handle?.finish();
   });
 
   test('a lease runtime reattaches and cleans up from the local marker, without any ADB', async () => {

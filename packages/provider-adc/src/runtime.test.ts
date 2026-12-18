@@ -505,3 +505,43 @@ it('binds app logs to the lease ADB and keeps screen recording refused', async (
     await runtime.leaseLifecycle.release!(lease);
   }
 });
+
+it('refuses lease ADB calls with a typed closed-connection reason once the tunnel ends', async () => {
+  const provider = vi.spyOn(adbModule, 'createAdbProvider').mockReturnValue({ exec: vi.fn() });
+  const closed = new AbortController();
+  vi.mocked(connectAdb).mockResolvedValueOnce({
+    serial: 'localfilesystem:/test-device',
+    socketSpec: 'localfilesystem:/test-server',
+    closed: closed.signal,
+    close: async () => {},
+  });
+  const config = credentials({
+    ADC_LEASE_TOKEN: 'lease',
+    ADC_ADB_WEBSOCKET_URL: url,
+    ADC_API_URL: 'https://adc.test',
+  });
+  const android = {
+    createLeaseInteractor: vi.fn(),
+    getForegroundApp: vi.fn(),
+    bindDeployment: vi.fn(),
+    bindPerformance: vi.fn(),
+    bindAppLogs: vi.fn(),
+  };
+  const { runtime } = createRegistration(config, {}, android);
+  try {
+    await runtime.leaseLifecycle.allocate!(lease, { flags: { target: 'mobile' } });
+    const socket = provider.mock.calls[0]![1];
+    expect(socket()).toBe('localfilesystem:/test-server');
+    closed.abort();
+    await vi.waitFor(() => expect(() => socket()).toThrow());
+    expect(() => socket()).toThrow(
+      expect.objectContaining({
+        code: 'DEVICE_NOT_FOUND',
+        details: { reason: 'lease-connection-closed' },
+      }),
+    );
+  } finally {
+    provider.mockRestore();
+    await runtime.leaseLifecycle.release!(lease);
+  }
+});

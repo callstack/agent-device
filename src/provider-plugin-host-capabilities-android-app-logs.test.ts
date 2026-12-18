@@ -32,9 +32,12 @@ test('lease app logs answer through the lease ADB, and refuse once it is gone', 
   const adb = {
     exec: async (args: readonly string[]) => {
       calls.push(args.join(' '));
-      // A released lease refuses every call, as the provider's session lookup does.
+      // A released lease refuses every call with its typed closed-connection reason.
       if (!connected)
-        throw Object.assign(new Error('The lease is closed.'), { code: 'DEVICE_NOT_FOUND' });
+        throw Object.assign(new Error('The lease is closed.'), {
+          code: 'DEVICE_NOT_FOUND',
+          details: { reason: 'lease-connection-closed' },
+        });
       const stdout = args.includes('pidof') ? '123\n' : 'ok\n';
       return { stdout, stderr: '', exitCode: 0 };
     },
