@@ -149,7 +149,7 @@ extension RunnerTests {
     let keyboardBaseline = observeKeyboard ? textEntryKeyboardFrame(app: activeApp) : nil
     // A cold focus tap can expose a keyboard before XCTest can read its frame.
     if observeKeyboard && keyboardBaseline == nil && !keyboardUpAtFocus {
-      keyboardUpAtFocus = safely("KEYBOARD_EXISTS") { activeApp.keyboards.firstMatch.exists } ?? false
+      keyboardUpAtFocus = keyboardElementExists(app: activeApp)
     }
 #endif
     let textResult = try typeTextReliably(
