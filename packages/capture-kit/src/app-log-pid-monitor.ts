@@ -105,6 +105,7 @@ async function pollActiveProcessPid(
     if (!(await waitForPidPoll(input, wait))) return;
     const observedPid = await resolvePidOrUnknown(input).catch(async (error: unknown) => {
       await scopedProcess.process.terminate();
+      await scopedProcess.process.wait.catch(() => {});
       throw error;
     });
     if (input.stopped()) return;

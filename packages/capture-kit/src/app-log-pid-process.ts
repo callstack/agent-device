@@ -71,6 +71,14 @@ export async function createPidScopedAppLogProcess(
     );
     throw error;
   }
+  // Finish and a monitor that failed on its own both close the sink. It closes once; a failed
+  // close is retried by the next finish.
+  let outputDisposal: Promise<void> | undefined;
+  const disposeOutput = async () =>
+    await (outputDisposal ??= output[Symbol.asyncDispose]().catch((error: unknown) => {
+      outputDisposal = undefined;
+      throw error;
+    }));
   const monitor = monitorPidScopedProcess({
     initialProcess: active && initialPid ? { pid: initialPid, process: active } : undefined,
     stopped: () => stopped,
@@ -88,8 +96,10 @@ export async function createPidScopedAppLogProcess(
         markerPath: options.pidPath,
       }),
     sleep: async (milliseconds, signal) => await options.host.clock.sleep(milliseconds, signal),
-  }).catch(() => {
+  }).catch(async () => {
     state = 'failed';
+    // The monitor fails only after its child has drained, so nothing writes to the sink any more.
+    await disposeOutput().catch(() => {});
   });
   const cleanupSteps = new Set([
     async () => {
@@ -97,7 +107,7 @@ export async function createPidScopedAppLogProcess(
       await active?.terminate();
     },
     async () => await monitor,
-    async () => await output[Symbol.asyncDispose](),
+    disposeOutput,
   ]);
   let finishPromise: ReturnType<typeof finishPidScopedProcess> | undefined;
   const finish = async () =>

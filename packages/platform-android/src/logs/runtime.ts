@@ -9,6 +9,7 @@ import {
 } from '@agent-device/capture-kit';
 import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import { isApksimSerial, type DeviceInfo } from '@agent-device/kernel/device';
+import { isProviderInstanceEndedError } from '@agent-device/contracts/lease-scope';
 import type { AndroidAdbExecutor } from '../adb-transport.ts';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import { apksimAppLogPlan, doctorApksimAppLogs, type ApksimLogProcesses } from '../apksim/logs.ts';
@@ -56,14 +57,14 @@ function createAppLogRuntime(
             signal,
           ),
     validateStart: ({ input }) => assertAndroidLogPackageSafe(input.appBundleId),
-    process: async ({ host: runtimeHost, device, input }) => {
+    process: async ({ host: runtimeHost, device, input, signal }) => {
       if (apksim && isApksimSerial(device.id)) {
         return apksimAppLogPlan(device, input.appBundleId, apksim);
       }
       const lease = owner ? await requireLeaseAdb(device) : undefined;
       // A leased device's buffer can hold an earlier session's lines for the same process, so every
       // spawn starts at the device time this stream began.
-      const since = lease ? await readLeaseClock(lease) : undefined;
+      const since = lease ? await readLeaseClock(lease, signal) : undefined;
       return {
         resolvePid: androidPidResolver(lease ?? runtimeHost, device.id, input.appBundleId),
         command: (pid) => ({
@@ -95,12 +96,33 @@ function createAppLogRuntime(
   });
 }
 
-/** The lease's ADB executor from the active scope, kept for steps that run after this request. */
+/**
+ * The lease's ADB executor from the active scope, kept for steps that run after this request. A
+ * call the closed lease refuses ends as `owner-unavailable`, however the provider reports it.
+ */
 async function requireLeaseAdb(device: DeviceInfo): Promise<AndroidAdbExecutor> {
   const { resolveScopedAndroidAdbExecutor } = await import('../adb-executor.ts');
   const adb = resolveScopedAndroidAdbExecutor(device);
   if (!adb) throw new AppError('DEVICE_NOT_FOUND', 'The Android lease has no ADB connection.');
-  return adb;
+  return async (args, options) => {
+    try {
+      return await adb(args, options);
+    } catch (error) {
+      if (!isClosedLeaseError(error)) throw error;
+      throw new AppError(
+        'COMMAND_FAILED',
+        'The Android lease connection is closed.',
+        { reason: DURABLE_RESOURCE_REASONS.ownerUnavailable.reason },
+        error,
+      );
+    }
+  };
+}
+
+/** A provider refuses a closed lease's call with `DEVICE_NOT_FOUND` or an ended instance. */
+function isClosedLeaseError(error: unknown): boolean {
+  const code = typeof error === 'object' && error !== null ? Reflect.get(error, 'code') : undefined;
+  return code === 'DEVICE_NOT_FOUND' || isProviderInstanceEndedError(error);
 }
 
 /** Host commands for a local device, or the lease's own executor for a leased one. */
@@ -119,7 +141,7 @@ function androidPidResolver(route: AndroidLogRoute, deviceId: string, appBundleI
       signal,
     });
     const pid = firstNumericAppLogPid(result.stdout);
-    // `pidof` exits 1 with no output when the app has no process; anything else is the lease.
+    // `pidof` exits 1 with no output when the app has no process.
     if (pid || result.exitCode === 0 || (result.exitCode === 1 && !result.stderr.trim())) {
       return pid;
     }
@@ -130,23 +152,28 @@ function androidPidResolver(route: AndroidLogRoute, deviceId: string, appBundleI
   };
 }
 
-/** The device clock in the `logcat -T` epoch form, read through the lease. */
-async function readLeaseClock(adb: AndroidAdbExecutor): Promise<string> {
+/**
+ * The device clock as a fractional epoch, the `logcat -T` form, read through the lease. A clock
+ * without sub-second digits would admit lines written earlier in that second, so it refuses.
+ */
+async function readLeaseClock(adb: AndroidAdbExecutor, signal?: AbortSignal): Promise<string> {
   const { runAdbShell } = await import('../adb-executor.ts');
-  const result = await runAdbShell(adb, ['date', '+%s'], {
+  const result = await runAdbShell(adb, ['date', '+%s.%N'], {
     allowFailure: true,
     timeoutMs: ADB_LOOKUP_TIMEOUT_MS,
+    signal,
   });
-  const seconds = result.exitCode === 0 ? result.stdout.trim() : '';
-  if (!/^\d+$/.test(seconds)) {
-    throw await leaseLookupFailure('The Android lease did not report its clock.', result);
+  const epoch = result.exitCode === 0 ? result.stdout.trim() : '';
+  if (!/^\d+\.\d{3,9}$/.test(epoch)) {
+    throw await leaseLookupFailure('The Android lease did not report a precise clock.', result);
   }
-  return `${seconds}.000`;
+  return epoch;
 }
 
 /**
- * A lease command that reached no answer. Unless adb names a failure it retries, the lease's
- * connection is gone, so the error carries `owner-unavailable` and ends the stream's PID polling.
+ * A lease command that got no usable answer. A failure adb names and does not retry means the
+ * lease's device is gone, so the error carries `owner-unavailable` and ends the stream's PID
+ * polling; any other failed answer leaves the poll to retry.
  */
 async function leaseLookupFailure(
   message: string,
@@ -155,7 +182,9 @@ async function leaseLookupFailure(
   const { classifyAdbFailure } = await import('../adb-executor.ts');
   const failure = classifyAdbFailure(result.stderr, result.stdout);
   return new AppError('COMMAND_FAILED', message, {
-    ...(failure?.retriable ? {} : { reason: DURABLE_RESOURCE_REASONS.ownerUnavailable.reason }),
+    ...(failure && !failure.retriable
+      ? { reason: DURABLE_RESOURCE_REASONS.ownerUnavailable.reason }
+      : {}),
     ...(failure ? { adbFailure: failure.reason } : {}),
     exitCode: result.exitCode,
     stderr: result.stderr.trim(),

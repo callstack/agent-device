@@ -10,6 +10,8 @@ import type {
 import type { DurableDescriptorCodec } from '@agent-device/contracts/durable-resource-envelope';
 import { APP_LOG_ENVELOPE_FIXTURE } from './durable-resource-envelope.fixtures.ts';
 import { createAppLogLiveHandle } from './app-log-live-handle.ts';
+import { monitorPidScopedProcess } from './app-log-pid-monitor.ts';
+import { controlledSleeps, processFixture } from './app-log-pid-process.fixtures.ts';
 import {
   createAppLogRecoveryOperations,
   createAppLogStartResult,
@@ -227,4 +229,34 @@ test('app-log process marker decoding keeps incomplete or corrupt state distinct
       marker: { pid: 42, startTime: '12345', command: 'adb logcat' },
     },
   );
+});
+
+test('the PID monitor retries a failed poll but ends when its owner cannot reach the device', async () => {
+  const live = processFixture(
+    Promise.withResolvers<{ stdout: string; stderr: string; exitCode: number }>(),
+  );
+  const sleeps = controlledSleeps();
+  const lost = new AppError('COMMAND_FAILED', 'lease gone', { reason: 'owner-unavailable' });
+  const resolvePid = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('pidof timed out'))
+    .mockRejectedValueOnce(lost);
+  const monitor = monitorPidScopedProcess({
+    initialProcess: { pid: '123', process: live.process },
+    stopped: () => false,
+    setActive: vi.fn(),
+    setState: vi.fn(),
+    resolvePid,
+    startProcess: vi.fn(),
+    sleep: sleeps.sleep,
+  });
+
+  await vi.waitFor(() => assert.equal(sleeps.pending(), 1));
+  sleeps.releaseNext();
+  await vi.waitFor(() => assert.equal(sleeps.pending(), 1));
+  sleeps.releaseNext();
+  await assert.rejects(monitor, (error) => error === lost);
+  assert.equal(resolvePid.mock.calls.length, 2);
+  assert.equal(live.terminate.mock.calls.length, 1);
+  assert.equal(live.dispose.mock.calls.length, 1);
 });

@@ -32,7 +32,9 @@ test('lease app logs answer through the lease ADB, and refuse once it is gone', 
   const adb = {
     exec: async (args: readonly string[]) => {
       calls.push(args.join(' '));
-      if (!connected) return { stdout: '', stderr: 'adb: cannot connect to daemon', exitCode: 1 };
+      // A released lease refuses every call, as the provider's session lookup does.
+      if (!connected)
+        throw Object.assign(new Error('The lease is closed.'), { code: 'DEVICE_NOT_FOUND' });
       const stdout = args.includes('pidof') ? '123\n' : 'ok\n';
       return { stdout, stderr: '', exitCode: 0 };
     },
@@ -93,5 +95,5 @@ test('lease app logs answer through the lease ADB, and refuse once it is gone', 
   expect(adb.spawn).not.toHaveBeenCalled();
   expect(calls.every((call) => call.startsWith('shell '))).toBe(true);
   expect(calls.slice(0, 2)).toEqual(['shell echo ok', 'shell pidof com.example.app']);
-  expect(calls.at(-1)).toBe('shell date +%s');
+  expect(calls.at(-1)).toBe('shell date +%s.%N');
 });

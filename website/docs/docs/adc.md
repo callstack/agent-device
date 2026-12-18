@@ -63,7 +63,7 @@ agent-device logs read --session phone
 agent-device logs stop --session phone
 ```
 
-`logs` streams `logcat` for the session's app over the lease's ADB connection, including the process lookups after an app restart and the stop in a later command. The stream starts at the device time of `logs start`, so lines an earlier session left in the device buffer are not included. `logs start` fails with `COMMAND_FAILED` and reason `owner-unavailable` when the lease does not answer.
+`logs` streams `logcat` for the session's app over the lease's ADB connection, including the process lookups after an app restart and the stop in a later command. The stream starts at the device time of `logs start`, read to the millisecond or finer, so lines an earlier session left in the device buffer are not included. `logs start` fails with `COMMAND_FAILED` when the device cannot report that time or does not answer. When the lease has closed, the reason is `owner-unavailable`, and a running stream ends in the `failed` state.
 
 Stop a log stream before you disconnect. A daemon restart also ends the lease connection. The lines written before the connection ended stay in the session's `app.log`.
 
