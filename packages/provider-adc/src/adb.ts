@@ -29,11 +29,11 @@ const SETTINGS_TIMEOUT_MS = 10_000;
 /**
  * The adb client exits 255 with no stderr when a shell v2 stream closes before the device sends
  * the command's exit status. ADC can close one stream and keep the lease connection, and it sends
- * no other signal for it.
+ * no other signal for it. A device command that itself exits 255 without stderr looks the same.
  */
 const STREAM_CLOSED: AndroidAdbFailureClassification = {
   reason: 'connection_dropped',
-  hint: 'The shell stream to the leased device closed before the device reported an exit status. Retry the command.',
+  hint: 'The shell stream to the leased device closed before the device reported an exit status. The command may have run: check the device state before you repeat a command that changes it.',
   retriable: true,
 };
 
@@ -59,53 +59,75 @@ export function adbEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   };
 }
 
+export type AdcAdbProvider = AndroidAdbProvider & {
+  /** Restores the verification value the lease turned off, over the closing tunnel's socket. */
+  restoreInstallVerification(socketSpec: string): Promise<void>;
+};
+
 export function createAdbProvider(
   serial: string,
   socket: () => string,
   env: NodeJS.ProcessEnv,
-): AndroidAdbProvider {
+): AdcAdbProvider {
   const adb = adbExecutable(env);
   const childEnv = adbEnvironment(env);
   const scope = { host: { env: childEnv, cwd: '.' }, requestEnv: {} };
-  function route(args: readonly string[], serverPort?: number) {
+  function route(args: readonly string[], serverPort?: number, socketSpec?: string) {
     const { target, command } = parseAndroidAdbArgv(args);
     if (target.hostGlobals || target.server.kind !== 'ambient' || serverPort !== undefined)
       throw new AppError('INVALID_ARGS', 'This Android lease owns its ADB server.');
     requireManagedAndroidAdbCommand(command);
     const selected = requireManagedAndroidAdbSerial(target, serial);
-    const socketSpec = socket();
     return serializeAndroidAdbInvocation({
-      target: { ...selected, hostGlobals: ['-L', socketSpec] },
+      target: { ...selected, hostGlobals: ['-L', socketSpec ?? socket()] },
       command,
     });
   }
-  const run: AndroidAdbExecutor = async (args, options) => {
-    const argv = route(args, options?.serverPort);
+  async function run(...[args, options, socketSpec]: [...Parameters<AndroidAdbExecutor>, string?]) {
+    const argv = route(args, options?.serverPort, socketSpec);
     const terminal = () =>
       withoutCommandExecutorOverride(() => runCmd(adb, argv, { ...options, env: childEnv }));
     return await withCommandHost(scope, terminal);
-  };
-  let installs: Promise<unknown> = Promise.resolve();
-  // Concurrent installs share one setting, so they run one at a time.
-  function installWithoutVerification(install: () => ReturnType<AndroidAdbExecutor>) {
-    const next = installs.then(async () => await withoutInstallVerification(run, install));
-    installs = next.catch(() => {});
-    return next;
+  }
+  async function shell(...[args, options, socketSpec]: Parameters<typeof run>) {
+    try {
+      const result = await run(args, options, socketSpec);
+      return endedWithoutExitStatus(result) ? { ...result, failure: STREAM_CLOSED } : result;
+    } catch (error) {
+      if (error instanceof AppError && endedWithoutExitStatus(error.details ?? {}))
+        throw attachAdbFailureHint(error, STREAM_CLOSED);
+      throw error;
+    }
+  }
+  const settings = async (words: [verb: string, ...value: string[]], socketSpec?: string) =>
+    await runAdbShell(
+      async (args, options) => await shell(args, options, socketSpec),
+      ['settings', words[0], ...VERIFY_ADB_INSTALLS, ...words.slice(1)],
+      { timeoutMs: SETTINGS_TIMEOUT_MS },
+    );
+  // Saved before the write, so the lease restores a write whose outcome it never saw.
+  let saved: string | undefined;
+  let disabling: Promise<void> | undefined;
+  async function disableVerification() {
+    const previous = (await settings(['get'])).stdout.trim();
+    if (!VERIFICATION_ON.has(previous)) return;
+    saved ??= previous;
+    await settings(['put', '0']);
   }
   return {
     exec: async (args, options) => {
       const command = parseAndroidAdbArgv(args).command[0] ?? '';
-      if (INSTALL_COMMANDS.has(command))
-        return await installWithoutVerification(async () => await run(args, options));
-      if (!DEVICE_SHELL_COMMANDS.has(command)) return await run(args, options);
-      try {
-        const result = await run(args, options);
-        return endedWithoutExitStatus(result) ? { ...result, failure: STREAM_CLOSED } : result;
-      } catch (error) {
-        if (error instanceof AppError && endedWithoutExitStatus(error.details ?? {}))
-          throw attachAdbFailureHint(error, STREAM_CLOSED);
-        throw error;
+      if (INSTALL_COMMANDS.has(command)) {
+        // The first install turns verification off for the whole lease; a failed attempt runs again.
+        disabling ??= disableVerification().catch((error: unknown) => {
+          disabling = undefined;
+          throw error;
+        });
+        await disabling;
+        return await run(args, options);
       }
+      if (DEVICE_SHELL_COMMANDS.has(command)) return await shell(args, options);
+      return await run(args, options);
     },
     spawn: (args, options) => {
       const argv = route(args, options?.serverPort);
@@ -117,32 +139,18 @@ export function createAdbProvider(
         env: childEnv,
       });
     },
+    async restoreInstallVerification(socketSpec) {
+      if (saved === undefined) return;
+      const words: [string, ...string[]] = saved === 'null' ? ['delete'] : ['put', saved];
+      try {
+        await settings(words, socketSpec);
+      } catch (error) {
+        // Writing the saved value again is idempotent, so one dropped stream gets one more try.
+        if (!(error instanceof AppError) || error.details?.adbFailure !== 'connection_dropped')
+          throw error;
+        await settings(words, socketSpec);
+      }
+      saved = undefined;
+    },
   };
-}
-
-/** Turns adb install verification off for one install and restores the device's value after it. */
-async function withoutInstallVerification(
-  adb: AndroidAdbExecutor,
-  install: () => ReturnType<AndroidAdbExecutor>,
-) {
-  const settings = async (words: string[], allowFailure: boolean) =>
-    await runAdbShell(adb, ['settings', ...words], {
-      allowFailure,
-      timeoutMs: SETTINGS_TIMEOUT_MS,
-    });
-  const read = await settings(['get', ...VERIFY_ADB_INSTALLS], true);
-  const previous = read.stdout.trim();
-  if (read.exitCode !== 0 || !VERIFICATION_ON.has(previous)) return await install();
-  const disabled = await settings(['put', ...VERIFY_ADB_INSTALLS, '0'], true);
-  if (disabled.exitCode !== 0) return await install();
-  try {
-    return await install();
-  } finally {
-    await settings(
-      previous === 'null'
-        ? ['delete', ...VERIFY_ADB_INSTALLS]
-        : ['put', ...VERIFY_ADB_INSTALLS, previous],
-      false,
-    );
-  }
 }
