@@ -224,10 +224,11 @@ test('retrying a failed retirement leaves the promoted URL port alone', async ()
 test('a failed launch after a single-route swap reports the route it lost', async () => {
   const { close, params } = await setup(limrunIos, true);
   const failure = new Error('launch failed');
+  const rollback = vi.fn(async () => {});
   const change = await planMetroForward({
     ...params,
     runtime: localMetro(9999),
-    start: vi.fn(async () => async () => {}),
+    start: async () => rollback,
   });
   // The swap closes the previous tunnel as the new one starts.
   expect(close).toHaveBeenCalledTimes(1);
@@ -239,14 +240,16 @@ test('a failed launch after a single-route swap reports the route it lost', asyn
       requestedPort: 9999,
     },
   });
+  expect(rollback).toHaveBeenCalledTimes(1);
 });
 
 test('a returned refusal after a single-route swap also names the lost route', async () => {
   const { close, params } = await setup(limrunIos, true);
+  const rollback = vi.fn(async () => {});
   const change = await planMetroForward({
     ...params,
     runtime: localMetro(9999),
-    start: vi.fn(async () => async () => {}),
+    start: async () => rollback,
   });
   expect(close).toHaveBeenCalledTimes(1);
   const refusal = {
@@ -261,6 +264,7 @@ test('a returned refusal after a single-route swap also names the lost route', a
       requestedPort: 9999,
     },
   });
+  expect(rollback).toHaveBeenCalledTimes(1);
 });
 
 test('a single-route swap that also fails its rollback still names the lost route', async () => {
@@ -288,15 +292,17 @@ test('a single-route swap that also fails its rollback still names the lost rout
 test('a multi-route transport keeps its old route through a failed launch', async () => {
   const { close, params } = await setup(ANDROID_EMULATOR, false);
   const failure = new Error('launch failed');
+  const rollback = vi.fn(async () => {});
   const change = await planMetroForward({
     ...params,
     runtime: localMetro(9999),
-    start: vi.fn(async () => async () => {}),
+    start: async () => rollback,
   });
   // The failed replacement is released without cleanup error; the old adb reverse is
   // never closed, so the session keeps its previous forward.
   await expect(change.releaseUncommitted(failure)).resolves.toBeUndefined();
   expect(close).not.toHaveBeenCalled();
+  expect(rollback).toHaveBeenCalledTimes(1);
 });
 
 test('a failed replacement keeps the URL port available for promotion back to Metro', async () => {

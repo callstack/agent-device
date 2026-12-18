@@ -200,7 +200,8 @@ test('a single-route replacement that fails after the swap names the route it lo
     );
   expect(await open(8085, async () => firstRelease)).toMatchObject({ ok: true });
   mockDispatch.mockRejectedValueOnce(new Error('launch failed'));
-  const failedCreate = vi.fn(async () => async () => {});
+  const releaseReplacement = vi.fn(async () => {});
+  const failedCreate = vi.fn(async () => releaseReplacement);
   await expect(open(8086, failedCreate)).rejects.toMatchObject({
     message: 'launch failed',
     details: {
@@ -211,6 +212,7 @@ test('a single-route replacement that fails after the swap names the route it lo
   });
   expect(firstRelease).toHaveBeenCalledTimes(1);
   expect(failedCreate).toHaveBeenCalledTimes(1);
+  expect(releaseReplacement).toHaveBeenCalledTimes(1);
   expect(store.get(session)?.metroForward?.activePort).toBeUndefined();
   expect(await open(8085, async () => async () => {})).toMatchObject({
     ok: true,
