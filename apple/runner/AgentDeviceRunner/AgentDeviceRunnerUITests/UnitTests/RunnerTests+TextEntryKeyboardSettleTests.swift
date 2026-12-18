@@ -29,12 +29,11 @@ extension RunnerTests {
     var polls = 0
     textEntryKeyboardSettleReadForTesting = {
       defer { polls += 1 }
-      // The keyboard dropped as the last key record ran and is still moving back: the first two
-      // reads are a hidden frame, the next two differ as it returns, and the fifth read holds the
-      // returned frame, so the settle must poll five times and hold its answer until the reads do.
+      // Include the post-focus baseline so the test is independent of the host keyboard.
       switch polls {
-      case 0...1: return Self.keyboardSettleOffscreenFrame
-      case 2: return Self.keyboardSettleMovedFrame
+      case 0: return Self.keyboardSettleFrame
+      case 1...2: return nil
+      case 3: return Self.keyboardSettleMovedFrame
       default: return Self.keyboardSettleFrame
       }
     }
@@ -43,7 +42,7 @@ extension RunnerTests {
     let response = try executeWitnessEntry(field, text: "settled")
 
     XCTAssertTrue(response.ok, String(describing: response.error))
-    XCTAssertEqual(polls, 5, "the settle stopped polling before two reads held one frame")
+    XCTAssertEqual(polls, 5, "expected a baseline and four reads through recovery")
     XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "settled")
     XCTAssertEqual(try textEntryWitnessCounts().rejected, 0)
   }
@@ -62,7 +61,7 @@ extension RunnerTests {
     let response = try executeWitnessEntry(field, text: "instant")
 
     XCTAssertTrue(response.ok, String(describing: response.error))
-    XCTAssertEqual(polls, 1, "the settle polled past a settled first read")
+    XCTAssertEqual(polls, 2, "expected only a baseline and one post-entry read")
     XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "instant")
   }
 #endif
@@ -77,13 +76,11 @@ extension RunnerTests {
     let reads: [CGRect?]
     let baseline: CGRect?
     let screenHeight: CGFloat?
-    let pollInterval: TimeInterval
     let timeout: TimeInterval
 
     func run(_ tests: RunnerTests) -> (outcome: RunnerTests.TextEntryKeyboardSettleOutcome, readCount: Int) {
       var index = 0
-      var clock = Date()
-      let start = clock
+      var clock: TimeInterval = 0
       let outcome = tests.runTextEntryKeyboardSettle(
         observe: {
           defer { index += 1 }
@@ -93,9 +90,9 @@ extension RunnerTests {
         baseline: baseline,
         screenHeight: screenHeight,
         sleep: { interval in
-          clock = start.addingTimeInterval(clock.timeIntervalSince(start) + interval)
+          clock += interval
           precondition(
-            clock.timeIntervalSince(start) <= timeout + pollInterval,
+            clock <= timeout,
             "the settle outlived its window"
           )
         },
@@ -117,7 +114,6 @@ extension RunnerTests {
       reads: reads,
       baseline: baseline,
       screenHeight: screenHeight,
-      pollInterval: Self.keyboardSettleScriptPollInterval,
       timeout: Self.keyboardSettleScriptTimeout
     )
   }
@@ -200,7 +196,7 @@ extension RunnerTests {
     XCTAssertEqual(outcome, .expired)
     XCTAssertEqual(
       Double(readCount - 1) * Self.keyboardSettleScriptPollInterval,
-      Self.keyboardSettleScriptTimeout + Self.keyboardSettleScriptPollInterval,
+      Self.keyboardSettleScriptTimeout,
       accuracy: 0.0001
     )
   }
@@ -270,7 +266,7 @@ extension RunnerTests {
         frame: nil, previousFrame: nil, baseline: Self.keyboardSettleFrame, screenHeight: 874,
         elapsed: Self.keyboardSettleScriptTimeout
       ),
-      .settled
+      .expired
     )
     XCTAssertEqual(
       Self.textEntryKeyboardSettleStep(

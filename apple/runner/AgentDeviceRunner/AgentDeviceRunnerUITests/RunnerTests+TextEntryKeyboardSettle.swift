@@ -1,10 +1,7 @@
 import XCTest
 
-// The keyboard settle a successful `type` or `fill` makes before it answers ok on an iOS
-// Simulator. On iOS 27 every XCTest key record attaches a virtual HID keyboard UIKit reads as a
-// hardware keyboard, which minimizes the software keyboard and restores it about a second later
-// (#5658), so a command can answer while the keyboard is dropping. The settle reads the keyboard
-// frame until it holds one frame, or a bounded deadline ends the wait.
+// XCTest key events can temporarily minimize the iOS 27 simulator keyboard. Wait for
+// the layout to recover after successful typing without sending another key (#5658).
 extension RunnerTests {
   enum TextEntryKeyboardSettleTiming {
     static let timeout: TimeInterval = 2.0
@@ -43,7 +40,8 @@ extension RunnerTests {
       }
       return elapsed >= timeout ? .expired : .keepWaiting
     }
-    return baseline == nil || elapsed >= timeout ? .settled : .keepWaiting
+    if baseline == nil { return .settled }
+    return elapsed >= timeout ? .expired : .keepWaiting
   }
 
   func runTextEntryKeyboardSettle(
@@ -51,13 +49,13 @@ extension RunnerTests {
     baseline: CGRect?,
     screenHeight: CGFloat?,
     sleep: (TimeInterval) -> Void,
-    now: () -> Date = Date.init
+    now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
   ) -> TextEntryKeyboardSettleOutcome {
     let startedAt = now()
     var previousFrame: CGRect?
     while true {
       let frame = observe()
-      let elapsed = now().timeIntervalSince(startedAt)
+      let elapsed = now() - startedAt
       switch Self.textEntryKeyboardSettleStep(
         frame: frame,
         previousFrame: previousFrame,
@@ -71,7 +69,7 @@ extension RunnerTests {
         return .expired
       case .keepWaiting:
         previousFrame = frame
-        sleep(TextEntryKeyboardSettleTiming.pollInterval)
+        sleep(min(TextEntryKeyboardSettleTiming.pollInterval, TextEntryKeyboardSettleTiming.timeout - elapsed))
       }
     }
   }
@@ -83,32 +81,20 @@ extension RunnerTests {
     return !remaining.isEmpty || (text.isEmpty && repairMode == .replacement)
   }
 
-  func settleTextEntryKeyboard(
-    app: XCUIApplication,
-    text: String,
-    repairMode: TextTypingRepairMode,
-    baseline: CGRect?,
-    screenHeight: CGFloat?,
-    commandId: String?
-  ) {
-    guard Self.textEntryKeyboardSettleApplies(repairMode: repairMode, text: text) else { return }
+#if os(iOS) && targetEnvironment(simulator)
+  func textEntryKeyboardFrame(app: XCUIApplication) -> CGRect? {
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
-    // A simulator-lane test can replace the keyboard-frame read so the command's settle runs over
-    // recorded frames while the command around it stays real.
-    if let injected = textEntryKeyboardSettleReadForTesting {
-      runTextEntryKeyboardSettle(
-        observe: injected,
-        baseline: baseline,
-        screenHeight: screenHeight,
-        sleep: { sleepFor($0) }
-      )
-      return
-    }
+    if let injected = textEntryKeyboardSettleReadForTesting { return injected() }
 #endif
+    return visibleKeyboardFrame(app: app)
+  }
+
+  @MainActor
+  func settleTextEntryKeyboard(app: XCUIApplication, baseline: CGRect?, commandId: String?) {
     let outcome = runTextEntryKeyboardSettle(
-      observe: { self.visibleKeyboardFrame(app: app) },
+      observe: { self.textEntryKeyboardFrame(app: app) },
       baseline: baseline,
-      screenHeight: screenHeight,
+      screenHeight: soleDisplayPortraitSize()?.height,
       sleep: { sleepFor($0) }
     )
     NSLog(
@@ -117,4 +103,5 @@ extension RunnerTests {
       outcome == .settled ? "settled" : "expired"
     )
   }
+#endif
 }
