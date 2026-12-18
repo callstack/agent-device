@@ -11,6 +11,7 @@ export type { AndroidFramePerfSample } from './perf-frame-parser.ts';
 
 const ANDROID_FRAME_PERF_TIMEOUT_MS = 15_000;
 const ANDROID_FRAME_RESET_TIMEOUT_MS = 3_000;
+const ANDROID_DISPLAY_PROBE_TIMEOUT_MS = 3_000;
 
 export type AndroidFramePerfOptions = {
   adb?: AndroidAdbExecutor;
@@ -23,23 +24,35 @@ export async function sampleAndroidFramePerf(
 ): Promise<AndroidFramePerfSample> {
   const adb = resolveAndroidAdbExecutor(device, options.adb);
   try {
+    const displayRefreshRateHz = await probeAndroidDisplayRefreshRateHz(adb);
     const result = await runAdbShell(adb, ['dumpsys', 'gfxinfo', packageName, 'framestats'], {
-      timeoutMs: ANDROID_FRAME_PERF_TIMEOUT_MS,
-    });
-    const display = await runAdbShell(adb, ['dumpsys', 'display'], {
-      allowFailure: true,
       timeoutMs: ANDROID_FRAME_PERF_TIMEOUT_MS,
     });
     const sample = parseAndroidFramePerfSample(
       result.stdout,
       packageName,
       new Date().toISOString(),
-      parseAndroidDisplayRefreshRateHz(display.stdout),
+      displayRefreshRateHz,
     );
     await resetAndroidFramePerfStats(device, packageName, options);
     return sample;
   } catch (error) {
     throw annotateAndroidFramePerfSamplingError(packageName, error);
+  }
+}
+
+// The rate is optional evidence: a failed read leaves it unknown and never fails the sample.
+async function probeAndroidDisplayRefreshRateHz(
+  adb: AndroidAdbExecutor,
+): Promise<number | undefined> {
+  try {
+    const display = await runAdbShell(adb, ['dumpsys', 'display'], {
+      allowFailure: true,
+      timeoutMs: ANDROID_DISPLAY_PROBE_TIMEOUT_MS,
+    });
+    return parseAndroidDisplayRefreshRateHz(display.stdout);
+  } catch {
+    return undefined;
   }
 }
 

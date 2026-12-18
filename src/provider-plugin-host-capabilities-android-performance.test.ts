@@ -77,7 +77,13 @@ test('Limrun performance reads use the provider ADB and collect heap artifacts',
     sampling: { method: 'adb-shell-dumpsys-meminfo' },
   });
   await expect(operations.perfFrames!({ appId: 'com.example.app' })).resolves.toMatchObject({
-    metric: { available: true, totalFrameCount: 100, droppedFrameCount: 5, refreshRateHz: 30 },
+    metric: {
+      available: true,
+      totalFrameCount: 100,
+      droppedFrameCount: 5,
+      refreshRateHz: 30,
+      frameDeadlineMs: 33.3,
+    },
   });
   expect(frameWindowCleared).toBe(true);
   const heap = `${dir}/heap.hprof`;

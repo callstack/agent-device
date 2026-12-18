@@ -9,6 +9,7 @@ import {
   parseAndroidDisplayRefreshRateHz,
   parseAndroidFramePerfSample,
 } from '../perf-frame-parser.ts';
+import { sampleAndroidFramePerf } from '../perf-frame.ts';
 import { captureAndroidHeapSnapshot, parseAndroidMemInfoSample } from '../perf.ts';
 import {
   cleanupAndroidNativePerfSession,
@@ -224,6 +225,96 @@ test('parseAndroidDisplayRefreshRateHz reads the active render frame rate', () =
   assert.equal(parseAndroidDisplayRefreshRateHz(dumpsys.join('\n')), 30);
   assert.equal(parseAndroidDisplayRefreshRateHz('mActiveRenderFrameRate=60.000004'), 60);
   assert.equal(parseAndroidDisplayRefreshRateHz(''), undefined);
+});
+
+test('parseAndroidDisplayRefreshRateHz falls back to the SurfaceFlinger mode on Android 12 and 13', () => {
+  const dumpsys =
+    '  mActiveSfDisplayMode=DisplayMode{id=0, width=1080, refreshRate=60.0, appVsyncOffsetNanos=1}';
+  assert.equal(parseAndroidDisplayRefreshRateHz(dumpsys), 60);
+});
+
+test('parseAndroidDisplayRefreshRateHz omits the rate when displays disagree', () => {
+  const dumpsys = ['  mActiveRenderFrameRate=120.0', '  mActiveRenderFrameRate=60.0'].join('\n');
+  assert.equal(parseAndroidDisplayRefreshRateHz(dumpsys), undefined);
+});
+
+test('parseAndroidFramePerfSample measures rows without a summary against the display period', () => {
+  const rows = [
+    'Flags,IntendedVsync,FrameCompleted',
+    '0,1000000000,1020000000',
+    '0,1033333333,1043333333',
+  ].join('\n');
+  const sample = parseAndroidFramePerfSample(
+    rows,
+    'com.example.app',
+    '2026-04-01T10:00:00.000Z',
+    60,
+  );
+
+  assert.equal(sample.droppedFrameCount, 1);
+  assert.equal(sample.frameDeadlineMs, 16.7);
+  assert.equal(sample.refreshRateHz, 60);
+});
+
+test('parseAndroidFramePerfSample omits the display rate when frame intervals contradict it', () => {
+  const sample = parseAndroidFramePerfSample(
+    [
+      'Total frames rendered: 2',
+      'Janky frames: 0 (0.00%)',
+      'Profile data in ms:',
+      'Flags,IntendedVsync,FrameInterval,FrameCompleted',
+      '0,1000000000,8333333,1005000000',
+      '0,1008333333,8333333,1013000000',
+    ].join('\n'),
+    'com.example.app',
+    '2026-04-01T10:00:00.000Z',
+    60,
+  );
+
+  assert.equal(sample.refreshRateHz, undefined);
+  assert.equal(sample.frameDeadlineMs, undefined);
+});
+
+test('parseAndroidFramePerfSample keeps the display rate when frame intervals agree', () => {
+  const sample = parseAndroidFramePerfSample(
+    [
+      'Total frames rendered: 2',
+      'Janky frames: 0 (0.00%)',
+      'Profile data in ms:',
+      'Flags,IntendedVsync,FrameInterval,FrameCompleted',
+      '0,1000000000,33333332,1005000000',
+      '0,1033333332,33333332,1038000000',
+    ].join('\n'),
+    'com.example.app',
+    '2026-04-01T10:00:00.000Z',
+    30,
+  );
+
+  assert.equal(sample.refreshRateHz, 30);
+  assert.equal(sample.frameDeadlineMs, 33.3);
+});
+
+test('sampleAndroidFramePerf keeps frame stats and resets when the display read fails', async () => {
+  const calls: string[] = [];
+  const adb: AndroidAdbExecutor = async (args) => {
+    calls.push(args.join(' '));
+    if (args.join(' ') === 'shell dumpsys display') throw new Error('adb transport lost');
+    return {
+      stdout: 'Total frames rendered: 10\nJanky frames: 2 (20.00%)\n',
+      stderr: '',
+      exitCode: 0,
+    };
+  };
+
+  const sample = await sampleAndroidFramePerf(ANDROID_EMULATOR, 'com.example.app', { adb });
+
+  assert.equal(sample.droppedFrameCount, 2);
+  assert.equal(sample.refreshRateHz, undefined);
+  assert.deepEqual(calls, [
+    'shell dumpsys display',
+    'shell dumpsys gfxinfo com.example.app framestats',
+    'shell dumpsys gfxinfo com.example.app reset',
+  ]);
 });
 
 test('parseAndroidFramePerfSample prefers Android gfxinfo janky frame summary', () => {

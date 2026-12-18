@@ -515,7 +515,7 @@ function androidDisplayRotationAdbResult(
 ): AndroidAdbResult | undefined {
   if (key !== 'shell dumpsys display') return undefined;
   return {
-    stdout: `    mCurrentOrientation=${state?.userRotation ?? '0'}\n`,
+    stdout: `    mCurrentOrientation=${state?.userRotation ?? '0'}\n    mActiveRenderFrameRate=60.000004\n`,
     stderr: '',
     exitCode: 0,
   };
