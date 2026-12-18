@@ -112,6 +112,23 @@ export function isAndroidSnapshotHelperSessionGenerationChanged(error: unknown):
   );
 }
 
+/** Refuses a command whose session was replaced; no byte of it reached any helper. */
+export function androidSnapshotHelperSessionGenerationChanged(
+  command: string | undefined,
+  port: number,
+): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    'Android snapshot helper session was replaced before the command was sent',
+    {
+      command,
+      port,
+      reason: SNAPSHOT_HELPER_SESSION_REASONS.generationChanged.reason,
+      dispatched: 'no',
+    },
+  );
+}
+
 /**
  * The listener did not prove the session secret, so it is not the helper this session launched
  * (another process can bind a freed abstract name). No command byte was sent to it.
@@ -182,16 +199,7 @@ export function sendAndroidSnapshotHelperSessionCommand(
   const commandName = command.split(' ', 1)[0];
   const replaced = (): AndroidSnapshotHelperSessionSendOutcome => ({
     kind: 'notSent',
-    error: new AppError(
-      'COMMAND_FAILED',
-      'Android snapshot helper session was replaced before the command was sent',
-      {
-        command: commandName,
-        port,
-        reason: SNAPSHOT_HELPER_SESSION_REASONS.generationChanged.reason,
-        dispatched: 'no',
-      },
-    ),
+    error: androidSnapshotHelperSessionGenerationChanged(commandName, port),
   });
   // A stale generation is refused before it connects, so its closed port never reads as a failure.
   if (stillCurrent && !stillCurrent()) return Promise.resolve(replaced());

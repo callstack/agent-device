@@ -111,17 +111,18 @@ test('an input held for one generation is never sent to its replacement', async 
   await device.capture();
   device.sessionRequests.length = 0;
 
-  const headers = await runAndroidSnapshotHelperSessionTouchCommand({
-    deviceKey: device.deviceKey,
-    session: first,
-    action: 'input',
-    helper: first.helper,
-    payloadBase64: Buffer.from(JSON.stringify({ kind: 'tap', x: 1, y: 2 })).toString('base64'),
-    timeoutMs: 2_000,
-  });
-
-  // Nothing was sent, so the caller falls back.
-  assert.equal(headers, undefined);
+  // Refused with the typed reason, so the caller never runs one-shot over the replacement.
+  await assert.rejects(
+    runAndroidSnapshotHelperSessionTouchCommand({
+      deviceKey: device.deviceKey,
+      session: first,
+      action: 'input',
+      helper: first.helper,
+      payloadBase64: Buffer.from(JSON.stringify({ kind: 'tap', x: 1, y: 2 })).toString('base64'),
+      timeoutMs: 2_000,
+    }),
+    isAndroidSnapshotHelperSessionGenerationChanged,
+  );
   assert.deepEqual(
     device.sessionRequests.filter((request) => request.startsWith('input ')),
     [],

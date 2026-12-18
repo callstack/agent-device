@@ -17,6 +17,7 @@ import {
   isAndroidSnapshotHelperSessionRequestTimeout,
   parseAndroidSnapshotHelperSessionTouchResponse,
   requestAndroidSnapshotHelperSessionSnapshot,
+  androidSnapshotHelperSessionGenerationChanged,
   isAndroidSnapshotHelperSessionGenerationChanged,
   isAndroidSnapshotHelperSessionPeerUnverified,
   sendAndroidSnapshotHelperSessionCommand,
@@ -197,7 +198,10 @@ async function runSessionTouchCommand(
 async function resolveSessionForTouchCommand(
   params: AndroidSnapshotHelperSessionTouchCommand,
 ): Promise<AndroidSnapshotHelperSession | undefined> {
-  if (params.session && !isCurrentAndroidSnapshotHelperSession(params.session)) return undefined;
+  // A held generation that was replaced is refused, never run one-shot over its replacement.
+  if (params.session && !isCurrentAndroidSnapshotHelperSession(params.session)) {
+    throw androidSnapshotHelperSessionGenerationChanged(params.action, params.session.port);
+  }
   const session = params.session ?? (await getLiveAndroidSnapshotHelperSession(params.deviceKey));
   if (!session || matchesSessionHelperIdentity(session.helper, params.helper)) return session;
   // A different helper binary was selected for this device (e.g. a provider-supplied artifact).
