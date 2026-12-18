@@ -90,7 +90,9 @@ function resolveSessionLogStatus(
     notes:
       snapshot.state === 'failed' && session.appLogFailure
         ? [buildAppLogFailureNote(session.appLogFailure)]
-        : buildAppLogStateNotes(snapshot.state),
+        : snapshot.state === 'failed' && snapshot.failureMessage
+          ? [snapshot.failureMessage]
+          : buildAppLogStateNotes(snapshot.state),
   };
 }
 
@@ -270,6 +272,7 @@ function handleLogsPath(params: LogsHandlerParams, backend: LogBackend): DaemonR
       modifiedAt: metadata.modifiedAt,
       startedAt: status.startedAt ? new Date(status.startedAt).toISOString() : undefined,
       failureCode: status.failureCode,
+      failureReason: status.failureReason,
       failureMessage: status.failureMessage,
       hint:
         status.hint ??
@@ -299,6 +302,7 @@ async function handleLogsDoctor(
       backend: status.backend,
       checks: doctor.checks,
       failureCode: status.failureCode,
+      failureReason: status.failureReason,
       failureMessage: status.failureMessage,
       hint: status.hint,
       notes: mergeLogDoctorNotes(doctor.notes, status),
@@ -391,12 +395,28 @@ async function handleLogsStop(params: LogsHandlerParams): Promise<DaemonResponse
     return errorResponse('INVALID_ARGS', 'no app log stream active');
   }
   const outPath = sessionStore.resolveAppLogPath(ref);
+  // A stream that failed on its own reports why, read before the stop clears it.
+  const failed = inspectSessionAppLog(session);
   await finishSessionAppLog({
     intent: 'capture',
     ref: params.ref,
     sessionStore,
   });
-  return { ok: true, data: { path: outPath, stopped: true } };
+  return {
+    ok: true,
+    data: {
+      path: outPath,
+      stopped: true,
+      ...(failed.state === 'failed' && failed.failureCode
+        ? {
+            state: 'failed',
+            failureCode: failed.failureCode,
+            failureReason: failed.failureReason,
+            failureMessage: failed.failureMessage,
+          }
+        : {}),
+    },
+  };
 }
 
 async function startSessionAppLog(

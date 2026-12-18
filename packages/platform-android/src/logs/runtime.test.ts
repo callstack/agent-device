@@ -286,7 +286,7 @@ describe('Android app-log runtime', () => {
 
   async function startLeaseLogs(
     fixture: ReturnType<typeof hostFixture>,
-    exec: (args: readonly string[]) => Promise<LeaseAnswer>,
+    exec: (args: readonly string[], options?: { signal?: AbortSignal }) => Promise<LeaseAnswer>,
   ) {
     return await withAndroidAdbProvider({ exec }, { serial: leased.id }, async () => {
       const binding = await createLeaseAndroidAppLogRuntime(fixture.host, leaseOwner).bind({
@@ -329,8 +329,10 @@ describe('Android app-log runtime', () => {
       answer('123\n'),
       { stdout: '', stderr: 'pidof: unexpected output', exitCode: 255 },
     ];
-    const started = await startLeaseLogs(fixture, async (args) => {
+    const lookupSignals: (AbortSignal | undefined)[] = [];
+    const started = await startLeaseLogs(fixture, async (args, options) => {
       if (args.includes('date')) return answer('1734450000.250\n');
+      lookupSignals.push(options?.signal);
       const next = lookups.shift();
       if (!next) throw closedLease();
       return next;
@@ -338,7 +340,13 @@ describe('Android app-log runtime', () => {
     const handle = started?.pendingHandle.transfer();
 
     await vi.waitFor(() => expect(handle?.inspect().state).toBe('failed'));
+    expect(handle?.inspect().failure).toMatchObject({
+      code: 'COMMAND_FAILED',
+      reason: 'owner-unavailable',
+    });
     expect(lookups).toEqual([]);
+    // Every lookup carries a signal, so a stop or an exited child cancels it.
+    expect(lookupSignals.every((signal) => signal instanceof AbortSignal)).toBe(true);
     expect(fixture.terminated()).toBe(true);
     await vi.waitFor(() => expect(fixture.outputDisposed()).toBe(true));
   });
