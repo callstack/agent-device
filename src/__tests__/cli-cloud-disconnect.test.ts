@@ -91,6 +91,7 @@ test.each([
 test.each(['DELETE', 'GET'] as const)(
   'disconnect resumes local cleanup if the closing write fails after release confirmed by %s',
   async (confirmation) => {
+    const charge = { status: 'final', usd: 0.16, usdMicros: '160000', billedSeconds: 60 };
     const env = cloudEnv();
     const location = locationOf(env);
     const broker = stubCloudApi();
@@ -101,8 +102,8 @@ test.each(['DELETE', 'GET'] as const)(
         ...readCloudConnection(location)!,
         accountBinding: undefined,
       });
-      broker.mockResolvedValueOnce(Response.json({ id: hostedDevice.id, state: 'settled' }));
     }
+    broker.mockResolvedValueOnce(Response.json({ id: hostedDevice.id, state: 'settled', charge }));
 
     const writeFile = fs.writeFileSync;
     let proofWrites = 0;
@@ -131,6 +132,7 @@ test.each(['DELETE', 'GET'] as const)(
     broker.mockResolvedValueOnce(new Response(null, { status: 404 }));
     const retried = await runCliCapture(['disconnect', '--json'], { env });
     expect(retried.code, retried.stdout).toBeNull();
+    expect(JSON.parse(retried.stdout).data.charge).toEqual(charge);
     expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(['POST', confirmation]);
     expect(readCloudConnection(location)).toBeNull();
     expect(fs.existsSync(cloudAttachmentPath(location))).toBe(false);

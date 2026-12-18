@@ -1,4 +1,8 @@
-import type { CloudCharge } from './cloud-session-charge.ts';
+import {
+  CloudStopRefused,
+  type CloudCharge,
+  type CloudSessionObservation,
+} from './cloud-session-charge.ts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import {
@@ -15,7 +19,7 @@ import { lstatIfPresent } from '@agent-device/host-kit/file';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import {
   createCloudSession,
-  deleteCloudSession,
+  endCloudSession,
   lookupCloudSession,
   postCloudReadinessReceipt,
   type CloudSessionRequest,
@@ -336,9 +340,7 @@ export async function verifyUncommittedGenerationCleanup(
   record: CloudConnectionRecord,
   access: HostedCloudAccess,
   host: HostEnvironment,
-): Promise<
-  { kind: 'close'; proven?: { id: string; active: boolean } } | { kind: 'clear-reservation' }
-> {
+): Promise<{ kind: 'close'; proven?: CloudSessionObservation } | { kind: 'clear-reservation' }> {
   assertUncommittedGenerationAccess(record, access);
   const observedState = observeRemoteConnectionState(location);
   const state = observedState.kind === 'valid' ? observedState.state : null;
@@ -377,7 +379,7 @@ export function forgetUncommittedGeneration(
   removeCloudConnection(location);
 }
 
-export type HostedCleanupEvidence = { id: string; active: boolean };
+export type HostedCleanupEvidence = CloudSessionObservation;
 
 /** Ends the session by its id, or finds it by the generation key first. */
 async function endBrokerSession(
@@ -388,18 +390,18 @@ async function endBrokerSession(
   evidence?: HostedCleanupEvidence,
 ): Promise<void> {
   if (evidence) {
-    if (evidence.active) await deleteCloudSession(access, evidence.id);
+    await endCloudSession(access, evidence);
     return;
   }
   if (record.id) {
-    await deleteCloudSession(access, record.id);
+    await endCloudSession(access, { id: record.id, phase: 'active' });
     return;
   }
   const found = await lookupRecordedAllocation(access, record);
   abandoned.throwIfAborted();
   if (!found) return;
   rememberAllocation(location, record, access, found.id);
-  if (found.active) await deleteCloudSession(access, found.id);
+  await endCloudSession(access, found);
 }
 
 function rememberAllocation(
@@ -429,8 +431,9 @@ async function lookupRecordedAllocation(
   }
   const found = await lookupCloudSession(access, record.generation).catch((error: unknown) => {
     if (
-      record.accountBinding !== undefined &&
-      !(error instanceof AppError && error.details?.status === 404)
+      error instanceof CloudStopRefused ||
+      (record.accountBinding !== undefined &&
+        !(error instanceof AppError && error.details?.status === 404))
     ) {
       throw error;
     }
@@ -706,7 +709,11 @@ export async function releaseCloudConnection(options: {
   await stopHostedPluginDaemon(location, daemonGeneration, host);
   await stopMetroCleanup(state?.metro);
   removeCloudState(location, state, record);
-  return { cloudSessionId: release?.id ?? record?.id, charge: release?.charge, leaseReleaseError };
+  return {
+    cloudSessionId: release?.id ?? record?.id,
+    charge: release?.charge ?? record?.charge,
+    leaseReleaseError,
+  };
 }
 
 async function endVerifiedBrokerSession(
@@ -728,13 +735,19 @@ async function endVerifiedBrokerSession(
           ...prepareReleasedCloudConnection(location, binding),
           accountBinding: hostedCloudAccountBinding(brokerRelease.access),
         });
-    if (proofRecord) persistBrokerRelease(location, proofRecord);
+    if (proofRecord) persistBrokerRelease(location, proofRecord, release.charge);
   }
   return release;
 }
 
-function persistBrokerRelease(location: ConnectionLocation, record: CloudConnectionRecord): void {
+function persistBrokerRelease(
+  location: ConnectionLocation,
+  record: CloudConnectionRecord,
+  charge?: CloudCharge,
+): void {
   record.brokerReleased = true;
+  // A retried disconnect skips the broker, so it reports the receipt saved with the proof.
+  if (charge) record.charge = charge;
   // Keep proof of the release even if the subsequent closing transition fails.
   try {
     writeCloudConnection(location, record);
@@ -757,12 +770,7 @@ function persistBrokerRelease(location: ConnectionLocation, record: CloudConnect
   }
 }
 
-type VerifiedBrokerRelease = {
-  charge?: CloudCharge;
-  access: HostedCloudAccess;
-  id: string;
-  active: boolean;
-};
+type VerifiedBrokerRelease = CloudSessionObservation & { access: HostedCloudAccess };
 
 async function verifyBrokerRelease(options: {
   location: ConnectionLocation;
@@ -807,7 +815,7 @@ async function verifyBrokerRelease(options: {
   if (record) {
     assertCloudConnectionCaller(record, access);
     if (record.id && record.accountBinding !== undefined) {
-      return { access, id: record.id, active: true };
+      return { access, id: record.id, phase: 'active' };
     }
   }
   const found = await lookupRecordedAllocation(access, allocation);
@@ -820,26 +828,23 @@ async function releaseBrokerSession(
   target: VerifiedBrokerRelease | undefined,
   waitForCharge: boolean,
 ) {
-  if (target?.active) {
-    try {
-      const charge = await deleteCloudSession(target.access, target.id, waitForCharge);
-      return { id: target.id, charge };
-    } catch (error) {
-      const failure =
-        error instanceof AppError
-          ? error
-          : new AppError(
-              'COMMAND_FAILED',
-              'Could not confirm that the hosted broker ended the session.',
-              undefined,
-              error,
-            );
-      const retry = failure.details?.hint ?? 'Retry agent-device disconnect.';
-      failure.details = { ...failure.details, hint: `${retry} ${CLOUD_CONNECTION_FORGET_HINT}` };
-      throw failure;
-    }
+  if (!target) return undefined;
+  try {
+    return await endCloudSession(target.access, target, waitForCharge);
+  } catch (error) {
+    const failure =
+      error instanceof AppError
+        ? error
+        : new AppError(
+            'COMMAND_FAILED',
+            'Could not confirm that the hosted broker ended the session.',
+            undefined,
+            error,
+          );
+    const retry = failure.details?.hint ?? 'Retry agent-device disconnect.';
+    failure.details = { ...failure.details, hint: `${retry} ${CLOUD_CONNECTION_FORGET_HINT}` };
+    throw failure;
   }
-  return target && { id: target.id, charge: target.charge };
 }
 
 function cloudBindingForTeardown(

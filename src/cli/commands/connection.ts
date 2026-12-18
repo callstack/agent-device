@@ -702,8 +702,8 @@ async function disconnectCloud(
     () => {
       const lines = [`Ended cloud session "${session}".`];
       if (leaseReleaseError) lines[0] += ` ${leaseReleaseWarning(session, leaseReleaseError)}`;
-      if (charge && cloudSessionId)
-        lines.push(renderCharge(cloudSessionId, charge), `Cloud session: ${cloudSessionId}`);
+      if (charge && cloudSessionId) lines.push(renderCharge(cloudSessionId, charge));
+      if (cloudSessionId) lines.push(`Cloud session: ${cloudSessionId}`);
       return lines.join('\n');
     },
   );
@@ -764,7 +764,7 @@ export const connectionCommand: ClientCommandHandler = async (input) => {
   const { positionals, flags, host } = input;
   if (positionals[0] === 'cost')
     return hostedSessionCost(input, resolveConnectionStateDir(flags, host));
-  if (positionals[0] !== 'status') {
+  if (positionals[0] !== 'status' || positionals.length !== 1) {
     throw new AppError(
       'INVALID_ARGS',
       'Use connection status or connection cost <cloud-session-id>.',

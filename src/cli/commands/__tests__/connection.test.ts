@@ -62,7 +62,7 @@ test('connection status rejects a subcommand other than status', async () => {
 
   assert.equal(result.code, 1);
   assert.match(result.stderr, /INVALID_ARGS/);
-  assert.match(result.stderr, /connection accepts only: status/);
+  assert.match(result.stderr, /Use connection status or connection cost <cloud-session-id>/);
 });
 
 test('connection status renders a pending lease and the deferred allocation notice', async () => {

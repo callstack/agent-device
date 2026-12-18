@@ -7,12 +7,21 @@ import {
   stubCloudApi,
   locationOf,
 } from './cli-cloud-session.fixtures.ts';
-import { readCloudConnection } from '../cli/connection/cloud-connection-record.ts';
+import {
+  readCloudConnection,
+  writeCloudConnection,
+} from '../cli/connection/cloud-connection-record.ts';
 
 const { id } = hostedDevice;
 const final = { status: 'final', usd: 0.16, usdMicros: '160000', billedSeconds: 60 };
-const ending = () =>
-  Response.json({ state: 'ending', charge: { status: 'pending' } }, { status: 202 });
+const ending = (headers?: HeadersInit) =>
+  Response.json({ state: 'ending', charge: { status: 'pending' } }, { status: 202, headers });
+const pending = () => Response.json({ id, state: 'ending', charge: { status: 'pending' } });
+const busy = (seconds: string) =>
+  Response.json(
+    { error: 'database_timeout' },
+    { status: 503, headers: { 'retry-after': seconds } },
+  );
 const settled = (charge: unknown = final) => Response.json({ id, state: 'settled', charge });
 afterEach(() => {
   vi.useRealTimers();
@@ -54,7 +63,7 @@ test('disconnect shows a waived amount separately from the zero charge', async (
   );
 });
 
-async function stopping(read: () => Response) {
+async function stopping(read: () => Response, stop = ending) {
   const { env, broker } = await connected();
   vi.useFakeTimers();
   const started = Promise.withResolvers<void>();
@@ -63,7 +72,7 @@ async function stopping(read: () => Response) {
   broker.mockImplementation(async (url, init) => {
     if (init.method === 'DELETE') {
       started.resolve();
-      return ending();
+      return stop();
     }
     expect(url.search).toBe('');
     times.push(Date.now() - start);
@@ -76,11 +85,7 @@ async function stopping(read: () => Response) {
 
 test('a pending stop polls with backoff and preserves exact monetary strings', async () => {
   let count = 0;
-  const { result, times } = await stopping(() =>
-    ++count === 3
-      ? settled()
-      : Response.json({ id, state: 'ending', charge: { status: 'pending' } }),
-  );
+  const { result, times } = await stopping(() => (++count === 3 ? settled() : pending()));
   await vi.advanceTimersByTimeAsync(14001);
   expect(JSON.parse((await result).stdout).data).toMatchObject({
     released: true,
@@ -92,23 +97,14 @@ test('a pending stop polls with backoff and preserves exact monetary strings', a
 
 test('the broker retry interval is a lower bound for the next read', async () => {
   let count = 0;
-  const { result, times } = await stopping(() =>
-    ++count === 1
-      ? Response.json(
-          { error: 'database_timeout' },
-          { status: 503, headers: { 'retry-after': '9' } },
-        )
-      : settled(),
-  );
+  const { result, times } = await stopping(() => (++count === 1 ? busy('9') : settled()));
   await vi.advanceTimersByTimeAsync(11001);
   expect((await result).code).toBeNull();
   expect(times).toEqual([2000, 11000]);
 });
 
 test('a two minute timeout keeps the session for retry without claiming release', async () => {
-  const { result, times, env, broker } = await stopping(() =>
-    Response.json({ id, state: 'ending', charge: { status: 'pending' } }),
-  );
+  const { result, times, env, broker } = await stopping(pending);
   await vi.advanceTimersByTimeAsync(120001);
   const reply = await result;
   expect(reply.code).toBeNull();
@@ -167,3 +163,74 @@ test.each(['{', JSON.stringify({ id: 'another', state: 'ending', charge: { statu
     expect(readCloudConnection(locationOf(env))?.id).toBe(id);
   },
 );
+
+test('a stop accepted with a retry interval waits that long before the first read', async () => {
+  const { result, times } = await stopping(settled, () => ending({ 'retry-after': '15' }));
+  await vi.advanceTimersByTimeAsync(15001);
+  expect((await result).code).toBeNull();
+  expect(times).toEqual([15000]);
+});
+
+test('an ended session with a pending charge is read again until the charge settles', async () => {
+  let count = 0;
+  const { result, times } = await stopping(() =>
+    ++count === 1 ? settled({ status: 'pending' }) : settled(),
+  );
+  await vi.advanceTimersByTimeAsync(6001);
+  expect(JSON.parse((await result).stdout).data).toMatchObject({ released: true, charge: final });
+  expect(times).toEqual([2000, 6000]);
+});
+
+test('a stop conflict waits out a database timeout before it confirms the end', async () => {
+  const { env, broker } = await connected();
+  vi.useFakeTimers();
+  broker
+    .mockResolvedValueOnce(Response.json({ error: 'session_not_running' }, { status: 409 }))
+    .mockResolvedValueOnce(busy('5'))
+    .mockResolvedValueOnce(settled());
+  const result = runCliCapture(['disconnect', '--json'], { env });
+  await vi.advanceTimersByTimeAsync(5001);
+  expect(JSON.parse((await result).stdout).data).toMatchObject({ released: true, charge: final });
+  expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(['DELETE', 'GET', 'GET']);
+});
+
+test('a recovered booking that the provider refused to stop shows the refusal without another stop', async () => {
+  const { env, broker } = await connected();
+  const location = locationOf(env);
+  writeCloudConnection(location, { ...readCloudConnection(location)!, accountBinding: undefined });
+  broker.mockResolvedValueOnce(
+    Response.json({ id, state: 'ending', stopError: 'refused', message: 'Stop in the console.' }),
+  );
+  const reply = await runCliCapture(['disconnect'], { env });
+  expect(reply.code).toBe(1);
+  expect(reply.stderr).toContain('Stop in the console.');
+  expect(broker.mock.calls.map(([, init]) => init.method)).toEqual(['GET']);
+});
+
+test('a receiptless disconnect still prints the cloud session ID', async () => {
+  const { env } = await connected();
+  const { stdout } = await runCliCapture(['disconnect'], { env });
+  expect(stdout).toContain(`Cloud session: ${id}`);
+  expect(stdout).not.toContain('Cost:');
+});
+
+test('connection cost reads a pending charge again until it settles', async () => {
+  const { env, broker } = await connected();
+  vi.useFakeTimers();
+  broker.mockResolvedValueOnce(pending()).mockResolvedValueOnce(settled());
+  const result = runCliCapture(['connection', 'cost', id], { env });
+  await vi.advanceTimersByTimeAsync(2001);
+  expect((await result).stdout).toContain('Cost: $0.16 (final)');
+});
+
+test.each([
+  [['connection', 'status'], null],
+  [['connection', 'status', 'extra'], 1],
+  [['connection', 'cost'], 1],
+  [['connection', 'cost', id, 'extra'], 1],
+])('connection takes an exact argument count (%j)', async (args, code) => {
+  const { env } = await connected();
+  const reply = await runCliCapture(args, { env });
+  expect(reply.code).toBe(code);
+  if (code) expect(reply.stderr).toContain('INVALID_ARGS');
+});

@@ -1,9 +1,10 @@
 import { AppError } from '@agent-device/kernel/errors';
-import { openScope, sleep } from '@agent-device/host-kit/retry';
+import { sleep } from '@agent-device/host-kit/retry';
 import {
   asCloudRecord,
   canonicalCloudTimestamp,
   containsCloudCredential,
+  readCloudServerText,
   recordCloudServerProse,
   withholdRevealingProse,
 } from '../cloud-response.ts';
@@ -68,16 +69,19 @@ export function readCloudCharge(
   return containsCloudCredential(result, credentials) ? undefined : result;
 }
 
+/** The provider refused to stop the session. Its message, when safe, says what to do. */
+export class CloudStopRefused extends AppError {}
+
 export function checkStopError(body: Record<string, unknown>, credentials: readonly string[]) {
   if (!body.stopError) return;
-  const fallback = new AppError(
+  const fallback = new CloudStopRefused(
     'COMMAND_FAILED',
     'The provider refused to stop the cloud session.',
   );
-  const message = body.message ?? asCloudRecord(body.stopError)?.message;
-  if (typeof message !== 'string' || !message.trim() || message.length > 512) throw fallback;
+  const message = readCloudServerText(body.message ?? asCloudRecord(body.stopError)?.message);
+  if (!message) throw fallback;
   throw withholdRevealingProse(
-    recordCloudServerProse(new AppError('COMMAND_FAILED', message), [message], fallback),
+    recordCloudServerProse(new CloudStopRefused('COMMAND_FAILED', message), [message], fallback),
     credentials,
   );
 }
@@ -92,33 +96,45 @@ export class CloudStopPending extends AppError {
   }
 }
 
-export async function pollCloudCharge(
-  id: string,
-  read: (signal: AbortSignal) => Promise<CloudCharge | bigint>,
-  mode: 'stop' | 'lookup',
-) {
-  const scope = openScope(undefined, { maxMs: 120_000, expired: () => new CloudStopPending(id) });
-  let delay = mode === 'stop' ? 2000 : 0;
-  let backoff = 2000;
-  try {
-    for (;;) {
-      if (delay) await sleep(delay, scope.signal);
-      const receipt = await scope.commit(() => read(scope.signal));
+/**
+ * One broker answer about a session: `active` still runs, `ending` has a stop in progress, `ended`
+ * confirms release, and `busy` is a database timeout. `retryAfterMs` is the requested delay.
+ */
+export type CloudSessionObservation = {
+  id: string;
+  phase: 'active' | 'ending' | 'ended' | 'busy';
+  charge?: CloudCharge;
+  retryAfterMs?: number;
+};
 
-      if (typeof receipt !== 'bigint' && (mode === 'lookup' || receipt.status !== 'pending'))
-        return scope.commit(() => receipt);
-      if (delay) backoff = Math.min(30000, backoff * 2);
-      delay =
-        typeof receipt === 'bigint'
-          ? Math.max(backoff, Number(receipt > 120000n ? 120000n : receipt))
-          : backoff;
-    }
-  } catch (error) {
-    scope.signal.throwIfAborted();
-    throw error;
-  } finally {
-    scope.close();
+const SETTLE_BUDGET_MS = 120_000;
+
+function isSettled({ phase, charge }: CloudSessionObservation) {
+  return phase === 'active' || (phase === 'ended' && charge?.status !== 'pending');
+}
+
+/** Reads the session with backoff until it ends with a resolved charge, within two minutes. */
+export async function settleCloudSession(
+  first: CloudSessionObservation,
+  read: () => Promise<CloudSessionObservation>,
+): Promise<CloudSessionObservation> {
+  const deadline = performance.now() + SETTLE_BUDGET_MS;
+  let last = first;
+  for (let backoff = 2000; !isSettled(last); backoff = Math.min(30_000, backoff * 2)) {
+    const delay = Math.max(backoff, last.retryAfterMs ?? 0);
+    if (delay >= deadline - performance.now()) break;
+    await sleep(delay);
+    const next = await read();
+    // A database timeout keeps what the broker last confirmed.
+    last = next.phase === 'busy' ? { ...last, retryAfterMs: next.retryAfterMs } : next;
   }
+  return last;
+}
+
+function dollars(micros: string): string {
+  const value = BigInt(micros);
+  const fraction = (value % 1_000_000n).toString().padStart(6, '0').replace(/0+$/, '');
+  return `$${value / 1_000_000n}${fraction ? `.${fraction}` : ''}`;
 }
 
 export function renderCharge(id: string, charge: CloudCharge): string {
@@ -126,6 +142,6 @@ export function renderCharge(id: string, charge: CloudCharge): string {
   const by = charge.finalBy
     ? `, final by ${charge.finalBy.replace(/:00\.000Z$/, 'Z').replace(/\.000Z$/, 'Z')}`
     : '';
-  const waived = charge.waivedUsd === undefined ? '' : `, $${charge.waivedUsd} waived`;
-  return `Cost: $${charge.usd} (${charge.status}${by})${waived}`;
+  const waived = charge.waivedUsdMicros ? `, ${dollars(charge.waivedUsdMicros)} waived` : '';
+  return `Cost: ${dollars(charge.usdMicros)} (${charge.status}${by})${waived}`;
 }
