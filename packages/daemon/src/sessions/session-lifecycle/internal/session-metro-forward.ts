@@ -8,8 +8,8 @@ import type { DaemonPlatformServices } from '../../../core/platform-services.ts'
 import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/errors';
 
 const METRO_FORWARD_REASONS = {
-  // A single-route transport owns one route for the session, so its replacement closed the previous
-  // forward before the new route existed and the open then failed; the open reports the route it lost.
+  // A failed open lost the previous Metro tunnel. If the failure already has a reason,
+  // metroRouteReason identifies the loss. lostPort and requestedPort name the two ports.
   replacementLost: { reason: 'metro_route_replacement_lost', commands: ['open'] },
 } as const satisfies ReasonTable<'metro'>;
 
@@ -111,9 +111,10 @@ function lostRouteError(
   lostPort: number,
   requestedPort: number | undefined,
 ) {
+  const loss = METRO_FORWARD_REASONS.replacementLost.reason;
   return new AppError(failure.code, failure.message, {
     ...failure.details,
-    reason: METRO_FORWARD_REASONS.replacementLost.reason,
+    ...(failure.details?.reason == null ? { reason: loss } : { metroRouteReason: loss }),
     lostPort,
     requestedPort,
   });

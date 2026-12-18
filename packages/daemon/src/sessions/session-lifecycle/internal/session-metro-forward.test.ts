@@ -254,12 +254,17 @@ test('a returned refusal after a single-route swap also names the lost route', a
   expect(close).toHaveBeenCalledTimes(1);
   const refusal = {
     ok: false as const,
-    error: { code: 'COMMAND_FAILED', message: 'recording refused' },
+    error: {
+      code: 'COMMAND_FAILED',
+      message: 'recording refused',
+      details: { reason: 'recording_refused' },
+    },
   };
   await expect(change.releaseUncommitted(undefined, refusal)).rejects.toMatchObject({
     message: 'recording refused',
     details: {
-      reason: 'metro_route_replacement_lost',
+      reason: 'recording_refused',
+      metroRouteReason: 'metro_route_replacement_lost',
       lostPort: 8085,
       requestedPort: 9999,
     },
