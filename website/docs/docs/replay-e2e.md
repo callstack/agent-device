@@ -52,6 +52,8 @@ Finish your sessions and restart that daemon, then retry your original command w
 
 For Maestro YAML, install `@agent-device/maestro` on the client and daemon host as well. `replay export` uses the client-side Maestro plugin. See [plugin installation and recovery](./plugins.md).
 
+When `connect cloud` assigns a provider plugin, the session's daemon loads only that package. If it lacks the backend that `replay` or `test` needs, the daemon returns `UNSUPPORTED_OPERATION` with `details.reason` set to `hosted_replay_unavailable`. Installing a separate plugin and restarting that daemon cannot enable replay. Run the script or suite on a daemon that loads the required plugin.
+
 ## How it works
 
 You work in two passes:

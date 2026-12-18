@@ -410,7 +410,7 @@ export async function startProviderRegistry(
         resolved,
         { kind: 'replay-backend', id },
         packageName,
-        policy.assertSelectionCurrent,
+        policy,
       );
       return await resolveRegisteredReplayBackend(claim, refreshInventory, host);
     },
@@ -423,7 +423,7 @@ export async function startProviderRegistry(
         resolved,
         { kind: 'replay-execution', id: NATIVE_REPLAY_BACKEND },
         packageName,
-        policy.assertSelectionCurrent,
+        policy,
       );
       return await resolveRegisteredReplayExecution(claim, refreshInventory);
     },
@@ -586,7 +586,6 @@ function findClaim(
     assertStoreSelectionCurrent(failedSlot, assertSelectionCurrent);
     return { ...claim, slot: failedSlot, failure: failedSlot.failure };
   }
-  if (packageName) assertSelectionCurrent?.(packageName);
   return undefined;
 }
 
@@ -594,13 +593,25 @@ function requireReplayClaim(
   resolved: ResolvedProviderPlugins,
   claim: PluggedClaim,
   packageName: string | undefined,
-  assertSelectionCurrent?: (packageName: string) => void,
+  policy: PluginRegistryPolicy,
 ): Claim {
-  const found = findClaim(resolved, claim, packageName, assertSelectionCurrent);
+  const found = findClaim(resolved, claim, packageName, policy.assertSelectionCurrent);
   if (found) {
     if ('contribution' in found) return found;
     throw replayClaimError(found);
   }
+  if (policy.hostedAttachment) {
+    throw new AppError(
+      'UNSUPPORTED_OPERATION',
+      `Replay backend ${claim.id} is unavailable for this hosted session.`,
+      {
+        reason: PLUGIN_REASONS.hostedReplayUnavailable.reason,
+        backend: claim.id,
+        hint: 'This daemon loads only the assigned provider package. Use a daemon that can load the required replay plugin.',
+      },
+    );
+  }
+  if (packageName) policy.assertSelectionCurrent?.(packageName);
   throw new AppError('INVALID_ARGS', `Replay backend is not installed: ${claim.id}`, {
     reason: PLUGIN_INSTALLATION_REASONS.notInstalled.reason,
     backend: claim.id,
