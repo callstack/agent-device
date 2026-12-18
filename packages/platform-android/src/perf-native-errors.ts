@@ -3,7 +3,8 @@ import type { AndroidNativePerfKind } from './perf-native-types.ts';
 
 export const ANDROID_SIMPLEPERF_REASONS = {
   // The app is neither debuggable nor profileable from shell, so Simpleperf attached to its
-  // process, and the start failed. Install a debuggable or profileable build of the app.
+  // process, and the device refused to open perf events for it. Install a debuggable or
+  // profileable build of the app.
   appNotProfileable: { reason: 'android_simpleperf_app_not_profileable', commands: ['perf'] },
 } as const satisfies ReasonTable<'android simpleperf'>;
 

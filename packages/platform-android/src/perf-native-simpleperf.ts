@@ -153,7 +153,7 @@ async function startAndroidSimpleperfBackgroundTool(
     });
   } catch (error) {
     const annotated = annotateAndroidNativePerfError('start', 'simpleperf', packageName, error);
-    if (target?.[0] !== '-p') throw annotated;
+    if (target?.[0] !== '-p' || !isRefusedSimpleperfPidAttach(error)) throw annotated;
     throw new AppError(
       annotated.code,
       annotated.message,
@@ -165,6 +165,23 @@ async function startAndroidSimpleperfBackgroundTool(
       annotated,
     );
   }
+}
+
+// Simpleperf's event_selection_set.cpp prints "failed to open perf event file for event_type
+// <event>: Permission denied" when the kernel refuses perf_event_open for the target. The start
+// command forwards that stderr with a non-zero exit, which the ADB executor raises in its details.
+const SIMPLEPERF_PERF_EVENT_REFUSED =
+  /failed to open perf event file for event_type \S+: Permission denied/;
+
+function isRefusedSimpleperfPidAttach(error: unknown): boolean {
+  if (!(error instanceof AppError)) return false;
+  const { exitCode, stderr } = error.details ?? {};
+  return (
+    typeof exitCode === 'number' &&
+    exitCode !== 0 &&
+    typeof stderr === 'string' &&
+    SIMPLEPERF_PERF_EVENT_REFUSED.test(stderr)
+  );
 }
 
 // A debuggable app, or one profileable from shell, records from its own context with `--app` on

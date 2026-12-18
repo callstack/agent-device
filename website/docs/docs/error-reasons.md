@@ -326,7 +326,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
-| `android_simpleperf_app_not_profileable` | The app is neither debuggable nor profileable from shell, so Simpleperf attached to its process, and the start failed. Install a debuggable or profileable build of the app. |
+| `android_simpleperf_app_not_profileable` | The app is neither debuggable nor profileable from shell, so Simpleperf attached to its process, and the device refused to open perf events for it. Install a debuggable or profileable build of the app. |
 
 ### `plugins`
 
@@ -671,7 +671,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `android_simpleperf_app_not_profileable` | The app is neither debuggable nor profileable from shell, so Simpleperf attached to its process, and the start failed. Install a debuggable or profileable build of the app. |
+| `android_simpleperf_app_not_profileable` | The app is neither debuggable nor profileable from shell, so Simpleperf attached to its process, and the device refused to open perf events for it. Install a debuggable or profileable build of the app. |
 
 ### Android snapshot helper
 

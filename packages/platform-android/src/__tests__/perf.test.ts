@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test, vi } from 'vitest';
 import './test-utils/android-host-test-setup.ts';
 import type { AndroidAdbExecutor } from '../adb-executor.ts';
+import { androidAdbResultError } from '../adb-failure.ts';
 import { parseAndroidFramePerfSample } from '../perf-frame-parser.ts';
 import { captureAndroidHeapSnapshot, parseAndroidMemInfoSample } from '../perf.ts';
 import {
@@ -345,7 +346,7 @@ const NEITHER = '    pkgFlags=[ HAS_CODE ALLOW_CLEAR_USER_DATA ]\n    privatePkg
 function simpleperfAdb(
   calls: (readonly string[])[],
   packageDump: string | undefined,
-  start: { exitCode: number; stdout: string; stderr: string },
+  start: { exitCode: number; stdout: string; stderr: string } | Error,
 ): AndroidAdbExecutor {
   return async (args) => {
     calls.push(args);
@@ -364,7 +365,10 @@ function simpleperfAdb(
     if (args[0] === 'shell' && args[1]?.includes("command -v 'simpleperf'")) {
       return { exitCode: 0, stdout: '/system/bin/simpleperf\n', stderr: '' };
     }
-    if (args[0] === 'shell' && args[1]?.includes('simpleperf')) return start;
+    if (args[0] === 'shell' && args[1]?.includes('simpleperf')) {
+      if (start instanceof Error) throw start;
+      return start;
+    }
     throw new Error(`Unexpected adb call: ${args.join(' ')}`);
   };
 }
@@ -405,24 +409,61 @@ test.each([
   },
 );
 
-test('a refused pid attach names the debuggable or profileable requirement', async () => {
-  const calls: (readonly string[])[] = [];
-  const adb = simpleperfAdb(calls, NEITHER, {
-    exitCode: 1,
-    stdout: '',
-    stderr:
-      'simpleperf E event_selection_set.cpp:742] failed to open perf event file for event_type cpu-clock:u: Permission denied',
-  });
+// The start command forwards simpleperf's stderr with exit 1, which the ADB executor raises.
+const startExit = (stderr: string, details?: Record<string, unknown>) =>
+  androidAdbResultError('adb exited with code 1', { exitCode: 1, stdout: '', stderr }, details);
+const REFUSED_ATTACH =
+  'simpleperf E event_selection_set.cpp:742] failed to open perf event file for event_type cpu-clock:u: Permission denied';
+const NOT_PROFILEABLE = 'android_simpleperf_app_not_profileable';
 
-  await assert.rejects(
-    startAndroidSimpleperfProfile(ANDROID_EMULATOR, 'com.example.app', '/tmp/cpu.perf.data', {
-      adb,
-    }),
-    (error: { details?: { reason?: unknown; hint?: unknown } }) =>
-      error.details?.reason === 'android_simpleperf_app_not_profileable' &&
-      typeof error.details.hint === 'string' &&
-      error.details.hint.includes('debuggable or profileable'),
+async function startFailure(
+  packageDump: string,
+  start: Error | { exitCode: number; stdout: string; stderr: string },
+) {
+  const adb = simpleperfAdb([], packageDump, start);
+  return await startAndroidSimpleperfProfile(
+    ANDROID_EMULATOR,
+    'com.example.app',
+    '/tmp/cpu.perf.data',
+    { adb },
+  ).then(
+    () => assert.fail('start should fail'),
+    (error: { message: string; details?: Record<string, unknown> }) => error,
   );
+}
+
+test('a refused pid attach names the debuggable or profileable requirement', async () => {
+  const error = await startFailure(NEITHER, startExit(REFUSED_ATTACH));
+  assert.equal(error.details?.reason, NOT_PROFILEABLE);
+  assert.match(String(error.details?.hint), /debuggable or profileable/);
+});
+
+test.each([
+  {
+    failure: 'a lease transport failure',
+    start: startExit('', { reason: 'owner-unavailable' }),
+    reason: 'owner-unavailable',
+    message: 'adb exited with code 1',
+  },
+  {
+    failure: 'an unwritable output path',
+    start: startExit(
+      "simpleperf E record_file_writer.cpp:52] failed to open record file '/data/local/tmp/x': Permission denied",
+    ),
+    reason: undefined,
+    message: 'adb exited with code 1',
+  },
+  {
+    failure: 'a missing profiler pid',
+    start: { exitCode: 0, stdout: '', stderr: '' },
+    reason: undefined,
+    message: 'Android simpleperf did not return a profiler pid',
+  },
+])('a pid attach start keeps its own error for $failure', async ({ start, reason, message }) => {
+  const error = await startFailure(NEITHER, start);
+  assert.equal(error.message, message);
+  assert.equal(error.details?.reason, reason);
+  assert.notEqual(error.details?.reason, NOT_PROFILEABLE);
 });
 
 test('stopAndroidSimpleperfProfile pulls the profile artifact and reports compact metadata', async () => {
