@@ -57,9 +57,7 @@ export const APPEARANCE_ACTIONS = ['light', 'dark', 'toggle'] as const;
  * vocabulary (`NotificationManager` interruption filters). `unknown` names a row value outside
  * that vocabulary — a device OEM's — without inventing a match for it.
  */
-export const DND_MODES = ['off', 'priority', 'alarms', 'all', 'unknown'] as const;
-
-export type DndMode = (typeof DND_MODES)[number];
+export type DndMode = 'off' | 'priority' | 'alarms' | 'all' | 'unknown';
 
 /** The state a `value` setting takes to hand the value back to the device's own default. */
 export const SETTING_RESET_STATE = 'reset';
@@ -228,11 +226,10 @@ export const SETTING_NAMES = Object.keys(SETTINGS) as readonly SettingName[];
 /**
  * The settings whose definition is `readable`.
  *
- * A setting that is `readable` and named in `READ_ONLY_SETTINGS` serves no write anywhere, so it
- * leaves the writable union: a write-side switch is exhaustive over the writable names, and a
- * read-only name must be a compile error there rather than a runtime refusal hidden in a default.
+ * `dnd` is readable and named in `READ_ONLY_SETTINGS`: it serves no write anywhere, so a write
+ * form refuses it at the parse and the write-side owner switches never list it.
  */
-export const READ_ONLY_SETTINGS = ['dnd'] as const satisfies readonly SettingName[];
+const READ_ONLY_SETTINGS = ['dnd'] as const satisfies readonly SettingName[];
 
 const readOnlySettings: ReadonlySet<string> = new Set(READ_ONLY_SETTINGS);
 
@@ -240,10 +237,6 @@ const readOnlySettings: ReadonlySet<string> = new Set(READ_ONLY_SETTINGS);
 export function settingIsReadOnly(name: string): boolean {
   return readOnlySettings.has(name);
 }
-
-export type ReadOnlySettingName = (typeof READ_ONLY_SETTINGS)[number];
-
-export type WritableSettingName = Exclude<SettingName, ReadOnlySettingName>;
 
 export type ReadableSetting = {
   [Name in SettingName]: (typeof SETTINGS)[Name] extends { readable: true } ? Name : never;

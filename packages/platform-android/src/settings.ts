@@ -290,7 +290,7 @@ const ZEN_MODE_ROWS: Readonly<Record<string, DndMode>> = Object.freeze({
  * framework read the row as `ZEN_MODE_OFF`. A value outside the framework vocabulary is reported
  * as `unknown` with the raw row kept as `platformValue`, never folded into a known mode.
  */
-export async function readAndroidDndMode(device: DeviceInfo): Promise<DndSettingPayload> {
+async function readAndroidDndMode(device: DeviceInfo): Promise<DndSettingPayload> {
   const result = await runAndroidShell(device, ['settings', 'get', 'global', 'zen_mode']);
   const reported = result.stdout.trim();
   // `null` is the sentinel `settings get` prints for a row that was never written, and the
