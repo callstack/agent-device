@@ -4,6 +4,8 @@ title: ADC
 
 ADC provides Android phones and Android TVs. Install Android SDK Platform-Tools on the Mac or Linux host running the daemon. Each lease uses a private ADB server. `settings text-size` reads the device font scale. `settings location on|off`, `settings appearance` and `settings locale` change the leased device as they change a local Android phone. `settings permission` changes only the session app: open the app first, and do not name another app with `--app`. `settings location set` needs an emulator and fails with `UNSUPPORTED_OPERATION` and reason `unsupported-device-kind`. Other settings are unavailable on ADC devices.
 
+Installs on the lease, including the agent-device helper apps, turn off the device's adb install verification and restore it afterwards. On Google Play images, this stops a Play Protect scan dialog from covering the app.
+
 From a checkout containing the ADC plugin on `0.22`, you can build and install the plugin before its npm release.
 
 ```bash
@@ -48,6 +50,8 @@ agent-device perf trace stop --kind perfetto --out ./app.perfetto-trace --sessio
 ```
 
 These commands run over the lease's ADB connection, including a stop or cleanup in a later command. Artifacts download to the daemon host. A heap snapshot needs an app that permits heap dumps. Reading frame statistics resets the app's frame counters, as it does locally.
+
+ADC can close one shell stream and keep the lease. A command that reads over that stream then fails with `COMMAND_FAILED`, `adbFailure: connection_dropped` and `retriable: true`. Run the command again.
 
 `stop` ends the capture, downloads its artifact and deletes the device file. If the deletion cannot be confirmed, `stop` fails with reason `cleanup-unconfirmed`. Run `stop` again with the same output path: it repeats only the device file deletion, never stops the profiler twice, and returns the first stop's result. The download is yours once `stop` has pulled it. `perf cpu profile report` then summarizes the stopped Simpleperf profile on the same lease device; keep the profile at its stop path until the report runs. If the lease no longer holds that device, the report fails with `DEVICE_NOT_FOUND`.
 
