@@ -114,8 +114,10 @@ A Revyl session runs the commands that reach a device through Revyl's device act
   so `orientation auto` refuses.
 - `settings appearance` (`light`, `dark`, or `toggle`), `settings location set <lat> <lon>`,
   `settings permission`, and `settings clear-app-state`. A session attached with a device
-  credential refuses these four with `provider-device-credential-limit`. On iOS, `settings reset-keychain` also
-  works. Revyl starts every Android device with location services on, so `settings location on`
+  credential refuses these four, and every `settings location` form (`on`, `off`, and `set`),
+  with `provider-device-credential-limit`; the Android `location on` answer below does not apply
+  to it. On iOS, `settings reset-keychain` also works. On a session the plugin rents, Revyl
+  starts every Android device with location services on, so `settings location on`
   succeeds there without changing anything, and `settings location off` refuses, because Revyl
   cannot switch location services off. On iOS, `settings location on|off` refuses; grant the app
   location with `settings permission grant location`. `settings permission` refuses
