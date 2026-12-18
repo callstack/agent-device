@@ -85,6 +85,7 @@ export function bindRecordOnlyScreenRecording(
     address,
     sessionDir: sessionStore.resolveSessionDir(address),
     read: () => published?.binding.read(),
+    readCurrent: () => published?.binding.readCurrent(),
     assertAdoptable,
     canPersist: slot.canPersist,
     adopt: (screenRecording) => {

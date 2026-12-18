@@ -371,6 +371,33 @@ test('logs stop reports owed cleanup as retryable, keeps the failed stream, and 
   expect(sessionStore.get(sessionName)?.appLog).toBeUndefined();
 });
 
+test('logs stop judges only its own session when a replacement takes the name during cleanup', async () => {
+  const { sessionStore, sessionName } = openSession();
+  await expectStarted(await runLogs(sessionStore, sessionName, ['start'], {}, runtime.bindDevice));
+  const replacementLog = makeTestAppLogResource(
+    { name: sessionName, device: DEVICE },
+    { backend: 'ios-simulator' },
+  );
+  runtime.finish.mockImplementationOnce(async () => {
+    const stopping = sessionStore.lookup(sessionName)!;
+    sessionStore.retire(stopping);
+    sessionStore.publish(sessionName, {
+      ...makeSession(sessionName, DEVICE),
+      appLog: replacementLog,
+    });
+    return {
+      status: 'completed',
+      result: { backend: 'ios-simulator', outputPath: '/tmp/app.log', completedAt: 1 },
+    };
+  });
+
+  const response = await runLogs(sessionStore, sessionName, ['stop'], {}, runtime.bindDevice);
+
+  expect(response).toMatchObject({ ok: true, data: { stopped: true } });
+  expect(sessionStore.get(sessionName)?.appLog).toBe(replacementLog);
+  expect(replacementLog.handle.inspect().state).toBe('active');
+});
+
 test('logs start persists the durable envelope before adopting the live handle', async () => {
   const { sessionStore, sessionName } = openSession();
   await expectStarted(await runLogs(sessionStore, sessionName, ['start'], {}, runtime.bindDevice));

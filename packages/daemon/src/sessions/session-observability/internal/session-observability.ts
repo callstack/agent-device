@@ -390,7 +390,7 @@ async function handleLogsStart(
 }
 
 async function handleLogsStop(params: LogsHandlerParams): Promise<DaemonResponse> {
-  const { session, sessionName, ref, sessionStore } = params;
+  const { session, ref, sessionStore } = params;
   if (!session.appLog) {
     return errorResponse('INVALID_ARGS', 'no app log stream active');
   }
@@ -406,6 +406,8 @@ async function handleLogsStop(params: LogsHandlerParams): Promise<DaemonResponse
           failureMessage: failed.failureMessage,
         }
       : {};
+  // Bound to this request's session lifetime, so a successor that takes the name is never judged.
+  const binding = bindSessionAppLog(sessionStore, ref);
   let pending: AppError | undefined;
   try {
     await finishSessionAppLog({ intent: 'capture', ref: params.ref, sessionStore });
@@ -418,7 +420,7 @@ async function handleLogsStop(params: LogsHandlerParams): Promise<DaemonResponse
   // Cleanup is owed while the stream stays bound, whether the finish threw or a completion replayed
   // from the record returned; the next `logs stop` retries it. A stream the follow-up cleanup
   // released has stopped.
-  if (sessionStore.get(sessionName)?.appLog) {
+  if (binding.readCurrent()) {
     return logsStopCleanupPending(
       pending?.message ?? 'App log cleanup could not be confirmed',
       pending?.details ?? {
