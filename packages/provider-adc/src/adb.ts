@@ -88,7 +88,9 @@ export function createAdbProvider(
       const shell = DEVICE_SHELL_COMMANDS.has(command[0] ?? '');
       try {
         const result = await withCommandHost(scope, terminal);
-        return shell && endedWithoutExitStatus(result) ? { ...result, failure: STREAM_CLOSED } : result;
+        return shell && endedWithoutExitStatus(result)
+          ? { ...result, failure: STREAM_CLOSED }
+          : result;
       } catch (error) {
         if (shell && error instanceof AppError && endedWithoutExitStatus(error.details ?? {}))
           throw attachAdbFailureHint(error, STREAM_CLOSED);
