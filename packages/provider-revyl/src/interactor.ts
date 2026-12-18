@@ -48,6 +48,8 @@ const REVYL_INTERACTOR_REASONS = {
   viewportUnavailable: { reason: 'provider-viewport-unavailable' },
   // Revyl answered a worker action with a value outside the field's own range.
   invalidResponse: { reason: 'provider-invalid-response' },
+  // The session is attached with a device credential, and Revyl runs this action only for an account credential.
+  deviceCredentialLimit: { reason: 'provider-device-credential-limit' },
 } as const satisfies ReasonTable<'revyl provider'>;
 
 /** Revyl's worker holds the touch this long when the caller names no hold. */
@@ -504,12 +506,15 @@ class RevylInteractor implements Interactor {
   ): Promise<Record<string, unknown> | void> {
     switch (setting) {
       case 'appearance':
+        this.refuseDeviceCredential(setting);
         return await this.setAppearance(parseAppearanceAction(state));
       case 'location':
         return await this.setLocation(state, options);
       case 'permission':
+        this.refuseDeviceCredential(setting);
         return await this.setPermission(state, this.settingsApp(setting, appId), options);
       case 'clear-app-state':
+        this.refuseDeviceCredential(setting);
         await this.workerAction('clear_app_state', {
           bundle_id: this.settingsApp(setting, appId),
         });
@@ -566,8 +571,28 @@ class RevylInteractor implements Interactor {
         `Revyl sets a location fix with set <lat> <lon>; it cannot switch location services ${state}.`,
       );
     }
+    this.refuseDeviceCredential('location');
     await this.workerAction('set_location', { latitude, longitude });
     return { latitude, longitude };
+  }
+
+  /**
+   * Revyl scopes a device credential to driving its own session and refuses these device-proxy
+   * actions for it, so an attached session refuses them before any request instead of reporting
+   * Revyl's 403 as a rejected key.
+   */
+  private refuseDeviceCredential(setting: string): void {
+    if (this.session.credential !== 'device') return;
+    throw new AppError(
+      'UNSUPPORTED_OPERATION',
+      `Revyl does not run settings ${setting} on a session attached with a device credential.`,
+      {
+        reason: REVYL_INTERACTOR_REASONS.deviceCredentialLimit.reason,
+        command: 'settings',
+        runId: this.session.runId,
+        hint: 'The credential is valid; Revyl allows this action only for an account credential.',
+      },
+    );
   }
 
   private async setPermission(

@@ -191,6 +191,10 @@ reached Revyl, so check whether the app installed before you retry.
 - `provider-attachment-origin-refused`: the session names a Revyl URL that is not on
   `https://backend.revyl.ai`. The plugin sends nothing; run `disconnect` and book again.
 - `provider-auth-rejected`: Revyl refused the action for this session. Retrying does not help.
+- `provider-device-credential-limit`: with `UNSUPPORTED_OPERATION`, an attached session refuses
+  `settings appearance`, `settings location set`, `settings permission`, and
+  `settings clear-app-state`, because Revyl runs them only for an account credential. The plugin
+  sends nothing, and the credential is valid.
 - `provider-attachment-invalid`: the saved session has no Revyl URLs, for example a session that an
   older agent-device booked, or DeviceRouter routes that are incomplete, not on
   `https://api.agent-device.dev`, or not under this session's `/v1/sessions/<id>/revyl/` path. Run

@@ -1315,6 +1315,7 @@ These reasons can come from more than one command.
 | `provider-app-not-launched` | The session runs no app, so a close or setting that names one has nothing to act on. |
 | `provider-viewport-unavailable` | The session reports no viewport, so a scroll distance or screenshot density has nothing to scale by. |
 | `provider-invalid-response` | Revyl answered a worker action with a value outside the field's own range. |
+| `provider-device-credential-limit` | The session is attached with a device credential, and Revyl runs this action only for an account credential. |
 | `provider-refused` | Revyl refused the request or the action it carries. |
 | `provider-response-invalid` | Revyl answered in a way agent-device cannot read, such as a body that is not JSON. |
 | `provider-unconfirmed` | agent-device could not confirm the outcome of the request; check the session before retrying. |
