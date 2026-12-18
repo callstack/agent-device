@@ -85,7 +85,7 @@ export type RevylSession = Readonly<{
    * The app this session last launched, which is the only one Revyl's `/kill_app` can end: that action
    * carries no bundle id. Held in a box so the session itself stays a frozen value.
    */
-  launchedApp: { bundleId?: string };
+  launchedApp: { bundleId?: string; running?: boolean };
 }>;
 
 export type RevylStartRequestInput = Readonly<{

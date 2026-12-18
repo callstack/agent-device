@@ -116,7 +116,9 @@ class RevylInteractor implements Interactor {
   async open(app: string, options?: { url?: string }): Promise<ApplicationLaunchReport | void> {
     const target = app.trim();
     if (options?.url) {
-      await this.launch(target);
+      // Launching an app that is already running can restart it on iOS, so an app this session
+      // launched and has not closed is addressed by the URL alone.
+      if (!this.isRunning(target)) await this.launch(target);
       await this.workerAction('open_url', { url: options.url });
       return target ? { launchedAppBundleId: target } : undefined;
     }
@@ -128,6 +130,11 @@ class RevylInteractor implements Interactor {
     return target ? { launchedAppBundleId: target } : undefined;
   }
 
+  private isRunning(app: string): boolean {
+    const launched = this.session.launchedApp;
+    return app !== '' && launched.bundleId === app && launched.running === true;
+  }
+
   /**
    * Revyl's worker launches the app the session installed when the body names none, so a blank
    * target is the honest request here rather than a guessed bundle id. That choice is recorded, since
@@ -135,7 +142,10 @@ class RevylInteractor implements Interactor {
    */
   private async launch(app: string): Promise<void> {
     await this.workerAction('launch', app ? { bundle_id: app } : {});
-    if (app) this.session.launchedApp.bundleId = app;
+    if (app) {
+      this.session.launchedApp.bundleId = app;
+      this.session.launchedApp.running = true;
+    }
   }
 
   /** Revyl rents the device to this session alone; there is no local app or viewer to raise. */
@@ -152,6 +162,7 @@ class RevylInteractor implements Interactor {
     const target = app.trim();
     if (target) this.requireCloseableApp(target, this.session.launchedApp.bundleId);
     await this.workerAction('kill_app');
+    this.session.launchedApp.running = false;
   }
 
   /** Refuses a close naming an app this session cannot be ending, and names the one it would end. */
