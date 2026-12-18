@@ -15,6 +15,12 @@ npm install -g agent-device@latest
 
 Use a global or project-local install so every agent command runs the same version. For Node, Xcode, Android SDK, macOS, and iOS device prerequisites, and for when one-off `npx` use is safe, see [Installation](/docs/installation).
 
+## Give a cloud agent a mobile device
+
+If your sandbox has no simulator, [copy the DeviceRouter prompt](https://router.agent-device.dev/docs/quickstart) to take an iOS screenshot without building an app. DeviceRouter is in paid Early Access. You approve sign-in in your browser.
+
+For an Android emulator or a CI job, [check the available devices](/docs/device-clouds#devicerouter) before you book. Give the agent a time limit and a spending limit. Have it disconnect the session it started even if the test fails.
+
 ## Install the skills
 
 If your agent client supports skills, install them after the CLI:
