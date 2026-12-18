@@ -297,7 +297,7 @@ it('reserves one broker device and keeps its identity after tunnel loss until re
   const owner = await platformModule.loadRuntime({} as PlatformRuntimeHost);
   expect(owner.ownsDevice(device)).toBe(true);
   expect(runtime.ownsDevice({ ...device, target: 'tv' })).toBe(false);
-  expect(runtime.ownsDevice({ ...device, platform: 'ios' })).toBe(false);
+  expect(runtime.ownsDevice({ ...device, platform: 'apple' })).toBe(false);
   const facts = await owner.inspectFacts(device, ['appLogDoctor', 'writeClipboard']);
   expect(Object.values(facts.operations).every((fact) => !fact.available)).toBe(true);
   const scope = {
