@@ -876,6 +876,56 @@ test('a relaunch on a fresh session needs no earlier launch', async () => {
   );
 });
 
+async function lifecycleActions(
+  input: Parameters<ReturnType<typeof bindRevylApplicationLifecycle>['openApplication']>[0],
+) {
+  const { fixture, runtime, device } = await liveInteractor('ios');
+  const lifecycle = bindRevylApplicationLifecycle({
+    device,
+    signal: new AbortController().signal,
+    getInteractor: (target, runner) => runtime.getInteractor(target, runner),
+  });
+  const before = fixture.paths().length;
+  await lifecycle.openApplication(input);
+  return {
+    fixture,
+    actions: fixture
+      .paths()
+      .slice(before)
+      .map((request) => request.split('/').at(-1)),
+  };
+}
+
+test('open <app> <url> on a relaunch ends the app, launches it, then opens the URL', async () => {
+  const { fixture, actions } = await lifecycleActions({
+    ...relaunchInput('com.example.app'),
+    positionals: ['com.example.app', 'myapp://checkout/42'],
+  });
+  assert.deepEqual(actions, ['kill_app', 'launch', 'open_url']);
+  assert.deepEqual(fixture.bodyFor('open_url'), { url: 'myapp://checkout/42' });
+});
+
+test('open <app> --launch-url launches the app, then opens the URL through the URL action', async () => {
+  const { fixture, actions } = await lifecycleActions({
+    ...relaunchInput('com.example.app'),
+    relaunch: false,
+    runtimeLaunchUrl: 'myapp://checkout/42',
+  });
+  assert.deepEqual(actions, ['launch', 'open_url']);
+  assert.deepEqual(fixture.bodyFor('launch'), { bundle_id: 'com.example.app' });
+  assert.deepEqual(fixture.bodyFor('open_url'), { url: 'myapp://checkout/42' });
+});
+
+test('open <url> reaches the running app through the URL action alone', async () => {
+  const { actions } = await lifecycleActions({
+    ...relaunchInput('com.example.app'),
+    target: 'myapp://checkout/42',
+    positionals: ['myapp://checkout/42'],
+    relaunch: false,
+  });
+  assert.deepEqual(actions, ['open_url']);
+});
+
 test('the lifecycle refuses a close naming another app, even when the command resolves to it', async () => {
   const { fixture, runtime, device } = await liveInteractor('ios');
   const launched = runtime.getInteractor(device);

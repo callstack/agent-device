@@ -107,6 +107,11 @@ A Revyl session runs the commands that reach a device through Revyl's device act
 - `install` of a local build, `install-from-source` from a URL or CI artifact, `open` with the app's
   bundle identifier or package name, `open` with a deep link or URL, and `close` for the app the
   session opened.
+  `open <app> <url>` and `open <app> --launch-url <url>` launch the app, then open the URL. On a
+  session that already has the app open, `open <app> <url>` first ends the app, so in-app state is
+  lost. To open a link in the running app, run `open <url>`, which sends only the URL.
+  Revyl does not report which app is in front, so the `appBundleId` in a `snapshot` result is the
+  app this session opened, not evidence that it is on screen. Read the tree to confirm.
 - `home`, and `back` on Android. iOS has no system back button; click the app's own back control.
 - `orientation`. A worker that reports precise orientation, as Revyl's Android emulators do, rotates
   to all four sides. Any other worker, such as an iOS simulator, rotates to `portrait` and
@@ -131,7 +136,10 @@ report a refused command as a success:
   `gesture pan --hold-ms` refuse, because Revyl has no multi-touch or held-drag action.
   `gesture swipe split-view-left|split-view-right|split-view-exit` refuses with
   `split_view_unavailable`, because a straight drag cannot enter or leave Split View.
-- `keyboard`, `clipboard`, `alert`, `fold`, `telephony`, and `tv-remote` are not supported.
+- `open --launch-args` refuses with `unsupported-provider-mode` before any request, because Revyl
+  launches an app without process arguments. Open a deep link instead.
+- `keyboard`, `clipboard` (read and write), `alert`, `fold`, `telephony`, and `tv-remote` are not
+  supported. Revyl has no pasteboard action.
 - The other `settings` refuse: `wifi`, `airplane`, `mobile-data`, `bluetooth`, `animations`,
   `text-size`, `locale`, `timezone`, `faceid`, `touchid`, and `fingerprint`. Revyl's devices refuse airplane mode, and the
   worker has no action for the rest.
