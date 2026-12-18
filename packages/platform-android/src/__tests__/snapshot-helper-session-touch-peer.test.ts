@@ -25,6 +25,7 @@ vi.mock('../snapshot-helper-session-lifecycle.ts', () => ({
   getLiveAndroidSnapshotHelperSession: vi.fn(),
   retireFailedAndroidSnapshotHelperSession: vi.fn(),
   stopAndroidSnapshotHelperSession: vi.fn(),
+  trackAndroidHelperRouteOperation: async <T>(_key: string, run: () => Promise<T>) => await run(),
 }));
 
 const HELPER = { packageName: 'snapshot-helper', runner: 'runner' };

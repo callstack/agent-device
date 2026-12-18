@@ -180,6 +180,21 @@ export function sendAndroidSnapshotHelperSessionCommand(
 ): Promise<AndroidSnapshotHelperSessionSendOutcome> {
   const { port, secret } = endpoint;
   const commandName = command.split(' ', 1)[0];
+  const replaced = (): AndroidSnapshotHelperSessionSendOutcome => ({
+    kind: 'notSent',
+    error: new AppError(
+      'COMMAND_FAILED',
+      'Android snapshot helper session was replaced before the command was sent',
+      {
+        command: commandName,
+        port,
+        reason: SNAPSHOT_HELPER_SESSION_REASONS.generationChanged.reason,
+        dispatched: 'no',
+      },
+    ),
+  });
+  // A stale generation is refused before it connects, so its closed port never reads as a failure.
+  if (stillCurrent && !stillCurrent()) return Promise.resolve(replaced());
   return new Promise((resolve, reject) => {
     const socket = net.connect({ host: '127.0.0.1', port });
     const clientNonce = randomBytes(32).toString('hex');
@@ -313,19 +328,7 @@ export function sendAndroidSnapshotHelperSessionCommand(
         phase = 'refused';
         cleanup();
         socket.destroy();
-        return resolve({
-          kind: 'notSent',
-          error: new AppError(
-            'COMMAND_FAILED',
-            'Android snapshot helper session was replaced before the command was sent',
-            {
-              command: commandName,
-              port,
-              reason: SNAPSHOT_HELPER_SESSION_REASONS.generationChanged.reason,
-              dispatched: 'no',
-            },
-          ),
-        });
+        return resolve(replaced());
       }
       phase = 'proven';
       socket.write(`${sessionProof(secret, CLIENT_LABEL, serverNonce, clientNonce)}\n${command}\n`);

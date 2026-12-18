@@ -19,6 +19,7 @@ vi.mock('../snapshot-helper-session-lifecycle.ts', () => ({
   isCurrentAndroidSnapshotHelperSession: vi.fn(() => true),
   getLiveAndroidSnapshotHelperSession: vi.fn(),
   stopAndroidSnapshotHelperSession: vi.fn(),
+  trackAndroidHelperRouteOperation: async <T>(_key: string, run: () => Promise<T>) => await run(),
 }));
 
 // The real max-command-bytes constant owns this scenario; only dispatch is doubled.

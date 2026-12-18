@@ -86,6 +86,8 @@ const SESSION_RETRY_CEILING_MS = 60_000;
 const SNAPSHOT_HELPER_OWNERSHIP_REASONS = {
   // The helper changed or ended before a non-owning read could use its admitted identity.
   identityMismatch: { reason: 'android-snapshot-helper-ownership-mismatch' },
+  // A start finished after its route closed or its process exited, so the session was never published.
+  unpublished: { reason: 'android-snapshot-helper-session-unpublished' },
 } as const satisfies ReasonTable<'android snapshot helper ownership'>;
 
 export type AndroidSnapshotHelperSessionHelperIdentity = {
@@ -118,6 +120,7 @@ export type AndroidSnapshotHelperSession = {
 };
 
 export type AndroidSnapshotHelperSessionState =
+  | { kind: 'starting' }
   | { kind: 'ready' }
   | { kind: 'dead'; reason: 'process-exit' }
   | { kind: 'stopping' };
@@ -138,6 +141,46 @@ export function isCurrentAndroidSnapshotHelperSession(
   session: AndroidSnapshotHelperSession,
 ): boolean {
   return sessions().get(session.deviceKey) === session && session.state.kind === 'ready';
+}
+
+type RouteOperations = { running: number; drained: (() => void)[] };
+const routeOperationsSlot = Symbol('androidHelperRouteOperations');
+const routeOperations = (): Map<string, RouteOperations> =>
+  runtimeSlot(routeOperationsSlot, () => new Map<string, RouteOperations>());
+const ROUTE_DRAIN_TIMEOUT_MS = 10_000;
+
+/** Runs one helper send, one-shot run or hold on a route, so the route's close can drain it. */
+export async function trackAndroidHelperRouteOperation<T>(
+  deviceKey: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  const entry = routeOperations().get(deviceKey) ?? { running: 0, drained: [] };
+  entry.running += 1;
+  routeOperations().set(deviceKey, entry);
+  try {
+    return await run();
+  } finally {
+    entry.running -= 1;
+    if (entry.running === 0) {
+      routeOperations().delete(deviceKey);
+      for (const drained of entry.drained.splice(0)) drained();
+    }
+  }
+}
+
+/** Waits for a route's running operations, up to a bound, so a close never hangs on one of them. */
+async function drainAndroidHelperRouteOperations(deviceKey: string): Promise<void> {
+  const entry = routeOperations().get(deviceKey);
+  if (!entry) return;
+  const drained = await new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(false), ROUTE_DRAIN_TIMEOUT_MS);
+    entry.drained.push(() => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
+  if (!drained)
+    emitDiagnostic({ level: 'warn', phase: 'android_snapshot_helper_route_drain_timeout' });
 }
 
 const transitionsSlot = Symbol('androidSnapshotHelperSessionTransitions');
@@ -231,6 +274,13 @@ export async function holdAndroidSnapshotHelperSessionForOperation<T>(
   deviceKey: string,
   operation: () => Promise<T>,
 ): Promise<T> {
+  return await trackAndroidHelperRouteOperation(
+    deviceKey,
+    async () => await holdForOperation(deviceKey, operation),
+  );
+}
+
+async function holdForOperation<T>(deviceKey: string, operation: () => Promise<T>): Promise<T> {
   const hold = operationHolds().get(deviceKey) ?? {
     holders: 0,
     foundGeneration: sessions().get(deviceKey),
@@ -502,13 +552,14 @@ export async function retireFailedAndroidSnapshotHelperSession(params: {
   cause: unknown;
 }): Promise<void> {
   const { deviceKey, identity } = params.session;
-  await stopAndroidSnapshotHelperSession(deviceKey, {
+  const stopped = await stopAndroidSnapshotHelperSession(deviceKey, {
     force: true,
     generation: params.session,
     signal: params.signal,
     cause: params.cause,
   });
-  if (params.signal?.aborted) return;
+  // Another transition already retired this generation; only the stop that won writes backoff.
+  if (!stopped || params.signal?.aborted) return;
   // A helper that answered and then went silent may have been frozen while idle (#3929: ColorOS
   // freezes the idle helper, force-stop kills it cleanly, and every restarted helper is frozen
   // again). One silence can also be a hiccup of the adb transport, so only a second one keeps this
@@ -592,12 +643,14 @@ async function startAndroidSnapshotHelperSession(params: {
     startedAtMs: Date.now(),
     capturedCount: 0,
     commands: new Set(),
-    state: { kind: 'ready' },
+    state: { kind: 'starting' },
   };
   // Death is observed from the process, not read from its status fields: a provider whose process
   // reports its end only by event is seen the same as one that also sets them.
   const observeExit = () => {
-    if (session.state.kind === 'ready') session.state = { kind: 'dead', reason: 'process-exit' };
+    if (session.state.kind === 'ready' || session.state.kind === 'starting') {
+      session.state = { kind: 'dead', reason: 'process-exit' };
+    }
   };
   childProcess.once('exit', observeExit);
   childProcess.once('close', observeExit);
@@ -615,6 +668,14 @@ async function startAndroidSnapshotHelperSession(params: {
     );
     session.commands = ready.commands;
     session.secret = ready.secret;
+    // Published only while its route is open and its process lives: a close or an exit during the
+    // start leaves nothing for a later command to reach.
+    if (!isAndroidHelperStateShared(params.deviceKey) || session.state.kind !== 'starting') {
+      throw new AppError('COMMAND_FAILED', 'The helper session ended before it was published.', {
+        reason: SNAPSHOT_HELPER_OWNERSHIP_REASONS.unpublished.reason,
+      });
+    }
+    session.state = { kind: 'ready' };
     sessions().set(params.deviceKey, session);
     failedSessions().delete(params.identity);
     // `am instrument` force-stops whatever is already instrumenting this package, so a helper that
@@ -919,6 +980,8 @@ export async function closeAndroidAdbRoute(route: AndroidAdbRoute): Promise<void
   const teardown = androidAdbRouteTeardownTransport(route);
   for (const deviceKey of closeAndroidHelperRouteKeys(route)) {
     try {
+      // The keys are revoked, so nothing new starts; what is already running finishes first.
+      await drainAndroidHelperRouteOperations(deviceKey);
       await stopAndroidSnapshotHelperSession(deviceKey, {
         cause: 'The route owner closed it.',
         ...(teardown ? { adb: teardown } : {}),

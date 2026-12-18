@@ -1,17 +1,26 @@
 // A helper session generation is a held object: death is observed from its process, a stop or a
 // send aimed at one generation never reaches the next, and two starts on one device never overlap.
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'vitest';
+import { afterEach, beforeEach, test, vi } from 'vitest';
 import {
   captureAndroidSnapshotWithHelperSession,
+  captureFromAndroidSnapshotHelperSession,
   runAndroidSnapshotHelperSessionTouchCommand,
 } from '../snapshot-helper-session.ts';
 import {
+  acquireAndroidSnapshotHelperSession,
+  closeAndroidAdbRoute,
   getLiveAndroidSnapshotHelperSession,
   resetAndroidSnapshotHelperSessions,
+  retireFailedAndroidSnapshotHelperSession,
   stopAndroidSnapshotHelperSession,
+  trackAndroidHelperRouteOperation,
   type AndroidSnapshotHelperSession,
 } from '../snapshot-helper-session-lifecycle.ts';
+import { isAndroidSnapshotHelperSessionGenerationChanged } from '../snapshot-helper-session-protocol.ts';
+import { getAndroidSnapshotHelperSessionDeviceKey } from '../snapshot-helper-retirement.ts';
+import { createAndroidAdbRoute } from '../adb-transport.ts';
+import { ANDROID_EMULATOR } from './test-utils/device-fixtures.ts';
 import {
   createPersistentSnapshotHelperProvider,
   FakeAndroidProcess,
@@ -50,7 +59,7 @@ function createDevice(options: { sessionReadyDelayMs?: number } = {}) {
     assert.ok(session, 'expected a live helper session');
     return session;
   };
-  return { deviceKey, spawnArgs, processes, sessionRequests, capture, live };
+  return { deviceKey, provider, spawnArgs, processes, sessionRequests, capture, live };
 }
 
 test('a helper whose process reports its end only by event is not live', async () => {
@@ -150,4 +159,98 @@ test('a capture waiting behind another start gives up its turn when it is cancel
   await assert.rejects(second, cancellation);
   assert.ok(Date.now() - startedAt < 250, 'the cancelled capture waited for the other start');
   await first;
+});
+
+test('a start that finishes after its route closed is never published', async () => {
+  const route = createAndroidAdbRoute();
+  const spawnArgs: (readonly string[])[] = [];
+  const processes: FakeAndroidProcess[] = [];
+  const provider: AndroidAdbProvider = {
+    ...createPersistentSnapshotHelperProvider({
+      calls: [],
+      spawnArgs,
+      processes,
+      sessionReadyDelayMs: 100,
+    }),
+    route,
+  };
+  const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(ANDROID_EMULATOR, provider);
+  const capture = captureAndroidSnapshotWithHelperSession(
+    { adb: provider.exec, adbProvider: provider, deviceKey },
+    currentInstallCheck(),
+  );
+  await vi.waitFor(() => assert.equal(spawnArgs.length, 1));
+
+  await closeAndroidAdbRoute(route);
+
+  assert.equal(await capture, undefined);
+  assert.equal(await getLiveAndroidSnapshotHelperSession(deviceKey), undefined);
+  assert.equal(processes[0]!.killed, true);
+});
+
+test('a route close waits for the operation running on it', async () => {
+  const route = createAndroidAdbRoute();
+  const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(ANDROID_EMULATOR, {
+    exec: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+    route,
+  });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const operation = trackAndroidHelperRouteOperation(deviceKey, async () => await gate);
+  let closed = false;
+  const closing = closeAndroidAdbRoute(route).then(() => {
+    closed = true;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(closed, false);
+
+  release();
+  await Promise.all([operation, closing]);
+  assert.equal(closed, true);
+});
+
+test('a capture held for a replaced generation is refused and reaches nothing', async () => {
+  const device = createDevice();
+  await device.capture();
+  const options = {
+    adb: device.provider.exec,
+    adbProvider: device.provider,
+    deviceKey: device.deviceKey,
+  };
+  const held = await acquireAndroidSnapshotHelperSession(options, currentInstallCheck());
+  assert.ok(held);
+  await stopAndroidSnapshotHelperSession(device.deviceKey, { generation: held.session });
+  await device.capture();
+  device.sessionRequests.length = 0;
+
+  await assert.rejects(
+    captureFromAndroidSnapshotHelperSession(held, options),
+    isAndroidSnapshotHelperSessionGenerationChanged,
+  );
+  assert.deepEqual(device.sessionRequests, []);
+  assert.equal(device.spawnArgs.length, 2);
+});
+
+test('a retirement that lost to another stop writes no backoff', async () => {
+  const device = createDevice();
+  await device.capture();
+  const first = await device.live();
+  await stopAndroidSnapshotHelperSession(device.deviceKey, { generation: first });
+
+  await retireFailedAndroidSnapshotHelperSession({
+    session: first,
+    failedAfterMs: 10,
+    fallbackBudgetMs: 10_000,
+    reusedSessionTimedOut: false,
+    cause: new Error('late failure'),
+  });
+  await device.capture();
+
+  assert.equal(
+    device.spawnArgs.length,
+    2,
+    'the next capture starts a helper instead of backing off',
+  );
 });

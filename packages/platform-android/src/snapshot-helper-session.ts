@@ -29,6 +29,7 @@ import {
   recordAndroidSnapshotHelperReusedCapture,
   retireFailedAndroidSnapshotHelperSession,
   stopAndroidSnapshotHelperSession,
+  trackAndroidHelperRouteOperation,
   type AndroidSnapshotHelperSession,
   type AndroidSnapshotHelperSessionAcquisition,
   type AndroidSnapshotHelperSessionHelperIdentity,
@@ -42,8 +43,22 @@ export async function captureAndroidSnapshotWithHelperSession(
   return acquired ? await captureFromAndroidSnapshotHelperSession(acquired, options) : undefined;
 }
 
-/** Captures over a session that is ready; `undefined` means the session failed and was retired. */
+/**
+ * Captures over a session that is ready; `undefined` means the session failed and was retired. A
+ * generation another command replaced throws its typed reason instead: the caller must not launch
+ * one-shot instrumentation over the replacement.
+ */
 export async function captureFromAndroidSnapshotHelperSession(
+  acquired: AndroidSnapshotHelperSessionAcquisition,
+  options: AndroidSnapshotHelperCaptureOptions,
+): Promise<AndroidSnapshotHelperOutput | undefined> {
+  return await trackAndroidHelperRouteOperation(
+    acquired.deviceKey,
+    async () => await captureFromHeldSession(acquired, options),
+  );
+}
+
+async function captureFromHeldSession(
   acquired: AndroidSnapshotHelperSessionAcquisition,
   options: AndroidSnapshotHelperCaptureOptions,
 ): Promise<AndroidSnapshotHelperOutput | undefined> {
@@ -72,8 +87,8 @@ export async function captureFromAndroidSnapshotHelperSession(
   } catch (error) {
     if (options.ownsHelperSession === false) throw error;
     // Another command replaced this generation; its failure is not this helper build's, so it earns
-    // no backoff, and the capture answers another way.
-    if (isAndroidSnapshotHelperSessionGenerationChanged(error)) return undefined;
+    // no backoff, and it is the caller's to answer without disturbing the replacement.
+    if (isAndroidSnapshotHelperSessionGenerationChanged(error)) throw error;
     // Read before the retirement below, which ends the process: a process that is still running
     // has no cause of its own to report, and the retirement never waits for one.
     const instrumentation = session.processRecord.current();
@@ -147,6 +162,15 @@ type AndroidSnapshotHelperSessionTouchCommand = {
 };
 
 export async function runAndroidSnapshotHelperSessionTouchCommand(
+  params: AndroidSnapshotHelperSessionTouchCommand,
+): Promise<Record<string, string> | undefined> {
+  return await trackAndroidHelperRouteOperation(
+    params.deviceKey,
+    async () => await runSessionTouchCommand(params),
+  );
+}
+
+async function runSessionTouchCommand(
   params: AndroidSnapshotHelperSessionTouchCommand,
 ): Promise<Record<string, string> | undefined> {
   params.signal?.throwIfAborted();

@@ -10,6 +10,7 @@ vi.mock('./snapshot-helper-session-lifecycle.ts', () => ({
     commands: new Set(['input']),
   })),
   stopAndroidSnapshotHelperSession: vi.fn(),
+  trackAndroidHelperRouteOperation: async <T>(_key: string, run: () => Promise<T>) => await run(),
 }));
 vi.mock('./automation-helper-artifact.ts', () => ({
   prepareAndroidAutomationHelper: vi.fn(async () => ({ artifact: {} })),

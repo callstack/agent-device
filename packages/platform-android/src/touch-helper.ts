@@ -30,6 +30,7 @@ import {
 import {
   ensureAndroidSnapshotHelperSession,
   stopAndroidSnapshotHelperSession,
+  trackAndroidHelperRouteOperation,
 } from './snapshot-helper-session-lifecycle.ts';
 import { buildAndroidSnapshotHelperCaptureOptions } from './snapshot-helper-capture.ts';
 import {
@@ -145,6 +146,7 @@ async function executeAndroidTouchHelperRequest(
       }
       return {
         ...(await runOneShotTouchHelper({
+          deviceKey: prepared.deviceKey,
           adb: prepared.adb,
           installCheck: prepared.installCheck,
           runner: prepared.artifact.manifest.instrumentationRunner,
@@ -218,6 +220,7 @@ export async function readAndroidTouchHelperViewportReading(
     });
   }
   return await runOneShotTouchHelper({
+    deviceKey: prepared.deviceKey,
     adb: prepared.adb,
     installCheck: prepared.installCheck,
     runner: prepared.artifact.manifest.instrumentationRunner,
@@ -252,7 +255,8 @@ function toAndroidPlannedPointerTrajectory(
 }
 
 /** Prepare already ran the check; this await re-checks only after a failed session start forgot it. */
-async function runOneShotTouchHelper<Result>(options: {
+type OneShotTouchHelperOptions<Result> = {
+  deviceKey: string;
   adb: AndroidAdbExecutor;
   installCheck: AndroidSnapshotHelperInstallCheck;
   runner: string;
@@ -262,7 +266,20 @@ async function runOneShotTouchHelper<Result>(options: {
   readResult: (record: Record<string, string>) => Result;
   signal?: AbortSignal;
   retireCanceled?: (cause: unknown) => Promise<void>;
-}): Promise<Result> {
+};
+
+async function runOneShotTouchHelper<Result>(
+  options: OneShotTouchHelperOptions<Result>,
+): Promise<Result> {
+  return await trackAndroidHelperRouteOperation(
+    options.deviceKey,
+    async () => await runOneShotTouchHelperOnRoute(options),
+  );
+}
+
+async function runOneShotTouchHelperOnRoute<Result>(
+  options: OneShotTouchHelperOptions<Result>,
+): Promise<Result> {
   await options.installCheck.ensure();
   const result = await runAdbShell(
     options.adb,
