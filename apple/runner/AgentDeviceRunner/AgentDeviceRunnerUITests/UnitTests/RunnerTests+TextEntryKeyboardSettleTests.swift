@@ -1,7 +1,6 @@
 import XCTest
 
-#if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS) && targetEnvironment(simulator)
-// The witness fixture the command-level settle cases below drive.
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS
 import AgentDeviceSnapshotPresentation
 #endif
 
@@ -75,8 +74,7 @@ extension RunnerTests {
   private struct KeyboardSettleScript {
     let reads: [CGRect?]
     let baseline: CGRect?
-    let screenHeight: CGFloat?
-    let timeout: TimeInterval
+    let orientation: Int
 
     func run(_ tests: RunnerTests) -> (outcome: RunnerTests.TextEntryKeyboardSettleOutcome, readCount: Int) {
       var index = 0
@@ -88,33 +86,27 @@ extension RunnerTests {
           return reads[index]
         },
         baseline: baseline,
-        screenHeight: screenHeight,
-        sleep: { interval in
-          clock += interval
-          precondition(
-            clock <= timeout,
-            "the settle outlived its window"
-          )
-        },
+        portraitSize: CGSize(width: 402, height: 874),
+        interfaceOrientation: orientation,
+        sleep: { clock += $0 },
         now: { clock }
       )
+      if outcome == .expired {
+        XCTAssertEqual(clock, TextEntryKeyboardSettleTiming.timeout, accuracy: 0.0001)
+      }
       return (outcome, index)
     }
   }
 
-  private static let keyboardSettleScriptPollInterval: TimeInterval = 0.05
-  private static let keyboardSettleScriptTimeout: TimeInterval = 2.0
-
   private func keyboardSettleScript(
     _ reads: [CGRect?],
     baseline: CGRect?,
-    screenHeight: CGFloat? = 874
+    orientation: Int = RunnerInterfaceOrientation.portrait
   ) -> KeyboardSettleScript {
     KeyboardSettleScript(
       reads: reads,
       baseline: baseline,
-      screenHeight: screenHeight,
-      timeout: Self.keyboardSettleScriptTimeout
+      orientation: orientation
     )
   }
 
@@ -159,6 +151,17 @@ extension RunnerTests {
     XCTAssertEqual(readCount, 4)
   }
 
+  func testKeyboardSettleWaitsForRecoveryBelowTheLandscapeScreen() {
+    let hidden = CGRect(x: 0, y: 402, width: 874, height: 192)
+    let visible = CGRect(x: 0, y: 210, width: 874, height: 192)
+    for orientation in [RunnerInterfaceOrientation.landscapeLeft, RunnerInterfaceOrientation.landscapeRight] {
+      let script = keyboardSettleScript([hidden, hidden, visible], baseline: visible, orientation: orientation)
+      let (outcome, readCount) = script.run(self)
+      XCTAssertEqual(outcome, .settled)
+      XCTAssertEqual(readCount, 3)
+    }
+  }
+
   /// No keyboard was up after focus and none is up: a hardware keyboard or a custom input view.
   /// The first read settles without a wait, so this path adds no delay.
   func testKeyboardSettleAnswersAtOnceWithNoBaselineAndNoKeyboard() {
@@ -185,20 +188,13 @@ extension RunnerTests {
   /// settle, which answers rather than fails because the text is already in the field and the
   /// command succeeded.
   func testKeyboardSettleExpiresItsWindowOnAKeyboardThatNeverStabilizes() {
-    // 42 distinct frames, none of them the baseline the command observed: no two consecutive
-    // reads agree inside the window, so the loop can never see a held frame and the window is the
-    // only way out.
-    let reads = (0..<42).map { step -> CGRect? in
-      CGRect(x: 0, y: 479 - CGFloat(step), width: 402, height: 336)
+    let timing = TextEntryKeyboardSettleTiming.self
+    let count = Int(ceil(timing.timeout / timing.pollInterval)) + 2
+    let reads = (0..<count).map { step -> CGRect? in
+      step.isMultiple(of: 2) ? Self.keyboardSettleMovedFrame : Self.keyboardSettleOffscreenFrame
     }
     let script = keyboardSettleScript(reads, baseline: Self.keyboardSettleFrame)
-    let (outcome, readCount) = script.run(self)
-    XCTAssertEqual(outcome, .expired)
-    XCTAssertEqual(
-      Double(readCount - 1) * Self.keyboardSettleScriptPollInterval,
-      Self.keyboardSettleScriptTimeout,
-      accuracy: 0.0001
-    )
+    XCTAssertEqual(script.run(self).outcome, .expired)
   }
 
   // MARK: - The settle's admission
@@ -264,7 +260,7 @@ extension RunnerTests {
     XCTAssertEqual(
       Self.textEntryKeyboardSettleStep(
         frame: nil, previousFrame: nil, baseline: Self.keyboardSettleFrame, screenHeight: 874,
-        elapsed: Self.keyboardSettleScriptTimeout
+        elapsed: TextEntryKeyboardSettleTiming.timeout
       ),
       .expired
     )
@@ -278,7 +274,7 @@ extension RunnerTests {
     XCTAssertEqual(
       Self.textEntryKeyboardSettleStep(
         frame: Self.keyboardSettleOffscreenFrame, previousFrame: nil, baseline: nil,
-        screenHeight: 874, elapsed: Self.keyboardSettleScriptTimeout
+        screenHeight: 874, elapsed: TextEntryKeyboardSettleTiming.timeout
       ),
       .expired
     )
@@ -298,7 +294,7 @@ extension RunnerTests {
         previousFrame: .some(Self.keyboardSettleFrame),
         baseline: nil,
         screenHeight: 874,
-        elapsed: Self.keyboardSettleScriptTimeout
+        elapsed: TextEntryKeyboardSettleTiming.timeout
       ),
       .expired
     )

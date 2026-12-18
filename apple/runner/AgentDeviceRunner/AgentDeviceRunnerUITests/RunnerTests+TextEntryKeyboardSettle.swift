@@ -47,10 +47,14 @@ extension RunnerTests {
   func runTextEntryKeyboardSettle(
     observe: () -> CGRect?,
     baseline: CGRect?,
-    screenHeight: CGFloat?,
+    portraitSize: CGSize?,
+    interfaceOrientation: Int,
     sleep: (TimeInterval) -> Void,
     now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
   ) -> TextEntryKeyboardSettleOutcome {
+    let screenHeight = portraitSize.flatMap {
+      Self.soleScreenReferenceFrame(portraitSize: $0, interfaceOrientation: interfaceOrientation)?.height
+    }
     let startedAt = now()
     var previousFrame: CGRect?
     while true {
@@ -94,7 +98,8 @@ extension RunnerTests {
     let outcome = runTextEntryKeyboardSettle(
       observe: { self.textEntryKeyboardFrame(app: app) },
       baseline: baseline,
-      screenHeight: soleDisplayPortraitSize()?.height,
+      portraitSize: soleDisplayPortraitSize(),
+      interfaceOrientation: capturedInterfaceOrientation(app: app),
       sleep: { sleepFor($0) }
     )
     NSLog(
