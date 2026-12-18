@@ -119,8 +119,34 @@ function lostRouteError(
   });
 }
 
+async function prepareMetroRoute(
+  { device, start }: MetroForwardInput,
+  current: SessionMetroRoutes | undefined,
+  port: number | undefined,
+): Promise<{ created?: SessionMetroRoutes; lostPort?: number }> {
+  if (port === undefined) return {};
+  if (!start)
+    throw new AppError(
+      'UNSUPPORTED_OPERATION',
+      'The selected device cannot forward local Metro. Specify a reachable --metro-host or use --no-metro-reverse.',
+    );
+  if (current?.releases.has(port)) return {};
+
+  // The provider tunnel must unbind before it can bind a different port.
+  const tunnel = isIosFamily(device) ? current : undefined;
+  const lostPort = tunnel?.activePort;
+  await tunnel?.close();
+  try {
+    const release = await start(port);
+    return { created: metroRoutes(device.id, port, new Map([[port, release]])), lostPort };
+  } catch (error) {
+    if (lostPort !== undefined) throw lostRouteError(asAppError(error), lostPort, port);
+    throw error;
+  }
+}
+
 export async function planMetroForward(params: MetroForwardInput) {
-  const { device, start, previous } = params;
+  const { device, previous } = params;
   const deviceId = device.id;
   await params.store.retryMetroCleanup(deviceId);
   const current = previous?.deviceId === deviceId ? previous : undefined;
@@ -129,29 +155,8 @@ export async function planMetroForward(params: MetroForwardInput) {
   const urlPort =
     launch.port !== undefined && current?.releases.has(launch.port) ? launch.port : undefined;
   const activePort = port ?? (params.replace ? urlPort : current?.activePort);
-  let created: SessionMetroRoutes | undefined;
-  let lostPort: number | undefined;
+  let { created, lostPort } = await prepareMetroRoute(params, current, port);
   let retirement = current ? undefined : previous;
-  if (port !== undefined) {
-    if (!start)
-      throw new AppError(
-        'UNSUPPORTED_OPERATION',
-        'The selected device cannot forward local Metro. Specify a reachable --metro-host or use --no-metro-reverse.',
-      );
-    if (!current?.releases.has(port)) {
-      // The provider tunnel must unbind before it can bind a different port.
-      if (isIosFamily(device) && current) {
-        lostPort = current.activePort;
-        await current.close();
-      }
-      try {
-        created = metroRoutes(deviceId, port, new Map([[port, await start(port)]]));
-      } catch (error) {
-        if (lostPort !== undefined) throw lostRouteError(asAppError(error), lostPort, port);
-        throw error;
-      }
-    }
-  }
   return {
     routePort: urlPort ?? launch.manual ?? activePort,
     report: port === undefined ? {} : { metroForwardedPort: port },
@@ -179,17 +184,16 @@ export async function planMetroForward(params: MetroForwardInput) {
       }
     },
     async releaseUncommitted(primary?: unknown, refusal?: DaemonResponse) {
+      if (!created) return;
       const refused = refusal && !refusal.ok ? refusal.error : undefined;
       const failure = refused ?? (primary !== undefined ? asAppError(primary) : undefined);
-      if (created) {
-        try {
-          await created.close();
-        } catch (error) {
-          params.store.deferMetroCleanup(created);
-          if (!failure) throw error;
-          failure.details = { ...failure.details, metroCleanupError: asAppError(error).message };
-          if (!refused && lostPort === undefined) throw failure;
-        }
+      try {
+        await created.close();
+      } catch (error) {
+        params.store.deferMetroCleanup(created);
+        if (!failure) throw error;
+        failure.details = { ...failure.details, metroCleanupError: asAppError(error).message };
+        if (!refused && lostPort === undefined) throw failure;
       }
       if (lostPort !== undefined && failure) throw lostRouteError(failure, lostPort, port);
     },
