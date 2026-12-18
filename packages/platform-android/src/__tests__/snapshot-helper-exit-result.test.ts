@@ -41,11 +41,9 @@ type CaptureOptions = Parameters<typeof captureAndroidSnapshotWithHelper>[0];
 /** Each capture belongs to a command whose install check passed. */
 const captureOverSession = (options: CaptureOptions) =>
   captureAndroidSnapshotWithHelperSession(options, currentInstallCheck());
+const deviceKey = 'android:emulator-5554';
 const captureOneShot = (options: Omit<CaptureOptions, 'deviceKey'>) =>
-  captureAndroidSnapshotWithHelper(
-    { deviceKey: 'android:emulator-5554', ...options },
-    currentInstallCheck(),
-  );
+  captureAndroidSnapshotWithHelper({ deviceKey, ...options }, currentInstallCheck());
 
 beforeEach(async () => {
   resetAndroidSnapshotHelperRetirements();
