@@ -20,42 +20,19 @@ public final class FillSequenceTest {
   }
 
   private static void clearsCacheAndVerifiesTargetBeforeTapping() {
-    FakeTarget target = new FakeTarget();
-    FakeOperations ops = new FakeOperations(target);
-
-    FillSequence.run(ops, 100, 200, "hello");
-
-    expect(
-        ops.calls,
-        "clearCache",
-        "find 100,200",
-        "refresh",
-        "tap 100,200",
-        "requireTextEntryTime",
-        "refresh",
-        "focus",
-        "setText hello",
-        "recycle");
+    expectFullFillSequence(new FakeTarget());
   }
 
   private static void refusesToTapWhenRefreshedBoundsNoLongerContainFillPoint() {
     FakeTarget target = new FakeTarget();
     target.containsPointAfterFirstRefresh = false;
-    FakeOperations ops = new FakeOperations(target);
-
-    expectIllegalState(
-        () -> FillSequence.run(ops, 100, 200, "hello"), "No editable field at the fill point");
-    expect(ops.calls, "clearCache", "find 100,200", "refresh", "recycle");
+    expectPreTapRejection(target);
   }
 
   private static void refusesToTapWhenPreTapRefreshFails() {
     FakeTarget target = new FakeTarget();
     target.firstRefreshResult = false;
-    FakeOperations ops = new FakeOperations(target);
-
-    expectIllegalState(
-        () -> FillSequence.run(ops, 100, 200, "hello"), "No editable field at the fill point");
-    expect(ops.calls, "clearCache", "find 100,200", "refresh", "recycle");
+    expectPreTapRejection(target);
   }
 
   private static void refusesToSetTextWhenTargetBecomesNonEditableAfterFocus() {
@@ -80,6 +57,10 @@ public final class FillSequenceTest {
   private static void allowsTextEntryWhenImeShiftsBoundsAfterTap() {
     FakeTarget target = new FakeTarget();
     target.containsPointAfterSecondRefresh = false;
+    expectFullFillSequence(target);
+  }
+
+  private static void expectFullFillSequence(FakeTarget target) {
     FakeOperations ops = new FakeOperations(target);
 
     FillSequence.run(ops, 100, 200, "hello");
@@ -95,6 +76,14 @@ public final class FillSequenceTest {
         "focus",
         "setText hello",
         "recycle");
+  }
+
+  private static void expectPreTapRejection(FakeTarget target) {
+    FakeOperations ops = new FakeOperations(target);
+
+    expectIllegalState(
+        () -> FillSequence.run(ops, 100, 200, "hello"), "No editable field at the fill point");
+    expect(ops.calls, "clearCache", "find 100,200", "refresh", "recycle");
   }
 
   private static void expectIllegalState(Runnable action, String expectedMessage) {
