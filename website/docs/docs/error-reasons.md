@@ -291,6 +291,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | Reason | Meaning |
 | --- | --- |
 | `launch-console-owner-unadmitted` | --launch-console was asked for on an app-launch owner that cannot stream a console. |
+| `android_run_as_unavailable` | `adb shell run-as` cannot drop privileges on this Android device, so no app's dev-server preferences can be written. A forward on the default Metro port 8081 still opens and reports `data.metroPreferencesNotWritten`; any other port refuses with `UNSUPPORTED_OPERATION`. |
 | `boot-owner-unverified` | The session found a stopped device, but its open did not prove it booted the device. |
 | `app-device-scope` | This session drives one macOS app as its own device, so it cannot open or close another app or open a surface other than `app`. Open another app in a separate `--session`. A whole-Mac surface such as `--surface desktop` opens only after the sessions holding app devices on that Mac end. |
 | `metro_route_replacement_lost` | A failed open lost the previous Metro tunnel. If the failure already has a reason, metroRouteReason identifies the loss. lostPort and requestedPort name the two ports. |

@@ -339,3 +339,38 @@ test('a failed replacement keeps the URL port available for promotion back to Me
   await next?.close();
   expect(close).toHaveBeenCalledTimes(1);
 });
+
+const runAsReason = 'android_run_as_unavailable';
+test.each([
+  { name: 'device-wide refusal on 8081', reason: runAsReason, port: 8081, metroReverse: true },
+  { name: 'device-wide refusal on 8097', reason: runAsReason, port: 8097, metroReverse: true },
+  { name: 'package refusal on 8081', reason: undefined, port: 8081, metroReverse: true },
+  { name: 'manual routing on 8081', reason: runAsReason, port: 8081, metroReverse: false },
+])('a run-as $name skips preferences only for a forward on 8081', async (row) => {
+  const start = vi.fn(async () => async () => {});
+  const plan = await planMetroForward({
+    device: ANDROID_EMULATOR,
+    provider: false,
+    replace: true,
+    store: makeSessionStore(),
+    metroReverse: row.metroReverse,
+    runtime: localMetro(row.port),
+    start,
+  });
+  const refusal = Object.assign(new Error('run-as failed'), { details: { reason: row.reason } });
+  const apply = plan.skipDefaultPortPreferences(async () => {
+    throw refusal;
+  });
+  const skipped = row.reason === runAsReason && row.port === 8081 && row.metroReverse;
+  if (!skipped) {
+    await expect(apply?.({ values: {} })).rejects.toBe(refusal);
+    expect(plan.report).not.toHaveProperty('metroPreferencesNotWritten');
+    return;
+  }
+  await apply?.({ values: {} });
+  expect(plan.report).toEqual({
+    metroForwardedPort: 8081,
+    metroPreferencesNotWritten: { reason: runAsReason },
+  });
+  expect(start.mock.calls).toEqual([[8081]]);
+});

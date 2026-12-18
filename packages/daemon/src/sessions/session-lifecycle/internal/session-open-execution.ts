@@ -329,7 +329,7 @@ async function dispatchAndPublishOpen(
       stateDir: sessionStore.resolveDaemonStateDir(),
       runtimeHints: openApplicationRuntimeHints(
         runtimeHints,
-        lifecycle.operations.applyRuntimeHints,
+        forward.skipDefaultPortPreferences(lifecycle.operations.applyRuntimeHints),
       ),
       execution: {
         metroRoutePort: forward.routePort,
