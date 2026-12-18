@@ -113,7 +113,8 @@ extension RunnerTests {
     x: Double?,
     y: Double?,
     reusingFocusedInput: Bool = false,
-    tapContext: SynthesizedCoordinateContext? = nil
+    tapContext: SynthesizedCoordinateContext? = nil,
+    onSoftwareKeyboard: () -> Void = {}
   ) throws -> TextEntryTarget {
     let contentTranslation = liveContentTranslation(app: app, reusing: tapContext)
     guard let x, let y else {
@@ -126,6 +127,7 @@ extension RunnerTests {
       // sufficient evidence that app.typeText has a receiver; waiting the full readiness timeout
       // cannot prove a stronger target because there is no selector/coordinate focus move to validate.
       if softwareKeyboardVisible {
+        onSoftwareKeyboard()
         return TextEntryTarget(
           element: focusedTextInput(app: app),
           refreshPoint: nil,
@@ -193,6 +195,7 @@ extension RunnerTests {
     }
 #endif
     let keyboardVisibleBeforeTap = isKeyboardVisible(app: app)
+    if keyboardVisibleBeforeTap { onSoftwareKeyboard() }
     let target = input?.element
     // `tapAt` takes a screen point: with no screen box, tap the caller's own point (#3899, #3060).
     let tapPoint = input?.frameOnScreen.flatMap { $0.isEmpty ? nil : CGPoint(x: $0.midX, y: $0.midY) } ?? requestedPoint
@@ -215,6 +218,7 @@ extension RunnerTests {
       stabilized.evidence?.name ?? "none",
       stabilized.polls
     )
+    if case .keyboardAppeared = stabilized.evidence { onSoftwareKeyboard() }
     if case .inputReportsKeyboardFocus(let read) = stabilized.evidence {
       return focusedTextEntryTarget(read.element, read: read, requestedPoint: requestedPoint, contentTranslation: contentTranslation)
     }

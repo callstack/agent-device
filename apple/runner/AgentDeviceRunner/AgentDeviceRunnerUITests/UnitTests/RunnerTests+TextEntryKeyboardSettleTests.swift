@@ -7,7 +7,7 @@ import AgentDeviceSnapshotPresentation
 // The keyboard settle a successful `type` or `fill` makes before it answers ok (#5658). Every
 // case drives the production loop through `runTextEntryKeyboardSettle` with recorded keyboard
 // frames and a scripted clock, so the frames the loop saw and the window it measured against are
-// the test's, not the host's. The two command cases drive a whole `type` command through
+// the test's, not the host's. The command cases drive a whole `type` command through
 // `executeTypeCommand` with the settle's read injected, so the regression is pinned at the seam
 // the bug lives at: the command's answer, not the settle's loop alone.
 extension RunnerTests {
@@ -63,6 +63,34 @@ extension RunnerTests {
     XCTAssertEqual(polls, 2, "expected only a baseline and one post-entry read")
     XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "instant")
   }
+
+  @MainActor
+  func testFillCommandWaitsForAKeyboardOpenedByFocusWithMissingBaseline() throws {
+    let field = try launchTextEntryWitness(
+      prefilled: true, extra: ["--agent-device-text-entry-soft-keyboard"]
+    )
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    XCTAssertFalse(app.keyboards.firstMatch.exists)
+
+    var polls = 0
+    textEntryKeyboardSettleReadForTesting = {
+      defer { polls += 1 }
+      // The baseline and the first two reads after typing find no keyboard; the keyboard returns.
+      switch polls {
+      case 0...2: return nil
+      default: return Self.keyboardSettleFrame
+      }
+    }
+    defer { textEntryKeyboardSettleReadForTesting = nil }
+
+    let response = try executeWitnessEntry(field, text: "settled")
+
+    XCTAssertTrue(response.ok, String(describing: response.error))
+    try XCTSkipUnless(app.keyboards.firstMatch.exists, "The simulator did not present a software keyboard")
+    XCTAssertEqual(polls, 5, "expected a baseline and four reads through the keyboard's return")
+    XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "settled")
+    XCTAssertEqual(try textEntryWitnessCounts().rejected, 0)
+  }
 #endif
 
   // MARK: - The settle's loop under a scripted clock
@@ -74,6 +102,7 @@ extension RunnerTests {
   private struct KeyboardSettleScript {
     let reads: [CGRect?]
     let baseline: CGRect?
+    let keyboardUpAtFocus: Bool
     let orientation: Int
 
     func run(_ tests: RunnerTests) -> (outcome: RunnerTests.TextEntryKeyboardSettleOutcome, readCount: Int) {
@@ -86,6 +115,7 @@ extension RunnerTests {
           return reads[index]
         },
         baseline: baseline,
+        keyboardUpAtFocus: keyboardUpAtFocus,
         portraitSize: CGSize(width: 402, height: 874),
         interfaceOrientation: orientation,
         sleep: { clock += $0 },
@@ -101,11 +131,13 @@ extension RunnerTests {
   private func keyboardSettleScript(
     _ reads: [CGRect?],
     baseline: CGRect?,
+    keyboardUpAtFocus: Bool = false,
     orientation: Int = RunnerInterfaceOrientation.portrait
   ) -> KeyboardSettleScript {
     KeyboardSettleScript(
       reads: reads,
       baseline: baseline,
+      keyboardUpAtFocus: keyboardUpAtFocus,
       orientation: orientation
     )
   }
@@ -171,6 +203,29 @@ extension RunnerTests {
     XCTAssertEqual(readCount, 1)
   }
 
+  /// A keyboard was up around focus but the read after typing finds none, so it is still arriving
+  /// or the key records minimized it: the settle waits the absence out instead of answering at
+  /// once, and settles once two reads hold a frame.
+  func testKeyboardSettleWaitsOutAnAbsentKeyboardThatWasExpectedAtFocus() {
+    let script = keyboardSettleScript(
+      [nil, nil, Self.keyboardSettleFrame, Self.keyboardSettleFrame],
+      baseline: nil,
+      keyboardUpAtFocus: true
+    )
+    let (outcome, readCount) = script.run(self)
+    XCTAssertEqual(outcome, .settled)
+    XCTAssertEqual(readCount, 4)
+  }
+
+  /// The same expected keyboard never arrives: the window bounds the wait and expires, so the
+  /// command still answers.
+  func testKeyboardSettleExpiresItsWindowOnAnAbsentKeyboardThatWasExpectedAtFocus() {
+    let timing = TextEntryKeyboardSettleTiming.self
+    let count = Int(ceil(timing.timeout / timing.pollInterval)) + 2
+    let script = keyboardSettleScript(Array(repeating: nil as CGRect?, count: count), baseline: nil, keyboardUpAtFocus: true)
+    XCTAssertEqual(script.run(self).outcome, .expired)
+  }
+
   /// The keyboard returns but is still moving: the frames it reports differ from each other and
   /// from the baseline the command observed, so the settle keeps waiting until a read holds the
   /// returned frame.
@@ -199,15 +254,19 @@ extension RunnerTests {
 
   // MARK: - The settle's admission
 
-  /// Ordinary entry text leaves a keyboard up, so the settle applies. A text of only submit keys
-  /// can make the app dismiss the keyboard on purpose, so the settle stays out of it. An empty
-  /// text applies only to a replacement, whose clear posts key records; an empty append posts
-  /// nothing and adds no wait.
+  func testKeyboardSettleRemembersAFrameAcrossLaterMissingReads() {
+    let frame = Self.keyboardSettleFrame
+    let script = keyboardSettleScript([frame, nil, nil, frame, frame], baseline: nil)
+    XCTAssertEqual(script.run(self).readCount, 5)
+  }
+
   func testKeyboardSettleAdmissionByModeAndText() {
     XCTAssertTrue(Self.textEntryKeyboardSettleApplies(repairMode: .replacement, text: "hello"))
     XCTAssertTrue(Self.textEntryKeyboardSettleApplies(repairMode: .append, text: "hello"))
     XCTAssertTrue(Self.textEntryKeyboardSettleApplies(repairMode: .none, text: "hello"))
-    XCTAssertTrue(Self.textEntryKeyboardSettleApplies(repairMode: .replacement, text: "ada@example.test\n"))
+    XCTAssertTrue(Self.textEntryKeyboardSettleApplies(repairMode: .append, text: "a\nb"))
+    XCTAssertFalse(Self.textEntryKeyboardSettleApplies(repairMode: .replacement, text: "ada@example.test\n"))
+    XCTAssertFalse(Self.textEntryKeyboardSettleApplies(repairMode: .append, text: "query\r\n"))
     XCTAssertTrue(Self.textEntryKeyboardSettleApplies(repairMode: .replacement, text: ""))
     XCTAssertFalse(Self.textEntryKeyboardSettleApplies(repairMode: .none, text: "\n"))
     XCTAssertFalse(Self.textEntryKeyboardSettleApplies(repairMode: .none, text: "\r"))
@@ -216,8 +275,8 @@ extension RunnerTests {
   }
 
   /// The verdict's own table, independent of the loop: a frame equal to the baseline settles at
-  /// once, an absent keyboard settles only with no baseline, an offscreen frame is hidden, and
-  /// the window bounds every wait.
+  /// once, an absent keyboard settles only with no baseline and no keyboard expected at focus, an
+  /// offscreen frame is hidden, and the window bounds every wait.
   func testKeyboardSettleVerdictTable() {
     XCTAssertEqual(
       Self.textEntryKeyboardSettleStep(
@@ -231,7 +290,7 @@ extension RunnerTests {
         frame: Self.keyboardSettleFrame, previousFrame: nil, baseline: nil,
         screenHeight: 874, elapsed: 0
       ),
-      .keepWaiting
+      nil
     )
     XCTAssertEqual(
       Self.textEntryKeyboardSettleStep(
@@ -249,11 +308,27 @@ extension RunnerTests {
       ),
       .settled
     )
+    // An absent keyboard that was expected at focus is still arriving, so it keeps waiting inside
+    // the window instead of settling, and expires at the deadline.
+    XCTAssertEqual(
+      Self.textEntryKeyboardSettleStep(
+        frame: nil, previousFrame: nil, baseline: nil, screenHeight: 874, elapsed: 0,
+        keyboardUpAtFocus: true
+      ),
+      nil
+    )
+    XCTAssertEqual(
+      Self.textEntryKeyboardSettleStep(
+        frame: nil, previousFrame: nil, baseline: nil, screenHeight: 874,
+        elapsed: TextEntryKeyboardSettleTiming.timeout, keyboardUpAtFocus: true
+      ),
+      .expired
+    )
     XCTAssertEqual(
       Self.textEntryKeyboardSettleStep(
         frame: nil, previousFrame: nil, baseline: Self.keyboardSettleFrame, screenHeight: 874, elapsed: 0
       ),
-      .keepWaiting
+      nil
     )
     // An absent keyboard with a baseline waits for its return, and the window bounds that wait:
     // at the deadline it expires rather than keeping the command from ever answering.
@@ -269,7 +344,7 @@ extension RunnerTests {
         frame: Self.keyboardSettleOffscreenFrame, previousFrame: nil, baseline: nil,
         screenHeight: 874, elapsed: 0
       ),
-      .keepWaiting
+      nil
     )
     XCTAssertEqual(
       Self.textEntryKeyboardSettleStep(
@@ -286,7 +361,7 @@ extension RunnerTests {
         screenHeight: 874,
         elapsed: 0.05
       ),
-      .keepWaiting
+      nil
     )
     XCTAssertEqual(
       Self.textEntryKeyboardSettleStep(

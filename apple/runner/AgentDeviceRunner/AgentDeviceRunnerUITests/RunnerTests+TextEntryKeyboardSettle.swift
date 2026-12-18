@@ -13,40 +13,32 @@ extension RunnerTests {
     case expired
   }
 
-  /// One verdict over one read. `baseline` is the on-screen frame the command observed right
-  /// after focus: a read equal to it settles without a wait, and with no baseline an absent
-  /// keyboard settles without a wait (a hardware keyboard adds nothing). A keyboard whose frame
-  /// lies wholly below the screen is hidden, not settled.
-  enum TextEntryKeyboardSettleStep: Equatable {
-    case keepWaiting
-    case settled
-    case expired
-  }
-
   static func textEntryKeyboardSettleStep(
     frame: CGRect?,
     previousFrame: CGRect?,
     baseline: CGRect?,
     screenHeight: CGFloat?,
     elapsed: TimeInterval,
+    keyboardUpAtFocus: Bool = false,
     timeout: TimeInterval = TextEntryKeyboardSettleTiming.timeout
-  ) -> TextEntryKeyboardSettleStep {
+  ) -> TextEntryKeyboardSettleOutcome? {
     if let frame {
       if frame.minY >= (screenHeight ?? .infinity) {
-        return elapsed >= timeout ? .expired : .keepWaiting
+        return elapsed >= timeout ? .expired : nil
       }
       if frame == baseline || frame == previousFrame {
         return .settled
       }
-      return elapsed >= timeout ? .expired : .keepWaiting
+      return elapsed >= timeout ? .expired : nil
     }
-    if baseline == nil { return .settled }
-    return elapsed >= timeout ? .expired : .keepWaiting
+    if baseline == nil && !keyboardUpAtFocus { return .settled }
+    return elapsed >= timeout ? .expired : nil
   }
 
   func runTextEntryKeyboardSettle(
     observe: () -> CGRect?,
     baseline: CGRect?,
+    keyboardUpAtFocus: Bool = false,
     portraitSize: CGSize?,
     interfaceOrientation: Int,
     sleep: (TimeInterval) -> Void,
@@ -56,33 +48,31 @@ extension RunnerTests {
       Self.soleScreenReferenceFrame(portraitSize: $0, interfaceOrientation: interfaceOrientation)?.height
     }
     let startedAt = now()
+    var keyboardObserved = keyboardUpAtFocus
     var previousFrame: CGRect?
     while true {
       let frame = observe()
       let elapsed = now() - startedAt
-      switch Self.textEntryKeyboardSettleStep(
+      if let outcome = Self.textEntryKeyboardSettleStep(
         frame: frame,
         previousFrame: previousFrame,
         baseline: baseline,
         screenHeight: screenHeight,
-        elapsed: elapsed
+        elapsed: elapsed,
+        keyboardUpAtFocus: keyboardObserved
       ) {
-      case .settled:
-        return .settled
-      case .expired:
-        return .expired
-      case .keepWaiting:
-        previousFrame = frame
-        sleep(min(TextEntryKeyboardSettleTiming.pollInterval, TextEntryKeyboardSettleTiming.timeout - elapsed))
+        return outcome
       }
+      keyboardObserved = true
+      previousFrame = frame
+      sleep(min(TextEntryKeyboardSettleTiming.pollInterval, TextEntryKeyboardSettleTiming.timeout - elapsed))
     }
   }
 
-  /// A text of only submit keys can make the app dismiss the keyboard on purpose, so the settle
-  /// stays out of it. An empty text applies only to a replacement, whose clear posts key records.
+  // A trailing Return can intentionally dismiss the keyboard.
   static func textEntryKeyboardSettleApplies(repairMode: TextTypingRepairMode, text: String) -> Bool {
-    let remaining = textEntryRequestWithoutSubmitKeys(text)
-    return !remaining.isEmpty || (text.isEmpty && repairMode == .replacement)
+    if let last = text.last, last == "\n" || last == "\r" || last == "\r\n" { return false }
+    return !text.isEmpty || repairMode == .replacement
   }
 
 #if os(iOS) && targetEnvironment(simulator)
@@ -94,10 +84,16 @@ extension RunnerTests {
   }
 
   @MainActor
-  func settleTextEntryKeyboard(app: XCUIApplication, baseline: CGRect?, commandId: String?) {
+  func settleTextEntryKeyboard(
+    app: XCUIApplication,
+    baseline: CGRect?,
+    keyboardUpAtFocus: Bool,
+    commandId: String?
+  ) {
     let outcome = runTextEntryKeyboardSettle(
       observe: { self.textEntryKeyboardFrame(app: app) },
       baseline: baseline,
+      keyboardUpAtFocus: keyboardUpAtFocus,
       portraitSize: soleDisplayPortraitSize(),
       interfaceOrientation: capturedInterfaceOrientation(app: app),
       sleep: { sleepFor($0) }

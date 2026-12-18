@@ -104,6 +104,7 @@ extension RunnerTests {
     let treeContext: SynthesizedCoordinateContext? = nil
     let resolvedCoordinateTarget: TextEntryTarget? = nil
 #endif
+    var keyboardUpAtFocus = false
     if let resolvedCoordinateTarget {
       target = resolvedCoordinateTarget
     } else {
@@ -112,7 +113,8 @@ extension RunnerTests {
         x: command.x,
         y: command.y,
         reusingFocusedInput: textEntryMode == .replacement,
-        tapContext: treeContext
+        tapContext: treeContext,
+        onSoftwareKeyboard: { keyboardUpAtFocus = true }
       )
     }
     NSLog(
@@ -145,6 +147,10 @@ extension RunnerTests {
       repairMode: textEntryMode, text: text
     )
     let keyboardBaseline = observeKeyboard ? textEntryKeyboardFrame(app: activeApp) : nil
+    // A cold focus tap can expose a keyboard before XCTest can read its frame.
+    if observeKeyboard && keyboardBaseline == nil && !keyboardUpAtFocus {
+      keyboardUpAtFocus = safely("KEYBOARD_EXISTS") { activeApp.keyboards.firstMatch.exists } ?? false
+    }
 #endif
     let textResult = try typeTextReliably(
       app: activeApp,
@@ -173,7 +179,12 @@ extension RunnerTests {
     }
 #if os(iOS) && targetEnvironment(simulator)
     if observeKeyboard {
-      settleTextEntryKeyboard(app: activeApp, baseline: keyboardBaseline, commandId: command.commandId)
+      settleTextEntryKeyboard(
+        app: activeApp,
+        baseline: keyboardBaseline,
+        keyboardUpAtFocus: keyboardUpAtFocus,
+        commandId: command.commandId
+      )
     }
 #endif
     let point = target.refreshPoint
