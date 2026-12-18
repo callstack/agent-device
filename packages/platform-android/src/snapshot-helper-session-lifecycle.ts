@@ -18,7 +18,6 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import {
-  androidAdbForwardsDeviceExitStatus,
   forgetAndroidAdbShellProtocolProbe,
   resetAndroidAdbShellProtocolProbes,
 } from './adb-shell-protocol.ts';
@@ -28,7 +27,6 @@ import {
   androidHelperRouteKeys,
   closeAndroidHelperRouteKeys,
   isAndroidHelperStateShared,
-  type AndroidSnapshotHelperProcessExit,
   ANDROID_SNAPSHOT_HELPER_DEVICE_RETIREMENT_TIMEOUT_MS,
   ANDROID_SNAPSHOT_HELPER_HOST_PROCESS_EXIT_GRACE_MS,
   forgetAndroidSnapshotHelperRetirement,
@@ -39,8 +37,11 @@ import {
   resetAndroidSnapshotHelperRetirements,
   settleAndroidSnapshotHelperRetirement,
   settleAndroidSnapshotHelperSessionCleanup,
-  stopAndroidSnapshotHelperHostProcess,
   waitForAndroidSnapshotHelperProcessExit,
+  FORWARD_TIMEOUT_MS,
+  reportSessionExitedOnItsOwn,
+  retireStoppingSession,
+  type AndroidSnapshotHelperSessionStopOptions,
 } from './snapshot-helper-retirement.ts';
 import type {
   AndroidAdbExecutor,
@@ -56,23 +57,15 @@ import {
 import {
   allocateAndroidSnapshotHelperSessionPort,
   androidSnapshotHelperSessionLaunchArgs,
-  isAndroidSnapshotHelperSessionCommandAcknowledged,
-  sendAndroidSnapshotHelperSessionCommand,
   waitForAndroidSnapshotHelperSessionReady,
 } from './snapshot-helper-session-protocol.ts';
 
-const SESSION_STOP_TIMEOUT_MS = 1_000;
-// SnapshotInstrumentation.finishSafely can spend up to 10 seconds waiting for Android to finish
-// connecting UiAutomation. Let an acknowledged quit complete that release before force-killing adb.
-const SESSION_GRACEFUL_EXIT_TIMEOUT_MS = 11_000;
-const SESSION_PROCESS_EXIT_TIMEOUT_MS = 2_000;
 // Persistent capture is an optimization before the required one-shot path. Its native budget only
 // bounds the UiAutomation connect wait, so it stays short: a wedged connection must leave time for
 // a clean fallback. The traversal itself is unbounded device-side and gets its own share of the
 // helper-command budget (`resolveAndroidSnapshotHelperSessionBudgetMs`) rather than a fixed guess.
 const SESSION_CAPTURE_TIMEOUT_MS = 2_000;
 const SESSION_REQUEST_OVERHEAD_MS = 3_000;
-const FORWARD_TIMEOUT_MS = 5_000;
 // A helper that cannot start spends its whole start budget failing, and the one-shot transport that
 // answers afterwards still has to run. Retrying that on the very next command is what made commands
 // on the slow hosts of #2553 take roughly twice as long, so a failed start or session capture keeps
@@ -841,22 +834,7 @@ function isAndroidSnapshotHelperSessionEnabled(): boolean {
 
 export async function stopAndroidSnapshotHelperSession(
   deviceKey: string,
-  options: {
-    /** Skip the graceful quit entirely: kill the host process and stop the device runtime. */
-    force?: boolean;
-    /**
-     * Stop the device runtime even when the quit proved release. Recovery paths — a helper whose
-     * output failed content validation — restart the helper on purpose, so they cannot read "it
-     * quit politely" as a reason to leave a suspect process owning the runtime.
-     */
-    resetRuntime?: boolean;
-    /** Stop only this generation; a newer session on the device is left alone. */
-    generation?: AndroidSnapshotHelperSession;
-    signal?: AbortSignal;
-    cause?: unknown;
-    /** The route's teardown transport, when its owner closes it; else the one the session launched on. */
-    adb?: AndroidAdbExecutor;
-  } = {},
+  options: AndroidSnapshotHelperSessionStopOptions = {},
 ): Promise<boolean> {
   // A generation that is no longer registered is already stopped; it waits for no queued start.
   if (options.generation !== undefined && sessions().get(deviceKey) !== options.generation) {
@@ -870,7 +848,7 @@ export async function stopAndroidSnapshotHelperSession(
 
 async function stopCurrentAndroidSnapshotHelperSession(
   deviceKey: string,
-  options: NonNullable<Parameters<typeof stopAndroidSnapshotHelperSession>[1]>,
+  options: AndroidSnapshotHelperSessionStopOptions,
 ): Promise<boolean> {
   const session = sessions().get(deviceKey);
   if (!session) return false;
@@ -881,159 +859,6 @@ async function stopCurrentAndroidSnapshotHelperSession(
   if (exitedOnItsOwn) await reportSessionExitedOnItsOwn(deviceKey, session);
   await retireStoppingSession(deviceKey, session, options);
   return true;
-}
-
-/** Quits the stopping generation, cleans up after it and records what its release proved. */
-async function retireStoppingSession(
-  deviceKey: string,
-  session: AndroidSnapshotHelperSession,
-  options: NonNullable<Parameters<typeof stopAndroidSnapshotHelperSession>[1]>,
-): Promise<void> {
-  const adb = options.adb ?? session.adb;
-  const processExit = observeAndroidSnapshotHelperProcessExit(session.process);
-  const force = options.force === true || options.signal?.aborted === true;
-  const graceful = await requestGracefulSessionExit(session, processExit, force, options.signal);
-  const hostProcessEnded = processExit.hasEnded();
-  // The helper releases UiAutomation inside its own quit handling, so a quit it acknowledged and
-  // then completed IS the release evidence — but only where the host exit code it is read from
-  // belongs to the device. `exited` separates "the helper said it would quit" from "the helper
-  // finished quitting" (see AndroidSnapshotHelperProcessExit); the transport probe separates an
-  // exit status adb forwarded from the device from one adb invented for a closed connection.
-  // Anything less is not evidence, and the device-side stop runs.
-  const deviceExitObserved = graceful.acknowledged && graceful.exited;
-  const releaseProvenByQuit =
-    deviceExitObserved &&
-    (await androidAdbForwardsDeviceExitStatus({
-      adb,
-      ...(isAndroidHelperStateShared(deviceKey) ? { deviceKey } : {}),
-      signal: options.signal,
-    }));
-  const { cleanupTimeoutMs, processExitTimeoutMs } = sessionStopBudgets(
-    force,
-    options.signal?.aborted === true,
-  );
-  const [processStopped, cleanup] = await Promise.all([
-    stopAndroidSnapshotHelperHostProcess({
-      process: session.process,
-      processExit,
-      timeoutMs: processExitTimeoutMs,
-    }),
-    settleAndroidSnapshotHelperSessionCleanup({
-      adb,
-      process: session.process,
-      port: session.port,
-      packageName: session.helper.packageName,
-      timeoutMs: cleanupTimeoutMs,
-      forceStopRuntime: options.resetRuntime === true || !releaseProvenByQuit,
-    }),
-  ]);
-  // Teardown never decides what the command reports: what the device said about ownership is
-  // recorded for the next acquire, and a command that already answered stays answered.
-  const release = await recordAndroidSnapshotHelperRelease({
-    deviceKey,
-    packageName: session.helper.packageName,
-    adb,
-    cause: options.cause,
-    ...(releaseProvenByQuit ? { release: 'released' as const } : {}),
-  });
-  emitDiagnostic({
-    phase: 'android_snapshot_helper_session_stop',
-    data: {
-      deviceKey,
-      port: session.port,
-      capturedCount: session.capturedCount,
-      lifetimeMs: Date.now() - session.startedAtMs,
-      quitAcknowledged: graceful.acknowledged,
-      // With the exit observed but the release unproven, the transport is what failed to prove it.
-      quitExitObserved: deviceExitObserved,
-      releaseProvenByQuit,
-      release,
-      forceKilled: !hostProcessEnded && processStopped,
-      forced: force || options.signal?.aborted === true,
-      externalCleanupTimedOut: cleanup.timedOut,
-    },
-  });
-}
-
-/** A graceful stop waits for the helper; a forced one waits only the grace, less when cancelled. */
-function sessionStopBudgets(
-  force: boolean,
-  cancelled: boolean,
-): { cleanupTimeoutMs: number; processExitTimeoutMs: number } {
-  if (!force) {
-    return {
-      cleanupTimeoutMs: FORWARD_TIMEOUT_MS,
-      processExitTimeoutMs: SESSION_PROCESS_EXIT_TIMEOUT_MS,
-    };
-  }
-  return {
-    cleanupTimeoutMs: cancelled
-      ? ANDROID_SNAPSHOT_HELPER_HOST_PROCESS_EXIT_GRACE_MS
-      : ANDROID_SNAPSHOT_HELPER_DEVICE_RETIREMENT_TIMEOUT_MS,
-    processExitTimeoutMs: ANDROID_SNAPSHOT_HELPER_HOST_PROCESS_EXIT_GRACE_MS,
-  };
-}
-
-/**
- * Records the exit result of a session whose helper process ended before this stop. Read before
- * teardown, so a process this stop ends has no cause of its own to report; a process that exited may
- * still be flushing its last output, so its streams get a short drain.
- */
-async function reportSessionExitedOnItsOwn(
-  deviceKey: string,
-  session: AndroidSnapshotHelperSession,
-): Promise<void> {
-  await waitForAndroidSnapshotHelperProcessExit(
-    session.processRecord.closed,
-    ANDROID_SNAPSHOT_HELPER_HOST_PROCESS_EXIT_GRACE_MS,
-  );
-  emitDiagnostic({
-    level: 'warn',
-    phase: 'android_snapshot_helper_session_exited',
-    data: {
-      deviceKey,
-      capturedCount: session.capturedCount,
-      instrumentation: session.processRecord.exitResult() ?? session.processRecord.current(),
-    },
-  });
-}
-
-async function requestGracefulSessionExit(
-  session: AndroidSnapshotHelperSession,
-  processExit: AndroidSnapshotHelperProcessExit,
-  force: boolean,
-  signal: AbortSignal | undefined,
-): Promise<{
-  acknowledged: boolean;
-  /** The instrumentation this teardown asked to quit then finished on its own, cleanly. */
-  exited: boolean;
-}> {
-  if (force) return { acknowledged: false, exited: false };
-  const requestId = `quit-${Date.now()}`;
-  try {
-    // Written only to the generation this stop retires, checked right before the write.
-    const outcome = await sendAndroidSnapshotHelperSessionCommand(
-      session,
-      `quit ${requestId}`,
-      SESSION_STOP_TIMEOUT_MS,
-      signal,
-      () => session.state.kind === 'stopping',
-    );
-    const acknowledged =
-      outcome.kind === 'answered' &&
-      isAndroidSnapshotHelperSessionCommandAcknowledged(outcome.response, requestId);
-    const exited =
-      acknowledged &&
-      (await waitForAndroidSnapshotHelperProcessExit(
-        processExit.ended,
-        SESSION_GRACEFUL_EXIT_TIMEOUT_MS,
-        signal,
-      )) &&
-      processExit.completedCleanly();
-    return { acknowledged, exited };
-  } catch {
-    return { acknowledged: false, exited: false };
-  }
 }
 
 /**
@@ -1093,7 +918,7 @@ export async function resetAndroidSnapshotHelperSessions(): Promise<void> {
   resetEpoch().value += 1;
   try {
     // A start still waiting for readiness registers after this reset otherwise; let it land first.
-    await Promise.allSettled([...transitions().values()]);
+    await Promise.allSettled(transitions().values());
     await Promise.allSettled(
       [...sessions().keys()].map(async (deviceKey) => {
         await stopAndroidSnapshotHelperSession(deviceKey);
