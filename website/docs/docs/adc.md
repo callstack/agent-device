@@ -13,6 +13,8 @@ agent-device plugins add /tmp/agent-device-adc-0.22.0-dev.2.tgz
 
 ### Rent a device
 
+For Android phones without an ADC account, [compare hosted providers](https://router.agent-device.dev/providers) and [book through DeviceRouter](/docs/device-clouds#devicerouter).
+
 Create an ADC workspace API key under Cloud Devices on [Callstack Platform](https://platform.callstack.com). Set `ADC_API_KEY` in the daemon environment, then connect and open an app.
 
 ```bash
