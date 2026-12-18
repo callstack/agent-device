@@ -6,9 +6,9 @@ import { pathToFileURL } from 'node:url';
 import { isRecord } from '@agent-device/kernel/record';
 import { canonicalJson } from '@agent-device/kernel/collections';
 import { AppError, normalizeError, type ReasonTable } from '@agent-device/kernel/errors';
-import { runCmd } from '@agent-device/host-kit/command';
+import { executablePaths, runCmd } from '@agent-device/host-kit/command';
 import { acquireProcessLock, publishFileSync, withProcessLock } from '@agent-device/host-kit/file';
-import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
+import { resolveNpmCommand, resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 import type { PluginCandidate } from './registry.ts';
 import type { PluggedClaim } from './validate.ts';
@@ -357,56 +357,6 @@ function parsePluginRequest(action: PluginAction, input: string) {
   return { name: match[1], version: match[2] };
 }
 
-function isFile(filePath: string): boolean {
-  try {
-    return fs.statSync(filePath).isFile();
-  } catch {
-    return false;
-  }
-}
-
-function resolveWindowsNpmCliScript(
-  env: NodeJS.ProcessEnv,
-  nodeExecutablePath: string,
-): string | undefined {
-  const advertised = env.npm_execpath?.trim();
-  if (advertised) {
-    const scriptPath = path.resolve(advertised);
-    // pnpm and yarn advertise their own launcher through the same variable.
-    if (path.basename(scriptPath) === 'npm-cli.js' && isFile(scriptPath)) return scriptPath;
-  }
-  const bundled = path.join(
-    path.dirname(nodeExecutablePath),
-    'node_modules',
-    'npm',
-    'bin',
-    'npm-cli.js',
-  );
-  return isFile(bundled) ? bundled : undefined;
-}
-
-/**
- * POSIX spawns `npm` from PATH directly. On Windows, npm ships as `npm.cmd`,
- * which `child_process.spawn` rejects without a shell since CVE-2024-27980, so
- * run its JS entry under the current Node runtime instead.
- */
-function npmCommand(
-  env: NodeJS.ProcessEnv,
-  args: string[],
-  hostOs: NodeJS.Platform = process.platform,
-  nodeExecutablePath: string = process.execPath,
-): { command: string; args: string[] } {
-  if (hostOs !== 'win32') return { command: 'npm', args };
-  const npmCliScript = resolveWindowsNpmCliScript(env, nodeExecutablePath);
-  if (!npmCliScript) {
-    throw new AppError('TOOL_MISSING', 'npm not found in PATH', {
-      nodeExecPath: nodeExecutablePath,
-      hint: 'Install Node.js with npm, or add npm to PATH, and retry the plugin installation.',
-    });
-  }
-  return { command: nodeExecutablePath, args: [npmCliScript, ...args] };
-}
-
 export async function installInProject(
   project: string,
   env: NodeJS.ProcessEnv,
@@ -416,22 +366,27 @@ export async function installInProject(
   // and stops npm when its caller is interrupted.
   automatic?: { signal?: AbortSignal },
 ) {
-  const npm = npmCommand(env, [
-    'install',
-    '--ignore-scripts',
-    '--no-audit',
-    '--no-fund',
-    '--global=false',
-    '--prefix',
-    project,
-    '--workspaces=false',
-    '--package-lock=true',
-    // The store reads each plugin from the top-level node_modules, whatever the npm config says.
-    '--install-strategy=hoisted',
-    ...(reportJson ? ['--json'] : []),
-    ...(automatic ? ['--logs-max=0', '--timing=false'] : []),
-    ...(artifact ? ['--', artifact] : []),
-  ]);
+  const npm = await resolveNpmCommand({
+    env,
+    args: [
+      'install',
+      '--ignore-scripts',
+      '--no-audit',
+      '--no-fund',
+      '--global=false',
+      '--prefix',
+      project,
+      '--workspaces=false',
+      '--package-lock=true',
+      // The store reads each plugin from the top-level node_modules, whatever the npm config says.
+      '--install-strategy=hoisted',
+      ...(reportJson ? ['--json'] : []),
+      ...(automatic ? ['--logs-max=0', '--timing=false'] : []),
+      ...(artifact ? ['--', artifact] : []),
+    ],
+    hint: 'Could not locate npm-cli.js (or a native npm.exe on PATH). Install npm alongside the active Node runtime or set npm_execpath to npm-cli.js, then retry the plugin installation.',
+    findExecutable: executablePaths,
+  });
   await runCmd(npm.command, npm.args, {
     cwd: project,
     env,
@@ -659,7 +614,9 @@ async function installFailure(
               ? await unpublishedReleaseHint(name, coreVersion)
               : 'Check whether this release and its dependencies are available in your npm registry. Use an explicit selector to choose another release.',
           }
-        : {}),
+        : typeof failure?.details?.hint === 'string'
+          ? { hint: failure.details.hint }
+          : {}),
       ...(npmCode ? { npmCode } : {}),
       package: name,
       ...(version === undefined ? {} : { version }),

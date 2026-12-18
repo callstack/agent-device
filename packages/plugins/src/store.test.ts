@@ -17,7 +17,10 @@ import {
 import { pluginHome, selectPlugin, pluginSource } from '@agent-device/test-kit';
 import { deviceRouterVendorVersions } from '@agent-device/contracts/plugin-installation';
 
-vi.mock('@agent-device/host-kit/command', () => ({ runCmd: vi.fn() }));
+vi.mock('@agent-device/host-kit/command', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@agent-device/host-kit/command')>();
+  return { ...actual, runCmd: vi.fn() };
+});
 afterEach(() => vi.mocked(runCmd).mockReset());
 
 const packageName = '@example/provider';
@@ -790,16 +793,21 @@ test('a release failure after publication preserves the selected installation', 
   }
 });
 
-test('installInProject on windows runs npm-cli.js under node instead of bare npm', async () => {
-  const { home } = pluginHome();
+test('installInProject on windows runs npm-cli.js under node or falls back to npm.exe on PATH', async () => {
+  const { home, env } = pluginHome();
   const nodeDir = path.join(home, 'nodejs');
   const fakeNode = path.join(nodeDir, 'node.exe');
   const bundledNpmCli = path.join(nodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js');
   const advertisedNpmCli = path.join(home, 'advertised', 'npm-cli.js');
+  const nativeBinDir = path.join(home, 'native-bin');
+  const nativeNpmExe = path.join(nativeBinDir, 'npm.exe');
   fs.mkdirSync(path.dirname(bundledNpmCli), { recursive: true });
   fs.writeFileSync(bundledNpmCli, '');
   fs.mkdirSync(path.dirname(advertisedNpmCli), { recursive: true });
   fs.writeFileSync(advertisedNpmCli, '');
+  fs.mkdirSync(nativeBinDir, { recursive: true });
+  fs.writeFileSync(nativeNpmExe, '');
+  fs.chmodSync(nativeNpmExe, 0o755);
 
   const origPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
   const origExecPath = Object.getOwnPropertyDescriptor(process, 'execPath');
@@ -822,18 +830,37 @@ test('installInProject on windows runs npm-cli.js under node instead of bare npm
     assert.equal(vi.mocked(runCmd).mock.calls[0]?.[1]?.[0], bundledNpmCli);
     assert.equal(vi.mocked(runCmd).mock.calls[0]?.[1]?.[1], 'install');
 
-    // 3. Missing npm-cli.js fails with TOOL_MISSING without spawning
+    // 3. Fallback to native npm.exe on PATH when neither npm-cli.js exists
     vi.mocked(runCmd).mockClear();
     fs.rmSync(bundledNpmCli);
+    await installInProject(home, { PATH: nativeBinDir });
+    assert.equal(vi.mocked(runCmd).mock.calls[0]?.[0], nativeNpmExe);
+    assert.equal(vi.mocked(runCmd).mock.calls[0]?.[1]?.[0], 'install');
+
+    // 4. Missing npm-cli.js and npm.exe fails with TOOL_MISSING and specific hint without spawning
+    vi.mocked(runCmd).mockClear();
     await assert.rejects(
-      installInProject(home, {}),
+      installInProject(home, { PATH: '' }),
       (error: unknown) =>
         error instanceof AppError &&
         error.code === 'TOOL_MISSING' &&
         error.message === 'npm not found in PATH' &&
-        typeof error.details?.hint === 'string',
+        typeof error.details?.hint === 'string' &&
+        error.details.hint.includes('npm-cli.js') &&
+        error.details.hint.includes('npm_execpath'),
     );
     assert.equal(vi.mocked(runCmd).mock.calls.length, 0);
+
+    // 5. Registry install preserves the specific TOOL_MISSING hint through installFailure
+    await assert.rejects(
+      changePlugin('add', packageName, { ...env, PATH: '', npm_execpath: '' }),
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.code === 'TOOL_MISSING' &&
+        typeof error.details?.hint === 'string' &&
+        error.details.hint.includes('npm-cli.js') &&
+        error.details.hint.includes('npm_execpath'),
+    );
   } finally {
     if (origPlatform) Object.defineProperty(process, 'platform', origPlatform);
     if (origExecPath) Object.defineProperty(process, 'execPath', origExecPath);

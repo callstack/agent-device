@@ -2,6 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { EnvMap } from '@agent-device/kernel/source-value';
+import { hostFileStatSync } from './host-file.ts';
 
 /** The host-path refusals this module answers with. */
 const HOST_PATH_REASONS = {
@@ -74,4 +75,76 @@ export function resolveDeviceClaimRoot(env: EnvMap): string {
     );
   }
   return path.resolve(override);
+}
+
+export type ResolvedNpmCommand = {
+  command: string;
+  args: string[];
+};
+
+export type ResolveNpmCommandParams = {
+  env: Readonly<EnvMap>;
+  hostOs?: string;
+  nodeExecutablePath?: string;
+  args: string[];
+  hint: string;
+  findExecutable?: (cmd: string, env: Readonly<EnvMap>) => AsyncIterable<string>;
+};
+
+/**
+ * POSIX spawns `npm` from PATH directly. On Windows, npm ships as `npm.cmd`,
+ * which `child_process.spawn` rejects without a shell since CVE-2024-27980, so
+ * run `npm-cli.js` under the current Node runtime instead, falling back to a
+ * native `npm.exe` on PATH when `findExecutable` is provided.
+ */
+export async function resolveNpmCommand(
+  params: ResolveNpmCommandParams,
+): Promise<ResolvedNpmCommand> {
+  const hostOs = params.hostOs ?? process.platform;
+  if (hostOs !== 'win32') return { command: 'npm', args: params.args };
+
+  const nodeExecutablePath = params.nodeExecutablePath ?? process.execPath;
+  const npmCliScript = resolveWindowsNpmCliScript(params.env, nodeExecutablePath);
+  if (npmCliScript) {
+    return { command: nodeExecutablePath, args: [npmCliScript, ...params.args] };
+  }
+
+  if (params.findExecutable) {
+    for await (const candidate of params.findExecutable('npm.exe', params.env)) {
+      return { command: candidate, args: params.args };
+    }
+  }
+
+  throw new AppError('TOOL_MISSING', 'npm not found in PATH', {
+    nodeExecPath: nodeExecutablePath,
+    hint: params.hint,
+  });
+}
+
+function resolveWindowsNpmCliScript(
+  env: Readonly<EnvMap>,
+  nodeExecutablePath: string,
+): string | undefined {
+  const advertised = env.npm_execpath?.trim();
+  if (advertised) {
+    const scriptPath = path.resolve(advertised);
+    // pnpm and yarn advertise their own launcher through the same variable.
+    if (path.basename(scriptPath) === 'npm-cli.js' && isHostFile(scriptPath)) return scriptPath;
+  }
+  const bundled = path.join(
+    path.dirname(nodeExecutablePath),
+    'node_modules',
+    'npm',
+    'bin',
+    'npm-cli.js',
+  );
+  return isHostFile(bundled) ? bundled : undefined;
+}
+
+function isHostFile(filePath: string): boolean {
+  try {
+    return hostFileStatSync(filePath).isFile();
+  } catch {
+    return false;
+  }
 }
