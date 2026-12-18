@@ -225,7 +225,6 @@ export async function completeOpenCommand(params: CompleteOpenInput): Promise<Se
   let failure: unknown;
   const forward = await planMetroForward({
     store: sessionStore,
-    session: existingRef?.address,
     positionals: params.openPositionals,
     storedOptOut: params.storedOptOut,
     replace: replacesOpenRuntime(req),
@@ -392,7 +391,7 @@ async function dispatchAndPublishOpen(
     data: timing,
   });
   const nextRef = publishOpenSession({
-    metro: { replace: await forward.finish() },
+    metro: { replace: forward.finish() },
     req,
     sessionStore,
     sessionName,

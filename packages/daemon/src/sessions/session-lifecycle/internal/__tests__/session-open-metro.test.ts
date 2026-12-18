@@ -179,10 +179,6 @@ test('a failed launch releases its unpublished Metro route', async () => {
   expect(close).toHaveBeenCalledTimes(1);
 });
 
-// #5682: an open that replaces a single-route tunnel while the session already holds one loses the
-// old route the moment the transport accepts the new one. A failed launch after that swap must
-// report the route it lost, not a bare launch error.
-
 test('a single-route replacement that fails after the swap names the route it lost', async () => {
   const store = makeSessionStore();
   const device = { ...makeAndroidEmulator(), platform: 'apple' as const, appleOs: 'ios' as const };
@@ -215,8 +211,7 @@ test('a single-route replacement that fails after the swap names the route it lo
   });
   expect(firstRelease).toHaveBeenCalledTimes(1);
   expect(failedCreate).toHaveBeenCalledTimes(1);
-  // The lost route is released exactly once: the failed open reported it and cleared the
-  // session's stale record, so a later open and close release nothing more.
+  expect(store.get(session)?.metroForward?.activePort).toBeUndefined();
   expect(await open(8085, async () => async () => {})).toMatchObject({
     ok: true,
     data: { metroForwardedPort: 8085 },
@@ -244,52 +239,38 @@ test('verified local Metro is acquired before dispatch, reused and released by s
   expect(release).toHaveBeenCalledTimes(1);
 });
 
-test(
-  // #5682: a multi-route (adb reverse) transport keeps every route: the replaced port retires only
-  // when the open commits. A failed publication leaves the session's previous forward active — the
-  // record keeps it and no retirement ran — and a later committed open retires it.
-  'a failed Metro replacement keeps the previous route active until a commit retires it',
-  async () => {
-    const { store, open, close } = metroSession();
-    const previous = vi.fn(async () => {});
-    const failed = vi.fn(async () => {});
-    const retry = vi.fn(async () => {});
-    expect(await open(8085, async () => previous)).toMatchObject({ ok: true });
-    const failure = new Error('publication');
-    // The failed open's provisional publish consumes one updateOpenDevice call; the final
-    // publication's record swap then fails. forward.finish built the replacement route, but the
-    // swap threw before the record carried it. The retirement runs only after a committed swap,
-    // so this failed publication leaves the retained 8085 route untouched.
-    const swap = vi.spyOn(store, 'updateOpenDevice');
-    swap.mockImplementationOnce(() => undefined).mockImplementationOnce(() => {
+test('a failed Metro replacement keeps the previous route active until a commit retires it', async () => {
+  const { store, open, close } = metroSession();
+  const previous = vi.fn(async () => {});
+  const failed = vi.fn(async () => {});
+  const retry = vi.fn(async () => {});
+  expect(await open(8085, async () => previous)).toMatchObject({ ok: true });
+  const failure = new Error('publication');
+  const provisional = vi.fn(async () => {
+    vi.spyOn(store, 'updateOpenDevice').mockImplementationOnce(() => {
       throw failure;
     });
-    const provisional = vi.fn(async () => {
-      expect(failed).not.toHaveBeenCalled();
-      return undefined;
-    });
-    await expect(open(8086, async () => failed, provisional)).rejects.toBe(failure);
-    // The failed replacement released only its own new route: the retained 8085 close never ran.
-    expect(provisional).toHaveBeenCalledTimes(1);
     expect(previous).not.toHaveBeenCalled();
-    expect(failed).toHaveBeenCalledTimes(1);
-    // The session record still holds 8085: the failed open never reached the retirement.
-    expect(store.get('metro-route')?.metroForward?.activePort).toBe(8085);
-    expect(await open(8086, async () => retry)).toMatchObject({
-      ok: true,
-      data: { metroForwardedPort: 8086 },
-    });
-    // The retry reuses the retained 8085 route and commits the 8086 replacement, which retires
-    // 8085 through the deferred retirement the failed open never reached.
-    expect(retry).not.toHaveBeenCalled();
-    expect(store.get('metro-route')?.metroForward?.activePort).toBe(8086);
-    expect(await close()).toMatchObject({ ok: true });
-    expect(retry).toHaveBeenCalledTimes(1);
-    expect(failed).toHaveBeenCalledTimes(1);
-    // Close releases the committed 8086 route; 8085 already retired through the retry's commit.
-    expect(previous).toHaveBeenCalledTimes(1);
-  },
-);
+    expect(failed).not.toHaveBeenCalled();
+    return undefined;
+  });
+  await expect(open(8086, async () => failed, provisional)).rejects.toBe(failure);
+  expect(provisional).toHaveBeenCalledTimes(1);
+  expect(previous).not.toHaveBeenCalled();
+  expect(failed).toHaveBeenCalledTimes(1);
+  expect(store.get('metro-route')?.metroForward?.activePort).toBe(8085);
+  expect(await open(8086, async () => retry)).toMatchObject({
+    ok: true,
+    data: { metroForwardedPort: 8086 },
+  });
+  expect(previous).toHaveBeenCalledTimes(1);
+  expect(retry).not.toHaveBeenCalled();
+  expect(store.get('metro-route')?.metroForward?.activePort).toBe(8086);
+  expect(await close()).toMatchObject({ ok: true });
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(failed).toHaveBeenCalledTimes(1);
+  expect(previous).toHaveBeenCalledTimes(1);
+});
 
 test.each([true, undefined])(
   'nested open verifies the requested project before selecting a device (intent %s)',

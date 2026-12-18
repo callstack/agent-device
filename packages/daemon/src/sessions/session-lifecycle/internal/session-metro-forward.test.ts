@@ -25,8 +25,8 @@ async function setup(device: DeviceInfo = ANDROID_EMULATOR, provider = false) {
     start,
   };
   const first = await planMetroForward(params);
-  const previous = await first.finish();
-  first.commit();
+  const previous = first.finish();
+  await first.commit();
   await first.releaseUncommitted();
   return { params: { ...params, previous }, close };
 }
@@ -34,8 +34,8 @@ async function setup(device: DeviceInfo = ANDROID_EMULATOR, provider = false) {
 test('reuses one port and rolls back only the failed replacement', async () => {
   const { params, close } = await setup();
   const repeat = await planMetroForward(params);
-  const previous = await repeat.finish();
-  repeat.commit();
+  const previous = repeat.finish();
+  await repeat.commit();
   expect(params.start).toHaveBeenCalledTimes(1);
   const replacement = vi.fn(async () => {});
   const change = await planMetroForward({
@@ -62,8 +62,9 @@ test.each([8085, undefined])(
       device: { ...params.device, id: 'second' },
       runtime: port ? localMetro(port) : undefined,
     });
-    const next = await change.finish();
-    change.commit();
+    const next = change.finish();
+    expect(close).not.toHaveBeenCalled();
+    await change.commit();
     expect(next?.deviceId).toBe(port ? 'second' : undefined);
     expect(close).toHaveBeenCalledTimes(1);
     expect(params.start).toHaveBeenCalledTimes(port ? 2 : 1);
@@ -82,16 +83,17 @@ test('switches the single iOS tunnel before binding and releases it on manual ro
       return release;
     },
   });
-  const previous = await change.finish();
-  change.commit();
+  const previous = change.finish();
+  await change.commit();
   const manual = await planMetroForward({
     ...params,
     previous,
     metroReverse: false,
   });
   expect(manual.routePort).toBe(8085);
-  expect(await manual.finish()).toBeUndefined();
-  manual.commit();
+  expect(manual.finish()).toBeUndefined();
+  expect(release).not.toHaveBeenCalled();
+  await manual.commit();
   expect(release).toHaveBeenCalledTimes(1);
 });
 
@@ -140,7 +142,7 @@ test.each([false, undefined])(
       metroReverse,
     });
     expect(forward.routePort).toBe(metroReverse === false ? 8085 : undefined);
-    expect(await forward.finish()).toBeUndefined();
+    expect(forward.finish()).toBeUndefined();
     expect(forward.report).toEqual({});
   },
 );
@@ -156,8 +158,8 @@ test('changing Metro retains the case-insensitive URL endpoint through dispatch 
   });
   expect(change.routePort).toBe(8085);
   expect(close).not.toHaveBeenCalled();
-  const next = await change.finish();
-  change.commit();
+  const next = change.finish();
+  await change.commit();
   expect(close).not.toHaveBeenCalled();
   expect(next?.activePort).toBe(8086);
   await next?.close();
@@ -173,46 +175,58 @@ test('a launch URL alone keeps the matching Metro lease', async () => {
     runtime: { launchUrl: 'exp://LOCALHOST:8085/page' },
   });
   expect(next.routePort).toBe(8085);
-  const retained = await next.finish();
-  next.commit();
+  const retained = next.finish();
+  await next.commit();
   expect(close).not.toHaveBeenCalled();
   await retained?.close();
   expect(close).toHaveBeenCalledTimes(1);
 });
 
-// #5682: a single-route transport owns one route for its session, so its replacement closes the
-// previous forward before the new one exists. A failed launch after that swap must report the
-// route it lost, typed, instead of failing like an ordinary launch error.
+test('a failed tunnel start reports the route released before binding', async () => {
+  const { params, close } = await setup(limrunIos, true);
+  await expect(
+    planMetroForward({
+      ...params,
+      runtime: localMetro(8086),
+      start: async () => {
+        throw new Error('bind failed');
+      },
+    }),
+  ).rejects.toMatchObject({
+    message: 'bind failed',
+    details: { reason: 'metro_route_replacement_lost', lostPort: 8085, requestedPort: 8086 },
+  });
+  expect(params.previous?.activePort).toBeUndefined();
+  await params.previous?.close();
+  expect(close).toHaveBeenCalledTimes(1);
+});
 
-async function committedTunnel(device: DeviceInfo, provider = true) {
-  const close = vi.fn(async () => {});
-  const params = {
-    device,
-    provider,
-    replace: true,
-    store: makeSessionStore(),
-    metroReverse: true,
-    runtime: localMetro(8085),
-    start: vi.fn(async () => close),
-  };
-  const first = await planMetroForward(params);
-  const previous = await first.finish();
-  first.commit();
-  await first.releaseUncommitted();
-  return { close, previous };
-}
+test('retrying a failed retirement leaves the promoted URL port alone', async () => {
+  const { params, close } = await setup();
+  const second = vi.fn(async () => {}).mockRejectedValueOnce(new Error('offline'));
+  const mixed = await planMetroForward({
+    ...params,
+    runtime: { ...localMetro(8086), launchUrl: 'http://localhost:8085' },
+    start: async () => second,
+  });
+  const previous = mixed.finish();
+  await mixed.commit();
+  const promote = await planMetroForward({ ...params, previous });
+  const next = promote.finish();
+  await promote.commit();
+  await params.store.retryMetroCleanup(params.device.id);
+  expect(second).toHaveBeenCalledTimes(2);
+  expect(close).not.toHaveBeenCalled();
+  await next?.close();
+  expect(close).toHaveBeenCalledTimes(1);
+});
 
 test('a failed launch after a single-route swap reports the route it lost', async () => {
-  const { close, previous } = await committedTunnel(limrunIos);
+  const { close, params } = await setup(limrunIos, true);
   const failure = new Error('launch failed');
   const change = await planMetroForward({
-    device: limrunIos,
-    provider: true,
-    replace: true,
-    store: makeSessionStore(),
-    metroReverse: true,
+    ...params,
     runtime: localMetro(9999),
-    previous,
     start: vi.fn(async () => async () => {}),
   });
   // The swap closes the previous tunnel as the new one starts.
@@ -228,15 +242,10 @@ test('a failed launch after a single-route swap reports the route it lost', asyn
 });
 
 test('a returned refusal after a single-route swap also names the lost route', async () => {
-  const { close, previous } = await committedTunnel(limrunIos);
+  const { close, params } = await setup(limrunIos, true);
   const change = await planMetroForward({
-    device: limrunIos,
-    provider: true,
-    replace: true,
-    store: makeSessionStore(),
-    metroReverse: true,
+    ...params,
     runtime: localMetro(9999),
-    previous,
     start: vi.fn(async () => async () => {}),
   });
   expect(close).toHaveBeenCalledTimes(1);
@@ -255,17 +264,11 @@ test('a returned refusal after a single-route swap also names the lost route', a
 });
 
 test('a single-route swap that also fails its rollback still names the lost route', async () => {
-  const { close, previous } = await committedTunnel(limrunIos);
+  const { close, params } = await setup(limrunIos, true);
   const rollback = vi.fn(async () => {}).mockRejectedValueOnce(new Error('offline'));
   const change = await planMetroForward({
-    device: limrunIos,
-    provider: true,
-    replace: true,
-    store: makeSessionStore(),
-    session: 'metro-tunnel',
-    metroReverse: true,
+    ...params,
     runtime: localMetro(9999),
-    previous,
     start: vi.fn(async () => rollback),
   });
   expect(close).toHaveBeenCalledTimes(1);
@@ -278,24 +281,16 @@ test('a single-route swap that also fails its rollback still names the lost rout
       metroCleanupError: 'offline',
     },
   });
-  // The deferred cleanup retries the failed rollback release.
-  await expect(change.releaseUncommitted(new Error('launch failed'))).rejects.toMatchObject({
-    details: { reason: 'metro_route_replacement_lost' },
-  });
+  await params.store.retryMetroCleanup(limrunIos.id);
   expect(rollback).toHaveBeenCalledTimes(2);
 });
 
 test('a multi-route transport keeps its old route through a failed launch', async () => {
-  const { close, previous } = await committedTunnel(ANDROID_EMULATOR, false);
+  const { close, params } = await setup(ANDROID_EMULATOR, false);
   const failure = new Error('launch failed');
   const change = await planMetroForward({
-    device: ANDROID_EMULATOR,
-    provider: false,
-    replace: true,
-    store: makeSessionStore(),
-    metroReverse: true,
+    ...params,
     runtime: localMetro(9999),
-    previous,
     start: vi.fn(async () => async () => {}),
   });
   // The failed replacement is released without cleanup error; the old adb reverse is
@@ -312,8 +307,8 @@ test('a failed replacement keeps the URL port available for promotion back to Me
     runtime: { ...localMetro(8086), launchUrl: 'http://localhost:8085' },
     start: async () => second,
   });
-  const previous = await mixed.finish();
-  mixed.commit();
+  const previous = mixed.finish();
+  await mixed.commit();
   const rollback = vi.fn(async () => {});
   const failed = await planMetroForward({
     ...params,
@@ -325,8 +320,8 @@ test('a failed replacement keeps the URL port available for promotion back to Me
   expect(rollback).toHaveBeenCalledTimes(1);
   expect(second).not.toHaveBeenCalled();
   const promote = await planMetroForward({ ...params, previous });
-  const next = await promote.finish();
-  promote.commit();
+  const next = promote.finish();
+  await promote.commit();
   expect(params.start).toHaveBeenCalledTimes(1);
   expect(second).toHaveBeenCalledTimes(1);
   expect(close).not.toHaveBeenCalled();

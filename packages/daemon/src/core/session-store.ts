@@ -160,32 +160,6 @@ export class SessionStore {
     this.pendingMetroCleanup.add(route);
   }
 
-  /**
-   * #5682: drops one released port from the session's recorded Metro routes. A single-route
-   * replacement that closed the previous forward before its launch failed reports the loss and
-   * clears the stale record, so close does not release the route a second time. The release
-   * already happened; only the record is corrected here.
-   */
-  clearMetroRoute(address: string, port: number): void {
-    const ref = this.lookup(address);
-    if (!ref) return;
-    const routes = this.resolveCurrent(ref)?.metroForward;
-    if (!routes?.releases.has(port)) return;
-    const remaining = new Map(routes.releases);
-    remaining.delete(port);
-    this.update(ref, {
-      metroForward:
-        remaining.size === 0
-          ? undefined
-          : {
-              deviceId: routes.deviceId,
-              activePort: routes.activePort === port ? undefined : routes.activePort,
-              releases: remaining,
-              close: (closePort?: number) => routes.close(closePort),
-            },
-    });
-  }
-
   async retryMetroCleanup(deviceId?: string): Promise<void> {
     const outcomes = await Promise.allSettled(
       [...this.pendingMetroCleanup].map(async (route) => {
