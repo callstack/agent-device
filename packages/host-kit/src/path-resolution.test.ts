@@ -2,7 +2,7 @@ import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { AppError } from '@agent-device/kernel/errors';
+import type { AppError } from '@agent-device/kernel/errors';
 import { executablePaths } from './command.ts';
 import { mkdtempForTestSync } from './internal/tmp-dir.fixtures.ts';
 import {
@@ -132,11 +132,14 @@ test('resolveNpmCommand on Windows resolves npm_execpath, bundled npm-cli.js, na
           hint: 'specific npm-cli.js hint',
           findExecutable: executablePaths,
         }),
-      (error: unknown) =>
-        error instanceof AppError &&
-        error.code === 'TOOL_MISSING' &&
-        error.message === 'npm not found in PATH' &&
-        error.details?.hint === 'specific npm-cli.js hint',
+      (error: unknown) => {
+        const failure = error as AppError;
+        return (
+          failure.code === 'TOOL_MISSING' &&
+          failure.message === 'npm not found in PATH' &&
+          failure.details?.hint === 'specific npm-cli.js hint'
+        );
+      },
     );
   });
 });
