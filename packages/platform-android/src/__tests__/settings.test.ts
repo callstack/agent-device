@@ -464,19 +464,18 @@ test('readAndroidSetting text-size names the nearest rung for a multiplier it ne
 
 test('readAndroidSetting text-size clamps a multiplier beyond both ends of the ladder', async () => {
   await withFakeAdb(fontScaleStore('0.4').script, async ({ device }) => {
-    const result = await readAndroidSetting(device, 'text-size');
-    assert.equal(result.setting, 'text-size');
-    if (result.setting === 'text-size') {
-      assert.equal(result.category, 'extra-small');
-      assert.equal(result.platformValue, '0.4');
-    }
+    assert.deepEqual(await readAndroidSetting(device, 'text-size'), {
+      setting: 'text-size',
+      category: 'extra-small',
+      platformValue: '0.4',
+    });
   });
   await withFakeAdb(fontScaleStore('9').script, async ({ device }) => {
-    const result = await readAndroidSetting(device, 'text-size');
-    if (result.setting === 'text-size') {
-      assert.equal(result.category, 'accessibility-extra-extra-extra-large');
-      assert.equal(result.platformValue, '9');
-    }
+    assert.deepEqual(await readAndroidSetting(device, 'text-size'), {
+      setting: 'text-size',
+      category: 'accessibility-extra-extra-extra-large',
+      platformValue: '9',
+    });
   });
 });
 
