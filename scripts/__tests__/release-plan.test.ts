@@ -601,6 +601,7 @@ test('stable uses only the successful main attempt at the tagged commit', () => 
 
 test.each([
   { producer: { head_repository: { id: 4 } } },
+  { producer: { repository: { id: 4 } } },
   { producer: { head_sha: NIGHTLY_COMMIT } },
   { artifact: { workflow_run: { id: 8, head_sha: MAIN } } },
   { artifact: { name: 'companions-0.21.38-1' } },

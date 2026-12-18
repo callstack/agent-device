@@ -100,7 +100,8 @@ jobs:
           path: ${{ runner.temp }}/companions.zip
           compression-level: 0
           if-no-files-found: error
-          retention-days: 7
+          # Matches the signed helpers: a failed-job retry reuses this relay within 30 days.
+          retention-days: 30
 
   # Compiles the helper APKs from the planned source. It holds no secret, so planned-source code
   # can change the APK bytes, as it can change any npm package byte, but never reads the key.

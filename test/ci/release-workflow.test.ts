@@ -419,6 +419,14 @@ test('only an isolated main push builds reusable companion packages', () => {
     ],
   ).toBe('false');
   expect(secretsOf(pack)).toEqual([]);
+  expect(pack.steps?.map((step) => step.run).join('\n')).toContain(
+    'node scripts/release-workspace.mjs companions',
+  );
+  expect(
+    pack.steps?.find((step) => step.uses?.startsWith('actions/upload-artifact@'))?.with?.path,
+  ).toBe('.tmp/release/*.tgz');
+  const relay = workflow.jobs.plan?.steps?.find((step) => step.id === 'relay');
+  expect(relay?.with?.['retention-days']).toBe(30);
   const commands = workflow.jobs.build!.steps!.map((step) => step.run).join('\n');
   expect(commands).toMatch(
     /shasum -a 256 -c -[\s\S]+RELEASE_COMPANIONS_ZIP=[\s\S]+pnpm release:prepare/,
