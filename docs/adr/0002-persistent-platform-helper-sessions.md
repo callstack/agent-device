@@ -9,7 +9,7 @@ Accepted
 > Platform modules own process-lived helper managers and helper mechanics.
 > Request bindings attach to healthy helper generations but never own or stop them.
 >
-> **Amended by [ADR 0043](0043-route-owned-android-helper-sessions.md)** for Android: an adb route owns its helper state, a session command that was never sent may fall back for every action, and only a launch checks the helper install.
+> **Amended by [ADR 0043](0043-route-owned-android-helper-sessions.md)** for Android: an adb route owns its helper state, a route-less provider keeps operation-local state, a session command that was never sent may fall back for every action, every launch requires the verified helper bytes on its route, and teardown closes only the owner it holds.
 
 ## Rules at a glance
 
