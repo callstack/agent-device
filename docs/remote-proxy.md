@@ -109,7 +109,7 @@ the client saves the files in the working directory and warns. Only the file nam
 `record start` carries over in that case. For chunked Android recordings, only the first chunk
 uses the requested path; later chunks are saved in the working directory with a warning.
 
-A `trace stop <path>` or `perf ... stop --out <path>` download uses its own path; the path of the earlier `start` does not carry over, and without one the file goes to the working directory under a generated `trace-<uuid>` or `perf-<uuid>` name. A trace gets `.log`. A perf download gets a suffix only when the command names it: `.json` for a CPU profile report, `.tar.gz` for an xctrace capture, or `.perfetto-trace`, `.perf.data`, `.hprof`, or `.memgraph` for an explicit `--kind`; otherwise the file has no extension. Direct RPC callers receive artifact IDs and download each result with
+A `trace stop <path>` or `perf ... stop --out <path>` download uses its own path; the path of the earlier `start` does not carry over, and without one the file goes to the working directory under a generated `trace-<uuid>` or `perf-<uuid>` name. A trace gets `.log`. A perf download gets a suffix only when the command names it: `.json` for a CPU profile report, `.tar.gz` for an xctrace capture, or `.perfetto-trace`, `.perf.data`, `.hprof`, `.memgraph`, or `.txt` (`memory-report`) for an explicit `--kind`; otherwise the file has no extension. Direct RPC callers receive artifact IDs and download each result with
 `GET /artifacts/<id>` using the same authentication. For an artifact from a leased session, also
 send the lease id in the `x-agent-device-lease-id` header: without it, `GET /artifacts` does not
 list the artifact and the download fails with `UNAUTHORIZED` and reason `LEASE_OUTPUT_MISMATCH`.
