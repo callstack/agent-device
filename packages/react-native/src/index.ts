@@ -1,8 +1,5 @@
 import type { MetroSessionOptions, MetroSessionOpenInput } from './metro/metro-session-hints.ts';
-import type {
-  MetroAppTarget,
-  ResolvedMetroReloadServer,
-} from './metro/metro-dev-server-discovery.ts';
+import type { ResolvedMetroReloadServer } from './metro/metro-dev-server-discovery.ts';
 import type { SessionRuntimeHints } from '@agent-device/kernel/contracts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { resolveRuntimeTransportHints } from '@agent-device/host-kit/runtime-transport-hints';
@@ -123,18 +120,9 @@ export async function recordOpenedMetroSession(
   session.recordOpenedMetroSession(options, input);
 }
 
-export async function readMetroSessionRuntime(
-  options: MetroSessionOptions,
-): Promise<SessionRuntimeHints | undefined> {
+export async function readMetroSession(options: MetroSessionOptions) {
   const session = await import('./metro/metro-session-hints.ts');
-  return session.readMetroSessionRuntime(options);
-}
-
-export async function readMetroSessionAppTarget(
-  options: MetroSessionOptions,
-): Promise<MetroAppTarget | undefined> {
-  const session = await import('./metro/metro-session-hints.ts');
-  return session.readMetroSessionAppTarget(options);
+  return session.readMetroSession(options);
 }
 
 export async function clearMetroSessionHintsQuietly(options: MetroSessionOptions): Promise<void> {

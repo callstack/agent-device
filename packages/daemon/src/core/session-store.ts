@@ -33,6 +33,7 @@ import {
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type {
   CloseBootOwnership,
+  SessionMetroRoutes,
   SessionRef,
   SessionRuntimeHints,
   SessionState,
@@ -107,7 +108,7 @@ export type StoredRuntimeHints = Readonly<{
 }>;
 
 export class SessionStore {
-  private readonly pendingMetroCleanup = new Set<NonNullable<SessionState['metroForward']>>();
+  private readonly pendingMetroCleanup = new Set<SessionMetroRoutes>();
   private readonly sessions = new Map<string, SessionEntry>();
   private readonly journalRemovals = new Map<SessionRef['lifetime'], Promise<void>>();
   private readonly retainedExecutionHosts = new Map<string, RetainedExecutionHost>();
@@ -155,7 +156,7 @@ export class SessionStore {
     return this.sessions.get(name)?.current;
   }
 
-  deferMetroCleanup(route: NonNullable<SessionState['metroForward']>): void {
+  deferMetroCleanup(route: SessionMetroRoutes): void {
     this.pendingMetroCleanup.add(route);
   }
 
@@ -245,8 +246,7 @@ export class SessionStore {
   retire(ref: SessionRef, options: { retainExecutionHost?: boolean } = {}): boolean {
     const session = this.resolveCurrent(ref);
     if (!session) return false;
-    if (session.metroForward && !session.metroForward.closed)
-      this.deferMetroCleanup(session.metroForward);
+    if (session.metroForward?.releases.size) this.deferMetroCleanup(session.metroForward);
     if (options.retainExecutionHost && session.lease) {
       this.retainedExecutionHosts.set(session.device.id, {
         address: ref.address,
@@ -340,6 +340,11 @@ export class SessionStore {
         ...(metroReverse === false ? { metroReverse: false } : {}),
       });
     else this.runtimeHints.delete(address);
+  }
+
+  bindRuntimeHints(address: string, appId: string): void {
+    const stored = this.runtimeHints.get(address);
+    if (stored && stored.appId !== appId) this.setRuntimeHints(address, stored.hints, appId);
   }
 
   clearRuntimeHints(ref: SessionRef): boolean {
@@ -561,7 +566,7 @@ export class SessionStore {
     device: DeviceInfo,
     bootOwnership: CloseBootOwnership,
     androidLaunchIdentity?: AndroidEmulatorLaunchIdentity,
-    metro: 'retain' | { replace: SessionState['metroForward'] } = 'retain',
+    metro?: { replace: SessionMetroRoutes | undefined },
   ): void {
     const current = this.requireCurrent(ref);
     const retainsBoot = sameDeviceIdentity(deviceIdentity(current.device), deviceIdentity(device));
@@ -570,7 +575,7 @@ export class SessionStore {
     this.update(ref, {
       device,
       // Provisional opens keep the previous route until the new launch commits.
-      metroForward: metro === 'retain' ? current.metroForward : metro.replace,
+      metroForward: metro ? metro.replace : current.metroForward,
       androidLaunchIdentity: provesBoot
         ? androidLaunchIdentity
         : retainsBoot

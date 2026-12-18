@@ -1,75 +1,30 @@
 import { defineUse } from './platform-runtime-operations.ts';
 
-/** The normal lifecycle binding used by `open` after facts admission. */
-export const openApplicationRuntimeUse = defineUse({
-  required: ['resolveOpenTarget', 'prepareApplicationOpen', 'openApplication'],
+const openOperations = ['resolveOpenTarget', 'prepareApplicationOpen', 'openApplication'] as const;
+
+export const openApplicationRuntimeUse = defineUse({ required: openOperations });
+const openApplicationWithRuntimeHintApplyUse = defineUse({
+  required: [...openOperations, 'applyRuntimeHints'],
+});
+const openApplicationWithRuntimeHintClearUse = defineUse({
+  required: [...openOperations, 'clearRuntimeHints'],
+});
+const openApplicationWithRuntimeHintApplyAndClearUse = defineUse({
+  required: [...openOperations, 'applyRuntimeHints', 'clearRuntimeHints'],
 });
 
-/** A runtime-hint write is an explicit native operation, never an implicit lifecycle sibling. */
-export const openApplicationWithRuntimeHintApplyUse = defineUse({
-  required: ['resolveOpenTarget', 'prepareApplicationOpen', 'openApplication', 'applyRuntimeHints'],
-});
-
-/**
- * Replacing transport hints on an already-open app has one extra native effect. It remains a
- * distinct plan so ordinary open cells do not inherit an unrelated runtime-hints requirement.
- */
-export const openApplicationWithRuntimeHintClearUse = defineUse({
-  required: ['resolveOpenTarget', 'prepareApplicationOpen', 'openApplication', 'clearRuntimeHints'],
-});
-
-/** An open can replace stored hints and apply a new transport in the same admitted binding. */
-export const openApplicationWithRuntimeHintApplyAndClearUse = defineUse({
-  required: [
-    'resolveOpenTarget',
-    'prepareApplicationOpen',
-    'openApplication',
-    'applyRuntimeHints',
-    'clearRuntimeHints',
-  ],
-});
-
-export type OpenApplicationRuntimePlan =
-  | Readonly<{ kind: 'open'; use: typeof openApplicationRuntimeUse }>
-  | Readonly<{
-      kind: 'open-apply-runtime-hints';
-      use: typeof openApplicationWithRuntimeHintApplyUse;
-    }>
-  | Readonly<{
-      kind: 'open-clear-runtime-hints';
-      use: typeof openApplicationWithRuntimeHintClearUse;
-    }>
-  | Readonly<{
-      kind: 'open-apply-and-clear-runtime-hints';
-      use: typeof openApplicationWithRuntimeHintApplyAndClearUse;
-    }>;
-
-/** Selects the one open use from daemon-owned runtime-hint/session policy. */
-export function resolveOpenApplicationRuntimePlan(
-  input: Readonly<{
-    applyRuntimeHints: boolean;
-    clearRemovedRuntimeHints: boolean;
-  }>,
-): OpenApplicationRuntimePlan {
-  if (input.applyRuntimeHints && input.clearRemovedRuntimeHints) {
-    return Object.freeze({
-      kind: 'open-apply-and-clear-runtime-hints',
-      use: openApplicationWithRuntimeHintApplyAndClearUse,
-    });
-  }
-  if (input.applyRuntimeHints) {
-    return Object.freeze({
-      kind: 'open-apply-runtime-hints',
-      use: openApplicationWithRuntimeHintApplyUse,
-    });
-  }
-  if (input.clearRemovedRuntimeHints) {
-    return Object.freeze({
-      kind: 'open-clear-runtime-hints',
-      use: openApplicationWithRuntimeHintClearUse,
-    });
-  }
-  return Object.freeze({ kind: 'open', use: openApplicationRuntimeUse });
+/** The exact native operations that open can dispatch for the selected hint policy. */
+export function resolveOpenApplicationRuntimeUse(input: {
+  applyRuntimeHints: boolean;
+  clearRemovedRuntimeHints: boolean;
+}) {
+  if (input.applyRuntimeHints)
+    return input.clearRemovedRuntimeHints
+      ? openApplicationWithRuntimeHintApplyAndClearUse
+      : openApplicationWithRuntimeHintApplyUse;
+  return input.clearRemovedRuntimeHints
+    ? openApplicationWithRuntimeHintClearUse
+    : openApplicationRuntimeUse;
 }
 
 export const openApplicationRuntimePlanUses = Object.freeze([

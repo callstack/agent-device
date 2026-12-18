@@ -20,7 +20,7 @@ async function setup(device: DeviceInfo = ANDROID_EMULATOR, provider = false) {
     provider,
     replace: true,
     store: makeSessionStore(),
-    flags: { metroReverse: true },
+    metroReverse: true,
     runtime: localMetro(8085),
     start,
   };
@@ -28,18 +28,19 @@ async function setup(device: DeviceInfo = ANDROID_EMULATOR, provider = false) {
   const previous = await first.finish();
   first.commit();
   await first.releaseUncommitted();
-  return { params: { ...params, session: { metroForward: previous } }, close };
+  return { params: { ...params, previous }, close };
 }
 
 test('reuses one port and rolls back only the failed replacement', async () => {
   const { params, close } = await setup();
   const repeat = await planMetroForward(params);
-  expect(await repeat.finish()).toBe(params.session.metroForward);
+  const previous = await repeat.finish();
   repeat.commit();
   expect(params.start).toHaveBeenCalledTimes(1);
   const replacement = vi.fn(async () => {});
   const change = await planMetroForward({
     ...params,
+    previous,
     runtime: localMetro(9999),
     start: async () => replacement,
   });
@@ -47,8 +48,8 @@ test('reuses one port and rolls back only the failed replacement', async () => {
   await change.releaseUncommitted();
   expect(replacement).toHaveBeenCalledTimes(1);
   expect(close).not.toHaveBeenCalled();
-  await params.session.metroForward?.close();
-  await params.session.metroForward?.close();
+  await previous?.close();
+  await previous?.close();
   expect(close).toHaveBeenCalledTimes(1);
 });
 
@@ -85,8 +86,8 @@ test('switches the single iOS tunnel before binding and releases it on manual ro
   change.commit();
   const manual = await planMetroForward({
     ...params,
-    session: { metroForward: previous },
-    flags: { metroReverse: false },
+    previous,
+    metroReverse: false,
   });
   expect(manual.routePort).toBe(8085);
   expect(await manual.finish()).toBeUndefined();
@@ -101,7 +102,7 @@ test('local Apple simulators reach localhost without a provider tunnel', async (
     provider: false,
     replace: true,
     store: makeSessionStore(),
-    flags: { metroReverse: true },
+    metroReverse: true,
     runtime: localMetro(8085),
     start,
   });
@@ -136,7 +137,7 @@ test.each([false, undefined])(
       replace: true,
       positionals: ['http://localhost:8085'],
       runtime: localMetro(8085),
-      flags: { metroReverse },
+      metroReverse,
     });
     expect(forward.routePort).toBe(metroReverse === false ? 8085 : undefined);
     expect(await forward.finish()).toBeUndefined();
@@ -158,7 +159,7 @@ test('changing Metro retains the case-insensitive URL endpoint through dispatch 
   const next = await change.finish();
   change.commit();
   expect(close).not.toHaveBeenCalled();
-  expect(next?.port).toBe(8086);
+  expect(next?.activePort).toBe(8086);
   await next?.close();
   expect(close).toHaveBeenCalledTimes(1);
   expect(release).toHaveBeenCalledTimes(1);
@@ -168,10 +169,43 @@ test('a launch URL alone keeps the matching Metro lease', async () => {
   const { params, close } = await setup();
   const next = await planMetroForward({
     ...params,
-    flags: {},
+    metroReverse: undefined,
     runtime: { launchUrl: 'exp://LOCALHOST:8085/page' },
   });
   expect(next.routePort).toBe(8085);
-  expect(await next.finish()).toBe(params.session.metroForward);
+  const retained = await next.finish();
+  next.commit();
   expect(close).not.toHaveBeenCalled();
+  await retained?.close();
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+test('a failed replacement keeps the URL port available for promotion back to Metro', async () => {
+  const { params, close } = await setup();
+  const second = vi.fn(async () => {});
+  const mixed = await planMetroForward({
+    ...params,
+    runtime: { ...localMetro(8086), launchUrl: 'http://localhost:8085' },
+    start: async () => second,
+  });
+  const previous = await mixed.finish();
+  mixed.commit();
+  const rollback = vi.fn(async () => {});
+  const failed = await planMetroForward({
+    ...params,
+    previous,
+    runtime: localMetro(8087),
+    start: async () => rollback,
+  });
+  await failed.releaseUncommitted();
+  expect(rollback).toHaveBeenCalledTimes(1);
+  expect(second).not.toHaveBeenCalled();
+  const promote = await planMetroForward({ ...params, previous });
+  const next = await promote.finish();
+  promote.commit();
+  expect(params.start).toHaveBeenCalledTimes(1);
+  expect(second).toHaveBeenCalledTimes(1);
+  expect(close).not.toHaveBeenCalled();
+  await next?.close();
+  expect(close).toHaveBeenCalledTimes(1);
 });

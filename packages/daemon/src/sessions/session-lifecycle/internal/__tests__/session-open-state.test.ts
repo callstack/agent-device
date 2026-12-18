@@ -1,6 +1,6 @@
 import { SessionCoordinator } from '../../../../core/session-store.ts';
 import assert from 'node:assert/strict';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { publishOpenSession } from '../session-open-state.ts';
 import { makeSessionStore } from './session-open-runtime.fixtures.ts';
 import { NO_BOOT_PROOF } from '../../../../__tests__/support/boot-ownership-fixtures.ts';
@@ -37,7 +37,13 @@ function reopen(existingSession: ReturnType<typeof makeIosSession>) {
 }
 
 function metroRoute(port: number) {
-  return { deviceId: IOS_SIMULATOR.id, port, closed: false, close: async () => {} };
+  const close = vi.fn(async () => {});
+  return {
+    deviceId: IOS_SIMULATOR.id,
+    activePort: port,
+    releases: new Map([[port, close]]),
+    close,
+  };
 }
 
 test('device publication retains a provisional route, then commits replacement and explicit clear', () => {
@@ -54,29 +60,29 @@ test('device publication retains a provisional route, then commits replacement a
   const existingRef = publishOpenSession({
     ...open,
     req: firstOpenRequest(store),
-    metroForward: first,
+    metro: { replace: first },
   });
-  assert.equal(existingRef.session.metroForward, first);
+  assert.equal(existingRef.session.metroForward?.activePort, 8085);
   const req = { token: 't', command: 'open', positionals: [], session: 's' };
   const provisional = publishOpenSession({ ...open, req, existingRef });
-  assert.equal(provisional.session.metroForward, first);
+  assert.equal(provisional.session.metroForward?.activePort, 8085);
   const committed = publishOpenSession({
     ...open,
     req,
     existingRef: provisional,
-    metroForward: replacement,
+    metro: { replace: replacement },
   });
-  assert.equal(committed.session.metroForward, replacement);
+  assert.equal(committed.session.metroForward?.activePort, 8086);
   const cleared = publishOpenSession({
     ...open,
     req,
     existingRef: committed,
-    metroForward: undefined,
+    metro: { replace: undefined },
   });
   assert.equal(cleared.session.metroForward, undefined);
 });
 
-test('a retired device transition cannot overwrite the next session’s Metro route', () => {
+test('a retired device transition cannot overwrite the next session’s Metro route', async () => {
   const store = makeSessionStore();
   const retired = store.publish('s', makeIosSession('s'));
   assert.equal(store.retire(retired), true);
@@ -92,7 +98,9 @@ test('a retired device transition cannot overwrite the next session’s Metro ro
       details: expect.objectContaining({ reason: 'session_lifetime_ended' }),
     }),
   );
-  assert.equal(store.requireCurrent(current).metroForward, route);
+  store.retire(current);
+  await store.retryMetroCleanup();
+  expect(route.close).toHaveBeenCalledTimes(1);
 });
 
 test('#1533: a re-open leaves an aborted authoring lifecycle aborted, and not recording', () => {

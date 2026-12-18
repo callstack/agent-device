@@ -1,4 +1,4 @@
-import { test, expect } from 'vitest';
+import { test, expect, vi } from 'vitest';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createClientTransport, mkdtempForTestSync } from '@agent-device/test-kit';
@@ -59,4 +59,23 @@ test('batch projects flat open hints before step runtime and parent defaults', a
     { runtime: { metroHost: 'override', metroPort: 9000 } },
     { runtime: undefined },
   ]);
+});
+
+test('a remote daemon receives neither a client project root nor automatic forwarding', async () => {
+  const cwd = mkdtempForTestSync('metro-caller-');
+  const { calls, transport } = createClientTransport(() => ({ ok: true, data: {} }));
+  const client = createSdkClient(
+    { daemonBaseUrl: 'https://fleet.example.test', stateDir: cwd },
+    { host: { cwd, env: {} }, transport },
+  );
+  using probe = vi
+    .spyOn(globalThis, 'fetch')
+    .mockRejectedValue(new Error('unexpected local probe'));
+  await client.apps.open({ app: 'Demo', runtime: { metroPort: 8085 } });
+  await client.batch.run({ steps: [{ command: 'open', input: { app: 'Demo', metroPort: 8085 } }] });
+  expect(probe).not.toHaveBeenCalled();
+  expect(calls).toHaveLength(2);
+  for (const call of calls) expect(call.meta?.metroProjectRoot).toBeUndefined();
+  expect(calls[0]?.flags?.metroReverse).toBeUndefined();
+  expect(calls[0]?.runtime).toEqual({ metroPort: 8085 });
 });

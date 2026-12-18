@@ -16,22 +16,19 @@ import { SessionStore } from '../../../core/session-store.ts';
 import { cleanupRetainedMaterializedPathsForSession } from '../../materialized-path-registry.ts';
 import {
   reportSessionCleanupFailures,
+  runIsolatedSessionCleanup,
   sessionResourceStopSteps,
   type SessionCleanupFailure,
 } from '../../session-teardown.ts';
 import type { PlatformResourceCleanup } from '../../../core/platform-resource-cleanup.ts';
 import { requiresRuntimeHintsClear, runtimeHintsClearInput } from '../../session-runtime.ts';
-import type {
-  CloseRuntime,
-  CloseRuntimeWithRuntimeHintClear,
-  RuntimeHintClearOperation,
-} from './session-close-runtime-admission.ts';
+import type { CloseRuntime } from './session-close-runtime-admission.ts';
 
 export type PlatformCloseDispatcher = (params: {
   req: DaemonRequest;
   session: SessionState;
   logPath: string;
-  lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear;
+  lifecycle: CloseRuntime;
 }) => Promise<unknown>;
 
 /** The stop one close owes its device, and the reason it reports when it owes none. */
@@ -183,8 +180,7 @@ export async function runSessionCloseTeardown(params: {
   logPath: string;
   sessionStore: SessionStore;
   leaseRegistry: LeaseRegistry;
-  lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear;
-  clearRuntimeHints?: RuntimeHintClearOperation;
+  lifecycle: CloseRuntime;
   cleanupFailures: SessionCleanupFailure[];
   repairArmed: boolean;
   dispatchTargetedPlatformClose: PlatformCloseDispatcher;
@@ -205,7 +201,6 @@ export async function runSessionCloseTeardown(params: {
     logPath,
     sessionStore,
     lifecycle,
-    clearRuntimeHints,
     cleanupFailures,
     repairArmed,
     dispatchTargetedPlatformClose,
@@ -250,16 +245,15 @@ export async function runSessionCloseTeardown(params: {
     platformCleanup: params.platformResourceCleanup,
     appLog: 'run',
   });
-  for (const { step, run } of resourceStops) await attemptCleanup(step, run);
+  cleanupFailures.push(...(await runIsolatedSessionCleanup(resourceStops)));
   session = sessionStore.requireCurrent(ref);
   const platformCloseError = repairArmed
     ? undefined
     : await dispatchTargetedPlatformClose({ req, session, logPath, lifecycle });
   const runtimeHintsClear = runtimeHintsClearInput(configuredRuntimeHints, session.appBundleId);
-  if (clearRuntimeHints && requiresRuntimeHintsClear(runtimeHintsClear)) {
-    await attemptCleanup('runtime_hints', async () => {
-      await clearRuntimeHints(runtimeHintsClear);
-    });
+  if ('clearRuntimeHints' in lifecycle.operations && requiresRuntimeHintsClear(runtimeHintsClear)) {
+    const { clearRuntimeHints } = lifecycle.operations;
+    await attemptCleanup('runtime_hints', () => clearRuntimeHints(runtimeHintsClear));
   }
   // #4585: the one ownership read, after every other close step and right before the stop is asked
   // for. A replacement that took the serial during platform close or hint cleanup is seen here.

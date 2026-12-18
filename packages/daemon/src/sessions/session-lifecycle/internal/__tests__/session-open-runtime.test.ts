@@ -840,6 +840,41 @@ test('a failed launch of another app keeps the replaced hints on the app they we
   });
 });
 
+test('removing unbound transport hints clears the current app before launching another', async () => {
+  const store = makeSessionStore();
+  const session = 'runtime-remove-unbound';
+  mockResolveTargetDevice.mockResolvedValue(makeAndroidEmulator());
+  const open = (app: string, runtime?: DaemonRequest['runtime']) =>
+    runSessionCommand(store, {
+      session,
+      command: 'open',
+      positionals: [app],
+      flags: { platform: 'android' },
+      runtime,
+    });
+  await open('com.example.current');
+  store.setRuntimeHints(session, { platform: 'android', metroPort: 8081 });
+  const effects: string[] = [];
+  mockClearRuntimeHints.mockImplementation(async ({ appId }) => {
+    effects.push(`clear ${appId}`);
+  });
+  mockDispatch.mockImplementation(async (_device, command, positionals) => {
+    effects.push(`${command} ${positionals[0]}`);
+    return {};
+  });
+  const failure = new Error('clear failed');
+  mockClearRuntimeHints.mockRejectedValueOnce(failure);
+  await expect(open('com.example.next', { launchUrl: 'demo://next' })).rejects.toBe(failure);
+  expect(effects).toEqual([]);
+  const result = await open('com.example.next', { launchUrl: 'demo://next' });
+  expect(result.ok).toBe(true);
+  expect(effects).toEqual([
+    'clear com.example.current',
+    'open com.example.next',
+    'open demo://next',
+  ]);
+});
+
 test('an open with new hints clears nothing for replaced hints that no open applied', async () => {
   const sessionStore = makeSessionStore();
   const session = 'runtime-hints-replaced-unbound';

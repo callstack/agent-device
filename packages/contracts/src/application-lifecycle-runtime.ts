@@ -87,7 +87,6 @@ export type OpenApplicationPreparationInput = Readonly<{
   surface: SessionSurface;
   prewarmRunnerOnColdBoot: boolean;
   execution: ApplicationLifecycleExecution;
-  onMetroForward?: (start: StartMetroForward) => void;
   /**
    * #4791: an owner whose preparation contains the step that could boot the device reports what that
    * step did with its own call: `performed: true` is positive proof this open booted the device, and
@@ -350,7 +349,9 @@ export type AppleRunnerSessionPrewarmOptions = Readonly<{
 /** Individual semantic operations exposed by the application lifecycle runtime facet. */
 export type ApplicationLifecycleRuntimeOperations = Readonly<{
   resolveOpenTarget(input: OpenTargetResolutionInput): Promise<OpenTargetResolution>;
-  prepareApplicationOpen(input: OpenApplicationPreparationInput): Promise<void>;
+  prepareApplicationOpen(
+    input: OpenApplicationPreparationInput,
+  ): Promise<{ startMetroForward: StartMetroForward } | void>;
   openApplication(input: OpenApplicationInput): Promise<OpenApplicationOutcome>;
   applyRuntimeHints(input: RuntimeHintsApplicationInput): Promise<void>;
   clearRuntimeHints(input: RuntimeHintsApplicationInput): Promise<void>;

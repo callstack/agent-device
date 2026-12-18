@@ -28,7 +28,7 @@ export function requireOpenSessionAdmission(
 }
 
 export function publishOpenSession(params: {
-  metroForward?: SessionState['metroForward'];
+  metro?: { replace: SessionState['metroForward'] };
   req: SessionOpenRequest;
   sessionStore: SessionStore;
   sessionName: string;
@@ -54,9 +54,9 @@ export function publishOpenSession(params: {
     appName,
     deviceClaim,
     bootOwnership,
+    metro,
   } = params;
   requireOpenSessionAdmission(req, store, existingRef);
-  const metro = 'metroForward' in params ? { replace: params.metroForward } : 'retain';
   if (existingRef) {
     store.updateOpenDevice(existingRef, device, bootOwnership, params.androidLaunchIdentity, metro);
     const session = store.update(existingRef, {

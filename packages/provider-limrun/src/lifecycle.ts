@@ -1,9 +1,4 @@
-import type {
-  ApplicationLifecycleRuntimeOperations,
-  CloseApplicationInput,
-  OpenApplicationInput,
-  OpenTargetResolutionInput,
-} from '@agent-device/contracts/application-lifecycle-runtime';
+import type { ApplicationLifecycleRuntimeOperations } from '@agent-device/contracts/application-lifecycle-runtime';
 import {
   bindDirectApplicationLifecycle,
   bindProviderApplicationLifecycleInteractor,
@@ -13,6 +8,7 @@ import type { ProviderPortReverseOptions } from '@agent-device/contracts/device'
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import type { LimrunRuntimeSession } from './lease-ownership.ts';
+import type { LimrunIosSession } from './ios.ts';
 
 type LimrunLifecycleParams = Readonly<{
   session?: LimrunRuntimeSession;
@@ -43,7 +39,16 @@ export function bindLimrunApplicationLifecycle(
         resolveInteractor: (runner) => params.getInteractor(params.device, runner),
       }),
     });
-  const resolve = params.resolveAppReference ?? ((app: string) => app);
+  const resolve = (app?: string) =>
+    app === undefined ? undefined : (params.resolveAppReference?.(app) ?? app);
+  const resolveApp = (input: { positionals: readonly string[]; appBundleId?: string }) => {
+    const [app, ...rest] = input.positionals;
+    return {
+      positionals:
+        app === undefined ? input.positionals : [params.resolveAppReference?.(app) ?? app, ...rest],
+      appBundleId: resolve(input.appBundleId),
+    };
+  };
   const session = params.session;
   const android =
     session?.platform === 'android'
@@ -52,28 +57,28 @@ export function bindLimrunApplicationLifecycle(
   return Object.freeze({
     ...lifecycle,
     resolveOpenTarget: async (input) =>
-      await lifecycle.resolveOpenTarget(resolveOpenTargetInput(input, resolve)),
+      await lifecycle.resolveOpenTarget({ ...input, target: resolve(input.target) }),
     applyRuntimeHints: android?.applyRuntimeHints ?? lifecycle.applyRuntimeHints,
     clearRuntimeHints: android?.clearRuntimeHints ?? lifecycle.clearRuntimeHints,
     prepareApplicationOpen: async (input) => {
       await lifecycle.prepareApplicationOpen(input);
       if (session?.platform === 'ios')
-        input.onMetroForward?.((port) => startIosMetro(session, port));
-      else if (android) input.onMetroForward?.(android.forward);
+        return { startMetroForward: (port: number) => startIosMetro(session, port) };
+      if (android) return { startMetroForward: android.forward };
     },
     openApplication: async (input) => {
-      const launch = resolveOpenApplicationInput(input, resolve);
+      const launch = { ...input, target: resolve(input.target), ...resolveApp(input) };
       return await lifecycle.openApplication(
         android && launch.runtimeHints ? await android.prepare(launch) : launch,
       );
     },
     closeApplication: async (input) =>
-      await lifecycle.closeApplication(resolveCloseApplicationInput(input, resolve)),
+      await lifecycle.closeApplication({ ...input, ...resolveApp(input) }),
   });
 }
 
-export async function startIosMetro(
-  session: Pick<import('./ios.ts').LimrunIosSession, 'client' | 'closeMetroTunnel'>,
+async function startIosMetro(
+  session: LimrunIosSession,
   port: number,
 ): Promise<() => Promise<void>> {
   const selector = `localhost:${port}`;
@@ -107,49 +112,4 @@ export async function startIosMetro(
     close();
     throw error;
   }
-}
-
-function resolveOpenTargetInput(
-  input: OpenTargetResolutionInput,
-  resolve: (app: string) => string,
-): OpenTargetResolutionInput {
-  return input.target === undefined ? input : { ...input, target: resolve(input.target) };
-}
-
-function resolveOpenApplicationInput(
-  input: OpenApplicationInput,
-  resolve: (app: string) => string,
-): OpenApplicationInput {
-  return {
-    ...input,
-    target: resolveOptionalApp(input.target, resolve),
-    positionals: resolveFirstApp(input.positionals, resolve),
-    appBundleId: resolveOptionalApp(input.appBundleId, resolve),
-  };
-}
-
-function resolveCloseApplicationInput(
-  input: CloseApplicationInput,
-  resolve: (app: string) => string,
-): CloseApplicationInput {
-  return {
-    ...input,
-    positionals: resolveFirstApp(input.positionals, resolve),
-    appBundleId: resolveOptionalApp(input.appBundleId, resolve),
-  };
-}
-
-function resolveFirstApp(
-  positionals: readonly string[],
-  resolve: (app: string) => string,
-): readonly string[] {
-  const app = positionals[0];
-  return app === undefined ? positionals : [resolve(app), ...positionals.slice(1)];
-}
-
-function resolveOptionalApp(
-  app: string | undefined,
-  resolve: (app: string) => string,
-): string | undefined {
-  return app === undefined ? undefined : resolve(app);
 }

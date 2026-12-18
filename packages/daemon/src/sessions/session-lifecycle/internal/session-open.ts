@@ -3,13 +3,7 @@ import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
 import { claimOwnerVisible } from '../../session-routing.ts';
 import { resolveRequestTargetDeviceSelection } from '../../../core/request-device-resolution.ts';
-import {
-  openApplicationRuntimeUse,
-  openApplicationWithRuntimeHintApplyAndClearUse,
-  openApplicationWithRuntimeHintApplyUse,
-  openApplicationWithRuntimeHintClearUse,
-  resolveOpenApplicationRuntimePlan,
-} from '@agent-device/contracts/application-lifecycle-runtime-plan';
+import { resolveOpenApplicationRuntimeUse } from '@agent-device/contracts/application-lifecycle-runtime-plan';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import {
   isAndroidAppSimulator,
@@ -36,10 +30,9 @@ import type { AndroidEmulatorLaunchIdentity } from '@agent-device/contracts/devi
 import { startupDeadlineAtMs } from '../../startup-deadline.ts';
 import {
   invalidOpenArgs,
+  type OpenApplicationRuntime,
   prepareOpenCommandDetails,
-  resolveOpenRuntimeHintPlan,
   resolveOpenSurfaceResponse,
-  type ResolvedOpenRuntimeHintPlan,
   validatePreResolvedOpenRequest,
   validateResolvedOpenRequest,
 } from './session-open-prepare.ts';
@@ -53,7 +46,7 @@ import type {
   BindDeviceRuntime,
   InspectDeviceRuntimeFacts,
 } from '../../../core/request-runtime-binding.ts';
-import { admitRuntimeOperations } from '../../../core/runtime-admission.ts';
+import { admitRuntimeUse } from '../../../core/runtime-admission.ts';
 import {
   markSelectionBootOccurred,
   resolveExistingSessionDeviceSelection,
@@ -66,15 +59,13 @@ import {
   completeOpenCommand,
   openNewSessionWithDeviceClaim,
   renewOpenSessionClaim,
-  type OpenApplicationRuntime,
   type SessionOpenResult,
-  type RuntimeHintApplyOperation,
-  type OpenRuntimeHintClearOperation,
 } from './session-open-execution.ts';
 import {
   openSeesDeviceHeldByOtherUnderClaimLock,
   withFailedOpenLaunchCleanup,
 } from './session-open-launch-cleanup.ts';
+import { resolveOpenRuntimeHintPlan } from '../../session-runtime.ts';
 import { admitOpenMetro } from './session-metro-forward.ts';
 import { requireOpenSessionAdmission } from './session-open-state.ts';
 import { errorResponse } from '@agent-device/kernel/contracts';
@@ -95,98 +86,32 @@ export type SessionOpenCommandInput = Readonly<{
   deviceShutdownDenied?: boolean;
 }>;
 
-type OpenRuntimeAdmission =
-  | Readonly<{
-      type: 'runtime';
-      runtime: OpenApplicationRuntime;
-      applyRuntimeHints?: RuntimeHintApplyOperation;
-      clearRuntimeHints?: OpenRuntimeHintClearOperation;
-    }>
-  | Readonly<{ type: 'response'; response: DaemonResponse }>;
-
-type OpenRuntimePlanAdmission =
-  | Readonly<{ type: 'response'; response: DaemonResponse }>
-  | Readonly<{
-      type: 'runtime';
-      runtimeHintPlan: ResolvedOpenRuntimeHintPlan;
-      admission: Extract<OpenRuntimeAdmission, { type: 'runtime' }>;
-    }>;
-
-// The sole facts admission and binding seam for this handler. Facts are side-effect free; the
-// implementation remains unavailable until all required facts admit the selected owner. Only the
-// exact bind differs per plan, so each `open` use keeps its precise operation projection.
-async function admitOpenRuntime(params: {
-  device: DeviceInfo;
-  runtimeHintPlan: ResolvedOpenRuntimeHintPlan;
-  inspectFacts?: InspectDeviceRuntimeFacts;
-  platformServices: DaemonPlatformServices;
-  bindDevice?: BindDeviceRuntime;
-}): Promise<OpenRuntimeAdmission> {
-  const plan = resolveOpenApplicationRuntimePlan({
-    applyRuntimeHints: params.runtimeHintPlan.applyRuntimeHints,
-    clearRemovedRuntimeHints: params.runtimeHintPlan.clearRemovedRuntimeHints,
+async function admitOpenRuntime(
+  params: SessionOpenCommandInput,
+  req: SessionOpenRequest,
+  device: DeviceInfo,
+  existingSession?: SessionState,
+) {
+  const hints = resolveOpenRuntimeHintPlan(
+    { ...params, req, device },
+    existingSession?.appBundleId,
+  );
+  if (hints.type === 'response') return hints;
+  const use = resolveOpenApplicationRuntimeUse({
+    applyRuntimeHints: hints.plan.applyRuntimeHints,
+    clearRemovedRuntimeHints: hints.plan.clearInput !== undefined,
   });
-  const admitted = await admitRuntimeOperations({
-    ...params,
+  const admitted = await admitRuntimeUse<typeof use.required, readonly [], readonly []>({
+    device,
     command: 'open',
-    required: plan.use.required,
-  });
-  if (admitted.type === 'response') return admitted;
-  const bind = admitted.bind;
-  switch (plan.kind) {
-    case 'open': {
-      const runtime = await bind(params.device, openApplicationRuntimeUse);
-      return { type: 'runtime', runtime };
-    }
-    case 'open-apply-runtime-hints': {
-      const runtime = await bind(params.device, openApplicationWithRuntimeHintApplyUse);
-      return {
-        type: 'runtime',
-        runtime,
-        applyRuntimeHints: runtime.operations.applyRuntimeHints,
-      };
-    }
-    case 'open-clear-runtime-hints': {
-      const runtime = await bind(params.device, openApplicationWithRuntimeHintClearUse);
-      return {
-        type: 'runtime',
-        runtime,
-        clearRuntimeHints: runtime.operations.clearRuntimeHints,
-      };
-    }
-    case 'open-apply-and-clear-runtime-hints': {
-      const runtime = await bind(params.device, openApplicationWithRuntimeHintApplyAndClearUse);
-      return {
-        type: 'runtime',
-        runtime,
-        applyRuntimeHints: runtime.operations.applyRuntimeHints,
-        clearRuntimeHints: runtime.operations.clearRuntimeHints,
-      };
-    }
-  }
-}
-
-async function resolveOpenRuntimePlanAdmission(params: {
-  req: DaemonRequest;
-  sessionStore: SessionStore;
-  sessionName: string;
-  device: DeviceInfo;
-  existingSession?: SessionState;
-  inspectFacts?: InspectDeviceRuntimeFacts;
-  platformServices: DaemonPlatformServices;
-  bindDevice?: BindDeviceRuntime;
-}): Promise<OpenRuntimePlanAdmission> {
-  const runtimeHintPlan = resolveOpenRuntimeHintPlan(params);
-  if (runtimeHintPlan.type === 'response') return runtimeHintPlan;
-  const admission = await admitOpenRuntime({
-    device: params.device,
-    runtimeHintPlan: runtimeHintPlan.plan,
+    use,
+    bindDevice: params.bindDevice,
     inspectFacts: params.inspectFacts,
     platformServices: params.platformServices,
-    bindDevice: params.bindDevice,
   });
-  if (admission.type === 'response') return admission;
-  return { type: 'runtime', runtimeHintPlan: runtimeHintPlan.plan, admission };
+  if (admitted.type === 'response') return admitted;
+  const lifecycle: OpenApplicationRuntime = admitted.runtime;
+  return { type: 'runtime' as const, lifecycle, runtimeHintPlan: hints.plan };
 }
 
 /** Read-only existing-session open decision shared with bounded resource admission. */
@@ -305,19 +230,9 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
     );
     const selection = resolveExistingSessionDeviceSelection(device);
     await req.internal?.retainDeviceExecutionLock?.(device.id);
-    const runtimePlanAdmission = await resolveOpenRuntimePlanAdmission({
-      req,
-      sessionStore,
-      sessionName,
-      device,
-      existingSession: session,
-      inspectFacts: params.inspectFacts,
-      platformServices: params.platformServices,
-      bindDevice: params.bindDevice,
-    });
-    if (runtimePlanAdmission.type === 'response')
-      return { type: 'response', response: runtimePlanAdmission.response };
-    const { admission, runtimeHintPlan } = runtimePlanAdmission;
+    const admitted = await admitOpenRuntime(params, req, device, session);
+    if (admitted.type === 'response') return admitted;
+    const { lifecycle, runtimeHintPlan } = admitted;
     // The preparation can boot a device, clear native hints, or warm a runner. An existing
     // frame becomes stale before those effects, rather than after the later visible launch.
     requireOpenSessionAdmission(req, sessionStore, existingRef);
@@ -330,11 +245,9 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
       surface: surfaceResult,
       openTarget,
       existingSession: preparedSession,
-      runtime: admission.runtime,
+      runtime: lifecycle,
       runtimeHintPlan,
-      clearRuntimeHints: admission.clearRuntimeHints,
     });
-    if (details.type === 'response') return { type: 'response', response: details.response };
 
     requireOpenSessionAdmission(req, sessionStore, existingRef);
     const reclaimed = await renewOpenSessionClaim(
@@ -357,18 +270,11 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
         : openTarget
           ? [openTarget]
           : [],
-      appBundleId: details.details.appBundleId,
-      appName: details.details.appName,
-      runtimeHints: details.details.runtime,
-      storedOptOut: runtimeHintPlan.previous?.metroReverse === false,
-      startMetroForward: details.details.startMetroForward,
-      replacedRuntimeHints: details.details.replacedRuntimeHints,
-      lifecycle: admission.runtime,
-      applyRuntimeHints: admission.applyRuntimeHints,
+      ...details,
+      lifecycle,
       surface: surfaceResult,
       existingRef,
       selection,
-      bootPerformance: details.details.bootPerformance,
     });
   }
 
@@ -412,19 +318,8 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
   });
   if (validation) return { type: 'response', response: validation };
 
-  const admitDevice = async (device: DeviceInfo) =>
-    await resolveOpenRuntimePlanAdmission({
-      req,
-      sessionStore,
-      sessionName,
-      device,
-      inspectFacts: params.inspectFacts,
-      platformServices: params.platformServices,
-      bindDevice: params.bindDevice,
-    });
-  const runtimePlanAdmission = await admitDevice(resolved.device);
-  if (runtimePlanAdmission.type === 'response')
-    return { type: 'response', response: runtimePlanAdmission.response };
+  const runtimePlanAdmission = await admitOpenRuntime(params, req, resolved.device);
+  if (runtimePlanAdmission.type === 'response') return runtimePlanAdmission;
   // A stopped AVD boots before the session claim and the open locks, so the session, its claim
   // and its locks all key on the booted serial rather than the AVD name. The boot fact is stamped
   // on the pre-boot selection, because the booted serial is all the returned device shows.
@@ -434,7 +329,7 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
   let androidLaunchIdentity: AndroidEmulatorLaunchIdentity | undefined;
   const booted = await bootStoppedLocalAndroidDevice({
     device: resolved.device,
-    owner: runtimePlanAdmission.admission.runtime.owner,
+    owner: runtimePlanAdmission.lifecycle.owner,
     bindDevice: requireRuntimeBinding(params.bindDevice),
     flags: req.flags ?? {},
     env: params.host.env,
@@ -467,13 +362,10 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
     deviceShutdownDenied: params.deviceShutdownDenied === true,
     launchedProcess: params.platformServices.launchedDeviceProcess,
     run: async () => {
-      let admitted: OpenRuntimePlanAdmission = runtimePlanAdmission;
-      if (booted) {
-        await req.internal?.retainDeviceExecutionLock?.(device.id);
-        admitted = await admitDevice(device);
-      }
+      if (booted) await req.internal?.retainDeviceExecutionLock?.(device.id);
+      const admitted = booted ? await admitOpenRuntime(params, req, device) : runtimePlanAdmission;
       if (admitted.type === 'response') return admitted;
-      const { admission, runtimeHintPlan } = admitted;
+      const { lifecycle, runtimeHintPlan } = admitted;
       return await withKeyedLock(
         firstSessionOpenLocks(sessionStore),
         firstSessionOpenLockKey(device),
@@ -488,10 +380,8 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
             device,
             surface: surfaceResult,
             openTarget,
-            lifecycle: admission.runtime,
+            lifecycle,
             runtimeHintPlan,
-            applyRuntimeHints: admission.applyRuntimeHints,
-            clearRuntimeHints: admission.clearRuntimeHints,
             reconcileOrphanedDeviceClaim: params.reconcileOrphanedDeviceClaim,
             platformServices: params.platformServices,
             selection,

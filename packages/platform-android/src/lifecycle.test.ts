@@ -570,11 +570,16 @@ const metroHints = () => ({
   values: { metroHost: 'localhost', metroPort: '8085' },
   apply: vi.fn(async () => {}),
 });
-test.each(['direct', 'app-bound', 'follow-up', 'unrelated'])(
+test.each(['direct', 'app-bound', 'follow-up', 'unrelated', 'ipv6'])(
   'the %s localhost URL respects the selected Metro route',
   async (kind) => {
     bindAndroidAdbHostStub();
-    const url = kind === 'unrelated' ? 'http://localhost:9090/path' : 'http://localhost:8085/path';
+    const url =
+      kind === 'unrelated'
+        ? 'http://localhost:9090/path'
+        : kind === 'ipv6'
+          ? 'http://[::1]:9090/path'
+          : 'http://localhost:8085/path';
     const app = 'com.example.app';
     const { lifecycle } = createLifecycle({
       open: async (target, options) => {
@@ -600,14 +605,14 @@ test.each(['direct', 'app-bound', 'follow-up', 'unrelated'])(
             execution: { metroRoutePort: 8085 },
             target: kind === 'direct' ? url : app,
             positionals: kind === 'direct' ? [url] : kind === 'app-bound' ? [app, url] : [app],
-            runtimeLaunchUrl: kind === 'follow-up' || kind === 'unrelated' ? url : undefined,
+            runtimeLaunchUrl: kind === 'direct' || kind === 'app-bound' ? undefined : url,
             runtimeHints: metroHints(),
           }),
         ),
     );
     expect(commands.some((command) => command.includes(url))).toBe(true);
     expect(commands.filter((command) => command.startsWith('reverse'))).toEqual(
-      kind === 'unrelated' ? ['reverse tcp:9090 tcp:9090'] : [],
+      kind === 'unrelated' || kind === 'ipv6' ? ['reverse tcp:9090 tcp:9090'] : [],
     );
   },
 );
@@ -674,8 +679,14 @@ test('explicit localhost URL creates a reverse and the same lease can borrow it 
     await lifecycle.openApplication(
       openInput({ target: url, positionals: [url], runtimeHints: metroHints() }),
     );
-    const { forwardAndroidMetro } = await import('./metro-forward.ts');
-    const release = await forwardAndroidMetro(device, 8085);
+    const prepared = await lifecycle.prepareApplicationOpen({
+      hasExistingSession: true,
+      surface: 'app',
+      prewarmRunnerOnColdBoot: false,
+      execution: {},
+    });
+    if (!prepared) throw new Error('Missing Android Metro capability');
+    const release = await prepared.startMetroForward(8085);
     await release();
   });
   expect(commands.filter((command) => command.startsWith('reverse'))).toEqual([

@@ -43,16 +43,23 @@ export function createProviderHostCapabilities(host: HostEnvironment): ProviderH
 async function createProviderAndroidHost(runOnHost: RunOnHost): Promise<ProviderAndroidHost> {
   // The host adb port refuses an unbound host; this wiring binds it and loads no device state.
   await import('./platform-runtime-android-adb-host.ts');
-  const [mechanics, { createAndroidInteractor }, { getAndroidAppStateWithAdb }] = await Promise.all(
-    [
-      import('@agent-device/platform-android/mechanics'),
-      // `getInteractor` is synchronous, so the factory is loaded with the facet.
-      import('./core/interactors/android.ts'),
-      import('./platform-runtime.ts'),
-    ],
-  );
-  const scoped = (device: DeviceInfo, adb: AndroidAdbProvider) => (task: () => Promise<unknown>) =>
-    runOnHost(() => mechanics.withAndroidAdbProvider(adb, { serial: device.id }, task));
+  const [
+    mechanics,
+    { createAndroidInteractor },
+    { getAndroidAppStateWithAdb },
+    { createAndroidApplicationTools },
+  ] = await Promise.all([
+    import('@agent-device/platform-android/mechanics'),
+    // `getInteractor` is synchronous, so the factory is loaded with the facet.
+    import('./core/interactors/android.ts'),
+    import('./platform-runtime.ts'),
+    import('./platform-runtime-android-application-tools.ts'),
+  ]);
+  const applications = createAndroidApplicationTools();
+  const scoped =
+    (device: DeviceInfo, adb: AndroidAdbProvider): RunOnHost =>
+    (task) =>
+      runOnHost(() => mechanics.withAndroidAdbProvider(adb, { serial: device.id }, task));
   return Object.freeze({
     runAdb: async (invocation, options) =>
       await runOnHost(() => mechanics.runAndroidHostAdb(invocation, options)),
@@ -71,27 +78,20 @@ async function createProviderAndroidHost(runOnHost: RunOnHost): Promise<Provider
       ),
     createLeaseInteractor: (device, adb) =>
       withMethodScope(createAndroidInteractor(device, adb), runOnHost),
-    bindRuntimeHints: (device, adb) => {
-      const run = scoped(device, adb) as RunOnHost;
-      return {
-        prepare: (input) =>
-          run(async () => (await mechanics.loadAndroidMetro()).prepareAndroidMetro(device, input)),
-        forward: (port) =>
-          run(async () => (await mechanics.loadAndroidMetro()).forwardAndroidMetro(device, port)),
-        applyRuntimeHints: (input) =>
-          run(async () => {
-            const { applyRuntimeHintValues } = await import('./platform-runtime-runtime-hints.ts');
-            await applyRuntimeHintValues({ device, ...input });
-          }),
-        clearRuntimeHints: (input) =>
-          run(async () => {
-            const { clearRuntimeHintValues } = await import('./platform-runtime-runtime-hints.ts');
-            await clearRuntimeHintValues({ device, ...input });
-          }),
-      };
-    },
+    bindRuntimeHints: (device, adb) =>
+      withMethodScope<ReturnType<ProviderAndroidHost['bindRuntimeHints']>>(
+        {
+          prepare: async (input) =>
+            (await mechanics.loadAndroidMetro()).prepareAndroidMetro(device, input),
+          forward: async (port) =>
+            (await mechanics.loadAndroidMetro()).forwardAndroidMetro(device, port),
+          applyRuntimeHints: (input) => applications.applyRuntimeHints(device, input),
+          clearRuntimeHints: (input) => applications.clearRuntimeHints(device, input),
+        },
+        scoped(device, adb),
+      ),
     bindPerformance: async (device, adb, runtimeHost, owner) => {
-      const scopedHost = withMethodScope({ ...runtimeHost }, scoped(device, adb) as RunOnHost);
+      const scopedHost = withMethodScope({ ...runtimeHost }, scoped(device, adb));
       const { perfFrames, perfMemorySample, perfMemorySnapshot } =
         await mechanics.createAndroidPerfOperations({
           device,
@@ -105,7 +105,7 @@ async function createProviderAndroidHost(runOnHost: RunOnHost): Promise<Provider
         ...request,
         device,
       });
-      return withMethodScope({ ...operations }, scoped(device, adb) as RunOnHost);
+      return withMethodScope({ ...operations }, scoped(device, adb));
     },
     createPortReverse: mechanics.createAndroidPortReverseManager,
     inferAppName: mechanics.inferAndroidAppName,
