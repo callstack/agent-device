@@ -661,6 +661,7 @@ function buildClientConfig(ctx: CliRunContext): InternalClientConfig {
     providerNoResignApp: currentFlags.providerNoResignApp,
     providerNetworkLogs: currentFlags.providerNetworkLogs,
     providerNetworkHosts: currentFlags.providerNetworkHosts,
+    providerEgressHosts: currentFlags.providerEgressHosts,
     awsProjectArn: currentFlags.awsProjectArn,
     awsDeviceArn: currentFlags.awsDeviceArn,
     awsAppArn: currentFlags.awsAppArn,

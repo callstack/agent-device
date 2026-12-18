@@ -284,6 +284,7 @@ const LEASE_ALLOCATE_PROVIDER_FLAG_KEYS = [
   'providerNoResignApp',
   'providerNetworkLogs',
   'providerNetworkHosts',
+  'providerEgressHosts',
   'awsProjectArn',
   'awsDeviceArn',
   'awsAppArn',

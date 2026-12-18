@@ -5,6 +5,7 @@ import type { DestinationTunnelHAREntry } from '@limrun/api/destination-tunnel-h
 import type { DestinationTunnelInspectionEvent } from '@limrun/api/destination-tunnel-inspection';
 import type { DestinationTcpTunnel } from '@limrun/api/destination-tunnel-dialer';
 import type { CloudArtifactsResult } from '@agent-device/contracts/observability';
+import { errorMessage } from '@agent-device/kernel/errors';
 import fs from 'node:fs';
 import path from 'node:path';
 import { LIMRUN_PROVIDER } from './device.ts';
@@ -138,15 +139,15 @@ export async function startLimrunHarCapture(
       },
     };
   } catch (error) {
-    return {
-      ok: false,
-      reason:
-        error instanceof DestinationTunnelSessionError && error.code === 'already_active'
-          ? 'tunnel-in-use'
-          : 'tunnel-start-failed',
-      message: error instanceof Error ? error.message : String(error),
-    };
+    return { ok: false, reason: limrunTunnelStartFailure(error), message: errorMessage(error) };
   }
+}
+
+/** Classifies why the SDK refused to open a destination tunnel. */
+export function limrunTunnelStartFailure(error: unknown): 'tunnel-in-use' | 'tunnel-start-failed' {
+  return error instanceof DestinationTunnelSessionError && error.code === 'already_active'
+    ? 'tunnel-in-use'
+    : 'tunnel-start-failed';
 }
 
 /** Writes the entries as a HAR 1.2 file that only the daemon's user can read. */

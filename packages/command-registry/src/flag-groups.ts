@@ -108,6 +108,7 @@ export const COMMON_COMMAND_SUPPORTED_FLAG_KEYS = flagKeys(
   'providerNoResignApp',
   'providerNetworkLogs',
   'providerNetworkHosts',
+  'providerEgressHosts',
   'awsProjectArn',
   'awsDeviceArn',
   'awsAppArn',

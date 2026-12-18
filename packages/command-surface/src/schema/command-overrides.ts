@@ -36,6 +36,7 @@ const CONNECT_ALLOWED_FLAGS = [
   'providerNoResignApp',
   'providerNetworkLogs',
   'providerNetworkHosts',
+  'providerEgressHosts',
   'awsProjectArn',
   'awsDeviceArn',
   'awsAppArn',

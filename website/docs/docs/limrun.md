@@ -187,7 +187,7 @@ For an Expo development client, agent-device reads the installed app’s `exp+` 
 
 On iOS, automatic launch URL discovery for an installed Expo dev client requires an HTTPS Limrun instance URL, one installed owner for its `exp+` scheme, and Metro runtime information. For a plaintext attachment, pass the URL explicitly with `agent-device open <app> --launch-url <url>`. If a launch prompt appears, inspect it with `agent-device alert get` and answer it with `agent-device alert accept --label "<open button>"` or `agent-device alert dismiss --label "<cancel button>"`.
 
-Each instance has one destination tunnel. If [network capture](#capture-session-network-traffic) already uses it on iOS, include `localhost:8085` in `--provider-network-hosts` and open with `--metro-host localhost --metro-port 8085` to use that route.
+Each instance has one destination tunnel. If [network capture](#capture-session-network-traffic) or an [egress route](#route-hosts-through-the-daemon-host) already uses it on iOS, include `localhost:8085` in `--provider-network-hosts` or `--provider-egress-hosts`, and open with `--metro-host localhost --metro-port 8085` to use that route.
 
 ## Read Android performance data
 
@@ -232,6 +232,25 @@ On iOS, `settings` supports `appearance`, `permission`, `location`, `wifi`, `air
 Wi-Fi and airplane settings change the status-bar appearance; they do not disconnect the simulator. `clear-app-state` stops your app and removes its data. Use `open` when you are ready to launch it again. `reset-keychain`, `mobile-data`, and `timezone` are unavailable on Limrun iOS. On Android, `settings mobile-data on|off`, `settings locale <locale-id|reset>`, and `settings timezone <iana-zone|reset>` work as on a local device. Fold commands are unavailable on Limrun.
 
 To drive Limrun only through MCP, see [Use a provider only through MCP](/docs/device-clouds#use-a-provider-only-through-mcp). For Limrun, `artifacts` lists the network capture file only when you connect with `--provider-network-logs`; otherwise there are no provider artifacts to fetch.
+
+## Route hosts through the daemon host
+
+Some backends accept requests only from an allowlisted network. Use `--provider-egress-hosts` to send the device's traffic for those hosts out through the machine that runs the agent-device daemon:
+
+```bash
+agent-device connect limrun --platform android \
+  --provider-egress-hosts "api.example.com,*.internal.example.com"
+agent-device open com.example.app
+```
+
+- Only the listed hosts are routed. Other traffic uses the device's own network.
+- Traffic exits from the machine running the daemon, so servers see that machine's public IP. That machine must stay connected while the session runs.
+- Traffic is not inspected and no HAR file is written, so certificate-pinned hosts and hosts that speak only HTTP/1.1 connect. `artifacts` has no provider artifacts for the route, and `network dump` reads the session app log.
+- Apps that resolve names over DNS-over-HTTPS bypass the route.
+- The list takes exact hosts, wildcards such as `*.example.com`, and `localhost:<port>` routes. It can name at most 64 domains. An empty entry or a 65th domain is refused with `INVALID_ARGS`.
+- You can't combine `--provider-egress-hosts` with `--provider-network-logs`, because an instance has one destination tunnel. To inspect the same hosts, use `--provider-network-logs --provider-network-hosts <hosts>` instead.
+
+If the route can't open, the first device command fails with reason `limrun_egress_route_failed`, or `limrun_egress_invalid_hosts` for an entry the tunnel does not accept, and its lease is released.
 
 ## Capture session network traffic
 

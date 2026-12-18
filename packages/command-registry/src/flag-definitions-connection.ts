@@ -365,6 +365,16 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     recorded: false,
   },
   {
+    key: 'providerEgressHosts',
+    names: ['--provider-egress-hosts'],
+    type: 'string',
+    usageLabel: '--provider-egress-hosts <list>',
+    usageDescription:
+      'Limrun: route only these comma-separated hosts (exact hosts, wildcards like *.example.com, or localhost:<port> routes; at most 64 domains) through the daemon host, without inspection or a HAR file. Traffic exits from the machine running the daemon, which must stay connected, and DNS-over-HTTPS in the app bypasses the routing. Cannot be combined with --provider-network-logs',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
     key: 'awsProjectArn',
     names: ['--aws-project-arn'],
     type: 'string',
