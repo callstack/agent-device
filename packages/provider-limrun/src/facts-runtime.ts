@@ -43,9 +43,9 @@ const viewportUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Limrun does not expose viewport resizing.',
 );
-const perfUnavailable = unavailableFact(
+const iosFramesUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
-  'Limrun iOS does not expose performance data.',
+  'Limrun iOS does not expose frame timing or animation hitches.',
 );
 const nativePerfUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
@@ -193,9 +193,9 @@ export function limrunAppLogFacts(
         query: audioProbeUnavailable,
       }),
       ...perfRuntimeOperationFacts({
-        frames: isAndroid ? available : perfUnavailable,
-        memorySample: isAndroid ? available : perfUnavailable,
-        memorySnapshot: isAndroid ? available : perfUnavailable,
+        frames: isAndroid ? available : iosFramesUnavailable,
+        memorySample: available,
+        memorySnapshot: available,
         nativeCapture: nativePerfUnavailable,
         profileReport: nativePerfUnavailable,
       }),

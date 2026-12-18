@@ -632,7 +632,8 @@ async function downloadOneArtifact(
     // racing the response headers (a directory destination must never be `rm`'d wholesale; see
     // `downloadRemoteArtifact`).
     isDirectory: recording === undefined && artifact.artifactType === 'test-artifacts',
-    stagedFile: recording !== undefined,
+    // A staged download replaces an existing destination only once every byte has arrived.
+    stagedFile: recording !== undefined || isPerfMemorySnapshot(req),
   });
   recording?.add(artifact.field, materializedPath, destination.fallback);
   // Directory artifacts download into a caller-owned root, then atomically publish their one
@@ -749,6 +750,11 @@ function isRecordStop(req: DaemonWireRequest): boolean {
   return req.command === 'record' && req.positionals?.[0]?.toLowerCase() === 'stop';
 }
 
+function isPerfMemorySnapshot(req: DaemonWireRequest): boolean {
+  const [area, action] = (req.positionals ?? []).map((value) => value.toLowerCase());
+  return req.command === 'perf' && area === 'memory' && action === 'snapshot';
+}
+
 /**
  * A path from this request wins. A record stop without one can use only a plain name in cwd.
  * Trace and perf output without one goes to a locally named file in cwd.
@@ -812,6 +818,7 @@ const CAPTURE_KIND_SUFFIXES = new Map([
   ['simpleperf', '.perf.data'],
   ['android-hprof', '.hprof'],
   ['memgraph', '.memgraph'],
+  ['memory-report', '.txt'],
 ]);
 
 /** The suffix comes from the local command and capture kind, never from a daemon-supplied name. */

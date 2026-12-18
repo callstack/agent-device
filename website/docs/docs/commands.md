@@ -2179,7 +2179,7 @@ Check frames, memory, or native profiles.
 ```bash
 agent-device perf frames --json
 agent-device perf memory sample --json
-agent-device perf memory snapshot [--kind android-hprof|memgraph] [--out <path>]
+agent-device perf memory snapshot [--kind android-hprof|memgraph|memory-report] [--out <path>]
 agent-device perf cpu profile start --kind xctrace [--template <name>] --out <profile.trace>
 agent-device perf cpu profile stop --kind xctrace --out <profile.trace>
 agent-device perf cpu profile report --kind xctrace [--template <name>] --out <report.json>
@@ -2281,7 +2281,7 @@ agent-device perf trace stop --kind xctrace --out hitches.trace
 - App startup duration is in the `startup` result of `open`.
 - Platform limits that decide which command to use:
   - `perf frames`: Android, and connected iOS devices. iOS simulators and macOS report it unavailable.
-  - `perf memory snapshot --kind android-hprof`: Android, for a debuggable or profileable process. `--kind memgraph`: iOS simulators and macOS.
+  - `perf memory snapshot --kind android-hprof`: Android, for a debuggable or profileable process. `--kind memgraph`: local iOS simulators and macOS. `--kind memory-report`: Limrun iOS.
   - `--kind xctrace`: iOS simulators, connected iOS devices, and macOS. It does not profile Android; use `--kind simpleperf` or `--kind perfetto` there. All three need the app running.
   - HarmonyOS is memory-only.
 

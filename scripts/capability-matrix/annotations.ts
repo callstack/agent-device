@@ -386,6 +386,17 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
         commands: ['perf'],
         link: docs('debugging-profiling', 'performance-snapshots'),
         cells: {
+          'limrun-ios': {
+            text: 'Memory footprint samples and memory-report text snapshots; frames, memgraph files, native captures, and CPU profiles are unavailable',
+            admits: ['perfMemorySample', 'perfMemorySnapshot'],
+            refuses: [
+              'perfFrames',
+              'perfNativeCaptureStart',
+              'perfNativeCaptureReattach',
+              'perfNativeCaptureCleanup',
+              'perfProfileReport',
+            ],
+          },
           'limrun-android': {
             text: 'Frame and memory samples and HPROF heap snapshots; native captures and CPU profiles are unavailable',
             admits: ['perfFrames', 'perfMemorySample', 'perfMemorySnapshot'],

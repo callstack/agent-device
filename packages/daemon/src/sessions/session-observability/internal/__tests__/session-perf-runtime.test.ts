@@ -165,7 +165,7 @@ test.each([
   ],
   [
     ['memory', 'snapshot'],
-    'perf memory snapshot is available on local iOS, local tvOS, macOS, local Android, HarmonyOS, and Limrun Android.',
+    'perf memory snapshot is available on local iOS, local tvOS, macOS, local Android, HarmonyOS, Limrun Android, and Limrun iOS.',
     PERF_SUPPORT.perfMemorySnapshot,
   ],
   [

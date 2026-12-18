@@ -248,7 +248,7 @@
     "packages/daemon-contracts/src/daemon-resolution.ts#DaemonCapability": "sha256:2a5acf280a72e3d54c5ad7b52aece3ced37a30e4e721ef106a98e3bbd18ddbc3",
     "packages/daemon-contracts/src/daemon-resolution.ts#readDaemonCapabilities": "sha256:e410d36be74d307f7e5d8ddae63af5aae77f8eef77951ce9eeb7724f2fefae88",
     "packages/remote/src/daemon-artifacts.ts#downloadResponseArtifacts": "sha256:5259010d194d123cb1a9f0eee38bbaef12337613c80b531c5f554953b8c1ada1",
-    "packages/remote/src/daemon-artifacts.ts#downloadOneArtifact": "sha256:f5a289ca506578a8f7d8fbc75f9b4c2caf3e9612ad369fdb6172b18f2175c317",
+    "packages/remote/src/daemon-artifacts.ts#downloadOneArtifact": "sha256:1ac6de06f96baaaf8ea706cf269971bb4091ef481f49dffec0a807a61dd1bfe7",
     "packages/remote/src/daemon-artifacts.ts#DroppedArtifact": "sha256:c340f0a9a4b99d0664f8c32ac78b3a054c95e7f171cf3531331f7cdc143e0cfb",
     "packages/remote/src/session-script-destination.ts#SessionScriptDelivery": "sha256:741fafbb8e2b43e2e967b2f4206f1d60017a636f63e3cde68b6258fd4efefa18",
     "packages/remote/src/script-version-publisher.ts#publishScriptVersion": "sha256:c5fd24804377237c8da43a5e17e5469496e7ac76f01a3a6099859e815a6c9c04",
@@ -774,8 +774,8 @@
     },
     {
       "declaration": "packages/remote/src/daemon-artifacts.ts#downloadOneArtifact",
-      "digest": "sha256:f5a289ca506578a8f7d8fbc75f9b4c2caf3e9612ad369fdb6172b18f2175c317",
-      "rationale": "The file and directory download paths inherit the client-local handoff through their endpoint. #5338 writes a trace or perf capture to its client-chosen or generated path as one file and refuses a directory-shaped answer for it before any local path is prepared; suite directory delivery is unchanged. This is a client-local choice. Routes, headers and body framing are unchanged. #5644 awaits this local destination calculation before downloading. The GET route, authorization, artifact identifiers and framing are unchanged."
+      "digest": "sha256:1ac6de06f96baaaf8ea706cf269971bb4091ef481f49dffec0a807a61dd1bfe7",
+      "rationale": "The file and directory download paths inherit the client-local handoff through their endpoint. #5338 writes a trace or perf capture to its client-chosen or generated path as one file and refuses a directory-shaped answer for it before any local path is prepared; suite directory delivery is unchanged. This is a client-local choice. Routes, headers and body framing are unchanged. #5644 awaits this local destination calculation before downloading. The GET route, authorization, artifact identifiers and framing are unchanged. #5679 also stages every perf memory snapshot download: the client writes it to a private sibling and renames it over the destination only when every byte has arrived, so a failed transfer keeps an existing --out file. The choice is client-local; the request and response are unchanged."
     },
     {
       "declaration": "packages/remote/src/artifact-download.ts#RemoteArtifactRequest",

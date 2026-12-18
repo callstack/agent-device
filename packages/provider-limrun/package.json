@@ -55,8 +55,9 @@
     "@agent-device/platform-apple": "workspace:*",
     "@agent-device/test-kit": "workspace:*",
     "@agent-device/xml": "workspace:*",
-    "@limrun/api": "0.69.1",
-    "agent-device": "workspace:*"
+    "@limrun/api": "0.102.0",
+    "agent-device": "workspace:*",
+    "tar-stream": "^3.1.7"
   },
   "publishConfig": {
     "exports": {

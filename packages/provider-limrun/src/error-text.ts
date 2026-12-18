@@ -20,6 +20,13 @@ export function safeInstanceErrorText(
 
 const REPLACEMENT = '[REDACTED]';
 
+/** The HTTP status an SDK error carries, or nothing when it carries none. */
+export function readErrorStatus(error: unknown): number | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  const status = (error as { status?: unknown }).status;
+  return typeof status === 'number' ? status : undefined;
+}
+
 /** One whitespace-separated header value's parts: a scheme name carries no secret on its own. */
 const CREDENTIAL_SCHEMES = new Set(['bearer', 'basic', 'token', 'digest']);
 
