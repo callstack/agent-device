@@ -20,6 +20,7 @@ vi.mock('../adb.ts', async (importOriginal) => {
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import type { AndroidAdbExecutorResult, AndroidAdbProvider } from '../adb-executor.ts';
+import { createAndroidAdbRoute } from '../adb-transport.ts';
 import { isRefusedInstrumentationStart } from '../instrumentation-helper.ts';
 import { snapshotAndroid } from '../snapshot.ts';
 import { resetAndroidSnapshotHelperInstallCache } from '../snapshot-helper-install.ts';
@@ -104,6 +105,8 @@ function freshlyBootedHelper(
   return {
     calls,
     provider: {
+      // A lease route of its own: helper sessions live only on a known route.
+      route: createAndroidAdbRoute(),
       exec: async (args) => {
         calls.push(args);
         if (args.join(' ').includes('dumpsys package'))

@@ -147,6 +147,12 @@ export type LimrunAndroidRuntimeAdapter = {
   deviceAdbInvocation(serial: string, command: readonly string[]): AndroidAdbInvocation;
   /** Addresses one server-level command, which selects no device. */
   hostAdbInvocation(command: readonly string[]): AndroidAdbInvocation;
+  /** A route of its own for one provider session; helper state is keyed by it. */
+  createAdbRoute(): AndroidAdbRoute;
+  /** Closes the session's route before its tunnel disconnects. */
+  closeAdbRoute(route: AndroidAdbRoute): Promise<void>;
+  /** Keeps the tunnel serial out of host discovery and host use until the release runs. */
+  excludeHostSerial(serial: string): () => void;
   /**
    * Builds the failure an ADB command answered with. The invocation is what was asked of adb; how
    * it is named in the error belongs to whoever renders it, not to this provider.

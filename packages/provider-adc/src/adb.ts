@@ -7,12 +7,12 @@ import {
 } from '@agent-device/host-kit/command';
 import { AppError } from '@agent-device/kernel/errors';
 import {
-  createAndroidAdbRoute,
   parseAndroidAdbArgv,
   requireManagedAndroidAdbCommand,
   requireManagedAndroidAdbSerial,
   serializeAndroidAdbInvocation,
   type AndroidAdbProvider,
+  type AndroidAdbRoute,
 } from '@agent-device/platform-android/mechanics';
 
 export function adbExecutable(env: NodeJS.ProcessEnv) {
@@ -33,10 +33,16 @@ export function adbEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   };
 }
 
+/**
+ * The lease's adb provider. `socket` names the lease's own adb server for each call, so the provider
+ * reaches only that lease. Without `helperRoute` the provider is a private transport, such as the one
+ * a route's teardown uses.
+ */
 export function createAdbProvider(
   serial: string,
   socket: () => string,
   env: NodeJS.ProcessEnv,
+  helperRoute?: AndroidAdbRoute,
 ): AndroidAdbProvider {
   const adb = adbExecutable(env);
   const childEnv = adbEnvironment(env);
@@ -60,8 +66,7 @@ export function createAdbProvider(
       const terminal = () => withoutCommandExecutorOverride(run);
       return await withCommandHost(scope, terminal);
     },
-    // One route per lease: this lease's helper state never meets another route's on the same serial.
-    route: createAndroidAdbRoute(),
+    ...(helperRoute ? { route: helperRoute } : {}),
     spawn: (args, options) => {
       const argv = route(args, options?.serverPort);
       return spawn(adb, argv, {

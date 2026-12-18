@@ -12,7 +12,7 @@ import {
   holdAndroidSnapshotHelperSessionForOperation,
   resetAndroidSnapshotHelperSessions,
 } from '../snapshot-helper-session-lifecycle.ts';
-import { getAndroidSnapshotHelperSessionDeviceKey } from '../snapshot-helper-retirement.ts';
+import { getAndroidSnapshotHelperSessionDeviceKey } from '../snapshot-helper-route-key.ts';
 import type { AndroidHelperSessionScope } from '../snapshot-helper-types.ts';
 import {
   createPersistentSnapshotHelperProvider,

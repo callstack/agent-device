@@ -1,5 +1,6 @@
 import { runtimeSlot } from '@agent-device/host-kit/runtime-slots';
 import type { AndroidAdbExecutor } from './adb-executor.ts';
+import { isAndroidHelperStateShared } from './snapshot-helper-route-key.ts';
 
 /**
  * adb only forwards a device command's exit status over shell protocol v2. Both ends must support
@@ -22,7 +23,8 @@ const deviceExitStatusForwarding = (): Map<string, boolean> =>
  * code must skip only when this answers `true`: an unsupported transport, a failed probe, and an
  * adb too old to know `features` all answer `false`, because none of them proves anything.
  *
- * The negotiated feature set is fixed for a device's connection, so it is probed once per device.
+ * The negotiated feature set is fixed for a route's connection, so it is probed once per route. An
+ * operation-local key is probed again by each operation that asks.
  */
 export async function androidAdbForwardsDeviceExitStatus(params: {
   adb: AndroidAdbExecutor;
@@ -46,12 +48,18 @@ export async function androidAdbForwardsDeviceExitStatus(params: {
     return false;
   }
   const forwards = parseAndroidAdbFeatures(stdout).includes(SHELL_PROTOCOL_V2_FEATURE);
-  deviceExitStatusForwarding().set(params.deviceKey, forwards);
+  if (isAndroidHelperStateShared(params.deviceKey)) {
+    deviceExitStatusForwarding().set(params.deviceKey, forwards);
+  }
   return forwards;
 }
 
 export function resetAndroidAdbShellProtocolProbes(): void {
   deviceExitStatusForwarding().clear();
+}
+
+export function forgetAndroidAdbShellProtocolProbe(deviceKey: string): void {
+  deviceExitStatusForwarding().delete(deviceKey);
 }
 
 function parseAndroidAdbFeatures(stdout: string): string[] {

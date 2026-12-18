@@ -27,6 +27,7 @@ import type { ProviderPluginHost } from '@agent-device/plugins/host';
 
 type AndroidMechanics = typeof import('@agent-device/platform-android/mechanics');
 type AndroidAdbProvider = import('@agent-device/platform-android/mechanics').AndroidAdbProvider;
+type AndroidAdbRoute = import('@agent-device/platform-android/mechanics').AndroidAdbRoute;
 type AndroidAdbInvocation = import('@agent-device/platform-android/mechanics').AndroidAdbInvocation;
 type AndroidAdbExecutor = Parameters<AndroidMechanics['runAdbShell']>[0];
 type AndroidPerfOperations = Awaited<ReturnType<AndroidMechanics['createAndroidPerfOperations']>>;
@@ -66,6 +67,22 @@ export type ProviderAndroidHost = Readonly<{
    * the interactor; the provider owns only the executor it answers through.
    */
   createLeaseInteractor(device: DeviceInfo, adb: AndroidAdbProvider): Interactor;
+  /**
+   * A new adb route for one lease or provider session, to set on the provider it hands out. Helper
+   * state is keyed by it. `teardown` reaches the lease's device without the public executor, which
+   * stops answering before the lease ends; only {@link ProviderAndroidHost.closeAdbRoute} uses it.
+   */
+  createAdbRoute(options?: { teardown?: AndroidAdbExecutor }): AndroidAdbRoute;
+  /**
+   * Closes a route before its lease is released or its tunnel disconnects: its helper stops through
+   * the teardown transport, and its helper state is dropped. A lease shared by sessions closes once.
+   */
+  closeAdbRoute(route: AndroidAdbRoute): Promise<void>;
+  /**
+   * Keeps a serial this provider publishes on the host adb server out of host discovery and host
+   * use until the returned release runs. Exclude before the connect; release after the disconnect.
+   */
+  excludeHostSerial(serial: string): () => void;
   bindRuntimeHints(
     device: DeviceInfo,
     adb: AndroidAdbProvider,

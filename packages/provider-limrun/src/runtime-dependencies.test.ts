@@ -134,6 +134,13 @@ test('heartbeat reports a terminated instance with its typed cause', async () =>
   }
 });
 
+// The session raises its ADB tunnel itself and publishes it through the host adb.
+vi.mock('@limrun/api/tunnel', () => ({
+  startTcpTunnel: vi.fn(async () => ({
+    address: { address: '127.0.0.1', port: 62_001 },
+    close: state.tunnelClose,
+  })),
+}));
 vi.mock('@limrun/api/instance-client', () => ({
   createInstanceClient: vi.fn(async () => ({
     disconnect: state.disconnect,
@@ -149,10 +156,6 @@ vi.mock('@limrun/api/instance-client', () => ({
     setText: vi.fn(async (_target: unknown, text: string) => {
       state.clientCalls.push(`setText:${text}`);
     }),
-    startAdbTunnel: vi.fn(async () => ({
-      address: { address: '127.0.0.1', port: 62_001 },
-      close: state.tunnelClose,
-    })),
   })),
 }));
 
@@ -220,7 +223,9 @@ test('factory uses the injected Android and host adapters as its construction se
     assert.equal(fixture.createInteractor.mock.calls[0]?.[0], device);
     assert.equal(fixture.listApps.mock.calls[0]?.[1], 'all');
     assert.equal(fixture.getKeyboardState.mock.calls.length, 1);
-    assert.deepEqual(fixture.adbCalls[0], [
+    // The first host command publishes the session tunnel; the reverse follows on its serial.
+    assert.deepEqual(fixture.adbCalls[0], ['connect', '127.0.0.1:62001']);
+    assert.deepEqual(fixture.adbCalls[1], [
       '-s',
       '127.0.0.1:62001',
       'reverse',
@@ -378,6 +383,8 @@ test('a failed device adb command hands the addressed invocation to the root ada
     host: {
       ...fixture.dependencies.host,
       runAdb: async (invocation) => {
+        // Publishing the session tunnel succeeds; the device command that follows fails.
+        if (invocation.command[0] === 'connect') return { stdout: '', stderr: '', exitCode: 0 };
         invocations.push(invocation);
         return { stdout: '', stderr: 'offline', exitCode: 1 };
       },
@@ -453,6 +460,9 @@ function createContractFixture() {
         androidAdbInvocation(androidAdbSerialTarget(serial), command),
       hostAdbInvocation: (command: readonly string[]) =>
         androidAdbInvocation(androidAdbHostTarget(), command),
+      createAdbRoute: () => ({ androidAdbRoute: true as const }),
+      closeAdbRoute: async () => {},
+      excludeHostSerial: () => () => {},
       classifyAdbFailure,
       adbError: async (message: string) => new AppError('COMMAND_FAILED', message),
     },

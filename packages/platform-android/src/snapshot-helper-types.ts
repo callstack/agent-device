@@ -79,7 +79,8 @@ export type AndroidSnapshotHelperCaptureOptions = {
   adb: AndroidAdbExecutor;
   signal?: AbortSignal;
   adbProvider?: AndroidAdbProvider;
-  deviceKey?: string;
+  /** The route key of the helper state this capture uses; see `getAndroidSnapshotHelperSessionDeviceKey`. */
+  deviceKey: string;
   helperVersion?: string;
   helperVersionCode?: number;
   helperSha256?: string;

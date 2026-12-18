@@ -314,7 +314,8 @@ export {
   parseAndroidSnapshotHelperManifest as parseAndroidHelperManifest,
   resetAndroidSnapshotHelperSessions,
   stopAndroidSnapshotHelperSession,
-  stopAndroidSnapshotHelperSessionForDevice,
+  stopAndroidHostSnapshotHelperSession,
+  closeAndroidAdbRoute,
   captureAndroidSnapshotWithHelperSession,
   type AndroidSnapshotHelperArtifact,
   type AndroidSnapshotHelperInstallPolicy,
@@ -322,6 +323,7 @@ export {
   type AndroidSnapshotHelperOutput,
 } from './snapshot-helper.ts';
 export { resetAndroidSnapshotHelperInstallCache } from './snapshot-helper-install.ts';
+export { excludeAndroidHostSerial } from './adb-host-serial-exclusion.ts';
 export { runAndroidSnapshotHelperSessionTouchCommand } from './snapshot-helper-session.ts';
 export {
   resetAndroidSnapshotHelperRuntime,

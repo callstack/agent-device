@@ -18,8 +18,15 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import {
   androidAdbForwardsDeviceExitStatus,
+  forgetAndroidAdbShellProtocolProbe,
   resetAndroidAdbShellProtocolProbes,
 } from './adb-shell-protocol.ts';
+import { endAndroidHostAdbRoute } from './adb-provider-scope.ts';
+import { androidAdbRouteTeardownTransport, type AndroidAdbRoute } from './adb-transport.ts';
+import {
+  closeAndroidHelperRouteKeys,
+  isAndroidHelperStateShared,
+} from './snapshot-helper-route-key.ts';
 import type {
   AndroidAdbExecutor,
   AndroidHelperSessionScope,
@@ -42,8 +49,8 @@ import {
   type AndroidSnapshotHelperProcessExit,
   ANDROID_SNAPSHOT_HELPER_DEVICE_RETIREMENT_TIMEOUT_MS,
   ANDROID_SNAPSHOT_HELPER_HOST_PROCESS_EXIT_GRACE_MS,
+  forgetAndroidSnapshotHelperRetirement,
   hasAndroidSnapshotHelperProcessEnded,
-  isAndroidSnapshotHelperSessionKeyOfDevice,
   observeAndroidSnapshotHelperProcessExit,
   recoverAndroidSnapshotHelperRetirement,
   recordAndroidSnapshotHelperRelease,
@@ -207,12 +214,20 @@ export async function acquireAndroidSnapshotHelperSession(
   options: AndroidSnapshotHelperCaptureOptions,
   installCheck: AndroidSnapshotHelperInstallCheck,
 ): Promise<AndroidSnapshotHelperSessionAcquisition | undefined> {
-  const deviceKey = options.deviceKey ?? 'android:default';
+  const { deviceKey } = options;
   await recoverAndroidSnapshotHelperRetirement({
     deviceKey,
     adb: options.adb,
     signal: options.signal,
   });
+  if (!isAndroidHelperStateShared(deviceKey)) {
+    // A route-less provider's helper state lives for one operation, and a session outlives it.
+    emitDiagnostic({
+      phase: 'android_snapshot_helper_session_acquisition',
+      data: { outcome: 'operation-local' },
+    });
+    return undefined;
+  }
   if (!isAndroidSnapshotHelperSessionEnabled()) {
     emitDiagnostic({
       phase: 'android_snapshot_helper_session_acquisition',
@@ -621,10 +636,13 @@ export async function stopAndroidSnapshotHelperSession(
     resetRuntime?: boolean;
     signal?: AbortSignal;
     cause?: unknown;
+    /** The route's teardown transport, when its owner closes it; else the one the session launched on. */
+    adb?: AndroidAdbExecutor;
   } = {},
 ): Promise<boolean> {
   const session = sessions().get(deviceKey);
   if (!session) return false;
+  const adb = options.adb ?? session.adb;
   sessions().delete(deviceKey);
   await reportSessionExitedOnItsOwn(deviceKey, session);
   const processExit = observeAndroidSnapshotHelperProcessExit(session.process);
@@ -641,7 +659,7 @@ export async function stopAndroidSnapshotHelperSession(
   const releaseProvenByQuit =
     deviceExitObserved &&
     (await androidAdbForwardsDeviceExitStatus({
-      adb: session.adb,
+      adb,
       deviceKey,
       signal: options.signal,
     }));
@@ -660,7 +678,7 @@ export async function stopAndroidSnapshotHelperSession(
       timeoutMs: processExitTimeoutMs,
     }),
     settleAndroidSnapshotHelperSessionCleanup({
-      adb: session.adb,
+      adb,
       process: session.process,
       port: session.port,
       packageName: session.helper.packageName,
@@ -673,7 +691,7 @@ export async function stopAndroidSnapshotHelperSession(
   const release = await recordAndroidSnapshotHelperRelease({
     deviceKey,
     packageName: session.helper.packageName,
-    adb: session.adb,
+    adb,
     cause: options.cause,
     ...(releaseProvenByQuit ? { release: 'released' as const } : {}),
   });
@@ -760,17 +778,48 @@ async function requestGracefulSessionExit(
 }
 
 /**
- * Stops the device's helper sessions on every route. Session teardown names only the device, not
- * the route its commands took, so it cannot tell one route's session from another's.
+ * Closes the host route to a device for the local owner that is closing: its session stops and its
+ * install memo, holds, exit probe and pending release go with it. Routes of leases and provider
+ * sessions on the same serial are not this owner's, so they keep running. The next host command
+ * takes a new route.
  */
-export async function stopAndroidSnapshotHelperSessionForDevice(
-  device: Pick<DeviceInfo, 'platform' | 'id'>,
+export async function stopAndroidHostSnapshotHelperSession(
+  device: Pick<DeviceInfo, 'id'>,
 ): Promise<void> {
-  // The sessions live now: one a stop's await lets another command start is not this teardown's.
-  const deviceKeys = Array.from(sessions().keys()).filter((deviceKey) =>
-    isAndroidSnapshotHelperSessionKeyOfDevice(deviceKey, device),
-  );
-  for (const deviceKey of deviceKeys) await stopAndroidSnapshotHelperSession(deviceKey);
+  const route = endAndroidHostAdbRoute(device.id);
+  if (route) await closeAndroidAdbRoute(route);
+}
+
+/**
+ * Closes one route for its owner, before the owner releases the lease or disconnects the tunnel.
+ * Later commands on the route keep operation-local state. Each session stops through the route's
+ * teardown transport when it has one, since a lease's public transport stops answering first. A
+ * release the close cannot prove is reported, not kept for a later owner, and nothing is resolved by
+ * serial.
+ */
+export async function closeAndroidAdbRoute(route: AndroidAdbRoute): Promise<void> {
+  const teardown = androidAdbRouteTeardownTransport(route);
+  const { forgetAndroidSnapshotHelperInstallsOfRoute } =
+    await import('./snapshot-helper-install.ts');
+  for (const deviceKey of closeAndroidHelperRouteKeys(route)) {
+    try {
+      await stopAndroidSnapshotHelperSession(deviceKey, {
+        cause: 'The route owner closed it.',
+        ...(teardown ? { adb: teardown } : {}),
+      });
+    } finally {
+      operationHolds().delete(deviceKey);
+      if (forgetAndroidSnapshotHelperRetirement(deviceKey)) {
+        emitDiagnostic({
+          level: 'warn',
+          phase: 'android_snapshot_helper_release_uncertain',
+          data: { deviceKey },
+        });
+      }
+      forgetAndroidAdbShellProtocolProbe(deviceKey);
+      forgetAndroidSnapshotHelperInstallsOfRoute(deviceKey);
+    }
+  }
 }
 
 export async function resetAndroidSnapshotHelperSessions(): Promise<void> {

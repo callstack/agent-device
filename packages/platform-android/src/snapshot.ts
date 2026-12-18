@@ -61,10 +61,8 @@ import {
   isAndroidSnapshotHelperNotCurrentError,
   type AndroidSnapshotHelperInstallCheck,
 } from './snapshot-helper-install.ts';
-import {
-  getAndroidSnapshotHelperSessionDeviceKey,
-  isAndroidSnapshotHelperRuntimeOccupiedError,
-} from './snapshot-helper-retirement.ts';
+import { isAndroidSnapshotHelperRuntimeOccupiedError } from './snapshot-helper-retirement.ts';
+import { getAndroidSnapshotHelperSessionDeviceKey } from './snapshot-helper-route-key.ts';
 import { requireAndroidAdbHost } from './adb-host.ts';
 import { parseAndroidSnapshotHelperManifest } from './snapshot-helper-artifact.ts';
 import type {
@@ -346,8 +344,8 @@ async function captureAndroidUiHierarchyWithHelper(
   adb: AndroidAdbExecutor,
   artifact: AndroidSnapshotHelperArtifact,
 ): Promise<AndroidUiHierarchyCapture> {
-  // The route comes from the request scope, as for every other helper command on the device.
-  const helperDeviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
+  // The key resolves with the transport: an explicit helper transport wins over the request scope.
+  const helperDeviceKey = getAndroidSnapshotHelperSessionDeviceKey(device, options.helperAdb);
   const { ownsHelperSession, releaseHelperSession } =
     await resolveAndroidSnapshotHelperCaptureOwnership(helperDeviceKey, {
       transient: options.transient !== undefined,

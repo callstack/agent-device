@@ -53,6 +53,8 @@ it('attaches an Android TV and closes only its local tunnel', async () => {
     {},
     {
       createLeaseInteractor: vi.fn(),
+      createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+      closeAdbRoute: vi.fn(async () => {}),
       getForegroundApp: vi.fn(),
       bindDeployment: vi.fn(),
       bindPerformance: vi.fn(),
@@ -115,6 +117,8 @@ it.each([
     const setSetting = vi.fn().mockResolvedValue(undefined);
     const android = {
       createLeaseInteractor: vi.fn().mockReturnValue({ readSetting, setSetting }),
+      createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+      closeAdbRoute: vi.fn(async () => {}),
       getForegroundApp: vi.fn().mockResolvedValue({ appId: 'com.example.foreground' }),
       bindDeployment: vi.fn(),
       bindPerformance: vi.fn(),
@@ -220,6 +224,8 @@ it('releases a direct ADC booking when its tunnel fails', async () => {
     {},
     {
       createLeaseInteractor: vi.fn(),
+      createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+      closeAdbRoute: vi.fn(async () => {}),
       getForegroundApp: vi.fn(),
       bindDeployment: vi.fn(),
       bindPerformance: vi.fn(),
@@ -268,6 +274,8 @@ it('reserves one broker device before dialing and frees it when the endpoint clo
   });
   const host = {
     createLeaseInteractor: vi.fn(),
+    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+    closeAdbRoute: vi.fn(async () => {}),
     getForegroundApp: vi.fn(),
     bindDeployment: vi.fn(),
     bindPerformance: vi.fn(),
@@ -312,6 +320,8 @@ it('keeps an ambiguous create pending and recovers its confirmed ADC booking aft
   const config = credentials({ ADC_API_KEY: 'workspace', ADC_API_URL: 'https://adc.test' });
   const host = {
     createLeaseInteractor: vi.fn(),
+    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+    closeAdbRoute: vi.fn(async () => {}),
     getForegroundApp: vi.fn(),
     bindDeployment: vi.fn(),
     bindPerformance: vi.fn(),
@@ -354,6 +364,8 @@ it.each([402, 429])(
     const config = credentials({ ADC_API_KEY: 'workspace', ADC_API_URL: 'https://adc.test' });
     const host = {
       createLeaseInteractor: vi.fn(),
+      createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+      closeAdbRoute: vi.fn(async () => {}),
       getForegroundApp: vi.fn(),
       bindDeployment: vi.fn(),
       bindPerformance: vi.fn(),
@@ -382,6 +394,8 @@ it('binds every perf operation to the lease ADB', async () => {
   );
   const android = {
     createLeaseInteractor: vi.fn(),
+    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+    closeAdbRoute: vi.fn(async () => {}),
     getForegroundApp: vi.fn(),
     bindDeployment: vi.fn(),
     bindPerformance: vi.fn().mockResolvedValue(perf),
@@ -452,6 +466,8 @@ it('binds app logs to the lease ADB and keeps screen recording refused', async (
   );
   const android = {
     createLeaseInteractor: vi.fn(),
+    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+    closeAdbRoute: vi.fn(async () => {}),
     getForegroundApp: vi.fn(),
     bindDeployment: vi.fn(),
     bindPerformance: vi.fn(),
@@ -522,6 +538,8 @@ it('refuses lease ADB calls with a typed closed-connection reason once the tunne
   });
   const android = {
     createLeaseInteractor: vi.fn(),
+    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+    closeAdbRoute: vi.fn(async () => {}),
     getForegroundApp: vi.fn(),
     bindDeployment: vi.fn(),
     bindPerformance: vi.fn(),
@@ -530,7 +548,9 @@ it('refuses lease ADB calls with a typed closed-connection reason once the tunne
   const { runtime } = createRegistration(config, {}, android);
   try {
     await runtime.leaseLifecycle.allocate!(lease, { flags: { target: 'mobile' } });
-    const socket = provider.mock.calls[0]![1];
+    const leaseAdb = provider.mock.calls.find((call) => call[3] !== undefined)!;
+    const teardownAdb = provider.mock.calls.find((call) => call[3] === undefined)!;
+    const socket = leaseAdb[1];
     expect(socket()).toBe('localfilesystem:/test-server');
     closed.abort();
     await vi.waitFor(() => expect(() => socket()).toThrow());
@@ -540,8 +560,64 @@ it('refuses lease ADB calls with a typed closed-connection reason once the tunne
         details: { reason: 'lease-connection-closed' },
       }),
     );
+    // The lease closed its helper route on the way out, through a transport that keeps this
+    // tunnel's own socket after the public one stopped answering.
+    await vi.waitFor(() =>
+      expect(android.closeAdbRoute).toHaveBeenCalledExactlyOnceWith(leaseAdb[3]),
+    );
+    expect(android.createAdbRoute).toHaveBeenCalledExactlyOnceWith({
+      teardown: expect.any(Function),
+    });
+    expect(teardownAdb[1]()).toBe('localfilesystem:/test-server');
   } finally {
     provider.mockRestore();
     await runtime.leaseLifecycle.release!(lease);
+  }
+});
+
+it('keeps a lease ADB call on its own lease after another lease takes the same serial', async () => {
+  const provider = vi.spyOn(adbModule, 'createAdbProvider').mockReturnValue({ exec: vi.fn() });
+  const tunnel = (socketSpec: string) => ({
+    serial: 'localfilesystem:/reused-device',
+    socketSpec,
+    closed: new AbortController().signal,
+    close: async () => {},
+  });
+  vi.mocked(connectAdb)
+    .mockResolvedValueOnce(tunnel('localfilesystem:/first-server'))
+    .mockResolvedValueOnce(tunnel('localfilesystem:/second-server'));
+  const config = credentials({
+    ADC_LEASE_TOKEN: 'lease',
+    ADC_ADB_WEBSOCKET_URL: url,
+    ADC_API_URL: 'https://adc.test',
+  });
+  const android = {
+    createLeaseInteractor: vi.fn(),
+    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+    closeAdbRoute: vi.fn(async () => {}),
+    getForegroundApp: vi.fn(),
+    bindDeployment: vi.fn(),
+    bindPerformance: vi.fn(),
+    bindAppLogs: vi.fn(),
+  };
+  const second = { ...lease, leaseId: 'session-two' };
+  const { runtime } = createRegistration(config, {}, android);
+  try {
+    await runtime.leaseLifecycle.allocate!(lease, { flags: { target: 'mobile' } });
+    const firstSocket = provider.mock.calls.find((call) => call[3] !== undefined)![1];
+    await runtime.leaseLifecycle.release!(lease);
+    expect(android.closeAdbRoute).toHaveBeenCalledOnce();
+
+    await runtime.leaseLifecycle.allocate!(second, { flags: { target: 'mobile' } });
+
+    // The first lease's retained executor never reaches the lease that reused its serial.
+    expect(() => firstSocket()).toThrow(
+      expect.objectContaining({ details: { reason: 'lease-connection-closed' } }),
+    );
+    const secondSocket = provider.mock.calls.filter((call) => call[3] !== undefined)[1]![1];
+    expect(secondSocket()).toBe('localfilesystem:/second-server');
+  } finally {
+    provider.mockRestore();
+    await runtime.leaseLifecycle.release!(second);
   }
 });

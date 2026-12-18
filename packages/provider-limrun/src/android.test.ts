@@ -129,9 +129,9 @@ const reverse = vi.hoisted(() => ({
   removeAllOwned: vi.fn(async () => {}),
 }));
 
-vi.mock('@limrun/api/instance-client', () => ({
-  createInstanceClient: vi.fn(async () => ({ startAdbTunnel: tunnels.start })),
-}));
+vi.mock('@limrun/api/instance-client', () => ({ createInstanceClient: vi.fn(async () => ({})) }));
+// The session raises its ADB tunnel itself and publishes it through the host adb.
+vi.mock('@limrun/api/tunnel', () => ({ startTcpTunnel: tunnels.start }));
 
 beforeEach(() => {
   tunnels.gate = undefined;
@@ -155,7 +155,7 @@ test('cleanup asks the platform to address the disconnect as a server-level comm
     adbTunnel: { close },
     adbTunnelPromise: Promise.resolve(),
     dependencies: {
-      android: { hostAdbInvocation },
+      android: { hostAdbInvocation, closeAdbRoute: async () => {} },
       host: {
         runAdb: async (invocation: AndroidAdbInvocation, options?: LimrunAdbCommandOptions) => {
           calls.push({ argv: [...serializeAndroidAdbInvocation(invocation)], options });
@@ -253,6 +253,73 @@ test('an interactor kept from a cleaned-up session is refused instead of raising
   expect(tunnels.start).toHaveBeenCalledOnce();
 });
 
+/** Records each host exclusion and each host adb command, with whether the tunnel serial was excluded. */
+function recordTunnelPublication(dependencies: ReturnType<typeof androidDependencies>) {
+  const events: string[] = [];
+  const excluded = new Set<string>();
+  dependencies.android.excludeHostSerial = (serial) => {
+    excluded.add(serial);
+    events.push(`exclude ${serial}`);
+    return () => {
+      excluded.delete(serial);
+      events.push(`release ${serial}`);
+    };
+  };
+  dependencies.host.runAdb = async (invocation) => {
+    const argv = serializeAndroidAdbInvocation(invocation).join(' ');
+    events.push(`${argv} (excluded: ${excluded.has('127.0.0.1:62001')})`);
+    return ok;
+  };
+  return events;
+}
+
+/**
+ * The tunnel serial is published on the host adb server, which every host caller can see. So the host may not
+ * select it from before the connect publishes it until after the disconnect removes it.
+ */
+test('the tunnel serial stays excluded from host use from before its connect until after its disconnect', async () => {
+  const dependencies = androidDependencies();
+  const events = recordTunnelPublication(dependencies);
+  const session = await createLimrunAndroidSession(ANDROID_SESSION_OPTIONS, dependencies);
+
+  await session.adbProvider.exec(['shell', 'echo', 'ready']);
+  await cleanupLimrunAndroidAdbTunnel(session);
+
+  expect(events).toEqual([
+    'exclude 127.0.0.1:62001',
+    'connect 127.0.0.1:62001 (excluded: true)',
+    '-s 127.0.0.1:62001 shell echo ready (excluded: true)',
+    'disconnect 127.0.0.1:62001 (excluded: true)',
+    'release 127.0.0.1:62001',
+  ]);
+});
+
+test('a tunnel raised for a session that cleanup retired is never published to the host', async () => {
+  const dependencies = androidDependencies();
+  const events = recordTunnelPublication(dependencies);
+  const session = await createLimrunAndroidSession(ANDROID_SESSION_OPTIONS, dependencies);
+  let reportTunnel!: () => void;
+  tunnels.gate = new Promise<void>((resolve) => {
+    reportTunnel = resolve;
+  });
+  try {
+    const command = session.adbProvider.exec(['shell', 'echo', 'held']);
+    await vi.waitFor(() => expect(tunnels.start).toHaveBeenCalledOnce());
+    const cleanup = cleanupLimrunAndroidAdbTunnel(session);
+    reportTunnel();
+    await expect(command).rejects.toMatchObject({
+      details: { reason: 'limrun_adb_tunnel_cleaned_up' },
+    });
+    await cleanup;
+  } finally {
+    tunnels.gate = undefined;
+  }
+
+  expect(events.filter((event) => event.startsWith('connect '))).toEqual([]);
+  expect(events.at(-1)).toBe('release 127.0.0.1:62001');
+  expect(tunnels.close).toHaveBeenCalledOnce();
+});
+
 const ANDROID_SESSION_OPTIONS = {
   lease: {
     leaseId: 'lease-android',
@@ -279,6 +346,11 @@ const ANDROID_SESSION_OPTIONS = {
   token: 'instance-token',
 };
 
+/** Publishing the session tunnel is a host `adb connect`, which these cases let through. */
+function publishesTunnel(invocation: AndroidAdbInvocation) {
+  return invocation.command[0] === 'connect' ? ok : undefined;
+}
+
 function androidDependencies(
   runs?: string[][],
 ): Pick<LimrunRuntimeDependencies, 'android' | 'host'> {
@@ -288,6 +360,9 @@ function androidDependencies(
         androidAdbInvocation(androidAdbSerialTarget(serial), command),
       hostAdbInvocation: (command: readonly string[]) =>
         androidAdbInvocation(androidAdbHostTarget(), command),
+      createAdbRoute: () => ({ androidAdbRoute: true as const }),
+      closeAdbRoute: async () => {},
+      excludeHostSerial: () => () => {},
       classifyAdbFailure,
       adbError: async (message: string) => new Error(message),
       createPortReverse: async () => reverse,
@@ -304,12 +379,13 @@ function androidDependencies(
 test('redacts failed ADB result text and preserves the exit and binary output', async () => {
   const dependencies = androidDependencies();
   const stdoutBuffer = Buffer.from([0, 255]);
-  dependencies.host.runAdb = async () => ({
-    exitCode: 17,
-    stdout: 'stdout instance-token',
-    stderr: 'stderr instance-token',
-    stdoutBuffer,
-  });
+  dependencies.host.runAdb = async (invocation) =>
+    publishesTunnel(invocation) ?? {
+      exitCode: 17,
+      stdout: 'stdout instance-token',
+      stderr: 'stderr instance-token',
+      stdoutBuffer,
+    };
   const session = await createLimrunAndroidSession(ANDROID_SESSION_OPTIONS, dependencies);
   const result = await session.adbProvider.exec(['shell', 'pm', 'list', 'packages', '-3'], {
     allowFailure: true,
@@ -353,11 +429,12 @@ test('redacts thrown ADB errors while preserving typed failure details', async (
 
 test('an offline ADB result keeps its typed keyboard failure after token redaction', async () => {
   const dependencies = androidDependencies();
-  dependencies.host.runAdb = async () => ({
-    exitCode: 1,
-    stdout: '',
-    stderr: 'error: device offline',
-  });
+  dependencies.host.runAdb = async (invocation) =>
+    publishesTunnel(invocation) ?? {
+      exitCode: 1,
+      stdout: '',
+      stderr: 'error: device offline',
+    };
   const session = await createLimrunAndroidSession(
     { ...ANDROID_SESSION_OPTIONS, token: 'offline' },
     dependencies,

@@ -12,9 +12,9 @@ export async function resetAndroidSnapshotHelperRuntime(): Promise<void> {
   await resetAndroidSnapshotHelperSessions();
 }
 
-async function stopAndroidSnapshotHelperRuntimeForDevice(device: DeviceInfo): Promise<void> {
-  const { stopAndroidSnapshotHelperSessionForDevice } = await loadAndroidMechanics();
-  await stopAndroidSnapshotHelperSessionForDevice(device);
+async function stopAndroidHostSnapshotHelper(device: DeviceInfo): Promise<void> {
+  const { stopAndroidHostSnapshotHelperSession } = await loadAndroidMechanics();
+  await stopAndroidHostSnapshotHelperSession(device);
 }
 
 /** Only a macOS host has an `XCTestDevices` an older agent-device could have redirected. */
@@ -32,9 +32,10 @@ export function createPlatformResourceCleanup(
   web?: WebPlatformSelection,
 ): PlatformResourceCleanup {
   return Object.freeze({
-    async stopSnapshotHelper(device) {
-      if (device.platform !== 'android') return;
-      await stopAndroidSnapshotHelperRuntimeForDevice(device);
+    async stopSnapshotHelper(device, owner) {
+      // A lease, shared or not, owns its device's helper route and closes it before the lease ends.
+      if (device.platform !== 'android' || owner === 'lease') return;
+      await stopAndroidHostSnapshotHelper(device);
     },
     async closeManagedBrowser(params) {
       if (params.device.platform !== 'web') return;

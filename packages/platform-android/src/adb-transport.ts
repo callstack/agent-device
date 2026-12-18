@@ -172,12 +172,29 @@ export type AndroidGestureViewportProvider = () => Promise<Rect>;
  * One adb route's identity. The owner of a lease or provider session creates it once and sets it on
  * the provider it hands out; every wrapper keeps it, because object spread copies it. Helper state is
  * keyed by route, so two routes that use the same serial never share a helper session or install
- * memo. A provider without one is an unknown route and keeps serial keying.
+ * memo. A provider without one keeps its helper state for one operation only.
  */
 export type AndroidAdbRoute = Readonly<{ androidAdbRoute: true }>;
 
-export function createAndroidAdbRoute(): AndroidAdbRoute {
-  return Object.freeze({ androidAdbRoute: true });
+const routeTeardownTransports = new WeakMap<AndroidAdbRoute, AndroidAdbExecutor>();
+
+/**
+ * `teardown` is the transport the route's helper is retired through when its owner closes it. It stays
+ * private to that close: a lease's public executor stops answering before the lease ends, and this
+ * one is bound to the lease's own connection, not looked up by serial.
+ */
+export function createAndroidAdbRoute(
+  options: { teardown?: AndroidAdbExecutor } = {},
+): AndroidAdbRoute {
+  const route: AndroidAdbRoute = Object.freeze({ androidAdbRoute: true });
+  if (options.teardown) routeTeardownTransports.set(route, options.teardown);
+  return route;
+}
+
+export function androidAdbRouteTeardownTransport(
+  route: AndroidAdbRoute,
+): AndroidAdbExecutor | undefined {
+  return routeTeardownTransports.get(route);
 }
 
 type AndroidAdbProviderBase = {
@@ -186,7 +203,7 @@ type AndroidAdbProviderBase = {
    * methods to keep the legacy exec-shaped pull/install fallback.
    */
   exec: AndroidAdbExecutor;
-  /** The route this provider reaches its device through; absent for an unknown route. */
+  /** The route this provider reaches its device through; without one, helper state is operation-local. */
   route?: AndroidAdbRoute;
   spawn?: AndroidAdbSpawner;
   reverse?: AndroidPortReverseProvider;

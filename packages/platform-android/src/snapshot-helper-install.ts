@@ -1,6 +1,7 @@
 import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diagnostics';
 import { stopAndroidSnapshotHelperSession } from './snapshot-helper-session-lifecycle.ts';
+import { isAndroidHelperStateShared } from './snapshot-helper-route-key.ts';
 import {
   inspectInstalledAndroidHelper,
   installAndroidHelperReplacingInstalled,
@@ -19,8 +20,16 @@ import type {
   AndroidSnapshotHelperInstallResult,
 } from './snapshot-helper-types.ts';
 
-/** The device base APK path whose bytes matched the artifact, by device, package, and artifact. */
+/** The device base APK path whose bytes matched the artifact, by route key, package, and artifact. */
 const verifiedSnapshotHelperApkPaths = new Map<string, string>();
+
+/** Forgets every install a closed route verified. */
+export function forgetAndroidSnapshotHelperInstallsOfRoute(deviceKey: string): void {
+  const prefix = `${deviceKey}\0`;
+  for (const cacheKey of verifiedSnapshotHelperApkPaths.keys()) {
+    if (cacheKey.startsWith(prefix)) forgetInstalledSnapshotHelper(cacheKey);
+  }
+}
 
 export function forgetAndroidSnapshotHelperInstall(options: {
   deviceKey: string;
@@ -57,7 +66,11 @@ function getInstallCacheKey(
   versionCode: number,
   sha256: string,
 ): string | undefined {
-  return deviceKey ? `${deviceKey}\0${packageName}\0${versionCode}\0${sha256}` : undefined;
+  // Only a route's own verification admits a warm launch on it. Operation-local keys verify every
+  // launch, because nothing they learn is published.
+  return deviceKey && isAndroidHelperStateShared(deviceKey)
+    ? `${deviceKey}\0${packageName}\0${versionCode}\0${sha256}`
+    : undefined;
 }
 
 function forgetInstalledSnapshotHelper(cacheKey: string | undefined): void {

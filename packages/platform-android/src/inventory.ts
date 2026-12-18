@@ -1,3 +1,7 @@
+import {
+  assertAndroidHostSerialAvailable,
+  isAndroidHostSerialExcluded,
+} from './adb-host-serial-exclusion.ts';
 import path from 'node:path';
 import { apksimInstance, instanceRoot, apksimControl } from './apksim/control.ts';
 import { listApksimInstances } from './apksim/instances.ts';
@@ -228,6 +232,11 @@ async function listDeviceEntries(
   const accepted: AndroidDeviceEntry[] = [];
   for (const entry of entries) {
     if (allowlist && !allowlist.has(entry.serial)) continue;
+    // A provider's published tunnel belongs to its lease, not to the host.
+    if (isAndroidHostSerialExcluded(entry.serial)) {
+      if (entry.serial === context.selectedSerial) assertAndroidHostSerialAvailable(entry.serial);
+      continue;
+    }
     if (entry.rawModel !== 'droidsim' || !(await isApksimEndpoint(context, entry.serial))) {
       accepted.push(entry);
       continue;

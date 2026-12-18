@@ -690,3 +690,39 @@ function createHost(
 function result(stdout: string, stderr = '', exitCode = 0) {
   return { stdout, stderr, exitCode };
 }
+
+test('a serial a provider publishes on the host adb stays out of host discovery and selection', async () => {
+  const { excludeAndroidHostSerial } = await import('./adb-host-serial-exclusion.ts');
+  const release = excludeAndroidHostSerial('127.0.0.1:62001');
+  const inventory = createAndroidInventory(
+    createHost(async ({ args }) => {
+      if (args[0] === 'devices') {
+        return result(
+          '127.0.0.1:62001 device model:sdk_gphone\nemulator-5586 device model:Pixel\n',
+        );
+      }
+      if (args.includes(PROPS_PROBE))
+        return result(props(['1', 'Pixel', '', 'Pixel', '15', 'phone']));
+      return result('');
+    }),
+  );
+  try {
+    const listed = await inventory.discover({ androidAvdSelection: 'running-only' }, scope);
+    assert.deepEqual(
+      listed.map((device) => device.id),
+      ['emulator-5586'],
+    );
+    await assert.rejects(
+      inventory.discover({ serial: '127.0.0.1:62001', androidAvdSelection: 'running-only' }, scope),
+      (error) =>
+        error instanceof AppError &&
+        error.code === 'DEVICE_IN_USE' &&
+        error.details?.reason === 'android-host-serial-held-by-provider',
+    );
+  } finally {
+    release();
+  }
+  // After the provider's disconnect the serial is the host's again.
+  const after = await inventory.discover({ androidAvdSelection: 'running-only' }, scope);
+  assert.ok(after.some((device) => device.id === '127.0.0.1:62001'));
+});

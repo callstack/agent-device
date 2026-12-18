@@ -25,6 +25,7 @@ import {
 } from '../snapshot-helper-types.ts';
 import type { AndroidAdbExecutor } from '../snapshot-helper-types.ts';
 import { bindAndroidAdbTestHost } from './test-utils/android-host-test-setup.ts';
+import { createAndroidAdbRoute } from '../adb-transport.ts';
 import { trustedInstalledSnapshotHelperResult } from './test-utils/android-snapshot-helper.ts';
 
 export const ANDROID_HELPER_INSTALLED_VERSION_PROBE = {
@@ -86,6 +87,8 @@ export function createPersistentSnapshotHelperProvider(
 ): AndroidAdbProvider {
   bindAndroidAdbTestHost();
   return {
+    // A lease route of its own, as a provider that runs helper sessions has.
+    route: createAndroidAdbRoute(),
     exec: createPersistentSnapshotExec(options),
     spawn: (args) => {
       options.spawnArgs.push(args);

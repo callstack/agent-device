@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { createAndroidAdbRoute } from '../adb-transport.ts';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -102,6 +103,8 @@ async function withHelperDevice<T>(
     {
       device: options.device,
       provider: {
+        // A lease route of its own: the install memo lives on a known route only.
+        route: createAndroidAdbRoute(),
         snapshotHelperArtifact: artifact,
         install: async () => {
           helper.versionCode = VERSION_CODE;

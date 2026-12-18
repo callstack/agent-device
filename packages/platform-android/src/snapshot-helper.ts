@@ -4,7 +4,8 @@ export { captureAndroidSnapshotWithHelperSession } from './snapshot-helper-sessi
 export {
   resetAndroidSnapshotHelperSessions,
   stopAndroidSnapshotHelperSession,
-  stopAndroidSnapshotHelperSessionForDevice,
+  stopAndroidHostSnapshotHelperSession,
+  closeAndroidAdbRoute,
 } from './snapshot-helper-session-lifecycle.ts';
 export {
   ensureAndroidSnapshotHelper,
