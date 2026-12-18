@@ -52,6 +52,14 @@ const REVYL_INTERACTOR_REASONS = {
   deviceCredentialLimit: { reason: 'provider-device-credential-limit' },
 } as const satisfies ReasonTable<'revyl provider'>;
 
+/** The settings whose worker actions Revyl refuses for a device credential. */
+const DEVICE_CREDENTIAL_REFUSED_SETTINGS: ReadonlySet<string> = new Set([
+  'appearance',
+  'location',
+  'permission',
+  'clear-app-state',
+]);
+
 /** Revyl's worker holds the touch this long when the caller names no hold. */
 const DEFAULT_LONG_PRESS_DURATION_MS = 1_500;
 
@@ -504,17 +512,15 @@ class RevylInteractor implements Interactor {
     appId?: string,
     options?: SettingOptions,
   ): Promise<Record<string, unknown> | void> {
+    if (DEVICE_CREDENTIAL_REFUSED_SETTINGS.has(setting)) this.refuseDeviceCredential(setting);
     switch (setting) {
       case 'appearance':
-        this.refuseDeviceCredential(setting);
         return await this.setAppearance(parseAppearanceAction(state));
       case 'location':
         return await this.setLocation(state, options);
       case 'permission':
-        this.refuseDeviceCredential(setting);
         return await this.setPermission(state, this.settingsApp(setting, appId), options);
       case 'clear-app-state':
-        this.refuseDeviceCredential(setting);
         await this.workerAction('clear_app_state', {
           bundle_id: this.settingsApp(setting, appId),
         });
@@ -571,7 +577,6 @@ class RevylInteractor implements Interactor {
         `Revyl sets a location fix with set <lat> <lon>; it cannot switch location services ${state}.`,
       );
     }
-    this.refuseDeviceCredential('location');
     await this.workerAction('set_location', { latitude, longitude });
     return { latitude, longitude };
   }

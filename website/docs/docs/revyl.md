@@ -113,7 +113,8 @@ A Revyl session runs the commands that reach a device through Revyl's device act
   `landscape-left` only, and refuses the other two. Neither releases the rotation lock,
   so `orientation auto` refuses.
 - `settings appearance` (`light`, `dark`, or `toggle`), `settings location set <lat> <lon>`,
-  `settings permission`, and `settings clear-app-state`. On iOS, `settings reset-keychain` also
+  `settings permission`, and `settings clear-app-state`. A session attached with a device
+  credential refuses these four with `provider-device-credential-limit`. On iOS, `settings reset-keychain` also
   works. Revyl starts every Android device with location services on, so `settings location on`
   succeeds there without changing anything, and `settings location off` refuses, because Revyl
   cannot switch location services off. On iOS, `settings location on|off` refuses; grant the app
@@ -192,7 +193,7 @@ reached Revyl, so check whether the app installed before you retry.
   `https://backend.revyl.ai`. The plugin sends nothing; run `disconnect` and book again.
 - `provider-auth-rejected`: Revyl refused the action for this session. Retrying does not help.
 - `provider-device-credential-limit`: with `UNSUPPORTED_OPERATION`, an attached session refuses
-  `settings appearance`, `settings location set`, `settings permission`, and
+  `settings appearance`, `settings location`, `settings permission`, and
   `settings clear-app-state`, because Revyl runs them only for an account credential. The plugin
   sends nothing, and the credential is valid.
 - `provider-attachment-invalid`: the saved session has no Revyl URLs, for example a session that an

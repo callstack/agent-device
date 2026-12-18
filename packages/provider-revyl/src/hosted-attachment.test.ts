@@ -360,7 +360,9 @@ test.each([
   ['appearance', 'dark', {}],
   ['appearance', 'toggle', {}],
   ['location', 'set', { latitude: 43.65, longitude: -79.38 }],
+  ['location', 'set', {}],
   ['permission', 'grant', { permissionTarget: 'camera' }],
+  ['permission', 'grant', {}],
   ['clear-app-state', 'clear', {}],
 ])(
   'a device-credential session refuses settings %s %s before any request',
@@ -372,9 +374,7 @@ test.each([
 
     await assert.rejects(
       async () =>
-        await runtime
-          .getInteractor(device)
-          ?.setSetting(setting, state, 'com.example.app', options),
+        await runtime.getInteractor(device)?.setSetting(setting, state, 'com.example.app', options),
       (error: unknown) => {
         assert.deepEqual(details(error), {
           code: 'UNSUPPORTED_OPERATION',
@@ -386,17 +386,6 @@ test.each([
     assert.equal(revylBackend.calls().length, callsBefore);
   },
 );
-
-test('a device-credential session still answers location on without a request', async () => {
-  const revylBackend = await fakeRevyl();
-  const runtime = await directRuntime();
-  const device = await liveDevice(runtime);
-  const callsBefore = revylBackend.calls().length;
-
-  await runtime.getInteractor(device)?.setSetting('location', 'on');
-
-  assert.equal(revylBackend.calls().length, callsBefore);
-});
 
 test('the idle-clock refresh reaches Revyl through the device proxy', async () => {
   const revylBackend = await fakeRevyl();
