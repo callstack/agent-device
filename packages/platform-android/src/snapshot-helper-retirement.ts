@@ -101,6 +101,16 @@ export function isAndroidHelperStateShared(deviceKey: string): boolean {
   return !OPERATION_KEY.test(deviceKey) && !closedKeys.has(deviceKey);
 }
 
+/** The keys a route's shared state lives under, read without closing the route. */
+export function androidHelperRouteKeys(route: AndroidAdbRoute): readonly string[] {
+  return [...(routeKeys.get(route) ?? [])];
+}
+
+/** Whether a release under this key is still unproven, for the next acquire to recover. */
+export function hasPendingAndroidSnapshotHelperRetirement(deviceKey: string): boolean {
+  return pendingRetirements().has(deviceKey);
+}
+
 /**
  * Closes a route: no key of it is derived again, and an operation that still holds one keeps its
  * state to itself. The answer is the keys its shared state lives under, for the close to stop and

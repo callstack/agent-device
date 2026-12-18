@@ -21,15 +21,17 @@ import {
   forgetAndroidAdbShellProtocolProbe,
   resetAndroidAdbShellProtocolProbes,
 } from './adb-shell-protocol.ts';
-import { endAndroidHostAdbRoute } from './adb-provider-scope.ts';
+import { currentAndroidHostAdbRoute, endAndroidHostAdbRoute } from './adb-provider-scope.ts';
 import { androidAdbRouteTeardownTransport, type AndroidAdbRoute } from './adb-transport.ts';
 import {
+  androidHelperRouteKeys,
   closeAndroidHelperRouteKeys,
   isAndroidHelperStateShared,
   type AndroidSnapshotHelperProcessExit,
   ANDROID_SNAPSHOT_HELPER_DEVICE_RETIREMENT_TIMEOUT_MS,
   ANDROID_SNAPSHOT_HELPER_HOST_PROCESS_EXIT_GRACE_MS,
   forgetAndroidSnapshotHelperRetirement,
+  hasPendingAndroidSnapshotHelperRetirement,
   hasAndroidSnapshotHelperProcessEnded,
   observeAndroidSnapshotHelperProcessExit,
   recoverAndroidSnapshotHelperRetirement,
@@ -779,16 +781,21 @@ async function requestGracefulSessionExit(
 }
 
 /**
- * Closes the host route to a device for the local owner that is closing: its session stops and its
- * install memo, holds, exit probe and pending release go with it. Routes of leases and provider
- * sessions on the same serial are not this owner's, so they keep running. The next host command
- * takes a new route.
+ * Closes the host route to a device for the local owner that is closing: its session stops, and
+ * the next host command takes a new route. Routes of leases and provider sessions on the same serial
+ * are not this owner's, so they keep running. A stop that could not prove the release keeps the
+ * route, so the next host command recovers the release on the same device before it starts work.
  */
 export async function stopAndroidHostSnapshotHelperSession(
   device: Pick<DeviceInfo, 'id'>,
 ): Promise<void> {
-  const route = endAndroidHostAdbRoute(device.id);
-  if (route) await closeAndroidAdbRoute(route);
+  const route = currentAndroidHostAdbRoute(device.id);
+  if (!route) return;
+  const keys = androidHelperRouteKeys(route);
+  for (const deviceKey of keys) await stopAndroidSnapshotHelperSession(deviceKey);
+  if (keys.some(hasPendingAndroidSnapshotHelperRetirement)) return;
+  endAndroidHostAdbRoute(device.id);
+  await closeAndroidAdbRoute(route);
 }
 
 /**

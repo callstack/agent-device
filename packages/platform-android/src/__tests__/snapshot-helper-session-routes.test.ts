@@ -367,3 +367,27 @@ test('a host command for a serial a provider holds is refused, not redirected to
   await createDeviceAdbExecutor(device)(['get-state']);
   assert.equal(hostCalls.length, 1);
 });
+
+test('a host close keeps the route while a release on it is unproven, so the next owner recovers it', async () => {
+  const hostKey = getAndroidSnapshotHelperSessionDeviceKey(device);
+  await recordAndroidSnapshotHelperRelease({
+    deviceKey: hostKey,
+    packageName: artifact.manifest.packageName,
+    adb: async () => ({ exitCode: 1, stdout: '', stderr: 'offline' }),
+    cause: new Error('release not proven'),
+    release: 'unknown',
+  });
+
+  await stopAndroidHostSnapshotHelperSession(device);
+
+  // Same device, same server: the next host command meets the pending release and recovers it.
+  assert.equal(getAndroidSnapshotHelperSessionDeviceKey(device), hostKey);
+  assert.equal(isAndroidHelperStateShared(hostKey), true);
+
+  await resetAndroidSnapshotHelperSessions();
+  const cleanKey = getAndroidSnapshotHelperSessionDeviceKey(device);
+  await stopAndroidHostSnapshotHelperSession(device);
+  // A close with nothing unproven ends the route: the next owner takes a new one.
+  assert.notEqual(getAndroidSnapshotHelperSessionDeviceKey(device), cleanKey);
+  assert.equal(isAndroidHelperStateShared(cleanKey), false);
+});

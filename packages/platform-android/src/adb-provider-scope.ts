@@ -274,11 +274,14 @@ function hostAndroidAdbRoute(serial: string): AndroidAdbRoute {
   return route;
 }
 
-/** Ends the host route to a serial and answers it, or `undefined` when no command took one. */
-export function endAndroidHostAdbRoute(serial: string): AndroidAdbRoute | undefined {
-  const route = hostRoutes.get(serial);
+/** The host route to a serial, or `undefined` when no command took one. */
+export function currentAndroidHostAdbRoute(serial: string): AndroidAdbRoute | undefined {
+  return hostRoutes.get(serial);
+}
+
+/** Ends the host route to a serial, so the next host command takes a new one. */
+export function endAndroidHostAdbRoute(serial: string): void {
   hostRoutes.delete(serial);
-  return route;
 }
 
 export function createLocalAndroidAdbProvider(device: DeviceInfo): AndroidAdbProvider {
