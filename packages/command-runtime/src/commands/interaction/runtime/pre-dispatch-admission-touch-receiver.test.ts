@@ -98,6 +98,27 @@ test('a press whose tap point reaches another element is refused as covered befo
   assert.deepEqual(taps, []);
 });
 
+test('a press that reaches a named element inside the target names the change that moves it', async () => {
+  // The decorative-child shape of #5378: the target's own content carries an identifier.
+  const content = {
+    identifier: 'increment-content',
+    rect: { x: 28, y: 614, width: 346, height: 44 },
+  };
+  const { device, taps } = createPressDevice({ kind: 'other', receiver: content });
+
+  await assert.rejects(device.interactions.press(refOf('Increment')), (error: unknown) => {
+    const details = detailsOf(error);
+    assert.equal(details?.reason, INTERACTION_ERROR_REASONS.targetCovered.reason);
+    assert.equal(details?.dispatched, 'no');
+    assert.match(
+      String(details?.hint),
+      /^Covered by the element "increment-content" at \(28, 614 346x44\), which lies inside the target's own frame/,
+    );
+    return true;
+  });
+  assert.deepEqual(taps, []);
+});
+
 test('a nested control whose tap point reaches another element is refused as not hittable', async () => {
   const { device, probes, taps } = createPressDevice({ kind: 'other', receiver: OVERLAY });
 

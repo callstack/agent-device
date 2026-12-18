@@ -107,3 +107,48 @@ test('the hint names a cover the capture published without a rect', () => {
   );
   assert.match(hint, /^Covered by the sheet\. Dismiss or close that element/);
 });
+
+// A pressable card whose decorative child carries its own identifier: the touch reaches the child,
+// which lies inside the card (#5378). Dismissing or scrolling cannot move it, so the hint says what can.
+const CARD = { x: 17, y: 488, width: 368, height: 120 };
+
+test('a named cover inside the target gets the recovery for the target own content', () => {
+  const details = coveredInteractionDetails({
+    ref: 'e11',
+    interactionBlocked: 'covered',
+    rect: CARD,
+    coveredBy: {
+      kind: 'element',
+      label: 'card-content',
+      rect: { x: 33, y: 504, width: 336, height: 88 },
+    },
+  });
+  assert.equal(
+    details.hint,
+    'Covered by the element "card-content" at (33, 504 336x88), which lies inside the target\'s own frame, so no dismissal or scroll moves it. If it is part of the target and carries an identifier of its own, give that identifier to the pressable element instead; if it is a control of its own, act on it. Inspect with snapshot/screenshot before retrying.',
+  );
+  assert.deepEqual(Object.keys(details.coveredBy!), ['kind', 'label', 'rect']);
+});
+
+test('a cover that reaches past the target, or has no name, keeps the dismissal hint', () => {
+  const crossing = coveredInteractionDetails({
+    ref: 'e11',
+    interactionBlocked: 'covered',
+    rect: CARD,
+    coveredBy: { kind: 'element', label: 'banner', rect: { x: 0, y: 500, width: 402, height: 88 } },
+  });
+  assert.match(
+    String(crossing.hint),
+    /^Covered by the element "banner" at \(0, 500 402x88\)\. Dismiss or close/,
+  );
+  const unnamed = coveredInteractionDetails({
+    ref: 'e11',
+    interactionBlocked: 'covered',
+    rect: CARD,
+    coveredBy: { kind: 'element', rect: { x: 33, y: 504, width: 336, height: 88 } },
+  });
+  assert.match(
+    String(unnamed.hint),
+    /^Covered by the element at \(33, 504 336x88\)\. Dismiss or close/,
+  );
+});
