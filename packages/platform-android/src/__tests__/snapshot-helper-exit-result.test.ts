@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, test, vi } from 'vitest';
+import { afterEach, beforeEach, onTestFinished, test, vi } from 'vitest';
 import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
 import {
   captureAndroidSnapshotWithHelper,
@@ -16,6 +16,7 @@ import {
 import { recordInstrumentationProcess } from '../instrumentation-helper.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
 import { resetAndroidSnapshotHelperRetirements } from '../snapshot-helper-retirement.ts';
+import * as adb from '../adb.ts';
 import { snapshotAndroid } from '../snapshot.ts';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { readAndroidCaptureFailureReason } from '@agent-device/contracts/android-snapshot-quality';
@@ -48,9 +49,7 @@ beforeEach(async () => {
   await resetAndroidSnapshotHelperSessions();
 });
 
-afterEach(async () => {
-  await resetAndroidSnapshotHelperSessions();
-});
+afterEach(() => resetAndroidSnapshotHelperSessions());
 
 // Instrumentation outputs as `am instrument -w` prints them when the helper never reports.
 const ABORTED_RUN = [
@@ -338,9 +337,11 @@ test('stdout is never copied: only parsed protocol fields reach the details', as
 });
 
 test('a sensitive value never reaches the instrumentation detail or the log wherever the helper printed it', async () => {
+  // Each failing capture resets the helper. Only skip the device settle delay in this matrix.
+  const sleep = vi.spyOn(adb, 'sleep').mockResolvedValue(undefined);
+  onTestFinished(() => sleep.mockRestore());
   const quoted = `${'p'.repeat(1_015)}password="${SECRET}" trailing`;
   const onStdout: FailedRun[] = [
-    // A complete encoded payload.
     { exitCode: 1, stdout: `${encodedPayload(SECRET_XML)}\nINSTRUMENTATION_STATUS_CODE: 1` },
     // An unknown status key carrying raw XML.
     { exitCode: 1, stdout: `INSTRUMENTATION_STATUS: stream=${SECRET_XML}\n` },
@@ -349,7 +350,6 @@ test('a sensitive value never reaches the instrumentation detail or the log wher
       exitCode: 1,
       stdout: `INSTRUMENTATION_STATUS: detail=ret" text="${SECRET}" bounds="[0,0][1,1]" />\n`,
     },
-    // A tagless fragment as a free line.
     { exitCode: 1, stdout: `ret" text="${SECRET}" bounds="[0,0][1,1]" />\n` },
     // A fragment as a continuation of an open message, and inline in each retained value.
     {
