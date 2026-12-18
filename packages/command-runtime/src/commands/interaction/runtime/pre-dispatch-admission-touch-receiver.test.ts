@@ -218,3 +218,86 @@ test('the Maestro replay fallback keeps the touch receiver read out of a press',
   assert.deepEqual(probes, []);
   assert.deepEqual(taps, [{ x: 201, y: 636 }]);
 });
+
+const FULL_RECT = { x: 0, y: 0, width: 402, height: 874 };
+const HOST_RECT = { x: 0, y: 72, width: 402, height: 802 };
+const PHOTO_RECT = { x: 0, y: 120, width: 134, height: 134 };
+
+const hostNode = (
+  index: number,
+  parentIndex: number,
+  depth: number,
+  type: string,
+  rect: SnapshotNode['rect'],
+  extra: Partial<SnapshotNode> = {},
+): SnapshotNode => ({ index, parentIndex, depth, type, rect, ...extra });
+const hostTree = (nodes: SnapshotNode[]) =>
+  makeSnapshotState([
+    { index: 0, depth: 0, type: 'Application', rect: FULL_RECT },
+    hostNode(1, 0, 1, 'Window', FULL_RECT),
+    ...nodes,
+  ]);
+const hostPicker = (extra: SnapshotNode[] = []): SnapshotNode[] => [
+  hostNode(2, 1, 2, 'Other', HOST_RECT),
+  hostNode(3, 2, 3, 'Other', HOST_RECT, { identifier: 'photos_sectioned_layout' }),
+  hostNode(4, 3, 4, 'Image', PHOTO_RECT, { label: 'Photo', hittable: true }),
+  ...extra,
+];
+
+test('forwards only unnamed sub-viewport host ancestors to probeTouchReceiver', async () => {
+  const snapshot = hostTree(hostPicker());
+  const { device, probes } = createPressDevice({ kind: 'target' }, snapshot);
+  await device.interactions.press(ref(`@${snapshot.nodes[4]!.ref}`));
+  assert.deepEqual(probes[0]?.ancestors, [{ type: 'Other', rect: HOST_RECT }]);
+});
+
+test.each([
+  [
+    'full-viewport unnamed Other ancestor',
+    [
+      hostNode(2, 1, 2, 'Other', FULL_RECT),
+      hostNode(
+        3,
+        2,
+        3,
+        'Button',
+        { x: 24, y: 200, width: 120, height: 44 },
+        { label: 'Save', hittable: true },
+      ),
+    ],
+    3,
+  ],
+  [
+    'unnamed Other ancestor with sibling sharing its rect',
+    hostPicker([hostNode(5, 1, 2, 'Other', HOST_RECT, { hittable: true })]),
+    4,
+  ],
+  [
+    'nested touch control',
+    [
+      hostNode(2, 1, 2, 'Other', HOST_RECT),
+      hostNode(
+        3,
+        2,
+        3,
+        'Button',
+        { x: 294, y: 425, width: 88, height: 82 },
+        { label: 'Delete Avocado', hittable: true },
+      ),
+      hostNode(
+        4,
+        2,
+        3,
+        'Cell',
+        { x: 20, y: 425, width: 362, height: 82 },
+        { label: 'Avocado', hittable: true },
+      ),
+    ],
+    3,
+  ],
+] as const)('omits host ancestors for %s', async (_case, nodes, targetIndex) => {
+  const snapshot = hostTree([...nodes]);
+  const { device, probes } = createPressDevice({ kind: 'target' }, snapshot);
+  await device.interactions.press(ref(`@${snapshot.nodes[targetIndex]!.ref}`));
+  assert.equal(probes[0]?.ancestors, undefined);
+});

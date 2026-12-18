@@ -202,24 +202,25 @@ test('classifyTouchReceiverReading: the recorded child that owns the touch ends 
   });
 });
 
-test('classifyTouchReceiverReading: an unnamed ancestor host receiver confirms a named target', () => {
-  const hostRect = { x: 0, y: 72, width: 402, height: 802 };
-  const photoCell = {
-    identifier: 'PXGGridLayout-Info',
-    label: 'Photo, 30 March 2018, 21:14',
-    rect: { x: 0, y: 120, width: 134, height: 134 },
-  };
-  const hostReceiver = { rect: hostRect };
-  const hostAncestor = { type: 'Other', rect: hostRect };
+const HOST_RECT = { x: 0, y: 72, width: 402, height: 802 };
+const PHOTO_CELL = {
+  identifier: 'PXGGridLayout-Info',
+  label: 'Photo, 30 March 2018, 21:14',
+  rect: { x: 0, y: 120, width: 134, height: 134 },
+};
 
+test('classifyTouchReceiverReading: an unnamed ancestor host receiver confirms a named target', () => {
+  const hostAncestor = { type: 'Other', rect: HOST_RECT };
   assert.deepEqual(
-    classifyTouchReceiverReading(measured(hostReceiver), photoCell, undefined, [hostAncestor]),
+    classifyTouchReceiverReading(measured({ rect: HOST_RECT }), PHOTO_CELL, undefined, [
+      hostAncestor,
+    ]),
     { kind: 'target' },
   );
   assert.deepEqual(
     classifyTouchReceiverReading(
-      measured({ rect: { ...hostRect, y: hostRect.y + 0.5 } }),
-      photoCell,
+      measured({ rect: { ...HOST_RECT, y: HOST_RECT.y + 0.5 } }),
+      PHOTO_CELL,
       undefined,
       [hostAncestor],
     ),
@@ -228,93 +229,34 @@ test('classifyTouchReceiverReading: an unnamed ancestor host receiver confirms a
 });
 
 test('classifyTouchReceiverReading: an unnamed non-ancestor overlay containing the target is still other', () => {
-  const hostRect = { x: 0, y: 72, width: 402, height: 802 };
-  const photoCell = {
-    identifier: 'PXGGridLayout-Info',
-    label: 'Photo, 30 March 2018, 21:14',
-    rect: { x: 0, y: 120, width: 134, height: 134 },
-  };
-  const overlay = { rect: hostRect };
-
-  assert.deepEqual(classifyTouchReceiverReading(measured(overlay), photoCell, undefined, []), {
-    kind: 'other',
-    receiver: overlay,
-  });
-  // Window / Cell ancestors or an unnamed cover in front of the host view do not confirm.
-  assert.deepEqual(
-    classifyTouchReceiverReading(measured({ rect: SCREEN }), photoCell, undefined, [
-      { type: 'Window', rect: SCREEN },
-    ]),
-    { kind: 'other', receiver: { rect: SCREEN } },
-  );
-  assert.deepEqual(
-    classifyTouchReceiverReading(measured(overlay), photoCell, undefined, [
-      { type: 'Cell', rect: hostRect },
-    ]),
-    { kind: 'other', receiver: overlay },
-  );
+  const overlay = { rect: HOST_RECT };
+  const host = [{ type: 'Other', rect: HOST_RECT }];
   const centerCover = { rect: { x: 40, y: 160, width: 50, height: 50 } };
-  assert.deepEqual(
-    classifyTouchReceiverReading(measured(centerCover, overlay), photoCell, undefined, [
-      { type: 'Other', rect: hostRect },
-    ]),
-    { kind: 'other', receiver: centerCover },
-  );
   const toast = { label: 'Saving', rect: { x: 40, y: 160, width: 50, height: 50 } };
-  assert.deepEqual(
-    classifyTouchReceiverReading(measured(toast, overlay), photoCell, undefined, [
-      { type: 'Other', rect: hostRect },
-    ]),
-    { kind: 'other', receiver: toast },
-  );
-  // A different-identifier or named element later in the chain prevents host fallback.
-  assert.deepEqual(
-    classifyTouchReceiverReading(
-      measured(overlay, { identifier: 'settle-overlay-panel', rect: SCREEN }),
-      photoCell,
-      undefined,
-      [{ type: 'Other', rect: hostRect }],
-    ),
-    { kind: 'other', receiver: overlay },
-  );
-  assert.deepEqual(
-    classifyTouchReceiverReading(
-      measured(overlay, { label: 'Overlay', rect: SCREEN }),
-      photoCell,
-      undefined,
-      [{ type: 'Other', rect: hostRect }],
-    ),
-    { kind: 'other', receiver: overlay },
-  );
-  // A target-sized unnamed overlay matching a target-sized unnamed Other ancestor does not confirm.
-  const sameSizeOverlay = { rect: photoCell.rect };
-  assert.deepEqual(
-    classifyTouchReceiverReading(measured(sameSizeOverlay), photoCell, undefined, [
-      { type: 'Other', rect: photoCell.rect },
-    ]),
-    { kind: 'other', receiver: sameSizeOverlay },
-  );
-  // A non-Other unnamed container ancestor does not confirm the target.
-  assert.deepEqual(
-    classifyTouchReceiverReading(measured(overlay), photoCell, undefined, [
-      { type: 'ScrollView', rect: hostRect },
-    ]),
-    { kind: 'other', receiver: overlay },
-  );
+  const sameSize = { rect: PHOTO_CELL.rect };
+  for (const [chain, ancestors] of [
+    [[overlay], []],
+    [[{ rect: SCREEN }], [{ type: 'Window', rect: SCREEN }]],
+    [[overlay], [{ type: 'Cell', rect: HOST_RECT }]],
+    [[centerCover, overlay], host],
+    [[toast, overlay], host],
+    [[overlay, { identifier: 'settle-overlay-panel', rect: SCREEN }], host],
+    [[overlay, { label: 'Overlay', rect: SCREEN }], host],
+    [[sameSize], [{ type: 'Other', rect: PHOTO_CELL.rect }]],
+    [[overlay], [{ type: 'ScrollView', rect: HOST_RECT }]],
+  ] as const) {
+    assert.deepEqual(
+      classifyTouchReceiverReading(measured(...chain), PHOTO_CELL, undefined, ancestors),
+      { kind: 'other', receiver: chain[0] },
+    );
+  }
 });
 
 test('classifyTouchReceiverReading: a named different-identifier overlay still gives other with host ancestors', () => {
-  const hostRect = { x: 0, y: 72, width: 402, height: 802 };
-  const photoCell = {
-    identifier: 'PXGGridLayout-Info',
-    label: 'Photo, 30 March 2018, 21:14',
-    rect: { x: 0, y: 120, width: 134, height: 134 },
-  };
-  const overlay = { identifier: 'settle-overlay-panel', rect: hostRect };
-
+  const overlay = { identifier: 'settle-overlay-panel', rect: HOST_RECT };
   assert.deepEqual(
-    classifyTouchReceiverReading(measured(overlay), photoCell, undefined, [
-      { type: 'Other', rect: hostRect },
+    classifyTouchReceiverReading(measured(overlay), PHOTO_CELL, undefined, [
+      { type: 'Other', rect: HOST_RECT },
     ]),
     { kind: 'other', receiver: overlay },
   );
@@ -360,10 +302,9 @@ test('probeIosTouchReceiver: a physical device reads every press', async () => {
 });
 
 test('probeIosTouchReceiver: forwards target ancestors to classification without sending them to the runner', async () => {
-  const hostRect = { x: 0, y: 72, width: 402, height: 802 };
   const querySelector = vi.fn<ProbeQuery>(async () => ({
     found: false,
-    touchReceiver: measured({ rect: hostRect }),
+    touchReceiver: measured({ rect: HOST_RECT }),
   }));
 
   const verdict = await probeIosTouchReceiver({
@@ -371,7 +312,7 @@ test('probeIosTouchReceiver: forwards target ancestors to classification without
     target: {
       node: INCREMENT,
       point: { x: 201, y: 232 },
-      ancestors: [{ type: 'Other', rect: hostRect }],
+      ancestors: [{ type: 'Other', rect: HOST_RECT }],
     },
     querySelector,
     execution: { requestId: 'req-1' },

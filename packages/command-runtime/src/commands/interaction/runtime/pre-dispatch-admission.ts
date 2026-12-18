@@ -21,11 +21,9 @@ import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts
 import type { TouchReceiverElement } from '@agent-device/contracts/selector-observation-runtime';
 import {
   buildSnapshotNodeMap,
-  collectViewportRects,
   findNearestScrollableAncestor,
   findSnapshotAncestor,
   isViewportRootNode,
-  normalizeType,
 } from '@agent-device/contracts/snapshot';
 import { intersectRects, isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import {
@@ -316,28 +314,26 @@ function touchReceiverHostAncestors(
   nodes: SnapshotNode[] | undefined,
   node: SnapshotNode,
 ): NonNullable<TouchReceiverTarget['ancestors']> {
-  if (!nodes || !isPositiveFiniteRect(node.rect) || isNestedTouchControl(nodes, node)) return [];
-  const targetRect = node.rect;
-  const viewportRects = collectViewportRects(nodes);
+  if (!nodes || isNestedTouchControl(nodes, node)) return [];
   const ancestorChain: SnapshotNode[] = [];
   const ancestorIndexes = new Set<number>([node.index]);
+  const viewportRects: NonNullable<SnapshotNode['rect']>[] = [];
   findSnapshotAncestor(nodes, node, buildSnapshotNodeMap(nodes), (parent) => {
     ancestorIndexes.add(parent.index);
     ancestorChain.push(parent);
+    if (isViewportRootNode(parent) && isPositiveFiniteRect(parent.rect)) {
+      viewportRects.push(parent.rect);
+    }
     return null;
   });
-  const ancestors: Array<NonNullable<TouchReceiverTarget['ancestors']>[number]> = [];
-  for (const parent of ancestorChain) {
+  return ancestorChain.flatMap((parent) => {
     const parentRect = parent.rect;
     if (
       !isPositiveFiniteRect(parentRect) ||
-      normalizeType(parent.type ?? '') !== 'other' ||
       isViewportRootNode(parent) ||
       isSemanticTouchTarget(parent) ||
       parent.label?.trim() ||
       parent.identifier?.trim() ||
-      !isCapturedRectWithin(targetRect, parentRect) ||
-      areCapturedRectsAtSamePosition(parentRect, targetRect) ||
       viewportRects.some((viewport) => isCapturedRectWithin(viewport, parentRect)) ||
       nodes.some(
         (candidate) =>
@@ -346,16 +342,17 @@ function touchReceiverHostAncestors(
           areCapturedRectsAtSamePosition(candidate.rect, parentRect),
       )
     ) {
-      continue;
+      return [];
     }
-    ancestors.push({
-      ...(parent.type !== undefined ? { type: parent.type } : {}),
-      ...(parent.role !== undefined ? { role: parent.role } : {}),
-      ...(parent.subrole !== undefined ? { subrole: parent.subrole } : {}),
-      rect: parentRect,
-    });
-  }
-  return ancestors;
+    return [
+      {
+        ...(parent.type !== undefined ? { type: parent.type } : {}),
+        ...(parent.role !== undefined ? { role: parent.role } : {}),
+        ...(parent.subrole !== undefined ? { subrole: parent.subrole } : {}),
+        rect: parentRect,
+      },
+    ];
+  });
 }
 
 function unnamedTargetAtScrollEdge(resolved: ResolvedElementTarget): boolean {
