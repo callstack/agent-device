@@ -183,20 +183,20 @@ const FRAME_INTERVAL_NOISE_NS = 1_000;
 export function parseAndroidDisplayRefreshRateHz(dumpsysDisplay: string): number | undefined {
   const rates = dumpsysDisplay
     .split(/^(?=\s*mActiveModeId=)/m)
-    .map(readAndroidDisplayRecordRateHz)
-    .filter((rate): rate is number => rate !== undefined);
+    .flatMap(readAndroidDisplayRecordRatesHz);
   const [rate] = rates;
   const agrees = rates.every((other) => Math.abs(other - (rate ?? 0)) <= DISPLAY_RATE_NOISE_HZ);
   return rate !== undefined && agrees ? rate : undefined;
 }
 
 // Android 12 and 13 omit the render frame rate and expose the SurfaceFlinger mode instead.
-function readAndroidDisplayRecordRateHz(record: string): number | undefined {
-  const token =
-    record.match(/^\s*mActiveRenderFrameRate=([0-9.]+)/m)?.[1] ??
-    record.match(/^\s*mActiveSfDisplayMode=.*?\brefreshRate=([0-9.]+)/m)?.[1];
-  const rate = Number(token);
-  return token !== undefined && rate > 0 ? rate : undefined;
+function readAndroidDisplayRecordRatesHz(record: string): number[] {
+  const render = record.matchAll(/^\s*mActiveRenderFrameRate=([0-9.]+)/gm);
+  const rates = [...render].map((match) => Number(match[1]));
+  const modes = record.matchAll(/^\s*mActiveSfDisplayMode=.*?\brefreshRate=([0-9.]+)/gm);
+  return (rates.length > 0 ? rates : [...modes].map((match) => Number(match[1]))).filter(
+    (rate) => rate > 0,
+  );
 }
 
 function confirmRefreshRateHz(

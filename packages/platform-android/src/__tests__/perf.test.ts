@@ -255,6 +255,19 @@ test('parseAndroidDisplayRefreshRateHz uses the active mode only for records wit
   assert.equal(parseAndroidDisplayRefreshRateHz(agreeing), 60.000004);
 });
 
+test('parseAndroidDisplayRefreshRateHz omits disagreeing rates without record markers', () => {
+  assert.equal(
+    parseAndroidDisplayRefreshRateHz(
+      '  mActiveRenderFrameRate=120.0\n  mActiveRenderFrameRate=60.0\n',
+    ),
+    undefined,
+  );
+  assert.equal(
+    parseAndroidDisplayRefreshRateHz('mActiveRenderFrameRate=29.97\nmActiveRenderFrameRate=30.0\n'),
+    undefined,
+  );
+});
+
 test('parseAndroidDisplayRefreshRateHz keeps close but distinct rates apart', () => {
   const dumpsys = ['mActiveModeId=1', 'mActiveRenderFrameRate=29.97', 'mActiveModeId=2'];
   dumpsys.push('mActiveRenderFrameRate=30.0');
