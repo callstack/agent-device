@@ -222,8 +222,8 @@ test('parseAndroidDisplayRefreshRateHz reads the active render frame rate', () =
     '  mActiveRenderFrameRate=30.000002',
     '  mBaseDisplayInfo=x',
   ];
-  assert.equal(parseAndroidDisplayRefreshRateHz(dumpsys.join('\n')), 30);
-  assert.equal(parseAndroidDisplayRefreshRateHz('mActiveRenderFrameRate=60.000004'), 60);
+  assert.equal(parseAndroidDisplayRefreshRateHz(dumpsys.join('\n')), 30.000002);
+  assert.equal(parseAndroidDisplayRefreshRateHz('mActiveRenderFrameRate=60.000004'), 60.000004);
   assert.equal(parseAndroidDisplayRefreshRateHz(''), undefined);
 });
 
@@ -234,8 +234,67 @@ test('parseAndroidDisplayRefreshRateHz falls back to the SurfaceFlinger mode on 
 });
 
 test('parseAndroidDisplayRefreshRateHz omits the rate when displays disagree', () => {
-  const dumpsys = ['  mActiveRenderFrameRate=120.0', '  mActiveRenderFrameRate=60.0'].join('\n');
+  const dumpsys = [
+    '  mActiveModeId=1',
+    '  mActiveRenderFrameRate=120.0',
+    '  mActiveModeId=2',
+    '  mActiveRenderFrameRate=60.0',
+  ].join('\n');
   assert.equal(parseAndroidDisplayRefreshRateHz(dumpsys), undefined);
+});
+
+test('parseAndroidDisplayRefreshRateHz uses the active mode only for records without a render rate', () => {
+  const dumpsys = [
+    '  mActiveModeId=1',
+    '  mActiveRenderFrameRate=120.0',
+    '  mActiveModeId=2',
+    '  mActiveSfDisplayMode=DisplayMode{id=1, refreshRate=60.0}',
+  ].join('\n');
+  assert.equal(parseAndroidDisplayRefreshRateHz(dumpsys), undefined);
+  const agreeing = dumpsys.replace('120.0', '60.000004');
+  assert.equal(parseAndroidDisplayRefreshRateHz(agreeing), 60.000004);
+});
+
+test('parseAndroidDisplayRefreshRateHz keeps close but distinct rates apart', () => {
+  const dumpsys = ['mActiveModeId=1', 'mActiveRenderFrameRate=29.97', 'mActiveModeId=2'];
+  dumpsys.push('mActiveRenderFrameRate=30.0');
+  assert.equal(parseAndroidDisplayRefreshRateHz(dumpsys.join('\n')), undefined);
+});
+
+test('parseAndroidFramePerfSample judges rows against the unrounded display period', () => {
+  const sample = parseAndroidFramePerfSample(
+    [
+      'Flags,IntendedVsync,FrameCompleted',
+      '0,1000000000,1033350000',
+      '0,1033366700,1043366700',
+    ].join('\n'),
+    'com.example.app',
+    '2026-04-01T10:00:00.000Z',
+    29.97,
+  );
+
+  assert.equal(sample.droppedFrameCount, 0);
+  assert.equal(sample.refreshRateHz, 30);
+  assert.equal(sample.frameDeadlineMs, 33.4);
+});
+
+test('parseAndroidFramePerfSample omits the rate when any frame interval differs', () => {
+  const sample = parseAndroidFramePerfSample(
+    [
+      'Total frames rendered: 2',
+      'Janky frames: 0 (0.00%)',
+      'Profile data in ms:',
+      'Flags,IntendedVsync,FrameInterval,FrameCompleted',
+      '0,1000000000,16666667,1005000000',
+      '0,1016666667,16949153,1021000000',
+    ].join('\n'),
+    'com.example.app',
+    '2026-04-01T10:00:00.000Z',
+    60,
+  );
+
+  assert.equal(sample.refreshRateHz, undefined);
+  assert.equal(sample.frameDeadlineMs, undefined);
 });
 
 test('parseAndroidFramePerfSample measures rows without a summary against the display period', () => {
@@ -311,10 +370,37 @@ test('sampleAndroidFramePerf keeps frame stats and resets when the display read 
   assert.equal(sample.droppedFrameCount, 2);
   assert.equal(sample.refreshRateHz, undefined);
   assert.deepEqual(calls, [
-    'shell dumpsys display',
     'shell dumpsys gfxinfo com.example.app framestats',
+    'shell dumpsys display',
     'shell dumpsys gfxinfo com.example.app reset',
   ]);
+});
+
+test('sampleAndroidFramePerf resets and timestamps before a slow display read finishes', async () => {
+  const calls: string[] = [];
+  let releaseDisplay: () => void = () => {};
+  const adb: AndroidAdbExecutor = async (args) => {
+    calls.push(args.join(' '));
+    if (args.join(' ') === 'shell dumpsys display') {
+      await new Promise<void>((resolve) => {
+        releaseDisplay = resolve;
+      });
+      return { stdout: 'mActiveRenderFrameRate=60.0\n', stderr: '', exitCode: 0 };
+    }
+    if (args.at(-1) === 'reset') releaseDisplay();
+    return {
+      stdout: 'Total frames rendered: 10\nJanky frames: 2 (20.00%)\n',
+      stderr: '',
+      exitCode: 0,
+    };
+  };
+  const before = Date.now();
+
+  const sample = await sampleAndroidFramePerf(ANDROID_EMULATOR, 'com.example.app', { adb });
+
+  assert.equal(calls.at(-1), 'shell dumpsys gfxinfo com.example.app reset');
+  assert.ok(Date.parse(sample.measuredAt) >= before);
+  assert.equal(sample.refreshRateHz, 60);
 });
 
 test('parseAndroidFramePerfSample prefers Android gfxinfo janky frame summary', () => {

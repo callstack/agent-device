@@ -659,8 +659,8 @@ async function runAndroidAppControlAndObservabilityWorkflow(
   assert.equal(frameMetrics.fps?.refreshRateHz, 60);
   assert.deepEqual(Object.keys(frames.sampling as Record<string, unknown>), ['fps']);
   assert.deepEqual(world.adbCalls.slice(frameCallStart), [
-    ['shell', 'dumpsys', 'display'],
     ['shell', 'dumpsys', 'gfxinfo', 'com.example.demo', 'framestats'],
+    ['shell', 'dumpsys', 'display'],
     ['shell', 'dumpsys', 'gfxinfo', 'com.example.demo', 'reset'],
   ]);
 

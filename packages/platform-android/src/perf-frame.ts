@@ -24,18 +24,19 @@ export async function sampleAndroidFramePerf(
 ): Promise<AndroidFramePerfSample> {
   const adb = resolveAndroidAdbExecutor(device, options.adb);
   try {
-    const displayRefreshRateHz = await probeAndroidDisplayRefreshRateHz(adb);
-    const result = await runAdbShell(adb, ['dumpsys', 'gfxinfo', packageName, 'framestats'], {
+    const framestats = runAdbShell(adb, ['dumpsys', 'gfxinfo', packageName, 'framestats'], {
       timeoutMs: ANDROID_FRAME_PERF_TIMEOUT_MS,
     });
-    const sample = parseAndroidFramePerfSample(
+    const displayRefreshRateHz = probeAndroidDisplayRefreshRateHz(adb);
+    const result = await framestats;
+    const measuredAt = new Date().toISOString();
+    await resetAndroidFramePerfStats(device, packageName, options);
+    return parseAndroidFramePerfSample(
       result.stdout,
       packageName,
-      new Date().toISOString(),
-      displayRefreshRateHz,
+      measuredAt,
+      await displayRefreshRateHz,
     );
-    await resetAndroidFramePerfStats(device, packageName, options);
-    return sample;
   } catch (error) {
     throw annotateAndroidFramePerfSamplingError(packageName, error);
   }

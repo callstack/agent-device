@@ -169,21 +169,34 @@ function buildAndroidFrameRateFields(
   return {
     frameDeadlineMs:
       refreshRateHz === undefined ? undefined : roundOneDecimal(1000 / refreshRateHz),
-    refreshRateHz,
+    refreshRateHz: refreshRateHz === undefined ? undefined : roundOneDecimal(refreshRateHz),
   };
 }
 
-// The reported rate comes from the display dump. Omit it when the dump names several rates
-// or the window's own frame intervals contradict it.
+// Rates differing by less than this are one rate printed with float noise.
+const DISPLAY_RATE_NOISE_HZ = 0.001;
+// FrameInterval is an integer nanosecond count of the display period.
+const FRAME_INTERVAL_NOISE_NS = 1_000;
+
+// The reported rate comes from the display dump, one record per display. Omit it when the
+// records name different rates or the window's own frame intervals contradict it.
 export function parseAndroidDisplayRefreshRateHz(dumpsysDisplay: string): number | undefined {
-  // Android 12 and 13 omit the render frame rate and expose the SurfaceFlinger mode instead.
-  const matches = [...dumpsysDisplay.matchAll(/^\s*mActiveRenderFrameRate=([0-9.]+)/gm)];
-  const sources = matches.length
-    ? matches
-    : [...dumpsysDisplay.matchAll(/mActiveSfDisplayMode=.*?\brefreshRate=([0-9.]+)/g)];
-  const rates = new Set(sources.map((match) => roundOneDecimal(Number(match[1]))));
+  const rates = dumpsysDisplay
+    .split(/^(?=\s*mActiveModeId=)/m)
+    .map(readAndroidDisplayRecordRateHz)
+    .filter((rate): rate is number => rate !== undefined);
   const [rate] = rates;
-  return rates.size === 1 && rate !== undefined && rate > 0 ? rate : undefined;
+  const agrees = rates.every((other) => Math.abs(other - (rate ?? 0)) <= DISPLAY_RATE_NOISE_HZ);
+  return rate !== undefined && agrees ? rate : undefined;
+}
+
+// Android 12 and 13 omit the render frame rate and expose the SurfaceFlinger mode instead.
+function readAndroidDisplayRecordRateHz(record: string): number | undefined {
+  const token =
+    record.match(/^\s*mActiveRenderFrameRate=([0-9.]+)/m)?.[1] ??
+    record.match(/mActiveSfDisplayMode=.*?\brefreshRate=([0-9.]+)/)?.[1];
+  const rate = Number(token);
+  return token !== undefined && rate > 0 ? rate : undefined;
 }
 
 function confirmRefreshRateHz(
@@ -194,7 +207,8 @@ function confirmRefreshRateHz(
   const periodNs = 1_000_000_000 / refreshRateHz;
   const agrees = frames.every(
     ({ frameIntervalNs }) =>
-      frameIntervalNs === undefined || Math.abs(frameIntervalNs - periodNs) <= periodNs * 0.02,
+      frameIntervalNs === undefined ||
+      Math.abs(frameIntervalNs - periodNs) <= FRAME_INTERVAL_NOISE_NS,
   );
   return agrees ? refreshRateHz : undefined;
 }
