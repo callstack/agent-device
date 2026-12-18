@@ -6,6 +6,7 @@ import { LimrunCaptureLifecycle } from './capture-lifecycle.ts';
 import type { LimrunLeaseOwner, LimrunRuntimeSession } from './lease-ownership.ts';
 import { openLimrunEgressRoute, startLimrunEgressRoute } from './network-egress.ts';
 import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
+import { refusal } from './refusal.fixtures.ts';
 
 test('an egress route opens the tunnel for exactly the listed hosts, uninspected', async () => {
   const client = tunnelClient();
@@ -80,11 +81,80 @@ test('an egress route that cannot open fails the allocation and leaves the lease
   );
 });
 
-function tunnelClient(failure?: Error) {
+test('a start that joins an opening egress route is refused for the other kind or other hosts', async () => {
+  const { promise: answered, resolve: answer } = Promise.withResolvers<void>();
+  const client = tunnelClient(undefined, answered);
+  const owner = liveOwner(client);
+  const captures = captureLifecycle(owner, mkdtempForTestSync('limrun-egress-'));
+  const opening = openLimrunEgressRoute(captures, owner, {
+    providerEgressHosts: 'api.example.com',
+  });
+  await vi.waitFor(() => assert.equal(owner.capture?.phase, 'starting'));
+
+  await assert.rejects(
+    captures.start(owner, { kind: 'capture', hostList: undefined }),
+    refusal('INVALID_ARGS', 'limrun_egress_with_capture'),
+  );
+  await assert.rejects(
+    openLimrunEgressRoute(captures, owner, { providerEgressHosts: '*.example.com' }),
+    refusal('INVALID_ARGS', 'limrun_egress_hosts_changed'),
+  );
+  // The same host in another letter case joins the route being opened.
+  const joining = openLimrunEgressRoute(captures, owner, {
+    providerEgressHosts: 'API.example.com',
+  });
+  answer();
+  await opening;
+  await joining;
+  assert.equal(owner.capture?.phase, 'routing');
+  assert.equal(client.startTunnel.mock.calls.length, 1);
+  await assert.rejects(
+    openLimrunEgressRoute(captures, owner, { providerEgressHosts: 'other.example.com' }),
+    refusal('INVALID_ARGS', 'limrun_egress_hosts_changed'),
+  );
+});
+
+test('an egress host the tunnel binds nowhere closes the tunnel and refuses the route', async () => {
+  const client = tunnelClient(undefined, undefined, [
+    { id: '1', kind: 'domain', value: 'api.example.com' },
+    {
+      id: '2',
+      kind: 'route',
+      value: 'localhost:8085',
+      binds: [{ address: '::1', status: 'conflict' }],
+    },
+  ]);
+  const owner = liveOwner(client);
+  await assert.rejects(
+    openLimrunEgressRoute(captureLifecycle(owner, undefined), owner, {
+      providerEgressHosts: 'api.example.com,localhost:8085',
+    }),
+    refusal('COMMAND_FAILED', 'limrun_egress_route_failed', {
+      tunnelFailure: 'tunnel-start-failed',
+    }),
+  );
+  assert.equal(client.close.mock.calls.length, 1);
+  assert.equal(owner.capture, undefined);
+});
+
+test('a lease on an egress route does not count against the released capture records', async () => {
+  const routed = liveOwner(tunnelClient());
+  const captures = captureLifecycle(routed, mkdtempForTestSync('limrun-egress-'));
+  await openLimrunEgressRoute(captures, routed, { providerEgressHosts: 'api.example.com' });
+  for (let index = 0; index < 32; index += 1) {
+    const released = liveOwner(tunnelClient(), `lease-released-${String(index)}`);
+    released.capture = { phase: 'unavailable', reason: 'capture-dir-unset' };
+    await captures.end(released);
+  }
+  assert.equal((await captures.list('lease-released-0', undefined))?.phase, 'unavailable');
+});
+
+function tunnelClient(failure?: Error, answered?: Promise<void>, selectors: unknown[] = []) {
   const close = vi.fn();
   const startTunnel = vi.fn(async (_options: Record<string, unknown>) => {
+    await answered;
     if (failure) throw failure;
-    return { tunnelId: 't1', selectors: [], close } as never;
+    return { tunnelId: 't1', selectors, close } as never;
   });
   return { startTunnel, close };
 }
@@ -97,9 +167,12 @@ function captureLifecycle(owner: LimrunLeaseOwner, harDir: string | undefined) {
   });
 }
 
-function liveOwner(client: ReturnType<typeof tunnelClient>): LimrunLeaseOwner {
+function liveOwner(
+  client: ReturnType<typeof tunnelClient>,
+  leaseId = 'lease-egress',
+): LimrunLeaseOwner {
   const lease = {
-    leaseId: 'lease-egress',
+    leaseId,
     tenantId: 'team-a',
     runId: 'run-a',
     backend: 'android-instance',
@@ -119,16 +192,4 @@ function liveOwner(client: ReturnType<typeof tunnelClient>): LimrunLeaseOwner {
 
 function unusedCapture() {
   return { entries: () => [], failures: async () => ({ count: 0, truncated: 0 }), close: vi.fn() };
-}
-
-/** Matches a refusal by its code and typed reason, and any other details it must carry. */
-function refusal(code: string, reason: string, details: Record<string, unknown> = {}) {
-  return (error: unknown) => {
-    const refused = error as { code?: unknown; details?: Record<string, unknown> };
-    return (
-      refused.code === code &&
-      refused.details?.reason === reason &&
-      Object.entries(details).every(([key, value]) => refused.details?.[key] === value)
-    );
-  };
 }

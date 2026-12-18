@@ -2,9 +2,11 @@ import { test, vi, expect } from 'vitest';
 import assert from 'node:assert/strict';
 import type { DeviceLease } from '@agent-device/contracts/device';
 import { LimrunCaptureLifecycle, type LimrunCaptureHost } from './capture-lifecycle.ts';
-import type { LimrunLeaseOwner } from './lease-ownership.ts';
+import type { LimrunLeaseOwner, LimrunTunnelStart } from './lease-ownership.ts';
 import type { NetworkCapture } from './network-har.ts';
 import { watchUnhandledRejections } from './lifecycle.fixtures.ts';
+
+const CAPTURE_REQUEST = { kind: 'capture', hostList: undefined } as const;
 
 /** Longer than the lifecycle's budget for a destination tunnel that is still being opened. */
 const CAPTURE_OPEN_WAIT_MS = 25_000;
@@ -69,12 +71,12 @@ test('a capture that answers late and then refuses is not loosed on the process'
   const rejections = watchUnhandledRejections();
   const close = vi.fn();
   let reportOpened!: (capture: NetworkCapture) => void;
-  const opening = new Promise<NetworkCapture>((opened) => {
-    reportOpened = opened;
+  const opening = new Promise<LimrunTunnelStart>((opened) => {
+    reportOpened = (tunnel) => opened({ tunnel });
   });
   const lifecycle = new LimrunCaptureLifecycle(captureHost());
   const owner = ownerWithCapture();
-  owner.capture = { phase: 'starting', opening };
+  owner.capture = { phase: 'starting', request: CAPTURE_REQUEST, opening };
   vi.useFakeTimers();
   try {
     const ended = lifecycle.end(owner);
@@ -189,7 +191,7 @@ function ownerWithCapture(leaseId = 'lease-capture-join'): LimrunLeaseOwner {
     heartbeatAt: 1,
     expiresAt: 60_001,
   } satisfies DeviceLease;
-  const opening = new Promise<NetworkCapture>(() => {});
+  const opening = new Promise<LimrunTunnelStart>(() => {});
   return {
     lease,
     platform: 'android',
@@ -197,7 +199,7 @@ function ownerWithCapture(leaseId = 'lease-capture-join'): LimrunLeaseOwner {
     state: { phase: 'live' },
     rentedInstanceId: undefined,
     session: undefined,
-    capture: { phase: 'starting', opening },
+    capture: { phase: 'starting', request: CAPTURE_REQUEST, opening },
     appAlias: undefined,
     deletedInstanceId: undefined,
   } as unknown as LimrunLeaseOwner;

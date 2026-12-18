@@ -9,6 +9,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import type { LimrunRuntimeSession } from './lease-ownership.ts';
 import type { LimrunIosSession } from './ios.ts';
+import { unboundTunnelSelectors } from './tunnel-binds.ts';
 
 type LimrunLifecycleParams = Readonly<{
   session?: LimrunRuntimeSession;
@@ -101,10 +102,10 @@ async function startIosMetro(
       tunnel.close();
       throw new AppError('SESSION_NOT_FOUND', 'The Limrun session ended while forwarding Metro.');
     }
-    const binds = tunnel.selectors.flatMap((report) => report.binds ?? []);
-    if (binds.length && !binds.some((bind) => bind.status === 'ok')) {
+    const unbound = unboundTunnelSelectors(tunnel.selectors);
+    if (unbound.length > 0) {
       throw new AppError('COMMAND_FAILED', `Limrun could not bind ${selector} for Metro.`, {
-        binds,
+        binds: unbound.flatMap((report) => report.binds ?? []),
       });
     }
     return async () => close();

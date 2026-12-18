@@ -4,6 +4,7 @@ import type { PluginConnectionContext, ProviderPluginHost } from 'agent-device/p
 import { AppError } from '@agent-device/kernel/errors';
 import { createLimrunConnection } from './connection.ts';
 import { LIMRUN_CONNECTION_CAPABILITIES } from './device.ts';
+import { refusal } from './refusal.fixtures.ts';
 
 // `verify` reaches the Limrun SDK when it runs. Both routes in are stubbed so a case reads which
 // one the selected platform takes, and no request leaves the process.
@@ -298,15 +299,3 @@ test('verify refuses missing credentials before the platform it was not given', 
   assert.deepEqual(limrunSdk.clients, []);
   assert.deepEqual(limrunSdk.attached, []);
 });
-
-/** Matches a refusal by its code and typed reason, and any other details it must carry. */
-function refusal(code: string, reason: string, details: Record<string, unknown> = {}) {
-  return (error: unknown) => {
-    const refused = error as { code?: unknown; details?: Record<string, unknown> };
-    return (
-      refused.code === code &&
-      refused.details?.reason === reason &&
-      Object.entries(details).every(([key, value]) => refused.details?.[key] === value)
-    );
-  };
-}

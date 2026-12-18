@@ -245,10 +245,10 @@ agent-device open com.example.app
 
 - Only the listed hosts are routed. Other traffic uses the device's own network.
 - Traffic exits from the machine running the daemon, so servers see that machine's public IP. That machine must stay connected while the session runs.
-- Traffic is not inspected and no HAR file is written, so certificate-pinned hosts and hosts that speak only HTTP/1.1 connect. `artifacts` lists nothing for the route, and `network dump` reads the session app log.
+- Traffic is not inspected and no HAR file is written, so certificate-pinned hosts and hosts that speak only HTTP/1.1 connect. `artifacts` has no provider artifacts for the route, and `network dump` reads the session app log.
 - Apps that resolve names over DNS-over-HTTPS bypass the route.
 - The list takes exact hosts, wildcards such as `*.example.com`, and `localhost:<port>` routes. It can name at most 64 domains. An empty entry or a 65th domain is refused with `INVALID_ARGS`.
-- You can't combine `--provider-egress-hosts` with `--provider-network-logs`, because an instance has one destination tunnel. To inspect the same hosts, use `--provider-network-logs --provider-network-hosts` instead.
+- You can't combine `--provider-egress-hosts` with `--provider-network-logs`, because an instance has one destination tunnel. To inspect the same hosts, use `--provider-network-logs --provider-network-hosts <hosts>` instead.
 
 If the route can't open, the first device command fails with reason `limrun_egress_route_failed`, or `limrun_egress_invalid_hosts` for an entry the tunnel does not accept, and its lease is released.
 

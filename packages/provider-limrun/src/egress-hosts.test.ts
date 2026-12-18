@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { readLimrunEgressHosts } from './egress-hosts.ts';
+import { refusal } from './refusal.fixtures.ts';
 
 test('the egress hosts are routed as listed, with nothing added', () => {
   assert.equal(readLimrunEgressHosts(undefined), undefined);
@@ -50,15 +51,3 @@ test('egress beside a network capture is refused, because an instance has one tu
     ['api.example.com'],
   );
 });
-
-/** Matches a refusal by its code and typed reason, and any other details it must carry. */
-function refusal(code: string, reason: string, details: Record<string, unknown> = {}) {
-  return (error: unknown) => {
-    const refused = error as { code?: unknown; details?: Record<string, unknown> };
-    return (
-      refused.code === code &&
-      refused.details?.reason === reason &&
-      Object.entries(details).every(([key, value]) => refused.details?.[key] === value)
-    );
-  };
-}

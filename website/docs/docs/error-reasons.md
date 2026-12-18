@@ -1125,6 +1125,7 @@ These reasons can come from more than one command.
 | `limrun_egress_empty_entry` | The --provider-egress-hosts list has an empty entry, such as a doubled or trailing comma. |
 | `limrun_egress_too_many_domains` | The --provider-egress-hosts list names more than 64 domains, the destination tunnel's limit. |
 | `limrun_egress_with_capture` | Egress routing and network capture were both asked for; an instance has one destination tunnel. |
+| `limrun_egress_hosts_changed` | The lease already routes, or is opening a route for, another --provider-egress-hosts list. |
 | `limrun_egress_invalid_hosts` | The destination tunnel refused an entry of the --provider-egress-hosts list as a host. |
 | `limrun_egress_route_failed` | The destination tunnel for the egress route could not be opened. |
 | `limrun_instance_delete_unconfirmed` | A release could not confirm Limrun deleted the instance, so it may still be billed. |
