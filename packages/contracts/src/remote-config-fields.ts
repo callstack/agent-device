@@ -50,6 +50,8 @@ export type CloudProviderProfileFields = {
   providerNetworkProfile?: string;
   providerCustomNetwork?: string;
   providerNoResignApp?: boolean;
+  providerLocal?: boolean;
+  providerLocalIdentifier?: string;
   /**
    * Asks a provider that supports it to capture session network traffic and deliver it as a HAR
    * artifact.
@@ -83,6 +85,8 @@ export const PROVIDER_PROFILE_FIELD_FLAGS: Readonly<
   providerNetworkProfile: '--provider-network-profile',
   providerCustomNetwork: '--provider-custom-network',
   providerNoResignApp: '--provider-no-resign-app',
+  providerLocal: '--provider-local',
+  providerLocalIdentifier: '--provider-local-identifier',
   providerNetworkLogs: '--provider-network-logs',
   providerNetworkHosts: '--provider-network-hosts',
   awsProjectArn: '--aws-project-arn',

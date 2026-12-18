@@ -365,6 +365,26 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     recorded: false,
   },
   {
+    key: 'providerLocal',
+    projectConfig: false,
+    recorded: false,
+    names: ['--provider-local'],
+    type: 'boolean',
+    usageLabel: '--provider-local',
+    usageDescription:
+      'Route device traffic through a running local tunnel on providers that support it',
+  },
+  {
+    key: 'providerLocalIdentifier',
+    projectConfig: false,
+    recorded: false,
+    names: ['--provider-local-identifier'],
+    type: 'string',
+    usageLabel: '--provider-local-identifier <id>',
+    usageDescription:
+      'Bind the session to a named local tunnel, matching the tunnel identifier. Requires --provider-local',
+  },
+  {
     key: 'awsProjectArn',
     names: ['--aws-project-arn'],
     type: 'string',

@@ -195,6 +195,8 @@ export type AgentDeviceRequestOverrides = Pick<
   | 'providerNetworkProfile'
   | 'providerCustomNetwork'
   | 'providerNoResignApp'
+  | 'providerLocal'
+  | 'providerLocalIdentifier'
   | 'providerNetworkLogs'
   | 'providerNetworkHosts'
   | 'awsProjectArn'

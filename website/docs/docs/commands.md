@@ -2970,6 +2970,8 @@ agent-device connect [cloud] list [--platform ios|android] [--form <form>] [--de
 | `--provider-no-resign-app` | iOS only: keep an Enterprise-signed app as uploaded instead of letting the provider re-sign it, which strips entitlements such as push notifications |
 | `--provider-network-logs` | Limrun: capture session network traffic; artifacts and close write it as a HAR file on the daemon host and print its path and any capture failures. Pass --provider-network-hosts with your app API hosts. Captured traffic exits through the daemon host, the HAR holds raw headers and bodies, certificate-pinned hosts and HTTPS hosts without HTTP/2 fail to connect, and DNS-over-HTTPS bypasses the capture |
 | `--provider-network-hosts <list>` | With --provider-network-logs: comma-separated hosts to capture, such as your app API hosts (exact hosts, wildcards like *.example.com, or localhost:&lt;port> routes). Replaces the noisy default of common public domains plus localhost:8081 |
+| `--provider-local` | Route device traffic through a running local tunnel on providers that support it |
+| `--provider-local-identifier <id>` | Bind the session to a named local tunnel, matching the tunnel identifier. Requires --provider-local |
 | `--aws-project-arn <arn>` | AWS Device Farm project ARN for hosted WebDriver sessions |
 | `--aws-device-arn <arn>` | AWS Device Farm device ARN for hosted WebDriver sessions |
 | `--aws-app-arn <arn>` | AWS Device Farm app ARN attached to hosted remote access sessions |

@@ -34,6 +34,8 @@ const CONNECT_ALLOWED_FLAGS = [
   'providerNetworkProfile',
   'providerCustomNetwork',
   'providerNoResignApp',
+  'providerLocal',
+  'providerLocalIdentifier',
   'providerNetworkLogs',
   'providerNetworkHosts',
   'awsProjectArn',

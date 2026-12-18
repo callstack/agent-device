@@ -28,6 +28,8 @@ export type BrowserStackDeviceFeatureFields = Pick<
   | 'providerNetworkProfile'
   | 'providerCustomNetwork'
   | 'providerNoResignApp'
+  | 'providerLocal'
+  | 'providerLocalIdentifier'
 >;
 
 type BrowserStackDeviceFeatureSpec = {
@@ -41,7 +43,7 @@ type BrowserStackDeviceFeatureSpec = {
    * `negated-boolean` is a flag whose presence means "turn the capability off" — BrowserStack
    * defaults `resignApp` to true, so the only useful instruction is the opt-out.
    */
-  type: 'string' | 'enum' | 'negated-boolean';
+  type: 'string' | 'enum' | 'negated-boolean' | 'boolean';
   enumValues?: readonly string[];
   /** Platform the capability applies to; absent means both. */
   platform?: CloudWebDriverPlatform;
@@ -99,6 +101,22 @@ const BROWSERSTACK_DEVICE_FEATURE_ROWS: readonly Omit<BrowserStackDeviceFeatureS
     type: 'negated-boolean',
     platform: 'ios',
   },
+  {
+    // Routes device traffic through a BrowserStack Local tunnel, which is how a session reaches a
+    // host an IP allowlist would otherwise reject.
+    //
+    // Whether the tunnel carries publicly-resolvable hosts is a property of the BrowserStackLocal
+    // daemon (`--force-local`), not of the session: BrowserStack rejects session creation outright
+    // if a `forceLocal` capability is sent, so it cannot be mirrored here.
+    field: 'providerLocal',
+    capability: 'local',
+    type: 'boolean',
+  },
+  {
+    field: 'providerLocalIdentifier',
+    capability: 'localIdentifier',
+    type: 'string',
+  },
 ];
 
 export const BROWSERSTACK_DEVICE_FEATURE_SPECS: readonly BrowserStackDeviceFeatureSpec[] =
@@ -118,6 +136,7 @@ export function buildBrowserStackDeviceFeatureCapabilities(
   platform: CloudWebDriverPlatform,
 ): Record<string, unknown> {
   requireCompatibleNetworkFields(fields);
+  requireLocalTunnelFields(fields);
   const capabilities: Record<string, unknown> = {};
   for (const spec of BROWSERSTACK_DEVICE_FEATURE_SPECS) {
     const value = fields[spec.field];
@@ -145,9 +164,14 @@ export function readBrowserStackDeviceFeatureFields(
       if (value === true) fields.providerNoResignApp = true;
       continue;
     }
+    if (spec.type === 'boolean') {
+      if (value === true) assignBooleanField(fields, spec);
+      continue;
+    }
     if (typeof value !== 'string' || value.length === 0) continue;
     assignStringField(fields, spec, value);
   }
+  requireLocalTunnelFields(fields);
   return fields;
 }
 
@@ -160,8 +184,22 @@ function assignStringField(
     fields.providerDeviceOrientation = requireProviderDeviceOrientation(spec, value);
     return;
   }
+  // Boolean fields never carry a string value; skip them so the string assignment below stays typed.
   if (spec.field === 'providerNoResignApp') return;
+  if (spec.field === 'providerLocal') return;
   fields[spec.field] = value;
+}
+
+/**
+ * Sets a boolean device-feature field from a `type: 'boolean'` spec.
+ *
+ * Table-driven: a new boolean spec row needs a case here, not a branch in the reader loop.
+ */
+function assignBooleanField(
+  fields: BrowserStackDeviceFeatureFields,
+  spec: BrowserStackDeviceFeatureSpec,
+): void {
+  if (spec.field === 'providerLocal') fields.providerLocal = true;
 }
 
 function requireSupportedPlatform(
@@ -179,6 +217,20 @@ function requireSupportedPlatform(
       platform,
     },
   );
+}
+
+/**
+ * Fails when `--provider-local-identifier` was set without `--provider-local`.
+ *
+ * BrowserStack accepts `localIdentifier` on a non-local session and ignores it, so the session runs
+ * untunneled and the only symptom is that allowlisted hosts stay unreachable.
+ */
+function requireLocalTunnelFields(fields: BrowserStackDeviceFeatureFields): void {
+  if (fields.providerLocal || !fields.providerLocalIdentifier) return;
+  throw new AppError('INVALID_ARGS', '--provider-local-identifier requires --provider-local.', {
+    hint: 'Add --provider-local, or drop the flag.',
+    flags: ['--provider-local-identifier'],
+  });
 }
 
 function requireCompatibleNetworkFields(fields: BrowserStackDeviceFeatureFields): void {
