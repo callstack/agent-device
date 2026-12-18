@@ -42,6 +42,7 @@ type AndroidAppResolutionOptions = Readonly<{
    * uninstalled since is refused.
    */
   installedOnly?: boolean;
+  signal?: AbortSignal;
   /** The user whose installed packages an `installedOnly` lookup reads; the device default without it. */
   userId?: number;
 }>;
@@ -65,7 +66,9 @@ export async function resolveAndroidApp(
   if (cached) return cached;
 
   const userArgs = options.userId === undefined ? [] : ['--user', String(options.userId)];
-  const result = await runAndroidShell(device, ['pm', 'list', 'packages', ...userArgs]);
+  const result = await runAndroidShell(device, ['pm', 'list', 'packages', ...userArgs], {
+    signal: options.signal,
+  });
   const packages = result.stdout
     .split('\n')
     .map((line: string) => line.replace('package:', '').trim())

@@ -49,9 +49,13 @@ test('a warm app open uses the helper launch result and preserves launched packa
     kind: 'launched',
     output: 'Status: ok\nActivity: com.example.app/.MainActivity\n',
   });
-  await expect(isolated(() => openAndroidApp(ANDROID_EMULATOR, pkg))).resolves.toBe(pkg);
+  const { signal } = new AbortController();
+  await expect(isolated(() => openAndroidApp(ANDROID_EMULATOR, pkg, { signal }))).resolves.toBe(
+    pkg,
+  );
   expect(helper).toHaveBeenCalledWith(ANDROID_EMULATOR, {
     action: 'app',
+    signal,
     input: { kind: 'open', packageName: pkg },
   });
   expect(hostShell).not.toHaveBeenCalled();

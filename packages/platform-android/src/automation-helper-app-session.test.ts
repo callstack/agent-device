@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'vitest';
 import { once } from 'node:events';
+import type { Server } from 'node:net';
 import { openAndroidApp } from './app-lifecycle.ts';
 import { withAndroidAdbProvider } from './adb-executor.ts';
 import { readAndroidFillTargetBeforeMutation } from './fill-verification.ts';
@@ -77,5 +78,59 @@ test.each(['advertised', 'unsupported', 'ended', 'non-native-name'] as const)(
       });
     if (mode === 'ended')
       expect(calls.some((args) => args[0] === 'forward' && args[1] === '--remove')).toBe(true);
+  },
+);
+
+test.each(['before', 'during'])(
+  'cancel %s an advertised helper launch without an adb retry',
+  async (phase) => {
+    const controller = new AbortController();
+    const canceled = new DOMException('Canceled', 'AbortError');
+    const calls: (readonly string[])[] = [];
+    const sessionRequests: string[] = [];
+    const servers: Server[] = [];
+    const provider = createPersistentSnapshotHelperProvider({
+      calls,
+      processes: [],
+      spawnArgs: [],
+      sessionRequests,
+      servers,
+      sessionCommands: ['snapshot-immediate', 'app'],
+      sessionCommand: (command) => {
+        if (!command.startsWith('app ')) return undefined;
+        controller.abort(canceled);
+        return { launchOutputBase64: Buffer.from('Status: ok').toString('base64') };
+      },
+    });
+    await withAndroidAdbProvider(
+      { ...provider, snapshotHelperArtifact: artifact },
+      { serial: device.id },
+      async () => {
+        await readAndroidFillTargetBeforeMutation(device, 10, 10, {
+          helperSessionScope: 'daemon-session',
+        });
+        if (phase === 'before') controller.abort(canceled);
+        else {
+          // Canceling a sent command can reset the fixture's connection as it writes the answer.
+          servers[0]!.once('connection', (socket) => {
+            socket.once('error', (error: NodeJS.ErrnoException) =>
+              expect(error.code).toBe('ECONNRESET'),
+            );
+          });
+        }
+        const launch = openAndroidApp(device, 'com.example.app', { signal: controller.signal });
+        if (phase === 'before') await expect(launch).rejects.toBe(canceled);
+        else
+          await expect(launch).rejects.toMatchObject({
+            code: 'COMMAND_FAILED',
+            cause: canceled,
+            details: { dispatched: 'unknown' },
+          });
+      },
+    );
+    expect(sessionRequests.filter((request) => request.startsWith('app '))).toHaveLength(
+      phase === 'before' ? 0 : 1,
+    );
+    expect(calls.some((args) => args[1] === 'am' && args[2] === 'start')).toBe(false);
   },
 );

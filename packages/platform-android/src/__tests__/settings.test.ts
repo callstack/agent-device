@@ -66,6 +66,29 @@ test('setAndroidSetting clear-app-state force stops and clears package data', as
   );
 });
 
+test('canceling the pre-launch force-stop prevents pm clear', async () => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  await withFakeAdb(
+    (args, options) => {
+      assert.equal(options?.signal, signal);
+      if (args.includes('list')) return 'package:com.example.app';
+      if (args.includes('force-stop')) controller.abort();
+      return '';
+    },
+    async ({ calls, device }) => {
+      await assert.rejects(
+        setAndroidSetting(device, 'clear-app-state', 'clear', 'com.example.app', undefined, signal),
+        (error) => error === signal.reason,
+      );
+      assert.deepEqual(
+        calls.map((args) => args[2]),
+        ['list', 'force-stop'],
+      );
+    },
+  );
+});
+
 test('setAndroidSetting clear-app-state refuses an appless session with the published reason', async () => {
   await withFakeAdb(
     (args) => ({ stderr: `unexpected args: ${args.join(' ')}`, exitCode: 1 }),
