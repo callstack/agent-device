@@ -40,30 +40,14 @@ export async function startAndroidSimpleperfProfile(
   const adb = resolveAndroidAdbExecutor(device, options.adb);
   const appPid = await resolveAndroidAppPid(adb, packageName);
   await assertAndroidNativeToolAvailable(adb, 'simpleperf', packageName);
-  // Each attempt records to its own device file and removes it when the attempt fails.
-  const attempt = async (target: string[]) => {
-    const remotePath = buildAndroidNativeRemotePath(packageName, 'cpu.perf.data');
-    try {
-      const profilerPid = await startAndroidSimpleperfBackgroundTool(
-        adb,
-        target,
-        remotePath,
-        packageName,
-      );
-      return { remotePath, profilerPid };
-    } catch (error) {
-      await cleanupAndroidRemotePath(adb, remotePath);
-      throw error;
-    }
-  };
-  // `--app` records from the app's own context, which a debuggable or profileable app permits on
-  // every build. When that start fails, attaching by pid may still work for any other app.
-  const { remotePath, profilerPid } = await attempt(['--app', packageName]).catch(
-    async (error: unknown) => {
-      if (!retriesWithPidAttach(error)) throw error;
-      return await attempt(['-p', appPid]);
-    },
-  );
+  const remotePath = buildAndroidNativeRemotePath(packageName, 'cpu.perf.data');
+  let profilerPid: string;
+  try {
+    profilerPid = await startAndroidSimpleperfBackgroundTool(adb, remotePath, packageName);
+  } catch (error) {
+    await cleanupAndroidRemotePath(adb, remotePath);
+    throw error;
+  }
   const session = {
     type: 'cpu-profile',
     kind: 'simpleperf',
@@ -140,16 +124,17 @@ export async function writeAndroidSimpleperfReport(
   };
 }
 
+// Simpleperf records only from the app's own context, which a debuggable or profileable app
+// permits on every build; any other app gets the typed start error and its hint.
 async function startAndroidSimpleperfBackgroundTool(
   adb: AndroidAdbExecutor,
-  target: string[],
   remotePath: string,
   packageName: string,
 ): Promise<string> {
   try {
     const result = await runAdbShell(
       adb,
-      [shellFragment(buildSimpleperfStartCommand(target, remotePath))],
+      [shellFragment(buildSimpleperfStartCommand(['--app', packageName], remotePath))],
       {
         timeoutMs: ANDROID_NATIVE_PROFILE_TIMEOUT_MS,
       },
@@ -164,28 +149,6 @@ async function startAndroidSimpleperfBackgroundTool(
   } catch (error) {
     throw annotateAndroidNativePerfError('start', 'simpleperf', packageName, error);
   }
-}
-
-/**
- * The start wrapper's exit status when the profiler started and had already exited at the settle
- * check, so no recorder of that attempt is left running. Shell and adb failures use other statuses.
- */
-const SIMPLEPERF_START_EXITED_STATUS = 86;
-
-/**
- * Only the wrapper's proof that the app-context profiler exited retries by pid. A timeout, a
- * transport failure, a missing pid, a canceled request or a lost lease may leave that profiler
- * running, so each propagates.
- */
-function retriesWithPidAttach(error: unknown): boolean {
-  if (!(error instanceof AppError)) return false;
-  const details = error.details ?? {};
-  return (
-    details.processExitError === true &&
-    details.exitCode === SIMPLEPERF_START_EXITED_STATUS &&
-    details.timeoutMs === undefined &&
-    details.reason === undefined
-  );
 }
 
 function buildSimpleperfStartCommand(target: string[], remotePath: string): string {
@@ -215,7 +178,7 @@ function buildBackgroundShellCommand(argv: string[], label: string): string {
     'if kill -0 "$pid" 2>/dev/null; then rm -f "$err"; echo "$pid"; exit 0; fi',
     'cat "$err" >&2',
     'rm -f "$err"',
-    `exit ${SIMPLEPERF_START_EXITED_STATUS}`,
+    'exit 1',
   ].join('; ');
 }
 
