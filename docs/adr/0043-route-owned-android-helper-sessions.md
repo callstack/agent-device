@@ -6,7 +6,7 @@ Accepted. Implementation is pending.
 
 Process history is deleted once complete; git history keeps it.
 
-Decision history: on 2026-12-18, after [#5705](https://github.com/callstack/agent-device/issues/5705), routes without an identity changed from serial keying to operation-local state, and a claimed host serial changed from a redirect to an exclusion. Both exceptions let one owner reach another owner's helper.
+Decision history: on 2026-12-18, after [#5705](https://github.com/callstack/agent-device/issues/5705), routes without an identity changed from serial keying to operation-local state, and a claimed host serial changed from a redirect to an exclusion. Both exceptions let one owner reach another owner's helper. On the same day the host route changed from the local claim's lifetime to replacement when its local owner closes, because the platform sees no claim identity ([#5673](https://github.com/callstack/agent-device/pull/5673)).
 
 This ADR amends [ADR 0002](0002-persistent-platform-helper-sessions.md) for Android. It changes when a failed session command may fall back, and it adds the ownership, install-check and teardown rules below.
 
@@ -28,7 +28,7 @@ Each session command opens a new connection and runs a mutual HMAC handshake on 
 
 **Route identity.** The transport and its route identity resolve together, once per command. An explicit helper transport wins over the ambient provider scope.
 - **Lease owners:** each lease or provider session creates a private route. Every provider wrapper keeps it.
-- **Host routes:** a host route is identified by its adb server, its target serial and the lifetime of the local claim that admitted it.
+- **Host routes:** a host route is identified by the daemon's adb server and the target serial. It is replaced when its local owner closes, so the next owner takes a new route. A close that cannot prove the helper release keeps the route, and the next host command recovers that release first.
 - **Unmarked routes:** a provider without a route and a bare executor are operation-local. Their state never outlives the operation, and no other operation borrows it or sees it published. There is no serial or default key for them.
 - **Registry:** one enumerable registry maps each known route to its `RouteState`: the verified install, the session, the backoff, the holds (operations that keep a session for their whole run), the exit-status probe and the pending retirement (a release a teardown could not prove).
 
