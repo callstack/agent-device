@@ -46,11 +46,11 @@ All DeviceRouter devices are virtual: simulators and emulators. There are no phy
 
 Run `agent-device connect cloud list --json` after sign-in. Check the target’s `needs` for every required capability. For example, if you need ADB and a live viewer, look for both `adb` and `viewer`. A supported feature does not guarantee capacity. Skip targets without `book`.
 
-Choose a unique session name for each agent or job. Pass the selected target’s `book` flags to `agent-device connect cloud --session <name>` with your time and cost limits. If the flags omit `--platform` or `--os`, add the missing option with the platform or OS version shown for that offer. If the offer lists several versions, choose one. Otherwise your configured default can select a different OS.
+Choose a unique session name for each agent or job. Pass the target’s `book` flags to `agent-device connect cloud --session <name>` with your time and cost limits. Repeat your requirements with `--needs`, for example `--needs adb,viewer`.
+
+If `--platform` is missing, specify the offer’s platform. If `--os` is missing, check for a conflicting `osVersion` default before booking. Use a configuration without that default. A fixed image can show its OS without accepting `--os`. A pool chooses the version and rejects `--os`. If you need to select a specific version, choose an offer whose flags include it.
 
 Use the same `--session <name>` for every device command. If you started the session, run `agent-device disconnect --session <name>` even on failure.
-
-Use `--needs` with these names to require a capability, for example `--needs adb,viewer`. A Simlock pool declares its own capabilities.
 
 The router offers 30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). `@agent-device/router` adds the Limrun, Revyl, ADC and run.cloud plugins in one step. The plugins from this repository match your agent-device release, and the run.cloud plugin is pinned to a release the maintainers vetted. To install run.cloud on its own, use `agent-device plugins add @run-cloud/agent-device`, which picks the vetted release. Do not use `npm install @run-cloud/agent-device`: it does not register the plugin with agent-device.
 
