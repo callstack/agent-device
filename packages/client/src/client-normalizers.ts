@@ -12,6 +12,7 @@ import type {
   AgentDeviceSessionDevice,
   AppDeployResult,
   AppInstallFromSourceResult,
+  AppOpenResult,
   MaterializationReleaseResult,
   StartupPerfSample,
   DeviceSelectionMetadata,
@@ -246,7 +247,9 @@ export function normalizeRuntimeHints(value: unknown): SessionRuntimeHints | und
   };
 }
 
-export function normalizeMetroPreferencesNotWritten(value: unknown) {
+export function normalizeMetroPreferencesNotWritten(
+  value: unknown,
+): Pick<AppOpenResult, 'metroPreferencesNotWritten'> {
   const reason = isRecord(value) ? value.reason : undefined;
   return reason === 'android_run_as_unavailable' ? { metroPreferencesNotWritten: { reason } } : {};
 }
