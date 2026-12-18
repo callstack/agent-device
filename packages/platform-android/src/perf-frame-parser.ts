@@ -194,7 +194,7 @@ export function parseAndroidDisplayRefreshRateHz(dumpsysDisplay: string): number
 function readAndroidDisplayRecordRateHz(record: string): number | undefined {
   const token =
     record.match(/^\s*mActiveRenderFrameRate=([0-9.]+)/m)?.[1] ??
-    record.match(/mActiveSfDisplayMode=.*?\brefreshRate=([0-9.]+)/)?.[1];
+    record.match(/^\s*mActiveSfDisplayMode=.*?\brefreshRate=([0-9.]+)/m)?.[1];
   const rate = Number(token);
   return token !== undefined && rate > 0 ? rate : undefined;
 }
