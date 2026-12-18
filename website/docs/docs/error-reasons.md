@@ -277,6 +277,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
+| `metro_route_replacement_lost` | A single-route transport owns one route for the session, so its replacement closed the previous forward before the new route existed and the open then failed; the open reports the route it lost. |
 | `metro_project_unverified` | A service answered without proving it serves the requested project. |
 
 ### `network`
@@ -292,6 +293,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `launch-console-owner-unadmitted` | --launch-console was asked for on an app-launch owner that cannot stream a console. |
 | `boot-owner-unverified` | The session found a stopped device, but its open did not prove it booted the device. |
 | `app-device-scope` | This session drives one macOS app as its own device, so it cannot open or close another app or open a surface other than `app`. Open another app in a separate `--session`. A whole-Mac surface such as `--surface desktop` opens only after the sessions holding app devices on that Mac end. |
+| `metro_route_replacement_lost` | A single-route transport owns one route for the session, so its replacement closed the previous forward before the new route existed and the open then failed; the open reports the route it lost. |
 | `claim-lost-during-open` | The device lost the claim this open was made with; close the session and open the device again. |
 | `runtime-hints-operation-missing` | Runtime hints were requested, but the device runtime admitted no operation to apply or clear them. |
 | `android_port_reverse_rebind_refused` | The endpoint already has a device mapping, which a `--no-rebind` reverse never replaces. |
