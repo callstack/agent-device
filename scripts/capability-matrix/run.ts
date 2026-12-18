@@ -18,6 +18,8 @@ export type CollectedMatrix = Readonly<{
   support: Readonly<Record<string, readonly string[]>>;
   /** Available operation list per target id, sorted alphabetically. */
   operations: Readonly<Record<string, readonly string[]>>;
+  /** Admitted subject list by subject-scoped operation, per target id, sorted alphabetically. */
+  subjects: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>>;
   /** The host platform the facts were collected against. */
   hostPlatform: NodeJS.Platform;
 }>;
@@ -39,21 +41,29 @@ export async function collectMatrix(): Promise<CollectedMatrix> {
           `hold: process.platform is "${appliedPlatform}".`,
       );
     }
-    const { commands, support, operations } = await collectCommandSupport(createStubHost());
+    const { commands, support, operations, subjects } =
+      await collectCommandSupport(createStubHost());
     const missing = TARGET_IDS.filter((id) => !support.has(id));
     if (missing.length > 0) {
       throw new Error(`Capability facts are missing for: ${missing.join(', ')}`);
     }
     const ordered: Record<string, readonly string[]> = {};
     const orderedOperations: Record<string, readonly string[]> = {};
+    const orderedSubjects: Record<string, Record<string, readonly string[]>> = {};
     for (const id of TARGET_IDS) {
       ordered[id] = commands.filter((command) => support.get(id)?.has(command));
       orderedOperations[id] = [...operations.get(id)!].sort();
+      orderedSubjects[id] = Object.fromEntries(
+        [...subjects.get(id)!]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([operation, admitted]) => [operation, [...admitted].sort()]),
+      );
     }
     return {
       commands,
       support: ordered,
       operations: orderedOperations,
+      subjects: orderedSubjects,
       hostPlatform: appliedPlatform,
     };
   } finally {

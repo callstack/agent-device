@@ -13,7 +13,12 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { commandRuntimeUseRequirements } from '@agent-device/command-registry/registry';
 import { DOCUMENTED_COLUMNS, unknownDocumentedRows } from './documented-columns.ts';
-import { MATRIX_SECTIONS, SCOPE_ROWS, type FactRow } from './annotations.ts';
+import {
+  MATRIX_SECTIONS,
+  SCOPE_ROWS,
+  type CellQualification,
+  type FactRow,
+} from './annotations.ts';
 import { collectMatrix } from './run.ts';
 import { groupIdenticalColumns, TARGETS, type Target, type TargetGroup } from './targets.ts';
 
@@ -30,17 +35,31 @@ export type MatrixData = Readonly<{
   commands: readonly string[];
   support: ReadonlyMap<string, ReadonlySet<string>>;
   operations: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Admitted subjects by subject-scoped operation, per target id. */
+  subjects: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>;
 }>;
 
 async function collectPageData(): Promise<MatrixData> {
-  const { commands, support, operations } = await collectMatrix();
+  const { commands, support, operations, subjects } = await collectMatrix();
   return {
     commands,
     support: new Map(Object.entries(support).map(([id, list]) => [id, new Set<string>(list)])),
     operations: new Map(
       Object.entries(operations).map(([id, list]) => [id, new Set<string>(list)]),
     ),
+    subjects: subjectMaps(subjects),
   };
+}
+
+export function subjectMaps(
+  subjects: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>>,
+): MatrixData['subjects'] {
+  return new Map(
+    Object.entries(subjects).map(([id, byOperation]) => [
+      id,
+      new Map(Object.entries(byOperation).map(([operation, list]) => [operation, new Set(list)])),
+    ]),
+  );
 }
 
 export type Column = Readonly<{
@@ -130,8 +149,141 @@ function answer(row: FactRow, column: Column, data: MatrixData): string {
       qualification?.refuses ?? [],
       data.operations.get(column.id) ?? new Set<string>(),
     );
+    assertSubjects(row, column.id, qualification, data);
   }
   return qualification ? qualification.text : base;
+}
+
+/**
+ * The subject check for subject-scoped operations, such as the settings `setSetting` changes. A
+ * cell's declared `subjects` must equal what the facts admit. Otherwise a provider column that
+ * runs the same device shape as a local column reads as "as on a local device": the subjects the
+ * local column admits and this column refuses must equal the cell's `exceptSubjects`, which a
+ * plain `Yes` leaves empty.
+ */
+function assertSubjects(
+  row: FactRow,
+  columnId: string,
+  qualification: CellQualification | undefined,
+  data: MatrixData,
+): void {
+  const context: SubjectContext = {
+    advertised: advertisedOperations(row),
+    admitted: data.subjects.get(columnId),
+    mirror: mirroredLocalTarget(columnId),
+    qualification,
+    data,
+  };
+  const failing = [
+    ...declaredSubjectFailures(context),
+    ...exceptionPlacementFailures(context),
+    ...mirroredSubjectFailures(context),
+  ];
+  if (failing.length > 0) {
+    throw new Error(
+      `Cell "${row.id}" x "${columnId}" does not hold against the subject facts: ` +
+        `[${failing.join(', ')}]. Update the cell's subjects or exceptions in ` +
+        'scripts/capability-matrix/annotations.ts and regenerate the page.',
+    );
+  }
+}
+
+type SubjectContext = Readonly<{
+  advertised: readonly string[];
+  admitted: ReadonlyMap<string, ReadonlySet<string>> | undefined;
+  mirror: string | undefined;
+  qualification: CellQualification | undefined;
+  data: MatrixData;
+}>;
+
+function admittedFor(
+  subjects: ReadonlyMap<string, ReadonlySet<string>> | undefined,
+  operation: string,
+): ReadonlySet<string> {
+  return subjects?.get(operation) ?? new Set<string>();
+}
+
+function without(items: Iterable<string>, other: ReadonlySet<string>): string[] {
+  return [...items].filter((item) => !other.has(item));
+}
+
+/** A declared `subjects` list must equal what the facts admit. */
+function declaredSubjectFailures({
+  advertised,
+  admitted,
+  qualification,
+}: SubjectContext): string[] {
+  return Object.entries(qualification?.subjects ?? {}).flatMap(([operation, declared]) => {
+    const actual = admittedFor(admitted, operation);
+    return [
+      ...(advertised.includes(operation) ? [] : [`${operation} is not advertised by the row`]),
+      ...without(declared, actual).map(
+        (subject) => `${operation} refuses declared subject ${subject}`,
+      ),
+      ...without(actual, new Set(declared)).map(
+        (subject) => `${operation} admits undeclared subject ${subject}`,
+      ),
+    ];
+  });
+}
+
+/** `exceptSubjects` belongs only on a mirrored column, for an advertised operation. */
+function exceptionPlacementFailures({
+  advertised,
+  mirror,
+  qualification,
+}: SubjectContext): string[] {
+  return Object.keys(qualification?.exceptSubjects ?? {}).flatMap((operation) => {
+    if (!mirror) return [`${operation} declares exceptions, but no local column mirrors it`];
+    return advertised.includes(operation) ? [] : [`${operation} is not advertised by the row`];
+  });
+}
+
+/**
+ * On a mirrored column, for every advertised operation the cell neither lists nor refuses, the
+ * subjects the local column admits and this column refuses must equal the cell's exceptions, and
+ * this column must admit no subject the local column refuses.
+ */
+function mirroredSubjectFailures(context: SubjectContext): string[] {
+  const { advertised, admitted, mirror, qualification, data } = context;
+  if (!mirror) return [];
+  const checked = advertised.filter(
+    (operation) =>
+      !qualification?.subjects?.[operation] && !qualification?.refuses?.includes(operation),
+  );
+  return checked.flatMap((operation) => {
+    const local = admittedFor(data.subjects.get(mirror), operation);
+    const actual = admittedFor(admitted, operation);
+    const refused = new Set(without(local, actual));
+    const excepted = qualification?.exceptSubjects?.[operation] ?? [];
+    return [
+      ...without(actual, local).map(
+        (subject) => `${operation} admits ${subject}, which ${mirror} refuses`,
+      ),
+      ...without(refused, new Set(excepted)).map(
+        (subject) => `${operation} refuses ${subject}, which ${mirror} admits`,
+      ),
+      ...without(excepted, refused).map(
+        (subject) =>
+          `${operation} declares exception ${subject}, which ${mirror} and this column agree on`,
+      ),
+    ];
+  });
+}
+
+/** The local target with the same device shape as a provider target, if the matrix has one. */
+function mirroredLocalTarget(columnId: string): string | undefined {
+  const target = targetById(columnId);
+  if (target.kind !== 'limrun') return undefined;
+  const { platform, appleOs, kind } = target.device;
+  return TARGETS.find(
+    (local) =>
+      local.kind === 'local' &&
+      local.device.platform === platform &&
+      local.device.appleOs === appleOs &&
+      local.device.kind === kind &&
+      local.device.target === target.device.target,
+  )?.id;
 }
 
 /**
