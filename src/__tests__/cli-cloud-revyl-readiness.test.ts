@@ -171,3 +171,49 @@ test('a saved Revyl attachment without Revyl URLs is refused with its hint befor
   expect(reattaches()).toHaveLength(0);
   expect(readCloudConnection(locationOf(env))?.attachmentRefresh).toBeUndefined();
 });
+
+test('Revyl refuses launch arguments before clearing, relaunching or opening a URL', async () => {
+  const env = { ...cloudEnv(), AGENT_DEVICE_HOME: mkdtempForTestSync('revyl-launch-args-') };
+  const { routed } = stubCloudAndRevyl('ios');
+  const options = { env, sendToDaemon: attachmentDaemon(env), hostedReadiness: false };
+  const run = (...argv: string[]) => runCliCapture([...argv, '--json'], options);
+  const connected = await run('connect', 'cloud', '--platform', 'ios');
+  expect(connected.code, connected.stdout).toBeNull();
+
+  const app = 'com.example.app';
+  const url = 'demo://checkout';
+  const before = routed.length;
+  for (const { args, clearAppState } of [
+    { args: [app], clearAppState: true },
+    { args: [app, '--relaunch'] },
+    { args: [url] },
+    { args: [app, url] },
+  ]) {
+    const refused = await runCliCapture(['open', ...args, '--launch-args', 'x', '--json'], {
+      ...options,
+      // Replay supplies clearAppState on the daemon request. The CLI has no switch for it.
+      sendToDaemon: (req) =>
+        options.sendToDaemon(
+          clearAppState && req.command === 'open'
+            ? { ...req, flags: { ...req.flags, clearAppState } }
+            : req,
+        ),
+    });
+    expect(
+      routed.slice(before).map(({ path }) => path),
+      args.join(' '),
+    ).toEqual([]);
+    expect(refused.code, refused.stdout).toBe(1);
+    expect(JSON.parse(refused.stdout).error, refused.stdout).toMatchObject({
+      code: 'UNSUPPORTED_OPERATION',
+      details: { reason: 'unsupported-provider-mode' },
+      hint: expect.stringContaining('deep link'),
+    });
+  }
+
+  const opened = await run('open', app, '--no-snapshot');
+  expect(opened.code, opened.stdout).toBeNull();
+  expect(routed.slice(before).map(({ path }) => path)).toEqual(['POST launch']);
+  const closed = await run('close');
+  expect(closed.code, closed.stdout).toBeNull();
+});
