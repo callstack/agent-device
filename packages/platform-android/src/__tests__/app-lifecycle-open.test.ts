@@ -339,6 +339,42 @@ test('openAndroidApp reports localhost reverse failures with port context', asyn
   );
 });
 
+test('openAndroidApp types a failed localhost reverse and keeps its adb classification', async () => {
+  await withAndroidAdbProvider(
+    {
+      exec: async (args) => {
+        throw new Error(`unexpected adb exec: ${args.join(' ')}`);
+      },
+      reverse: {
+        ensure: async () => {
+          throw new AppError('COMMAND_FAILED', 'Failed to ensure Android port reverse tcp:8085', {
+            stderr: 'error: closed',
+            exitCode: 1,
+            adbFailure: 'connection_dropped',
+          });
+        },
+        remove: async () => {},
+        removeAllOwned: async () => {},
+      },
+    },
+    { serial: ANDROID_EMULATOR.id },
+    async () => {
+      await assert.rejects(
+        () => openAndroidApp(ANDROID_EMULATOR, 'demo://localhost:8085/home'),
+        (error: unknown) => {
+          assert.ok(error instanceof AppError);
+          assert.equal(error.code, 'COMMAND_FAILED');
+          assert.equal(error.details?.reason, 'android-localhost-reverse-failed');
+          assert.equal(error.details?.phase, 'localhost-reverse');
+          assert.equal(error.details?.adbFailure, 'connection_dropped');
+          assert.equal(error.details?.exitCode, 1);
+          return true;
+        },
+      );
+    },
+  );
+});
+
 test('openAndroidApp binds deep link URLs to the requested package', async () => {
   await withFakeAdb(androidOpenFakeAdb, async ({ calls, device }) => {
     await openAndroidApp(device, 'com.example.app', { url: 'example://bottom-tabs' });

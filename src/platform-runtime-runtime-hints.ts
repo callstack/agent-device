@@ -1,9 +1,9 @@
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
-import { AppError, asAppError } from '@agent-device/kernel/errors';
+import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { escapeXmlTextAndAttribute } from '@agent-device/xml';
 import type { RuntimeHintValues } from '@agent-device/contracts/application-lifecycle-runtime';
-import { execFailureDetails, type ExecResult } from '@agent-device/host-kit/command';
 import {
   resolveRuntimeTransportHints,
   type ResolvedRuntimeTransport,
@@ -26,6 +26,29 @@ const ANDROID_WRITE_HINT =
   'adb run-as succeeded, but writing React Native dev-server preferences failed. Inspect stderr/details for the failing shell command.';
 const ANDROID_PROBE_HINT =
   'adb shell run-as probe failed. Check adb connectivity and that the device is reachable. Inspect stderr/details for more information.';
+/** Why an Android runtime hint step failed; `details.phase` names the step. */
+const ANDROID_RUNTIME_HINTS_REASONS = {
+  // `adb shell run-as` refused the app sandbox, usually because the app is not debuggable.
+  runAsDenied: { reason: 'android-run-as-denied', commands: ['close'] },
+  // The `run-as` probe of the app sandbox failed for another reason, such as an adb failure.
+  probeFailed: { reason: 'android-runtime-hints-probe-failed', commands: ['close'] },
+  // The app sandbox answered the probe, but writing the dev-server preferences failed.
+  writeFailed: { reason: 'android-runtime-hints-write-failed', commands: ['close'] },
+} as const satisfies ReasonTable<'open'>;
+const ANDROID_RUNTIME_HINTS_STEPS = {
+  probe: {
+    phase: 'probe-runtime-hints',
+    message: 'Failed to probe Android app sandbox',
+    reason: ANDROID_RUNTIME_HINTS_REASONS.probeFailed.reason,
+    hint: ANDROID_PROBE_HINT,
+  },
+  write: {
+    phase: 'write-runtime-hints',
+    message: 'Failed to write Android runtime hints',
+    reason: ANDROID_RUNTIME_HINTS_REASONS.writeFailed.reason,
+    hint: ANDROID_WRITE_HINT,
+  },
+} as const;
 const DEFAULT_ANDROID_PREFS_XML = [
   '<?xml version="1.0" encoding="utf-8" standalone="yes" ?>',
   '<map>',
@@ -116,7 +139,7 @@ async function runRuntimeHintsAndroidAdb(
   device: DeviceInfo,
   args: readonly string[],
   options?: Readonly<{ allowFailure?: boolean; stdin?: string }>,
-): Promise<ExecResult> {
+) {
   const { runAndroidAdb } = await loadAndroidMechanics();
   return await runAndroidAdb(device, args, options);
 }
@@ -144,7 +167,7 @@ async function writeAndroidDevPrefs(
   try {
     await writeAndroidDevPrefsFiles(device, packageName, files);
   } catch (error) {
-    throw androidRuntimeHintsWriteError(error, packageName);
+    throw androidRuntimeHintsError(error, packageName, 'write');
   }
 }
 
@@ -153,28 +176,24 @@ async function assertAndroidAppSandboxAccessible(
   packageName: string,
 ): Promise<void> {
   const probeArgs = deviceShellArgv('adb', 'shell', ['run-as', packageName, 'id']);
-  const probeResult = await runRuntimeHintsAndroidAdb(device, probeArgs, { allowFailure: true });
-  if (probeResult.exitCode === 0) return;
-  throw androidRuntimeHintsProbeError(probeResult, packageName, probeArgs);
+  try {
+    const probeResult = await runRuntimeHintsAndroidAdb(device, probeArgs, { allowFailure: true });
+    if (probeResult.exitCode === 0) return;
+    const { androidAdbResultError } = await loadAndroidMechanics();
+    throw androidAdbResultError('adb run-as probe failed', probeResult, { args: probeArgs });
+  } catch (error) {
+    throw isUntypedAdbFailure(error)
+      ? androidRuntimeHintsError(error, packageName, 'probe')
+      : error;
+  }
 }
 
-function androidRuntimeHintsProbeError(
-  result: ExecResult,
-  packageName: string,
-  args: readonly string[],
-): AppError {
-  const runAsDenied = isAndroidRunAsDeniedOutput(result.stdout, result.stderr);
-  return new AppError(
-    'COMMAND_FAILED',
-    runAsDenied
-      ? `Failed to access Android app sandbox for ${packageName}`
-      : `Failed to probe Android app sandbox for ${packageName}`,
-    execFailureDetails(result, {
-      package: packageName,
-      cmd: 'adb',
-      args,
-      hint: runAsDenied ? ANDROID_RUN_AS_HINT : ANDROID_PROBE_HINT,
-    }),
+/** A cancellation, deadline or other typed error keeps its own message and hint. */
+function isUntypedAdbFailure(error: unknown): error is AppError {
+  return (
+    error instanceof AppError &&
+    error.code === 'COMMAND_FAILED' &&
+    error.details?.reason === undefined
   );
 }
 
@@ -196,23 +215,37 @@ async function writeAndroidDevPrefsFiles(
   }
 }
 
-function androidRuntimeHintsWriteError(error: unknown, packageName: string): AppError {
+function androidRuntimeHintsError(
+  error: unknown,
+  packageName: string,
+  step: keyof typeof ANDROID_RUNTIME_HINTS_STEPS,
+): AppError {
   const appErr = asAppError(error);
   if (appErr.code === 'TOOL_MISSING') return appErr;
   const stdout = typeof appErr.details?.stdout === 'string' ? appErr.details.stdout : '';
   const stderr = typeof appErr.details?.stderr === 'string' ? appErr.details.stderr : '';
-  const runAsDenied = isAndroidRunAsDeniedOutput(stdout, stderr);
+  // A command timeout keeps its own message and hint: the killed process's partial output is
+  // not a run-as verdict.
+  const timedOut = isCommandTimeoutError(appErr);
+  const runAsDenied = !timedOut && isAndroidRunAsDeniedOutput(stdout, stderr);
+  const { phase, message, reason, hint } = ANDROID_RUNTIME_HINTS_STEPS[step];
   return new AppError(
     'COMMAND_FAILED',
-    runAsDenied
-      ? `Failed to access Android app sandbox for ${packageName}`
-      : `Failed to write Android runtime hints for ${packageName}`,
+    timedOut
+      ? appErr.message
+      : runAsDenied
+        ? `Failed to access Android app sandbox for ${packageName}`
+        : `${message} for ${packageName}`,
     {
       ...(appErr.details ?? {}),
       package: packageName,
       cmd: 'adb',
-      phase: 'write-runtime-hints',
-      hint: runAsDenied ? ANDROID_RUN_AS_HINT : ANDROID_WRITE_HINT,
+      // A write cancelled or past its deadline keeps its own reason.
+      reason:
+        appErr.details?.reason ??
+        (runAsDenied ? ANDROID_RUNTIME_HINTS_REASONS.runAsDenied.reason : reason),
+      phase,
+      hint: timedOut ? (appErr.details?.hint ?? hint) : runAsDenied ? ANDROID_RUN_AS_HINT : hint,
     },
     appErr,
   );
