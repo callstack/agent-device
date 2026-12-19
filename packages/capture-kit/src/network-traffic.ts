@@ -134,22 +134,21 @@ export function mergeNetworkScans(
   const identities = new Map<NetworkEntry, string>();
   const rendered = new Map<NetworkEntry, string>();
   const seen = new Set<string>();
-  // Rendered identities count per kept entry: an already-masked line from the other window meets
-  // the same request through its rendering, and each meeting consumes one count, so alike
-  // renderings of distinct source requests each keep their own entry.
+  // Rendering credits belong to the primary rows alone: a secondary row meets the history through
+  // the renderings the primary carries, and a secondary row never spends a credit on another
+  // secondary row.
   const renderedCounts = new Map<string, number>();
   const identityOf = (entry: NetworkEntry, scan: NetworkScan) =>
     scan.entryIdentities.get(entry) ?? networkEntryKey(entry);
   const renderedOf = (entry: NetworkEntry, scan: NetworkScan) =>
     scan.renderedIdentities.get(entry) ?? networkEntryKey(entry);
-  const keep = (entry: NetworkEntry, identity: string, renderedId: string) => {
+  for (const entry of entries) {
+    const identity = identityOf(entry, primary);
+    const renderedId = renderedOf(entry, primary);
     identities.set(entry, identity);
     rendered.set(entry, renderedId);
     seen.add(identity);
     renderedCounts.set(renderedId, (renderedCounts.get(renderedId) ?? 0) + 1);
-  };
-  for (const entry of entries) {
-    keep(entry, identityOf(entry, primary), renderedOf(entry, primary));
   }
   // Exact source matches are reserved first: a pairing an exact match consumes cannot also meet
   // through a rendering, whatever order the rows arrive in.
@@ -176,7 +175,9 @@ export function mergeNetworkScans(
         continue;
       }
     }
-    keep(entry, identity, renderedId);
+    identities.set(entry, identity);
+    rendered.set(entry, renderedId);
+    seen.add(identity);
     entries.push(entry);
   }
   // The two windows can cover different, overlapping, or disjoint traffic. A
@@ -225,7 +226,12 @@ export function readRecentNetworkTrafficFromText(
   // the entry projection and every metadata index alike, so no consumer reads a line the rules
   // have not met. A blank line keeps an empty slot, and every index stays aligned by line.
   const records = renderScanRecords(lines, redactPatterns, trailingNewline);
-  const cfNetwork = indexCfNetworkScan(records, options.backend, options.joinCfNetworkOutcomes);
+  const cfNetwork = indexCfNetworkScan(
+    records,
+    lines,
+    options.backend,
+    options.joinCfNetworkOutcomes,
+  );
   const entries: NetworkEntry[] = [];
   const entryIdentities = new Map<NetworkEntry, string>();
   const renderedIdentities = new Map<NetworkEntry, string>();
@@ -277,6 +283,7 @@ export function readRecentNetworkTrafficFromText(
 /** The Apple connection index a scan window carries, when its backend logs connections. */
 function indexCfNetworkScan(
   records: string[],
+  sourceLines: string[],
   backend: LogBackend | undefined,
   joinOutcomes: boolean | undefined,
 ): Readonly<{
@@ -287,14 +294,32 @@ function indexCfNetworkScan(
   if (!isAppleBackend(backend)) {
     return { connections: undefined, openingOutcomes: undefined, unnamedRequestIds: [] };
   }
-  const connections = indexCfNetworkConnections(records);
+  // One owner of the scan's connection openings, taken from the physical records before any
+  // rendering: masking the URL or its label cannot hide that the opening happened, and no
+  // unrelated line counts as an opening. The sanitized record supplies only the key and the
+  // origin.
+  const openings = indexCfNetworkOpenings(sourceLines);
+  const connections = indexCfNetworkConnections(records, openings);
   const openingOutcomes =
-    connections && joinOutcomes ? indexCfNetworkOpeningOutcomes(records) : undefined;
+    connections && joinOutcomes ? indexCfNetworkOpeningOutcomes(records, openings) : undefined;
   return {
     connections,
     openingOutcomes,
     unnamedRequestIds: connections ? collectUnnamedCfNetworkTasks(records, connections) : [],
   };
+}
+
+/**
+ * The physical records that opened a connection, by line index: an opening is a source line
+ * carrying the connection URL, read before the rules rendered the record.
+ */
+function indexCfNetworkOpenings(lines: readonly string[]): ReadonlyMap<number, string> {
+  const openings = new Map<number, string>();
+  for (const [lineIndex, line] of lines.entries()) {
+    const connection = CFNETWORK_CONNECTION_URL.exec(line)?.[1];
+    if (connection !== undefined) openings.set(lineIndex, connection);
+  }
+  return openings;
 }
 
 /**
@@ -354,26 +379,27 @@ const REQUEST_BODY_FALLBACK_KEYS = ['requestBody', 'body', 'payload', 'request']
 const RESPONSE_BODY_FALLBACK_KEYS = ['responseBody', 'response'] as const;
 
 /**
- * Every window line as the scan's one sanitized record: the trimmed line rendered under the
- * rules as a physical record with its terminator, or empty for a blank line. The records feed
- * the entry projection and every metadata index alike, so their slots stay aligned by line.
+ * Every window line as the scan's one sanitized record. The rules meet the physical record as
+ * the source held it — leading and trailing whitespace and a CRLF carriage return included, with
+ * its terminator — so a rule spanning the whitespace or the terminator finds its match; the trim
+ * is display, applied after the masks. The records feed the entry projection and every metadata
+ * index alike, and a blank line keeps an empty slot, so every index stays aligned by line.
  */
 function renderScanRecords(
   lines: string[],
   patterns: readonly RegExp[] | undefined,
   trailingNewline: boolean,
 ): string[] {
-  if (patterns === undefined || patterns.length === 0) {
-    return lines.map((line) => line.trim());
-  }
   return lines.map((line, index) => {
-    const original = line.trim();
-    if (!original) return '';
     // A record carries its terminator unless it is the window's final unterminated fragment;
     // with a trailing newline, every record — the last included — was terminated in the source.
     const terminated = trailingNewline || index < lines.length - 1;
-    const record = terminated ? `${original}\n` : original;
-    return renderNetworkLine(original, record, parseEmbeddedNetworkJson(original), patterns);
+    const record = terminated ? `${line}\n` : line;
+    const rendered =
+      patterns === undefined || patterns.length === 0
+        ? line
+        : renderNetworkLine(line, record, parseEmbeddedNetworkJson(line), patterns);
+    return rendered.trim();
   });
 }
 
@@ -618,19 +644,22 @@ function clampInt(value: number | undefined, fallback: number, min: number, max:
  * a definite negative. Resolving the summary against the connection it reused
  * recovers the origin; the request path is not in the log at all.
  */
-function indexCfNetworkConnections(lines: readonly string[]): CfNetworkConnectionIndex {
+function indexCfNetworkConnections(
+  records: readonly string[],
+  openings: ReadonlyMap<number, string>,
+): CfNetworkConnectionIndex {
   const index = new Map<string, { lineIndex: number; origin: string | undefined }[]>();
-  for (const [lineIndex, line] of lines.entries()) {
-    const match = CFNETWORK_CONNECTION_URL.exec(line);
-    if (!match) continue;
-    const key = cfNetworkConnectionKey(line, match[1] as string);
+  for (const [lineIndex, record] of records.entries()) {
+    const connection = openings.get(lineIndex);
+    if (connection === undefined) continue;
+    const key = cfNetworkConnectionKey(record, connection);
     if (key === undefined) continue;
-    // An opening whose origin the rules cannot name stays in the index as a boundary: the reused
-    // task resolves against the most recent opening, and never falls back across an origin it
-    // cannot show — that would name an origin the task never contacted.
-    const origin = readCfNetworkOrigin(match[2] as string);
-    const openings = index.get(key);
-    if (openings) openings.push({ lineIndex, origin });
+    // The origin comes only from the sanitized record: an origin the rules masked stays the
+    // boundary a reused task resolves against, and never falls back across it — that would name
+    // an origin the task never contacted.
+    const origin = readCfNetworkOrigin(CFNETWORK_CONNECTION_URL.exec(record)?.[2] ?? '');
+    const indexed = index.get(key);
+    if (indexed) indexed.push({ lineIndex, origin });
     else index.set(key, [{ lineIndex, origin }]);
   }
   return index;
@@ -669,11 +698,6 @@ function readCfNetworkOpeningSummary(
   };
 }
 
-function readCfNetworkOpeningKey(line: string): string | undefined {
-  const opening = CFNETWORK_CONNECTION_URL.exec(line);
-  return opening ? cfNetworkConnectionKey(line, opening[1] as string) : undefined;
-}
-
 /**
  * An opening line names the URL; the summary of the task that opened the connection names the
  * outcome. A summary without `reused` belongs to that task, and it follows the most recent opening
@@ -681,17 +705,20 @@ function readCfNetworkOpeningKey(line: string): string | undefined {
  * Keys are opening line indexes.
  */
 function indexCfNetworkOpeningOutcomes(
-  lines: readonly string[],
+  records: readonly string[],
+  openings: ReadonlyMap<number, string>,
 ): ReadonlyMap<number, CfNetworkOutcome> {
   const latestOpening = new Map<string, number>();
   const outcomes = new Map<number, CfNetworkOutcome>();
-  for (const [lineIndex, line] of lines.entries()) {
-    const openingKey = readCfNetworkOpeningKey(line);
+  for (const [lineIndex, record] of records.entries()) {
+    const connection = openings.get(lineIndex);
+    const openingKey =
+      connection === undefined ? undefined : cfNetworkConnectionKey(record, connection);
     if (openingKey !== undefined) {
       latestOpening.set(openingKey, lineIndex);
       continue;
     }
-    const summary = readCfNetworkOpeningSummary(line);
+    const summary = readCfNetworkOpeningSummary(record);
     const opened = summary && latestOpening.get(summary.key);
     if (summary && opened !== undefined && !outcomes.has(opened)) {
       outcomes.set(opened, summary.outcome);

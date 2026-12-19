@@ -318,6 +318,41 @@ test('an exact match reserves its rendering so the masked row stays distinct', a
   }
 });
 
+// The rendering credits belong to the recovery rows alone: the live window's original and its
+// already-masked rendering are two rows of one window, and neither spends a credit on the other,
+// whatever order they arrive in.
+test('secondary rows spend no rendering credit on each other', async () => {
+  const original =
+    '01-01 00:00:01.000 D/App (222): GET https://api.example.test/items status=200 body: SYNTHAAA';
+  const masked =
+    '01-01 00:00:01.000 D/App (222): GET https://api.example.test/items status=200 body: [REDACTED]';
+  const unrelated =
+    '01-01 00:00:00.500 D/App (222): GET https://api.example.test/unrelated status=200';
+  for (const liveText of [`${original}\n${masked}`, `${masked}\n${original}`]) {
+    const result = await dumpAndroidNetworkTraffic(
+      host({
+        marker: { status: 'missing' },
+        command: (request) => commandResult(request, '222'),
+        env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`SYNTH\w+` },
+        appLogText: liveText,
+        logcat: [
+          '01-01 00:00:00.000 I/ActivityManager( 100): Start proc 222:com.example.app/u0a1',
+          unrelated,
+        ].join('\n'),
+      }),
+      device,
+      input({ appLogSnapshot: { state: 'ended', startedAt: 1 } }),
+      new AbortController().signal,
+    );
+
+    if (result.source !== 'app-log') throw new Error('expected app-log result');
+    // The unrelated recovery row plus the live original and its masked rendering: three
+    // distinct source rows in both orders.
+    expect(result.dump.entries).toHaveLength(3);
+    expect(JSON.stringify(result)).not.toContain('SYNTHAAA');
+  }
+});
+
 // The scan budget counts physical records: a trailing newline's empty split segment is an
 // artifact of the split, not a line, and it must not push the first record out of the window.
 test('the scan budget keeps the first record when history ends with a newline', async () => {

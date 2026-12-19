@@ -243,6 +243,20 @@ test('an anchored fallback field is redacted in the field, the raw line, and the
   assert.doesNotMatch(JSON.stringify(summary.dump), /PRIVATE/);
 });
 
+// A rule can span the whitespace a line carries into its terminator. The record meets the rules
+// as the source held it — leading and trailing whitespace and the real terminator included — and
+// the trim is display, applied after the masks.
+test('a rule spanning trailing whitespace and the terminator meets the physical record', () => {
+  const line = '2026-02-24T10:00:24Z GET https://api.example.test/ws status=200 body: SECRET  ';
+  const { dump } = readRecentNetworkTrafficFromText(`${line}\n`, {
+    ...PARSER_OPTIONS,
+    redactPatterns: [/SECRET[ ]+\n/g],
+  });
+
+  assert.equal(dump.entries[0]?.requestBody, '[REDACTED]');
+  assert.doesNotMatch(JSON.stringify(dump), /SECRET/);
+});
+
 // A rule can anchor to the source context around a value instead of the value's own edges: it
 // matches the line through its escapes, and the record consumers reparse carries the redaction —
 // the original decoded value is never handed to a consumer beside the rendered line.
@@ -740,6 +754,40 @@ test('a masked opening ends the connection search a reused task resolves against
   // Only the opening line's own entry remains; the reused task surfaces nowhere, so it cannot
   // carry the earlier opening's origin.
   assert.equal(dump.entries.length, 1);
+});
+
+// The rule consumes the `url:` label together with the URL, so the rendered record no longer
+// reads as an opening by its URL. The openings owner works from the physical records before any
+// rendering: the masked opening stays the boundary the reused task resolves against, and the
+// task summary's outcome belongs to it — not to the earlier localhost entry.
+test('a masked opening stays the boundary and the outcome owner both indexes use', () => {
+  const maskedOpening = CONNECTION_START.replace(
+    'url: http://localhost:3040/v4/messages/en_US',
+    'url: https://private.test/v1/session',
+  ).replace('18:22:27.805', '18:22:27.810');
+  const { dump } = readRecentNetworkTrafficFromText(
+    `${[CONNECTION_START, maskedOpening, OPENING_SUMMARY, REUSED_SUMMARY].join('\n')}\n`,
+    {
+      path: 'app.log',
+      exists: true,
+      backend: 'ios-simulator',
+      joinCfNetworkOutcomes: true,
+      redactPatterns: [/url: https:\/\/private\.test\/\S+/g],
+    },
+  );
+
+  const opening = dump.entries.find(
+    (entry) => entry.url === 'http://localhost:3040/v4/messages/en_US',
+  );
+  assert.ok(opening);
+  // The outcome belongs to the masked opening, which shows no entry: the localhost entry keeps
+  // no status, and the reused task resolves to no origin instead of the stale localhost one.
+  assert.equal(opening.status, undefined);
+  assert.equal(
+    dump.entries.find((entry) => entry.pathUnavailable),
+    undefined,
+  );
+  assert.equal(dump.unnamedRequests, 1);
 });
 
 test('a reused request that never got a status drops the CFNetwork sentinel', () => {

@@ -180,15 +180,22 @@ async function recoverSimulatorTraffic(
     throw error;
   }
   if (result.exitCode !== 0) return undefined;
-  const kept = result.stdout
-    .split('\n')
-    .filter((line) => line.trim() && !line.trim().startsWith(COMPACT_LOG_HEADER))
-    .slice(-input.maxScanLines);
-  if (kept.length === 0) return undefined;
-  // History keeps its original text, each kept line with its terminator: the scan's renderer
+  // History keeps its original text, each kept line with its own termination: the scan's renderer
   // meets the rules on the physical records, and a sequential pre-replacement here would consume
-  // part of a value an anchored or escaped rule must match whole.
-  const text = `${kept.join('\n')}${result.stdout.endsWith('\n') ? '\n' : ''}`;
+  // part of a value an anchored or escaped rule must match whole. The source's last segment is
+  // the fragment and carries none; filtering a final blank or ignored fragment does not take the
+  // kept lines' terminators with them.
+  const segments = result.stdout.split('\n');
+  const fragment = segments.pop() ?? '';
+  const isHistoryLine = (line: string) =>
+    line.trim() !== '' && !line.trim().startsWith(COMPACT_LOG_HEADER);
+  const kept = segments
+    .filter(isHistoryLine)
+    .slice(-input.maxScanLines)
+    .map((line) => `${line}\n`);
+  if (isHistoryLine(fragment)) kept.push(fragment);
+  const text = kept.join('');
+  if (!text.trim()) return undefined;
   return Object.freeze({
     status: 'recovered',
     scan: readAdmittedNetworkScan(

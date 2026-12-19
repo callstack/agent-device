@@ -450,6 +450,33 @@ test('a newline-consuming rule meets one recovered record without reaching the n
   expect(JSON.stringify(result)).not.toContain('SYNTHNL');
 });
 
+// A kept line keeps its own termination when the trailing fragment is blank or ignored: the
+// filtering does not take the kept records' terminators with it.
+test('a kept history line keeps its termination when the trailing fragment is ignored', async () => {
+  const result = await dumpAppleNetworkTraffic(
+    host({
+      text: '',
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`SYNTHNL\n` },
+      runSimctl: async () => ({
+        stdout: [
+          LOG_HEADER,
+          '2026-12-08 18:23:18.949 Df shopapp[54060:289df32] GET https://api.example.test/one status=200 body: SYNTHNL',
+          LOG_HEADER,
+        ].join('\n'),
+        stderr: '',
+        exitCode: 0,
+      }),
+    }),
+    simulator,
+    input({ appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(JSON.stringify(result)).not.toContain('SYNTHNL');
+  expect(result.dump.entries[0]?.url).toBe('https://api.example.test/one');
+});
+
 test('an invalid redaction pattern leaves an empty history window as empty', async () => {
   const result = await dumpAppleNetworkTraffic(
     host({
