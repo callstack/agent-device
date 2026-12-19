@@ -4,6 +4,7 @@ import type { DaemonPlatformServices } from '../../../core/platform-services.ts'
 import { claimOwnerVisible } from '../../session-routing.ts';
 import { resolveRequestTargetDeviceSelection } from '../../../core/request-device-resolution.ts';
 import { resolveOpenApplicationRuntimeUse } from '@agent-device/contracts/application-lifecycle-runtime-plan';
+import { OPEN_LAUNCH_ARGUMENTS_SUBJECT } from '@agent-device/contracts/application-lifecycle-runtime';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import {
   isAndroidAppSimulator,
@@ -104,6 +105,7 @@ async function admitOpenRuntime(
   const admitted = await admitRuntimeUse<typeof use.required, readonly [], readonly []>({
     device,
     command: 'open',
+    subject: req.flags?.launchArgs?.length ? OPEN_LAUNCH_ARGUMENTS_SUBJECT : undefined,
     use,
     bindDevice: params.bindDevice,
     inspectFacts: params.inspectFacts,

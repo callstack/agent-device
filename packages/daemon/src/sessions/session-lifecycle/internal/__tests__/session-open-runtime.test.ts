@@ -4,7 +4,11 @@ import { test, expect, vi, beforeEach } from 'vitest';
 import path from 'node:path';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonRequest } from '../../../../core/daemon-request.ts';
-import type { OpenApplicationInput } from '@agent-device/contracts/application-lifecycle-runtime';
+import {
+  OPEN_LAUNCH_ARGUMENTS_SUBJECT,
+  type OpenApplicationInput,
+} from '@agent-device/contracts/application-lifecycle-runtime';
+import { unavailableFact } from '@agent-device/contracts/platform-runtime';
 import { fakeCreateCommandSurface } from '../../../../__tests__/support/command-surface-fake.ts';
 
 const mockResolveTargetDevice = vi.hoisted(() => vi.fn());
@@ -180,23 +184,30 @@ test('open applies stored runtime launchUrl and reports runtime hints', async ()
   }
 });
 
-test('open rejects a false runtime-hints fact before its one implementation bind', async () => {
+const openRefusal = unavailableFact('unsupported-provider-mode', 'Launch without this option.');
+test.each([
+  {
+    feature: 'runtime hints',
+    flags: {},
+    operations: { applyRuntimeHints: openRefusal },
+  },
+  {
+    feature: 'launch arguments',
+    flags: { launchArgs: ['x'], clearAppState: true },
+    operations: {
+      openApplication: {
+        available: true as const,
+        subjects: { [OPEN_LAUNCH_ARGUMENTS_SUBJECT]: openRefusal },
+      },
+    },
+  },
+])('a first open rejects unsupported $feature before binding', async ({ flags, operations }) => {
   const sessionStore = makeSessionStore();
   const device = makeAndroidEmulator();
   mockResolveTargetDevice.mockResolvedValue(device);
   mockInspectDeviceRuntimeFacts.mockImplementationOnce(async (candidate) => {
     const facts = lifecycleRuntimeFacts(candidate);
-    return {
-      ...facts,
-      operations: {
-        ...facts.operations,
-        applyRuntimeHints: {
-          available: false as const,
-          reason: 'unsupported-provider-mode' as const,
-          hint: 'Runtime hints are unavailable for this exact provider-owned cell.',
-        },
-      },
-    };
+    return { ...facts, operations: { ...facts.operations, ...operations } };
   });
 
   const response = await handleSessionCommands({
@@ -208,7 +219,7 @@ test('open rejects a false runtime-hints fact before its one implementation bind
       session: 'runtime-open-false-fact',
       command: 'open',
       positionals: ['Demo'],
-      flags: { platform: 'android' },
+      flags: { platform: 'android', ...flags },
       runtime: { metroHost: '10.0.0.10', metroPort: 8081 },
     },
     sessionName: 'runtime-open-false-fact',
@@ -219,7 +230,12 @@ test('open rejects a false runtime-hints fact before its one implementation bind
 
   expect(response).toMatchObject({
     ok: false,
-    error: { code: 'UNSUPPORTED_OPERATION', message: 'open is not supported on this device' },
+    error: {
+      code: 'UNSUPPORTED_OPERATION',
+      message: 'open is not supported on this device',
+      details: { reason: openRefusal.reason },
+      hint: openRefusal.hint,
+    },
   });
   expect(mockInspectDeviceRuntimeFacts).toHaveBeenCalledTimes(1);
   expect(mockBindDeviceRuntime).not.toHaveBeenCalled();

@@ -921,17 +921,10 @@ test('home rides the only system button the worker answers', async () => {
   assert.deepEqual(fixture.paths().at(-1), 'POST /api/v1/execution/device-proxy/run-1/go_home');
 });
 
-test('launch arguments are refused with the deep-link hint', async () => {
+test('the interactor leaves launch argument admission to the openApplication fact', async () => {
   const { fixture, interactor } = await liveInteractor('ios');
-  await assert.rejects(
-    interactor.open('com.example.app', { launchArgs: ['--seed', '1'] }),
-    (error: unknown) =>
-      error instanceof AppError && error.details?.reason === 'unsupported-provider-mode',
-  );
-  assert.equal(
-    fixture.paths().some((request) => request.endsWith('/launch')),
-    false,
-  );
+  await interactor.open('com.example.app', { launchArgs: ['--seed', '1'] });
+  assert.deepEqual(fixture.bodyFor('launch'), { bundle_id: 'com.example.app' });
 });
 
 test('a screenshot canceled while the local write is blocked removes its temporary file', async () => {
