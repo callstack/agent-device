@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readProcessStartTime } from '@agent-device/host-kit/process';
 import * as hostProcess from '@agent-device/host-kit/process';
+import { sleep } from '@agent-device/host-kit/retry';
 import { AppError } from '@agent-device/kernel/errors';
 import { afterEach, expect, test, vi } from 'vitest';
 import { mkdtempForTestSync, createTestHostEnvironment } from '@agent-device/test-kit';
@@ -13,6 +14,12 @@ import {
 import { readDaemonStopIdentity } from '@agent-device/daemon-contracts/daemon-registration';
 import { stopRecordedDaemon } from '../daemon-client-stop.ts';
 import * as transport from '../daemon-client-transport.ts';
+
+// The exit wait's polling sleep, answered by the test's own clock.
+vi.mock('@agent-device/host-kit/retry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@agent-device/host-kit/retry')>()),
+  sleep: vi.fn(),
+}));
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -130,6 +137,69 @@ test.each([
     });
   },
 );
+
+test('stop keeps the failed stage after a signal was already sent, and claims no silence', async () => {
+  await withRecordedLiveDaemon(async (paths, pid, processStartTime) => {
+    // A virtual clock: the grace wait ends when its deadline passes, not in real time.
+    const now = { value: Date.now() };
+    vi.spyOn(Date, 'now').mockImplementation(() => now.value);
+    vi.mocked(sleep).mockImplementation(async () => {
+      now.value += 80_000;
+    });
+    // SIGTERM is recorded, never really sent; signal-0 liveness probes stay real.
+    const realKill = process.kill.bind(process);
+    const sent: Array<NodeJS.Signals | number> = [];
+    vi.spyOn(process, 'kill').mockImplementation(((
+      target: number,
+      signal?: NodeJS.Signals | number,
+    ) => {
+      if (signal === undefined || signal === 0) return realKill(target, signal ?? 0);
+      sent.push(signal);
+      return true;
+    }) as unknown as typeof process.kill);
+    // The first verification names the daemon; the re-verification after the signal is refused.
+    const command = vi
+      .spyOn(hostProcess, 'readProcessCommandEvidence')
+      .mockReturnValueOnce({ command: 'node /repo/dist/src/daemon.js' })
+      .mockReturnValue({
+        command: null,
+        unavailable: { reason: 'process-identity-read-denied', tool: '/bin/ps', errno: 'EPERM' },
+      });
+    const thrown = await stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
+      paths,
+      host: createTestHostEnvironment(),
+    }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(thrown).toBeInstanceOf(AppError);
+    const error = thrown as AppError;
+    expect(error.message).toMatch(/process-identity-read-denied \(EPERM from \/bin\/ps\)/);
+    // The failed stage's evidence travels on: the signal it recorded, the retirement, the pid.
+    expect(error.details).toMatchObject({
+      reason: 'daemon-identity-read-refused',
+      pid,
+      processStartTime,
+      terminationReason: 'identity-unverified',
+      signal: 'SIGKILL',
+      identityUnavailable: {
+        reason: 'process-identity-read-denied',
+        tool: '/bin/ps',
+        errno: 'EPERM',
+      },
+      retirement: { status: 'retained', reason: 'exit-unconfirmed' },
+    });
+    const hint = String(error.details?.hint);
+    expect(hint).toMatch(/Exit could not be confirmed\./);
+    expect(hint).toMatch(/Check that \/bin\/ps can execute for this process, then retry\./);
+    // A signal was already sent before the refused read, so the hint claims no silence.
+    expect(hint).not.toMatch(/nothing was signaled|sandbox|escalat|bypass|privile/i);
+    // SIGTERM was accepted, and the refused re-verification stopped SIGKILL before any send.
+    expect(sent).toEqual(['SIGTERM']);
+    expect(command).toHaveBeenCalledTimes(2);
+    expect(command).toHaveBeenCalledWith(pid, processStartTime);
+  });
+});
 
 test('stop keeps the unconfirmed retirement when its verification read answered', async () => {
   await withRecordedLiveDaemon(async (paths) => {
