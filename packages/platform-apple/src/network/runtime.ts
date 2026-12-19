@@ -41,15 +41,16 @@ export async function dumpAppleNetworkTraffic(
     redaction,
   );
   const notes: string[] = [];
-  // An unredactable configuration refuses the windows before any history subprocess runs. One
-  // note names a refusal that skipped content; the dump never claims a search that did not run.
+  // An unredactable configuration disables the scan before any history subprocess runs. One note
+  // names the disabled scan; the dump never claims a search that did not run, and never claims
+  // traffic the unread windows might have held.
   const windowRefused = redaction.status === 'unredactable';
   if (windowRefused) {
-    if (canRecoverSimulator(device, input, scan.dump)) {
-      notes.push(UNREDACTABLE_SIMULATOR_NOTE);
-    } else if (recent.text.trim()) {
-      notes.push(UNREDACTABLE_LIVE_NOTE);
-    }
+    notes.push(
+      canRecoverSimulator(device, input, scan.dump)
+        ? UNREDACTABLE_SIMULATOR_NOTE
+        : UNREDACTABLE_LIVE_NOTE,
+    );
   } else if (canRecoverSimulator(device, input, scan.dump)) {
     const recovery = await recoverSimulatorTraffic(
       host,
@@ -107,10 +108,10 @@ function mergeRecoveredTraffic(
 }
 
 const UNREDACTABLE_SIMULATOR_NOTE =
-  'Skipped iOS simulator log history and the live session app log because the configured redaction pattern does not compile. Fix the pattern to scan logs.';
+  'Skipped iOS simulator log history and the live session app log because the scan was disabled: the configured redaction pattern could not compile. Fix the pattern to scan logs.';
 
 const UNREDACTABLE_LIVE_NOTE =
-  'Skipped the live session app log because the configured redaction pattern does not compile. Fix the pattern to scan logs.';
+  'Skipped the live session app log because the scan was disabled: the configured redaction pattern could not compile. Fix the pattern to scan logs.';
 
 const APP_PATH_UNAVAILABLE_NOTE =
   'Skipped iOS simulator log history because the install path of the app could not be read, so history could not be limited to this app. The dump covers only the live session app log.';

@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { redactDiagnosticData } from './redaction.ts';
+import { redactDiagnosticData, redactEscapedText } from './redaction.ts';
+
+test('a zero-length-only rule allocates no masks and leaves the text unchanged', () => {
+  // `\\d*` matches only the empty string in digit-free text; it must not flood with markers.
+  const text = 'order shipped';
+  assert.equal(redactEscapedText(text, [/\d*/g]), text);
+});
+
+test('a rule that also matches empty still redacts its nonempty matches', () => {
+  // `\\d*` matches both the empty string and the digits; only the nonempty matches redact.
+  assert.equal(redactEscapedText('order 42 shipped', [/\d*/g]), 'order [REDACTED] shipped');
+});
+
+test('a mixed rule redacts its nonempty match only in the decoded escape layer', () => {
+  // `secret` appears only after the escapes decode; the rule's `\\b` zero-width matches add no masks.
+  const text = String.raw`token\u003ds\u0065cret`;
+  assert.equal(redactEscapedText(text, [/(?:secret|\b)/g]), String.raw`token\u003d[REDACTED]`);
+});
 
 test('stderr retains nested command failure details beyond 400 characters', () => {
   const stderr = `Launch request denied\n${'Context line\n'.repeat(50)}Underlying reason: device locked`;

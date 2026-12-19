@@ -42,10 +42,11 @@ export async function dumpAndroidNetworkTraffic(
     redaction,
   );
   const notes: string[] = [];
-  const context = await recoveryContext(host, device, input, signal);
-  // An unredactable configuration refuses the windows before any logcat subprocess runs. One
-  // note names a refusal that skipped content; the dump never claims a search that did not run.
+  // An unredactable configuration disables the scan before any window is read: no marker, pid,
+  // or logcat query runs, and one note names the disabled scan. The note never claims a search
+  // that did not run, and never claims traffic the unread windows might have held.
   const windowRefused = redaction.status === 'unredactable';
+  const context = windowRefused ? undefined : await recoveryContext(host, device, input, signal);
   const scan = windowRefused
     ? liveScan
     : await mergeRecoveredLogcatTraffic(
@@ -59,9 +60,7 @@ export async function dumpAndroidNetworkTraffic(
         context,
         redaction,
       );
-  if (windowRefused && (Boolean(recent.text.trim()) || Boolean(context && input.appBundleId))) {
-    notes.push(UNREDACTABLE_WINDOW_NOTE);
-  }
+  if (windowRefused) notes.push(UNREDACTABLE_WINDOW_NOTE);
   if (!input.appLogSnapshot) {
     notes.push(
       'Capture uses the session app log file. For fresh traffic, run logs clear --restart before reproducing requests.',
@@ -121,7 +120,7 @@ async function mergeRecoveredLogcatTraffic(
 }
 
 const UNREDACTABLE_WINDOW_NOTE =
-  'Skipped recent Android app-log traffic because the configured redaction pattern does not compile. Fix the pattern to scan logs.';
+  'Skipped the Android app-log windows because the scan was disabled: the configured redaction pattern could not compile. Fix the pattern to scan logs.';
 
 async function runOptionalRecoveryCommand(
   host: PlatformRuntimeHost,

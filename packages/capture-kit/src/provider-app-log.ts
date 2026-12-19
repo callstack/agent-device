@@ -70,7 +70,7 @@ export type ProviderAppLogOptions<
 }>;
 
 const UNREDACTABLE_WINDOW_NOTE =
-  'Skipped the session app-log window because the configured redaction pattern does not compile. Fix the pattern to scan logs.';
+  'Skipped the session app-log window because the scan was disabled: the configured redaction pattern could not compile. Fix the pattern to scan logs.';
 
 /**
  * App-log and app-log-backed network operations for a provider that reads its log tail remotely.
@@ -172,10 +172,10 @@ export function createProviderAppLogOperations<
         redaction,
       );
       const notes: string[] = [];
-      // An unredactable configuration refuses the window before any line is read. One note names
-      // the refusal; the dump never claims a search that did not run.
+      // An unredactable configuration disables the scan before any line is read. One note names
+      // the disabled scan; the dump never claims a search that did not run.
       const windowRefused = redaction.status === 'unredactable';
-      if (windowRefused && recent.text.trim()) notes.push(UNREDACTABLE_WINDOW_NOTE);
+      if (windowRefused) notes.push(UNREDACTABLE_WINDOW_NOTE);
       if (dump.entries.length === 0 && !windowRefused) {
         notes.push('No HTTP(s) entries were found in recent session app logs.');
       }

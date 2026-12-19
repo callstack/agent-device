@@ -179,6 +179,17 @@ test('an anchored whole-value rule redacts a decoded body and nested header, and
   assert.doesNotMatch(JSON.stringify(dump), /SYNTHBODYWHOLE|SYNTHNESTEDHEADER/);
 });
 
+test('a zero-width-only rule allocates no masks and leaves the dump unchanged', () => {
+  const { dump } = readRecentNetworkTrafficFromText(`${DECODED_URL}\n`, {
+    ...PARSER_OPTIONS,
+    // `\\b` matches only the empty string: nothing may redact, and nothing may flood.
+    redactPatterns: [/\b/g],
+  });
+
+  assert.equal(dump.entries[0]?.url, 'https://api.example.test/v1/items?token=SYNTHURLMARKER');
+  assert.doesNotMatch(JSON.stringify(dump), /\[REDACTED\]/);
+});
+
 test('parses the existing include projections and newest-first order', () => {
   const { dump } = readRecentNetworkTrafficFromText(
     [

@@ -276,14 +276,17 @@ const ESCAPED_TEXT_REDACTED = '[REDACTED]';
 
 /**
  * The text with every match of the configured `patterns` replaced, reading each layer of escaping the
- * text may hold, so a pattern matches a value it spells with an escape too. Each pattern must be global.
- * A mask covers the stretch of the original text the match spells.
+ * text may hold, so a pattern matches a value it spells with an escape too. Each pattern must be
+ * global. A zero-length match allocates no mask, so a rule that can match empty cannot flood the
+ * text; the nonempty matches of that same rule still redact. A mask covers the stretch of the
+ * original text the match spells.
  */
 export function redactEscapedText(text: string, patterns: readonly RegExp[]): string {
   const masks: RedactionMask[] = [];
   for (const reading of escapedReadings(text)) {
     for (const pattern of patterns) {
       for (const match of reading.text.matchAll(pattern)) {
+        if (match[0].length === 0) continue;
         const start = reading.originalAt(match.index);
         masks.push({
           start,

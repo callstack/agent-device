@@ -112,38 +112,47 @@ test('the live window redacts a secret that only matches after JSON decoding', a
   expect(JSON.stringify(result)).not.toContain('SYNTHANDROIDMARKER');
 });
 
-test('an invalid redaction pattern refuses the windows before any logcat subprocess runs', async () => {
+test('an invalid redaction pattern disables the scan before any device query runs', async () => {
   const command = vi.fn((request: HostCommandRequest) => commandResult(request, '222'));
+  const readProcessMarker = vi.fn(async () => ({
+    status: 'decoded' as const,
+    marker: { pid: 42, startTime: 'start', command: 'adb logcat --pid 111' },
+  }));
   const result = await dumpAndroidNetworkTraffic(
     host({
       marker: { status: 'missing' },
       command,
+      readProcessMarker,
       env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(' },
       appLogText: DECODED_ANDROID_LINE,
       logcat: '',
     }),
     device,
-    input({ appLogSnapshot: { state: 'ended', startedAt: 1 } }),
+    // An active tracked stream is the path that would otherwise query the pid before refusing.
+    input({ appLogSnapshot: { state: 'active', startedAt: 1 } }),
     new AbortController().signal,
   );
 
   if (result.source !== 'app-log') throw new Error('expected app-log result');
   expect(result.dump.entries).toEqual([]);
-  // The windows were refused before any line was read, so no scan counts moved and adb never ran.
+  // The scan was disabled before any window was read: no marker read, no pid query, no logcat.
   expect(result.dump.scannedLines).toBe(0);
   expect(result.dump.matchedLines).toBe(0);
+  expect(readProcessMarker).not.toHaveBeenCalled();
   expect(command).not.toHaveBeenCalled();
   expect(JSON.stringify(result)).not.toContain('SYNTHANDROIDMARKER');
-  expect(result.notes).toContainEqual(expect.stringContaining('does not compile'));
+  expect(result.notes).toContainEqual(expect.stringContaining('could not compile'));
   expect(result.notes.some((note) => note.includes('No HTTP(s) entries'))).toBe(false);
 });
 
-test('an invalid redaction pattern refuses the recovery window without reading it', async () => {
+test('an invalid redaction pattern disables the recovery window without reading it', async () => {
   const command = vi.fn((request: HostCommandRequest) => commandResult(request, '222'));
+  const readProcessMarker = vi.fn(async () => ({ status: 'missing' as const }));
   const result = await dumpAndroidNetworkTraffic(
     host({
       marker: { status: 'missing' },
       command,
+      readProcessMarker,
       env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(' },
       logcat: [
         '01-01 00:00:00.000 I/ActivityManager( 100): Start proc 222:com.example.app/u0a1',
@@ -156,10 +165,11 @@ test('an invalid redaction pattern refuses the recovery window without reading i
   );
 
   if (result.source !== 'app-log') throw new Error('expected app-log result');
-  // The live window is empty, so only the refused recovery window explains the empty dump.
+  // The live window is empty, so only the disabled scan explains the empty dump.
   expect(result.dump.entries).toEqual([]);
+  expect(readProcessMarker).not.toHaveBeenCalled();
   expect(command).not.toHaveBeenCalled();
-  expect(result.notes).toContainEqual(expect.stringContaining('does not compile'));
+  expect(result.notes).toContainEqual(expect.stringContaining('could not compile'));
   expect(result.notes.join(' ')).not.toContain('Recovered');
 });
 
@@ -201,6 +211,7 @@ function host(options: {
   appLogText?: string;
   logcat: string | Error;
   env?: NodeJS.ProcessEnv;
+  readProcessMarker?: PlatformRuntimeHost['appLogs']['readProcessMarker'];
 }): PlatformRuntimeHost {
   return {
     ...unusedAppLogHost(),
@@ -228,7 +239,7 @@ function host(options: {
         text: options.appLogText ?? '',
         skippedLines: 0,
       }),
-      readProcessMarker: async () => options.marker,
+      readProcessMarker: options.readProcessMarker ?? (async () => options.marker),
     },
     networkTransports: { resolve: async () => ({ mode: 'local' }) },
   };

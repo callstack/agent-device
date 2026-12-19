@@ -317,7 +317,7 @@ test('the provider app-log dump refuses an unredactable window instead of parsin
   expect(result.dump.scannedLines).toBe(0);
   expect(result.dump.matchedLines).toBe(0);
   expect(JSON.stringify(result)).not.toContain('SYNTHPROVIDERMARKER');
-  expect(result.notes).toContainEqual(expect.stringContaining('does not compile'));
+  expect(result.notes).toContainEqual(expect.stringContaining('could not compile'));
   expect(result.notes.some((note) => note.includes('No HTTP(s) entries'))).toBe(false);
 });
 
