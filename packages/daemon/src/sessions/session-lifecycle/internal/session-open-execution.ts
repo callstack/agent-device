@@ -65,6 +65,7 @@ import { findSessionDeviceConflict } from '../../open-device-contention-wait.ts'
 import {
   claimOwnerVisible,
   isUnleasedLocalClaimRequest,
+  resolveCallerScopeRoot,
   resolvePublicSessionName,
 } from '../../session-routing.ts';
 import { applicationLifecycleExecutionFromRequest } from '../../application-lifecycle-execution.ts';
@@ -72,7 +73,9 @@ import {
   abandonDeviceClaim,
   acquireDeviceClaim,
   clearDeviceClaim,
+  findCoveringOpenSessionClaim,
   renewDeviceClaim,
+  type DeviceClaim,
   type DeviceClaimAcquireResult,
   type DeviceClaimSessionOwnership,
   type DeviceClaimReconciler,
@@ -81,6 +84,7 @@ import {
 import { appendResponseWarning } from './session-open-warnings.ts';
 import { buildDeviceClaimConflictError } from '../../../resources/device/device-claim-conflict.ts';
 import { deviceClaimRuleForOwner } from '../../../resources/device/device-claim-rule.ts';
+import { replayTestAttemptParentSession } from '../../../resources/device/replay-test-attempt-session.ts';
 import { errorResponse, type DaemonResponse } from '@agent-device/kernel/contracts';
 
 const OPEN_CLAIM_REASONS = {
@@ -607,6 +611,32 @@ async function acquireDeviceClaimForOwner(params: {
   }
 }
 
+/**
+ * The claim a replay test attempt session (#5129) borrows: the live `open-session` claim its
+ * own parent session holds for this device, recorded by this daemon from this request's
+ * workspace root. The attempt's name alone borrows nothing — the record must name the derived
+ * parent, belong to this daemon, and come from the borrowing request's workspace.
+ */
+function findBorrowedAttemptParentClaim(params: {
+  req: DaemonRequest;
+  host: HostEnvironment;
+  device: DeviceInfo;
+  sessionName: string;
+  sessionStore: SessionStore;
+}): DeviceClaim | undefined {
+  const parentSession = replayTestAttemptParentSession(params.sessionName);
+  if (parentSession === undefined) return undefined;
+  const requestScopeRoot = resolveCallerScopeRoot(requestCwd(params.req, params.host));
+  return findCoveringOpenSessionClaim({
+    device: params.device,
+    coveredSessions: [parentSession],
+    coveredClaimIsOwnedByRequest: (claim) =>
+      resolveCallerScopeRoot(claim.workspace) === requestScopeRoot,
+    stateDir: params.sessionStore.resolveDaemonStateDir(),
+    env: params.host.env,
+  });
+}
+
 export async function openNewSessionWithDeviceClaim(params: {
   host: HostEnvironment;
   req: SessionOpenRequest;
@@ -639,19 +669,39 @@ export async function openNewSessionWithDeviceClaim(params: {
     platformServices,
   } = params;
   requireOpenSessionAdmission(req, sessionStore, undefined);
-  const conflict = findSessionDeviceConflict({ req, device, sessionStore });
+  // #5129: an attempt session opens on the device its own parent session holds. The parent's
+  // verified claim stands in for this open's own: neither the session contention check nor
+  // claim acquisition refuses it, the attempt takes no claim of its own, and its close
+  // releases nothing the parent holds.
+  const borrowedParentClaim =
+    deviceClaimRuleForOwner(lifecycle.owner) === 'ordinary'
+      ? findBorrowedAttemptParentClaim({
+          req,
+          host: params.host,
+          device,
+          sessionName,
+          sessionStore,
+        })
+      : undefined;
+  const conflict =
+    borrowedParentClaim === undefined
+      ? findSessionDeviceConflict({ req, device, sessionStore })
+      : undefined;
   if (conflict) return { type: 'response', response: conflict };
 
-  const ownerClaim = await acquireDeviceClaimForOwner({
-    host: params.host,
-    req,
-    device,
-    owner: lifecycle.owner,
-    sessionName,
-    sessionStore,
-    reconcileOrphanedDeviceClaim,
-    platformServices,
-  });
+  const ownerClaim =
+    borrowedParentClaim === undefined
+      ? await acquireDeviceClaimForOwner({
+          host: params.host,
+          req,
+          device,
+          owner: lifecycle.owner,
+          sessionName,
+          sessionStore,
+          reconcileOrphanedDeviceClaim,
+          platformServices,
+        })
+      : ({ status: 'not-required' } as const);
   if (ownerClaim.status === 'conflict')
     return {
       type: 'response',
