@@ -1,6 +1,7 @@
 import {
   classifyProcessIdentityReadFailure,
   isProcessAlive,
+  judgeProcessIdentity,
   processStartTimesDiffer,
   isProcessPid,
   readHostProcessIdentityObservations,
@@ -31,10 +32,10 @@ export function isAgentDeviceDaemonCommand(command: string): boolean {
 }
 
 /**
- * The one production verifier. Ownership stands on the command alone — read and matched before any
- * signal, independently of every other claim — with `onUnavailable` carrying the failure of its own
- * command read when that read never ran. A command that is unreadable, mismatched, or empty is
- * ambiguity, however well the lifetime is confirmed, and ambiguity refuses.
+ * The one production verifier. Ownership stands on the daemon command alone while the command is
+ * readable, with `onUnavailable` carrying the failure of its own command read when that read never
+ * ran. A command that never ran leaves the one proof {@link judgeProcessIdentity} holds for every
+ * recorded owner: an exact in-process lifetime.
  */
 export function isAgentDeviceDaemonProcess(
   pid: number,
@@ -44,8 +45,18 @@ export function isAgentDeviceDaemonProcess(
   if (!expectedStartTime) return false;
   if (!isProcessAlive(pid)) return false;
   const command = readProcessCommand(pid, expectedStartTime, onUnavailable);
-  if (!command) return false;
-  return isAgentDeviceDaemonCommand(command);
+  if (command) return isAgentDeviceDaemonCommand(command);
+  const observed = readHostProcessIdentityObservations([pid]).get(pid);
+  return (
+    judgeProcessIdentity(
+      { startTime: expectedStartTime },
+      {
+        startTime: observed?.startTime ?? null,
+        command: null,
+        zombie: observed === undefined ? null : observed.state.startsWith('Z'),
+      },
+    ) === 'ours'
+  );
 }
 
 function trySignalProcess(pid: number, signal: NodeJS.Signals): boolean {

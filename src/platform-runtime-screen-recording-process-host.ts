@@ -58,8 +58,10 @@ function markerOf(
   facts: HostProcessIdentityFacts | undefined,
 ): ManagedProcessIdentity | undefined {
   const startTime = facts?.startTime;
-  const command = facts?.command;
-  return startTime && command ? Object.freeze({ pid, startTime, command }) : undefined;
+  if (!startTime) return undefined;
+  // A marker whose command the host did not answer records the exact lifetime alone; the ownership
+  // proof then rests on that lifetime, exactly as judgeProcessIdentity rules for every owner.
+  return Object.freeze({ pid, startTime, command: facts?.command ?? '' });
 }
 
 export async function resolveManagedProcessTree(
@@ -132,7 +134,7 @@ async function readOwnershipEvidence(
     facts,
   );
   if (verdict === 'exited') return 'gone';
-  if (marker.startTime.length === 0 || marker.command.length === 0) return 'not-ours';
+  if (marker.startTime.length === 0) return 'not-ours';
   if (verdict === 'reassigned') return 'not-ours';
   if (verdict === 'ours') return 'ours';
   // The host answered both facts and they do not name the marker: a refusal that also holds the
