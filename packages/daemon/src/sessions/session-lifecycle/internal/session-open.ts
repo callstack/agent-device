@@ -61,10 +61,8 @@ import {
   renewOpenSessionClaim,
   type SessionOpenResult,
 } from './session-open-execution.ts';
-import {
-  openSeesDeviceHeldByOtherUnderClaimLock,
-  withFailedOpenLaunchCleanup,
-} from './session-open-launch-cleanup.ts';
+import { withFailedOpenLaunchCleanup } from './session-open-launch-cleanup.ts';
+import { composeAndroidEmulatorLaunchStop } from '../../android-emulator-launch-stop.ts';
 import { resolveOpenRuntimeHintPlan } from '../../session-runtime.ts';
 import { admitOpenMetro } from './session-metro-forward.ts';
 import { requireOpenSessionAdmission } from './session-open-state.ts';
@@ -338,15 +336,16 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
       launchReported = true;
       androidLaunchIdentity = identity;
     },
-    // #4867: while this open is still booting, a second open can bind to the booting serial and
-    // become the emulator's owner. Readiness asks this before it stops its own launch.
-    isAndroidEmulatorHeldByOther: (device) =>
-      openSeesDeviceHeldByOtherUnderClaimLock({
-        sessionStore,
-        sessionName,
-        workspace: requestCwd(req, params.host),
-        device,
-      }),
+    // #4867/#4993: while this open is still booting, a second client can bind to the booting serial
+    // and become the emulator's owner. Readiness settles its own launch only through this stop,
+    // which answers ownership under the device's claim lock before it signals anything.
+    stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
+      sessionStore,
+      sessionName,
+      workspace: requestCwd(req, params.host),
+      deviceShutdownDenied: params.deviceShutdownDenied === true,
+      launchedProcess: params.platformServices.launchedDeviceProcess,
+    }),
   });
   const selection = booted ? { ...markSelectionBootOccurred(resolved), device: booted } : resolved;
   const device = selection.device;

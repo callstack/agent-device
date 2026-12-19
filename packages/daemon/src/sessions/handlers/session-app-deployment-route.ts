@@ -23,9 +23,18 @@ export async function handleSessionAppDeploymentCommand(params: {
   inspectFacts?: InspectDeviceRuntimeFacts;
   platformServices: DaemonPlatformServices;
   bindDevice?: BindDeviceRuntime;
+  deviceShutdownDenied?: boolean;
 }): Promise<DaemonResponse | null> {
-  const { host, req, sessionName, sessionStore, inspectFacts, bindDevice, platformServices } =
-    params;
+  const {
+    host,
+    req,
+    sessionName,
+    sessionStore,
+    inspectFacts,
+    bindDevice,
+    platformServices,
+    deviceShutdownDenied,
+  } = params;
   if (req.command === 'install' || req.command === 'reinstall') {
     return await handleAppDeploymentCommand({
       host,
@@ -36,6 +45,7 @@ export async function handleSessionAppDeploymentCommand(params: {
       inspectFacts,
       bindDevice,
       platformServices,
+      deviceShutdownDenied,
     });
   }
   if (req.command === 'install_source') {
@@ -46,6 +56,7 @@ export async function handleSessionAppDeploymentCommand(params: {
       inspectFacts,
       bindDevice,
       platformServices,
+      deviceShutdownDenied,
     });
   }
   if (req.command === 'uninstall') {
@@ -68,6 +79,7 @@ export async function handleSessionAppDeploymentCommand(params: {
       inspectFacts,
       bindDevice,
       platformServices,
+      deviceShutdownDenied,
     });
   }
   return null;

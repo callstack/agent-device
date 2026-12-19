@@ -7,6 +7,8 @@ import {
 } from '@agent-device/kernel/device';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { resolveDeviceReadinessInput } from '../../core/device-readiness-input.ts';
+import { composeAndroidEmulatorLaunchStop } from '../android-emulator-launch-stop.ts';
+import { requestCwd } from '../../core/context.ts';
 import { admitRuntimeUse } from '../../core/runtime-admission.ts';
 import type { RuntimeCommandHandlerParams } from '../../core/session-runtime-admission.ts';
 import {
@@ -46,7 +48,19 @@ export async function queryDeviceRuntimeAppState(
   if (admitted.type === 'response') return admitted.response;
   const runtime = admitted.runtime;
   await runtime.operations.ensureReady(
-    resolveDeviceReadinessInput({ flags, env: params.host.env }),
+    resolveDeviceReadinessInput({
+      flags,
+      env: params.host.env,
+      // #4993: an appstate read that boots a stopped emulator settles a failed boot's launch
+      // through the one stop that proves no other session or claim owns it before it signals.
+      stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
+        sessionStore: params.sessionStore,
+        sessionName: params.sessionName,
+        workspace: requestCwd(params.req, params.host),
+        deviceShutdownDenied: params.deviceShutdownDenied === true,
+        launchedProcess: params.platformServices.launchedDeviceProcess,
+      }),
+    }),
   );
   const state = await runtime.operations.appState();
   return {

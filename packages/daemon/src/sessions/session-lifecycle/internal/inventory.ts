@@ -64,6 +64,8 @@ import {
   appsRuntimeUse,
 } from '@agent-device/contracts/platform-runtime-operations';
 import { ensureAppsRuntimeReady, listAppsFromRuntime } from '../../../execution/apps-runtime.ts';
+import { composeAndroidEmulatorLaunchStop } from '../../android-emulator-launch-stop.ts';
+import { requestCwd } from '../../../core/context.ts';
 import type {
   BindDeviceRuntime,
   InspectDeviceRuntimeFacts,
@@ -88,6 +90,8 @@ export type SessionInventoryCommandInput = Readonly<{
   platformServices: DaemonPlatformServices;
   bindDevice?: BindDeviceRuntime;
   providerAppCatalog?: ProviderAppCatalog;
+  /** This daemon's policy denies `device-shutdown`, so a failed boot's launch stop may not signal. */
+  deviceShutdownDenied?: boolean;
 }>;
 
 export async function handleSessionInventoryCommands(
@@ -112,6 +116,7 @@ export async function handleSessionInventoryCommands(
         platformServices: params.platformServices,
         inspectFacts: params.inspectFacts,
         providerAppCatalog: params.providerAppCatalog,
+        deviceShutdownDenied: params.deviceShutdownDenied,
       });
     default:
       return null;
@@ -398,6 +403,7 @@ async function handleAppsInventory(params: {
   platformServices: DaemonPlatformServices;
   providerAppCatalog?: ProviderAppCatalog;
   inspectFacts?: InspectDeviceRuntimeFacts;
+  deviceShutdownDenied?: boolean;
 }): Promise<DaemonResponse> {
   const { req, bindDevice, inspectFacts, platformServices } = params;
   const providerCatalogResponse = await resolveProviderAppCatalogResponse(
@@ -420,7 +426,19 @@ async function handleAppsInventory(params: {
   const runtime = runtimeResolution.runtime;
   const readyDevice = await ensureAppsRuntimeReady(
     runtime,
-    resolveDeviceReadinessInput({ flags: req.flags ?? {}, env: params.env }),
+    resolveDeviceReadinessInput({
+      flags: req.flags ?? {},
+      env: params.env,
+      // #4993: an apps listing that boots a stopped emulator settles a failed boot's launch
+      // through the one stop that proves no other session or claim owns it before it signals.
+      stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
+        sessionStore: params.sessionStore,
+        sessionName: params.sessionName,
+        workspace: requestCwd(req, params.sessionStore.host),
+        deviceShutdownDenied: params.deviceShutdownDenied === true,
+        launchedProcess: params.platformServices.launchedDeviceProcess,
+      }),
+    }),
   );
   const apps = await listAppsFromRuntime(runtime, readyDevice, appsFilter);
   return appsInventoryResponse(apps);

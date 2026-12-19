@@ -1,5 +1,6 @@
 import { resolveCommandAndroidAvdSelection } from '../../core/daemon-command-registry.ts';
 import { bootStoppedLocalAndroidDevice } from '../../core/stopped-local-android-device.ts';
+import { composeAndroidEmulatorLaunchStop } from '../android-emulator-launch-stop.ts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../../core/platform-services.ts';
@@ -65,6 +66,7 @@ export async function handleAppDeploymentCommand(params: {
   inspectFacts?: InspectDeviceRuntimeFacts;
   platformServices: DaemonPlatformServices;
   bindDevice?: BindDeviceRuntime;
+  deviceShutdownDenied?: boolean;
 }): Promise<DaemonResponse> {
   const { req, command, sessionName, sessionStore } = params;
   const ref = sessionStore.lookup(sessionName);
@@ -105,6 +107,15 @@ export async function handleAppDeploymentCommand(params: {
       flags,
       env: sessionStore.host.env,
       deadlineAtMs: undefined,
+      // #4993: a deployment that boots a stopped emulator settles a failed boot's launch through
+      // the one stop that proves no other session or claim owns it before it signals.
+      stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
+        sessionStore,
+        sessionName,
+        workspace: requestCwd(req, params.host),
+        deviceShutdownDenied: params.deviceShutdownDenied === true,
+        launchedProcess: params.platformServices.launchedDeviceProcess,
+      }),
     });
     if (booted) {
       device = booted;
@@ -170,7 +181,17 @@ export async function handlePushNotificationCommand(
     device,
     readySendPushNotificationUse,
   );
-  await runtime.operations.ensureReady({});
+  await runtime.operations.ensureReady({
+    // #4993: a push that readies a stopped emulator settles a failed boot's launch through the one
+    // stop that proves no other session or claim owns it before it signals.
+    stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
+      sessionStore,
+      sessionName,
+      workspace: requestCwd(req, params.host),
+      deviceShutdownDenied: params.deviceShutdownDenied === true,
+      launchedProcess: params.platformServices.launchedDeviceProcess,
+    }),
+  });
   // ADR 0014: a notification dispatch may change the visible surface. Keep an admission failure
   // non-destructive, but expire immediately before dispatch so an attempted provider operation
   // that fails after crossing the side-effect seam cannot leave stale refs authorized.

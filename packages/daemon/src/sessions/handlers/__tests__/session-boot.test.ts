@@ -402,10 +402,14 @@ test('boot forwards Android serial admission policy to readiness', async () => {
 
   expect(response).toBeTruthy();
   expect(response?.ok).toBe(true);
-  expect(mockEnsureReadyRuntime).toHaveBeenCalledWith({
-    serial: 'emulator-5554',
-    androidSerialAllowlist: ['emulator-5554'],
-  });
+  expect(mockEnsureReadyRuntime).toHaveBeenCalledWith(
+    expect.objectContaining({
+      serial: 'emulator-5554',
+      androidSerialAllowlist: ['emulator-5554'],
+      // #4993: every boot route hands readiness its composed launch stop.
+      stopUnownedAndroidEmulatorLaunch: expect.any(Function),
+    }),
+  );
   if (response && response.ok) {
     expect(response.data?.platform).toBe('android');
     expect(response.data?.id).toBe('emulator-5554');

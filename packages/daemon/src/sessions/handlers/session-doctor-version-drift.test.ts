@@ -11,6 +11,7 @@ import { expect, test, vi } from 'vitest';
 import { withTestDeviceInventory } from '@agent-device/device-selection/inventory-gateways-fixtures';
 import { handleDoctorCommand } from './session-doctor.ts';
 import { hostDiagnosticsFixture } from '../../__tests__/support/host-diagnostics-fixture.ts';
+import { daemonPlatformServicesFixture } from '../../__tests__/support/platform-services-fixture.ts';
 import { installProviderDeviceAdmission } from '../../core/provider-device-admission.ts';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
 import {
@@ -98,6 +99,7 @@ async function runDoctorWithInstallPath(params: {
             sessionName: 'default',
             sessionStore: makeSessionStore('agent-device-doctor-drift-'),
             hostDiagnostics,
+            platformServices: daemonPlatformServicesFixture(),
           }),
       ),
   );
@@ -183,6 +185,7 @@ test('remote doctor does not probe the local PATH', async () => {
           sessionName: 'default',
           sessionStore: makeSessionStore('agent-device-doctor-drift-remote-'),
           hostDiagnostics,
+          platformServices: daemonPlatformServicesFixture(),
         }),
     );
 

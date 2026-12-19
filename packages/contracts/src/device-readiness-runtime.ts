@@ -6,6 +6,42 @@ export const BOOT_TIMEOUT_REASON = 'boot_timeout';
 
 export type AndroidEmulatorLaunchIdentity = Readonly<{ pid: number; startTime: string }>;
 
+/**
+ * What one failed boot hands the composed stop of its own launch: the process it launched, the
+ * device the boot last named — its serial is where ownership is recorded — and what the host
+ * recorded about that process, or nothing when the host could not name it.
+ */
+export type AndroidEmulatorLaunchStopRequest = Readonly<{
+  pid: number;
+  device: DeviceInfo;
+  identity: AndroidEmulatorLaunchIdentity | undefined;
+}>;
+
+/**
+ * Why a composed launch stop kept the launch running instead of signalling it. The first three
+ * values name the same concepts the failed-open cleanup reasons (#4764) name; the last is the
+ * answer no one gave.
+ */
+export const ANDROID_EMULATOR_LAUNCH_KEEP_REASONS = {
+  deviceInUse: 'device-in-use',
+  daemonPolicyDenied: 'daemon-policy-denied',
+  noProcessIdentity: 'no-process-identity',
+  ownershipUnanswered: 'ownership-unanswered',
+} as const;
+
+/**
+ * What the composed stop of one launch decided. `stopped` confirms the process is gone;
+ * `not_confirmed` means the stop was asked for but the process was still running when the budget
+ * ended, or the stop was refused; `kept_running` names why nothing was signalled.
+ */
+export type AndroidEmulatorLaunchStopOutcome =
+  | Readonly<{ outcome: 'stopped' }>
+  | Readonly<{
+      outcome: 'kept_running';
+      reason: (typeof ANDROID_EMULATOR_LAUNCH_KEEP_REASONS)[keyof typeof ANDROID_EMULATOR_LAUNCH_KEEP_REASONS];
+    }>
+  | Readonly<{ outcome: 'not_confirmed' }>;
+
 export type EnsureReadyInput = Readonly<{
   /**
    * Reports the emulator process THIS boot launched, once the host knows about it: the recorded
@@ -15,13 +51,20 @@ export type EnsureReadyInput = Readonly<{
    */
   onAndroidEmulatorLaunch?: (identity: AndroidEmulatorLaunchIdentity | undefined) => void;
   /**
-   * Whether a session or a device claim already names `device` as its own, asked of `device` before a
-   * boot that failed stops the emulator it launched. It is asked only of a device whose emulator serial
-   * is resolved, because ownership is recorded under that serial. Only a caller that can read session
-   * and claim state — the daemon — supplies this; a caller that answers nothing leaves the boot's own
-   * rule to decide, which is what every non-daemon route (a `boot` command, the local CLI) does.
+   * Stops the emulator process this boot launched, but only once no other session or device claim
+   * owns it: the caller composes this per request, answers ownership and signals the stop under one
+   * hold of the device's claim lock, so a launch another client took between the launch and the
+   * failure is never signalled (#4993). A boot that failed before discovery named a serial is not
+   * asked here — ownership is recorded under the serial, so there is nothing to ask yet.
+   *
+   * Only a caller that can read session and claim state — the daemon — composes one, and every
+   * daemon route that can fail a boot composes it. A boot with no composed stop keeps its launch:
+   * stopping requires the proof this operation gives, and a caller that cannot give it leaves the
+   * process for its owner rather than risk stopping one.
    */
-  isAndroidEmulatorHeldByOther?: (device: DeviceInfo) => Promise<boolean>;
+  stopUnownedAndroidEmulatorLaunch?: (
+    stop: AndroidEmulatorLaunchStopRequest,
+  ) => Promise<AndroidEmulatorLaunchStopOutcome>;
   serial?: string;
   androidSerialAllowlist?: readonly string[];
   /**

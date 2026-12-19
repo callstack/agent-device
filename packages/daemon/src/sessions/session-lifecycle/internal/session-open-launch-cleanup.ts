@@ -11,7 +11,6 @@ import type { AndroidEmulatorLaunchIdentity } from '@agent-device/contracts/devi
 import {
   canonicalLocalDeviceKey,
   deviceClaimIdentity,
-  inspectDeviceClaimAcquisition,
   withDeviceClaimLockHeld,
 } from '@agent-device/daemon-contracts/device-claims';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -20,7 +19,10 @@ import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { processStartTimesDiffer } from '@agent-device/host-kit/process';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { SessionStore } from '../../../core/session-store.ts';
-import { findSessionHoldingDevice } from '../../open-device-contention-wait.ts';
+import {
+  claimHeldByAnotherOwner,
+  holdsDeviceInAnotherSession,
+} from '../../android-emulator-launch-stop.ts';
 import type { SessionOpenResult } from './session-open-execution.ts';
 
 /**
@@ -156,45 +158,6 @@ async function stopLaunch(
   return confirmation === 'stopped' ? { outcome: 'stopped' } : { outcome: 'not_confirmed' };
 }
 
-/**
- * Whether somebody else already holds `device` as far as this open can see: a session published under
- * another address, or a claim whose acquisition this open would refuse.
- */
-async function openSeesDeviceHeldByOther(params: OpenDeviceOwnership): Promise<boolean> {
-  return holdsDeviceInAnotherSession(params) || (await claimHeldByAnotherOwner(params));
-}
-
-/**
- * Asks {@link openSeesDeviceHeldByOther} under the device's claim lock — the lock `acquireDeviceClaim`
- * writes a claim under — so a claim being written for this device right now answers the same as one
- * already written. A lock this open cannot take belongs to that claim in flight, which is ownership.
- * A boot in progress asks this before it stops its own launch (#4867).
- */
-export async function openSeesDeviceHeldByOtherUnderClaimLock(
-  params: OpenDeviceOwnership,
-): Promise<boolean> {
-  const settled = await withDeviceClaimLockHeld(
-    canonicalLocalDeviceKey(deviceClaimIdentity(params.device)),
-    params.sessionStore.host.env,
-    async () => await openSeesDeviceHeldByOther(params),
-  );
-  return settled.status === 'ran' ? settled.result : true;
-}
-
-function holdsDeviceInAnotherSession(params: OpenDeviceOwnership): boolean {
-  return (
-    findSessionHoldingDevice(params.sessionStore, params.device.id, params.sessionName) !==
-    undefined
-  );
-}
-
-type OpenDeviceOwnership = Readonly<{
-  sessionStore: SessionStore;
-  sessionName: string;
-  workspace: string;
-  device: DeviceInfo;
-}>;
-
 /** The one report for a launch kept because the device has an owner this open must not disturb. */
 function keepLaunchForDeviceInUse(): FailedOpenLaunchCleanup {
   emitLaunchProcessMiss('open-kept-device-in-use', {});
@@ -218,31 +181,6 @@ function launchHasPublishedSessionOwner(params: {
   if (params.launch.identity === undefined) return recorded === undefined;
   if (recorded?.pid !== params.launch.identity.pid) return false;
   return !processStartTimesDiffer(recorded.startTime, params.launch.identity.startTime);
-}
-
-/**
- * Whether the device's claim refuses this open. The answer is the exact decision acquisition makes
- * for this open: the same session and workspace this open would claim under answers `held`, an
- * unsettled foreign owner answers `conflict`. A `reconcile` settlement belongs to acquisition itself
- * and keeps nothing here. The caller asks twice: once here, and once under
- * {@link withDeviceClaimLockHeld} when the answer is about to decide a stop.
- */
-async function claimHeldByAnotherOwner(params: {
-  sessionStore: SessionStore;
-  sessionName: string;
-  workspace: string;
-  device: DeviceInfo;
-}): Promise<boolean> {
-  const settlements = await inspectDeviceClaimAcquisition({
-    device: params.device,
-    command: 'open',
-    session: params.sessionName,
-    workspace: params.workspace,
-    stateDir: params.sessionStore.resolveDaemonStateDir(),
-    env: params.sessionStore.host.env,
-    coveredClaimIsOwnedByRequest: () => false,
-  });
-  return settlements.some((settlement) => settlement.status === 'conflict');
 }
 
 /** Adds the cleanup result to a failed open's returned error, keeping that error's own fields. */

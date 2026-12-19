@@ -6,6 +6,8 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { asAppError } from '@agent-device/kernel/errors';
 import { errorResponse } from '@agent-device/kernel/contracts';
 import { resolveDeviceReadinessInput } from '../../core/device-readiness-input.ts';
+import { composeAndroidEmulatorLaunchStop } from '../android-emulator-launch-stop.ts';
+import { requestCwd } from '../../core/context.ts';
 import {
   markSelectionBootOccurred,
   type DeviceSelectionResult,
@@ -127,6 +129,15 @@ export async function handleBootCommand(
     flags,
     env: params.host.env,
     deadlineAtMs: startupDeadlineAtMs(flags.timeoutMs),
+    // #4993: a boot that fails settles the emulator it launched through the one stop that proves
+    // no other session or claim owns it before it signals.
+    stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
+      sessionStore: params.sessionStore,
+      sessionName: params.sessionName,
+      workspace: requestCwd(params.req, params.host),
+      deviceShutdownDenied: params.deviceShutdownDenied === true,
+      launchedProcess: params.platformServices.launchedDeviceProcess,
+    }),
   });
   const device =
     plan.kind === 'boot-target-headless'
