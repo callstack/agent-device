@@ -12,7 +12,12 @@ export type AndroidReadinessHost = Pick<
 >;
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
-import { AppError, asAppError, discloseDispatch } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  asAppError,
+  discloseDispatch,
+  REQUEST_CANCELED_REASONS,
+} from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { bootFailureHint } from '@agent-device/provision-kit/boot-diagnostics';
 import {
@@ -147,7 +152,7 @@ async function ensureEmulatorReady(
     // An aborted request is the abort owner's decision, never the boot wait's spent budget.
     const keepsBootRunning = !signal.aborted && bootWait.budgetSpentWithBootRunning;
     if (launchedPid !== undefined && !keepsBootRunning) {
-      await stopFailedLaunch(host, input, launchedPid, bootDevice, error);
+      await stopFailedLaunch(host, input, launchedPid, bootDevice, signal, error);
     }
     signal.throwIfAborted();
     throw error;
@@ -167,13 +172,24 @@ async function stopFailedLaunch(
   input: EnsureReadyInput,
   launchedPid: number,
   bootDevice: DeviceInfo,
+  signal: AbortSignal,
   bootFailure: unknown,
 ): Promise<void> {
   if (!isRunningEmulator(bootDevice)) {
     emitDiagnostic({
       level: 'warn',
       phase: 'android_emulator_launch_stop_deferred',
-      data: { pid: launchedPid, device: bootDevice.id, reason: 'serial-unnamed' },
+      data: {
+        pid: launchedPid,
+        device: bootDevice.id,
+        reason: 'serial-unnamed',
+        // The caller's own signal tells a cancellation from a failure: a canceled request carries
+        // the typed cancellation reason, every other failure the typed boot reason. A deferred
+        // record never carries the failure's raw text, which can embed adb output and paths.
+        bootFailureReason: signal.aborted
+          ? REQUEST_CANCELED_REASONS.canceled.reason
+          : androidBootFailureReason(bootFailure),
+      },
     });
     return;
   }

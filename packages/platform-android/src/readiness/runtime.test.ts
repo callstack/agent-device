@@ -910,8 +910,14 @@ test('a failure before a serial is resolved keeps the launch and records the def
     expect(discoveries).toBe(2);
     expect(run).not.toHaveBeenCalled();
     expect(countDiagnosticEventsByPhase(['android_emulator_launch_stop_deferred'])).toBe(1);
+    // The deferral record is exact and typed: no raw failure text, only the typed boot reason.
     expect(launchStopPayloads('android_emulator_launch_stop_deferred')).toEqual([
-      { pid: 4242, device: 'Pixel_9', reason: 'serial-unnamed' },
+      {
+        pid: 4242,
+        device: 'Pixel_9',
+        reason: 'serial-unnamed',
+        bootFailureReason: 'BOOT_COMMAND_FAILED',
+      },
     ]);
   });
 });
@@ -944,11 +950,20 @@ test('a cancel that arrives before discovery names a serial keeps the launch and
       ),
     ).rejects.toBe(cancel);
     // The canceled request keeps its launch too: the abort owner owns the cancellation, the
-    // deferral is recorded, and no read runs under the signal the cancellation just ended.
+    // deferral is recorded with the typed cancellation reason the caller's signal proves — not
+    // the failure's text — and no read runs under the signal the cancellation just ended.
     expect(terminate).not.toHaveBeenCalled();
     expect(stopUnownedAndroidEmulatorLaunch).not.toHaveBeenCalled();
     expect(discoveries).toBe(2);
     expect(countDiagnosticEventsByPhase(['android_emulator_launch_stop_deferred'])).toBe(1);
+    expect(launchStopPayloads('android_emulator_launch_stop_deferred')).toEqual([
+      {
+        pid: 4242,
+        device: 'Pixel_9',
+        reason: 'serial-unnamed',
+        bootFailureReason: 'request_canceled',
+      },
+    ]);
   });
 });
 
