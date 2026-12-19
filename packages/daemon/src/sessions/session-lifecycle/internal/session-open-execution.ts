@@ -309,6 +309,7 @@ async function dispatchAndPublishOpen(
     appFromUrlLookup,
     existingRef,
     bootOwnership,
+    ...(borrowedAttemptParent === undefined ? {} : { borrowedAttemptParent }),
     androidLaunchIdentity: params.androidLaunchIdentity,
   });
   if (provisionalSession.type === 'response') return provisionalSession;
@@ -546,6 +547,8 @@ async function prepareOpenDispatchSession(params: {
   appFromUrlLookup: boolean;
   existingRef: SessionRef | undefined;
   bootOwnership: CloseBootOwnership;
+  /** #5129: the borrowed-open fact, so the first published record already carries it. */
+  borrowedAttemptParent?: true;
   androidLaunchIdentity?: AndroidEmulatorLaunchIdentity;
 }): Promise<
   { type: 'session'; ref?: SessionRef } | { type: 'response'; response: DaemonResponse }
@@ -572,6 +575,9 @@ async function prepareOpenDispatchSession(params: {
     appBundleId: params.sessionAppBundleId,
     appName: params.appName,
     appFromUrlLookup: params.appFromUrlLookup,
+    ...(params.borrowedAttemptParent === undefined
+      ? {}
+      : { borrowedAttemptParent: params.borrowedAttemptParent }),
     bootOwnership: params.bootOwnership,
     androidLaunchIdentity: params.androidLaunchIdentity,
   });
@@ -713,10 +719,9 @@ export type BorrowedAttemptClaimResolution =
 /**
  * #5129: resolves a replay test attempt's borrowed parent claim: `held` when the captured
  * parent is live and this device's record is exactly the ownership the attempt borrowed,
- * `lost` when the attempt carries a parent binding but no such record, `not-borrowed`
- * otherwise. Only the borrowed-open decision makes an attempt a borrower — `borrowedAtOpen`
- * is the fact the session record carries — so a claimless flow never infers a borrow.
- * Read-only; it never hands over release authority.
+ * `lost` when a marked borrower cannot prove the borrow — no trusted parent binding, or no
+ * exact record — and `not-borrowed` for every unmarked session, so a claimless flow never
+ * infers a borrow. Read-only; it never hands over release authority.
  */
 export function resolveBorrowedAttemptClaim(params: {
   req: DaemonRequest;
@@ -726,8 +731,7 @@ export function resolveBorrowedAttemptClaim(params: {
   /** The session record's borrow fact, stamped by the borrowed-open decision at publish. */
   borrowedAtOpen: boolean;
 }): BorrowedAttemptClaimResolution {
-  if (!params.borrowedAtOpen || params.req.internal?.testAttemptParent === undefined)
-    return { kind: 'not-borrowed' };
+  if (!params.borrowedAtOpen) return { kind: 'not-borrowed' };
   const claim = findBorrowedAttemptParentClaim(params);
   return claim === undefined
     ? {

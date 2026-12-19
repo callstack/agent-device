@@ -80,6 +80,7 @@ import { SessionStore } from '../../../core/session-store.ts';
 import type { SessionRef } from '../../../core/session-state.ts';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
+import { errorResponse } from '@agent-device/kernel/contracts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { retainOrphanedDeviceClaims } from '../../../__tests__/support/device-claim-store.ts';
 
@@ -619,6 +620,116 @@ test('a borrowed attempt reopened after the parent released is refused before pr
   assert.equal(repeat.error.code, 'DEVICE_IN_USE');
   assert.equal(repeat.error.details?.reason, 'borrowed-claim-lost-during-open');
   assert.deepEqual(claimSessions(), []);
+});
+
+test('a borrowed attempt reopened without the trusted parent binding is refused (#5129)', async () => {
+  const { sessionStore } = setup();
+  const root = mkdtempForTestSync('agent-device-attempt-reopen-unbound-');
+  const { run } = harness(sessionStore);
+  await openParent(run, root);
+  const captured = sessionStore.lookup(PARENT) as SessionRef;
+
+  // The attempt borrows the parent's claim at open, which marks the session record.
+  const first = await run({
+    command: 'open',
+    session: ATTEMPT,
+    positionals: ['Demo'],
+    flags: { platform: 'android' },
+    meta: { cwd: root, requestId: 'attempt-reopen-unbound-first' },
+    internal: { testAttemptParent: captured },
+  });
+  assert.equal(first?.ok, true, JSON.stringify(first));
+  assert.equal(sessionStore.lookup(ATTEMPT)?.session.borrowedAttemptParent, true);
+  const prepareCalls = mockPrepareOpen.mock.calls.length;
+
+  // A repeat open without the suite creator's binding cannot prove the borrow: it refuses
+  // before preparation or dispatch, and the parent's claim is untouched.
+  const repeat = await run({
+    command: 'open',
+    session: ATTEMPT,
+    positionals: ['Demo'],
+    flags: { platform: 'android' },
+    meta: { cwd: root, requestId: 'attempt-reopen-unbound-repeat' },
+  });
+  assert.equal(repeat?.ok, false);
+  if (repeat?.ok) throw new Error('Expected the unbound reopen of a borrowed attempt to refuse.');
+  assert.equal(repeat.error.code, 'DEVICE_IN_USE');
+  assert.equal(repeat.error.details?.reason, 'borrowed-claim-lost-during-open');
+  assert.equal(mockPrepareOpen.mock.calls.length, prepareCalls);
+  assert.deepEqual(claimSessions(), [PARENT]);
+});
+
+test('the provisional publish marks a borrowed open before the lifecycle hook runs (#5129)', async () => {
+  const { sessionStore } = setup();
+  const root = mkdtempForTestSync('agent-device-attempt-provisional-mark-');
+  const { run } = harness(sessionStore);
+  await openParent(run, root);
+  const captured = sessionStore.lookup(PARENT) as SessionRef;
+
+  let markerAtHook: boolean | undefined;
+  const open = await run({
+    command: 'open',
+    session: ATTEMPT,
+    positionals: ['Demo'],
+    flags: { platform: 'android' },
+    meta: { cwd: root, requestId: 'attempt-provisional-mark' },
+    internal: {
+      testAttemptParent: captured,
+      openLifecycle: {
+        beforeDispatch: async () => {
+          markerAtHook = sessionStore.lookup(ATTEMPT)?.session.borrowedAttemptParent === true;
+          return undefined;
+        },
+      },
+    },
+  });
+  assert.equal(open?.ok, true, JSON.stringify(open));
+  // The first published record — the one the hook already saw — carried the borrow fact.
+  assert.equal(markerAtHook, true);
+  assert.equal(sessionStore.lookup(ATTEMPT)?.session.borrowedAttemptParent, true);
+});
+
+test('an incomplete borrowed open leaves a marked record that refuses unbound reopens (#5129)', async () => {
+  const { sessionStore } = setup();
+  const root = mkdtempForTestSync('agent-device-attempt-incomplete-open-');
+  const { run } = harness(sessionStore);
+  await openParent(run, root);
+  const captured = sessionStore.lookup(PARENT) as SessionRef;
+  const dispatchesAfterParent = mockDispatchOpen.mock.calls.length;
+
+  // The lifecycle hook fails before dispatch: the open aborts without a launch, but the
+  // provisional record stays — and it already carries the borrow fact.
+  const failed = await run({
+    command: 'open',
+    session: ATTEMPT,
+    positionals: ['Demo'],
+    flags: { platform: 'android' },
+    meta: { cwd: root, requestId: 'attempt-incomplete-open' },
+    internal: {
+      testAttemptParent: captured,
+      openLifecycle: {
+        beforeDispatch: async () => errorResponse('COMMAND_FAILED', 'recording failed'),
+      },
+    },
+  });
+  assert.equal(failed?.ok, false);
+  assert.equal(mockDispatchOpen.mock.calls.length, dispatchesAfterParent);
+  assert.equal(sessionStore.lookup(ATTEMPT)?.session.borrowedAttemptParent, true);
+  const prepareCallsAfterFailed = mockPrepareOpen.mock.calls.length;
+
+  // The unbound repeat open cannot prove the borrow: typed refusal, no preparation.
+  const repeat = await run({
+    command: 'open',
+    session: ATTEMPT,
+    positionals: ['Demo'],
+    flags: { platform: 'android' },
+    meta: { cwd: root, requestId: 'attempt-incomplete-unbound-repeat' },
+  });
+  assert.equal(repeat?.ok, false);
+  if (repeat?.ok) throw new Error('Expected the unbound reopen to refuse the incomplete open.');
+  assert.equal(repeat.error.code, 'DEVICE_IN_USE');
+  assert.equal(repeat.error.details?.reason, 'borrowed-claim-lost-during-open');
+  assert.equal(mockPrepareOpen.mock.calls.length, prepareCallsAfterFailed);
 });
 
 test('a claim replaced during the second prepare stops a reopened borrowed attempt (#5129)', async () => {
