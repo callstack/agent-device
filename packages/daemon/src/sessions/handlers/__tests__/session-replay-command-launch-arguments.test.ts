@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, test, vi } from 'vitest';
+import { describe, expect, test, vi, beforeEach } from 'vitest';
 import { OPEN_LAUNCH_ARGUMENTS_SUBJECT } from '@agent-device/contracts/application-lifecycle-runtime';
 import {
   unavailableFact,
@@ -48,6 +48,12 @@ vi.mock('@agent-device/device-selection/dispatch-resolve', async (importOriginal
       booted: true,
     })),
   };
+});
+
+import { resolveTargetDevice } from '@agent-device/device-selection/dispatch-resolve';
+
+beforeEach(() => {
+  vi.mocked(resolveTargetDevice).mockClear();
 });
 
 // A failure capture must never reach a device: the refusal it captures happens before any dispatch.
@@ -250,6 +256,61 @@ test('a launch without arguments never reads the capability', async () => {
   expect(calls.map(({ command }) => command)).toEqual(['settings', 'settings', 'open']);
   // Even a refusing owner cannot matter: the capability read never ran.
   expect(inspected).toEqual([]);
+});
+
+test('the sessionless probe resolves under the dispatch flags: outer selection preserved, request-only fields dropped', async () => {
+  const calls: CapturedCall[] = [];
+  const root = mkdtempForTestSync('agent-device-maestro-launch-arguments-composition-');
+  const flowPath = path.join(root, 'flow.yaml');
+  fs.writeFileSync(flowPath, launchAppFlow('arguments'));
+  const sessionStore = new SessionStore(
+    path.join(root, 'sessions'),
+    createLiveTestHostEnvironment(),
+  );
+  // The request names a device selector the launch envelope merges, and a lease flag the
+  // envelope drops: the dispatch resolves under the merged flags, and so must the probe.
+  const req = {
+    token: 'test-token',
+    session: 's',
+    command: 'replay',
+    positionals: [flowPath],
+    flags: {
+      platform: 'ios',
+      replayBackend: 'maestro',
+      udid: 'requested-udid',
+      leaseProvider: 'revyl',
+      replayScriptSource: await maestroScriptSourceBundleFor(flowPath),
+    },
+    meta: { requestId: 'req-maestro-launch-arguments-composition' },
+  } as unknown as DaemonRequest;
+  const response = await handleReplayCommand({
+    requestScope: platformRequestScopeFixture(),
+    host: createTestHostEnvironment(),
+    createCommandSurface: fakeCreateCommandSurface,
+    platformServices: daemonPlatformServicesFixture(),
+    req,
+    sessionName: 's',
+    logPath: path.join(root, 'daemon.log'),
+    sessionStore,
+    invoke: recordingInvoke(calls),
+    inspectFacts: async () => SERVING_LAUNCH_FACTS,
+    bindDevice: unavailableBindDevice,
+    leaseRegistry: new LeaseRegistry(),
+    reconcileOrphanedDeviceClaim: async () => ({ status: 'retained' as const, reason: 'test' }),
+  } as unknown as SessionCommandParams);
+  if (!response) throw new Error('Expected a replay response');
+
+  expect(response.ok).toBe(true);
+  expect(calls.map(({ command }) => command)).toEqual(['settings', 'settings', 'open']);
+  const flags = vi.mocked(resolveTargetDevice).mock.calls.at(-1)?.[0] as
+    | { platform?: string; udid?: string; noRecord?: boolean; leaseProvider?: string }
+    | undefined;
+  // The outer selection the envelope merges upstream of the probe, and the launch's own fields.
+  expect(flags?.udid).toBe('requested-udid');
+  expect(flags?.platform).toBe('ios');
+  expect(flags?.noRecord).toBe(true);
+  // The request-only lease flag the dispatch's flags drop: the probe meets the same resolution.
+  expect(flags?.leaseProvider).toBeUndefined();
 });
 
 test('the production suite route refuses the attempt with zero dispatches', async () => {

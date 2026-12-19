@@ -17,10 +17,11 @@ import type { InspectDeviceRuntimeFacts } from '../core/request-runtime-binding.
  * nothing refuses them.
  *
  * The device is read lazily, at the first launch that carries arguments: the session's own device
- * when a session exists, and otherwise the device the launch itself would resolve — the request's
- * own selection over the launch's target and flags, the same resolution the `open` dispatch runs.
- * An unresolvable device raises the resolution's own error before any mutation, which is the
- * error the launch would have met after them.
+ * when a session exists, and otherwise the device the launch itself would resolve. The resolution
+ * runs under the launch's own request shape — the request's inherited scope beside the launch's
+ * flags — because that is the exact input the `open` dispatch resolves, so the facts are read
+ * for the device the launch reaches. An unresolvable device raises the resolution's own error
+ * before any mutation, which is the error the launch would have met after them.
  */
 export type ReadLaunchArgumentRefusal = (
   launch: Readonly<{ target: string | undefined; flags: CommandFlags | undefined }>,
@@ -35,12 +36,16 @@ export function createLaunchArgumentRefusalProbe(params: {
   sessionDevice: () => DeviceInfo | undefined;
 }): ReadLaunchArgumentRefusal {
   return async ({ target, flags }) => {
+    const launchFlags = flags ?? params.req.flags ?? {};
     const device =
       params.sessionDevice() ??
       (await resolveRequestTargetDevice(
-        params.req,
-        resolveOpenTargetDeviceOptions({ positionals: target ? [target] : [], flags }, params.env),
-        flags ?? params.req.flags ?? {},
+        { ...params.req, flags: launchFlags },
+        resolveOpenTargetDeviceOptions(
+          { positionals: target ? [target] : [], flags: launchFlags },
+          params.env,
+        ),
+        launchFlags,
       ));
     const facts = await params.inspectFacts(device, ['openApplication']);
     const fact = runtimeSubjectFact(

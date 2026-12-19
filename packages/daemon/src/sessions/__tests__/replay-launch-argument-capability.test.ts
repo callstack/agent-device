@@ -120,6 +120,27 @@ test('without a session the probe resolves the device the launch itself would re
   assert.equal(flags?.device, LAUNCH_SELECTOR);
 });
 
+test('the resolution mirrors the dispatch: request-only flags do not reach it', async () => {
+  // The launch envelope drops the request's lease flag, so the nested dispatch resolves without
+  // it; the probe must meet the same resolution, not the request's raw flags.
+  const probe = createLaunchArgumentRefusalProbe({
+    inspectFacts: async () => factsWith({ available: true }),
+    req: {
+      ...REQ,
+      flags: { platform: 'ios', leaseProvider: 'revyl' },
+    } as unknown as DaemonRequest,
+    env: {},
+    sessionDevice: () => undefined,
+  });
+
+  await probe({ target: 'com.example.app', flags: { platform: 'ios' } });
+
+  const flags = vi.mocked(resolveTargetDevice).mock.calls.at(-1)?.[0] as
+    | { leaseProvider?: string }
+    | undefined;
+  assert.equal(flags?.leaseProvider, undefined);
+});
+
 test('an owner without the subject answers from its base fact, and a refused base refuses', async () => {
   const serving = createLaunchArgumentRefusalProbe({
     inspectFacts: async () => factsWith({ available: true }),
