@@ -104,7 +104,11 @@ describe('resolveRunnerSessionLiveness', () => {
       resolveRunnerSessionLiveness({ state: 'ready', processRunning: true, listenerLost: false }),
     ).toBe('ready');
     expect(
-      resolveRunnerSessionLiveness({ state: 'starting', processRunning: true, listenerLost: false }),
+      resolveRunnerSessionLiveness({
+        state: 'starting',
+        processRunning: true,
+        listenerLost: false,
+      }),
     ).toBe('starting');
   });
 
@@ -131,9 +135,9 @@ describe('resolveRunnerSessionLiveness', () => {
     // listener died must not read as serving, or the next command reuses a generation that
     // cannot answer.
     for (const state of ALL_STATES) {
-      expect(resolveRunnerSessionLiveness({ state, processRunning: true, listenerLost: true })).toBe(
-        'gone',
-      );
+      expect(
+        resolveRunnerSessionLiveness({ state, processRunning: true, listenerLost: true }),
+      ).toBe('gone');
     }
   });
 });
@@ -145,15 +149,15 @@ describe('runnerListenerWatchProvedLost', () => {
       runnerListenerWatchProvedLost({ listenerWatch: { connected: false, lost: false } }),
     ).toBe(false);
     // A watch that never connected proves it could not attach, not that a serving listener died.
-    expect(
-      runnerListenerWatchProvedLost({ listenerWatch: { connected: false, lost: true } }),
-    ).toBe(false);
-    expect(
-      runnerListenerWatchProvedLost({ listenerWatch: { connected: true, lost: false } }),
-    ).toBe(false);
-    expect(
-      runnerListenerWatchProvedLost({ listenerWatch: { connected: true, lost: true } }),
-    ).toBe(true);
+    expect(runnerListenerWatchProvedLost({ listenerWatch: { connected: false, lost: true } })).toBe(
+      false,
+    );
+    expect(runnerListenerWatchProvedLost({ listenerWatch: { connected: true, lost: false } })).toBe(
+      false,
+    );
+    expect(runnerListenerWatchProvedLost({ listenerWatch: { connected: true, lost: true } })).toBe(
+      true,
+    );
   });
 });
 

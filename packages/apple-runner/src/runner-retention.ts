@@ -41,8 +41,7 @@ export function observeRunnerListener(
   connectTimer.unref();
   const watch: RunnerListenerWatch = {
     lost: false,
-    // Set once the listener accepts this watch: only then can a later close prove the listener
-    // died rather than the watch never having attached.
+    // Set on connect: only a connected watch's close proves the listener died.
     connected: false,
     ready,
     close() {

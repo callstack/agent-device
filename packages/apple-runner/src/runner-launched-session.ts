@@ -51,8 +51,7 @@ export async function launchRunnerSession(
   }
   const watch = {
     lost: false,
-    // A process-backed watch proves nothing about a socket connection: the process axis already
-    // answers this generation's liveness, so the loss proof stays with socket watches only.
+    // Process-backed watch: liveness stays on the process axis.
     connected: false,
     ready: Promise.resolve(true),
     close() {

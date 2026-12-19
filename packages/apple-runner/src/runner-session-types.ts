@@ -53,24 +53,15 @@ export type RunnerProcessHandle = {
 
 export type RunnerListenerWatch = {
   lost: boolean;
-  /**
-   * Whether the watched listener accepted this watch's connection at least once. Only a watch
-   * that connected can prove the listener died: a connection that never established proves the
-   * watch could not attach, not that a serving listener went away.
-   */
+  /** Whether the listener accepted this watch's connection at least once; only a connected watch can prove a later close is the listener's death. */
   connected: boolean;
   ready: Promise<boolean>;
   close(): void;
 };
 
-/**
- * Whether the session's listener watch is proof that its runner listener is gone (#5276): the
- * watch connected to the listener, and the connection it proved alive then closed. The runner
- * app can die while its `xcodebuild` outlives it for seconds to minutes, so a session whose
- * watch proved this must not be read as serving whatever the process axis says.
- */
+/** Whether the session's watch proved its listener gone: it connected, then that connection closed while the app may have died beneath a living xcodebuild (#5276). */
 export function runnerListenerWatchProvedLost(
-  session: Readonly<Pick<RunnerSession, 'listenerWatch'>>,
+  session: Readonly<{ listenerWatch?: Pick<RunnerListenerWatch, 'connected' | 'lost'> }>,
 ): boolean {
   const watch = session.listenerWatch;
   return watch?.connected === true && watch.lost === true;
@@ -396,10 +387,7 @@ export function resolveRunnerDetachDecision(
   return { detach: true };
 }
 
-/**
- * The liveness of a registered session, read against the process probe held beside its state and
- * the loss its listener watch proved.
- */
+/** The liveness of a registered session, read against the process probe, its state, and the loss its listener watch proved. */
 export function resolveRunnerSessionLiveness(
   session: Readonly<{
     state: RunnerSessionState;
@@ -410,10 +398,8 @@ export function resolveRunnerSessionLiveness(
   // A session that died before its runner answered, or whose runner died while it stayed
   // registered, is over either way: the next command finds that by liveness and starts a runner.
   if (!session.processRunning) return 'gone';
-  // The session's own watcher proved its listener alive and then saw that connection close: the
-  // runner app is gone even while its xcodebuild outlives it (#5276). Nothing more can be served,
-  // so the session reads gone and the next command starts a replacement under the request's
-  // recycle accounting instead of reusing a generation that cannot answer.
+  // The watcher proved the listener alive, then saw it close: the app is gone even while its
+  // xcodebuild outlives it (#5276).
   if (session.listenerLost) return 'gone';
   return session.state;
 }

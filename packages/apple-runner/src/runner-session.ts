@@ -432,9 +432,7 @@ async function isRunnerSessionServing(
   const listenerProvedLost = runnerListenerWatchProvedLost(existing);
   const liveness = readRunnerSessionLivenessFor(existing);
   if (liveness === 'gone') {
-    // A live-process session reads gone only when its own watcher proved the listener died: the
-    // runner app is gone while its xcodebuild may outlive it, and the reason belongs on the
-    // invalidation (#5276). The process axis needs no reason of its own here.
+    // A live-process `gone` comes only from proved listener loss; name the reason (#5276).
     if (listenerProvedLost) {
       emitDiagnostic({
         level: 'warn',
@@ -597,9 +595,7 @@ function readRunnerSessionLivenessFor(session: RunnerSession): RunnerSessionLive
   return resolveRunnerSessionLiveness({
     state: session.state,
     processRunning: session.launch.isRunning(),
-    // The one serving fact the session cannot see itself: whether its watched listener is still
-    // there. Read through the same resolver every liveness reader uses, so the reuse decision and
-    // the request's recycle admission cannot disagree about the generation (#5276).
+    // Read through the one resolver, so reuse and recycle admission cannot disagree (#5276).
     listenerLost: runnerListenerWatchProvedLost(session),
   });
 }

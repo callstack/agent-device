@@ -38,9 +38,7 @@ const {
   mockIsProcessGroupAlive: vi.fn(),
   mockPrepareXctestrunWithEnv: vi.fn(),
   mockReadProcessCommand: vi.fn((_pid: number) => null as string | null),
-  mockReadProcessStartTime: vi.fn(
-    (_pid: number) => 'fixed-test-owner-start-time' as string | null,
-  ),
+  mockReadProcessStartTime: vi.fn((_pid: number) => 'fixed-test-owner-start-time' as string | null),
   mockResolveExpectedRunnerCacheMetadata: vi.fn(),
   mockResolveRunnerDerivedPath: vi.fn(),
   mockRunAppleToolCommand: vi.fn(),
@@ -80,9 +78,8 @@ vi.mock('../runner-startup-transport.ts', async () => {
 });
 
 vi.mock('../runner-transport.ts', async () => {
-  const actual = await vi.importActual<typeof import('../runner-transport.ts')>(
-    '../runner-transport.ts',
-  );
+  const actual =
+    await vi.importActual<typeof import('../runner-transport.ts')>('../runner-transport.ts');
   return {
     ...actual,
     sendRunnerCommandOnce: mockSendRunnerCommandOnce,
@@ -90,9 +87,8 @@ vi.mock('../runner-transport.ts', async () => {
 });
 
 vi.mock('../runner-xctestrun.ts', async () => {
-  const actual = await vi.importActual<typeof import('../runner-xctestrun.ts')>(
-    '../runner-xctestrun.ts',
-  );
+  const actual =
+    await vi.importActual<typeof import('../runner-xctestrun.ts')>('../runner-xctestrun.ts');
   return {
     ...actual,
     ensureXctestrunArtifact: mockEnsureXctestrunArtifact,
@@ -143,9 +139,7 @@ async function killRunnerApp(): Promise<void> {
 }
 
 async function waitForLivenessGone(deviceId: string): Promise<void> {
-  await vi.waitFor(() =>
-    assert.equal(readRunnerSessionLiveness(deviceId)?.liveness, 'gone'),
-  );
+  await vi.waitFor(() => assert.equal(readRunnerSessionLiveness(deviceId)?.liveness, 'gone'));
 }
 
 async function serveFirstCommandAndAttachWatch(
@@ -243,11 +237,10 @@ test('a ready session whose watched listener proved lost is recycled before its 
     await killRunnerApp();
     await waitForLivenessGone(deviceId);
 
-    const replacement = await executeRunnerCommand(
-      { ...IOS_SIMULATOR, id: deviceId },
-      TAP,
-      { requestId: `${deviceId}-second`, logPath: LOG_PATH },
-    );
+    const replacement = await executeRunnerCommand({ ...IOS_SIMULATOR, id: deviceId }, TAP, {
+      requestId: `${deviceId}-second`,
+      logPath: LOG_PATH,
+    });
     assert.deepEqual(replacement, { tapped: true });
   });
 
