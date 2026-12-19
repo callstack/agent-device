@@ -613,10 +613,10 @@ async function acquireDeviceClaimForOwner(params: {
 }
 
 /**
- * The claim a replay test attempt session (#5129) borrows: the record on this device must be
- * exactly the ownership the suite creator's live parent session holds, in this request's
- * workspace root. The binding is the captured parent ref, never a request-supplied name; a
- * host-scoped device keeps its full acquisition.
+ * The claim a replay test attempt session (#5129) borrows: this device's record must be exactly
+ * the ownership the suite creator's live parent session holds, in this request's workspace root.
+ * The binding is the captured parent ref, never a request-supplied name; a host-scoped device
+ * keeps its full acquisition.
  */
 function findBorrowedAttemptParentClaim(params: {
   req: DaemonRequest;
@@ -640,10 +640,8 @@ function findBorrowedAttemptParentClaim(params: {
 
 /**
  * Revalidates a borrowed parent claim after async preparation and before any app effects
- * (#5129). Preparation can take long enough for the parent's claim to be released or replaced,
- * so the record on this device must still be exactly the ownership this attempt borrowed and the
- * captured parent session must still be live. The check reads only: it never hands the attempt a
- * release token, and never touches the record that replaced the borrowed one.
+ * (#5129): the captured parent must still be live and this device's record must still be
+ * exactly the ownership this attempt borrowed. Read-only; it never hands over a release token.
  */
 function revalidateBorrowedAttemptParentClaim(params: {
   req: DaemonRequest;
@@ -681,6 +679,73 @@ function revalidateBorrowedAttemptParentClaim(params: {
   );
 }
 
+/**
+ * The device-claim decision of a new session open: a test attempt's open borrows the claim its
+ * suite creator's parent still holds — the contention check is exempted for that parent alone,
+ * acquisition is skipped, and the attempt takes no claim of its own (#5129) — while every other
+ * open acquires its own claim. A device or acquisition conflict refuses the open.
+ */
+async function decideOpenDeviceClaim(params: {
+  host: HostEnvironment;
+  req: SessionOpenRequest;
+  device: DeviceInfo;
+  sessionName: string;
+  sessionStore: SessionStore;
+  lifecycle: OpenApplicationRuntime;
+  reconcileOrphanedDeviceClaim: DeviceClaimReconciler;
+  platformServices: DaemonPlatformServices;
+}): Promise<
+  | Readonly<{ status: 'refused'; response: DaemonResponse }>
+  | Readonly<{
+      status: 'granted';
+      borrowedClaim: DeviceClaim | undefined;
+      ownership: DeviceClaimSessionOwnership | undefined;
+      tookOver: TakenOverDeviceClaim | undefined;
+    }>
+> {
+  const borrowedClaim =
+    deviceClaimRuleForOwner(params.lifecycle.owner) === 'ordinary'
+      ? findBorrowedAttemptParentClaim({
+          req: params.req,
+          host: params.host,
+          device: params.device,
+          sessionStore: params.sessionStore,
+        })
+      : undefined;
+  const conflict = findSessionDeviceConflict({
+    req: params.req,
+    device: params.device,
+    sessionStore: params.sessionStore,
+    ...(borrowedClaim === undefined ? {} : { exemptSession: borrowedClaim.session }),
+  });
+  if (conflict) return { status: 'refused', response: conflict };
+  if (borrowedClaim !== undefined)
+    return { status: 'granted', borrowedClaim, ownership: undefined, tookOver: undefined };
+  const ownerClaim = await acquireDeviceClaimForOwner({
+    host: params.host,
+    req: params.req,
+    device: params.device,
+    owner: params.lifecycle.owner,
+    sessionName: params.sessionName,
+    sessionStore: params.sessionStore,
+    reconcileOrphanedDeviceClaim: params.reconcileOrphanedDeviceClaim,
+    platformServices: params.platformServices,
+  });
+  if (ownerClaim.status === 'conflict')
+    return {
+      status: 'refused',
+      response: buildDeviceClaimConflictError(params.device, ownerClaim.conflict, (owner) =>
+        claimOwnerVisible(params.req, params.sessionStore, owner),
+      ),
+    };
+  return {
+    status: 'granted',
+    borrowedClaim: undefined,
+    ownership: ownerClaim.status === 'acquired' ? ownerClaim.ownership : undefined,
+    tookOver: ownerClaim.status === 'acquired' ? ownerClaim.tookOver : undefined,
+  };
+}
+
 export async function openNewSessionWithDeviceClaim(params: {
   host: HostEnvironment;
   req: SessionOpenRequest;
@@ -713,44 +778,23 @@ export async function openNewSessionWithDeviceClaim(params: {
     platformServices,
   } = params;
   requireOpenSessionAdmission(req, sessionStore, undefined);
-  // #5129: an attempt session opens on the device its suite creator's parent session still
-  // holds. The verified parent claim stands in for this open's own: the contention check is
-  // exempted for that parent alone — any other holder still refuses — claim acquisition is
-  // skipped, the attempt takes no claim of its own, and its close releases nothing.
-  const borrowedParentClaim =
-    deviceClaimRuleForOwner(lifecycle.owner) === 'ordinary'
-      ? findBorrowedAttemptParentClaim({ req, host: params.host, device, sessionStore })
-      : undefined;
-  const conflict = findSessionDeviceConflict({
+  const claimDecision = await decideOpenDeviceClaim({
+    host: params.host,
     req,
     device,
+    sessionName,
     sessionStore,
-    ...(borrowedParentClaim === undefined ? {} : { exemptSession: borrowedParentClaim.session }),
+    lifecycle,
+    reconcileOrphanedDeviceClaim,
+    platformServices,
   });
-  if (conflict) return { type: 'response', response: conflict };
-
-  const ownerClaim =
-    borrowedParentClaim === undefined
-      ? await acquireDeviceClaimForOwner({
-          host: params.host,
-          req,
-          device,
-          owner: lifecycle.owner,
-          sessionName,
-          sessionStore,
-          reconcileOrphanedDeviceClaim,
-          platformServices,
-        })
-      : ({ status: 'not-required' } as const);
-  if (ownerClaim.status === 'conflict')
-    return {
-      type: 'response',
-      response: buildDeviceClaimConflictError(device, ownerClaim.conflict, (owner) =>
-        claimOwnerVisible(req, sessionStore, owner),
-      ),
-    };
-  const deviceClaim = ownerClaim.status === 'acquired' ? ownerClaim.ownership : undefined;
-  const tookOverDeviceClaim = ownerClaim.status === 'acquired' ? ownerClaim.tookOver : undefined;
+  if (claimDecision.status === 'refused')
+    return { type: 'response', response: claimDecision.response };
+  const {
+    borrowedClaim: borrowedParentClaim,
+    ownership: deviceClaim,
+    tookOver: tookOverDeviceClaim,
+  } = claimDecision;
   const effects: NewSessionOpenEffects = { mayHaveStarted: false };
   const rollbackClaim = async () =>
     await rollbackNewSessionClaim({
@@ -779,8 +823,7 @@ export async function openNewSessionWithDeviceClaim(params: {
       claimOwnerVisible(req, sessionStore, owner),
     );
     if (reclaimed) return { type: 'response', response: reclaimed };
-    // A borrowed open renews nothing, so re-verify the parent's claim after preparation and
-    // before any app effect; a claim replaced during preparation stops the dispatch.
+    // A borrowed open renews nothing: re-verify the parent's claim before any app effect.
     if (borrowedParentClaim !== undefined) {
       const lost = revalidateBorrowedAttemptParentClaim({
         req,
