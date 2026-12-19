@@ -932,6 +932,8 @@ function bootActionRun(waitForBoot?: string, mode: 'ready' | 'failed' = 'ready')
     env: {
       ...fixture.env,
       WAIT_FOR_BOOT: waitForBoot ?? doc.inputs['wait-for-boot']!.default,
+      RUNTIME_VERSION: inputs['runtime-version'],
+      PREFERRED_DEVICE_NAME: inputs['preferred-device-name'],
       GITHUB_OUTPUT: path.join(fixture.directory, 'outputs'),
     },
     encoding: 'utf8',
