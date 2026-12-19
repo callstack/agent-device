@@ -360,17 +360,16 @@ export async function acquireTransientDeviceClaim(params: {
 }
 
 /**
- * The live `open-session` claim a caller may run under without taking one of its own (#5129):
- * the record for this device names one of `coveredSessions`, this daemon recorded it for
- * `stateDir`, it is not abandoned, and the caller's coverage check accepts the workspace it was
- * recorded from. A borrow reads the record; it never writes, so a borrower never holds a release
- * token and cannot end the claim it runs under.
+ * The live `open-session` claim a caller may run under without taking one of its own (#5129): the
+ * record for this device must be exactly the ownership the live parent session holds
+ * ({@link claimMatchesOwnership} on deviceKey, token, pid, and start), not abandoned, and accepted
+ * by the caller's scope check. A borrow reads the record; it never writes, so a borrower never
+ * holds a release token and cannot end the claim it runs under.
  */
 export function findCoveringOpenSessionClaim(params: {
   device: DeviceInfo;
-  coveredSessions: readonly string[];
+  parentOwnership: DeviceClaimSessionOwnership;
   coveredClaimIsOwnedByRequest: (claim: DeviceClaim) => boolean;
-  stateDir: string;
   env: EnvMap;
 }): DeviceClaim | undefined {
   const deviceKey = canonicalLocalDeviceKey(deviceClaimIdentity(params.device));
@@ -379,8 +378,7 @@ export function findCoveringOpenSessionClaim(params: {
     !claim ||
     claim.claimOwnerKind !== 'open-session' ||
     isAbandonedDeviceClaim(claim) ||
-    !isClaimOwnedByThisDaemon(claim, params.stateDir, readCurrentOwnerIdentity()) ||
-    !params.coveredSessions.includes(claim.session)
+    !claimMatchesOwnership(claim, params.parentOwnership)
   ) {
     return undefined;
   }

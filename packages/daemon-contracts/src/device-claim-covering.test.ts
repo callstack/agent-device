@@ -111,15 +111,14 @@ test('a listed session that does not hold the claim covers nothing', async () =>
   assert.equal(result.status, 'conflict');
 });
 
-test('findCoveringOpenSessionClaim reads the listed parent claim without a release token', async () => {
+test('findCoveringOpenSessionClaim reads the parent ownership it matches without a release token', async () => {
   const stateDir = useClaimsRoot();
   const ownership = await seedOpenClaim('outer-parent', stateDir);
 
   const found = findCoveringOpenSessionClaim({
     device: emulator,
-    coveredSessions: ['outer-parent'],
+    parentOwnership: ownership,
     coveredClaimIsOwnedByRequest: () => true,
-    stateDir,
     env: process.env,
   });
   assert.equal(found?.ownerToken, ownership.ownerToken);
@@ -131,36 +130,34 @@ test('findCoveringOpenSessionClaim reads the listed parent claim without a relea
   );
 });
 
-test('findCoveringOpenSessionClaim refuses an unlisted, empty, or foreign record', async () => {
+test('findCoveringOpenSessionClaim refuses a changed-token, empty, or abandoned record', async () => {
   const stateDir = useClaimsRoot();
-  await seedOpenClaim('outer-parent', stateDir);
-  const other: DeviceInfo = { ...emulator, id: 'emulator-5556', name: 'Other' };
-  const read = (params: {
-    device?: DeviceInfo;
-    coveredSessions: readonly string[];
-    env?: Parameters<typeof findCoveringOpenSessionClaim>[0]['env'];
-    stateDir?: string;
-  }) =>
-    findCoveringOpenSessionClaim({
-      device: params.device ?? emulator,
-      coveredSessions: params.coveredSessions,
-      coveredClaimIsOwnedByRequest: () => true,
-      stateDir: params.stateDir ?? stateDir,
-      env: params.env ?? process.env,
-    });
+  const ownership = await seedOpenClaim('outer-parent', stateDir);
 
-  // The parent is not among the covered sessions.
-  assert.equal(read({ coveredSessions: ['another-session'] }), undefined);
-  // The record comes from another state dir: no live daemon of this one stands behind it.
-  assert.equal(read({ coveredSessions: ['outer-parent'], stateDir: '/foreign-state' }), undefined);
+  // The record's token no longer matches the parent's ownership: the record changed underneath.
+  assert.equal(
+    findCoveringOpenSessionClaim({
+      device: emulator,
+      parentOwnership: { ...ownership, ownerToken: 'a-different-token' },
+      coveredClaimIsOwnedByRequest: () => true,
+      env: process.env,
+    }),
+    undefined,
+  );
   // An empty store holds nothing to borrow.
   const emptyRoot = mkdtempForTestSync('agent-device-claim-covering-empty-');
   roots.push(emptyRoot);
   assert.equal(
-    read({ coveredSessions: ['outer-parent'], env: { AGENT_DEVICE_CLAIMS_DIR: emptyRoot } }),
+    findCoveringOpenSessionClaim({
+      device: emulator,
+      parentOwnership: ownership,
+      coveredClaimIsOwnedByRequest: () => true,
+      env: { AGENT_DEVICE_CLAIMS_DIR: emptyRoot },
+    }),
     undefined,
   );
   // An abandoned claim holds the device for nobody, so it covers nobody.
+  const other: DeviceInfo = { ...emulator, id: 'emulator-5556', name: 'Other' };
   const abandoned = await acquireProductionDeviceClaim({
     env: process.env,
     device: other,
@@ -171,19 +168,26 @@ test('findCoveringOpenSessionClaim refuses an unlisted, empty, or foreign record
   });
   if (abandoned.status !== 'acquired') throw new Error('Fixture claim was refused');
   assert.equal(await abandonDeviceClaim(abandoned.ownership, process.env), 'abandoned');
-  assert.equal(read({ device: other, coveredSessions: ['outer-parent'] }), undefined);
+  assert.equal(
+    findCoveringOpenSessionClaim({
+      device: other,
+      parentOwnership: abandoned.ownership,
+      coveredClaimIsOwnedByRequest: () => true,
+      env: process.env,
+    }),
+    undefined,
+  );
 });
 
 test('findCoveringOpenSessionClaim defers the workspace decision to the caller', async () => {
   const stateDir = useClaimsRoot();
-  await seedOpenClaim('outer-parent', stateDir, '/worktrees/victim');
+  const ownership = await seedOpenClaim('outer-parent', stateDir, '/worktrees/victim');
 
   assert.equal(
     findCoveringOpenSessionClaim({
       device: emulator,
-      coveredSessions: ['outer-parent'],
+      parentOwnership: ownership,
       coveredClaimIsOwnedByRequest: (claim) => claim.workspace === '/worktrees/victim',
-      stateDir,
       env: process.env,
     })?.session,
     'outer-parent',
@@ -191,9 +195,8 @@ test('findCoveringOpenSessionClaim defers the workspace decision to the caller',
   assert.equal(
     findCoveringOpenSessionClaim({
       device: emulator,
-      coveredSessions: ['outer-parent'],
+      parentOwnership: ownership,
       coveredClaimIsOwnedByRequest: () => false,
-      stateDir,
       env: process.env,
     }),
     undefined,

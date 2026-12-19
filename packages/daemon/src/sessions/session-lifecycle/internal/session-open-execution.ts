@@ -611,11 +611,10 @@ async function acquireDeviceClaimForOwner(params: {
 }
 
 /**
- * The claim a replay test attempt session (#5129) borrows: the live `open-session` claim its
- * suite creator's parent session still holds for this device. The binding is the suite
- * creator's captured parent ref, never a request-supplied name: the ref must still be the live
- * session, the record must belong to this daemon and this request's workspace root, and a
- * host-scoped device keeps its full acquisition (a borrow would skip the host claim check).
+ * The claim a replay test attempt session (#5129) borrows: the record on this device must be
+ * exactly the ownership the suite creator's live parent session holds, in this request's
+ * workspace root. The binding is the captured parent ref, never a request-supplied name; a
+ * host-scoped device keeps its full acquisition.
  */
 function findBorrowedAttemptParentClaim(params: {
   req: DaemonRequest;
@@ -624,20 +623,15 @@ function findBorrowedAttemptParentClaim(params: {
   sessionStore: SessionStore;
 }): DeviceClaim | undefined {
   const parentRef = params.req.internal?.testAttemptParent;
-  if (
-    parentRef === undefined ||
-    params.sessionStore.resolveCurrent(parentRef) === undefined ||
-    canHostScopedDevices(params.device)
-  ) {
-    return undefined;
-  }
+  if (parentRef === undefined || canHostScopedDevices(params.device)) return undefined;
+  const parentOwnership = params.sessionStore.resolveCurrent(parentRef)?.deviceClaim;
+  if (parentOwnership === undefined) return undefined;
   const requestScopeRoot = resolveCallerScopeRoot(requestCwd(params.req, params.host));
   return findCoveringOpenSessionClaim({
     device: params.device,
-    coveredSessions: [parentRef.address],
+    parentOwnership,
     coveredClaimIsOwnedByRequest: (claim) =>
       resolveCallerScopeRoot(claim.workspace) === requestScopeRoot,
-    stateDir: params.sessionStore.resolveDaemonStateDir(),
     env: params.host.env,
   });
 }

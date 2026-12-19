@@ -3,7 +3,7 @@ import { readOptionalInteger } from '@agent-device/contracts/command';
 import { emitRequestProgress, throwIfRequestCanceled } from '@agent-device/host-kit/request';
 import { Deadline, sleep } from '@agent-device/host-kit/retry';
 import { AppError } from '@agent-device/kernel/errors';
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import { devicesOverlap, type DeviceInfo } from '@agent-device/kernel/device';
 import type { DaemonRequest } from '../core/daemon-request.ts';
 import type { DaemonFailureResponse } from '@agent-device/kernel/contracts';
 import type { SessionStore } from '../core/session-store.ts';
@@ -128,8 +128,9 @@ export function beginOpenDeviceWait(params: {
 }
 
 /** The other session holding `deviceId`, or `undefined` when nothing stands between this open and
- * the device — including when this open's own session is what holds it, or when the caller
- * verified `exemptSession`'s hold is the one this request may run under (#5129). */
+ * the device — including when this open's own session is what holds it. A verified `exemptSession`
+ * (#5129) is excluded like the caller's own session, but any other overlapping holder still
+ * conflicts; the exemption covers the parent alone, not a second holder. */
 export function findSessionHoldingDevice(
   sessionStore: SessionStore,
   deviceId: string,
@@ -137,8 +138,14 @@ export function findSessionHoldingDevice(
   exemptSession?: string,
 ): ReturnType<SessionStore['findByDevice']> {
   const inUse = sessionStore.findByDevice(deviceId);
-  if (!inUse || inUse.address === sessionName || inUse.address === exemptSession) return undefined;
-  return inUse;
+  if (!inUse) return undefined;
+  if (inUse.address !== sessionName && inUse.address !== exemptSession) return inUse;
+  if (exemptSession === undefined) return undefined;
+  for (const ref of sessionStore.listRefs()) {
+    if (ref.address === sessionName || ref.address === exemptSession) continue;
+    if (devicesOverlap(ref.session.device.id, deviceId)) return ref;
+  }
+  return undefined;
 }
 
 /**
