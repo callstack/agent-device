@@ -38,13 +38,18 @@ export function resolvePlannedRuntimeOperations(
   return Object.freeze([...operations].sort());
 }
 
-/** One step's required operations, or `undefined` when the step cannot be planned honestly. */
-function requiredOperationsOf(step: PlannedStep): readonly PlannedRuntimeOperation[] | undefined {
+/** The alternatives a step still admits, before a batch combines their required operations. */
+export function selectPlannedRuntimeUses(step: PlannedStep) {
   const execution = descriptorsByName.get(step.command)?.platformExecution;
   if (execution === undefined) return undefined;
   if (execution.kind !== 'device-runtime') return [];
-  const uses =
-    'uses' in execution ? (execution.selectUses?.(step) ?? execution.uses) : [execution.use];
+  return 'uses' in execution ? (execution.selectUses?.(step) ?? execution.uses) : [execution.use];
+}
+
+/** One step's required operations, or `undefined` when the step cannot be planned honestly. */
+function requiredOperationsOf(step: PlannedStep): readonly PlannedRuntimeOperation[] | undefined {
+  const uses = selectPlannedRuntimeUses(step);
+  if (!uses) return undefined;
   const required = uses.flatMap((use) => use.required);
   // `defineUse` admits only operation keys, so an unknown name means the vocabulary list and the
   // operations union drifted; treat the plan as unproven rather than guess.

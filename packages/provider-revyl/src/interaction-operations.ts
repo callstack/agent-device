@@ -29,10 +29,7 @@ import {
   bindProviderTouchInteractor,
   touchRuntimeOperationFacts,
 } from '@agent-device/contracts/touch-runtime';
-import {
-  bindProviderScreenshotInteractor,
-  defaultCaptureOnly,
-} from '@agent-device/contracts/screenshot-runtime';
+import { bindProviderScreenshotInteractor } from '@agent-device/contracts/screenshot-runtime';
 import {
   bindProviderSnapshotInteractor,
   type SnapshotRuntimePresenter,
@@ -44,6 +41,7 @@ import {
   PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { revylCaptureCapabilities } from './interaction-support.ts';
 
 export const available = Object.freeze({ available: true } as const);
 
@@ -274,18 +272,25 @@ export function bindRevylInteractionOperations(
 ) {
   const { device, signal } = params;
   const resolveInteractor = (runner: RunnerContext) => params.getInteractor(device, runner);
+  const snapshots = bindProviderSnapshotInteractor({
+    device,
+    signal,
+    resolveInteractor,
+    presentIosAcquisition: params.presentIosAcquisition,
+  });
+  const captureSnapshot: typeof snapshots.captureSnapshot = async (input) => ({
+    ...(await snapshots.captureSnapshot(input)),
+    foregroundOwnerApp: null,
+  });
   return Object.freeze({
-    ...bindProviderSnapshotInteractor({
-      device,
-      signal,
-      resolveInteractor,
-      presentIosAcquisition: params.presentIosAcquisition,
-    }),
+    captureSnapshot,
+    captureSnapshotWithCustomActions: captureSnapshot,
+    captureSnapshotWithoutActiveApp: captureSnapshot,
     ...bindProviderScreenshotInteractor({
       device,
       signal,
       resolveInteractor,
-      captureCapabilities: defaultCaptureOnly('Revyl captures through its provider endpoint'),
+      captureCapabilities: revylCaptureCapabilities,
     }),
     ...bindProviderFocusInteractor({ device, signal, resolveInteractor }),
     ...bindProviderTypeTextInteractor({ device, signal, resolveInteractor }),

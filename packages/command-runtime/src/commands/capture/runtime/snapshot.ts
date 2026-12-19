@@ -301,16 +301,18 @@ function nextSnapshotSession(
 }
 
 /**
- * The app the response header names: the foreground application window the Android snapshot
- * helper captured, such as the launcher after a failed open, else the session app. The session
- * keeps its app.
+ * A capture can prove another foreground owner or explicitly report an unknown owner.
+ * Neither changes which app the session keeps for close.
  */
 function snapshotAppFields(capture: SnapshotCapture): {
   appName?: string;
   appBundleId?: string;
 } {
   const sessionApp = capture.result.appBundleId ?? capture.session?.appBundleId;
-  const shownApp = capture.annotations.androidSnapshot?.foregroundWindowPackage ?? sessionApp;
+  const { foregroundOwnerApp, androidSnapshot } = capture.annotations;
+  const foreground = foregroundOwnerApp?.bundleId ?? androidSnapshot?.foregroundWindowPackage;
+  if (!foreground && foregroundOwnerApp === null) return {};
+  const shownApp = foreground ?? sessionApp;
   const appName =
     shownApp === sessionApp ? (capture.result.appName ?? capture.session?.appName) : shownApp;
   return {

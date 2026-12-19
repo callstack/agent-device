@@ -23,7 +23,9 @@ export type RuntimeHintValues = Readonly<Record<string, string>>;
 const RUNTIME_TRANSPORT_HINT_KEYS = ['metroHost', 'metroPort', 'bundleUrl'] as const;
 
 /** True when applying these hints has a native effect a platform must later undo. */
-export function hasRuntimeTransportHintValues(values: RuntimeHintValues): boolean {
+export function hasRuntimeTransportHintValues(
+  values: Partial<Record<(typeof RUNTIME_TRANSPORT_HINT_KEYS)[number], string | number>>,
+): boolean {
   return RUNTIME_TRANSPORT_HINT_KEYS.some((key) => values[key] !== undefined);
 }
 
@@ -273,6 +275,10 @@ export type LaunchConfirmationAbsent = Readonly<{
 type OpenApplicationOutcomeBase = Readonly<{
   /** The app the open reached. The daemon reads it only when the input carried no `appBundleId`. */
   appBundleId?: string;
+  /** The owner dispatched a URL without identifying its handler. */
+  urlHandlerUnknown?: true;
+  /** Launching the app before sending a URL can restart a running instance. */
+  mayRestartRunningApp?: true;
   /**
    * The app target already held the foreground when the open dispatched, so the platform's launch
    * is a re-activation of the running app, not a restart. The open keeps its idempotent semantics;

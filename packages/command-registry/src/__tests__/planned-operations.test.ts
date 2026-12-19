@@ -73,6 +73,8 @@ test('every step selector returns a non-empty subset of the alternatives its com
   const probes = [
     { positionals: [], flags: {} },
     { positionals: [], flags: { snapshotCustomActions: true } },
+    { positionals: ['auto'] },
+    { positionals: ['portrait'] },
     { positionals: ['text="x"', 'get', 'text'], flags: {} },
     { positionals: ['text="x"', 'type', 'y'], flags: {} },
     { positionals: ['text="x"'], flags: {} },
@@ -94,5 +96,5 @@ test('every step selector returns a non-empty subset of the alternatives its com
     }
   }
   // The commands whose declared alternatives differ in what they execute on a device.
-  assert.equal(selectors, 3);
+  assert.equal(selectors, 4);
 });

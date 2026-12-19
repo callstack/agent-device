@@ -163,7 +163,7 @@ function buildStartupPerfSample(
     measuredAt: new Date().toISOString(),
     method: STARTUP_SAMPLE_METHOD,
     appTarget,
-    appBundleId,
+    ...(appBundleId ? { appBundleId } : {}),
   };
 }
 
@@ -350,9 +350,10 @@ async function dispatchAndPublishOpen(
   // platform reports the prepared id back when there is one; Android reports the app it saw for a
   // target without one, such as a deep link with no current app.
   sessionAppBundleId ??= outcome.appBundleId;
+  const resultAppBundleId = outcome.urlHandlerUnknown ? undefined : sessionAppBundleId;
   const timing: OpenTiming = { ...outcome.timing };
   const startupSample = openTarget
-    ? buildStartupPerfSample(openStartedAtMs, openTarget, sessionAppBundleId)
+    ? buildStartupPerfSample(openStartedAtMs, openTarget, resultAppBundleId)
     : undefined;
   if (isRequestCanceled(req.meta?.requestId)) {
     markUnconfirmedRelaunch();
@@ -399,7 +400,7 @@ async function dispatchAndPublishOpen(
     device,
     surface,
     appBundleId: sessionAppBundleId,
-    appName,
+    appName: outcome.urlHandlerUnknown ? existingSession?.appName : appName,
     appFromUrlLookup,
     deviceClaim,
     bootOwnership,
@@ -412,8 +413,8 @@ async function dispatchAndPublishOpen(
     runnerLogPath: resolveSessionRunnerLogPath(sessionStateDir),
     requestLogPath,
     eventLogPath: sessionStore.resolveEventLogPath(nextRef),
-    appName,
-    appBundleId: sessionAppBundleId,
+    appName: outcome.urlHandlerUnknown ? undefined : appName,
+    appBundleId: resultAppBundleId,
     surface,
     startup: startupSample,
     timing,

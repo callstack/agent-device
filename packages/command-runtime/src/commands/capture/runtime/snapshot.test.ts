@@ -51,6 +51,26 @@ test('runtime snapshot captures nodes and updates the session baseline', async (
   assert.equal(stored?.snapshot?.nodes[0]?.label, 'Home');
 });
 
+test('the first snapshot distinguishes an unknown foreground owner from a proven one', async () => {
+  const capture = {
+    snapshot: makeSnapshotState([], { backend: 'xctest' }),
+    appName: 'Session app',
+    appBundleId: 'com.example.session',
+  };
+  const unknown = createSnapshotOnlyDevice({ ...capture, foregroundOwnerApp: null });
+  const result = await unknown.capture.snapshot({});
+  assert.equal('appName' in result, false);
+  assert.equal('appBundleId' in result, false);
+
+  const proven = createSnapshotOnlyDevice({
+    ...capture,
+    foregroundOwnerApp: { bundleId: 'com.example.actual' },
+  });
+  const actual = await proven.capture.snapshot({});
+  assert.equal(actual.appBundleId, 'com.example.actual');
+  assert.equal(actual.appName, 'com.example.actual');
+});
+
 test('runtime snapshot preserves unknown hierarchy completeness for engine-owned iOS acquisition', async () => {
   const device = createSnapshotOnlyDevice({
     snapshot: {

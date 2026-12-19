@@ -139,7 +139,10 @@ const closeTargetUnavailable = unavailableFact(
  * rented device.
  */
 export function revylLifecycleFacts(device: DeviceInfo, live: boolean) {
-  const supported = isSupportedRevylRuntimeDevice(device);
+  return lifecycleFacts(isSupportedRevylRuntimeDevice(device), live);
+}
+
+function lifecycleFacts(supported: boolean, live: boolean) {
   const target = supported ? (live ? available : liveSessionUnavailable) : openTargetUnavailable;
   const openApplication = supported
     ? live
@@ -168,61 +171,75 @@ export function revylLifecycleFacts(device: DeviceInfo, live: boolean) {
 export function revylFacts(device: DeviceInfo): RuntimeFacts<PlatformRuntimeOperations> {
   return Object.freeze({
     device: { ...deviceShape(device), providerMode: 'provider-runtime' },
-    operations: {
-      accessibilityAudit: unavailableFact(PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason),
-      appLogInspect: appLogUnavailable,
-      appLogDoctor: appLogUnavailable,
-      appLogStart: appLogUnavailable,
-      appLogReattach: appLogUnavailable,
-      appLogCleanup: appLogUnavailable,
-      listApps: appInventoryUnavailable,
-      // The build goes to the session's storage and the worker installs it from there.
-      deployApp: available,
-      materializeAppSource: available,
-      deployMaterializedApp: available,
-      sendPushNotification: REVYL_PUSH_UNAVAILABLE,
-      uninstallApp: uninstallUnavailable,
-      appState: appStateUnavailable,
-      networkDump: networkUnavailable,
-      screenRecordingStart: recordingUnavailable,
-      screenRecordingReattach: recordingUnavailable,
-      screenRecordingCleanup: recordingUnavailable,
-      ...snapshotRuntimeOperationFacts({
-        capture: available,
-        customActions: customSnapshotUnavailable,
-        withoutActiveApp: available,
-      }),
-      ...screenshotRuntimeOperationFacts({ capture: available }),
-      // A live selector read needs the local reader's rescue hook, which a rented device has none of,
-      // so both text readings answer from the captured tree like `elementText` does.
-      ...selectorObservationRuntimeOperationFacts({
-        findText: elementTextUnavailable,
-        querySelector: elementTextUnavailable,
-      }),
-      ...viewportRuntimeOperationFacts({ setViewport: viewportUnavailable }),
-      ...revylInteractionOperationFacts(),
-      ...elementTextRuntimeOperationFacts({ readTextAtPoint: elementTextUnavailable }),
-      ...revylNavigationOperationFacts(device),
-      ...revylUnsupportedOperationFacts(),
-      ...revylSettingsOperationFacts(device),
-      ...audioProbeRuntimeOperationFacts({
-        capture: audioProbeUnavailable,
-        query: audioProbeUnavailable,
-      }),
-      ...perfRuntimeOperationFacts({
-        frames: perfUnavailable,
-        memorySample: perfUnavailable,
-        memorySnapshot: perfUnavailable,
-        nativeCapture: perfUnavailable,
-        profileReport: perfUnavailable,
-      }),
-      ensureReady: available,
-      bootTarget: available,
-      bootTargetHeadless: headlessUnavailable,
-      shutdownTarget: shutdownUnavailable,
-      ...revylLifecycleFacts(device, true),
-    },
+    operations: revylOperationFacts(device, revylLifecycleFacts(device, true)),
   });
+}
+
+export function revylProfileFacts(platform: 'ios' | 'android') {
+  return revylOperationFacts(
+    { platform: platform === 'ios' ? 'apple' : 'android' },
+    lifecycleFacts(true, true),
+  );
+}
+
+function revylOperationFacts(
+  device: Pick<DeviceInfo, 'platform'>,
+  lifecycle: ReturnType<typeof revylLifecycleFacts>,
+): RuntimeFacts<PlatformRuntimeOperations>['operations'] {
+  return {
+    accessibilityAudit: unavailableFact(PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason),
+    appLogInspect: appLogUnavailable,
+    appLogDoctor: appLogUnavailable,
+    appLogStart: appLogUnavailable,
+    appLogReattach: appLogUnavailable,
+    appLogCleanup: appLogUnavailable,
+    listApps: appInventoryUnavailable,
+    // The build goes to the session's storage and the worker installs it from there.
+    deployApp: available,
+    materializeAppSource: available,
+    deployMaterializedApp: available,
+    sendPushNotification: REVYL_PUSH_UNAVAILABLE,
+    uninstallApp: uninstallUnavailable,
+    appState: appStateUnavailable,
+    networkDump: networkUnavailable,
+    screenRecordingStart: recordingUnavailable,
+    screenRecordingReattach: recordingUnavailable,
+    screenRecordingCleanup: recordingUnavailable,
+    ...snapshotRuntimeOperationFacts({
+      capture: available,
+      customActions: customSnapshotUnavailable,
+      withoutActiveApp: available,
+    }),
+    ...screenshotRuntimeOperationFacts({ capture: available }),
+    // A live selector read needs the local reader's rescue hook, which a rented device has none of,
+    // so both text readings answer from the captured tree like `elementText` does.
+    ...selectorObservationRuntimeOperationFacts({
+      findText: elementTextUnavailable,
+      querySelector: elementTextUnavailable,
+    }),
+    ...viewportRuntimeOperationFacts({ setViewport: viewportUnavailable }),
+    ...revylInteractionOperationFacts(),
+    ...elementTextRuntimeOperationFacts({ readTextAtPoint: elementTextUnavailable }),
+    ...revylNavigationOperationFacts(device),
+    ...revylUnsupportedOperationFacts(),
+    ...revylSettingsOperationFacts(device),
+    ...audioProbeRuntimeOperationFacts({
+      capture: audioProbeUnavailable,
+      query: audioProbeUnavailable,
+    }),
+    ...perfRuntimeOperationFacts({
+      frames: perfUnavailable,
+      memorySample: perfUnavailable,
+      memorySnapshot: perfUnavailable,
+      nativeCapture: perfUnavailable,
+      profileReport: perfUnavailable,
+    }),
+    ensureReady: available,
+    bootTarget: available,
+    bootTargetHeadless: headlessUnavailable,
+    shutdownTarget: shutdownUnavailable,
+    ...lifecycle,
+  };
 }
 
 /**

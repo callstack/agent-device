@@ -76,13 +76,17 @@ export function buildOpenResult(params: {
   const confirmationWarning = outcome && projectLaunchConfirmation(result, outcome);
   if (runtime && runtimeHintCount(runtime) > 0) result.runtime = runtime;
   if (device) Object.assign(result, deviceResponseData(device));
-  Object.assign(result, successText(`Opened: ${appName ?? appBundleId ?? sessionName}`));
+  const opened = outcome?.urlHandlerUnknown ? startup?.appTarget : (appName ?? appBundleId);
+  Object.assign(result, successText(`Opened: ${opened ?? sessionName}`));
 
   for (const warning of [
     deviceClaimTakeoverWarning(tookOverDeviceClaim, hidePreviousClaimOwner),
     replacedRuntimeHintsWarning,
     confirmationWarning,
     openForegroundWarning(outcome?.timing.foregroundVerification),
+    outcome?.mayRestartRunningApp
+      ? 'Launching an already running iOS app before opening the URL can restart it.'
+      : undefined,
     outcome?.alreadyForeground
       ? 'App was already foreground; open re-activated it without restarting. Use --relaunch to restart.'
       : undefined,

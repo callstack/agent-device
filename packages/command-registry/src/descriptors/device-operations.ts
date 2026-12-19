@@ -26,6 +26,7 @@ import {
   SETTLE_FLAG_PRESERVE_DAEMON_TIMEOUT_POLICY,
   postActionObservationTimeoutPolicy,
 } from '../descriptor-timeout-policies.ts';
+import { parseOrientationRequest } from '@agent-device/contracts/device';
 import { readyMaterializeAndDeployAppUse } from '@agent-device/contracts/app-deployment-runtime-plan';
 import {
   alertRuntimePlanUses,
@@ -44,6 +45,8 @@ import {
   lockScreenRuntimePlanUses,
   longPressRuntimeUses,
   orientationRuntimePlanUses,
+  orientationRuntimeUse,
+  orientationUnlockRuntimeUse,
   pressRuntimeUses,
   screenshotRuntimePlanUses,
   scrollRuntimePlanUses,
@@ -461,7 +464,23 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
       // R44 retires this command's capability bucket and its `dispatch` leaf together: admission is
       // the owner's `setOrientation` fact (`unlockOrientation` for `auto`); only that operation runs.
       ...GENERIC_MUTATING_COMMAND_TRAITS,
-      platformExecution: { kind: 'device-runtime', uses: orientationRuntimePlanUses },
+      platformExecution: {
+        kind: 'device-runtime',
+        uses: orientationRuntimePlanUses,
+        selectUses: ({ positionals, input }) => {
+          const value = positionals?.[0] ?? input?.['orientation'];
+          if (typeof value !== 'string') return orientationRuntimePlanUses;
+          try {
+            return [
+              parseOrientationRequest(value) === 'auto'
+                ? orientationUnlockRuntimeUse
+                : orientationRuntimeUse,
+            ];
+          } catch {
+            return orientationRuntimePlanUses;
+          }
+        },
+      },
     },
     {
       name: 'fold',
