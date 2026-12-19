@@ -166,42 +166,38 @@ extension RunnerTests {
     )
   }
 
-  func testPineBoardFocusHintNeverBecomesAnAnswerOrTransfersFocus() throws {
-    let ask = CGRect(x: 740, y: 684, width: 440, height: 66)
-    let allow = CGRect(x: 740, y: 766, width: 440, height: 66)
-    let hint = CGRect(x: 894, y: 588.4, width: 132, height: 53.2)
-    let root = fixtureNode(0, type: "Alert", label: "Track?", rect: CGRect(x: 709, y: 217.5, width: 502, height: 645.5))
-    for focused in [3, 1, 2] {
-      let candidates = [
-        fixtureNode(1, type: "Button", label: "Ask App Not to Track", rect: ask, focused: focused == 1),
-        fixtureNode(2, type: "Button", label: "Allow", rect: allow, focused: focused == 2),
-        fixtureNode(3, type: "Button", label: "Select:", rect: hint, focused: focused == 3),
-      ].map { (element: $0, frame: $0.rect.cgRect, label: $0.label ?? "") }
-      let actions = Self.modalActionElements(candidates, type: .button, host: .pineboard)
-      XCTAssertEqual(actions.compactMap(\.label), ["Ask App Not to Track", "Allow"])
-      for raw in [false, true] {
-        let options = PresentationOptions(interactiveOnly: false, depth: nil, scope: nil, raw: raw)
-        let payload = try Self.blockingSystemModalPayload(nodes: [root] + actions, options: options)
-        let buttons = try XCTUnwrap(payload.nodes).filter { $0.type == "Button" }
-        XCTAssertEqual(buttons.compactMap(\.focused), [focused == 1, focused == 2])
-      }
-      XCTAssertEqual(Self.modalActionElements(candidates, type: .button, host: .springboard).count, 3)
-      XCTAssertEqual(Self.modalActionElements(candidates, type: .button, host: nil).count, 3)
+  func testPineBoardHintBelongsToThePromptTextAndNotTheAnswerPane() {
+    func node(_ type: String, _ label: String = "", _ children: [AlertSurfaceNode] = []) -> AlertSurfaceNode {
+      AlertSurfaceNode(type: type, identifier: "", label: label, frame: .zero, children: children)
+    }
+    let title = node("StaticText", "Track?")
+    let answers = node("ScrollView", "", [
+      node("Other", "", [node("Button", "Ask App Not to Track"), node("Button", "Allow")])
+    ])
+    for label in ["Select:", "Sélectionner :"] {
+      let hint = node("Button", label, [node("StaticText", label)])
+      let content = node("ScrollView", "", [title, node("Other", "", [hint])])
+      let alert = node("Alert", "", [node("Other", "", [content, answers])])
+      XCTAssertEqual(Self.pineBoardFocusHint(in: alert), hint)
+      XCTAssertNil(Self.pineBoardFocusHint(in: node("Alert", "", [content])))
+      let choice = node("ScrollView", "", [hint, node("Button", "Cancel")])
+      let text = node("ScrollView", "", [title])
+      XCTAssertNil(Self.pineBoardFocusHint(in: node("Alert", "", [text, choice])))
     }
   }
 
-  func testPineBoardKeepsARealSelectButtonAndTheLaunchChoices() {
-    let row = CGRect(x: 740, y: 684, width: 440, height: 66)
-    let choices = [
-      (element: "Open", frame: row, label: "Open"),
-      (element: "Cancel", frame: row.offsetBy(dx: 0, dy: 82), label: "Cancel"),
+  func testPineBoardDoesNotTransferInitialFocusToAnAnswer() throws {
+    let nodes = [
+      fixtureNode(0, type: "Alert", label: "Track?", rect: CGRect(x: 709, y: 198.5, width: 502, height: 683.5)),
+      fixtureNode(1, type: "Button", label: "Demander à l’app de ne pas me suivre", rect: CGRect(x: 740, y: 703, width: 440, height: 66), focused: false),
+      fixtureNode(2, type: "Button", label: "Autoriser", rect: CGRect(x: 740, y: 785, width: 440, height: 66), focused: false),
     ]
-    XCTAssertEqual(Self.modalActionElements(choices, type: .button, host: .pineboard), ["Open", "Cancel"])
-    let buttons = [(element: "Select:", frame: row.offsetBy(dx: 0, dy: -82), label: "Select:")] + choices
-    XCTAssertEqual(Self.modalActionElements(buttons, type: .button, host: .pineboard), ["Select:", "Open", "Cancel"])
-    let small = CGRect(x: 894, y: 588.4, width: 132, height: 53.2)
-    let other = [(element: "More:", frame: small, label: "More:")] + choices
-    XCTAssertEqual(Self.modalActionElements(other, type: .button, host: .pineboard), ["More:", "Open", "Cancel"])
+    for raw in [false, true] {
+      let options = PresentationOptions(interactiveOnly: !raw, depth: nil, scope: nil, raw: raw)
+      let payload = try Self.blockingSystemModalPayload(nodes: nodes, options: options)
+      let buttons = try XCTUnwrap(payload.nodes).filter { $0.type == "Button" }
+      XCTAssertEqual(buttons.compactMap(\.focused), [false, false])
+    }
   }
 
   /// The focused fact follows the host: a focus-driven host (tvOS) reports the focus its tree

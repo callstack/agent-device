@@ -159,10 +159,27 @@ test('a tvOS simulator launch with no prompt leaves the open as it was', async (
     { device: tvOsSimulator },
   );
 
+  interactor.appState = async () => ({ applicationState: 'runningForeground' });
   const outcome = await lifecycle.openApplication(launchUrlInput());
 
   expect(outcome.launchConfirmation).toBeUndefined();
+  expect(outcome.launchConfirmationProbeFailure).toBeUndefined();
   expect(events).toContain('alert wait');
+  expect(interactor.acceptAlert).not.toHaveBeenCalled();
+});
+
+test('a late PineBoard prompt cannot turn a stopped launch target into success', async () => {
+  const { lifecycle, interactor } = launchUrlSimulator(
+    async () => {
+      throw alertNotFound();
+    },
+    [],
+    { device: tvOsSimulator },
+  );
+  interactor.appState = async () => ({ applicationState: 'notRunning' });
+  await expect(lifecycle.openApplication(launchUrlInput())).rejects.toMatchObject({
+    details: { reason: 'launch_confirmation_unanswered', appBundleId: 'com.example.app' },
+  });
   expect(interactor.acceptAlert).not.toHaveBeenCalled();
 });
 

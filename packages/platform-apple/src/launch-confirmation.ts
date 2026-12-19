@@ -5,7 +5,8 @@ import {
 import type { Interactor } from '@agent-device/contracts/interactor-types';
 import { invalidRuntimeContract } from '@agent-device/contracts/runtime-contract-error';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import { isTvOsDevice, type DeviceInfo } from '@agent-device/kernel/device';
+import { launchConfirmationUnanswered } from './open-policy.ts';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { alertIfPresent } from './alert.ts';
 import { resolveIosSimulatorDeepLinkBundleId } from './core/app-resolution.ts';
@@ -253,9 +254,18 @@ export async function answerSimulatorLaunchConfirmation(
   const settled: Readonly<{ interactor: Interactor }> | LaunchConfirmationAttempt =
     await interactor.then((resolved) => ({ interactor: resolved }), unreadable('runner'));
   if ('outcome' in settled) return settled;
-  return await answerLaunchConfirmation(
+  const attempt = await answerLaunchConfirmation(
     createLaunchConfirmationPort(device, confirmation, settled.interactor, signal, deadlineAtMs),
   );
+  // PineBoard can present after the alert wait. A snapshot would then launch the stopped
+  // target without the URL, so check the unactivated process before reporting success.
+  if (attempt.outcome === 'absent' && isTvOsDevice(device)) {
+    const state = await settled.interactor.appState?.().catch(() => undefined);
+    if (state?.applicationState !== 'runningForeground') {
+      throw launchConfirmationUnanswered(confirmation.appBundleId);
+    }
+  }
+  return attempt;
 }
 
 export function createLaunchConfirmationPort(

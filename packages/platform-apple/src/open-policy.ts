@@ -23,6 +23,18 @@ const OPEN_POLICY_REASONS = {
   launchConfirmationUnanswered: { reason: 'launch_confirmation_unanswered' },
 } as const satisfies ReasonTable<'open'>;
 
+export function launchConfirmationUnanswered(appBundleId: string | undefined): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    `The Simulator has not completed the launch URL for ${appBundleId}.`,
+    {
+      reason: OPEN_POLICY_REASONS.launchConfirmationUnanswered.reason,
+      appBundleId,
+      hint: 'The Simulator may still be holding an "Open in" prompt. Inspect the current alert before deciding on another action.',
+    },
+  );
+}
+
 const POST_OPEN_SETTLE_MS = 300;
 
 /**
@@ -163,15 +175,7 @@ export async function settleAppleOpen(
     probeFailure = held.probeFailure;
     observed = held.observed;
     if (held.unanswered) {
-      throw new AppError(
-        'COMMAND_FAILED',
-        `The Simulator has not completed the launch URL for ${input.appBundleId}.`,
-        {
-          reason: OPEN_POLICY_REASONS.launchConfirmationUnanswered.reason,
-          appBundleId: input.appBundleId,
-          hint: 'iOS may still be holding an "Open in" prompt, or the answer died with the runner session that raised it. Inspect the current alert before deciding on another action.',
-        },
-      );
+      throw launchConfirmationUnanswered(input.appBundleId);
     }
   }
   if (localIosSimulator && observed?.observation !== 'observable') {

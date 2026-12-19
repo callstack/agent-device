@@ -579,11 +579,11 @@ extension RunnerTests {
 #if os(iOS) || os(watchOS)
       return .context(ActiveCommandContext(app: resolveAppWithoutActivation(command: command)))
 #else
-      // The platform exception, written once: `SystemSurfaceHostRegistry` registers no hosts on tvOS,
-      // visionOS, or macOS, so nothing is ever served in place there and such a command keeps the
-      // activation route this axis found it on. The host never sends either command here on macOS —
-      // `alert` answers through the helper and `action-button` is refused by its owner fact before
-      // dispatch — so this route is reached only by the tvOS and visionOS runners.
+      // Activating a stopped target during the launch-confirmation poll starts it without
+      // the URL before PineBoard can present the prompt.
+      if systemModalHost == .pineboard, command.command == .alert {
+        return .context(ActiveCommandContext(app: resolveAppWithoutActivation(command: command)))
+      }
       return prepareActivatedTarget(command: command)
 #endif
     case .existingApp:
@@ -622,6 +622,20 @@ extension RunnerTests {
   /// `notRunningRefusal` because it is only meaningful once nothing is presented (#2890).
   @MainActor
   private func prepareActivatedTarget(command: Command) -> ActiveCommandPreparation {
+#if os(tvOS)
+    if command.command == .snapshot || command.command == .remotePress {
+      let target = resolveAppWithoutActivation(command: command)
+      if target.state != .runningForeground, let host = systemModalHostApp {
+        do {
+          if try firstBlockingSystemModal(in: host, deadline: Date().addingTimeInterval(systemModalProbeBudget)) != nil {
+            return .context(ActiveCommandContext(app: target))
+          }
+        } catch {
+          return .response(alertUnresolvedResponse())
+        }
+      }
+    }
+#endif
     if let presented = presentedSystemSurfaceHost() {
       // Serve and drive the presented surface IN PLACE: never activate it (that cancels what it
       // presents) and never adopt it as the cached session target, so once it is gone the next
