@@ -388,7 +388,6 @@ async function captureAndroidHelperContentWithinWindow(params: {
       retireHelper: canInstall,
       revision: installCheck.revision(),
     });
-  // Shared routes can reuse a verified install across content re-captures.
   const installCheck = createAndroidHelperInstallStep({
     adb: params.adb,
     adbProvider: params.adbProvider,
@@ -502,8 +501,7 @@ async function captureAndroidUiHierarchyFromHelper(params: {
   const captureOneShot = async (checkAdmission: () => void) =>
     await withDiagnosticTimer(
       ANDROID_SNAPSHOT_HELPER_CAPTURE_PHASE,
-      async () =>
-        await captureAndroidSnapshotWithHelper(captureOptions, installCheck, checkAdmission),
+      () => captureAndroidSnapshotWithHelper(captureOptions, installCheck, checkAdmission),
       {
         packageName: artifact.manifest.packageName,
         version: artifact.manifest.version,
