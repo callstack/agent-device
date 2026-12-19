@@ -919,14 +919,18 @@ test('a failure before a serial is resolved keeps the launch and records the def
 test('a cancel that arrives before discovery names a serial keeps the launch and records the deferral', async () => {
   await withDiagnosticsScope({ command: 'boot' }, async () => {
     const controller = new AbortController();
+    // The abort carries its own typed reason, and the discovery read fails with a different
+    // error: the request must surface the original abort reason, not the failure it broke on.
+    const cancel = new Error('cancel during discovery');
+    const discoveryFailure = new Error('discovery read failed under the canceled signal');
     let discoveries = 0;
     const { host, terminate } = timedHost({
       bootCompleted: '1',
       discover: () => {
         discoveries += 1;
         if (discoveries === 1) return [stoppedAvd()];
-        controller.abort(new Error('cancel during discovery'));
-        throw new Error('cancel during discovery');
+        controller.abort(cancel);
+        throw discoveryFailure;
       },
     });
     const stopUnownedAndroidEmulatorLaunch = vi.fn(async () => ({ outcome: 'stopped' }) as const);
@@ -938,7 +942,7 @@ test('a cancel that arrives before discovery names a serial keeps the launch and
         { headless: true, deadlineAtMs: 30_000, stopUnownedAndroidEmulatorLaunch },
         controller.signal,
       ),
-    ).rejects.toThrow('cancel during discovery');
+    ).rejects.toBe(cancel);
     // The canceled request keeps its launch too: the abort owner owns the cancellation, the
     // deferral is recorded, and no read runs under the signal the cancellation just ended.
     expect(terminate).not.toHaveBeenCalled();

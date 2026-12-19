@@ -144,7 +144,7 @@ async function ensureEmulatorReady(
     }
     return ready;
   } catch (error) {
-    // A canceled request keeps nothing: the abort owner owns that decision.
+    // An aborted request is the abort owner's decision, never the boot wait's spent budget.
     const keepsBootRunning = !signal.aborted && bootWait.budgetSpentWithBootRunning;
     if (launchedPid !== undefined && !keepsBootRunning) {
       await stopFailedLaunch(host, input, launchedPid, bootDevice, error);
@@ -155,21 +155,12 @@ async function ensureEmulatorReady(
 }
 
 /**
- * Settles this request's launch after its boot failed, so no emulator is left running with no
- * session to own it (#4847) and no emulator another client owns is ever signalled (#4993).
- *
- * Ownership is recorded under the emulator's serial, so only a boot that resolved one can ask, and
- * the asking is the composed stop's: it answers ownership and runs the bound host stop under one
- * hold of the device's claim lock, and only its proof that nothing else owns the launch lets the
- * stop happen. The device it settles is the one discovery matched by normalized AVD name: distinct
- * AVDs can share a normalized display name, and a model-fallback name matches no AVD — a limit of
- * the address readiness resolves, kept as it is.
- * A boot with no composed stop keeps its launch — stopping requires that proof, and a caller that
- * cannot give it leaves the process alone. A boot that failed before discovery named a serial keeps
- * its launch too (#5759): its address is the AVD, not the serial ownership is recorded under, and
- * naming one after the fact would settle the stop on an inventory pass the failed request's own
- * scope can only fail — and one a hidden claimed launch beside a visible same-exact-name emulator
- * defeats — so the deferral is recorded instead.
+ * Settles this request's launch after its boot failed. A signal happens only under the composed
+ * stop's claim-lock proof that no other session or claim owns the device (#4993); a boot with no
+ * composed stop, and a boot that failed before discovery named a serial (#5759), keep their
+ * launches. The device the stop settles is the one discovery matched by normalized AVD name —
+ * distinct AVDs can share a normalized display name, and a model-fallback name can coincidentally
+ * match an AVD — a limit of the address readiness resolves.
  */
 async function stopFailedLaunch(
   host: AndroidReadinessHost,
@@ -179,9 +170,6 @@ async function stopFailedLaunch(
   bootFailure: unknown,
 ): Promise<void> {
   if (!isRunningEmulator(bootDevice)) {
-    // No serial means no ownership to ask about and no address the composed stop could act on.
-    // The launch is kept running, the deferral is recorded, and the boot failure stays the
-    // caller's: a signal without the ownership answer is what #5759 refuses.
     emitDiagnostic({
       level: 'warn',
       phase: 'android_emulator_launch_stop_deferred',
