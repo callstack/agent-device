@@ -10,7 +10,14 @@ vi.mock('../adb.ts', async (importOriginal) => {
 });
 
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { androidAdbResultError } from '../adb-executor.ts';
+import {
+  androidAdbResultError,
+  resolveAndroidAdbExecutor,
+  resolveScopedAndroidAdbExecutor,
+  withAndroidAdbProvider,
+} from '../adb-executor.ts';
+import { executeAndroidTouchHelperDoubleTap } from '../touch-helper.ts';
+import { androidTouchHelperResultRecord } from './touch-helper.fixtures.ts';
 import { ANDROID_EMULATOR } from './test-utils/device-fixtures.ts';
 import { getAndroidSnapshotHelperSessionDeviceKey } from '../snapshot-helper-retirement.ts';
 import { snapshotAndroid } from '../snapshot.ts';
@@ -254,18 +261,26 @@ test('a route-less launch refuses a build replaced after verification but before
   assert.equal(builds.installed(), newerHelper);
 });
 
-const pendingPhases = ['install', 'uninstall', 'retry'];
-test.each(pendingPhases)(
-  'a pending %s reply fences an older pull and a competing install',
-  async (phase) => {
+test.each([
+  ['install', 1, 'direct'],
+  ['uninstall', 2, 'direct'],
+  ['retry', 3, 'direct'],
+  ['install', 1, 'scoped'],
+  ['install', 1, 'explicit'],
+  ['install', 1, 'repeated'],
+] as const)(
+  'a pending %s reply (call %i, %s executor) fences an older pull and a competing install',
+  async (phase, pendingCall, path) => {
     const changed = Promise.withResolvers<void>();
     const reply = Promise.withResolvers<void>();
     const mutations: string[] = [];
     let installed: typeof artifact | undefined = artifact;
     const unexpected: (readonly string[])[] = [];
-    let replacement: Promise<AndroidSnapshotHelperInstallResult> | undefined;
+    let replacement: Promise<unknown> | undefined;
     const adb: AndroidAdbExecutor = async (args) => {
       const ok = { exitCode: 0, stdout: '', stderr: '' };
+      if (args.includes('gesture'))
+        return { ...ok, stdout: androidTouchHelperResultRecord({ ok: 'true' }) };
       if (args.includes('instrument') || isAndroidHelperRuntimeForceStop(args))
         unexpected.push(args);
       if (args[0] === 'install' || args[0] === 'uninstall') {
@@ -273,7 +288,7 @@ test.each(pendingPhases)(
         if (mutations.length === 1 && phase !== 'install')
           return { ...ok, exitCode: 1, stderr: 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]' };
         installed = args[0] === 'install' ? newerHelper : undefined;
-        if (mutations.length === pendingPhases.indexOf(phase) + 1) {
+        if (mutations.length === pendingCall) {
           changed.resolve();
           await reply.promise;
         }
@@ -281,14 +296,31 @@ test.each(pendingPhases)(
       }
       const result = installed && trustedInstalledSnapshotHelperResult(args, installed);
       if (args[0] === 'pull' && !replacement) {
-        replacement = ensureAndroidSnapshotHelper({ adb, artifact: newerHelper });
+        replacement = executeAndroidTouchHelperDoubleTap(ANDROID_EMULATOR, 1, 2);
         await changed.promise;
       }
       return result ?? ok;
     };
     try {
       await assert.rejects(
-        snapshotAndroid(ANDROID_EMULATOR, { helperAdb: adb, helperArtifact: artifact }),
+        withAndroidAdbProvider(
+          { exec: adb, snapshotHelperArtifact: newerHelper },
+          { serial: ANDROID_EMULATOR.id },
+          async () => {
+            const scoped = resolveScopedAndroidAdbExecutor(ANDROID_EMULATOR);
+            assert.ok(scoped);
+            const executors = {
+              direct: adb,
+              scoped,
+              explicit: resolveAndroidAdbExecutor(ANDROID_EMULATOR, adb),
+              repeated: resolveAndroidAdbExecutor(ANDROID_EMULATOR, scoped),
+            };
+            return snapshotAndroid(ANDROID_EMULATOR, {
+              helperAdb: executors[path],
+              helperArtifact: artifact,
+            });
+          },
+        ),
         isAndroidSnapshotHelperNotCurrentError,
       );
       await assert.rejects(

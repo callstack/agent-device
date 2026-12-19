@@ -460,10 +460,10 @@ export async function runAdbExecOut(
 
 /** Every adb entry point the cluster hands out refuses a device-shell command the funnel skipped. */
 function guardDeviceShell(executor: AndroidAdbExecutor): AndroidAdbExecutor {
-  return async (args, options) => {
+  return wrapAndroidAdbExecutor(executor, async (args, options) => {
     assertDeviceShellArgv(args, 'adb');
     return await executor(args, options);
-  };
+  });
 }
 
 function guardDeviceShellSpawn(spawn: AndroidAdbSpawner): AndroidAdbSpawner {
@@ -479,7 +479,7 @@ function guardProviderDeviceShell<Provider extends AndroidAdbProvider>(
 ): Provider {
   return {
     ...provider,
-    exec: wrapAndroidAdbExecutor(provider.exec, guardDeviceShell(provider.exec)),
+    exec: guardDeviceShell(provider.exec),
     ...(provider.spawn ? { spawn: guardDeviceShellSpawn(provider.spawn) } : {}),
   };
 }
