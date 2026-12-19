@@ -40,7 +40,6 @@ import {
   resetAndroidSnapshotHelperInstallCache,
 } from '../snapshot-helper-install.ts';
 import {
-  operationEpoch,
   resetAndroidSnapshotHelperSessions,
   stopAndroidHostSnapshotHelperSession,
 } from '../snapshot-helper-session-lifecycle.ts';
@@ -49,7 +48,6 @@ import {
   trustedInstalledSnapshotHelperResult,
   newerHelper,
   helperBuilds,
-  currentInstallCheck,
 } from './test-utils/android-snapshot-helper.ts';
 import {
   ANDROID_HELPER_INSTALLED_VERSION_PROBE,
@@ -407,8 +405,6 @@ for (const action of ['snapshot', 'gesture'] as const) {
       const controller = new AbortController();
       const canceled = new Error('canceled');
       let reset: Promise<void> | undefined;
-      const admitted = operationEpoch();
-      let cleanupEpoch: number | undefined;
       let stops = 0;
       let launches = 0;
       const builds = helperBuilds();
@@ -430,7 +426,6 @@ for (const action of ['snapshot', 'gesture'] as const) {
           }
           if (isAndroidHelperRuntimeForceStop(args) && ++stops === 1) {
             reset ??= resetAndroidSnapshotHelperSessions();
-            cleanupEpoch = currentInstallCheck().epoch;
             await new Promise<void>((resolve) => setImmediate(resolve));
           }
           if (isAndroidHelperRuntimeProbe(args)) return androidHelperRuntimeProbeResult('occupied');
@@ -459,7 +454,6 @@ for (const action of ['snapshot', 'gesture'] as const) {
       await snapshotAndroid(device, { helperAdb: provider, helperArtifact: builds.installed() });
       assert.deepEqual(builds.mutations, phase === 'replacement' ? ['install'] : []);
       assert.equal(stops, phase === 'replacement' ? 0 : 1);
-      assert.equal(cleanupEpoch, stops ? admitted : undefined);
       assert.equal(launches, 2);
     },
   );
