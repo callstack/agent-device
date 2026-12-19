@@ -95,6 +95,7 @@ export type AndroidSnapshotHelperSessionHelperIdentity = {
 export type AndroidSnapshotHelperSession = {
   identity: string;
   epoch: number;
+  revision: ReturnType<AndroidSnapshotHelperInstallCheck['requireCurrent']>;
   deviceKey: string;
   helper: AndroidSnapshotHelperSessionHelperIdentity;
   port: number;
@@ -141,6 +142,7 @@ export function isCurrentAndroidSnapshotHelperSession(
     (identity === undefined || session.identity === identity) &&
     sessions().get(session.deviceKey) === session &&
     session.state.kind === 'ready' &&
+    session.revision?.valid !== false &&
     !androidHelperAdmissionError(session.deviceKey, Math.min(session.epoch, operationEpoch()))
   );
 }
@@ -497,13 +499,7 @@ async function retireUnusableAndroidSnapshotHelperSession(
   await stopRegisteredSession(deviceKey, cached, { force: cached.state.kind === 'dead' });
 }
 
-/**
- * Starts the helper, or answers `undefined` for a start that failed. A start that failed is not a
- * command that failed — the caller answers with the one-shot transport. Any failure earns the same
- * timed backoff under the capture identity, so a burst of commands does not re-pay a slow failure.
- * An older helper refuses the versioned session mode at launch, so its start fails here like any
- * other and later commands stay one-shot until the backoff expires. No answer marks a build for good.
- */
+/** Failed launches fall back to one-shot and temporarily back off this capture identity. */
 async function tryStartAndroidSnapshotHelperSession(
   params: AndroidSnapshotHelperSessionStart,
 ): Promise<AndroidSnapshotHelperSession | undefined> {
@@ -513,6 +509,7 @@ async function tryStartAndroidSnapshotHelperSession(
   } catch (error) {
     // The launch failed, so the one-shot run that answers instead checks the install again.
     params.checkAdmission();
+    params.installCheck.requireCurrent();
     params.installCheck.forget();
     params.options.signal?.throwIfAborted();
     const reason = error instanceof AppError ? error.details?.reason : undefined;
@@ -648,8 +645,10 @@ async function startAndroidSnapshotHelperSession(
     timeoutMs: FORWARD_TIMEOUT_MS,
     signal: params.options.signal,
   });
+  let revision: AndroidSnapshotHelperSession['revision'];
   try {
     params.checkAdmission();
+    revision = params.installCheck.requireCurrent();
   } catch (error) {
     await params.options.adb(['forward', '--remove', `tcp:${port}`], {
       allowFailure: true,
@@ -668,6 +667,7 @@ async function startAndroidSnapshotHelperSession(
   const processRecord = recordInstrumentationProcess(childProcess);
   const session: AndroidSnapshotHelperSession = {
     epoch: operationEpoch(),
+    revision,
     identity: params.identity,
     deviceKey: params.deviceKey,
     helper: {
@@ -711,6 +711,7 @@ async function startAndroidSnapshotHelperSession(
     session.commands = ready.commands;
     session.secret = ready.secret;
     params.checkAdmission();
+    params.installCheck.requireCurrent();
     if (session.state.kind !== 'starting') {
       throw unpublishedSessionError();
     }
@@ -751,9 +752,8 @@ async function startAndroidSnapshotHelperSession(
         port: session.port,
         packageName: session.helper.packageName,
         timeoutMs: ANDROID_SNAPSHOT_HELPER_DEVICE_RETIREMENT_TIMEOUT_MS,
-        // Startup failed before the helper could acknowledge anything, so nothing proves it
-        // released UiAutomation.
-        forceStopRuntime: true,
+        // A package-wide stop after replacement could kill the new helper.
+        forceStopRuntime: revision?.valid !== false,
       }),
     ]);
     // What this command reports is the failed start, which the caller answers with the one-shot
@@ -803,7 +803,10 @@ export async function prepareAndroidHelperInstall(
       checkAdmission();
       const session = sessions().get(deviceKey);
       const install = await check.ensure();
-      if (session && install.installed) await stopRegisteredSession(deviceKey, session, {});
+      if (session && install.installed)
+        await stopRegisteredSession(deviceKey, session, {
+          cause: 'The helper package was replaced.',
+        });
       checkAdmission();
       return install;
     },

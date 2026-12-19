@@ -3,6 +3,7 @@
 // its state for one operation, and a close reaches only the route its owner holds.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { normalizeError } from '@agent-device/kernel/errors';
 import { afterEach, beforeEach, test } from 'vitest';
 import './test-utils/android-host-test-setup.ts';
 import { ANDROID_EMULATOR as device } from './test-utils/device-fixtures.ts';
@@ -28,9 +29,13 @@ import {
 import { createAndroidAdbRoute, serializeAndroidAdbInvocation } from '../adb-transport.ts';
 import { pressAndroid } from '../input-actions.ts';
 import { captureAndroidUiHierarchy } from '../snapshot.ts';
-import { resetAndroidSnapshotHelperInstallCache } from '../snapshot-helper-install.ts';
+import {
+  ensureAndroidSnapshotHelper,
+  resetAndroidSnapshotHelperInstallCache,
+} from '../snapshot-helper-install.ts';
 import {
   recordAndroidSnapshotHelperRelease,
+  recoverAndroidSnapshotHelperRetirement,
   getAndroidSnapshotHelperSessionDeviceKey,
   isAndroidHelperStateShared,
 } from '../snapshot-helper-retirement.ts';
@@ -43,6 +48,7 @@ import {
 } from '../snapshot-helper-session-lifecycle.ts';
 import {
   createPersistentSnapshotHelperProvider,
+  androidHelperRuntimeProbeResult,
   isAndroidHelperForwardRemoval,
   isAndroidHelperRuntimeProbe,
 } from './snapshot-helper-session.fixtures.ts';
@@ -157,10 +163,32 @@ test('a host press leaves a lease route session alone and taps through the host 
   assert.equal(hostCalls.filter((call) => call.endsWith('shell input tap 10 20')).length, 1);
 });
 
+test('resolving the host provider again preserves a warm route verification', async () => {
+  const calls = bindRecordingHost();
+  for (let i = 0; i < 2; i++) {
+    const provider = resolveAndroidAdbProvider(device);
+    await ensureAndroidSnapshotHelper({
+      adb: provider.exec,
+      adbProvider: provider,
+      artifact,
+      deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device, provider),
+    });
+  }
+  assert.equal(calls.filter((call) => call.includes(' pull ')).length, 1);
+});
+
 test.each([false, true])('install stops only its route session, canceled %s', async (cancel) => {
   const controller = new AbortController();
   const a = sessionRoute();
   const b = sessionRoute();
+  if (cancel) {
+    const exec = a.provider.exec;
+    a.provider.exec = async (args, options) => {
+      if (args[0] === 'features') return ok;
+      if (isAndroidHelperRuntimeProbe(args)) return androidHelperRuntimeProbeResult('occupied');
+      return await exec(args, options);
+    };
+  }
   await startSession(a);
   await startSession(b);
   // Route A's helper was replaced on its device: a new path, and nothing this host verified.
@@ -197,6 +225,11 @@ test.each([false, true])('install stops only its route session, canceled %s', as
     [],
   );
   assert.ok(await getLiveAndroidSnapshotHelperSession(b.key()));
+  if (cancel)
+    await assert.rejects(
+      recoverAndroidSnapshotHelperRetirement({ deviceKey: a.key(), adb: a.provider.exec }),
+      (error) => normalizeError(error).details?.cause === 'The helper package was replaced.',
+    );
 });
 
 test('closing one route leaves another route usable, and its owner closes it once', async () => {

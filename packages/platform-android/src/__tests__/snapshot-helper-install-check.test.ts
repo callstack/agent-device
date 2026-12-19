@@ -16,6 +16,7 @@ import {
   resolveScopedAndroidAdbExecutor,
   withAndroidAdbProvider,
 } from '../adb-executor.ts';
+import { createAndroidAdbRoute } from '../adb-transport.ts';
 import { executeAndroidTouchHelperDoubleTap } from '../touch-helper.ts';
 import { androidTouchHelperResultRecord } from './touch-helper.fixtures.ts';
 import { ANDROID_EMULATOR } from './test-utils/device-fixtures.ts';
@@ -45,6 +46,8 @@ import {
 } from './test-utils/android-snapshot-helper.ts';
 import {
   androidSystemWindowOnlyXml,
+  readAndroidSessionLaunch,
+  sessionReadyRecord,
   isAndroidHelperRuntimeForceStop,
   createPersistentSnapshotHelperProvider,
   FakeAndroidProcess,
@@ -265,6 +268,7 @@ test.each([
   ['install', 1, 'direct'],
   ['uninstall', 2, 'direct'],
   ['retry', 3, 'direct'],
+  ['install', 1, 'routed'],
   ['install', 1, 'scoped'],
   ['install', 1, 'explicit'],
   ['install', 1, 'repeated'],
@@ -304,12 +308,17 @@ test.each([
     try {
       await assert.rejects(
         withAndroidAdbProvider(
-          { exec: adb, snapshotHelperArtifact: newerHelper },
+          {
+            exec: adb,
+            snapshotHelperArtifact: newerHelper,
+            route: path === 'routed' || path === 'direct' ? undefined : createAndroidAdbRoute(),
+          },
           { serial: ANDROID_EMULATOR.id },
           async () => {
             const scoped = resolveScopedAndroidAdbExecutor(ANDROID_EMULATOR);
             assert.ok(scoped);
             const executors = {
+              routed: { exec: adb, route: createAndroidAdbRoute() },
               direct: adb,
               scoped,
               explicit: resolveAndroidAdbExecutor(ANDROID_EMULATOR, adb),
@@ -340,6 +349,68 @@ test.each([
       (await ensureAndroidSnapshotHelper({ adb, artifact: newerHelper })).reason,
       'current',
     );
+  },
+);
+
+test.each(['checked', 'warm', 'path', 'forward', 'ready'])(
+  'a bare replacement invalidates routed verification (%s)',
+  async (phase) => {
+    const calls: (readonly string[])[] = [];
+    const spawnArgs: (readonly string[])[] = [];
+    const provider = createPersistentSnapshotHelperProvider({ calls, spawnArgs, processes: [] });
+    const builds = helperBuilds();
+    const exec = builds.wrapExec(provider.exec);
+    const replace = () =>
+      ensureAndroidSnapshotHelper({ adb: provider.exec, artifact: newerHelper });
+    let armed = false;
+    provider.exec = async (args, options) => {
+      const result = await exec(args, options);
+      if (
+        armed &&
+        phase !== 'ready' &&
+        (phase === 'path' ? args.includes('path') : args[0] === 'forward' && args[1] !== '--remove')
+      ) {
+        armed = false;
+        await replace();
+      }
+      return result;
+    };
+    const step = () =>
+      createAndroidHelperInstallStep({
+        adb: provider.exec,
+        adbProvider: provider,
+        artifact,
+        deviceKey: getAndroidSnapshotHelperSessionDeviceKey(ANDROID_EMULATOR, provider),
+        command: 'snapshot',
+        installPolicy: 'current-only',
+      });
+    const prepared = step();
+    await prepared.prepare();
+    if (phase === 'checked' || phase === 'warm') await replace();
+    else armed = true;
+    if (phase === 'ready')
+      provider.spawn = (args) => {
+        spawnArgs.push(args);
+        const child = new FakeAndroidProcess();
+        child.onKill = () => child.emitExit(0, null);
+        void replace().then(() =>
+          child.stdout.write(
+            sessionReadyRecord(readAndroidSessionLaunch(args), 'snapshot-immediate'),
+          ),
+        );
+        return child;
+      };
+    const launch =
+      phase === 'forward' || phase === 'ready'
+        ? snapshotAndroid(ANDROID_EMULATOR, { helperAdb: provider, helperArtifact: artifact })
+        : phase === 'checked'
+          ? prepared.ensure()
+          : step().prepare();
+    await assert.rejects(launch, isAndroidSnapshotHelperNotCurrentError);
+    assert.equal(spawnArgs.length, phase === 'ready' ? 1 : 0);
+    assert.equal(calls.some(isAndroidHelperRuntimeForceStop), false);
+    assert.deepEqual(builds.mutations, ['install']);
+    await assert.rejects(step().prepare(), isAndroidSnapshotHelperNotCurrentError);
   },
 );
 

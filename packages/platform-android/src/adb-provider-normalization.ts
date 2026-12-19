@@ -14,14 +14,15 @@ import type {
 // normalization resolves to the same object instead of stacking wrappers.
 const adbFailureHintProviders = new WeakSet<AndroidAdbProvider>();
 
-type ExecutorSource = { helperRevision: number; replacingHelper: boolean };
+// A replacement invalidates the current revision before dispatch and publishes a new one on settlement.
+type ExecutorSource = { helperRevision: { valid: boolean } };
 const executorSources = new WeakMap<AndroidAdbExecutor, ExecutorSource>();
 
 /** Correlates invalidations across wrappers without exposing the underlying executor. */
 export function androidAdbExecutorSource(exec: AndroidAdbExecutor): ExecutorSource {
   let source = executorSources.get(exec);
   if (!source) {
-    source = { helperRevision: 0, replacingHelper: false };
+    source = { helperRevision: { valid: true } };
     executorSources.set(exec, source);
   }
   return source;

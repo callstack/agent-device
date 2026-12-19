@@ -65,7 +65,7 @@ export function admittedAdbCommand<Args extends unknown[], Result>(
 }
 
 export function createDeviceAdbExecutor(device: DeviceInfo): AndroidAdbExecutor {
-  return guardDeviceShell(createSerialAdbExecutor(device.id));
+  return hostAndroidAdbTransport(device.id).exec;
 }
 
 function createSerialAdbExecutor(serial: string): AndroidAdbExecutor {
@@ -277,24 +277,27 @@ function androidDeviceAdbInvocation(
   );
 }
 
-const hostRoutes = new Map<string, AndroidAdbRoute>();
+const hostRoutes = new Map<string, { route: AndroidAdbRoute; exec: AndroidAdbExecutor }>();
 
 /**
  * The host adb server's route to one serial. It lasts until the host owner closes it, so helper
  * state from before a close never meets the next owner's.
  */
-function hostAndroidAdbRoute(serial: string): AndroidAdbRoute {
-  let route = hostRoutes.get(serial);
-  if (!route) {
-    route = createAndroidAdbRoute();
-    hostRoutes.set(serial, route);
+function hostAndroidAdbTransport(serial: string) {
+  let transport = hostRoutes.get(serial);
+  if (!transport) {
+    transport = {
+      route: createAndroidAdbRoute(),
+      exec: guardDeviceShell(createSerialAdbExecutor(serial)),
+    };
+    hostRoutes.set(serial, transport);
   }
-  return route;
+  return transport;
 }
 
 /** The host route to a serial, or `undefined` when no command took one. */
 export function currentAndroidHostAdbRoute(serial: string): AndroidAdbRoute | undefined {
-  return hostRoutes.get(serial);
+  return hostRoutes.get(serial)?.route;
 }
 
 /** Ends the host route to a serial, so the next host command takes a new one. */
@@ -303,10 +306,10 @@ export function endAndroidHostAdbRoute(serial: string): void {
 }
 
 export function createLocalAndroidAdbProvider(device: DeviceInfo): AndroidAdbProvider {
-  const exec = createDeviceAdbExecutor(device);
+  const { exec, route } = hostAndroidAdbTransport(device.id);
   return {
     exec,
-    route: hostAndroidAdbRoute(device.id),
+    route,
     spawn: createSerialAdbSpawner(device.id),
     reverse: createExecAndroidPortReverseProvider(exec),
     pull: async (remotePath, localPath, options) =>
@@ -351,7 +354,7 @@ export function resolveAndroidAdbRoute(
   if (provider) return typeof provider === 'function' ? undefined : provider.route;
   const scoped = androidAdbProviderScope.getStore();
   if (scoped?.serial === device.id) return scoped.provider.route;
-  return hostAndroidAdbRoute(device.id);
+  return hostAndroidAdbTransport(device.id).route;
 }
 
 export function resolveAndroidAdbProvider(

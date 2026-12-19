@@ -321,11 +321,13 @@ for (const action of [
   'allowed',
   'replaced',
   'gesture replaced',
+  'routed replaced',
+  'routed gesture replaced',
 ] as const) {
   test(`offline local adb retries only an admitted helper command (${action})`, async () => {
     const artifact = ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT;
     const target = action === 'install' || action === 'uninstall' ? action : 'instrument';
-    const replaced = action === 'replaced' || action === 'gesture replaced';
+    const replaced = action.endsWith('replaced');
     let installs = 0;
     let stops = 0;
     let attempts = 0;
@@ -340,7 +342,10 @@ for (const action of [
           return { exitCode: 1, stdout: '', stderr: 'error: device offline' };
         if (args[0] === 'wait-for-device') {
           if (replaced)
-            await ensureAndroidSnapshotHelper({ adb: provider.exec, artifact: newerHelper });
+            await ensureAndroidSnapshotHelper({
+              adb: createLocalAndroidAdbProvider(device).exec,
+              artifact: newerHelper,
+            });
           else if (action === 'touch') closing = stopAndroidHostSnapshotHelperSession(device);
           else if (action !== 'allowed') closing = resetAndroidSnapshotHelperSessions();
           await new Promise<void>((resolve) => setImmediate(resolve));
@@ -359,9 +364,9 @@ for (const action of [
       spawn: undefined,
       snapshotHelperArtifact: artifact,
     };
-    if (replaced) provider.route = undefined;
+    if (replaced && !action.startsWith('routed')) provider.route = undefined;
     const run =
-      action === 'touch' || action === 'gesture replaced'
+      action === 'touch' || action.includes('gesture')
         ? withAndroidAdbProvider(provider, { serial: device.id }, () =>
             executeAndroidTouchHelperDoubleTap(device, 1, 2),
           )
