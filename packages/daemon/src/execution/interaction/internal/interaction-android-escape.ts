@@ -26,8 +26,11 @@ export async function assertAndroidPressStayedInApp(
     requestId?: string;
     targetLabel: string;
     focusedPackageBefore?: string;
-    /** The shared post-dispatch blocking-dialog read. */
-    readAfterAction?: () => Promise<AndroidBlockingDialogObservation | undefined>;
+    /**
+     * The shared post-dispatch blocking-dialog read. It answers `undefined` when the session
+     * takes no such read.
+     */
+    readAfterAction: () => Promise<AndroidBlockingDialogObservation | undefined>;
   },
   observation?: AndroidObservationAdapter,
 ): Promise<string | undefined> {
@@ -41,7 +44,7 @@ export async function assertAndroidPressStayedInApp(
   ) {
     return undefined;
   }
-  const observed = await touch.readAfterAction?.();
+  const observed = await touch.readAfterAction();
   if (observed !== undefined) throwIfRequestExecutionDeadlineExceeded(touch.requestId);
   const surface = await detectAndroidEscapeSurface(session, observation, {
     skipAppFocusRead: observed !== undefined,
