@@ -51,7 +51,7 @@ export function createVegaCommandRunner(host: PlatformHost): VegaCommandRunner {
       await host.runCommand((await resolveExecutable()) ?? 'vega', [...args], {
         ...(options?.allowFailure === undefined ? {} : { allowFailure: options.allowFailure }),
         ...(options?.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
-        ...(options?.signal ? { signal: options.signal } : {}),
+        ...(options?.signal ? { signal: options.signal, detached: true } : {}),
       }),
   });
 }

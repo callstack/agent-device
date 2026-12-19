@@ -12,7 +12,7 @@ vi.mock('../agent-browser-lifecycle.ts', async () => {
   );
   return {
     ...actual,
-    inspectManagedAgentBrowserProcesses: vi.fn(),
+    inspectManagedAgentBrowserProcesses: vi.fn(actual.inspectManagedAgentBrowserProcesses),
   };
 });
 
@@ -64,6 +64,21 @@ test('web doctor lifecycle check stays informational when managed backend is mis
     assert.equal(check.status, 'info');
     assert.match(check.summary ?? '', /not installed/);
     assert.equal(mockInspectManagedAgentBrowserProcesses.mock.calls.length, 0);
+  } finally {
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('web doctor passes cancellation through to the host process table read', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-web-doctor-');
+  try {
+    installFakeManagedAgentBrowser(stateDir);
+    const { toolbox } = createWebHostStub({ stateDir });
+    const signal = new AbortController().signal;
+    const list = vi.fn(toolbox.host.processes.list);
+    const host = { ...toolbox.host, processes: { ...toolbox.host.processes, list } };
+    await webBrowserLifecycleCheck(stateDir, { ...toolbox, host }, signal);
+    assert.equal(list.mock.calls[0]?.[0].signal, signal);
   } finally {
     fs.rmSync(stateDir, { recursive: true, force: true });
   }

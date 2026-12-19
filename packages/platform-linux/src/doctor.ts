@@ -11,13 +11,17 @@ import { linuxToolSlotCommands } from './tool-provider.ts';
  * screenshot tool and the AT-SPI helper — so the row reports the tools it found and names the ones a
  * desktop session would be missing.
  */
-export async function linuxToolchainCheck(provider: LinuxToolProvider): Promise<DoctorCheck> {
+export async function linuxToolchainCheck(
+  provider: LinuxToolProvider,
+  signal?: AbortSignal,
+): Promise<DoctorCheck> {
   const display = provider.display.detectDisplayServer();
   const found: string[] = [];
   const missing: string[] = [];
   for (const slot of requiredLinuxToolSlots(display)) {
     let present: string | undefined;
     for (const tool of slot) {
+      signal?.throwIfAborted();
       if (await provider.whichCommand(tool)) {
         present = tool;
         break;

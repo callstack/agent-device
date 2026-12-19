@@ -6,7 +6,9 @@ import type { WebToolbox } from './toolbox.ts';
 export async function webBrowserLifecycleCheck(
   stateDir: string,
   toolbox: WebToolbox,
+  signal?: AbortSignal,
 ): Promise<DoctorCheck> {
+  signal?.throwIfAborted();
   const status = getManagedAgentBrowserStatus({ stateDir, host: toolbox.host });
   if (!status.installed) {
     return {
@@ -18,7 +20,7 @@ export async function webBrowserLifecycleCheck(
     };
   }
   try {
-    const summary = await inspectManagedAgentBrowserProcesses(status, toolbox);
+    const summary = await inspectManagedAgentBrowserProcesses(status, toolbox, signal);
     return {
       id: 'web-agent-browser-processes',
       status: summary.count > 0 ? 'info' : 'pass',

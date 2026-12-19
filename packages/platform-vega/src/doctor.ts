@@ -32,11 +32,13 @@ export async function vegaToolchainCheck(
     };
   }
 
+  context.signal?.throwIfAborted();
   const version = await provider.version({
     signal: context.signal,
     allowFailure: true,
     timeoutMs: TOOLCHAIN_TIMEOUT_MS,
   });
+  context.signal?.throwIfAborted();
   const inventory = await readLocalVegaInventory(context);
   const versionLine = firstOutputLine(version.stdout);
   const hasRunningVvd = inventory.some(

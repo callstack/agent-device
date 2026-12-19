@@ -33,6 +33,7 @@ export async function appleRunnerWarmupCheck(
 ): Promise<DoctorCheck | undefined> {
   if (!isIosFamily(device) || device.kind !== 'simulator') return undefined;
   if (hostPlatform() !== 'darwin' || context.isProviderDevice(device)) return undefined;
+  context.signal?.throwIfAborted();
   context.emitProgress(`Checking iOS runner build cache (${device.name})...`);
   if (await hasCachedAppleRunnerArtifact(device)) {
     return {
@@ -42,7 +43,10 @@ export async function appleRunnerWarmupCheck(
     };
   }
   context.signal?.throwIfAborted();
-  void prewarmAppleRunnerCache(device, {});
+  void prewarmAppleRunnerCache(device, {
+    signal: context.signal,
+    buildTimeoutMs: context.remainingMs?.(),
+  });
   context.emitProgress(`Warming iOS runner build cache in the background (${device.name})...`);
   return {
     id: 'ios-runner-cache',

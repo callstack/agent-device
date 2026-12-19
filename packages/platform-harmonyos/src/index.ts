@@ -71,12 +71,12 @@ function harmonyPlatformPlugin() {
               return createHarmonyInteractor(await toolbox(), device, runnerContext);
             },
             operations: {
-              toolchainCheck: async () => {
+              toolchainCheck: async (signal) => {
                 const [{ harmonyToolchainCheck }, { commands }] = await Promise.all([
                   import('./doctor.ts'),
                   toolbox(),
                 ]);
-                return await harmonyToolchainCheck(commands);
+                return await harmonyToolchainCheck(commands, signal);
               },
             } satisfies HarmonyPlatformOperations,
           };

@@ -48,6 +48,10 @@ export function createDoctorDeadline(requestId: string | undefined) {
     atMs,
     signal,
     within,
+    remainingMs: () => {
+      checkpoint();
+      return atMs === undefined ? undefined : atMs - now;
+    },
     spent: () => signal.aborted && !request?.aborted,
     throwIfCanceled: () => request?.throwIfAborted(),
     close: () => scope?.close(),

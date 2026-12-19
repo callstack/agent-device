@@ -52,6 +52,8 @@ export type AndroidEmulatorLaunchStopOutcome =
   | Readonly<{ outcome: 'not_confirmed' }>;
 
 export type EnsureReadyInput = Readonly<{
+  /** The caller owns runner warmup separately from readiness. */
+  skipRunnerWarmup?: true;
   /**
    * Reports the emulator process THIS boot launched, once the host knows about it: the recorded
    * identity when the host could read the process's start time, and nothing when it could not. A boot

@@ -10,7 +10,8 @@ test('HarmonyOS doctor reports the HDC version and the environment it read', asy
   const stub = createHarmonyHostStub();
   stub.answer({ stdout: 'HDC 3.2.0d\n' });
 
-  const check: DoctorCheck = await harmonyToolchainCheck(stub.toolbox.commands);
+  const signal = new AbortController().signal;
+  const check: DoctorCheck = await harmonyToolchainCheck(stub.toolbox.commands, signal);
 
   assert.deepEqual(check, {
     id: 'toolchain',
@@ -28,7 +29,7 @@ test('HarmonyOS doctor reports the HDC version and the environment it read', asy
     env: { PATH: '/usr/bin' },
     timeoutMs: 3_000,
     allowFailure: true,
-    signal: undefined,
+    signal,
   });
 });
 

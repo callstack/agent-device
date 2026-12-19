@@ -704,6 +704,10 @@ test('readiness and boot keep the Apple automation helper warm inside the platfo
   expect(keepHot).toHaveBeenNthCalledWith(1, device);
   expect(keepHot).toHaveBeenNthCalledWith(2, device);
   expect(keepHot).toHaveBeenNthCalledWith(3, device);
+
+  keepHot.mockClear();
+  await binding.operations.ensureReady?.({ skipRunnerWarmup: true });
+  expect(keepHot).not.toHaveBeenCalled();
 });
 
 test('bootTarget forwards a --timeout budget as the Simulator boot deadline (#3004)', async () => {

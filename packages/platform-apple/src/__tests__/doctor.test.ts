@@ -86,8 +86,13 @@ test('reports a cached runner artifact without starting a build', async () => {
 });
 
 test('starts a missing runner build opportunistically and reports the wait command', async () => {
-  mockHasCachedRunnerArtifact.mockResolvedValue(false);
-  const context = contextWith();
+  let remaining = 100;
+  mockHasCachedRunnerArtifact.mockImplementationOnce(async () => {
+    remaining -= 40;
+    return false;
+  });
+  const signal = new AbortController().signal;
+  const context = { ...contextWith(), signal, remainingMs: () => remaining };
 
   const check = await appleRunnerWarmupCheck(IOS_SIMULATOR, context);
 
@@ -98,5 +103,20 @@ test('starts a missing runner build opportunistically and reports the wait comma
     check?.hint,
     'Run `agent-device prepare ios-runner` to wait for a fully warmed runner instead.',
   );
-  assert.deepEqual(mockPrewarmRunnerCache.mock.calls, [[IOS_SIMULATOR, {}]]);
+  assert.deepEqual(mockPrewarmRunnerCache.mock.calls, [
+    [IOS_SIMULATOR, { signal, buildTimeoutMs: 60 }],
+  ]);
+});
+
+test('expiry during the cache read prevents a background build', async () => {
+  const controller = new AbortController();
+  mockHasCachedRunnerArtifact.mockImplementationOnce(async () => {
+    controller.abort();
+    return false;
+  });
+  await assert.rejects(
+    appleRunnerWarmupCheck(IOS_SIMULATOR, { ...contextWith(), signal: controller.signal }),
+    (error) => error === controller.signal.reason,
+  );
+  assert.equal(mockPrewarmRunnerCache.mock.calls.length, 0);
 });

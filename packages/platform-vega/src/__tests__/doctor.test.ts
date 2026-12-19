@@ -6,6 +6,7 @@ import type { DoctorCheck } from '@agent-device/contracts/observability';
 import type { HostDiagnosticsContext } from '@agent-device/contracts/host-diagnostics';
 import type { VegaToolProvider } from '@agent-device/contracts/vega-tool-provider';
 import { createVegaHostStub } from '../command-host.fixtures.ts';
+import { createVegaToolbox } from '../toolbox.ts';
 import { withVegaToolProvider } from '../tool-provider.ts';
 import { vegaToolchainCheck } from '../doctor.ts';
 
@@ -208,3 +209,22 @@ function makeVegaProvider(): VegaToolProvider {
 async function unexpected(): Promise<never> {
   throw new Error('unexpected Vega operation');
 }
+
+test('Vega version uses the doctor signal and a process group, then stops before inventory', async () => {
+  const controller = new AbortController();
+  const { host } = createVegaHostStub();
+  const tools = createVegaToolbox({
+    ...host,
+    runCommand: async (_, args, options) => {
+      assert.deepEqual(args, ['--version']);
+      assert.equal(options.signal, controller.signal);
+      assert.equal(options.detached, true);
+      controller.abort();
+      return { exitCode: 0, stdout: '', stderr: '' };
+    },
+  });
+  await assert.rejects(
+    vegaToolchainCheck({ ...contextWith(unexpected), signal: controller.signal }, tools),
+    (error) => error === controller.signal.reason,
+  );
+});

@@ -7,6 +7,8 @@ import {
   registerRequestAbort,
 } from '@agent-device/host-kit/request';
 import type { DoctorCheck } from '@agent-device/contracts/observability';
+import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
+import { appendDeviceInventoryCheck } from './session-doctor-device.ts';
 import { createDoctorDeadline } from './session-doctor-deadline.ts';
 import { handleDoctorCommand } from './session-doctor.ts';
 import { hostDiagnosticsFixture } from '../../__tests__/support/host-diagnostics-fixture.ts';
@@ -212,3 +214,45 @@ test('a nested expiry stays spent when the outer read rejects after a clock roll
   });
   assert.deepEqual(outcome, { kind: 'deadline' });
 });
+
+test.each(['clock', 'timer'])(
+  'the sweep distinguishes a refusal from reads stopped by the %s',
+  async (expiry) => {
+    vi.useFakeTimers();
+    const id = 'doctor-sweep-refusal';
+    registerWithDeadline(id, 50);
+    const deadline = createDoctorDeadline(id);
+    const checks: DoctorCheck[] = [];
+    const release = Promise.withResolvers<void>();
+    await withTestDeviceInventory(
+      {
+        local: async ({ platform }) => {
+          if (platform === 'android') {
+            return [{ platform, id: 'emulator-5554', name: 'Pixel', kind: 'emulator' }];
+          }
+          await release.promise;
+          if (platform === 'vega') throw new AppError('INVALID_ARGS', 'Invalid Vega selector');
+          if (platform === 'apple') throw createRequestCanceledError();
+          return await never<never>();
+        },
+      },
+      async () => {
+        const req = { token: 't', session: 'default', command: 'doctor', positionals: [] };
+        const pending = appendDeviceInventoryCheck(checks, req, undefined, {}, deadline);
+        await vi.advanceTimersByTimeAsync(0);
+        if (expiry === 'timer') vi.advanceTimersByTime(50);
+        else vi.setSystemTime(deadline.atMs!);
+        release.resolve();
+        await pending;
+      },
+    );
+    assert.deepEqual(checks.find((row) => row.id === 'device-vega')?.evidence, {
+      platform: 'vega',
+      code: 'INVALID_ARGS',
+    });
+    assert.equal(
+      checks.find((row) => row.id === 'device-apple')?.evidence?.reason,
+      'doctor_inventory_deadline_exceeded',
+    );
+  },
+);

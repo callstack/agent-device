@@ -1,3 +1,4 @@
+import { nextTick } from 'node:process';
 import { buildDeviceInventoryRequestFromFlags } from '@agent-device/device-selection/dispatch-resolve';
 import {
   listLocalDeviceInventory,
@@ -20,6 +21,7 @@ import {
 } from '@agent-device/kernel/device';
 import {
   AppError,
+  isRequestCanceledError,
   normalizeError,
   PLUGIN_INSTALLATION_REASONS,
   type ReasonTable,
@@ -183,9 +185,7 @@ async function readDoctorDeviceInventory(
     : LOCAL_DEVICE_INVENTORY_PLATFORM_SELECTORS;
   // Each platform spawns its own tooling, so the reads overlap. Results fold in selector order.
   const settled = await Promise.allSettled(
-    platforms.map(
-      async (platform) => await readInventoryUntil({ ...selector, platform }, deadline),
-    ),
+    platforms.map((platform) => readInventoryUntil(selector, platform, deadline)),
   );
   deadline.throwIfCanceled();
   const discoveries: DeviceInventoryDiscovery[] = [];
@@ -217,11 +217,30 @@ function isFamilyNotInstalledFailure(error: unknown): boolean {
 }
 
 async function readInventoryUntil(
-  request: DeviceInventoryRequest,
+  selector: DeviceInventoryRequest,
+  platform: PlatformSelector,
   deadline: DoctorDeadline,
 ): Promise<DeviceInventoryDiscovery> {
-  const outcome = await deadline.within((signal) => readDeviceInventory(request, signal));
+  let failure: unknown;
+  const outcome = await deadline.within((signal) =>
+    readDeviceInventory({ ...selector, platform }, signal).catch((error: unknown) => {
+      failure = error;
+      throw error;
+    }),
+  );
   if (outcome.kind === 'settled') return outcome.value;
+  if (!selector.platform) {
+    // Drain rejections already unwinding through the inventory gateway without waiting for I/O.
+    await new Promise<void>((resolve) => nextTick(resolve));
+    if (
+      failure !== undefined &&
+      failure !== deadline.signal.reason &&
+      !isRequestCanceledError(failure) &&
+      !(failure instanceof Error && failure.name === 'AbortError')
+    ) {
+      throw failure;
+    }
+  }
   throw inventoryDeadlineError(deadline.atMs);
 }
 

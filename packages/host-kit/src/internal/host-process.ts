@@ -618,6 +618,7 @@ async function listWindowsHostProcesses(
     {
       allowFailure: true,
       timeoutMs: windowsBudgetMs(options.timeoutMs),
+      signal: options.signal,
     },
   );
   if (result.exitCode !== 0) return [];
@@ -635,7 +636,7 @@ export async function listHostProcesses(
   const result = await (options.runCommand ?? runCmd)(
     options.runCommand ? 'ps' : hostPsCommand(),
     ['-ax', '-o', 'pid=,ppid=,command='],
-    hostPsOptions(options.timeoutMs),
+    { ...hostPsOptions(options.timeoutMs), signal: options.signal },
   );
   if (result.exitCode !== 0) return [];
   return parseHostProcessList(result.stdout);

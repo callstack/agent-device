@@ -205,7 +205,7 @@ test('doctor preserves the legacy unsupported HarmonyOS target-app check', async
   expect(listApps).not.toHaveBeenCalled();
 });
 
-test.each(['stalled', 'late'] as const)('doctor drops a %s app check', async (mode) => {
+test.each(['stalled', 'late', 'early'] as const)('doctor handles a %s app check', async (mode) => {
   const simulator = {
     platform: 'apple' as const,
     appleOs: 'ios' as const,
@@ -222,9 +222,21 @@ test.each(['stalled', 'late'] as const)('doctor drops a %s app check', async (mo
     providerMode: 'local',
   });
   let bindScope: PlatformRequestScope | undefined;
-  const cutoff = Date.now() + (mode === 'late' ? 10000 : 100);
+  const cutoff = Date.now() + (mode === 'stalled' ? 100 : 10000);
+  const ensureReady = vi.fn(async () => simulator);
+  const budgets: Array<number | undefined> = [];
+  const hostDiagnostics = hostDiagnosticsFixture({
+    warmupCheck: async (_, context) => {
+      budgets.push(context.remainingMs?.());
+      return undefined;
+    },
+  });
   const clock = vi.spyOn(Date, 'now');
   const listApps = vi.fn(async () => {
+    if (mode === 'early') {
+      clock.mockReturnValue(cutoff - 500);
+      return [{ id: 'com.example.app', name: 'Example' }];
+    }
     if (mode === 'late') {
       clock.mockReturnValue(cutoff);
       throw new Error('late inventory failure');
@@ -242,7 +254,7 @@ test.each(['stalled', 'late'] as const)('doctor drops a %s app check', async (mo
         device,
         owner: localRuntimeOwner('apple'),
         facts,
-        operations: { ensureReady: async () => device, listApps },
+        operations: { ensureReady, listApps },
         [Symbol.asyncDispose]: async () => {},
       },
       use,
@@ -265,14 +277,14 @@ test.each(['stalled', 'late'] as const)('doctor drops a %s app check', async (mo
     session: sessionName,
     command: 'doctor',
     positionals: [],
-    flags: { session: sessionName, targetApp: 'com.example.app' },
+    flags: { session: sessionName, platform: 'ios' as const, targetApp: 'com.example.app' },
     meta: { requestId },
   };
   try {
     const response = await handleDoctorCommand({
       // No PATH, so the agent-device PATH probe spends none of the budget.
       host: createTestHostEnvironment({ env: {} }),
-      hostDiagnostics: hostDiagnosticsFixture(),
+      hostDiagnostics,
       platformServices: daemonPlatformServicesFixture(),
       req,
       doctorSession: new SessionCoordinator(sessionStore).authorize(req, ref, () => true),
@@ -284,6 +296,13 @@ test.each(['stalled', 'late'] as const)('doctor drops a %s app check', async (mo
 
     expect(response?.ok).toBe(true);
     expect(listApps).toHaveBeenCalledOnce();
+    expect(ensureReady).toHaveBeenCalledWith(expect.objectContaining({ skipRunnerWarmup: true }));
+    if (mode === 'early') {
+      expect(bindScope?.signal.aborted).toBe(false);
+      expect(budgets).toEqual([500]);
+      return;
+    }
+    expect(budgets).toEqual([]);
     expect(bindScope?.signal.aborted).toBe(true);
     if (response?.ok) {
       expect(response.data).not.toMatchObject({
