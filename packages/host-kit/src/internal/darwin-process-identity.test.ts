@@ -210,8 +210,8 @@ test('the loader types an absent artifact and a broken binary distinctly', () =>
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
-  assert.ok(
-    'observer' in loadDarwinIdentityObserver(),
-    'the source layout resolves the built artifact',
-  );
+});
+
+macosOnly('the production lookup resolves the built artifact from the source layout', () => {
+  assert.ok('observer' in loadDarwinIdentityObserver());
 });
