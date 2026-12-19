@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
@@ -239,6 +240,35 @@ const pathGesture = JSON.stringify({
   samples: [0, 100, 200].map((offsetMs) => ({ offsetMs, point: { x: 10 + offsetMs, y: 10 } })),
 });
 
+async function freshRevylProfile(platform: string) {
+  const home = mkdtempForTestSync('revyl-profile-');
+  const env = { ...cloudEnv(), AGENT_DEVICE_HOME: home, REVYL_API_KEY: 'fixture-key' };
+  const fetch = vi.fn(async () => Response.json({ uuid: 'user-1' }));
+  vi.stubGlobal('fetch', fetch);
+  const connect = ['connect', 'revyl', '--platform', platform, '--json'];
+  const connected = await runCliCapture(connect, { env });
+  expect(connected.code, connected.stdout).toBeNull();
+  const profile = readRemoteConnectionState(locationOf(env));
+  expect(profile?.leaseProvider).toBe('revyl');
+  expect(profile?.leaseId).toBeUndefined();
+  fetch.mockClear();
+  return { env, fetch };
+}
+
+test('a fresh Revyl batch prepares a test script only once at dispatch', async () => {
+  const { env } = await freshRevylProfile('ios');
+  const script = path.join(env.AGENT_DEVICE_HOME, 'suite.ad');
+  fs.writeFileSync(script, 'back\n');
+  using reads = vi.spyOn(fs, 'readFileSync');
+  const result = await runCliCapture([...batch('test', { paths: [script] }), '--json'], {
+    env,
+    sendToDaemon: async (req) => hostedReadinessReply(req) ?? { ok: true, data: { results: [] } },
+  });
+  expect(result.code, result.stdout).toBeNull();
+  expect(result.calls.map(({ command }) => command)).toEqual(['lease_allocate', 'batch']);
+  expect(reads.mock.calls.filter(([file]) => file === script)).toHaveLength(1);
+});
+
 test.each([
   ['ios', ['back'], 'back button', undefined],
   ['ios', batch('back'), 'back button', undefined],
@@ -266,17 +296,7 @@ test.each([
 ] as const)(
   'a fresh Revyl %s profile refuses %j before allocation',
   async (platform, argv, hint, control, reason: string = 'unsupported-provider-mode') => {
-    const home = mkdtempForTestSync('revyl-profile-');
-    const env = { ...cloudEnv(), AGENT_DEVICE_HOME: home, REVYL_API_KEY: 'fixture-key' };
-    const fetch = vi.fn(async () => Response.json({ uuid: 'user-1' }));
-    vi.stubGlobal('fetch', fetch);
-    const connect = ['connect', 'revyl', '--platform', platform, '--json'];
-    const connected = await runCliCapture(connect, { env });
-    expect(connected.code, connected.stdout).toBeNull();
-    const profile = readRemoteConnectionState(locationOf(env));
-    expect(profile?.leaseProvider).toBe('revyl');
-    expect(profile?.leaseId).toBeUndefined();
-    fetch.mockClear();
+    const { env, fetch } = await freshRevylProfile(platform);
     const refused = await runCliCapture([...argv, '--json'], { env });
     expect(refused.calls).toEqual([]);
     expect(fetch).not.toHaveBeenCalled();
