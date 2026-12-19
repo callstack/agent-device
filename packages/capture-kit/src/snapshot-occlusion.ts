@@ -19,7 +19,6 @@ import {
   isViewportRootNode,
 } from '@agent-device/contracts/snapshot';
 import type { SnapshotProducerIdentity } from '@agent-device/contracts/snapshot-producers';
-import { sharesSheetPresentation } from './snapshot-nested-sheet.ts';
 
 const COVERED_PRESENTATION_HINT = 'covered';
 const OVERLAY_KIND_FRAGMENTS = [
@@ -596,11 +595,7 @@ function isInToolbarHostOwnPresentation(
   return branch !== undefined && reach.ownBranchIndexes.has(branch.index);
 }
 
-function isNestedSheetControl(
-  host: RawSnapshotNode,
-  target: RawSnapshotNode,
-  scan: OcclusionScan,
-): boolean {
+function isNestedSheetControl(host: SnapshotNode, target: RawSnapshotNode, scan: OcclusionScan) {
   if (host.role !== FLOATING_BAR_CONTAINER_ROLE) return false;
   if (typeof host.parentIndex !== 'number') return false;
   const branch = branchUnderParent(target, host.parentIndex, scan.neighbourhood.byIndex);
@@ -657,16 +652,34 @@ function nestedSheet(pair: SheetPair, focused?: RawSnapshotNode): RawSnapshotNod
   if (position < 0 || !rect || !isTopAlignedTo(rect, inner.rect!)) return [];
   if (!rectContains(outer.rect!, rect)) return [];
   const host = branches.indexOf(siblings[first]!);
-  const overlay = (n: RawSnapshotNode) => scan.overlayPositions.includes(scan.nodes.indexOf(n));
-  const contains = (node: RawSnapshotNode) => {
-    const child = positiveRect(node.rect);
-    return !!child && rectContains(rect, child);
-  };
-  if (!sharesSheetPresentation(branches, position, host, overlay, contains, toolbar, focused))
-    return [];
+  if (!sharesSheetPresentation(scan, branches, position, host, rect, toolbar, focused)) return [];
   if (focused) return [form];
   const bar = sheetHeader(branches.slice(position + 1, host > position ? host : undefined), pair);
   return bar ? [form, bar] : [];
+}
+
+function sharesSheetPresentation(
+  scan: OcclusionScan,
+  branches: RawSnapshotNode[],
+  position: number,
+  host: number,
+  rect: Rect,
+  toolbar?: RawSnapshotNode,
+  focused?: RawSnapshotNode,
+) {
+  const firstScroll = focused ? position : branches.findIndex(isScrollableNodeLike);
+  return branches.slice(0, position).every((node, i) => {
+    if (i === host) return true;
+    const scroll = isScrollableNodeLike(node);
+    const bar = node === toolbar || nodeKindIncludesAny(node, NAVIGATION_BAR_KIND_FRAGMENTS);
+    if (!scroll && !bar && !toolbar) return true;
+    if (i < host && position > host) return false;
+    if (scroll && focused) return true;
+    const child = positiveRect(node.rect);
+    if (!child || !rectContains(rect, child)) return false;
+    if (scroll) return child.y !== rect.y;
+    return !bar || (i < firstScroll && scan.overlayPositions.includes(scan.nodes.indexOf(node)));
+  });
 }
 
 function sheetForm(scan: OcclusionScan, branches: RawSnapshotNode[], inner: Rect) {
@@ -681,20 +694,15 @@ function sheetHeader(branches: RawSnapshotNode[], { outer, inner }: SheetPair) {
     const header = positiveRect(node.rect);
     if (!header || !rectContains(outer.rect!, header) || header.y + header.height > inner.rect!.y)
       break;
-    if (nodeKindIncludesAny(node, NAVIGATION_BAR_KIND_FRAGMENTS)) {
+    if (nodeKindIncludesAny(node, NAVIGATION_BAR_KIND_FRAGMENTS))
       return header.x === inner.rect!.x && header.width === inner.rect!.width ? node : undefined;
-    }
     if (node.editable || isSemanticTouchNode(node) || isScrollableNodeLike(node)) break;
   }
 }
 
 /** Whether a branch begins at the same top-left corner and width as the nested container's rect. */
-function isTopAlignedTo(branchRect: Rect, nestedRect: Rect): boolean {
-  return (
-    branchRect.x === nestedRect.x &&
-    branchRect.y === nestedRect.y &&
-    branchRect.width === nestedRect.width
-  );
+function isTopAlignedTo(form: Rect, host: Rect): boolean {
+  return form.x === host.x && form.y === host.y && form.width === host.width;
 }
 
 /**
