@@ -5,7 +5,7 @@ import {
   readNetworkScan,
   readRecentNetworkTrafficFromText,
 } from './network-traffic.ts';
-import { appLogRedactionIncompleteError } from './bounded-redaction.ts';
+import { appLogRedactionIncompleteError } from './capture-admission/app-log-files.ts';
 
 const OPTIONS = { path: 'app.log', exists: true } as const;
 

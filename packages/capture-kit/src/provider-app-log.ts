@@ -21,7 +21,6 @@ import {
   appLogSessionArtifactsMatch,
   assertAppLogSessionArtifacts,
 } from './app-log-session-artifacts.ts';
-import { resolveAppLogRedactionPatterns } from './bounded-redaction.ts';
 import {
   createDurableResourceEnvelope,
   encodeDurableDescriptor,
@@ -157,8 +156,11 @@ export function createProviderAppLogOperations<
     },
     ...recovery,
     networkDump: async (input) => {
-      // The provider's app-log window takes the same render boundary as the platform runtimes':
-      // an invalid configuration refuses before the window is read.
+      // Read lazily so the provider's import closure stays what the merge-base measured; the
+      // window takes the same render boundary as the platform runtimes, and an invalid
+      // configuration refuses before the window is read.
+      const { resolveAppLogRedactionPatterns } =
+        await import('./capture-admission/app-log-files.ts');
       const patterns = resolveAppLogRedactionPatterns(host.hostEnvironment.env);
       const recent = await host.appLogs.readRecent(input, input.maxScanLines);
       const { dump } = await readNetworkScan(

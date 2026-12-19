@@ -1,6 +1,6 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { appLogResourceStore } from '@agent-device/capture-kit/app-log-durable-resource';
-import { resolveAppLogRedactionPatterns } from '@agent-device/capture-kit/bounded-redaction';
+import { resolveAppLogRedactionPatterns } from '@agent-device/capture-kit/app-log-files';
 import { readAppLogEndCursor, readAppLogPage } from '@agent-device/capture-kit/app-log-read';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
 import type { LogBackend } from '@agent-device/contracts/observability';

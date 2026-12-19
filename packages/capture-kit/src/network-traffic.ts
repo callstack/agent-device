@@ -5,15 +5,11 @@ import type {
 } from '@agent-device/contracts/network-traffic';
 import type { LogBackend, NetworkEntry } from '@agent-device/contracts/observability';
 import {
-  appLogRedactionIncompleteError,
-  redactAppLogTextsBounded,
-  type BoundedRedactionResult,
-} from './bounded-redaction.ts';
-import {
   enrichNetworkEntryFromAndroidLines,
   parseAndroidDurationMs,
   parseAndroidPacketId,
 } from './network-traffic-android.ts';
+import type { BoundedRedactionResult } from './bounded-redaction.ts';
 import {
   parseEmbeddedNetworkJson,
   parseNetworkStatusCode,
@@ -190,6 +186,10 @@ export async function readNetworkScan(
   patterns: readonly RegExp[],
 ): Promise<NetworkScan> {
   if (patterns.length === 0) return readRecentNetworkTrafficFromText(content, options);
+  // The bounded worker and the refusal load only for a configured scan, so no importer of the
+  // scan drags the worker's modules into its eager closure.
+  const { appLogRedactionIncompleteError } = await import('./capture-admission/app-log-files.ts');
+  const { redactAppLogTextsBounded } = await import('./bounded-redaction.ts');
   const limits = scanLimits(options);
   if (!options.exists) return missingScan(options, limits);
   const redacted = await redactAppLogTextsBounded([{ text: content, complete: true }], patterns);

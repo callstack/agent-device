@@ -1,11 +1,9 @@
 import {
+  appLogRedactionIncompleteError,
   resetAppLogIdentity,
   resolveAppLogRedactionPatterns,
 } from '@agent-device/capture-kit/app-log-files';
-import {
-  appLogRedactionIncompleteError,
-  redactAppLogTextsBounded,
-} from '@agent-device/capture-kit/bounded-redaction';
+import { redactAppLogTextsBounded } from '@agent-device/capture-kit/bounded-redaction';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
