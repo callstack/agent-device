@@ -434,6 +434,7 @@ function visibleCoverRect(
   if (!candidateRect || areRectsApproximatelyEqual(targetRect, candidateRect)) return null;
   if (isInToolbarHostOwnPresentation(candidate, target, scan)) return null;
   if (isToolbarInsideTargetNavigationBar(candidate, candidateRect, target, byIndex)) return null;
+  if (isFocusedFormBranchOfNestedStack(candidate, target, scan)) return null;
   if (findCoveringNode(scan, candidatePosition, candidate, options)) return null;
   return candidateRect;
 }
@@ -552,14 +553,11 @@ function classifyToolbarHostReach(
   if (enclosedPositions.length === 0) return null;
   if (enclosedPositions.some((siblingPosition) => siblingPosition > position)) return null;
 
-  const boundary = ownPresentationStart(siblings, position, node, rect, neighbourhood);
+  const previousHostEnd = ownPresentationStart(siblings, position);
   const ownEnclosed = enclosedPositions.filter(
-    (siblingPosition) => siblingPosition >= boundary.start,
+    (siblingPosition) => siblingPosition >= previousHostEnd,
   );
-  // A navigation-bar boundary proves where the host's presentation starts even when every
-  // enclosed region sits inside it: siblings before the bar stay covered (#5240).
-  if (ownEnclosed.length === enclosedPositions.length && !boundary.anchoredAtNavigationBar)
-    return { kind: 'own-presentation' };
+  if (ownEnclosed.length === enclosedPositions.length) return { kind: 'own-presentation' };
   const beneathTabBars = new Set<number>();
   for (const siblingPosition of ownEnclosed) {
     if (!nodeKindIncludesAny(siblings[siblingPosition]!, TAB_BAR_KIND_FRAGMENTS)) break;
@@ -570,8 +568,8 @@ function classifyToolbarHostReach(
     parentIndex: node.parentIndex,
     ownBranchIndexes: new Set(
       siblings
-        .slice(boundary.start, position)
-        .filter((_, offset) => !beneathTabBars.has(boundary.start + offset))
+        .slice(previousHostEnd, position)
+        .filter((_, offset) => !beneathTabBars.has(previousHostEnd + offset))
         .map((sibling) => sibling.index),
     ),
   };
@@ -593,6 +591,75 @@ function isInToolbarHostOwnPresentation(
   if (reach?.kind !== 'over-beneath') return false;
   const branch = branchUnderParent(target, reach.parentIndex, scan.neighbourhood.byIndex);
   return branch !== undefined && reach.ownBranchIndexes.has(branch.index);
+}
+
+/**
+ * The captured iOS 27 nested-stack shape (#5240): a sheet's floating-bar host is confused by a
+ * childless nested floating-bar container listed inside its frame, so the sheet's own form reads
+ * as covered. Exempt only the one branch this shape identifies — the scroll branch that holds a
+ * focused, editable field, starts aligned with that nested container, and sits inside this host's
+ * frame. No sibling range is exempt and every other cover is still evaluated against the target.
+ */
+function isFocusedFormBranchOfNestedStack(
+  host: RawSnapshotNode,
+  target: RawSnapshotNode,
+  scan: OcclusionScan,
+): boolean {
+  if (host.role !== FLOATING_BAR_CONTAINER_ROLE) return false;
+  if (typeof host.parentIndex !== 'number') return false;
+  const hostRect = positiveRect(host.rect);
+  if (!hostRect) return false;
+  const nestedRect = findNestedEmptyFloatingHostRect(host, hostRect, scan.neighbourhood);
+  if (!nestedRect) return false;
+  const branch = branchUnderParent(target, host.parentIndex, scan.neighbourhood.byIndex);
+  if (!branch || !isScrollableNodeLike(branch)) return false;
+  const branchRect = positiveRect(branch.rect);
+  if (!branchRect || !rectContains(hostRect, branchRect)) return false;
+  if (!isTopAlignedTo(branchRect, nestedRect)) return false;
+  return hasFocusedEditableField(branch.index, scan.neighbourhood);
+}
+
+/** The rect of a childless floating-bar container nested strictly inside this host's earlier siblings. */
+function findNestedEmptyFloatingHostRect(
+  host: RawSnapshotNode,
+  hostRect: Rect,
+  neighbourhood: NeighbourhoodIndex,
+): Rect | null {
+  if (typeof host.parentIndex !== 'number') return null;
+  const siblings = neighbourhood.childrenByParent.get(host.parentIndex) ?? [];
+  const position = siblings.findIndex((sibling) => sibling.index === host.index);
+  for (let previous = 0; previous < position; previous++) {
+    const candidate = siblings[previous]!;
+    if (isNestedEmptyFloatingBarContainer(candidate, host, hostRect, neighbourhood)) {
+      return positiveRect(candidate.rect);
+    }
+  }
+  return null;
+}
+
+/** Whether a branch begins at the same top-left corner and width as the nested container's rect. */
+function isTopAlignedTo(branchRect: Rect, nestedRect: Rect): boolean {
+  return (
+    branchRect.x === nestedRect.x &&
+    branchRect.y === nestedRect.y &&
+    branchRect.width === nestedRect.width
+  );
+}
+
+/** Whether the branch's subtree holds a focused, editable field — the captured form's target. */
+function hasFocusedEditableField(rootIndex: number, neighbourhood: NeighbourhoodIndex): boolean {
+  const { byIndex, childrenByParent } = neighbourhood;
+  const stack = [rootIndex];
+  const visited = new Set<number>();
+  while (stack.length > 0) {
+    const index = stack.pop()!;
+    if (visited.has(index)) continue;
+    visited.add(index);
+    const node = byIndex.get(index);
+    if (node?.focused === true && node.editable === true) return true;
+    for (const child of childrenByParent.get(index) ?? []) stack.push(child.index);
+  }
+  return false;
 }
 
 /**
@@ -637,61 +704,12 @@ function branchUnderParent(
   return undefined;
 }
 
-/** Where a toolbar host's own presentation starts in the sibling list, and how it was derived. */
-type ToolbarHostPresentationBoundary = {
-  /** First sibling position that belongs to the host's own presentation. */
-  start: number;
-  /**
-   * True when the start anchors at the host's own enclosed navigation bar rather than at an
-   * earlier host or the legacy nested-container boundary (#5240).
-   */
-  anchoredAtNavigationBar: boolean;
-};
-
-/**
- * After the previous toolbar host; a toolbar drawn inside a sibling navigation bar is not one. A
- * childless nested floating-bar container framed inside this host is not one either (#5240). When
- * that skip hides every earlier host, the start anchors at this host's enclosed navigation bar —
- * which must sit strictly below the host's top edge, where the sheet's header strip places it,
- * unlike the screen's bar flush at that edge — or, without that evidence, falls back to the
- * legacy boundary at the skipped container. A real host framed outside this host's frame is not
- * a boundary after the skip: the screen's content between it and the sheet would be exempted.
- */
-function ownPresentationStart(
-  siblings: readonly RawSnapshotNode[],
-  position: number,
-  host: RawSnapshotNode,
-  hostRect: Rect,
-  neighbourhood: NeighbourhoodIndex,
-): ToolbarHostPresentationBoundary {
-  let nestedHostStart: number | null = null;
+/** After the previous toolbar host; a toolbar drawn inside a sibling navigation bar is not one. */
+function ownPresentationStart(siblings: readonly RawSnapshotNode[], position: number): number {
   for (let previous = position - 1; previous >= 0; previous--) {
-    const candidate = siblings[previous]!;
-    if (isNestedEmptyFloatingBarContainer(candidate, host, hostRect, neighbourhood)) {
-      nestedHostStart ??= previous + 1;
-      continue;
-    }
-    if (isToolbarHostSibling(siblings, previous)) {
-      if (nestedHostStart !== null && !isEnclosedHostedRegion(hostRect, candidate)) continue;
-      return { start: previous + 1, anchoredAtNavigationBar: false };
-    }
+    if (isToolbarHostSibling(siblings, previous)) return previous + 1;
   }
-  if (nestedHostStart !== null) {
-    for (let previous = position - 1; previous >= 0; previous--) {
-      const sibling = siblings[previous]!;
-      const siblingRect = positiveRect(sibling.rect);
-      if (
-        nodeKindIncludesAny(sibling, NAVIGATION_BAR_KIND_FRAGMENTS) &&
-        siblingRect &&
-        siblingRect.y > hostRect.y &&
-        isEnclosedHostedRegion(hostRect, sibling)
-      ) {
-        return { start: previous, anchoredAtNavigationBar: true };
-      }
-    }
-    return { start: nestedHostStart, anchoredAtNavigationBar: false };
-  }
-  return { start: 0, anchoredAtNavigationBar: false };
+  return 0;
 }
 
 function isToolbarHostSibling(siblings: readonly RawSnapshotNode[], position: number): boolean {
@@ -704,8 +722,9 @@ function isToolbarHostSibling(siblings: readonly RawSnapshotNode[], position: nu
 /**
  * A childless `_UIFloatingBarContainerView` framed strictly inside an enclosing floating-bar
  * host's frame: the chrome of a navigation controller nested within that host's presentation
- * (#5240). Hosts with one frame are the sibling-sized exemption's shape, not a nested pair, and
- * a container that publishes children draws through them and stays a boundary candidate.
+ * (#5240). It marks the nested-stack shape the focused-form exemption keys on. Hosts with one
+ * frame are the sibling-sized exemption's shape, not a nested pair, and a container that publishes
+ * children draws through them and is not nested chrome.
  */
 function isNestedEmptyFloatingBarContainer(
   candidate: RawSnapshotNode,

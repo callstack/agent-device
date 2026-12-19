@@ -181,21 +181,23 @@ test('the captured Settings screen keeps its rows pressable under its full-scree
   assert.equal(presented.nodes[0]?.label, 'Settings');
 });
 
-test('the captured iOS 27 nested-navigation sheet keeps every sheet control pressable under both floating-bar hosts (#5240)', () => {
-  // The keyboard is up and the "Title field" is focused. Before the fix the sheet's own container
-  // read the nested container as the previous presentation's host, so the whole sheet — including
-  // the focused field — was marked covered by the toolbar at (0, 62 402x812).
-  const nodes = captures().nestedNavigationSheetInteractive;
-  assert.deepEqual(coveredLabels(nodes), []);
+test('the captured iOS 27 nested-navigation sheet keeps the focused form field fillable (#5240)', () => {
+  // The reporter's focused, editable "Title field" sits in the sheet's form scroll, which starts
+  // aligned with the nested floating-bar container. Before the fix the sheet's own container read
+  // the nested container as the previous presentation's host, so the focused field was marked
+  // covered by the toolbar at (0, 62 402x812) and could not be filled.
+  const covered = coveredLabels(captures().nestedNavigationSheetInteractive);
+  assert.ok(!covered.includes('Title field'), 'the focused form field is fillable');
 });
 
 const NESTED_SHEET_SCREEN = { x: 0, y: 0, width: 402, height: 874 };
 
 /**
- * An undimmed sheet over a screen with one button. The sheet's content is a scroll view with one
- * text field, and the sheet hosts a nested navigation stack, so two empty floating-bar containers
- * are listed as siblings of the root. `nestedHostBeforeNavigationBar` lists the nested container
- * ahead of the sheet's navigation bar instead of behind it.
+ * An undimmed sheet over a screen with one button. The sheet's content is a scroll view holding a
+ * focused, editable field — the reporter's form — and the sheet hosts a nested navigation stack,
+ * so two empty floating-bar containers are listed as siblings of the root.
+ * `nestedHostBeforeNavigationBar` lists the nested container ahead of the sheet's navigation bar
+ * instead of behind it.
  */
 function nestedSheetNodes(nestedHostBeforeNavigationBar: boolean): RawSnapshotNode[] {
   const root: RawSnapshotNode = {
@@ -221,7 +223,6 @@ function nestedSheetNodes(nestedHostBeforeNavigationBar: boolean): RawSnapshotNo
     type: 'NavigationBar',
     role: 'UINavigationBar',
     label: 'Sheet',
-    // The captured sheet's bar sits below the host's top edge, inside the sheet's header strip.
     rect: { x: 0, y: 78, width: 402, height: 54 },
   };
   const sheetScroll: RawSnapshotNode = {
@@ -239,6 +240,8 @@ function nestedSheetNodes(nestedHostBeforeNavigationBar: boolean): RawSnapshotNo
     label: 'Sheet field',
     rect: { x: 16, y: 250, width: 370, height: 44 },
     hittable: true,
+    focused: true,
+    editable: true,
   };
   const nestedHost: RawSnapshotNode = {
     index: 5,
@@ -265,21 +268,23 @@ function nestedSheetNodes(nestedHostBeforeNavigationBar: boolean): RawSnapshotNo
     : [root, underlayButton, navigationBar, sheetScroll, sheetField, nestedHost, sheetHost];
 }
 
-test('a nested empty floating-bar container after the sheet navigation bar keeps the sheet pressable and the screen beneath covered (#5240)', () => {
+test('a nested empty floating-bar container after the sheet navigation bar keeps the focused form field fillable and the screen beneath covered (#5240)', () => {
   const covered = coveredLabels(nestedSheetNodes(false));
   assert.ok(covered.includes('Underlay button'), 'sits beneath the undimmed sheet');
-  assert.ok(!covered.includes('Sheet field'), 'is on the sheet');
+  assert.ok(!covered.includes('Sheet field'), 'is the focused form field on the sheet');
 });
 
-test('a nested empty floating-bar container before the sheet navigation bar keeps the sheet pressable and the screen beneath covered (#5240)', () => {
+test('a nested empty floating-bar container before the sheet navigation bar keeps the focused form field fillable and the screen beneath covered (#5240)', () => {
   const covered = coveredLabels(nestedSheetNodes(true));
   assert.ok(covered.includes('Underlay button'), 'sits beneath the undimmed sheet');
-  assert.ok(!covered.includes('Sheet field'), 'is on the sheet');
+  assert.ok(!covered.includes('Sheet field'), 'is the focused form field on the sheet');
 });
 
-test('a nested empty floating-bar container after a real toolbar host keeps that host as the presentation boundary (#5240)', () => {
-  // The screen beneath keeps its own bottom toolbar, so the boundary comes from that host and the
-  // nested container is skipped inside it; the sheet stays pressable and the screen stays covered.
+test("an underlay control between the screen's bottom toolbar and the sheet stays covered beside the nested container (#5240)", () => {
+  // The screen beneath keeps its own bottom toolbar. A control listed after that toolbar and
+  // before the sheet's navigation bar sits between the screen and the sheet, so it must stay
+  // covered even though a nested empty floating-bar container and the sheet's own host follow it.
+  // The sheet's focused form field stays fillable; the underlay controls stay covered.
   const nodes: RawSnapshotNode[] = [
     { index: 0, depth: 0, type: 'Application', label: 'App', rect: NESTED_SHEET_SCREEN },
     {
@@ -306,6 +311,15 @@ test('a nested empty floating-bar container after a real toolbar host keeps that
       rect: { x: 0, y: 791, width: 402, height: 49 },
     },
     {
+      index: 9,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Button',
+      label: 'Underlay button',
+      rect: { x: 16, y: 150, width: 370, height: 44 },
+      hittable: true,
+    },
+    {
       index: 4,
       parentIndex: 0,
       depth: 1,
@@ -329,6 +343,8 @@ test('a nested empty floating-bar container after a real toolbar host keeps that
       label: 'Sheet field',
       rect: { x: 16, y: 250, width: 370, height: 44 },
       hittable: true,
+      focused: true,
+      editable: true,
     },
     {
       index: 7,
@@ -354,13 +370,14 @@ test('a nested empty floating-bar container after a real toolbar host keeps that
 
   const covered = coveredLabels(nodes);
   assert.ok(covered.includes('Lower row'), 'sits beneath the undimmed sheet');
-  assert.ok(!covered.includes('Sheet field'), 'is on the sheet');
+  assert.ok(covered.includes('Underlay button'), 'stays between the screen and the sheet');
+  assert.ok(!covered.includes('Sheet field'), 'is the focused form field on the sheet');
 });
 
 test('an ambiguous nested floating-bar container without a navigation bar keeps the screen beneath covered (#5240)', () => {
-  // No navigation bar and no earlier host: the sheet's start has no independent evidence, so the
-  // legacy boundary at the nested container stands. The host keeps covering the screen beneath,
-  // and the sheet keeps the legacy covered verdict instead of a new exemption built on a guess.
+  // Without a navigation bar or an earlier host, and with no focused form in the sheet, there is
+  // nothing to exempt: the screen beneath stays covered and the unfocused sheet field keeps the
+  // covered verdict.
   const nodes: RawSnapshotNode[] = [
     { index: 0, depth: 0, type: 'Application', label: 'App', rect: NESTED_SHEET_SCREEN },
     {
@@ -412,13 +429,13 @@ test('an ambiguous nested floating-bar container without a navigation bar keeps 
 
   const covered = coveredLabels(nodes);
   assert.ok(covered.includes('Underlay button'), 'sits beneath the undimmed sheet');
-  assert.ok(covered.includes('Sheet field'), 'keeps the legacy verdict without evidence');
+  assert.ok(covered.includes('Sheet field'), 'unfocused field keeps the covered verdict');
 });
 
-test('an enclosed navigation bar of the screen beneath does not anchor the sheet boundary (#5240)', () => {
-  // The screen beneath keeps its navigation bar, flush with the sheet host's top edge, and the
-  // sheet has none of its own. The bar sits at the same top edge the sheet's host starts at, so
-  // it belongs to the screen beneath: the legacy boundary stands and the screen stays covered.
+test('an enclosed underlay navigation bar below the sheet host top edge keeps the screen covered (#5240)', () => {
+  // The screen beneath keeps its navigation bar, one point below the sheet host's top edge, and
+  // the sheet has none of its own. No pixel offset may turn the screen's bar into the sheet's own
+  // boundary: the screen stays covered and the unfocused sheet field keeps the legacy verdict.
   const nodes: RawSnapshotNode[] = [
     { index: 0, depth: 0, type: 'Application', label: 'App', rect: NESTED_SHEET_SCREEN },
     {
@@ -428,7 +445,7 @@ test('an enclosed navigation bar of the screen beneath does not anchor the sheet
       type: 'NavigationBar',
       role: 'UINavigationBar',
       label: 'Screen bar',
-      rect: { x: 0, y: 62, width: 402, height: 54 },
+      rect: { x: 0, y: 63, width: 402, height: 54 },
     },
     {
       index: 2,
@@ -479,14 +496,13 @@ test('an enclosed navigation bar of the screen beneath does not anchor the sheet
 
   const covered = coveredLabels(nodes);
   assert.ok(covered.includes('Underlay button'), 'sits beneath the undimmed sheet');
-  assert.ok(covered.includes('Sheet field'), 'keeps the legacy verdict without a sheet bar');
+  assert.ok(covered.includes('Sheet field'), 'keeps the legacy verdict without a focused form');
 });
 
-test('a real toolbar host framed outside the sheet host does not become the boundary after the nested skip (#5240)', () => {
-  // The screen beneath keeps its own full-viewport floating-bar host, framed outside the sheet
-  // host. After the nested skip it cannot evidence where the sheet starts: the screen's content
-  // between it and the sheet would be exempted. The legacy boundary at the nested container
-  // stands, so the screen stays covered.
+test('an earlier full-viewport floating-bar host on the screen beneath does not exempt the underlay (#5240)', () => {
+  // The screen beneath keeps its own full-viewport floating-bar host. It is exempt as viewport
+  // chrome and is not the sheet's boundary, so it neither covers nor exempts the underlay: the
+  // underlay button stays covered and the unfocused sheet field keeps the covered verdict.
   const nodes: RawSnapshotNode[] = [
     { index: 0, depth: 0, type: 'Application', label: 'App', rect: NESTED_SHEET_SCREEN },
     {
@@ -548,12 +564,13 @@ test('a real toolbar host framed outside the sheet host does not become the boun
 
   const covered = coveredLabels(nodes);
   assert.ok(covered.includes('Underlay button'), 'sits beneath the undimmed sheet');
-  assert.ok(covered.includes('Sheet field'), 'keeps the legacy verdict without evidence');
+  assert.ok(covered.includes('Sheet field'), 'unfocused field keeps the covered verdict');
 });
 
-test('equal-frame empty floating-bar hosts resolve through the sibling-sized exemption, not the nested skip (#5240)', () => {
+test('equal-frame empty floating-bar hosts resolve through the sibling-sized exemption (#5240)', () => {
   // Two hosts with one frame are the sibling-sized exemption's shape, not a nested pair: the
-  // nested skip must not read rect containment alone, and nothing here covers the content.
+  // focused-form exemption requires strict containment and distinct frames, and nothing here
+  // covers the content.
   const nodes: RawSnapshotNode[] = [
     { index: 0, depth: 0, type: 'Application', label: 'App', rect: NESTED_SHEET_SCREEN },
     {
@@ -590,9 +607,10 @@ test('equal-frame empty floating-bar hosts resolve through the sibling-sized exe
   assert.deepEqual(coveredLabels(nodes), []);
 });
 
-test('a nested floating-bar container that publishes a child stays a presentation boundary (#5240)', () => {
-  // The raw tree publishes a FloatingBarHostingView child per container. A container that still
-  // draws through children is a boundary candidate: the sheet keeps the legacy covered verdict.
+test('a nested floating-bar container that publishes a child does not exempt the focused form (#5240)', () => {
+  // The raw tree publishes a FloatingBarHostingView child per container. A container that draws
+  // through children is not empty nested chrome, so it does not anchor the exemption: even the
+  // focused form field stays covered, and the screen beneath stays covered.
   const nodes: RawSnapshotNode[] = [
     { index: 0, depth: 0, type: 'Application', label: 'App', rect: NESTED_SHEET_SCREEN },
     {
@@ -628,6 +646,8 @@ test('a nested floating-bar container that publishes a child stays a presentatio
       label: 'Sheet field',
       rect: { x: 16, y: 250, width: 370, height: 44 },
       hittable: true,
+      focused: true,
+      editable: true,
     },
     {
       index: 5,
@@ -661,7 +681,7 @@ test('a nested floating-bar container that publishes a child stays a presentatio
 
   const covered = coveredLabels(nodes);
   assert.ok(covered.includes('Underlay button'), 'sits beneath the undimmed sheet');
-  assert.ok(covered.includes('Sheet field'), 'keeps the legacy verdict behind the nested boundary');
+  assert.ok(covered.includes('Sheet field'), 'published child blocks the exemption');
 });
 
 test('a real toolbar over a sheet field still marks that field covered beside nested floating-bar containers (#5240)', () => {
@@ -720,4 +740,140 @@ test('a real toolbar over a sheet field still marks that field covered beside ne
   ];
 
   assert.ok(coveredLabels(nodes).includes('Sheet field'));
+});
+
+test('an unfocused field in the aligned form scroll stays covered (#5240)', () => {
+  // The exemption keys on the focused, editable field. The same aligned scroll branch with the
+  // field unfocused is not exempt: the sheet keeps the covered verdict and the screen beneath
+  // stays covered.
+  const nodes: RawSnapshotNode[] = [
+    { index: 0, depth: 0, type: 'Application', label: 'App', rect: NESTED_SHEET_SCREEN },
+    {
+      index: 1,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Button',
+      label: 'Underlay button',
+      rect: { x: 16, y: 300, width: 370, height: 44 },
+      hittable: true,
+    },
+    {
+      index: 2,
+      parentIndex: 0,
+      depth: 1,
+      type: 'NavigationBar',
+      role: 'UINavigationBar',
+      label: 'Sheet',
+      rect: { x: 0, y: 78, width: 402, height: 54 },
+    },
+    {
+      index: 3,
+      parentIndex: 0,
+      depth: 1,
+      type: 'ScrollView',
+      rect: { x: 0, y: 202, width: 402, height: 344 },
+    },
+    {
+      index: 4,
+      parentIndex: 3,
+      depth: 2,
+      type: 'TextField',
+      label: 'Sheet field',
+      rect: { x: 16, y: 250, width: 370, height: 44 },
+      hittable: true,
+      editable: true,
+    },
+    {
+      index: 5,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 202, width: 402, height: 672 },
+      hittable: true,
+    },
+    {
+      index: 6,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 62, width: 402, height: 812 },
+      hittable: true,
+    },
+  ];
+
+  const covered = coveredLabels(nodes);
+  assert.ok(covered.includes('Sheet field'), 'unfocused field is not exempt');
+  assert.ok(covered.includes('Underlay button'), 'sits beneath the undimmed sheet');
+});
+
+test('a focused field in a scroll branch unrelated to the nested container stays covered (#5240)', () => {
+  // The focused field's scroll branch starts below the nested container's top edge, so it is not
+  // the nested stack's form. The exemption does not widen to it: the field stays covered.
+  const nodes: RawSnapshotNode[] = [
+    { index: 0, depth: 0, type: 'Application', label: 'App', rect: NESTED_SHEET_SCREEN },
+    {
+      index: 1,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Button',
+      label: 'Underlay button',
+      rect: { x: 16, y: 300, width: 370, height: 44 },
+      hittable: true,
+    },
+    {
+      index: 2,
+      parentIndex: 0,
+      depth: 1,
+      type: 'NavigationBar',
+      role: 'UINavigationBar',
+      label: 'Sheet',
+      rect: { x: 0, y: 78, width: 402, height: 54 },
+    },
+    {
+      index: 3,
+      parentIndex: 0,
+      depth: 1,
+      type: 'ScrollView',
+      rect: { x: 0, y: 300, width: 402, height: 244 },
+    },
+    {
+      index: 4,
+      parentIndex: 3,
+      depth: 2,
+      type: 'TextField',
+      label: 'Sheet field',
+      rect: { x: 16, y: 350, width: 370, height: 44 },
+      hittable: true,
+      focused: true,
+      editable: true,
+    },
+    {
+      index: 5,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 202, width: 402, height: 672 },
+      hittable: true,
+    },
+    {
+      index: 6,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 62, width: 402, height: 812 },
+      hittable: true,
+    },
+  ];
+
+  const covered = coveredLabels(nodes);
+  assert.ok(covered.includes('Sheet field'), 'unrelated branch is not exempt');
+  assert.ok(covered.includes('Underlay button'), 'sits beneath the undimmed sheet');
 });
