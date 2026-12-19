@@ -517,8 +517,9 @@ function decodeProcessIdentities(value: unknown): readonly ManagedProcessIdentit
       ((candidate as { pid: number }).pid ?? 0) > 0 &&
       typeof (candidate as { startTime?: unknown }).startTime === 'string' &&
       (candidate as { startTime: string }).startTime.length > 0 &&
-      typeof (candidate as { command?: unknown }).command === 'string' &&
-      (candidate as { command: string }).command.length > 0,
+      // An empty command records that the host did not answer the command read; the proof then
+      // rests on the exact lifetime, as judgeProcessIdentity rules for every recorded owner.
+      typeof (candidate as { command?: unknown }).command === 'string',
   );
   return processes.length === value.length ? Object.freeze([...processes]) : undefined;
 }

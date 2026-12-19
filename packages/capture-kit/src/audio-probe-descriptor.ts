@@ -81,7 +81,9 @@ function decodeMarker(value: unknown): ManagedProcessIdentity | 'invalid' {
   const marker = value as Record<string, unknown>;
   if (!isBoundedInteger(marker.pid, 1)) return 'invalid';
   if (!isNonEmptyString(marker.startTime)) return 'invalid';
-  if (!isNonEmptyString(marker.command)) return 'invalid';
+  // An empty command records that the host did not answer the command read; the proof then rests
+  // on the exact lifetime, as judgeProcessIdentity rules for every recorded owner.
+  if (typeof marker.command !== 'string') return 'invalid';
   return Object.freeze({
     pid: marker.pid,
     startTime: marker.startTime,
