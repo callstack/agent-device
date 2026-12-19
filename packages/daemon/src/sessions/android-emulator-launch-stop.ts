@@ -1,11 +1,9 @@
 import type {
-  AndroidEmulatorLaunchIdentity,
   AndroidEmulatorLaunchStopOutcome,
   AndroidEmulatorLaunchStopRequest,
   EnsureReadyInput,
 } from '@agent-device/contracts/device-readiness-runtime';
 import { ANDROID_EMULATOR_LAUNCH_KEEP_REASONS } from '@agent-device/contracts/device-readiness-runtime';
-import type { LaunchedDeviceProcessService } from '@agent-device/contracts/device-boot';
 import {
   canonicalLocalDeviceKey,
   deviceClaimIdentity,
@@ -24,9 +22,8 @@ export type AndroidEmulatorLaunchStop = NonNullable<
 
 /**
  * The request-side state the launch stop acts through: where ownership is read from (the session
- * store, this request's session and workspace) and the launched-process port the stop signals with.
- * Every daemon route that can fail a boot composes its stop from these, so the stop is the route's
- * own by construction (#4993).
+ * store, this request's session and workspace). Every daemon route that can fail a boot composes
+ * its stop from these, so the stop is the route's own by construction (#4993).
  */
 export type AndroidEmulatorLaunchStopContext = Readonly<{
   sessionStore: SessionStore;
@@ -34,7 +31,6 @@ export type AndroidEmulatorLaunchStopContext = Readonly<{
   workspace: string;
   /** This daemon's policy denies `device-shutdown`, so no launch stop may signal anything. */
   deviceShutdownDenied: boolean;
-  launchedProcess: LaunchedDeviceProcessService;
 }>;
 
 /** The state the ownership answer reads: the device, and this request's place in the session store. */
@@ -50,33 +46,27 @@ type DeviceOwnership = Readonly<{
  *
  * The stop is proof before signal: under one hold of the device's claim lock — the lock
  * `acquireDeviceClaim` writes a claim under — it asks whether another session or claim already owns
- * the device and signals the launch only on the answer that nothing does. A lock somebody else holds
- * keeps the launch: a device being claimed right now is not this request's to stop. The policy and
- * the launch identity are settled before the lock, because neither reads the device's state: a
- * denied `device-shutdown` asks nothing of anybody, and a launch the host could not name has no
- * process the stop could prove is its own. An ownership answer that cannot be read keeps the launch
- * (#4764 rule): ownership is settled by whoever can see it, never assumed away.
+ * the device, and runs the request's bound host stop only on the answer that nothing does. The
+ * termination itself stays the host's: its own terminate signals only while the recorded start
+ * time and the launched AVD still name the process, and its policy gate is the last line against a
+ * denied `device-shutdown`, which this stop also answers before the lock, asking nothing of
+ * anybody. An ownership answer that cannot be read keeps the launch (#4764 rule): ownership is
+ * settled by whoever can see it, never assumed away.
  */
 export function composeAndroidEmulatorLaunchStop(
   context: AndroidEmulatorLaunchStopContext,
 ): AndroidEmulatorLaunchStop {
-  return async ({ pid, device, identity }: AndroidEmulatorLaunchStopRequest) => {
+  return async ({ pid, device, stop }: AndroidEmulatorLaunchStopRequest) => {
     if (context.deviceShutdownDenied) {
       return reportUnsettledLaunch(pid, device, {
         outcome: 'kept_running',
         reason: ANDROID_EMULATOR_LAUNCH_KEEP_REASONS.daemonPolicyDenied,
       });
     }
-    if (!identity) {
-      return reportUnsettledLaunch(pid, device, {
-        outcome: 'kept_running',
-        reason: ANDROID_EMULATOR_LAUNCH_KEEP_REASONS.noProcessIdentity,
-      });
-    }
     const settled = await withDeviceClaimLockHeld(
       canonicalLocalDeviceKey(deviceClaimIdentity(device)),
       context.sessionStore.host.env,
-      async () => await settleUnownedLaunch(context, pid, device, identity),
+      async () => await settleUnownedLaunch(context, pid, device, stop),
     );
     // A claim is being written for this device right now, which is the same answer a claim that
     // refuses this request gives: the launch belongs to whoever that claim is for.
@@ -92,14 +82,14 @@ export function composeAndroidEmulatorLaunchStop(
 
 /**
  * The one ownership question and the one stop, as a single bounded task under the device's claim
- * lock: the answer that nothing holds the device is the only answer that lets the signal happen, and
- * no other owner can be recorded for the device between the two.
+ * lock: the answer that nothing holds the device is the only answer that lets the stop run, and no
+ * other owner can be recorded for the device between the two.
  */
 async function settleUnownedLaunch(
   context: AndroidEmulatorLaunchStopContext,
   pid: number,
   device: DeviceInfo,
-  identity: AndroidEmulatorLaunchIdentity,
+  stop: () => Promise<void>,
 ): Promise<AndroidEmulatorLaunchStopOutcome> {
   let held: boolean;
   try {
@@ -121,7 +111,13 @@ async function settleUnownedLaunch(
       reason: ANDROID_EMULATOR_LAUNCH_KEEP_REASONS.deviceInUse,
     });
   }
-  return await stopLaunch(context, pid, device, identity);
+  try {
+    await stop();
+    return { outcome: 'stopped' };
+  } catch {
+    // The host refused the stop itself rather than answering it.
+    return reportUnsettledLaunch(pid, device, { outcome: 'not_confirmed' });
+  }
 }
 
 /**
@@ -163,32 +159,8 @@ export async function claimHeldByAnotherOwner(params: DeviceOwnership): Promise<
 }
 
 /**
- * Stops the launch through the launched-process port that signals the pid only while the recorded
- * start time still names it. The stop is bounded (TERM, then KILL), which is what makes it safe to
- * hold the device's claim lock across it. A stop that was refused or left the process running
- * answers `not_confirmed`: the caller must assume the launch is running.
- */
-async function stopLaunch(
-  context: AndroidEmulatorLaunchStopContext,
-  pid: number,
-  device: DeviceInfo,
-  identity: AndroidEmulatorLaunchIdentity,
-): Promise<AndroidEmulatorLaunchStopOutcome> {
-  let confirmation;
-  try {
-    confirmation = await context.launchedProcess.stopLaunchedDeviceProcess(device, identity);
-  } catch {
-    // The host refused the stop itself rather than answering it.
-    return reportUnsettledLaunch(pid, device, { outcome: 'not_confirmed' });
-  }
-  return confirmation === 'stopped'
-    ? { outcome: 'stopped' }
-    : reportUnsettledLaunch(pid, device, { outcome: 'not_confirmed' });
-}
-
-/**
- * The one report for a launch the stop did not confirm gone, so neither a kept launch nor an
- * unconfirmed stop is silent. `outcome` carries the verdict and `reason` names why nothing was
+ * The one report for a launch the stop did not confirm stopped, so neither a kept launch nor a
+ * refused stop is silent. `outcome` carries the verdict and `reason` names why nothing was
  * signalled or what the stop could not settle; a failed ownership read rides beside it as `error`,
  * never inside the reason.
  */

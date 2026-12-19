@@ -429,14 +429,11 @@ async function handleAppsInventory(params: {
     resolveDeviceReadinessInput({
       flags: req.flags ?? {},
       env: params.env,
-      // #4993: an apps listing that boots a stopped emulator settles a failed boot's launch
-      // through the one stop that proves no other session or claim owns it before it signals.
       stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
         sessionStore: params.sessionStore,
         sessionName: params.sessionName,
         workspace: requestCwd(req, params.sessionStore.host),
         deviceShutdownDenied: params.deviceShutdownDenied === true,
-        launchedProcess: params.platformServices.launchedDeviceProcess,
       }),
     }),
   );

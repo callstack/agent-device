@@ -107,14 +107,11 @@ export async function handleAppDeploymentCommand(params: {
       flags,
       env: sessionStore.host.env,
       deadlineAtMs: undefined,
-      // #4993: a deployment that boots a stopped emulator settles a failed boot's launch through
-      // the one stop that proves no other session or claim owns it before it signals.
       stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
         sessionStore,
         sessionName,
         workspace: requestCwd(req, params.host),
         deviceShutdownDenied: params.deviceShutdownDenied === true,
-        launchedProcess: params.platformServices.launchedDeviceProcess,
       }),
     });
     if (booted) {
@@ -182,14 +179,11 @@ export async function handlePushNotificationCommand(
     readySendPushNotificationUse,
   );
   await runtime.operations.ensureReady({
-    // #4993: a push that readies a stopped emulator settles a failed boot's launch through the one
-    // stop that proves no other session or claim owns it before it signals.
     stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
       sessionStore,
       sessionName,
       workspace: requestCwd(req, params.host),
       deviceShutdownDenied: params.deviceShutdownDenied === true,
-      launchedProcess: params.platformServices.launchedDeviceProcess,
     }),
   });
   // ADR 0014: a notification dispatch may change the visible surface. Keep an admission failure

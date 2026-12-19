@@ -1,6 +1,5 @@
 import {
   BOOT_TIMEOUT_REASON,
-  type AndroidEmulatorLaunchIdentity,
   type EnsureReadyInput,
 } from '@agent-device/contracts/device-readiness-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
@@ -155,8 +154,9 @@ async function ensureEmulatorReady(
  * session to own it (#4847) and no emulator another client owns is ever signalled (#4993).
  *
  * Ownership is recorded under the emulator's serial, so only a boot that resolved one can ask, and
- * the asking is the composed stop's: it answers ownership and signals the stop under one hold of the
- * device's claim lock, and only its proof that nothing else owns the launch lets the signal happen.
+ * the asking is the composed stop's: it answers ownership and runs the bound host stop under one
+ * hold of the device's claim lock, and only its proof that nothing else owns the launch lets the
+ * stop happen.
  * A boot with no composed stop keeps its launch — stopping requires that proof, and a caller that
  * cannot give it leaves the process alone. A boot that failed before discovery named a serial has no
  * ownership state to ask about and stops its launch through the host: settling that address would
@@ -183,20 +183,15 @@ async function stopFailedLaunch(
     });
     return;
   }
-  // The host names the launch beside its failure, so the composed stop can signal only the process
-  // this boot started and never one that answered the serial later. A host that cannot name it
-  // answers nothing, and the stop keeps the launch it cannot prove.
-  let identity: AndroidEmulatorLaunchIdentity | undefined;
   try {
-    identity = await host.deviceReadiness.androidEmulator.bindLaunchedEmulator?.(
-      launchedPid,
-      bootDevice,
-    );
-  } catch {
-    identity = undefined;
-  }
-  try {
-    await stopUnownedLaunch({ pid: launchedPid, device: bootDevice, identity });
+    await stopUnownedLaunch({
+      pid: launchedPid,
+      device: bootDevice,
+      // The stop is the host's own terminate: it signals only while the recorded start time and
+      // the launched AVD still name the process this boot started, never one that answered the
+      // serial later.
+      stop: async () => await host.deviceReadiness.androidEmulator.terminate(launchedPid),
+    });
   } catch (error) {
     // The composed stop answers its own uncertainty; a stop that throws instead keeps the launch
     // and must not replace the boot failure the caller is owed.

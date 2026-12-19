@@ -8,31 +8,38 @@ export type AndroidEmulatorLaunchIdentity = Readonly<{ pid: number; startTime: s
 
 /**
  * What one failed boot hands the composed stop of its own launch: the process it launched, the
- * device the boot last named — its serial is where ownership is recorded — and what the host
- * recorded about that process, or nothing when the host could not name it.
+ * device the boot last named — its serial is where ownership is recorded — and the bound stop of
+ * that process.
  */
 export type AndroidEmulatorLaunchStopRequest = Readonly<{
   pid: number;
   device: DeviceInfo;
-  identity: AndroidEmulatorLaunchIdentity | undefined;
+  /**
+   * Stops the emulator process this boot launched, through the host that started it: the host's
+   * own terminate, which signals only while the recorded start time and the launched AVD still
+   * name the process, keeps the launch when the daemon policy denies `device-shutdown`, and
+   * forgets the launch once its exit is proven. The stop is the host's, so the composed guard
+   * never duplicates the termination.
+   */
+  stop: () => Promise<void>;
 }>;
 
 /**
- * Why a composed launch stop kept the launch running instead of signalling it. The first three
+ * Why a composed launch stop kept the launch running instead of signalling it. The first two
  * values name the same concepts the failed-open cleanup reasons (#4764) name; the last is the
  * answer no one gave.
  */
 export const ANDROID_EMULATOR_LAUNCH_KEEP_REASONS = {
   deviceInUse: 'device-in-use',
   daemonPolicyDenied: 'daemon-policy-denied',
-  noProcessIdentity: 'no-process-identity',
   ownershipUnanswered: 'ownership-unanswered',
 } as const;
 
 /**
- * What the composed stop of one launch decided. `stopped` confirms the process is gone;
- * `not_confirmed` means the stop was asked for but the process was still running when the budget
- * ended, or the stop was refused; `kept_running` names why nothing was signalled.
+ * What the composed stop of one launch decided. `stopped` means the host performed the stop it
+ * was asked for — its own diagnostics answer what it signalled; `not_confirmed` means the stop
+ * was refused or threw, so the launch must be assumed running; `kept_running` names why nothing
+ * was signalled.
  */
 export type AndroidEmulatorLaunchStopOutcome =
   | Readonly<{ outcome: 'stopped' }>
@@ -52,10 +59,10 @@ export type EnsureReadyInput = Readonly<{
   onAndroidEmulatorLaunch?: (identity: AndroidEmulatorLaunchIdentity | undefined) => void;
   /**
    * Stops the emulator process this boot launched, but only once no other session or device claim
-   * owns it: the caller composes this per request, answers ownership and signals the stop under one
-   * hold of the device's claim lock, so a launch another client took between the launch and the
-   * failure is never signalled (#4993). A boot that failed before discovery named a serial is not
-   * asked here — ownership is recorded under the serial, so there is nothing to ask yet.
+   * owns it: the caller composes this per request, answers ownership and runs the bound host stop
+   * under one hold of the device's claim lock, so a launch another client took between the launch
+   * and the failure is never stopped (#4993). A boot that failed before discovery named a serial
+   * is not asked here — ownership is recorded under the serial, so there is nothing to ask yet.
    *
    * Only a caller that can read session and claim state — the daemon — composes one, and every
    * daemon route that can fail a boot composes it. A boot with no composed stop keeps its launch:

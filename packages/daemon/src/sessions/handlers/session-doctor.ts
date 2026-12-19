@@ -342,14 +342,11 @@ async function readDoctorApps(params: {
     resolveDeviceReadinessInput({
       flags: req.flags ?? {},
       env,
-      // #4993: a doctor apps read that boots a stopped emulator settles a failed boot's launch
-      // through the one stop that proves no other session or claim owns it before it signals.
       stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
         sessionStore: params.sessionStore,
         sessionName: params.sessionName,
         workspace: requestCwd(req, params.sessionStore.host),
         deviceShutdownDenied: params.deviceShutdownDenied,
-        launchedProcess: params.platformServices.launchedDeviceProcess,
       }),
     }),
   );

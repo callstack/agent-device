@@ -271,11 +271,11 @@ test('abort during binding suppresses the observation and hands the launch to th
     ),
   ).rejects.toBe(reason);
   expect(observer).not.toHaveBeenCalled();
-  // The composed stop is asked for the launch with the identity the host recorded for it.
+  // The composed stop is asked for the launch, carrying the host's own bound stop.
   expect(stopUnownedAndroidEmulatorLaunch).toHaveBeenCalledExactlyOnceWith({
     pid: 4242,
     device: expect.objectContaining({ id: 'emulator-5554' }),
-    identity: { pid: 4242, startTime: 'start' },
+    stop: expect.any(Function),
   });
   expect(terminate).not.toHaveBeenCalled();
 });
@@ -585,7 +585,7 @@ test('a thrown offline wording without typed details does not retry, proving tex
 // boot fails: a failure with the startup budget still unspent settles the launch through the
 // composed stop, a spent budget leaves it booting, and an emulator that was already running is
 // never this request's to stop.
-test('a launch the host could not record reaches the composed stop without an identity', async () => {
+test('a launch whose recording failed still reaches the composed stop', async () => {
   let discoveries = 0;
   const { host, terminate } = timedHost({
     bootCompleted: '1',
@@ -612,10 +612,11 @@ test('a launch the host could not record reaches the composed stop without an id
       new AbortController().signal,
     ),
   ).rejects.toBe(bindFailure);
-  // A launch the host cannot name has no process the stop could prove is its own; the stop is
-  // still the one that decides, and the recording failure stays the reported failure.
+  // The recording failure stays the reported failure, and the composed stop is still the one that
+  // decides for the launch; what the host recorded about it is the host's own to answer inside
+  // its bound stop.
   expect(stopUnownedAndroidEmulatorLaunch).toHaveBeenCalledWith(
-    expect.objectContaining({ pid: 4242, identity: undefined }),
+    expect.objectContaining({ pid: 4242, stop: expect.any(Function) }),
   );
   expect(terminate).not.toHaveBeenCalled();
 });

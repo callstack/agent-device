@@ -336,15 +336,11 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
       launchReported = true;
       androidLaunchIdentity = identity;
     },
-    // #4867/#4993: while this open is still booting, a second client can bind to the booting serial
-    // and become the emulator's owner. Readiness settles its own launch only through this stop,
-    // which answers ownership under the device's claim lock before it signals anything.
     stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
       sessionStore,
       sessionName,
       workspace: requestCwd(req, params.host),
       deviceShutdownDenied: params.deviceShutdownDenied === true,
-      launchedProcess: params.platformServices.launchedDeviceProcess,
     }),
   });
   const selection = booted ? { ...markSelectionBootOccurred(resolved), device: booted } : resolved;

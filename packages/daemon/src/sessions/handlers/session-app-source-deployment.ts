@@ -95,14 +95,11 @@ export async function handleInstallFromSourceDeploymentCommand(params: {
     const bindDevice = requireRuntimeBinding(params.bindDevice);
     const readiness = await bindDevice(device, readyMaterializeAndDeployAppUse);
     device = await readiness.operations.ensureReady({
-      // #4993: a source install that boots a stopped emulator settles a failed boot's launch
-      // through the one stop that proves no other session or claim owns it before it signals.
       stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
         sessionStore,
         sessionName,
         workspace: requestCwd(req, sessionStore.host),
         deviceShutdownDenied: params.deviceShutdownDenied === true,
-        launchedProcess: params.platformServices.launchedDeviceProcess,
       }),
     });
     const runtime = await bindDevice(device, readyMaterializeAndDeployAppUse);

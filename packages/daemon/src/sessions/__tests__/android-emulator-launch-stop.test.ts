@@ -1,9 +1,11 @@
 // #4993: a failed boot settles the emulator it launched only through its composed stop, which
-// proves no other session or claim owns the device under the device's claim lock before it
-// signals. The race is driven through the real `boot` route with the process boundary mocked by
-// the launched-process owner fixture: the route's readiness stand-in reports the launch, a second
-// client takes the booting serial after the launch and before the failure, and the boot probe
-// then fails — the stop must keep the launch, and the route must still report its own failure.
+// proves no other session or claim owns the device under the device's claim lock before it runs
+// the bound host stop. The race is driven through the real `boot` route with the readiness step
+// stood in for: the launch is reported, a second client takes the booting serial after the launch
+// and before the failure, and the boot probe then fails — the stop must keep the launch, the host
+// stop must not run, and the route must still report its own failure. The integration cases run
+// the real Android readiness runtime against the real composed stop over a synthetic host, whose
+// emulator ports are the process boundary.
 import { beforeEach, expect, test, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -12,6 +14,7 @@ import * as hostProcess from '@agent-device/host-kit/process';
 import { acquireProcessLock, inspectProcessLock } from '@agent-device/host-kit/file';
 import type { ProcessLockInspection } from '@agent-device/host-kit/file';
 import { Deadline, pollUntilSettled } from '@agent-device/host-kit/retry';
+import { inertAudioProbeHost } from '@agent-device/host-kit/audio-probe-fixtures';
 import {
   bindTestCommandHost,
   createTestHostEnvironment,
@@ -39,10 +42,6 @@ vi.mock('@agent-device/host-kit/diagnostics', async (importOriginal) => {
   return { ...actual, emitDiagnostic };
 });
 
-import {
-  launchedProcessOwnerAnswers as owner,
-  resetLaunchedProcessOwnerAnswers,
-} from '../../__tests__/support/launched-process-owner-fixture.ts';
 import { fakeCreateCommandSurface } from '../../__tests__/support/command-surface-fake.ts';
 import { daemonPlatformServicesFixture } from '../../__tests__/support/platform-services-fixture.ts';
 import {
@@ -60,6 +59,8 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { resolveTargetDevice } from '@agent-device/device-selection/dispatch-resolve';
 import { makeSession } from '../../__tests__/support/session-factories.ts';
+import { createAndroidRuntimeModule } from '@agent-device/platform-android';
+import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 
 pinOwnProcessStartTime(hostProcess);
 bindTestCommandHost();
@@ -67,8 +68,8 @@ bindTestCommandHost();
 const SESSION = 'failed-boot-session';
 const REQUEST_ID = 'failed-boot-request';
 
-/** The identity the host records for the emulator process the boot launched. */
-const LAUNCH_IDENTITY = { pid: 4112, startTime: 'launch-start-time' } as const;
+/** The pid the host reports for the emulator process the boot launched. */
+const LAUNCH_PID = 4112;
 
 /** The AVD as inventory lists it while stopped: addressed by its AVD name, not booted. */
 const STOPPED_AVD: DeviceInfo = {
@@ -106,19 +107,23 @@ function createRoutedSession() {
     stateDir,
     sessionStore,
     claimsDir: env.AGENT_DEVICE_CLAIMS_DIR!,
-    /** The composed stop this session's requests compose, with the mocked process boundary. */
+    /** The composed stop this session's requests compose. */
     launchStop(overrides: Partial<AndroidEmulatorLaunchStopContext> = {}) {
       return composeAndroidEmulatorLaunchStop({
         sessionStore,
         sessionName: SESSION,
         workspace: process.cwd(),
         deviceShutdownDenied: false,
-        launchedProcess: daemonPlatformServicesFixture().launchedDeviceProcess,
         ...overrides,
       });
     },
     seedForeignLiveClaim: (device: DeviceInfo) => seedForeignLiveClaim(env, device),
   };
+}
+
+/** The bound host stop as a case sees it: the process boundary itself, recorded and steered. */
+function hostStop() {
+  return vi.fn(async () => {});
 }
 
 /**
@@ -170,24 +175,23 @@ function stopDiagnostics(): Array<Record<string, unknown>> {
 /**
  * Runs the real `boot` route against a stopped AVD. The readiness stand-in stands in for the
  * Android readiness runtime: it reports this request's launch, lets the case act between the
- * launch and the failure, delegates the launch to the route's composed stop exactly where
- * readiness delegates it, and then fails the boot probe.
+ * launch and the failure, hands the route's composed stop the launch and the bound host stop
+ * exactly where readiness hands them, and then fails the boot probe.
  */
 async function runBootRoute(params: {
   sessionStore: SessionStore;
   env: NodeJS.ProcessEnv;
   /** What happens after the launch and before the probe fails. */
   betweenLaunchAndFailure: () => Promise<void>;
-}): Promise<{ message: string }> {
+}): Promise<{ message: string; stop: ReturnType<typeof hostStop> }> {
   vi.mocked(resolveTargetDevice).mockResolvedValue(STOPPED_AVD);
+  const stop = hostStop();
   mockEnsureReadyRuntime.mockImplementation(async (input) => {
     await params.betweenLaunchAndFailure();
-    // This is where readiness delegates: the boot failed, the serial is resolved, and the only
-    // stop left is the route's composed one.
     await input.stopUnownedAndroidEmulatorLaunch?.({
-      pid: LAUNCH_IDENTITY.pid,
+      pid: LAUNCH_PID,
       device: BOOTED_EMULATOR,
-      identity: LAUNCH_IDENTITY,
+      stop,
     });
     throw new AppError('COMMAND_FAILED', BOOT_FAILURE, { reason: 'BOOT_COMMAND_FAILED' });
   });
@@ -210,10 +214,10 @@ async function runBootRoute(params: {
       invoke: async () => ({ ok: true, data: {} }),
     });
     if (response?.ok) throw new Error('expected the boot to fail');
-    return { message: response?.ok === false ? response.error.message : '' };
+    return { message: response?.ok === false ? response.error.message : '', stop };
   } catch (error) {
     if (!(error instanceof AppError)) throw error;
-    return { message: error.message };
+    return { message: error.message, stop };
   } finally {
     mockEnsureReadyRuntime.mockReset();
   }
@@ -223,7 +227,6 @@ beforeEach(() => {
   mockEnsureReadyRuntime.mockReset();
   mockEnsureReadyRuntime.mockResolvedValue(undefined);
   emitDiagnostic.mockClear();
-  resetLaunchedProcessOwnerAnswers();
 });
 
 // The #4993 race, through the real route: the second client's acquisition lands after the launch
@@ -240,12 +243,13 @@ test('a boot whose launch another client claimed after the launch stops nothing'
     },
   });
 
-  // The boot's own failure is what the caller hears; the kept launch rides a diagnostic.
+  // The boot's own failure is what the caller hears; the kept launch rides a diagnostic, and the
+  // bound host stop never ran.
   expect(failure.message).toBe(BOOT_FAILURE);
-  expect(owner.stops).toEqual([]);
+  expect(failure.stop).not.toHaveBeenCalled();
   expect(stopDiagnostics()).toEqual([
     expect.objectContaining({
-      pid: LAUNCH_IDENTITY.pid,
+      pid: LAUNCH_PID,
       device: 'emulator-5554',
       outcome: 'kept_running',
       reason: 'device-in-use',
@@ -253,7 +257,7 @@ test('a boot whose launch another client claimed after the launch stops nothing'
   ]);
 });
 
-test('a boot no one else claimed stops its own launch exactly once', async () => {
+test('a boot no one else claimed runs its host stop exactly once', async () => {
   const runs = createRoutedSession();
 
   const failure = await runBootRoute({
@@ -263,33 +267,28 @@ test('a boot no one else claimed stops its own launch exactly once', async () =>
   });
 
   expect(failure.message).toBe(BOOT_FAILURE);
-  // The unowned launch goes with the failure through the launched-process owner, once, with the
-  // identity the host recorded for it.
-  expect(owner.stops).toEqual([LAUNCH_IDENTITY]);
+  // The unowned launch goes with the failure through the host's own stop, once.
+  expect(failure.stop).toHaveBeenCalledOnce();
   expect(stopDiagnostics()).toEqual([]);
 });
 
 // The composed stop's own controls, asked directly: the proof is one bounded ownership check and
-// one stop under the existing claim lock.
-test('the composed stop signals only while it holds the device claim lock', async () => {
+// one bound host stop under the existing claim lock.
+test('the composed stop runs the host stop only while it holds the device claim lock', async () => {
   const runs = createRoutedSession();
   let lockDuringStop: ProcessLockInspection | undefined;
   let finishStop: () => void = () => undefined;
   const stopHeld = new Promise<void>((resolve) => {
     finishStop = resolve;
   });
-  owner.onStop = async () => {
+  const stop = vi.fn(async () => {
     // Read from inside the stop: the device's claim lock — the one `acquireDeviceClaim` writes a
     // claim under — names this process, so no owner can be recorded for the device meanwhile.
     lockDuringStop = inspectProcessLock(deviceClaimLockPath(runs.claimsDir, BOOTED_EMULATOR));
     await stopHeld;
-  };
-
-  const settled = runs.launchStop()({
-    pid: LAUNCH_IDENTITY.pid,
-    device: BOOTED_EMULATOR,
-    identity: LAUNCH_IDENTITY,
   });
+
+  const settled = runs.launchStop()({ pid: LAUNCH_PID, device: BOOTED_EMULATOR, stop });
   // Waits for the stop to report what it saw, and releases it right after: no timing assumption.
   await pollUntilSettled({
     probe: async () => lockDuringStop,
@@ -314,15 +313,12 @@ test('the composed stop keeps a launch another session published under the seria
     'other-holder',
     makeSession('other-holder', { device: BOOTED_EMULATOR }),
   );
+  const stop = hostStop();
 
   await expect(
-    runs.launchStop()({
-      pid: LAUNCH_IDENTITY.pid,
-      device: BOOTED_EMULATOR,
-      identity: LAUNCH_IDENTITY,
-    }),
+    runs.launchStop()({ pid: LAUNCH_PID, device: BOOTED_EMULATOR, stop }),
   ).resolves.toEqual({ outcome: 'kept_running', reason: 'device-in-use' });
-  expect(owner.stops).toEqual([]);
+  expect(stop).not.toHaveBeenCalled();
 });
 
 test('the composed stop keeps a launch while another owner holds the claim lock', async () => {
@@ -335,19 +331,16 @@ test('the composed stop keeps a launch while another owner holds the claim lock'
     timeoutMs: 5_000,
     description: 'test-held device claim lock',
   });
+  const stop = hostStop();
 
   try {
     await expect(
-      runs.launchStop()({
-        pid: LAUNCH_IDENTITY.pid,
-        device: BOOTED_EMULATOR,
-        identity: LAUNCH_IDENTITY,
-      }),
+      runs.launchStop()({ pid: LAUNCH_PID, device: BOOTED_EMULATOR, stop }),
     ).resolves.toEqual({ outcome: 'kept_running', reason: 'device-in-use' });
   } finally {
     await release();
   }
-  expect(owner.stops).toEqual([]);
+  expect(stop).not.toHaveBeenCalled();
   expect(stopDiagnostics()).toEqual([
     expect.objectContaining({ outcome: 'kept_running', reason: 'device-in-use' }),
   ]);
@@ -363,6 +356,7 @@ test('the composed stop keeps a launch whose ownership cannot be answered', asyn
     resolveDaemonStateDir: () => runs.sessionStore.resolveDaemonStateDir(),
     host: runs.sessionStore.host,
   } as unknown as SessionStore;
+  const stop = hostStop();
 
   await expect(
     composeAndroidEmulatorLaunchStop({
@@ -370,12 +364,11 @@ test('the composed stop keeps a launch whose ownership cannot be answered', asyn
       sessionName: SESSION,
       workspace: process.cwd(),
       deviceShutdownDenied: false,
-      launchedProcess: daemonPlatformServicesFixture().launchedDeviceProcess,
-    })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, identity: LAUNCH_IDENTITY }),
+    })({ pid: LAUNCH_PID, device: BOOTED_EMULATOR, stop }),
   ).resolves.toEqual({ outcome: 'kept_running', reason: 'ownership-unanswered' });
   // Nothing is signaled to an emulator nobody could answer for (#4764 rule), and the failure the
   // answer could not be read with rides beside the reason, never inside it.
-  expect(owner.stops).toEqual([]);
+  expect(stop).not.toHaveBeenCalled();
   expect(stopDiagnostics()).toEqual([
     expect.objectContaining({
       outcome: 'kept_running',
@@ -387,53 +380,145 @@ test('the composed stop keeps a launch whose ownership cannot be answered', asyn
 
 test('the composed stop keeps a launch under a denied device-shutdown policy', async () => {
   const runs = createRoutedSession();
+  const stop = hostStop();
 
   await expect(
     runs.launchStop({ deviceShutdownDenied: true })({
-      pid: LAUNCH_IDENTITY.pid,
+      pid: LAUNCH_PID,
       device: BOOTED_EMULATOR,
-      identity: LAUNCH_IDENTITY,
+      stop,
     }),
   ).resolves.toEqual({ outcome: 'kept_running', reason: 'daemon-policy-denied' });
-  // A denied policy asks nothing of the host: the process table is never read.
-  expect(owner.stops).toEqual([]);
+  // A denied policy asks nothing of the host: the bound stop never runs.
+  expect(stop).not.toHaveBeenCalled();
 });
 
-test('the composed stop keeps a launch the host could not name', async () => {
+test('the composed stop reports a refused host stop as unconfirmed', async () => {
   const runs = createRoutedSession();
+  const stop = vi.fn(async () => {
+    throw new Error('EIO: i/o error, kill');
+  });
 
   await expect(
-    runs.launchStop()({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, identity: undefined }),
-  ).resolves.toEqual({ outcome: 'kept_running', reason: 'no-process-identity' });
-  // No identity means no signal: a stop with nothing to prove the process against is no stop.
-  expect(owner.stops).toEqual([]);
-});
-
-test('the composed stop reports a stop that cannot be confirmed', async () => {
-  const runs = createRoutedSession();
-  owner.stop = 'unconfirmed';
-
-  await expect(
-    runs.launchStop()({
-      pid: LAUNCH_IDENTITY.pid,
-      device: BOOTED_EMULATOR,
-      identity: LAUNCH_IDENTITY,
-    }),
+    runs.launchStop()({ pid: LAUNCH_PID, device: BOOTED_EMULATOR, stop }),
   ).resolves.toEqual({ outcome: 'not_confirmed' });
-  expect(owner.stops).toEqual([LAUNCH_IDENTITY]);
+  expect(stop).toHaveBeenCalledOnce();
   expect(stopDiagnostics()).toEqual([expect.objectContaining({ outcome: 'not_confirmed' })]);
 });
 
-test('the composed stop reports a refused stop as unconfirmed', async () => {
-  const runs = createRoutedSession();
-  owner.stopError = new Error('EIO: i/o error, kill');
+// The real Android readiness runtime against the real composed stop, over a synthetic host whose
+// emulator ports are the process boundary: the boot probe fails after the launch, and the
+// settlement runs the whole seam — readiness delegates, the guard answers from real session and
+// claim state, and only an unowned launch reaches the host stop.
+async function runRealReadinessBoot(params: {
+  runs: ReturnType<typeof createRoutedSession>;
+  /** What the second inventory pass reports: the booting emulator, plus any acquisition it seeds. */
+  discoverAfterLaunch: () => Promise<DeviceInfo[]>;
+}): Promise<{ terminate: ReturnType<typeof vi.fn>; failure: AppError }> {
+  const terminate = vi.fn(async () => {});
+  let discoveries = 0;
+  const host = {
+    androidTools: { probeClipboardShellSupport: async () => 'supported' as const },
+    processTransports: { resolve: async () => ({ mode: 'local' as const }) },
+    localInteractors: { resolve: async () => ({}) },
+    audioProbe: inertAudioProbeHost(),
+    screenRecording: {
+      android: {
+        resolve: async () => ({
+          mode: 'local' as const,
+          start: async () => {
+            throw new Error('unused');
+          },
+          signal: async () => true,
+          isRunning: async () => false,
+          exists: async () => false,
+          pull: async () => ({ stdout: '', stderr: '', exitCode: 0 }),
+          remove: async () => true,
+          readManifest: async () => undefined,
+          writeManifest: async () => {},
+          removeManifest: async () => {},
+        }),
+      },
+    },
+    commands: {
+      which: async () => 'tool',
+      run: async () => ({ stdout: '', stderr: 'error: closed', exitCode: 1 }),
+    },
+    toolchains: { prepare: async () => {} },
+    clock: { now: () => Date.now(), sleep: async () => {} },
+    deviceReadiness: {
+      androidEmulator: {
+        discover: async () => {
+          discoveries += 1;
+          return discoveries === 1 ? [STOPPED_AVD] : await params.discoverAfterLaunch();
+        },
+        launch: async () => LAUNCH_PID,
+        terminate,
+      },
+    },
+  } as unknown as PlatformRuntimeHost;
 
-  await expect(
-    runs.launchStop()({
-      pid: LAUNCH_IDENTITY.pid,
-      device: BOOTED_EMULATOR,
-      identity: LAUNCH_IDENTITY,
+  const runtime = await (
+    await createAndroidRuntimeModule({ bindAdbHost: async () => {} })
+  ).loadRuntime(host);
+  const binding = await runtime.bind({
+    device: STOPPED_AVD,
+    intent: { kind: 'ordinary' },
+    scope: {
+      signal: new AbortController().signal,
+      diagnostics: { emit: () => {} },
+      progress: { report: () => {} },
+    },
+  });
+  try {
+    const failure = await binding.operations
+      .bootTarget?.({
+        deadlineAtMs: Date.now() + 30_000,
+        stopUnownedAndroidEmulatorLaunch: params.runs.launchStop(),
+      })
+      .catch((error: unknown) => error);
+    if (!(failure instanceof AppError)) throw new Error('expected the boot to fail');
+    return { terminate, failure };
+  } finally {
+    await binding[Symbol.asyncDispose]();
+  }
+}
+
+test('a real readiness boot failure another client claimed after the launch runs no host stop', async () => {
+  const runs = createRoutedSession();
+
+  const { terminate, failure } = await runRealReadinessBoot({
+    runs,
+    // The second client binds the booting serial and takes its claim between the launch and the
+    // probe failure: the real guard answers from the claim it just seeded.
+    discoverAfterLaunch: async () => {
+      runs.seedForeignLiveClaim(BOOTED_EMULATOR);
+      return [BOOTED_EMULATOR];
+    },
+  });
+
+  expect(failure).toMatchObject({ details: { reason: 'BOOT_COMMAND_FAILED' } });
+  expect(terminate).not.toHaveBeenCalled();
+  expect(stopDiagnostics()).toEqual([
+    expect.objectContaining({
+      pid: LAUNCH_PID,
+      device: 'emulator-5554',
+      outcome: 'kept_running',
+      reason: 'device-in-use',
     }),
-  ).resolves.toEqual({ outcome: 'not_confirmed' });
-  expect(owner.stops).toEqual([LAUNCH_IDENTITY]);
+  ]);
+});
+
+test('a real readiness boot failure no one else claimed runs its host stop once', async () => {
+  const runs = createRoutedSession();
+
+  const { terminate, failure } = await runRealReadinessBoot({
+    runs,
+    discoverAfterLaunch: async () => [BOOTED_EMULATOR],
+  });
+
+  // The boot's own failure stays the reported failure; the unowned launch went with it.
+  expect(failure).toMatchObject({ details: { reason: 'BOOT_COMMAND_FAILED' } });
+  expect(terminate).toHaveBeenCalledExactlyOnceWith(LAUNCH_PID);
+  expect(stopDiagnostics()).toEqual([]);
 });

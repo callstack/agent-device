@@ -226,26 +226,30 @@ test('a cold open hands readiness the composed stop for the device it is booting
 
   await runs.runColdOpen({});
 
-  const stop = mockEnsureReadyRuntime.mock.calls[0]?.[0]?.stopUnownedAndroidEmulatorLaunch;
-  expect(stop).toBeTypeOf('function');
-  // A session published under the booting serial owns the emulator: the stop keeps it (#4993).
+  const stopLaunch = mockEnsureReadyRuntime.mock.calls[0]?.[0]?.stopUnownedAndroidEmulatorLaunch;
+  expect(stopLaunch).toBeTypeOf('function');
+  // A session published under the booting serial owns the emulator: the stop keeps it and its
+  // bound host stop never runs (#4993).
+  const heldStop = vi.fn(async () => {});
   await expect(
-    stop?.({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, identity: LAUNCH_IDENTITY }),
+    stopLaunch?.({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop: heldStop }),
   ).resolves.toEqual({ outcome: 'kept_running', reason: 'device-in-use' });
+  expect(heldStop).not.toHaveBeenCalled();
   expect(owner.stops).toEqual([]);
   // A serial nobody holds is the other answer, so the stop is not blocked at large: the launch is
-  // proved unowned and stopped through the launched-process owner. A boot that never resolved a
-  // serial is never brought here: sessions and claims are keyed under the serial, so an AVD name
-  // could only ever answer "not held". Readiness keeps that launch itself, and the readiness suite
-  // pins that answer.
+  // proved unowned and its bound host stop runs. A boot that never resolved a serial is never
+  // brought here: sessions and claims are keyed under the serial, so an AVD name could only ever
+  // answer "not held". Readiness keeps that launch itself, and the readiness suite pins that
+  // answer.
+  const unheldStop = vi.fn(async () => {});
   await expect(
-    stop?.({
+    stopLaunch?.({
       pid: LAUNCH_IDENTITY.pid + 1,
       device: { ...BOOTED_EMULATOR, id: 'emulator-5556' },
-      identity: LAUNCH_IDENTITY,
+      stop: unheldStop,
     }),
   ).resolves.toEqual({ outcome: 'stopped' });
-  expect(owner.stops).toEqual([LAUNCH_IDENTITY]);
+  expect(unheldStop).toHaveBeenCalledOnce();
 });
 
 test('a claim being written for a booting device answers as ownership', async () => {
@@ -259,6 +263,7 @@ test('a claim being written for a booting device answers as ownership', async ()
     timeoutMs: 5_000,
     description: 'test-held device claim lock',
   });
+  const heldStop = vi.fn(async () => {});
 
   try {
     await expect(
@@ -267,23 +272,24 @@ test('a claim being written for a booting device answers as ownership', async ()
         sessionName: SESSION,
         workspace: process.cwd(),
         deviceShutdownDenied: false,
-        launchedProcess: daemonPlatformServicesFixture().launchedDeviceProcess,
-      })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, identity: LAUNCH_IDENTITY }),
+      })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop: heldStop }),
     ).resolves.toEqual({ outcome: 'kept_running', reason: 'device-in-use' });
   } finally {
     await release();
   }
+  expect(heldStop).not.toHaveBeenCalled();
 
   // Once the claim is written and released, the same question answers from the state it left.
+  const unheldStop = vi.fn(async () => {});
   await expect(
     composeAndroidEmulatorLaunchStop({
       sessionStore: runs.sessionStore,
       sessionName: SESSION,
       workspace: process.cwd(),
       deviceShutdownDenied: false,
-      launchedProcess: daemonPlatformServicesFixture().launchedDeviceProcess,
-    })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, identity: LAUNCH_IDENTITY }),
+    })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop: unheldStop }),
   ).resolves.toEqual({ outcome: 'stopped' });
+  expect(unheldStop).toHaveBeenCalledOnce();
 });
 
 test('a cold open whose later step fails stops the emulator it launched and keeps its own error', async () => {

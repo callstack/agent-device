@@ -40,11 +40,13 @@ const { readProcessIdentityFacts, stopProcessAndConfirmExit } = vi.hoisted(() =>
   })),
   stopProcessAndConfirmExit: vi.fn(async () => ({ status: 'stopped' as const })),
 }));
-vi.mock('@agent-device/host-kit/process', () => ({
+vi.mock('@agent-device/host-kit/process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@agent-device/host-kit/process')>()),
   readProcessIdentityFacts,
   stopProcessAndConfirmExit,
 }));
 
+import { judgeProcessIdentity } from '@agent-device/host-kit/process';
 import { createAndroidEmulatorHost } from './platform-runtime-android-emulator-host.ts';
 
 beforeEach(() => {
@@ -177,9 +179,35 @@ test('terminate signals nothing for a pid this host did not launch', async () =>
   await host.terminate(5151);
   expect(stopProcessAndConfirmExit).not.toHaveBeenCalled();
 
+  // The second terminate is the record's own proof a successful stop forgets the launch: the
+  // record is gone, so nothing is signaled again.
   await host.terminate(4242);
   await host.terminate(4242);
   expect(stopProcessAndConfirmExit).toHaveBeenCalledOnce();
+});
+
+test('a replacement process under the recorded start time is refused by the identity terminate passes', async () => {
+  // The quickly-exited launcher's hazard: the emulator left before the start-time read settled,
+  // the pid was reused, and the record holds the replacement's start time. A start-time-only stop
+  // would then signal the replacement; the identity terminate passes carries the launched AVD as
+  // well, and the real judgment refuses the replacement instead of authorizing a signal — its
+  // verdict is the retained one host-kit's stop lane pins to zero signals.
+  const host = createAndroidEmulatorHost('linux');
+  await host.launch('Pixel_9', true, 90_000);
+
+  await host.terminate(4242);
+
+  const [target] = stopProcessAndConfirmExit.mock.calls[0] as unknown as [
+    { pid: number; identity: { startTime?: string; matches: (command: string) => boolean } },
+  ];
+  expect(target.identity.matches('/usr/bin/other --serve')).toBe(false);
+  expect(
+    judgeProcessIdentity(target.identity, {
+      startTime: 'Mon Nov  9 10:00:00 2026',
+      command: '/usr/bin/other --serve',
+      zombie: false,
+    }),
+  ).toBe('unverified');
 });
 
 test('a denied device-shutdown policy keeps the launched emulator and signals nothing', async () => {

@@ -129,14 +129,11 @@ export async function handleBootCommand(
     flags,
     env: params.host.env,
     deadlineAtMs: startupDeadlineAtMs(flags.timeoutMs),
-    // #4993: a boot that fails settles the emulator it launched through the one stop that proves
-    // no other session or claim owns it before it signals.
     stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
       sessionStore: params.sessionStore,
       sessionName: params.sessionName,
       workspace: requestCwd(params.req, params.host),
       deviceShutdownDenied: params.deviceShutdownDenied === true,
-      launchedProcess: params.platformServices.launchedDeviceProcess,
     }),
   });
   const device =
