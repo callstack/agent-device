@@ -13,9 +13,14 @@ import { annotateCoveredSnapshotNodes } from './snapshot-occlusion.ts';
 // occlusion pass received for `snapshot -i` on Contacts > New Contact after typing a first name.
 // `settingsGeneralRaw` is `snapshot --raw` on Settings > General, which the iOS engine projects,
 // cut to the navigation bar, the first two rows, the toolbars, and their ancestors.
+// `nestedNavigationSheetInteractive` is `snapshot -i` of a form sheet whose content hosts a nested
+// native stack with a focused text field (#5240): each navigation controller publishes one empty
+// `_UIFloatingBarContainerView`, and the projection lists both as siblings of the root, the nested
+// one between the sheet content and the sheet's own container.
 type Captures = {
   contactsNewContactInteractive: RawSnapshotNode[];
   settingsGeneralRaw: RawSnapshotNode[];
+  nestedNavigationSheetInteractive: RawSnapshotNode[];
 };
 
 function captures(): Captures {
@@ -170,4 +175,237 @@ test('the captured Settings screen keeps its rows pressable under its full-scree
   nodeWithLabel(presented.nodes, 'About');
   assert.deepEqual(coveredLabels(presented.nodes), []);
   assert.equal(presented.nodes[0]?.label, 'Settings');
+});
+
+test('the captured iOS 27 nested-navigation sheet keeps every sheet control pressable under both floating-bar hosts (#5240)', () => {
+  // The keyboard is up and the "Title field" is focused. Before the fix the sheet's own container
+  // read the nested container as the previous presentation's host, so the whole sheet — including
+  // the focused field — was marked covered by the toolbar at (0, 62 402x812).
+  const nodes = captures().nestedNavigationSheetInteractive;
+  assert.deepEqual(coveredLabels(nodes), []);
+});
+
+const NESTED_SHEET_SCREEN = { x: 0, y: 0, width: 402, height: 874 };
+
+/**
+ * An undimmed sheet over a screen with one button. The sheet's content is a scroll view with one
+ * text field, and the sheet hosts a nested navigation stack, so two empty floating-bar containers
+ * are listed as siblings of the root. `nestedHostBeforeNavigationBar` lists the nested container
+ * ahead of the sheet's navigation bar instead of behind it.
+ */
+function nestedSheetNodes(nestedHostBeforeNavigationBar: boolean): RawSnapshotNode[] {
+  const root: RawSnapshotNode = {
+    index: 0,
+    depth: 0,
+    type: 'Application',
+    label: 'App',
+    rect: NESTED_SHEET_SCREEN,
+  };
+  const underlayButton: RawSnapshotNode = {
+    index: 1,
+    parentIndex: 0,
+    depth: 1,
+    type: 'Button',
+    label: 'Underlay button',
+    rect: { x: 16, y: 300, width: 370, height: 44 },
+    hittable: true,
+  };
+  const navigationBar: RawSnapshotNode = {
+    index: 2,
+    parentIndex: 0,
+    depth: 1,
+    type: 'NavigationBar',
+    role: 'UINavigationBar',
+    label: 'Sheet',
+    rect: { x: 0, y: 62, width: 402, height: 54 },
+  };
+  const sheetScroll: RawSnapshotNode = {
+    index: 3,
+    parentIndex: 0,
+    depth: 1,
+    type: 'ScrollView',
+    rect: { x: 0, y: 202, width: 402, height: 344 },
+  };
+  const sheetField: RawSnapshotNode = {
+    index: 4,
+    parentIndex: 3,
+    depth: 2,
+    type: 'TextField',
+    label: 'Sheet field',
+    rect: { x: 16, y: 250, width: 370, height: 44 },
+    hittable: true,
+  };
+  const nestedHost: RawSnapshotNode = {
+    index: 5,
+    parentIndex: 0,
+    depth: 1,
+    type: 'Toolbar',
+    role: '_UIFloatingBarContainerView',
+    label: 'Toolbar',
+    rect: { x: 0, y: 202, width: 402, height: 672 },
+    hittable: true,
+  };
+  const sheetHost: RawSnapshotNode = {
+    index: 6,
+    parentIndex: 0,
+    depth: 1,
+    type: 'Toolbar',
+    role: '_UIFloatingBarContainerView',
+    label: 'Toolbar',
+    rect: { x: 0, y: 62, width: 402, height: 812 },
+    hittable: true,
+  };
+  return nestedHostBeforeNavigationBar
+    ? [root, underlayButton, nestedHost, navigationBar, sheetScroll, sheetField, sheetHost]
+    : [root, underlayButton, navigationBar, sheetScroll, sheetField, nestedHost, sheetHost];
+}
+
+test('a nested empty floating-bar container after the sheet navigation bar keeps the sheet pressable and the screen beneath covered (#5240)', () => {
+  const covered = coveredLabels(nestedSheetNodes(false));
+  assert.ok(covered.includes('Underlay button'), 'sits beneath the undimmed sheet');
+  assert.ok(!covered.includes('Sheet field'), 'is on the sheet');
+});
+
+test('a nested empty floating-bar container before the sheet navigation bar keeps the sheet pressable and the screen beneath covered (#5240)', () => {
+  const covered = coveredLabels(nestedSheetNodes(true));
+  assert.ok(covered.includes('Underlay button'), 'sits beneath the undimmed sheet');
+  assert.ok(!covered.includes('Sheet field'), 'is on the sheet');
+});
+
+test('a nested empty floating-bar container after a real toolbar host keeps that host as the presentation boundary (#5240)', () => {
+  // The screen beneath keeps its own bottom toolbar, so the boundary comes from that host and the
+  // nested container is skipped inside it; the sheet stays pressable and the screen stays covered.
+  const nodes: RawSnapshotNode[] = [
+    { index: 0, depth: 0, type: 'Application', label: 'App', rect: NESTED_SHEET_SCREEN },
+    {
+      index: 1,
+      parentIndex: 0,
+      depth: 1,
+      type: 'ScrollView',
+      rect: { x: 0, y: 0, width: 402, height: 791 },
+    },
+    {
+      index: 2,
+      parentIndex: 1,
+      depth: 2,
+      type: 'Button',
+      label: 'Lower row',
+      rect: { x: 16, y: 600, width: 370, height: 52 },
+    },
+    {
+      index: 3,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: 'UIToolbar',
+      rect: { x: 0, y: 791, width: 402, height: 49 },
+    },
+    {
+      index: 4,
+      parentIndex: 0,
+      depth: 1,
+      type: 'NavigationBar',
+      role: 'UINavigationBar',
+      label: 'Sheet',
+      rect: { x: 0, y: 78, width: 402, height: 54 },
+    },
+    {
+      index: 5,
+      parentIndex: 0,
+      depth: 1,
+      type: 'ScrollView',
+      rect: { x: 0, y: 202, width: 402, height: 344 },
+    },
+    {
+      index: 6,
+      parentIndex: 5,
+      depth: 2,
+      type: 'TextField',
+      label: 'Sheet field',
+      rect: { x: 16, y: 250, width: 370, height: 44 },
+      hittable: true,
+    },
+    {
+      index: 7,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 202, width: 402, height: 672 },
+      hittable: true,
+    },
+    {
+      index: 8,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 62, width: 402, height: 812 },
+      hittable: true,
+    },
+  ];
+
+  const covered = coveredLabels(nodes);
+  assert.ok(covered.includes('Lower row'), 'sits beneath the undimmed sheet');
+  assert.ok(!covered.includes('Sheet field'), 'is on the sheet');
+});
+
+test('a real toolbar over a sheet field still marks that field covered beside nested floating-bar containers (#5240)', () => {
+  // The control from the review: a real `UIToolbar` drawn over the field obstructs it even when a
+  // nested empty floating-bar container and the sheet's own container follow it.
+  const nodes: RawSnapshotNode[] = [
+    { index: 0, depth: 0, type: 'Application', label: 'App', rect: NESTED_SHEET_SCREEN },
+    {
+      index: 1,
+      parentIndex: 0,
+      depth: 1,
+      type: 'NavigationBar',
+      role: 'UINavigationBar',
+      label: 'Sheet',
+      rect: { x: 0, y: 62, width: 402, height: 54 },
+    },
+    {
+      index: 2,
+      parentIndex: 0,
+      depth: 1,
+      type: 'TextField',
+      label: 'Sheet field',
+      rect: { x: 16, y: 250, width: 370, height: 44 },
+      hittable: true,
+    },
+    {
+      index: 3,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: 'UIToolbar',
+      label: 'Formatting',
+      rect: { x: 0, y: 240, width: 402, height: 60 },
+      hittable: true,
+    },
+    {
+      index: 4,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 202, width: 402, height: 672 },
+      hittable: true,
+    },
+    {
+      index: 5,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 62, width: 402, height: 812 },
+      hittable: true,
+    },
+  ];
+
+  assert.ok(coveredLabels(nodes).includes('Sheet field'));
 });
