@@ -256,9 +256,10 @@ export function readRecentNetworkTrafficFromText(
       }
       entries.push(parsed);
       if (hasRules) {
-        // The source digest keeps distinct originals distinct; the rendered digest is what an
-        // already-masked line from the other window can meet.
-        entryIdentities.set(parsed, scanIdentity(lines[i] ?? ''));
+        // The source digest reads the source normalized like the display: an already-masked row
+        // compares equal to its rendering even when the line carries padding or a carriage
+        // return, while distinct originals stay distinct.
+        entryIdentities.set(parsed, scanIdentity((lines[i] ?? '').trim()));
         renderedIdentities.set(parsed, scanIdentity(record));
       }
     }
@@ -479,15 +480,18 @@ function pushValueMasks(
 /**
  * Every value the raw-line readers would extract from this line, with its span: each reader's
  * record path wins over its raw-line path, so a key the record holds adds no span — its value is
- * masked where it was decoded.
+ * masked where it was decoded. The readers meet the line's trimmed-end view: a `.` cannot match
+ * the carriage return of a CRLF record and an unflagged `$` fails before it, while the view's
+ * left offsets are the line's own, so a span lands on the line's characters.
  */
 function fallbackValueSpans(
   line: string,
   json: Record<string, unknown> | null,
 ): readonly NetworkFieldSpan[] {
+  const view = line.trimEnd();
   const spans: NetworkFieldSpan[] = [];
   if (!readNetworkJsonString(json, ['url', 'requestUrl'])) {
-    const url = groupSpan(URL_FIELD.exec(line), 1) ?? groupSpan(URL_REGEX.exec(line), 0);
+    const url = groupSpan(URL_FIELD.exec(view), 1) ?? groupSpan(URL_REGEX.exec(view), 0);
     if (url) spans.push(url);
   }
   if (
@@ -495,13 +499,13 @@ function fallbackValueSpans(
     json?.requestHeaders === undefined &&
     json?.responseHeaders === undefined
   ) {
-    const headers = findNetworkHeadersSpan(line);
+    const headers = findNetworkHeadersSpan(view);
     if (headers) spans.push(headers);
   }
   for (const keys of [REQUEST_BODY_FALLBACK_KEYS, RESPONSE_BODY_FALLBACK_KEYS]) {
     for (const key of keys) {
       if (json?.[key] !== undefined) break;
-      const span = findNetworkBodySpan(line, key);
+      const span = findNetworkBodySpan(view, key);
       if (span) {
         spans.push(span);
         break;

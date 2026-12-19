@@ -353,6 +353,63 @@ test('secondary rows spend no rendering credit on each other', async () => {
   }
 });
 
+// The live writer's masked rows can carry a carriage return or padding; the source digest reads
+// the source normalized like the display, so the masked row still meets the history's rendering
+// of the same request instead of failing the comparison.
+test('an already-masked live row merges through CRLF and padded spacing', async () => {
+  const history =
+    '01-01 00:00:01.000 D/App (222): GET https://api.example.test/items status=200 body: SYNTHMERGE';
+  const masked = history.replace('SYNTHMERGE', '[REDACTED]');
+  for (const liveLine of [`${masked}\r`, `${masked}   `]) {
+    const result = await dumpAndroidNetworkTraffic(
+      host({
+        marker: { status: 'missing' },
+        command: (request) => commandResult(request, '222'),
+        env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: 'SYNTHMERGE' },
+        appLogText: `${liveLine}\n`,
+        logcat: [
+          '01-01 00:00:00.000 I/ActivityManager( 100): Start proc 222:com.example.app/u0a1',
+          history,
+        ].join('\n'),
+      }),
+      device,
+      input({ appLogSnapshot: { state: 'ended', startedAt: 1 } }),
+      new AbortController().signal,
+    );
+
+    if (result.source !== 'app-log') throw new Error('expected app-log result');
+    expect(result.dump.entries).toHaveLength(1);
+    expect(result.dump.entries[0]?.url).toBe('https://api.example.test/items');
+    expect(JSON.stringify(result)).not.toContain('SYNTHMERGE');
+  }
+});
+
+// The normalization holds when the configured rule matches nothing in the window: identical
+// source rows still meet exactly through the carriage return, and the scan is otherwise as it
+// was before any rule ran.
+test('unrelated rules keep exact precedence through a carriage return', async () => {
+  const shared = '01-01 00:00:01.000 D/App (222): GET https://api.example.test/items status=200';
+  const result = await dumpAndroidNetworkTraffic(
+    host({
+      marker: { status: 'missing' },
+      command: (request) => commandResult(request, '222'),
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: 'NOMATCHMARKER' },
+      appLogText: `${shared}\r\n`,
+      logcat: [
+        '01-01 00:00:00.000 I/ActivityManager( 100): Start proc 222:com.example.app/u0a1',
+        shared,
+      ].join('\n'),
+    }),
+    device,
+    input({ appLogSnapshot: { state: 'ended', startedAt: 1 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  // The CRLF live row meets the recovery's identical source row exactly; one entry.
+  expect(result.dump.entries).toHaveLength(1);
+});
+
 // The scan budget counts physical records: a trailing newline's empty split segment is an
 // artifact of the split, not a line, and it must not push the first record out of the window.
 test('the scan budget keeps the first record when history ends with a newline', async () => {

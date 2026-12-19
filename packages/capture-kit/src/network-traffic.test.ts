@@ -257,6 +257,21 @@ test('a rule spanning trailing whitespace and the terminator meets the physical 
   assert.doesNotMatch(JSON.stringify(dump), /SECRET/);
 });
 
+// The value sits before the carriage return: a `.` cannot match it and an unflagged `$` fails
+// before it, so the raw-line readers meet the line's trimmed-end view — whose left offsets are
+// the line's own — and the mask lands on the value's characters.
+test('a whole-value fallback rule meets a value before the carriage return', () => {
+  const line =
+    '2026-02-24T10:00:25Z GET https://api.example.test/cr status=200 requestBody: PRIVATE\r';
+  const { dump } = readRecentNetworkTrafficFromText(`${line}\n`, {
+    ...PARSER_OPTIONS,
+    redactPatterns: [/^PRIVATE$/g],
+  });
+
+  assert.equal(dump.entries[0]?.requestBody, '[REDACTED]');
+  assert.doesNotMatch(JSON.stringify(dump), /PRIVATE/);
+});
+
 // A rule can anchor to the source context around a value instead of the value's own edges: it
 // matches the line through its escapes, and the record consumers reparse carries the redaction —
 // the original decoded value is never handed to a consumer beside the rendered line.

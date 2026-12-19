@@ -189,11 +189,11 @@ async function recoverSimulatorTraffic(
   const fragment = segments.pop() ?? '';
   const isHistoryLine = (line: string) =>
     line.trim() !== '' && !line.trim().startsWith(COMPACT_LOG_HEADER);
-  const kept = segments
-    .filter(isHistoryLine)
-    .slice(-input.maxScanLines)
-    .map((line) => `${line}\n`);
-  if (isHistoryLine(fragment)) kept.push(fragment);
+  // The eligible records are assembled with their actual terminators first, and the budget caps
+  // the assembled set: an eligible final fragment counts against it like any other record.
+  const eligible = segments.filter(isHistoryLine).map((line) => `${line}\n`);
+  if (isHistoryLine(fragment)) eligible.push(fragment);
+  const kept = eligible.slice(-input.maxScanLines);
   const text = kept.join('');
   if (!text.trim()) return undefined;
   return Object.freeze({

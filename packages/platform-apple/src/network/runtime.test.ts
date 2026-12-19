@@ -477,6 +477,62 @@ test('a kept history line keeps its termination when the trailing fragment is ig
   expect(result.dump.entries[0]?.url).toBe('https://api.example.test/one');
 });
 
+// The budget caps the assembled eligible records: 100 complete rows plus the eligible fragment
+// are 101 candidates, and the note and the scan both report the capped 100.
+test('the scan budget caps assembled history records including the fragment', async () => {
+  const httpLine =
+    '2026-12-08 18:23:18.949 Df shopapp[54060:289df32] GET https://api.example.test/first status=200';
+  const fillers = Array.from(
+    { length: 99 },
+    (_, index) =>
+      `2026-12-08 18:23:18.${String(index).padStart(3, '0')} Df shopapp[54060:289df32] filler ${index}`,
+  );
+  const fragmentLine =
+    '2026-12-08 18:23:19.999 Df shopapp[54060:289df32] GET https://api.example.test/last status=200';
+  const result = await dumpAppleNetworkTraffic(
+    host({
+      text: '',
+      runSimctl: async () => ({
+        stdout: `${LOG_HEADER}\n${[httpLine, ...fillers].join('\n')}\n${fragmentLine}`,
+        stderr: '',
+        exitCode: 0,
+      }),
+    }),
+    simulator,
+    input({ maxScanLines: 100, appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.notes.join(' ')).toContain('100 app log lines scanned');
+  // The capped window keeps the newest 100 records: the fragment is its own entry, and the
+  // displaced first row surfaces nowhere.
+  expect(result.dump.entries.map((entry) => entry.url)).toEqual(['https://api.example.test/last']);
+});
+
+// A recovered line carrying a carriage return meets a whole-value rule on its body field: the
+// readers reach the value before the carriage return, and the display trims it away.
+test('a recovered CRLF line meets a whole-value rule on its body field', async () => {
+  const result = await dumpAppleNetworkTraffic(
+    host({
+      text: '',
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '^SECRET$' },
+      runSimctl: async () => ({
+        stdout: `${LOG_HEADER}\n2026-12-08 18:23:18.949 Df shopapp[54060:289df32] GET https://api.example.test/cr status=200 body: SECRET\r\n`,
+        stderr: '',
+        exitCode: 0,
+      }),
+    }),
+    simulator,
+    input({ include: 'all', appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries[0]?.requestBody).toBe('[REDACTED]');
+  expect(JSON.stringify(result)).not.toContain('SECRET');
+});
+
 test('an invalid redaction pattern leaves an empty history window as empty', async () => {
   const result = await dumpAppleNetworkTraffic(
     host({
