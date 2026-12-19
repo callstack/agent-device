@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest';
 import type { Interactor } from './interactor-types.ts';
 import {
   bindAdmittedLocalInteractorOperations,
+  bindAdmittedProviderInteractorOperations,
   localInteractorSource,
 } from './interactor-operation-binding.ts';
 import {
@@ -91,13 +92,29 @@ test('a local lockScreenStatus binding returns the state the interactor read', a
   });
 });
 
-test('button bindings preserve family order and provider refusal labels', () => {
+test('button binding rows conform to the declared family order and labels', () => {
   expect(SYSTEM_BUTTON_INTERACTOR_OPERATIONS.map(({ operation }) => operation)).toEqual(
     SYSTEM_BUTTONS,
   );
   for (const { operation, label } of SYSTEM_BUTTON_INTERACTOR_OPERATIONS) {
     expect(label).toBe(SYSTEM_BUTTON_LABELS[operation]);
   }
+});
+
+test('a missing provider interactor reports the public action-button label', async () => {
+  const operations = bindAdmittedProviderInteractorOperations({
+    operations: SYSTEM_BUTTON_INTERACTOR_OPERATIONS,
+    facts: systemButtonRuntimeOperationFacts({ unsupported, actionButton: available }),
+    device,
+    signal: new AbortController().signal,
+    resolveInteractor: () => undefined,
+  });
+
+  await expect(operations.actionButton?.({})).rejects.toMatchObject({
+    code: 'UNSUPPORTED_OPERATION',
+    message: 'Provider-owned action-button operation has no bound provider interactor.',
+    details: { reason: 'provider-runtime-interactor-missing', deviceId: device.id },
+  });
 });
 
 test.each(SYSTEM_BUTTONS)(
