@@ -91,8 +91,8 @@ export async function executeAndroidTouchHelperDoubleTap(
   x: number,
   y: number,
   signal?: AbortSignal,
-): Promise<void> {
-  await executeAndroidTouchHelperRequest(device, { kind: 'doubleTap', x, y }, signal);
+): Promise<Record<string, unknown>> {
+  return await executeAndroidTouchHelperRequest(device, { kind: 'doubleTap', x, y }, signal);
 }
 
 function androidDoubleTapUnsupported(

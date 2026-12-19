@@ -408,7 +408,7 @@ function sessionTouchFailure(
   action: AndroidTouchHelperAction,
 ): unknown {
   const refusal = readAndroidTouchInjectionRefusal(headers);
-  if (refusal) throw androidTouchInjectionRefusedError(refusal, headers);
+  if (refusal) return androidTouchInjectionRefusedError(refusal, headers);
   const failure = new AppError(
     'COMMAND_FAILED',
     headers.message || headers.errorType || `Android automation helper ${action} failed`,

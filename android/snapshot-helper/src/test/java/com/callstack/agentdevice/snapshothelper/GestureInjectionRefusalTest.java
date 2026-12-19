@@ -105,10 +105,16 @@ public final class GestureInjectionRefusalTest {
 
   private static void refusalEvidenceFeedsTheSharedFieldsAndSessionFrame() {
     InputInjectionRefused refusal = new InputInjectionRefused(2, "DOWN");
-    String[] evidence = TouchCommandHandler.refusalEvidence(refusal);
+    List<String> written = new ArrayList<>();
+    TouchCommandHandler.writeRefusalEvidence(
+        (key, value) -> {
+          written.add(key);
+          written.add(value);
+        },
+        refusal);
     List<String> expected = List.of("injectedEvents", "2", "refusedEvent", "DOWN");
-    if (!List.of(evidence).equals(expected)) {
-      throw new AssertionError("Expected " + expected + " evidence, got " + List.of(evidence));
+    if (!written.equals(expected)) {
+      throw new AssertionError("Expected " + expected + " evidence, got " + written);
     }
     String frame = frameText(TouchCommandHandler.gestureErrorFrame("g-1", refusal));
     expectHeaders(

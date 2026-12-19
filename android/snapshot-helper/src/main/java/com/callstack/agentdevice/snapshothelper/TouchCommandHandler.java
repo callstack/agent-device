@@ -4,6 +4,8 @@ import android.app.UiAutomation;
 import android.graphics.Rect;
 import android.os.Bundle;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Populates viewport/gesture results against an already-connected {@link UiAutomation}, for both
@@ -30,10 +32,7 @@ final class TouchCommandHandler {
     try {
       injectedEvents = TouchPlanInjector.inject(automation, plan);
     } catch (InputInjectionRefused refusal) {
-      String[] evidence = refusalEvidence(refusal);
-      for (int index = 0; index + 1 < evidence.length; index += 2) {
-        result.putString(evidence[index], evidence[index + 1]);
-      }
+      writeRefusalEvidence(result::putString, refusal);
       throw refusal;
     }
     result.putString("ok", "true");
@@ -71,19 +70,29 @@ final class TouchCommandHandler {
         error -> gestureErrorFrame(requestId, error));
   }
 
-  /** The evidence a refused injection publishes on either transport, as key/value pairs. */
-  static String[] refusalEvidence(InputInjectionRefused refusal) {
-    return new String[] {
-      "injectedEvents", Integer.toString(refusal.injectedEvents),
-      "refusedEvent", refusal.refusedEvent,
-    };
+  /** The sink a refusal's evidence lands in: a one-shot Bundle header or a session frame header. */
+  interface EvidenceSink {
+    void put(String key, String value);
+  }
+
+  /** Writes the refusal's evidence fields; both transports take their evidence from this writer. */
+  static void writeRefusalEvidence(EvidenceSink sink, InputInjectionRefused refusal) {
+    sink.put("injectedEvents", Integer.toString(refusal.injectedEvents));
+    sink.put("refusedEvent", refusal.refusedEvent);
   }
 
   /** The error frame of a failed gesture: a refusal carries its evidence, another failure does not. */
   static SessionResponseWriter.Frame gestureErrorFrame(String requestId, Throwable error) {
     if (error instanceof InputInjectionRefused) {
-      return SessionResponseWriter.errorFrame(
-          requestId, error, refusalEvidence((InputInjectionRefused) error));
+      InputInjectionRefused refusal = (InputInjectionRefused) error;
+      List<String> headers = new ArrayList<>();
+      writeRefusalEvidence(
+          (key, value) -> {
+            headers.add(key);
+            headers.add(value);
+          },
+          refusal);
+      return SessionResponseWriter.errorFrame(requestId, error, headers.toArray(new String[0]));
     }
     return SessionResponseWriter.errorFrame(requestId, error);
   }

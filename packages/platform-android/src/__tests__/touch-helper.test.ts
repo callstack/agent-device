@@ -306,6 +306,25 @@ test('Android double tap sends one helper gesture at the requested coordinates',
   assert.equal(dispatchedSignal, controller.signal);
 });
 
+test('Android double tap discloses the helper gesture result like every other gesture', async () => {
+  const device = makeIsolatedDevice();
+  const result = await withAndroidAdbProvider(
+    {
+      exec: currentVersionAdb(async () => ({
+        exitCode: 0,
+        stdout: resultRecord({ ok: 'true', kind: 'doubleTap', injectedEvents: '4', elapsedMs: '9' }),
+        stderr: '',
+      })),
+    },
+    { serial: device.id },
+    async () => await doubleTapAndroid(device, 108, 216),
+  );
+  assert.ok(result);
+  assert.equal(result.helperKind, 'doubleTap');
+  assert.equal(result.injectedEvents, 4);
+  assert.equal(result.helperTransport, 'instrumentation');
+});
+
 test('Android double tap refuses a helper that cannot plan it, before any tap is sent', async () => {
   const device = makeIsolatedDevice();
   vi.mocked(resolveAndroidHelperArtifact).mockResolvedValueOnce({
