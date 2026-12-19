@@ -20,6 +20,7 @@ public final class GestureInjectionRefusalTest {
     doubleTapReportsItsFullSequenceOnSuccess();
     firstEventRefusalCarriesNoInjectedEvents();
     refusedUpAttemptsCleanupAndKeepsItsOwnRefusal();
+    refusedSecondUpCarriesThreeEvents();
     refusalEvidenceFeedsTheSharedFieldsAndSessionFrame();
   }
 
@@ -68,6 +69,21 @@ public final class GestureInjectionRefusalTest {
           {MotionEvent.ACTION_CANCEL, 0, CONTACT_MS},
         },
         "the refused UP is released by a best-effort cancel, which is itself refused and swallowed");
+  }
+
+  private static void refusedSecondUpCarriesThreeEvents() {
+    FakePlatform platform = new FakePlatform(3);
+    assertRefusal(refusalOf(platform, doubleTapPlan()), 3, "UP");
+    assertCalls(
+        platform,
+        new long[][] {
+          {MotionEvent.ACTION_DOWN, 0, 0},
+          {MotionEvent.ACTION_UP, 0, CONTACT_MS},
+          {MotionEvent.ACTION_DOWN, CONTACT_MS + GAP_MS, CONTACT_MS + GAP_MS},
+          {MotionEvent.ACTION_UP, CONTACT_MS + GAP_MS, 2 * CONTACT_MS + GAP_MS},
+          {MotionEvent.ACTION_CANCEL, CONTACT_MS + GAP_MS, 2 * CONTACT_MS + GAP_MS},
+        },
+        "the refused second UP is the fourth dispatch and the cancel releases it");
   }
 
   private static void refusalEvidenceFeedsTheSharedFieldsAndSessionFrame() {
