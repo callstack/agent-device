@@ -70,7 +70,7 @@ export async function doubleTapAndroid(
   x: number,
   y: number,
   signal?: AbortSignal,
-): Promise<Record<string, unknown> | void> {
+): Promise<Record<string, unknown>> {
   const { executeAndroidTouchHelperDoubleTap } = await import('./touch-helper.ts');
   return await executeAndroidTouchHelperDoubleTap(device, x, y, signal);
 }
