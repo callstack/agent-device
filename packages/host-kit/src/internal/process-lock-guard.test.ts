@@ -132,26 +132,42 @@ test('only one contender may reap a dead holder guard', async () => {
   assert.equal(fs.readFileSync(mutexPath, 'utf8'), JSON.stringify(DEAD_GUARD_HOLDER));
 });
 
-test('a guard this process takes names its holder', async () => {
+test('a guard this process takes names its holder and is never visible without one', async () => {
   const lockDirPath = path.join(tmpDir, 'named-guard.lock');
-  const written: string[] = [];
+  const mutexPath = path.join(tmpDir, 'named-guard.reclaim.lock');
+  // Whether the guard was already standing when its holder record was written: a holder that dies
+  // at that moment leaves an empty guard no contender can attribute or reap.
+  const written: { data: string; guardStanding: boolean }[] = [];
+  const record = (data: unknown) => {
+    if (typeof data === 'string' && data.includes('"token"')) {
+      written.push({ data, guardStanding: fs.existsSync(mutexPath) });
+    }
+  };
   const realWrite = fs.writeSync;
-  const writeSpy = vi.spyOn(fs, 'writeSync').mockImplementation(((
-    descriptor: number,
-    data: string,
-  ) => {
-    written.push(data);
+  const realWriteFile = fs.writeFileSync;
+  vi.spyOn(fs, 'writeSync').mockImplementation(((descriptor: number, data: string) => {
+    record(data);
     return realWrite(descriptor, data);
   }) as typeof fs.writeSync);
+  vi.spyOn(fs, 'writeFileSync').mockImplementation(((
+    file: fs.PathOrFileDescriptor,
+    data: string | NodeJS.ArrayBufferView,
+    options?: fs.WriteFileOptions,
+  ) => {
+    record(data);
+    return realWriteFile(file, data, options);
+  }) as typeof fs.writeFileSync);
   let attempt: ReturnType<typeof tryAcquireProcessLock>;
   try {
     attempt = tryAcquireProcessLock({ lockDirPath, owner: currentProcessOwner() });
   } finally {
-    writeSpy.mockRestore();
+    vi.restoreAllMocks();
   }
   assert.equal(attempt.status, 'acquired');
   if (attempt.status === 'acquired') await attempt.acquisition.release();
-  const holder = JSON.parse(written[0]!) as { pid: number; token: string };
+  assert.equal(written.length, 1);
+  assert.equal(written[0]!.guardStanding, false);
+  const holder = JSON.parse(written[0]!.data) as { pid: number; token: string };
   assert.equal(holder.pid, process.pid);
   assert.match(holder.token, /^[0-9a-f-]{36}$/);
 });
