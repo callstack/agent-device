@@ -2,7 +2,10 @@ import type {
   AndroidBlockingDialogObservation,
   AndroidObservationAdapter,
 } from '@agent-device/contracts/android-observation';
-import { throwIfRequestExecutionDeadlineExceeded } from '@agent-device/host-kit/request';
+import {
+  getRequestSignal,
+  throwIfRequestExecutionDeadlineExceeded,
+} from '@agent-device/host-kit/request';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   detectAndroidEscapeSurface,
@@ -42,6 +45,7 @@ export async function assertAndroidPressStayedInApp(
   if (observed !== undefined) throwIfRequestExecutionDeadlineExceeded(touch.requestId);
   const surface = await detectAndroidEscapeSurface(session, observation, {
     skipAppFocusRead: observed !== undefined,
+    signal: getRequestSignal(touch.requestId),
   });
   if (!surface) return undefined;
 

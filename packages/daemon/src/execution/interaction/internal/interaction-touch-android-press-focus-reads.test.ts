@@ -1,4 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest';
+import { AppError } from '@agent-device/kernel/errors';
 import { attachRefs } from '@agent-device/kernel/snapshot';
 import type {
   AndroidObservationAdapter,
@@ -322,6 +323,58 @@ test('an app ANR after the press is still recovered and reported', async () => {
   });
   expect(anr.events).toContain(`open ${APP}`);
 });
+
+test.each(['timeout', 'empty'])(
+  'canceling a pending foreground dump stops the press before fallback on %s output',
+  async (outcome) => {
+    const requestId = 'cancel-foreground-dump';
+    const registration = registerRequestAbort(requestId);
+    let started!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let postReads = 0;
+    const aborted = vi.fn();
+    const observation = createAndroidObservationAdapter({
+      runAdb: async (_device, args, options) => {
+        if (!dispatched || ++postReads !== 2) {
+          return { exitCode: 0, stdout: focusDump(APP), stderr: '' };
+        }
+        await new Promise<void>((resolve) => {
+          options?.signal?.addEventListener(
+            'abort',
+            () => {
+              aborted();
+              resolve();
+            },
+            { once: true },
+          );
+          started();
+        });
+        if (outcome === 'timeout') {
+          throw new AppError('COMMAND_FAILED', 'adb timed out', { args, timeoutMs: 10_000 });
+        }
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+      readSnapshotNodes: async () => [],
+      openApp: async () => undefined,
+    });
+    try {
+      const press = pressInApp(observation, requestId);
+      await pending;
+      markRequestCanceled(requestId);
+      expect(aborted).toHaveBeenCalledTimes(1);
+      expect(await press).toMatchObject({
+        ok: false,
+        error: { details: { reason: 'request_canceled' } },
+      });
+      expect(postReads).toBe(2);
+      expect(mockTapPoint).toHaveBeenCalledTimes(1);
+    } finally {
+      clearRequestCanceled(requestId, registration);
+    }
+  },
+);
 
 test('a canceled press dispatches its tap once and never replays it', async () => {
   const requestId = 'android-press-canceled';
