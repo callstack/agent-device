@@ -10,7 +10,6 @@ import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { captureHostEnvironment } from '@agent-device/host-kit/environment';
 import * as hostProcess from '@agent-device/host-kit/process';
 
-// #2376: the failure must name the unavailable read and its short action, never a load, sandbox, or escalation hint.
 vi.mock('@agent-device/host-kit/command', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/command')>()),
   runCmdDetachedMonitored: vi.fn(),
@@ -41,8 +40,6 @@ function errnoError(code: string): Error {
 
 type BirthRead = { startTime: null; errno?: string } | { startTime: string };
 
-// A launched daemon that stays alive and unregistered; `birth` answers the launch's own birth
-// read at the production seam, and an `errno` is the failure its own failed read meets.
 function launchedWithBirthRead(birth: BirthRead): void {
   vi.spyOn(hostProcess, 'readProcessStartTime').mockImplementation((_pid, onUnavailable) => {
     if (birth.startTime === null && birth.errno !== undefined)
@@ -113,7 +110,6 @@ test.each([
 ] as const)(
   'a %s birth read fails readiness with the refusal and its action, pinned',
   async (_label, birth, unavailable, refusal, action) => {
-    // Stubbed before the run: a signal here is recorded, never sent.
     const { paths, signals } = stalledStartup(birth);
     const failure = await expectStartupFailure(paths);
     assert.equal(failure.details?.reason, 'startup-identity-unavailable');
@@ -121,13 +117,11 @@ test.each([
     const hint = String(failure.details?.hint);
     assert.match(hint, refusal);
     assert.match(hint, action);
-    // The hint names what happened and the action; it infers no cause and prescribes no bypass.
     assert.doesNotMatch(hint, /overloaded|sandbox|escalat|outside the|bypass|privile/i);
     assert.deepEqual(
       vi.mocked(hostProcess.readProcessStartTime).mock.calls.map(([pid]) => pid),
       [LAUNCHED_PID],
     );
-    // Fail-closed stays: the unprovable child was never signaled.
     const signaled = signals.mock.calls.filter(([, signal]) => signal !== 0);
     assert.deepEqual(signaled, []);
   },

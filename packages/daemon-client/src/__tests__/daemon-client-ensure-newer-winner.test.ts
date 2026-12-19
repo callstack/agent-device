@@ -126,17 +126,13 @@ async function checkWinner(t: TestContext, scenario: 'newer' | 'denied-birth' | 
           command: null,
           zombie: null,
         });
-      vi.spyOn(hostProcess, 'readDarwinIdentity').mockImplementation((pid) =>
-        scenario === 'denied-command'
-          ? {
-              outcome: 'observed',
-              state: 'S',
-              startTime: hostProcess.readProcessStartTime(pid),
-              command: null,
-              commandFailure: darwinRefusal,
-            }
-          : { outcome: 'unanswered', failure: darwinRefusal },
-      );
+      const readIdentity = hostProcess.readDarwinIdentity;
+      vi.spyOn(hostProcess, 'readDarwinIdentity').mockImplementation((pid) => {
+        if (scenario !== 'denied-command') return { outcome: 'unanswered', failure: darwinRefusal };
+        const observed = readIdentity(pid);
+        assert.ok(observed.outcome === 'observed');
+        return { ...observed, command: null, commandFailure: darwinRefusal };
+      });
       const error = await failureOf(
         ensureProxyUpstreamDaemon({ stateDir, host: captureHostEnvironment(process) }),
       );

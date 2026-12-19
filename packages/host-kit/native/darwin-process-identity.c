@@ -1,10 +1,4 @@
-/*
- * #2376: the Darwin process-identity observer behind host-kit's one identity owner. KERN_PROC_PID
- * answers the verified explicit state and microsecond birth; KERN_PROCARGS2 answers the argv. The
- * command is read twice around the identity bracket: exec preserves the birth but replaces the
- * argv, and a collection that moved answers `changed`. Nothing fabricates evidence. Built
- * universal by scripts/build-darwin-process-identity.mjs. Darwin-only.
- */
+/* The Darwin process-identity observer behind host-kit's one identity owner. */
 #include <errno.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -29,7 +23,6 @@
  * process on supported macOS is 64-bit, so the width is eight. */
 #define DPI_PATH_ALIGN 8
 
-/* The exact errno name the C library reports, for the typed refusal channel. */
 static const char *napi_errno_name(int code) {
   switch (code) {
     case EPERM: return "EPERM";
@@ -92,15 +85,11 @@ static int classify_errno(int code) {
 }
 
 /* Parses one KERN_PROCARGS2 buffer: [int32 argc][executable path][alignment NULs][argv×argc]
- * [environment…]. Every length and every NUL is validated before any pointer advances, the
- * padding must agree with the pointer-width rule, and exactly argc strings are read — the
- * environment tail stays unreachable. *outcome receives the typed result; *errno_code the exact
- * errno when a sysctl read met one. Returns a malloc'd joined string, or NULL. */
+ * [environment…]. Validation precedes every pointer advance; the environment tail stays unreachable. */
 static char *parse_args_buffer(const char *buffer, size_t length, const char **outcome,
                                int *errno_code) {
   *outcome = "malformed";
   *errno_code = 0;
-  /* The smallest honest buffer: argc plus a path region of at least one alignment unit. */
   if (length < sizeof(int) + DPI_PATH_ALIGN) return NULL;
   int argc = 0;
   memcpy(&argc, buffer, sizeof(argc));
@@ -117,14 +106,12 @@ static char *parse_args_buffer(const char *buffer, size_t length, const char **o
     if (cursor[i] != '\0') return NULL;
   }
   cursor += padded;
-  /* Walk argv exactly argc times, validating each NUL; the strings are one contiguous span. */
   const char *argv_start = cursor;
   for (int i = 0; i < argc; i++) {
     const char *stop = memchr(cursor, '\0', (size_t)(end - cursor));
     if (stop == NULL) return NULL;
     cursor = stop + 1;
   }
-  /* Copy the validated span once, final NUL included; the interior NULs become the spaces. */
   size_t joined_length = (size_t)(cursor - argv_start);
   char *joined = malloc(joined_length);
   if (joined == NULL) {
@@ -232,7 +219,6 @@ static void observe(pid_t pid, dpi_observation *out) {
   out->birth_usec = second.birth_usec;
 }
 
-/* A string property; NULL stays null rather than becoming an empty string. */
 static void string_property(napi_env env, napi_value target, const char *name,
                             const char *value) {
   napi_value result;
@@ -325,7 +311,6 @@ static napi_value list_js(napi_env env, napi_callback_info info) {
   return entries;
 }
 
-/* The test seam: the production parser over one supplied buffer. */
 static napi_value parse_buffer_js(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value args[1];

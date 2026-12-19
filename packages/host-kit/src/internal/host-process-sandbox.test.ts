@@ -5,9 +5,6 @@ import path from 'node:path';
 import { test } from 'vitest';
 import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
 
-// #2376: under the macOS sandbox profile from the issue, the `/bin/ps` spawn is refused while the
-// in-process proc_pidinfo observation still answers. This drives the production reader through a
-// real `sandbox-exec` run on a synthetic owned child.
 const darwinOnly = process.platform === 'darwin' ? test : test.skip;
 
 darwinOnly('the sandbox that refuses /bin/ps still answers the identity read', () => {

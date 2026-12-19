@@ -513,8 +513,6 @@ test('a quiesce with the wrong token or for another daemon instance leaves the d
   }
 });
 
-// #2376: a daemon whose own identity read the host refused cannot prove its lifetime, so a
-// lifecycle fence is unverifiable; a daemon whose read answered keeps every answer it gave before.
 const deniedRead = {
   reason: 'process-identity-read-denied',
   tool: '/bin/ps',

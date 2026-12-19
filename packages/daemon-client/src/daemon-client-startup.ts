@@ -263,15 +263,14 @@ async function verifyProxyDaemonLifetime(
 ): Promise<DaemonInfo | null> {
   const owner = observedDaemonIdentityOf(existing);
   if (!owner.startTime?.trim()) throw daemonRegistrationUnprovenError(settings.paths);
+  const alive = isProcessAlive(owner.pid);
   // The one Darwin observation decides lifetime and command before any weaker read.
-  let ambiguous: AppError | undefined;
-  if (hostPlatform() === 'darwin' && isProcessAlive(owner.pid)) {
+  if (alive && hostPlatform() === 'darwin') {
     const unproven = darwinObservationUnproven(settings.paths, owner.pid, owner.startTime);
     if (!unproven) return existing;
     if (unproven.details?.identityUnavailable !== undefined) throw unproven;
-    ambiguous = unproven;
   }
-  const verdict = isProcessAlive(owner.pid)
+  const verdict = alive
     ? judgeProcessIdentity(
         { startTime: owner.startTime },
         await readProcessIdentityFacts(owner.pid, {
@@ -280,10 +279,11 @@ async function verifyProxyDaemonLifetime(
       )
     : 'exited';
   if (verdict === 'ours') {
-    if (ambiguous === undefined) return existing;
-    throw ambiguous;
+    // On Darwin only the strict observation proves ownership; other platforms keep the base grant.
+    if (hostPlatform() !== 'darwin') return existing;
+    throw daemonRegistrationUnprovenError(settings.paths);
   }
-  if (verdict === 'unverified') throw ambiguous ?? daemonRegistrationUnprovenError(settings.paths);
+  if (verdict === 'unverified') throw daemonRegistrationUnprovenError(settings.paths);
   // A different listener can answer the old port. Retire only the proven abandoned lifetime.
   const retired = await recoverAbandonedDaemonRegistration({
     paths: settings.paths,

@@ -15,7 +15,6 @@ import { stopRecordedDaemon } from '../daemon-client-stop.ts';
 import * as transport from '../daemon-client-transport.ts';
 import { failureOf } from './explicit-lifecycle-fixture.ts';
 
-// The exit wait's polling sleep, answered by the test's own clock.
 vi.mock('@agent-device/host-kit/retry', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/retry')>()),
   sleep: vi.fn(),
@@ -144,15 +143,12 @@ test.each([
   },
 );
 
-// #2376: a refused stop verification says so and keeps the retirement verdict; an answered read keeps the ordinary error.
-
 function errnoError(code: string): Error {
   return Object.assign(new Error(`spawn refused with ${code}`), { code });
 }
 
 type SeamAnswer = { command: string | null; refusal?: string };
 
-// Each platform's own identity seams answer one scripted sequence of verification answers.
 function pinIdentitySeams(processStartTime: string, answers: readonly SeamAnswer[]) {
   let calls = 0;
   const next = (): SeamAnswer => answers[Math.min(calls++, answers.length - 1)]!;
@@ -186,7 +182,6 @@ function stopOf(paths: DaemonPaths): Promise<unknown> {
   });
 }
 
-// The record and the child both end with the test.
 async function withRecordedLiveDaemon(
   stop: (paths: DaemonPaths, pid: number, startTime: string) => Promise<void>,
 ): Promise<void> {
@@ -243,9 +238,7 @@ test.each([
       });
       const hint = String(error.details?.hint);
       expect(hint).toMatch(action);
-      // The hint names the action only; it infers no cause and prescribes no bypass.
       expect(hint).not.toMatch(/sandbox|escalat|outside the|bypass|privile|own means/i);
-      // The verification read ran once, on the daemon's pid; nothing launched the tool again.
       expect(command.mock.calls.length + identity.mock.calls.length).toBe(1);
       expect(send).not.toHaveBeenCalled();
       expect(signals.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
@@ -261,7 +254,6 @@ test('stop keeps the failed stage after a signal was already sent, and claims no
       now.value += 80_000;
     });
     const signals = vi.spyOn(process, 'kill').mockImplementation(() => true);
-    // The first verification names the daemon; the re-verification after the signal is refused.
     const { command, identity } = pinIdentitySeams(processStartTime, [
       { command: 'node /repo/dist/src/daemon.js' },
       { command: null, refusal: 'EPERM' },
@@ -284,7 +276,6 @@ test('stop keeps the failed stage after a signal was already sent, and claims no
     const hint = String(error.details?.hint);
     expect(hint).toMatch(/Exit could not be confirmed\./);
     expect(hint).toMatch(/Check that \/bin\/ps can execute for this process, then retry\./);
-    // A signal was already sent before the refused read, so the hint claims no silence.
     expect(hint).not.toMatch(/nothing was signaled|sandbox|escalat|bypass|privile/i);
     const sent = signals.mock.calls.filter(([, signal]) => signal !== 0);
     expect(sent.map(([, signal]) => signal)).toEqual(['SIGTERM']);
@@ -294,7 +285,6 @@ test('stop keeps the failed stage after a signal was already sent, and claims no
 
 test('stop keeps the unconfirmed retirement when its verification read answered', async () => {
   await withRecordedLiveDaemon(async (paths, _pid, processStartTime) => {
-    // A readable command that is not this daemon's: verification fails, and no read was refused.
     pinIdentitySeams(processStartTime, [{ command: 'node /tmp/not-a-daemon.js' }]);
     const send = vi.spyOn(transport, 'sendRequest');
     const signals = vi.spyOn(process, 'kill').mockImplementation(() => true);
@@ -312,7 +302,6 @@ test('stop keeps the unconfirmed retirement when its verification read answered'
 
 test('stop with no recorded lifetime keeps the unconfirmed retirement without a diagnosis', async () => {
   const paths = resolveDaemonPaths(mkdtempForTestSync('agent-device-stop-no-lifetime-'));
-  // The record names no start time, so the stop never reads identity at all.
   const record = JSON.stringify({ pid: process.pid, ownership: 'detached' });
   fs.writeFileSync(paths.infoPath, record);
   const command = vi.spyOn(hostProcess, 'readProcessCommand');

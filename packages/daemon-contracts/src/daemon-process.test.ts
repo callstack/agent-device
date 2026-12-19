@@ -140,7 +140,6 @@ test('stop verification requires one validated observation before any signal', (
       identity.mockReturnValue(answer);
       assert.equal(isAgentDeviceDaemonProcess(pid, startTime), verdict, label);
     }
-    // An unanswered read discloses its failure and refuses.
     identity.mockReturnValue({
       outcome: 'unanswered',
       failure: {
@@ -154,8 +153,6 @@ test('stop verification requires one validated observation before any signal', (
       false,
     );
     assert.equal(seen.length, 1);
-    // Off Darwin the command stays the only proof, exactly as before: an unreadable or
-    // mismatched command refuses; the daemon's own command verifies.
     vi.mocked(hostProcess.hostPlatform).mockReturnValue('linux');
     const command = vi.spyOn(hostProcess, 'readProcessCommand').mockReturnValue(null);
     assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
