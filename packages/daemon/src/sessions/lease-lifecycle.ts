@@ -2,6 +2,7 @@ import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-invent
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { clearDeviceClaim } from '@agent-device/daemon-contracts/device-claims';
+import { deviceIdentity, sameDeviceIdentity, type DeviceInfo } from '@agent-device/kernel/device';
 import type { LeaseRegistry } from '../resources/lease-registry.ts';
 import { leaseReleaseRequestFor } from '../resources/lease-registry-scope.ts';
 import type {
@@ -116,6 +117,12 @@ export function verifiedParentHoldsSessionLease(params: {
   ref: SessionRef;
   session: SessionState;
   sessionStore: SessionStore;
+  /**
+   * #5129: when set, retention following the parent requires the verified parent to hold this
+   * exact device as well. A shard can move an attempt to a different simulator under the same
+   * lease; that attempt's runner belongs to its device, not to a parent on another one.
+   */
+  device?: DeviceInfo;
 }): boolean {
   const parentRef = params.req.internal?.testAttemptParent;
   const lease = params.session.lease;
@@ -124,12 +131,19 @@ export function verifiedParentHoldsSessionLease(params: {
   // names, so the parent's own close still ends the lease.
   if (params.ref.address === parentRef.address) return false;
   const parentLease = params.sessionStore.resolveSessionLease(parentRef);
-  return Boolean(
+  const sameLease = Boolean(
     parentLease &&
     parentLease.leaseId === lease.leaseId &&
     parentLease.tenantId === lease.tenantId &&
     parentLease.runId === lease.runId &&
     parentLease.clientId === lease.clientId,
+  );
+  if (!sameLease) return false;
+  if (params.device === undefined) return true;
+  const parentDevice = params.sessionStore.resolveSessionDevice(parentRef);
+  return (
+    parentDevice !== undefined &&
+    sameDeviceIdentity(deviceIdentity(parentDevice), deviceIdentity(params.device))
   );
 }
 

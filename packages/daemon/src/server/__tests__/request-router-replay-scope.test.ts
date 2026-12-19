@@ -611,6 +611,63 @@ test('a suite-level shutdown flag never reaches the attempt retained close (#512
   ]);
 });
 
+// #5129: a shard can move an attempt to a different simulator under the parent's lease. The
+// attempt's runner belongs to its device: with the verified parent on another device, the
+// attempt's close finalizes its runner without retention (the registry's leaseWillEnd stays
+// honest), registers no sessionless host, and the parent's lease — same lease identity,
+// different device — is still withheld; only the parent's close releases and settles it.
+test('an attempt on a different simulator finalizes its runner and leaves the lease to the parent (#5129)', async () => {
+  const providerRelease = vi.fn(async () => ({ release: 'confirmed' as const }));
+  const cleanup = platformResourceCleanupFixture({
+    retainExecutionHostAfterClose: ({ leaseWillEnd, shutdownRequested }) =>
+      !leaseWillEnd && !shutdownRequested,
+  });
+  const world = leasedParentRouter(
+    'agent-device-replay-shard-device-',
+    { release: providerRelease },
+    cleanup,
+  );
+  const parentRef = await world.openParent('parent-open');
+  // The shard override moves the attempt to a second simulator under the same lease.
+  mockResolveTargetDevice.mockResolvedValue({
+    ...IOS_SIMULATOR,
+    id: 'sim-2',
+    name: 'iPhone 16',
+  });
+  const scriptPath = path.join(world.root, 'shard-open-and-close.ad');
+  fs.writeFileSync(scriptPath, 'context platform=ios\nopen "com.example.app"\nclose\n');
+
+  const response = await withRequestDeadline('suite-shard-device', 60_000, () =>
+    world.send({
+      command: 'test',
+      positionals: [scriptPath],
+      flags: { platform: 'ios' },
+      meta: { cwd: world.root, requestId: 'suite-shard-device', ...world.leaseScope },
+    }),
+  );
+  expect(response).toMatchObject({
+    ok: true,
+    data: expect.objectContaining({ passed: 1, failed: 0 }),
+  });
+  // The second simulator's close finalizes its runner without retention: retention does not
+  // follow the parent to a device the parent does not hold, and nothing registers as a
+  // sessionless host, so no runner is left untracked.
+  expect(cleanup.retainExecutionHostAfterClose.mock.calls[0]?.[0]).toEqual(
+    expect.objectContaining({ leaseWillEnd: true, shutdownRequested: false }),
+  );
+  expect(cleanup.retainExecutionHostAfterClose.mock.results[0]?.value).toBe(false);
+  expect(world.sessionStore.listRetainedExecutionHosts(world.lease.leaseId)).toHaveLength(0);
+  // The parent's lease remains active — the release withholding follows the lease identity
+  // across shards — and only the parent's own close releases and settles it.
+  expect(providerRelease).not.toHaveBeenCalled();
+  expect(world.sessionStore.listRefs().map((ref) => ref.address)).toEqual([parentRef.address]);
+  expect(world.leaseRegistry.listActiveLeases()).toHaveLength(1);
+  await sendCloseOk(world, 'parent-close-shard-device');
+  expect(providerRelease).toHaveBeenCalledTimes(1);
+  expect(world.leaseRegistry.isLeaseEndPending(world.lease.leaseId)).toBe(false);
+  expect(world.leaseRegistry.listActiveLeases()).toHaveLength(0);
+});
+
 // #5129 regression guard: an ordinary leased close — no suite, no attempt binding — still ends its
 // own lease through the provider exactly once. The withhold does not leak outside suite attempts.
 test('an ordinary leased close still ends its lease (the withhold does not leak)', async () => {

@@ -230,6 +230,11 @@ export class SessionStore {
     return this.resolveCurrent(ref)?.lease;
   }
 
+  /** #5129: the live session's current device, resolved fresh on every call. */
+  resolveSessionDevice(ref: SessionLifetimeRef): DeviceInfo | undefined {
+    return this.resolveCurrent(ref)?.device;
+  }
+
   /**
    * The session that stands between this open and `deviceId`: the exact-device holder unless it
    * is the caller's own session or a verified `exemptSession` (#5129), in which case any other

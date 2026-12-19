@@ -232,14 +232,21 @@ export async function runSessionCloseTeardown(params: {
   });
   const { shutdownRequested, ...stopReasons } = deviceStop;
   // #5129: an attempt's inherited lease is withheld at release while the verified parent holds
-  // it, so the lease does not end here and the execution host stays for the parent.
+  // it, so the lease does not end here and the execution host stays for the parent — but only
+  // when the parent holds this same device; a shard-moved attempt finalizes its own runner.
   const retainExecutionHost = params.platformResourceCleanup.retainExecutionHostAfterClose({
     device: session.device,
     shutdownRequested,
     hasScreenRecording: Boolean(session.screenRecording),
     leaseWillEnd:
       Boolean(session.lease) &&
-      !verifiedParentHoldsSessionLease({ req, ref, session, sessionStore }) &&
+      !verifiedParentHoldsSessionLease({
+        req,
+        ref,
+        session,
+        sessionStore,
+        device: session.device,
+      }) &&
       !(await attemptCleanup('lease_retention', async () =>
         inspectSessionLeaseRetainedOnClose({ session, leaseRegistry: params.leaseRegistry }),
       )),
