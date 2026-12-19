@@ -275,13 +275,14 @@ export function applyRedactionMasks(text: string, masks: readonly RedactionMask[
 const ESCAPED_TEXT_REDACTED = '[REDACTED]';
 
 /**
- * The text with every match of the configured `patterns` replaced, reading each layer of escaping the
- * text may hold, so a pattern matches a value it spells with an escape too. Each pattern must be
+ * Every mask the configured `patterns` place on the text, reading each layer of escaping the text
+ * may hold, so a pattern matches a value it spells with an escape too. Each pattern must be
  * global. A zero-length match allocates no mask, so a rule that can match empty cannot flood the
  * text; the nonempty matches of that same rule still redact. A mask covers the stretch of the
- * original text the match spells.
+ * original text the match spells. Callers combine, translate, and apply these masks themselves so
+ * one text receives one coherent set of coverage.
  */
-export function redactEscapedText(text: string, patterns: readonly RegExp[]): string {
+export function collectRedactionMasks(text: string, patterns: readonly RegExp[]): RedactionMask[] {
   const masks: RedactionMask[] = [];
   for (const reading of escapedReadings(text)) {
     for (const pattern of patterns) {
@@ -297,5 +298,10 @@ export function redactEscapedText(text: string, patterns: readonly RegExp[]): st
       }
     }
   }
-  return applyRedactionMasks(text, masks);
+  return masks;
+}
+
+/** The text with every match of the configured `patterns` replaced, read through its escapes. */
+export function redactEscapedText(text: string, patterns: readonly RegExp[]): string {
+  return applyRedactionMasks(text, collectRedactionMasks(text, patterns));
 }

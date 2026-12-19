@@ -113,8 +113,9 @@ test('the live window redacts a secret that only matches after JSON decoding', a
 });
 
 // Synthetic harmless markers. The first rule consumes the newline that terminates a complete
-// line; the second holds no terminator and reaches the unterminated final fragment. The recovery
-// window must present the rules the same complete lines and fragment the live log does.
+// line; the second holds no terminator. The scan matches each physical record on its own — the
+// complete line with its terminator, the final fragment without — so a terminator-consuming rule
+// matches where the live log matches it, and no request glues onto its neighbor.
 test('recovered logcat keeps line terminators so rules see complete lines and the fragment', async () => {
   const result = await dumpAndroidNetworkTraffic(
     host({
@@ -144,6 +145,100 @@ test('recovered logcat keeps line terminators so rules see complete lines and th
   expect(result.dump.entries.some((entry) => entry.url === 'https://api.example.test/items')).toBe(
     true,
   );
+});
+
+// Synthetic harmless markers: the escaped spelling defeats a literal reading, so the two rules
+// cover one decoded value only through the escape layers. A sequential pre-replacement in the
+// recovery window would consume part of the value and the second rule could no longer match; the
+// scan instead collects one mask set per physical record, and each request keeps its own line.
+test('recovered logcat covers an escaped overlapping value without gluing requests', async () => {
+  const result = await dumpAndroidNetworkTraffic(
+    host({
+      marker: { status: 'missing' },
+      command: (request) => commandResult(request, '222'),
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: 'PREFIX,PREFIXPRIVATE' },
+      appLogText: '',
+      logcat: [
+        '01-01 00:00:00.000 I/ActivityManager( 100): Start proc 222:com.example.app/u0a1',
+        '01-01 00:00:01.000 D/App (222): GET https://api.example.test/items status=200 body: PREFIX\\u0050RIVATE',
+        '01-01 00:00:02.000 D/App (222): GET https://api.example.test/frag status=200',
+      ].join('\n'),
+    }),
+    device,
+    input({ appLogSnapshot: { state: 'ended', startedAt: 1 }, include: 'all' }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  const shown = JSON.stringify(result);
+  // Both rules met the escaped value through one mask set; the whole value hides. The raw
+  // spelling `\u0050RIVATE` never contains the literal PRIVATE, so the residue and the decoded
+  // field are what prove the coverage.
+  expect(shown).not.toContain('PREFIX');
+  expect(shown).not.toContain('RIVATE');
+  const items = result.dump.entries.find((entry) => entry.url === 'https://api.example.test/items');
+  expect(items?.requestBody).toBe('[REDACTED]');
+  // Both requests are separate entries: the in-scope unterminated final line is its own entry,
+  // newest first, and no redaction glued one request onto the other.
+  expect(result.dump.entries.map((entry) => entry.url)).toEqual([
+    'https://api.example.test/frag',
+    'https://api.example.test/items',
+  ]);
+});
+
+test('a request seen in both windows merges once on its original line identity', async () => {
+  const shared = '01-01 00:00:01.000 D/App (222): GET https://api.example.test/items status=200';
+  const result = await dumpAndroidNetworkTraffic(
+    host({
+      marker: { status: 'missing' },
+      command: (request) => commandResult(request, '222'),
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`token=\w+` },
+      appLogText: shared,
+      logcat: [
+        '01-01 00:00:00.000 I/ActivityManager( 100): Start proc 222:com.example.app/u0a1',
+        shared,
+      ].join('\n'),
+    }),
+    device,
+    input({ appLogSnapshot: { state: 'ended', startedAt: 1 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  // The recovery window never pre-replaces its text, so both windows digest the same original
+  // line and the shared request stays one entry.
+  expect(
+    result.dump.entries.filter((entry) => entry.url === 'https://api.example.test/items'),
+  ).toHaveLength(1);
+});
+
+// The enrichment reads its neighbors through the sanitized lines, so a masked packet id cannot
+// return through a nearby original line.
+test('recovery enrichment does not restore a masked packet id from neighbor lines', async () => {
+  const result = await dumpAndroidNetworkTraffic(
+    host({
+      marker: { status: 'missing' },
+      command: (request) => commandResult(request, '222'),
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: 'packet id 12345' },
+      appLogText: '',
+      logcat: [
+        '01-01 00:00:00.000 I/ActivityManager( 100): Start proc 222:com.example.app/u0a1',
+        '01-01 00:00:01.000 D/App (222): GET https://api.example.test/items status=200',
+        '01-01 00:00:01.500 D/App (222): packet id 12345 received',
+      ].join('\n'),
+    }),
+    device,
+    input({ appLogSnapshot: { state: 'ended', startedAt: 1 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  const entry = result.dump.entries.find(
+    (candidate) => candidate.url === 'https://api.example.test/items',
+  );
+  // The masked metadata stays missing wherever the rules hid the packet id.
+  expect(entry?.packetId).toBeUndefined();
+  expect(JSON.stringify(result)).not.toContain('12345');
 });
 
 test('an invalid redaction pattern disables the scan before any device query runs', async () => {

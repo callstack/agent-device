@@ -13,7 +13,6 @@ import {
   readAdmittedNetworkScan,
   type NetworkScan,
 } from '@agent-device/capture-kit';
-import { redactCompleteAppLogText } from '@agent-device/capture-kit/app-log-files';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import { assertAndroidLogPackageSafe } from '../logs/package-name.ts';
@@ -99,13 +98,7 @@ async function mergeRecoveredLogcatTraffic(
 ): Promise<NetworkScan> {
   if (!context || !input.appBundleId) return scan;
   assertAndroidLogPackageSafe(input.appBundleId);
-  const recovered = await recoverPackageTraffic(
-    host,
-    device,
-    input.appBundleId,
-    redaction.status === 'configured' ? redaction.patterns : undefined,
-    signal,
-  );
+  const recovered = await recoverPackageTraffic(host, device, input.appBundleId, signal);
   if (!recovered) return scan;
   const recoveryScan = readAdmittedNetworkScan(
     recovered.text,
@@ -173,7 +166,6 @@ async function recoverPackageTraffic(
   host: PlatformRuntimeHost,
   device: DeviceInfo,
   appBundleId: string,
-  patterns: readonly RegExp[] | undefined,
   signal: AbortSignal,
 ): Promise<{ text: string; pids: readonly string[] } | undefined> {
   const currentPid = await resolveAndroidPid(host, device.id, appBundleId, signal);
@@ -191,13 +183,11 @@ async function recoverPackageTraffic(
   if (result.exitCode !== 0 || !result.stdout.trim()) return undefined;
   const pids = collectPackagePids(result.stdout, appBundleId, currentPid);
   if (pids.length === 0) return undefined;
+  // The window keeps its original text: a pre-replacement here would consume part of a value the
+  // escape-reading rules must match whole, and the scan redacts each physical record on its own
+  // line, so no request glues onto its neighbor and the merge identities stay the originals.
   const text = scopedLogcatText(result.stdout, new Set(pids), appBundleId);
-  // History is redacted as the live app log is redacted: each complete line with its newline,
-  // then the final fragment. A pattern that consumes a line terminator meets the same complete
-  // lines and fragment here as it meets in the live log.
-  const redacted =
-    patterns && patterns.length > 0 ? redactCompleteAppLogText(text, patterns) : text;
-  return redacted.trim() ? { text: redacted, pids } : undefined;
+  return text.trim() ? { text, pids } : undefined;
 }
 
 /**

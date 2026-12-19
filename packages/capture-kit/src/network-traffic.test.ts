@@ -243,16 +243,45 @@ test('an anchored fallback field is redacted in the field, the raw line, and the
   assert.doesNotMatch(JSON.stringify(summary.dump), /PRIVATE/);
 });
 
-// Node 22.12's JSON serializer overflows a record nested ~10k deep even though the value walk is
-// iterative and the parse survives it. The scan fails that record closed — dropping the entry and
-// never showing its original raw line — and leaves the entries beside it intact.
-test('a record too deep to serialize drops its entry and keeps the others', () => {
+// A rule can anchor to the source context around a value instead of the value's own edges: it
+// matches the line through its escapes, and the record consumers reparse carries the redaction —
+// the original decoded value is never handed to a consumer beside the rendered line.
+test('a source-context rule redacts the escaped decoded field consumers reparse', () => {
+  const line = String.raw`2026-02-24T10:00:15Z {"method":"POST","url":"https://api.example.test/ctx","requestBody":"\u0050RIVATE","statusCode":200}`;
+  const { dump } = readRecentNetworkTrafficFromText(`${line}\n`, {
+    ...PARSER_OPTIONS,
+    redactPatterns: [/(?<="requestBody":")PRIVATE/g],
+  });
+
+  assert.equal(dump.entries[0]?.requestBody, '[REDACTED]');
+  assert.doesNotMatch(JSON.stringify(dump), /PRIVATE/);
+});
+
+test('an anchored prefix rule masks a fallback field prefix and keeps the suffix', () => {
+  const line =
+    '2026-02-24T10:00:16Z GET https://api.example.test/vis status=200 requestBody: PRIVATE-visible';
+  const { dump } = readRecentNetworkTrafficFromText(`${line}\n`, {
+    ...PARSER_OPTIONS,
+    redactPatterns: [/^PRIVATE/g],
+  });
+
+  // Every value match translates onto the field's span: the prefix hides, the suffix stays.
+  assert.equal(dump.entries[0]?.requestBody, '[REDACTED]-visible');
+  assert.equal(
+    dump.entries[0]?.raw,
+    '2026-02-24T10:00:16Z GET https://api.example.test/vis status=200 requestBody: [REDACTED]-visible',
+  );
+});
+
+// A nested field value too deep for the serializer fails its field closed: rendering no longer
+// serializes the record, so the depth cannot drop the entry, and no serialized fallback stands in
+// for the value the rules already sanitized.
+test('a field value too deep to serialize drops the field, never a fallback string', () => {
   const deep =
-    '2026-02-24T10:00:13Z {"method":"POST","url":"https://api.example.test/deepfail","requestBody":"SYNTHDEEPFAIL","nest":' +
+    '2026-02-24T10:00:17Z {"method":"POST","url":"https://api.example.test/deepbody?token\\u003dSECRETVALUE","requestBody":{"nest":' +
     '['.repeat(10_000) +
     ']'.repeat(10_000) +
-    '}';
-  const keeper = '2026-02-24T10:00:14Z GET https://api.example.test/keeper status=200';
+    '}}';
   const realStringify = JSON.stringify;
   const stringify = vi.spyOn(JSON, 'stringify').mockImplementation(((value: unknown) => {
     if (typeof value === 'object' && value !== null && 'nest' in value) {
@@ -262,15 +291,17 @@ test('a record too deep to serialize drops its entry and keeps the others', () =
   }) as typeof JSON.stringify);
 
   try {
-    const { dump } = readRecentNetworkTrafficFromText(`${deep}\n${keeper}\n`, {
+    const { dump } = readRecentNetworkTrafficFromText(`${deep}\n`, {
       ...PARSER_OPTIONS,
-      redactPatterns: [/^SYNTHDEEPFAIL$/g],
+      redactPatterns: [/token=\w+/g],
     });
 
+    // The entry survives: the render applies masks to the line, it never serializes the record.
     assert.equal(dump.entries.length, 1);
-    assert.equal(dump.entries[0]?.url, 'https://api.example.test/keeper');
-    // The dropped entry leaves no trace: no field, no raw line, no marker.
-    assert.doesNotMatch(JSON.stringify(dump), /SYNTHDEEPFAIL|deepfail/);
+    assert.equal(dump.entries[0]?.url, 'https://api.example.test/deepbody?[REDACTED]');
+    // The nested field fails closed: no fallback string, no marker anywhere.
+    assert.equal(dump.entries[0]?.requestBody, undefined);
+    assert.doesNotMatch(JSON.stringify(dump), /SECRETVALUE/);
   } finally {
     stringify.mockRestore();
   }

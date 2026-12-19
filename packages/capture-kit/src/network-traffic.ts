@@ -6,6 +6,8 @@ import type {
 import type { LogBackend, NetworkEntry } from '@agent-device/contracts/observability';
 import {
   applyRedactionMasks,
+  collectRedactionMasks,
+  escapedReadings,
   redactEscapedText,
   type RedactionMask,
 } from '@agent-device/kernel/redaction';
@@ -15,8 +17,9 @@ import {
   parseAndroidPacketId,
 } from './network-traffic-android.ts';
 import {
-  NETWORK_HEADERS_FIELD_PATTERN,
-  networkBodyFieldPattern,
+  findNetworkBodySpan,
+  findNetworkHeadersSpan,
+  groupSpan,
   parseEmbeddedNetworkJson,
   parseNetworkStatusCode,
   parseNetworkTimestamp,
@@ -24,6 +27,7 @@ import {
   readNetworkHeaders,
   readNetworkJsonNumber,
   readNetworkJsonString,
+  type NetworkFieldSpan,
 } from './network-traffic-value.ts';
 
 const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] as const;
@@ -180,29 +184,38 @@ export function readRecentNetworkTrafficFromText(
     options.joinCfNetworkOutcomes,
     redactPatterns,
   );
+  // Android packet metadata is read from nearby lines through the same line redaction the scan
+  // shows, so a masked packet id cannot return through a nearby original line.
+  const enrichmentLines =
+    options.backend === 'android' ? redactScanLines(lines, redactPatterns) : lines;
   const entries: NetworkEntry[] = [];
   const entryIdentities = new Map<NetworkEntry, string>();
   // Only a redacted scan needs the digest: without rules the merge key stays the public entry
   // key, exactly as before.
   const hasRules = redactPatterns !== undefined && redactPatterns.length > 0;
   for (let i = lines.length - 1; i >= 0 && entries.length < maxEntries; i -= 1) {
-    if (!lines[i]?.trim()) continue;
+    const original = lines[i];
+    const line = original?.trim();
+    if (!line) continue;
     // The entry is parsed from the original line: masking a line first can consume a value an
     // anchored rule would match whole, so the rules meet the original decoded values, not these.
     const parsed = parseNetworkLine(
-      lines,
+      line,
       i,
       lineNumberOffset + startIndex + i + 1,
-      options.backend,
       include,
       maxPayloadChars,
       cfNetwork.connections,
       cfNetwork.openingOutcomes,
       redactPatterns,
+      i < lines.length - 1,
     );
     if (parsed) {
+      if (options.backend === 'android') {
+        enrichNetworkEntryFromAndroidLines(parsed, enrichmentLines, i);
+      }
       entries.push(parsed);
-      if (hasRules) entryIdentities.set(parsed, scanIdentity(lines[i] ?? ''));
+      if (hasRules) entryIdentities.set(parsed, scanIdentity(original ?? ''));
     }
   }
   return Object.freeze({
@@ -223,8 +236,9 @@ export function readRecentNetworkTrafficFromText(
 
 /**
  * The window's lines with the configured rules applied, for readers whose output the scan shows:
- * the Apple connection index, so a reused task's origin is redacted. Escaped spellings a pattern
- * cannot match directly are read through their escapes. No rules read nothing.
+ * the Apple connection index, so a reused task's origin is redacted, and the Android packet
+ * metadata, so a masked value cannot return through a nearby original line. Escaped spellings a
+ * pattern cannot match directly are read through their escapes. No rules read nothing.
  */
 function redactScanLines(lines: string[], patterns: readonly RegExp[] | undefined): string[] {
   if (patterns === undefined || patterns.length === 0) return lines;
@@ -286,39 +300,34 @@ function requireLineNumberOffset(value: number | undefined): number {
 }
 
 function parseNetworkLine(
-  lines: string[],
+  line: string,
   lineIndex: number,
   lineNumber: number,
-  backend: LogBackend | undefined,
   include: NetworkDump['include'],
   maxPayloadChars: number,
   cfNetworkConnections: CfNetworkConnectionIndex | undefined,
   openingOutcomes: ReadonlyMap<number, CfNetworkOutcome> | undefined,
   redactPatterns: readonly RegExp[] | undefined,
+  terminated: boolean,
 ): NetworkEntry | null {
-  const line = lines[lineIndex]?.trim();
-  if (!line) return null;
   const json = parseEmbeddedNetworkJson(line);
-  let displayed: Readonly<{ line: string; json: Record<string, unknown> | null }>;
-  try {
-    displayed = renderNetworkLine(line, json, redactPatterns);
-  } catch (error) {
-    // A changed record too deep to serialize fails this entry closed: neither the entry nor its
-    // original line reaches the dump, and the entries beside it are untouched.
-    if (error instanceof RangeError) return null;
-    throw error;
-  }
-  const opened = parseNetworkIdentity(displayed.line, displayed.json);
+  const rendered = renderNetworkLine(line, terminated, json, redactPatterns);
+  // A decoded value the rules match but the line's escapes do not spell is ambiguous to mask;
+  // the entry fails closed, so neither it nor its original line reaches the dump.
+  if (rendered === null) return null;
+  // Every consumer reads the one sanitized representation: the record is reparsed from the
+  // rendered line, never handed over from the original parse.
+  const displayed = parseEmbeddedNetworkJson(rendered);
+  const opened = parseNetworkIdentity(rendered, displayed);
   const outcome = opened ? openingOutcomes?.get(lineIndex) : undefined;
   const identity =
     (opened && outcome ? { ...opened, ...outcome } : opened) ??
     (cfNetworkConnections
-      ? parseCfNetworkReusedTaskIdentity(displayed.line, cfNetworkConnections, lineIndex)
+      ? parseCfNetworkReusedTaskIdentity(rendered, cfNetworkConnections, lineIndex)
       : null);
   if (!identity) return null;
-  const result = createNetworkEntry(displayed.line, lineNumber, identity, maxPayloadChars);
-  if (backend === 'android') enrichNetworkEntryFromAndroidLines(result, lines, lineIndex);
-  applyNetworkProjection(result, displayed.line, displayed.json, include, maxPayloadChars);
+  const result = createNetworkEntry(rendered, lineNumber, identity, maxPayloadChars);
+  applyNetworkProjection(result, rendered, displayed, include, maxPayloadChars);
   return result;
 }
 
@@ -326,68 +335,123 @@ function parseNetworkLine(
 const REQUEST_BODY_FALLBACK_KEYS = ['requestBody', 'body', 'payload', 'request'] as const;
 const RESPONSE_BODY_FALLBACK_KEYS = ['responseBody', 'response'] as const;
 
-/** The kernel's mask word for a whole match; a fallback field takes it only when shown in full. */
-const WHOLE_VALUE_REDACTION = '[REDACTED]';
-
 /**
- * The line an entry displays, under the configured rules: the record's decoded values are
- * redacted first, so a rule anchored to a whole value meets the value JSON decoding yields and
- * overlapping matches combine into one coverage; then the rules read the rendered line — the
- * sanitized record's serialization included — so the raw text around the values and the
- * fallback fields carry the same redaction. With no rules the line renders exactly as it arrived.
+ * The one sanitized representation of a source line. Every mask is collected from the originals
+ * before anything renders: the line as it arrived — with its terminator, so a rule consuming a
+ * newline meets the physical record — the record's decoded values, and the fallback fields' spans
+ * through the readers' own extractors. The combined set is applied once; no serialization stands
+ * over the source coverage. With no rules the line renders exactly as it arrived.
  *
- * A changed record too deeply nested to serialize throws the serializer's RangeError; the caller
- * fails that entry closed rather than showing the line it came from.
+ * Null when a matched decoded value is not locatable in the line: the record is ambiguous to
+ * mask, and the caller fails the entry closed rather than show either coverage or the original.
  */
 function renderNetworkLine(
   line: string,
+  terminated: boolean,
   json: Record<string, unknown> | null,
   patterns: readonly RegExp[] | undefined,
-): Readonly<{ line: string; json: Record<string, unknown> | null }> {
-  if (patterns === undefined || patterns.length === 0) return { json, line };
-  if (json !== null && sanitizeDecodedNetworkValue(json, patterns)) {
-    const start = line.indexOf('{');
-    const end = line.lastIndexOf('}');
-    const rendered = `${line.slice(0, start)}${JSON.stringify(json)}${line.slice(end + 1)}`;
-    return { json, line: redactNetworkSourceLine(rendered, json, patterns) };
+): string | null {
+  if (patterns === undefined || patterns.length === 0) return line;
+  const record = terminated ? `${line}\n` : line;
+  const masks = collectRedactionMasks(record, patterns);
+  if (json !== null) {
+    for (const value of matchedDecodedValues(json, patterns)) {
+      const valueMasks = masksForMatchedValue(line, value, patterns);
+      if (valueMasks === null) return null;
+      masks.push(...valueMasks);
+    }
   }
-  return { json, line: redactNetworkSourceLine(line, json, patterns) };
+  for (const span of fallbackValueSpans(line, json)) {
+    masks.push(...masksForFallbackSpan(span, patterns));
+  }
+  const rendered = applyRedactionMasks(record, masks);
+  // The terminator is structure, not content: a rule that consumed it must not glue this line
+  // onto the next, so the record keeps its place.
+  return terminated && rendered.endsWith('\n') ? rendered.slice(0, -1) : rendered;
+}
+
+/** The distinct decoded string values the rules match, collected from the original record. */
+function matchedDecodedValues(
+  root: Record<string, unknown>,
+  patterns: readonly RegExp[],
+): string[] {
+  const matched = new Set<string>();
+  const stack: (Record<string, unknown> | unknown[])[] = [root];
+  while (stack.length > 0) {
+    const container = stack.pop();
+    if (!container) continue;
+    const children: [string | number, unknown][] = Array.isArray(container)
+      ? container.map((value, index): [string | number, unknown] => [index, value])
+      : Object.entries(container);
+    for (const [, value] of children) {
+      if (typeof value === 'string') {
+        if (collectRedactionMasks(value, patterns).length > 0) matched.add(value);
+      } else if (value !== null && typeof value === 'object') {
+        stack.push(value);
+      }
+    }
+  }
+  return [...matched];
 }
 
 /**
- * One source line as the rules render it: a fallback field the rules match in whole is masked
- * across the field's own span, because a rule anchored to the value's edges matches the value the
- * readers extract but never the line carrying it; then the line reads through its escapes, so the
- * raw text around the fields carries the redaction the fields carry.
+ * The masks a matched decoded value contributes to the line: every value match translated onto
+ * each original span where the value appears, read through the line's escape layers — anchored
+ * rules meet the value JSON decoding yields, at the place the line spells it. Null when the line
+ * does not spell the value at all; the record is then ambiguous to mask.
  */
-function redactNetworkSourceLine(
+function masksForMatchedValue(
   line: string,
-  json: Record<string, unknown> | null,
+  value: string,
   patterns: readonly RegExp[],
-): string {
+): RedactionMask[] | null {
+  const valueMasks = collectRedactionMasks(value, patterns);
+  if (valueMasks.length === 0) return [];
   const masks: RedactionMask[] = [];
-  for (const { start, end, value } of fallbackValueSpans(line, json)) {
-    // Only a whole-value match needs the span: a partial reading of the value is the line-level
-    // pass's own to make, over the same text.
-    if (redactEscapedText(value, patterns) !== WHOLE_VALUE_REDACTION) continue;
-    masks.push({ start, hidden: start, end, shown: WHOLE_VALUE_REDACTION });
+  let located = false;
+  for (const reading of escapedReadings(line)) {
+    let from = 0;
+    for (;;) {
+      const at = reading.text.indexOf(value, from);
+      if (at < 0) break;
+      located = true;
+      for (const { start, end, shown } of valueMasks) {
+        masks.push({
+          start: reading.originalAt(at + start),
+          hidden: reading.originalAt(at + start),
+          end: reading.originalAt(at + end),
+          shown,
+        });
+      }
+      from = at + 1;
+    }
   }
-  return redactEscapedText(masks.length > 0 ? applyRedactionMasks(line, masks) : line, patterns);
+  return located ? masks : null;
 }
 
-/** A fallback field value with the span it occupies in the line. */
-type FallbackValueSpan = Readonly<{ start: number; end: number; value: string }>;
+/** The masks a fallback field's value contributes: every value match, onto the field's own span. */
+function masksForFallbackSpan(
+  span: NetworkFieldSpan,
+  patterns: readonly RegExp[],
+): RedactionMask[] {
+  return collectRedactionMasks(span.value, patterns).map(({ start, end, shown }) => ({
+    start: span.start + start,
+    hidden: span.start + start,
+    end: span.start + end,
+    shown,
+  }));
+}
 
 /**
  * Every value the raw-line readers would extract from this line, with its span: each reader's
  * record path wins over its raw-line path, so a key the record holds adds no span — its value is
- * already redacted where it was decoded.
+ * masked where it was decoded.
  */
 function fallbackValueSpans(
   line: string,
   json: Record<string, unknown> | null,
-): readonly FallbackValueSpan[] {
-  const spans: FallbackValueSpan[] = [];
+): readonly NetworkFieldSpan[] {
+  const spans: NetworkFieldSpan[] = [];
   if (!readNetworkJsonString(json, ['url', 'requestUrl'])) {
     const url = groupSpan(URL_FIELD.exec(line), 1) ?? groupSpan(URL_REGEX.exec(line), 0);
     if (url) spans.push(url);
@@ -397,85 +461,20 @@ function fallbackValueSpans(
     json?.requestHeaders === undefined &&
     json?.responseHeaders === undefined
   ) {
-    const headers = groupSpan(NETWORK_HEADERS_FIELD_PATTERN.exec(line), 1);
+    const headers = findNetworkHeadersSpan(line);
     if (headers) spans.push(headers);
   }
   for (const keys of [REQUEST_BODY_FALLBACK_KEYS, RESPONSE_BODY_FALLBACK_KEYS]) {
-    const span = bodyFallbackSpan(line, json, keys);
-    if (span) spans.push(span);
-  }
-  return spans;
-}
-
-function bodyFallbackSpan(
-  line: string,
-  json: Record<string, unknown> | null,
-  keys: readonly string[],
-): FallbackValueSpan | undefined {
-  for (const key of keys) {
-    if (json?.[key] !== undefined) return undefined;
-    const match = networkBodyFieldPattern(key).exec(line);
-    const indices = match?.indices?.[1];
-    if (indices && match?.[1]) return trimmedSpan(match[1], indices);
-  }
-  return undefined;
-}
-
-/** The group's span in the line, as the readers would trim it; undefined when it holds no text. */
-function groupSpan(match: RegExpExecArray | null, group: number): FallbackValueSpan | undefined {
-  const indices = (
-    match as (RegExpExecArray & { indices?: readonly (readonly [number, number])[] }) | null
-  )?.indices?.[group];
-  if (!match || !indices || !match[group]) return undefined;
-  return trimmedSpan(match[group], indices);
-}
-
-function trimmedSpan(
-  value: string,
-  indices: readonly [number, number],
-): FallbackValueSpan | undefined {
-  const trimmed = value.trim();
-  if (!trimmed) return undefined;
-  const start = indices[0] + (value.length - value.trimStart().length);
-  return { start, end: start + trimmed.length, value: trimmed };
-}
-
-/**
- * Redacts every string value of the parsed record in place, walking with an explicit stack so a
- * hostile nesting cannot exhaust the call stack and no depth blanket hides a value. Every string
- * is tested; only the matching ones are replaced. Returns whether any string changed.
- */
-function sanitizeDecodedNetworkValue(
-  root: Record<string, unknown>,
-  patterns: readonly RegExp[],
-): boolean {
-  let changed = false;
-  const stack: (Record<string, unknown> | unknown[])[] = [root];
-  while (stack.length > 0) {
-    const container = stack.pop();
-    if (!container) continue;
-    const children: [string | number, unknown][] = Array.isArray(container)
-      ? container.map((value, index): [string | number, unknown] => [index, value])
-      : Object.entries(container);
-    for (const [key, value] of children) {
-      if (typeof value === 'string') {
-        const redacted = redactEscapedText(value, patterns);
-        if (redacted !== value) {
-          // JSON.parse yields plain records and arrays; the slot write reaches either by key.
-          (container as Record<string | number, unknown>)[key] = redacted;
-          changed = true;
-        }
-      } else if (isJsonContainer(value)) {
-        stack.push(value);
+    for (const key of keys) {
+      if (json?.[key] !== undefined) break;
+      const span = findNetworkBodySpan(line, key);
+      if (span) {
+        spans.push(span);
+        break;
       }
     }
   }
-  return changed;
-}
-
-/** The structured values of a parsed record: plain containers only, never primitives or null. */
-function isJsonContainer(value: unknown): value is Record<string, unknown> | unknown[] {
-  return value !== null && typeof value === 'object';
+  return spans;
 }
 
 type NetworkIdentity = Readonly<{
