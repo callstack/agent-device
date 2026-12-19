@@ -117,11 +117,7 @@ export function verifiedParentHoldsSessionLease(params: {
   ref: SessionRef;
   session: SessionState;
   sessionStore: SessionStore;
-  /**
-   * #5129: when set, retention following the parent requires the verified parent to hold this
-   * exact device as well. A shard can move an attempt to a different simulator under the same
-   * lease; that attempt's runner belongs to its device, not to a parent on another one.
-   */
+  /** When set, the verified parent must hold this exact device as well as the lease. */
   device?: DeviceInfo;
 }): boolean {
   const parentRef = params.req.internal?.testAttemptParent;
@@ -130,20 +126,19 @@ export function verifiedParentHoldsSessionLease(params: {
   // Withhold only for the tracked child: the closing session must not be the parent the binding
   // names, so the parent's own close still ends the lease.
   if (params.ref.address === parentRef.address) return false;
-  const parentLease = params.sessionStore.resolveSessionLease(parentRef);
+  const parent = params.sessionStore.resolveSessionLeaseAndDevice(parentRef);
   const sameLease = Boolean(
-    parentLease &&
-    parentLease.leaseId === lease.leaseId &&
-    parentLease.tenantId === lease.tenantId &&
-    parentLease.runId === lease.runId &&
-    parentLease.clientId === lease.clientId,
+    parent.lease &&
+    parent.lease.leaseId === lease.leaseId &&
+    parent.lease.tenantId === lease.tenantId &&
+    parent.lease.runId === lease.runId &&
+    parent.lease.clientId === lease.clientId,
   );
   if (!sameLease) return false;
   if (params.device === undefined) return true;
-  const parentDevice = params.sessionStore.resolveSessionDevice(parentRef);
   return (
-    parentDevice !== undefined &&
-    sameDeviceIdentity(deviceIdentity(parentDevice), deviceIdentity(params.device))
+    parent.device !== undefined &&
+    sameDeviceIdentity(deviceIdentity(parent.device), deviceIdentity(params.device))
   );
 }
 

@@ -231,26 +231,34 @@ export async function runSessionCloseTeardown(params: {
     deviceShutdownDenied: params.deviceShutdownDenied === true,
   });
   const { shutdownRequested, ...stopReasons } = deviceStop;
-  // #5129: an attempt's inherited lease is withheld at release while the verified parent holds
-  // it, so the lease does not end here and the execution host stays for the parent — but only
-  // when the parent holds this same device; a shard-moved attempt finalizes its own runner.
-  const retainExecutionHost = params.platformResourceCleanup.retainExecutionHostAfterClose({
-    device: session.device,
-    shutdownRequested,
-    hasScreenRecording: Boolean(session.screenRecording),
-    leaseWillEnd:
-      Boolean(session.lease) &&
+  // #5129: two decisions, kept separate. The verified same-lease parent withholds this close's
+  // lease release on any device, so the lease truthfully survives (leaseWillEnd false). Retention
+  // follows the policy, but is independently vetoed when the parent holds a different device:
+  // that device's runner settles with the session even when the policy would retain it.
+  const parentHoldsLease = verifiedParentHoldsSessionLease({ req, ref, session, sessionStore });
+  const leaseWillEnd =
+    Boolean(session.lease) &&
+    !parentHoldsLease &&
+    !(await attemptCleanup('lease_retention', async () =>
+      inspectSessionLeaseRetainedOnClose({ session, leaseRegistry: params.leaseRegistry }),
+    ));
+  const retainExecutionHost =
+    params.platformResourceCleanup.retainExecutionHostAfterClose({
+      device: session.device,
+      shutdownRequested,
+      hasScreenRecording: Boolean(session.screenRecording),
+      leaseWillEnd,
+    }) &&
+    !(
+      parentHoldsLease &&
       !verifiedParentHoldsSessionLease({
         req,
         ref,
         session,
         sessionStore,
         device: session.device,
-      }) &&
-      !(await attemptCleanup('lease_retention', async () =>
-        inspectSessionLeaseRetainedOnClose({ session, leaseRegistry: params.leaseRegistry }),
-      )),
-  });
+      })
+    );
   const configuredRuntimeHints = sessionStore.getRuntimeHints(sessionName);
   const resourceStops = sessionResourceStopSteps({
     ref,

@@ -217,28 +217,24 @@ export class SessionStore {
     return entry === ref.lifetime ? entry.current : undefined;
   }
 
-  /**
-   * #5129: the live session's own device-claim ownership, resolved fresh on every call so a
-   * decision never rests on a captured snapshot.
-   */
+  /** #5129: the live session's own claim ownership, resolved fresh on every call. */
   resolveClaimOwnership(ref: SessionLifetimeRef): SessionState['deviceClaim'] {
     return this.resolveCurrent(ref)?.deviceClaim;
   }
 
-  /** #5129: the live session's admitted lease, resolved fresh on every call. */
-  resolveSessionLease(ref: SessionLifetimeRef): SessionState['lease'] {
-    return this.resolveCurrent(ref)?.lease;
-  }
-
-  /** #5129: the live session's current device, resolved fresh on every call. */
-  resolveSessionDevice(ref: SessionLifetimeRef): DeviceInfo | undefined {
-    return this.resolveCurrent(ref)?.device;
+  /** #5129: the live session's lease and device, resolved fresh on every call. */
+  resolveSessionLeaseAndDevice(ref: SessionLifetimeRef): {
+    lease: SessionState['lease'];
+    device: DeviceInfo | undefined;
+  } {
+    const session = this.resolveCurrent(ref);
+    return { lease: session?.lease, device: session?.device };
   }
 
   /**
-   * The session that stands between this open and `deviceId`: the exact-device holder unless it
-   * is the caller's own session or a verified `exemptSession` (#5129), in which case any other
-   * overlapping holder still conflicts. The exemption covers the parent alone, not a second holder.
+   * The session standing between this open and `deviceId`: the exact-device holder unless it
+   * is the caller's own session or a verified `exemptSession` (#5129); any other overlapping
+   * holder still conflicts.
    */
   findDeviceConflictHolder(
     deviceId: string,
