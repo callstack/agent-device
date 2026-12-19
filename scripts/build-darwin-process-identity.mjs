@@ -17,16 +17,23 @@ const outputDir = path.join(root, 'native');
 const output = path.join(outputDir, 'darwin-process-identity.node');
 
 function nodeIncludeDir() {
-  const configured = execFileSync(process.execPath, ['-p', 'process.config.variables.node_prefix'], {
-    encoding: 'utf8',
-  }).trim();
-  const candidate = path.join(configured, 'include', 'node');
-  if (!fs.existsSync(path.join(candidate, 'node_api.h'))) {
-    throw new Error(
-      `node_api.h not found under ${candidate}; the running Node install must ship its headers`,
-    );
+  // Headers live beside the real executable; the configuration prefix is the fallback.
+  const candidates = [
+    path.resolve(path.dirname(process.execPath), '..', 'include', 'node'),
+    path.join(
+      execFileSync(process.execPath, ['-p', 'process.config.variables.node_prefix'], {
+        encoding: 'utf8',
+      }).trim(),
+      'include',
+      'node',
+    ),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(path.join(candidate, 'node_api.h'))) return candidate;
   }
-  return candidate;
+  throw new Error(
+    `node_api.h not found under ${candidates.join(' or ')}; the running Node install must ship its headers`,
+  );
 }
 
 function main() {

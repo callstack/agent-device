@@ -2,7 +2,6 @@ import {
   classifyProcessIdentityReadFailure,
   hostPlatform,
   isProcessAlive,
-  isProcessZombie,
   readDarwinIdentity,
   processStartTimesDiffer,
   isProcessPid,
@@ -34,12 +33,9 @@ export function isAgentDeviceDaemonCommand(command: string): boolean {
 }
 
 /**
- * The one production verifier. Ownership needs all three, independently observed before any
- * signal: a live pid, an explicit non-zombie state, and a readable daemon command whose recorded
- * lifetime the read confirmed. Darwin answers all three from one validated observation, so the
- * state, the birth and the command can never name different lifetimes. `onUnavailable` carries
- * the failure of the read when it never answered; an unreadable, mismatched, or empty command
- * refuses whatever the lifetime says.
+ * The one production verifier. On Darwin, one validated observation answers the live pid, the
+ * explicit non-zombie state, and the matching command before any signal. Every other platform
+ * keeps its existing command-only proof. An unreadable, mismatched, or empty command refuses.
  */
 export function isAgentDeviceDaemonProcess(
   pid: number,
@@ -50,7 +46,6 @@ export function isAgentDeviceDaemonProcess(
   if (hostPlatform() === 'darwin')
     return isDarwinDaemonProcess(pid, expectedStartTime, onUnavailable);
   if (!isProcessAlive(pid)) return false;
-  if (isProcessZombie(pid)) return false;
   const command = readProcessCommand(pid, expectedStartTime, onUnavailable);
   if (!command) return false;
   return isAgentDeviceDaemonCommand(command);

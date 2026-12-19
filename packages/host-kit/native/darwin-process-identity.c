@@ -4,12 +4,12 @@
  * KERN_PROC_PID answers the explicit state and microsecond birth; the record is verified before
  * it is believed (whole-record length, matching p_pid, valid birth, a documented state — an
  * unknown state is malformed, never a guessed alive). KERN_PROCARGS2 answers the argv: the
- * buffer is [int32 argc][path padded to a multiple of eight, at least sixteen][argv×argc]
- * [environment…], and the argv offset is computed from the path's own length, so exactly argc
- * strings are read and the environment is never reachable. The argv read is bracketed by two
- * identity reads of the same birth — scheduling state moves for a live process and proves
- * nothing, so the bracket compares the birth alone. Missing, denied (exact errno), failed,
- * malformed and changed stay distinct; nothing fabricates a state, a birth, or a command.
+ * buffer is [int32 argc][path padded to the pointer width][argv×argc][environment…], the argv
+ * offset is computed from the path's own length, and exactly argc strings are read, so the
+ * environment is never reachable. The command is read twice around the identity bracket: exec
+ * preserves the birth but replaces the argv, and a collection that moved answers `changed`.
+ * Missing, denied (exact errno), failed, malformed and changed stay distinct; nothing
+ * fabricates a state, a birth, or a command.
  *
  * Built universal (arm64 + x86_64) by scripts/build-darwin-process-identity.mjs during
  * `pnpm build` on macOS; the published package ships the prebuilt binary. Darwin-only.
@@ -34,11 +34,9 @@
 
 #define DPI_LIST_MAX_ENTRIES 32768
 
-/* The argv block's path field: the path plus its NUL, padded to a multiple of eight, at least
- * sixteen bytes, before the first argv string. Verified against live reads of paths from ten to
- * forty-six characters; a rule the kernel changes would garble commands, which every matcher
- * then refuses — never a permission it grants. */
-#define DPI_PATH_FIELD_MIN 16
+/* XNU aligns the path region to the target's pointer width (exec_extract_strings); every
+ * process on supported macOS is 64-bit, so the width is eight. */
+#define DPI_PATH_ALIGN 8
 
 /* The exact errno name the C library reports, for the typed refusal channel. */
 static const char *napi_errno_name(int code) {
@@ -108,7 +106,62 @@ static int classify_errno(int code) {
   return 2;
 }
 
-/* Joins exactly the argc strings the buffer declares; the environment tail stays unreachable. */
+/* Parses one KERN_PROCARGS2 buffer: [int32 argc][executable path][alignment NULs][argv×argc]
+ * [environment…]. Every length and every NUL is validated before any pointer advances, the
+ * padding must agree with the pointer-width rule, and exactly argc strings are read — the
+ * environment tail stays unreachable. *outcome receives the typed result; *errno_code the exact
+ * errno when a sysctl read met one. Returns a malloc'd joined string, or NULL. */
+static char *parse_args_buffer(const char *buffer, size_t length, const char **outcome,
+                               int *errno_code) {
+  *outcome = "malformed";
+  *errno_code = 0;
+  /* The smallest honest buffer: argc plus a path region of at least one alignment unit. */
+  if (length < sizeof(int) + DPI_PATH_ALIGN) return NULL;
+  int argc = 0;
+  memcpy(&argc, buffer, sizeof(argc));
+  if (argc <= 0 || argc > 4096) return NULL;
+  const char *cursor = buffer + sizeof(int);
+  const char *end = buffer + length;
+  const char *path_stop = memchr(cursor, '\0', (size_t)(end - cursor));
+  if (path_stop == NULL) return NULL;
+  size_t path_span = (size_t)(path_stop - cursor) + 1;
+  size_t padded = (path_span + DPI_PATH_ALIGN - 1) / DPI_PATH_ALIGN * DPI_PATH_ALIGN;
+  if ((size_t)(cursor + padded - buffer) > length) return NULL;
+  /* The alignment bytes after the path must all be NUL — inconsistent padding is malformed. */
+  for (size_t i = path_span; i < padded; i++) {
+    if (cursor[i] != '\0') return NULL;
+  }
+  cursor += padded;
+  /* Locate every string before joining: each needs its NUL inside the buffer. */
+  const char *stops[4096];
+  size_t joined_length = 1;
+  for (int i = 0; i < argc; i++) {
+    const char *stop = memchr(cursor, '\0', (size_t)(end - cursor));
+    if (stop == NULL) return NULL;
+    stops[i] = cursor;
+    joined_length += (size_t)(stop - cursor) + 1;
+    cursor = stop + 1;
+  }
+  char *joined = malloc(joined_length);
+  if (joined == NULL) {
+    *outcome = "failed";
+    *errno_code = ENOMEM;
+    return NULL;
+  }
+  joined[0] = '\0';
+  size_t offset = 0;
+  for (int i = 0; i < argc; i++) {
+    const char *stop = memchr(stops[i], '\0', (size_t)(end - stops[i]));
+    size_t span = (size_t)(stop - stops[i]);
+    if (i > 0) joined[offset++] = ' ';
+    memcpy(joined + offset, stops[i], span);
+    offset += span;
+  }
+  joined[offset] = '\0';
+  *outcome = "read";
+  return joined;
+}
+
 static char *read_argv(pid_t pid, const char **outcome, int *errno_code) {
   *outcome = "";
   *errno_code = 0;
@@ -121,13 +174,12 @@ static char *read_argv(pid_t pid, const char **outcome, int *errno_code) {
     *errno_code = code;
     return NULL;
   }
-  if (length <= sizeof(int) + DPI_PATH_FIELD_MIN) {
-    *outcome = "malformed";
-    return NULL;
-  }
-  char *buffer = calloc(1, length);
+  /* The size query may over-report; every string must still carry its NUL inside the returned
+   * length, and observe()'s second read catches a collection that races an exec. */
+  char *buffer = calloc(1, length == 0 ? 1 : length);
   if (buffer == NULL) {
     *outcome = "failed";
+    *errno_code = ENOMEM;
     return NULL;
   }
   if (sysctl(name, 3, buffer, &length, NULL, 0) != 0) {
@@ -138,60 +190,8 @@ static char *read_argv(pid_t pid, const char **outcome, int *errno_code) {
     *errno_code = code;
     return NULL;
   }
-  int argc = 0;
-  memcpy(&argc, buffer, sizeof(argc));
-  if (argc <= 0 || argc > 4096) {
-    free(buffer);
-    *outcome = "malformed";
-    return NULL;
-  }
-  char *cursor = buffer + sizeof(int);
-  char *path_end = memchr(cursor, '\0', length - sizeof(int));
-  if (path_end == NULL) {
-    free(buffer);
-    *outcome = "malformed";
-    return NULL;
-  }
-  size_t path_span = (size_t)(path_end - cursor) + 1; /* path plus its NUL */
-  size_t padded = (path_span + 7) / 8 * 8;
-  if (padded < DPI_PATH_FIELD_MIN) padded = DPI_PATH_FIELD_MIN;
-  cursor += padded;
-  if ((size_t)(cursor - buffer) >= length) {
-    free(buffer);
-    *outcome = "malformed";
-    return NULL;
-  }
-  size_t joined_length = 1;
-  for (int i = 0; i < argc; i++) {
-    char *stop = memchr(cursor, '\0', (size_t)(buffer + length - cursor));
-    if (stop == NULL) {
-      free(buffer);
-      *outcome = "malformed";
-      return NULL;
-    }
-    joined_length += (size_t)(stop - cursor) + 1;
-    cursor = stop + 1;
-  }
-  char *joined = malloc(joined_length);
-  if (joined == NULL) {
-    free(buffer);
-    *outcome = "failed";
-    return NULL;
-  }
-  joined[0] = '\0';
-  cursor = buffer + sizeof(int) + padded;
-  size_t offset = 0;
-  for (int i = 0; i < argc; i++) {
-    char *stop = memchr(cursor, '\0', (size_t)(buffer + length - cursor));
-    size_t span = (size_t)(stop - cursor);
-    if (i > 0) joined[offset++] = ' ';
-    memcpy(joined + offset, cursor, span);
-    offset += span;
-    cursor = stop + 1;
-  }
-  joined[offset] = '\0';
+  char *joined = parse_args_buffer(buffer, length, outcome, errno_code);
   free(buffer);
-  *outcome = "read";
   return joined;
 }
 
@@ -222,8 +222,6 @@ static void observe(pid_t pid, dpi_observation *out) {
   const char *argv_outcome = "";
   int argv_errno = 0;
   out->command = read_argv(pid, &argv_outcome, &argv_errno);
-  out->command_outcome = argv_outcome;
-  out->command_errno = argv_errno;
   dpi_identity second;
   memset(&second, 0, sizeof(second));
   rc = read_identity(pid, &second);
@@ -250,6 +248,24 @@ static void observe(pid_t pid, dpi_observation *out) {
     out->status = "changed";
     return;
   }
+  /* Exec preserves the birth but replaces the argv (XNU's pid version, unexposed by
+   * KERN_PROC_PID), so the command is read twice: two reads that agree bracket one collection. */
+  const char *second_outcome = "";
+  int second_errno = 0;
+  char *second_command = read_argv(pid, &second_outcome, &second_errno);
+  int consistent = strcmp(second_outcome, argv_outcome) == 0 && second_errno == argv_errno &&
+                   ((second_command == NULL) == (out->command == NULL)) &&
+                   (second_command == NULL || strcmp(second_command, out->command) == 0);
+  free(second_command);
+  if (!consistent) {
+    free(out->command);
+    out->command = NULL;
+    out->status = "changed";
+    return;
+  }
+  out->command_outcome = argv_outcome;
+  out->command_errno = argv_errno;
+  /* The state reported is the second read's: the current explicit state of the bracketed birth. */
   out->status = "found";
   out->state = second.state;
   out->birth_sec = second.birth_sec;
@@ -306,7 +322,6 @@ static napi_value observe_js(napi_env env, napi_callback_info info) {
   return result;
 }
 
-/* The bounded pid/ppid listing: one KERN_PROC_ALL read, no command, no environment. */
 static napi_value list_js(napi_env env, napi_callback_info info) {
   int name[3] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL};
   size_t length = 0;
@@ -354,12 +369,49 @@ static napi_value list_js(napi_env env, napi_callback_info info) {
   return entries;
 }
 
+/* The test seam: the production parser over one supplied buffer. */
+static napi_value parse_buffer_js(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value args[1];
+  napi_get_cb_info(env, info, &argc, args, NULL, NULL);
+  if (argc < 1) {
+    napi_throw_type_error(env, NULL, "parseBuffer expects a buffer");
+    return NULL;
+  }
+  void *data = NULL;
+  size_t length = 0;
+  napi_typedarray_type type;
+  if (napi_get_typedarray_info(env, args[0], &type, &length, &data, NULL, NULL) != napi_ok ||
+      type != napi_uint8_array) {
+    napi_throw_type_error(env, NULL, "parseBuffer expects a Uint8Array");
+    return NULL;
+  }
+  const char *outcome = "malformed";
+  int errno_code = 0;
+  char *joined = parse_args_buffer((const char *)data, length, &outcome, &errno_code);
+  napi_value result;
+  napi_create_object(env, &result);
+  string_property(env, result, "outcome", outcome);
+  string_property(env, result, "errno", errno_code != 0 ? napi_errno_name(errno_code) : "");
+  napi_value command;
+  if (joined == NULL) {
+    napi_get_null(env, &command);
+  } else {
+    napi_create_string_utf8(env, joined, NAPI_AUTO_LENGTH, &command);
+    free(joined);
+  }
+  napi_set_named_property(env, result, "command", command);
+  return result;
+}
+
 static napi_value init(napi_env env, napi_value exports) {
   napi_value fn;
   napi_create_function(env, "observe", NAPI_AUTO_LENGTH, observe_js, NULL, &fn);
   napi_set_named_property(env, exports, "observe", fn);
   napi_create_function(env, "list", NAPI_AUTO_LENGTH, list_js, NULL, &fn);
   napi_set_named_property(env, exports, "list", fn);
+  napi_create_function(env, "parseBuffer", NAPI_AUTO_LENGTH, parse_buffer_js, NULL, &fn);
+  napi_set_named_property(env, exports, "parseBuffer", fn);
   return exports;
 }
 

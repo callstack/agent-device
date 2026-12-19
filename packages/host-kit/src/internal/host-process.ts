@@ -339,8 +339,11 @@ export function readDarwinIdentity(pid: number): DarwinIdentity {
   if (observer === null)
     return {
       outcome: 'unanswered',
+      // A missing artifact is a tool the host never had: the typed refusal, not a host-load hint.
       failure: {
-        error: new Error('the darwin-process-identity addon is not built'),
+        error: Object.assign(new Error('the darwin-process-identity addon is not built'), {
+          code: 'ENOENT',
+        }),
         tool: 'darwin-process-identity',
       },
     };

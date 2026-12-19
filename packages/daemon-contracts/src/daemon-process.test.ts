@@ -174,17 +174,15 @@ test('stop verification requires one validated observation before any signal', (
       false,
     );
     assert.equal(observed.length, 1);
-    // Off Darwin the command stays the only proof: a zombie or an unreadable command refuses.
+    // Off Darwin the command stays the only proof, exactly as before: an unreadable or
+    // mismatched command refuses; the daemon's own command verifies.
     vi.mocked(hostProcess.hostPlatform).mockReturnValue('linux');
-    vi.spyOn(hostProcess, 'isProcessZombie').mockReturnValue(false);
     const command = vi.spyOn(hostProcess, 'readProcessCommand').mockReturnValue(null);
     assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
     command.mockReturnValue('vim src/daemon.ts');
     assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
     command.mockReturnValue(daemonCommand);
     assert.equal(isAgentDeviceDaemonProcess(pid, startTime), true);
-    vi.mocked(hostProcess.isProcessZombie).mockReturnValue(true);
-    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
     assert.deepEqual(
       kill.mock.calls.filter(([, signal]) => signal !== 0),
       [],

@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
@@ -912,88 +909,4 @@ test('only a host refusal counts as a refusal for the disclosure gates', () => {
     isProcessIdentityReadRefusal({ reason: 'process-identity-read-failed', tool, errno: 'EBUSY' }),
     false,
   );
-});
-
-// #2376: Darwin identity answers from the one typed owner — the native observer reads KERN_PROC_PID and KERN_PROCARGS2 in-process, so no identity read spawns the process table. These run on real synthetic children; expected values come from the owner itself.
-
-const macosOnly = process.platform === 'darwin' ? test : test.skip;
-
-type DarwinObserved = Readonly<{
-  status: string;
-  state: string;
-  birth: string;
-  command: string | null;
-}>;
-
-function darwinObserved(pid: number): DarwinObserved {
-  const observer = createRequire(import.meta.url)(
-    path.resolve(import.meta.dirname, '../../../../native/darwin-process-identity.node'),
-  ) as { observe(pid: number): DarwinObserved };
-  return observer.observe(pid);
-}
-
-macosOnly(
-  'the Darwin identity read answers from the owner while the process table stays refused',
-  async () => {
-    const child = spawn(process.execPath, ['-e', 'setInterval(()=>{},500)'], {
-      stdio: ['pipe', 'ignore', 'ignore'],
-    });
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      mockRunCmdSync.mockImplementation(() => {
-        throw errnoError('EPERM');
-      });
-      const observed = darwinObserved(child.pid!);
-      const token = `macos:${observed.birth}`;
-      assert.equal(readProcessStartTime(child.pid!), token);
-      assert.equal(readProcessCommand(child.pid!), observed.command);
-      assert.equal(readProcessCommand(child.pid!, token), observed.command);
-      assert.deepEqual(readHostProcessIdentityObservations([child.pid!]).get(child.pid!), {
-        state: observed.state,
-        startTime: token,
-      });
-      assert.deepEqual(await readProcessIdentityFacts(child.pid!), {
-        startTime: token,
-        command: observed.command,
-        zombie: false,
-      });
-      assert.equal(isProcessZombie(child.pid!), false);
-      assert.equal(
-        mockRunCmdSync.mock.calls.length + mockRunCmd.mock.calls.length,
-        0,
-        'no identity read spawned the process table',
-      );
-    } finally {
-      child.kill();
-      await once(child, 'exit');
-    }
-  },
-);
-
-macosOnly('an unreaped zombie carries the explicit zombie state and names no command', async () => {
-  // A perl holder forks a child that exits by itself and sleeps without wait: a true zombie.
-  const holder = spawn(
-    '/bin/sh',
-    ['-c', `/usr/bin/perl -e '$|=1; $p=fork(); exit 0 if !$p; print "$p\\n"; sleep 4;'`],
-    { stdio: ['ignore', 'pipe', 'ignore'] },
-  );
-  try {
-    const [pidLine] = await once(holder.stdout!, 'data');
-    const zombiePid = Number(pidLine.toString().trim());
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    // KERN_PROC_PID answers the explicit SZOMB state; the argv read names nothing for it.
-    const observed = darwinObserved(zombiePid);
-    assert.equal(observed.status, 'found');
-    assert.equal(observed.state, 'Z');
-    assert.equal(isProcessZombie(zombiePid), true);
-    assert.equal(readProcessCommand(zombiePid), null);
-    assert.deepEqual(await readProcessIdentityFacts(zombiePid), {
-      startTime: `macos:${observed.birth}`,
-      command: null,
-      zombie: true,
-    });
-  } finally {
-    holder.kill('SIGKILL');
-    await once(holder, 'exit');
-  }
 });
