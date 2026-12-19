@@ -5,6 +5,7 @@ import type { DeviceClaimPolicy } from '@agent-device/command-registry/types';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { AppError } from '@agent-device/kernel/errors';
 import { deviceClaimRuleForOwner } from './device-claim-rule.ts';
+import { replayTestAttemptParentSession } from './replay-test-attempt-session.ts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import {
   abandonDeviceClaim,
@@ -84,10 +85,19 @@ export function createDeviceClaimAdmission(params: {
     if (params.policy !== 'transient-exclusive' && observation === undefined) return;
     observation?.assertCurrent();
     const coverage = observation?.claimCoverage;
+    // A replay test attempt (#5129) runs under the claim its own parent session holds for the
+    // device, the way a session's claim covers the session itself; the attempt keeps covering
+    // its own commands too, for the runs whose parent holds nothing.
+    const attemptParentSession = replayTestAttemptParentSession(params.session);
     const result = await acquireTransientDeviceClaim({
       device,
       command: params.command,
-      coveredBySession: coverage?.session ?? params.session,
+      coveredBySessions:
+        coverage?.session !== undefined
+          ? [coverage.session]
+          : attemptParentSession === undefined
+            ? [params.session]
+            : [params.session, attemptParentSession],
       coveredClaimIsOwnedByRequest: (claim) => {
         if (observation) {
           observation.assertCurrent();

@@ -114,7 +114,7 @@ async function inspectTransientExactClaim(
 ): Promise<InspectedClaimSettlement | undefined> {
   const local = await decideTransientLocalClaim(
     resolveDeviceClaimPath(deviceKey, params.env),
-    { ...params, coveredBySession: params.session },
+    { ...params, coveredBySessions: [params.session] },
     owner,
   );
   return local?.status === 'covered' ? { status: 'held', claim: local.claim } : local;
@@ -307,13 +307,13 @@ export async function acquireTransientDeviceClaim(params: {
   device: DeviceInfo;
   command: string;
   /**
-   * The session this command runs in, i.e. the session whose own claim covers it.
-   * Unlike {@link acquireDeviceClaim}, this is not the session the record gets: a
+   * The sessions whose own claim covers this command, starting with the session the command
+   * runs in. Unlike {@link acquireDeviceClaim}, this is not the session the record gets: a
    * command-scoped claim stays attributable to the command that took it.
    */
-  coveredBySession: string;
+  coveredBySessions: readonly string[];
   /**
-   * Whether the live claim under {@link coveredBySession} was taken by this request's
+   * Whether the live claim under {@link coveredBySessions} was taken by this request's
    * workspace rather than merely recorded under the same session string. Session
    * addresses are copyable (#3345), so session equality alone lets a caller that
    * pasted another workspace's address act as that workspace's owner. Only an
@@ -360,13 +360,41 @@ export async function acquireTransientDeviceClaim(params: {
 }
 
 /**
+ * The live `open-session` claim a caller may run under without taking one of its own (#5129):
+ * the record for this device names one of `coveredSessions`, this daemon recorded it for
+ * `stateDir`, it is not abandoned, and the caller's coverage check accepts the workspace it was
+ * recorded from. A borrow reads the record; it never writes, so a borrower never holds a release
+ * token and cannot end the claim it runs under.
+ */
+export function findCoveringOpenSessionClaim(params: {
+  device: DeviceInfo;
+  coveredSessions: readonly string[];
+  coveredClaimIsOwnedByRequest: (claim: DeviceClaim) => boolean;
+  stateDir: string;
+  env: EnvMap;
+}): DeviceClaim | undefined {
+  const deviceKey = canonicalLocalDeviceKey(deviceClaimIdentity(params.device));
+  const claim = readDeviceClaimEntry(resolveDeviceClaimPath(deviceKey, params.env))?.claim;
+  if (
+    !claim ||
+    claim.claimOwnerKind !== 'open-session' ||
+    isAbandonedDeviceClaim(claim) ||
+    !isClaimOwnedByThisDaemon(claim, params.stateDir, readCurrentOwnerIdentity()) ||
+    !params.coveredSessions.includes(claim.session)
+  ) {
+    return undefined;
+  }
+  return params.coveredClaimIsOwnedByRequest(claim) ? claim : undefined;
+}
+
+/**
  * What a claim of this daemon means for a transient command, or `undefined` when settlement has to
  * decide. The record alone proves coverage; only a refusal asks the host about the owner.
  */
 async function decideTransientLocalClaim(
   claimPath: string,
   params: {
-    coveredBySession: string;
+    coveredBySessions: readonly string[];
     coveredClaimIsOwnedByRequest: (claim: DeviceClaim) => boolean;
     stateDir: string;
   },
@@ -386,7 +414,8 @@ async function decideTransientLocalClaim(
     return undefined;
   }
   if (claim.claimOwnerKind === 'open-session') {
-    return claim.session === params.coveredBySession && params.coveredClaimIsOwnedByRequest(claim)
+    return params.coveredBySessions.includes(claim.session) &&
+      params.coveredClaimIsOwnedByRequest(claim)
       ? { status: 'covered', claim }
       : undefined;
   }
