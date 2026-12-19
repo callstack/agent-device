@@ -686,8 +686,6 @@ test.each([
   assert.equal(processStartTimesDiffer(right, left), differs);
 });
 
-// #2376: the failure of a read that never ran, captured at the read that lost the evidence.
-
 function errnoError(code: string): Error {
   return Object.assign(new Error(`spawn refused with ${code}`), { code });
 }
@@ -697,7 +695,6 @@ test('the observer meets the read that never ran, in exactly one launch', () => 
   mockRunCmdSync.mockImplementation(() => {
     throw errnoError('EPERM');
   });
-  // The POSIX command read discloses its refused spawn exactly once; Darwin answers from the typed owner.
   const seen: Array<{ error: unknown; tool: string }> = [];
   const refused = readProcessCommand(4242, undefined, (f) => seen.push(f));
   assert.equal(refused, null);
@@ -728,7 +725,6 @@ test('a rejected pid launches nothing and observes nothing', () => {
 
 test('the command read observes its refused start-check and its refused command read in order', () => {
   psInstalledAt(PINNED_PS_COMMANDS);
-  // A refused start-check ends the read unread, exactly where the plain read returns nothing.
   mockRunCmdSync.mockImplementation(() => {
     throw errnoError('EPERM');
   });
@@ -740,7 +736,6 @@ test('the command read observes its refused start-check and its refused command 
   assert.equal(reads, 1);
   assert.equal(mockRunCmdSync.mock.calls.length, 1);
 
-  // A readable but different start time is a mismatch, not a refused read.
   mockRunCmdSync.mockReset();
   mockRunCmdSync.mockReturnValue({ stdout: 'Mon Aug 10 20:00:00 2026\n', stderr: '', exitCode: 0 });
   reads = 0;
@@ -751,7 +746,6 @@ test('the command read observes its refused start-check and its refused command 
   assert.equal(reads, 0);
   assert.equal(mockRunCmdSync.mock.calls.length, 1);
 
-  // A matching start time reads the command, and a refusal there is observed.
   mockRunCmdSync.mockReset();
   mockRunCmdSync.mockImplementation((_cmd: string, args: readonly string[]) => {
     if (args[3] === 'lstart=')

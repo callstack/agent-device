@@ -143,8 +143,7 @@ test.each([
   },
 );
 
-// #2376: a refused stop verification says so and keeps the retirement verdict; an answered read
-// keeps the ordinary error. The read is pinned at the production seam; no error class is imported.
+// #2376: a refused stop verification says so and keeps the retirement verdict; an answered read keeps the ordinary error.
 
 function errnoError(code: string): Error {
   return Object.assign(new Error(`spawn refused with ${code}`), { code });

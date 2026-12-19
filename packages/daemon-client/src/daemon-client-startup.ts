@@ -79,7 +79,7 @@ import type {
 type DaemonStartupWaitResult =
   | { kind: 'ready'; daemon: EnsuredDaemon }
   | { kind: 'early_exit'; exit: ExecDetachedExit }
-  | { kind: 'unproven'; error: AppError; identityUnavailable?: ProcessIdentityReadUnavailable }
+  | { kind: 'unproven'; error: AppError }
   | { kind: 'retry' }
   | { kind: 'exit_unobserved' }
   | { kind: 'stalled' }
@@ -559,14 +559,17 @@ async function attemptLocalDaemonStartup(
   if (startup.kind === 'retry') return { retry: true, phases: observation };
   if (startup.kind === 'unproven') {
     const startupError = normalizeError(startup.error);
+    const identityUnavailable = startupError.details?.identityUnavailable as
+      | ProcessIdentityReadUnavailable
+      | undefined;
     return {
       retry: false,
       startError: startupError.message,
       startupError,
-      ...(startup.identityUnavailable && isProcessIdentityReadRefusal(startup.identityUnavailable)
+      ...(identityUnavailable && isProcessIdentityReadRefusal(identityUnavailable)
         ? {
             reason: DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason,
-            identityUnavailable: startup.identityUnavailable,
+            identityUnavailable,
           }
         : {}),
       daemonProcess: { pid: launch.pid },
@@ -763,7 +766,7 @@ async function observeLiveDaemonStartup(
     // A real denial keeps the wrapped failure with its evidence; anything else propagates the unproven error itself.
     const refused = unproven.details?.identityUnavailable as ProcessIdentityReadUnavailable;
     if (refused !== undefined && isProcessIdentityReadRefusal(refused))
-      return { kind: 'unproven', error: unproven, identityUnavailable: refused };
+      return { kind: 'unproven', error: unproven };
     throw unproven;
   }
   if (

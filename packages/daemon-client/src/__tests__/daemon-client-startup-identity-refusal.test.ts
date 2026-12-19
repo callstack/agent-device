@@ -9,8 +9,7 @@ import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { captureHostEnvironment } from '@agent-device/host-kit/environment';
 import * as hostProcess from '@agent-device/host-kit/process';
 
-// #2376: the failure must name the unavailable read and its short action, never host load, a
-// sandbox, or escalation, and no signal may reach any process.
+// #2376: the failure must name the unavailable read and its short action, never a load, sandbox, or escalation hint.
 vi.mock('@agent-device/host-kit/command', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/command')>()),
   runCmdDetachedMonitored: vi.fn(),

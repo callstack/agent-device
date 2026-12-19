@@ -114,9 +114,6 @@ test('Windows stop must verify both identity fields in one CIM row', async () =>
   }
 });
 
-// #2376: ownership needs a live pid, an explicit non-zombie state, and a readable daemon command
-// whose recorded lifetime the same validated observation confirmed. Darwin answers all three from
-// one observation; every other platform keeps its command as the only proof.
 test('stop verification requires one validated observation before any signal', () => {
   const pid = 4242;
   const startTime = 'macos:1760000000:123456';

@@ -1,11 +1,7 @@
 /*
- * #2376: the Darwin process-identity observer behind host-kit's one identity owner.
- *
- * KERN_PROC_PID answers the explicit state and microsecond birth; the record is verified before
- * it is believed (record length, p_pid, birth, documented state). KERN_PROCARGS2 answers the argv:
- * [int32 argc][path padded to the pointer width][argv×argc][environment…], the argv offset computed
- * from the path's own length, exactly argc strings read, so the environment is never reachable.
- * The command is read twice around the identity bracket: exec preserves the birth but replaces the
+ * #2376: the Darwin process-identity observer behind host-kit's one identity owner. KERN_PROC_PID
+ * answers the verified explicit state and microsecond birth; KERN_PROCARGS2 answers the argv. The
+ * command is read twice around the identity bracket: exec preserves the birth but replaces the
  * argv, and a collection that moved answers `changed`. Nothing fabricates evidence. Built
  * universal by scripts/build-darwin-process-identity.mjs. Darwin-only.
  */
