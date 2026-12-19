@@ -20,11 +20,13 @@ import {
   DAEMON_TEARDOWN_GRACE_MS,
 } from './daemon-process.ts';
 import {
+  classifyProcessIdentityReadFailure,
   hostPlatform,
   readCurrentOwnerIdentity,
   readProcessIdentityFacts,
   readProcessStartTime,
   type OwnerIdentity,
+  type ProcessIdentityReadUnavailable,
 } from '@agent-device/host-kit/process';
 import {
   publishFileSync,
@@ -298,6 +300,12 @@ export type DaemonStartupLaunch = Readonly<{
   /** Resolves the startup birth before retirement; this is not authorization to signal. */
   readRetirementIdentity(): Promise<OwnerIdentity>;
   /**
+   * The failure of this launch's POSIX birth identity read, when that read never ran. Windows keeps
+   * its answer without this channel, so `undefined` there is not a successful read. It describes
+   * the read, never the pid's ownership.
+   */
+  readBirthUnavailable(): ProcessIdentityReadUnavailable | undefined;
+  /**
    * Ends the launch's Windows birth probe once its result can decide nothing, on a terminal
    * path that retires or keeps nothing: readiness, or the connect-denied refusal that signals
    * no daemon. Recorded birth evidence is kept either way; the in-flight CIM query is the one
@@ -312,6 +320,8 @@ type OwnedStartup = {
   pendingBirth?: Promise<void>;
   /** Cancels the in-flight Windows birth probe; safe once it has settled or never ran. */
   cancelBirthProbe?: () => void;
+  /** The failure captured by the POSIX birth read itself, when that read never ran. */
+  birthUnavailable?: ProcessIdentityReadUnavailable;
 };
 type PrivateReplayState = {
   paths: Readonly<DaemonPaths>;
@@ -403,6 +413,9 @@ export function launchDaemonProcess(
         releaseRetirementProbe() {
           settleBirthProbe(startup);
         },
+        readBirthUnavailable() {
+          return startup.birthUnavailable;
+        },
       }),
       joined: false,
     };
@@ -429,7 +442,13 @@ export function launchDaemonProcess(
         () => {},
       );
     } else {
-      startup.startTime = readProcessStartTime(monitored.pid) ?? undefined;
+      // The birth read's own failure travels with its null, without launching the tool again.
+      let birthUnavailable: ProcessIdentityReadUnavailable | undefined;
+      const birth = readProcessStartTime(monitored.pid, (failure) => {
+        birthUnavailable = classifyProcessIdentityReadFailure(failure);
+      });
+      startup.startTime = birth ?? undefined;
+      startup.birthUnavailable = birthUnavailable;
     }
     return startup.launch;
   } finally {

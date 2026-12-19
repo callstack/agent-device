@@ -1,5 +1,7 @@
 import fs from 'node:fs';
+import { isCommandTimeoutError } from './exec.ts';
 import {
+  ERRNO_CODE,
   isProcessAlive,
   processStartTimesDiffer,
   isProcessZombie,
@@ -9,11 +11,86 @@ import {
   readProcessStartTime,
   type HostProcessIdentityObservation,
 } from './host-process.ts';
+import type { ProcessIdentityReadFailure } from './host-process-types.ts';
 
 export type OwnerIdentity = {
   pid: number;
   startTime: string | null;
 };
+
+/**
+ * Why an identity read produced no evidence. These are nested `details.identityUnavailable`
+ * diagnostics, not thrown reasons: a refused read and a missing tool are distinct, and neither
+ * proves a sandbox.
+ */
+export const PROCESS_IDENTITY_READ_REASONS = {
+  // The host refused to run the process-table tool.
+  denied: 'process-identity-read-denied',
+  // The pinned process-table tool is not installed on this host.
+  toolMissing: 'process-identity-tool-missing',
+  // The read exceeded its budget before the host answered.
+  timeout: 'process-identity-read-timeout',
+  // The read failed for any other reason; `errno` names it when the host gave one.
+  failed: 'process-identity-read-failed',
+} as const;
+
+/** One {@link PROCESS_IDENTITY_READ_REASONS} spelling: the nested evidence discriminator. */
+export type ProcessIdentityReadUnavailableReason =
+  (typeof PROCESS_IDENTITY_READ_REASONS)[keyof typeof PROCESS_IDENTITY_READ_REASONS];
+
+/** Why an identity read produced no evidence: the refusal, the tool it ran, and the errno when one came. */
+export type ProcessIdentityReadUnavailable = Readonly<{
+  reason: ProcessIdentityReadUnavailableReason;
+  tool: string;
+  errno?: string;
+}>;
+
+/**
+ * Whether the unavailability is the process-table read not answering at all — refused, or the tool
+ * not installed — rather than a read that ran and failed, or one that ran out of time.
+ */
+export function isProcessIdentityReadRefusal(unavailable: ProcessIdentityReadUnavailable): boolean {
+  return (
+    unavailable.reason === PROCESS_IDENTITY_READ_REASONS.denied ||
+    unavailable.reason === PROCESS_IDENTITY_READ_REASONS.toolMissing
+  );
+}
+
+/**
+ * The typed reason a failed process-table read names, classified from the errno exec reported and
+ * never its message: `EPERM`/`EACCES` is a refused read, `ENOENT` a missing tool, exec's own
+ * deadline a timeout, and any other errno a failure the caller can quote.
+ */
+export function classifyProcessIdentityReadFailure(
+  failure: ProcessIdentityReadFailure,
+): ProcessIdentityReadUnavailable {
+  const { error, tool } = failure;
+  if (isCommandTimeoutError(error)) return { reason: PROCESS_IDENTITY_READ_REASONS.timeout, tool };
+  const errno = readExecErrnoCode(error);
+  if (errno === 'EPERM' || errno === 'EACCES')
+    return { reason: PROCESS_IDENTITY_READ_REASONS.denied, tool, errno };
+  if (errno === 'ENOENT') return { reason: PROCESS_IDENTITY_READ_REASONS.toolMissing, tool, errno };
+  return {
+    reason: PROCESS_IDENTITY_READ_REASONS.failed,
+    tool,
+    ...(errno !== undefined ? { errno } : {}),
+  };
+}
+
+/** Walks the cause chain exec leaves under its own error for the errno it reported, if any. */
+function readExecErrnoCode(error: unknown): string | undefined {
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current instanceof Error; depth += 1) {
+    const code = (current as NodeJS.ErrnoException).code;
+    if (typeof code === 'string' && ERRNO_CODE.test(code)) return code;
+    current = current.cause;
+  }
+  return undefined;
+}
+
+/** This process's identity, with the failure of the read that answered nothing, when it failed. */
+export type OwnerIdentityEvidence = OwnerIdentity &
+  Readonly<{ unavailable?: ProcessIdentityReadUnavailable }>;
 
 /** A process id accepted by Node's native signal API. */
 export function isProcessPid(value: unknown): value is number {
@@ -36,6 +113,21 @@ let currentOwnerIdentity: Readonly<OwnerIdentity> | undefined;
  */
 export function readCurrentOwnerIdentity(): OwnerIdentity {
   return rememberedOwnerIdentity() ?? rememberOwnerIdentity(readProcessStartTime(process.pid));
+}
+
+/**
+ * {@link readCurrentOwnerIdentity} with the failure of that same POSIX read; the remembering rule
+ * is unchanged. Windows keeps its answer without this channel.
+ */
+export function readCurrentOwnerIdentityEvidence(): OwnerIdentityEvidence {
+  const remembered = rememberedOwnerIdentity();
+  if (remembered) return remembered;
+  let unavailable: ProcessIdentityReadUnavailable | undefined;
+  const startTime = readProcessStartTime(process.pid, (failure) => {
+    unavailable = classifyProcessIdentityReadFailure(failure);
+  });
+  const identity = rememberOwnerIdentity(startTime);
+  return unavailable ? { ...identity, unavailable } : identity;
 }
 
 /** {@link readCurrentOwnerIdentity} for a caller that is already waiting: no blocking `ps`. */

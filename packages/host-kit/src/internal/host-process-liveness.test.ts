@@ -1,15 +1,22 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
-const { mockRunCmdSync, mockRunCmd } = vi.hoisted(() => ({
+const { mockRunCmdSync, mockRunCmd, mockIsCommandTimeoutError } = vi.hoisted(() => ({
   mockRunCmdSync: vi.fn(),
   mockRunCmd: vi.fn(),
+  mockIsCommandTimeoutError: vi.fn(),
 }));
 
 vi.mock('./exec.ts', async () => {
   const actual = await vi.importActual<typeof import('./exec.ts')>('./exec.ts');
-  return { ...actual, runCmd: mockRunCmd, runCmdSync: mockRunCmdSync };
+  return {
+    ...actual,
+    runCmd: mockRunCmd,
+    runCmdSync: mockRunCmdSync,
+    isCommandTimeoutError: mockIsCommandTimeoutError,
+  };
 });
 
 import {
@@ -23,7 +30,12 @@ import {
   readProcessIdentityFacts,
   processStartTimesDiffer,
 } from './host-process.ts';
+import {
+  classifyProcessIdentityReadFailure,
+  isProcessIdentityReadRefusal,
+} from './owner-identity.ts';
 import { mockLinuxProcessStatAbsent } from './host-proc.fixtures.ts';
+import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
 
 const readFile = fs.readFileSync;
 
@@ -76,6 +88,8 @@ beforeEach(() => {
   mockLinuxProcessStatAbsent();
   mockRunCmdSync.mockReset();
   mockRunCmd.mockReset();
+  mockIsCommandTimeoutError.mockReset();
+  mockIsCommandTimeoutError.mockReturnValue(false);
   vi.spyOn(fs, 'readFileSync').mockImplementation((...args) => {
     // The ps fixture must not borrow the real host's identity for a fabricated pid.
     if (String(args[0]) === '/proc/sys/kernel/random/boot_id') throw new Error('ENOENT');
@@ -650,4 +664,199 @@ test.each([
   assert.equal(processStartTimesDiffer(stored, 'posix:1763493000000'), false);
   assert.equal(processStartTimesDiffer('posix:1763493000000', stored), false);
   assert.equal(processStartTimesDiffer(stored, 'posix:corrupt-too'), false);
+});
+
+// #2376: the failure of a read that never ran, captured at the read that lost the evidence.
+
+/** An ordinary errno fixture: the shape the reads' exec layer leaves behind, without any AppError. */
+function errnoError(code: string): Error {
+  return Object.assign(new Error(`spawn refused with ${code}`), { code });
+}
+
+test('the start-time observer meets the read that never ran, in exactly one launch', () => {
+  psInstalledAt(PINNED_PS_COMMANDS);
+  mockRunCmdSync.mockImplementation(() => {
+    throw errnoError('EPERM');
+  });
+  const observed: Array<{ error: unknown; tool: string }> = [];
+  assert.equal(
+    readProcessStartTime(4242, (failure) => observed.push(failure)),
+    null,
+  );
+  assert.equal(observed.length, 1);
+  assert.equal((observed[0]!.error as NodeJS.ErrnoException).code, 'EPERM');
+  assert.ok(PINNED_PS_COMMANDS.includes(observed[0]!.tool));
+  assert.equal(
+    mockRunCmdSync.mock.calls.length,
+    1,
+    'the evidence is the read itself, never a second probe',
+  );
+});
+
+test('a table without the pid observes nothing', () => {
+  psInstalledAt(PINNED_PS_COMMANDS);
+  mockRunCmdSync.mockReturnValue({ stdout: '', stderr: '', exitCode: 1 });
+  const observed: unknown[] = [];
+  assert.equal(
+    readProcessStartTime(4242, (failure) => observed.push(failure)),
+    null,
+  );
+  assert.deepEqual(observed, []);
+});
+
+test('a rejected pid launches nothing and observes nothing', () => {
+  for (const pid of [0, -1, 1.5, Number.NaN]) {
+    assert.equal(
+      readProcessStartTime(pid, () => assert.fail(`observed for ${pid}`)),
+      null,
+    );
+  }
+  assert.equal(mockRunCmdSync.mock.calls.length, 0);
+});
+
+test('the command read observes its refused start-check and its refused command read in order', () => {
+  psInstalledAt(PINNED_PS_COMMANDS);
+  // A refused start-check ends the read unread, exactly where the plain read returns nothing.
+  mockRunCmdSync.mockImplementation(() => {
+    throw errnoError('EPERM');
+  });
+  let observed = 0;
+  assert.equal(
+    readProcessCommand(4242, 'posix:1', () => (observed += 1)),
+    null,
+  );
+  assert.equal(observed, 1);
+  assert.equal(mockRunCmdSync.mock.calls.length, 1);
+
+  // A readable but different start time is a mismatch, not a refused read.
+  mockRunCmdSync.mockReset();
+  mockRunCmdSync.mockReturnValue({
+    stdout: 'Mon Aug 10 20:00:00 2026\n',
+    stderr: '',
+    exitCode: 0,
+  });
+  observed = 0;
+  assert.equal(
+    readProcessCommand(4242, 'posix:1', () => (observed += 1)),
+    null,
+  );
+  assert.equal(observed, 0);
+  assert.equal(mockRunCmdSync.mock.calls.length, 1);
+
+  // A matching start time reads the command, and a refusal there is observed.
+  mockRunCmdSync.mockReset();
+  mockRunCmdSync.mockImplementation((_cmd: string, args: readonly string[]) => {
+    if (args[3] === 'lstart=')
+      return { stdout: 'Mon Aug 10 20:00:00 2026\n', stderr: '', exitCode: 0 };
+    throw errnoError('EPERM');
+  });
+  observed = 0;
+  assert.equal(
+    readProcessCommand(4242, posixToken(2026, 7, 10, 20, 0, 0), () => (observed += 1)),
+    null,
+  );
+  assert.equal(observed, 1);
+  assert.equal(mockRunCmdSync.mock.calls.length, 2);
+});
+
+test('the classifier names the errno the read met, and never its message', () => {
+  const tool = '/bin/ps';
+  assert.deepEqual(classifyProcessIdentityReadFailure({ error: errnoError('EPERM'), tool }), {
+    reason: 'process-identity-read-denied',
+    tool,
+    errno: 'EPERM',
+  });
+  assert.deepEqual(classifyProcessIdentityReadFailure({ error: errnoError('EACCES'), tool }), {
+    reason: 'process-identity-read-denied',
+    tool,
+    errno: 'EACCES',
+  });
+  assert.deepEqual(classifyProcessIdentityReadFailure({ error: errnoError('ENOENT'), tool }), {
+    reason: 'process-identity-tool-missing',
+    tool,
+    errno: 'ENOENT',
+  });
+  // exec leaves the errno under its own error: the walk finds it there.
+  const wrapped = new Error('Failed to run /bin/ps', { cause: errnoError('EPERM') });
+  assert.deepEqual(classifyProcessIdentityReadFailure({ error: wrapped, tool }), {
+    reason: 'process-identity-read-denied',
+    tool,
+    errno: 'EPERM',
+  });
+  assert.deepEqual(classifyProcessIdentityReadFailure({ error: new Error('mystery'), tool }), {
+    reason: 'process-identity-read-failed',
+    tool,
+  });
+  mockIsCommandTimeoutError.mockReturnValueOnce(true);
+  assert.deepEqual(classifyProcessIdentityReadFailure({ error: new Error('deadlined'), tool }), {
+    reason: 'process-identity-read-timeout',
+    tool,
+  });
+});
+
+test('the classifier names the real exec failures of a refused spawn and a missing tool', async () => {
+  // The real exec layer, not a hand-built shape: a non-executable file and a missing path.
+  const { runCmdSync: realRunCmdSync } =
+    await vi.importActual<typeof import('./exec.ts')>('./exec.ts');
+  const dir = mkdtempForTestSync('agent-device-identity-errno-');
+  try {
+    const notExecutable = path.join(dir, 'ps');
+    fs.writeFileSync(notExecutable, '#!/bin/sh\n');
+    fs.chmodSync(notExecutable, 0o644);
+    let refused: unknown;
+    try {
+      realRunCmdSync(notExecutable, [], { allowFailure: true });
+    } catch (error) {
+      refused = error;
+    }
+    assert.ok(refused instanceof Error, 'expected the refused spawn to throw');
+    assert.deepEqual(classifyProcessIdentityReadFailure({ error: refused, tool: notExecutable }), {
+      reason: 'process-identity-read-denied',
+      tool: notExecutable,
+      errno: 'EACCES',
+    });
+    let missing: unknown;
+    try {
+      realRunCmdSync(path.join(dir, 'no-such-tool'), [], { allowFailure: true });
+    } catch (error) {
+      missing = error;
+    }
+    assert.ok(missing instanceof Error, 'expected the missing tool to throw');
+    assert.deepEqual(classifyProcessIdentityReadFailure({ error: missing, tool: 'no-such-tool' }), {
+      reason: 'process-identity-tool-missing',
+      tool: 'no-such-tool',
+      errno: 'ENOENT',
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('only a host refusal counts as a refusal for the disclosure gates', () => {
+  const tool = '/bin/ps';
+  assert.equal(
+    isProcessIdentityReadRefusal({
+      reason: 'process-identity-read-denied',
+      tool,
+      errno: 'EPERM',
+    }),
+    true,
+  );
+  assert.equal(
+    isProcessIdentityReadRefusal({
+      reason: 'process-identity-tool-missing',
+      tool,
+      errno: 'ENOENT',
+    }),
+    true,
+  );
+  // A read that ran and failed, or ran out of time, stays ordinary unknown evidence.
+  assert.equal(
+    isProcessIdentityReadRefusal({ reason: 'process-identity-read-timeout', tool }),
+    false,
+  );
+  assert.equal(
+    isProcessIdentityReadRefusal({ reason: 'process-identity-read-failed', tool, errno: 'EBUSY' }),
+    false,
+  );
 });

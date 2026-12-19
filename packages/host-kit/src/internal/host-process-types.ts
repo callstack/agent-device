@@ -13,6 +13,24 @@ export type HostProcessInfo = {
   command: string;
 };
 
+/**
+ * One process-field read's answer and the error that kept it from answering. A rejected pid and a
+ * table without the pid carry no error: only a read the host never answered carries one.
+ */
+export type PosixProcessFieldRead = Readonly<{
+  value: string | null;
+  failure?: unknown;
+}>;
+
+/** A process-table read that never ran: the error it met, and the pinned tool it ran. */
+export type ProcessIdentityReadFailure = Readonly<{
+  error: unknown;
+  tool: string;
+}>;
+
+/** Captures the failure of a read that never ran, at the read that lost the evidence. */
+export type ProcessIdentityReadFailureObserver = (failure: ProcessIdentityReadFailure) => void;
+
 export type HostProcessIdentityObservation = Readonly<{
   state: string;
   startTime: string;

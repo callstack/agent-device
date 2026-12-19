@@ -7,6 +7,7 @@ import {
   type DaemonRuntimeOwnership,
 } from '@agent-device/daemon-contracts/daemon-resolution';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import type { ProcessIdentityReadUnavailable } from '@agent-device/host-kit/process';
 import { timingSafeStringEqual } from '@agent-device/host-kit/transport';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
@@ -222,6 +223,11 @@ export function createDaemonLifecycleAdmission(params: {
   drain: () => void;
   /** Who owns this process and may close it. */
   ownership: () => DaemonRuntimeOwnership;
+  /**
+   * The unavailable read that keeps this daemon's start time unproven. The runtime passes it only
+   * for a host refusal (denied, or the tool missing); the request stays refused either way.
+   */
+  processIdentityUnavailable?: ProcessIdentityReadUnavailable;
 }): DaemonLifecycleAdmission {
   let admitting = true;
   const refuse = (error: AppError): DaemonResponse => ({
@@ -241,7 +247,12 @@ export function createDaemonLifecycleAdmission(params: {
     // A pid alone can name a recycled process, so a daemon that cannot prove its start time
     // cannot be addressed at all.
     if (!fence || fence.pid !== params.identity.pid) return refuse(instanceMismatch());
-    if (params.identity.processStartTime === null) return refuse(instanceMismatch());
+    if (params.identity.processStartTime === null)
+      return refuse(
+        params.processIdentityUnavailable
+          ? identityUnavailableRefusal(params.processIdentityUnavailable)
+          : instanceMismatch(),
+      );
     if (fence.processStartTime !== params.identity.processStartTime) {
       return refuse(instanceMismatch());
     }
@@ -312,6 +323,22 @@ function instanceMismatch(): AppError {
   return new AppError('COMMAND_FAILED', 'A lifecycle request names a different daemon instance.', {
     reason: DAEMON_LIFECYCLE_REASONS.instanceMismatch.reason,
   });
+}
+
+/** The refusal a null start time earns when the read that should have answered never ran. */
+function identityUnavailableRefusal(unavailable: ProcessIdentityReadUnavailable): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    'This daemon cannot prove its own process lifetime: its process-identity read did not answer. The lifecycle request was refused.',
+    {
+      reason: DAEMON_LIFECYCLE_REASONS.identityUnavailable.reason,
+      identityUnavailable: {
+        reason: unavailable.reason,
+        tool: unavailable.tool,
+        ...(unavailable.errno !== undefined ? { errno: unavailable.errno } : {}),
+      },
+    },
+  );
 }
 
 function ownerEmbedded(): AppError {

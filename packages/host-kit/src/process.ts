@@ -15,6 +15,8 @@ export {
   type HostProcessIdentityFacts,
   type HostProcessIdentityObservation,
   type HostProcessInfo,
+  type ProcessIdentityReadFailure,
+  type ProcessIdentityReadFailureObserver,
   isProcessAlive,
   isProcessGroupAlive,
   isProcessZombie,
@@ -56,13 +58,18 @@ export {
   classifyOwnerLiveness,
   classifyOwnerLivenessAsync,
   classifyOwnerLivenessFromObservation,
+  classifyProcessIdentityReadFailure,
+  isProcessIdentityReadRefusal,
   isProcessPid,
   type OwnerIdentity,
   ownerIdentityDiffers,
   ownerIdentityMatches,
   type OwnerLiveness,
+  PROCESS_IDENTITY_READ_REASONS,
+  type ProcessIdentityReadUnavailable,
   readCurrentOwnerIdentity,
   readCurrentOwnerIdentityAsync,
+  readCurrentOwnerIdentityEvidence,
 } from './internal/owner-identity.ts';
 
 /** Observes actual executable paths. Missing entries are unknown, not proof of exit. */
