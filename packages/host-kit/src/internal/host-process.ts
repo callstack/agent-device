@@ -1,13 +1,13 @@
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
-import path from 'node:path';
 import type { ExecOptions } from './exec.ts';
-import { runCmd, runCmdSync, withoutCommandExecutorOverride } from './exec.ts';
+import {
+  loadDarwinIdentityObserver,
+  runCmd,
+  runCmdSync,
+  withoutCommandExecutorOverride,
+} from './exec.ts';
 import type {
   DarwinIdentity,
-  DarwinIdentityObservation,
-  DarwinIdentityObserver,
-  DarwinIdentityObserverLoad,
   GracefulStopSignal,
   HostProcessIdentityFacts,
   HostProcessIdentityObservation,
@@ -288,55 +288,6 @@ export function processStartTimesDiffer(
   if (!left || !right) return false;
   const source = startTimeTokenSource(left);
   return source !== undefined && source === startTimeTokenSource(right) && left !== right;
-}
-
-// #2376: the one typed Darwin identity owner; the addon's evidence rules live in its C source.
-// The artifact is the package's native/ directory, reached through the one layout this module runs
-// from; an unknown layout is a typed failure, and nothing searches anywhere else.
-function darwinIdentityArtifact(): string | null {
-  const dir = import.meta.dirname;
-  const source = path.basename(dir) === 'internal' && path.basename(path.dirname(dir)) === 'src';
-  const bundled = path.basename(dir) === 'src' && path.basename(path.dirname(dir)) === 'dist';
-  if (!source && !bundled) return null;
-  return path.resolve(
-    dir,
-    source ? '../../../..' : '../..',
-    'native',
-    'darwin-process-identity.node',
-  );
-}
-
-const darwinFailure = (error: unknown): DarwinIdentityObserverLoad => ({
-  failure: { error, tool: 'darwin-process-identity' },
-});
-
-/** One artifact path, loaded purely: the observer, or its true failure — absent, or broken. */
-export function loadDarwinIdentityObserverFrom(artifact: string): DarwinIdentityObserverLoad {
-  if (!fs.existsSync(artifact))
-    return darwinFailure(
-      Object.assign(new Error('the darwin-process-identity addon is not built'), {
-        code: 'ENOENT',
-      }),
-    );
-  try {
-    return { observer: createRequire(import.meta.url)(artifact) as DarwinIdentityObserver };
-  } catch (error) {
-    return darwinFailure(error instanceof Error ? error : new Error(String(error)));
-  }
-}
-
-let darwinIdentityObserverLoad: DarwinIdentityObserverLoad | undefined;
-
-export function loadDarwinIdentityObserver(): DarwinIdentityObserverLoad {
-  if (darwinIdentityObserverLoad !== undefined) return darwinIdentityObserverLoad;
-  const artifact = darwinIdentityArtifact();
-  darwinIdentityObserverLoad =
-    artifact === null
-      ? darwinFailure(
-          new Error('the darwin-process-identity addon has no artifact for this layout'),
-        )
-      : loadDarwinIdentityObserverFrom(artifact);
-  return darwinIdentityObserverLoad;
 }
 
 export function readDarwinIdentity(pid: number): DarwinIdentity {
@@ -981,4 +932,69 @@ function signalProcessForStop(pid: number, signal: StopSignal): string | undefin
 
 export const ERRNO_CODE = /^E[A-Z0-9]+$/;
 
-export { readHostCpuArch, readHostCpuArchSync, resolveHostCpuArch } from './exec.ts';
+const SYSCTL_OPTIONS: ExecOptions = { allowFailure: true, timeoutMs: 1_000 };
+const APPLE_SILICON_SYSCTL = ['-n', 'hw.optional.arm64'] as const;
+
+let pendingHostCpuArch: Promise<string> | undefined;
+let settledHostCpuArch: string | undefined;
+
+/**
+ * The machine's native CPU architecture in Apple naming (`arm64`, `x86_64`), which is what
+ * simulators on a Mac run by default. Other CPUs keep Node's `process.arch` name. Resolved once
+ * per process.
+ */
+export function readHostCpuArch(): Promise<string> {
+  if (settledHostCpuArch !== undefined) return Promise.resolve(settledHostCpuArch);
+  pendingHostCpuArch ??= resolveHostCpuArch(process.platform, process.arch).then(settleHostCpuArch);
+  return pendingHostCpuArch;
+}
+
+/**
+ * {@link readHostCpuArch} for a caller that cannot await. It shares the same per-process value,
+ * resolving it with a blocking `sysctl` only when nothing has resolved it yet.
+ */
+export function readHostCpuArchSync(): string {
+  return (
+    settledHostCpuArch ??
+    settleHostCpuArch(
+      hostCpuArchName(process.platform === 'darwin' && isAppleSiliconMacSync(), process.arch),
+    )
+  );
+}
+
+function settleHostCpuArch(arch: string): string {
+  settledHostCpuArch ??= arch;
+  return settledHostCpuArch;
+}
+
+export async function resolveHostCpuArch(
+  platform: NodeJS.Platform,
+  nodeArch: string,
+): Promise<string> {
+  return hostCpuArchName(platform === 'darwin' && (await isAppleSiliconMac()), nodeArch);
+}
+
+function hostCpuArchName(appleSilicon: boolean, nodeArch: string): string {
+  if (appleSilicon) return 'arm64';
+  return nodeArch === 'x64' ? 'x86_64' : nodeArch;
+}
+
+// macOS: `hw.optional.arm64` is 1 on Apple silicon even inside a Rosetta-translated process,
+// where `process.arch` reports x64; Intel Macs do not define the key.
+async function isAppleSiliconMac(): Promise<boolean> {
+  try {
+    const result = await runCmd('/usr/sbin/sysctl', APPLE_SILICON_SYSCTL, SYSCTL_OPTIONS);
+    return result.exitCode === 0 && result.stdout.trim() === '1';
+  } catch {
+    return false;
+  }
+}
+
+function isAppleSiliconMacSync(): boolean {
+  try {
+    const result = runCmdSync('/usr/sbin/sysctl', APPLE_SILICON_SYSCTL, SYSCTL_OPTIONS);
+    return result.exitCode === 0 && result.stdout.trim() === '1';
+  } catch {
+    return false;
+  }
+}
