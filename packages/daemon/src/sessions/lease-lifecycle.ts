@@ -2,7 +2,7 @@ import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-invent
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { clearDeviceClaim } from '@agent-device/daemon-contracts/device-claims';
-import { deviceIdentity, sameDeviceIdentity, type DeviceInfo } from '@agent-device/kernel/device';
+import { deviceIdentity, sameDeviceIdentity } from '@agent-device/kernel/device';
 import type { LeaseRegistry } from '../resources/lease-registry.ts';
 import { leaseReleaseRequestFor } from '../resources/lease-registry-scope.ts';
 import type {
@@ -117,8 +117,6 @@ export function verifiedParentHoldsSessionLease(params: {
   ref: SessionRef;
   session: SessionState;
   sessionStore: SessionStore;
-  /** When set, the verified parent must hold this exact device as well as the lease. */
-  device?: DeviceInfo;
 }): boolean {
   const parentRef = params.req.internal?.testAttemptParent;
   const lease = params.session.lease;
@@ -126,20 +124,39 @@ export function verifiedParentHoldsSessionLease(params: {
   // Withhold only for the tracked child: the closing session must not be the parent the binding
   // names, so the parent's own close still ends the lease.
   if (params.ref.address === parentRef.address) return false;
-  const parent = params.sessionStore.resolveSessionLeaseAndDevice(parentRef);
-  const sameLease = Boolean(
-    parent.lease &&
-    parent.lease.leaseId === lease.leaseId &&
-    parent.lease.tenantId === lease.tenantId &&
-    parent.lease.runId === lease.runId &&
-    parent.lease.clientId === lease.clientId,
+  const parentLease = params.sessionStore.resolveTestAttemptParent(parentRef).lease;
+  return Boolean(
+    parentLease &&
+    parentLease.leaseId === lease.leaseId &&
+    parentLease.tenantId === lease.tenantId &&
+    parentLease.runId === lease.runId &&
+    parentLease.clientId === lease.clientId,
   );
-  if (!sameLease) return false;
-  if (params.device === undefined) return true;
-  return (
-    parent.device !== undefined &&
-    sameDeviceIdentity(deviceIdentity(parent.device), deviceIdentity(params.device))
-  );
+}
+
+/**
+ * #5129: how the verified parent holds the closing session's lease. Computed once per close:
+ * the lease-truth decision follows 'none', the retention veto follows 'other-device', and the
+ * retirement skip follows 'same-device'.
+ */
+export type ParentLeaseHold = 'none' | 'same-device' | 'other-device';
+
+export function parentLeaseHold(params: {
+  req: DaemonRequest;
+  ref: SessionRef;
+  session: SessionState;
+  sessionStore: SessionStore;
+}): ParentLeaseHold {
+  if (!verifiedParentHoldsSessionLease(params)) return 'none';
+  const parentRef = params.req.internal?.testAttemptParent;
+  const parentDevice =
+    parentRef === undefined
+      ? undefined
+      : params.sessionStore.resolveTestAttemptParent(parentRef).device;
+  return parentDevice !== undefined &&
+    sameDeviceIdentity(deviceIdentity(parentDevice), deviceIdentity(params.session.device))
+    ? 'same-device'
+    : 'other-device';
 }
 
 export function beginSessionLeaseEnd(

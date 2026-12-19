@@ -641,7 +641,7 @@ function findBorrowedAttemptParentClaim(params: {
 }): DeviceClaim | undefined {
   const parentRef = params.req.internal?.testAttemptParent;
   if (parentRef === undefined || canHostScopedDevices(params.device)) return undefined;
-  const parentOwnership = params.sessionStore.resolveClaimOwnership(parentRef);
+  const parentOwnership = params.sessionStore.resolveTestAttemptParent(parentRef).claimOwnership;
   if (parentOwnership === undefined) return undefined;
   const requestScopeRoot = resolveCallerScopeRoot(requestCwd(params.req, params.host));
   return findCoveringOpenSessionClaim({
@@ -687,24 +687,15 @@ export async function settleOpenOwnershipAfterPreparation(params: {
   );
   if (reclaimed) return { type: 'response', response: reclaimed };
   if (params.borrowedClaim === undefined) return undefined;
-  // The three-way proof: the borrowed ownership must still be the claim the live parent records,
-  // and the durable record must still be exactly that ownership under the parent's address.
-  const parentRef = params.req.internal?.testAttemptParent;
-  const liveOwnership =
-    parentRef === undefined ? undefined : params.sessionStore.resolveClaimOwnership(parentRef);
-  const requestScopeRoot = resolveCallerScopeRoot(requestCwd(params.req, params.host));
-  const stillHeld =
-    parentRef !== undefined &&
-    liveOwnership !== undefined &&
-    claimMatchesOwnership(params.borrowedClaim, liveOwnership) &&
-    findCoveringOpenSessionClaim({
-      device: params.device,
-      parentSession: parentRef.address,
-      parentOwnership: liveOwnership,
-      coveredClaimIsOwnedByRequest: (claim) =>
-        resolveCallerScopeRoot(claim.workspace) === requestScopeRoot,
-      env: params.host.env,
-    }) !== undefined;
+  // findBorrowedAttemptParentClaim already proves the live parent, the durable record under the
+  // parent's address, and the request scope; the borrow must still be that record's ownership.
+  const covering = findBorrowedAttemptParentClaim({
+    req: params.req,
+    host: params.host,
+    device: params.device,
+    sessionStore: params.sessionStore,
+  });
+  const stillHeld = covering !== undefined && claimMatchesOwnership(params.borrowedClaim, covering);
   return stillHeld
     ? undefined
     : {

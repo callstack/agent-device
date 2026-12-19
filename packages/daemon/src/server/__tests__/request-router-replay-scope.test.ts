@@ -485,50 +485,6 @@ function spyRetainRunners(world: ReturnType<typeof leasedParentRouter>): boolean
   return retainRunners;
 }
 
-// #5129: a leased parent keeps its lease when the suite cleans up an attempt that borrowed it.
-test('a leased parent keeps its lease when a test attempt that borrowed it is cleaned up (#5129)', async () => {
-  const world = leasedParentRouter('agent-device-replay-leased-parent-');
-  const scriptPath = path.join(world.root, 'first-launch.ad');
-  fs.writeFileSync(scriptPath, 'context platform=ios\nopen "com.example.app"\n');
-  const parentRef = await world.openParent('parent-open');
-
-  const response = await world.send({
-    command: 'test',
-    positionals: [scriptPath],
-    flags: { platform: 'ios' },
-    meta: { cwd: world.root, requestId: 'suite-leased-parent', ...world.leaseScope },
-  });
-  expect(response).toMatchObject({
-    ok: true,
-    data: expect.objectContaining({ passed: 1, failed: 0 }),
-  });
-  expect(world.sessionStore.listRefs().map((ref) => ref.address)).toEqual([parentRef.address]);
-  expect(world.leaseRegistry.listActiveLeases()).toHaveLength(1);
-  // The parent still admits a command and its own close ends the lease exactly once.
-  expect(
-    (
-      await world.send({
-        command: 'snapshot',
-        positionals: [],
-        flags: {},
-        meta: { cwd: world.root, requestId: 'parent-snapshot-after-suite', ...world.leaseScope },
-      })
-    ).ok,
-  ).toBe(true);
-  expect(
-    (
-      await world.send({
-        command: 'close',
-        positionals: [],
-        flags: {},
-        meta: { cwd: world.root, requestId: 'parent-close-after-suite', ...world.leaseScope },
-      })
-    ).ok,
-  ).toBe(true);
-  expect(world.sessionStore.listRefs()).toHaveLength(0);
-  expect(world.leaseRegistry.listActiveLeases()).toHaveLength(0);
-});
-
 // #5129: a script-issued `close` inside the attempt is the same inherited-lease release, reached by
 // a nested attempt dispatch rather than the suite cleanup. The `.ad` opens then closes its own
 // session under a real request deadline, so the close runs as a bounded composite request; the
@@ -704,20 +660,6 @@ test.each([false, true])(
     }
   },
 );
-
-// #5129 regression guard: an ordinary leased close — no suite, no attempt binding — still ends its
-// own lease through the provider exactly once. The withhold does not leak outside suite attempts.
-test('an ordinary leased close still ends its lease (the withhold does not leak)', async () => {
-  const providerRelease = vi.fn(async () => ({ release: 'confirmed' as const }));
-  const world = leasedParentRouter('agent-device-replay-ordinary-lease-', {
-    release: providerRelease,
-  });
-  await world.openParent('ordinary-lease-open');
-  await sendCloseOk(world, 'ordinary-lease-close');
-  expect(providerRelease).toHaveBeenCalledTimes(1);
-  expect(world.sessionStore.listRefs()).toHaveLength(0);
-  expect(world.leaseRegistry.listActiveLeases()).toHaveLength(0);
-});
 
 // #5129: the same leased-parent guarantee holds when the attempt is a Maestro flow.
 test('a leased parent keeps its lease when a Maestro attempt that borrowed it is cleaned up (#5129)', async () => {

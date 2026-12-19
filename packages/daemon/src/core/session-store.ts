@@ -217,18 +217,18 @@ export class SessionStore {
     return entry === ref.lifetime ? entry.current : undefined;
   }
 
-  /** #5129: the live session's own claim ownership, resolved fresh on every call. */
-  resolveClaimOwnership(ref: SessionLifetimeRef): SessionState['deviceClaim'] {
-    return this.resolveCurrent(ref)?.deviceClaim;
-  }
-
-  /** #5129: the live session's lease and device, resolved fresh on every call. */
-  resolveSessionLeaseAndDevice(ref: SessionLifetimeRef): {
+  /** #5129: the live parent facts the attempt gates read, resolved fresh on every call. */
+  resolveTestAttemptParent(ref: SessionLifetimeRef): {
+    claimOwnership: SessionState['deviceClaim'];
     lease: SessionState['lease'];
     device: DeviceInfo | undefined;
   } {
     const session = this.resolveCurrent(ref);
-    return { lease: session?.lease, device: session?.device };
+    return {
+      claimOwnership: session?.deviceClaim,
+      lease: session?.lease,
+      device: session?.device,
+    };
   }
 
   /**

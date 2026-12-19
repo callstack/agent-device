@@ -5,6 +5,7 @@ import {
   createOwnerScopedDeviceClaimReconciler,
   type ClaimRecoveryGatewayFactory,
 } from '@agent-device/daemon-contracts/device-claim-recovery';
+import type { AttemptParentCoverage } from '@agent-device/daemon-contracts/device-claims';
 import type { DaemonPolicy } from '@agent-device/daemon-contracts/daemon-policy-file';
 import type { DeviceRuntimeGateway } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
@@ -26,7 +27,6 @@ import {
 import {
   createDeviceClaimAdmission,
   type DeviceClaimAdmission,
-  type DeviceClaimAttemptParent,
 } from '../resources/device/device-claim-admission.ts';
 import { assertDaemonPolicyAdmitsDevice } from '../core/daemon-policy.ts';
 import type { RequestDispatchLedger } from '../core/request-dispatch-ledger.ts';
@@ -40,12 +40,12 @@ import type { RequestDispatchLedger } from '../core/request-dispatch-ledger.ts';
 export function resolveTestAttemptParentClaim(params: {
   req: DaemonRequest;
   sessionStore: SessionStore;
-}): DeviceClaimAttemptParent | undefined {
+}): AttemptParentCoverage | undefined {
   const parentRef = params.req.internal?.testAttemptParent;
   if (parentRef === undefined) return undefined;
   return {
     parentSession: parentRef.address,
-    resolveOwnership: () => params.sessionStore.resolveClaimOwnership(parentRef),
+    resolveOwnership: () => params.sessionStore.resolveTestAttemptParent(parentRef).claimOwnership,
   };
 }
 

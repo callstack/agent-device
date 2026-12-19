@@ -15,8 +15,9 @@ import { expireRefFrame } from '../../../core/ref-frame.ts';
 import type { LeaseRegistry } from '../../../resources/lease-registry.ts';
 import {
   beginSessionLeaseEnd,
+  parentLeaseHold,
   releaseSessionLease,
-  verifiedParentHoldsSessionLease,
+  type ParentLeaseHold,
 } from '../../lease-lifecycle.ts';
 import { recordEndedLease } from '../../../core/request-ended-leases.ts';
 import { releaseTargetLease } from '../../target-lease-release.ts';
@@ -486,6 +487,14 @@ async function runCloseTeardownAndRelease(params: {
     params;
   const { address: sessionName } = ref;
   const cleanupFailures: SessionCleanupFailure[] = [];
+  // #5129: one parent lease hold per close; the lease-truth, retention veto, release withholding,
+  // and retirement skip all read it below.
+  const hold = parentLeaseHold({
+    req,
+    ref,
+    session: sessionStore.requireCurrent(ref),
+    sessionStore,
+  });
   const {
     platformCloseError: appStopError,
     retainExecutionHost,
@@ -512,6 +521,7 @@ async function runCloseTeardownAndRelease(params: {
     finalizeOrdinaryCloseScript,
     platformResourceCleanup: params.platformResourceCleanup,
     deviceShutdownDenied: params.deviceShutdownDenied,
+    parentLeaseHold: hold,
     launchedProcess: params.launchedProcess,
   });
   const mayRetireAfterAppStopError =
@@ -530,7 +540,7 @@ async function runCloseTeardownAndRelease(params: {
     shutdownPrepared,
     cleanupFailures,
     sessionName,
-    withholdLeaseRelease: verifiedParentHoldsSessionLease({ req, ref, session, sessionStore }),
+    withholdLeaseRelease: hold !== 'none',
   });
   if (leaseRelease.response) return { kind: 'response', response: leaseRelease.response };
   session = sessionStore.resolveCurrent(ref) ?? session;
@@ -544,6 +554,7 @@ async function runCloseTeardownAndRelease(params: {
     sessionStore,
     leaseRegistry,
     retainExecutionHost,
+    parentLeaseHold: hold,
     closeError,
     endedLeaseId: leaseRelease.endedLeaseId,
   });
@@ -615,6 +626,8 @@ async function retireClosedSession(params: {
   sessionStore: SessionStore;
   leaseRegistry: LeaseRegistry;
   retainExecutionHost: boolean;
+  /** #5129: the parent lease hold computed once for this close. */
+  parentLeaseHold: ParentLeaseHold;
   closeError: unknown;
   endedLeaseId?: string;
 }): Promise<void> {
@@ -626,6 +639,7 @@ async function retireClosedSession(params: {
     sessionStore,
     leaseRegistry,
     retainExecutionHost,
+    parentLeaseHold,
     closeError,
     endedLeaseId,
   } = params;
@@ -639,21 +653,13 @@ async function retireClosedSession(params: {
       throw leaseRegistry.leaseEndRefusal(leaseId) ?? error;
     }
   } else if (!closeError) await clearDeviceClaim(session.deviceClaim, env);
-  // #5129: a verified live parent still owns this device and lease: the runner stays for the
-  // parent through finalization, but the child's retirement registers no sessionless host —
+  // #5129: a verified live parent still holds this lease on this device: the runner stays for
+  // the parent through finalization, but the child's retirement registers no sessionless host —
   // that registration would block the parent's own lease-end confirmation. A parent on another
   // device (a shard-moved attempt) does not suppress: this device's runner settles with the
-  // session. The predicate resolves the parent fresh at this retirement, after the awaits above.
+  // session.
   sessionStore.retire(ref, {
-    retainExecutionHost:
-      retainExecutionHost &&
-      !verifiedParentHoldsSessionLease({
-        req,
-        ref,
-        session,
-        sessionStore,
-        device: session.device,
-      }),
+    retainExecutionHost: retainExecutionHost && parentLeaseHold !== 'same-device',
   });
   if (
     leaseId &&

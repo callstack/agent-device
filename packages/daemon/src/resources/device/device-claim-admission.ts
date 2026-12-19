@@ -37,13 +37,6 @@ export type DeviceClaimAdmission = AsyncDisposable &
     admit(device: DeviceInfo, owner: RuntimeOwnerRef): Promise<void>;
   }>;
 
-/**
- * #5129: the trusted parent coverage a `test` suite creator stamps onto an attempt's nested
- * dispatch. The device record must match the parent's live ownership, resolved when the coverage
- * check runs — under the claim lock — never from a snapshot taken earlier.
- */
-export type DeviceClaimAttemptParent = AttemptParentCoverage;
-
 export function createDeviceClaimAdmission(params: {
   policy: DeviceClaimPolicy;
   command: string;
@@ -72,8 +65,11 @@ export function createDeviceClaimAdmission(params: {
    */
   resolveScopeRoot: (workspace: string | undefined) => string | undefined;
   stateDir: string;
-  /** The verified parent coverage of a test attempt; see {@link DeviceClaimAttemptParent}. */
-  attemptParent?: DeviceClaimAttemptParent;
+  /**
+   * #5129: the verified parent coverage of a test attempt; the device record must match the
+   * parent's live ownership, resolved when the coverage check runs under the claim lock.
+   */
+  attemptParent?: AttemptParentCoverage;
   unleasedLocal?: () => boolean;
   claimConflictError: (device: DeviceInfo, conflict: InspectedDeviceClaim) => AppError;
   env: EnvMap;
