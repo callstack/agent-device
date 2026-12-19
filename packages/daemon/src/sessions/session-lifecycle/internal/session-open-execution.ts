@@ -157,7 +157,8 @@ function buildStartupPerfSample(
   startedAtMs: number,
   appTarget: string | undefined,
   appBundleId: string | undefined,
-): StartupPerfSample {
+): StartupPerfSample | undefined {
+  if (!appTarget) return undefined;
   return {
     durationMs: Math.max(0, Date.now() - startedAtMs),
     measuredAt: new Date().toISOString(),
@@ -350,11 +351,11 @@ async function dispatchAndPublishOpen(
   // platform reports the prepared id back when there is one; Android reports the app it saw for a
   // target without one, such as a deep link with no current app.
   sessionAppBundleId ??= outcome.appBundleId;
-  const resultAppBundleId = outcome.urlHandlerUnknown ? undefined : sessionAppBundleId;
+  const { sessionAppName, ...publicApp } = outcome.urlHandlerUnknown
+    ? { sessionAppName: existingSession?.appName, openedUrl: openTarget, appBundleId: undefined }
+    : { sessionAppName: appName, appName, appBundleId: sessionAppBundleId };
   const timing: OpenTiming = { ...outcome.timing };
-  const startupSample = openTarget
-    ? buildStartupPerfSample(openStartedAtMs, openTarget, resultAppBundleId)
-    : undefined;
+  const startupSample = buildStartupPerfSample(openStartedAtMs, openTarget, publicApp.appBundleId);
   if (isRequestCanceled(req.meta?.requestId)) {
     markUnconfirmedRelaunch();
     const canceled = createRequestCanceledError();
@@ -400,7 +401,7 @@ async function dispatchAndPublishOpen(
     device,
     surface,
     appBundleId: sessionAppBundleId,
-    appName: outcome.urlHandlerUnknown ? existingSession?.appName : appName,
+    appName: sessionAppName,
     appFromUrlLookup,
     deviceClaim,
     bootOwnership,
@@ -413,8 +414,7 @@ async function dispatchAndPublishOpen(
     runnerLogPath: resolveSessionRunnerLogPath(sessionStateDir),
     requestLogPath,
     eventLogPath: sessionStore.resolveEventLogPath(nextRef),
-    appName: outcome.urlHandlerUnknown ? undefined : appName,
-    appBundleId: resultAppBundleId,
+    ...publicApp,
     surface,
     startup: startupSample,
     timing,

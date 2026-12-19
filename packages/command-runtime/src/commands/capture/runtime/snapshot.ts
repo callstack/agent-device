@@ -310,9 +310,9 @@ function snapshotAppFields(capture: SnapshotCapture): {
 } {
   const sessionApp = capture.result.appBundleId ?? capture.session?.appBundleId;
   const { foregroundOwnerApp, androidSnapshot } = capture.annotations;
-  const foreground = foregroundOwnerApp?.bundleId ?? androidSnapshot?.foregroundWindowPackage;
-  if (!foreground && foregroundOwnerApp === null) return {};
-  const shownApp = foreground ?? sessionApp;
+  if (foregroundOwnerApp === null) return {};
+  const shownApp =
+    foregroundOwnerApp?.bundleId ?? androidSnapshot?.foregroundWindowPackage ?? sessionApp;
   const appName =
     shownApp === sessionApp ? (capture.result.appName ?? capture.session?.appName) : shownApp;
   return {

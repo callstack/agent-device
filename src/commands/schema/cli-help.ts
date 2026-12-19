@@ -641,7 +641,7 @@ Revyl cloud-device flow (plugin, install separately):
   agent-device close
   agent-device disconnect
   Revyl starts a device from its own pool, so --device and --provider-os-version are preferences it picks from rather than a catalog lookup; leave them unset to get a simulator that is already warm. --provider-app must be an https URL it can download. connect verifies the key without renting a device; the device is rented on the first command that needs it and released on close or disconnect.
-  A direct Revyl profile refuses open --launch-args, clipboard and iOS back before rental. Revyl snapshots omit appName and appBundleId because the foreground app is unknown. open <url> omits the handler ID even after open <app>. On iOS, open <app> <url> and open <app> --launch-url <url> can restart a running app.
+  A direct Revyl profile refuses open --launch-args, clipboard and iOS back before rental. Revyl snapshots omit appName and appBundleId because the foreground app is unknown. Even after open <app>, open <url> omits appBundleId in CLI results and appId in the Node client. On iOS, open <app> <url> and open <app> --launch-url <url> can restart a running app.
 
 Local profile flow:
   agent-device connect --remote-config ./remote-config.json

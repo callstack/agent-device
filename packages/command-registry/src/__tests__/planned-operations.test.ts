@@ -55,6 +55,13 @@ test('a find step is planned from its positionals the way the handler parses the
   assert.deepEqual(unparsed, defaultClick);
 });
 
+test('structured orientation plans the sensor or the explicit positional override', () => {
+  const step = { command: 'orientation', input: { orientation: ' Auto ' } };
+  assert.deepEqual(resolvePlannedRuntimeOperations([step]), ['unlockOrientation']);
+  const fixed = { ...step, positionals: ['left'] };
+  assert.deepEqual(resolvePlannedRuntimeOperations([fixed]), ['setOrientation']);
+});
+
 test('an interaction command contributes its required touch operations', () => {
   const operations = resolvePlannedRuntimeOperations(steps('snapshot', 'click'));
   assert.ok(operations);
@@ -73,8 +80,6 @@ test('every step selector returns a non-empty subset of the alternatives its com
   const probes = [
     { positionals: [], flags: {} },
     { positionals: [], flags: { snapshotCustomActions: true } },
-    { positionals: ['auto'] },
-    { positionals: ['portrait'] },
     { positionals: ['text="x"', 'get', 'text'], flags: {} },
     { positionals: ['text="x"', 'type', 'y'], flags: {} },
     { positionals: ['text="x"'], flags: {} },
