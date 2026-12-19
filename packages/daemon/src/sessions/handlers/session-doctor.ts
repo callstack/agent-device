@@ -348,7 +348,6 @@ async function readDoctorApps(params: {
         workspace: requestCwd(req, params.sessionStore.host),
         command: req.command,
         callerCwd: req.meta?.cwd,
-        observation: req.internal?.snapshotObservation,
         deviceShutdownDenied: params.deviceShutdownDenied,
       }),
     }),

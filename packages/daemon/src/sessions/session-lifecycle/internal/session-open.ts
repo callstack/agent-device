@@ -342,7 +342,6 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
       workspace: requestCwd(req, params.host),
       command: req.command,
       callerCwd: req.meta?.cwd,
-      observation: req.internal?.snapshotObservation,
       deviceShutdownDenied: params.deviceShutdownDenied === true,
     }),
   });

@@ -7,7 +7,6 @@ import type {
 import { ANDROID_EMULATOR_LAUNCH_KEEP_REASONS } from '@agent-device/contracts/device-readiness-runtime';
 import {
   canonicalLocalDeviceKey,
-  claimMatchesOwnership,
   deviceClaimIdentity,
   withDeviceClaimLockHeld,
   type DeviceClaim,
@@ -15,13 +14,9 @@ import {
 import { inspectDeviceClaimAdmission } from '@agent-device/daemon-contracts/device-claim-recovery';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import type { DaemonRequest } from '../core/daemon-request.ts';
 import type { SessionStore } from '../core/session-store.ts';
 import { findSessionHoldingDevice } from './open-device-contention-wait.ts';
 import { resolveCallerScopeRoot } from './session-routing.ts';
-
-/** The request's scoped device observation, when the request carries one. */
-type DeviceObservation = NonNullable<NonNullable<DaemonRequest['internal']>['snapshotObservation']>;
 
 /** The composed stop of one request's readiness input. */
 export type AndroidEmulatorLaunchStop = NonNullable<
@@ -54,17 +49,16 @@ type DeviceOwnership = Readonly<{
 }>;
 
 /**
- * The proof that a live claim is the request's own, mirroring the acquisition path
- * (resources/device/device-claim-admission.ts): the request's live observation proves the claim by
- * its recorded token, and without an observation the caller's canonical workspace root does. A
- * claim under this request's session name that proves neither — a stale record, a copied address,
- * another workspace — is not the request's, and the stop reads it as another owner's.
+ * The proof a non-open acquisition gives a live claim under this request's session name: the
+ * caller's canonical workspace root, mirroring the acquisition path
+ * (resources/device/device-claim-admission.ts). An `open` claim needs no such proof — acquisition
+ * adopts the request's own session's claim by session, workspace, claim kind, and daemon — so only
+ * a non-open stop asks. A claim that proves neither, from another workspace or a copied address
+ * (#3345), is not the request's, and the stop reads it as another owner's.
  */
 type CoveredClaimProof = Readonly<{
   /** The caller's raw cwd, the identity the implicit session address hashes. */
   callerCwd: string | undefined;
-  /** The request's scoped device observation, when the request carries one. */
-  observation?: DeviceObservation;
 }>;
 
 /**
@@ -175,9 +169,10 @@ export function holdsDeviceInAnotherSession(params: DeviceOwnership): boolean {
  * Whether the device's claim refuses this request, answered by the acquisition path's own
  * side-effect-free decision for this request's command, session, workspace, and covered-claim
  * proof: a claim whose recovery is retained refuses exactly as acquisition refuses it, and a claim
- * the request proves its own — by its live observation's token, or by the caller's workspace root —
- * is adopted instead of refused. An ownership answer that cannot be read is an exception, and the
- * caller keeps the launch.
+ * the request adopts instead of refusing is the acquisition path's own decision — an `open`
+ * adopts its own session's claim by session, workspace, claim kind, and daemon, and a non-open
+ * adopts it by the caller's canonical workspace root. An ownership answer that cannot be read is
+ * an exception, and the caller keeps the launch.
  */
 export async function claimHeldByAnotherOwner(
   params: DeviceOwnership & Readonly<{ command: string }> & Partial<CoveredClaimProof>,
@@ -195,23 +190,17 @@ export async function claimHeldByAnotherOwner(
 }
 
 /**
- * The covered-claim answer the acquisition path gives (resources/device/device-claim-admission.ts):
- * a live observation proves a claim by the ownership recorded for this request's session, and a
- * request without an observation proves it by the canonical workspace root both the request and the
- * claim carry. Neither proof is the session name, which is copyable (#3345): a stale record under a
- * copied address answers `false`, and the stop reads it as another owner's.
+ * The covered-claim answer a non-open acquisition gives (resources/device/device-claim-admission.ts):
+ * the caller's canonical workspace root proves a live claim under this request's session, and a
+ * caller without a workspace of its own — an SDK request — covers what its own session claims,
+ * exactly as acquisition does. The session name alone proves nothing: it is copyable (#3345), and
+ * a claim from another workspace answers `false`, which the stop reads as another owner's. An
+ * `open` command never asks this: acquisition adopts an `open` claim by session, workspace, claim
+ * kind, and daemon, without reading the claim's ownership.
  */
 function coveredClaimIsOwnedByRequest(
   params: Partial<CoveredClaimProof>,
 ): (claim: DeviceClaim) => boolean {
-  const observation = params.observation;
-  if (observation) {
-    const coverage = observation.claimCoverage;
-    return (claim) => {
-      observation.assertCurrent();
-      return coverage !== undefined && claimMatchesOwnership(claim, coverage.ownership);
-    };
-  }
   const requestScopeRoot = resolveCallerScopeRoot(params.callerCwd);
   return (claim) =>
     requestScopeRoot === undefined || resolveCallerScopeRoot(claim.workspace) === requestScopeRoot;
