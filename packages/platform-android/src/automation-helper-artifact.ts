@@ -10,10 +10,7 @@ import {
   createAndroidHelperInstallStep,
   type AndroidSnapshotHelperInstallCheck,
 } from './snapshot-helper-install.ts';
-import {
-  recoverAndroidSnapshotHelperRetirement,
-  getAndroidSnapshotHelperSessionDeviceKey,
-} from './snapshot-helper-retirement.ts';
+import { getAndroidSnapshotHelperSessionDeviceKey } from './snapshot-helper-retirement.ts';
 import type {
   AndroidSnapshotHelperArtifact,
   AndroidSnapshotHelperInstallResult,
@@ -58,11 +55,6 @@ export async function prepareAndroidAutomationHelper(
   const artifact =
     adbProvider.snapshotHelperArtifact ?? (await resolveAndroidAutomationHelperArtifact());
   const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(device, adbProvider);
-  await recoverAndroidSnapshotHelperRetirement({
-    deviceKey,
-    adb: adbProvider.exec,
-    signal,
-  });
   const installCheck = createAndroidHelperInstallStep({
     adb: adbProvider.exec,
     adbProvider,

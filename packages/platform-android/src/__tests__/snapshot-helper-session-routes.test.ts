@@ -33,6 +33,7 @@ import {
   getLiveAndroidSnapshotHelperSession,
   resetAndroidSnapshotHelperSessions,
   stopAndroidHostSnapshotHelperSession,
+  trackAndroidHelperRouteOperation,
 } from '../snapshot-helper-session-lifecycle.ts';
 import {
   createPersistentSnapshotHelperProvider,
@@ -390,4 +391,33 @@ test('a host close keeps the route while a release on it is unproven, so the nex
   // A close with nothing unproven ends the route: the next owner takes a new one.
   assert.notEqual(getAndroidSnapshotHelperSessionDeviceKey(device), cleanKey);
   assert.equal(isAndroidHelperStateShared(cleanKey), false);
+});
+
+test('a host close waits for what still runs on the route, even with a release unproven', async () => {
+  const hostKey = getAndroidSnapshotHelperSessionDeviceKey(device);
+  await recordAndroidSnapshotHelperRelease({
+    deviceKey: hostKey,
+    packageName: artifact.manifest.packageName,
+    adb: async () => ({ exitCode: 1, stdout: '', stderr: 'offline' }),
+    cause: new Error('release not proven'),
+    release: 'unknown',
+  });
+  let finish!: () => void;
+  const running = trackAndroidHelperRouteOperation(
+    hostKey,
+    async () =>
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  let closed = false;
+  const closing = stopAndroidHostSnapshotHelperSession(device).then(() => {
+    closed = true;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(closed, false, 'the close stopped nothing while a command still used the route');
+  finish();
+  await Promise.all([running, closing]);
+  assert.equal(closed, true);
 });

@@ -21,10 +21,16 @@ import { runAndroidSnapshotHelperSessionTouchCommand } from '../snapshot-helper-
 import { FIXTURE_SESSION_SECRET, onSessionCommand } from './snapshot-helper-session.fixtures.ts';
 
 vi.mock('../snapshot-helper-session-lifecycle.ts', () => ({
+  isCurrentAndroidSnapshotHelperSession: vi.fn(() => true),
   getLiveAndroidSnapshotHelperSession: vi.fn(),
   retireFailedAndroidSnapshotHelperSession: vi.fn(),
-  stopAndroidSnapshotHelperSession: vi.fn(),
+  stopAndroidSnapshotHelperSession: vi.fn(async () => true),
+  trackAndroidHelperRouteOperation: async <T>(_key: string, run: () => Promise<T>) => await run(),
 }));
+
+/** The session the mocked lookup answers, held by the command as a caller would. */
+const heldSession = async () =>
+  (await getLiveAndroidSnapshotHelperSession('android:emulator-touch-peer'))!;
 
 const HELPER = { packageName: 'snapshot-helper', runner: 'runner' };
 
@@ -52,6 +58,7 @@ test('an input sent to a listener that cannot prove the secret falls back before
   try {
     const headers = await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey: 'android:emulator-touch-peer',
+      session: await heldSession(),
       action: 'input',
       helper: HELPER,
       payloadBase64: typed,
@@ -129,6 +136,7 @@ test.each([
     try {
       const outcome = await runAndroidSnapshotHelperSessionTouchCommand({
         deviceKey: 'android:emulator-touch-transport',
+        session: await heldSession(),
         action: 'input',
         helper: HELPER,
         timeoutMs: 2_000,
@@ -185,6 +193,7 @@ test.each([
   try {
     const headers = await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey: 'android:emulator-touch-hello',
+      session: await heldSession(),
       action: 'input',
       helper: HELPER,
       payloadBase64: Buffer.from('{"kind":"key","keyCode":4}').toString('base64'),
@@ -210,6 +219,7 @@ test.each([
   try {
     const outcome = await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey: 'android:emulator-touch-timeout',
+      session: await heldSession(),
       action: 'input',
       helper: HELPER,
       payloadBase64: Buffer.from('{"kind":"key","keyCode":4}').toString('base64'),
@@ -297,6 +307,7 @@ test('an input cancelled after it was written is disclosed as possibly dispatche
   try {
     const outcome = await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey: 'android:emulator-touch-cancelled',
+      session: await heldSession(),
       action: 'input',
       helper: HELPER,
       payloadBase64: Buffer.from('{"kind":"key","keyCode":4}').toString('base64'),
@@ -310,6 +321,31 @@ test('an input cancelled after it was written is disclosed as possibly dispatche
     assert.equal((outcome as AppError).details?.dispatched, 'unknown');
     // The shared cancellation that every other waiter sees is left as it was.
     assert.equal(cancellation.details?.dispatched, undefined);
+  } finally {
+    await listener.close();
+  }
+});
+
+test('a command whose session was replaced during the hello is never written', async () => {
+  const commands: string[] = [];
+  const listener = await listenOnce((socket) => {
+    onSessionCommand(socket, (command) => commands.push(command));
+  });
+  try {
+    const outcome = await sendAndroidSnapshotHelperSessionCommand(
+      { port: listener.port, secret: Buffer.from(FIXTURE_SESSION_SECRET, 'hex') },
+      'input req-replaced e30=',
+      2_000,
+      undefined,
+      // The proof arrived, but the session is no longer the device's current one.
+      () => false,
+    );
+    assert.equal(outcome.kind, 'notSent');
+    const error = outcome.kind === 'notSent' ? outcome.error : undefined;
+    assert.ok(error instanceof AppError);
+    assert.equal(error.details?.reason, 'android_snapshot_helper_session_generation_changed');
+    assert.equal(error.details?.dispatched, 'no');
+    assert.deepEqual(commands, []);
   } finally {
     await listener.close();
   }

@@ -17,16 +17,21 @@ import {
   isAndroidSnapshotHelperSessionRequestTimeout,
   parseAndroidSnapshotHelperSessionTouchResponse,
   requestAndroidSnapshotHelperSessionSnapshot,
+  androidSnapshotHelperSessionGenerationChanged,
+  isAndroidSnapshotHelperSessionGenerationChanged,
   isAndroidSnapshotHelperSessionPeerUnverified,
   sendAndroidSnapshotHelperSessionCommand,
   type AndroidSnapshotHelperSessionSendOutcome,
 } from './snapshot-helper-session-protocol.ts';
 import {
   acquireAndroidSnapshotHelperSession,
-  getLiveAndroidSnapshotHelperSession,
+  isCurrentAndroidSnapshotHelperSession,
+  markAndroidSnapshotHelperSessionDead,
+  recordAndroidHelperProducer,
   recordAndroidSnapshotHelperReusedCapture,
   retireFailedAndroidSnapshotHelperSession,
   stopAndroidSnapshotHelperSession,
+  trackAndroidHelperRouteOperation,
   type AndroidSnapshotHelperSession,
   type AndroidSnapshotHelperSessionAcquisition,
   type AndroidSnapshotHelperSessionHelperIdentity,
@@ -40,8 +45,18 @@ export async function captureAndroidSnapshotWithHelperSession(
   return acquired ? await captureFromAndroidSnapshotHelperSession(acquired, options) : undefined;
 }
 
-/** Captures over a session that is ready; `undefined` means the session failed and was retired. */
+/** Captures over a ready session; `undefined` means this command retired its failed session. */
 export async function captureFromAndroidSnapshotHelperSession(
+  acquired: AndroidSnapshotHelperSessionAcquisition,
+  options: AndroidSnapshotHelperCaptureOptions,
+): Promise<AndroidSnapshotHelperOutput | undefined> {
+  return await trackAndroidHelperRouteOperation(
+    acquired.deviceKey,
+    async () => await captureFromHeldSession(acquired, options),
+  );
+}
+
+async function captureFromHeldSession(
   acquired: AndroidSnapshotHelperSessionAcquisition,
   options: AndroidSnapshotHelperCaptureOptions,
 ): Promise<AndroidSnapshotHelperOutput | undefined> {
@@ -55,8 +70,11 @@ export async function captureFromAndroidSnapshotHelperSession(
       signal: options.signal,
       idleWait: options.idleWait,
       commands: session.commands,
+      stillCurrent: () => isCurrentAndroidSnapshotHelperSession(session),
+      onWireFailure: () => markAndroidSnapshotHelperSessionDead(session),
     });
     session.capturedCount += 1;
+    recordAndroidHelperProducer(session);
     if (reused) recordAndroidSnapshotHelperReusedCapture(session.identity);
     return {
       xml: output.xml,
@@ -68,12 +86,13 @@ export async function captureFromAndroidSnapshotHelperSession(
     };
   } catch (error) {
     if (options.ownsHelperSession === false) throw error;
+    if (isAndroidSnapshotHelperSessionGenerationChanged(error)) throw error;
     // Read before the retirement below, which ends the process: a process that is still running
     // has no cause of its own to report, and the retirement never waits for one.
     const instrumentation = session.processRecord.current();
     await retireFailedAndroidSnapshotHelperSession({
-      deviceKey,
-      identity: session.identity,
+      session,
+      command: 'snapshot',
       failedAfterMs: Date.now() - requestedAtMs,
       fallbackBudgetMs: resolveAndroidSnapshotHelperCaptureOptions(options).commandTimeoutMs,
       reusedSessionTimedOut: reused && isAndroidSnapshotHelperSessionRequestTimeout(error),
@@ -125,10 +144,18 @@ export function discloseHelperTouchDispatch(
   return discloseDispatch(error, neverSent ? 'no' : 'unknown');
 }
 
+const MUTATING_TOUCH_ACTIONS: ReadonlySet<AndroidTouchHelperAction> = new Set([
+  'gesture',
+  'input',
+  'app',
+]);
+
 const SESSION_COMMAND_TOO_LARGE_REASON = 'android_snapshot_helper_session_command_too_large';
 
 type AndroidSnapshotHelperSessionTouchCommand = {
   deviceKey: string;
+  /** The generation the caller chose; a replaced one throws `generation_changed` unsent. */
+  session: AndroidSnapshotHelperSession;
   action: AndroidTouchHelperAction;
   helper: AndroidSnapshotHelperSessionHelperIdentity;
   payloadBase64?: string;
@@ -139,6 +166,15 @@ type AndroidSnapshotHelperSessionTouchCommand = {
 export async function runAndroidSnapshotHelperSessionTouchCommand(
   params: AndroidSnapshotHelperSessionTouchCommand,
 ): Promise<Record<string, string> | undefined> {
+  return await trackAndroidHelperRouteOperation(
+    params.deviceKey,
+    async () => await runSessionTouchCommand(params),
+  );
+}
+
+async function runSessionTouchCommand(
+  params: AndroidSnapshotHelperSessionTouchCommand,
+): Promise<Record<string, string> | undefined> {
   params.signal?.throwIfAborted();
   const session = await resolveSessionForTouchCommand(params);
   if (!session) return undefined;
@@ -147,10 +183,11 @@ export async function runAndroidSnapshotHelperSessionTouchCommand(
   const sentAtMs = Date.now();
   const outcome = await sendSessionTouchCommand(session, frame.command, params);
   if (outcome.kind === 'notSent') {
+    if (isAndroidSnapshotHelperSessionGenerationChanged(outcome.error)) throw outcome.error;
     await retireUnreachedSession(session, outcome.error, Date.now() - sentAtMs, params);
     return undefined;
   }
-  const headers = await readSessionTouchAnswer(outcome, frame.requestId, params);
+  const headers = await readSessionTouchAnswer(session, outcome, frame.requestId, params);
   if (headers.ok !== 'true') throw sessionTouchFailure(headers, params.action);
   return headers;
 }
@@ -159,8 +196,11 @@ export async function runAndroidSnapshotHelperSessionTouchCommand(
 async function resolveSessionForTouchCommand(
   params: AndroidSnapshotHelperSessionTouchCommand,
 ): Promise<AndroidSnapshotHelperSession | undefined> {
-  const session = await getLiveAndroidSnapshotHelperSession(params.deviceKey);
-  if (!session || matchesSessionHelperIdentity(session.helper, params.helper)) return session;
+  const { session } = params;
+  if (!isCurrentAndroidSnapshotHelperSession(session)) {
+    throw androidSnapshotHelperSessionGenerationChanged(params.action, session.port);
+  }
+  if (matchesSessionHelperIdentity(session.helper, params.helper)) return session;
   // A different helper binary was selected for this device (e.g. a provider-supplied artifact).
   // The live session belongs to the previous helper, so stop it and let the touch command run
   // one-shot against the selected artifact; the next snapshot restarts the session with it.
@@ -173,7 +213,7 @@ async function resolveSessionForTouchCommand(
       requestedHelper: params.helper,
     },
   });
-  await stopAndroidSnapshotHelperSession(params.deviceKey);
+  await stopAndroidSnapshotHelperSession(session);
   return undefined;
 }
 
@@ -188,8 +228,8 @@ function frameSessionTouchCommand(
   const commandBytes = Buffer.byteLength(command);
   if (commandBytes <= ANDROID_SNAPSHOT_HELPER_SESSION_MAX_COMMAND_BYTES)
     return { requestId, command };
-  // The caller's one-shot path is correct for this frame alone: the session stays live for the
-  // commands that fit. Record the decline so the fallback is visible in the request diagnostics.
+  // The caller runs this frame one-shot in place of the session it holds. Record the decline so the
+  // fallback is visible in the request diagnostics.
   emitDiagnostic({
     level: 'warn',
     phase: 'android_snapshot_helper_session_command_declined',
@@ -215,13 +255,11 @@ async function sendSessionTouchCommand(
       command,
       params.timeoutMs,
       params.signal,
+      () => isCurrentAndroidSnapshotHelperSession(session),
     );
   } catch (error) {
     // Cancelled mid-exchange: the helper may still be running the command, so it is not reused.
-    await stopAndroidSnapshotHelperSession(params.deviceKey, {
-      signal: params.signal,
-      cause: error,
-    });
+    await stopAndroidSnapshotHelperSession(session, { signal: params.signal, cause: error });
     throw error;
   }
 }
@@ -240,8 +278,8 @@ async function retireUnreachedSession(
 ): Promise<void> {
   if (isAndroidSnapshotHelperSessionPeerUnverified(error)) {
     await retireFailedAndroidSnapshotHelperSession({
-      deviceKey: params.deviceKey,
-      identity: session.identity,
+      session,
+      command: params.action,
       failedAfterMs,
       fallbackBudgetMs: params.timeoutMs,
       reusedSessionTimedOut: false,
@@ -250,7 +288,14 @@ async function retireUnreachedSession(
     });
     return;
   }
-  await stopAndroidSnapshotHelperSession(params.deviceKey, { signal: params.signal, cause: error });
+  const stopped = await stopAndroidSnapshotHelperSession(session, {
+    signal: params.signal,
+    cause: error,
+  });
+  if (!stopped) {
+    params.signal?.throwIfAborted();
+    throw androidSnapshotHelperSessionGenerationChanged(params.action, session.port);
+  }
 }
 
 /**
@@ -259,6 +304,7 @@ async function retireUnreachedSession(
  * instead of replaying it.
  */
 async function readSessionTouchAnswer(
+  session: AndroidSnapshotHelperSession,
   outcome: Exclude<AndroidSnapshotHelperSessionSendOutcome, { kind: 'notSent' }>,
   requestId: string,
   params: AndroidSnapshotHelperSessionTouchCommand,
@@ -267,10 +313,14 @@ async function readSessionTouchAnswer(
     if (outcome.kind === 'sentUnknown') throw outcome.error;
     return parseAndroidSnapshotHelperSessionTouchResponse(outcome.response, requestId);
   } catch (error) {
-    await stopAndroidSnapshotHelperSession(params.deviceKey, {
+    const stopped = await stopAndroidSnapshotHelperSession(session, {
       signal: params.signal,
       cause: error,
     });
+    // A replaced read must not fall back; a mutation reports what it may have done.
+    if (!stopped && !MUTATING_TOUCH_ACTIONS.has(params.action)) {
+      throw androidSnapshotHelperSessionGenerationChanged(params.action, session.port);
+    }
     throw discloseHelperTouchDispatch(params.action, error);
   }
 }
@@ -290,6 +340,11 @@ function sessionTouchFailure(
     : discloseHelperTouchDispatch(action, failure);
 }
 
+/**
+ * A session serves a command only when it runs exactly the build the command selected: the same
+ * package, runner, versionCode and APK digest. `helperVersion` is the release label of that build,
+ * so it adds nothing to the match.
+ */
 function matchesSessionHelperIdentity(
   session: AndroidSnapshotHelperSessionHelperIdentity,
   requested: AndroidSnapshotHelperSessionHelperIdentity,
@@ -297,12 +352,7 @@ function matchesSessionHelperIdentity(
   return (
     session.packageName === requested.packageName &&
     session.runner === requested.runner &&
-    matchesWhenBothDefined(session.helperVersion, requested.helperVersion) &&
-    matchesWhenBothDefined(session.helperVersionCode, requested.helperVersionCode) &&
-    matchesWhenBothDefined(session.sha256, requested.sha256)
+    session.helperVersionCode === requested.helperVersionCode &&
+    session.sha256 === requested.sha256
   );
-}
-
-function matchesWhenBothDefined<Value>(a: Value | undefined, b: Value | undefined): boolean {
-  return a === undefined || b === undefined || a === b;
 }

@@ -28,10 +28,13 @@ import {
   type AndroidTouchHelperAction,
 } from './snapshot-helper-session.ts';
 import {
-  ensureAndroidSnapshotHelperSession,
-  stopAndroidSnapshotHelperSession,
+  acquireAndroidSnapshotHelperSession,
+  getLiveAndroidSnapshotHelperSession,
+  runAndroidHelperOneShot,
+  type AndroidSnapshotHelperSession,
 } from './snapshot-helper-session-lifecycle.ts';
 import { buildAndroidSnapshotHelperCaptureOptions } from './snapshot-helper-capture.ts';
+import { isAndroidSnapshotHelperSessionGenerationChanged } from './snapshot-helper-session-protocol.ts';
 import {
   ANDROID_SNAPSHOT_HELPER_PROTOCOL,
   type AndroidHelperSessionOptions,
@@ -132,19 +135,25 @@ async function executeAndroidTouchHelperRequest(
       // A live snapshot session already owns UiAutomation; injecting through it avoids the
       // instrumentation stop/restart that previously taxed every gesture. Gesture session errors
       // are not retried one-shot: events may already be partially injected.
-      const sessionHeaders = await runAndroidSnapshotHelperSessionTouchCommand({
-        deviceKey: prepared.deviceKey,
-        action: 'gesture',
-        helper: androidAutomationHelperIdentity(prepared.artifact),
-        payloadBase64,
-        timeoutMs,
-        signal,
-      });
+      const session = await getLiveAndroidSnapshotHelperSession(prepared.deviceKey);
+      const sessionHeaders =
+        session &&
+        (await runAndroidSnapshotHelperSessionTouchCommand({
+          deviceKey: prepared.deviceKey,
+          session,
+          action: 'gesture',
+          helper: androidAutomationHelperIdentity(prepared.artifact),
+          payloadBase64,
+          timeoutMs,
+          signal,
+        }));
       if (sessionHeaders) {
         return { ...readGestureResult(sessionHeaders), helperTransport: 'persistent-session' };
       }
       return {
         ...(await runOneShotTouchHelper({
+          deviceKey: prepared.deviceKey,
+          replacing: session,
           adb: prepared.adb,
           installCheck: prepared.installCheck,
           runner: prepared.artifact.manifest.instrumentationRunner,
@@ -184,33 +193,37 @@ export async function readAndroidTouchHelperViewportReading(
   const { prepareAndroidAutomationHelper, androidAutomationHelperIdentity } =
     await import('./automation-helper-artifact.ts');
   const prepared = await prepareAndroidAutomationHelper(device);
-  if (helper.helperSessionScope === 'daemon-session') {
-    // Without a live session both this read and the gesture that follows would each start their
-    // own `am instrument`. The session outlives the command under this scope, so warming it here
-    // makes the pair share one instrumentation; session teardown still owns the release.
-    await ensureAndroidSnapshotHelperSession(
-      buildAndroidSnapshotHelperCaptureOptions({
-        adb: prepared.adb,
-        adbProvider: prepared.adbProvider,
-        artifact: prepared.artifact,
-        deviceKey: prepared.deviceKey,
-      }),
-      prepared.installCheck,
-    );
-  }
+  // Without a live session both this read and the gesture that follows would each start their own
+  // `am instrument`. The session outlives the command under this scope, so warming it here makes the
+  // pair share one instrumentation; session teardown still owns the release.
+  const warmed =
+    helper.helperSessionScope === 'daemon-session'
+      ? await acquireAndroidSnapshotHelperSession(
+          buildAndroidSnapshotHelperCaptureOptions({
+            adb: prepared.adb,
+            adbProvider: prepared.adbProvider,
+            artifact: prepared.artifact,
+            deviceKey: prepared.deviceKey,
+          }),
+          prepared.installCheck,
+        )
+      : undefined;
+  const session =
+    warmed?.session ?? (await getLiveAndroidSnapshotHelperSession(prepared.deviceKey));
   try {
-    const sessionHeaders = await runAndroidSnapshotHelperSessionTouchCommand({
-      deviceKey: prepared.deviceKey,
-      action: 'viewport',
-      helper: androidAutomationHelperIdentity(prepared.artifact),
-      timeoutMs: HELPER_VIEWPORT_TIMEOUT_MS,
-    });
+    const sessionHeaders =
+      session &&
+      (await runAndroidSnapshotHelperSessionTouchCommand({
+        deviceKey: prepared.deviceKey,
+        session,
+        action: 'viewport',
+        helper: androidAutomationHelperIdentity(prepared.artifact),
+        timeoutMs: HELPER_VIEWPORT_TIMEOUT_MS,
+      }));
     if (sessionHeaders) return readViewportResult(sessionHeaders);
   } catch (error) {
-    // Viewport reads are idempotent, so a fresh one-shot run may still answer. The session must
-    // be stopped first: Android permits one instrumentation owner of UiAutomation, and a helper
-    // left alive after a structured failure would contend with the one-shot instrumentation.
-    await stopAndroidSnapshotHelperSession(prepared.deviceKey);
+    // Idempotent, so a one-shot run may answer in place of this session, not of a replacement.
+    if (isAndroidSnapshotHelperSessionGenerationChanged(error)) throw error;
     emitDiagnostic({
       level: 'warn',
       phase: 'android_touch_helper_viewport_session_fallback',
@@ -218,6 +231,8 @@ export async function readAndroidTouchHelperViewportReading(
     });
   }
   return await runOneShotTouchHelper({
+    deviceKey: prepared.deviceKey,
+    replacing: session,
     adb: prepared.adb,
     installCheck: prepared.installCheck,
     runner: prepared.artifact.manifest.instrumentationRunner,
@@ -252,7 +267,9 @@ function toAndroidPlannedPointerTrajectory(
 }
 
 /** Prepare already ran the check; this await re-checks only after a failed session start forgot it. */
-async function runOneShotTouchHelper<Result>(options: {
+type OneShotTouchHelperOptions<Result> = {
+  deviceKey: string;
+  replacing: AndroidSnapshotHelperSession | undefined;
   adb: AndroidAdbExecutor;
   installCheck: AndroidSnapshotHelperInstallCheck;
   runner: string;
@@ -262,7 +279,26 @@ async function runOneShotTouchHelper<Result>(options: {
   readResult: (record: Record<string, string>) => Result;
   signal?: AbortSignal;
   retireCanceled?: (cause: unknown) => Promise<void>;
-}): Promise<Result> {
+};
+
+async function runOneShotTouchHelper<Result>(
+  options: OneShotTouchHelperOptions<Result>,
+): Promise<Result> {
+  return await runAndroidHelperOneShot(
+    {
+      deviceKey: options.deviceKey,
+      adb: options.adb,
+      command: options.action,
+      ...(options.replacing ? { replacing: options.replacing } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    },
+    async () => await runOneShotTouchHelperOnRoute(options),
+  );
+}
+
+async function runOneShotTouchHelperOnRoute<Result>(
+  options: OneShotTouchHelperOptions<Result>,
+): Promise<Result> {
   await options.installCheck.ensure();
   const result = await runAdbShell(
     options.adb,

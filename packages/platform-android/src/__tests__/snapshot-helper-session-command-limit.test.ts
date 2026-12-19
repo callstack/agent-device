@@ -16,8 +16,10 @@ import { runAndroidSnapshotHelperSessionTouchCommand } from '../snapshot-helper-
 import { mkdtempForTest } from './test-utils/tmp-dir.ts';
 
 vi.mock('../snapshot-helper-session-lifecycle.ts', () => ({
+  isCurrentAndroidSnapshotHelperSession: vi.fn(() => true),
   getLiveAndroidSnapshotHelperSession: vi.fn(),
-  stopAndroidSnapshotHelperSession: vi.fn(),
+  stopAndroidSnapshotHelperSession: vi.fn(async () => true),
+  trackAndroidHelperRouteOperation: async <T>(_key: string, run: () => Promise<T>) => await run(),
 }));
 
 // The real max-command-bytes constant owns this scenario; only dispatch is doubled.
@@ -36,9 +38,10 @@ function mockLiveHelperSession(): void {
   } as NonNullable<Awaited<ReturnType<typeof getLiveAndroidSnapshotHelperSession>>>);
 }
 
-function runTouchCommand(payloadBase64: string) {
-  return runAndroidSnapshotHelperSessionTouchCommand({
+async function runTouchCommand(payloadBase64: string) {
+  return await runAndroidSnapshotHelperSessionTouchCommand({
     deviceKey: DEVICE_KEY,
+    session: (await getLiveAndroidSnapshotHelperSession(DEVICE_KEY))!,
     action: 'input',
     helper: HELPER,
     payloadBase64,

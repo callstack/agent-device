@@ -1,10 +1,13 @@
+import {
+  resolveAndroidSnapshotHelperSessionBudgetMs,
+  resolveAndroidSnapshotHelperSessionCaptureOptions,
+} from '../snapshot-helper-capture.ts';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 import { captureAndroidSnapshotWithHelperSession } from '../snapshot-helper-session.ts';
 import {
   resetAndroidSnapshotHelperSessions,
-  resolveAndroidSnapshotHelperSessionBudgetMs,
-  resolveAndroidSnapshotHelperSessionCaptureOptions,
+  getLiveAndroidSnapshotHelperSession,
   stopAndroidSnapshotHelperSession,
 } from '../snapshot-helper-session-lifecycle.ts';
 import { recoverAndroidSnapshotHelperRetirement } from '../snapshot-helper-retirement.ts';
@@ -238,7 +241,7 @@ test('a session that reaches ready settles a release the device could not confir
     },
     currentInstallCheck(),
   );
-  await stopAndroidSnapshotHelperSession(deviceKey);
+  await stopAndroidSnapshotHelperSession((await getLiveAndroidSnapshotHelperSession(deviceKey))!);
 
   const started = await captureAndroidSnapshotWithHelperSession(
     {
@@ -743,7 +746,7 @@ test('probes the adb transport once per device instead of once per teardown', as
       },
       currentInstallCheck(),
     );
-    await stopAndroidSnapshotHelperSession(deviceKey);
+    await stopAndroidSnapshotHelperSession((await getLiveAndroidSnapshotHelperSession(deviceKey))!);
   }
 
   assert.equal(calls.filter((args) => args[0] === 'features').length, 1);

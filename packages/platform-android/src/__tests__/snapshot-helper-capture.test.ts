@@ -7,6 +7,7 @@ import {
   parseAndroidSnapshotHelperOutput,
 } from '../snapshot-helper-capture.ts';
 import { resetAndroidSnapshotHelperRetirements } from '../snapshot-helper-retirement.ts';
+import { runAndroidHelperOneShot } from '../snapshot-helper-session-lifecycle.ts';
 import type { AndroidAdbExecutor } from '../snapshot-helper-types.ts';
 import { currentInstallCheck } from './test-utils/android-snapshot-helper.ts';
 import {
@@ -102,6 +103,8 @@ test('canceled one-shot capture reports the cancellation and the next capture re
     }
     events.push(`instrument-${stopCount}`);
     if (stopCount === 0) {
+      // Cancelled once the launch is running, as a request deadline would.
+      setImmediate(() => controller.abort(cancellation));
       return await new Promise((_resolve, reject) => {
         const onAbort = () => reject(options?.signal?.reason);
         options?.signal?.addEventListener('abort', onAbort, { once: true });
@@ -114,24 +117,26 @@ test('canceled one-shot capture reports the cancellation and the next capture re
       stderr: '',
     };
   };
-  const canceledCapture = captureAndroidSnapshotWithHelper(
-    {
-      adb,
-      deviceKey: 'android:emulator-5554',
-      signal: controller.signal,
-    },
-    currentInstallCheck(),
+  // Each launch runs in the device's turn, which recovers an unproven release before it launches.
+  const launch = { deviceKey: 'android:emulator-5554', adb, command: 'snapshot' };
+  const canceledCapture = runAndroidHelperOneShot(
+    { ...launch, signal: controller.signal },
+    async () =>
+      await captureAndroidSnapshotWithHelper(
+        { adb, deviceKey: launch.deviceKey, signal: controller.signal },
+        currentInstallCheck(),
+      ),
   );
-  controller.abort(cancellation);
 
   // The ownership question never replaces the reason this command stopped.
   await assert.rejects(canceledCapture, cancellation);
-  const recovered = await captureAndroidSnapshotWithHelper(
-    {
-      adb,
-      deviceKey: 'android:emulator-5554',
-    },
-    currentInstallCheck(),
+  const recovered = await runAndroidHelperOneShot(
+    launch,
+    async () =>
+      await captureAndroidSnapshotWithHelper(
+        { adb, deviceKey: launch.deviceKey },
+        currentInstallCheck(),
+      ),
   );
 
   assert.match(recovered.xml, /recovered/);

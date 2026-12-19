@@ -1,6 +1,4 @@
-import { classifyAdbFailure } from '@agent-device/platform-android/mechanics';
 import type { ProviderDeviceRuntime } from '@agent-device/contracts/device';
-import type { Interactor } from '@agent-device/contracts/interactor-types';
 import {
   type ApplicationLifecycleRuntimeOperations,
   applicationLifecycleOperationFacts,
@@ -22,10 +20,12 @@ import type { PlatformRequestScope } from '@agent-device/contracts/platform-runt
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { LimrunRuntimeDependencies } from '@agent-device/limrun/runtime';
 import {
+  createLiveTestHostEnvironment,
   createUnavailableRuntimeFactsForTest,
   unavailableDeploymentSnapshotAndShutdownOperationFacts,
 } from '@agent-device/test-kit';
 import { missingPlatformPlugin } from './core/platform-plugin-absence.ts';
+import { limrunRuntimeDependencies } from './provider-plugin-host-capabilities.fixtures.ts';
 import {
   createComposedPlatformRuntimeGateway,
   type PlatformRuntimeProviderRegistration,
@@ -238,50 +238,13 @@ function lifecycleOperations(): ApplicationLifecycleRuntimeOperations {
   };
 }
 
+// The Android adapter the installed plugin builds from the daemon's own host. These suites drive iOS,
+// so it only has to exist, and it reaches no device until a test calls it.
+const limrunAndroid = (await limrunRuntimeDependencies(createLiveTestHostEnvironment())).android;
+
 export const limrunTestDependencies: LimrunRuntimeDependencies = {
   clientVersion: 'test',
-  android: {
-    bindPerformance: async () => {
-      throw new Error('Unexpected performance binding');
-    },
-    bindDeployment: async () => {
-      throw new Error('Unexpected deployment binding');
-    },
-    createInteractor: () => ({}) as Interactor,
-    createPortReverse: async () => ({
-      ensure: async () => {},
-      remove: async () => {},
-      removeAllOwned: async () => {},
-    }),
-    inferAppName: async () => 'unused',
-    listApps: async () => [],
-    getForegroundApp: async () => undefined,
-    getKeyboardState: async () => ({ visible: false, inputOwner: 'unknown' as const }),
-    dismissKeyboard: async () => ({
-      visible: false,
-      inputOwner: 'unknown' as const,
-      attempts: 0,
-      wasVisible: false,
-      dismissed: false,
-    }),
-    readLogs: async () => '',
-    forceStopApp: async () => {},
-    deviceAdbInvocation: (serial: string, command: readonly string[]) => ({
-      target: { selector: { kind: 'serial', serial }, server: { kind: 'ambient' } },
-      command,
-    }),
-    hostAdbInvocation: (command: readonly string[]) => ({
-      target: { selector: { kind: 'unspecified' }, server: { kind: 'ambient' } },
-      command,
-    }),
-    classifyAdbFailure,
-    createAdbRoute: () => ({ androidAdbRoute: true }),
-    closeAdbRoute: async () => {},
-    excludeHostSerial: () => () => {},
-    adbError: async () => {
-      throw new Error('unused');
-    },
-  },
+  android: limrunAndroid,
   host: {
     runAdb: async () => ({ stdout: '', stderr: '', exitCode: 0 }),
     downloadFile: async () => undefined,

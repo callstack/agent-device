@@ -1,6 +1,9 @@
 import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diagnostics';
-import { stopAndroidSnapshotHelperSession } from './snapshot-helper-session-lifecycle.ts';
+import {
+  getLiveAndroidSnapshotHelperSession,
+  stopAndroidSnapshotHelperSession,
+} from './snapshot-helper-session-lifecycle.ts';
 import { isAndroidHelperStateShared } from './snapshot-helper-retirement.ts';
 import {
   inspectInstalledAndroidHelper,
@@ -148,6 +151,8 @@ export function createAndroidHelperInstallStep(
 ): AndroidSnapshotHelperInstallCheck {
   const { artifact, installPolicy, command, deviceKey, signal } = options;
   return createAndroidSnapshotHelperInstallCheck(async () => {
+    // Only the generation found before the install is this install's to stop.
+    const found = await getLiveAndroidSnapshotHelperSession(deviceKey);
     const install = await withDiagnosticTimer(
       `android_${command}_helper_install`,
       async () => await ensureAndroidSnapshotHelper(options),
@@ -169,7 +174,7 @@ export function createAndroidHelperInstallStep(
         reason: install.reason,
       },
     });
-    if (install.installed) await stopAndroidSnapshotHelperSession(deviceKey, { signal });
+    if (install.installed && found) await stopAndroidSnapshotHelperSession(found, { signal });
     return install;
   });
 }
