@@ -13,7 +13,11 @@ import { successText, withSuccessText } from '@agent-device/kernel/success-text'
 import { resolveCommandDevice } from '../../../resources/session-device-resolution.ts';
 import { expireRefFrame } from '../../../core/ref-frame.ts';
 import type { LeaseRegistry } from '../../../resources/lease-registry.ts';
-import { beginSessionLeaseEnd, releaseSessionLease } from '../../lease-lifecycle.ts';
+import {
+  beginSessionLeaseEnd,
+  releaseSessionLease,
+  verifiedParentHoldsSessionLease,
+} from '../../lease-lifecycle.ts';
 import { recordEndedLease } from '../../../core/request-ended-leases.ts';
 import { releaseTargetLease } from '../../target-lease-release.ts';
 import {
@@ -142,39 +146,6 @@ function providerShutdownRequested(req: DaemonRequest, lifecycle: CloseRuntime):
     req.flags?.shutdown === true &&
     lifecycle.operations.shutdownTarget !== undefined &&
     lifecycle.owner.kind === 'provider-runtime'
-  );
-}
-
-/**
- * #5129: whether a `test` attempt's close must withhold release of the device lease it inherited.
- * The suite hands the parent's lease scope down to every attempt, so the attempt re-admits and
- * persists the parent's lease even though it only borrowed the parent's claim. The lease is the
- * parent's: the attempt has no independent release authority over it, whether the close is the
- * suite's own cleanup or a `close` the attempt's script issued. One predicate covers both: withhold
- * only when the request carries the suite-trusted attempt binding and the exact current parent it
- * names still holds the same admitted lease (leaseId, tenantId, runId, clientId), and the closing
- * session is the child rather than that parent. The parent ends the lease on its own close. A stale
- * or absent parent resolves to nothing and releases normally, so this never strands a lease.
- */
-function verifiedParentHoldsSessionLease(params: {
-  req: DaemonRequest;
-  ref: SessionRef;
-  session: SessionState;
-  sessionStore: SessionStore;
-}): boolean {
-  const parentRef = params.req.internal?.testAttemptParent;
-  const lease = params.session.lease;
-  if (!parentRef || !lease) return false;
-  // Withhold only for the tracked child: the closing session must not be the parent the binding
-  // names, so the parent's own close still ends the lease.
-  if (params.ref.address === parentRef.address) return false;
-  const parentLease = params.sessionStore.resolveCurrent(parentRef)?.lease;
-  return Boolean(
-    parentLease &&
-    parentLease.leaseId === lease.leaseId &&
-    parentLease.tenantId === lease.tenantId &&
-    parentLease.runId === lease.runId &&
-    parentLease.clientId === lease.clientId,
   );
 }
 

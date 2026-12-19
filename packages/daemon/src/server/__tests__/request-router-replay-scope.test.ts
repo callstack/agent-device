@@ -366,7 +366,10 @@ test('test runs a one-case suite whose script leaves a session open, passes, and
 // #5129: a leased parent opened through the real production router. The parent admits a lease and
 // acquires the device claim; a `test` suite's attempt borrows that claim and inherits the lease via
 // the router's lease hand-down. These fixtures drive production dispatch, not a handler fallback.
-function leasedParentRouter(prefix: string) {
+function leasedParentRouter(
+  prefix: string,
+  leaseLifecycleProvider?: Parameters<typeof createRequestHandler>[0]['leaseLifecycleProvider'],
+) {
   const root = mkdtempForTestSync(prefix);
   const sessionStore = makeSessionStore(prefix);
   const leaseRegistry = new LeaseRegistry();
@@ -392,6 +395,7 @@ function leasedParentRouter(prefix: string) {
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     platformResourceCleanup: platformResourceCleanupFixture(),
     trackDownloadableArtifact: () => 'artifact-id',
+    ...(leaseLifecycleProvider === undefined ? {} : { leaseLifecycleProvider }),
   });
   const leaseScope = {
     tenantId: 'tenant-a',
@@ -426,6 +430,27 @@ function leasedParentRouter(prefix: string) {
     openParent,
     inspectFacts: runtime.inspectFacts,
   };
+}
+
+/** Sends an ordinary (unbounded) close against the routed session and requires it admitted. */
+async function sendCloseOk(
+  world: {
+    root: string;
+    leaseScope: Record<string, unknown>;
+    send: ReturnType<typeof leasedParentRouter>['send'];
+  },
+  requestId: string,
+): Promise<void> {
+  expect(
+    (
+      await world.send({
+        command: 'close',
+        positionals: [],
+        flags: {},
+        meta: { cwd: world.root, requestId, ...world.leaseScope },
+      })
+    ).ok,
+  ).toBe(true);
 }
 
 // #5129: a leased parent keeps its lease when the suite cleans up an attempt that borrowed it.
@@ -474,55 +499,52 @@ test('a leased parent keeps its lease when a test attempt that borrowed it is cl
 
 // #5129: a script-issued `close` inside the attempt is the same inherited-lease release, reached by
 // a nested attempt dispatch rather than the suite cleanup. The `.ad` opens then closes its own
-// session; the lease is still the verified parent's, so the close withholds its release.
+// session under a real request deadline, so the close runs as a bounded composite request; the
+// lease is still the verified parent's, so the close withholds its release and the bounded
+// disposal check must agree.
 test('a leased parent keeps its lease when a test attempt closes its own session (#5129)', async () => {
-  const world = leasedParentRouter('agent-device-replay-leased-parent-self-close-');
+  const providerRelease = vi.fn(async () => ({ release: 'confirmed' as const }));
+  const world = leasedParentRouter('agent-device-replay-leased-parent-self-close-', {
+    release: providerRelease,
+  });
   const scriptPath = path.join(world.root, 'open-and-close.ad');
   fs.writeFileSync(scriptPath, 'context platform=ios\nopen "com.example.app"\nclose\n');
   const parentRef = await world.openParent('parent-open');
 
-  const response = await world.send({
-    command: 'test',
-    positionals: [scriptPath],
-    flags: { platform: 'ios' },
-    meta: { cwd: world.root, requestId: 'suite-leased-parent-self-close', ...world.leaseScope },
-  });
+  const response = await withRequestDeadline('suite-leased-parent-self-close', 60_000, () =>
+    world.send({
+      command: 'test',
+      positionals: [scriptPath],
+      flags: { platform: 'ios' },
+      meta: { cwd: world.root, requestId: 'suite-leased-parent-self-close', ...world.leaseScope },
+    }),
+  );
   expect(response).toMatchObject({
     ok: true,
     data: expect.objectContaining({ passed: 1, failed: 0 }),
   });
-  // The attempt closed itself; the parent and its lease survive the script-issued close.
+  // The attempt closed itself; the verified parent retains the lease, so no provider release ran
+  // and the parent and its lease survive the script-issued close.
+  expect(providerRelease).not.toHaveBeenCalled();
   expect(world.sessionStore.listRefs().map((ref) => ref.address)).toEqual([parentRef.address]);
   expect(world.leaseRegistry.listActiveLeases()).toHaveLength(1);
-  expect(
-    (
-      await world.send({
-        command: 'close',
-        positionals: [],
-        flags: {},
-        meta: { cwd: world.root, requestId: 'parent-close-self-close', ...world.leaseScope },
-      })
-    ).ok,
-  ).toBe(true);
+  // The parent's own close ends the lease through the provider, exactly once.
+  await sendCloseOk(world, 'parent-close-self-close');
+  expect(providerRelease).toHaveBeenCalledTimes(1);
   expect(world.sessionStore.listRefs()).toHaveLength(0);
   expect(world.leaseRegistry.listActiveLeases()).toHaveLength(0);
 });
 
 // #5129 regression guard: an ordinary leased close — no suite, no attempt binding — still ends its
-// own lease exactly once. The withhold does not leak outside suite attempt dispatches.
+// own lease through the provider exactly once. The withhold does not leak outside suite attempts.
 test('an ordinary leased close still ends its lease (the withhold does not leak)', async () => {
-  const world = leasedParentRouter('agent-device-replay-ordinary-lease-');
+  const providerRelease = vi.fn(async () => ({ release: 'confirmed' as const }));
+  const world = leasedParentRouter('agent-device-replay-ordinary-lease-', {
+    release: providerRelease,
+  });
   await world.openParent('ordinary-lease-open');
-  expect(
-    (
-      await world.send({
-        command: 'close',
-        positionals: [],
-        flags: {},
-        meta: { cwd: world.root, requestId: 'ordinary-lease-close', ...world.leaseScope },
-      })
-    ).ok,
-  ).toBe(true);
+  await sendCloseOk(world, 'ordinary-lease-close');
+  expect(providerRelease).toHaveBeenCalledTimes(1);
   expect(world.sessionStore.listRefs()).toHaveLength(0);
   expect(world.leaseRegistry.listActiveLeases()).toHaveLength(0);
 });

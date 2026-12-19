@@ -50,6 +50,7 @@ import { isBoundedCompositeRequest, resolveLeaseScope } from '../core/lease-cont
 import {
   admitRequestLeaseForLockedScope,
   inspectSessionProviderReleaseOnClose,
+  verifiedParentHoldsSessionLease,
 } from '../sessions/lease-lifecycle.ts';
 import {
   applyRequestCommandDefaults,
@@ -590,6 +591,18 @@ export async function createRequestExecutionScope(params: {
         },
         closeWouldReleaseProviderLease: async () => {
           if (!session?.lease) return false;
+          // #5129: the verified parent retains the inherited lease, so this close releases
+          // nothing and is no provider disposal; every other close keeps this classification.
+          if (
+            existingRef &&
+            verifiedParentHoldsSessionLease({
+              req: scopedReq,
+              ref: existingRef,
+              session,
+              sessionStore,
+            })
+          )
+            return false;
           const facts =
             scopedReq.flags?.shutdown === true
               ? await scope.inspectFacts(session.device)

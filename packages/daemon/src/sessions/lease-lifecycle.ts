@@ -103,6 +103,36 @@ function closeLeaseDecision(
   return activeLease && provider?.release ? 'provider-release' : 'local-release';
 }
 
+/**
+ * #5129: whether a `test` attempt's close withholds release of the device lease it inherited
+ * from the suite's parent. Withhold only when the request carries the suite-trusted attempt
+ * binding, the exact current parent it names still holds the same admitted lease (leaseId,
+ * tenantId, runId, clientId), and the closing session is the child rather than the parent,
+ * which ends the lease on its own close. A stale or absent parent resolves to nothing and
+ * releases normally.
+ */
+export function verifiedParentHoldsSessionLease(params: {
+  req: DaemonRequest;
+  ref: SessionRef;
+  session: SessionState;
+  sessionStore: SessionStore;
+}): boolean {
+  const parentRef = params.req.internal?.testAttemptParent;
+  const lease = params.session.lease;
+  if (!parentRef || !lease) return false;
+  // Withhold only for the tracked child: the closing session must not be the parent the binding
+  // names, so the parent's own close still ends the lease.
+  if (params.ref.address === parentRef.address) return false;
+  const parentLease = params.sessionStore.resolveCurrent(parentRef)?.lease;
+  return Boolean(
+    parentLease &&
+    parentLease.leaseId === lease.leaseId &&
+    parentLease.tenantId === lease.tenantId &&
+    parentLease.runId === lease.runId &&
+    parentLease.clientId === lease.clientId,
+  );
+}
+
 export function beginSessionLeaseEnd(
   lease: SessionState['lease'],
   registry: LeaseRegistry,
