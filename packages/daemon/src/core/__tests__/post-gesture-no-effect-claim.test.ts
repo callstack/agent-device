@@ -350,7 +350,7 @@ test('summarizeDiscriminatingSurfaceDivergence counts one-sided keys and moved r
   });
 });
 
-test('the no-effect warning names the gesture and the raw-drag escape hatch', () => {
+test('the no-effect warning names the gesture and the swipe escape hatch', () => {
   // Positionals echo verbatim: the warning names the gesture the agent issued,
   // and `scroll down 1` is what they issued.
   const scrollWarning = noEffectWarning({
