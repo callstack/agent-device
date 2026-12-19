@@ -1,4 +1,5 @@
 import { createTestDeviceInventoryGateways } from '@agent-device/device-selection/inventory-gateways-fixtures';
+import { withRequestDeadline } from '@agent-device/host-kit/request';
 import { legacyDispatchCapture } from '../../__tests__/support/legacy-snapshot-capture-fixture.ts';
 import { beforeEach, expect, test, vi } from 'vitest';
 import fs from 'node:fs';
@@ -38,6 +39,7 @@ import { makeIosSession } from '../../__tests__/support/session-factories.ts';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
 import { LeaseRegistry } from '../../resources/lease-registry.ts';
 import {
+  createLifecycleDeviceRuntimeGatewaySpies,
   createRequestHandler,
   gestureRuntimeSpies,
   lifecycleDeviceRuntimeGateway,
@@ -376,6 +378,9 @@ function leasedParentRouter(prefix: string) {
     runId: 'run-1',
     clientId: 'client-a',
   });
+  // The spy gateway is equivalent to the shared lifecycle gateway; it only lets a test observe
+  // fact-inspection calls through the router seam (the bounded-install attempt below).
+  const runtime = createLifecycleDeviceRuntimeGatewaySpies();
   const handler = createRequestHandler({
     host,
     createCommandSurface: testCreateCommandSurface,
@@ -383,7 +388,7 @@ function leasedParentRouter(prefix: string) {
     token: 'test-token',
     sessionStore,
     leaseRegistry,
-    deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
+    deviceRuntimeGateway: runtime.gateway,
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
     platformResourceCleanup: platformResourceCleanupFixture(),
     trackDownloadableArtifact: () => 'artifact-id',
@@ -410,7 +415,17 @@ function leasedParentRouter(prefix: string) {
     expect(leaseRegistry.listActiveLeases()).toHaveLength(1);
     return parentRef!;
   };
-  return { root, sessionStore, leaseRegistry, lease, handler, leaseScope, send, openParent };
+  return {
+    root,
+    sessionStore,
+    leaseRegistry,
+    lease,
+    handler,
+    leaseScope,
+    send,
+    openParent,
+    inspectFacts: runtime.inspectFacts,
+  };
 }
 
 // #5129: a leased parent keeps its lease when the suite cleans up an attempt that borrowed it.
@@ -544,6 +559,48 @@ test('a leased parent keeps its lease when a Maestro attempt that borrowed it is
   expect(world.sessionStore.listRefs()).toHaveLength(0);
   expect(world.leaseRegistry.listActiveLeases()).toHaveLength(0);
 });
+
+// #5129: a test attempt under a live parent runs a bounded install step. The production server
+// gives every timed request an execution deadline and a suite's step dispatches inherit the suite
+// request's meta, so the attempt's install is a bounded composite request. Its bounded preflight
+// inspects the device under the verified parent's claim coverage, so the install passes claim
+// admission and reaches the runtime fact layer instead of being refused by the parent's live claim.
+// The lifecycle fixture advertises no install capability, so the typed downstream sentinel is the
+// capability refusal — a claim conflict (DEVICE_CLAIM_LIVE_OWNER) instead means coverage did not apply.
+test('a test attempt under a live parent reaches the bounded install handler (#5129)', async () => {
+  const world = leasedParentRouter('agent-device-replay-bounded-install-');
+  const parentRef = await world.openParent('parent-open');
+  const appPath = path.join(world.root, 'app.ipa');
+  fs.writeFileSync(appPath, 'test artifact');
+  const scriptPath = path.join(world.root, 'install.ad');
+  fs.writeFileSync(scriptPath, `context platform=ios\ninstall com.example.app ${appPath}\n`);
+  const factsCallsAtSuiteStart = world.inspectFacts.mock.calls.length;
+
+  const response = await withRequestDeadline('suite-bounded-install', 60_000, () =>
+    world.send({
+      command: 'test',
+      positionals: [scriptPath],
+      flags: { platform: 'ios' },
+      meta: { cwd: world.root, requestId: 'suite-bounded-install', ...world.leaseScope },
+    }),
+  );
+  expect(response?.ok, JSON.stringify(response)).toBe(true);
+  // The attempt's install ran device fact inspection through the router after the parent's open.
+  expect(world.inspectFacts.mock.calls.length).toBeGreaterThan(factsCallsAtSuiteStart);
+  // The install's typed failure is the fixture's missing install capability, which the command
+  // surface reports only after claim admission passed under the parent's coverage.
+  const failures =
+    response?.ok === true
+      ? (response.data as {
+          failures?: readonly { error?: { details?: { reason?: string } } }[];
+        }).failures
+      : undefined;
+  expect(failures?.[0]?.error?.details?.reason).toBe('owner-capability-missing');
+  // The parent and its lease survive the attempt; the parent ends the lease on its own close.
+  expect(world.sessionStore.listRefs().map((ref) => ref.address)).toEqual([parentRef.address]);
+  expect(world.leaseRegistry.listActiveLeases()).toHaveLength(1);
+});
+
 function requestPlatformProvidersFake(): {
   providers: RequestPlatformProviders;
   contexts: PlatformProviderRequestContext[];
