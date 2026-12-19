@@ -173,6 +173,7 @@ export function readRecentNetworkTrafficFromText(
     redactPatterns === undefined || redactPatterns.length === 0
       ? lines
       : lines.map((line) => redactEscapedText(line, redactPatterns));
+  const hasRules = redactPatterns !== undefined && redactPatterns.length > 0;
   const entries: NetworkEntry[] = [];
   const entryIdentities = new Map<NetworkEntry, string>();
   const cfNetworkConnections = isAppleBackend(options.backend)
@@ -196,10 +197,13 @@ export function readRecentNetworkTrafficFromText(
       maxPayloadChars,
       cfNetworkConnections,
       openingOutcomes,
+      redactPatterns,
     );
     if (parsed) {
       entries.push(parsed);
-      entryIdentities.set(parsed, scanIdentity(lines[i] ?? ''));
+      // Only a redacted scan needs the digest: without rules the merge key stays the public entry
+      // key, exactly as before.
+      if (hasRules) entryIdentities.set(parsed, scanIdentity(lines[i] ?? ''));
     }
   }
   return Object.freeze({
@@ -256,10 +260,12 @@ function parseNetworkLine(
   maxPayloadChars: number,
   cfNetworkConnections: CfNetworkConnectionIndex | undefined,
   openingOutcomes: ReadonlyMap<number, CfNetworkOutcome> | undefined,
+  redactPatterns: readonly RegExp[] | undefined,
 ): NetworkEntry | null {
   const line = lines[lineIndex]?.trim();
   if (!line) return null;
-  const maybeJson = parseEmbeddedNetworkJson(line);
+  const decoded = redactDecodedNetworkJson(parseEmbeddedNetworkJson(line), redactPatterns);
+  const maybeJson = decoded.json;
   const opened = parseNetworkIdentity(line, maybeJson);
   const outcome = opened ? openingOutcomes?.get(lineIndex) : undefined;
   const identity =
@@ -270,8 +276,78 @@ function parseNetworkLine(
   if (!identity) return null;
   const result = createNetworkEntry(line, lineNumber, identity, maxPayloadChars);
   if (backend === 'android') enrichNetworkEntryFromAndroidLines(result, lines, lineIndex);
-  applyNetworkProjection(result, line, maybeJson, include, maxPayloadChars);
+  if (decoded.redacted) {
+    // A rule changed a decoded value the line-level reading may not have seen, as an anchored
+    // whole-value rule does: the line's original spelling is untrusted, so raw is withheld and
+    // the shown fields take the value-level pass before truncation.
+    result.raw = HIDDEN_VALUE;
+    if (redactPatterns !== undefined) {
+      result.url = redactEscapedText(result.url, redactPatterns);
+    }
+  }
+  applyNetworkProjection(
+    result,
+    line,
+    maybeJson,
+    include,
+    maxPayloadChars,
+    decoded,
+    redactPatterns,
+  );
   return result;
+}
+
+/** The marker a redacted value is hidden behind. */
+const HIDDEN_VALUE = '[REDACTED]';
+
+/**
+ * How deep the decoded walk redacts. A log line nested deeper than this is not a network record
+ * any reader can use, and its deeper values are hidden rather than shown unredacted.
+ */
+const MAX_DECODED_REDACTION_DEPTH = 64;
+
+/**
+ * The decoded JSON with the configured rules applied to its string fields, and whether a rule
+ * changed one. The rules run per field so an anchored whole-value rule redacts a decoded value
+ * the line-level reading cannot match; `redacted` marks the line's original spelling untrusted.
+ * No rules leave the decode exactly as the parser saw it.
+ */
+function redactDecodedNetworkJson(
+  json: Record<string, unknown> | null,
+  patterns: readonly RegExp[] | undefined,
+): Readonly<{ json: Record<string, unknown> | null; redacted: boolean }> {
+  if (json === null || patterns === undefined || patterns.length === 0) {
+    return { json, redacted: false };
+  }
+  const state = { redacted: false };
+  const redactedJson = redactDecodedNetworkValue(json, patterns, 0, state);
+  return { json: redactedJson as Record<string, unknown>, redacted: state.redacted };
+}
+
+function redactDecodedNetworkValue(
+  value: unknown,
+  patterns: readonly RegExp[],
+  depth: number,
+  state: { redacted: boolean },
+): unknown {
+  if (typeof value === 'string') {
+    const redacted = redactEscapedText(value, patterns);
+    if (redacted !== value) state.redacted = true;
+    return redacted;
+  }
+  if (value === null || typeof value !== 'object') return value;
+  if (depth >= MAX_DECODED_REDACTION_DEPTH) {
+    state.redacted = true;
+    return HIDDEN_VALUE;
+  }
+  if (Array.isArray(value))
+    return value.map((entry) => redactDecodedNetworkValue(entry, patterns, depth + 1, state));
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [
+      key,
+      redactDecodedNetworkValue(entry, patterns, depth + 1, state),
+    ]),
+  );
 }
 
 type NetworkIdentity = Readonly<{
@@ -364,10 +440,18 @@ function applyNetworkProjection(
   maybeJson: Record<string, unknown> | null,
   include: NetworkDump['include'],
   maxPayloadChars: number,
+  decoded: Readonly<{ json: Record<string, unknown> | null; redacted: boolean }>,
+  redactPatterns: readonly RegExp[] | undefined,
 ): void {
+  // A decoded field the rules changed marks the line untrusted: every shown field then takes the
+  // value-level pass, so a fallback-extracted field cannot carry the original escaped spelling.
+  const show = (value: string): string =>
+    decoded.redacted && redactPatterns !== undefined
+      ? redactEscapedText(value, redactPatterns)
+      : value;
   if (includesHeaders(include)) {
     const headers = readNetworkHeaders(line, maybeJson);
-    if (headers) result.headers = truncate(headers, maxPayloadChars);
+    if (headers) result.headers = truncate(show(headers), maxPayloadChars);
   }
   if (includesBody(include)) {
     const requestBody = readNetworkBody(line, maybeJson, [
@@ -377,8 +461,8 @@ function applyNetworkProjection(
       'request',
     ]);
     const responseBody = readNetworkBody(line, maybeJson, ['responseBody', 'response']);
-    if (requestBody) result.requestBody = truncate(requestBody, maxPayloadChars);
-    if (responseBody) result.responseBody = truncate(responseBody, maxPayloadChars);
+    if (requestBody) result.requestBody = truncate(show(requestBody), maxPayloadChars);
+    if (responseBody) result.responseBody = truncate(show(responseBody), maxPayloadChars);
   }
 }
 

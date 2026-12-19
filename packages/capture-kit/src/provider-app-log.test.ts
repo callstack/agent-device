@@ -294,6 +294,9 @@ test('the provider app-log dump redacts a secret that only matches after JSON de
   if (result.source !== 'app-log') throw new Error('expected app-log result');
   // The rule replaces its whole match in the decoded URL; the raw line carries the same redaction.
   expect(result.dump.entries[0]?.url).toBe('https://provider.example.test/v1/items?[REDACTED]');
+  expect(result.dump.entries[0]?.raw).toBe(
+    '2026-02-24T10:00:00Z {"method":"GET","url":"https://provider.example.test/v1/items?[REDACTED]","statusCode":200}',
+  );
   expect(JSON.stringify(result)).not.toContain('SYNTHPROVIDERMARKER');
 });
 

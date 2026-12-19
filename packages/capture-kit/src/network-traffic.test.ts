@@ -164,6 +164,21 @@ test('requests differing only by a redacted secret survive the merge; true dupli
   assert.doesNotMatch(JSON.stringify(merged.dump), /SYNTH/);
 });
 
+test('an anchored whole-value rule redacts a decoded body and nested header, and raw is withheld', () => {
+  const line = String.raw`2026-02-24T10:00:09Z {"method":"POST","url":"https://api.example.test/anchor","headers":{"x-auth":"Bearer\u0020SYNTHNESTEDHEADER"},"requestBody":"SYNTHBODYWHOLE","statusCode":200}`;
+  const { dump } = readRecentNetworkTrafficFromText(`${line}\n`, {
+    ...PARSER_OPTIONS,
+    // Anchored to the whole value: the line-level reading cannot match them inside the line.
+    redactPatterns: [/^SYNTHBODYWHOLE$/g, /^Bearer SYNTHNESTEDHEADER$/g],
+  });
+
+  assert.equal(dump.entries[0]?.requestBody, '[REDACTED]');
+  assert.equal(dump.entries[0]?.headers, '{"x-auth":"[REDACTED]"}');
+  // The field-level rule saw the secrets the line reading cannot, so the raw line is withheld.
+  assert.equal(dump.entries[0]?.raw, '[REDACTED]');
+  assert.doesNotMatch(JSON.stringify(dump), /SYNTHBODYWHOLE|SYNTHNESTEDHEADER/);
+});
+
 test('parses the existing include projections and newest-first order', () => {
   const { dump } = readRecentNetworkTrafficFromText(
     [
