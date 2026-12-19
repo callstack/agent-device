@@ -37,8 +37,9 @@ static const NSUInteger RunnerAXTouchReceiverMaxElements = 32;
 static const CGFloat RunnerAXTouchReceiverFrameTolerance = 1.0;
 // Parent reads the walk makes past an unnamed element that holds a larger-than-target frame: the
 // target's own overflowing child can be that element (#5533), and the target then sits above it.
-// Bounded so a real cover above the target stays a short read; at the bound the chain ends at the
-// cover and the press refuses as it does today.
+// Bounded so a real cover above the target stays a short read; at the bound the run is cut short
+// and the chain still answers — a target reached within the reads made is still confirmed, and one
+// beyond them leaves the refusal the cover earned.
 static const NSUInteger RunnerAXTouchReceiverPastCoverReads = 8;
 
 // The AX call is a synchronous XPC round trip that cannot be cancelled once issued, so the
@@ -826,7 +827,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     CGRect frame = CGRectNull;
     if (nil == values || ![self readFrame:values[frameKey] into:&frame]) {
       // Past the cover the parent run is best-effort: the chain read so far still answers the
-      // walk, so a failed probe read leaves the refusal the cover earned anyway.
+      // walk, and a truncated run confirms the target only if it reached it.
       if (nil != pastCover) {
         return [self touchReceiverReadingWithChain:chain pastCover:pastCover];
       }
@@ -862,7 +863,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
       // never grows past the cover. Whether an element in that run is the target stays the
       // classifier's call, made from identity, never from this geometry.
       if ([self frame:frame holdsLargerThanTargetFrame:targetFrame]) {
-        if (nil != entry[@"identifier"] || nil != entry[@"label"]) {
+        if ([self hasNormalizedText:identifier] || [self hasNormalizedText:label]) {
           return [self touchReceiverReadingWithChain:chain pastCover:pastCover];
         }
         pastCover = [NSMutableArray array];
@@ -891,6 +892,17 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     reading[@"pastCover"] = pastCover;
   }
   return reading;
+}
+
+// The walk's name test, matching the classifier's normalizedText: a value that trims to nothing is
+// no name, so a whitespace-only identifier or label does not end the search past a cover.
++ (BOOL)hasNormalizedText:(nullable id)value
+{
+  if (![value isKindOfClass:NSString.class]) {
+    return NO;
+  }
+  return [[(NSString *)value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+      length] > 0;
 }
 
 + (BOOL)readFrame:(id)value into:(CGRect *)frame

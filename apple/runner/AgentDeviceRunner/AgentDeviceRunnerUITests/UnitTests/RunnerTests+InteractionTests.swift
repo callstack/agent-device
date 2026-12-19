@@ -444,3 +444,19 @@ extension RunnerTests {
     }
   }
 #endif
+
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS
+  extension RunnerTests {
+    /// #5744: the walk's name test trims like the classifier's normalizedText: a whitespace-only
+    /// attribute is no name and does not end the search past a cover.
+    func testHasNormalizedTextTrimsWhitespaceTheWayTheClassifierDoes() {
+      XCTAssertTrue(RunnerAXSnapshotBridge.hasNormalizedText("terms"))
+      XCTAssertTrue(RunnerAXSnapshotBridge.hasNormalizedText(" terms "))
+      XCTAssertTrue(RunnerAXSnapshotBridge.hasNormalizedText("\n\tterms \r"))
+      XCTAssertFalse(RunnerAXSnapshotBridge.hasNormalizedText("   "))
+      XCTAssertFalse(RunnerAXSnapshotBridge.hasNormalizedText("\n\t"))
+      XCTAssertFalse(RunnerAXSnapshotBridge.hasNormalizedText(nil))
+      XCTAssertFalse(RunnerAXSnapshotBridge.hasNormalizedText(NSNull()))
+    }
+  }
+#endif

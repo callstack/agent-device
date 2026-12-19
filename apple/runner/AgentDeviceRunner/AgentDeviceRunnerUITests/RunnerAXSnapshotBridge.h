@@ -113,12 +113,20 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 /// its own, up to `RunnerAXTouchReceiverPastCoverReads` (8) reads, best-effort (#5533). A child of
 /// the target can overflow it, and the target then sits above the cover; the chain itself never
 /// grows past the cover. Each entry holds `rect` and, when set, `identifier` and `label`. Call it
-/// on the main thread. Nil when the hit test or any read of the chain fails, when the walk visits
-/// `RunnerAXTouchReceiverMaxElements` (32) elements without ending, or when it does not end within
-/// one second.
+/// on the main thread. Nil when the hit test fails, when a read of the chain fails before the run
+/// starts, or when the walk reaches `RunnerAXTouchReceiverMaxElements` (32) elements without the
+/// run starting. Once the run has started the reading answers with the chain and the partial run:
+/// the 8-read bound, the 32-element total, a failed probe read, or the one-second deadline cut the
+/// run short instead of failing it, and a truncated run still confirms the target when it reached
+/// it.
 + (nullable NSDictionary<NSString *, NSArray<NSDictionary<NSString *, id> *> *> *)
     touchReceiverReadingAtPoint:(CGPoint)point targetFrame:(CGRect)targetFrame
   NS_SWIFT_NAME(touchReceiverReading(at:targetFrame:));
+
+/// Whether an attribute value carries a name: an NSString that trims to something. The walk uses
+/// it so a whitespace-only identifier or label does not end the search past a cover, matching the
+/// classifier's trimmed comparison.
++ (BOOL)hasNormalizedText:(nullable id)value NS_SWIFT_NAME(hasNormalizedText(_:));
 
 /// The frontier-extension loop, exposed for the runner unit bundle: a frontier whose element
 /// vanished or whose re-rooted request fails must count as missed, never as drained.
