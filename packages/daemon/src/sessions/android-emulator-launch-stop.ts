@@ -1,6 +1,7 @@
 import type {
   AndroidEmulatorLaunchStopOutcome,
   AndroidEmulatorLaunchStopRequest,
+  AndroidEmulatorTerminateConfirmation,
   EnsureReadyInput,
 } from '@agent-device/contracts/device-readiness-runtime';
 import { ANDROID_EMULATOR_LAUNCH_KEEP_REASONS } from '@agent-device/contracts/device-readiness-runtime';
@@ -45,13 +46,11 @@ type DeviceOwnership = Readonly<{
  * Composes the one stop a request's failed boot may take of its own launch.
  *
  * The stop is proof before signal: under one hold of the device's claim lock — the lock
- * `acquireDeviceClaim` writes a claim under — it asks whether another session or claim already owns
- * the device, and runs the request's bound host stop only on the answer that nothing does. The
- * termination itself stays the host's: its own terminate signals only while the recorded start
- * time and the launched AVD still name the process, and its policy gate is the last line against a
- * denied `device-shutdown`, which this stop also answers before the lock, asking nothing of
- * anybody. An ownership answer that cannot be read keeps the launch (#4764 rule): ownership is
- * settled by whoever can see it, never assumed away.
+ * `acquireDeviceClaim` writes a claim under — it asks whether another session or claim already
+ * owns the device, and runs the request's bound host stop only on the answer that nothing does.
+ * The termination and its proof stay the host's. A denied `device-shutdown` is answered before
+ * the lock, asking nothing of anybody; an ownership answer that cannot be read keeps the launch
+ * (#4764 rule).
  */
 export function composeAndroidEmulatorLaunchStop(
   context: AndroidEmulatorLaunchStopContext,
@@ -83,13 +82,14 @@ export function composeAndroidEmulatorLaunchStop(
 /**
  * The one ownership question and the one stop, as a single bounded task under the device's claim
  * lock: the answer that nothing holds the device is the only answer that lets the stop run, and no
- * other owner can be recorded for the device between the two.
+ * other owner can be recorded for the device between the two. The stop's own answer is the host's
+ * proof: only `stopped` from the host reports `stopped` here.
  */
 async function settleUnownedLaunch(
   context: AndroidEmulatorLaunchStopContext,
   pid: number,
   device: DeviceInfo,
-  stop: () => Promise<void>,
+  stop: () => Promise<AndroidEmulatorTerminateConfirmation>,
 ): Promise<AndroidEmulatorLaunchStopOutcome> {
   let held: boolean;
   try {
@@ -111,13 +111,16 @@ async function settleUnownedLaunch(
       reason: ANDROID_EMULATOR_LAUNCH_KEEP_REASONS.deviceInUse,
     });
   }
+  let confirmation: AndroidEmulatorTerminateConfirmation | undefined;
   try {
-    await stop();
-    return { outcome: 'stopped' };
+    confirmation = await stop();
   } catch {
     // The host refused the stop itself rather than answering it.
+  }
+  if (confirmation !== 'stopped') {
     return reportUnsettledLaunch(pid, device, { outcome: 'not_confirmed' });
   }
+  return { outcome: 'stopped' };
 }
 
 /**

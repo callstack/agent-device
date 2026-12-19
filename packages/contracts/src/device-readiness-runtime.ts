@@ -7,21 +7,23 @@ export const BOOT_TIMEOUT_REASON = 'boot_timeout';
 export type AndroidEmulatorLaunchIdentity = Readonly<{ pid: number; startTime: string }>;
 
 /**
+ * What a host's `terminate` proved about the emulator process it launched. `stopped` covers the
+ * process that exited on its own and the one that had to be stopped by pid; `not_confirmed` means
+ * nothing was signaled — the pid is unrecorded, the launch's start time was never read, or the
+ * process survived every stop the host was allowed to make — so the launch must be assumed
+ * running and the host keeps its record for a retry.
+ */
+export type AndroidEmulatorTerminateConfirmation = 'stopped' | 'not_confirmed';
+
+/**
  * What one failed boot hands the composed stop of its own launch: the process it launched, the
- * device the boot last named — its serial is where ownership is recorded — and the bound stop of
- * that process.
+ * device the boot last named — its serial is where ownership is recorded — and the host's own
+ * stop of that process, whose answer is the host's proof, never the guard's.
  */
 export type AndroidEmulatorLaunchStopRequest = Readonly<{
   pid: number;
   device: DeviceInfo;
-  /**
-   * Stops the emulator process this boot launched, through the host that started it: the host's
-   * own terminate, which signals only while the recorded start time and the launched AVD still
-   * name the process, keeps the launch when the daemon policy denies `device-shutdown`, and
-   * forgets the launch once its exit is proven. The stop is the host's, so the composed guard
-   * never duplicates the termination.
-   */
-  stop: () => Promise<void>;
+  stop: () => Promise<AndroidEmulatorTerminateConfirmation>;
 }>;
 
 /**
@@ -36,10 +38,10 @@ export const ANDROID_EMULATOR_LAUNCH_KEEP_REASONS = {
 } as const;
 
 /**
- * What the composed stop of one launch decided. `stopped` means the host performed the stop it
- * was asked for — its own diagnostics answer what it signalled; `not_confirmed` means the stop
- * was refused or threw, so the launch must be assumed running; `kept_running` names why nothing
- * was signalled.
+ * What the composed stop of one launch decided. `stopped` means the host proved the launch's
+ * process stopped; `not_confirmed` means the host proved nothing stopped — refused, unrecorded,
+ * unproven identity, or survived — so the launch must be assumed running; `kept_running` names
+ * why nothing was signalled.
  */
 export type AndroidEmulatorLaunchStopOutcome =
   | Readonly<{ outcome: 'stopped' }>
@@ -117,10 +119,11 @@ export type DeviceReadinessRuntimeHost = Readonly<{
       device: DeviceInfo,
     ): Promise<AndroidEmulatorLaunchIdentity | undefined>;
     /**
-     * Stops the emulator process this host's `launch` of `pid` started, and throws without signaling
-     * when the daemon's policy denies `device-shutdown`. A caller that must not lose its own failure
-     * catches that refusal: the launch stays running.
+     * Stops the emulator process this host's `launch` of `pid` started, signaling it only while
+     * the recorded start time and the launched AVD both still name it, and answers what it proved
+     * stopped. Throws without signaling when the daemon's policy denies `device-shutdown`; a
+     * caller that must not lose its own failure catches that refusal: the launch stays running.
      */
-    terminate(pid: number): Promise<void>;
+    terminate(pid: number): Promise<AndroidEmulatorTerminateConfirmation>;
   }>;
 }>;

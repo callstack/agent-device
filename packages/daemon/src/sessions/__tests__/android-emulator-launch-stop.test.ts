@@ -61,6 +61,7 @@ import { resolveTargetDevice } from '@agent-device/device-selection/dispatch-res
 import { makeSession } from '../../__tests__/support/session-factories.ts';
 import { createAndroidRuntimeModule } from '@agent-device/platform-android';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
+import type { AndroidEmulatorTerminateConfirmation } from '@agent-device/contracts/device-readiness-runtime';
 
 pinOwnProcessStartTime(hostProcess);
 bindTestCommandHost();
@@ -122,8 +123,8 @@ function createRoutedSession() {
 }
 
 /** The bound host stop as a case sees it: the process boundary itself, recorded and steered. */
-function hostStop() {
-  return vi.fn(async () => {});
+function hostStop(confirmation: AndroidEmulatorTerminateConfirmation = 'stopped') {
+  return vi.fn(async () => confirmation);
 }
 
 /**
@@ -282,14 +283,12 @@ test('the composed stop runs the host stop only while it holds the device claim 
     finishStop = resolve;
   });
   const stop = vi.fn(async () => {
-    // Read from inside the stop: the device's claim lock — the one `acquireDeviceClaim` writes a
-    // claim under — names this process, so no owner can be recorded for the device meanwhile.
     lockDuringStop = inspectProcessLock(deviceClaimLockPath(runs.claimsDir, BOOTED_EMULATOR));
     await stopHeld;
+    return 'stopped' as const;
   });
 
   const settled = runs.launchStop()({ pid: LAUNCH_PID, device: BOOTED_EMULATOR, stop });
-  // Waits for the stop to report what it saw, and releases it right after: no timing assumption.
   await pollUntilSettled({
     probe: async () => lockDuringStop,
     settled: (inspection) => inspection !== undefined,
@@ -301,7 +300,6 @@ test('the composed stop runs the host stop only while it holds the device claim 
 
   finishStop();
   await expect(settled).resolves.toEqual({ outcome: 'stopped' });
-  // Released with the stop: a stop that is over fences no later owner of the device.
   expect(inspectProcessLock(deviceClaimLockPath(runs.claimsDir, BOOTED_EMULATOR)).state).toBe(
     'absent',
   );
@@ -406,6 +404,17 @@ test('the composed stop reports a refused host stop as unconfirmed', async () =>
   expect(stopDiagnostics()).toEqual([expect.objectContaining({ outcome: 'not_confirmed' })]);
 });
 
+test('the composed stop reports a host stop that proved nothing as unconfirmed', async () => {
+  const runs = createRoutedSession();
+  const stop = hostStop('not_confirmed');
+
+  await expect(
+    runs.launchStop()({ pid: LAUNCH_PID, device: BOOTED_EMULATOR, stop }),
+  ).resolves.toEqual({ outcome: 'not_confirmed' });
+  expect(stop).toHaveBeenCalledOnce();
+  expect(stopDiagnostics()).toEqual([expect.objectContaining({ outcome: 'not_confirmed' })]);
+});
+
 // The real Android readiness runtime against the real composed stop, over a synthetic host whose
 // emulator ports are the process boundary: the boot probe fails after the launch, and the
 // settlement runs the whole seam — readiness delegates, the guard answers from real session and
@@ -415,7 +424,7 @@ async function runRealReadinessBoot(params: {
   /** What the second inventory pass reports: the booting emulator, plus any acquisition it seeds. */
   discoverAfterLaunch: () => Promise<DeviceInfo[]>;
 }): Promise<{ terminate: ReturnType<typeof vi.fn>; failure: AppError }> {
-  const terminate = vi.fn(async () => {});
+  const terminate = vi.fn(async () => 'stopped' as const);
   let discoveries = 0;
   const host = {
     androidTools: { probeClipboardShellSupport: async () => 'supported' as const },
