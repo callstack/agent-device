@@ -417,11 +417,17 @@ test.each(['clock', 'timer', 'scoped'])(
     try {
       await withTestDeviceInventory(
         {
-          local: async ({ platform }) => {
+          local: async ({ platform }, signal) => {
             if (platform === 'android') return [ANDROID_EMULATOR];
             await release.promise;
             if (platform === 'vega') throw new AppError('INVALID_ARGS', 'Invalid Vega selector');
             if (platform === 'apple') throw createRequestCanceledError();
+            if (platform === 'harmonyos' && mode === 'clock') {
+              throw Object.assign(new Error('HDC refused discovery'), { name: 'AbortError' });
+            }
+            if (platform === 'linux' && mode === 'timer') {
+              throw new Error('probe stopped', { cause: signal.reason });
+            }
             if (platform === 'linux') return [];
             return await new Promise<never>(() => {});
           },
@@ -440,6 +446,9 @@ test.each(['clock', 'timer', 'scoped'])(
       const row = mode === 'scoped' ? 'device' : 'device-vega';
       assert.equal(checks.find((check) => check.id === row)?.evidence?.code, 'INVALID_ARGS');
       if (mode !== 'scoped') {
+        const hdc = checks.find((check) => check.id === 'device-harmonyos');
+        if (mode === 'clock') assert.match(hdc?.summary ?? '', /HDC refused discovery/);
+        else assert.equal(hdc?.evidence?.reason, DEADLINE_REASON);
         for (const id of ['device-apple', 'device-linux']) {
           assert.equal(checks.find((check) => check.id === id)?.evidence?.reason, DEADLINE_REASON);
         }

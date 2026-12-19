@@ -238,7 +238,7 @@ async function readInventoryUntil(
     const stopped =
       error === deadline.signal.reason ||
       isRequestCanceledError(error) ||
-      (error instanceof Error && error.name === 'AbortError');
+      (error instanceof Error && error.cause === deadline.signal.reason);
     if (!stopped) throw error;
   }
   throw inventoryDeadlineError(deadline.atMs);
