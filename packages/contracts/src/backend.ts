@@ -47,6 +47,12 @@ export type TouchReceiverTarget = Readonly<{
   node: Pick<SnapshotNode, 'type' | 'identifier' | 'label'> & Readonly<{ rect: Rect }>;
   parent?: Pick<SnapshotNode, 'type' | 'identifier' | 'label' | 'rect'>;
   point: Point;
+  /**
+   * Snapshot ancestors of `node` that may host an out-of-process view (such as PHPicker) whose
+   * live hit test answers only the unnamed host container instead of the child target.
+   */
+  ancestors?: readonly (Pick<SnapshotNode, 'identifier' | 'label' | 'type' | 'role' | 'subrole'> &
+    Readonly<{ rect: Rect }>)[];
 }>;
 
 export type BackendCommandContext = {
