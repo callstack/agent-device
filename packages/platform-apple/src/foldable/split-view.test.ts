@@ -58,7 +58,7 @@ async function performSplit(
   device: DeviceInfo,
   panels: object,
   preset: SplitViewSwipePreset = 'split-view-left',
-  appWindow: object = FULL_PANEL_WINDOW,
+  appWindow: Record<string, unknown> = FULL_PANEL_WINDOW,
   planViewport: Rect = viewport,
   context: { signal?: AbortSignal } = {},
 ) {
@@ -71,7 +71,7 @@ async function performSplit(
   );
 }
 
-test('an open foldable simulator enters Split View from a full-panel app as a screen-edge touch', async () => {
+test('an open foldable simulator enters Split View as a screen-edge touch without a window read', async () => {
   await performSplit(simulator(), IPHONE_DUO_OPEN);
   expect(mockRunner).toHaveBeenCalledWith(
     expect.anything(),
@@ -100,24 +100,19 @@ test.each([
     { x: 602, y: 40, x2: 469, y2: 669 },
     { x: 120, y: 40, width: 951, height: 669 },
   ],
-  [
-    'a pane half a point inside the tolerance',
-    { x: 0.5, y: 0.3, x2: 468, y2: 668.5 },
-    viewport,
-  ],
-] as const)('a divider drag dispatches as an ordinary timed pan for %s', async (
-  _name,
-  appWindow,
-  planViewport,
-) => {
-  await performSplit(simulator(), IPHONE_DUO_OPEN, 'split-view-exit', appWindow, planViewport);
-  const command = mockRunner.mock.calls.find(([, sent]) => sent.command === 'gesture')?.[1];
-  expect(command).toMatchObject({
-    command: 'gesture',
-    gesturePlan: { executionProfile: 'timed-pan' },
-  });
-  expect(command?.gesturePlan).not.toHaveProperty('contactOrigin');
-});
+  ['a pane half a point inside the tolerance', { x: 0.5, y: 0.3, x2: 468, y2: 668.5 }, viewport],
+] as const)(
+  'a divider drag dispatches as an ordinary timed pan for %s',
+  async (_name, appWindow, planViewport) => {
+    await performSplit(simulator(), IPHONE_DUO_OPEN, 'split-view-exit', appWindow, planViewport);
+    const command = mockRunner.mock.calls.find(([, sent]) => sent.command === 'gesture')?.[1];
+    expect(command).toMatchObject({
+      command: 'gesture',
+      gesturePlan: { executionProfile: 'timed-pan' },
+    });
+    expect(command?.gesturePlan).not.toHaveProperty('contactOrigin');
+  },
+);
 
 test.each([
   ['the app fills the lit panel', FULL_PANEL_WINDOW],
