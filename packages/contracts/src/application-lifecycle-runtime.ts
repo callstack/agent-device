@@ -7,6 +7,17 @@ import type { SessionSurface } from './session-surface.ts';
 import type { ProviderPortReverseOptions } from './provider-device-runtime.ts';
 import type { TargetShutdownResult } from './target-shutdown-contract.ts';
 import type { DeviceBootPerformance } from './device-boot.ts';
+import type { ReasonTable } from '@agent-device/kernel/errors';
+
+/** Why `open` could not write a React Native app's dev-server preferences. */
+export const RUNTIME_HINT_WRITE_REASONS = {
+  // `adb shell run-as` cannot drop privileges on this Android device, so no app's dev-server
+  // preferences can be written. A forward on the default Metro port 8081 still opens and reports
+  // `data.metroPreferencesNotWritten`; any other port refuses with `UNSUPPORTED_OPERATION`.
+  androidRunAsUnavailable: { reason: 'android_run_as_unavailable', commands: ['open'] },
+} as const satisfies ReasonTable<'open'>;
+export type RuntimeHintWriteReason =
+  (typeof RUNTIME_HINT_WRITE_REASONS)[keyof typeof RUNTIME_HINT_WRITE_REASONS]['reason'];
 
 /**
  * A deliberately neutral runtime-hint payload. Daemon policy owns parsing and
