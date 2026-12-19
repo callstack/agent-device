@@ -194,9 +194,12 @@ export async function claimHeldByAnotherOwner(
  * the caller's canonical workspace root proves a live claim under this request's session, and a
  * caller without a workspace of its own — an SDK request — covers what its own session claims,
  * exactly as acquisition does. The session name alone proves nothing: it is copyable (#3345), and
- * a claim from another workspace answers `false`, which the stop reads as another owner's. An
- * `open` command never asks this: acquisition adopts an `open` claim by session, workspace, claim
- * kind, and daemon, without reading the claim's ownership.
+ * a claim from another workspace answers `false`, which the stop reads as another owner's. A claim
+ * this answer covers under this request's own session name and workspace is that session's own:
+ * the session execution lock serializes the session's requests, so a concurrent `open` on the same
+ * address is the same owner working, not a rival — one owner per session address. An `open` command
+ * never asks this: acquisition adopts an `open` claim by session, workspace, claim kind, and
+ * daemon, without reading the claim's ownership.
  */
 function coveredClaimIsOwnedByRequest(
   params: Partial<CoveredClaimProof>,

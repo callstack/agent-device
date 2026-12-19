@@ -166,7 +166,8 @@ async function ensureEmulatorReady(
  * cannot give it leaves the process alone. A boot that failed before discovery named a serial has no
  * ownership state to ask about and stops its launch through the host: settling that address would
  * take one more inventory pass, and every inventory probe runs under the request's own signal, which
- * a canceled request has already aborted — the pass could only ever fail.
+ * a canceled request has already aborted — the pass could only ever fail. That window, where a
+ * second client's claim goes unasked, is tracked in #5759.
  */
 async function stopFailedLaunch(
   host: AndroidReadinessHost,
