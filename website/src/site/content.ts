@@ -470,7 +470,7 @@ export const ribbon = {
 /** The /cloud page: DeviceRouter first, then your own provider accounts, then the other paths. */
 export const cloud = {
   headline: ['Cloud simulators', 'for agents and CI.'],
-  lede: 'From Linux, your coding agent or CI job can control an iOS simulator on a remote Mac or an Android emulator in the cloud. DeviceRouter finds a compatible device at the lowest available list price.',
+  lede: 'DeviceRouter lets your coding agent or CI job control a cloud iOS simulator or Android emulator from Linux. The iOS simulator runs on a remote Mac.',
   status: 'Paid Early Access: join the waitlist and wait for approval. Business use only.',
   poster: {
     src: '/device-router-poster.webp',
@@ -505,17 +505,15 @@ export const cloud = {
     script: [
       'npm install -g agent-device@latest',
       'agent-device auth login',
-      'agent-device connect cloud --platform ios --max-minutes 10 --max-usd 0.50 --session quickstart',
+      'agent-device connect cloud --platform ios --max-minutes 5 --max-usd 0.50 --session quickstart',
       'agent-device open com.apple.Preferences --session quickstart',
       'agent-device snapshot -i --session quickstart',
       'agent-device disconnect --session quickstart',
     ].join('\n'),
     notes: [
-      'Try this with iOS Settings. To test your own app, build for the iOS Simulator on a Mac and pass the `.app` to your Linux job.',
-      'Choose a unique session name in place of `quickstart`. If you start a session, disconnect even on failure. Check that the stop succeeds or billing may continue up to the session limit.',
-      'For CI, put an API key (`dr_live_…`) from the dashboard in `AGENT_DEVICE_CLOUD_API_KEY` instead of running `auth login`.',
-      'Each session costs the provider’s list price per minute, with no markup. Prepaid balance. See pricing.',
-      'All devices are simulators and emulators. Use `open <app> --metro-port 8085` for local Metro on Limrun Android and iOS. On Expo Simulators iOS, use Expo Go with `expo start --tunnel`.',
+      'Sign in to DeviceRouter and open iOS Settings. You don’t need Xcode or an app build.',
+      'This uses prepaid credit. The session is capped at 5 minutes and $0.50.',
+      'Use a unique session name in place of `quickstart`. If you connect, run `disconnect` even if a command fails.',
     ],
   },
   /** The providers the router picks from today. */
