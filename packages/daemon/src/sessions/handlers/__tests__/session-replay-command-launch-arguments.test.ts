@@ -19,6 +19,7 @@ import { SessionStore } from '../../../core/session-store.ts';
 import type { DaemonInvokeFn, DaemonRequest } from '../../../core/daemon-request.ts';
 import { LeaseRegistry } from '../../../resources/lease-registry.ts';
 import { maestroScriptSourceBundleFor } from '../../../__tests__/support/replay-script-source-fixture.ts';
+import { makeIosSession } from '../../../__tests__/support/session-factories.ts';
 import { fakeCreateCommandSurface } from '../../../__tests__/support/command-surface-fake.ts';
 import { daemonPlatformServicesFixture } from '../../../__tests__/support/platform-services-fixture.ts';
 import { platformResourceCleanupFixture } from '../../../__tests__/support/platform-resource-cleanup-fixture.ts';
@@ -28,11 +29,8 @@ import {
   unavailableBindDevice,
   unavailableBindExactDevice,
 } from '../../../__tests__/support/unavailable-device-runtime-gateway.ts';
-import {
-  handleReplayCommand,
-  handleReplayTestCommand,
-} from '../../handlers/session-replay-command.ts';
-import type { SessionCommandParams } from '../../handlers/session-command-input.ts';
+import { handleReplayCommand, handleReplayTestCommand } from '../session-replay-command.ts';
+import type { SessionCommandParams } from '../session-command-input.ts';
 
 // The device the request resolution answers for: an explicit platform with no session still
 // resolves the device its first launch would reach, through this one deterministic answer.
@@ -65,7 +63,9 @@ const REFUSAL = unavailableFact(
 );
 
 /** The facts shape Revyl declares for a live session: launches serve, arguments refuse. */
-function factsFor(openApplication: RuntimeFacts<PlatformRuntimeOperations>['operations']['openApplication']) {
+function factsFor(
+  openApplication: RuntimeFacts<PlatformRuntimeOperations>['operations']['openApplication'],
+) {
   return {
     device: { family: 'apple', kind: 'simulator', providerMode: 'provider-runtime' },
     operations: { openApplication },
@@ -89,7 +89,7 @@ function launchAppFlow(spelling: 'arguments' | 'launchArguments'): string {
     '    permissions:',
     '      camera: allow',
     `    ${spelling}:`,
-    "      - --seed",
+    '      - --seed',
     "      - '7'",
     '',
   ].join('\n');
@@ -299,7 +299,99 @@ test('the production suite route refuses the attempt with zero dispatches', asyn
   expect(calls).toEqual([]);
   expect(response?.ok).toBe(true);
   if (response?.ok !== true) return;
-  const data = response.data as { executed?: number; passed?: number };
+  const data = response.data as {
+    executed?: number;
+    passed?: number;
+    failures?: Array<{
+      error: { code?: string; message?: string; details?: Record<string, unknown> };
+    }>;
+  };
   expect(data.executed).toBe(1);
   expect(data.passed).toBe(0);
+  const failure = data.failures?.[0];
+  expect(failure?.error.code).toBe('REPLAY_DIVERGENCE');
+  expect(failure?.error.details?.reason).toBe('unsupported-provider-mode');
+  expect(String(failure?.error.message)).toContain('Maestro launch arguments are not supported');
+});
+
+const SUITE_DEVICE: DeviceInfo = {
+  platform: 'apple',
+  appleOs: 'ios',
+  id: 'suite-device',
+  name: 'Suite session device',
+  kind: 'simulator',
+  target: 'mobile',
+  booted: true,
+};
+
+const ATTEMPT_DEVICE: DeviceInfo = {
+  ...SUITE_DEVICE,
+  id: 'attempt-device',
+  name: 'Attempt session device',
+};
+
+test('a suite attempt consults its own session device, not the suite session device', async () => {
+  const calls: CapturedCall[] = [];
+  const consulted: string[] = [];
+  const root = mkdtempForTestSync('agent-device-maestro-launch-arguments-attempt-');
+  const flowPath = path.join(root, '01-flow.yaml');
+  fs.writeFileSync(flowPath, launchAppFlow('arguments'));
+  const sessionStore = new SessionStore(
+    path.join(root, 'sessions'),
+    createLiveTestHostEnvironment(),
+  );
+  // The scheduler names an attempt `${suite}:test:${invocationId}:${case}-${slug}:attempt-${n}`
+  // from the request id and file name below; the attempt session is the one the launch runs on.
+  const attemptSessionName = 'suite:test:req-suite-attempt-device:1-01-flow:attempt-1';
+  sessionStore.publish('suite', makeIosSession('suite', { device: SUITE_DEVICE }));
+  sessionStore.publish(
+    attemptSessionName,
+    makeIosSession(attemptSessionName, { device: ATTEMPT_DEVICE }),
+  );
+  const req = {
+    token: 'test-token',
+    session: 'suite',
+    command: 'test',
+    positionals: [flowPath],
+    flags: {
+      platform: 'ios',
+      replayBackend: 'maestro',
+      artifactsDir: path.join(root, 'artifacts'),
+      replayScriptSources: [await maestroScriptSourceBundleFor(flowPath)],
+    },
+    meta: { requestId: 'req-suite-attempt-device' },
+  } as unknown as DaemonRequest;
+
+  const response = await handleReplayTestCommand({
+    host: createTestHostEnvironment(),
+    req,
+    sessionName: 'suite',
+    logPath: path.join(root, 'daemon.log'),
+    sessionStore,
+    leaseRegistry: new LeaseRegistry(),
+    invoke: recordingInvoke(calls),
+    reconcileOrphanedDeviceClaim: async () => ({ status: 'retained' as const, reason: 'test' }),
+    bindDevice: unavailableBindDevice,
+    bindExactDevice: unavailableBindExactDevice,
+    // Only the attempt's device refuses arguments; the suite session's device serves them.
+    inspectFacts: async (device: DeviceInfo, requested: readonly string[] | undefined) => {
+      if (requested?.includes('openApplication')) consulted.push(device.id);
+      return device.id === ATTEMPT_DEVICE.id
+        ? REFUSING_LAUNCH_ARGUMENT_FACTS
+        : SERVING_LAUNCH_FACTS;
+    },
+    screenRecordingAdmissionLedger: createScreenRecordingAdmissionLedger(),
+    requestScope: platformRequestScopeFixture(),
+    retainDeviceExecutionLock: async () => {},
+    throwIfCanceled: () => {},
+    platformResourceCleanup: platformResourceCleanupFixture(),
+    withSessionExecutionLock: withTestSessionLock,
+  } as unknown as SessionCommandParams);
+
+  // The attempt's launch consulted the attempt device and met its refusal with zero dispatches;
+  // a probe bound to the suite session would have been served and dispatched mutations.
+  expect(consulted).toContain(ATTEMPT_DEVICE.id);
+  expect(consulted).not.toContain(SUITE_DEVICE.id);
+  expect(calls).toEqual([]);
+  expect(response?.ok).toBe(true);
 });

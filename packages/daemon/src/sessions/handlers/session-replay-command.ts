@@ -90,31 +90,35 @@ export const handleReplayCommand: SessionCommandHandler = async ({
   bindDevice,
   platformServices,
   retainDeviceExecutionLock,
-}) =>
-  await runReplayCommand({
+}) => {
+  const replaySession = createReplaySession(sessionName, logPath, sessionStore, {
+    meta: req.meta,
+    inspectFacts,
+    bindDevice,
+    platformServices,
+    isActive: req.internal?.sessionAuthorityActive,
+    retainDeviceExecutionLock,
+  });
+  return await runReplayCommand({
     ...splitReplayCommandRequest(req),
     host,
-    session: createReplaySession(sessionName, logPath, sessionStore, {
-      meta: req.meta,
-      inspectFacts,
-      bindDevice,
-      platformServices,
-      isActive: req.internal?.sessionAuthorityActive,
-      retainDeviceExecutionLock,
-    }),
+    session: replaySession,
     invoke: replayInvokeOverDispatch(invokeReplayAction ?? invoke, req),
     dependencies: replayDaemonDependencies,
     ...(inspectFacts
       ? {
+          // A lifetime-bound read of the run's own session view: an earlier step's open names
+          // the device, and a sessionless first launch resolves it from the request.
           readLaunchArgumentRefusal: createLaunchArgumentRefusalProbe({
             inspectFacts,
             req,
             env: host.env,
-            sessionDevice: () => sessionStore.lookup(sessionName)?.session?.device,
+            sessionDevice: () => replaySession.store.get()?.device,
           }),
         }
       : {}),
   });
+};
 
 export const handleReplayTestCommand: SessionCommandHandler = async ({
   host,
@@ -202,12 +206,15 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
     session: createReplaySession(sessionName, logPath, sessionStore, capture),
     ...(inspectFacts
       ? {
-          readLaunchArgumentRefusal: createLaunchArgumentRefusalProbe({
-            inspectFacts,
-            req,
-            env: host.env,
-            sessionDevice: () => sessionStore.lookup(sessionName)?.session?.device,
-          }),
+          // One probe per attempt, bound to the attempt's own session view: a later launch
+          // consults the device the attempt runs on, not the suite session's.
+          createLaunchArgumentRefusal: (session: ReplaySession) =>
+            createLaunchArgumentRefusalProbe({
+              inspectFacts,
+              req,
+              env: host.env,
+              sessionDevice: () => session.store.get()?.device,
+            }),
         }
       : {}),
     runAttempt: async (name, requestId, task) =>

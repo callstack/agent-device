@@ -24,24 +24,30 @@ const LAUNCH_ARGUMENTS_REFUSAL: RuntimeOperationUnavailability = unavailableFact
 function makePort(
   requests: MaestroDaemonOperationRequest[],
   platform: 'ios' | 'android',
-  options: { readLaunchArgumentRefusal?: (launch: LaunchProbeInput) => Promise<RuntimeOperationUnavailability | undefined> } = {},
+  options: {
+    readLaunchArgumentRefusal?: (
+      launch: LaunchProbeInput,
+    ) => Promise<RuntimeOperationUnavailability | undefined>;
+    /** Records the capability read and each dispatched command on one ordered timeline. */
+    timeline?: string[];
+  } = {},
 ) {
+  const { timeline, ...portOptions } = options;
   return createDaemonMaestroRuntimePort({
     ...makeRuntimeEnvelope({ flags: { platform, replayBackend: 'maestro' } }),
     invoke: async (request) => {
       requests.push(request);
+      timeline?.push(request.command);
       return { ok: true, data: {} } satisfies DaemonResponse;
     },
     dependencies: makeDependencies(),
     platform,
-    ...options,
+    ...portOptions,
   });
 }
 
 function launchAppCommand(
-  overrides: Partial<
-    Pick<LaunchAppCommand, 'arguments' | 'launchArguments' | 'permissions'>
-  > = {},
+  overrides: Partial<Pick<LaunchAppCommand, 'arguments' | 'launchArguments' | 'permissions'>> = {},
 ): LaunchAppCommand {
   return {
     kind: 'launchApp',
@@ -107,10 +113,11 @@ describe.each([
 
 test('an accepted capability keeps the full sequence: clear, permissions, launch', async () => {
   const requests: MaestroDaemonOperationRequest[] = [];
-  const order: string[] = [];
+  const timeline: string[] = [];
   const port = makePort(requests, 'android', {
+    timeline,
     readLaunchArgumentRefusal: async () => {
-      order.push('capability');
+      timeline.push('capability');
       return undefined;
     },
   });
@@ -126,7 +133,8 @@ test('an accepted capability keeps the full sequence: clear, permissions, launch
     invalidateObservation() {},
   });
 
-  expect(requests.map(({ command }) => command)).toEqual(['settings', 'settings', 'open']);
+  // One ordered timeline: the capability read precedes every dispatched command.
+  expect(timeline).toEqual(['capability', 'settings', 'settings', 'open']);
   expect(requests[0]?.positionals).toEqual(['clear-app-state', 'com.example.app']);
   expect(requests[1]?.positionals).toEqual(['permission', 'grant', 'camera']);
   expect(requests[2]).toMatchObject({
@@ -135,7 +143,6 @@ test('an accepted capability keeps the full sequence: clear, permissions, launch
     flags: { launchArgs: ['--seed', '7'] },
   });
   expect(requests[2]?.flags).not.toMatchObject({ clearAppState: true });
-  expect(order).toEqual(['capability']);
 });
 
 test('a launch without arguments never reads the capability', async () => {
@@ -195,7 +202,11 @@ test('a refused permission map launches nothing even with launch arguments', asy
       env: {},
       invalidateObservation() {},
     }),
-  ).rejects.toThrow(/health.*not supported/i);
+  ).rejects.toMatchObject({
+    code: 'UNSUPPORTED_OPERATION',
+    message: /health.*not supported/i,
+    details: { hint: expect.stringContaining('Supported: all, camera') },
+  });
 
   // The map is validated before any request, as it is without arguments.
   expect(requests).toEqual([]);

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test, vi } from 'vitest';
+import { beforeEach, test, vi } from 'vitest';
 import { OPEN_LAUNCH_ARGUMENTS_SUBJECT } from '@agent-device/contracts/application-lifecycle-runtime';
 import {
   unavailableFact,
@@ -50,6 +50,13 @@ const REQ = {
   flags: { platform: 'ios' },
 } as unknown as DaemonRequest;
 
+// A selector the request flags do not carry: the resolution must show it came from the launch.
+const LAUNCH_SELECTOR = 'named-launch-device';
+
+beforeEach(() => {
+  vi.mocked(resolveTargetDevice).mockClear();
+});
+
 function factsWith(openApplication: RuntimeOperationFact): RuntimeFacts<PlatformRuntimeOperations> {
   return {
     device: { family: 'apple', kind: 'simulator', providerMode: 'provider-runtime' },
@@ -87,19 +94,30 @@ test('without a session the probe resolves the device the launch itself would re
   const probe = createLaunchArgumentRefusalProbe({
     inspectFacts: async (device) => {
       inspected.push(device);
-      return factsWith({ available: true, subjects: { [OPEN_LAUNCH_ARGUMENTS_SUBJECT]: subjectRefusal } });
+      return factsWith({
+        available: true,
+        subjects: { [OPEN_LAUNCH_ARGUMENTS_SUBJECT]: subjectRefusal },
+      });
     },
     req: REQ,
     env: {},
     sessionDevice: () => undefined,
   });
 
-  const refusal = await probe({ target: 'com.example.app', flags: { platform: 'ios' } });
+  // The launch's own flags carry a selector the request flags do not: the resolution runs on
+  // the launch's flags, not the request's.
+  const refusal = await probe({
+    target: 'com.example.app',
+    flags: { platform: 'ios', device: LAUNCH_SELECTOR },
+  });
 
   assert.deepEqual(refusal, subjectRefusal);
   assert.deepEqual(inspected, [RESOLVED_DEVICE]);
-  const flags = vi.mocked(resolveTargetDevice).mock.calls.at(-1)?.[0];
-  assert.equal((flags as { platform?: string } | undefined)?.platform, 'ios');
+  const flags = vi.mocked(resolveTargetDevice).mock.calls.at(-1)?.[0] as
+    | { platform?: string; device?: string }
+    | undefined;
+  assert.equal(flags?.platform, 'ios');
+  assert.equal(flags?.device, LAUNCH_SELECTOR);
 });
 
 test('an owner without the subject answers from its base fact, and a refused base refuses', async () => {
