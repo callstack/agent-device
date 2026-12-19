@@ -14,7 +14,7 @@ Use a global or project-local install so every agent command runs the same versi
 
 ## Give a cloud agent a mobile device
 
-If your sandbox has no simulator, [copy the DeviceRouter prompt](https://router.agent-device.dev/docs/quickstart) to take an iOS screenshot without building an app. DeviceRouter is in paid Early Access.
+If your agent runs on Linux, it can control an iOS simulator on a remote Mac. [Copy the DeviceRouter prompt](https://router.agent-device.dev/docs/quickstart) to take an iOS screenshot without building an app. For your own app, [use a simulator build and save a screenshot](/docs/device-clouds#capture-an-ios-app-screenshot-for-a-pull-request). DeviceRouter is in paid Early Access.
 
 - In an interactive terminal, run `agent-device auth login` and approve access in your browser.
 - In CI, store an API key in your secret manager. Set `AGENT_DEVICE_CLOUD_API_KEY` from that secret in the job. Skip browser login.
