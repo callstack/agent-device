@@ -123,6 +123,8 @@ const SESSION_COMMAND_HANDLER_IMPLS = {
     doctorSession,
     inspectFacts,
     bindDevice,
+    platformServices,
+    deviceShutdownDenied,
   }) =>
     await handleDoctorCommand({
       host,
@@ -134,6 +136,8 @@ const SESSION_COMMAND_HANDLER_IMPLS = {
       doctorSession,
       inspectFacts,
       bindDevice,
+      platformServices,
+      deviceShutdownDenied,
     }),
   boot: handleBootCommand,
   shutdown: handleShutdownCommand,

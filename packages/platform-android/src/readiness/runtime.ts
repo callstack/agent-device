@@ -72,7 +72,12 @@ export async function ensureAndroidReady(
   signal: AbortSignal,
 ): Promise<DeviceInfo> {
   signal.throwIfAborted();
-  if (device.kind === 'emulator' && (device.booted !== true || !isRunningEmulator(device))) {
+  // A device addressed by its emulator serial is running: readiness waits for that serial to boot
+  // and never discovers or launches around it, so a device that leaves inventory between reads is
+  // answered by its own wait — a boot timeout or a failed probe — and never by a cold launch of a
+  // replacement for the same AVD (#5745). Only a device addressed by AVD name, which inventory
+  // cannot see running, takes the bring-up path.
+  if (device.kind === 'emulator' && !isRunningEmulator(device)) {
     return await ensureEmulatorReady(host, device, input, signal);
   }
   if (device.booted !== true) {
@@ -141,14 +146,8 @@ async function ensureEmulatorReady(
   } catch (error) {
     // A canceled request keeps nothing: the abort owner owns that decision.
     const keepsBootRunning = !signal.aborted && bootWait.budgetSpentWithBootRunning;
-    if (
-      launchedPid !== undefined &&
-      !keepsBootRunning &&
-      !(await launchHeldByOtherOwner(input, bootDevice))
-    ) {
-      // This request's launch has no boot left to wait for and no other owner: it goes with the
-      // failure, so no emulator is left running with no session to own it (#4847).
-      await terminateLaunch(host, launchedPid, error);
+    if (launchedPid !== undefined && !keepsBootRunning) {
+      await stopFailedLaunch(host, input, launchedPid, bootDevice, error);
     }
     signal.throwIfAborted();
     throw error;
@@ -156,59 +155,68 @@ async function ensureEmulatorReady(
 }
 
 /**
- * Whether somebody else already owns the emulator this boot was bringing up, which is the one answer
- * that keeps this request's launch running whatever its own failure was: a second `open` that bound
- * to the booting serial is using the emulator this request only started. Absent is the answer for a
- * caller that reads no session or claim state, and a caller that fails to answer keeps the launch:
- * ownership is settled by whoever can see it, never assumed away.
+ * Settles this request's launch after its boot failed, so no emulator is left running with no
+ * session to own it (#4847) and no emulator another client owns is ever signalled (#4993).
  *
- * Ownership is recorded under the emulator's serial, so only a boot that resolved one can ask. A boot
- * that failed earlier stops its launch the way base did: settling that address would take one more
- * inventory pass, and every inventory probe runs under the request's own signal, which a canceled
- * request has already aborted — the pass could only ever fail. Issue #4993 tracks giving that window
- * an answer from state that needs no inventory.
+ * Ownership is recorded under the emulator's serial, so only a boot that resolved one can ask, and
+ * the asking is the composed stop's: it answers ownership and runs the bound host stop under one
+ * hold of the device's claim lock, and only its proof that nothing else owns the launch lets the
+ * stop happen.
+ * A boot with no composed stop keeps its launch — stopping requires that proof, and a caller that
+ * cannot give it leaves the process alone. A boot that failed before discovery named a serial has no
+ * ownership state to ask about and stops its launch through the host: settling that address would
+ * take one more inventory pass, and every inventory probe runs under the request's own signal, which
+ * a canceled request has already aborted — the pass could only ever fail.
  */
-async function launchHeldByOtherOwner(
+async function stopFailedLaunch(
+  host: AndroidReadinessHost,
   input: EnsureReadyInput,
-  device: DeviceInfo,
-): Promise<boolean> {
-  const heldByOther = input.isAndroidEmulatorHeldByOther;
-  if (!heldByOther) return false;
-  if (!isRunningEmulator(device)) return false;
-  return await askHeldByOther(heldByOther, device);
-}
-
-async function askHeldByOther(
-  heldByOther: NonNullable<EnsureReadyInput['isAndroidEmulatorHeldByOther']>,
-  device: DeviceInfo,
-): Promise<boolean> {
+  launchedPid: number,
+  bootDevice: DeviceInfo,
+  bootFailure: unknown,
+): Promise<void> {
+  if (!isRunningEmulator(bootDevice)) {
+    await terminateLaunch(host, launchedPid, bootFailure);
+    return;
+  }
+  const stopUnownedLaunch = input.stopUnownedAndroidEmulatorLaunch;
+  if (!stopUnownedLaunch) {
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'android_emulator_launch_stop_uncomposed',
+      data: { pid: launchedPid, device: bootDevice.id },
+    });
+    return;
+  }
   try {
-    return await heldByOther(device);
+    await stopUnownedLaunch({
+      pid: launchedPid,
+      device: bootDevice,
+      // The stop is the host's own terminate: it signals only while the recorded start time and
+      // the launched AVD still name the process this boot started, never one that answered the
+      // serial later.
+      stop: async () => await host.deviceReadiness.androidEmulator.terminate(launchedPid),
+    });
   } catch (error) {
-    emitOwnershipUnanswered(device.id, error);
-    return true;
+    // The composed stop answers its own uncertainty; a stop that throws instead keeps the launch
+    // and must not replace the boot failure the caller is owed.
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'android_emulator_launch_stop_failed',
+      data: {
+        pid: launchedPid,
+        device: bootDevice.id,
+        error: error instanceof Error ? error.message : String(error),
+        bootFailure: bootFailure instanceof Error ? bootFailure.message : String(bootFailure),
+      },
+    });
   }
 }
 
 /**
- * Reports the ownership answer this stop could not get, so a kept launch is never silent. `reason` is
- * the code for why no answer arrived; what the caller threw rides beside it, never inside it.
- */
-function emitOwnershipUnanswered(deviceId: string, failure: unknown): void {
-  emitDiagnostic({
-    level: 'warn',
-    phase: 'android_emulator_launch_ownership_unanswered',
-    data: {
-      device: deviceId,
-      reason: 'ownership-query-failed',
-      error: failure instanceof Error ? failure.message : String(failure),
-    },
-  });
-}
-
-/**
- * Stops this request's launch, keeping the failure that caused the stop: a refused stop, such as a
- * denied `device-shutdown` policy, is recorded beside that failure, never in its place.
+ * Stops this request's launch through the host, keeping the failure that caused the stop: a refused
+ * stop, such as a denied `device-shutdown` policy, is recorded beside that failure, never in its
+ * place.
  */
 async function terminateLaunch(
   host: AndroidReadinessHost,
