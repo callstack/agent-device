@@ -5,8 +5,9 @@ description: Drive Revyl cloud iOS simulators and Android emulators with agent-d
 
 Use [Revyl](https://revyl.com) to run agent-device on hosted iOS simulators and Android emulators.
 You need the `@agent-device/revyl` plugin. To rent devices on your own Revyl account with
-`connect revyl`, you also need a Revyl API key. Revyl issues keys to its customers; a partner
-integration gets one through Revyl's partner program. To book a Revyl device without a key, see
+`connect revyl`, you also need a Revyl API key. A person creates one in Revyl at
+[Settings > API keys](https://app.revyl.ai/settings/api-keys), after signing in or signing up. To book a
+Revyl device without a key, see
 [Book a Revyl device through DeviceRouter](#book-a-revyl-device-through-devicerouter).
 
 Revyl is not a WebDriver grid. agent-device rents a device from Revyl's execution API and drives it
@@ -85,6 +86,22 @@ the device is returned. While the session is connected, the plugin tells Revyl i
 once a minute, so a pause between commands does not end it. If the process exits without
 disconnecting, Revyl releases the session after five idle minutes.
 
+## Watch the session
+
+For a session that `connect revyl` rents, `artifacts` names the session's Revyl page while the
+session runs and after `close`. A session attached through DeviceRouter has no link:
+
+```bash
+agent-device artifacts --json
+```
+
+The page shows the device live while the session runs, then the session's recording and steps. It
+opens for a signed-in member of the Revyl organization that the API key belongs to. `close` reports
+the same link as `viewerUrl`. Revyl links sessions only on its public backend, so a backend whose
+origin is not `https://backend.revyl.ai` gets no link. After `close`, `artifacts` finds the page only
+while the same daemon runs and the lease is among its last 64; the link never changes, so keep the
+`viewerUrl` that `close` reports.
+
 ## What works on a Revyl session
 
 A Revyl session runs the commands that reach a device through Revyl's device actions:
@@ -134,7 +151,7 @@ report a refused command as a success:
   `text-size`, `locale`, `timezone`, `faceid`, `touchid`, and `fingerprint`. Revyl's devices refuse airplane mode, and the
   worker has no action for the rest.
 - `reinstall` refuses, as described above.
-- `uninstall`, `apps`, `push`, `logs`, `network dump`, `artifacts`, and `recordings` are not
+- `uninstall`, `apps`, `push`, `logs`, `network dump`, and `recordings` are not
   supported by this version of the plugin.
 - `port reverse` is unavailable. Publish your app server at a public HTTPS URL instead of pointing
   Metro at `localhost`.

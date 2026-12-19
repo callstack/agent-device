@@ -49,7 +49,8 @@ function revyl(options: RevylPluginOptions = {}): ProviderAgentDevicePlugin {
             leaseKind: 'direct-device-provider',
             requiresAppAttachment: false,
             requiresRemoteDaemon: false,
-            supportsArtifacts: false,
+            // `artifacts` links the session's Revyl page: live while it runs, its recording after.
+            supportsArtifacts: true,
             // Deferred app selection means `open <uploaded-asset-name>` creates the device from an asset
             // already uploaded to the provider. Revyl starts a device with or without an app and puts a
             // build on a running one with `install`, so the first device command allocates as usual.
