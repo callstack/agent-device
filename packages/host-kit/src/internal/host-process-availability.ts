@@ -1,14 +1,11 @@
-import { isCommandTimeoutError, runCmd, withoutCommandExecutorOverride } from './exec.ts';
-import type { IdentityReadRequest } from './host-process-types.ts';
+import { isCommandTimeoutError } from './exec.ts';
 import {
   ERRNO_CODE,
-  PS_TIMEOUT_MS,
-  WINDOWS_PROCESS_TOOL,
   hostPsCommand,
-  hostPsOptions,
   isWindowsHostPlatform,
-  windowsBudgetMs,
-  windowsProcessQueryArgs,
+  readPosixProcessFieldOutcome,
+  readProcessCommand,
+  readProcessStartTime,
 } from './host-process.ts';
 import type { ReasonTable } from '@agent-device/kernel/errors';
 
@@ -40,13 +37,17 @@ export type ProcessIdentityReadUnavailable = Readonly<{
   errno?: string;
 }>;
 
-/**
- * Whether the host will answer identity reads at all. `available: true` says the process-table
- * tool ran, never that the pid exists; a read that never ran says why in `unavailable`.
- */
-export type ProcessIdentityReadAvailability =
-  | Readonly<{ available: true }>
-  | Readonly<{ available: false; unavailable: ProcessIdentityReadUnavailable }>;
+/** The start-time read's answer, with the failure of that same read when it never ran. */
+export type ProcessStartTimeEvidence = Readonly<{
+  startTime: string | null;
+  unavailable?: ProcessIdentityReadUnavailable;
+}>;
+
+/** The command read's answer, with the failure of that same read when it never ran. */
+export type ProcessCommandEvidence = Readonly<{
+  command: string | null;
+  unavailable?: ProcessIdentityReadUnavailable;
+}>;
 
 const DENIED_IDENTITY_READ = PROCESS_IDENTITY_READ_REASONS.denied.reason;
 const TOOL_MISSING_IDENTITY_READ = PROCESS_IDENTITY_READ_REASONS.toolMissing.reason;
@@ -54,8 +55,7 @@ const TOOL_MISSING_IDENTITY_READ = PROCESS_IDENTITY_READ_REASONS.toolMissing.rea
 /**
  * Whether the unavailability is the host refusing the process-table read itself — denied, or the
  * tool not installed — rather than a read that ran and failed, or one that ran out of time. Only
- * a refusal explains why verification is impossible on this host; the others stay ordinary
- * unknown evidence.
+ * a refusal explains why verification is impossible on this host.
  */
 export function isProcessIdentityReadRefusal(
   unavailable: ProcessIdentityReadUnavailable,
@@ -78,53 +78,47 @@ export function describeProcessIdentityReadUnavailable(
 }
 
 /**
- * Whether the host answers identity reads for `pid` right now. Called only to explain a read that
- * already returned no evidence: the process-table read either ran, which is `available` whether or
- * not it found the pid, or it never ran, which names why. This describes the read, never the pid:
- * it is not a verdict on ownership, liveness, or exit, and grants nothing.
+ * {@link readProcessStartTime} with the failure of that same read: the evidence a caller gets
+ * after the read already answered nothing, without launching the tool again. It names the failure
+ * of the read that ran, never a second probe's; Windows keeps its answer without an evidence
+ * channel. The evidence describes the read, never the pid's ownership.
  */
-export async function readProcessIdentityReadAvailability(
-  pid: number,
-  options?: IdentityReadRequest,
-): Promise<ProcessIdentityReadAvailability> {
-  // A pid the reads would reject never reaches a tool, so no read can be refused for it.
-  if (!Number.isInteger(pid) || pid <= 0) return { available: true };
-  // What a host says about a pid is never a toolchain command to route elsewhere.
-  return await withoutCommandExecutorOverride(() =>
-    probeProcessIdentityReadAvailability(pid, options),
-  );
+export function readProcessStartTimeEvidence(pid: number): ProcessStartTimeEvidence {
+  if (isWindowsHostPlatform()) return { startTime: readProcessStartTime(pid) };
+  const { value, failure } = readPosixProcessFieldOutcome(pid, 'lstart=');
+  return {
+    startTime: value,
+    ...(failure !== undefined
+      ? { unavailable: classifyProcessIdentityReadFailure(failure, hostPsCommand()) }
+      : {}),
+  };
 }
 
-async function probeProcessIdentityReadAvailability(
+/**
+ * {@link readProcessCommand} with the failure of that same read, keeping its order: a refused
+ * start-check read ends the command read unread, exactly where the plain read returns nothing.
+ */
+export function readProcessCommandEvidence(
   pid: number,
-  options?: IdentityReadRequest,
-): Promise<ProcessIdentityReadAvailability> {
-  const timeoutMs = typeof options === 'number' ? options : options?.timeoutMs;
-  if (isWindowsHostPlatform()) {
-    try {
-      await runCmd(WINDOWS_PROCESS_TOOL, windowsProcessQueryArgs([pid]), {
-        allowFailure: true,
-        timeoutMs: windowsBudgetMs(timeoutMs),
-      });
-      return { available: true };
-    } catch (error) {
+  expectedStartTime?: string,
+): ProcessCommandEvidence {
+  if (isWindowsHostPlatform()) return { command: readProcessCommand(pid, expectedStartTime) };
+  if (expectedStartTime !== undefined) {
+    const start = readPosixProcessFieldOutcome(pid, 'lstart=');
+    if (start.failure !== undefined)
       return {
-        available: false,
-        unavailable: classifyProcessIdentityReadFailure(error, WINDOWS_PROCESS_TOOL),
+        command: null,
+        unavailable: classifyProcessIdentityReadFailure(start.failure, hostPsCommand()),
       };
-    }
+    if (start.value !== expectedStartTime) return { command: null };
   }
-  const tool = hostPsCommand();
-  try {
-    await runCmd(
-      tool,
-      ['-p', String(pid), '-o', 'pid=,state=,lstart='],
-      hostPsOptions(timeoutMs ?? PS_TIMEOUT_MS),
-    );
-    return { available: true };
-  } catch (error) {
-    return { available: false, unavailable: classifyProcessIdentityReadFailure(error, tool) };
-  }
+  const command = readPosixProcessFieldOutcome(pid, 'command=');
+  return {
+    command: command.value,
+    ...(command.failure !== undefined
+      ? { unavailable: classifyProcessIdentityReadFailure(command.failure, hostPsCommand()) }
+      : {}),
+  };
 }
 
 /**

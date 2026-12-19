@@ -13,6 +13,16 @@ export type HostProcessInfo = {
   command: string;
 };
 
+/**
+ * One POSIX process-field read's answer and the error that kept it from answering. A pid the read
+ * rejects and a process table without the pid carry no error: they are unknown evidence, and only
+ * a read the host never answered carries one.
+ */
+export type PosixProcessFieldRead = Readonly<{
+  value: string | null;
+  failure?: unknown;
+}>;
+
 export type HostProcessIdentityObservation = Readonly<{
   state: string;
   startTime: string;

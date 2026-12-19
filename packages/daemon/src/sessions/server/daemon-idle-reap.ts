@@ -7,7 +7,10 @@ import {
   type DaemonRuntimeOwnership,
 } from '@agent-device/daemon-contracts/daemon-resolution';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import type { ProcessIdentityReadUnavailable } from '@agent-device/host-kit/process';
+import {
+  isProcessIdentityReadRefusal,
+  type ProcessIdentityReadUnavailable,
+} from '@agent-device/host-kit/process';
 import { timingSafeStringEqual } from '@agent-device/host-kit/transport';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
@@ -224,9 +227,9 @@ export function createDaemonLifecycleAdmission(params: {
   /** Who owns this process and may close it. */
   ownership: () => DaemonRuntimeOwnership;
   /**
-   * Why this daemon's own identity read answered nothing, when the host refused the read. It only
-   * rewrites the refusal a null start time already earns: the request stays refused either way,
-   * and the refusal names the refused read instead of blaming the caller's fence.
+   * The failure of this daemon's own identity read, when that read never ran. Only a host refusal
+   * rewrites the refusal a null start time already earns; a timeout or other failure keeps the
+   * instance mismatch, and the request stays refused either way.
    */
   processIdentityUnavailable?: ProcessIdentityReadUnavailable;
 }): DaemonLifecycleAdmission {
@@ -250,7 +253,8 @@ export function createDaemonLifecycleAdmission(params: {
     if (!fence || fence.pid !== params.identity.pid) return refuse(instanceMismatch());
     if (params.identity.processStartTime === null)
       return refuse(
-        params.processIdentityUnavailable
+        params.processIdentityUnavailable &&
+          isProcessIdentityReadRefusal(params.processIdentityUnavailable)
           ? identityUnavailableRefusal(params.processIdentityUnavailable)
           : instanceMismatch(),
       );

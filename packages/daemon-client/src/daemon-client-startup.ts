@@ -583,7 +583,7 @@ async function attemptLocalDaemonStartup(
   const identityUnavailable =
     reason === DAEMON_UNAVAILABLE_REASONS.startupStalled.reason ||
     reason === DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason
-      ? await readStartupIdentityRefusal(launch)
+      ? readStartupIdentityRefusal(launch)
       : undefined;
   const available = isRegistrationAvailable(inspectProcessLock(settings.paths.lockPath));
   return {
@@ -598,17 +598,17 @@ async function attemptLocalDaemonStartup(
 }
 
 /**
- * Why the launched daemon's identity cannot be read, when the host refuses the read itself. Only a
- * refusal travels: a birth that was readable, a pid that is gone, and a host that answered all keep
- * the ordinary startup diagnosis. The refusal describes the read; it proves nothing about the
- * daemon's ownership, so readiness stays unproven either way.
+ * The failure of the launch's own birth read, when that read never ran. Only a refusal travels: a
+ * readable birth, a gone pid, and a table without the pid keep the ordinary startup diagnosis.
+ * The refusal describes the read; it proves nothing about the daemon's ownership, so readiness
+ * stays unproven either way, and no further read is launched here.
  */
-async function readStartupIdentityRefusal(
+function readStartupIdentityRefusal(
   launch: DaemonStartupLaunch,
-): Promise<ProcessIdentityReadUnavailable | undefined> {
+): ProcessIdentityReadUnavailable | undefined {
   if (launch.readIdentity().startTime !== null) return undefined;
   if (!isProcessAlive(launch.pid)) return undefined;
-  const unavailable = await launch.readBirthUnavailable();
+  const unavailable = launch.readBirthUnavailable();
   return unavailable && isProcessIdentityReadRefusal(unavailable) ? unavailable : undefined;
 }
 

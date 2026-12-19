@@ -44,12 +44,14 @@ export {
 } from './internal/host-process.ts';
 export {
   PROCESS_IDENTITY_READ_REASONS,
-  type ProcessIdentityReadAvailability,
+  type ProcessCommandEvidence,
   type ProcessIdentityReadUnavailable,
   type ProcessIdentityReadUnavailableReason,
+  type ProcessStartTimeEvidence,
   describeProcessIdentityReadUnavailable,
   isProcessIdentityReadRefusal,
-  readProcessIdentityReadAvailability,
+  readProcessCommandEvidence,
+  readProcessStartTimeEvidence,
 } from './internal/host-process-availability.ts';
 export { signalProcessGroupBestEffort } from './internal/exec.ts';
 export {
@@ -67,11 +69,13 @@ export {
   classifyOwnerLivenessFromObservation,
   isProcessPid,
   type OwnerIdentity,
+  type OwnerIdentityEvidence,
   ownerIdentityDiffers,
   ownerIdentityMatches,
   type OwnerLiveness,
   readCurrentOwnerIdentity,
   readCurrentOwnerIdentityAsync,
+  readCurrentOwnerIdentityEvidence,
 } from './internal/owner-identity.ts';
 
 /** Observes actual executable paths. Missing entries are unknown, not proof of exit. */

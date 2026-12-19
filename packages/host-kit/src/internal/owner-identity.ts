@@ -9,11 +9,19 @@ import {
   readProcessStartTime,
   type HostProcessIdentityObservation,
 } from './host-process.ts';
+import {
+  readProcessStartTimeEvidence,
+  type ProcessIdentityReadUnavailable,
+} from './host-process-availability.ts';
 
 export type OwnerIdentity = {
   pid: number;
   startTime: string | null;
 };
+
+/** This process's identity, with the failure of the read that answered nothing, when it failed. */
+export type OwnerIdentityEvidence = OwnerIdentity &
+  Readonly<{ unavailable?: ProcessIdentityReadUnavailable }>;
 
 /** A process id accepted by Node's native signal API. */
 export function isProcessPid(value: unknown): value is number {
@@ -36,6 +44,19 @@ let currentOwnerIdentity: Readonly<OwnerIdentity> | undefined;
  */
 export function readCurrentOwnerIdentity(): OwnerIdentity {
   return rememberedOwnerIdentity() ?? rememberOwnerIdentity(readProcessStartTime(process.pid));
+}
+
+/**
+ * {@link readCurrentOwnerIdentity} with the failure of that same read, when it answered nothing.
+ * The remembering rule is unchanged: only a readable start time is kept, and one remembered
+ * identity answers later calls without another read.
+ */
+export function readCurrentOwnerIdentityEvidence(): OwnerIdentityEvidence {
+  const remembered = rememberedOwnerIdentity();
+  if (remembered) return remembered;
+  const read = readProcessStartTimeEvidence(process.pid);
+  const identity = rememberOwnerIdentity(read.startTime);
+  return read.unavailable ? { ...identity, unavailable: read.unavailable } : identity;
 }
 
 /** {@link readCurrentOwnerIdentity} for a caller that is already waiting: no blocking `ps`. */

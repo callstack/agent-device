@@ -76,7 +76,7 @@ import { emitDiagnostic, type ResourceDiagnostic } from '@agent-device/host-kit/
 import type { DaemonCodeIdentity } from '@agent-device/host-kit/code-identity';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
-  readCurrentOwnerIdentity,
+  readCurrentOwnerIdentityEvidence,
   reapOwnedProcessRecordsAtStartup,
   type OwnerIdentity,
 } from '@agent-device/host-kit/process';
@@ -282,15 +282,21 @@ async function startDaemonRuntimeOnHost(
   const screenRecordingAdmissionLedger = createScreenRecordingAdmissionLedger();
   const version = readVersion();
   const token = crypto.randomBytes(24).toString('hex');
-  const daemonIdentity = readCurrentOwnerIdentity();
-  // A daemon that cannot read its own birth says so in daemon.log (#2376); the lifecycle
-  // admission below turns the evidence into the refusal a null start time already earned.
-  // Function-scoped import: the probe stays out of the daemon entry's eager closure (ADR 0019).
-  const { readDaemonProcessIdentityEvidence } = await import('./daemon-process-identity.ts');
-  const processIdentityUnavailable = await readDaemonProcessIdentityEvidence(
-    daemonIdentity,
-    logPath,
-  );
+  // The identity read's own failure travels with its null (#2376): the daemon records it in
+  // daemon.log, and the lifecycle admission below turns it into the refusal a null start time
+  // already earned. No further read is launched for the evidence.
+  const daemonIdentityRead = readCurrentOwnerIdentityEvidence();
+  const daemonIdentity: OwnerIdentity = {
+    pid: daemonIdentityRead.pid,
+    startTime: daemonIdentityRead.startTime,
+  };
+  const processIdentityUnavailable = daemonIdentityRead.unavailable;
+  if (processIdentityUnavailable) {
+    void emitDaemonDiagnostic(logPath, 'daemon_process_identity_unavailable', {
+      pid: daemonIdentity.pid,
+      ...processIdentityUnavailable,
+    }).catch(() => undefined);
+  }
   const { codeIdentity } = options;
   const requestDrainTimeoutMs =
     options.shutdownBudgets?.requestDrainMs ?? DAEMON_REQUEST_DRAIN_TIMEOUT_MS;

@@ -158,6 +158,9 @@ function daemonRetirementError(
           : DAEMON_RETIREMENT_REASONS.retirementUnconfirmed.reason),
       terminationReason: failure?.reason,
       signal: failure?.signal,
+      ...(failure?.identityUnavailable
+        ? { identityUnavailable: failure.identityUnavailable }
+        : {}),
       retirement,
       hint: hint ?? refusal?.hint,
       diagnosticId,

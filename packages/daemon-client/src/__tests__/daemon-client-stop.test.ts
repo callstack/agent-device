@@ -45,53 +45,105 @@ test.each([
   },
 );
 
-// #2376: a stop that never got to name the process because the host refused the identity reads
-// says so, and keeps the retirement verdict it reached. A host that answers keeps the ordinary
-// unconfirmed-retirement error.
-test('stop discloses a refused identity read instead of an unconfirmed retirement', async () => {
+// #2376: a stop whose own identity read was refused says so, and keeps the retirement verdict and
+// its evidence. A stop whose verification read answered — with a mismatching command, or no
+// evidence at all — keeps the ordinary unconfirmed-retirement error. Nothing here probes the host
+// again: the disclosure rides on the failure the stop's own read already captured.
+test('stop discloses the refusal its own identity read captured', async () => {
   const paths = resolveDaemonPaths(mkdtempForTestSync('agent-device-stop-refused-identity-'));
-  const record = JSON.stringify({ pid: process.pid, ownership: 'detached' });
-  fs.writeFileSync(paths.infoPath, record);
-  const availability = vi
-    .spyOn(hostProcess, 'readProcessIdentityReadAvailability')
-    .mockResolvedValue({
-      available: false,
-      unavailable: { reason: 'process-identity-read-denied', tool: '/bin/ps', errno: 'EPERM' },
-    });
-  const send = vi.spyOn(transport, 'sendRequest');
-  const signals = vi.spyOn(process, 'kill');
-  await expect(
-    stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
-      paths,
-      host: createTestHostEnvironment(),
-    }),
-  ).rejects.toMatchObject({
-    code: 'COMMAND_FAILED',
-    details: {
-      reason: 'daemon-identity-read-refused',
-      pid: process.pid,
-      terminationReason: 'missing-start-time',
-      identityUnavailable: {
-        reason: 'process-identity-read-denied',
-        tool: '/bin/ps',
-        errno: 'EPERM',
-      },
-      retirement: { status: 'retained', reason: 'exit-unconfirmed' },
-    },
+  const host = spawn(process.execPath, ['-e', 'process.stdin.resume()'], {
+    stdio: ['pipe', 'ignore', 'ignore'],
   });
-  expect(availability).toHaveBeenCalledWith(process.pid);
-  expect(send).not.toHaveBeenCalled();
-  expect(signals.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
-  expect(fs.readFileSync(paths.infoPath, 'utf8')).toBe(record);
+  try {
+    const processStartTime = readProcessStartTime(host.pid!);
+    expect(processStartTime).toBeTruthy();
+    fs.writeFileSync(
+      paths.infoPath,
+      JSON.stringify({ pid: host.pid, processStartTime, ownership: 'detached' }),
+    );
+    const command = vi
+      .spyOn(hostProcess, 'readProcessCommandEvidence')
+      .mockReturnValue({
+        command: null,
+        unavailable: { reason: 'process-identity-read-denied', tool: '/bin/ps', errno: 'EPERM' },
+      });
+    const send = vi.spyOn(transport, 'sendRequest');
+    const signals = vi.spyOn(process, 'kill');
+    await expect(
+      stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
+        paths,
+        host: createTestHostEnvironment(),
+      }),
+    ).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      details: {
+        reason: 'daemon-identity-read-refused',
+        pid: host.pid,
+        terminationReason: 'identity-unverified',
+        identityUnavailable: {
+          reason: 'process-identity-read-denied',
+          tool: '/bin/ps',
+          errno: 'EPERM',
+        },
+        retirement: { status: 'retained', reason: 'exit-unconfirmed' },
+      },
+    });
+    // The verification read ran once, on the daemon's pid, and nothing launched the tool again.
+    expect(command).toHaveBeenCalledWith(host.pid, processStartTime);
+    expect(send).not.toHaveBeenCalled();
+    expect(signals.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
+    expect(host.exitCode).toBeNull();
+  } finally {
+    host.stdin?.end();
+    await once(host, 'exit');
+  }
 });
 
-test('stop keeps the unconfirmed retirement when the host answers identity reads', async () => {
+test('stop keeps the unconfirmed retirement when its verification read answered', async () => {
   const paths = resolveDaemonPaths(mkdtempForTestSync('agent-device-stop-answerable-identity-'));
+  const host = spawn(process.execPath, ['-e', 'process.stdin.resume()'], {
+    stdio: ['pipe', 'ignore', 'ignore'],
+  });
+  try {
+    const processStartTime = readProcessStartTime(host.pid!);
+    expect(processStartTime).toBeTruthy();
+    fs.writeFileSync(
+      paths.infoPath,
+      JSON.stringify({ pid: host.pid, processStartTime, ownership: 'detached' }),
+    );
+    // A readable command that is not this daemon's: verification fails, and no read was refused.
+    vi.spyOn(hostProcess, 'readProcessCommandEvidence').mockReturnValue({
+      command: 'node /tmp/not-a-daemon.js',
+    });
+    const send = vi.spyOn(transport, 'sendRequest');
+    const signals = vi.spyOn(process, 'kill');
+    await expect(
+      stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
+        paths,
+        host: createTestHostEnvironment(),
+      }),
+    ).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      details: {
+        reason: 'daemon_exit_unconfirmed',
+        terminationReason: 'identity-unverified',
+      },
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(signals.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
+  } finally {
+    host.stdin?.end();
+    await once(host, 'exit');
+  }
+});
+
+test('stop with no recorded lifetime keeps the unconfirmed retirement without a diagnosis', async () => {
+  const paths = resolveDaemonPaths(mkdtempForTestSync('agent-device-stop-no-lifetime-'));
+  // The record names no start time, so the stop never reads identity at all: there is no captured
+  // refusal to disclose, and the ordinary error stays.
   const record = JSON.stringify({ pid: process.pid, ownership: 'detached' });
   fs.writeFileSync(paths.infoPath, record);
-  vi.spyOn(hostProcess, 'readProcessIdentityReadAvailability').mockResolvedValue({
-    available: true,
-  });
+  const command = vi.spyOn(hostProcess, 'readProcessCommandEvidence');
   const send = vi.spyOn(transport, 'sendRequest');
   const signals = vi.spyOn(process, 'kill');
   await expect(
@@ -106,6 +158,7 @@ test('stop keeps the unconfirmed retirement when the host answers identity reads
       terminationReason: 'missing-start-time',
     },
   });
+  expect(command).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
   expect(signals.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
   expect(fs.readFileSync(paths.infoPath, 'utf8')).toBe(record);

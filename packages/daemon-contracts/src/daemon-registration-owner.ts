@@ -23,8 +23,7 @@ import {
   hostPlatform,
   readCurrentOwnerIdentity,
   readProcessIdentityFacts,
-  readProcessIdentityReadAvailability,
-  readProcessStartTime,
+  readProcessStartTimeEvidence,
   type OwnerIdentity,
   type ProcessIdentityReadUnavailable,
 } from '@agent-device/host-kit/process';
@@ -300,11 +299,11 @@ export type DaemonStartupLaunch = Readonly<{
   /** Resolves the startup birth before retirement; this is not authorization to signal. */
   readRetirementIdentity(): Promise<OwnerIdentity>;
   /**
-   * Why this launch's birth identity read answered nothing, when the host refused the read itself.
-   * Resolves `undefined` when the birth was readable, when the host answered, or on platforms
-   * without a synchronous birth probe. It describes the read, never the pid's ownership.
+   * The failure of this launch's own birth identity read, when that read never ran. `undefined`
+   * for a readable birth, a table without the pid, and platforms without this evidence channel.
+   * It describes the read, never the pid's ownership.
    */
-  readBirthUnavailable(): Promise<ProcessIdentityReadUnavailable | undefined>;
+  readBirthUnavailable(): ProcessIdentityReadUnavailable | undefined;
   /**
    * Ends the launch's Windows birth probe once its result can decide nothing, on a terminal
    * path that retires or keeps nothing: readiness, or the connect-denied refusal that signals
@@ -320,8 +319,8 @@ type OwnedStartup = {
   pendingBirth?: Promise<void>;
   /** Cancels the in-flight Windows birth probe; safe once it has settled or never ran. */
   cancelBirthProbe?: () => void;
-  /** Started only when the synchronous POSIX birth read answered nothing, so a refusal is explained. */
-  birthUnavailable?: Promise<ProcessIdentityReadUnavailable | undefined>;
+  /** The failure captured by the POSIX birth read itself, when that read never ran. */
+  birthUnavailable?: ProcessIdentityReadUnavailable;
 };
 type PrivateReplayState = {
   paths: Readonly<DaemonPaths>;
@@ -414,7 +413,7 @@ export function launchDaemonProcess(
           settleBirthProbe(startup);
         },
         readBirthUnavailable() {
-          return startup.birthUnavailable ?? Promise.resolve(undefined);
+          return startup.birthUnavailable;
         },
       }),
       joined: false,
@@ -442,15 +441,11 @@ export function launchDaemonProcess(
         () => {},
       );
     } else {
-      startup.startTime = readProcessStartTime(monitored.pid) ?? undefined;
-      if (startup.startTime === undefined) {
-        // A birth the host would not answer is evidence about the host: ask why once, so a
-        // readiness that stays unproven can say the read was refused instead of guessing.
-        startup.birthUnavailable = readProcessIdentityReadAvailability(monitored.pid).then(
-          (availability) => (availability.available ? undefined : availability.unavailable),
-          () => undefined,
-        );
-      }
+      // The birth read's own failure travels with its null: a readiness that stays unproven can
+      // say the read was refused without launching the tool again.
+      const birth = readProcessStartTimeEvidence(monitored.pid);
+      startup.startTime = birth.startTime ?? undefined;
+      startup.birthUnavailable = birth.unavailable;
     }
     return startup.launch;
   } finally {
