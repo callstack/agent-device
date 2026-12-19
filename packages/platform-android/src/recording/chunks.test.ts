@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest';
+import { AppError } from '@agent-device/kernel/errors';
 import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
 import {
   androidRecordingDevice,
@@ -319,4 +320,51 @@ test('retries a pulled MP4 until its moov is playable and retains remote evidenc
   } finally {
     vi.useRealTimers();
   }
+});
+
+test('retries once at a reduced size when the encoder refused the native resolution', async () => {
+  const sizes: Array<'reduced' | undefined> = [];
+  const refusal = new AppError('COMMAND_FAILED', 'Android screenrecord exited before it started', {
+    encoderRefused: true,
+  });
+  const transport = {
+    start: async ({ size }: { size?: 'reduced' }) => {
+      sizes.push(size);
+      return recordingProcess('42', '/sdcard/agent-device-recording-2.mp4');
+    },
+    size: async () => (sizes.length === 1 ? 0 : 10),
+    inspect: async () => 'missing' as const,
+    stop: async () => 'already-missing' as const,
+    remove: async () => true,
+    readStartupFailure: async () => refusal,
+    discardStartupCapture: async () => {},
+  } as never;
+  const chunk = await startChunkAt(
+    transport,
+    '/sdcard/agent-device-recording-2.mp4',
+    recordingInput(),
+  );
+  expect(sizes).toEqual([undefined, 'reduced']);
+  expect(chunk.remotePid).toBe('42');
+});
+
+test('does not retry a refusal that is not about the encoder', async () => {
+  const sizes: Array<'reduced' | undefined> = [];
+  const refusal = new AppError('COMMAND_FAILED', 'Permission denied', { encoderRefused: false });
+  const transport = {
+    start: async ({ size }: { size?: 'reduced' }) => {
+      sizes.push(size);
+      return recordingProcess('42', '/sdcard/agent-device-recording-2.mp4');
+    },
+    size: async () => 0,
+    inspect: async () => 'missing' as const,
+    stop: async () => 'already-missing' as const,
+    remove: async () => true,
+    readStartupFailure: async () => refusal,
+    discardStartupCapture: async () => {},
+  } as never;
+  await expect(
+    startChunkAt(transport, '/sdcard/agent-device-recording-2.mp4', recordingInput()),
+  ).rejects.toBe(refusal);
+  expect(sizes).toEqual([undefined]);
 });
