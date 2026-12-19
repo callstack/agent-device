@@ -910,13 +910,15 @@ test('a failure before a serial is resolved keeps the launch and records the def
     expect(discoveries).toBe(2);
     expect(run).not.toHaveBeenCalled();
     expect(countDiagnosticEventsByPhase(['android_emulator_launch_stop_deferred'])).toBe(1);
-    // The deferral record is exact and typed: no raw failure text, only the typed boot reason.
+    // The deferral record is exact and typed: the discovery read is the only failure that can
+    // reach this event before a serial, so it carries that specific cause and never the
+    // failure's raw text.
     expect(launchStopPayloads('android_emulator_launch_stop_deferred')).toEqual([
       {
         pid: 4242,
         device: 'Pixel_9',
         reason: 'serial-unnamed',
-        bootFailureReason: 'BOOT_COMMAND_FAILED',
+        bootFailureReason: 'discovery-failed',
       },
     ]);
   });

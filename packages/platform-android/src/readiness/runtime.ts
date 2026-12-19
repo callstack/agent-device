@@ -183,12 +183,13 @@ async function stopFailedLaunch(
         pid: launchedPid,
         device: bootDevice.id,
         reason: 'serial-unnamed',
-        // The caller's own signal tells a cancellation from a failure: a canceled request carries
-        // the typed cancellation reason, every other failure the typed boot reason. A deferred
-        // record never carries the failure's raw text, which can embed adb output and paths.
+        // A deferred event can only arise before discovery named a serial, so the noncancelled
+        // failure here is always the discovery read itself: a specific stable cause. An aborted
+        // request keeps the typed cancellation reason. A deferred record never carries the
+        // failure's raw text, which can embed adb output and paths.
         bootFailureReason: signal.aborted
           ? REQUEST_CANCELED_REASONS.canceled.reason
-          : androidBootFailureReason(bootFailure),
+          : 'discovery-failed',
       },
     });
     return;
