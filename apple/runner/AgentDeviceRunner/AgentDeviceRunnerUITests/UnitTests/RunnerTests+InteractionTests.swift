@@ -415,9 +415,8 @@ extension RunnerTests {
       )
     }
 
-    /// The same shape under an independent overlay: the overlay, not the container, receives the
-    /// tap, and the container is not among the overlay's parents, so the parent run past the cover
-    /// never names the target and the press stays refused as covered.
+    /// The same shape under a named independent overlay: the walk ends at that named cover, so no
+    /// parent run is read at all, and the press stays refused as covered.
     @MainActor
     func testTouchReceiverReadPastAnOversizedHiddenChildStopsAtAnIndependentOverlay() throws {
       app.launchArguments = ["--agent-device-cover-lab"]
@@ -430,15 +429,17 @@ extension RunnerTests {
         identifier: "cover-lab-overlay-target"
       )
       let hit = try XCTUnwrap(chain.first)
-      // The overlay holds the target frame, and the container sits beside it, never above it.
+      // The overlay holds the target frame, and the named cover ends the search: the chain keeps
+      // exactly that one element and no parent run is read past it.
       XCTAssertTrue(
         hit.rect.cgRect.contains(targetFrame),
         "the overlay must hold the target frame: \(hit.rect)"
       )
       XCTAssertEqual(hit.identifier ?? "", "cover-lab-overlay")
-      XCTAssertFalse(
-        (pastCover ?? []).contains { $0.identifier == "cover-lab-overlay-target" },
-        "the container sits beside the overlay, never above it: \(pastCover ?? [])"
+      XCTAssertEqual(chain.count, 1, "the named cover ends the walk: \(chain)")
+      XCTAssertTrue(
+        (pastCover ?? []).isEmpty,
+        "a named cover reads no parent run: \(pastCover ?? [])"
       )
     }
   }
