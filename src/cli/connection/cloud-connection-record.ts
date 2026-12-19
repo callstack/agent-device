@@ -22,6 +22,7 @@ import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachmen
 import { asCloudRecord } from '../cloud-response.ts';
 import type { CloudReadinessReceipt, CloudSessionRequest } from './cloud-session-api.ts';
 import { cloudReceiptDevice } from './cloud-session-labels.ts';
+import { readCloudCharge, type CloudCharge } from './cloud-session-charge.ts';
 import { toReceiptTimings } from './connect-timings.ts';
 import { parseCloudAttachment, type CloudAttachment } from './cloud-attachment-schema.ts';
 
@@ -88,6 +89,8 @@ export type CloudConnectionRecord = {
   target?: { platform: 'ios' | 'android'; id: string };
   /** The committed readiness observation, kept until the hosted broker answers for good. */
   receipt?: CloudReadinessReceipt;
+  /** The charge the broker returned with its confirmed release. */
+  charge?: CloudCharge;
 };
 
 // Larger than any record or attachment the client writes; a larger file is read as invalid.
@@ -318,6 +321,7 @@ function isCloudConnectionRecord(
       (field) => record[field] === undefined || record[field] === true,
     ) &&
     hasValidReadinessFields(record) &&
+    (record.charge === undefined || readCloudCharge(record.charge, []) !== undefined) &&
     hasValidStoredAccepts(record.accepts) &&
     (record.phase === 'pending' || record.phase === 'committed' || record.phase === 'closing')
   );

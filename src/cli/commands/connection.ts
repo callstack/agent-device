@@ -5,6 +5,11 @@ import {
   removeCloudConnection,
   withConnectionLock,
 } from '../connection/cloud-connection-record.ts';
+import {
+  CloudStopPending,
+  renderCharge,
+  pendingCharge,
+} from '../connection/cloud-session-charge.ts';
 import { admitPairedHostedCaller } from '../connection/cloud-access.ts';
 import {
   claimCloudDisconnect,
@@ -13,6 +18,7 @@ import {
 } from '../connection/cloud-connect.ts';
 import {
   connectHostedCloud,
+  hostedSessionCost,
   leaseReleaseWarning,
   type CloudConnection,
   type HostedPublication,
@@ -671,25 +677,35 @@ async function disconnectCloud(
   client: ConnectionCommandParams['client'],
 ): Promise<boolean> {
   if (flags.session === undefined) throw remoteSessionRequiredError(undefined);
-  const { cloudSessionId, leaseReleaseError } = await releaseCloudConnection({
-    ...connection,
-    client,
-  });
-  removeCloudConnection(connection.location);
   const { session } = connection.location;
+  const result = await releaseCloudConnection({ ...connection, client, waitForCharge: true }).catch(
+    (error: unknown) => {
+      if (error instanceof CloudStopPending) return error;
+      throw error;
+    },
+  );
+  if (result instanceof CloudStopPending) {
+    const cloudSessionId = result.sessionId;
+    await writeCommandOutput(
+      flags,
+      { session, cloudSessionId, released: false, charge: pendingCharge },
+      () =>
+        `Cloud stop still pending. Retry disconnect.\n${renderCharge(cloudSessionId, pendingCharge)}`,
+    );
+    return true;
+  }
+  removeCloudConnection(connection.location);
+  const { cloudSessionId, leaseReleaseError, charge } = result;
   await writeCommandOutput(
     flags,
-    {
-      connected: false,
-      session,
-      cloudSessionId,
-      released: true,
-      ...(leaseReleaseError ? { leaseReleaseError } : {}),
+    { connected: false, session, cloudSessionId, released: true, charge, leaseReleaseError },
+    () => {
+      const lines = [`Ended cloud session "${session}".`];
+      if (leaseReleaseError) lines[0] += ` ${leaseReleaseWarning(session, leaseReleaseError)}`;
+      if (charge && cloudSessionId) lines.push(renderCharge(cloudSessionId, charge));
+      if (cloudSessionId) lines.push(`Cloud session: ${cloudSessionId}`);
+      return lines.join('\n');
     },
-    () =>
-      leaseReleaseError
-        ? `Ended cloud session "${session}". ${leaseReleaseWarning(session, leaseReleaseError)}`
-        : `Ended cloud session "${session}".`,
   );
   return true;
 }
@@ -744,9 +760,15 @@ async function disconnectProvider(
   return true;
 }
 
-export const connectionCommand: ClientCommandHandler = async ({ positionals, flags, host }) => {
-  if (positionals[0] !== 'status') {
-    throw new AppError('INVALID_ARGS', 'connection accepts only: status');
+export const connectionCommand: ClientCommandHandler = async (input) => {
+  const { positionals, flags, host } = input;
+  if (positionals[0] === 'cost')
+    return hostedSessionCost(input, resolveConnectionStateDir(flags, host));
+  if (positionals[0] !== 'status' || positionals.length !== 1) {
+    throw new AppError(
+      'INVALID_ARGS',
+      'Use connection status or connection cost <cloud-session-id>.',
+    );
   }
   const { session, state, stateDir } = readRequestedConnectionState(flags, host);
   if (!state) {

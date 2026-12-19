@@ -3052,10 +3052,10 @@ Exact behavior: `agent-device help auth`.
 
 <!-- generated:command connection -->
 
-Inspect the saved remote connection.
+Inspect a saved connection or hosted session cost.
 
 ```bash
-agent-device connection status
+agent-device connection status | connection cost <cloud-session-id>
 ```
 
 Exact behavior: `agent-device help connection`.
