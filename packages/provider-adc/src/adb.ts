@@ -7,13 +7,33 @@ import {
 } from '@agent-device/host-kit/command';
 import { AppError } from '@agent-device/kernel/errors';
 import {
+  attachAdbFailureHint,
   parseAndroidAdbArgv,
   requireManagedAndroidAdbCommand,
   requireManagedAndroidAdbSerial,
   serializeAndroidAdbInvocation,
+  type AndroidAdbExecutor,
+  type AndroidAdbFailureClassification,
   type AndroidAdbProvider,
   type AndroidAdbRoute,
 } from '@agent-device/platform-android/mechanics';
+
+const DEVICE_SHELL_COMMANDS = new Set(['shell', 'exec-out']);
+
+/**
+ * The adb client exits 255 with no stderr when a shell v2 stream closes before the device sends
+ * the command's exit status. ADC can close one stream and keep the lease connection, and it sends
+ * no other signal for it. A device command that itself exits 255 without stderr looks the same.
+ */
+const STREAM_CLOSED: AndroidAdbFailureClassification = {
+  reason: 'connection_dropped',
+  hint: 'The shell stream to the leased device closed before the device reported an exit status. The command may have run: check the device state before you repeat a command that changes it.',
+  retriable: true,
+};
+
+function endedWithoutExitStatus(result: { exitCode?: unknown; stderr?: unknown }) {
+  return result.exitCode === 255 && result.stderr === '';
+}
 
 export function adbExecutable(env: NodeJS.ProcessEnv) {
   const sdk = env.ANDROID_HOME || env.ANDROID_SDK_ROOT;
@@ -59,12 +79,24 @@ export function createAdbProvider(
       command,
     });
   }
+  const run: AndroidAdbExecutor = async (args, options) => {
+    const argv = route(args, options?.serverPort);
+    const terminal = () =>
+      withoutCommandExecutorOverride(() => runCmd(adb, argv, { ...options, env: childEnv }));
+    return await withCommandHost(scope, terminal);
+  };
   return {
     exec: async (args, options) => {
-      const argv = route(args, options?.serverPort);
-      const run = () => runCmd(adb, argv, { ...options, env: childEnv });
-      const terminal = () => withoutCommandExecutorOverride(run);
-      return await withCommandHost(scope, terminal);
+      const command = parseAndroidAdbArgv(args).command[0] ?? '';
+      if (!DEVICE_SHELL_COMMANDS.has(command)) return await run(args, options);
+      try {
+        const result = await run(args, options);
+        return endedWithoutExitStatus(result) ? { ...result, failure: STREAM_CLOSED } : result;
+      } catch (error) {
+        if (error instanceof AppError && endedWithoutExitStatus(error.details ?? {}))
+          throw attachAdbFailureHint(error, STREAM_CLOSED);
+        throw error;
+      }
     },
     ...(helperRoute ? { route: helperRoute } : {}),
     spawn: (args, options) => {
