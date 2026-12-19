@@ -26,19 +26,27 @@ final class TouchCommandHandler {
 
   static void populateGesture(Bundle result, UiAutomation automation, String payloadBase64)
       throws Exception {
+    populateGesture(
+        result::putString,
+        TouchPlanInjector.uiAutomationPlatform(automation),
+        TouchPlan.parseBase64(payloadBase64));
+  }
+
+  /** The gesture producer body: inject the plan, publish its headers, or the refusal's evidence. */
+  static void populateGesture(
+      EvidenceSink headers, TouchPlanInjector.Platform platform, TouchPlan plan) throws Exception {
     long startedAtMs = System.currentTimeMillis();
-    TouchPlan plan = TouchPlan.parseBase64(payloadBase64);
     int injectedEvents;
     try {
-      injectedEvents = TouchPlanInjector.inject(automation, plan);
+      injectedEvents = TouchPlanInjector.inject(plan, platform);
     } catch (InputInjectionRefused refusal) {
-      writeRefusalEvidence(result::putString, refusal);
+      writeRefusalEvidence(headers, refusal);
       throw refusal;
     }
-    result.putString("ok", "true");
-    result.putString("kind", plan.kind);
-    result.putString("injectedEvents", Integer.toString(injectedEvents));
-    result.putString("elapsedMs", Long.toString(System.currentTimeMillis() - startedAtMs));
+    headers.put("ok", "true");
+    headers.put("kind", plan.kind);
+    headers.put("injectedEvents", Integer.toString(injectedEvents));
+    headers.put("elapsedMs", Long.toString(System.currentTimeMillis() - startedAtMs));
   }
 
   static void writeSessionViewport(

@@ -22,6 +22,28 @@ public final class GestureInjectionRefusalTest {
     refusedUpAttemptsCleanupAndKeepsItsOwnRefusal();
     refusedSecondUpCarriesThreeEvents();
     refusalEvidenceFeedsTheSharedFieldsAndSessionFrame();
+    populateGestureWritesRefusalEvidenceBeforeRethrowing();
+  }
+
+  private static void populateGestureWritesRefusalEvidenceBeforeRethrowing() {
+    List<String> written = new ArrayList<>();
+    TouchCommandHandler.EvidenceSink headers =
+        (key, value) -> {
+          written.add(key);
+          written.add(value);
+        };
+    try {
+      TouchCommandHandler.populateGesture(headers, new FakePlatform(2), doubleTapPlan());
+      throw new AssertionError("Expected the refusal to reach the caller");
+    } catch (InputInjectionRefused expected) {
+      // The refusal under test; the evidence above is what this run must publish before it.
+    } catch (Exception unexpected) {
+      throw new AssertionError("Expected the refusal, got " + unexpected);
+    }
+    List<String> evidence = List.of("injectedEvents", "2", "refusedEvent", "DOWN");
+    if (!written.equals(evidence)) {
+      throw new AssertionError("Expected " + evidence + " before the rethrow, got " + written);
+    }
   }
 
   private static void doubleTapStopsAtTheRefusedSecondDownWithoutReplay() {

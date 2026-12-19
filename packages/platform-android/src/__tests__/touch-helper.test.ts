@@ -312,7 +312,12 @@ test('Android double tap discloses the helper gesture result like every other ge
     {
       exec: currentVersionAdb(async () => ({
         exitCode: 0,
-        stdout: resultRecord({ ok: 'true', kind: 'doubleTap', injectedEvents: '4', elapsedMs: '9' }),
+        stdout: resultRecord({
+          ok: 'true',
+          kind: 'doubleTap',
+          injectedEvents: '4',
+          elapsedMs: '9',
+        }),
         stderr: '',
       })),
     },

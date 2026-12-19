@@ -199,7 +199,7 @@ final class TouchPlanInjector {
     }
   }
 
-  private static Platform uiAutomationPlatform(UiAutomation automation) {
+  static Platform uiAutomationPlatform(UiAutomation automation) {
     return new Platform() {
       @Override
       public boolean dispatch(
