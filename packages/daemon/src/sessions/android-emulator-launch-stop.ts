@@ -159,8 +159,7 @@ async function seesDeviceHeldByOther(
  */
 export function holdsDeviceInAnotherSession(params: DeviceOwnership): boolean {
   return (
-    params.sessionStore.findDeviceConflictHolder(params.device.id, params.sessionName) !==
-    undefined
+    params.sessionStore.findDeviceConflictHolder(params.device.id, params.sessionName) !== undefined
   );
 }
 
