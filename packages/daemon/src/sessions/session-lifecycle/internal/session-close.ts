@@ -146,23 +146,28 @@ function providerShutdownRequested(req: DaemonRequest, lifecycle: CloseRuntime):
 }
 
 /**
- * #5129: whether a suite attempt's close must withhold release of the device lease it inherited.
- * The `test` suite hands the parent's lease scope down to every attempt, so the attempt re-admits
- * and persists the parent's lease even though it only borrowed the parent's claim. The lease is the
- * parent's: the attempt has no independent release authority over it. Withhold only when the suite
- * minted this cleanup and the exact current parent ref still holds the same admitted lease; the
- * parent ends it on its own close. A stale or absent parent resolves to nothing and releases
- * normally, so this never strands a lease.
+ * #5129: whether a `test` attempt's close must withhold release of the device lease it inherited.
+ * The suite hands the parent's lease scope down to every attempt, so the attempt re-admits and
+ * persists the parent's lease even though it only borrowed the parent's claim. The lease is the
+ * parent's: the attempt has no independent release authority over it, whether the close is the
+ * suite's own cleanup or a `close` the attempt's script issued. One predicate covers both: withhold
+ * only when the request carries the suite-trusted attempt binding and the exact current parent it
+ * names still holds the same admitted lease (leaseId, tenantId, runId, clientId), and the closing
+ * session is the child rather than that parent. The parent ends the lease on its own close. A stale
+ * or absent parent resolves to nothing and releases normally, so this never strands a lease.
  */
 function verifiedParentHoldsSessionLease(params: {
   req: DaemonRequest;
+  ref: SessionRef;
   session: SessionState;
   sessionStore: SessionStore;
 }): boolean {
-  if (params.req.internal?.cleanupIntent !== 'suite-owned-test-session') return false;
   const parentRef = params.req.internal?.testAttemptParent;
   const lease = params.session.lease;
   if (!parentRef || !lease) return false;
+  // Withhold only for the tracked child: the closing session must not be the parent the binding
+  // names, so the parent's own close still ends the lease.
+  if (params.ref.address === parentRef.address) return false;
   const parentLease = params.sessionStore.resolveCurrent(parentRef)?.lease;
   return Boolean(
     parentLease &&
@@ -554,7 +559,7 @@ async function runCloseTeardownAndRelease(params: {
     shutdownPrepared,
     cleanupFailures,
     sessionName,
-    withholdLeaseRelease: verifiedParentHoldsSessionLease({ req, session, sessionStore }),
+    withholdLeaseRelease: verifiedParentHoldsSessionLease({ req, ref, session, sessionStore }),
   });
   if (leaseRelease.response) return { kind: 'response', response: leaseRelease.response };
   session = sessionStore.resolveCurrent(ref) ?? session;
