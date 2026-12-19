@@ -152,7 +152,7 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
   // #5129: the parent binding the attempt sessions may borrow, captured against the parent
   // session's live ref once, here. Nested attempt dispatches carry it on the request's private
   // half; the claim gates re-verify it is still the live session before borrowing anything.
-  const suiteAttemptParent = sessionStore.lookup(sessionName);
+  const suiteAttemptParent = coordinator.pin(req, sessionName);
   const isRunning = (name: string) => {
     const attempt = attempts.get(name);
     return attempt?.running === true && !isRequestCanceled(attempt.requestId);

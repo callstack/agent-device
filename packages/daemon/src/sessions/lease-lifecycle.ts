@@ -123,7 +123,7 @@ export function verifiedParentHoldsSessionLease(params: {
   // Withhold only for the tracked child: the closing session must not be the parent the binding
   // names, so the parent's own close still ends the lease.
   if (params.ref.address === parentRef.address) return false;
-  const parentLease = params.sessionStore.resolveCurrent(parentRef)?.lease;
+  const parentLease = params.sessionStore.resolveSessionLease(parentRef);
   return Boolean(
     parentLease &&
     parentLease.leaseId === lease.leaseId &&

@@ -641,7 +641,7 @@ function findBorrowedAttemptParentClaim(params: {
 }): DeviceClaim | undefined {
   const parentRef = params.req.internal?.testAttemptParent;
   if (parentRef === undefined || canHostScopedDevices(params.device)) return undefined;
-  const parentOwnership = params.sessionStore.resolveCurrent(parentRef)?.deviceClaim;
+  const parentOwnership = params.sessionStore.resolveClaimOwnership(parentRef);
   if (parentOwnership === undefined) return undefined;
   const requestScopeRoot = resolveCallerScopeRoot(requestCwd(params.req, params.host));
   return findCoveringOpenSessionClaim({
@@ -691,9 +691,7 @@ export async function settleOpenOwnershipAfterPreparation(params: {
   // and the durable record must still be exactly that ownership under the parent's address.
   const parentRef = params.req.internal?.testAttemptParent;
   const liveOwnership =
-    parentRef === undefined
-      ? undefined
-      : params.sessionStore.resolveCurrent(parentRef)?.deviceClaim;
+    parentRef === undefined ? undefined : params.sessionStore.resolveClaimOwnership(parentRef);
   const requestScopeRoot = resolveCallerScopeRoot(requestCwd(params.req, params.host));
   const stillHeld =
     parentRef !== undefined &&

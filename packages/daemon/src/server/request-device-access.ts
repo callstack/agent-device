@@ -45,7 +45,7 @@ export function resolveTestAttemptParentClaim(params: {
   if (parentRef === undefined) return undefined;
   return {
     parentSession: parentRef.address,
-    resolveOwnership: () => params.sessionStore.resolveCurrent(parentRef)?.deviceClaim,
+    resolveOwnership: () => params.sessionStore.resolveClaimOwnership(parentRef),
   };
 }
 

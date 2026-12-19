@@ -369,6 +369,9 @@ test('test runs a one-case suite whose script leaves a session open, passes, and
 function leasedParentRouter(
   prefix: string,
   leaseLifecycleProvider?: Parameters<typeof createRequestHandler>[0]['leaseLifecycleProvider'],
+  platformResourceCleanup: ReturnType<
+    typeof platformResourceCleanupFixture
+  > = platformResourceCleanupFixture(),
 ) {
   const root = mkdtempForTestSync(prefix);
   const sessionStore = makeSessionStore(prefix);
@@ -393,7 +396,7 @@ function leasedParentRouter(
     leaseRegistry,
     deviceRuntimeGateway: runtime.gateway,
     deviceInventoryGateways: createTestDeviceInventoryGateways(),
-    platformResourceCleanup: platformResourceCleanupFixture(),
+    platformResourceCleanup,
     trackDownloadableArtifact: () => 'artifact-id',
     ...(leaseLifecycleProvider === undefined ? {} : { leaseLifecycleProvider }),
   });
@@ -549,9 +552,12 @@ test('a leased parent keeps its lease when a test attempt closes its own session
 // inheritance turns this into a refusal instead of a silent skip.
 test('a suite-level shutdown flag never reaches the attempt retained close (#5129)', async () => {
   const providerRelease = vi.fn(async () => ({ release: 'confirmed' as const }));
-  const world = leasedParentRouter('agent-device-replay-suite-shutdown-', {
-    release: providerRelease,
-  });
+  const cleanup = platformResourceCleanupFixture();
+  const world = leasedParentRouter(
+    'agent-device-replay-suite-shutdown-',
+    { release: providerRelease },
+    cleanup,
+  );
   const scriptPath = path.join(world.root, 'open-and-close.ad');
   fs.writeFileSync(scriptPath, 'context platform=ios\nopen "com.example.app"\nclose\n');
   const parentRef = await world.openParent('parent-open');
@@ -573,6 +579,13 @@ test('a suite-level shutdown flag never reaches the attempt retained close (#512
   expect(world.leaseRegistry.listActiveLeases()).toHaveLength(1);
   await sendCloseOk(world, 'parent-close-suite-shutdown');
   expect(providerRelease).toHaveBeenCalledTimes(1);
+  // The attempt's cleanup asked to retain the execution host: the inherited lease does not end
+  // (the verified parent holds it) and no shutdown was requested. The ordinary parent close ends
+  // its own lease.
+  expect(cleanup.retainExecutionHostAfterClose.mock.calls.map(([call]) => call)).toEqual([
+    expect.objectContaining({ leaseWillEnd: false, shutdownRequested: false }),
+    expect.objectContaining({ leaseWillEnd: true }),
+  ]);
 });
 
 // #5129 regression guard: an ordinary leased close — no suite, no attempt binding — still ends its

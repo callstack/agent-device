@@ -217,6 +217,40 @@ export class SessionStore {
     return entry === ref.lifetime ? entry.current : undefined;
   }
 
+  /**
+   * #5129: the live session's own device-claim ownership, resolved fresh on every call so a
+   * decision never rests on a captured snapshot.
+   */
+  resolveClaimOwnership(ref: SessionLifetimeRef): SessionState['deviceClaim'] {
+    return this.resolveCurrent(ref)?.deviceClaim;
+  }
+
+  /** #5129: the live session's admitted lease, resolved fresh on every call. */
+  resolveSessionLease(ref: SessionLifetimeRef): SessionState['lease'] {
+    return this.resolveCurrent(ref)?.lease;
+  }
+
+  /**
+   * The session that stands between this open and `deviceId`: the exact-device holder unless it
+   * is the caller's own session or a verified `exemptSession` (#5129), in which case any other
+   * overlapping holder still conflicts. The exemption covers the parent alone, not a second holder.
+   */
+  findDeviceConflictHolder(
+    deviceId: string,
+    sessionName: string | undefined,
+    exemptSession?: string,
+  ): SessionRef | undefined {
+    const inUse = this.findByDevice(deviceId);
+    if (!inUse) return undefined;
+    if (inUse.address !== sessionName && inUse.address !== exemptSession) return inUse;
+    if (exemptSession === undefined) return undefined;
+    for (const ref of this.listRefs()) {
+      if (ref.address === sessionName || ref.address === exemptSession) continue;
+      if (devicesOverlap(ref.session.device.id, deviceId)) return ref;
+    }
+    return undefined;
+  }
+
   refresh(ref: SessionRef): SessionRef {
     const entry = this.sessions.get(ref.address);
     return entry === ref.lifetime ? this.captureRef(ref.address, entry) : ref;

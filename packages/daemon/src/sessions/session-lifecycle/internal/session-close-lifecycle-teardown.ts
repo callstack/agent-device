@@ -1,5 +1,8 @@
 import type { LeaseRegistry } from '../../../resources/lease-registry.ts';
-import { inspectSessionLeaseRetainedOnClose } from '../../lease-lifecycle.ts';
+import {
+  inspectSessionLeaseRetainedOnClose,
+  verifiedParentHoldsSessionLease,
+} from '../../lease-lifecycle.ts';
 import type { CloseApplicationFinalizationResult } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { TargetShutdownResult } from '@agent-device/contracts/device';
 import type {
@@ -228,12 +231,15 @@ export async function runSessionCloseTeardown(params: {
     deviceShutdownDenied: params.deviceShutdownDenied === true,
   });
   const { shutdownRequested, ...stopReasons } = deviceStop;
+  // #5129: an attempt's inherited lease is withheld at release while the verified parent holds
+  // it, so the lease does not end here and the execution host stays for the parent.
   const retainExecutionHost = params.platformResourceCleanup.retainExecutionHostAfterClose({
     device: session.device,
     shutdownRequested,
     hasScreenRecording: Boolean(session.screenRecording),
     leaseWillEnd:
       Boolean(session.lease) &&
+      !verifiedParentHoldsSessionLease({ req, ref, session, sessionStore }) &&
       !(await attemptCleanup('lease_retention', async () =>
         inspectSessionLeaseRetainedOnClose({ session, leaseRegistry: params.leaseRegistry }),
       )),

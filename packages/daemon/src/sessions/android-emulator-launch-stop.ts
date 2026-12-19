@@ -15,7 +15,6 @@ import { inspectDeviceClaimAdmission } from '@agent-device/daemon-contracts/devi
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { SessionStore } from '../core/session-store.ts';
-import { findSessionHoldingDevice } from './open-device-contention-wait.ts';
 import { resolveCallerScopeRoot } from './session-routing.ts';
 
 /** The composed stop of one request's readiness input. */
@@ -160,7 +159,7 @@ async function seesDeviceHeldByOther(
  */
 export function holdsDeviceInAnotherSession(params: DeviceOwnership): boolean {
   return (
-    findSessionHoldingDevice(params.sessionStore, params.device.id, params.sessionName) !==
+    params.sessionStore.findDeviceConflictHolder(params.device.id, params.sessionName) !==
     undefined
   );
 }

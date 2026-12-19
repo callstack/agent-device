@@ -3,7 +3,7 @@ import { readOptionalInteger } from '@agent-device/contracts/command';
 import { emitRequestProgress, throwIfRequestCanceled } from '@agent-device/host-kit/request';
 import { Deadline, sleep } from '@agent-device/host-kit/retry';
 import { AppError } from '@agent-device/kernel/errors';
-import { devicesOverlap, type DeviceInfo } from '@agent-device/kernel/device';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { DaemonRequest } from '../core/daemon-request.ts';
 import type { DaemonFailureResponse } from '@agent-device/kernel/contracts';
 import type { SessionStore } from '../core/session-store.ts';
@@ -127,31 +127,12 @@ export function beginOpenDeviceWait(params: {
   return createOpenDeviceWait({ req, sessionName, sessionStore, deviceId, budgetMs });
 }
 
-/** The other session holding `deviceId`, or `undefined` when nothing stands between this open and
- * the device — including when this open's own session is what holds it. A verified `exemptSession`
- * (#5129) is excluded like the caller's own session, but any other overlapping holder still
- * conflicts; the exemption covers the parent alone, not a second holder. */
-export function findSessionHoldingDevice(
-  sessionStore: SessionStore,
-  deviceId: string,
-  sessionName: string,
-  exemptSession?: string,
-): ReturnType<SessionStore['findByDevice']> {
-  const inUse = sessionStore.findByDevice(deviceId);
-  if (!inUse) return undefined;
-  if (inUse.address !== sessionName && inUse.address !== exemptSession) return inUse;
-  if (exemptSession === undefined) return undefined;
-  for (const ref of sessionStore.listRefs()) {
-    if (ref.address === sessionName || ref.address === exemptSession) continue;
-    if (devicesOverlap(ref.session.device.id, deviceId)) return ref;
-  }
-  return undefined;
-}
-
 /**
  * Resolves the device conflict refusal when another session already holds the target device.
  * Used by both session open and request-execution scope to enforce owner claims consistently.
- * The holding session is named only when it is visible to the request (#4923).
+ * The holding session is named only when it is visible to the request (#4923). The store owns
+ * the search: the caller's own session and a verified `exemptSession` (#5129) are excluded, and
+ * any other overlapping holder still conflicts.
  */
 export function findSessionDeviceConflict(params: {
   req: DaemonRequest;
@@ -162,10 +143,7 @@ export function findSessionDeviceConflict(params: {
   exemptSession?: string;
 }): DaemonFailureResponse | undefined {
   const { req, device, sessionStore, sessionName, exemptSession } = params;
-  const inUse =
-    sessionName !== undefined || exemptSession !== undefined
-      ? findSessionHoldingDevice(sessionStore, device.id, sessionName ?? '', exemptSession)
-      : sessionStore.findByDevice(device.id);
+  const inUse = sessionStore.findDeviceConflictHolder(device.id, sessionName, exemptSession);
   if (!inUse) return undefined;
   const attempt = describeOpenWaitForRefusal(req);
   const canNameHolder = createSessionVisibilityPredicate(req, 'device-recovery')(inUse.session);
@@ -192,7 +170,7 @@ function createOpenDeviceWait(params: {
   const { req, sessionName, sessionStore, deviceId, budgetMs } = params;
   const deadline = Deadline.fromTimeoutMs(budgetMs);
   const canNameHolder = createSessionVisibilityPredicate(req, 'device-recovery');
-  const holder = () => findSessionHoldingDevice(sessionStore, deviceId, sessionName);
+  const holder = () => sessionStore.findDeviceConflictHolder(deviceId, sessionName);
 
   const waitForDeviceOutsideLocks = async (): Promise<void> => {
     for (;;) {
