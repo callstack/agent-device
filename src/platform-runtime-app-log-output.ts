@@ -54,7 +54,9 @@ export async function openAppLogOutput(
     await redactAppLogTextsBounded(
       lines.map((line) => ({ text: `${line}\n`, complete: false })),
       patterns,
-    ).then((results) => (results === undefined ? undefined : results.join('')));
+    ).then((results) =>
+      results === undefined ? undefined : results.map((result) => result.text).join(''),
+    );
   return {
     write: async (chunk) => await enqueue(async () => await writeText(decodeAppLogChunk(chunk))),
     [Symbol.asyncDispose]: async () => {

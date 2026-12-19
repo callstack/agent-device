@@ -390,6 +390,28 @@ test('a final recovery fragment without a newline is redacted without one', asyn
   expect(JSON.stringify(result)).not.toContain('abc123');
 });
 
+// An unterminated history fragment keeps its real newline state, so a rule anchored to the
+// line's end meets it exactly as it meets the same text in the live log.
+test('an unterminated history fragment keeps a trailing-space anchor', async () => {
+  const result = await dumpAppleNetworkTraffic(
+    host({
+      text: '',
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`token=\w+[ ]+$` },
+      runSimctl: async () => ({
+        stdout: `${LOG_HEADER}\nGET https://x/?token=ABC  `,
+        stderr: '',
+        exitCode: 0,
+      }),
+    }),
+    simulator,
+    input({ appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(JSON.stringify(result)).not.toContain('ABC');
+});
+
 // An invalid rule refuses the dump before any device query: neither the container lookup nor
 // the history search runs for a configuration that cannot protect what it reads.
 test('an invalid redaction pattern refuses the dump before any device query', async () => {

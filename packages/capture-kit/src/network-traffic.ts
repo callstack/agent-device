@@ -1,8 +1,14 @@
+import { createHash } from 'node:crypto';
 import type {
   NetworkDump,
   NetworkDumpParserOptions,
 } from '@agent-device/contracts/network-traffic';
 import type { LogBackend, NetworkEntry } from '@agent-device/contracts/observability';
+import {
+  appLogRedactionIncompleteError,
+  redactAppLogTextsBounded,
+  type BoundedRedactionResult,
+} from './bounded-redaction.ts';
 import {
   enrichNetworkEntryFromAndroidLines,
   parseAndroidDurationMs,
@@ -42,9 +48,8 @@ type CfNetworkConnectionIndex = ReadonlyMap<
 >;
 
 /**
- * A scan's public dump, and the identities behind its `unnamedRequests`.
- *
- * The identities exist to reconcile two scan windows and have no place in a
+ * A scan's public dump, and the identities behind its `unnamedRequests` and `identities`: the
+ * identities exist to reconcile two scan windows and have no place in a
  * response, where their number tracks the log rather than the caller's entry
  * limit. They sit beside the dump rather than on it so that a route returning
  * `scan.dump` cannot carry them out by accident: every producer of a dump is a
@@ -54,6 +59,12 @@ type CfNetworkConnectionIndex = ReadonlyMap<
 export type NetworkScan = Readonly<{
   dump: NetworkDump;
   unnamedRequestIds: readonly string[];
+  /**
+   * One dedup key per entry: a digest of the full writer-redacted record before display masking,
+   * beside the entry's enriched metadata. Display masking can collapse distinct records onto one
+   * shown shape; the digest keeps them distinct for the merge without retaining the record.
+   */
+  identities: ReadonlyMap<NetworkEntry, string>;
 }>;
 
 export function mergeNetworkScans(
@@ -61,13 +72,17 @@ export function mergeNetworkScans(
   secondary: NetworkScan,
   maxEntries = primary.dump.limits.maxEntries,
 ): NetworkScan {
+  const keyOf = (entry: NetworkEntry, scan: NetworkScan) =>
+    scan.identities.get(entry) ?? networkEntryKey(entry);
   const entries = primary.dump.entries.slice(0, maxEntries);
-  const seen = new Set(entries.map(networkEntryKey));
+  const identities = new Map(primary.identities);
+  const seen = new Set(entries.map((entry) => keyOf(entry, primary)));
   for (const entry of secondary.dump.entries) {
     if (entries.length >= maxEntries) break;
-    const key = networkEntryKey(entry);
+    const key = keyOf(entry, secondary);
     if (seen.has(key)) continue;
     seen.add(key);
+    identities.set(entry, key);
     entries.push(entry);
   }
   // The two windows can cover different, overlapping, or disjoint traffic. A
@@ -89,6 +104,7 @@ export function mergeNetworkScans(
       unnamedRequests: unnamedRequestIds.length,
     }),
     unnamedRequestIds: Object.freeze(unnamedRequestIds),
+    identities: Object.freeze(identities),
   });
 }
 
@@ -130,6 +146,7 @@ function missingScan(options: NetworkDumpParserOptions, limits: ScanLimits): Net
       }),
     }),
     unnamedRequestIds: Object.freeze([]),
+    identities: new Map(),
   });
 }
 
@@ -140,9 +157,6 @@ function scanWindowLines(content: string, maxScanLines: number): ScannedWindow {
   const startIndex = Math.max(0, allLines.length - maxScanLines);
   return { lines: allLines.slice(startIndex), startIndex };
 }
-
-/** One redacted text per input text, in order; a batch that cannot finish throws instead of answering. */
-export type ShownValueCheck = (texts: readonly string[]) => Promise<readonly string[]>;
 
 export function readRecentNetworkTrafficFromText(
   content: string,
@@ -161,20 +175,26 @@ export function readRecentNetworkTrafficFromText(
 }
 
 /**
- * The scan's one render boundary. `content` is already the writer's own redaction of the window;
- * every value the projection shows — the identity fields, headers, bodies, enrichment, the raw
- * view, and each CFNetwork opening URL — meets the same rules through `check` before truncation.
- * A rule that changes a shown value leaves it masked, withholds a number it matched, and masks
- * the record's raw whole; an opening URL a rule matched suppresses the origin tasks borrow.
+ * The one app-log scan entry every dump producer calls. The window takes the writer's own
+ * redaction first; the scan then reads the redacted records and meets the same rules, through
+ * the bounded worker, on every value the projection shows — the identity fields, headers,
+ * bodies and their decoded string leaves, enrichment, the raw view, and each CFNetwork opening
+ * URL — before truncation. A matched value shows masked or, a number, is withheld; a matched
+ * value masks the record's raw whole; a matched opening URL suppresses the origins its tasks
+ * borrow. A batch the rules cannot finish refuses the window rather than showing text they did
+ * not protect.
  */
-export async function readRedactedNetworkTraffic(
+export async function readNetworkScan(
   content: string,
   options: NetworkDumpParserOptions,
-  check: ShownValueCheck,
+  patterns: readonly RegExp[],
 ): Promise<NetworkScan> {
+  if (patterns.length === 0) return readRecentNetworkTrafficFromText(content, options);
   const limits = scanLimits(options);
   if (!options.exists) return missingScan(options, limits);
-  const window = scanWindowLines(content, limits.maxScanLines);
+  const redacted = await redactAppLogTextsBounded([{ text: content, complete: true }], patterns);
+  if (redacted === undefined) throw appLogRedactionIncompleteError();
+  const window = scanWindowLines(redacted[0]?.text ?? '', limits.maxScanLines);
   const shown: ShownValue[] = [];
   const scanned = scanNetworkWindow(
     window.lines,
@@ -183,8 +203,12 @@ export async function readRedactedNetworkTraffic(
     limits.lineNumberOffset + window.startIndex,
     shown,
   );
-  const redacted = await check(shown.map((value) => value.text));
-  applyShownValueChecks(scanned, shown, redacted);
+  const checked = await redactAppLogTextsBounded(
+    shown.map((value) => ({ text: value.text, complete: false })),
+    patterns,
+  );
+  if (checked === undefined) throw appLogRedactionIncompleteError();
+  applyShownValueChecks(scanned, shown, checked);
   return finalizeNetworkScan(options, limits, window, scanned);
 }
 
@@ -194,14 +218,16 @@ function finalizeNetworkScan(
   window: ScannedWindow,
   scanned: ScannedNetworkWindow,
 ): NetworkScan {
-  for (const entry of scanned.entries) truncateNetworkEntry(entry, limits.maxPayloadChars);
+  // The newest entries that fit the limit win, after suppression has dropped what it dropped.
+  const entries = scanned.entries.slice(0, limits.maxEntries);
+  for (const entry of entries) truncateNetworkEntry(entry, limits.maxPayloadChars);
   return Object.freeze({
     dump: Object.freeze({
       path: options.path,
       exists: true,
       scannedLines: window.lines.length,
-      matchedLines: scanned.entries.length,
-      entries: Object.freeze(scanned.entries),
+      matchedLines: entries.length,
+      entries: Object.freeze(entries),
       unnamedRequests: scanned.unnamedRequestIds.length,
       include: limits.include,
       limits: Object.freeze({
@@ -211,6 +237,7 @@ function finalizeNetworkScan(
       }),
     }),
     unnamedRequestIds: Object.freeze(scanned.unnamedRequestIds),
+    identities: scanned.identities,
   });
 }
 
@@ -219,6 +246,7 @@ type ScannedNetworkWindow = Readonly<{
   unnamedRequestIds: string[];
   /** The opening line each origin-derived entry resolved its URL from. */
   originLines: Map<NetworkEntry, number>;
+  identities: Map<NetworkEntry, string>;
 }>;
 
 function scanNetworkWindow(
@@ -238,11 +266,14 @@ function scanNetworkWindow(
     ? collectUnnamedCfNetworkTasks(lines, cfNetworkConnections)
     : [];
   const originLines = new Map<NetworkEntry, number>();
+  const identities = new Map<NetworkEntry, string>();
   const entries: NetworkEntry[] = [];
   const paired = new Map<number, NetworkEntry>();
-  for (let i = lines.length - 1; i >= 0 && entries.length < limits.maxEntries; i -= 1) {
-    if (!lines[i]?.trim()) continue;
-    const parsed = parseNetworkLine(
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    // The unredacted scan stops at the entry limit; the boundary scan collects the whole
+    // window, because suppression drops borrowed-origin entries only after the rules answer.
+    if (!shown && entries.length >= limits.maxEntries) break;
+    const parsed = addWindowEntry(
       lines,
       i,
       windowOffset + i + 1,
@@ -253,19 +284,58 @@ function scanNetworkWindow(
       shown,
       originLines,
     );
-    if (parsed) {
-      entries.push(parsed);
-      paired.set(i, parsed);
-    }
+    if (!parsed) continue;
+    entries.push(parsed);
+    paired.set(i, parsed);
+    identities.set(parsed, windowRecordIdentity(lines[i] ?? '', parsed));
   }
-  if (shown) {
-    // An opening whose line kept no entry still meets the rules: a matched URL suppresses the
-    // origins tasks borrow, even though its own raw never shows.
-    for (const [lineIndex, url] of indexOpeningUrls(lines)) {
-      shown.push({ text: url, lineIndex, opening: true, entry: paired.get(lineIndex) });
-    }
+  if (shown) pushOpeningShownValues(lines, paired, shown);
+  return { entries, unnamedRequestIds, originLines, identities };
+}
+
+function addWindowEntry(
+  lines: readonly string[],
+  lineIndex: number,
+  lineNumber: number,
+  backend: LogBackend | undefined,
+  include: NetworkDump['include'],
+  cfNetworkConnections: CfNetworkConnectionIndex | undefined,
+  openingOutcomes: ReadonlyMap<number, CfNetworkOutcome> | undefined,
+  shown: ShownValue[] | undefined,
+  originLines: Map<NetworkEntry, number>,
+): NetworkEntry | null {
+  if (!lines[lineIndex]?.trim()) return null;
+  return parseNetworkLine(
+    lines,
+    lineIndex,
+    lineNumber,
+    backend,
+    include,
+    cfNetworkConnections,
+    openingOutcomes,
+    shown,
+    originLines,
+  );
+}
+
+/** An opening whose line kept no entry still meets the rules: a matched URL suppresses the origins tasks borrow. */
+function pushOpeningShownValues(
+  lines: readonly string[],
+  paired: ReadonlyMap<number, NetworkEntry>,
+  shown: ShownValue[],
+): void {
+  for (const [lineIndex, url] of indexOpeningUrls(lines)) {
+    shown.push({ kind: 'opening', text: url, lineIndex, entry: paired.get(lineIndex) });
   }
-  return { entries, unnamedRequestIds, originLines };
+}
+
+/** The scan-private merge key: a digest of one writer-redacted record and its metadata. */
+function windowRecordIdentity(line: string, entry: NetworkEntry): string {
+  return scanIdentity(`${line.trim()}\n${networkEntryMetadata(entry)}`);
+}
+
+function scanIdentity(value: string): string {
+  return createHash('sha256').update(value).digest('base64url');
 }
 
 function isAppleBackend(backend: LogBackend | undefined): boolean {
@@ -314,7 +384,7 @@ function parseNetworkLine(
   if (backend === 'android') enrichNetworkEntryFromAndroidLines(result, lines, lineIndex);
   applyNetworkProjection(result, line, maybeJson, include);
   if (shown) {
-    collectShownValues(result, line, shown);
+    collectShownValues(result, line, maybeJson, shown);
     if (originLine !== undefined) originLines.set(result, originLine);
   }
   return result;
@@ -437,30 +507,97 @@ const SHOWN_STRING_FIELDS = [
 ] as const;
 const SHOWN_NUMBER_FIELDS = ['status', 'durationMs'] as const;
 
-type ShownField = (typeof SHOWN_STRING_FIELDS)[number] | (typeof SHOWN_NUMBER_FIELDS)[number];
+type ShownStringField = (typeof SHOWN_STRING_FIELDS)[number];
+type ShownField = ShownStringField | (typeof SHOWN_NUMBER_FIELDS)[number];
 
 /**
- * One value the projection shows: the entry field carrying it, the record's own raw view with no
- * field, or a CFNetwork opening URL the connection index reads. Every shown value meets the
- * rules before truncation.
+ * One value the projection shows, meeting the rules before truncation:
+ * - `field` — an entry field's shown text; a match replaces it, or withholds a number.
+ * - `leaf` — a decoded string inside shown structured headers or bodies; a match masks the
+ *   containing field whole, since the serialization shows the leaf only inside it.
+ * - `raw` — the record's own trimmed view; a match masks the raw whole.
+ * - `opening` — the URL a CFNetwork connection opening names; a match masks the opening's raw
+ *   and suppresses the origins its tasks borrow.
  */
-type ShownValue = Readonly<{
-  entry?: NetworkEntry;
-  field?: ShownField;
-  text: string;
-  lineIndex?: number;
-  opening?: boolean;
-}>;
+type ShownValue =
+  | Readonly<{ kind: 'field'; entry: NetworkEntry; field: ShownField; text: string }>
+  | Readonly<{ kind: 'leaf'; entry: NetworkEntry; field: ShownStringField; text: string }>
+  | Readonly<{ kind: 'raw'; entry: NetworkEntry; text: string }>
+  | Readonly<{ kind: 'opening'; text: string; lineIndex: number; entry?: NetworkEntry }>;
 
-function collectShownValues(entry: NetworkEntry, line: string, shown: ShownValue[]): void {
-  shown.push({ entry, text: line });
+/** The JSON keys the header and body readers hold their values under. */
+const HEADER_JSON_KEYS = ['headers', 'requestHeaders', 'responseHeaders'] as const;
+const REQUEST_BODY_JSON_KEYS = ['requestBody', 'body', 'payload', 'request'] as const;
+const RESPONSE_BODY_JSON_KEYS = ['responseBody', 'response'] as const;
+/** How deep a structured value's string leaves are collected; anything deeper never shows. */
+const SHOWN_LEAF_DEPTH = 8;
+
+function collectShownValues(
+  entry: NetworkEntry,
+  line: string,
+  maybeJson: Record<string, unknown> | null,
+  shown: ShownValue[],
+): void {
+  shown.push({ kind: 'raw', entry, text: line });
   for (const field of SHOWN_STRING_FIELDS) {
     const value = entry[field];
-    if (typeof value === 'string' && value.length > 0) shown.push({ entry, field, text: value });
+    if (typeof value === 'string' && value.length > 0) {
+      shown.push({ kind: 'field', entry, field, text: value });
+    }
   }
   for (const field of SHOWN_NUMBER_FIELDS) {
     const value = entry[field];
-    if (typeof value === 'number') shown.push({ entry, field, text: String(value) });
+    if (typeof value === 'number') shown.push({ kind: 'field', entry, field, text: String(value) });
+  }
+  if (maybeJson === null) return;
+  // The whole-field check cannot meet a rule anchored to one decoded string inside the
+  // serialization, so the structured value's leaves meet it in their own right.
+  if (typeof entry.headers === 'string') {
+    collectStructuredLeaves(maybeJson, HEADER_JSON_KEYS, entry, 'headers', shown);
+  }
+  if (typeof entry.requestBody === 'string') {
+    collectStructuredLeaves(maybeJson, REQUEST_BODY_JSON_KEYS, entry, 'requestBody', shown);
+  }
+  if (typeof entry.responseBody === 'string') {
+    collectStructuredLeaves(maybeJson, RESPONSE_BODY_JSON_KEYS, entry, 'responseBody', shown);
+  }
+}
+
+function collectStructuredLeaves(
+  json: Record<string, unknown>,
+  keys: readonly string[],
+  entry: NetworkEntry,
+  field: ShownStringField,
+  shown: ShownValue[],
+): void {
+  for (const key of keys) {
+    const value = json[key];
+    if (value !== null && typeof value === 'object') {
+      collectObjectLeaves(value, field, entry, shown, 0);
+    }
+  }
+}
+
+function collectObjectLeaves(
+  value: unknown,
+  field: ShownStringField,
+  entry: NetworkEntry,
+  shown: ShownValue[],
+  depth: number,
+): void {
+  if (depth >= SHOWN_LEAF_DEPTH) return;
+  if (typeof value === 'string') {
+    if (value.length > 0) shown.push({ kind: 'leaf', entry, field, text: value });
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectObjectLeaves(item, field, entry, shown, depth + 1);
+    return;
+  }
+  if (value !== null && typeof value === 'object') {
+    for (const nested of Object.values(value)) {
+      collectObjectLeaves(nested, field, entry, shown, depth + 1);
+    }
   }
 }
 
@@ -475,29 +612,43 @@ function indexOpeningUrls(lines: readonly string[]): Map<number, string> {
 }
 
 /**
- * The rules' results over the shown values: a changed string replaces what is shown, a matched
- * number is withheld, and any matched value masks the record's raw whole. A matched opening URL
- * suppresses the origins its tasks borrow; a suppressed task counts as unnamed, as one that
- * resolved no origin does.
+ * The rules' results over the shown values: a matched field takes the redacted text or, a
+ * number, is withheld; a matched leaf masks its containing field whole; any matched value masks
+ * the record's raw whole — including a match whose replacement equals the text it covers. A
+ * matched opening URL suppresses the origins its tasks borrow; a suppressed task counts as
+ * unnamed, as one that resolved no origin does.
  */
 function applyShownValueChecks(
   scanned: ScannedNetworkWindow,
   shown: readonly ShownValue[],
-  redacted: readonly string[],
+  checked: readonly BoundedRedactionResult[],
 ): void {
   const matchedOpenings = new Set<number>();
   const maskRaw = new Set<NetworkEntry>();
   shown.forEach((value, index) => {
-    const result = redacted[index];
-    if (result === undefined || result === value.text) return;
-    if (value.entry !== undefined) maskRaw.add(value.entry);
-    if (value.opening) {
-      if (value.lineIndex !== undefined) matchedOpenings.add(value.lineIndex);
-      return;
-    }
-    if (value.entry !== undefined && value.field !== undefined) {
-      const slot = value.entry as unknown as Record<string, unknown>;
-      slot[value.field] = isShownNumberField(value.field) ? undefined : result;
+    const result = checked[index];
+    if (!result?.matched) return;
+    switch (value.kind) {
+      case 'opening': {
+        matchedOpenings.add(value.lineIndex);
+        if (value.entry !== undefined) maskRaw.add(value.entry);
+        return;
+      }
+      case 'leaf': {
+        (value.entry as unknown as Record<string, unknown>)[value.field] = REDACTED;
+        maskRaw.add(value.entry);
+        return;
+      }
+      case 'raw': {
+        maskRaw.add(value.entry);
+        return;
+      }
+      case 'field': {
+        maskRaw.add(value.entry);
+        const slot = value.entry as unknown as Record<string, unknown>;
+        slot[value.field] = isShownNumberField(value.field) ? undefined : result.text;
+        return;
+      }
     }
   });
   if (matchedOpenings.size > 0) suppressBorrowedOrigins(scanned, matchedOpenings);
@@ -536,7 +687,12 @@ function includesBody(include: NetworkDump['include']): boolean {
 }
 
 function networkEntryKey(entry: NetworkEntry): string {
-  return `${entry.timestamp ?? ''}|${entry.method ?? ''}|${entry.url}|${entry.status ?? ''}|${entry.raw}`;
+  return `${networkEntryMetadata(entry)}|${entry.raw}`;
+}
+
+/** The entry's key metadata: the dedup key components beside the record. */
+function networkEntryMetadata(entry: NetworkEntry): string {
+  return `${entry.timestamp ?? ''}|${entry.method ?? ''}|${entry.url}|${entry.status ?? ''}`;
 }
 
 function truncate(value: string, max: number): string {

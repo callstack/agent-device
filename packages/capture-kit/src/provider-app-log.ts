@@ -1,5 +1,6 @@
 import { deviceIdentity, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
+import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
   APP_LOG_RESOURCE_KIND,
   type AppLogRuntimeHost,
@@ -20,11 +21,12 @@ import {
   appLogSessionArtifactsMatch,
   assertAppLogSessionArtifacts,
 } from './app-log-session-artifacts.ts';
+import { resolveAppLogRedactionPatterns } from './bounded-redaction.ts';
 import {
   createDurableResourceEnvelope,
   encodeDurableDescriptor,
 } from './durable-resource-envelope.ts';
-import { readRecentNetworkTrafficFromText } from './network-traffic.ts';
+import { readNetworkScan } from './network-traffic.ts';
 import { startProviderAppLogPoller, type ProviderAppLogReader } from './provider-app-log-poller.ts';
 
 export type { ProviderAppLogReader } from './provider-app-log-poller.ts';
@@ -47,7 +49,7 @@ export type ProviderAppLogOptions<
   Reader extends ProviderAppLogReader,
 > = Readonly<{
   host: Pick<AppLogRuntimeHost, 'artifacts' | 'outputs' | 'clock'> &
-    Pick<NetworkRuntimeHost, 'appLogs'>;
+    Pick<NetworkRuntimeHost, 'appLogs'> & { hostEnvironment: HostEnvironment };
   device: DeviceInfo;
   owner: RuntimeOwnerRef;
   signal: AbortSignal;
@@ -155,14 +157,21 @@ export function createProviderAppLogOperations<
     },
     ...recovery,
     networkDump: async (input) => {
+      // The provider's app-log window takes the same render boundary as the platform runtimes':
+      // an invalid configuration refuses before the window is read.
+      const patterns = resolveAppLogRedactionPatterns(host.hostEnvironment.env);
       const recent = await host.appLogs.readRecent(input, input.maxScanLines);
-      const { dump } = readRecentNetworkTrafficFromText(recent.text, {
-        ...input,
-        path: recent.path,
-        exists: recent.exists,
-        lineNumberOffset: recent.skippedLines,
-        backend: options.backend,
-      });
+      const { dump } = await readNetworkScan(
+        recent.text,
+        {
+          ...input,
+          path: recent.path,
+          exists: recent.exists,
+          lineNumberOffset: recent.skippedLines,
+          backend: options.backend,
+        },
+        patterns,
+      );
       const notes =
         dump.entries.length === 0
           ? ['No HTTP(s) entries were found in recent session app logs.']

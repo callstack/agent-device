@@ -86,6 +86,30 @@ test('keeps canonical traffic when optional logcat recovery fails', async () => 
   });
 });
 
+// The recovered window keeps each selected line's original terminator, so a rule anchored to
+// the line ending meets the final record exactly as the live writer's rule would.
+test('recovery keeps the final line terminator so an anchored rule still masks', async () => {
+  const result = await dumpAndroidNetworkTraffic(
+    host({
+      marker: { status: 'missing' },
+      command: (request) => commandResult(request, '222'),
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`token=\w+\n` },
+      logcat: [
+        '01-01 00:00:00.000 I/ActivityManager( 100): Start proc 222:com.example.app/u0a1',
+        '01-01 00:00:01.000 D/App (222): GET https://current.example.test/?token=ABC\n',
+      ].join('\n'),
+    }),
+    device,
+    input({ appLogSnapshot: { state: 'ended', startedAt: 1 } }),
+    new AbortController().signal,
+  );
+
+  expect(result.source).toBe('app-log');
+  if (result.source !== 'app-log') return;
+  expect(JSON.stringify(result)).not.toContain('ABC');
+  expect(result.dump.entries[0]?.raw).toContain('[REDACTED]');
+});
+
 test('preserves the exact request cancellation reason during optional recovery', async () => {
   const controller = new AbortController();
   const reason = new Error('request cancelled');

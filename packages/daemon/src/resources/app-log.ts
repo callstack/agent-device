@@ -1,9 +1,11 @@
 import {
-  appLogRedactionIncompleteError,
   resetAppLogIdentity,
   resolveAppLogRedactionPatterns,
 } from '@agent-device/capture-kit/app-log-files';
-import { redactAppLogTextsBounded } from '@agent-device/capture-kit/bounded-redaction';
+import {
+  appLogRedactionIncompleteError,
+  redactAppLogTextsBounded,
+} from '@agent-device/capture-kit/bounded-redaction';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -44,14 +46,14 @@ export async function appendAppLogMarker(
   // Only the marker text is redactable: the header and record terminator are framing that the
   // app-log readers depend on. Redaction runs before any directory or file is created, in the
   // bounded worker: a marker whose redaction cannot finish is refused, never appended as given.
-  const body = (
+  const redacted = (
     await redactAppLogTextsBounded(
       [{ text: `${marker.trim() || 'marker'}\n`, complete: true }],
       resolveAppLogRedactionPatterns(env),
     )
   )?.[0];
-  if (body === undefined) throw appLogRedactionIncompleteError();
-  const line = `[agent-device][mark][${new Date().toISOString()}] ${body.replace(/\n$/, '')}\n`;
+  if (redacted === undefined) throw appLogRedactionIncompleteError();
+  const line = `[agent-device][mark][${new Date().toISOString()}] ${redacted.text.replace(/\n$/, '')}\n`;
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   const descriptor = openVerifiedFileForAppend(outPath);
   try {

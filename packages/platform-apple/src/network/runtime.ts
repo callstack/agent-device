@@ -2,9 +2,8 @@ import type { NetworkDump } from '@agent-device/contracts/network-traffic';
 import type { NetworkDumpInput, NetworkDumpResult } from '@agent-device/contracts/network-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { HostCommandResult } from '@agent-device/contracts/platform-runtime-host';
-import { mergeNetworkScans, type NetworkScan } from '@agent-device/capture-kit';
+import { mergeNetworkScans, readNetworkScan, type NetworkScan } from '@agent-device/capture-kit';
 import { resolveAppLogRedactionPatterns } from '@agent-device/capture-kit/app-log-files';
-import { readRedactedAppLogScan } from '@agent-device/capture-kit/app-log-scan';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, isRequestCanceledError, type ReasonTable } from '@agent-device/kernel/errors';
@@ -23,7 +22,7 @@ export async function dumpAppleNetworkTraffic(
   // that cannot protect what it reads.
   const patterns = resolveAppLogRedactionPatterns(host.hostEnvironment.env);
   const recent = await host.appLogs.readRecent(input, input.maxScanLines);
-  let scan = await readRedactedAppLogScan(
+  let scan = await readNetworkScan(
     recent.text,
     {
       ...input,
@@ -166,8 +165,10 @@ async function recoverSimulatorTraffic(
   if (kept.length === 0) return undefined;
   return Object.freeze({
     status: 'recovered',
-    scan: await readRedactedAppLogScan(
-      `${kept.join('\n')}\n`,
+    scan: await readNetworkScan(
+      // The final record keeps stdout's real newline state, so a rule anchored to the line's
+      // end meets it exactly as the live writer would.
+      `${kept.join('\n')}${result.stdout.endsWith('\n') ? '\n' : ''}`,
       {
         ...input,
         path: `${appLogPath} (simctl log show recovery)`,

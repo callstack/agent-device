@@ -1,5 +1,6 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { appLogResourceStore } from '@agent-device/capture-kit/app-log-durable-resource';
+import { resolveAppLogRedactionPatterns } from '@agent-device/capture-kit/bounded-redaction';
 import { readAppLogEndCursor, readAppLogPage } from '@agent-device/capture-kit/app-log-read';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
 import type { LogBackend } from '@agent-device/contracts/observability';
@@ -171,6 +172,18 @@ async function handleLogsCommand(params: ObservabilityInput): Promise<DaemonResp
   }
   try {
     const session = sessionStore.requireCurrent(ref);
+    // An invalid rule refuses the actions that stream, restart, or mark before the first
+    // binding that can query the device or change log state, as the network handler's
+    // admission does. The action reads as the plan will read it; an unsupported device
+    // still answers first, because its admission fact precedes the plan.
+    const action = (req.positionals?.[0] ?? 'path').toLowerCase();
+    if (
+      action === 'start' ||
+      action === 'mark' ||
+      (action === 'clear' && Boolean(req.flags?.restart))
+    ) {
+      resolveAppLogRedactionPatterns(params.host.env);
+    }
     const logsParams = requireLogsHandlerParams({ ...params, session, ref });
     const admission = await logsParams.bindDevice(session.device, appLogAdmissionUse);
     const inspectFact = admission.facts.appLogInspect;

@@ -115,8 +115,9 @@ test('network refuses an invalid redaction rule before binding a device', async 
     invoke: noopInvoke,
   });
 
-  expect(response.ok).toBe(false);
-  if (response.ok) return;
+  if (response === null || response.ok) {
+    throw new Error('expected an invalid-pattern refusal');
+  }
   expect(response.error.code).toBe('INVALID_ARGS');
   expect(response.error.message).toContain('AGENT_DEVICE_APP_LOG_REDACT_PATTERNS');
   expect(runtime.uses).toEqual([]);
