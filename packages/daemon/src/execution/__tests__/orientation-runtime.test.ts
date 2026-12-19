@@ -299,6 +299,7 @@ test('request router joins orientation admission to execution and ref invalidati
 
   const batch = await handler({
     command: 'batch',
+    positionals: [],
     token: 't',
     session: session.name,
     flags: { batchSteps: [{ command: 'orientation', input: { orientation: ' Auto ' } }] },
