@@ -16,8 +16,7 @@ import {
 import { loadDarwinIdentityObserver, loadDarwinIdentityObserverFrom } from './exec.ts';
 import type { DarwinIdentityObserver } from './host-process-types.ts';
 
-// #2376: the darwin observer's evidence regressions, on real synthetic children: Darwin identity
-// never consults the process table.
+// #2376: the darwin observer's evidence regressions, on real synthetic children.
 
 const macosOnly = process.platform === 'darwin' ? test : test.skip;
 

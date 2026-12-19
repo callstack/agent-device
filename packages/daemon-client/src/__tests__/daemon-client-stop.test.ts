@@ -143,9 +143,8 @@ test.each([
   },
 );
 
-// #2376: a stop whose own verification read was refused says so and keeps the retirement verdict;
-// a read that answered keeps the ordinary unconfirmed-retirement error. The verification read is
-// pinned at the production seam, and no error class is imported into this file's graph.
+// #2376: a refused stop verification says so and keeps the retirement verdict; an answered read
+// keeps the ordinary error. The read is pinned at the production seam; no error class is imported.
 
 function errnoError(code: string): Error {
   return Object.assign(new Error(`spawn refused with ${code}`), { code });
@@ -161,6 +160,35 @@ async function rejectionOf(run: Promise<unknown>): Promise<{
   );
   expect(thrown).toBeInstanceOf(Error);
   return thrown as { message: string; details?: Record<string, unknown> };
+}
+
+type SeamAnswer = { command: string | null; refusal?: string };
+
+// Each platform's own identity seams answer one scripted sequence of verification answers.
+function pinIdentitySeams(processStartTime: string, answers: readonly SeamAnswer[]) {
+  let calls = 0;
+  const next = (): SeamAnswer => answers[Math.min(calls++, answers.length - 1)]!;
+  const command = vi
+    .spyOn(hostProcess, 'readProcessCommand')
+    .mockImplementation((_pid, _expected, onUnavailable) => {
+      const { command, refusal } = next();
+      if (command !== null) return command;
+      if (refusal !== undefined) onUnavailable?.({ error: errnoError(refusal), tool: '/bin/ps' });
+      return null;
+    });
+  const identity = vi.spyOn(hostProcess, 'readDarwinIdentity').mockImplementation(() => {
+    const { command, refusal } = next();
+    return {
+      outcome: 'observed',
+      state: 'S',
+      startTime: processStartTime,
+      command,
+      ...(refusal === undefined || command !== null
+        ? {}
+        : { commandFailure: { error: errnoError(refusal), tool: '/bin/ps' } }),
+    };
+  });
+  return { command, identity };
 }
 
 function stopOf(paths: DaemonPaths): Promise<unknown> {
@@ -211,20 +239,9 @@ test.each([
   'stop discloses a %s identity read, pinned, without changing the verdict',
   async (_label, errno, unavailable, refusal, action) => {
     await withRecordedLiveDaemon(async (paths, pid, processStartTime) => {
-      // Each platform's own identity seam answers the same refused command read.
-      const command = vi
-        .spyOn(hostProcess, 'readProcessCommand')
-        .mockImplementation((_pid, _expected, onUnavailable) => {
-          onUnavailable?.({ error: errnoError(errno), tool: '/bin/ps' });
-          return null;
-        });
-      const identity = vi.spyOn(hostProcess, 'readDarwinIdentity').mockReturnValue({
-        outcome: 'observed',
-        state: 'S',
-        startTime: processStartTime,
-        command: null,
-        commandFailure: { error: errnoError(errno), tool: '/bin/ps' },
-      });
+      const { command, identity } = pinIdentitySeams(processStartTime, [
+        { command: null, refusal: errno },
+      ]);
       const send = vi.spyOn(transport, 'sendRequest');
       const signals = vi.spyOn(process, 'kill').mockImplementation(() => true);
       const error = await rejectionOf(stopOf(paths));
@@ -257,32 +274,10 @@ test('stop keeps the failed stage after a signal was already sent, and claims no
     });
     const signals = vi.spyOn(process, 'kill').mockImplementation(() => true);
     // The first verification names the daemon; the re-verification after the signal is refused.
-    let verifications = 0;
-    const command = vi
-      .spyOn(hostProcess, 'readProcessCommand')
-      .mockImplementation((_pid, _expected, onUnavailable) => {
-        verifications += 1;
-        if (verifications === 1) return 'node /repo/dist/src/daemon.js';
-        onUnavailable?.({ error: errnoError('EPERM'), tool: '/bin/ps' });
-        return null;
-      });
-    const identity = vi.spyOn(hostProcess, 'readDarwinIdentity').mockImplementation(() => {
-      verifications += 1;
-      return verifications === 1
-        ? {
-            outcome: 'observed',
-            state: 'S',
-            startTime: processStartTime,
-            command: 'node /repo/dist/src/daemon.js',
-          }
-        : {
-            outcome: 'observed',
-            state: 'S',
-            startTime: processStartTime,
-            command: null,
-            commandFailure: { error: errnoError('EPERM'), tool: '/bin/ps' },
-          };
-    });
+    const { command, identity } = pinIdentitySeams(processStartTime, [
+      { command: 'node /repo/dist/src/daemon.js' },
+      { command: null, refusal: 'EPERM' },
+    ]);
     const error = await rejectionOf(stopOf(paths));
     expect(error.message).toMatch(/process-identity-read-denied \(EPERM from \/bin\/ps\)/);
     expect(error.details).toMatchObject({
@@ -312,13 +307,7 @@ test('stop keeps the failed stage after a signal was already sent, and claims no
 test('stop keeps the unconfirmed retirement when its verification read answered', async () => {
   await withRecordedLiveDaemon(async (paths, _pid, processStartTime) => {
     // A readable command that is not this daemon's: verification fails, and no read was refused.
-    vi.spyOn(hostProcess, 'readProcessCommand').mockReturnValue('node /tmp/not-a-daemon.js');
-    vi.spyOn(hostProcess, 'readDarwinIdentity').mockReturnValue({
-      outcome: 'observed',
-      state: 'S',
-      startTime: processStartTime,
-      command: 'node /tmp/not-a-daemon.js',
-    });
+    pinIdentitySeams(processStartTime, [{ command: 'node /tmp/not-a-daemon.js' }]);
     const send = vi.spyOn(transport, 'sendRequest');
     const signals = vi.spyOn(process, 'kill').mockImplementation(() => true);
     await expect(stopOf(paths)).rejects.toMatchObject({

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { afterEach, test, vi } from 'vitest';
 import { closeLoopbackServer, skipWhenLoopbackUnavailable } from '@agent-device/test-kit';
 import { AppError } from '@agent-device/kernel/errors';
@@ -29,6 +30,13 @@ vi.mock('@agent-device/host-kit/process', async (importOriginal) => {
     readHostProcessIdentityObservations: vi.fn(actual.readHostProcessIdentityObservations),
     readProcessCommand: (pid: number) =>
       hostedByAnotherProcess ? 'node /opt/app/server.js' : actual.readProcessCommand(pid),
+    // Darwin's verifier reads the command from the typed observation: replace only the command.
+    readDarwinIdentity: (pid: number) => {
+      const observed = actual.readDarwinIdentity(pid);
+      return hostedByAnotherProcess && observed.outcome === 'observed'
+        ? { ...observed, command: 'node /opt/app/server.js' }
+        : observed;
+    },
   };
 });
 vi.mock('@agent-device/host-kit/retry', async (importOriginal) => ({
@@ -40,6 +48,8 @@ import { sleep } from '@agent-device/host-kit/retry';
 import type { EnsureDaemonOptions } from '@agent-device/contracts/client';
 import { captureHostEnvironment } from '@agent-device/host-kit/environment';
 import * as daemonEnsure from '../daemon-client-ensure.ts';
+import * as daemonProcess from '@agent-device/daemon-contracts/daemon-process';
+import { ensureProxyUpstreamDaemon } from '../daemon-client-proxy-upstream.ts';
 
 const ensureDaemon = (options: EnsureDaemonOptions) =>
   daemonEnsure.ensureDaemon(options, captureHostEnvironment(process));
@@ -362,4 +372,64 @@ test('an embedded host that outlives the deadline and answers no probe is never 
   assert.equal(isProcessAlive(childPid), true);
   assert.equal(spawn.mock.calls.length, 0);
   drain.end();
+});
+
+const epermEvidence = { reason: 'process-identity-read-denied', tool: '/bin/ps', errno: 'EPERM' };
+const epermRefusal = {
+  error: Object.assign(new Error('refused with EPERM'), { code: 'EPERM' }),
+  tool: '/bin/ps',
+};
+const refuseReads = () =>
+  vi.spyOn(daemonProcess, 'isAgentDeviceDaemonProcess').mockImplementation((_pid, _st, on) => {
+    on?.(epermRefusal);
+    return false;
+  });
+const startupDetailsOf = (error: unknown) => (error as { details?: any }).details;
+
+test('readiness and proxy reuse are granted only by the strict observation', async (t) => {
+  if (!(await withLoopback(t))) return;
+  const launched = stateDirAndPaths();
+  const launchStand = await startScriptedDaemon(okResult({}));
+  launchesFreshDaemonAt(spawn, launched.paths, launchStand.port);
+  refuseReads();
+  try {
+    await assert.rejects(
+      ensureDaemon({ stateDir: launched.stateDir, daemonTransport: 'http' }),
+      (error: unknown) => {
+        const details = startupDetailsOf(error);
+        assert.equal(details?.reason, 'startup-identity-unavailable');
+        assert.deepEqual(details?.identityUnavailable, epermEvidence);
+        assert.doesNotMatch(String(details?.hint), /overloaded|sandbox|escalat|bypass|privile/i);
+        return true;
+      },
+    );
+    const launchedPid = spawn.mock.results[0]?.value?.pid as number;
+    assert.ok(isProcessAlive(launchedPid), 'the uncertain launch is not retired');
+  } finally {
+    await closeLoopbackServer(launchStand.server);
+  }
+  vi.restoreAllMocks();
+
+  const reused = stateDirAndPaths();
+  const reuseStand = await startScriptedDaemon(okResult({}));
+  const { child } = await registerDaemon(reused.paths, { httpPort: reuseStand.port });
+  const upstream = () =>
+    ensureProxyUpstreamDaemon({ stateDir: reused.stateDir, host: captureHostEnvironment(process) });
+  try {
+    assert.ok(await upstream(), 'the real observation grants the reuse');
+    const verifier = refuseReads();
+    await assert.rejects(upstream(), (error: unknown) => {
+      assert.deepEqual(startupDetailsOf(error)?.identityUnavailable, epermEvidence);
+      return true;
+    });
+    assert.equal(fs.existsSync(reused.paths.infoPath), true, 'the registration is kept');
+    assert.ok(isProcessAlive(child.pid), 'and is not signaled');
+    verifier.mockImplementation(() => false);
+    await assert.rejects(
+      upstream(),
+      (error: unknown) => startupDetailsOf(error)?.identityUnavailable === undefined,
+    );
+  } finally {
+    await closeLoopbackServer(reuseStand.server);
+  }
 });

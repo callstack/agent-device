@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, test } from 'vitest';
+import { test } from 'vitest';
 import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
 
 // #2376: under the macOS sandbox profile from the issue, the `/bin/ps` spawn is refused while the
@@ -10,14 +10,8 @@ import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
 // real `sandbox-exec` run on a synthetic owned child.
 const darwinOnly = process.platform === 'darwin' ? test : test.skip;
 
-const scratchDirs: string[] = [];
-afterEach(() => {
-  for (const dir of scratchDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
-});
-
 darwinOnly('the sandbox that refuses /bin/ps still answers the identity read', () => {
   const dir = mkdtempForTestSync('agent-device-sandbox-identity-');
-  scratchDirs.push(dir);
   const scriptPath = path.join(dir, 'identity-probe.ts');
   fs.writeFileSync(
     scriptPath,
@@ -56,11 +50,16 @@ await once(child, 'exit');
 `,
   );
 
-  const output = execFileSync(
-    'sandbox-exec',
-    ['-p', '(version 1)(allow default)', 'node', '--experimental-strip-types', scriptPath],
-    { encoding: 'utf8', timeout: 30_000 },
-  );
+  let output: string;
+  try {
+    output = execFileSync(
+      'sandbox-exec',
+      ['-p', '(version 1)(allow default)', 'node', '--experimental-strip-types', scriptPath],
+      { encoding: 'utf8', timeout: 30_000 },
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
   const result = JSON.parse(output.trim().split('\n').at(-1) ?? '') as {
     psDenied: boolean;
     token: string | null;

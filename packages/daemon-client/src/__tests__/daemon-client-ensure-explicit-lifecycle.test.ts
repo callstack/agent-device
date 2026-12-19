@@ -521,8 +521,7 @@ test('ensureDaemon surfaces an unverifiable-lifetime refusal instead of treating
     ok: false,
     error: {
       code: 'COMMAND_FAILED',
-      message:
-        'This daemon cannot prove its own process lifetime: its process-identity read did not answer. The lifecycle request was refused.',
+      message: 'This daemon cannot prove its own process lifetime.',
       details: { reason: 'daemon-identity-unavailable', identityUnavailable },
     },
   });

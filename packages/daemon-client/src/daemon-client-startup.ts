@@ -4,6 +4,7 @@ import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value'
 import { inspectProcessLock, type ProcessLockInspection } from '@agent-device/host-kit/file';
 import {
   classifyOwnerLiveness,
+  classifyProcessIdentityReadFailure,
   isProcessAlive,
   isProcessIdentityReadRefusal,
   readProcessIdentityFacts,
@@ -13,7 +14,10 @@ import {
 import { sleep } from '@agent-device/host-kit/retry';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import { DAEMON_TEARDOWN_GRACE_MS } from '@agent-device/daemon-contracts/daemon-process';
+import {
+  DAEMON_TEARDOWN_GRACE_MS,
+  isAgentDeviceDaemonProcess,
+} from '@agent-device/daemon-contracts/daemon-process';
 import { escapeTerminalText } from '@agent-device/kernel/redaction';
 import { type ExecDetachedExit } from '@agent-device/host-kit/command';
 import {
@@ -235,6 +239,27 @@ export async function readReusableLocalDaemon(
   return null;
 }
 
+/** The one validated observation: a live non-zombie state, the matching birth, the daemon's own command. */
+function strictObservationConfirms(
+  pid: number,
+  startTime: string,
+  onRefusal: (refusal: ProcessIdentityReadUnavailable) => void,
+): boolean {
+  return isAgentDeviceDaemonProcess(pid, startTime, (failure) =>
+    onRefusal(classifyProcessIdentityReadFailure(failure)),
+  );
+}
+
+/** Ownership could not be proven; a refused read rides along as typed evidence. */
+function unprovenRegistrationError(
+  paths: DaemonPaths,
+  refusal: ProcessIdentityReadUnavailable | undefined,
+): AppError {
+  const error = daemonRegistrationUnprovenError(paths);
+  if (refusal !== undefined) error.details = { ...error.details, identityUnavailable: refusal };
+  return error;
+}
+
 async function verifyProxyDaemonLifetime(
   existing: DaemonInfo,
   settings: DaemonClientSettings,
@@ -250,7 +275,13 @@ async function verifyProxyDaemonLifetime(
         }),
       )
     : 'exited';
-  if (verdict === 'ours') return existing;
+  if (verdict === 'ours') {
+    // The judge proved birth and liveness; only the strict observation proves ownership.
+    let refusal: ProcessIdentityReadUnavailable | undefined;
+    if (strictObservationConfirms(owner.pid, owner.startTime, (r) => (refusal = r)))
+      return existing;
+    throw unprovenRegistrationError(settings.paths, refusal);
+  }
   if (verdict === 'unverified') throw daemonRegistrationUnprovenError(settings.paths);
   // A different listener can answer the old port. Retire only the proven abandoned lifetime.
   const retired = await recoverAbandonedDaemonRegistration({
@@ -548,10 +579,19 @@ async function attemptLocalDaemonStartup(
   }
   if (startup.kind === 'unproven') {
     const startupError = normalizeError(startup.error);
+    const identityUnavailable = startupError.details?.identityUnavailable as
+      | ProcessIdentityReadUnavailable
+      | undefined;
     return {
       retry: false,
       startError: startupError.message,
       startupError,
+      ...(identityUnavailable && isProcessIdentityReadRefusal(identityUnavailable)
+        ? {
+            reason: DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason,
+            identityUnavailable,
+          }
+        : {}),
       daemonProcess: { pid: launch.pid },
       phases: observation,
     };
@@ -735,7 +775,15 @@ async function observeLiveDaemonStartup(
   observation: StartupPhaseObservation,
 ): Promise<DaemonStartupWaitResult | null> {
   const info = await readReadyLaunchedDaemon(settings, launch, deadline);
-  if (info) return { kind: 'ready', daemon: { info, startedByClient: true } };
+  if (info) {
+    // Readiness is proof, not reachability: birth and a reachable port are not ownership.
+    let refusal: ProcessIdentityReadUnavailable | undefined;
+    if (strictObservationConfirms(info.pid, info.processStartTime, (r) => (refusal = r)))
+      return { kind: 'ready', daemon: { info, startedByClient: true } };
+    return refusal === undefined
+      ? null
+      : { kind: 'unproven', error: unprovenRegistrationError(settings.paths, refusal) };
+  }
   if (
     isProcessAlive(launch.pid) &&
     Date.now() - lastStartupProgressMs(observation) >= DAEMON_STARTUP_STALL_WINDOW_MS

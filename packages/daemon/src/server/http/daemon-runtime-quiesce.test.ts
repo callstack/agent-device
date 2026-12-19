@@ -515,12 +515,10 @@ test('a quiesce with the wrong token or for another daemon instance leaves the d
 
 // #2376: a daemon whose own identity read the host refused cannot prove its lifetime, so a
 // lifecycle fence is unverifiable; a daemon whose read answered keeps every answer it gave before.
+const deniedRead = { reason: 'process-identity-read-denied', tool: '/bin/ps', errno: 'EPERM' };
+
 test('a daemon the host will not let prove its lifetime refuses a matching fence with the identity refusal', async () => {
-  mockUnreadableDaemonIdentity({
-    reason: 'process-identity-read-denied',
-    tool: '/bin/ps',
-    errno: 'EPERM',
-  });
+  mockUnreadableDaemonIdentity(deniedRead);
   const daemon = await bootDaemon();
   try {
     // The published record names no start time, so the fence below matches the record exactly.
@@ -528,11 +526,7 @@ test('a daemon the host will not let prove its lifetime refuses a matching fence
     expect(refusal.ok).toBe(false);
     expect(!refusal.ok && refusal.error.details).toMatchObject({
       reason: 'daemon-identity-unavailable',
-      identityUnavailable: {
-        reason: 'process-identity-read-denied',
-        tool: '/bin/ps',
-        errno: 'EPERM',
-      },
+      identityUnavailable: deniedRead,
     });
     expect(probe.identityUnavailableDiagnostics).toBe(1);
     expect((await daemon.sessionList()).ok).toBe(true);
@@ -545,16 +539,13 @@ const timeout = {
   reason: 'process-identity-read-timeout',
   tool: '/bin/ps',
 } as ProcessIdentityReadUnavailable;
+const toolMissing = { reason: 'process-identity-tool-missing', tool: '/bin/ps', errno: 'ENOENT' };
+const otherFence = { pid: process.pid + 1 };
 
 test.each([
   ['an answered read that named nothing', undefined, undefined, 0],
   ['a timeout', timeout, undefined, 1],
-  [
-    'a refused read behind another instance fence',
-    { reason: 'process-identity-tool-missing', tool: '/bin/ps', errno: 'ENOENT' },
-    { pid: process.pid + 1 },
-    1,
-  ],
+  ['a refused read behind another instance fence', toolMissing, otherFence, 1],
 ] as const)(
   'a daemon with %s keeps the instance mismatch at the lifecycle gate',
   async (_label, unavailable, fence, diagnostics) => {

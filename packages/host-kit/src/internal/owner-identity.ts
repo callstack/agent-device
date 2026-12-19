@@ -18,10 +18,7 @@ export type OwnerIdentity = {
   startTime: string | null;
 };
 
-/**
- * Why an identity read produced no evidence: nested `details.identityUnavailable` diagnostics, not
- * thrown reasons. A refused read and a missing tool are distinct, and neither proves a sandbox.
- */
+/** Why an identity read produced no evidence: nested diagnostics, not thrown reasons; denied and toolMissing stay distinct, and neither proves a sandbox. */
 export const PROCESS_IDENTITY_READ_REASONS = {
   denied: 'process-identity-read-denied',
   toolMissing: 'process-identity-tool-missing',
