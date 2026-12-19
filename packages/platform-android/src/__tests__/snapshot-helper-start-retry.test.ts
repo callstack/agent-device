@@ -17,6 +17,10 @@ vi.mock('../adb.ts', async (importOriginal) => {
   };
 });
 
+import {
+  countDiagnosticEventsByPhase,
+  withDiagnosticsScope,
+} from '@agent-device/host-kit/diagnostics';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import {
@@ -398,15 +402,25 @@ for (const action of ['snapshot', 'gesture'] as const) {
           );
         },
       };
-      const run =
-        action === 'snapshot'
-          ? snapshotAndroid(device, { helperAdb: provider, signal: controller.signal })
-          : withAndroidAdbProvider(provider, { serial: device.id }, () =>
-              executeAndroidTouchHelperDoubleTap(device, 1, 2, controller.signal),
-            );
-      await assert.rejects(run, canceled);
-      assert.ok(reset);
-      await reset;
+      await withDiagnosticsScope({}, async () => {
+        const run =
+          action === 'snapshot'
+            ? snapshotAndroid(device, { helperAdb: provider, signal: controller.signal })
+            : withAndroidAdbProvider(provider, { serial: device.id }, () =>
+                executeAndroidTouchHelperDoubleTap(device, 1, 2, controller.signal),
+              );
+        await assert.rejects(run, canceled);
+        assert.ok(reset);
+        await reset;
+        assert.equal(
+          countDiagnosticEventsByPhase(['android_snapshot_helper_release_uncertain']),
+          1,
+        );
+        assert.equal(
+          countDiagnosticEventsByPhase(['android_snapshot_helper_retirement_pending']),
+          0,
+        );
+      });
       await snapshotAndroid(device, { helperAdb: provider });
       assert.equal(stops, 1);
       assert.equal(launches, 2);

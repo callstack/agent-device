@@ -964,7 +964,7 @@ async function closeAndroidHelperRouteKey(
 }
 
 export async function resetAndroidSnapshotHelperSessions(): Promise<void> {
-  revokeAndroidHelperAdmissions();
+  const resetEpoch = revokeAndroidHelperAdmissions();
   // Clear the old epoch before yielding. A successor can publish while another key drains.
   failedSessions().clear();
   silentReusedSessions().clear();
@@ -979,5 +979,6 @@ export async function resetAndroidSnapshotHelperSessions(): Promise<void> {
   ]);
   await retireAndroidHelperKeys([...keys], closeAndroidHelperRouteKey, {
     cause: 'The helper sessions were reset.',
+    resetEpoch,
   });
 }

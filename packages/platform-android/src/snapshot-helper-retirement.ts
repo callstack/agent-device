@@ -124,16 +124,19 @@ const admissionsSlot = Symbol('androidHelperAdmissions');
 const androidHelperAdmissions = (): {
   value: number;
   reset: number;
+  draining: Map<number, Set<string>>;
   host: Map<string, number | 'closing'>;
-} => runtimeSlot(admissionsSlot, () => ({ value: 0, reset: 0, host: new Map() }));
+} =>
+  runtimeSlot(admissionsSlot, () => ({ value: 0, reset: 0, draining: new Map(), host: new Map() }));
 
 export function androidHelperEpoch(): number {
   return androidHelperAdmissions().value;
 }
 
-export function revokeAndroidHelperAdmissions(): void {
+export function revokeAndroidHelperAdmissions(): number {
   const state = androidHelperAdmissions();
   state.reset = ++state.value;
+  return state.reset;
 }
 
 const HELPER_ADMISSION_REASONS = {
@@ -299,7 +302,16 @@ export async function recordAndroidSnapshotHelperRelease(params: {
       packageName: params.packageName,
       signal: params.deadline,
     }));
-  if (epoch < androidHelperAdmissions().reset) return release;
+  const { reset, draining } = androidHelperAdmissions();
+  if (epoch < reset) {
+    // A one-shot or independent stop may own the turn without a registered generation.
+    if (release !== 'released') {
+      for (const [cutoff, uncertain] of draining) {
+        if (epoch < cutoff) uncertain.add(params.deviceKey);
+      }
+    }
+    return release;
+  }
   if (release === 'released') {
     pendingRetirements().delete(params.deviceKey);
     return release;
@@ -537,18 +549,23 @@ type StopRouteKey = (
 export async function retireAndroidHelperKeys(
   keys: readonly string[],
   stop: StopRouteKey,
-  options: Pick<AndroidSnapshotHelperSessionStopOptions, 'cause' | 'adb'>,
+  {
+    resetEpoch,
+    ...options
+  }: Pick<AndroidSnapshotHelperSessionStopOptions, 'cause' | 'adb'> & { resetEpoch?: number },
 ): Promise<boolean> {
   const deadline = openScope(undefined, {
     maxMs: TEARDOWN_TIMEOUT_MS,
     expired: () => new Error('Android helper teardown timed out'),
   });
   const { signal } = deadline;
+  const uncertain = new Set<string>();
+  if (resetEpoch !== undefined) androidHelperAdmissions().draining.set(resetEpoch, uncertain);
   try {
     const results = await Promise.all(
       keys.map(async (key) => {
         const work = stop(key, { ...options, signal, deadline: signal }).then((released) =>
-          deadline.commit(() => released),
+          deadline.commit(() => released && !uncertain.has(key)),
         );
         const stopped = await awaitWithSignal(work, signal).catch(() => false);
         if (!stopped) reportUncertainRelease(key);
@@ -557,6 +574,7 @@ export async function retireAndroidHelperKeys(
     );
     return results.every(Boolean);
   } finally {
+    if (resetEpoch !== undefined) androidHelperAdmissions().draining.delete(resetEpoch);
     deadline.close();
   }
 }
