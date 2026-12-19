@@ -88,6 +88,7 @@ function bindCatalogOperation(
   source: Parameters<CatalogDefinition['bind']>[1],
 ): BoundOperation {
   const operations: Partial<PlatformRuntimeOperations> = definition.bind(signal, source);
+  expect(Object.keys(operations)).toEqual([definition.operation]);
   const bound = operations[definition.operation] as BoundOperation | undefined;
   expect(bound, `${definition.operation} binds its own operation`).toBeTypeOf('function');
   return bound as BoundOperation;
