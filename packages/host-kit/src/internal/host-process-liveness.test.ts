@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { capture, decode } from 'unique-pid';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
 const { mockRunCmdSync, mockRunCmd, mockIsCommandTimeoutError } = vi.hoisted(() => ({
@@ -82,6 +81,11 @@ function linuxHostWithProc(states: Readonly<Record<number, string>>): void {
   });
 }
 
+/** A Linux host on any runner: macOS identity answers from the addon boundary, so the ps-parse cases pin the platform. */
+function linuxIdentityHost(): void {
+  Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'linux' });
+}
+
 /** One fake for the identity reader's file reads, blocking and off the event loop. */
 function mockProcReads(read: (path: string) => string): void {
   vi.spyOn(fs, 'readFileSync').mockImplementation((path) => read(String(path)));
@@ -107,11 +111,13 @@ afterEach(() => {
 });
 
 test('isProcessZombie detects the Z state code with trailing flags', () => {
+  linuxIdentityHost();
   psReturns('ZN  \n');
   assert.equal(isProcessZombie(4242), true);
 });
 
 test('isProcessZombie treats running states and ps failures as not zombie', () => {
+  linuxIdentityHost();
   psReturns('Ss  \n');
   assert.equal(isProcessZombie(4242), false);
   psReturns('', 1);
@@ -128,6 +134,7 @@ test('isProcessZombie returns false for an invalid pid without invoking ps', () 
 });
 
 test('reads many process identities from one ps snapshot', () => {
+  linuxIdentityHost();
   psReturns(`4242 Ss   Mon Aug 10 20:00:00 2026
 4343 ZN   Mon Aug 10 20:01:00 2026
 `);
@@ -153,6 +160,7 @@ test('reads many process identities from one ps snapshot', () => {
 });
 
 test('the async snapshot answers the same observations from one awaited ps run', async () => {
+  linuxIdentityHost();
   mockRunCmd.mockImplementation(async (_cmd: string, args: readonly string[]) => {
     assert.deepEqual(args, ['-p', '4242,4343', '-o', 'pid=,state=,lstart=']);
     return {
@@ -179,6 +187,7 @@ test('the async snapshot answers the same observations from one awaited ps run',
 });
 
 test('an async snapshot that is not answered is unknown evidence, not an empty fleet', async () => {
+  linuxIdentityHost();
   mockRunCmd.mockResolvedValue({ stdout: '', stderr: '', exitCode: 1 });
   assert.equal((await readHostProcessIdentityObservationsAsync([4242])).size, 0);
   mockRunCmd.mockRejectedValue(new Error('ps timed out'));
@@ -193,6 +202,7 @@ test('no pid to ask about means no process tool runs at all', async () => {
 });
 
 test('the ownership read spends the budget its caller names on both batched reads', async () => {
+  linuxIdentityHost();
   psAnswersIdentity({
     identity: '4242 Ss   Mon Aug 10 20:00:00 2026\n',
     command: '4242 /bin/simctl io recordVideo out.mp4\n',
@@ -217,9 +227,10 @@ test('the ownership read spends the budget its caller names on both batched read
   }
 });
 
-test('one identity read answers a whole fleet from two ps runs, on Linux and macOS output', async () => {
-  // procps pads a one-digit day with a space; BSD ps on macOS prints the same lstart layout. The
-  // command keeps its own spaces, and a pid the host did not list stays unknown.
+test('one identity read answers a whole fleet from two ps runs', async () => {
+  linuxIdentityHost();
+  // procps pads a one-digit day with a space; the command keeps its own spaces, and a pid the host
+  // did not list stays unknown.
   psAnswersIdentity({
     identity: [
       '  101 Ss   Mon Nov  9 10:00:00 2026',
@@ -268,6 +279,7 @@ test('one identity read answers a whole fleet from two ps runs, on Linux and mac
 });
 
 test('the ownership read reports an unanswered host as unknown, not as absence', async () => {
+  linuxIdentityHost();
   mockRunCmd.mockRejectedValue(new Error('/bin/ps timed out after 5000ms'));
 
   assert.deepEqual(await readProcessIdentityFacts(4242, 5_000), {
@@ -278,6 +290,7 @@ test('the ownership read reports an unanswered host as unknown, not as absence',
 });
 
 test('the ownership read leaves the zombie question open when only the state is unreadable', async () => {
+  linuxIdentityHost();
   psAnswersIdentity({ command: '4242 /bin/simctl io recordVideo out.mp4\n' });
 
   assert.deepEqual(await readProcessIdentityFacts(4242, 5_000), {
@@ -288,6 +301,7 @@ test('the ownership read leaves the zombie question open when only the state is 
 });
 
 test('the ownership read answers the zombie question from the state field', async () => {
+  linuxIdentityHost();
   psAnswersIdentity({ identity: '4242 ZN Mon Aug 10 20:00:00 2026\n', command: '4242 y\n' });
 
   assert.deepEqual(await readProcessIdentityFacts(4242), {
@@ -300,6 +314,7 @@ test('the ownership read answers the zombie question from the state field', asyn
 });
 
 test('a host without /bin/ps reads identity through the NixOS system profile procps', async () => {
+  linuxIdentityHost();
   psInstalledAt(['/run/current-system/sw/bin/ps']);
   psReturns('4242 Ss   Mon Aug 10 20:00:00 2026\n');
   psAnswersIdentity({ identity: '4242 Ss Mon Aug 10 20:01:00 2026\n', command: '4242 y\n' });
@@ -316,6 +331,7 @@ test('a host without /bin/ps reads identity through the NixOS system profile pro
 });
 
 test('a host with no pinned ps still runs /bin/ps and never resolves ps from PATH', () => {
+  linuxIdentityHost();
   psInstalledAt([]);
   psReturns('', 1);
 
@@ -324,6 +340,7 @@ test('a host with no pinned ps still runs /bin/ps and never resolves ps from PAT
 });
 
 test('a host with both pinned ps binaries keeps running /bin/ps', () => {
+  linuxIdentityHost();
   psInstalledAt(['/bin/ps', '/run/current-system/sw/bin/ps']);
   psReturns('Ss  \n');
 
@@ -523,6 +540,7 @@ function psFieldOf(args: readonly string[]): string {
 }
 
 test('every host ps read pins LC_ALL=C.UTF-8 and TZ=UTC, so a C-locale daemon reads the UTF-8 command another daemon recorded', async () => {
+  linuxIdentityHost();
   // BSD/macOS ps renders non-ASCII argv bytes as escapes in the C locale and as text in a UTF-8
   // locale, and a daemon inherits its client's locale. A record written under one locale must
   // match the next daemon's read, or recovery leaves the recorded process running.
@@ -585,6 +603,7 @@ test('every host ps read pins LC_ALL=C.UTF-8 and TZ=UTC, so a C-locale daemon re
 test.runIf(process.platform !== 'win32')(
   'a C-form lstart read canonicalizes on the UTC clock whatever zone the reader process runs in',
   () => {
+    linuxIdentityHost();
     mockRunCmdSync.mockImplementation((_cmd: string, args: readonly string[]) => ({
       stdout:
         String(args[3]) === 'lstart='
@@ -610,6 +629,7 @@ test.runIf(process.platform !== 'win32')(
 );
 
 test('a start time ps renders in a form this build cannot parse is unknown evidence', async () => {
+  linuxIdentityHost();
   // A raw rendering has no source, so it must never reach a comparison as a token.
   mockRunCmdSync.mockImplementation((_cmd: string, args: readonly string[]) => ({
     stdout:
@@ -646,6 +666,22 @@ test('only two start times in the same provenanced format prove different lifeti
   assert.equal(processStartTimesDiffer('posix:1763493000000', 'posix:1763493001000'), true);
   assert.equal(processStartTimesDiffer('linux:boot:1', 'linux:boot:2'), true);
   assert.equal(processStartTimesDiffer('202610081234567890129', '202701010000000000009'), true);
+  // The macOS boundary token proves a difference within one boot, at its own precision.
+  assert.equal(
+    processStartTimesDiffer(
+      'macos:0f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f:1763493000:1',
+      'macos:0f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f:1763493000:2',
+    ),
+    true,
+  );
+  // A `posix:` second and a `macos:` instant of the same lifetime are different sources: nothing.
+  assert.equal(
+    processStartTimesDiffer(
+      'macos:0f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f:1763493000:1',
+      'posix:1763493000000',
+    ),
+    false,
+  );
   // Mixed formats and unreadable values prove nothing.
   assert.equal(processStartTimesDiffer(cForm, 'posix:1763493000000'), false);
   assert.equal(processStartTimesDiffer('posix:1763493000000', cForm), false);
@@ -664,7 +700,12 @@ test.each([
   'posix:1.763493e12',
   'posix:9007199254740993000', // not a safe integer
   ' posix:1763493001000',
-])('a stored %s is not a POSIX start token and proves no different lifetime', (stored) => {
+  'macos:corrupt',
+  'macos:-:1', // no sub-second remainder
+  'macos:-:01:1', // a leading zero the addon never writes
+  'macos:-:1:1234567', // the remainder past microseconds
+  'macos:0F1C2D3E-4A5B-4C6D-8E7F-0A1B2C3D4E5F:1:1', // an uppercase UUID is not the addon's form
+])('a stored %s is not a valid start token and proves no different lifetime', (stored) => {
   assert.equal(processStartTimesDiffer(stored, 'posix:1763493000000'), false);
   assert.equal(processStartTimesDiffer('posix:1763493000000', stored), false);
   assert.equal(processStartTimesDiffer(stored, 'posix:corrupt-too'), false);
@@ -721,6 +762,7 @@ test('a rejected pid launches nothing and observes nothing', () => {
 });
 
 test('the command read observes its refused start-check and its refused command read in order', () => {
+  linuxIdentityHost();
   psInstalledAt(PINNED_PS_COMMANDS);
   // A refused start-check ends the read unread, exactly where the plain read returns nothing.
   mockRunCmdSync.mockImplementation(() => {
@@ -731,13 +773,7 @@ test('the command read observes its refused start-check and its refused command 
     readProcessCommand(4242, 'posix:1', () => (observed += 1)),
     null,
   );
-  if (process.platform === 'darwin') {
-    // The addon answers the start-check the ps spawn could not run, and names no pid here: the
-    // read ends unread on a mismatch, and the ps denial is not disclosed over the addon's answer.
-    assert.equal(observed, 0);
-  } else {
-    assert.equal(observed, 1);
-  }
+  assert.equal(observed, 1);
   assert.equal(mockRunCmdSync.mock.calls.length, 1);
 
   // A readable but different start time is a mismatch, not a refused read.
@@ -873,46 +909,55 @@ test('only a host refusal counts as a refusal for the disclosure gates', () => {
   );
 });
 
-// #2376: when the `ps` read never ran, the macOS in-process addon observation answers. These run
-// on a real synthetic owned child; the addon is the package's own prebuilt, loaded as the reader loads it.
+// #2376: on macOS the typed boundary answers identity in-process; the process table is never
+// consulted. These run on a real synthetic owned child, and the expected token is built from
+// unique-pid's own typed answer through the same public API the boundary uses.
 
 const macosOnly = process.platform === 'darwin' ? test : test.skip;
 
-/** The addon's own start token for `pid`, loaded through the same seam the reader uses. */
-function addonStartTime(pid: number): string | null {
-  const entry = import.meta.resolve('unique-pid');
-  const addon = createRequire(entry)(
-    fileURLToPath(new URL(`prebuilds/${process.platform}-${process.arch}/node.napi.node`, entry)),
-  ) as { read: (pid: number) => { status: string; startTime?: string } };
-  const observed = addon.read(pid);
-  if (observed.status !== 'found') return null;
-  const seconds = /^(\d+):/.exec(observed.startTime ?? '')?.[1];
-  return seconds === undefined ? null : `posix:${Number(seconds) * 1000}`;
+/** The `macos:` token unique-pid encodes for `pid`, or null when it names no lifetime. */
+function addonMacosToken(pid: number): string | null {
+  const captured = capture(pid);
+  if (!captured.ok) return null;
+  const decoded = decode(captured.value);
+  if (!decoded.ok || decoded.value.platform !== 'darwin') return null;
+  return `macos:${decoded.value.bootId ?? '-'}:${decoded.value.startTime}`;
 }
 
-macosOnly(
-  'a refused ps read falls to the addon observation for a live synthetic child',
-  async () => {
-    const child = spawn(process.execPath, ['-e', 'process.stdin.resume()'], {
-      stdio: ['pipe', 'ignore', 'ignore'],
+macosOnly('the macOS identity read never consults the process table for a live child', async () => {
+  const child = spawn(process.execPath, ['-e', 'process.stdin.resume()'], {
+    stdio: ['pipe', 'ignore', 'ignore'],
+  });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    // The sandbox boundary: the process table never answers, sync or async.
+    mockRunCmdSync.mockImplementation(() => {
+      throw errnoError('EPERM');
     });
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      // The sandbox boundary: the process-table tool never runs.
-      mockRunCmdSync.mockImplementation(() => {
-        throw errnoError('EPERM');
-      });
-      const observed = readProcessStartTime(child.pid!);
-      assert.ok(observed?.startsWith('posix:'), `expected an addon token, got ${observed}`);
-      assert.equal(observed, addonStartTime(child.pid!));
-    } finally {
-      child.stdin?.end();
-      await once(child, 'exit');
-    }
-  },
-);
+    mockRunCmd.mockImplementation(async () => {
+      throw errnoError('EPERM');
+    });
+    const token = readProcessStartTime(child.pid!);
+    assert.match(token ?? '', /^macos:/, 'the boundary answers with a boot token');
+    assert.equal(token, addonMacosToken(child.pid!));
+    // The one boundary answers the batch, the facts, and the zombie question alike.
+    assert.deepEqual(readHostProcessIdentityObservations([child.pid!]).get(child.pid!), {
+      state: 'S',
+      startTime: token,
+    });
+    assert.deepEqual(await readProcessIdentityFacts(child.pid!), {
+      startTime: token,
+      command: null,
+      zombie: false,
+    });
+    assert.equal(isProcessZombie(child.pid!), false);
+  } finally {
+    child.stdin?.end();
+    await once(child, 'exit');
+  }
+});
 
-macosOnly('an unreaped zombie names no start time once the ps read is refused', async () => {
+macosOnly('an unreaped zombie is gone from the table but provably alive to kill(0)', async () => {
   // A perl holder forks a child that exits by itself and sleeps without wait: a true zombie.
   const holder = spawn(
     '/bin/sh',
@@ -926,8 +971,18 @@ macosOnly('an unreaped zombie names no start time once the ps read is refused', 
     mockRunCmdSync.mockImplementation(() => {
       throw errnoError('EPERM');
     });
+    // The addon can no longer describe it, yet the pid answers kill(0): a zombie naming no lifetime.
     assert.equal(readProcessStartTime(zombiePid), null);
-    assert.equal(addonStartTime(zombiePid), null);
+    assert.equal(isProcessZombie(zombiePid), true);
+    assert.deepEqual(readHostProcessIdentityObservations([zombiePid]).get(zombiePid), {
+      state: 'Z',
+      startTime: '',
+    });
+    assert.deepEqual(await readProcessIdentityFacts(zombiePid), {
+      startTime: null,
+      command: null,
+      zombie: true,
+    });
   } finally {
     holder.kill('SIGKILL');
     await once(holder, 'exit');

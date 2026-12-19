@@ -134,7 +134,10 @@ test.skipIf(process.platform !== 'darwin')(
     const { pid } = spawnFakeDaemonFromBranchNamedCheckout();
     const startTime = readProcessStartTime(pid);
     assert.ok(startTime, 'expected the spawned daemon to report a start time');
-    assert.ok(startTime.startsWith('posix:'), `expected a posix birth token, got ${startTime}`);
+    assert.ok(
+      /^(posix|macos):/.test(startTime),
+      `expected a boundary birth token, got ${startTime}`,
+    );
 
     for (const legacy of [
       'mar. 17 nov. 19:42:27 2026',

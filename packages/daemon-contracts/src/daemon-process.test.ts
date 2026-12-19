@@ -113,40 +113,28 @@ test('Windows stop must verify both identity fields in one CIM row', async () =>
   }
 });
 
-// #2376: where the command read never ran (a sandbox refusing the process-table tool), macOS
-// verification falls back to the confirmed recorded lifetime; every other platform keeps the
-// command as the only proof.
-test('stop verification accepts a confirmed lifetime only when the command read never ran', () => {
+// #2376: ownership stands on the command alone, proven before any signal. A command read that
+// never ran, ran mismatched, or came back empty refuses whatever the lifetime says.
+test('stop verification refuses every unverifiable command, confirmed lifetime or not', () => {
   const pid = 4242;
-  const startTime = 'posix:1760000000000';
+  const startTime = 'macos:0f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f:1760000000:123456';
   const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
   const command = vi.spyOn(hostProcess, 'readProcessCommand').mockReturnValue(null);
-  const start = vi.spyOn(hostProcess, 'readProcessStartTime').mockReturnValue(startTime);
-  vi.spyOn(hostProcess, 'hostPlatform').mockReturnValue('darwin');
   try {
-    // The command read ran and could not name the process; the live start token still equals the
-    // recorded one, so the lifetime is confirmed and the stop may signal.
+    // The command read never ran (a sandbox refusing the process table): the stop refuses, and
+    // verification alone never signals.
+    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
+    // A readable command that is not this daemon's refuses.
+    command.mockReturnValue('vim src/daemon.ts');
+    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
+    // The daemon's own command verifies.
+    command.mockReturnValue('node /tmp/agent-device/dist/src/daemon.js');
     assert.equal(isAgentDeviceDaemonProcess(pid, startTime), true);
-    assert.equal(command.mock.calls.length, 1);
     assert.deepEqual(
       kill.mock.calls.filter(([, signal]) => signal !== 0),
       [],
       'verification alone never signals',
     );
-
-    // A start token that is not the recorded one proves nothing: the stop stays refused.
-    start.mockReturnValue('posix:1760000001000');
-    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
-
-    // A readable command that is not this daemon's refuses, confirmed lifetime or not.
-    start.mockReturnValue(startTime);
-    command.mockReturnValue('vim src/daemon.ts');
-    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
-
-    // Off macOS the command stays the only proof: a command read that never ran refuses.
-    vi.mocked(hostProcess.hostPlatform).mockReturnValue('linux');
-    command.mockReturnValue(null);
-    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
   } finally {
     vi.restoreAllMocks();
   }

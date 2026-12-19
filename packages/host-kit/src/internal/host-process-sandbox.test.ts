@@ -66,7 +66,8 @@ await once(child, 'exit');
   };
   assert.equal(result.psDenied, true, 'the sandbox must refuse the /bin/ps spawn');
   assert.ok(
-    result.token?.startsWith('posix:') && /^posix:\d+000$/.test(result.token),
-    `expected the addon observation to answer, got ${result.token}`,
+    result.token?.startsWith('macos:') &&
+      /^macos:(?:[0-9a-f-]{36}|-):\d+:\d{1,6}$/.test(result.token),
+    `expected the addon observation to answer with a boot-token, got ${result.token}`,
   );
 });

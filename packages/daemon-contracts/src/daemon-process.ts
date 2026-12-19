@@ -1,12 +1,10 @@
 import {
   classifyProcessIdentityReadFailure,
-  hostPlatform,
   isProcessAlive,
   processStartTimesDiffer,
   isProcessPid,
   readHostProcessIdentityObservations,
   readProcessCommand,
-  readProcessStartTime,
   type OwnerIdentity,
   type ProcessIdentityReadFailureObserver,
   type ProcessIdentityReadUnavailable,
@@ -33,9 +31,10 @@ export function isAgentDeviceDaemonCommand(command: string): boolean {
 }
 
 /**
- * The one production verifier. With `onUnavailable`, the failure of its own command read when that
- * read never ran travels out beside the verdict; a readable command that is not this daemon's
- * carries no failure, and nothing verifies less.
+ * The one production verifier. Ownership stands on the command alone — read and matched before any
+ * signal, independently of every other claim — with `onUnavailable` carrying the failure of its own
+ * command read when that read never ran. A command that is unreadable, mismatched, or empty is
+ * ambiguity, however well the lifetime is confirmed, and ambiguity refuses.
  */
 export function isAgentDeviceDaemonProcess(
   pid: number,
@@ -45,10 +44,8 @@ export function isAgentDeviceDaemonProcess(
   if (!expectedStartTime) return false;
   if (!isProcessAlive(pid)) return false;
   const command = readProcessCommand(pid, expectedStartTime, onUnavailable);
-  if (command) return isAgentDeviceDaemonCommand(command);
-  // A readable command that is not this daemon's refuses, as an unconfirmed lifetime does. Where the
-  // command read never ran, macOS proves the recorded lifetime; elsewhere the command stays the proof.
-  return hostPlatform() === 'darwin' && readProcessStartTime(pid) === expectedStartTime;
+  if (!command) return false;
+  return isAgentDeviceDaemonCommand(command);
 }
 
 function trySignalProcess(pid: number, signal: NodeJS.Signals): boolean {

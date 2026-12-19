@@ -878,6 +878,10 @@ test('recording refuses a scanned command that differs from the bracketed identi
 });
 
 test('recording and reaping require executable provenance and matching identity', async () => {
+  // The reap reads the process table through the POSIX `ps` path the spawn double answers; macOS
+  // identity answers from the addon boundary, which names no fixture pid.
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
   const stateDir = mkdtempForTestSync('agent-device web reap-');
   try {
     installFakeManagedAgentBrowser(stateDir);
@@ -958,6 +962,7 @@ test('recording and reaping require executable provenance and matching identity'
     );
   } finally {
     fs.rmSync(stateDir, { recursive: true, force: true });
+    Object.defineProperty(process, 'platform', platform);
   }
 });
 

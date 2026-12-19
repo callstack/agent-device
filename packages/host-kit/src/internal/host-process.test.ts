@@ -35,7 +35,8 @@ test('readProcessStartTime returns value for current process', () => {
 });
 
 // #4656: macOS `ps` renders `lstart` in the caller's locale and zone, so a daemon and a client
-// under different ones disagreed on one live process.
+// under different ones disagreed on one live process. macOS identity now answers from the addon
+// boundary, which reads no locale at all; the pinned `ps` reads still serve Linux.
 test.skipIf(process.platform === 'win32')(
   'readers under different locales and time zones read one start token for a process',
   async () => {
@@ -49,7 +50,7 @@ test.skipIf(process.platform === 'win32')(
         ],
       );
     const [token, ...others] = await readUnder({ LC_ALL: 'C', TZ: 'UTC' });
-    assert.match(token ?? '', /^(posix|linux):/);
+    assert.match(token ?? '', /^(posix|linux|macos):/);
     assert.deepEqual(others, [token, token]);
     assert.deepEqual(
       await readUnder({ LC_ALL: 'fr_FR.UTF-8', LANG: 'fr_FR.UTF-8', TZ: 'Pacific/Kiritimati' }),

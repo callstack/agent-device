@@ -63,7 +63,12 @@ function psLstart(token: string): string {
 import { createOwnedProcessRecordStore } from './owned-process-record.ts';
 import { reapOwnedProcessRecordsAtStartup } from './owned-process-reaper.ts';
 
+const HOST_PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform')!;
+
 beforeEach(() => {
+  // The reap choreography is pinned to the POSIX process table: macOS identity answers from the
+  // addon boundary (host-process-liveness.test.ts), Windows from its own suite.
+  Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'linux' });
   // The identity reader reads `/proc/<pid>/stat` before the `ps` row, so an unmocked host can answer
   // for the fixture pid. See host-proc.fixtures.ts.
   mockLinuxProcessStatAbsent();
@@ -81,6 +86,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  Object.defineProperty(process, 'platform', HOST_PLATFORM);
 });
 
 test('publishes root and session records and removes an empty record atomically', () => {
