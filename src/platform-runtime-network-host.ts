@@ -9,6 +9,7 @@ import type {
   NetworkRuntimeHost,
   NetworkTransport,
 } from '@agent-device/contracts/network-runtime';
+import { resolveAppLogRedactionConfig } from '@agent-device/capture-kit/app-log-files';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { openVerifiedFileForRead } from '@agent-device/host-kit/file';
 
@@ -24,9 +25,13 @@ export function createNetworkRuntimeHost(
     ): AppLogSessionArtifacts;
     processes: ProcessMarkerReader;
     resolveTransport(device: DeviceInfo): Promise<NetworkTransport>;
+    env: NodeJS.ProcessEnv;
   }>,
-): Pick<NetworkRuntimeHost, 'appLogs' | 'networkTransports'> {
+): Pick<NetworkRuntimeHost, 'appLogs' | 'networkTransports' | 'networkScanRedaction'> {
   return Object.freeze({
+    // The host resolves its configured redaction once; scans and providers hold the resolved
+    // capability, never the environment.
+    networkScanRedaction: resolveAppLogRedactionConfig(options.env),
     appLogs: Object.freeze({
       resolveSession: options.resolveSessionArtifacts,
       readRecent: async (session: NetworkAppLogSession, maxScanLines: number) => {

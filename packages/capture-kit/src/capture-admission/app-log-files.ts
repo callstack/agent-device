@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import type { NetworkScanRedaction } from '@agent-device/contracts/network-runtime';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { lstatIfPresent, NOT_REGULAR_FILE_HINT } from '@agent-device/host-kit/file';
 
@@ -77,7 +78,7 @@ function positiveIntEnv(raw: string | undefined, fallback: number): number {
 }
 
 // Why app-log text cannot be redacted.
-export const APP_LOG_REDACTION_REASONS = {
+const APP_LOG_REDACTION_REASONS = {
   // A redaction pattern in `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` does not compile; `details.patternIndex` names the field and the pattern text is not echoed.
   redactPatternInvalid: { reason: 'app_log_redact_pattern_invalid' },
 } as const satisfies ReasonTable<'logs'>;
@@ -103,6 +104,25 @@ export function resolveAppLogRedactionPatterns(env: NodeJS.ProcessEnv): RegExp[]
         );
       }
     });
+}
+
+/**
+ * Resolves the redaction rules for a network scan. An invalid rule yields `unredactable` rather
+ * than throwing, so the scan refuses the window instead of showing unredacted text; the pattern
+ * text is not echoed, matching `APP_LOG_REDACTION_REASONS.redactPatternInvalid`.
+ */
+export function resolveAppLogRedactionConfig(env: NodeJS.ProcessEnv): NetworkScanRedaction {
+  try {
+    return { status: 'configured', patterns: resolveAppLogRedactionPatterns(env) };
+  } catch (error) {
+    if (
+      error instanceof AppError &&
+      error.details?.reason === APP_LOG_REDACTION_REASONS.redactPatternInvalid.reason
+    ) {
+      return { status: 'unredactable' };
+    }
+    throw error;
+  }
 }
 
 /**

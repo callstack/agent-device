@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import type { NetworkDumpInput } from '@agent-device/contracts/network-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
+import { resolveAppLogRedactionConfig } from '@agent-device/capture-kit/app-log-files';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { dumpAppleNetworkTraffic } from './runtime.ts';
@@ -390,6 +391,148 @@ test('a final recovery fragment without a newline is redacted without one', asyn
   expect(JSON.stringify(result)).not.toContain('abc123');
 });
 
+// A sequential pre-replacement in the recovery window would consume part of the escaped value
+// before the escape-reading rules met it; the shared renderer meets PREFIX and the anchored
+// whole-value rule on the same original record, so the suffix stays hidden.
+test('simulator recovery covers an escaped overlapping value on its own records', async () => {
+  const result = await dumpAppleNetworkTraffic(
+    host({
+      text: '',
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: 'PREFIX,^PREFIXPRIVATE$' },
+      runSimctl: async () => ({
+        stdout:
+          [
+            LOG_HEADER,
+            String.raw`2026-12-08 18:23:18.949 Df shopapp[54060:289df32] GET https://api.example.test/items status=200 body: PREFIX\u0050RIVATE`,
+          ].join('\n') + '\n',
+        stderr: '',
+        exitCode: 0,
+      }),
+    }),
+    simulator,
+    input({ include: 'all', appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries[0]?.requestBody).toBe('[REDACTED]');
+  expect(JSON.stringify(result)).not.toContain('RIVATE');
+});
+
+// The rule consumes the first record's terminator; the second record is its own and keeps its
+// body — the rule never reached across the record boundary, and neither record glued to the
+// other.
+test('a newline-consuming rule meets one recovered record without reaching the next', async () => {
+  const result = await dumpAppleNetworkTraffic(
+    host({
+      text: '',
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`SYNTHNL\n` },
+      runSimctl: async () => ({
+        stdout: [
+          LOG_HEADER,
+          '2026-12-08 18:23:18.949 Df shopapp[54060:289df32] GET https://api.example.test/one status=200 body: SYNTHNL',
+          '2026-12-08 18:23:19.000 Df shopapp[54060:289df32] GET https://api.example.test/two status=200 body: SYNTHOTHER',
+        ].join('\n'),
+        stderr: '',
+        exitCode: 0,
+      }),
+    }),
+    simulator,
+    input({ appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries.map((entry) => entry.url)).toEqual([
+    'https://api.example.test/two',
+    'https://api.example.test/one',
+  ]);
+  expect(JSON.stringify(result)).not.toContain('SYNTHNL');
+});
+
+// A kept line keeps its own termination when the trailing fragment is blank or ignored: the
+// filtering does not take the kept records' terminators with it.
+test('a kept history line keeps its termination when the trailing fragment is ignored', async () => {
+  const result = await dumpAppleNetworkTraffic(
+    host({
+      text: '',
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`SYNTHNL\n` },
+      runSimctl: async () => ({
+        stdout: [
+          LOG_HEADER,
+          '2026-12-08 18:23:18.949 Df shopapp[54060:289df32] GET https://api.example.test/one status=200 body: SYNTHNL',
+          LOG_HEADER,
+        ].join('\n'),
+        stderr: '',
+        exitCode: 0,
+      }),
+    }),
+    simulator,
+    input({ appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(JSON.stringify(result)).not.toContain('SYNTHNL');
+  expect(result.dump.entries[0]?.url).toBe('https://api.example.test/one');
+});
+
+// The budget caps the assembled eligible records: 100 complete rows plus the eligible fragment
+// are 101 candidates, and the note and the scan both report the capped 100.
+test('the scan budget caps assembled history records including the fragment', async () => {
+  const httpLine =
+    '2026-12-08 18:23:18.949 Df shopapp[54060:289df32] GET https://api.example.test/first status=200';
+  const fillers = Array.from(
+    { length: 99 },
+    (_, index) =>
+      `2026-12-08 18:23:18.${String(index).padStart(3, '0')} Df shopapp[54060:289df32] filler ${index}`,
+  );
+  const fragmentLine =
+    '2026-12-08 18:23:19.999 Df shopapp[54060:289df32] GET https://api.example.test/last status=200';
+  const result = await dumpAppleNetworkTraffic(
+    host({
+      text: '',
+      runSimctl: async () => ({
+        stdout: `${LOG_HEADER}\n${[httpLine, ...fillers].join('\n')}\n${fragmentLine}`,
+        stderr: '',
+        exitCode: 0,
+      }),
+    }),
+    simulator,
+    input({ maxScanLines: 100, appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.notes.join(' ')).toContain('100 app log lines scanned');
+  // The capped window keeps the newest 100 records: the fragment is its own entry, and the
+  // displaced first row surfaces nowhere.
+  expect(result.dump.entries.map((entry) => entry.url)).toEqual(['https://api.example.test/last']);
+});
+
+// A recovered line carrying a carriage return meets a whole-value rule on its body field: the
+// readers reach the value before the carriage return, and the display trims it away.
+test('a recovered CRLF line meets a whole-value rule on its body field', async () => {
+  const result = await dumpAppleNetworkTraffic(
+    host({
+      text: '',
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '^SECRET$' },
+      runSimctl: async () => ({
+        stdout: `${LOG_HEADER}\n2026-12-08 18:23:18.949 Df shopapp[54060:289df32] GET https://api.example.test/cr status=200 body: SECRET\r\n`,
+        stderr: '',
+        exitCode: 0,
+      }),
+    }),
+    simulator,
+    input({ include: 'all', appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries[0]?.requestBody).toBe('[REDACTED]');
+  expect(JSON.stringify(result)).not.toContain('SECRET');
+});
+
 test('an invalid redaction pattern leaves an empty history window as empty', async () => {
   const result = await dumpAppleNetworkTraffic(
     host({
@@ -426,6 +569,75 @@ test('an invalid redaction pattern skips history instead of failing the dump', a
   expect(result.dump.entries).toEqual([]);
   expect(JSON.stringify(result)).not.toContain('abc123');
   expect(result.notes).toContainEqual(expect.stringContaining('Skipped iOS simulator log history'));
+});
+
+// A synthetic harmless marker, spelled with a JSON escape: the raw-line rule cannot match the log
+// spelling, but the value JSON decoding yields matches it.
+const DECODED_JSON_LINE = String.raw`2026-12-08 18:23:18.949 Df shopapp[54060:289df32] {"method":"GET","url":"https://api.example.test/v1/items?token\u003dSYNTHAPPMARKER","statusCode":200}`;
+
+test('the live window redacts a secret that only matches after JSON decoding', async () => {
+  const result = await dumpAppleNetworkTraffic(
+    host({
+      text: `${DECODED_JSON_LINE}\n`,
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`token=\w+` },
+      runSimctl: vi.fn(),
+    }),
+    simulator,
+    input({ appLogSnapshot: { state: 'active', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries).toHaveLength(1);
+  // The rule replaces its whole match in the decoded URL; the raw line carries the same redaction.
+  expect(result.dump.entries[0]?.url).toBe('https://api.example.test/v1/items?[REDACTED]');
+  expect(JSON.stringify(result)).not.toContain('SYNTHAPPMARKER');
+});
+
+test('simulator recovery redacts a secret that only matches after JSON decoding', async () => {
+  const result = await dumpAppleNetworkTraffic(
+    host({
+      text: '',
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`token=\w+` },
+      runSimctl: async () => ({
+        stdout: `${LOG_HEADER}\n${DECODED_JSON_LINE}\n`,
+        stderr: '',
+        exitCode: 0,
+      }),
+    }),
+    simulator,
+    input({ appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries).toHaveLength(1);
+  expect(result.dump.entries[0]?.url).toBe('https://api.example.test/v1/items?[REDACTED]');
+  expect(JSON.stringify(result)).not.toContain('SYNTHAPPMARKER');
+});
+
+test('an invalid redaction pattern refuses the windows before any history subprocess runs', async () => {
+  const runSimctl = vi.fn();
+  const result = await dumpAppleNetworkTraffic(
+    host({
+      text: `${DECODED_JSON_LINE}\n`,
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(' },
+      runSimctl,
+    }),
+    simulator,
+    input({ appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries).toEqual([]);
+  // The windows were refused before any line was read, so no scan counts moved and simctl never ran.
+  expect(result.dump.scannedLines).toBe(0);
+  expect(result.dump.matchedLines).toBe(0);
+  expect(runSimctl).not.toHaveBeenCalled();
+  expect(JSON.stringify(result)).not.toContain('SYNTHAPPMARKER');
+  expect(result.notes).toContainEqual(expect.stringContaining('Skipped iOS simulator log history'));
+  expect(result.notes.some((note) => note.includes('No HTTP(s) entries'))).toBe(false);
 });
 
 function input(overrides: Partial<NetworkDumpInput> = {}): NetworkDumpInput {
@@ -473,6 +685,7 @@ function host(options: {
   return {
     ...unusedAppLogHost(),
     hostEnvironment: { env: options.env ?? {}, cwd: '/tmp' },
+    networkScanRedaction: resolveAppLogRedactionConfig(options.env ?? {}),
     commands: {
       which: async () => undefined,
       run: async () => {

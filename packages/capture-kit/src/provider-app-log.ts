@@ -24,7 +24,7 @@ import {
   createDurableResourceEnvelope,
   encodeDurableDescriptor,
 } from './durable-resource-envelope.ts';
-import { readRecentNetworkTrafficFromText } from './network-traffic.ts';
+import { readAdmittedNetworkScan } from './network-traffic.ts';
 import { startProviderAppLogPoller, type ProviderAppLogReader } from './provider-app-log-poller.ts';
 
 export type { ProviderAppLogReader } from './provider-app-log-poller.ts';
@@ -47,7 +47,7 @@ export type ProviderAppLogOptions<
   Reader extends ProviderAppLogReader,
 > = Readonly<{
   host: Pick<AppLogRuntimeHost, 'artifacts' | 'outputs' | 'clock'> &
-    Pick<NetworkRuntimeHost, 'appLogs'>;
+    Pick<NetworkRuntimeHost, 'appLogs' | 'networkScanRedaction'>;
   device: DeviceInfo;
   owner: RuntimeOwnerRef;
   signal: AbortSignal;
@@ -68,6 +68,9 @@ export type ProviderAppLogOptions<
     signal: AbortSignal,
   ): Promise<ProviderAppLogReconnectOutcome<Reader>>;
 }>;
+
+const UNREDACTABLE_WINDOW_NOTE =
+  'Skipped the session app-log window because the scan was disabled: the configured redaction pattern could not compile. Fix the pattern to scan logs.';
 
 /**
  * App-log and app-log-backed network operations for a provider that reads its log tail remotely.
@@ -156,17 +159,26 @@ export function createProviderAppLogOperations<
     ...recovery,
     networkDump: async (input) => {
       const recent = await host.appLogs.readRecent(input, input.maxScanLines);
-      const { dump } = readRecentNetworkTrafficFromText(recent.text, {
-        ...input,
-        path: recent.path,
-        exists: recent.exists,
-        lineNumberOffset: recent.skippedLines,
-        backend: options.backend,
-      });
-      const notes =
-        dump.entries.length === 0
-          ? ['No HTTP(s) entries were found in recent session app logs.']
-          : [];
+      const redaction = host.networkScanRedaction;
+      const { dump } = readAdmittedNetworkScan(
+        recent.text,
+        {
+          ...input,
+          path: recent.path,
+          exists: recent.exists,
+          lineNumberOffset: recent.skippedLines,
+          backend: options.backend,
+        },
+        redaction,
+      );
+      const notes: string[] = [];
+      // An unredactable configuration disables the scan before any line is read. One note names
+      // the disabled scan; the dump never claims a search that did not run.
+      const windowRefused = redaction.status === 'unredactable';
+      if (windowRefused) notes.push(UNREDACTABLE_WINDOW_NOTE);
+      if (dump.entries.length === 0 && !windowRefused) {
+        notes.push('No HTTP(s) entries were found in recent session app logs.');
+      }
       return Object.freeze({ source: 'app-log' as const, backend: options.backend, dump, notes });
     },
   });

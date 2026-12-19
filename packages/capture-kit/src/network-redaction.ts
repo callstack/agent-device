@@ -1,6 +1,11 @@
 import type { NetworkIncludeMode } from '@agent-device/kernel/contracts';
 import type { NetworkProviderEntry } from '@agent-device/contracts/network-runtime';
-import { matchSecretTokens } from '@agent-device/kernel/redaction';
+import {
+  applyRedactionMasks,
+  escapedReadings,
+  matchSecretTokens,
+  type RedactionMask,
+} from '@agent-device/kernel/redaction';
 
 const REDACTED = '[REDACTED]';
 const TRUNCATION_SUFFIX = '...<truncated>';
@@ -74,37 +79,11 @@ const WORD = /\S+/g;
 const REST_OF_WORD = /\S*/y;
 /** The masks the kernel's `redactUrl` shows for user info and a query. */
 const REDACTED_USER_INFO = 'REDACTED:REDACTED@';
-/** An escape of JSON, JavaScript, a URL or HTML that can spell a quote, a separator or a letter. */
-const ESCAPE =
-  /\\u([0-9a-f]{4})|\\x([0-9a-f]{2})|%([0-9a-f]{2})|&#x([0-9a-f]{1,4});|&#(\d{1,4});|&(quot|apos|amp|lt|gt);|\\([\s\S])/gi;
-const NAMED_ESCAPES: Readonly<Record<string, string>> = {
-  b: '\b',
-  f: '\f',
-  n: '\n',
-  r: '\r',
-  t: '\t',
-  quot: '"',
-  apos: "'",
-  amp: '&',
-  lt: '<',
-  gt: '>',
-};
-/** More layers of escaping than a capped head can hold, since each one doubles the backslashes before a quote. */
-const MAX_ESCAPE_LAYERS = 16;
 const BYTE_ORDER_MARK = String.fromCodePoint(0xfe_ff);
 /** How deep a parsed payload is walked; anything deeper is cut, so a hostile nesting cannot exhaust the stack. */
 const MAX_JSON_DEPTH = 64;
 /** The longest payload parsed as JSON; a longer one is redacted as text from its head. */
 const MAX_PARSED_PAYLOAD_CHARS = 256 * 1024;
-
-/**
- * A credential and the words that introduce it: `start` is where those words start, and `hidden` to `end` is
- * the stretch that is not shown, with `shown` in its place.
- */
-type Mask = Readonly<{ start: number; hidden: number; end: number; shown: string }>;
-
-/** The text with some layers of escaping undone, and where in the original each of its characters starts. */
-type Reading = Readonly<{ text: string; originalAt: (index: number) => number }>;
 
 /**
  * Redacts the credentials that text of no known structure can carry: secret fields, bearer, `adc_` and JWT-like
@@ -117,12 +96,12 @@ type Reading = Readonly<{ text: string; originalAt: (index: number) => number }>
  * with each layer of escaping undone. Every mask covers a stretch of the original text.
  */
 export function redactNetworkLogText(text: string, cut = false): string {
-  return applyMasks(text, textMasks(text, cut));
+  return applyRedactionMasks(text, textMasks(text, cut));
 }
 
-function textMasks(text: string, cut: boolean): Mask[] {
-  const masks: Mask[] = [];
-  for (const reading of readings(text)) {
+function textMasks(text: string, cut: boolean): RedactionMask[] {
+  const masks: RedactionMask[] = [];
+  for (const reading of escapedReadings(text)) {
     for (const { start, hidden, end, shown } of networkMasks(reading.text, cut)) {
       masks.push({
         start: reading.originalAt(start),
@@ -135,48 +114,7 @@ function textMasks(text: string, cut: boolean): Mask[] {
   return masks;
 }
 
-/** The text as it arrived, then with one more layer of escaping undone each time, until none is left. */
-function* readings(text: string): Generator<Reading> {
-  let reading: Reading = { text, originalAt: (index) => index };
-  yield reading;
-  for (let layer = 0; layer < MAX_ESCAPE_LAYERS; layer += 1) {
-    const next = unescaped(reading);
-    if (next.text === reading.text) return;
-    reading = next;
-    yield reading;
-  }
-}
-
-function unescaped({ text, originalAt }: Reading): Reading {
-  let plain = '';
-  let cursor = 0;
-  const starts: number[] = [];
-  const keepTo = (end: number) => {
-    plain += text.slice(cursor, end);
-    for (let index = cursor; index < end; index += 1) starts.push(originalAt(index));
-  };
-  for (const match of text.matchAll(ESCAPE)) {
-    keepTo(match.index);
-    plain += escapedChar(match);
-    starts.push(originalAt(match.index));
-    cursor = match.index + match[0].length;
-  }
-  keepTo(text.length);
-  const end = originalAt(text.length);
-  return { text: plain, originalAt: (index) => starts[index] ?? end };
-}
-
-/** The one character an escape spells. A backslash before any other character spells that character. */
-function escapedChar(match: RegExpExecArray): string {
-  const [, unicode, hex, percent, entityHex, entityDecimal, entity, char = ''] = match;
-  const digits = unicode ?? hex ?? percent ?? entityHex;
-  if (digits !== undefined) return String.fromCharCode(Number.parseInt(digits, 16));
-  if (entityDecimal !== undefined) return String.fromCharCode(Number(entityDecimal));
-  const name = entity?.toLowerCase() ?? char;
-  return NAMED_ESCAPES[name] ?? name;
-}
-
-function* networkMasks(text: string, cut: boolean): Generator<Mask> {
+function* networkMasks(text: string, cut: boolean): Generator<RedactionMask> {
   yield* secretFieldMasks(text, cut);
   yield* secretTagMasks(text);
   yield* bearerMasks(text);
@@ -187,24 +125,8 @@ function* networkMasks(text: string, cut: boolean): Generator<Mask> {
   yield* queryMasks(text);
 }
 
-/**
- * The text with every masked stretch replaced. Masks that overlap hide all they cover, shown as the one that
- * starts first; of two that start together, the one listed first.
- */
-function applyMasks(text: string, masks: readonly Mask[]): string {
-  let output = '';
-  let cursor = 0;
-  for (const { start, hidden, end, shown } of [...masks].sort(
-    (left, right) => left.start - right.start,
-  )) {
-    if (start >= cursor) output += `${text.slice(cursor, hidden)}${shown}`;
-    cursor = Math.max(cursor, end);
-  }
-  return `${output}${text.slice(cursor)}`;
-}
-
 /** Masks each match, leaving its first group, the words that introduce the credential. */
-function* credentialMasks(matches: Iterable<RegExpExecArray>): Generator<Mask> {
+function* credentialMasks(matches: Iterable<RegExpExecArray>): Generator<RedactionMask> {
   for (const match of matches) {
     yield {
       start: match.index,
@@ -219,7 +141,7 @@ function* credentialMasks(matches: Iterable<RegExpExecArray>): Generator<Mask> {
  * Masks what follows each secret field name. A hidden line is still read for names, since the value of one that
  * ends it may start on the next line.
  */
-function* secretFieldMasks(text: string, cut: boolean): Generator<Mask> {
+function* secretFieldMasks(text: string, cut: boolean): Generator<RedactionMask> {
   let lineEnd = 0;
   for (const { start, quoted } of secretNames(text, cut)) {
     const hidden = runEnd(text, BLANKS, start);
@@ -343,7 +265,7 @@ function isSecretName(name: string): boolean {
 }
 
 /** Masks everything after the first tag that names a secret, since its text may hold tags of its own. */
-function* secretTagMasks(text: string): Generator<Mask> {
+function* secretTagMasks(text: string): Generator<RedactionMask> {
   for (const match of text.matchAll(OPENING_TAG)) {
     const start = match.index + match[0].length;
     if (!isSecretName(match[0]) || start === text.length) continue;
@@ -353,7 +275,7 @@ function* secretTagMasks(text: string): Generator<Mask> {
 }
 
 /** Masks the token after each bearer scheme. Schemes in one word share its end, so the word is read once. */
-function* bearerMasks(text: string): Generator<Mask> {
+function* bearerMasks(text: string): Generator<RedactionMask> {
   let end = 0;
   for (const match of text.matchAll(BEARER_SCHEME)) {
     const hidden = match.index + match[0].length;
@@ -369,7 +291,7 @@ function runEnd(text: string, run: RegExp, start: number): number {
 }
 
 /** Masks the user info of each URL, or the whole of an authority that may hold some the text does not close. */
-function* userInfoMasks(text: string, cut: boolean): Generator<Mask> {
+function* userInfoMasks(text: string, cut: boolean): Generator<RedactionMask> {
   for (const { authority, start, end, ending } of authorities(text)) {
     if (ending !== 'host' || (cut && end === text.length)) {
       yield { start: authority, hidden: authority, end, shown: REDACTED };
@@ -419,7 +341,7 @@ function authorityEnding(authority: string, userInfo: number): AuthorityEnding {
 }
 
 /** Masks the query of each URL or path, and a fragment that holds fields, up to the next space. */
-function* queryMasks(text: string): Generator<Mask> {
+function* queryMasks(text: string): Generator<RedactionMask> {
   for (const match of text.matchAll(WORD)) {
     const word = match[0];
     const at = queryStart(word);
@@ -491,9 +413,9 @@ export function projectNetworkProviderEntry(
 function redactUrlField(url: string, cut: boolean): string {
   const masks = textMasks(url, cut);
   const query = queryStart(url);
-  if (query === undefined) return applyMasks(url, masks);
+  if (query === undefined) return applyRedactionMasks(url, masks);
   const whole = { start: query, hidden: query, end: url.length, shown: `${url[query]}REDACTED` };
-  return applyMasks(url, [whole, ...masks]);
+  return applyRedactionMasks(url, [whole, ...masks]);
 }
 
 /**
