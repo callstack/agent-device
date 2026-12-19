@@ -835,6 +835,20 @@ test('the interactor leaves launch argument admission to the openApplication fac
   assert.deepEqual(fixture.bodyFor('launch'), { bundle_id: 'com.example.app' });
 });
 
+test('an app plus URL launches again after clear-app-state ended the app', async () => {
+  const { fixture, interactor } = await liveInteractor('ios');
+  await interactor.open('com.example.app');
+  await interactor.setSetting?.('clear-app-state', 'on', 'com.example.app');
+  const before = fixture.paths().length;
+  await interactor.open('com.example.app', { url: 'myapp://checkout/42' });
+  assert.deepEqual(
+    fixture
+      .paths()
+      .slice(before)
+      .map((request) => request.split('/').at(-1)),
+    ['launch', 'open_url'],
+  );
+});
 
 test('an app plus URL addresses an app this session launched with the URL alone', async () => {
   const { fixture, interactor } = await liveInteractor('ios');

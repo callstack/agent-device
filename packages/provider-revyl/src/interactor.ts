@@ -511,9 +511,11 @@ class RevylInteractor implements Interactor {
       case 'permission':
         return await this.setPermission(state, this.settingsApp(setting, appId), options);
       case 'clear-app-state':
+        // Clearing the state ends the app, so the next open must launch it again.
         await this.workerAction('clear_app_state', {
           bundle_id: this.settingsApp(setting, appId),
         });
+        this.session.launchedApp.running = false;
         return;
       case 'reset-keychain':
         await this.workerAction('clear_keychain', {});
