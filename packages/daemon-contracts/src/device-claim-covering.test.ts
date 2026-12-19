@@ -12,7 +12,9 @@ import {
   acquireTransientDeviceClaim,
   findCoveringOpenSessionClaim,
   inspectDeviceClaims,
+  type DeviceClaimSessionOwnership,
 } from './device-claims.ts';
+import { inspectDeviceClaimAdmission } from './device-claim-admission.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 
 pinOwnProcessStartTime(hostProcess);
@@ -199,5 +201,32 @@ test('findCoveringOpenSessionClaim defers the workspace decision to the caller',
       env: process.env,
     }),
     undefined,
+  );
+});
+
+// #5129: the bounded preflight (an `install` step inside a `.ad` attempt) inspects under the same
+// parent proof acquisition uses, so it covers the verified parent's claim instead of refusing it.
+test('the bounded preflight inspection covers the verified parent claim, not just the attempt session', async () => {
+  const stateDir = useClaimsRoot();
+  const ownership = await seedOpenClaim('outer-parent', stateDir);
+  const attempt = 'outer-parent:test:suite-1:1-flow:attempt-1';
+  const admission = (parentOwnership: DeviceClaimSessionOwnership) =>
+    inspectDeviceClaimAdmission({
+      device: emulator,
+      command: 'install',
+      session: attempt,
+      workspace: '/worktrees/current',
+      stateDir,
+      env: process.env,
+      coveredClaimIsOwnedByRequest: () => true,
+      attemptParent: { parentSession: 'outer-parent', parentOwnership },
+    });
+
+  // The live parent claim covers the attempt's bounded install step.
+  assert.equal((await admission(ownership)).status, 'admitted');
+  // A parent ownership that does not match the record does not cover; the live claim refuses.
+  assert.equal(
+    (await admission({ ...ownership, ownerToken: 'a-different-token' })).status,
+    'refused',
   );
 });

@@ -105,6 +105,12 @@ export type ClaimAcquisitionInspectionParams = {
   env: EnvMap;
   coveredClaimIsOwnedByRequest: (claim: DeviceClaim) => boolean;
   observeDeviceBoot?: DeviceBootObservationService;
+  /**
+   * #5129: the verified parent coverage a `test` attempt's bounded preflight inspects under. The
+   * attempt's own claim is covered by `session`; this lets the parent's claim cover too, but only
+   * when the record matches this exact ownership. Absent for ordinary and observation callers.
+   */
+  attemptParent?: { parentSession: string; parentOwnership: DeviceClaimSessionOwnership };
 };
 
 async function inspectTransientExactClaim(
@@ -395,6 +401,7 @@ async function decideTransientLocalClaim(
     coveredBySessions: readonly string[];
     coveredClaimIsOwnedByRequest: (claim: DeviceClaim) => boolean;
     stateDir: string;
+    attemptParent?: { parentSession: string; parentOwnership: DeviceClaimSessionOwnership };
   },
   owner: ReturnType<typeof readCurrentOwnerIdentity>,
 ): Promise<
@@ -412,10 +419,23 @@ async function decideTransientLocalClaim(
     return undefined;
   }
   if (claim.claimOwnerKind === 'open-session') {
-    return params.coveredBySessions.includes(claim.session) &&
+    if (
+      params.coveredBySessions.includes(claim.session) &&
       params.coveredClaimIsOwnedByRequest(claim)
-      ? { status: 'covered', claim }
-      : undefined;
+    ) {
+      return { status: 'covered', claim };
+    }
+    // #5129: a test attempt's bounded preflight covers its verified parent's claim with the same
+    // exact-ownership proof acquisition uses, so inspection and acquisition agree.
+    if (
+      params.attemptParent !== undefined &&
+      claim.session === params.attemptParent.parentSession &&
+      claimMatchesOwnership(claim, params.attemptParent.parentOwnership) &&
+      params.coveredClaimIsOwnedByRequest(claim)
+    ) {
+      return { status: 'covered', claim };
+    }
+    return undefined;
   }
   return { status: 'conflict', conflict: (await classifyDeviceClaimEntry(existing))! };
 }

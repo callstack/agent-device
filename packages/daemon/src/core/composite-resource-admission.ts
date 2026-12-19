@@ -21,6 +21,7 @@ import {
 } from './lease-context.ts';
 import type {
   DeviceClaim,
+  DeviceClaimSessionOwnership,
   InspectedDeviceClaim,
 } from '@agent-device/daemon-contracts/device-claims';
 import {
@@ -79,6 +80,8 @@ export async function admitBoundedCompositeResourceRequest(params: {
     observeDeviceBoot?: DeviceBootObservationService;
     claimConflictError: (device: DeviceInfo, conflict: InspectedDeviceClaim) => AppError;
     hasInMemorySessionOwner: (device: DeviceInfo) => boolean;
+    /** #5129: the verified parent coverage an attempt's bounded step inspects under, if any. */
+    attemptParent?: { parentSession: string; parentOwnership: DeviceClaimSessionOwnership };
   };
 }): Promise<void> {
   const { req, session } = params;
@@ -137,6 +140,7 @@ async function assertBoundedClaimRecovery(
     coveredClaimIsOwnedByRequest: params.coveredClaimIsOwnedByRequest,
     inspectRecovery: (claim) => inspectBoundedClaimBeforeGateway(req, claim),
     ...(policy === 'acquire-session' ? { observeDeviceBoot: params.observeDeviceBoot } : {}),
+    ...(params.attemptParent === undefined ? {} : { attemptParent: params.attemptParent }),
   });
   if (admission.status === 'refused') throw params.claimConflictError(device, admission.conflict);
 }
