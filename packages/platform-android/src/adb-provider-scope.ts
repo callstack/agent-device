@@ -34,7 +34,10 @@ import {
   withAdbFailureHints,
 } from './adb-failure.ts';
 import { createExecAndroidPortReverseProvider } from './adb-port-reverse.ts';
-import { normalizeAndroidAdbProvider } from './adb-provider-normalization.ts';
+import {
+  normalizeAndroidAdbProvider,
+  wrapAndroidAdbExecutor,
+} from './adb-provider-normalization.ts';
 
 // The request-scoped provider seam: withAndroidAdbProvider installs a provider for one device
 // serial, and every resolver below answers from that scope — falling back to host adb through
@@ -476,7 +479,7 @@ function guardProviderDeviceShell<Provider extends AndroidAdbProvider>(
 ): Provider {
   return {
     ...provider,
-    exec: guardDeviceShell(provider.exec),
+    exec: wrapAndroidAdbExecutor(provider.exec, guardDeviceShell(provider.exec)),
     ...(provider.spawn ? { spawn: guardDeviceShellSpawn(provider.spawn) } : {}),
   };
 }

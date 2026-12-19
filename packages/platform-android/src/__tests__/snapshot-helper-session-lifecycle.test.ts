@@ -17,6 +17,7 @@ import {
   isAndroidSnapshotHelperRuntimeOccupiedError,
   recordAndroidSnapshotHelperRelease,
   recoverAndroidSnapshotHelperRetirement,
+  retireAndroidHelperKeys,
 } from '../snapshot-helper-retirement.ts';
 import {
   createSessionProvider,
@@ -761,6 +762,28 @@ test('probes the adb transport once per device instead of once per teardown', as
 
   assert.equal(calls.filter((args) => args[0] === 'features').length, 1);
   assert.equal(calls.some(isHelperRuntimeForceStop), false);
+});
+
+test('a teardown observes rejected stops before and after the shared deadline', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await withDiagnosticsScope({}, async () => {
+      const closing = retireAndroidHelperKeys(
+        ['early', 'late'],
+        async (key) => {
+          if (key === 'late') await new Promise((resolve) => setTimeout(resolve, 10_001));
+          throw new Error('stop failed');
+        },
+        { cause: 'test' },
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      assert.equal(await closing, false);
+      await vi.advanceTimersByTimeAsync(1);
+      assert.equal(countDiagnosticEventsByPhase(['android_snapshot_helper_release_uncertain']), 2);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 const retirementCases = ['registered', 'draining', 'late', 'released'];

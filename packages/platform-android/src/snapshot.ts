@@ -387,7 +387,7 @@ async function captureAndroidHelperContentWithinWindow(params: {
       signal: options.signal,
       retireHelper: canInstall,
     });
-  // One install check for the whole command: every content re-capture reuses its result.
+  // Shared routes can reuse a verified install across content re-captures.
   const installCheck = createAndroidHelperInstallStep({
     adb: params.adb,
     adbProvider: params.adbProvider,
@@ -608,10 +608,7 @@ async function captureAndroidHelperContentAttempt(params: {
   const { options, adb, adbProvider, artifact, helperDeviceKey, attempt } = params;
   let helperCapture: AndroidUiHierarchyCapture;
   try {
-    const installReason =
-      attempt === 0 || !params.ownsHelperSession
-        ? (await params.installCheck.prepare()).reason
-        : 'current';
+    if (attempt === 0 || !params.ownsHelperSession) await params.installCheck.prepareForLaunch();
     const capture = await captureAndroidUiHierarchyFromHelper({
       idleWait: options.idleWait,
       signal: options.signal,
@@ -622,7 +619,8 @@ async function captureAndroidHelperContentAttempt(params: {
       ownsHelperSession: params.ownsHelperSession,
       installCheck: params.installCheck,
     });
-    helperCapture = formatAndroidHelperCaptureResult(capture, artifact, installReason);
+    const installReason = attempt === 0 ? params.installCheck.firstReason() : 'current';
+    helperCapture = formatAndroidHelperCaptureResult(capture, artifact, installReason ?? 'current');
   } catch (error) {
     options.signal?.throwIfAborted();
     if (

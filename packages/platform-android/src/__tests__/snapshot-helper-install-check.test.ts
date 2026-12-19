@@ -171,8 +171,10 @@ for (const outcome of [
       stdout: '',
       stderr: 'error: device offline',
     });
+    let inspections = 0;
     let replacement: Promise<AndroidSnapshotHelperInstallResult> | undefined;
     const builds = helperBuilds(async (args, installed) => {
+      if (args.includes('dumpsys')) inspections++;
       if (installed === artifact) return;
       if (outcome === 'inspection' && args.includes('dumpsys')) throw inspectionFailure;
       if (args[0] === 'install' && outcome !== 'success')
@@ -224,10 +226,45 @@ for (const outcome of [
       );
     }
     assert.ok((await replacement)?.installed);
+    if (outcome === 'route-less')
+      assert.equal(inspections, 3, 'recheck the overlapping replacement');
     if (builds.mutations.includes('uninstall'))
       assert.equal(builds.installed(), outcome === 'success' ? artifact : undefined);
   });
 }
+
+test.each([true, false])(
+  'overlapping route-less replacements on the same executor: %s',
+  async (same) => {
+    const builds = helperBuilds();
+    const fallback = createAndroidSnapshotHelperExecutor({
+      exec: async () => assert.fail('unexpected reset'),
+      captureXml: () => '<hierarchy><node text="ok" bounds="[0,0][10,10]" /></hierarchy>',
+    });
+    const exec = builds.wrapExec(fallback);
+    const other = helperBuilds().wrapExec(fallback);
+    let inspections = 0;
+    let replacing = false;
+    const adb: AndroidAdbExecutor = async (args, options) => {
+      const result = await exec(args, options);
+      if (!replacing && args.includes('dumpsys')) {
+        inspections++;
+        replacing = true;
+        await ensureAndroidSnapshotHelper({
+          adb: same ? adb : other,
+          artifact: inspections === 1 ? newerHelper : artifact,
+        });
+        replacing = false;
+      }
+      return result;
+    };
+    const capture = snapshotAndroid(ANDROID_EMULATOR, { helperAdb: adb, helperArtifact: artifact });
+    if (same) await assert.rejects(capture, isAndroidSnapshotHelperNotCurrentError);
+    else await capture;
+    assert.equal(inspections, same ? 2 : 1);
+    assert.deepEqual(builds.mutations, same ? ['install', 'uninstall', 'install'] : []);
+  },
+);
 
 test('a capture that installs the helper keeps that session across a content re-capture', async () => {
   const device: DeviceInfo = {

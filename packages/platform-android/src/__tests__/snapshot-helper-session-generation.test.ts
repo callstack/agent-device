@@ -345,6 +345,7 @@ test('a route close stays bounded while a start waits on a forward that never an
   await forward.entered;
 
   await atTeardownDeadline(() => closeAndroidAdbRoute(device.provider.route!));
+  assert.equal(device.spawnArgs.length, 0, 'the cutoff leaves the stalled turn fenced');
   forward.open();
 
   await assert.rejects(capture, closedRoute);

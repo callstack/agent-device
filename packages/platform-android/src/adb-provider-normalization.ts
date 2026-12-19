@@ -14,6 +14,23 @@ import type {
 // normalization resolves to the same object instead of stacking wrappers.
 const adbFailureHintProviders = new WeakSet<AndroidAdbProvider>();
 
+const executorSources = new WeakMap<AndroidAdbExecutor, object>();
+
+/** Correlates invalidations across wrappers without exposing the underlying executor. */
+export function androidAdbExecutorSource(exec: AndroidAdbExecutor): object {
+  let source = executorSources.get(exec);
+  if (!source) {
+    source = {};
+    executorSources.set(exec, source);
+  }
+  return source;
+}
+
+export function wrapAndroidAdbExecutor(source: AndroidAdbExecutor, wrapped: AndroidAdbExecutor) {
+  executorSources.set(wrapped, androidAdbExecutorSource(source));
+  return wrapped;
+}
+
 export function normalizeAndroidAdbProvider(
   provider: AndroidAdbProvider | AndroidAdbExecutor,
 ): AndroidAdbProvider {
@@ -33,7 +50,10 @@ function withAdbFailureHintProvider(provider: AndroidAdbProvider): AndroidAdbPro
   if (adbFailureHintProviders.has(provider)) return provider;
   const enriched: AndroidAdbProvider = {
     ...provider,
-    exec: withAdbFailureHints(coerceAdbResults(provider.exec)),
+    exec: wrapAndroidAdbExecutor(
+      provider.exec,
+      withAdbFailureHints(coerceAdbResults(provider.exec)),
+    ),
     ...(provider.pull ? { pull: withAdbFailureHints(coerceAdbResults(provider.pull)) } : {}),
     ...(provider.install
       ? { install: withAdbFailureHints(coerceAdbResults(provider.install)) }

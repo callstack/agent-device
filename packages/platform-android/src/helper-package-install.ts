@@ -305,15 +305,14 @@ export function makeEnsureAndroidHelperInstalled<
  * The installed versionCode from `dumpsys package`, which every supported Android level answers.
  * `pm list packages --show-versioncode` is absent before Android 8.0.
  */
-export async function readInstalledAndroidHelperVersionCode(
+async function readInstalledAndroidHelperVersionCode(
   adb: AndroidAdbExecutor,
   packageName: string,
   signal?: AbortSignal,
-  timeoutMs = 5_000,
 ): Promise<number | undefined> {
   const result = await runAdbShell(adb, ['dumpsys', 'package', packageName], {
     allowFailure: true,
-    timeoutMs,
+    timeoutMs: 5_000,
     signal,
   });
   if (result.exitCode !== 0) return undefined;

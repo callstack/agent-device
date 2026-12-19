@@ -121,10 +121,12 @@ function androidDoubleTapUnsupported(
 
 async function prepareTouchHelper(device: DeviceInfo, signal?: AbortSignal) {
   const route = bindAndroidHelperRoute(device, signal);
-  const { prepareAndroidAutomationHelper, androidAutomationHelperIdentity } =
+  const { planAndroidAutomationHelper, androidAutomationHelperIdentity } =
     await import('./automation-helper-artifact.ts');
   requireHelperAdmission(route.deviceKey);
-  const prepared = await prepareAndroidAutomationHelper(device, signal, route);
+  const prepared = await planAndroidAutomationHelper(route, signal);
+  await prepared.installCheck.prepareForLaunch();
+  signal?.throwIfAborted();
   return { ...prepared, identity: androidAutomationHelperIdentity(prepared.artifact) };
 }
 
@@ -206,7 +208,7 @@ async function sendTouchRequest(
   return {
     backend: 'android-helper',
     helperVersion: prepared.artifact.manifest.version,
-    installReason: prepared.install.reason,
+    installReason: prepared.installCheck.firstReason(),
     ...output,
   };
 }
@@ -296,7 +298,6 @@ function toAndroidPlannedPointerTrajectory(
   };
 }
 
-/** Prepare already ran the check; this await re-checks only after a failed session start forgot it. */
 type OneShotTouchHelperOptions<Result> = {
   deviceKey: string;
   replacing: AndroidSnapshotHelperSession | undefined;

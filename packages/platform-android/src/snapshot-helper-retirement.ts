@@ -3,9 +3,7 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { shellFragment } from '@agent-device/kernel/device-shell';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
-import { settleWithin } from '@agent-device/host-kit/settle-within';
-import { openScope, sleep } from '@agent-device/host-kit/retry';
+import { Deadline, openScope, sleep } from '@agent-device/host-kit/retry';
 import { findPidToken } from './perf-native-process.ts';
 import {
   runAdbShell,
@@ -484,11 +482,17 @@ export async function waitForAndroidSnapshotHelperProcessExit(
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  const outcome = await settleWithin(() => awaitWithSignal(processExit, signal), timeoutMs).catch(
-    (error: unknown) => {
-      if (!signal?.aborted) throw error;
-    },
-  );
+  const deadline = Deadline.fromTimeoutMs(timeoutMs, performance.now());
+  const [{ settleWithin }, { awaitWithSignal }] = await Promise.all([
+    import('@agent-device/host-kit/settle-within'),
+    import('@agent-device/kernel/await-with-signal'),
+  ]);
+  const outcome = await settleWithin(
+    () => awaitWithSignal(processExit, signal),
+    deadline.remainingMs(performance.now()),
+  ).catch((error: unknown) => {
+    if (!signal?.aborted) throw error;
+  });
   return outcome?.kind === 'settled';
 }
 
@@ -564,9 +568,10 @@ export async function retireAndroidHelperKeys(
   try {
     const results = await Promise.all(
       keys.map(async (key) => {
-        const work = stop(key, { ...options, signal, deadline: signal }).then((released) =>
-          deadline.commit(() => released && !uncertain.has(key)),
-        );
+        const work = stop(key, { ...options, signal, deadline: signal })
+          .then((released) => deadline.commit(() => released && !uncertain.has(key)))
+          .catch(() => false);
+        const { awaitWithSignal } = await import('@agent-device/kernel/await-with-signal');
         const stopped = await awaitWithSignal(work, signal).catch(() => false);
         if (!stopped) reportUncertainRelease(key);
         return stopped;

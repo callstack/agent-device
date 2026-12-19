@@ -274,6 +274,7 @@ test('snapshotAndroid re-probes helper install after helper capture failure', as
       return true;
     },
   );
+  assert.equal(versionProbeCount, 1);
   const helper = await snapshotAndroid(device, helperOptions);
 
   assert.equal(helper.androidSnapshot.backend, 'android-helper');

@@ -148,11 +148,20 @@ function assertLongPressLedgerPhaseCoverage(ledger: readonly LongPressLedgerCall
   const isGesture = (call: LongPressLedgerCall) =>
     call.tool === 'exec' && call.args.includes('instrument') && call.args.includes('gesture');
 
-  assert.ok(ledger.some(isVersionRead), `ledger is missing the helper version read${printed}`);
-  assert.ok(ledger.some(isApkPathRead), `ledger is missing the helper APK path read${printed}`);
-  assert.ok(
-    ledger.some((call) => call.tool === 'pull'),
-    `ledger is missing the helper APK pull${printed}`,
+  assert.equal(
+    ledger.filter(isVersionRead).length,
+    1,
+    `one helper version read expected${printed}`,
+  );
+  assert.equal(
+    ledger.filter(isApkPathRead).length,
+    1,
+    `one helper APK path read expected${printed}`,
+  );
+  assert.equal(
+    ledger.filter((call) => call.tool === 'pull').length,
+    1,
+    `one helper APK pull expected${printed}`,
   );
   assert.equal(
     ledger.filter((call) => call.tool === 'install').length,

@@ -6,7 +6,6 @@
  * retires it. Commands run OVER a session (snapshot capture, gestures) live in
  * `snapshot-helper-session.ts`; they acquire through here and never reach the registry themselves.
  */
-import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AndroidAdbProcess } from './adb-executor.ts';
 import {
@@ -192,7 +191,10 @@ async function inSessionTransition<T>(
   const tail = previous.then(() => done);
   transitions().set(deviceKey, tail);
   try {
-    await awaitWithSignal(previous, signal, () => signal?.reason);
+    if (signal) {
+      const { awaitWithSignal } = await import('@agent-device/kernel/await-with-signal');
+      await awaitWithSignal(previous, signal, () => signal.reason);
+    } else await previous;
   } catch (error) {
     release();
     throw error;
@@ -423,6 +425,13 @@ function helperOwnershipMismatch() {
   );
 }
 
+async function borrowSession(params: AndroidSnapshotHelperSessionStart) {
+  if (params.options.ownsHelperSession) await params.installCheck.ensure();
+  const live = sessions().get(params.deviceKey);
+  if (live && isCurrentAndroidSnapshotHelperSession(live, params.identity)) return live;
+  throw helperOwnershipMismatch();
+}
+
 async function resolveAndroidSnapshotHelperSession(
   params: AndroidSnapshotHelperSessionStart,
 ): Promise<AndroidSnapshotHelperSession | undefined> {
@@ -437,12 +446,8 @@ async function resolveAndroidSnapshotHelperSession(
     params.deviceKey,
     async () => {
       params.checkAdmission();
-      if (isAndroidHelperBorrowed(params.options.ownsHelperSession)) {
-        if (params.options.ownsHelperSession) await params.installCheck.ensure();
-        const live = sessions().get(params.deviceKey);
-        if (live && isCurrentAndroidSnapshotHelperSession(live, params.identity)) return live;
-        throw helperOwnershipMismatch();
-      }
+      if (isAndroidHelperBorrowed(params.options.ownsHelperSession))
+        return await borrowSession(params);
       await recoverAndroidSnapshotHelperRetirement({
         deviceKey: params.deviceKey,
         adb: params.options.adb,
@@ -857,8 +862,9 @@ export async function runAndroidHelperOneShot<T>(
           checkAdmission();
           const producer = {};
           producers().set(deviceKey, producer);
+          const result = await launch(checkAdmission);
           recordAndroidHelperProducer(producer);
-          return await launch(checkAdmission);
+          return result;
         },
         signal,
       ),

@@ -322,15 +322,17 @@ test('two operations on a route-less provider share nothing and check every laun
   for (let operation = 0; operation < 2; operation += 1) {
     await withAndroidAdbProvider(provider, { serial: device.id }, async () => {
       keys.push(getAndroidSnapshotHelperSessionDeviceKey(device));
+      const start = calls.length;
       await captureAndroidUiHierarchy(device, { helperSessionScope: 'daemon-session' });
+      const operationCalls = joined(calls.slice(start));
+      assert.equal(operationCalls.filter((call) => call.startsWith(`pull ${BASE_APK} `)).length, 1);
+      assert.equal(operationCalls.filter((call) => call.includes(' instrument ')).length, 1);
     });
   }
 
   assert.notEqual(keys[0], keys[1]);
   assert.ok(keys.every((key) => !isAndroidHelperStateShared(key)));
   assert.deepEqual(spawnArgs, [], 'no session outlives its operation');
-  // Without a route, both preparation and the launch must verify the installed bytes.
-  assert.equal(joined(calls).filter((call) => call.startsWith(`pull ${BASE_APK} `)).length, 4);
 });
 
 test('a pending release and an exit probe stay with the route that recorded them', async () => {
