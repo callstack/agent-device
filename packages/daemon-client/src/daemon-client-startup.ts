@@ -240,11 +240,7 @@ export async function readReusableLocalDaemon(
   return null;
 }
 
-/**
- * The Darwin grant's gate: the one validated observation — a live non-zombie state, the matching
- * birth, the daemon's own command. Undefined confirms it; otherwise the registration's unproven
- * error, and any refusal the observation met rides along as typed evidence.
- */
+/** The Darwin grant's gate: the one validated observation; undefined confirms it, else the unproven error. */
 function darwinObservationUnproven(
   paths: DaemonPaths,
   pid: number,
@@ -436,7 +432,6 @@ type FailedDaemonStartup = {
   retry: boolean;
   reason?: DaemonStartupFailureReason;
   phases?: StartupPhaseObservation;
-  /** The unavailable read that keeps this launch's daemon unproven. */
   identityUnavailable?: ProcessIdentityReadUnavailable;
 };
 
@@ -534,11 +529,7 @@ function resolveStartupFailureHint(
 
 function resolveStartupIdentityRefusalHint(unavailable: ProcessIdentityReadUnavailable): string {
   const refusal = describeProcessIdentityReadUnavailable(unavailable);
-  return (
-    'The daemon may have started, but the process-table read that proves it did not answer: ' +
-    `${refusal}. This client cannot verify the launch, and waiting cannot make readiness ` +
-    `observable. ${resolveProcessIdentityReadAction(unavailable)}`
-  );
+  return `The daemon may have started, but the process-table read that proves it did not answer: ${refusal}. This client cannot verify the launch, and waiting cannot make readiness observable. ${resolveProcessIdentityReadAction(unavailable)}`;
 }
 
 async function attemptLocalDaemonStartup(
@@ -554,7 +545,6 @@ async function attemptLocalDaemonStartup(
     return await recoverFailedDaemonLaunch(settings, error);
   }
   const observation: StartupPhaseObservation = { spawnedAtMs, receipts: {} };
-  // Only this launch's own child can reach its channel; each phase's first receipt resets the stall window.
   launch.channel?.onMessage((message) => {
     const phase = parseDaemonStartupProgressMessage(message);
     if (phase && observation.receipts[phase] === undefined)
@@ -566,20 +556,17 @@ async function attemptLocalDaemonStartup(
     launch.releaseRetirementProbe();
     return { daemon: startup.daemon };
   }
-  if (startup.kind === 'retry') {
-    return { retry: true, phases: observation };
-  }
+  if (startup.kind === 'retry') return { retry: true, phases: observation };
   if (startup.kind === 'unproven') {
     const startupError = normalizeError(startup.error);
-    const identityUnavailable = startup.identityUnavailable;
     return {
       retry: false,
       startError: startupError.message,
       startupError,
-      ...(identityUnavailable && isProcessIdentityReadRefusal(identityUnavailable)
+      ...(startup.identityUnavailable && isProcessIdentityReadRefusal(startup.identityUnavailable)
         ? {
             reason: DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason,
-            identityUnavailable,
+            identityUnavailable: startup.identityUnavailable,
           }
         : {}),
       daemonProcess: { pid: launch.pid },
@@ -589,7 +576,6 @@ async function attemptLocalDaemonStartup(
   return await settledStartupFailure(settings, launch, deadline, startup, observation);
 }
 
-/** The failure a settled wait leaves: its reason, the identity evidence, and what the launch proved. */
 async function settledStartupFailure(
   settings: DaemonClientSettings,
   launch: DaemonStartupLaunch,
@@ -601,7 +587,6 @@ async function settledStartupFailure(
   const listenDenied =
     startup.kind === 'early_exit' &&
     startup.exit.exitCode === DAEMON_STARTUP_EXIT_CODES.listenDenied;
-  // The one place the startup reason is decided: a refused read replaces the progress diagnosis.
   const progressReason: DaemonStartupFailureReason =
     startup.kind === 'stalled'
       ? DAEMON_UNAVAILABLE_REASONS.startupStalled.reason
@@ -610,11 +595,10 @@ async function settledStartupFailure(
         : listenDenied
           ? DAEMON_UNAVAILABLE_REASONS.startupListenDenied.reason
           : DAEMON_UNAVAILABLE_REASONS.startupExited.reason;
-  const identityUnavailable =
+  const stalledOrCeiling =
     progressReason === DAEMON_UNAVAILABLE_REASONS.startupStalled.reason ||
-    progressReason === DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason
-      ? readStartupIdentityRefusal(launch)
-      : undefined;
+    progressReason === DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason;
+  const identityUnavailable = stalledOrCeiling ? birthReadRefusal(launch) : undefined;
   const reason: DaemonStartupFailureReason =
     identityUnavailable === undefined
       ? progressReason
@@ -631,9 +615,7 @@ async function settledStartupFailure(
   };
 }
 
-function readStartupIdentityRefusal(
-  launch: DaemonStartupLaunch,
-): ProcessIdentityReadUnavailable | undefined {
+function birthReadRefusal(launch: DaemonStartupLaunch): ProcessIdentityReadUnavailable | undefined {
   if (launch.readIdentity().startTime !== null) return undefined;
   if (!isProcessAlive(launch.pid)) return undefined;
   const unavailable = launch.readBirthUnavailable();
@@ -773,16 +755,13 @@ async function observeLiveDaemonStartup(
 ): Promise<DaemonStartupWaitResult | null> {
   const info = await readReadyLaunchedDaemon(settings, launch, deadline);
   if (info) {
-    // Readiness is proof, not reachability; a non-answer is unproven, never a repeated null.
     if (hostPlatform() !== 'darwin')
       return { kind: 'ready', daemon: { info, startedByClient: true } };
     const unproven = darwinObservationUnproven(settings.paths, info.pid, info.processStartTime);
     if (!unproven) return { kind: 'ready', daemon: { info, startedByClient: true } };
     launch.releaseRetirementProbe();
     // A real denial keeps the wrapped failure with its evidence; anything else propagates the unproven error itself.
-    const refused = unproven.details?.identityUnavailable as
-      | ProcessIdentityReadUnavailable
-      | undefined;
+    const refused = unproven.details?.identityUnavailable as ProcessIdentityReadUnavailable;
     if (refused !== undefined && isProcessIdentityReadRefusal(refused))
       return { kind: 'unproven', error: unproven, identityUnavailable: refused };
     throw unproven;

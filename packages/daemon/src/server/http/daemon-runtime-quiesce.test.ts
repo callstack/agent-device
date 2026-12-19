@@ -556,8 +556,7 @@ test.each([
 ] as const)(
   'a daemon with %s keeps the instance mismatch at the lifecycle gate',
   async (_label, unavailable, fence, diagnostics) => {
-    // daemon.log records every unreadable identity; the runtime withholds non-refusals, so only a
-    // host refusal rewrites the instance mismatch.
+    // daemon.log records every unreadable identity; the runtime withholds non-refusals, so only a host refusal rewrites the instance mismatch.
     mockUnreadableDaemonIdentity(unavailable);
     const daemon = await bootDaemon();
     try {

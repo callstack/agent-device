@@ -938,8 +938,7 @@ function isEpipeError(error: unknown): boolean {
   );
 }
 
-// #2376: the darwin-process-identity addon's loader. The artifact is the package's native/
-// directory, reached through the one layout this module runs from; nothing searches elsewhere.
+// #2376: the addon's loader — the package's native/ artifact, through the one layout this module runs from; nothing searches elsewhere.
 function darwinIdentityArtifact(): string | null {
   const dir = import.meta.dirname;
   const source = path.basename(dir) === 'internal' && path.basename(path.dirname(dir)) === 'src';

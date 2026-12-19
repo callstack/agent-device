@@ -38,8 +38,7 @@ const DAEMON_STOP_REFUSAL_REASONS = {
   // The registered daemon has the connection's pid, but no readable start time proves it is the same
   // lifetime or a successor, so nothing was signaled.
   identityUnproven: { reason: 'daemon-identity-unproven' },
-  // A process-identity read was unavailable, so verification could not complete — an earlier
-  // signal may already have been sent; `details.identityUnavailable` names the read.
+  // A process-identity read was unavailable, so verification could not complete — an earlier signal may already have been sent; `details.identityUnavailable` names the read.
   identityReadRefused: { reason: 'daemon-identity-read-refused' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 
@@ -146,8 +145,7 @@ function discloseIdentityReadRefusal(error: unknown, paths: DaemonPaths): unknow
   if (!unavailable || error.details?.terminationReason !== 'identity-unverified') return error;
   return new AppError(
     error.code,
-    'The daemon was not stopped, and the process-table read that proves its lifetime did not ' +
-      `answer: ${describeProcessIdentityReadUnavailable(unavailable)}`,
+    `The daemon was not stopped, and the process-table read that proves its lifetime did not answer: ${describeProcessIdentityReadUnavailable(unavailable)}`,
     {
       ...error.details,
       reason: DAEMON_STOP_REFUSAL_REASONS.identityReadRefused.reason,
