@@ -136,6 +136,50 @@ test.each(['ios', 'android'] as const)(
   },
 );
 
+test.each(['ios', 'android'] as const)(
+  'a Revyl %s URL open keeps the session app without naming it as the URL handler',
+  async (platform) => {
+    const env = { ...cloudEnv(), AGENT_DEVICE_HOME: mkdtempForTestSync('hosted-revyl-url-') };
+    const { routed } = stubCloudAndRevyl(platform);
+    const options = { env, sendToDaemon: attachmentDaemon(env), hostedReadiness: false };
+    const run = async (...argv: string[]) => {
+      const result = await runCliCapture([...argv, '--json'], options);
+      expect(result.code, result.stdout + result.stderr).toBeNull();
+      return {
+        data: JSON.parse(result.stdout).data,
+        commands: result.calls.map(({ command }) => command),
+      };
+    };
+    const url = 'myapp://checkout/42';
+    const app = 'com.example.app';
+    await run('connect', 'cloud', '--platform', platform);
+    // End the session the readiness snapshot opened. The first URL must acquire its own lease.
+    await run('close');
+    const first = await run('open', url, '--no-snapshot');
+    expect(first.commands).toContain('lease_allocate');
+    expect(first.data).not.toHaveProperty('appBundleId');
+    expect(routed.at(-1)?.path).toBe('POST open_url');
+
+    const pair = await run('open', app, url, '--no-snapshot');
+    expect(pair.data).toMatchObject({ appBundleId: app, startup: { appBundleId: app } });
+    const launched = await run('open', app, '--no-snapshot');
+    expect(launched.data.appBundleId).toBe(app);
+    const before = routed.length;
+    const { data } = await run('open', url);
+    expect(routed.slice(before).map(({ path }) => path)).toEqual([
+      'POST open_url',
+      'GET hierarchy',
+    ]);
+    expect(data.startup.appTarget).toBe(url);
+    expect(data).not.toHaveProperty('appBundleId');
+    expect(data.startup).not.toHaveProperty('appBundleId');
+    expect(data.snapshot).not.toHaveProperty('appBundleId');
+    expect(data.snapshot).not.toHaveProperty('appName');
+    await run('close');
+    expect(routed.slice(before).map(({ path }) => path)).toContain('POST kill_app');
+  },
+);
+
 test('a saved Revyl attachment without Revyl URLs is refused with its hint before any daemon or renewal', async () => {
   const env = {
     ...cloudEnv(),

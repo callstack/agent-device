@@ -640,6 +640,7 @@ Revyl cloud-device flow (plugin, install separately):
   agent-device close
   agent-device disconnect
   Revyl starts a device from its own pool, so --device and --provider-os-version are preferences it picks from rather than a catalog lookup; leave them unset to get a simulator that is already warm. --provider-app must be an https URL it can download. connect verifies the key without renting a device; the device is rented on the first command that needs it and released on close or disconnect.
+  Revyl does not identify the app that handles a URL. The open <url> result omits appBundleId even after open <app>.
 
 Local profile flow:
   agent-device connect --remote-config ./remote-config.json
