@@ -223,7 +223,13 @@ const app = 'com.example.app';
 const grant = ['settings', 'permission', 'grant'];
 const location = ['settings', 'location'];
 const splitView = ['gesture', 'swipe', 'split-view-left'];
-const bundle = ['open', app, '--bundle-url', 'https://example.test/app.js'];
+const bundleUrl = 'https://example.test/app.js';
+const bundle = ['open', app, '--bundle-url', bundleUrl];
+const batch = (command: string, input: Record<string, unknown> = {}) => [
+  'batch',
+  '--steps',
+  JSON.stringify([{ command, input }]),
+];
 const runner = ['screenshot', '--capture-backend', 'runner'];
 const mask = ['--screen-mask', 'black'];
 const liveDiff = ['diff', 'screenshot', '--baseline', 'before.png', ...mask];
@@ -235,6 +241,10 @@ const pathGesture = JSON.stringify({
 
 test.each([
   ['ios', ['back'], 'back button', undefined],
+  ['ios', batch('back'), 'back button', undefined],
+  ['ios', batch('open', { app, bundleUrl }), 'Runtime hints', undefined],
+  ['android', batch('snapshot', { customActions: true }), 'Custom snapshot actions', batch('back')],
+  ['ios', batch('gesture', { kind: 'pinch', scale: 2 }), 'multi-touch', undefined],
   ['android', ['clipboard', 'read'], 'pasteboard', ['back']],
   ['ios', runner, undefined, ['screenshot'], 'screenshot-capture-backend-unsupported'],
   ['android', ['screenshot', ...mask], undefined, ['screenshot'], maskReason],
@@ -274,13 +284,18 @@ test.each([
     expect(error).toMatchObject({ code: 'UNSUPPORTED_OPERATION', details: { reason } });
     if (hint) expect(error.hint).toContain(hint);
     if (!control) return;
+    const data =
+      control[0] === 'batch'
+        ? { results: [{ step: 1, command: 'back', data: {} }], executed: 1, total: 1 }
+        : { path: 'capture.png' };
     const allowed = await runCliCapture([...control, '--json'], {
       env,
-      sendToDaemon: async (req) =>
-        hostedReadinessReply(req) ?? { ok: true, data: { path: 'capture.png' } },
+      sendToDaemon: async (req) => hostedReadinessReply(req) ?? { ok: true, data },
     });
     expect(allowed.code, allowed.stdout).toBeNull();
     expect(allowed.calls.map(({ command }) => command)).toEqual(['lease_allocate', control[0]]);
+    if (control[0] === 'batch')
+      expect(allowed.calls[1]?.flags?.batchSteps).toMatchObject([{ command: 'back' }]);
   },
 );
 

@@ -1,7 +1,4 @@
-import {
-  selectPlannedRuntimeUses,
-  type PlannedStep,
-} from '@agent-device/command-registry/planned-operations';
+import { selectPlannedRuntimeUses } from '@agent-device/command-registry/planned-operations';
 import { resolveOpenApplicationRuntimeUse } from '@agent-device/contracts/application-lifecycle-runtime-plan';
 import {
   resolveDeviceReadinessRuntimePlan,
@@ -35,7 +32,7 @@ import {
 import { AppError, asAppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
 import { leaseBackendForPlatform, type LeaseBackend } from '@agent-device/kernel/contracts';
 import type { Lease } from '@agent-device/contracts/client';
-import type { CliFlags } from '@agent-device/contracts/command';
+import type { CliFlags, DaemonBatchStep } from '@agent-device/contracts/command';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import {
   connectionProviderCapabilities,
@@ -58,6 +55,10 @@ import {
   refuseOffTargetGrant,
   withHostedLeaseReleaseCap,
 } from './hosted-lease-target.ts';
+
+type ProfileRequest = DaemonBatchStep & {
+  firstBatchStep?: () => Promise<DaemonBatchStep | undefined>;
+};
 
 type LeaseRelease = () => Promise<{ released: boolean }>;
 
@@ -169,6 +170,7 @@ export async function acquireConnectionLease(options: {
   state: RemoteConnectionState;
   nextFlags: CliFlags;
   positionals?: string[];
+  firstBatchStep?: ProfileRequest['firstBatchStep'];
   leaseLedger: LeaseLedger;
   env: NodeJS.ProcessEnv;
   hostedLease?: HostedConnectionLease;
@@ -202,6 +204,7 @@ export async function acquireConnectionLease(options: {
     const materialized = await materializeLeaseForCommand({
       command,
       positionals: options.positionals,
+      firstBatchStep: options.firstBatchStep,
       client,
       state,
       nextState,
@@ -257,6 +260,7 @@ function carriedConnectionPlatform(
 async function materializeLeaseForCommand(options: {
   command: string;
   positionals?: string[];
+  firstBatchStep?: ProfileRequest['firstBatchStep'];
   client: AgentDeviceClient;
   state: RemoteConnectionState;
   nextState: RemoteConnectionState;
@@ -506,7 +510,7 @@ function requireRequestedLeaseBackend(flags: CliFlags, command: string): LeaseBa
 
 /** Legacy allocations enter the ledger for the device-key fallback but cannot be rolled back. */
 async function allocateOrReuseLease(
-  request: Pick<PlannedStep, 'command' | 'positionals'>,
+  request: ProfileRequest,
   client: AgentDeviceClient,
   state: RemoteConnectionState,
   leaseBackend: LeaseBackend,
@@ -566,7 +570,8 @@ async function allocateOrReuseLease(
   return { lease, allocated: true };
 }
 
-async function profilePlan(command: string, positionals: readonly string[], flags: CliFlags) {
+async function profilePlan(step: DaemonBatchStep, flags: Partial<CliFlags>) {
+  const { command, positionals = [] } = step;
   const liveDiff =
     command === PUBLIC_COMMANDS.diff && positionals[0] === 'screenshot' && positionals.length === 1;
   if (command === PUBLIC_COMMANDS.screenshot || liveDiff) {
@@ -592,25 +597,28 @@ async function profilePlan(command: string, positionals: readonly string[], flag
     }
     case PUBLIC_COMMANDS.gesture: {
       const gestures = await import('@agent-device/gestures/gesture-normalization');
-      const payload = gestures.gesturePayloadFromPositionals(positionals, flags);
+      const { readGesturePayload } = await import('@agent-device/gestures/gesture-payload-reader');
+      const payload = step.input
+        ? readGesturePayload(step.input)
+        : gestures.gesturePayloadFromPositionals(positionals, flags);
       const input = gestures.normalizeGestureCommandInput(payload);
       return { uses: [resolveGestureRuntimePlan(input).use], input };
     }
     case PUBLIC_COMMANDS.open: {
       const use = resolveOpenApplicationRuntimeUse({
-        applyRuntimeHints: hasRuntimeTransportHintValues(flags),
+        applyRuntimeHints: hasRuntimeTransportHintValues(step.runtime ?? flags),
         clearRemovedRuntimeHints: false,
       });
       const subject = flags.launchArgs?.length ? OPEN_LAUNCH_ARGUMENTS_SUBJECT : undefined;
       return { uses: [use], subject };
     }
     default:
-      return { uses: selectPlannedRuntimeUses({ command, positionals, flags }) };
+      return { uses: selectPlannedRuntimeUses({ command, positionals, input: step.input, flags }) };
   }
 }
 
 async function requireProfileSupport(
-  { command, positionals }: Pick<PlannedStep, 'command' | 'positionals'>,
+  request: ProfileRequest,
   state: RemoteConnectionState,
   flags: CliFlags,
   env: NodeJS.ProcessEnv,
@@ -620,7 +628,8 @@ async function requireProfileSupport(
   if (providerRouteForConnection({ daemonBaseUrl, env }) !== 'drives-connection') return;
   const connection = primedPluginConnection(state.leaseProvider, env);
   if (!connection?.profileFacts) return;
-  const { uses, subject, input } = await profilePlan(command, positionals ?? [], flags);
+  const step = (await request.firstBatchStep?.()) ?? request;
+  const { uses, subject, input } = await profilePlan(step, step.flags ?? flags);
   if (!uses?.length) return;
   const facts = await connection.profileFacts(state.platform, input);
   // Only refuse when every possible use is blocked. Missing facts defer to device admission.
@@ -636,7 +645,7 @@ async function requireProfileSupport(
   });
   const refusal = refusals[0];
   if (refusal && refusals.every(Boolean)) {
-    throw new AppError('UNSUPPORTED_OPERATION', `${command} is not supported on this device`, {
+    throw new AppError('UNSUPPORTED_OPERATION', `${step.command} is not supported on this device`, {
       reason: refusal.reason,
       hint: refusal.hint,
     });

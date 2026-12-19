@@ -124,6 +124,16 @@ export async function materializeRemoteConnectionForCommand(options: {
       state,
       nextFlags,
       positionals: options.positionals,
+      firstBatchStep: async () => {
+        if (!options.batchSteps?.length) return;
+        const { readInputFromCli, prepareDaemonCommandRequest } =
+          await import('@agent-device/command-surface');
+        const input = readInputFromCli('batch', [], {
+          ...flags,
+          batchSteps: options.batchSteps.slice(0, 1),
+        });
+        return (await prepareDaemonCommandRequest('batch', input, host)).options.batchSteps?.[0];
+      },
       leaseLedger,
       reusedLeaseCheck: options.reusedLeaseCheck,
       savedState: storedState ? savedState : undefined,

@@ -83,7 +83,7 @@ agent-device disconnect
 With a direct Revyl profile, the CLI refuses `clipboard`, `open --launch-args` and iOS `back`
 before it rents a device. It also checks the requested command options. For example, it refuses
 `snapshot --actions`, `orientation auto`, `settings wifi off`, multi-touch gestures, Android
-`boot --headless` and `open --bundle-url` before rental.
+`boot --headless` and `open --bundle-url` before rental. For `batch`, this check applies to the first step.
 
 Revyl uses its own screenshot endpoint. Before rental, the CLI refuses `screenshot --capture-backend runner`
 and `--screen-mask black` on both `screenshot` and live `diff screenshot` captures.
