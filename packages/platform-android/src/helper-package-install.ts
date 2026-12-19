@@ -52,22 +52,29 @@ export async function installAndroidHelperReplacingInstalled(
   adb: AndroidAdbExecutor,
   apkPath: string,
   packageName: string,
-  options: AndroidAdbPackageInstallOptions & { uninstallFirst?: boolean },
+  options: AndroidAdbPackageInstallOptions & {
+    uninstallFirst?: boolean;
+    checkAdmission?: () => void;
+  },
 ): Promise<AndroidAdbExecutorResult> {
-  const { uninstallFirst, ...installOptions } = options;
-  const uninstall = async () =>
-    await adb(['uninstall', packageName], {
+  const { uninstallFirst, checkAdmission, ...installOptions } = options;
+  const uninstall = () => {
+    checkAdmission?.();
+    return adb(['uninstall', packageName], {
       allowFailure: true,
       timeoutMs: options.timeoutMs,
       signal: options.signal,
     });
+  };
   if (uninstallFirst) await uninstall();
-  const install = async () =>
-    await installAndroidHelperPackage(apkPath, {
+  const install = () => {
+    checkAdmission?.();
+    return installAndroidHelperPackage(apkPath, {
       ...installOptions,
       replace: true,
       allowFailure: true,
     });
+  };
   const result = await install();
   if (result.exitCode === 0 || !hasAndroidAdbInstallSignatureMismatch(result)) {
     return result;

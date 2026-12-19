@@ -1,8 +1,8 @@
 import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diagnostics';
 import {
-  getLiveAndroidSnapshotHelperSession,
-  stopAndroidSnapshotHelperSession,
+  bindAndroidHelperAdmission,
+  prepareAndroidHelperInstall,
 } from './snapshot-helper-session-lifecycle.ts';
 import { isAndroidHelperStateShared } from './snapshot-helper-retirement.ts';
 import {
@@ -23,15 +23,16 @@ import type {
   AndroidSnapshotHelperInstallResult,
 } from './snapshot-helper-types.ts';
 
-/** The device base APK path whose bytes matched the artifact, by route key, package, and artifact. */
-const verifiedSnapshotHelperApkPaths = new Map<string, string>();
+/** A verified build's APK path, or null after install until the next command verifies its path. */
+const verifiedSnapshotHelperApkPaths = new Map<string, string | null>();
 
 export function forgetAndroidSnapshotHelperInstall(options: {
   deviceKey: string;
   packageName: string;
-  versionCode: number;
+  versionCode?: number;
 }): void {
-  const prefix = `${options.deviceKey}\0${options.packageName}\0${options.versionCode}\0`;
+  const version = options.versionCode === undefined ? '' : `${options.versionCode}\0`;
+  const prefix = `${options.deviceKey}\0${options.packageName}\0${version}`;
   for (const cacheKey of verifiedSnapshotHelperApkPaths.keys()) {
     if (cacheKey.startsWith(prefix)) forgetInstalledSnapshotHelper(cacheKey);
   }
@@ -98,28 +99,23 @@ export type AndroidSnapshotHelperInstallCheck = Readonly<{
 /** `check` runs `ensureAndroidSnapshotHelper` for the command, with whatever reporting the caller adds. */
 export function createAndroidSnapshotHelperInstallCheck(
   check: () => Promise<AndroidSnapshotHelperInstallResult>,
+  cacheKey?: string,
 ): AndroidSnapshotHelperInstallCheck {
   let checked: Promise<AndroidSnapshotHelperInstallResult> | undefined;
-  let answered = false;
   return {
     ensure: () => {
-      const run = (checked ??= check());
-      // The run that installed the helper answers `installed` once. Every later launch in the
-      // command meets the helper that install left current.
-      const view = answered ? run.then(currentAfterInstall) : run;
-      answered = true;
-      // A check that failed is not a result: the next launch runs it again.
-      return view.catch((error: unknown) => {
-        if (checked === run) {
-          checked = undefined;
-          answered = false;
-        }
+      // Another build may have replaced this one between preparation and the launch turn.
+      if (checked && (!cacheKey || verifiedSnapshotHelperApkPaths.has(cacheKey))) {
+        return checked.then(currentAfterInstall);
+      }
+      const run = (checked = check());
+      return run.catch((error: unknown) => {
+        if (checked === run) checked = undefined;
         throw error;
       });
     },
     forget: () => {
       checked = undefined;
-      answered = false;
     },
   };
 }
@@ -148,11 +144,11 @@ export function createAndroidHelperInstallStep(
     installPolicy: AndroidSnapshotHelperInstallPolicy;
     command: 'snapshot' | 'touch';
   },
-): AndroidSnapshotHelperInstallCheck {
+) {
   const { artifact, installPolicy, command, deviceKey, signal } = options;
-  return createAndroidSnapshotHelperInstallCheck(async () => {
-    // Only the generation found before the install is this install's to stop.
-    const found = await getLiveAndroidSnapshotHelperSession(deviceKey);
+  const { packageName, versionCode, sha256 } = artifact.manifest;
+  const cacheKey = getInstallCacheKey(deviceKey, packageName, versionCode, sha256);
+  const check = createAndroidSnapshotHelperInstallCheck(async () => {
     const install = await withDiagnosticTimer(
       `android_${command}_helper_install`,
       async () => await ensureAndroidSnapshotHelper(options),
@@ -174,15 +170,16 @@ export function createAndroidHelperInstallStep(
         reason: install.reason,
       },
     });
-    if (install.installed && found) await stopAndroidSnapshotHelperSession(found, { signal });
     return install;
-  });
+  }, cacheKey);
+  return { ...check, prepare: () => prepareAndroidHelperInstall(deviceKey, check, signal) };
 }
 
 export async function ensureAndroidSnapshotHelper(
   options: AndroidSnapshotHelperInstallOptions,
 ): Promise<AndroidSnapshotHelperInstallResult> {
-  const { adb, artifact } = options;
+  const { adb, artifact, deviceKey } = options;
+  const checkAdmission = deviceKey ? bindAndroidHelperAdmission(deviceKey) : undefined;
   const installPolicy = options.installPolicy ?? 'missing-or-outdated';
   const packageName = artifact.manifest.packageName;
   const versionCode = artifact.manifest.versionCode;
@@ -192,7 +189,7 @@ export async function ensureAndroidSnapshotHelper(
     ? verifiedSnapshotHelperApkPaths.get(installCacheKey)
     : undefined;
   if (
-    verifiedApkPath !== undefined &&
+    typeof verifiedApkPath === 'string' &&
     (await readAndroidHelperBaseApkPath(adb, packageName, options.signal, options.timeoutMs)) ===
       verifiedApkPath
   ) {
@@ -205,6 +202,7 @@ export async function ensureAndroidSnapshotHelper(
       reason: 'current',
     };
   }
+  checkAdmission?.();
   forgetInstalledSnapshotHelper(installCacheKey);
   await verifyAndroidHelperApkChecksum(artifact.apkPath, sha256, 'Android snapshot helper');
   const installedState = await inspectInstalledAndroidHelper({
@@ -217,6 +215,7 @@ export async function ensureAndroidSnapshotHelper(
   });
   const { installedVersionCode, installedSha256, reason } = installedState;
 
+  checkAdmission?.();
   if (installedState.reason === 'current') {
     if (installCacheKey)
       verifiedSnapshotHelperApkPaths.set(installCacheKey, installedState.apkPath);
@@ -242,10 +241,12 @@ export async function ensureAndroidSnapshotHelper(
     );
   }
 
+  if (deviceKey) forgetAndroidSnapshotHelperInstall({ deviceKey, packageName });
   let result: Awaited<ReturnType<AndroidAdbExecutor>>;
   try {
     result = await installAndroidHelperReplacingInstalled(adb, artifact.apkPath, packageName, {
       provider: options.adbProvider ?? adb,
+      checkAdmission,
       uninstallFirst:
         reason === ANDROID_HELPER_INSTALL_STATE_REASONS.newer.reason ||
         (installedVersionCode !== undefined && installedVersionCode > versionCode),
@@ -253,8 +254,10 @@ export async function ensureAndroidSnapshotHelper(
       signal: options.signal,
     });
   } catch (error) {
+    checkAdmission?.();
     throw markAndroidSnapshotHelperInstallFailure(error, { packageName, versionCode });
   }
+  checkAdmission?.();
   if (result.exitCode !== 0) {
     throw markAndroidSnapshotHelperInstallFailure(
       androidAdbResultError('Failed to install Android snapshot helper', result, {
@@ -263,6 +266,7 @@ export async function ensureAndroidSnapshotHelper(
       }),
     );
   }
+  if (installCacheKey) verifiedSnapshotHelperApkPaths.set(installCacheKey, null);
   return {
     packageName,
     versionCode,

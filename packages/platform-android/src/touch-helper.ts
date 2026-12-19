@@ -21,7 +21,10 @@ import {
   type AndroidGestureViewportReading,
 } from './gesture-viewport.ts';
 import type { AndroidLoweredTouchPlan } from './touch-plan-lowering.ts';
-import { retireCanceledAndroidSnapshotHelperCommand } from './snapshot-helper-retirement.ts';
+import {
+  bindAndroidHelperRoute,
+  retireCanceledAndroidSnapshotHelperCommand,
+} from './snapshot-helper-retirement.ts';
 import {
   androidTouchInjectionRefusedError,
   discloseHelperTouchDispatch,
@@ -34,6 +37,7 @@ import {
   getLiveAndroidSnapshotHelperSession,
   runAndroidHelperOneShot,
   runAndroidHelperOperation,
+  requireHelperAdmission,
   type AndroidSnapshotHelperSession,
 } from './snapshot-helper-session-lifecycle.ts';
 import { buildAndroidSnapshotHelperCaptureOptions } from './snapshot-helper-capture.ts';
@@ -114,6 +118,15 @@ function androidDoubleTapUnsupported(
   );
 }
 
+async function prepareTouchHelper(device: DeviceInfo, signal?: AbortSignal) {
+  const route = bindAndroidHelperRoute(device);
+  const { prepareAndroidAutomationHelper, androidAutomationHelperIdentity } =
+    await import('./automation-helper-artifact.ts');
+  requireHelperAdmission(route.deviceKey);
+  const prepared = await prepareAndroidAutomationHelper(device, signal, route);
+  return { ...prepared, identity: androidAutomationHelperIdentity(prepared.artifact) };
+}
+
 async function executeAndroidTouchHelperRequest(
   device: DeviceInfo,
   request: AndroidTouchHelperGestureRequest | AndroidTouchHelperDoubleTapRequest,
@@ -127,9 +140,7 @@ async function sendTouchRequest(
   request: AndroidTouchHelperGestureRequest | AndroidTouchHelperDoubleTapRequest,
   signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
-  const { prepareAndroidAutomationHelper, androidAutomationHelperIdentity } =
-    await import('./automation-helper-artifact.ts');
-  const prepared = await prepareAndroidAutomationHelper(device, signal);
+  const prepared = await prepareTouchHelper(device, signal);
   if (request.kind === 'doubleTap' && !androidHelperPlansDoubleTap(prepared.artifact.manifest)) {
     throw androidDoubleTapUnsupported(device, prepared.artifact.manifest);
   }
@@ -153,7 +164,7 @@ async function sendTouchRequest(
           deviceKey: prepared.deviceKey,
           session,
           action: 'gesture',
-          helper: androidAutomationHelperIdentity(prepared.artifact),
+          helper: prepared.identity,
           payloadBase64,
           timeoutMs,
           signal,
@@ -208,9 +219,7 @@ async function readViewport(
   device: DeviceInfo,
   helper: AndroidHelperSessionOptions,
 ): Promise<AndroidGestureViewportReading> {
-  const { prepareAndroidAutomationHelper, androidAutomationHelperIdentity } =
-    await import('./automation-helper-artifact.ts');
-  const prepared = await prepareAndroidAutomationHelper(device);
+  const prepared = await prepareTouchHelper(device);
   // Without a live session both this read and the gesture that follows would each start their own
   // `am instrument`. The session outlives the command under this scope, so warming it here makes the
   // pair share one instrumentation; session teardown still owns the release.
@@ -235,7 +244,7 @@ async function readViewport(
         deviceKey: prepared.deviceKey,
         session,
         action: 'viewport',
-        helper: androidAutomationHelperIdentity(prepared.artifact),
+        helper: prepared.identity,
         timeoutMs: HELPER_VIEWPORT_TIMEOUT_MS,
       }));
     if (sessionHeaders) return readViewportResult(sessionHeaders);

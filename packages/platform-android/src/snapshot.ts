@@ -604,15 +604,14 @@ async function captureAndroidHelperContentAttempt(params: {
   artifact: AndroidSnapshotHelperArtifact;
   helperDeviceKey: string;
   ownsHelperSession: boolean;
-  installCheck: AndroidSnapshotHelperInstallCheck;
+  installCheck: ReturnType<typeof createAndroidHelperInstallStep>;
   attempt: number;
   previousContentReason: AndroidContentRecoveryReason | undefined;
 }): Promise<AndroidHelperContentAttempt> {
   const { options, adb, adbProvider, artifact, helperDeviceKey, attempt } = params;
   let helperCapture: AndroidUiHierarchyCapture;
   try {
-    // The command's install step runs here first; every launch below awaits the same result.
-    const install = await params.installCheck.ensure();
+    const install = await params.installCheck.prepare();
     const capture = await captureAndroidUiHierarchyFromHelper({
       idleWait: options.idleWait,
       signal: options.signal,

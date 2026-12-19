@@ -94,6 +94,7 @@ export type AndroidSnapshotHelperSessionHelperIdentity = {
 
 export type AndroidSnapshotHelperSession = {
   identity: string;
+  epoch: number;
   deviceKey: string;
   helper: AndroidSnapshotHelperSessionHelperIdentity;
   port: number;
@@ -134,11 +135,13 @@ export function markAndroidSnapshotHelperSessionDead(session: AndroidSnapshotHel
 /** The generation a caller holds is still the device's ready session. */
 export function isCurrentAndroidSnapshotHelperSession(
   session: AndroidSnapshotHelperSession,
+  identity?: string,
 ): boolean {
   return (
+    (identity === undefined || session.identity === identity) &&
     sessions().get(session.deviceKey) === session &&
     session.state.kind === 'ready' &&
-    !androidHelperAdmissionError(session.deviceKey, operationEpoch())
+    !androidHelperAdmissionError(session.deviceKey, Math.min(session.epoch, operationEpoch()))
   );
 }
 
@@ -341,27 +344,19 @@ export async function acquireAndroidSnapshotHelperSession(
   installCheck: AndroidSnapshotHelperInstallCheck,
 ): Promise<AndroidSnapshotHelperSessionAcquisition | undefined> {
   const { deviceKey } = options;
-  const checkAdmission = requireHelperAdmission.bind(null, deviceKey, operationEpoch());
+  const checkAdmission = bindAndroidHelperAdmission(deviceKey);
   checkAdmission();
-  if (!isAndroidHelperStateShared(deviceKey)) {
-    // A route-less provider's helper state lives for one operation, and a session outlives it.
+  const unavailable = !isAndroidHelperStateShared(deviceKey)
+    ? 'operation-local'
+    : !isAndroidSnapshotHelperSessionEnabled()
+      ? 'disabled'
+      : !options.adbProvider?.spawn
+        ? 'spawn-unavailable'
+        : undefined;
+  if (unavailable) {
     emitDiagnostic({
       phase: 'android_snapshot_helper_session_acquisition',
-      data: { outcome: 'operation-local' },
-    });
-    return undefined;
-  }
-  if (!isAndroidSnapshotHelperSessionEnabled()) {
-    emitDiagnostic({
-      phase: 'android_snapshot_helper_session_acquisition',
-      data: { outcome: 'disabled' },
-    });
-    return undefined;
-  }
-  if (!options.adbProvider?.spawn) {
-    emitDiagnostic({
-      phase: 'android_snapshot_helper_session_acquisition',
-      data: { outcome: 'spawn-unavailable' },
+      data: { outcome: unavailable },
     });
     return undefined;
   }
@@ -396,7 +391,7 @@ export async function getLiveAndroidSnapshotHelperSession(
 ): Promise<AndroidSnapshotHelperSession | undefined> {
   if (helperOperationScope.getStore()) requireHelperAdmission(deviceKey);
   const session = sessions().get(deviceKey);
-  if (session && session.state.kind !== 'ready') {
+  if (session && !isCurrentAndroidSnapshotHelperSession(session)) {
     await stopAndroidSnapshotHelperSession(session, { force: true });
     return undefined;
   }
@@ -417,6 +412,10 @@ function operationEpoch(): number {
   return helperOperationScope.getStore()?.epoch ?? androidHelperEpoch();
 }
 
+export function bindAndroidHelperAdmission(deviceKey: string): () => void {
+  return requireHelperAdmission.bind(null, deviceKey, operationEpoch());
+}
+
 export function requireHelperAdmission(deviceKey: string, epoch = operationEpoch()): void {
   const error = androidHelperAdmissionError(deviceKey, epoch);
   if (error) throw error;
@@ -434,7 +433,7 @@ async function resolveAndroidSnapshotHelperSession(
   }
   if (params.options.ownsHelperSession === false) {
     const live = sessions().get(params.deviceKey);
-    if (live && isReusableAndroidSnapshotHelperSession(live, params.identity)) return live;
+    if (live && isCurrentAndroidSnapshotHelperSession(live, params.identity)) return live;
     throw new AppError(
       'COMMAND_FAILED',
       'The active Android helper belongs to another capture identity.',
@@ -490,7 +489,7 @@ async function retireUnusableAndroidSnapshotHelperSession(
   identity: string,
 ): Promise<void> {
   const cached = sessions().get(deviceKey);
-  if (!cached || isReusableAndroidSnapshotHelperSession(cached, identity)) return;
+  if (!cached || isCurrentAndroidSnapshotHelperSession(cached, identity)) return;
   // A process that already exited cannot answer the forwarded port, so there is nothing left to ask
   // it to quit gracefully.
   await stopRegisteredSession(deviceKey, cached, { force: cached.state.kind === 'dead' });
@@ -579,7 +578,9 @@ export async function retireFailedAndroidSnapshotHelperSession(params: {
       signal: params.signal,
       cause: params.cause,
     });
-    if (!params.signal?.aborted) recordFailedSessionBackoff(params);
+    if (!params.signal?.aborted && !androidHelperAdmissionError(session.deviceKey, session.epoch)) {
+      recordFailedSessionBackoff(params);
+    }
   });
   if (retired) return;
   params.signal?.throwIfAborted();
@@ -633,19 +634,6 @@ export function recordAndroidSnapshotHelperReusedCapture(identity: string): void
   silentReusedSessions().delete(identity);
 }
 
-/**
- * A cached session is worth writing to only while it belongs to this helper build and its
- * instrumentation process is still running. The helper binds its session socket inside that
- * process, so a process that has exited has nobody left to accept on the forwarded port: the
- * command would die on a dead socket and fall back, instead of starting a helper that can answer.
- */
-function isReusableAndroidSnapshotHelperSession(
-  session: AndroidSnapshotHelperSession,
-  identity: string,
-): boolean {
-  return session.identity === identity && session.state.kind === 'ready';
-}
-
 async function startAndroidSnapshotHelperSession(
   params: AndroidSnapshotHelperSessionStart,
 ): Promise<AndroidSnapshotHelperSession> {
@@ -677,6 +665,7 @@ async function startAndroidSnapshotHelperSession(
   });
   const processRecord = recordInstrumentationProcess(childProcess);
   const session: AndroidSnapshotHelperSession = {
+    epoch: operationEpoch(),
     identity: params.identity,
     deviceKey: params.deviceKey,
     helper: {
@@ -799,6 +788,27 @@ export async function stopAndroidSnapshotHelperSession(
   );
 }
 
+/** Initial preparation takes a turn. Launches already in a turn call the same check directly. */
+export async function prepareAndroidHelperInstall(
+  deviceKey: string,
+  check: AndroidSnapshotHelperInstallCheck,
+  signal?: AbortSignal,
+) {
+  const checkAdmission = bindAndroidHelperAdmission(deviceKey);
+  return await inSessionTransition(
+    deviceKey,
+    async () => {
+      checkAdmission();
+      const session = sessions().get(deviceKey);
+      const install = await check.ensure();
+      if (session && install.installed) await stopRegisteredSession(deviceKey, session, { signal });
+      checkAdmission();
+      return install;
+    },
+    signal,
+  );
+}
+
 async function stopRegisteredSession(
   deviceKey: string,
   session: AndroidSnapshotHelperSession,
@@ -829,7 +839,7 @@ export async function runAndroidHelperOneShot<T>(
   launch: (checkAdmission: () => void) => Promise<T>,
 ): Promise<T> {
   const { deviceKey, signal } = params;
-  const checkAdmission = requireHelperAdmission.bind(null, deviceKey, operationEpoch());
+  const checkAdmission = bindAndroidHelperAdmission(deviceKey);
   return await trackAndroidHelperRouteOperation(
     deviceKey,
     async () =>
@@ -838,7 +848,11 @@ export async function runAndroidHelperOneShot<T>(
         async () => {
           checkAdmission();
           const current = sessions().get(deviceKey);
-          if (current?.state.kind === 'ready' && current !== params.replacing) {
+          if (
+            current &&
+            isCurrentAndroidSnapshotHelperSession(current) &&
+            current !== params.replacing
+          ) {
             throw androidSnapshotHelperSessionGenerationChanged(params.command, current.port);
           }
           if (current) {

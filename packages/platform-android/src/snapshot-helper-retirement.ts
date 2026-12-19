@@ -16,6 +16,7 @@ import {
   currentAndroidHostAdbRoute,
   endAndroidHostAdbRoute,
   resolveAndroidAdbRoute,
+  resolveAndroidAdbProvider,
 } from './adb-provider-scope.ts';
 import type { AndroidAdbRoute } from './adb-transport.ts';
 import type { AndroidAdbExecutor } from './snapshot-helper-types.ts';
@@ -72,6 +73,11 @@ const closedKeys = new Set<string>();
 const OPERATION_KEY = /^[a-z]+:operation-\d+:/;
 let nextRouteId = 1;
 let nextOperationId = 1;
+
+export function bindAndroidHelperRoute(device: DeviceInfo) {
+  const adbProvider = resolveAndroidAdbProvider(device);
+  return { adbProvider, deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device, adbProvider) };
+}
 
 /**
  * The key of a device's helper state on the route a command takes: the install memo, the session,
@@ -653,7 +659,10 @@ export async function retireStoppingSession(
     deviceExitObserved &&
     (await androidAdbForwardsDeviceExitStatus({
       adb,
-      ...(isAndroidHelperStateShared(deviceKey) ? { deviceKey } : {}),
+      ...(isAndroidHelperStateShared(deviceKey) &&
+      !androidHelperAdmissionError(deviceKey, session.epoch)
+        ? { deviceKey }
+        : {}),
       signal: options.signal,
     }));
   const { cleanupTimeoutMs, processExitTimeoutMs } = sessionStopBudgets(

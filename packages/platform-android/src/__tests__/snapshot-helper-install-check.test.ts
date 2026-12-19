@@ -13,6 +13,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { snapshotAndroid } from '../snapshot.ts';
 import { captureAndroidSnapshotWithHelper } from '../snapshot-helper-capture.ts';
 import {
+  createAndroidHelperInstallStep,
   createAndroidSnapshotHelperInstallCheck,
   ensureAndroidSnapshotHelper,
   resetAndroidSnapshotHelperInstallCache,
@@ -27,6 +28,7 @@ import type { AndroidSnapshotHelperInstallResult } from '../snapshot-helper-type
 import {
   ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT as artifact,
   createAndroidSnapshotHelperExecutor,
+  trustedInstalledSnapshotHelperResult,
 } from './test-utils/android-snapshot-helper.ts';
 import {
   androidSystemWindowOnlyXml,
@@ -142,6 +144,41 @@ test('a failed session start makes the next launch check the install again', asy
 
   await check.ensure();
   assert.equal(runs(), 2);
+});
+
+test('a different build installed between preparation and launch invalidates the first check', async () => {
+  const newer = {
+    ...artifact,
+    manifest: { ...artifact.manifest, versionCode: artifact.manifest.versionCode + 1 },
+  };
+  const provider = createPersistentSnapshotHelperProvider({
+    calls: [],
+    spawnArgs: [],
+    processes: [],
+  });
+  const exec = provider.exec;
+  let installed = artifact;
+  provider.exec = async (args, options) => {
+    if (args[0] === 'install' || args[0] === 'uninstall') {
+      if (args[0] === 'install') installed = installed === artifact ? newer : artifact;
+      return { exitCode: 0, stdout: 'Success', stderr: '' };
+    }
+    return trustedInstalledSnapshotHelperResult(args, installed) ?? (await exec(args, options));
+  };
+  const route = { adb: provider.exec, adbProvider: provider, deviceKey: DEVICE_KEY };
+  const step = (build: typeof artifact) =>
+    createAndroidHelperInstallStep({
+      ...route,
+      artifact: build,
+      command: 'snapshot',
+      installPolicy: 'missing-or-outdated',
+    });
+  const first = step(artifact);
+  await first.prepare();
+  await step(newer).prepare();
+  assert.equal(installed, newer);
+  assert.ok(await captureAndroidSnapshotWithHelperSession(route, first));
+  assert.equal(installed, artifact);
 });
 
 test('a capture that installs the helper keeps that session across a content re-capture', async () => {
