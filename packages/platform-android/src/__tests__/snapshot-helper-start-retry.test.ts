@@ -35,7 +35,10 @@ import { executeAndroidTouchHelperDoubleTap } from '../touch-helper.ts';
 import { createAndroidAdbRoute, serializeAndroidAdbInvocation } from '../adb-transport.ts';
 import { isRefusedInstrumentationStart } from '../instrumentation-helper.ts';
 import { snapshotAndroid } from '../snapshot.ts';
-import { resetAndroidSnapshotHelperInstallCache } from '../snapshot-helper-install.ts';
+import {
+  ensureAndroidSnapshotHelper,
+  resetAndroidSnapshotHelperInstallCache,
+} from '../snapshot-helper-install.ts';
 import {
   resetAndroidSnapshotHelperSessions,
   stopAndroidHostSnapshotHelperSession,
@@ -310,20 +313,35 @@ test('a reset during refused-start recovery revokes the second instrumentation c
   assert.equal(calls.filter(isOneShotRun).length, 1);
 });
 
-for (const action of ['snapshot', 'touch', 'install', 'uninstall', 'allowed'] as const) {
+for (const action of [
+  'snapshot',
+  'touch',
+  'install',
+  'uninstall',
+  'allowed',
+  'replaced',
+  'gesture replaced',
+] as const) {
   test(`offline local adb retries only an admitted helper command (${action})`, async () => {
     const artifact = ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT;
     const target = action === 'install' || action === 'uninstall' ? action : 'instrument';
+    const replaced = action === 'replaced' || action === 'gesture replaced';
+    let installs = 0;
+    let stops = 0;
     let attempts = 0;
     let closing: Promise<void> | undefined;
     bindAndroidAdbHostStub({
       files: createAndroidFileHost(),
       execAdb: async (invocation) => {
         const args = serializeAndroidAdbInvocation(invocation).slice(2);
+        if (args[0] === 'install') installs++;
+        if (isAndroidHelperRuntimeForceStop(args)) stops++;
         if (args.includes(target) && ++attempts === 1)
           return { exitCode: 1, stdout: '', stderr: 'error: device offline' };
         if (args[0] === 'wait-for-device') {
-          if (action === 'touch') closing = stopAndroidHostSnapshotHelperSession(device);
+          if (replaced)
+            await ensureAndroidSnapshotHelper({ adb: provider.exec, artifact: newerHelper });
+          else if (action === 'touch') closing = stopAndroidHostSnapshotHelperSession(device);
           else if (action !== 'allowed') closing = resetAndroidSnapshotHelperSessions();
           await new Promise<void>((resolve) => setImmediate(resolve));
         }
@@ -341,8 +359,9 @@ for (const action of ['snapshot', 'touch', 'install', 'uninstall', 'allowed'] as
       spawn: undefined,
       snapshotHelperArtifact: artifact,
     };
+    if (replaced) provider.route = undefined;
     const run =
-      action === 'touch'
+      action === 'touch' || action === 'gesture replaced'
         ? withAndroidAdbProvider(provider, { serial: device.id }, () =>
             executeAndroidTouchHelperDoubleTap(device, 1, 2),
           )
@@ -358,6 +377,13 @@ for (const action of ['snapshot', 'touch', 'install', 'uninstall', 'allowed'] as
     const error = await run.then(() => undefined, normalizeError);
     await closing;
     assert.equal(attempts, 1);
+    if (replaced) {
+      assert.equal(installs, 1);
+      assert.equal(stops, 0);
+      assert.equal(error?.details?.reason, 'android-snapshot-helper-not-current');
+      assert.equal(error?.details?.dispatched, 'no');
+      return;
+    }
     assert.equal(
       error?.details?.reason,
       action === 'touch'

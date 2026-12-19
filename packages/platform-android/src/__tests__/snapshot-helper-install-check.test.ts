@@ -34,6 +34,7 @@ import {
   createAndroidSnapshotHelperExecutor,
   helperBuilds,
   newerHelper,
+  trustedInstalledSnapshotHelperResult,
 } from './test-utils/android-snapshot-helper.ts';
 import {
   androidSystemWindowOnlyXml,
@@ -232,6 +233,83 @@ for (const outcome of [
       assert.equal(builds.installed(), outcome === 'success' ? artifact : undefined);
   });
 }
+
+test('a route-less launch refuses a build replaced after verification but before dispatch', async () => {
+  const builds = helperBuilds();
+  const adb = builds.wrapExec(async () => assert.fail('stale instrumentation'));
+  const check = createAndroidHelperInstallStep({
+    adb,
+    artifact,
+    deviceKey: getAndroidSnapshotHelperSessionDeviceKey(ANDROID_EMULATOR, adb),
+    command: 'snapshot',
+    installPolicy: 'missing-or-outdated',
+  });
+  const launch = await check.forLaunch(adb);
+  await ensureAndroidSnapshotHelper({ adb, artifact: newerHelper });
+  await assert.rejects(
+    async () => launch(['shell', 'am', 'instrument']),
+    isAndroidSnapshotHelperNotCurrentError,
+  );
+  assert.equal(check.failed(), true);
+  assert.equal(builds.installed(), newerHelper);
+});
+
+const pendingPhases = ['install', 'uninstall', 'retry'];
+test.each(pendingPhases)(
+  'a pending %s reply fences an older pull and a competing install',
+  async (phase) => {
+    const changed = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<void>();
+    const mutations: string[] = [];
+    let installed: typeof artifact | undefined = artifact;
+    const unexpected: (readonly string[])[] = [];
+    let replacement: Promise<AndroidSnapshotHelperInstallResult> | undefined;
+    const adb: AndroidAdbExecutor = async (args) => {
+      const ok = { exitCode: 0, stdout: '', stderr: '' };
+      if (args.includes('instrument') || isAndroidHelperRuntimeForceStop(args))
+        unexpected.push(args);
+      if (args[0] === 'install' || args[0] === 'uninstall') {
+        mutations.push(args[0]);
+        if (mutations.length === 1 && phase !== 'install')
+          return { ...ok, exitCode: 1, stderr: 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]' };
+        installed = args[0] === 'install' ? newerHelper : undefined;
+        if (mutations.length === pendingPhases.indexOf(phase) + 1) {
+          changed.resolve();
+          await reply.promise;
+        }
+        return ok;
+      }
+      const result = installed && trustedInstalledSnapshotHelperResult(args, installed);
+      if (args[0] === 'pull' && !replacement) {
+        replacement = ensureAndroidSnapshotHelper({ adb, artifact: newerHelper });
+        await changed.promise;
+      }
+      return result ?? ok;
+    };
+    try {
+      await assert.rejects(
+        snapshotAndroid(ANDROID_EMULATOR, { helperAdb: adb, helperArtifact: artifact }),
+        isAndroidSnapshotHelperNotCurrentError,
+      );
+      await assert.rejects(
+        ensureAndroidSnapshotHelper({ adb, artifact }),
+        isAndroidSnapshotHelperNotCurrentError,
+      );
+      assert.deepEqual(unexpected, []);
+    } finally {
+      reply.resolve();
+      await replacement;
+    }
+    assert.deepEqual(
+      mutations,
+      phase === 'install' ? ['install'] : ['install', 'uninstall', 'install'],
+    );
+    assert.equal(
+      (await ensureAndroidSnapshotHelper({ adb, artifact: newerHelper })).reason,
+      'current',
+    );
+  },
+);
 
 test.each([true, false])(
   'overlapping route-less replacements on the same executor: %s',

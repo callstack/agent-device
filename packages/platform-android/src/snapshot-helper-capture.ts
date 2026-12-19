@@ -36,7 +36,7 @@ import type {
   AndroidSnapshotHelperMetadata,
   AndroidSnapshotHelperOutput,
 } from './snapshot-helper-types.ts';
-import { admittedAdbCommand, type AndroidAdbProvider } from './adb-executor.ts';
+import type { AndroidAdbProvider } from './adb-executor.ts';
 import type { AndroidSnapshotHelperInstallCheck } from './snapshot-helper-install.ts';
 import {
   androidHelperEpoch,
@@ -89,8 +89,7 @@ export async function captureAndroidSnapshotWithHelper(
   checkAdmission?: () => void,
 ): Promise<AndroidSnapshotHelperOutput> {
   const epoch = androidHelperEpoch();
-  await installCheck.ensure();
-  const adb = admittedAdbCommand(checkAdmission, options.adb);
+  const adb = await installCheck.forLaunch(options.adb, checkAdmission);
   const resolved = resolveAndroidSnapshotHelperCaptureOptions(options);
   const retireCanceled = (cause: unknown) =>
     retireCanceledAndroidSnapshotHelperCommand({

@@ -15,6 +15,7 @@ import {
 } from './helper-package-install.ts';
 import { ANDROID_HELPER_INSTALL_STATE_REASONS } from './helper-artifacts.ts';
 import {
+  admittedAdbCommand,
   androidAdbResultError,
   type AndroidAdbExecutor,
   type AndroidAdbProvider,
@@ -98,6 +99,7 @@ type AndroidSnapshotHelperInstallOptions = {
  */
 export type AndroidSnapshotHelperInstallCheck = Readonly<{
   ensure(): Promise<AndroidSnapshotHelperInstallResult>;
+  forLaunch(adb: AndroidAdbExecutor, checkAdmission?: () => void): Promise<AndroidAdbExecutor>;
   failed(): boolean;
   forget(): void;
 }>;
@@ -106,6 +108,7 @@ export type AndroidSnapshotHelperInstallCheck = Readonly<{
 export function createAndroidSnapshotHelperInstallCheck(
   check: () => Promise<AndroidSnapshotHelperInstallResult>,
   cacheKey?: string,
+  verification?: LocalVerification,
 ): AndroidSnapshotHelperInstallCheck {
   let checked: Promise<AndroidSnapshotHelperInstallResult> | 'failed' | undefined;
   return {
@@ -119,6 +122,16 @@ export function createAndroidSnapshotHelperInstallCheck(
         if (checked === run) checked = 'failed';
         throw error;
       });
+    },
+    async forLaunch(adb, checkAdmission) {
+      await this.ensure();
+      return admittedAdbCommand(() => {
+        checkAdmission?.();
+        if (verification && !verification.current()) {
+          checked = 'failed';
+          throw helperChanged();
+        }
+      }, adb);
     },
     failed: () => checked === 'failed',
     forget: () => {
@@ -155,12 +168,13 @@ export function createAndroidHelperInstallStep(
   const { artifact, command, deviceKey, signal } = options;
   const { packageName, versionCode, sha256 } = artifact.manifest;
   const cacheKey = getInstallCacheKey(deviceKey, packageName, versionCode, sha256);
+  const verification = cacheKey ? undefined : localVerification(options.adb);
   let firstReason: AndroidSnapshotHelperInstallResult['reason'] | undefined;
-  const check = createAndroidSnapshotHelperInstallCheck(async () => {
+  const runCheck = async () => {
     const installPolicy = isAndroidHelperBorrowed() ? 'current-only' : options.installPolicy;
     const install = await withDiagnosticTimer(
       `android_${command}_helper_install`,
-      async () => await ensureAndroidSnapshotHelper({ ...options, installPolicy }),
+      async () => await verifyOrInstallSnapshotHelper({ ...options, installPolicy }, verification),
       {
         packageName: artifact.manifest.packageName,
         versionCode: artifact.manifest.versionCode,
@@ -181,7 +195,8 @@ export function createAndroidHelperInstallStep(
     });
     firstReason ??= install.reason;
     return install;
-  }, cacheKey);
+  };
+  const check = createAndroidSnapshotHelperInstallCheck(runCheck, cacheKey, verification);
   const prepare = () => prepareAndroidHelperInstall(deviceKey, check, signal);
   return {
     ...check,
@@ -192,21 +207,49 @@ export function createAndroidHelperInstallStep(
   };
 }
 
-// Unmarked providers have no route identity. An overlapping replacement invalidates an
-// in-flight inspection, but no operation may publish a verified build for another to use.
-const localInstallRevisions = new WeakMap<object, object>();
+// Route-less launches never share verification. A provider can invoke a second command
+// during a pull, so waiting on that command's turn here would deadlock.
+function localVerification(adb: AndroidAdbExecutor) {
+  const source = androidAdbExecutorSource(adb);
+  let revision = source.helperRevision;
+  const current = () => !source.replacingHelper && revision === source.helperRevision;
+  return {
+    current,
+    observe() {
+      if (source.replacingHelper) throw helperChanged();
+      revision = source.helperRevision;
+    },
+    begin() {
+      if (!current()) throw helperChanged();
+      source.replacingHelper = true;
+      revision = ++source.helperRevision;
+    },
+    finish() {
+      source.replacingHelper = false;
+    },
+  };
+}
+
+type LocalVerification = ReturnType<typeof localVerification>;
+
+function helperChanged(build?: { packageName: string; versionCode: number }) {
+  return new AppError('COMMAND_FAILED', 'Android helper changed during verification', {
+    ...build,
+    reason: SNAPSHOT_HELPER_INSTALL_REASONS.notCurrent.reason,
+    dispatched: 'no',
+  });
+}
 
 async function inspectSnapshotHelper(
   options: AndroidSnapshotHelperInstallOptions,
-  cacheKey: string | undefined,
+  verification: LocalVerification | undefined,
   checkAdmission: (() => void) | undefined,
 ) {
   const { adb, artifact, signal } = options;
   const { packageName, versionCode, sha256 } = artifact.manifest;
   const adbProvider = normalizeAdbProvider(options.adbProvider, adb);
-  const source = androidAdbExecutorSource(adb);
   for (let attempt = 0; attempt < 2; attempt++) {
-    const revision = localInstallRevisions.get(source);
+    verification?.observe();
     const state = await inspectInstalledAndroidHelper({
       adb,
       adbProvider,
@@ -216,18 +259,20 @@ async function inspectSnapshotHelper(
       signal,
     });
     checkAdmission?.();
-    if (cacheKey || revision === localInstallRevisions.get(source)) return state;
+    if (!verification || verification.current()) return state;
   }
-  throw new AppError('COMMAND_FAILED', 'Android helper changed during verification', {
-    reason: SNAPSHOT_HELPER_INSTALL_REASONS.notCurrent.reason,
-    packageName,
-    versionCode,
-    dispatched: 'no',
-  });
+  throw helperChanged({ packageName, versionCode });
 }
 
-export async function ensureAndroidSnapshotHelper(
+export function ensureAndroidSnapshotHelper(
   options: AndroidSnapshotHelperInstallOptions,
+): Promise<AndroidSnapshotHelperInstallResult> {
+  return verifyOrInstallSnapshotHelper(options);
+}
+
+async function verifyOrInstallSnapshotHelper(
+  options: AndroidSnapshotHelperInstallOptions,
+  verification?: LocalVerification,
 ): Promise<AndroidSnapshotHelperInstallResult> {
   const { adb, artifact, deviceKey } = options;
   const checkAdmission = deviceKey ? bindAndroidHelperAdmission(deviceKey) : undefined;
@@ -254,7 +299,8 @@ export async function ensureAndroidSnapshotHelper(
   checkAdmission?.();
   forgetInstalledSnapshotHelper(installCacheKey);
   await verifyAndroidHelperApkChecksum(artifact.apkPath, sha256, 'Android snapshot helper');
-  const installedState = await inspectSnapshotHelper(options, installCacheKey, checkAdmission);
+  if (!installCacheKey) verification ??= localVerification(adb);
+  const installedState = await inspectSnapshotHelper(options, verification, checkAdmission);
   const { installedVersionCode, installedSha256, reason } = installedState;
 
   checkAdmission?.();
@@ -284,6 +330,7 @@ export async function ensureAndroidSnapshotHelper(
 
   if (deviceKey) forgetAndroidSnapshotHelperInstall({ deviceKey, packageName });
   let result: Awaited<ReturnType<AndroidAdbExecutor>>;
+  verification?.begin();
   try {
     result = await installAndroidHelperReplacingInstalled(adb, artifact.apkPath, packageName, {
       provider: options.adbProvider ?? adb,
@@ -296,7 +343,7 @@ export async function ensureAndroidSnapshotHelper(
     checkAdmission?.();
     throw markAndroidSnapshotHelperInstallFailure(error, { packageName, versionCode });
   } finally {
-    if (!installCacheKey) localInstallRevisions.set(androidAdbExecutorSource(adb), {});
+    verification?.finish();
   }
   checkAdmission?.();
   if (result.exitCode !== 0) {
