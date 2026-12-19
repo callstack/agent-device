@@ -50,11 +50,11 @@ export async function prepareAndroidAutomationHelper(
 ): Promise<PreparedAndroidAutomationHelper> {
   signal?.throwIfAborted();
   const adbProvider = resolveAndroidAdbProvider(device);
+  const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(device, adbProvider);
   // Same artifact precedence as snapshot capture: a provider-supplied helper artifact overrides
   // the bundled one so both transports install and run the single shared helper (issue #1275).
   const artifact =
     adbProvider.snapshotHelperArtifact ?? (await resolveAndroidAutomationHelperArtifact());
-  const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(device, adbProvider);
   const installCheck = createAndroidHelperInstallStep({
     adb: adbProvider.exec,
     adbProvider,

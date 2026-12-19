@@ -3,7 +3,8 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { shellFragment } from '@agent-device/kernel/device-shell';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import { sleep } from '@agent-device/host-kit/retry';
+import { once } from 'node:events';
+import { openScope, sleep } from '@agent-device/host-kit/retry';
 import { findPidToken } from './perf-native-process.ts';
 import {
   runAdbShell,
@@ -11,7 +12,11 @@ import {
   type AndroidAdbProcess,
   type AndroidAdbProvider,
 } from './adb-executor.ts';
-import { resolveAndroidAdbRoute } from './adb-provider-scope.ts';
+import {
+  currentAndroidHostAdbRoute,
+  endAndroidHostAdbRoute,
+  resolveAndroidAdbRoute,
+} from './adb-provider-scope.ts';
 import type { AndroidAdbRoute } from './adb-transport.ts';
 import type { AndroidAdbExecutor } from './snapshot-helper-types.ts';
 import { androidAdbForwardsDeviceExitStatus } from './adb-shell-protocol.ts';
@@ -107,19 +112,79 @@ export function isAndroidHelperStateShared(deviceKey: string): boolean {
   return !OPERATION_KEY.test(deviceKey) && !closedKeys.has(deviceKey);
 }
 
-/** The keys a route's shared state lives under, read without closing the route. */
-export function androidHelperRouteKeys(route: AndroidAdbRoute): readonly string[] {
-  return [...(routeKeys.get(route) ?? [])];
+const admissionsSlot = Symbol('androidHelperAdmissions');
+const androidHelperAdmissions = (): {
+  value: number;
+  reset: number;
+  host: Map<string, number | 'closing'>;
+} => runtimeSlot(admissionsSlot, () => ({ value: 0, reset: 0, host: new Map() }));
+
+export function androidHelperEpoch(): number {
+  return androidHelperAdmissions().value;
 }
 
-/** Whether this key belongs to a route its owner closed. */
-export function isAndroidHelperRouteClosed(deviceKey: string): boolean {
-  return closedKeys.has(deviceKey);
+export function revokeAndroidHelperAdmissions(): void {
+  const state = androidHelperAdmissions();
+  state.reset = ++state.value;
 }
 
-/** Whether a release under this key is still unproven, for the next acquire to recover. */
-export function hasPendingAndroidSnapshotHelperRetirement(deviceKey: string): boolean {
-  return pendingRetirements().has(deviceKey);
+const HELPER_ADMISSION_REASONS = {
+  // A reset revoked the operation before it could use the helper.
+  revoked: { reason: 'android-snapshot-helper-admission-revoked' },
+  // The route closed before the operation could use the helper.
+  routeClosed: { reason: 'android-snapshot-helper-route-closed' },
+} as const satisfies ReasonTable<'android snapshot helper admission'>;
+
+export function androidHelperAdmissionError(
+  deviceKey: string,
+  epoch: number,
+): AppError | undefined {
+  const { host, reset } = androidHelperAdmissions();
+  const hostEpoch = host.get(deviceKey) ?? 0;
+  const closed = closedKeys.has(deviceKey) || hostEpoch === 'closing' || epoch < hostEpoch;
+  if (!closed && epoch >= reset) return;
+  const reasons = HELPER_ADMISSION_REASONS;
+  return new AppError('COMMAND_FAILED', 'Android helper admission was revoked.', {
+    reason: closed ? reasons.routeClosed.reason : reasons.revoked.reason,
+    dispatched: 'no',
+  });
+}
+
+export function isAndroidHelperAdmissionRevoked(error: unknown): boolean {
+  const reason = error instanceof AppError ? error.details?.reason : undefined;
+  return (
+    reason === HELPER_ADMISSION_REASONS.revoked.reason ||
+    reason === HELPER_ADMISSION_REASONS.routeClosed.reason
+  );
+}
+
+/** Keep a host key and its queue until every launch and release on it is accounted for. */
+export async function retireAndroidHostRoute(
+  serial: string,
+  stop: StopRouteKey,
+): Promise<readonly string[]> {
+  const route = currentAndroidHostAdbRoute(serial);
+  if (!route) return [];
+  const keys = [...(routeKeys.get(route) ?? [])];
+  const state = androidHelperAdmissions();
+  if (keys.some((key) => state.host.get(key) === 'closing')) return [];
+  for (const key of keys) state.host.set(key, 'closing');
+  try {
+    const stopped = await retireAndroidHelperKeys(keys, stop, {
+      cause: 'The local owner closed it.',
+    });
+    if (!stopped || keys.some((key) => pendingRetirements().has(key))) return [];
+    if (currentAndroidHostAdbRoute(serial) !== route) return [];
+    endAndroidHostAdbRoute(serial);
+    return closeAndroidHelperRouteKeys(route);
+  } finally {
+    // A retained key admits only operations that began after this close.
+    const epoch = ++state.value;
+    for (const key of keys) {
+      if (closedKeys.has(key)) state.host.delete(key);
+      else state.host.set(key, epoch);
+    }
+  }
 }
 
 /**
@@ -216,6 +281,7 @@ export async function recordAndroidSnapshotHelperRelease(params: {
   packageName: string;
   adb: AndroidAdbExecutor;
   cause: unknown;
+  deadline?: AbortSignal;
   /** Release the caller already proved, for example by an acknowledged and clean helper quit. */
   release?: AndroidSnapshotHelperRuntimeRelease;
 }): Promise<AndroidSnapshotHelperRuntimeRelease> {
@@ -224,6 +290,7 @@ export async function recordAndroidSnapshotHelperRelease(params: {
     (await readAndroidSnapshotHelperRuntimeRelease({
       adb: params.adb,
       packageName: params.packageName,
+      signal: params.deadline,
     }));
   if (release === 'released') {
     pendingRetirements().delete(params.deviceKey);
@@ -280,6 +347,7 @@ function createAndroidSnapshotHelperRuntimeOccupiedError(params: {
  * it, so a helper package with no process cannot be holding the device.
  */
 async function readAndroidSnapshotHelperRuntimeRelease(params: {
+  signal?: AbortSignal;
   adb: AndroidAdbExecutor;
   packageName: string;
 }): Promise<AndroidSnapshotHelperRuntimeRelease> {
@@ -298,7 +366,11 @@ async function readAndroidSnapshotHelperRuntimeRelease(params: {
         // fallback operator instead of receiving a literal `||` argument.
         shellFragment(`|| echo ${ANDROID_SNAPSHOT_HELPER_NO_HELPER_ANSWER}`),
       ],
-      { allowFailure: true, timeoutMs: ANDROID_SNAPSHOT_HELPER_DEVICE_RETIREMENT_TIMEOUT_MS },
+      {
+        allowFailure: true,
+        timeoutMs: ANDROID_SNAPSHOT_HELPER_DEVICE_RETIREMENT_TIMEOUT_MS,
+        signal: params.signal,
+      },
     );
     const stdout = result.stdout.trim();
     if (findPidToken(stdout)) return 'occupied';
@@ -326,8 +398,10 @@ export async function settleAndroidSnapshotHelperSessionCleanup(params: {
    * paths that distrust the helper's output require the stop regardless of that evidence.
    */
   forceStopRuntime: boolean;
+  deadline?: AbortSignal;
 }): Promise<{ timedOut: boolean }> {
-  const signal = AbortSignal.timeout(params.timeoutMs);
+  const timeout = AbortSignal.timeout(params.timeoutMs);
+  const signal = params.deadline ? AbortSignal.any([timeout, params.deadline]) : timeout;
   const [, forwardRemoved] = await Promise.all([
     params.forceStopRuntime
       ? stopAndroidSnapshotHelperRuntime({
@@ -443,9 +517,53 @@ export function resetAndroidSnapshotHelperRetirements(): void {
   pendingRetirements().clear();
 }
 
-/** Drops one closed route's pending release: the route's owner reported it when it closed. */
-export function forgetAndroidSnapshotHelperRetirement(deviceKey: string): boolean {
-  return pendingRetirements().delete(deviceKey);
+export function forgetAndroidSnapshotHelperRetirement(deviceKey: string): void {
+  if (pendingRetirements().delete(deviceKey)) reportUncertainRelease(deviceKey);
+}
+
+function reportUncertainRelease(deviceKey: string): void {
+  emitDiagnostic({
+    level: 'warn',
+    phase: 'android_snapshot_helper_release_uncertain',
+    data: { deviceKey },
+  });
+}
+
+const TEARDOWN_TIMEOUT_MS = 10_000;
+export const ROUTE_DRAIN_TIMEOUT_MS =
+  TEARDOWN_TIMEOUT_MS - ANDROID_SNAPSHOT_HELPER_DEVICE_RETIREMENT_TIMEOUT_MS;
+type StopRouteKey = (
+  key: string,
+  options: AndroidSnapshotHelperSessionStopOptions,
+) => Promise<boolean>;
+
+/** Bound the owner's wait even when a transport keeps its queue turn after cancellation. */
+export async function retireAndroidHelperKeys(
+  keys: readonly string[],
+  stop: StopRouteKey,
+  options: Pick<AndroidSnapshotHelperSessionStopOptions, 'cause' | 'adb'>,
+): Promise<boolean> {
+  const deadline = openScope(undefined, {
+    maxMs: TEARDOWN_TIMEOUT_MS,
+    expired: () => new Error('Android helper teardown timed out'),
+  });
+  const { signal } = deadline;
+  const expired = once(signal, 'abort').then(() => false);
+  try {
+    const results = await Promise.all(
+      keys.map(async (key) => {
+        const work = stop(key, { ...options, signal, deadline: signal }).then((released) =>
+          deadline.commit(() => released),
+        );
+        const stopped = await Promise.race([work, expired]).catch(() => false);
+        if (!stopped) reportUncertainRelease(key);
+        return stopped;
+      }),
+    );
+    return results.every(Boolean);
+  } finally {
+    deadline.close();
+  }
 }
 
 /**
@@ -507,6 +625,8 @@ export type AndroidSnapshotHelperSessionStopOptions = {
   resetRuntime?: boolean;
   signal?: AbortSignal;
   cause?: unknown;
+  /** Unlike caller cancellation, an owner deadline also bounds forced cleanup. */
+  deadline?: AbortSignal;
   /** The route's teardown transport, when its owner closes it; else the one the session launched on. */
   adb?: AndroidAdbExecutor;
 };
@@ -552,6 +672,7 @@ export async function retireStoppingSession(
       port: session.port,
       packageName: session.helper.packageName,
       timeoutMs: cleanupTimeoutMs,
+      deadline: options.deadline,
       forceStopRuntime: options.resetRuntime === true || !releaseProvenByQuit,
     }),
   ]);
@@ -562,6 +683,7 @@ export async function retireStoppingSession(
     packageName: session.helper.packageName,
     adb,
     cause: options.cause,
+    deadline: options.deadline,
     ...(releaseProvenByQuit ? { release: 'released' as const } : {}),
   });
   emitDiagnostic({

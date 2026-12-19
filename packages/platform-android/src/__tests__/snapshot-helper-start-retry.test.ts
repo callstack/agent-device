@@ -275,6 +275,22 @@ test('a helper the system refuses to start twice reports the refusal', async () 
   });
 });
 
+test('a reset during refused-start recovery revokes the second instrumentation call', async () => {
+  const { provider, calls } = freshlyBootedHelper([INSTRUMENTATION_FAILED_RUN]);
+  const exec = provider.exec;
+  let reset: Promise<void> | undefined;
+  provider.exec = async (args, options) => {
+    if (isAndroidHelperRuntimeForceStop(args) && calls.some(isOneShotRun)) {
+      reset ??= resetAndroidSnapshotHelperSessions();
+    }
+    return await exec(args, options);
+  };
+  const error = await snapshotRejection(provider);
+  await reset;
+  assert.equal(error.details?.reason, 'android-snapshot-helper-admission-revoked');
+  assert.equal(calls.filter(isOneShotRun).length, 1);
+});
+
 // The reset before the second start is a force-stop and then a settle delay; a cancellation in either
 // ends the capture there.
 for (const cancelPoint of ['force-stop', 'settle delay'] as const) {

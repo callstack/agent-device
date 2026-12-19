@@ -701,13 +701,19 @@ These reasons can come from more than one command.
 | `android_snapshot_helper_session_ready_malformed` | The readiness record the helper sent does not prove this session's protocol, socket, or secret. |
 | `android_snapshot_helper_session_exited_before_ready` | The helper process ended before it reported readiness. |
 
+### Android snapshot helper admission
+
+| Reason | Meaning |
+| --- | --- |
+| `android-snapshot-helper-admission-revoked` | A reset revoked the operation before it could use the helper. |
+| `android-snapshot-helper-route-closed` | The route closed before the operation could use the helper. |
+
 ### Android snapshot helper ownership
 
 | Reason | Meaning |
 | --- | --- |
 | `android-snapshot-helper-ownership-mismatch` | The helper changed or ended before a non-owning read could use its admitted identity. |
-| `android-snapshot-helper-session-unpublished` | A start finished after its route closed, its process exited or a reset began, so it was never published. |
-| `android-snapshot-helper-route-closed` | The route closed while a one-shot launch waited for its turn, so nothing was launched on it. |
+| `android-snapshot-helper-session-unpublished` | The helper process exited before its session could be published. |
 
 ### Android snapshot helper read
 

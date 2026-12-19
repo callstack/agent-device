@@ -2,6 +2,11 @@
 // decided in that device's turn, so a command that lost its generation never reaches the next one.
 import assert from 'node:assert/strict';
 import type net from 'node:net';
+import { isUnreadableCaptureContentError } from '@agent-device/contracts/android-snapshot-quality';
+import {
+  countDiagnosticEventsByPhase,
+  withDiagnosticsScope,
+} from '@agent-device/host-kit/diagnostics';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 import {
   captureAndroidSnapshotWithHelperSession,
@@ -19,6 +24,7 @@ import {
   runAndroidHelperOneShot,
   runAndroidHelperOperation,
   stopAndroidSnapshotHelperSession,
+  stopAndroidHostSnapshotHelperSession,
   trackAndroidHelperRouteOperation,
   type AndroidSnapshotHelperSession,
 } from '../snapshot-helper-session-lifecycle.ts';
@@ -33,12 +39,17 @@ import {
   createPersistentSnapshotHelperProvider,
   FakeAndroidProcess,
   androidHelperRuntimeProbeResult,
+  androidSystemWindowOnlyXml,
+  isAndroidHelperForwardRemoval,
   isAndroidHelperRuntimeForceStop,
   isAndroidHelperRuntimeProbe,
   type PersistentSnapshotHelperProviderOptions,
 } from './snapshot-helper-session.fixtures.ts';
 import { captureAndroidUiHierarchy } from '../snapshot.ts';
-import { readAndroidTouchHelperViewportReading } from '../touch-helper.ts';
+import {
+  executeAndroidTouchHelperDoubleTap,
+  readAndroidTouchHelperViewportReading,
+} from '../touch-helper.ts';
 import { prepareAndroidAutomationHelper } from '../automation-helper-artifact.ts';
 import {
   withAndroidAdbProvider,
@@ -54,6 +65,12 @@ import {
 beforeEach(resetAndroidSnapshotHelperSessions);
 afterEach(resetAndroidSnapshotHelperSessions);
 
+const revoked = {
+  details: { reason: 'android-snapshot-helper-admission-revoked', dispatched: 'no' },
+};
+const closedRoute = {
+  details: { reason: 'android-snapshot-helper-route-closed', dispatched: 'no' },
+};
 const PACKAGE = artifact.manifest.packageName;
 let deviceSequence = 0;
 
@@ -253,9 +270,10 @@ test('a start that finishes after its route closed is never published', async ()
   const capture = device.capture();
   await vi.waitFor(() => assert.equal(device.spawnArgs.length, 1));
 
-  await closeAndroidAdbRoute(device.provider.route!);
-
-  assert.equal(await capture, undefined);
+  await Promise.all([
+    assert.rejects(capture, closedRoute),
+    closeAndroidAdbRoute(device.provider.route!),
+  ]);
   assert.equal(await getLiveAndroidSnapshotHelperSession(device.deviceKey), undefined);
   assert.equal(device.processes[0]!.killed, true);
 });
@@ -298,15 +316,14 @@ test('a route close stays bounded while a start waits on a forward that never an
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   try {
     const closing = closeAndroidAdbRoute(device.provider.route!);
-    // The drain deadline, then the bound on the stop's own turn.
-    await vi.advanceTimersByTimeAsync(12_000);
+    await vi.advanceTimersByTimeAsync(10_000);
     await closing;
   } finally {
     vi.useRealTimers();
   }
   forward.open();
 
-  assert.equal(await capture, undefined);
+  await assert.rejects(capture, closedRoute);
   assert.equal(device.spawnArgs.length, 0, 'the late start launched nothing on the closed route');
 });
 
@@ -323,17 +340,17 @@ test('a route close stops the ready session even when a tracked operation outliv
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   try {
     const closing = closeAndroidAdbRoute(device.provider.route!);
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(8_000);
     await closing;
   } finally {
     vi.useRealTimers();
+    operation.open();
+    await running;
   }
 
   assert.equal(await getLiveAndroidSnapshotHelperSession(device.deviceKey), undefined);
   assert.equal(session.state.kind, 'stopping');
   assert.ok(device.sessionRequests.some((request) => request.startsWith('quit ')));
-  operation.open();
-  await running;
 });
 
 test('a capture held for a replaced generation is refused and reaches nothing', async () => {
@@ -592,27 +609,251 @@ test('unusable content retires the session or one-shot run that produced it and 
   assert.equal(forceStops(device.calls), 1);
 });
 
-test('a reset while a capture checks its install keeps that capture from publishing a session', async () => {
-  const install = barrier();
-  let held = false;
-  const device = createDevice({
-    wrapExec: (exec) => async (args, options) => {
-      if (!held && trustedInstalledSnapshotHelperResult(args)) {
-        held = true;
-        await install.opened;
-      }
-      return await exec(args, options);
-    },
+for (const command of ['snapshot', 'viewport', 'double tap', 'viewport fallback'] as const) {
+  test(`reset during ${command} preparation revokes both launch paths`, async () => {
+    let reset: Promise<void> | undefined;
+    let failed = false;
+    const device = createDevice({
+      wrapExec: (exec) => async (args, options) => {
+        if (
+          (command !== 'viewport fallback' || failed) &&
+          trustedInstalledSnapshotHelperResult(args)
+        ) {
+          reset ??= resetAndroidSnapshotHelperSessions();
+        }
+        return await exec(args, options);
+      },
+    });
+    if (command === 'viewport fallback') {
+      device.provider.spawn = () => {
+        failed = true;
+        const process = new FakeAndroidProcess();
+        setImmediate(() => process.emitExit(1, null));
+        return process;
+      };
+    }
+    const read = device.inScope(async () => {
+      if (command === 'double tap')
+        return await executeAndroidTouchHelperDoubleTap(ANDROID_EMULATOR, 1, 2);
+      const scope = { helperSessionScope: 'daemon-session' } as const;
+      return command === 'snapshot'
+        ? await captureAndroidUiHierarchy(ANDROID_EMULATOR, scope)
+        : await readAndroidTouchHelperViewportReading(ANDROID_EMULATOR, scope);
+    });
+    await assert.rejects(read, revoked);
+    await reset;
+    assert.equal(device.spawnArgs.length + oneShotLaunches(device.calls), 0);
+    assert.equal(forceStops(device.calls), failed ? 1 : 0);
   });
-  const capture = device.daemonCapture();
-  await vi.waitFor(() => assert.equal(held, true));
+}
 
-  await resetAndroidSnapshotHelperSessions();
-  install.open();
-  await capture;
+test('an unusable borrowed snapshot stays borrowed through every content retry', async () => {
+  const device = createDevice({
+    sessionXml: (generation, read) =>
+      generation === 2 && read > 1
+        ? androidSystemWindowOnlyXml()
+        : '<hierarchy><node text="ready" bounds="[0,0][10,10]" /></hierarchy>',
+  });
+  await device.daemonCapture();
+  device.stallNextRead();
+  const read = device.daemonCapture();
+  await vi.waitFor(() => assert.equal(device.reads(), 2));
+  const successor = await replaceGeneration(device);
+  const stops = forceStops(device.calls);
+  device.dropConnections();
+  await assert.rejects(read, isUnreadableCaptureContentError);
+  assert.ok(device.reads() >= 5);
+  assert.equal(await device.live(), successor);
+  assert.equal(forceStops(device.calls), stops);
+  assert.equal(oneShotLaunches(device.calls), 0);
+});
 
-  assert.equal(await getLiveAndroidSnapshotHelperSession(device.deviceKey), undefined);
-  assert.equal(device.spawnArgs.length, 0);
+for (const phase of ['install', 'handshake'] as const) {
+  test(`reset during gesture ${phase} prevents a session write`, async () => {
+    const servers: net.Server[] = [];
+    const install = barrier();
+    const entered = barrier();
+    let held = false;
+    const device = createDevice({
+      servers,
+      wrapExec: (exec) => async (args, options) => {
+        if (phase === 'install' && !held && trustedInstalledSnapshotHelperResult(args)) {
+          held = true;
+          entered.open();
+          await install.opened;
+        }
+        return await exec(args, options);
+      },
+    });
+    let reset: Promise<void> | undefined;
+    if (phase === 'handshake') {
+      await device.daemonCapture();
+      servers[0]!.once('connection', () => {
+        reset = resetAndroidSnapshotHelperSessions();
+      });
+    }
+    const gesture = device.inScope(() =>
+      executeAndroidTouchHelperDoubleTap(ANDROID_EMULATOR, 1, 2),
+    );
+    if (phase === 'install') {
+      await entered.opened;
+      await resetAndroidSnapshotHelperSessions();
+      await device.daemonCapture();
+      install.open();
+    }
+    await assert.rejects(gesture, revoked);
+    await reset;
+    assert.equal(
+      device.sessionRequests.some((frame) => frame.startsWith('gesture ')),
+      false,
+    );
+    if (held) assert.ok(await device.live());
+  });
+}
+
+for (const phase of ['one-shot', 'force-stop'] as const) {
+  test(`host close keeps a replacement behind a stalled ${phase}`, async () => {
+    const gate = barrier();
+    const entered = barrier();
+    const device = createDevice({
+      wrapExec: (exec) => async (args, options) => {
+        if (isAndroidHelperRuntimeForceStop(args)) {
+          entered.open();
+          await gate.opened;
+        }
+        return await exec(args, options);
+      },
+    });
+    const key = () => getAndroidSnapshotHelperSessionDeviceKey(ANDROID_EMULATOR);
+    const deviceKey = key();
+    const capture = () =>
+      captureAndroidSnapshotWithHelperSession(
+        { ...device.options, deviceKey: key() },
+        currentInstallCheck(),
+      );
+    if (phase === 'force-stop') await capture();
+    const session = await getLiveAndroidSnapshotHelperSession(deviceKey);
+    assert.equal(Boolean(session), phase === 'force-stop');
+    const drain = barrier();
+    const running = session
+      ? trackAndroidHelperRouteOperation(deviceKey, () => drain.opened)
+      : runAndroidHelperOneShot(
+          { deviceKey, adb: device.provider.exec, command: 'snapshot' },
+          async (check) => {
+            entered.open();
+            await gate.opened;
+            assert.throws(check, closedRoute);
+          },
+        );
+    if (!session) await entered.opened;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const closing = stopAndroidHostSnapshotHelperSession(ANDROID_EMULATOR);
+      const stop = session && stopAndroidSnapshotHelperSession(session, { force: true });
+      await entered.opened;
+      drain.open();
+      await vi.advanceTimersByTimeAsync(10_000);
+      await closing;
+      vi.useRealTimers();
+      assert.equal(key(), deviceKey);
+      const replacement = capture();
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(device.spawnArgs.length, session ? 1 : 0);
+      gate.open();
+      await Promise.all([stop, running, replacement]);
+      assert.equal(device.spawnArgs.length, session ? 2 : 1);
+    } finally {
+      gate.open();
+      vi.useRealTimers();
+      await stopAndroidHostSnapshotHelperSession(ANDROID_EMULATOR);
+    }
+    assert.notEqual(key(), deviceKey);
+  });
+}
+
+for (const action of ['reset', 'close'] as const) {
+  test(`${action} bounds a stop whose transport ignores abort`, async () => {
+    const gate = barrier();
+    const entered = barrier();
+    let signal: AbortSignal | undefined;
+    const stuck = createDevice({
+      wrapExec: (exec) => async (args, options) => {
+        if (action === 'close' && args[0] === 'features')
+          return { exitCode: 0, stdout: '', stderr: '' };
+        if (
+          action === 'reset'
+            ? isAndroidHelperForwardRemoval(args)
+            : isAndroidHelperRuntimeProbe(args)
+        ) {
+          signal = options?.signal;
+          entered.open();
+          await gate.opened;
+        }
+        return await exec(args, options);
+      },
+    });
+    await stuck.capture();
+    const healthy = createDevice();
+    let running: Promise<void> | undefined;
+    if (action === 'reset') {
+      const { deviceKey, adb } = createDevice().options;
+      running = runAndroidHelperOneShot({ deviceKey, adb, command: 'snapshot' }, async (check) => {
+        await gate.opened;
+        check();
+      });
+      await healthy.capture();
+    }
+    const healthySession = running && (await healthy.live());
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await withDiagnosticsScope({}, async () => {
+        const closing =
+          action === 'reset'
+            ? resetAndroidSnapshotHelperSessions()
+            : closeAndroidAdbRoute(stuck.provider.route!);
+        await entered.opened;
+        if (healthySession) {
+          await healthySession.processRecord.closed;
+          assert.equal(healthySession.process.exitCode, 0);
+        }
+        await vi.advanceTimersByTimeAsync(10_000);
+        await closing;
+        assert.equal(
+          countDiagnosticEventsByPhase(['android_snapshot_helper_release_uncertain']),
+          running ? 2 : 1,
+        );
+      });
+      assert.equal(signal?.aborted, true);
+      assert.equal(await getLiveAndroidSnapshotHelperSession(healthy.deviceKey), undefined);
+    } finally {
+      vi.useRealTimers();
+      gate.open();
+      if (running) await assert.rejects(running, revoked);
+    }
+  });
+}
+
+test('reset preserves a successor hold and pending release published while it drains', async () => {
+  const prior = createDevice();
+  const next = createDevice();
+  const gate = barrier();
+  const old = trackAndroidHelperRouteOperation(prior.deviceKey, () => gate.opened);
+  const reset = resetAndroidSnapshotHelperSessions();
+  await holdAndroidSnapshotHelperSessionForOperation(next.deviceKey, async () => {
+    await next.daemonCapture();
+    await recordAndroidSnapshotHelperRelease({
+      ...prior.options,
+      packageName: PACKAGE,
+      cause: 'offline',
+      release: 'unknown',
+    });
+    gate.open();
+    await Promise.all([old, reset]);
+    assert.ok(await next.live());
+  });
+  assert.equal(await getLiveAndroidSnapshotHelperSession(next.deviceKey), undefined);
+  await prior.capture();
+  assert.equal(forceStops(prior.calls), 1);
 });
 
 test('a command capture that reused a starting session leaves it to its owner', async () => {
@@ -647,8 +888,7 @@ test('a reset during a start leaves no session and ends the started helper', asy
   const capture = device.capture();
   await vi.waitFor(() => assert.equal(device.spawnArgs.length, 1));
 
-  await resetAndroidSnapshotHelperSessions();
-  await capture;
+  await Promise.all([assert.rejects(capture, revoked), resetAndroidSnapshotHelperSessions()]);
 
   assert.equal(await getLiveAndroidSnapshotHelperSession(device.deviceKey), undefined);
   assert.equal(device.processes[0]!.killed, true);

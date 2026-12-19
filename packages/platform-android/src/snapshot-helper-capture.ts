@@ -83,8 +83,10 @@ function readHelperMessage(helper: unknown): string | undefined {
 export async function captureAndroidSnapshotWithHelper(
   options: AndroidSnapshotHelperCaptureOptions,
   installCheck: AndroidSnapshotHelperInstallCheck,
+  checkAdmission?: () => void,
 ): Promise<AndroidSnapshotHelperOutput> {
   await installCheck.ensure();
+  checkAdmission?.();
   const resolved = resolveAndroidSnapshotHelperCaptureOptions(options);
   const { deviceKey } = options;
   let result: Awaited<ReturnType<AndroidSnapshotHelperCaptureOptions['adb']>>;

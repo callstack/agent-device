@@ -33,6 +33,7 @@ import {
   acquireAndroidSnapshotHelperSession,
   getLiveAndroidSnapshotHelperSession,
   runAndroidHelperOneShot,
+  runAndroidHelperOperation,
   type AndroidSnapshotHelperSession,
 } from './snapshot-helper-session-lifecycle.ts';
 import { buildAndroidSnapshotHelperCaptureOptions } from './snapshot-helper-capture.ts';
@@ -118,6 +119,14 @@ async function executeAndroidTouchHelperRequest(
   request: AndroidTouchHelperGestureRequest | AndroidTouchHelperDoubleTapRequest,
   signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
+  return await runAndroidHelperOperation(() => sendTouchRequest(device, request, signal));
+}
+
+async function sendTouchRequest(
+  device: DeviceInfo,
+  request: AndroidTouchHelperGestureRequest | AndroidTouchHelperDoubleTapRequest,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
   const { prepareAndroidAutomationHelper, androidAutomationHelperIdentity } =
     await import('./automation-helper-artifact.ts');
   const prepared = await prepareAndroidAutomationHelper(device, signal);
@@ -191,6 +200,13 @@ async function executeAndroidTouchHelperRequest(
 export async function readAndroidTouchHelperViewportReading(
   device: DeviceInfo,
   helper: AndroidHelperSessionOptions = {},
+): Promise<AndroidGestureViewportReading> {
+  return await runAndroidHelperOperation(() => readViewport(device, helper));
+}
+
+async function readViewport(
+  device: DeviceInfo,
+  helper: AndroidHelperSessionOptions,
 ): Promise<AndroidGestureViewportReading> {
   const { prepareAndroidAutomationHelper, androidAutomationHelperIdentity } =
     await import('./automation-helper-artifact.ts');
@@ -294,14 +310,16 @@ async function runOneShotTouchHelper<Result>(
       ...(options.replacing ? { replacing: options.replacing } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
     },
-    async () => await runOneShotTouchHelperOnRoute(options),
+    async (checkAdmission) => await runOneShotTouchHelperOnRoute(options, checkAdmission),
   );
 }
 
 async function runOneShotTouchHelperOnRoute<Result>(
   options: OneShotTouchHelperOptions<Result>,
+  checkAdmission: () => void,
 ): Promise<Result> {
   await options.installCheck.ensure();
+  checkAdmission();
   const result = await runAdbShell(
     options.adb,
     ['am', 'instrument', '-w', '-e', 'mode', options.action, ...options.extraArgs, options.runner],

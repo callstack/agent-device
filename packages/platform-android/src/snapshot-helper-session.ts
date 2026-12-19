@@ -28,6 +28,7 @@ import {
   isCurrentAndroidSnapshotHelperSession,
   markAndroidSnapshotHelperSessionDead,
   recordAndroidHelperProducer,
+  requireHelperAdmission,
   recordAndroidSnapshotHelperReusedCapture,
   retireFailedAndroidSnapshotHelperSession,
   stopAndroidSnapshotHelperSession,
@@ -74,7 +75,7 @@ async function captureFromHeldSession(
       onWireFailure: () => markAndroidSnapshotHelperSessionDead(session),
     });
     session.capturedCount += 1;
-    recordAndroidHelperProducer(session);
+    recordAndroidHelperProducer(options.ownsHelperSession === false ? 'borrowed' : session);
     if (reused) recordAndroidSnapshotHelperReusedCapture(session.identity);
     return {
       xml: output.xml,
@@ -260,6 +261,7 @@ async function runSessionTouchCommand(
   const sentAtMs = Date.now();
   const outcome = await sendSessionTouchCommand(session, frame.command, params);
   if (outcome.kind === 'notSent') {
+    requireHelperAdmission(params.deviceKey);
     if (isAndroidSnapshotHelperSessionGenerationChanged(outcome.error)) throw outcome.error;
     await retireUnreachedSession(session, outcome.error, Date.now() - sentAtMs, params);
     return undefined;
