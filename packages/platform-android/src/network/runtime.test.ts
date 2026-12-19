@@ -89,8 +89,7 @@ test('keeps canonical traffic when optional logcat recovery fails', async () => 
 
 // A synthetic harmless marker, spelled with a JSON escape: the configured rule cannot match the
 // log spelling, but the value JSON decoding yields matches it.
-const DECODED_ANDROID_LINE =
-  '01-01 00:00:00.000 D/App (222): {"method":"GET","url":"https://api.example.test/v1/items?token\\u003dSYNTHANDROIDMARKER","statusCode":200}';
+const DECODED_ANDROID_LINE = String.raw`01-01 00:00:00.000 D/App (222): {"method":"GET","url":"https://api.example.test/v1/items?token\u003dSYNTHANDROIDMARKER","statusCode":200}`;
 
 test('the live window redacts a secret that only matches after JSON decoding', async () => {
   const result = await dumpAndroidNetworkTraffic(

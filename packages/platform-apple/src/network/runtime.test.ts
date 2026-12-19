@@ -431,8 +431,7 @@ test('an invalid redaction pattern skips history instead of failing the dump', a
 
 // A synthetic harmless marker, spelled with a JSON escape: the raw-line rule cannot match the log
 // spelling, but the value JSON decoding yields matches it.
-const DECODED_JSON_LINE =
-  '2026-12-08 18:23:18.949 Df shopapp[54060:289df32] {"method":"GET","url":"https://api.example.test/v1/items?token\\u003dSYNTHAPPMARKER","statusCode":200}';
+const DECODED_JSON_LINE = String.raw`2026-12-08 18:23:18.949 Df shopapp[54060:289df32] {"method":"GET","url":"https://api.example.test/v1/items?token\u003dSYNTHAPPMARKER","statusCode":200}`;
 
 test('the live window redacts a secret that only matches after JSON decoding', async () => {
   const result = await dumpAppleNetworkTraffic(

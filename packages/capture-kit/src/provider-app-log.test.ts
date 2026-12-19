@@ -266,8 +266,7 @@ test('refuses to persist an Apple device without its appleOs identity', () => {
 
 // A synthetic harmless marker, spelled with a JSON escape: the configured rule cannot match the
 // log spelling, but the value JSON decoding yields matches it.
-const PROVIDER_DECODED_LINE =
-  '2026-02-24T10:00:00Z {"method":"GET","url":"https://provider.example.test/v1/items?token\\u003dSYNTHPROVIDERMARKER","statusCode":200}';
+const PROVIDER_DECODED_LINE = String.raw`2026-02-24T10:00:00Z {"method":"GET","url":"https://provider.example.test/v1/items?token\u003dSYNTHPROVIDERMARKER","statusCode":200}`;
 
 function providerDumpInput() {
   return {
@@ -389,7 +388,10 @@ function exampleEnvelope(outputPath: string) {
 function exampleHost(
   options: {
     appLogText?: string;
-    redaction?: ProviderAppLogOptions<ExampleDescriptor, ExampleReader>['host']['networkScanRedaction'];
+    redaction?: ProviderAppLogOptions<
+      ExampleDescriptor,
+      ExampleReader
+    >['host']['networkScanRedaction'];
   } = {},
 ): ProviderAppLogOptions<ExampleDescriptor, ExampleReader>['host'] {
   return {

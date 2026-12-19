@@ -14,12 +14,9 @@ const PARSER_OPTIONS = {
 
 // Synthetic harmless markers. Each secret is spelled with a JSON escape in the raw log line, so
 // the configured rule cannot match the raw spelling but matches the value JSON decoding yields.
-const DECODED_URL =
-  '2026-02-24T10:00:00Z {"method":"GET","url":"https://api.example.test/v1/items?token\\u003dSYNTHURLMARKER","statusCode":200}';
-const DECODED_HEADERS =
-  '2026-02-24T10:00:01Z {"method":"POST","url":"https://api.example.test/login","headers":{"x-auth":"Bearer\\u0020SYNTHHEADERMARKER"},"statusCode":401}';
-const DECODED_BODY =
-  '2026-02-24T10:00:02Z {"method":"POST","url":"https://api.example.test/form","requestBody":"password\\u003dSYNTHBODYMARKER","statusCode":200}';
+const DECODED_URL = String.raw`2026-02-24T10:00:00Z {"method":"GET","url":"https://api.example.test/v1/items?token\u003dSYNTHURLMARKER","statusCode":200}`;
+const DECODED_HEADERS = String.raw`2026-02-24T10:00:01Z {"method":"POST","url":"https://api.example.test/login","headers":{"x-auth":"Bearer\u0020SYNTHHEADERMARKER"},"statusCode":401}`;
+const DECODED_BODY = String.raw`2026-02-24T10:00:02Z {"method":"POST","url":"https://api.example.test/form","requestBody":"password\u003dSYNTHBODYMARKER","statusCode":200}`;
 
 test('a secret decoded from an embedded URL is redacted before the entry is shown', () => {
   const { dump } = readRecentNetworkTrafficFromText(`${DECODED_URL}\n`, {
@@ -38,10 +35,7 @@ test('every configured rule applies to a decoded field', () => {
     { ...PARSER_OPTIONS, redactPatterns: [/token=\w+/gi, /sig=\w+/gi] },
   );
 
-  assert.equal(
-    dump.entries[0]?.url,
-    'https://api.example.test/v1/items?[REDACTED]&[REDACTED]',
-  );
+  assert.equal(dump.entries[0]?.url, 'https://api.example.test/v1/items?[REDACTED]&[REDACTED]');
 });
 
 test('a secret decoded from embedded headers is redacted before the entry is shown', () => {
@@ -94,10 +88,7 @@ test('a line with no embedded JSON keeps the raw redaction its writer applied', 
 test('decoded fields pass through unchanged when no rules are configured', () => {
   const { dump } = readRecentNetworkTrafficFromText(`${DECODED_URL}\n`, PARSER_OPTIONS);
 
-  assert.equal(
-    dump.entries[0]?.url,
-    'https://api.example.test/v1/items?token=SYNTHURLMARKER',
-  );
+  assert.equal(dump.entries[0]?.url, 'https://api.example.test/v1/items?token=SYNTHURLMARKER');
 });
 
 // A decoded value nested deeper than the redaction walk goes: with rules the depth cap hides it,
@@ -107,19 +98,22 @@ const DEEP_BODY_LINE = (body: string) =>
 const DEEP_NESTED_SECRET = `${'['.repeat(70)}"token\\u003dSYNTHDEEPMARKER"${']'.repeat(70)}`;
 
 test('a deep decoded value is left untouched when no rules are configured', () => {
-  const { dump } = readRecentNetworkTrafficFromText(
-    `${DEEP_BODY_LINE(DEEP_NESTED_SECRET)}\n`,
-    { ...PARSER_OPTIONS, redactPatterns: [] },
-  );
+  const { dump } = readRecentNetworkTrafficFromText(`${DEEP_BODY_LINE(DEEP_NESTED_SECRET)}\n`, {
+    ...PARSER_OPTIONS,
+    redactPatterns: [],
+  });
 
-  assert.equal(dump.entries[0]?.responseBody, DEEP_NESTED_SECRET.replace(/\\u003d/g, '='));
+  assert.equal(
+    dump.entries[0]?.responseBody,
+    DEEP_NESTED_SECRET.replaceAll(String.raw`\u003d`, '='),
+  );
 });
 
 test('a deep decoded value past the walk depth is hidden, not shown, when rules are configured', () => {
-  const { dump } = readRecentNetworkTrafficFromText(
-    `${DEEP_BODY_LINE(DEEP_NESTED_SECRET)}\n`,
-    { ...PARSER_OPTIONS, redactPatterns: [/token=\w+/gi] },
-  );
+  const { dump } = readRecentNetworkTrafficFromText(`${DEEP_BODY_LINE(DEEP_NESTED_SECRET)}\n`, {
+    ...PARSER_OPTIONS,
+    redactPatterns: [/token=\w+/gi],
+  });
 
   const shown = dump.entries[0]?.responseBody ?? '';
   assert.doesNotMatch(shown, /SYNTHDEEPMARKER/);
