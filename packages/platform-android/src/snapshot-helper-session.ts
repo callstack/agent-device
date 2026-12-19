@@ -2,7 +2,7 @@
  * Commands that run over a live automation-helper session: acquisition, input, and focus reads. Session ownership itself — starting, reusing, retiring — belongs to
  * `snapshot-helper-session-lifecycle.ts`, which this module acquires through.
  */
-import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
+import { AppError, discloseDispatch, type ReasonTable } from '@agent-device/kernel/errors';
 import { isAdbHostRefusal } from './adb-failure.ts';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { readAndroidCaptureFailureReason } from '@agent-device/contracts/android-snapshot-quality';
@@ -149,6 +149,83 @@ const MUTATING_TOUCH_ACTIONS: ReadonlySet<AndroidTouchHelperAction> = new Set([
   'input',
   'app',
 ]);
+
+/** The helper's own exception class for a refused injection, emitted as the structured `errorType`. */
+const HELPER_INJECTION_REFUSED_ERROR_TYPE =
+  'com.callstack.agentdevice.snapshothelper.InputInjectionRefused';
+
+/** Why a touch helper gesture refuses with a dispatch verdict of its own. */
+const ANDROID_TOUCH_INJECTION_REASONS = {
+  // Android refused to inject one event of a touch gesture after earlier events may have reached
+  // the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier
+  // successful injections, and the gesture is not replayed, so inspect the current UI before the
+  // next command.
+  injectionRefused: {
+    reason: 'android-touch-injection-refused',
+    commands: ['click', 'longpress', 'scroll', 'swipe', 'gesture'],
+  },
+} as const satisfies ReasonTable<'press'>;
+
+export type AndroidTouchInjectionRefusal = Readonly<{
+  /** The helper's structured `errorType`, kept beside the reason. */
+  errorType: string;
+  /** Events of the plan whose injection returned true before the refusal. */
+  injectedEvents: number;
+  /** MotionEvent action of the refused event, named the way the helper names it on the wire. */
+  refusedEvent: string;
+}>;
+
+/**
+ * The refusal a helper record names, if any: its structured `errorType` plus both evidence fields.
+ * The host classifies on that value and never on the message: prose that merely reads like a
+ * refusal is not one. The count must be a nonnegative safe integer written as a nonempty decimal
+ * string and the event nonblank; a record missing either stays the ordinary helper failure instead
+ * of a typed reason without its evidence.
+ */
+export function readAndroidTouchInjectionRefusal(
+  record: Readonly<Record<string, string | undefined>>,
+): AndroidTouchInjectionRefusal | undefined {
+  if (record.errorType !== HELPER_INJECTION_REFUSED_ERROR_TYPE) return undefined;
+  const injectedEvents = readRefusalCount(record.injectedEvents);
+  const refusedEvent = record.refusedEvent?.trim();
+  if (injectedEvents === undefined || !refusedEvent) return undefined;
+  return { errorType: record.errorType, injectedEvents, refusedEvent };
+}
+
+function readRefusalCount(value: string | undefined): number | undefined {
+  if (value === undefined || !/^\d+$/.test(value)) return undefined;
+  const count = Number(value);
+  return Number.isSafeInteger(count) ? count : undefined;
+}
+
+/**
+ * The failure a refused injection becomes: the reason beside the dispatch evidence, so the caller
+ * sees both what the framework refused and how far the plan had already reached the device. The
+ * verdict stays `unknown` even at a count of zero: the plan is not replayed and an earlier contact
+ * may already have changed the screen, so the caller inspects the current UI before deciding.
+ */
+export function androidTouchInjectionRefusedError(
+  refusal: AndroidTouchInjectionRefusal,
+  helper: Readonly<Record<string, string>>,
+): AppError {
+  return discloseDispatch(
+    new AppError(
+      'COMMAND_FAILED',
+      `Android refused to inject the ${refusal.refusedEvent} of the touch gesture after ${refusal.injectedEvents} ${
+        refusal.injectedEvents === 1 ? 'event' : 'events'
+      } returned true`,
+      {
+        errorType: refusal.errorType,
+        reason: ANDROID_TOUCH_INJECTION_REASONS.injectionRefused.reason,
+        injectedEvents: refusal.injectedEvents,
+        refusedEvent: refusal.refusedEvent,
+        helper,
+        hint: 'A false injection alone does not establish why, nor whether an earlier contact of the gesture changed the screen. Inspect the current UI before deciding the next command; the plan stops at the refusal and is never replayed.',
+      },
+    ),
+    'unknown',
+  );
+}
 
 const SESSION_COMMAND_TOO_LARGE_REASON = 'android_snapshot_helper_session_command_too_large';
 
@@ -330,6 +407,8 @@ function sessionTouchFailure(
   headers: Record<string, string>,
   action: AndroidTouchHelperAction,
 ): unknown {
+  const refusal = readAndroidTouchInjectionRefusal(headers);
+  if (refusal) return androidTouchInjectionRefusedError(refusal, headers);
   const failure = new AppError(
     'COMMAND_FAILED',
     headers.message || headers.errorType || `Android automation helper ${action} failed`,

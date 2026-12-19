@@ -23,7 +23,9 @@ import {
 import type { AndroidLoweredTouchPlan } from './touch-plan-lowering.ts';
 import { retireCanceledAndroidSnapshotHelperCommand } from './snapshot-helper-retirement.ts';
 import {
+  androidTouchInjectionRefusedError,
   discloseHelperTouchDispatch,
+  readAndroidTouchInjectionRefusal,
   runAndroidSnapshotHelperSessionTouchCommand,
   type AndroidTouchHelperAction,
 } from './snapshot-helper-session.ts';
@@ -89,8 +91,8 @@ export async function executeAndroidTouchHelperDoubleTap(
   x: number,
   y: number,
   signal?: AbortSignal,
-): Promise<void> {
-  await executeAndroidTouchHelperRequest(device, { kind: 'doubleTap', x, y }, signal);
+): Promise<Record<string, unknown>> {
+  return await executeAndroidTouchHelperRequest(device, { kind: 'doubleTap', x, y }, signal);
 }
 
 function androidDoubleTapUnsupported(
@@ -366,6 +368,8 @@ export function readAndroidTouchHelperFinalRecord(output: string): Record<string
     );
   }
   if (finalResult.ok !== 'true') {
+    const refusal = readAndroidTouchInjectionRefusal(finalResult);
+    if (refusal) throw androidTouchInjectionRefusedError(refusal, finalResult);
     throw new AppError(
       HELPER_REPORTED_FAILURE,
       finalResult.message && finalResult.message !== 'null'
