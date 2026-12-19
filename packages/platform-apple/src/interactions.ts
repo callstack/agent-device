@@ -368,9 +368,10 @@ function finiteNumber(value: unknown): number | undefined {
 }
 
 /**
- * The bound app's window frame in the runner's interface-screen space: the same `gestureViewport`
- * read the app-scope viewport serves, kept untrimmed by the keyboard so it measures the window,
- * not the space above it.
+ * The bound app's window frame in the runner's interface-screen space. The runner's
+ * `includesKeyboard` flag selects the bare `windowOnScreen` frame (`true`) over the frame the
+ * visible keyboard would shorten (`false`), so this read measures the window even with the
+ * keyboard up: the keyboard is a separate overlay and never extends the window's own frame.
  */
 async function readAppGestureWindowFrame(
   device: DeviceInfo,
