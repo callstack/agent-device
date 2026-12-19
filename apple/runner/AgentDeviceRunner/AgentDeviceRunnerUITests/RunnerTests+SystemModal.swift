@@ -198,76 +198,46 @@ extension RunnerTests {
     element.exists && AlertSurface.isPlaced(element.frame, in: window.frame)
   }
 
-  enum ModalActionQuery {
-    case hittableActions
-    case enabledButtons
-  }
-
-  func readModalActions(
-    in element: XCUIElement, deadline: Date, host: SystemModalHost? = nil,
-    query: ModalActionQuery = .hittableActions
-  ) throws -> [XCUIElement] {
+  func readModalActions(in element: XCUIElement, deadline: Date, host: SystemModalHost? = nil) throws -> [XCUIElement] {
     var seen = Set<String>()
-    if host == .pineboard {
-      let tree = try readModalValue(deadline: deadline) {
-        (try? element.snapshot()).map { self.alertSurfaceNode($0) }
-      }
-      guard let tree else { throw ModalReadFailure.queryFailed }
-      if let hint = Self.pineBoardFocusHint(in: tree) {
-        seen.insert(Self.modalActionDedupKey(
-          elementTypeRawValue: XCUIElement.ElementType.button.rawValue, frame: hint.frame, label: hint.label
-        ))
-      }
-    }
     var actions: [XCUIElement] = []
-    let types: Set<XCUIElement.ElementType> = query == .enabledButtons ? [.button] : actionableTypes
-    for type in types {
+    for type in actionableTypes {
+      let scope = try type == .button ? modalButtonScope(in: element, host: host, deadline: deadline) : element
       let descendants = try readModalElements(deadline: deadline) {
-        element.descendants(matching: type).allElementsBoundByIndex
+        scope.descendants(matching: type).allElementsBoundByIndex
       }
       for candidate in descendants {
-        try readModalValue(deadline: deadline) {
-          guard candidate.exists else { return }
-          switch query {
-          case .hittableActions: guard candidate.isHittable else { return }
-          case .enabledButtons: guard candidate.isEnabled else { return }
-          }
+        let actionable = try readModalValue(deadline: deadline) {
+          if !candidate.exists || !candidate.isHittable { return false }
           let frame = candidate.frame
-          if query == .hittableActions && (frame.isNull || frame.isEmpty) { return }
-          let label = candidate.label
-          let key = Self.modalActionDedupKey(elementTypeRawValue: type.rawValue, frame: frame, label: label)
-          if seen.insert(key).inserted { actions.append(candidate) }
+          if frame.isNull || frame.isEmpty { return false }
+          let key = Self.modalActionDedupKey(
+            elementTypeRawValue: candidate.elementType.rawValue, frame: frame, label: candidate.label
+          )
+          return seen.insert(key).inserted
         }
+        if actionable { actions.append(candidate) }
       }
     }
     return actions
   }
 
-  // PineBoard exposes a focus hint as a button in the prompt text. The answers are
-  // in a sibling scroll view. The hint keeps this structure when focus moves.
-  static func pineBoardFocusHint(in root: AlertSurfaceNode) -> AlertSurfaceNode? {
-    let panes = root.children.filter { $0.type == "ScrollView" }
-    guard panes.count == 2 else {
-      for child in root.children {
-        if let hint = pineBoardFocusHint(in: child) { return hint }
-      }
-      return nil
+  // PineBoard puts the focus hint with the prompt text in a separate scroll view.
+  // Scope the live button query to its sibling so no label or frame has to identify the hint.
+  func modalButtonScope(in root: XCUIElement, host: SystemModalHost?, deadline: Date) throws -> XCUIElement {
+    guard host == .pineboard else { return root }
+    let panes = try readModalElements(deadline: deadline) {
+      root.scrollViews.containing(.button, identifier: nil).allElementsBoundByIndex
     }
-    func controls(_ node: AlertSurfaceNode) -> [AlertSurfaceNode] {
-      if node.type == "Button" || node.type == "StaticText" { return [node] }
-      return node.children.flatMap(controls)
-    }
+    guard panes.count == 2 else { return root }
     for (content, answers) in [(panes[0], panes[1]), (panes[1], panes[0])] {
-      let items = controls(content)
-      let buttons = items.filter { $0.type == "Button" }
-      guard items.contains(where: { $0.type == "StaticText" }),
-            buttons.count == 1, let hint = buttons.first,
-            hint.children.count == 1, let text = hint.children.first,
-            text.type == "StaticText", text.label == hint.label,
-            controls(answers).contains(where: { $0.type == "Button" }) else { continue }
-      return hint
+      let hasHint = try readModalValue(deadline: deadline) {
+        content.buttons.count == 1 && content.staticTexts.count > 1
+          && content.buttons.containing(.staticText, identifier: nil).firstMatch.exists
+      }
+      if hasHint { return answers }
     }
-    return nil
+    return root
   }
 
   /// The identity a modal action candidate deduplicates on: its element type, its frame, and its

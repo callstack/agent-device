@@ -68,7 +68,7 @@ enum CommandLaunchPolicy: Equatable {
   case noApp
   /// Answers from the surface that already has focus, where activating an app would cancel exactly
   /// what the command is about: an in-place system surface, or a press that belongs to the system.
-  /// On tvOS, alert commands read PineBoard without activating the app behind it.
+  /// When PineBoard hosts the prompt, alert commands inspect or answer it without activating the app behind it.
   case presentedSurface
   /// Refuses with `APP_NOT_RUNNING` rather than starting a stopped app, because `activate()` on a
   /// not-running app is a bare launch (#2852). The refusal is about a session app, so it answers an

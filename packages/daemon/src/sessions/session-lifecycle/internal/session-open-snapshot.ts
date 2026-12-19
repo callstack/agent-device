@@ -10,6 +10,7 @@ import type {
   BindDeviceRuntime,
   InspectDeviceRuntimeFacts,
 } from '../../../core/request-runtime-binding.ts';
+import { isTvOsDevice } from '@agent-device/kernel/device';
 import { readResponseWarnings } from '@agent-device/kernel/success-text';
 
 /**
@@ -50,6 +51,10 @@ export async function composeOpenWithInitialSnapshot(params: {
 }): Promise<DaemonResponse> {
   const { req, ref, logPath, sessionStore, openResponse } = params;
   if (!openResponse.ok) return openResponse;
+  // A snapshot can launch the stopped target without its URL while PineBoard is still presenting.
+  if (openResponse.data?.launchConfirmationProbeFailure && isTvOsDevice(ref.session.device)) {
+    return openResponse;
+  }
 
   try {
     const snapshotResponse = await dispatchSnapshotViaRuntime({

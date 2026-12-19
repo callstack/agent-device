@@ -57,7 +57,8 @@ extension RunnerTests {
     label: String,
     rect: CGRect,
     focused: Bool? = nil,
-    hittable: Bool = true
+    hittable: Bool = true,
+    parent: Int = 0
   ) -> RawAXNode {
     RawAXNode(
       index: index,
@@ -70,8 +71,8 @@ extension RunnerTests {
       focused: focused,
       selected: nil,
       hittable: hittable,
-      depth: index == 0 ? 0 : 1,
-      parentIndex: index == 0 ? nil : 0,
+      depth: index == 0 ? 0 : (parent == 0 ? 1 : 2),
+      parentIndex: index == 0 ? nil : parent,
       hiddenContentAbove: nil,
       hiddenContentBelow: nil
     )
@@ -166,38 +167,21 @@ extension RunnerTests {
     )
   }
 
-  func testPineBoardHintBelongsToThePromptTextAndNotTheAnswerPane() {
-    func node(_ type: String, _ label: String = "", _ children: [AlertSurfaceNode] = []) -> AlertSurfaceNode {
-      AlertSurfaceNode(type: type, identifier: "", label: label, frame: .zero, children: children)
-    }
-    let title = node("StaticText", "Track?")
-    let answers = node("ScrollView", "", [
-      node("Other", "", [node("Button", "Ask App Not to Track"), node("Button", "Allow")])
-    ])
-    for label in ["Select:", "Sélectionner :"] {
-      let hint = node("Button", label, [node("StaticText", label)])
-      let content = node("ScrollView", "", [title, node("Other", "", [hint])])
-      let alert = node("Alert", "", [node("Other", "", [content, answers])])
-      XCTAssertEqual(Self.pineBoardFocusHint(in: alert), hint)
-      XCTAssertNil(Self.pineBoardFocusHint(in: node("Alert", "", [content])))
-      let choice = node("ScrollView", "", [hint, node("Button", "Cancel")])
-      let text = node("ScrollView", "", [title])
-      XCTAssertNil(Self.pineBoardFocusHint(in: node("Alert", "", [text, choice])))
-    }
-  }
-
-  func testPineBoardDoesNotTransferInitialFocusToAnAnswer() throws {
-    let nodes = [
+  func testPineBoardMirrorTransfersFocusOnlyToItsHint() {
+    var tree = RegularSnapshotTree(policy: .tvOS)
+    var nodes: [RawAXNode] = []
+    let hint = CGRect(x: 856, y: 608, width: 208, height: 52)
+    for node in [
       fixtureNode(0, type: "Alert", label: "Track?", rect: CGRect(x: 709, y: 198.5, width: 502, height: 683.5)),
-      fixtureNode(1, type: "Button", label: "Demander à l’app de ne pas me suivre", rect: CGRect(x: 740, y: 703, width: 440, height: 66), focused: false),
-      fixtureNode(2, type: "Button", label: "Autoriser", rect: CGRect(x: 740, y: 785, width: 440, height: 66), focused: false),
-    ]
-    for raw in [false, true] {
-      let options = PresentationOptions(interactiveOnly: !raw, depth: nil, scope: nil, raw: raw)
-      let payload = try Self.blockingSystemModalPayload(nodes: nodes, options: options)
-      let buttons = try XCTUnwrap(payload.nodes).filter { $0.type == "Button" }
-      XCTAssertEqual(buttons.compactMap(\.focused), [false, false])
+      fixtureNode(1, type: "Button", label: "Autoriser", rect: CGRect(x: 740, y: 785, width: 440, height: 66), focused: false),
+      fixtureNode(2, type: "Other", label: "Sélectionner :", rect: hint, focused: false),
+      fixtureNode(3, type: "Other", label: "Sélectionner :", rect: hint, focused: true, parent: 2),
+    ] {
+      _ = tree.append(node, elementType: node.type, to: &nodes)
     }
+    XCTAssertEqual(nodes.count, 3)
+    XCTAssertEqual(nodes.filter { $0.focused == true }.compactMap(\.label), ["Sélectionner :"])
+    XCTAssertEqual(nodes[1].focused, false)
   }
 
   /// The focused fact follows the host: a focus-driven host (tvOS) reports the focus its tree

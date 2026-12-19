@@ -61,22 +61,6 @@ extension RunnerTests {
     XCTAssertNil(xctestRecordedFailureResponse(command: tapCommand, response: runnerFatalResponse))
   }
 
-#if os(tvOS)
-  @MainActor
-  func testPineBoardAlertReadLeavesLaunchTargetStopped() throws {
-    app.terminate()
-    defer { invalidateCachedTarget(reason: "unit_test_cleanup") }
-    let command = try runnerCommandFixture(
-      #"{"command":"alert","action":"get","commandId":"pineboard","appBundleId":"com.callstack.agentdevice.runner"}"#
-    )
-    guard case .context(let prepared) = prepareActiveCommandContext(command: command) else {
-      return XCTFail("the alert must be readable before launch")
-    }
-    XCTAssertEqual(prepared.app.state, .notRunning)
-    XCTAssertEqual(app.state, .notRunning)
-  }
-#endif
-
   // Simulator-only from here to the matching #endif: these launch the host app, route through
   // SpringBoard, or assert the iOS-only alert/system-modal branches. Tests outside the
   // `os(iOS)` regions in this file are pure runner decisions and also run on the macOS host
