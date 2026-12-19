@@ -355,8 +355,9 @@ extension RunnerTests {
     }
 
     /// #5533: a child that overflows its container and is hidden from accessibility answers the hit
-    /// test at the container's centre. The walk reads a bounded parent run past that unnamed cover,
-    /// so the chain reaches the container that carries the target's identity.
+    /// test at the container's centre. The walk reports the bounded parent run past that unnamed
+    /// cover apart from the chain, and the run reaches the container that carries the target's
+    /// identity.
     @MainActor
     func testTouchReceiverReadPastAnOversizedHiddenChildReachesItsContainer() throws {
       app.launchArguments = ["--agent-device-cover-lab"]
@@ -376,9 +377,11 @@ extension RunnerTests {
       XCTAssertEqual(response.data?.receiverRead, "measured")
       let chain = try XCTUnwrap(response.data?.receiverChain)
       XCTAssertNil(chain.first?.identifier, "the hit is the overflowing glyph: \(chain)")
+      XCTAssertEqual(chain.count, 1, "the chain keeps exactly the walk that ends at the cover: \(chain)")
+      let pastCover = try XCTUnwrap(response.data?.receiverPastCover)
       XCTAssertTrue(
-        chain.contains { $0.identifier == "cover-lab-descendant" },
-        "the walk must read past the glyph to the container: \(chain)"
+        pastCover.contains { $0.identifier == "cover-lab-descendant" },
+        "the parent run must reach the container above the glyph: \(pastCover)"
       )
     }
 
@@ -405,8 +408,8 @@ extension RunnerTests {
       let chain = try XCTUnwrap(response.data?.receiverChain)
       XCTAssertEqual(chain.first?.identifier ?? "", "cover-lab-overlay")
       XCTAssertFalse(
-        chain.contains { $0.identifier == "cover-lab-overlay-target" },
-        "the container sits beside the overlay, never above it: \(chain)"
+        (response.data?.receiverPastCover ?? []).contains { $0.identifier == "cover-lab-overlay-target" },
+        "the container sits beside the overlay, never above it: \(response.data?.receiverPastCover ?? [])"
       )
     }
   }

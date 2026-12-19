@@ -17,7 +17,9 @@ type TargetNode = TouchReceiverTarget['node'];
 /**
  * The touch reaches the target when an element of the chain is the target and no element below it
  * carries another identifier. An unnamed target that only nests with an unnamed element cannot be
- * told apart from it, so that read is unknown.
+ * told apart from it, so that read is unknown. The parent run past an unnamed cover (#5533) is
+ * heavier evidence than the walked chain: it confirms only an element whose nonempty identifier
+ * equals the target's at a frame nesting with the target's, never a label alone.
  */
 export function classifyTouchReceiverReading(
   reading: TouchReceiverReading | undefined,
@@ -26,6 +28,7 @@ export function classifyTouchReceiverReading(
 ): TouchReceiverVerdict {
   if (reading?.kind === 'windowed') return { kind: 'inapplicable' };
   const chain = reading?.kind === 'measured' ? reading.chain : [];
+  const pastCover = reading?.kind === 'measured' ? (reading.pastCover ?? []) : [];
   const hit = chain[0];
   if (!hit) return { kind: 'unknown' };
   if (
@@ -45,12 +48,36 @@ export function classifyTouchReceiverReading(
     }
     return { kind: 'other', receiver: hit };
   }
-  const reachable = reachableElements(chain, node);
-  if (reachable.some((element) => isTargetElement(element, node))) return { kind: 'target' };
+  // The run is read as a suffix of the walked chain, so an element with another identifier between
+  // the cover and the run cuts the run off the same way it cuts the chain.
+  const reachable = reachableElements([...chain, ...pastCover], node);
+  const walked = reachable.filter((_, index) => index < chain.length);
+  if (walked.some((element) => isTargetElement(element, node))) return { kind: 'target' };
+  const identifier = normalizedText(node.identifier);
+  if (
+    identifier !== '' &&
+    reachable.some(
+      (element, index) => index >= chain.length && isPastCoverTarget(element, identifier, node),
+    )
+  ) {
+    return { kind: 'target' };
+  }
   if (!hasName(node) && reachable.some((element) => !hasName(element) && nests(element, node))) {
     return { kind: 'unknown' };
   }
   return { kind: 'other', receiver: hit };
+}
+
+// The parent run past an unnamed cover confirms only the target's own identity: a matching
+// nonempty identifier at a frame nesting with the target's. A label alone never confirms it — a
+// common parent above an independent overlay can carry the target's label without being the
+// target (#5533).
+function isPastCoverTarget(
+  element: TouchReceiverElement,
+  identifier: string,
+  node: TargetNode,
+): boolean {
+  return normalizedText(element.identifier) === identifier && nests(element, node);
 }
 
 function matchesMenuWrapper(

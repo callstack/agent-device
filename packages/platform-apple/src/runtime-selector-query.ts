@@ -95,7 +95,18 @@ function readTouchReceiver(data: Record<string, unknown>): TouchReceiverReading 
   if (chain.length === 0 || chain.some((element) => !element)) {
     return Object.freeze({ kind: 'failed' });
   }
-  return Object.freeze({ kind: 'measured', chain: chain as TouchReceiverElement[] });
+  let pastCover: TouchReceiverElement[] | undefined;
+  if (data.receiverPastCover !== undefined) {
+    if (!Array.isArray(data.receiverPastCover)) return Object.freeze({ kind: 'failed' });
+    const run = data.receiverPastCover.map(readTouchReceiverElement);
+    if (run.some((element) => !element)) return Object.freeze({ kind: 'failed' });
+    pastCover = run;
+  }
+  return Object.freeze({
+    kind: 'measured',
+    chain: chain as TouchReceiverElement[],
+    ...(pastCover ? { pastCover } : {}),
+  });
 }
 
 function readTouchReceiverElement(entry: unknown): TouchReceiverElement | undefined {

@@ -551,10 +551,26 @@ extension RunnerTests {
     if let read = Self.unmeasuredTouchReceiverRead(fullScreenFrame: fullScreenFrame, evidence: evidence) {
       return Response(ok: true, data: DataPayload(receiverRead: read))
     }
-    if let chain = RunnerAXSnapshotBridge.touchReceiverChain(at: point, targetFrame: targetFrame) {
-      let elements = chain.compactMap(TouchReceiverElementPayload.init)
-      if elements.count == chain.count {
-        return Response(ok: true, data: DataPayload(receiverRead: "measured", receiverChain: elements))
+    if let reading = RunnerAXSnapshotBridge.touchReceiverReading(at: point, targetFrame: targetFrame) {
+      let chain = reading["chain"] as? [[String: Any]]
+      let elements = chain?.compactMap(TouchReceiverElementPayload.init)
+      if let chain, let elements, elements.count == chain.count {
+        var pastCover: [TouchReceiverElementPayload]?
+        if let run = reading["pastCover"] as? [[String: Any]] {
+          let read = run.compactMap(TouchReceiverElementPayload.init)
+          guard read.count == run.count else {
+            return Response(ok: true, data: DataPayload(receiverRead: "failed"))
+          }
+          pastCover = read
+        }
+        return Response(
+          ok: true,
+          data: DataPayload(
+            receiverRead: "measured",
+            receiverChain: elements,
+            receiverPastCover: pastCover
+          )
+        )
       }
     }
 #endif

@@ -18,6 +18,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 export function CoverLabScreen() {
   const [checked, setChecked] = useState(false);
   const [coverShown, setCoverShown] = useState(false);
+  const [plainCoverShown, setPlainCoverShown] = useState(false);
   const [overlayTaps, setOverlayTaps] = useState(0);
 
   return (
@@ -51,6 +52,7 @@ export function CoverLabScreen() {
             testID="cover-overlay"
           />
         ) : null}
+        {plainCoverShown ? <View style={styles.plainOverlay} /> : null}
       </View>
       <Text style={styles.status} testID="overlay-taps">
         {`overlay taps ${overlayTaps}`}
@@ -66,6 +68,20 @@ export function CoverLabScreen() {
       </Pressable>
       <Text style={styles.status} testID="cover-state">
         {coverShown ? 'shown' : 'hidden'}
+      </Text>
+      <Pressable
+        accessibilityLabel="Toggle plain cover"
+        accessibilityRole="button"
+        onPress={() => setPlainCoverShown((shown) => !shown)}
+        style={styles.toggle}
+        testID="plain-cover-toggle"
+      >
+        <Text style={styles.toggleLabel}>
+          {plainCoverShown ? 'Hide plain cover' : 'Show plain cover'}
+        </Text>
+      </Pressable>
+      <Text style={styles.status} testID="plain-cover-state">
+        {plainCoverShown ? 'shown' : 'hidden'}
       </Text>
     </View>
   );
@@ -105,6 +121,16 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     backgroundColor: 'rgba(255, 190, 0, 0.35)',
+  },
+  // The unnamed independent cover: no identifier, no label, no role, so a snapshot never lists it
+  // and the walk meets it as an unnamed cover above the target.
+  plainOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(120, 160, 255, 0.35)',
   },
   toggle: {
     alignSelf: 'flex-start',

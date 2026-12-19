@@ -202,27 +202,60 @@ test('classifyTouchReceiverReading: the recorded child that owns the touch ends 
   });
 });
 
-// The `--agent-device-cover-lab` fixture lane measured this shape on an iOS 26.5 simulator: an
-// 18x18 container whose accessibility-hidden decoration overflows it by a 23.6x23.6 glyph answers
-// the hit test with the unnamed glyph, and the walk reads a bounded parent run past it to the
-// container (#5533). An independent overlay above the same shape stays the receiver: the
-// container sits beside the overlay, never above it.
+// The `--agent-device-cover-lab` fixture lane measured these geometries on an iOS 26.5 simulator:
+// an 18x18 container whose accessibility-hidden decoration overflows it by a 23.6x23.6 glyph, and
+// an independent 60x60 overlay over the same point. The walk reports the parent run past an
+// unnamed cover as `pastCover`, apart from the chain, which keeps exactly the walk that ends at
+// the cover (#5533).
 const COVER_LAB_CONTAINER = { x: 40, y: 200, width: 18, height: 18 };
 const COVER_LAB_GLYPH = { x: 37.2, y: 197.2, width: 23.6, height: 23.6 };
 const COVER_LAB_OVERLAY = { x: 19, y: 179, width: 60, height: 60 };
 
-test('classifyTouchReceiverReading: an oversized hidden child of the target is read past to the target', () => {
-  const target = {
-    identifier: 'cover-lab-descendant',
-    label: 'Cover lab descendant',
-    rect: COVER_LAB_CONTAINER,
-  };
-  const reading = measured(
-    { rect: COVER_LAB_GLYPH },
-    { ...target },
-    { identifier: 'cover-lab-root', rect: SCREEN },
+function measuredPastCover(
+  chain: Array<{ identifier?: string; label?: string; rect: typeof TARGET }>,
+  pastCover: Array<{ identifier?: string; label?: string; rect: typeof TARGET }>,
+) {
+  return { kind: 'measured', chain, pastCover } as const satisfies TouchReceiverReading;
+}
+
+test('classifyTouchReceiverReading: the parent run past an unnamed cover confirms only the target identifier', () => {
+  const target = { identifier: 'terms', label: 'Terms', rect: COVER_LAB_CONTAINER };
+  // The target's own overflowing child: a matching nonempty identifier at a nesting frame.
+  assert.deepEqual(
+    classifyTouchReceiverReading(
+      measuredPastCover([{ rect: COVER_LAB_GLYPH }], [{ ...target }]),
+      target,
+    ),
+    { kind: 'target' },
   );
-  assert.deepEqual(classifyTouchReceiverReading(reading, target), { kind: 'target' });
+  // A common parent above an independent overlay can carry the target's label and no identifier:
+  // a label alone never confirms the run.
+  assert.equal(
+    classifyTouchReceiverReading(
+      measuredPastCover([{ rect: COVER_LAB_OVERLAY }], [{ label: 'Terms', rect: SCREEN }]),
+      target,
+    ).kind,
+    'other',
+  );
+  // A conflicting control between the cover and the match ends the run.
+  assert.equal(
+    classifyTouchReceiverReading(
+      measuredPastCover(
+        [{ rect: COVER_LAB_GLYPH }],
+        [
+          { identifier: 'terms-cover-control', rect: { x: 100, y: 100, width: 20, height: 20 } },
+          { ...target },
+        ],
+      ),
+      target,
+    ).kind,
+    'other',
+  );
+  // The chain alone keeps the ordinary rules: an unnamed cover is not the target.
+  assert.equal(
+    classifyTouchReceiverReading(measured({ rect: COVER_LAB_GLYPH }), target).kind,
+    'other',
+  );
 });
 
 test('classifyTouchReceiverReading: an independent overlay above the same shape stays the receiver', () => {
@@ -231,20 +264,15 @@ test('classifyTouchReceiverReading: an independent overlay above the same shape 
     label: 'Cover lab overlay target',
     rect: COVER_LAB_CONTAINER,
   };
+  const root = { identifier: 'cover-lab-root', rect: SCREEN };
   const namedOverlay = { identifier: 'cover-lab-overlay', rect: COVER_LAB_OVERLAY };
   assert.equal(
-    classifyTouchReceiverReading(
-      measured(namedOverlay, { identifier: 'cover-lab-root', rect: SCREEN }),
-      target,
-    ).kind,
+    classifyTouchReceiverReading(measuredPastCover([namedOverlay], [root]), target).kind,
     'other',
   );
-  const unnamedOverlay = { rect: COVER_LAB_OVERLAY };
   assert.equal(
-    classifyTouchReceiverReading(
-      measured(unnamedOverlay, { identifier: 'cover-lab-root', rect: SCREEN }),
-      target,
-    ).kind,
+    classifyTouchReceiverReading(measuredPastCover([{ rect: COVER_LAB_OVERLAY }], [root]), target)
+      .kind,
     'other',
   );
 });
