@@ -9,7 +9,6 @@ import type {
   AndroidObservationHost,
 } from '@agent-device/contracts/android-observation';
 import { createAndroidObservationAdapter } from '@agent-device/platform-android';
-import { ANDROID_EMULATOR } from '@agent-device/test-kit';
 import {
   clearRequestCanceled,
   markRequestCanceled,
@@ -17,6 +16,7 @@ import {
   throwIfRequestCanceled,
 } from '@agent-device/host-kit/request';
 import {
+  ANDROID_EMULATOR,
   assertDispatchDisclosureDriversMatchRows,
   DISPATCH_DISCLOSURE_TABLE_PATH,
   dispatchDisclosureRowsOwnedBy,
