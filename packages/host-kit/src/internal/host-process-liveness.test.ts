@@ -674,6 +674,12 @@ test.each([
   ['one lifetime across two sources', 'macos:1763493000:1', 'posix:1763493000000', false],
   ['a zero second', 'macos:0:1', 'macos:1763493000:1', false],
   ['a second past the int64 maximum', 'macos:9223372036854775808:1', 'macos:1763493000:1', false],
+  [
+    'eighteen nines is a valid macos second',
+    'macos:999999999999999999:1',
+    'macos:1763493000:1',
+    true,
+  ],
   ['the int64 maximum second', 'macos:9223372036854775807:1', 'macos:1763493000:1', true],
 ] as const)('macOS start tokens: %s', (_label, left, right, differs) => {
   assert.equal(processStartTimesDiffer(left, right), differs);
