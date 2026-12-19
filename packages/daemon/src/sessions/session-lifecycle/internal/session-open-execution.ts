@@ -89,7 +89,12 @@ const OPEN_CLAIM_REASONS = {
 } as const satisfies ReasonTable<'open'>;
 
 export type SessionOpenResult =
-  | Readonly<{ type: 'opened'; response: DaemonResponse; ref: SessionRef }>
+  | Readonly<{
+      type: 'opened';
+      response: DaemonResponse;
+      ref: SessionRef;
+      urlHandlerUnknown?: true;
+    }>
   | Readonly<{ type: 'response'; response: DaemonResponse }>;
 
 type OpenTiming = OpenApplicationTiming & { totalDurationMs?: number };
@@ -350,9 +355,10 @@ async function dispatchAndPublishOpen(
   // platform reports the prepared id back when there is one; Android reports the app it saw for a
   // target without one, such as a deep link with no current app.
   sessionAppBundleId ??= outcome.appBundleId;
+  const resultAppBundleId = outcome.urlHandlerUnknown ? undefined : sessionAppBundleId;
   const timing: OpenTiming = { ...outcome.timing };
   const startupSample = openTarget
-    ? buildStartupPerfSample(openStartedAtMs, openTarget, sessionAppBundleId)
+    ? buildStartupPerfSample(openStartedAtMs, openTarget, resultAppBundleId)
     : undefined;
   if (isRequestCanceled(req.meta?.requestId)) {
     markUnconfirmedRelaunch();
@@ -413,7 +419,7 @@ async function dispatchAndPublishOpen(
     requestLogPath,
     eventLogPath: sessionStore.resolveEventLogPath(nextRef),
     appName,
-    appBundleId: sessionAppBundleId,
+    appBundleId: resultAppBundleId,
     surface,
     startup: startupSample,
     timing,
@@ -442,6 +448,7 @@ async function dispatchAndPublishOpen(
   return {
     type: 'opened',
     ref: nextRef,
+    urlHandlerUnknown: outcome.urlHandlerUnknown,
     response: {
       ok: true,
       data: { ...openResult, ...forward.report },

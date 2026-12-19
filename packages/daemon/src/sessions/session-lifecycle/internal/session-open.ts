@@ -404,5 +404,6 @@ export async function handleSessionOpenCommands(
     bindDevice: requireRuntimeBinding(params.bindDevice),
     openResponse,
     ref: result.ref,
+    urlHandlerUnknown: result.urlHandlerUnknown,
   });
 }

@@ -44,6 +44,7 @@ export async function composeOpenWithInitialSnapshot(params: {
   logPath: string;
   sessionStore: SessionStore;
   openResponse: DaemonResponse;
+  urlHandlerUnknown?: true;
   inspectFacts: InspectDeviceRuntimeFacts;
   platformServices: DaemonPlatformServices;
   bindDevice: BindDeviceRuntime;
@@ -73,9 +74,15 @@ export async function composeOpenWithInitialSnapshot(params: {
     });
     if (!snapshotResponse.ok)
       return openWithInitialSnapshotFailure(openResponse.data, snapshotResponse.error);
+    let snapshot = snapshotResponse.data;
+    if (params.urlHandlerUnknown && snapshot) {
+      // The snapshot header can inherit the previous app from the session kept for close.
+      const { appBundleId: _id, appName: _name, ...withoutSessionApp } = snapshot;
+      snapshot = withoutSessionApp;
+    }
     return {
       ok: true,
-      data: { ...openResponse.data, snapshot: snapshotResponse.data },
+      data: { ...openResponse.data, snapshot },
     };
   } catch (error) {
     // The dispatch can also THROW (capture/runner exceptions are rethrown after

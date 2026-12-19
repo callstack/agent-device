@@ -3,6 +3,7 @@ import {
   bindProviderApplicationLifecycleInteractor,
 } from '@agent-device/contracts/application-lifecycle-interaction';
 import type { ApplicationLifecycleRuntimeOperations } from '@agent-device/contracts/application-lifecycle-runtime';
+import { isDeepLinkTarget } from '@agent-device/contracts/command';
 import type { Interactor, RunnerContext } from '@agent-device/contracts/interactor-types';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 
@@ -39,7 +40,12 @@ export function bindRevylApplicationLifecycle(
         const interactor = await binding.resolveInteractor(input.execution, input.appBundleId);
         await interactor.close('');
       }
-      return await lifecycle.openApplication(input);
+      const outcome = await lifecycle.openApplication(input);
+      // The worker's open_url action names no app and does not report which app handled the URL.
+      if (isDeepLinkTarget(input.positionals[0] ?? '')) {
+        return { ...outcome, appBundleId: undefined, urlHandlerUnknown: true as const };
+      }
+      return outcome;
     },
   });
 }

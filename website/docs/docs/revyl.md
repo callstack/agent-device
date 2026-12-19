@@ -80,6 +80,11 @@ agent-device close
 agent-device disconnect
 ```
 
+With `open <url>`, Revyl sends the URL to the device without identifying which app handled it.
+The open result and its startup metrics omit `appBundleId`. Its initial snapshot omits both
+`appBundleId` and `appName`. The Node client also leaves `appId` unset. The session still remembers
+the app you opened earlier for `close`.
+
 `close` ends the app on the device. `disconnect`, and any daemon shutdown, ends the Revyl session, so
 the device is returned. While the session is connected, the plugin tells Revyl it is still in use
 once a minute, so a pause between commands does not end it. If the process exits without

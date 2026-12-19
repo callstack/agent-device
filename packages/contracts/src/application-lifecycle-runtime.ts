@@ -273,6 +273,8 @@ export type LaunchConfirmationAbsent = Readonly<{
 type OpenApplicationOutcomeBase = Readonly<{
   /** The app the open reached. The daemon reads it only when the input carried no `appBundleId`. */
   appBundleId?: string;
+  /** A URL was dispatched without identifying its handler. Keep the session app out of the result. */
+  urlHandlerUnknown?: true;
   /**
    * The app target already held the foreground when the open dispatched, so the platform's launch
    * is a re-activation of the running app, not a restart. The open keeps its idempotent semantics;
