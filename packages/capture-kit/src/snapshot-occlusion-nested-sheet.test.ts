@@ -5,9 +5,8 @@ import capture from './snapshot-occlusion-ios27-system-toolbars.fixture.json' wi
 import { annotateCoveredSnapshotNodes } from './snapshot-occlusion.ts';
 
 function coveredLabels(nodes: RawSnapshotNode[]) {
-  return annotateCoveredSnapshotNodes(nodes)
-    .filter((node) => node.interactionBlocked)
-    .map((node) => node.label);
+  const annotated = annotateCoveredSnapshotNodes(nodes);
+  return annotated.filter((node) => node.interactionBlocked).map((node) => node.label);
 }
 
 for (const order of ['inner first', 'outer first']) {
@@ -53,11 +52,15 @@ for (const order of ['inner first', 'outer first']) {
       assert.ok(covered.includes(label), label);
   });
 
-  test.for(['host', 'button', 'field', 202, 203, 282])(`underlay %s, ${order}`, (kind) => {
+  test.for(['host', 'text', 'button', 'field', 202, 203, 282])(`underlay %s, ${order}`, (kind) => {
     const nodes = sheet();
     const rect = { x: 0, y: 202, width: 402, height: 500 };
     if (kind === 'host') nodes.splice(6, 0, ...nodes.splice(17, 1));
-    else {
+    else if (kind === 'text') {
+      const rect = { x: 16, y: 145, width: 370, height: 40 };
+      const text = { ...nodes[8]!, focused: false, label: 'Screen', rect };
+      nodes[5] = { ...text, index: 5, ref: 'e6', parentIndex: 0, depth: 1 };
+    } else {
       nodes[8]!.focused = kind === 'button';
       const source = nodes[kind === 'button' ? 9 : kind === 'field' ? 8 : 11]!;
       if (typeof kind === 'number') {
@@ -70,7 +73,7 @@ for (const order of ['inner first', 'outer first']) {
     }
     const covered = coveredLabels(nodes);
     if (kind !== 'host') assert.ok(covered.includes('Screen'));
-    assert.ok(covered.includes('Cancel'));
+    for (const label of ['Cancel', 'Save']) assert.ok(covered.includes(label), label);
     assert.equal(covered.includes('Title field'), kind === 'field' || typeof kind === 'number');
   });
 

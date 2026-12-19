@@ -684,7 +684,7 @@ function sheetHeader(branches: RawSnapshotNode[], { outer, inner }: SheetPair) {
     if (nodeKindIncludesAny(node, NAVIGATION_BAR_KIND_FRAGMENTS)) {
       return header.x === inner.rect!.x && header.width === inner.rect!.width ? node : undefined;
     }
-    if (isSemanticTouchNode(node) || isScrollableNodeLike(node)) break;
+    if (node.editable || isSemanticTouchNode(node) || isScrollableNodeLike(node)) break;
   }
 }
 
@@ -787,7 +787,7 @@ function isToolbarHostSibling(siblings: readonly RawSnapshotNode[], position: nu
 /**
  * A childless `_UIFloatingBarContainerView` framed strictly inside an enclosing floating-bar
  * host's frame: the chrome of a navigation controller nested within that host's presentation
- * (#5240). The interactive projection can list the nested host first or last. Hosts with one
+ * (#5240). It marks the nested-stack shape the focused-form exemption keys on. Hosts with one
  * frame are the sibling-sized exemption's shape, not a nested pair, and a container that publishes
  * children draws through them and is not nested chrome.
  */
