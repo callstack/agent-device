@@ -25,7 +25,10 @@ import {
 } from '@agent-device/host-kit/process';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { daemonRecordUnreadableError } from './daemon-lifecycle-errors.ts';
+import {
+  daemonRecordUnreadableError,
+  resolveProcessIdentityReadAction,
+} from './daemon-lifecycle-errors.ts';
 import type { DaemonLifecycleTarget } from './daemon-client-lifecycle-request.ts';
 
 // Why a stop refuses before it signals anything.
@@ -137,9 +140,8 @@ function exitedButRetirementContended(error: unknown): boolean {
 
 /**
  * Names the refusal a stop already reached: the error carries the failure of this stop's own
- * identity read when that read never ran. Nothing is probed again and no verdict changes — the
- * stop still refused and still signaled nothing, and a stop whose evidence is absent, unreadable
- * as a refusal, or reached for any other reason keeps its original error untouched.
+ * identity read when that read never ran. Nothing is probed again and no verdict changes; a stop
+ * without that evidence keeps its original error untouched.
  */
 function discloseIdentityReadRefusal(error: unknown, paths: DaemonPaths): unknown {
   if (!(error instanceof AppError)) return error;
@@ -147,8 +149,8 @@ function discloseIdentityReadRefusal(error: unknown, paths: DaemonPaths): unknow
   if (!unavailable || error.details?.terminationReason !== 'identity-unverified') return error;
   return new AppError(
     'COMMAND_FAILED',
-    'The daemon was not stopped, and the host refused the identity read this stop needs to ' +
-      'prove its lifetime: ' + describeProcessIdentityReadUnavailable(unavailable),
+    'The daemon was not stopped, and the process-table read that proves its lifetime did not ' +
+      `answer: ${describeProcessIdentityReadUnavailable(unavailable)}`,
     {
       reason: DAEMON_STOP_REFUSAL_REASONS.identityReadRefused.reason,
       stateDir: paths.baseDir,
@@ -158,19 +160,14 @@ function discloseIdentityReadRefusal(error: unknown, paths: DaemonPaths): unknow
         : {}),
       terminationReason: error.details?.terminationReason,
       identityUnavailable: unavailable,
-      // The retirement verdict and its evidence travel on, so nothing is lost by the new reason.
       retirement: error.details?.retirement,
-      hint:
-        'Nothing was signaled, and retrying here cannot prove the lifetime. Run agent-device ' +
-        'outside the sandbox that refuses process-table reads, or stop the daemon by its own means.',
+      hint: `Nothing was signaled. ${resolveProcessIdentityReadAction(unavailable)}`,
     },
   );
 }
 
 /** The evidence as a typed refusal, or nothing: untyped details never become a diagnosis. */
-function readIdentityReadRefusal(
-  value: unknown,
-): ProcessIdentityReadUnavailable | undefined {
+function readIdentityReadRefusal(value: unknown): ProcessIdentityReadUnavailable | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
   const candidate = value as ProcessIdentityReadUnavailable;
   return typeof candidate.reason === 'string' &&

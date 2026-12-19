@@ -299,9 +299,8 @@ export type DaemonStartupLaunch = Readonly<{
   /** Resolves the startup birth before retirement; this is not authorization to signal. */
   readRetirementIdentity(): Promise<OwnerIdentity>;
   /**
-   * The failure of this launch's own birth identity read, when that read never ran. `undefined`
-   * for a readable birth, a table without the pid, and platforms without this evidence channel.
-   * It describes the read, never the pid's ownership.
+   * The failure of this launch's own birth identity read, when that read never ran. It describes
+   * the read, never the pid's ownership.
    */
   readBirthUnavailable(): ProcessIdentityReadUnavailable | undefined;
   /**
@@ -441,8 +440,7 @@ export function launchDaemonProcess(
         () => {},
       );
     } else {
-      // The birth read's own failure travels with its null: a readiness that stays unproven can
-      // say the read was refused without launching the tool again.
+      // The birth read's own failure travels with its null, without launching the tool again.
       const birth = readProcessStartTimeEvidence(monitored.pid);
       startup.startTime = birth.startTime ?? undefined;
       startup.birthUnavailable = birth.unavailable;

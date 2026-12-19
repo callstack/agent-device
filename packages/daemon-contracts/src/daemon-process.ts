@@ -37,8 +37,7 @@ export function isAgentDeviceDaemonProcess(
 
 /**
  * The same verification, with the failure of its own command read when that read never ran. A
- * readable command that is not this daemon's carries no failure: only a refused read explains why
- * verification could not name the process, and it still verifies nothing.
+ * readable command that is not this daemon's carries no failure, and nothing verifies less.
  */
 export function isAgentDeviceDaemonProcessEvidence(
   pid: number,
@@ -142,10 +141,7 @@ export type DaemonTerminationResult =
         | 'signal-failed'
         | 'exit-timeout';
       signal?: NodeJS.Signals;
-      /**
-       * The failure of this stop's own identity read, when the read that should have named the
-       * process never ran. It explains an `identity-unverified` refusal; it never causes one.
-       */
+      /** The failure of this stop's own identity read; it explains, never causes, the refusal. */
       identityUnavailable?: ProcessIdentityReadUnavailable;
     }>;
 

@@ -10,10 +10,8 @@ import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { captureHostEnvironment } from '@agent-device/host-kit/environment';
 import * as hostProcess from '@agent-device/host-kit/process';
 
-// #2376: under a sandbox that refuses the process-table reads, a client can never prove the
-// daemon it launched. These tests drive the real startup wait to its stall verdict with a
-// fabricated child and a shaped identity read, and require the failure to name the refusal
-// instead of the host-load hint. Readiness itself never loosens: no verdict here claims ready.
+// #2376: the real startup wait, a fabricated child, and a shaped birth read. The failure must
+// name the refused read and its short action, never host load, a sandbox, or escalation.
 vi.mock('@agent-device/host-kit/command', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/command')>()),
   runCmdDetachedMonitored: vi.fn(),
@@ -105,39 +103,48 @@ function stallOnFirstWakeUp(): { value: number } {
   return now;
 }
 
-test('a refused birth read fails readiness with the refusal, not the host-load hint', async () => {
-  vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '120000');
-  const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-identity-refusal-'));
-  fs.mkdirSync(paths.baseDir, { recursive: true });
-  launchedWithBirthRead({
-    startTime: null,
-    unavailable: { reason: 'process-identity-read-denied', tool: '/bin/ps', errno: 'EPERM' },
-  });
-  stallOnFirstWakeUp();
-  const signals = vi.spyOn(process, 'kill');
-  const failure = await expectStartupFailure(paths);
-  assert.equal(failure.details?.reason, 'startup-identity-unavailable');
-  assert.deepEqual(failure.details?.identityUnavailable, {
-    reason: 'process-identity-read-denied',
-    tool: '/bin/ps',
-    errno: 'EPERM',
-  });
-  const hint = String(failure.details?.hint);
-  assert.match(hint, /process-identity-read-denied \(EPERM from \/bin\/ps\)/);
-  // The refusal replaces the progress diagnosis: no hint may blame host load here.
-  assert.doesNotMatch(hint, /overloaded/i);
-  // One read produced the evidence: the refusal is the birth read's own failure, and nothing
-  // launched the process table again to explain it.
-  assert.deepEqual(
-    vi.mocked(hostProcess.readProcessStartTimeEvidence).mock.calls.map(([pid]) => pid),
-    [LAUNCHED_PID],
-  );
-  // Fail-closed stays: the unprovable child was never signaled.
-  assert.deepEqual(
-    signals.mock.calls.filter(([, signal]) => signal !== 0),
-    [],
-  );
-});
+test.each([
+  [
+    'denied',
+    { reason: 'process-identity-read-denied', tool: '/bin/ps', errno: 'EPERM' },
+    /process-identity-read-denied \(EPERM from \/bin\/ps\)/,
+    /Check that \/bin\/ps can execute for this process, then retry\./,
+  ],
+  [
+    'missing tool',
+    { reason: 'process-identity-tool-missing', tool: '/bin/ps', errno: 'ENOENT' },
+    /process-identity-tool-missing \(ENOENT from \/bin\/ps\)/,
+    /Install or restore the process-table tool, then retry\./,
+  ],
+] as const)(
+  'a %s birth read fails readiness with the refusal and its action, pinned',
+  async (_label, unavailable, refusal, action) => {
+    vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '120000');
+    const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-identity-refusal-'));
+    fs.mkdirSync(paths.baseDir, { recursive: true });
+    launchedWithBirthRead({ startTime: null, unavailable });
+    stallOnFirstWakeUp();
+    const signals = vi.spyOn(process, 'kill');
+    const failure = await expectStartupFailure(paths);
+    assert.equal(failure.details?.reason, 'startup-identity-unavailable');
+    assert.deepEqual(failure.details?.identityUnavailable, unavailable);
+    const hint = String(failure.details?.hint);
+    assert.match(hint, refusal);
+    assert.match(hint, action);
+    // The hint names what happened and the action; it infers no cause and prescribes no bypass.
+    assert.doesNotMatch(hint, /overloaded|sandbox|escalat|outside the|bypass|privile/i);
+    // One read produced the evidence: nothing launched the process table again to explain it.
+    assert.deepEqual(
+      vi.mocked(hostProcess.readProcessStartTimeEvidence).mock.calls.map(([pid]) => pid),
+      [LAUNCHED_PID],
+    );
+    // Fail-closed stays: the unprovable child was never signaled.
+    assert.deepEqual(
+      signals.mock.calls.filter(([, signal]) => signal !== 0),
+      [],
+    );
+  },
+);
 
 test('a stall whose birth read ran and named nothing keeps the host-load hint', async () => {
   vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '120000');

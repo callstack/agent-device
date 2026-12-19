@@ -282,9 +282,8 @@ async function startDaemonRuntimeOnHost(
   const screenRecordingAdmissionLedger = createScreenRecordingAdmissionLedger();
   const version = readVersion();
   const token = crypto.randomBytes(24).toString('hex');
-  // The identity read's own failure travels with its null (#2376): the daemon records it in
-  // daemon.log, and the lifecycle admission below turns it into the refusal a null start time
-  // already earned. No further read is launched for the evidence.
+  // The identity read's own failure travels with its null (#2376): daemon.log records it, and the
+  // lifecycle admission below turns it into the refusal a null start time already earned.
   const daemonIdentityRead = readCurrentOwnerIdentityEvidence();
   const daemonIdentity: OwnerIdentity = {
     pid: daemonIdentityRead.pid,
