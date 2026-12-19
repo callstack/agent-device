@@ -38,6 +38,7 @@ import type {
   SessionRuntimeHints,
   SessionState,
 } from './session-state.ts';
+import type { SessionLifetimeRef } from './session-lifetime-ref.ts';
 import { recordActionEntry, type RecordActionEntry } from './session-action-recorder.ts';
 import { expireRefFrame } from './ref-frame.ts';
 import { isSafeSessionSegment, safeSessionName } from '@agent-device/host-kit/session-paths';
@@ -211,7 +212,7 @@ export class SessionStore {
     return this.captureRef(address, entry);
   }
 
-  resolveCurrent(ref: SessionRef): SessionState | undefined {
+  resolveCurrent(ref: SessionLifetimeRef): SessionState | undefined {
     const entry = this.sessions.get(ref.address);
     return entry === ref.lifetime ? entry.current : undefined;
   }

@@ -32,9 +32,10 @@ import { assertDaemonPolicyAdmitsDevice } from '../core/daemon-policy.ts';
 import type { RequestDispatchLedger } from '../core/request-dispatch-ledger.ts';
 
 /**
- * #5129: resolves a request's test-attempt parent binding to the exact ownership the live
- * parent session holds; `undefined` when the request carries no binding or the parent holds
- * no claim. Gates call this at decision time, so parent liveness is always freshly checked.
+ * #5129: resolves a request's test-attempt parent binding to its coverage: the parent's ownership
+ * resolves when a gate runs the coverage check — under the claim lock — so a parent that retires
+ * or re-acquires while the request is in flight cannot authorize coverage from a stale snapshot.
+ * `undefined` when the request carries no binding.
  */
 export function resolveTestAttemptParentClaim(params: {
   req: DaemonRequest;
@@ -42,10 +43,10 @@ export function resolveTestAttemptParentClaim(params: {
 }): DeviceClaimAttemptParent | undefined {
   const parentRef = params.req.internal?.testAttemptParent;
   if (parentRef === undefined) return undefined;
-  const parentOwnership = params.sessionStore.resolveCurrent(parentRef)?.deviceClaim;
-  return parentOwnership === undefined
-    ? undefined
-    : { parentSession: parentRef.address, parentOwnership };
+  return {
+    parentSession: parentRef.address,
+    resolveOwnership: () => params.sessionStore.resolveCurrent(parentRef)?.deviceClaim,
+  };
 }
 
 /** Builds a request's device claim admission and the runtime bindings that admit each device. */

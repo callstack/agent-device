@@ -407,12 +407,16 @@ function leasedParentRouter(
   const send = (request: RouterRequest) =>
     handler({ ...request, token: 'test-token', session: 'default' });
   const openParent = async (requestId: string) => {
-    expect((await send({
-      command: 'open',
-      positionals: ['com.example.app'],
-      flags: { platform: 'ios' },
-      meta: { cwd: root, requestId, ...leaseScope },
-    })).ok).toBe(true);
+    expect(
+      (
+        await send({
+          command: 'open',
+          positionals: ['com.example.app'],
+          flags: { platform: 'ios' },
+          meta: { cwd: root, requestId, ...leaseScope },
+        })
+      ).ok,
+    ).toBe(true);
     const parentRef = sessionStore.listRefs()[0];
     expect(sessionStore.resolveCurrent(parentRef!)?.lease?.leaseId).toBe(lease.leaseId);
     expect(sessionStore.resolveCurrent(parentRef!)?.deviceClaim).toBeDefined();
@@ -535,6 +539,42 @@ test('a leased parent keeps its lease when a test attempt closes its own session
   expect(world.leaseRegistry.listActiveLeases()).toHaveLength(0);
 });
 
+// #5129: `shutdown` is not among the flags a suite merges into its step dispatches
+// (INHERITED_PARENT_FLAG_KEYS), and a script's `close` line reads no flags, so an attempt's
+// close can never carry an explicit shutdown while the verified parent retains the lease —
+// the shape the retention bypass must never blanket-bypass. This pins that boundary: even a
+// suite that asks for shutdown dispatches a retained close that runs, releases nothing through
+// the provider, and leaves the parent and its lease intact. The bounded preflight refuses a
+// retained close that does request the provider's shutdown effect, so a future change to flag
+// inheritance turns this into a refusal instead of a silent skip.
+test('a suite-level shutdown flag never reaches the attempt retained close (#5129)', async () => {
+  const providerRelease = vi.fn(async () => ({ release: 'confirmed' as const }));
+  const world = leasedParentRouter('agent-device-replay-suite-shutdown-', {
+    release: providerRelease,
+  });
+  const scriptPath = path.join(world.root, 'open-and-close.ad');
+  fs.writeFileSync(scriptPath, 'context platform=ios\nopen "com.example.app"\nclose\n');
+  const parentRef = await world.openParent('parent-open');
+
+  const response = await withRequestDeadline('suite-shutdown-flag', 60_000, () =>
+    world.send({
+      command: 'test',
+      positionals: [scriptPath],
+      flags: { platform: 'ios', shutdown: true },
+      meta: { cwd: world.root, requestId: 'suite-shutdown-flag', ...world.leaseScope },
+    }),
+  );
+  expect(response).toMatchObject({
+    ok: true,
+    data: expect.objectContaining({ passed: 1, failed: 0 }),
+  });
+  expect(providerRelease).not.toHaveBeenCalled();
+  expect(world.sessionStore.listRefs().map((ref) => ref.address)).toEqual([parentRef.address]);
+  expect(world.leaseRegistry.listActiveLeases()).toHaveLength(1);
+  await sendCloseOk(world, 'parent-close-suite-shutdown');
+  expect(providerRelease).toHaveBeenCalledTimes(1);
+});
+
 // #5129 regression guard: an ordinary leased close — no suite, no attempt binding — still ends its
 // own lease through the provider exactly once. The withhold does not leak outside suite attempts.
 test('an ordinary leased close still ends its lease (the withhold does not leak)', async () => {
@@ -613,9 +653,11 @@ test('a test attempt under a live parent reaches the bounded install handler (#5
   // surface reports only after claim admission passed under the parent's coverage.
   const failures =
     response?.ok === true
-      ? (response.data as {
-          failures?: readonly { error?: { details?: { reason?: string } } }[];
-        }).failures
+      ? (
+          response.data as {
+            failures?: readonly { error?: { details?: { reason?: string } } }[];
+          }
+        ).failures
       : undefined;
   expect(failures?.[0]?.error?.details?.reason).toBe('owner-capability-missing');
   // The parent and its lease survive the attempt; the parent ends the lease on its own close.

@@ -11,6 +11,7 @@ import {
   acquireTransientDeviceClaim,
   clearDeviceClaim,
   claimMatchesOwnership,
+  type AttemptParentCoverage,
   type DeviceClaimReconciler,
   type DeviceClaimSessionOwnership,
   type InspectedDeviceClaim,
@@ -38,14 +39,10 @@ export type DeviceClaimAdmission = AsyncDisposable &
 
 /**
  * #5129: the trusted parent coverage a `test` suite creator stamps onto an attempt's nested
- * dispatch: the captured parent ref resolved to the exact ownership the live parent session
- * itself holds. The device record must match that ownership exactly, re-checked under the
- * claim lock in the coverage callback.
+ * dispatch. The device record must match the parent's live ownership, resolved when the coverage
+ * check runs — under the claim lock — never from a snapshot taken earlier.
  */
-export type DeviceClaimAttemptParent = Readonly<{
-  parentSession: string;
-  parentOwnership: DeviceClaimSessionOwnership;
-}>;
+export type DeviceClaimAttemptParent = AttemptParentCoverage;
 
 export function createDeviceClaimAdmission(params: {
   policy: DeviceClaimPolicy;
@@ -121,7 +118,10 @@ export function createDeviceClaimAdmission(params: {
           return false;
         }
         if (attemptParent !== undefined && claim.session === attemptParent.parentSession) {
-          return claimMatchesOwnership(claim, attemptParent.parentOwnership);
+          // The parent's ownership resolves now, under the claim lock: a parent that retired or
+          // re-acquired while the request was in flight cannot authorize this coverage.
+          const liveOwnership = attemptParent.resolveOwnership();
+          return liveOwnership !== undefined && claimMatchesOwnership(claim, liveOwnership);
         }
         return true;
       },

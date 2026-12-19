@@ -72,7 +72,6 @@ export function publishOpenSession(params: {
       appProvenance: params.appFromUrlLookup ? 'url-lookup' : undefined,
     });
     if (deviceClaim) session.deviceClaim = deviceClaim;
-    if (params.borrowedAttemptParent) session.borrowedAttemptParent = true;
     clearSessionSnapshot(session);
     return store.refresh(existingRef);
   }

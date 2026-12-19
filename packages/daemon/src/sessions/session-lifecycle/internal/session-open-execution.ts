@@ -73,6 +73,7 @@ import {
   abandonDeviceClaim,
   acquireDeviceClaim,
   canonicalLocalDeviceKey,
+  claimMatchesOwnership,
   clearDeviceClaim,
   deviceClaimIdentity,
   findCoveringOpenSessionClaim,
@@ -645,6 +646,7 @@ function findBorrowedAttemptParentClaim(params: {
   const requestScopeRoot = resolveCallerScopeRoot(requestCwd(params.req, params.host));
   return findCoveringOpenSessionClaim({
     device: params.device,
+    parentSession: parentRef.address,
     parentOwnership,
     coveredClaimIsOwnedByRequest: (claim) =>
       resolveCallerScopeRoot(claim.workspace) === requestScopeRoot,
@@ -666,8 +668,8 @@ function borrowedAttemptClaimLostResponse(device: DeviceInfo, deviceKey: string)
 
 /**
  * #5129: the post-preparation ownership gate of an open, shared by new and existing sessions:
- * it renews the session's own claim and, for a borrowed attempt open, re-verifies the parent's
- * ownership before any app effect; it returns the refusal when either claim was lost.
+ * it renews the session's own claim and, for a borrowed attempt open, re-verifies the borrow
+ * before any app effect; it returns the refusal when either claim was lost.
  */
 export async function settleOpenOwnershipAfterPreparation(params: {
   req: DaemonRequest;
@@ -685,19 +687,22 @@ export async function settleOpenOwnershipAfterPreparation(params: {
   );
   if (reclaimed) return { type: 'response', response: reclaimed };
   if (params.borrowedClaim === undefined) return undefined;
+  // The three-way proof: the borrowed ownership must still be the claim the live parent records,
+  // and the durable record must still be exactly that ownership under the parent's address.
   const parentRef = params.req.internal?.testAttemptParent;
+  const liveOwnership =
+    parentRef === undefined
+      ? undefined
+      : params.sessionStore.resolveCurrent(parentRef)?.deviceClaim;
   const requestScopeRoot = resolveCallerScopeRoot(requestCwd(params.req, params.host));
   const stillHeld =
     parentRef !== undefined &&
-    params.sessionStore.resolveCurrent(parentRef) !== undefined &&
+    liveOwnership !== undefined &&
+    claimMatchesOwnership(params.borrowedClaim, liveOwnership) &&
     findCoveringOpenSessionClaim({
       device: params.device,
-      parentOwnership: {
-        deviceKey: params.borrowedClaim.deviceKey,
-        ownerToken: params.borrowedClaim.ownerToken,
-        ownerPid: params.borrowedClaim.ownerPid,
-        ownerStartTime: params.borrowedClaim.ownerStartTime,
-      },
+      parentSession: parentRef.address,
+      parentOwnership: liveOwnership,
       coveredClaimIsOwnedByRequest: (claim) =>
         resolveCallerScopeRoot(claim.workspace) === requestScopeRoot,
       env: params.host.env,
@@ -706,10 +711,7 @@ export async function settleOpenOwnershipAfterPreparation(params: {
     ? undefined
     : {
         type: 'response',
-        response: borrowedAttemptClaimLostResponse(
-          params.device,
-          params.borrowedClaim.deviceKey,
-        ),
+        response: borrowedAttemptClaimLostResponse(params.device, params.borrowedClaim.deviceKey),
       };
 }
 

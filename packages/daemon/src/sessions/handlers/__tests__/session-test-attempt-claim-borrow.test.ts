@@ -71,11 +71,6 @@ import {
   registerRequestAbort,
   clearRequestAbortRegistration,
 } from '@agent-device/host-kit/request';
-import {
-  isRequestCanceledDetails,
-  isRequestCanceledError,
-  type AppErrorDetails,
-} from '@agent-device/kernel/errors';
 import { SessionStore } from '../../../core/session-store.ts';
 import type { SessionRef } from '../../../core/session-state.ts';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
@@ -215,7 +210,7 @@ function makeAdmission(
   cwd: string,
   attemptParent?: {
     parentSession: string;
-    parentOwnership: DeviceClaimSessionOwnership;
+    resolveOwnership: () => DeviceClaimSessionOwnership | undefined;
   },
 ) {
   return createDeviceClaimAdmission({
@@ -306,11 +301,15 @@ test('the parent keeps its claim, snapshot, and close after a cancelled attempt 
   }
 
   // The borrowed open reached prepare (the hook ran during it), and the attempt ended as a typed
-  // cancellation — an unrelated error fails here.
+  // cancellation — an unrelated error fails here. The assertion checks the public typed reason
+  // structurally: 'request_canceled' on a COMMAND_FAILED error.
   assert.equal(prepareCalls, 1);
   if (thrown !== undefined) {
+    const thrownError = thrown as { code?: string; details?: { reason?: string } };
     assert.ok(
-      isRequestCanceledError(thrown),
+      thrown instanceof Error &&
+        thrownError.code === 'COMMAND_FAILED' &&
+        thrownError.details?.reason === 'request_canceled',
       `unrelated error during cancelled suite: ${String(thrown)}`,
     );
   } else {
@@ -319,11 +318,12 @@ test('the parent keeps its claim, snapshot, and close after a cancelled attempt 
     assert.equal(data?.passed, 0);
     assert.equal(data?.failed, 1);
     const failed = (
-      data?.tests as Array<{ status?: string; error?: { details?: AppErrorDetails } }>
+      data?.tests as Array<{ status?: string; error?: { details?: { reason?: string } } }>
     )?.[0];
     assert.equal(failed?.status, 'failed');
-    assert.ok(
-      isRequestCanceledDetails(failed?.error?.details),
+    assert.equal(
+      failed?.error?.details?.reason,
+      'request_canceled',
       `expected a typed cancellation, got: ${JSON.stringify(failed?.error)}`,
     );
   }
@@ -418,7 +418,7 @@ test('a stale binding after a same-name same-daemon reopen is refused at both ga
   // parent's token, which the captured pre-reopen ownership no longer matches.
   const admission = makeAdmission(stateDir, ATTEMPT, root, {
     parentSession: PARENT,
-    parentOwnership: firstOwnership,
+    resolveOwnership: () => firstOwnership,
   });
   await assert.rejects(
     async () => await admission.admit(EMULATOR, localRuntimeOwner('android')),
@@ -526,7 +526,7 @@ test('a same-address record with a changed token is refused while the parent ref
   // lock and refuses the mismatch; the replacement is neither released nor mutated.
   const admission = makeAdmission(stateDir, ATTEMPT, root, {
     parentSession: PARENT,
-    parentOwnership,
+    resolveOwnership: () => parentOwnership,
   });
   await assert.rejects(
     async () => await admission.admit(EMULATOR, localRuntimeOwner('android')),
@@ -730,6 +730,78 @@ test('an incomplete borrowed open leaves a marked record that refuses unbound re
   assert.equal(repeat.error.code, 'DEVICE_IN_USE');
   assert.equal(repeat.error.details?.reason, 'borrowed-claim-lost-during-open');
   assert.equal(mockPrepareOpen.mock.calls.length, prepareCallsAfterFailed);
+});
+
+test('a parent retired before the ownership check cannot authorize its attempt (#5129)', async () => {
+  const { stateDir, sessionStore } = setup();
+  const root = mkdtempForTestSync('agent-device-attempt-retired-parent-');
+  const { run } = harness(sessionStore);
+  await openParent(run, root);
+  const captured = sessionStore.lookup(PARENT) as SessionRef;
+
+  // The admission is constructed while the parent is live and holds the claim.
+  const admission = makeAdmission(stateDir, ATTEMPT, root, {
+    parentSession: PARENT,
+    resolveOwnership: () => sessionStore.resolveCurrent(captured)?.deviceClaim,
+  });
+
+  // The parent retires while its durable claim record survives.
+  assert.ok(sessionStore.retire(captured));
+  const tokensBefore = claimOwnerTokens();
+
+  // The coverage check resolves the retired parent to no ownership under the claim lock: the
+  // surviving record authorizes nothing, and the attempt's transient claim conflicts with the
+  // record instead of borrowing it.
+  await assert.rejects(
+    async () => await admission.admit(EMULATOR, localRuntimeOwner('android')),
+    isDeviceInUse,
+  );
+  assert.deepEqual(claimOwnerTokens(), tokensBefore);
+});
+
+test('a parent claim changed during preparation stops the reopen even while the record matches (#5129)', async () => {
+  const { sessionStore } = setup();
+  const root = mkdtempForTestSync('agent-device-attempt-parent-changed-');
+  const { run } = harness(sessionStore);
+  await openParent(run, root);
+  const captured = sessionStore.lookup(PARENT) as SessionRef;
+
+  const first = await run({
+    command: 'open',
+    session: ATTEMPT,
+    positionals: ['Demo'],
+    flags: { platform: 'android' },
+    meta: { cwd: root, requestId: 'attempt-parent-changed-first' },
+    internal: { testAttemptParent: captured },
+  });
+  assert.equal(first?.ok, true, JSON.stringify(first));
+
+  // During the second open's preparation the parent's recorded ownership changes while the
+  // durable claim record still matches what the attempt borrowed.
+  mockPrepareOpen.mockImplementationOnce(async () => {
+    const parent = sessionStore.lookup(PARENT) as SessionRef;
+    const current = parent.session.deviceClaim;
+    assert.ok(current !== undefined);
+    sessionStore.update(parent, {
+      deviceClaim: { ...current, ownerToken: 'parent-reacquired-token' },
+    });
+  });
+
+  const second = await run({
+    command: 'open',
+    session: ATTEMPT,
+    positionals: ['Demo'],
+    flags: { platform: 'android' },
+    meta: { cwd: root, requestId: 'attempt-parent-changed-second' },
+    internal: { testAttemptParent: captured },
+  });
+
+  // The settle gate compares the borrowed ownership against the parent's LIVE claim, not only
+  // the record: a parent that no longer records the borrowed claim stops the reopen.
+  assert.equal(second?.ok, false);
+  if (second?.ok) throw new Error('Expected the changed parent claim to stop the reopen.');
+  assert.equal(second.error.code, 'DEVICE_IN_USE');
+  assert.equal(second.error.details?.reason, 'borrowed-claim-lost-during-open');
 });
 
 test('a claim replaced during the second prepare stops a reopened borrowed attempt (#5129)', async () => {

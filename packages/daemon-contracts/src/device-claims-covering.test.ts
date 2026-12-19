@@ -118,6 +118,7 @@ test('findCoveringOpenSessionClaim reads the parent ownership it matches without
 
   const found = findCoveringOpenSessionClaim({
     device: emulator,
+    parentSession: 'outer-parent',
     parentOwnership: ownership,
     coveredClaimIsOwnedByRequest: () => true,
     env: process.env,
@@ -139,6 +140,7 @@ test('findCoveringOpenSessionClaim refuses a changed-token, empty, or abandoned 
   assert.equal(
     findCoveringOpenSessionClaim({
       device: emulator,
+      parentSession: 'outer-parent',
       parentOwnership: { ...ownership, ownerToken: 'a-different-token' },
       coveredClaimIsOwnedByRequest: () => true,
       env: process.env,
@@ -151,6 +153,7 @@ test('findCoveringOpenSessionClaim refuses a changed-token, empty, or abandoned 
   assert.equal(
     findCoveringOpenSessionClaim({
       device: emulator,
+      parentSession: 'outer-parent',
       parentOwnership: ownership,
       coveredClaimIsOwnedByRequest: () => true,
       env: { AGENT_DEVICE_CLAIMS_DIR: emptyRoot },
@@ -172,7 +175,34 @@ test('findCoveringOpenSessionClaim refuses a changed-token, empty, or abandoned 
   assert.equal(
     findCoveringOpenSessionClaim({
       device: other,
+      parentSession: 'outer-parent',
       parentOwnership: abandoned.ownership,
+      coveredClaimIsOwnedByRequest: () => true,
+      env: process.env,
+    }),
+    undefined,
+  );
+});
+
+test('findCoveringOpenSessionClaim refuses a record whose session is not the captured parent', async () => {
+  const stateDir = useClaimsRoot();
+  const ownership = await seedOpenClaim('outer-parent', stateDir);
+
+  // The record keeps the parent's exact ownership but names a different session: session
+  // addresses are copyable (#3345), so matching ownership alone never authorizes the borrow.
+  const entry = inspectDeviceClaims({}, process.env).find(
+    (candidate) => candidate.claim?.device.id === emulator.id,
+  );
+  assert.ok(entry?.filePath !== undefined);
+  const record = JSON.parse(fs.readFileSync(entry.filePath, 'utf8')) as { session: string };
+  record.session = 'impostor-session';
+  fs.writeFileSync(entry.filePath, JSON.stringify(record));
+
+  assert.equal(
+    findCoveringOpenSessionClaim({
+      device: emulator,
+      parentSession: 'outer-parent',
+      parentOwnership: ownership,
       coveredClaimIsOwnedByRequest: () => true,
       env: process.env,
     }),
@@ -187,6 +217,7 @@ test('findCoveringOpenSessionClaim defers the workspace decision to the caller',
   assert.equal(
     findCoveringOpenSessionClaim({
       device: emulator,
+      parentSession: 'outer-parent',
       parentOwnership: ownership,
       coveredClaimIsOwnedByRequest: (claim) => claim.workspace === '/worktrees/victim',
       env: process.env,
@@ -196,6 +227,7 @@ test('findCoveringOpenSessionClaim defers the workspace decision to the caller',
   assert.equal(
     findCoveringOpenSessionClaim({
       device: emulator,
+      parentSession: 'outer-parent',
       parentOwnership: ownership,
       coveredClaimIsOwnedByRequest: () => false,
       env: process.env,
@@ -210,7 +242,7 @@ test('the bounded preflight inspection covers the verified parent claim, not jus
   const stateDir = useClaimsRoot();
   const ownership = await seedOpenClaim('outer-parent', stateDir);
   const attempt = 'outer-parent:test:suite-1:1-flow:attempt-1';
-  const admission = (parentOwnership: DeviceClaimSessionOwnership) =>
+  const admission = (resolveOwnership: () => DeviceClaimSessionOwnership | undefined) =>
     inspectDeviceClaimAdmission({
       device: emulator,
       command: 'install',
@@ -219,14 +251,16 @@ test('the bounded preflight inspection covers the verified parent claim, not jus
       stateDir,
       env: process.env,
       coveredClaimIsOwnedByRequest: () => true,
-      attemptParent: { parentSession: 'outer-parent', parentOwnership },
+      attemptParent: { parentSession: 'outer-parent', resolveOwnership },
     });
 
   // The live parent claim covers the attempt's bounded install step.
-  assert.equal((await admission(ownership)).status, 'admitted');
+  assert.equal((await admission(() => ownership)).status, 'admitted');
   // A parent ownership that does not match the record does not cover; the live claim refuses.
   assert.equal(
-    (await admission({ ...ownership, ownerToken: 'a-different-token' })).status,
+    (await admission(() => ({ ...ownership, ownerToken: 'a-different-token' }))).status,
     'refused',
   );
+  // A retired parent resolves to no ownership at check time: its retained record covers nothing.
+  assert.equal((await admission(() => undefined)).status, 'refused');
 });

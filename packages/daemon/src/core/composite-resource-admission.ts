@@ -20,8 +20,8 @@ import {
   refuseBoundedCompositeResourceOperation,
 } from './lease-context.ts';
 import type {
+  AttemptParentCoverage,
   DeviceClaim,
-  DeviceClaimSessionOwnership,
   InspectedDeviceClaim,
 } from '@agent-device/daemon-contracts/device-claims';
 import {
@@ -81,7 +81,7 @@ export async function admitBoundedCompositeResourceRequest(params: {
     claimConflictError: (device: DeviceInfo, conflict: InspectedDeviceClaim) => AppError;
     hasInMemorySessionOwner: (device: DeviceInfo) => boolean;
     /** #5129: the verified parent coverage an attempt's bounded step inspects under, if any. */
-    attemptParent?: { parentSession: string; parentOwnership: DeviceClaimSessionOwnership };
+    attemptParent?: AttemptParentCoverage;
   };
 }): Promise<void> {
   const { req, session } = params;

@@ -9,7 +9,7 @@ import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DeviceInfo, WebSessionIdentity } from '@agent-device/kernel/device';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
 import type { RequestDispatchLedger } from './request-dispatch-ledger.ts';
-import type { SessionRef } from './session-state.ts';
+import type { SessionLifetimeRef } from './session-lifetime-ref.ts';
 import type { EndedLeaseLedger } from './request-ended-leases.ts';
 import type { ScriptDeliveryLedger } from './request-script-delivery-ledger.ts';
 import type { LeaseClaims } from '@agent-device/contracts/lease-scope';
@@ -110,7 +110,7 @@ type DaemonRequestInternal = ReplayDispatchOptions & {
    * device, and re-verifies the ref is current at every gate, so a stale binding or a forged
    * name borrows nothing. `internal` never crosses the transport, so no caller supplies it.
    */
-  testAttemptParent?: SessionRef;
+  testAttemptParent?: SessionLifetimeRef;
 };
 
 /**

@@ -591,9 +591,19 @@ export async function createRequestExecutionScope(params: {
         },
         closeWouldReleaseProviderLease: async () => {
           if (!session?.lease) return false;
-          // #5129: the verified parent retains the inherited lease, so this close releases
-          // nothing and is no provider disposal; every other close keeps this classification.
+          const facts =
+            scopedReq.flags?.shutdown === true
+              ? await scope.inspectFacts(session.device)
+              : undefined;
+          const shutdownRequested =
+            facts?.device.providerMode === 'provider-runtime' &&
+            facts.operations.shutdownTarget.available;
+          // #5129: the verified parent retains the inherited lease, so a close that releases
+          // nothing is no provider disposal. An explicit --shutdown on a provider device would
+          // instead need the provider's shutdown effect, which retention withholds: keep the
+          // disposal refusal for that close rather than run it and falsely report the shutdown.
           if (
+            !shutdownRequested &&
             existingRef &&
             verifiedParentHoldsSessionLease({
               req: scopedReq,
@@ -603,14 +613,8 @@ export async function createRequestExecutionScope(params: {
             })
           )
             return false;
-          const facts =
-            scopedReq.flags?.shutdown === true
-              ? await scope.inspectFacts(session.device)
-              : undefined;
           return inspectSessionProviderReleaseOnClose({
-            shutdownRequested:
-              facts?.device.providerMode === 'provider-runtime' &&
-              facts.operations.shutdownTarget.available,
+            shutdownRequested,
             session,
             leaseRegistry,
             leaseLifecycleProvider: params.leaseLifecycleProvider,
@@ -629,8 +633,7 @@ export async function createRequestExecutionScope(params: {
             await scopedReq.internal?.retainDeviceExecutionLock?.(selected.id);
             return selected;
           },
-          hasInMemorySessionOwner: (device) =>
-            sessionStore.findByDevice(device.id) !== undefined,
+          hasInMemorySessionOwner: (device) => sessionStore.findByDevice(device.id) !== undefined,
           session: sessionName,
           workspace: requestCwd(scopedReq, params.host),
           stateDir: sessionStore.resolveDaemonStateDir(),

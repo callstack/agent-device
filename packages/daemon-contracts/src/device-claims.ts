@@ -108,10 +108,22 @@ export type ClaimAcquisitionInspectionParams = {
   /**
    * #5129: the verified parent coverage a `test` attempt's bounded preflight inspects under. The
    * attempt's own claim is covered by `session`; this lets the parent's claim cover too, but only
-   * when the record matches this exact ownership. Absent for ordinary and observation callers.
+   * when the record matches the parent's live ownership at check time. Absent for ordinary and
+   * observation callers.
    */
-  attemptParent?: { parentSession: string; parentOwnership: DeviceClaimSessionOwnership };
+  attemptParent?: AttemptParentCoverage;
 };
+
+/**
+ * #5129: the verified parent coverage of a `test` attempt. `resolveOwnership` resolves the live
+ * parent's current ownership when the coverage check runs — under the claim lock — so a parent
+ * that retired or re-acquired while the request is in flight cannot authorize coverage from a
+ * snapshot taken earlier.
+ */
+export type AttemptParentCoverage = Readonly<{
+  parentSession: string;
+  resolveOwnership: () => DeviceClaimSessionOwnership | undefined;
+}>;
 
 async function inspectTransientExactClaim(
   params: ClaimAcquisitionInspectionParams,
@@ -367,13 +379,15 @@ export async function acquireTransientDeviceClaim(params: {
 
 /**
  * The live `open-session` claim a caller may run under without taking one of its own (#5129): the
- * record for this device must be exactly the ownership the live parent session holds
- * ({@link claimMatchesOwnership} on deviceKey, token, pid, and start), not abandoned, and accepted
- * by the caller's scope check. A borrow reads the record; it never writes, so a borrower never
- * holds a release token and cannot end the claim it runs under.
+ * record for this device must be recorded under the captured parent session address and be exactly
+ * the ownership the live parent session holds ({@link claimMatchesOwnership} on deviceKey, token,
+ * pid, and start), not abandoned, and accepted by the caller's scope check. A borrow reads the
+ * record; it never writes, so a borrower never holds a release token and cannot end the claim it
+ * runs under.
  */
 export function findCoveringOpenSessionClaim(params: {
   device: DeviceInfo;
+  parentSession: string;
   parentOwnership: DeviceClaimSessionOwnership;
   coveredClaimIsOwnedByRequest: (claim: DeviceClaim) => boolean;
   env: EnvMap;
@@ -383,6 +397,7 @@ export function findCoveringOpenSessionClaim(params: {
   if (
     !claim ||
     claim.claimOwnerKind !== 'open-session' ||
+    claim.session !== params.parentSession ||
     isAbandonedDeviceClaim(claim) ||
     !claimMatchesOwnership(claim, params.parentOwnership)
   ) {
@@ -401,7 +416,7 @@ async function decideTransientLocalClaim(
     coveredBySessions: readonly string[];
     coveredClaimIsOwnedByRequest: (claim: DeviceClaim) => boolean;
     stateDir: string;
-    attemptParent?: { parentSession: string; parentOwnership: DeviceClaimSessionOwnership };
+    attemptParent?: AttemptParentCoverage;
   },
   owner: ReturnType<typeof readCurrentOwnerIdentity>,
 ): Promise<
@@ -425,15 +440,20 @@ async function decideTransientLocalClaim(
     ) {
       return { status: 'covered', claim };
     }
-    // #5129: a test attempt's bounded preflight covers its verified parent's claim with the same
-    // exact-ownership proof acquisition uses, so inspection and acquisition agree.
+    // #5129: a test attempt's bounded preflight covers its verified parent's claim with the
+    // parent's live ownership resolved at this check, so inspection and acquisition agree.
     if (
       params.attemptParent !== undefined &&
-      claim.session === params.attemptParent.parentSession &&
-      claimMatchesOwnership(claim, params.attemptParent.parentOwnership) &&
-      params.coveredClaimIsOwnedByRequest(claim)
+      claim.session === params.attemptParent.parentSession
     ) {
-      return { status: 'covered', claim };
+      const liveOwnership = params.attemptParent.resolveOwnership();
+      if (
+        liveOwnership !== undefined &&
+        claimMatchesOwnership(claim, liveOwnership) &&
+        params.coveredClaimIsOwnedByRequest(claim)
+      ) {
+        return { status: 'covered', claim };
+      }
     }
     return undefined;
   }
