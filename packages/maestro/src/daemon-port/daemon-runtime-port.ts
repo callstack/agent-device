@@ -130,7 +130,7 @@ function createDaemonMaestroRuntimeParts(options: CreateDaemonMaestroRuntimeOper
     if (!refusal) return;
     throw new AppError(
       'UNSUPPORTED_OPERATION',
-      'Maestro launch arguments are not supported on this device.',
+      'The requested launch is not supported on this device.',
       {
         reason: refusal.reason,
         ...(refusal.hint === undefined ? {} : { hint: refusal.hint }),

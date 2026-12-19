@@ -93,7 +93,7 @@ describe.each([
         }),
       ).rejects.toMatchObject({
         code: 'UNSUPPORTED_OPERATION',
-        message: 'Maestro launch arguments are not supported on this device.',
+        message: 'The requested launch is not supported on this device.',
         details: {
           reason: 'unsupported-provider-mode',
           hint: 'Revyl launches an app without arguments; open a deep link instead.',

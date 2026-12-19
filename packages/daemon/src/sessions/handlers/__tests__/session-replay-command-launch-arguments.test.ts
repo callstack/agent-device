@@ -183,9 +183,7 @@ describe.each(['arguments', 'launchArguments'] as const)(
       if (response.ok) return;
       expect(response.error.code).toBe('REPLAY_DIVERGENCE');
       expect(response.error.details?.reason).toBe('unsupported-provider-mode');
-      expect(String(response.error.message)).toContain(
-        'Maestro launch arguments are not supported',
-      );
+      expect(String(response.error.message)).toContain('The requested launch is not supported');
       // Zero mutations and zero opens: no settings and no open ever reached the device.
       expect(calls).toEqual([]);
     });
@@ -372,7 +370,7 @@ test('the production suite route refuses the attempt with zero dispatches', asyn
   const failure = data.failures?.[0];
   expect(failure?.error.code).toBe('REPLAY_DIVERGENCE');
   expect(failure?.error.details?.reason).toBe('unsupported-provider-mode');
-  expect(String(failure?.error.message)).toContain('Maestro launch arguments are not supported');
+  expect(String(failure?.error.message)).toContain('The requested launch is not supported');
 });
 
 const SUITE_DEVICE: DeviceInfo = {
