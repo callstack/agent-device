@@ -7,7 +7,8 @@ import type { DaemonRetirementResult } from './daemon-registration-owner.ts';
  */
 const DAEMON_STOP_REASONS = {
   // The stop could not confirm the daemon exited: the process stayed alive after the signal, the
-  // signal failed, or its start time or identity could not be verified.
+  // signal failed, or its start time or identity could not be verified. `details.identityUnavailable`
+  // names the unavailable identity read when verification never completed.
   exitUnconfirmed: { reason: 'daemon_exit_unconfirmed' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 

@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import type { ExecOptions, ExecResult } from './exec.ts';
+import type { ExecOptions } from './exec.ts';
 import { runCmd, runCmdSync, withoutCommandExecutorOverride } from './exec.ts';
 import type {
   GracefulStopSignal,
@@ -9,6 +9,7 @@ import type {
   IdentityReadRequest,
   ListHostProcessesOptions,
   PosixProcessFieldRead,
+  ProcessIdentityReadFailureObserver,
   ProcessIdentityVerdict,
   ProcessStopBudget,
   ProcessStopIdentity,
@@ -25,6 +26,8 @@ export type {
   HostProcessIdentityObservation,
   HostProcessInfo,
   ListHostProcessesOptions,
+  ProcessIdentityReadFailure,
+  ProcessIdentityReadFailureObserver,
   ProcessIdentityVerdict,
   ProcessStopBudget,
   ProcessStopIdentity,
@@ -54,13 +57,11 @@ const EXIT_TIMEOUT = PROCESS_STOP_REASONS.exitTimeout.reason;
 const IDENTITY_UNVERIFIED = PROCESS_STOP_REASONS.identityUnverified.reason;
 
 const PS_TIMEOUT_MS = 1_000;
-// Every POSIX probe runs the first of these that exists, never a PATH lookup, so a hostile PATH
-// cannot substitute another `ps`. NixOS keeps procps only in its root-owned system profile. With
-// neither present, `/bin/ps` runs and fails closed. Windows hosts take the CIM query instead.
+// Every POSIX probe runs the first of these that exists, never a PATH lookup, so a hostile PATH cannot
+// substitute another `ps`; NixOS keeps procps in its root-owned profile, and with neither `/bin/ps` fails closed.
 const HOST_PS_COMMANDS = ['/bin/ps', '/run/current-system/sw/bin/ps'] as const;
-// PowerShell pays a fixed startup cost before the CIM query runs, so every Windows
-// process-table read gets at least this budget instead of the `ps` one. A filtered CIM
-// query took up to 5.83 s on Windows 11 (#5608); Node arms no timer past its maximum.
+// PowerShell pays a fixed startup cost before the CIM query, so Windows reads get this budget instead
+// of the `ps` one; a filtered CIM query took up to 5.83 s on Windows 11 (#5608).
 const WINDOWS_PS_TIMEOUT_MS = 2_000;
 const WINDOWS_IDENTITY_TIMEOUT_MS = 8_000;
 const NODE_TIMER_MAX_DELAY_MS = 2_147_483_647;
@@ -85,7 +86,7 @@ export function hostProcessId(): number {
   return process.pid;
 }
 
-export function hostPsCommand(): string {
+function hostPsCommand(): string {
   for (const candidate of HOST_PS_COMMANDS) {
     try {
       fs.accessSync(candidate, fs.constants.X_OK);
@@ -296,10 +297,7 @@ function startTimeTokenSource(value: string): 'linux' | 'posix' | 'windows' | un
   return /^\d{21}$/.test(value) ? 'windows' : undefined;
 }
 
-/**
- * Positive proof of different lifetimes: two tokens from one source that differ. An unreadable
- * token, tokens from two sources, a malformed token, and a raw `ps` string prove nothing.
- */
+/** Positive proof of different lifetimes: two tokens from one source that differ. Unreadable, cross-source, malformed and raw `ps` strings prove nothing. */
 export function processStartTimesDiffer(
   left: string | null | undefined,
   right: string | null | undefined,
@@ -309,33 +307,42 @@ export function processStartTimesDiffer(
   return source !== undefined && source === startTimeTokenSource(right) && left !== right;
 }
 
-export function readProcessStartTime(pid: number): string | null {
+/**
+ * The start time, and with `onUnavailable` the failure of the POSIX read that never ran, captured at the read that lost it. Windows keeps its answer without the channel.
+ */
+export function readProcessStartTime(
+  pid: number,
+  onUnavailable?: ProcessIdentityReadFailureObserver,
+): string | null {
   if (isWindowsHostPlatform()) return readWindowsProcessRow(pid)?.startTime ?? null;
-  return readPosixProcessFieldOutcome(pid, 'lstart=').value;
+  const { value, failure } = readPosixProcessFieldOutcome(pid, 'lstart=');
+  if (failure !== undefined) onUnavailable?.({ error: failure, tool: hostPsCommand() });
+  return value;
 }
 
-/** Check the supplied start time before returning a command. Windows supplies both in one row. */
-export function readProcessCommand(pid: number, expectedStartTime?: string): string | null {
-  return readProcessCommandOutcome(pid, expectedStartTime).value;
-}
-
-/** The command read's whole sequence as one outcome, so the plain read and the evidence channel cannot drift. */
-export function readProcessCommandOutcome(
+/** Check the supplied start time before returning a command, as the POSIX reads do in that order. Windows supplies both in one row without an observer channel. */
+export function readProcessCommand(
   pid: number,
   expectedStartTime?: string,
-): PosixProcessFieldRead {
+  onUnavailable?: ProcessIdentityReadFailureObserver,
+): string | null {
   if (isWindowsHostPlatform()) {
     const row = readWindowsProcessRow(pid);
-    if (expectedStartTime !== undefined && row?.startTime !== expectedStartTime)
-      return { value: null };
-    return { value: row?.command ?? null };
+    if (expectedStartTime !== undefined && row?.startTime !== expectedStartTime) return null;
+    return row?.command ?? null;
   }
   if (expectedStartTime !== undefined) {
     const start = readPosixProcessFieldOutcome(pid, 'lstart=');
-    if (start.failure !== undefined) return { value: null, failure: start.failure };
-    if (start.value !== expectedStartTime) return { value: null };
+    if (start.failure !== undefined) {
+      onUnavailable?.({ error: start.failure, tool: hostPsCommand() });
+      return null;
+    }
+    if (start.value !== expectedStartTime) return null;
   }
-  return readPosixProcessFieldOutcome(pid, 'command=');
+  const command = readPosixProcessFieldOutcome(pid, 'command=');
+  if (command.failure !== undefined)
+    onUnavailable?.({ error: command.failure, tool: hostPsCommand() });
+  return command.value;
 }
 
 // A terminated Windows process leaves the CIM table, so no live pid there can be a zombie.
@@ -466,10 +473,8 @@ function windowsProcessIdentityRows(
 }
 
 type HostProcessField = 'lstart=' | 'command=' | 'state=';
-export function readPosixProcessFieldOutcome(
-  pid: number,
-  field: HostProcessField,
-): PosixProcessFieldRead {
+
+function readPosixProcessFieldOutcome(pid: number, field: HostProcessField): PosixProcessFieldRead {
   if (!Number.isInteger(pid) || pid <= 0) return { value: null };
   if (field === 'lstart=') {
     const token = readLinuxProcessStat(pid)?.startTime;
@@ -477,19 +482,12 @@ export function readPosixProcessFieldOutcome(
   }
   try {
     const args = ['-p', String(pid), '-o', field];
-    const value = processFieldValue(
-      runCmdSync(hostPsCommand(), args, hostPsOptions(PS_TIMEOUT_MS)),
-    );
+    const result = runCmdSync(hostPsCommand(), args, hostPsOptions(PS_TIMEOUT_MS));
+    const value = result.exitCode !== 0 ? null : result.stdout.trim() || null;
     return { value: field === 'lstart=' && value !== null ? posixStartTimeToken(value) : value };
   } catch (error) {
     return { value: null, failure: error };
   }
-}
-
-function processFieldValue(result: ExecResult): string | null {
-  if (result.exitCode !== 0) return null;
-  const value = result.stdout.trim();
-  return value.length > 0 ? value : null;
 }
 
 /** Walks process-table stdout, keeping rows whose first groups are a positive pid (and optional ppid). */
@@ -518,15 +516,13 @@ export function parseHostProcessList(stdout: string): HostProcessInfo[] {
   }));
 }
 
-/* Windows branch (#3291): no `ps`; one CIM query gives CreationDate (PID-reuse proof) and
-   CommandLine (daemon-identity match), and a terminated process leaves the table, so no live
-   row is a zombie. A failed query is unknown evidence, exactly like a failed `ps`. */
+/* Windows branch (#3291): no `ps`; one CIM query gives CreationDate (PID-reuse proof) and CommandLine
+   (daemon-identity match); a terminated process leaves the table. A failed query is unknown evidence. */
 
-export const isWindowsHostPlatform = (): boolean => hostPlatform() === 'win32';
+const isWindowsHostPlatform = (): boolean => hostPlatform() === 'win32';
 
-// Rows are `pid|ppid|creation|command`: the creation stamp uses the invariant culture, so the
-// recorded value compares equal on every read of the same lifetime. A null field prints empty
-// and never raises, so one row without a CreationDate cannot blank the snapshot. Command-line
+// Rows are `pid|ppid|creation|command`: the creation stamp uses the invariant culture, so the recorded value
+// compares equal on every read of the same lifetime. A null field prints empty and never raises, and command-line
 // newlines are flattened; a `|` inside it only ever lands in the final capture group.
 const WINDOWS_PROCESS_ROW_BODY =
   ' | ForEach-Object {' +

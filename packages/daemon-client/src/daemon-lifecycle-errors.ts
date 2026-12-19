@@ -70,9 +70,9 @@ export const DAEMON_UNAVAILABLE_REASONS = {
   startupStalled: { reason: 'startup-stalled' },
   // Startup passed the ceiling its own startup budget allows, so this client stopped waiting.
   startupCeiling: { reason: 'startup-ceiling' },
-  // The host refused the process-identity reads that would prove this client's launched daemon,
-  // so readiness stays unproven and waiting cannot change that; `details.identityUnavailable`
-  // names the refused read.
+  // The process-identity read that would prove this client's launched daemon did not answer —
+  // refused, or the tool missing, which `details.identityUnavailable.reason` tells apart — so
+  // readiness stays unproven and waiting cannot change that.
   startupIdentityUnavailable: { reason: 'startup-identity-unavailable' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 
@@ -310,9 +310,17 @@ export function resolveProcessIdentityReadAction(
   unavailable: ProcessIdentityReadUnavailable | undefined,
 ): string {
   if (!unavailable) return 'Retry once the process-identity reads answer again.';
-  return unavailable.reason === PROCESS_IDENTITY_READ_REASONS.toolMissing.reason
+  return unavailable.reason === PROCESS_IDENTITY_READ_REASONS.toolMissing
     ? 'Install or restore the process-table tool, then retry.'
     : `Check that ${unavailable.tool} can execute for this process, then retry.`;
+}
+
+/** One-line rendering of the unavailable read for hints and messages. */
+export function describeProcessIdentityReadUnavailable(
+  unavailable: ProcessIdentityReadUnavailable,
+): string {
+  const errno = unavailable.errno ? `${unavailable.errno} from ` : '';
+  return `${unavailable.reason} (${errno}${unavailable.tool})`;
 }
 
 const DAEMON_LOOPBACK_DENIED_HINT =

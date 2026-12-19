@@ -15,6 +15,8 @@ export {
   type HostProcessIdentityFacts,
   type HostProcessIdentityObservation,
   type HostProcessInfo,
+  type ProcessIdentityReadFailure,
+  type ProcessIdentityReadFailureObserver,
   isProcessAlive,
   isProcessGroupAlive,
   isProcessZombie,
@@ -42,17 +44,6 @@ export {
   waitForProcessExit,
   writeHostStderr,
 } from './internal/host-process.ts';
-export {
-  PROCESS_IDENTITY_READ_REASONS,
-  type ProcessCommandEvidence,
-  type ProcessIdentityReadUnavailable,
-  type ProcessIdentityReadUnavailableReason,
-  type ProcessStartTimeEvidence,
-  describeProcessIdentityReadUnavailable,
-  isProcessIdentityReadRefusal,
-  readProcessCommandEvidence,
-  readProcessStartTimeEvidence,
-} from './internal/host-process-availability.ts';
 export { signalProcessGroupBestEffort } from './internal/exec.ts';
 export {
   reapOwnedProcessRecordsAtStartup,
@@ -67,12 +58,15 @@ export {
   classifyOwnerLiveness,
   classifyOwnerLivenessAsync,
   classifyOwnerLivenessFromObservation,
+  classifyProcessIdentityReadFailure,
+  isProcessIdentityReadRefusal,
   isProcessPid,
   type OwnerIdentity,
-  type OwnerIdentityEvidence,
   ownerIdentityDiffers,
   ownerIdentityMatches,
   type OwnerLiveness,
+  PROCESS_IDENTITY_READ_REASONS,
+  type ProcessIdentityReadUnavailable,
   readCurrentOwnerIdentity,
   readCurrentOwnerIdentityAsync,
   readCurrentOwnerIdentityEvidence,

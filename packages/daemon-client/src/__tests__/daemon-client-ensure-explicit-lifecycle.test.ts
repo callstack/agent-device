@@ -509,6 +509,43 @@ test('ensureDaemon takes a refusal from its typed reason, not from its wording',
   }
 });
 
+test('ensureDaemon surfaces an unverifiable-lifetime refusal instead of treating the daemon as gone', async (t) => {
+  if (!(await withLoopback(t))) return;
+  const { stateDir, paths } = stateDirAndPaths();
+  const identityUnavailable = {
+    reason: 'process-identity-read-denied',
+    tool: '/bin/ps',
+    errno: 'EPERM',
+  };
+  const stale = await startScriptedDaemon({
+    ok: false,
+    error: {
+      code: 'COMMAND_FAILED',
+      message:
+        'This daemon cannot prove its own process lifetime: its process-identity read did not answer. The lifecycle request was refused.',
+      details: { reason: 'daemon-identity-unavailable', identityUnavailable },
+    },
+  });
+  const { child } = await registerDaemon(paths, {
+    httpPort: stale.port,
+    version: '0.0.0-stale',
+    capabilities: ['quiesce'],
+  });
+
+  try {
+    const error = await failureOf(ensureDaemon({ stateDir, daemonTransport: 'http' }));
+    // #2376: an unknown identity is not proof of gone. The refusal reaches the caller with its
+    // evidence, and the live daemon is neither judged again nor retired nor signaled.
+    assert.equal(error.details?.reason, 'daemon-identity-unavailable');
+    assert.deepEqual(error.details?.identityUnavailable, identityUnavailable);
+    assert.deepEqual(stale.rpcCommands, [DAEMON_QUIESCE_COMMAND]);
+    assert.equal(isProcessAlive(child.pid), true);
+    assert.equal(spawn.mock.calls.length, 0);
+  } finally {
+    await closeLoopbackServer(stale.server);
+  }
+});
+
 test('ensureDaemon never replaces a daemon that predates the quiesce capability', async (t) => {
   if (!(await withLoopback(t))) return;
   const { stateDir, paths } = stateDirAndPaths();

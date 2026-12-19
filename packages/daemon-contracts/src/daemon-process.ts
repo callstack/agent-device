@@ -1,10 +1,12 @@
 import {
+  classifyProcessIdentityReadFailure,
   isProcessAlive,
   processStartTimesDiffer,
   isProcessPid,
   readHostProcessIdentityObservations,
-  readProcessCommandEvidence,
+  readProcessCommand,
   type OwnerIdentity,
+  type ProcessIdentityReadFailureObserver,
   type ProcessIdentityReadUnavailable,
 } from '@agent-device/host-kit/process';
 import { sleep } from '@agent-device/host-kit/retry';
@@ -28,26 +30,21 @@ export function isAgentDeviceDaemonCommand(command: string): boolean {
   return DAEMON_COMMAND_PATTERNS.some((pattern) => pattern.test(normalized));
 }
 
+/**
+ * The one production verifier. With `onUnavailable`, the failure of its own command read when that
+ * read never ran travels out beside the verdict; a readable command that is not this daemon's
+ * carries no failure, and nothing verifies less.
+ */
 export function isAgentDeviceDaemonProcess(
   pid: number,
   expectedStartTime: string | undefined,
+  onUnavailable?: ProcessIdentityReadFailureObserver,
 ): boolean {
-  return isAgentDeviceDaemonProcessEvidence(pid, expectedStartTime).verified;
-}
-
-/**
- * The same verification, with the failure of its own command read when that read never ran. A
- * readable command that is not this daemon's carries no failure, and nothing verifies less.
- */
-export function isAgentDeviceDaemonProcessEvidence(
-  pid: number,
-  expectedStartTime: string | undefined,
-): Readonly<{ verified: boolean; unavailable?: ProcessIdentityReadUnavailable }> {
-  if (!expectedStartTime) return { verified: false };
-  if (!isProcessAlive(pid)) return { verified: false };
-  const { command, unavailable } = readProcessCommandEvidence(pid, expectedStartTime);
-  if (!command) return { verified: false, ...(unavailable ? { unavailable } : {}) };
-  return { verified: isAgentDeviceDaemonCommand(command) };
+  if (!expectedStartTime) return false;
+  if (!isProcessAlive(pid)) return false;
+  const command = readProcessCommand(pid, expectedStartTime, onUnavailable);
+  if (!command) return false;
+  return isAgentDeviceDaemonCommand(command);
 }
 
 function trySignalProcess(pid: number, signal: NodeJS.Signals): boolean {
@@ -193,8 +190,11 @@ async function signalAndWaitForDaemonExit(
     previousExitMode?: 'graceful' | 'forced';
   },
 ): Promise<DaemonTerminationResult | Readonly<{ status: 'survived' }>> {
-  const proof = isAgentDeviceDaemonProcessEvidence(identity.pid, identity.startTime);
-  const signaled = proof.verified && trySignalProcess(identity.pid, options.signal);
+  let unavailable: ProcessIdentityReadUnavailable | undefined;
+  const verified = isAgentDeviceDaemonProcess(identity.pid, identity.startTime, (failure) => {
+    unavailable = classifyProcessIdentityReadFailure(failure);
+  });
+  const signaled = verified && trySignalProcess(identity.pid, options.signal);
   const mode = signaled
     ? signalExitMode(options.signal)
     : (options.previousExitMode ?? 'already-exited');
@@ -206,7 +206,7 @@ async function signalAndWaitForDaemonExit(
   return {
     status: 'retained',
     signal: options.signal,
-    reason: proof.verified ? 'signal-failed' : 'identity-unverified',
-    ...(proof.unavailable ? { identityUnavailable: proof.unavailable } : {}),
+    reason: verified ? 'signal-failed' : 'identity-unverified',
+    ...(unavailable ? { identityUnavailable: unavailable } : {}),
   };
 }

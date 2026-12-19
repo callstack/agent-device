@@ -4,7 +4,6 @@ import { once } from 'node:events';
 import { readProcessStartTime } from '@agent-device/host-kit/process';
 import * as hostProcess from '@agent-device/host-kit/process';
 import { sleep } from '@agent-device/host-kit/retry';
-import { AppError } from '@agent-device/kernel/errors';
 import { afterEach, expect, test, vi } from 'vitest';
 import { mkdtempForTestSync, createTestHostEnvironment } from '@agent-device/test-kit';
 import {
@@ -59,7 +58,27 @@ test.each([
 // #2376: a stop whose own verification read was refused says so, and keeps the retirement
 // verdict and its evidence. A stop whose read answered — with a mismatching command, or no
 // evidence — keeps the ordinary unconfirmed-retirement error. The disclosure rides on the
-// failure the stop's own read captured; nothing probes the host again.
+// failure the stop's own read captured; nothing probes the host again. The verification read is
+// pinned at the production seam, every signal is stubbed before the run, and no error class is
+// imported into this file's graph.
+
+/** An ordinary errno fixture at the production read seam. */
+function errnoError(code: string): Error {
+  return Object.assign(new Error(`spawn refused with ${code}`), { code });
+}
+
+/** The stop's rejection, judged by its shape. */
+async function rejectionOf(run: Promise<unknown>): Promise<{
+  message: string;
+  details?: Record<string, unknown>;
+}> {
+  const thrown = await run.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  expect(thrown).toBeInstanceOf(Error);
+  return thrown as { message: string; details?: Record<string, unknown> };
+}
 
 /** A live synthetic daemon recorded with its real start time; the record and child end with the test. */
 async function withRecordedLiveDaemon(
@@ -86,52 +105,51 @@ async function withRecordedLiveDaemon(
 test.each([
   [
     'denied',
+    'EPERM',
     { reason: 'process-identity-read-denied', tool: '/bin/ps', errno: 'EPERM' },
     /process-identity-read-denied \(EPERM from \/bin\/ps\)/,
     /Check that \/bin\/ps can execute for this process, then retry\./,
   ],
   [
     'missing tool',
+    'ENOENT',
     { reason: 'process-identity-tool-missing', tool: '/bin/ps', errno: 'ENOENT' },
     /process-identity-tool-missing \(ENOENT from \/bin\/ps\)/,
     /Install or restore the process-table tool, then retry\./,
   ],
 ] as const)(
   'stop discloses a %s identity read, pinned, without changing the verdict',
-  async (_label, unavailable, refusal, action) => {
+  async (_label, errno, unavailable, refusal, action) => {
     await withRecordedLiveDaemon(async (paths, pid, processStartTime) => {
       const command = vi
-        .spyOn(hostProcess, 'readProcessCommandEvidence')
-        .mockReturnValue({ command: null, unavailable });
+        .spyOn(hostProcess, 'readProcessCommand')
+        .mockImplementation((_pid, _expected, onUnavailable) => {
+          onUnavailable?.({ error: errnoError(errno), tool: '/bin/ps' });
+          return null;
+        });
       const send = vi.spyOn(transport, 'sendRequest');
-      const signals = vi.spyOn(process, 'kill');
-      const thrown = await stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
-        paths,
-        host: createTestHostEnvironment(),
-      }).then(
-        () => undefined,
-        (error: unknown) => error,
+      const signals = vi.spyOn(process, 'kill').mockImplementation(() => true);
+      const error = await rejectionOf(
+        stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
+          paths,
+          host: createTestHostEnvironment(),
+        }),
       );
-      expect(thrown).toBeInstanceOf(AppError);
-      const error = thrown as AppError;
       // The message names the read that never ran; the hint stays the short action.
       expect(error.message).toMatch(refusal);
-      const details = error.details;
-      expect(details).toMatchObject({
+      expect(error.details).toMatchObject({
         reason: 'daemon-identity-read-refused',
         pid,
         terminationReason: 'identity-unverified',
         identityUnavailable: unavailable,
         retirement: { status: 'retained', reason: 'exit-unconfirmed' },
       });
-      const hint = String(details?.hint);
+      const hint = String(error.details?.hint);
       expect(hint).toMatch(action);
       // The hint names the action only; it infers no cause and prescribes no bypass.
-      expect(hint).not.toMatch(
-        /sandbox|escalat|outside the|bypass|privile|own means|did not answer/i,
-      );
+      expect(hint).not.toMatch(/sandbox|escalat|outside the|bypass|privile|own means/i);
       // The verification read ran once, on the daemon's pid, and nothing launched the tool again.
-      expect(command).toHaveBeenCalledWith(pid, processStartTime);
+      expect(command).toHaveBeenCalledWith(pid, processStartTime, expect.any(Function));
       expect(send).not.toHaveBeenCalled();
       expect(signals.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
     });
@@ -146,34 +164,24 @@ test('stop keeps the failed stage after a signal was already sent, and claims no
     vi.mocked(sleep).mockImplementation(async () => {
       now.value += 80_000;
     });
-    // SIGTERM is recorded, never really sent; signal-0 liveness probes stay real.
-    const realKill = process.kill.bind(process);
-    const sent: Array<NodeJS.Signals | number> = [];
-    vi.spyOn(process, 'kill').mockImplementation(((
-      target: number,
-      signal?: NodeJS.Signals | number,
-    ) => {
-      if (signal === undefined || signal === 0) return realKill(target, signal ?? 0);
-      sent.push(signal);
-      return true;
-    }) as unknown as typeof process.kill);
+    // Stubbed before the run: every signal is recorded, none is sent to any process.
+    const signals = vi.spyOn(process, 'kill').mockImplementation(() => true);
     // The first verification names the daemon; the re-verification after the signal is refused.
+    let verifications = 0;
     const command = vi
-      .spyOn(hostProcess, 'readProcessCommandEvidence')
-      .mockReturnValueOnce({ command: 'node /repo/dist/src/daemon.js' })
-      .mockReturnValue({
-        command: null,
-        unavailable: { reason: 'process-identity-read-denied', tool: '/bin/ps', errno: 'EPERM' },
+      .spyOn(hostProcess, 'readProcessCommand')
+      .mockImplementation((_pid, _expected, onUnavailable) => {
+        verifications += 1;
+        if (verifications === 1) return 'node /repo/dist/src/daemon.js';
+        onUnavailable?.({ error: errnoError('EPERM'), tool: '/bin/ps' });
+        return null;
       });
-    const thrown = await stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
-      paths,
-      host: createTestHostEnvironment(),
-    }).then(
-      () => undefined,
-      (error: unknown) => error,
+    const error = await rejectionOf(
+      stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
+        paths,
+        host: createTestHostEnvironment(),
+      }),
     );
-    expect(thrown).toBeInstanceOf(AppError);
-    const error = thrown as AppError;
     expect(error.message).toMatch(/process-identity-read-denied \(EPERM from \/bin\/ps\)/);
     // The failed stage's evidence travels on: the signal it recorded, the retirement, the pid.
     expect(error.details).toMatchObject({
@@ -195,20 +203,18 @@ test('stop keeps the failed stage after a signal was already sent, and claims no
     // A signal was already sent before the refused read, so the hint claims no silence.
     expect(hint).not.toMatch(/nothing was signaled|sandbox|escalat|bypass|privile/i);
     // SIGTERM was accepted, and the refused re-verification stopped SIGKILL before any send.
-    expect(sent).toEqual(['SIGTERM']);
+    const sent = signals.mock.calls.filter(([, signal]) => signal !== 0);
+    expect(sent.map(([, signal]) => signal)).toEqual(['SIGTERM']);
     expect(command).toHaveBeenCalledTimes(2);
-    expect(command).toHaveBeenCalledWith(pid, processStartTime);
   });
 });
 
 test('stop keeps the unconfirmed retirement when its verification read answered', async () => {
   await withRecordedLiveDaemon(async (paths) => {
     // A readable command that is not this daemon's: verification fails, and no read was refused.
-    vi.spyOn(hostProcess, 'readProcessCommandEvidence').mockReturnValue({
-      command: 'node /tmp/not-a-daemon.js',
-    });
+    vi.spyOn(hostProcess, 'readProcessCommand').mockReturnValue('node /tmp/not-a-daemon.js');
     const send = vi.spyOn(transport, 'sendRequest');
-    const signals = vi.spyOn(process, 'kill');
+    const signals = vi.spyOn(process, 'kill').mockImplementation(() => true);
     await expect(
       stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
         paths,
@@ -232,9 +238,9 @@ test('stop with no recorded lifetime keeps the unconfirmed retirement without a 
   // refusal to disclose, and the ordinary error stays.
   const record = JSON.stringify({ pid: process.pid, ownership: 'detached' });
   fs.writeFileSync(paths.infoPath, record);
-  const command = vi.spyOn(hostProcess, 'readProcessCommandEvidence');
+  const command = vi.spyOn(hostProcess, 'readProcessCommand');
   const send = vi.spyOn(transport, 'sendRequest');
-  const signals = vi.spyOn(process, 'kill');
+  const signals = vi.spyOn(process, 'kill').mockImplementation(() => true);
   await expect(
     stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
       paths,

@@ -18,7 +18,6 @@ import {
   type DaemonStopResult,
 } from '@agent-device/daemon-contracts/daemon-stop';
 import {
-  describeProcessIdentityReadUnavailable,
   isProcessIdentityReadRefusal,
   type OwnerIdentity,
   type ProcessIdentityReadUnavailable,
@@ -27,6 +26,7 @@ import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import {
   daemonRecordUnreadableError,
+  describeProcessIdentityReadUnavailable,
   resolveProcessIdentityReadAction,
 } from './daemon-lifecycle-errors.ts';
 import type { DaemonLifecycleTarget } from './daemon-client-lifecycle-request.ts';
@@ -38,8 +38,9 @@ const DAEMON_STOP_REFUSAL_REASONS = {
   // The registered daemon has the connection's pid, but no readable start time proves it is the same
   // lifetime or a successor, so nothing was signaled.
   identityUnproven: { reason: 'daemon-identity-unproven' },
-  // This stop's own identity read was refused by the host, so verification never named the
-  // process; `details.identityUnavailable` names the refused read.
+  // This stop could not complete process-identity verification because a process-identity read was
+  // unavailable — an earlier signal may already have been sent; `details.identityUnavailable` names
+  // the unavailable read.
   identityReadRefused: { reason: 'daemon-identity-read-refused' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 

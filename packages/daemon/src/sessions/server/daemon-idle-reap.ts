@@ -7,10 +7,7 @@ import {
   type DaemonRuntimeOwnership,
 } from '@agent-device/daemon-contracts/daemon-resolution';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import {
-  isProcessIdentityReadRefusal,
-  type ProcessIdentityReadUnavailable,
-} from '@agent-device/host-kit/process';
+import type { ProcessIdentityReadUnavailable } from '@agent-device/host-kit/process';
 import { timingSafeStringEqual } from '@agent-device/host-kit/transport';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
@@ -227,8 +224,8 @@ export function createDaemonLifecycleAdmission(params: {
   /** Who owns this process and may close it. */
   ownership: () => DaemonRuntimeOwnership;
   /**
-   * The failure of this daemon's own identity read, when that read never ran. Only a host refusal
-   * rewrites the refusal a null start time already earns; the request stays refused either way.
+   * The unavailable read that keeps this daemon's start time unproven. The runtime passes it only
+   * for a host refusal (denied, or the tool missing); the request stays refused either way.
    */
   processIdentityUnavailable?: ProcessIdentityReadUnavailable;
 }): DaemonLifecycleAdmission {
@@ -252,8 +249,7 @@ export function createDaemonLifecycleAdmission(params: {
     if (!fence || fence.pid !== params.identity.pid) return refuse(instanceMismatch());
     if (params.identity.processStartTime === null)
       return refuse(
-        params.processIdentityUnavailable &&
-          isProcessIdentityReadRefusal(params.processIdentityUnavailable)
+        params.processIdentityUnavailable
           ? identityUnavailableRefusal(params.processIdentityUnavailable)
           : instanceMismatch(),
       );
@@ -333,7 +329,7 @@ function instanceMismatch(): AppError {
 function identityUnavailableRefusal(unavailable: ProcessIdentityReadUnavailable): AppError {
   return new AppError(
     'COMMAND_FAILED',
-    'This daemon cannot prove its own process lifetime: its process-identity read did not answer. The lifecycle request was not answered.',
+    'This daemon cannot prove its own process lifetime: its process-identity read did not answer. The lifecycle request was refused.',
     {
       reason: DAEMON_LIFECYCLE_REASONS.identityUnavailable.reason,
       identityUnavailable: {

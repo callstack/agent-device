@@ -76,6 +76,7 @@ import { emitDiagnostic, type ResourceDiagnostic } from '@agent-device/host-kit/
 import type { DaemonCodeIdentity } from '@agent-device/host-kit/code-identity';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
+  isProcessIdentityReadRefusal,
   readCurrentOwnerIdentityEvidence,
   reapOwnedProcessRecordsAtStartup,
   type OwnerIdentity,
@@ -282,18 +283,19 @@ async function startDaemonRuntimeOnHost(
   const screenRecordingAdmissionLedger = createScreenRecordingAdmissionLedger();
   const version = readVersion();
   const token = crypto.randomBytes(24).toString('hex');
-  // The identity read's own failure travels with its null (#2376): daemon.log records it, and the
-  // lifecycle admission below turns it into the refusal a null start time already earned.
+  // daemon.log records any unreadable birth (#2376); only a host refusal rewrites the lifecycle refusal.
   const daemonIdentityRead = readCurrentOwnerIdentityEvidence();
   const daemonIdentity: OwnerIdentity = {
     pid: daemonIdentityRead.pid,
     startTime: daemonIdentityRead.startTime,
   };
-  const processIdentityUnavailable = daemonIdentityRead.unavailable;
-  if (processIdentityUnavailable) {
+  const unavailable = daemonIdentityRead.unavailable;
+  const processIdentityUnavailable =
+    unavailable && isProcessIdentityReadRefusal(unavailable) ? unavailable : undefined;
+  if (unavailable) {
     void emitDaemonDiagnostic(logPath, 'daemon_process_identity_unavailable', {
       pid: daemonIdentity.pid,
-      ...processIdentityUnavailable,
+      ...unavailable,
     }).catch(() => undefined);
   }
   const { codeIdentity } = options;

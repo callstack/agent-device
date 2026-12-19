@@ -4,7 +4,6 @@ import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value'
 import { inspectProcessLock, type ProcessLockInspection } from '@agent-device/host-kit/file';
 import {
   classifyOwnerLiveness,
-  describeProcessIdentityReadUnavailable,
   isProcessAlive,
   isProcessIdentityReadRefusal,
   readProcessIdentityFacts,
@@ -52,6 +51,7 @@ import {
 } from './daemon-client-transport.ts';
 import type { DaemonProbeVerdict, LoopbackConnectDenial } from './daemon-client-loopback-probe.ts';
 import {
+  describeProcessIdentityReadUnavailable,
   resolveDaemonLoopbackDeniedHint,
   resolveProcessIdentityReadAction,
   DAEMON_UNAVAILABLE_REASONS,
@@ -405,7 +405,7 @@ type FailedDaemonStartup = {
   retry: boolean;
   reason?: DaemonStartupFailureReason;
   phases?: StartupPhaseObservation;
-  /** The refused read that keeps this launch's daemon unproven. */
+  /** The unavailable read that keeps this launch's daemon unproven. */
   identityUnavailable?: ProcessIdentityReadUnavailable;
 };
 
@@ -596,8 +596,8 @@ async function attemptLocalDaemonStartup(
 }
 
 /**
- * The failure of the launch's own birth read, when that read never ran and the host refused it.
- * Anything else keeps the ordinary startup diagnosis; readiness stays unproven either way.
+ * The failure of the launch's own POSIX birth read, when that read never ran and the host did not
+ * answer it. Anything else keeps the ordinary startup diagnosis; readiness stays unproven either way.
  */
 function readStartupIdentityRefusal(
   launch: DaemonStartupLaunch,
