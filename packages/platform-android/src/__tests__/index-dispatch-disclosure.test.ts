@@ -199,6 +199,13 @@ const HELPER_REPORTED_FAILURE = resultRecord({
   errorType: 'java.lang.IllegalStateException',
   message: 'injectInputEvent returned false',
 });
+const HELPER_INJECTION_REFUSED = resultRecord({
+  ok: 'false',
+  errorType: 'com.callstack.agentdevice.snapshothelper.InputInjectionRefused',
+  message: 'injectInputEvent returned false',
+  injectedEvents: '2',
+  refusedEvent: 'DOWN',
+});
 const HELPER_RESULT = resultRecord({ ok: 'true', kind: 'swipe', injectedEvents: '4' });
 
 /** The host adb's stderr for each refusal the classifier marks `hostRefusal`, keyed by row suffix. */
@@ -264,6 +271,10 @@ const DRIVERS: Record<string, { drive: () => Promise<unknown>; dispatchedSteps?:
   'android-helper.gesture.reported-failure': {
     drive: () =>
       oneShotGesture(async () => ({ exitCode: 0, stdout: HELPER_REPORTED_FAILURE, stderr: '' })),
+  },
+  'android-helper.gesture.injection-refused': {
+    drive: () =>
+      oneShotGesture(async () => ({ exitCode: 0, stdout: HELPER_INJECTION_REFUSED, stderr: '' })),
   },
   'android-helper.gesture.failed-after-result': {
     drive: () => oneShotGesture(async () => ({ exitCode: 1, stdout: HELPER_RESULT, stderr: '' })),
