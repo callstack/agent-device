@@ -197,6 +197,10 @@ async function inSessionTransition<T>(
     throw error;
   }
   try {
+    // A replacement may have taken the device while a content retry waited for this turn.
+    const scope = helperOperationScope.getStore();
+    if (scope?.producer && scope.producer !== producers().get(deviceKey))
+      scope.producer = 'borrowed';
     return await run();
   } finally {
     release();
@@ -421,6 +425,16 @@ export function requireHelperAdmission(deviceKey: string, epoch = operationEpoch
   if (error) throw error;
 }
 
+function helperOwnershipMismatch() {
+  return new AppError(
+    'COMMAND_FAILED',
+    'The active Android helper belongs to another capture identity.',
+    {
+      reason: SNAPSHOT_HELPER_OWNERSHIP_REASONS.identityMismatch.reason,
+    },
+  );
+}
+
 async function resolveAndroidSnapshotHelperSession(
   params: AndroidSnapshotHelperSessionStart,
 ): Promise<AndroidSnapshotHelperSession | undefined> {
@@ -431,21 +445,16 @@ async function resolveAndroidSnapshotHelperSession(
     });
     return undefined;
   }
-  if (params.options.ownsHelperSession === false) {
-    const live = sessions().get(params.deviceKey);
-    if (live && isCurrentAndroidSnapshotHelperSession(live, params.identity)) return live;
-    throw new AppError(
-      'COMMAND_FAILED',
-      'The active Android helper belongs to another capture identity.',
-      {
-        reason: SNAPSHOT_HELPER_OWNERSHIP_REASONS.identityMismatch.reason,
-      },
-    );
-  }
   return await inSessionTransition(
     params.deviceKey,
     async () => {
       params.checkAdmission();
+      if (params.options.ownsHelperSession === false || isAndroidHelperBorrowed()) {
+        if (params.options.ownsHelperSession) await params.installCheck.ensure();
+        const live = sessions().get(params.deviceKey);
+        if (live && isCurrentAndroidSnapshotHelperSession(live, params.identity)) return live;
+        throw helperOwnershipMismatch();
+      }
       await recoverAndroidSnapshotHelperRetirement({
         deviceKey: params.deviceKey,
         adb: params.options.adb,
@@ -847,15 +856,11 @@ export async function runAndroidHelperOneShot<T>(
         deviceKey,
         async () => {
           checkAdmission();
+          if (isAndroidHelperBorrowed()) throw helperOwnershipMismatch();
           const current = sessions().get(deviceKey);
-          if (
-            current &&
-            isCurrentAndroidSnapshotHelperSession(current) &&
-            current !== params.replacing
-          ) {
-            throw androidSnapshotHelperSessionGenerationChanged(params.command, current.port);
-          }
           if (current) {
+            if (isCurrentAndroidSnapshotHelperSession(current) && current !== params.replacing)
+              throw androidSnapshotHelperSessionGenerationChanged(params.command, current.port);
             const force = current.state.kind === 'dead';
             await stopRegisteredSession(deviceKey, current, { force, signal });
           }

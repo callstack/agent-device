@@ -479,7 +479,8 @@ async function captureAndroidUiHierarchyFromHelper(params: {
     }
   } catch (error) {
     signal?.throwIfAborted();
-    if (!params.ownsHelperSession || installCheck.failed()) throw error;
+    if (!params.ownsHelperSession || isAndroidHelperBorrowed() || installCheck.failed())
+      throw error;
     // A reset or a one-shot run would force-stop the generation that replaced this one.
     if (
       isAndroidSnapshotHelperRuntimeOccupiedError(error) ||
@@ -737,7 +738,7 @@ async function rejectAndroidHelperCaptureFailure(params: {
   ownsHelperSession: boolean;
 }): Promise<never> {
   const failureReason = formatAndroidSnapshotHelperFailureReason(params.error);
-  if (!params.ownsHelperSession)
+  if (!params.ownsHelperSession || isAndroidHelperBorrowed())
     throw androidSnapshotHelperCaptureError(params.error, failureReason);
   emitDiagnostic({
     level: 'error',

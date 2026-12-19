@@ -84,11 +84,11 @@ function barrier() {
   return { opened, open };
 }
 
-async function atTeardownDeadline(close: () => Promise<void>) {
+async function atTeardownDeadline(close: () => Promise<void>, timeoutMs = 10_000) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   try {
     const closing = close();
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(timeoutMs);
     await closing;
   } finally {
     vi.useRealTimers();
@@ -340,13 +340,9 @@ test('a route close stops the ready session even when a tracked operation outliv
   const operation = barrier();
   const running = trackAndroidHelperRouteOperation(device.deviceKey, () => operation.opened);
 
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   try {
-    const closing = closeAndroidAdbRoute(device.provider.route!);
-    await vi.advanceTimersByTimeAsync(8_000);
-    await closing;
+    await atTeardownDeadline(() => closeAndroidAdbRoute(device.provider.route!), 8_000);
   } finally {
-    vi.useRealTimers();
     operation.open();
     await running;
   }
@@ -643,29 +639,30 @@ for (const command of ['snapshot', 'viewport', 'viewport fallback'] as const) {
   });
 }
 
-for (const replaceBuild of [false, true]) {
-  test(`unusable borrowed snapshots stay borrowed (build replaced: ${replaceBuild})`, async () => {
+for (const timing of ['mid-read', 'between attempts']) {
+  test.each([false, true])(`${timing} replacement, build changed %s`, async (replaceBuild) => {
     const builds = helperBuilds();
     const device = createDevice({
       wrapExec: builds.wrapExec,
-      sessionXml: (generation, read) =>
-        generation === 2 && read > 1
+      sessionXml: (_, read) =>
+        read > 1
           ? androidSystemWindowOnlyXml()
           : '<hierarchy><node text="ready" bounds="[0,0][10,10]" /></hierarchy>',
     });
     await device.daemonCapture();
-    device.stallNextRead();
+    const midRead = timing === 'mid-read';
+    if (midRead) device.stallNextRead();
     const read = device.daemonCapture().catch((error: unknown) => error);
     await vi.waitFor(() => assert.equal(device.reads(), 2));
-    let successor = await replaceGeneration(device);
-    device.dropConnections();
+    let successor = midRead ? await replaceGeneration(device) : await device.live();
+    if (midRead) device.dropConnections();
+    await vi.waitFor(() => assert.equal(successor.capturedCount, 2));
     if (replaceBuild) {
-      await vi.waitFor(() => assert.equal(successor.capturedCount, 2));
       device.provider.snapshotHelperArtifact = otherBuild;
       await device.daemonCapture();
       successor = await device.live();
       assert.deepEqual(builds.mutations.splice(0), ['install']);
-    }
+    } else if (!midRead) successor = await replaceGeneration(device);
     const stops = forceStops(device.calls);
     const error = await read;
     assert.deepEqual(builds.mutations, []);
