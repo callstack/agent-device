@@ -43,10 +43,9 @@ export async function appleRunnerWarmupCheck(
     };
   }
   context.signal?.throwIfAborted();
-  void prewarmAppleRunnerCache(device, {
-    signal: context.signal,
-    buildTimeoutMs: context.remainingMs?.(),
-  });
+  const buildTimeoutMs = context.remainingMs?.();
+  if (buildTimeoutMs === 0) return undefined;
+  void prewarmAppleRunnerCache(device, { signal: context.signal, buildTimeoutMs });
   context.emitProgress(`Warming iOS runner build cache in the background (${device.name})...`);
   return {
     id: 'ios-runner-cache',

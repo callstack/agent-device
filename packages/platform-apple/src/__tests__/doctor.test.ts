@@ -108,8 +108,16 @@ test('starts a missing runner build opportunistically and reports the wait comma
   ]);
 });
 
-test('expiry during the cache read prevents a background build', async () => {
+test('a spent budget skips warmup before the abort timer runs', async () => {
+  mockHasCachedRunnerArtifact.mockResolvedValue(false);
+  const context = { ...contextWith(), remainingMs: () => 0 };
+  assert.equal(await appleRunnerWarmupCheck(IOS_SIMULATOR, context), undefined);
+  assert.equal(mockPrewarmRunnerCache.mock.calls.length, 0);
+});
+
+test.each(['before', 'during'])('expiry %s the cache read stops warmup', async (when) => {
   const controller = new AbortController();
+  if (when === 'before') controller.abort();
   mockHasCachedRunnerArtifact.mockImplementationOnce(async () => {
     controller.abort();
     return false;
@@ -118,5 +126,6 @@ test('expiry during the cache read prevents a background build', async () => {
     appleRunnerWarmupCheck(IOS_SIMULATOR, { ...contextWith(), signal: controller.signal }),
     (error) => error === controller.signal.reason,
   );
+  assert.equal(mockHasCachedRunnerArtifact.mock.calls.length, when === 'before' ? 0 : 1);
   assert.equal(mockPrewarmRunnerCache.mock.calls.length, 0);
 });
