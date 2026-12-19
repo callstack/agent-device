@@ -7,10 +7,7 @@ import { spawn, spawnSync, type ChildProcess, type StdioOptions } from 'node:chi
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { StringDecoder } from 'node:string_decoder';
-import type {
-  DarwinIdentityObserver,
-  DarwinIdentityObserverLoad,
-} from './host-process-types.ts';
+import type { DarwinIdentityObserver, DarwinIdentityObserverLoad } from './host-process-types.ts';
 import {
   AppError,
   createRequestCanceledError,

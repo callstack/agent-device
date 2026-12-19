@@ -515,7 +515,11 @@ test('a quiesce with the wrong token or for another daemon instance leaves the d
 
 // #2376: a daemon whose own identity read the host refused cannot prove its lifetime, so a
 // lifecycle fence is unverifiable; a daemon whose read answered keeps every answer it gave before.
-const deniedRead = { reason: 'process-identity-read-denied', tool: '/bin/ps', errno: 'EPERM' };
+const deniedRead = {
+  reason: 'process-identity-read-denied',
+  tool: '/bin/ps',
+  errno: 'EPERM',
+} satisfies ProcessIdentityReadUnavailable;
 
 test('a daemon the host will not let prove its lifetime refuses a matching fence with the identity refusal', async () => {
   mockUnreadableDaemonIdentity(deniedRead);
@@ -538,8 +542,12 @@ test('a daemon the host will not let prove its lifetime refuses a matching fence
 const timeout = {
   reason: 'process-identity-read-timeout',
   tool: '/bin/ps',
-} as ProcessIdentityReadUnavailable;
-const toolMissing = { reason: 'process-identity-tool-missing', tool: '/bin/ps', errno: 'ENOENT' };
+} satisfies ProcessIdentityReadUnavailable;
+const toolMissing = {
+  reason: 'process-identity-tool-missing',
+  tool: '/bin/ps',
+  errno: 'ENOENT',
+} satisfies ProcessIdentityReadUnavailable;
 
 test.each([
   ['an answered read that named nothing', undefined, undefined, 0],
