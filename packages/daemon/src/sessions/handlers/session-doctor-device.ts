@@ -222,16 +222,19 @@ async function readInventoryUntil(
   request: DeviceInventoryRequest,
   deadline: DoctorDeadline,
 ): Promise<DeviceInventoryDiscovery> {
-  let read: Promise<DeviceInventoryDiscovery> | undefined;
+  let failure: { error: unknown } | undefined;
   const outcome = await deadline.within((signal) => {
-    read = readDeviceInventory(request, signal);
+    const read = readDeviceInventory(request, signal);
+    void read.catch((error: unknown) => {
+      failure = { error };
+    });
     return read;
   });
   if (outcome.kind === 'settled') return outcome.value;
   // Let queued rejections unwind through the gateway, but never wait for another I/O turn.
-  try {
-    if (read) await Promise.race([read, new Promise<void>((resolve) => nextTick(resolve))]);
-  } catch (error) {
+  await new Promise<void>((resolve) => nextTick(resolve));
+  if (failure) {
+    const { error } = failure;
     const stopped =
       error === deadline.signal.reason ||
       isRequestCanceledError(error) ||

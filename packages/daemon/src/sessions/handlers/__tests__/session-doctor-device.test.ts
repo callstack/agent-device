@@ -422,6 +422,7 @@ test.each(['clock', 'timer', 'scoped'])(
             await release.promise;
             if (platform === 'vega') throw new AppError('INVALID_ARGS', 'Invalid Vega selector');
             if (platform === 'apple') throw createRequestCanceledError();
+            if (platform === 'linux') return [];
             return await new Promise<never>(() => {});
           },
         },
@@ -439,10 +440,9 @@ test.each(['clock', 'timer', 'scoped'])(
       const row = mode === 'scoped' ? 'device' : 'device-vega';
       assert.equal(checks.find((check) => check.id === row)?.evidence?.code, 'INVALID_ARGS');
       if (mode !== 'scoped') {
-        assert.equal(
-          checks.find((check) => check.id === 'device-apple')?.evidence?.reason,
-          DEADLINE_REASON,
-        );
+        for (const id of ['device-apple', 'device-linux']) {
+          assert.equal(checks.find((check) => check.id === id)?.evidence?.reason, DEADLINE_REASON);
+        }
       }
     } finally {
       deadline.close();
