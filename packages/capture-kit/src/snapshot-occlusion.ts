@@ -597,8 +597,9 @@ function isInToolbarHostOwnPresentation(
  * The captured iOS 27 nested-stack shape (#5240): a sheet's floating-bar host is confused by a
  * childless nested floating-bar container listed inside its frame, so the sheet's own focused form
  * field reads as covered. Exempt only that focused, editable field when its scroll branch starts
- * aligned with the nested container and sits inside this host's frame. Any other overlay covering
- * the field's fill point declines the exemption, and no sibling range is exempt.
+ * aligned with the nested container, sits inside this host's frame, and shares the nested
+ * container's presentation. Any other overlay covering the field's fill point declines the
+ * exemption, and no sibling range is exempt.
  */
 function isFocusedFormBranchOfNestedStack(
   host: RawSnapshotNode,
@@ -610,12 +611,12 @@ function isFocusedFormBranchOfNestedStack(
   if (typeof host.parentIndex !== 'number') return false;
   const hostRect = positiveRect(host.rect);
   if (!hostRect) return false;
-  const nested = findNestedEmptyFloatingHost(host, hostRect, scan.neighbourhood);
+  const branch = branchUnderParent(target, host.parentIndex, scan.neighbourhood.byIndex);
+  if (!branch || !isScrollableNodeLike(branch)) return false;
+  const nested = findNestedEmptyFloatingHost(host, hostRect, scan.neighbourhood, branch);
   if (!nested) return false;
   const nestedRect = positiveRect(nested.rect);
   if (!nestedRect) return false;
-  const branch = branchUnderParent(target, host.parentIndex, scan.neighbourhood.byIndex);
-  if (!branch || !isScrollableNodeLike(branch)) return false;
   const branchRect = positiveRect(branch.rect);
   if (!branchRect || !rectContains(hostRect, branchRect)) return false;
   if (!isTopAlignedTo(branchRect, nestedRect)) return false;
@@ -625,22 +626,29 @@ function isFocusedFormBranchOfNestedStack(
 /**
  * The childless floating-bar container nested strictly inside this host. The nested container is
  * the previous toolbar host — the only candidate — so a later host cannot skip an intervening
- * presentation to borrow an earlier nested container (#5240).
+ * presentation to borrow an earlier nested container (#5240). The branch and the nested container
+ * must also share a presentation: the branch sits at or after the nested container's own
+ * presentation start and before this host, by sibling position. A presentation boundary between
+ * them — for example a full-viewport container, which is chrome rather than an overlay — keeps the
+ * field covered instead of exempt.
  */
 function findNestedEmptyFloatingHost(
   host: RawSnapshotNode,
   hostRect: Rect,
   neighbourhood: NeighbourhoodIndex,
+  branch: RawSnapshotNode,
 ): RawSnapshotNode | null {
   if (typeof host.parentIndex !== 'number') return null;
   const siblings = neighbourhood.childrenByParent.get(host.parentIndex) ?? [];
-  const position = siblings.findIndex((sibling) => sibling.index === host.index);
-  const previousHostPosition = ownPresentationStart(siblings, position) - 1;
+  const hostPosition = siblings.findIndex((sibling) => sibling.index === host.index);
+  const previousHostPosition = ownPresentationStart(siblings, hostPosition) - 1;
   if (previousHostPosition < 0) return null;
   const candidate = siblings[previousHostPosition]!;
-  return isNestedEmptyFloatingBarContainer(candidate, host, hostRect, neighbourhood)
-    ? candidate
-    : null;
+  if (!isNestedEmptyFloatingBarContainer(candidate, host, hostRect, neighbourhood)) return null;
+  const branchPosition = siblings.indexOf(branch);
+  if (branchPosition < ownPresentationStart(siblings, previousHostPosition)) return null;
+  if (branchPosition >= hostPosition) return null;
+  return candidate;
 }
 
 /** Whether a branch begins at the same top-left corner and width as the nested container's rect. */

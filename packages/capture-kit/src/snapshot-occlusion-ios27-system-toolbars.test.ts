@@ -307,6 +307,26 @@ test.for(OBSTRUCTING_OVERLAYS)(
   },
 );
 
+test('a full-viewport floating-bar host between the field and the nested stack keeps the field covered (#5240)', () => {
+  // A full-viewport floating-bar container is viewport chrome, not an overlayPosition, so the
+  // recursive scan never discounts it through the sheet host and the overlay decline cannot see
+  // it. The branch and the nested host then sit in different presentations, so the exemption
+  // declines and the field stays covered, matching the base verdict.
+  const nodes = nestedSheetNodes(false);
+  nodes.splice(5, 0, {
+    index: 7,
+    parentIndex: 0,
+    depth: 1,
+    type: 'Toolbar',
+    role: '_UIFloatingBarContainerView',
+    label: 'Toolbar',
+    rect: NESTED_SHEET_SCREEN,
+    hittable: true,
+  });
+  const covered = coveredLabels(nodes);
+  assert.ok(covered.includes('Sheet field'), 'the field stays covered');
+});
+
 test('a later floating-bar host does not inherit the exemption across the sheet (#5240)', () => {
   // A third, larger floating-bar container listed after the sheet's own host is a later
   // presentation. It must not skip the intervening sheet host to borrow the nested container and
