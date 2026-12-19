@@ -15,14 +15,14 @@ import type {
 const adbFailureHintProviders = new WeakSet<AndroidAdbProvider>();
 
 // A replacement invalidates the current revision before dispatch and publishes a new one on settlement.
-type ExecutorSource = { helperRevision: { valid: boolean } };
+type ExecutorSource = { helperRevision: AbortController };
 const executorSources = new WeakMap<AndroidAdbExecutor, ExecutorSource>();
 
 /** Correlates invalidations across wrappers without exposing the underlying executor. */
 export function androidAdbExecutorSource(exec: AndroidAdbExecutor): ExecutorSource {
   let source = executorSources.get(exec);
   if (!source) {
-    source = { helperRevision: { valid: true } };
+    source = { helperRevision: new AbortController() };
     executorSources.set(exec, source);
   }
   return source;

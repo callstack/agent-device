@@ -189,6 +189,7 @@ async function sendTouchRequest(
           signal,
           retireCanceled: async (cause) =>
             await retireCanceledAndroidSnapshotHelperCommand({
+              revision: prepared.installCheck.revision(),
               deviceKey: prepared.deviceKey,
               packageName: prepared.artifact.manifest.packageName,
               adb: prepared.adb,

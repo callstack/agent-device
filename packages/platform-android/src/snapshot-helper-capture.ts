@@ -91,14 +91,8 @@ export async function captureAndroidSnapshotWithHelper(
   const epoch = androidHelperEpoch();
   const adb = await installCheck.forLaunch(options.adb, checkAdmission);
   const resolved = resolveAndroidSnapshotHelperCaptureOptions(options);
-  const retireCanceled = (cause: unknown) =>
-    retireCanceledAndroidSnapshotHelperCommand({
-      deviceKey: options.deviceKey,
-      packageName: resolved.packageName,
-      adb: options.adb,
-      epoch,
-      cause,
-    });
+  const { deviceKey } = options;
+  const owner = { epoch, revision: installCheck.revision() };
   let result: Awaited<ReturnType<AndroidSnapshotHelperCaptureOptions['adb']>>;
   try {
     result = await adb(
@@ -123,12 +117,24 @@ export async function captureAndroidSnapshotWithHelper(
     );
   } catch (error) {
     if (!options.signal?.aborted) throw withoutRawStreams(error);
-    await retireCanceled(error);
+    await retireCanceledAndroidSnapshotHelperCommand({
+      ...owner,
+      deviceKey,
+      packageName: resolved.packageName,
+      adb: options.adb,
+      cause: error,
+    });
     options.signal.throwIfAborted();
     throw withoutRawStreams(error);
   }
   if (options.signal?.aborted) {
-    await retireCanceled(options.signal.reason);
+    await retireCanceledAndroidSnapshotHelperCommand({
+      ...owner,
+      deviceKey,
+      packageName: resolved.packageName,
+      adb: options.adb,
+      cause: options.signal.reason,
+    });
     options.signal.throwIfAborted();
   }
   const output = readAndroidSnapshotHelperOutput(result);

@@ -6,6 +6,7 @@ import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { Deadline, openScope, sleep } from '@agent-device/host-kit/retry';
 import { findPidToken } from './perf-native-process.ts';
 import {
+  admittedAdbCommand,
   runAdbShell,
   type AndroidAdbExecutor as AndroidAdbExecutorOrProvider,
   type AndroidAdbProcess,
@@ -59,6 +60,7 @@ export type AndroidSnapshotHelperRuntimeRelease = 'released' | 'occupied' | 'unk
 
 /** A release the last teardown could not prove; settled by the next acquire that reads the device. */
 type PendingRetirement = {
+  revision?: AbortSignal;
   packageName: string;
   cause: string;
 };
@@ -219,6 +221,7 @@ const pendingRetirements = (): Map<string, PendingRetirement> =>
  * device fact recovered before the next command starts work, not a reason to fail this one.
  */
 export async function retireCanceledAndroidSnapshotHelperCommand(params: {
+  revision?: AbortSignal;
   deviceKey: string;
   packageName: string;
   adb: AndroidAdbExecutor;
@@ -226,7 +229,7 @@ export async function retireCanceledAndroidSnapshotHelperCommand(params: {
   epoch?: number;
 }): Promise<void> {
   const epoch = params.epoch ?? androidHelperEpoch();
-  await stopAndroidSnapshotHelperRuntime({ adb: params.adb, packageName: params.packageName });
+  await stopAndroidSnapshotHelperRuntime(params);
   await recordAndroidSnapshotHelperRelease({ ...params, epoch });
 }
 
@@ -244,12 +247,14 @@ export async function recoverAndroidSnapshotHelperRetirement(params: {
   const { deviceKey, adb, signal } = params;
   const retirement = pendingRetirements().get(deviceKey);
   if (!retirement) return;
+  if (retirement.revision?.aborted) return forgetAndroidSnapshotHelperRetirement(deviceKey);
   const epoch = androidHelperEpoch();
   const probe = { adb, packageName: retirement.packageName };
   let release: AndroidSnapshotHelperRuntimeRelease = 'unknown';
   try {
     await stopAndroidSnapshotHelperRuntime({
       ...probe,
+      revision: retirement.revision,
       timeoutMs: RETIREMENT_RECOVERY_TIMEOUT_MS,
       signal,
     });
@@ -262,10 +267,12 @@ export async function recoverAndroidSnapshotHelperRetirement(params: {
     }
   } finally {
     const stale = collectResetRelease(deviceKey, epoch, release);
-    if (!stale && release === 'released' && pendingRetirements().get(deviceKey) === retirement)
-      pendingRetirements().delete(deviceKey);
+    if (!stale && pendingRetirements().get(deviceKey) === retirement) {
+      if (release === 'released') pendingRetirements().delete(deviceKey);
+      else if (retirement.revision?.aborted) forgetAndroidSnapshotHelperRetirement(deviceKey);
+    }
   }
-  if (release === 'occupied') {
+  if (release === 'occupied' && !retirement.revision?.aborted) {
     throw createAndroidSnapshotHelperRuntimeOccupiedError({ deviceKey, ...retirement });
   }
 }
@@ -292,6 +299,7 @@ function collectResetRelease(
  * the next acquire, which is where a command may be refused for it.
  */
 export async function recordAndroidSnapshotHelperRelease(params: {
+  revision?: AbortSignal;
   deviceKey: string;
   packageName: string;
   adb: AndroidAdbExecutor;
@@ -311,12 +319,12 @@ export async function recordAndroidSnapshotHelperRelease(params: {
     }));
   if (collectResetRelease(params.deviceKey, epoch, release)) return release;
   if (release === 'released') {
-    pendingRetirements().delete(params.deviceKey);
+    if (!params.revision?.aborted) pendingRetirements().delete(params.deviceKey);
     return release;
   }
   // Operation-local state is never published: no later command could recover the release, so the
   // uncertainty is reported and dropped with the operation.
-  const shared = isAndroidHelperStateShared(params.deviceKey);
+  const shared = !params.revision?.aborted && isAndroidHelperStateShared(params.deviceKey);
   // A bounded close reports uncertainty once for the key, including a missed deadline.
   if (!shared && params.deadline) return release;
   const causeMessage = params.cause instanceof Error ? params.cause.message : String(params.cause);
@@ -324,6 +332,7 @@ export async function recordAndroidSnapshotHelperRelease(params: {
     pendingRetirements().set(params.deviceKey, {
       packageName: params.packageName,
       cause: causeMessage,
+      revision: params.revision,
     });
   }
   emitDiagnostic({
@@ -405,6 +414,7 @@ async function readAndroidSnapshotHelperRuntimeRelease(params: {
 }
 
 export async function settleAndroidSnapshotHelperSessionCleanup(params: {
+  revision?: AbortSignal;
   adb: AndroidAdbExecutor;
   process: AndroidAdbProcess;
   port: number;
@@ -425,9 +435,7 @@ export async function settleAndroidSnapshotHelperSessionCleanup(params: {
   const [, forwardRemoved] = await Promise.all([
     params.forceStopRuntime
       ? stopAndroidSnapshotHelperRuntime({
-          adb: params.adb,
-          packageName: params.packageName,
-          timeoutMs: params.timeoutMs,
+          ...params,
           signal,
         })
       : undefined,
@@ -589,12 +597,14 @@ export async function retireAndroidHelperKeys(
  * device with `readAndroidSnapshotHelperRuntimeRelease`.
  */
 export async function stopAndroidSnapshotHelperRuntime(params: {
+  revision?: AbortSignal;
   adb: AndroidAdbExecutor;
   packageName: string;
   timeoutMs?: number;
   signal?: AbortSignal;
 }): Promise<void> {
-  await runAdbShell(params.adb, ['am', 'force-stop', params.packageName], {
+  const adb = admittedAdbCommand(() => params.revision?.throwIfAborted(), params.adb);
+  await runAdbShell(adb, ['am', 'force-stop', params.packageName], {
     allowFailure: true,
     timeoutMs: params.timeoutMs ?? ANDROID_SNAPSHOT_HELPER_DEVICE_RETIREMENT_TIMEOUT_MS,
     ...(params.signal ? { signal: params.signal } : {}),
@@ -689,6 +699,7 @@ export async function retireStoppingSession(
     }),
     settleAndroidSnapshotHelperSessionCleanup({
       adb,
+      revision: session.revision,
       process: session.process,
       port: session.port,
       packageName: session.helper.packageName,
@@ -705,6 +716,7 @@ export async function retireStoppingSession(
     adb,
     cause: options.cause,
     epoch: session.epoch,
+    revision: session.revision,
     deadline: options.deadline,
     ...(releaseProvenByQuit ? { release: 'released' as const } : {}),
   });

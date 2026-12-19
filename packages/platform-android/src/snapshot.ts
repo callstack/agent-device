@@ -386,6 +386,7 @@ async function captureAndroidHelperContentWithinWindow(params: {
       adb: params.adb,
       signal: options.signal,
       retireHelper: canInstall,
+      revision: installCheck.revision(),
     });
   // Shared routes can reuse a verified install across content re-captures.
   const installCheck = createAndroidHelperInstallStep({
@@ -496,6 +497,8 @@ async function captureAndroidUiHierarchyFromHelper(params: {
     resetBeforeOneShot = true;
   }
   const packageName = artifact.manifest.packageName;
+  const reset = () =>
+    resetAndroidSnapshotHelperRuntime({ adb, packageName, revision: installCheck.revision() });
   const captureOneShot = async (checkAdmission: () => void) =>
     await withDiagnosticTimer(
       ANDROID_SNAPSHOT_HELPER_CAPTURE_PHASE,
@@ -512,7 +515,7 @@ async function captureAndroidUiHierarchyFromHelper(params: {
   return await runAndroidHelperOneShot(
     { deviceKey: helperDeviceKey, adb, command: 'snapshot', ...(signal ? { signal } : {}) },
     async (checkAdmission) => {
-      if (resetBeforeOneShot) await resetAndroidSnapshotHelperRuntime({ adb, packageName });
+      if (resetBeforeOneShot) await reset();
       try {
         return await captureRetryingRefusedAndroidSnapshotHelperStart({
           capture: () => captureOneShot(checkAdmission),
@@ -524,7 +527,7 @@ async function captureAndroidUiHierarchyFromHelper(params: {
         });
       } catch (error) {
         if (!signal?.aborted && !installCheck.failed() && !isAndroidHelperAdmissionRevoked(error)) {
-          await resetAndroidSnapshotHelperRuntime({ adb, packageName });
+          await reset();
         }
         throw error;
       }
@@ -690,6 +693,7 @@ async function rejectAndroidHelperContentUnavailable(params: {
   signal?: AbortSignal;
   /** Only the helper owner may retire it after an unusable capture. */
   retireHelper: boolean;
+  revision?: AbortSignal;
 }): Promise<never> {
   emitDiagnostic({
     level: 'error',
@@ -703,6 +707,7 @@ async function rejectAndroidHelperContentUnavailable(params: {
   });
   if (params.retireHelper) {
     await rejectAndroidHelperContent({
+      revision: params.revision,
       adb: params.adb,
       deviceKey: params.helperDeviceKey,
       packageName: params.artifact.manifest.packageName,

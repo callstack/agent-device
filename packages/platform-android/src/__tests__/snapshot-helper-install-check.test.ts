@@ -33,6 +33,8 @@ import {
 import { captureAndroidSnapshotWithHelperSession } from '../snapshot-helper-session.ts';
 import {
   acquireAndroidSnapshotHelperSession,
+  getLiveAndroidSnapshotHelperSession,
+  stopAndroidSnapshotHelperSession,
   resetAndroidSnapshotHelperSessions,
 } from '../snapshot-helper-session-lifecycle.ts';
 import type { AndroidAdbExecutor, AndroidAdbProvider } from '../adb-executor.ts';
@@ -46,6 +48,9 @@ import {
 } from './test-utils/android-snapshot-helper.ts';
 import {
   androidSystemWindowOnlyXml,
+  androidHelperRuntimeProbeResult,
+  isAndroidHelperRuntimeProbe,
+  isAndroidHelperForwardRemoval,
   readAndroidSessionLaunch,
   sessionReadyRecord,
   isAndroidHelperRuntimeForceStop,
@@ -182,8 +187,9 @@ function installStep(
 function recordingProvider() {
   const calls: (readonly string[])[] = [];
   const spawnArgs: (readonly string[])[] = [];
-  const provider = createPersistentSnapshotHelperProvider({ calls, spawnArgs, processes: [] });
-  return { calls, spawnArgs, provider };
+  const processes: FakeAndroidProcess[] = [];
+  const provider = createPersistentSnapshotHelperProvider({ calls, spawnArgs, processes });
+  return { calls, spawnArgs, processes, provider };
 }
 
 for (const outcome of [
@@ -360,22 +366,33 @@ test.each([
   },
 );
 
-test.each(['checked', 'warm', 'path', 'forward', 'ready'])(
+test.each(['checked', 'warm', 'path', 'forward', 'ready', 'published', 'pending'])(
   'a bare replacement invalidates routed verification (%s)',
   async (phase) => {
-    const { calls, spawnArgs, provider } = recordingProvider();
+    const { calls, spawnArgs, processes, provider } = recordingProvider();
     const builds = helperBuilds();
     const exec = builds.wrapExec(provider.exec);
+    const spawn = provider.spawn;
+    const key = getAndroidSnapshotHelperSessionDeviceKey(ANDROID_EMULATOR, provider);
+    const capture = (helperArtifact = artifact) =>
+      snapshotAndroid(ANDROID_EMULATOR, {
+        helperAdb: provider,
+        helperArtifact,
+        helperSessionScope: 'daemon-session',
+      });
     const replace = () =>
-      ensureAndroidSnapshotHelper({ adb: provider.exec, artifact: newerHelper });
+      withAndroidAdbProvider(
+        { exec: provider.exec, snapshotHelperArtifact: newerHelper },
+        { serial: ANDROID_EMULATOR.id },
+        () => executeAndroidTouchHelperDoubleTap(ANDROID_EMULATOR, 1, 2),
+      );
     let armed = false;
     provider.exec = async (args, options) => {
+      if (isAndroidHelperRuntimeProbe(args)) return androidHelperRuntimeProbeResult('occupied');
+      if (args.includes('gesture'))
+        return { exitCode: 0, stdout: androidTouchHelperResultRecord({ ok: 'true' }), stderr: '' };
       const result = await exec(args, options);
-      if (
-        armed &&
-        phase !== 'ready' &&
-        (phase === 'path' ? args.includes('path') : args[0] === 'forward' && args[1] !== '--remove')
-      ) {
+      if (armed && (phase === 'path' ? args.includes('path') : args[0] === 'forward')) {
         armed = false;
         await replace();
       }
@@ -384,12 +401,23 @@ test.each(['checked', 'warm', 'path', 'forward', 'ready'])(
     const step = () => installStep(provider, artifact, true);
     const prepared = step();
     await prepared.prepare();
-    if (phase === 'checked' || phase === 'warm') await replace();
-    else armed = true;
+    const published = phase === 'published' || phase === 'pending';
+    if (published) {
+      await capture();
+      if (phase === 'pending')
+        await stopAndroidSnapshotHelperSession((await getLiveAndroidSnapshotHelperSession(key))!, {
+          force: true,
+        });
+    }
+    const stops = () => calls.filter(isAndroidHelperRuntimeForceStop).length;
+    assert.equal(stops(), phase === 'pending' ? 1 : 0);
+    if (published || phase === 'checked' || phase === 'warm') await replace();
+    else armed = phase !== 'ready';
     if (phase === 'ready')
       provider.spawn = (args) => {
         spawnArgs.push(args);
         const child = new FakeAndroidProcess();
+        processes.push(child);
         child.onKill = () => child.emitExit(0, null);
         void replace().then(() =>
           child.stdout.write(
@@ -398,17 +426,26 @@ test.each(['checked', 'warm', 'path', 'forward', 'ready'])(
         );
         return child;
       };
+    if (published) assert.equal(await getLiveAndroidSnapshotHelperSession(key), undefined);
     const launch =
       phase === 'forward' || phase === 'ready'
-        ? snapshotAndroid(ANDROID_EMULATOR, { helperAdb: provider, helperArtifact: artifact })
+        ? capture()
         : phase === 'checked'
           ? prepared.ensure()
           : step().prepare();
     await assert.rejects(launch, isAndroidSnapshotHelperNotCurrentError);
-    assert.equal(spawnArgs.length, phase === 'ready' ? 1 : 0);
-    assert.equal(calls.some(isAndroidHelperRuntimeForceStop), false);
+    const started = published || phase === 'ready';
+    assert.equal(spawnArgs.length, started ? 1 : 0);
     assert.deepEqual(builds.mutations, ['install']);
     await assert.rejects(step().prepare(), isAndroidSnapshotHelperNotCurrentError);
+    if (started) {
+      assert.equal(processes[0]?.killed, true);
+      assert.equal(calls.filter(isAndroidHelperForwardRemoval).length, 1);
+      provider.spawn = spawn;
+      await capture(newerHelper);
+      assert.equal(spawnArgs.length, 2);
+    }
+    assert.equal(stops(), phase === 'pending' ? 1 : 0);
   },
 );
 

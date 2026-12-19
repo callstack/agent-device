@@ -95,7 +95,7 @@ export type AndroidSnapshotHelperSessionHelperIdentity = {
 export type AndroidSnapshotHelperSession = {
   identity: string;
   epoch: number;
-  revision: ReturnType<AndroidSnapshotHelperInstallCheck['requireCurrent']>;
+  revision?: AbortSignal;
   deviceKey: string;
   helper: AndroidSnapshotHelperSessionHelperIdentity;
   port: number;
@@ -142,7 +142,7 @@ export function isCurrentAndroidSnapshotHelperSession(
     (identity === undefined || session.identity === identity) &&
     sessions().get(session.deviceKey) === session &&
     session.state.kind === 'ready' &&
-    session.revision?.valid !== false &&
+    !session.revision?.aborted &&
     !androidHelperAdmissionError(session.deviceKey, Math.min(session.epoch, operationEpoch()))
   );
 }
@@ -342,17 +342,25 @@ export async function acquireAndroidSnapshotHelperSession(
   const { deviceKey } = options;
   const checkAdmission = bindAndroidHelperAdmission(deviceKey);
   checkAdmission();
-  const unavailable = !isAndroidHelperStateShared(deviceKey)
-    ? 'operation-local'
-    : !isAndroidSnapshotHelperSessionEnabled()
-      ? 'disabled'
-      : !options.adbProvider?.spawn
-        ? 'spawn-unavailable'
-        : undefined;
-  if (unavailable) {
+  if (!isAndroidHelperStateShared(deviceKey)) {
+    // A route-less provider's helper state lives for one operation, and a session outlives it.
     emitDiagnostic({
       phase: 'android_snapshot_helper_session_acquisition',
-      data: { outcome: unavailable },
+      data: { outcome: 'operation-local' },
+    });
+    return undefined;
+  }
+  if (!isAndroidSnapshotHelperSessionEnabled()) {
+    emitDiagnostic({
+      phase: 'android_snapshot_helper_session_acquisition',
+      data: { outcome: 'disabled' },
+    });
+    return undefined;
+  }
+  if (!options.adbProvider?.spawn) {
+    emitDiagnostic({
+      phase: 'android_snapshot_helper_session_acquisition',
+      data: { outcome: 'spawn-unavailable' },
     });
     return undefined;
   }
@@ -418,12 +426,11 @@ export function requireHelperAdmission(deviceKey: string, epoch = operationEpoch
 }
 
 function helperOwnershipMismatch() {
+  const message = 'The active Android helper belongs to another capture identity.';
   return new AppError(
     'COMMAND_FAILED',
-    'The active Android helper belongs to another capture identity.',
-    {
-      reason: SNAPSHOT_HELPER_OWNERSHIP_REASONS.identityMismatch.reason,
-    },
+    message,
+    SNAPSHOT_HELPER_OWNERSHIP_REASONS.identityMismatch,
   );
 }
 
@@ -509,7 +516,7 @@ async function tryStartAndroidSnapshotHelperSession(
   } catch (error) {
     // The launch failed, so the one-shot run that answers instead checks the install again.
     params.checkAdmission();
-    params.installCheck.requireCurrent();
+    params.installCheck.revision()?.throwIfAborted();
     params.installCheck.forget();
     params.options.signal?.throwIfAborted();
     const reason = error instanceof AppError ? error.details?.reason : undefined;
@@ -645,10 +652,10 @@ async function startAndroidSnapshotHelperSession(
     timeoutMs: FORWARD_TIMEOUT_MS,
     signal: params.options.signal,
   });
-  let revision: AndroidSnapshotHelperSession['revision'];
+  const revision = params.installCheck.revision();
   try {
     params.checkAdmission();
-    revision = params.installCheck.requireCurrent();
+    revision?.throwIfAborted();
   } catch (error) {
     await params.options.adb(['forward', '--remove', `tcp:${port}`], {
       allowFailure: true,
@@ -711,7 +718,7 @@ async function startAndroidSnapshotHelperSession(
     session.commands = ready.commands;
     session.secret = ready.secret;
     params.checkAdmission();
-    params.installCheck.requireCurrent();
+    revision?.throwIfAborted();
     if (session.state.kind !== 'starting') {
       throw unpublishedSessionError();
     }
@@ -752,8 +759,8 @@ async function startAndroidSnapshotHelperSession(
         port: session.port,
         packageName: session.helper.packageName,
         timeoutMs: ANDROID_SNAPSHOT_HELPER_DEVICE_RETIREMENT_TIMEOUT_MS,
-        // A package-wide stop after replacement could kill the new helper.
-        forceStopRuntime: revision?.valid !== false,
+        revision,
+        forceStopRuntime: true,
       }),
     ]);
     // What this command reports is the failed start, which the caller answers with the one-shot
@@ -763,6 +770,7 @@ async function startAndroidSnapshotHelperSession(
       packageName: session.helper.packageName,
       adb: session.adb,
       epoch: session.epoch,
+      revision,
       cause: error,
     });
     throw error;
@@ -803,10 +811,8 @@ export async function prepareAndroidHelperInstall(
       checkAdmission();
       const session = sessions().get(deviceKey);
       const install = await check.ensure();
-      if (session && install.installed)
-        await stopRegisteredSession(deviceKey, session, {
-          cause: 'The helper package was replaced.',
-        });
+      const cause = 'The helper package was replaced.';
+      if (session && install.installed) await stopRegisteredSession(deviceKey, session, { cause });
       checkAdmission();
       return install;
     },
@@ -876,6 +882,7 @@ export async function runAndroidHelperOneShot<T>(
 
 /** Retires the producer of unusable content, unless a later launch replaced it. */
 export async function rejectAndroidHelperContent(params: {
+  revision?: AbortSignal;
   deviceKey: string;
   adb: AndroidAdbExecutor;
   packageName: string;
@@ -982,12 +989,8 @@ export async function resetAndroidSnapshotHelperSessions(): Promise<void> {
   producers().clear();
   resetAndroidSnapshotHelperRetirements();
   resetAndroidAdbShellProtocolProbes();
-  const keys = new Set([
-    ...sessions().keys(),
-    ...transitions().keys(),
-    ...routeOperations().keys(),
-  ]);
-  await retireAndroidHelperKeys([...keys], closeAndroidHelperRouteKey, {
+  const keys = [sessions(), transitions(), routeOperations()].flatMap((map) => [...map.keys()]);
+  await retireAndroidHelperKeys([...new Set(keys)], closeAndroidHelperRouteKey, {
     cause: 'The helper sessions were reset.',
     resetEpoch,
   });
