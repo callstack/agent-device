@@ -1,6 +1,10 @@
 import { expect, test, vi } from 'vitest';
 import type { Interactor } from './interactor-types.ts';
-import { localInteractorSource } from './interactor-operation-binding.ts';
+import {
+  bindAdmittedLocalInteractorOperations,
+  bindAdmittedProviderInteractorOperations,
+  localInteractorSource,
+} from './interactor-operation-binding.ts';
 import {
   HARDWARE_BUTTON_NAMES,
   LOCK_SCREEN_ACTIONS,
@@ -9,6 +13,7 @@ import {
 } from './device-rotation.ts';
 import {
   SYSTEM_BUTTONS,
+  SYSTEM_BUTTON_INTERACTOR_OPERATIONS,
   SYSTEM_BUTTON_LABELS,
   androidHardwareButtonFacts,
   bindLockScreenStatus,
@@ -87,19 +92,49 @@ test('a local lockScreenStatus binding returns the state the interactor read', a
   });
 });
 
+test('button binding rows conform to the declared family order and labels', () => {
+  expect(SYSTEM_BUTTON_INTERACTOR_OPERATIONS.map(({ operation }) => operation)).toEqual(
+    SYSTEM_BUTTONS,
+  );
+  for (const { operation, label } of SYSTEM_BUTTON_INTERACTOR_OPERATIONS) {
+    expect(label).toBe(SYSTEM_BUTTON_LABELS[operation]);
+  }
+});
+
+test('a missing provider interactor reports the public action-button label', async () => {
+  const operations = bindAdmittedProviderInteractorOperations({
+    operations: SYSTEM_BUTTON_INTERACTOR_OPERATIONS,
+    facts: systemButtonRuntimeOperationFacts({ unsupported, actionButton: available }),
+    device,
+    signal: new AbortController().signal,
+    resolveInteractor: () => undefined,
+  });
+
+  await expect(operations.actionButton?.({})).rejects.toMatchObject({
+    code: 'UNSUPPORTED_OPERATION',
+    message: 'Provider-owned action-button operation has no bound provider interactor.',
+    details: { reason: 'provider-runtime-interactor-missing', deviceId: device.id },
+  });
+});
+
 test.each(SYSTEM_BUTTONS)(
   'a local %s binding presses the interactor once with no arguments',
   async (button) => {
     const press = vi.fn(async () => undefined);
-    const resolveInteractor = vi.fn(async () => ({ [button]: press }) as unknown as Interactor);
+    const interactor = { [button]: press } as unknown as Interactor;
+    const resolveInteractor = vi.fn(async () => interactor);
     const signal = new AbortController().signal;
 
-    const operations = bindSystemButton(
-      button,
+    const operations = bindAdmittedLocalInteractorOperations({
+      operations: SYSTEM_BUTTON_INTERACTOR_OPERATIONS,
+      facts: systemButtonRuntimeOperationFacts({ unsupported, [button]: available }),
+      device,
       signal,
-      localInteractorSource({ device, resolveInteractor }),
-    );
-    await operations[button]({
+      resolveInteractor,
+    });
+    expect(Object.keys(operations)).toEqual([button]);
+    expect(resolveInteractor).not.toHaveBeenCalled();
+    await operations[button]?.({
       options: { appBundleId: 'com.example.app' },
       execution: { logPath: '/tmp/daemon.log', requestId: `${button}-1` },
     });
@@ -111,6 +146,7 @@ test.each(SYSTEM_BUTTONS)(
       signal,
     });
     expect(press).toHaveBeenCalledExactlyOnceWith();
+    expect(press.mock.contexts[0]).toBe(interactor);
   },
 );
 
