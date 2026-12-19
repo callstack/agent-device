@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { attachRefs } from '@agent-device/kernel/snapshot';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, isRequestCanceledDetails } from '@agent-device/kernel/errors';
 import type {
   AndroidObservationAdapter,
   AndroidObservationHost,
@@ -12,6 +12,7 @@ import {
   clearRequestCanceled,
   markRequestCanceled,
   registerRequestAbort,
+  throwIfRequestCanceled,
 } from '@agent-device/host-kit/request';
 import { makeSessionStore } from '../../../__tests__/support/store-factory.ts';
 import { touchCreateCommandSurface } from '../../../__tests__/support/touch-command-surface-fake.ts';
@@ -85,6 +86,19 @@ type FocusClockExperimentOptions = {
 };
 
 const sleepMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** The typed cancellation must already be in effect: a missing or untyped one fails the run. */
+function assertTypedRequestCanceled(requestId: string) {
+  let thrown: unknown;
+  try {
+    throwIfRequestCanceled(requestId);
+  } catch (error) {
+    thrown = error;
+  }
+  if (!(thrown instanceof AppError) || !isRequestCanceledDetails(thrown.details)) {
+    throw new Error(`request ${requestId} carries no typed request cancellation`);
+  }
+}
 
 async function runPressFocusClockExperiment(
   options: FocusClockExperimentOptions,
@@ -167,7 +181,10 @@ async function runPressFocusClockExperiment(
         flips.push({ atMs: Date.now(), toPackage: flip.toPackage });
       }, flip.afterDispatchMs);
     }
-    if (options.cancelRequestId) markRequestCanceled(options.cancelRequestId);
+    if (options.cancelRequestId) {
+      markRequestCanceled(options.cancelRequestId);
+      assertTypedRequestCanceled(options.cancelRequestId);
+    }
     await sleepMs(TAP_MS);
     return { pressed: true };
   });
@@ -356,7 +373,14 @@ test('a canceled press dispatches its tap once and never replays it', async () =
       deviceId: 'canceled',
       cancelRequestId: requestId,
     });
+    // The fixture proves the typed cancellation was in effect at the dispatch itself.
     expect(evidence.dispatches).toBe(1);
+    // The route's verdict stays observational: today the press route may answer `ok` after a
+    // cancellation at the dispatch, and a typed cancellation refusal is the only other accepted
+    // outcome. Any other error outcome is a failure.
+    if (evidence.outcome.kind === 'refused') {
+      expect(evidence.outcome.details?.reason).toBe('request_canceled');
+    }
   });
 });
 
