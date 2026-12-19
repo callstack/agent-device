@@ -83,10 +83,12 @@ async function expectStartupFailure(paths: DaemonPaths): Promise<AppError> {
 
 /**
  * A launched daemon that stays alive and unregistered: the spawn mock reports a fabricated pid,
- * the liveness map keeps it alive, and `birth` is what the host's start-time read answers.
+ * the liveness map keeps it alive, and `birth` is the answer of the launch's own birth read.
  */
-function launchedButUnprovable(birth: string | null): void {
-  vi.spyOn(hostProcess, 'readProcessStartTime').mockReturnValue(birth);
+function launchedWithBirthRead(
+  birth: ReturnType<typeof hostProcess.readProcessStartTimeEvidence>,
+): void {
+  vi.spyOn(hostProcess, 'readProcessStartTimeEvidence').mockReturnValue(birth);
   livenessOverrides = new Map([[LAUNCHED_PID, true]]);
   spawn.mockImplementation(() => ({
     pid: LAUNCHED_PID,
@@ -103,17 +105,14 @@ function stallOnFirstWakeUp(): { value: number } {
   return now;
 }
 
-test('a refused identity read fails readiness with the refusal, not the host-load hint', async () => {
+test('a refused birth read fails readiness with the refusal, not the host-load hint', async () => {
   vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '120000');
   const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-identity-refusal-'));
   fs.mkdirSync(paths.baseDir, { recursive: true });
-  launchedButUnprovable(null);
-  const availability = vi
-    .spyOn(hostProcess, 'readProcessIdentityReadAvailability')
-    .mockResolvedValue({
-      available: false,
-      unavailable: { reason: 'process-identity-read-denied', tool: '/bin/ps', errno: 'EPERM' },
-    });
+  launchedWithBirthRead({
+    startTime: null,
+    unavailable: { reason: 'process-identity-read-denied', tool: '/bin/ps', errno: 'EPERM' },
+  });
   stallOnFirstWakeUp();
   const signals = vi.spyOn(process, 'kill');
   const failure = await expectStartupFailure(paths);
@@ -127,9 +126,10 @@ test('a refused identity read fails readiness with the refusal, not the host-loa
   assert.match(hint, /process-identity-read-denied \(EPERM from \/bin\/ps\)/);
   // The refusal replaces the progress diagnosis: no hint may blame host load here.
   assert.doesNotMatch(hint, /overloaded/i);
-  // The launch asked the host about the very pid whose birth read answered nothing.
+  // One read produced the evidence: the refusal is the birth read's own failure, and nothing
+  // launched the process table again to explain it.
   assert.deepEqual(
-    availability.mock.calls.map(([pid]) => pid),
+    vi.mocked(hostProcess.readProcessStartTimeEvidence).mock.calls.map(([pid]) => pid),
     [LAUNCHED_PID],
   );
   // Fail-closed stays: the unprovable child was never signaled.
@@ -139,14 +139,12 @@ test('a refused identity read fails readiness with the refusal, not the host-loa
   );
 });
 
-test('a stall on a host that answers identity reads keeps the host-load hint', async () => {
+test('a stall whose birth read ran and named nothing keeps the host-load hint', async () => {
   vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '120000');
   const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-identity-answerable-'));
   fs.mkdirSync(paths.baseDir, { recursive: true });
-  launchedButUnprovable(null);
-  vi.spyOn(hostProcess, 'readProcessIdentityReadAvailability').mockResolvedValue({
-    available: true,
-  });
+  // The read ran and the table named nothing: unknown evidence, disclosed nowhere.
+  launchedWithBirthRead({ startTime: null });
   stallOnFirstWakeUp();
   const failure = await expectStartupFailure(paths);
   assert.equal(failure.details?.reason, 'startup-stalled');
@@ -160,15 +158,10 @@ test('a readable birth without a registration still stalls without a refusal cla
   fs.mkdirSync(paths.baseDir, { recursive: true });
   // A real-shaped birth token: the launch knows the child's lifetime, yet no registration
   // arrived, so the stall says nothing about identity reads.
-  launchedButUnprovable(`posix:${Date.UTC(2026, 11, 19, 10, 0, 0)}`);
-  const availability = vi
-    .spyOn(hostProcess, 'readProcessIdentityReadAvailability')
-    .mockResolvedValue({ available: true });
+  launchedWithBirthRead({ startTime: `posix:${Date.UTC(2026, 11, 19, 10, 0, 0)}` });
   stallOnFirstWakeUp();
   const failure = await expectStartupFailure(paths);
   assert.equal(failure.details?.reason, 'startup-stalled');
   assert.equal(failure.details?.identityUnavailable, undefined);
   assert.match(String(failure.details?.hint), /overloaded/i);
-  // The birth was readable, so the launch never asked the host why.
-  assert.equal(availability.mock.calls.length, 0);
 });

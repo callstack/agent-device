@@ -869,7 +869,7 @@ These reasons can come from more than one command.
 | --- | --- |
 | `daemon-clean-not-detached` | The record does not prove the process is a daemon of its own, so its process tree may be someone else's work. |
 | `daemon-identity-unproven` | The registered daemon has the connection's pid, but no readable start time proves it is the same lifetime or a successor, so nothing was signaled. |
-| `daemon-identity-read-refused` | The host refused the process-identity reads a stop needs to prove the registered daemon's lifetime, so the stop signaled nothing; `details.identityUnavailable` names the refused read. |
+| `daemon-identity-read-refused` | This stop's own identity read was refused by the host, so verification never named the process; `details.identityUnavailable` names the refused read. |
 | `daemon-not-running` | An attaching client found no daemon to connect to. |
 | `daemon-incompatible` | The running daemon does not match the client; `details.daemon` and `details.client` hold both identities. |
 | `daemon-drain-timeout` | A daemon accepted the request to leave but was still running 60 s later and could not be retired. |
