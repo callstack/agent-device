@@ -786,72 +786,11 @@ test('a teardown observes rejected stops before and after the shared deadline', 
   }
 });
 
-const retirementCases = ['registered', 'draining', 'late', 'released'];
-test.each(retirementCases)('whole-module reset handles %s retirement', async (phase) => {
-  const options: SessionProviderOptions = {
-    calls: [],
-    quitResponseMode: 'malformed',
-    runtimeRelease: phase === 'released' ? 'released' : 'occupied',
-  };
-  const provider = createSessionProvider(options);
-  const warnings = () =>
-    countDiagnosticEventsByPhase(['android_snapshot_helper_release_uncertain']);
-  let atDeadline: number | undefined;
-  let reset: Promise<void> | undefined;
-  const exec = provider.exec;
-  provider.exec = async (args, opts) => {
-    if (phase !== 'registered' && isAndroidHelperRuntimeForceStop(args) && !reset) {
-      // The independent stop removed its generation before starting this transport call.
-      if (phase === 'late') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      reset = resetAndroidSnapshotHelperSessions();
-      if (phase === 'late') {
-        await vi.advanceTimersByTimeAsync(10_000);
-        await reset;
-        atDeadline = warnings();
-      }
-    }
-    return await exec(args, opts);
-  };
-  const deviceKey = 'android:emulator-5554';
-
-  await captureAndroidSnapshotWithHelperSession(
-    {
-      adb: provider.exec,
-      adbProvider: provider,
-      deviceKey,
-    },
-    currentInstallCheck(),
-  );
-  await withDiagnosticsScope({}, async () => {
-    if (phase === 'registered') await resetAndroidSnapshotHelperSessions();
-    else {
-      const session = await getLiveAndroidSnapshotHelperSession(deviceKey);
-      assert.ok(session);
-      try {
-        await stopAndroidSnapshotHelperSession(session, { force: true });
-        assert.ok(reset);
-        await reset;
-      } finally {
-        vi.useRealTimers();
-      }
-    }
-    if (phase === 'late') assert.equal(atDeadline, 1);
-    assert.equal(warnings(), phase === 'released' ? 0 : 1);
-    assert.equal(countDiagnosticEventsByPhase(['android_snapshot_helper_retirement_pending']), 0);
-  });
-  const forceStopsAfterReset = countForceStops(options);
-  assert.equal(await getLiveAndroidSnapshotHelperSession(deviceKey), undefined);
-
-  await recoverAndroidSnapshotHelperRetirement({
-    deviceKey,
-    adb: provider.exec,
-  });
-
-  assert.ok(forceStopsAfterReset > 0, 'the teardown stopped the runtime');
-  assert.equal(countForceStops(options), forceStopsAfterReset);
-});
-
-const recoveryCases = [
+const resetCases = [
+  ['registered', 'occupied'],
+  ['draining', 'occupied'],
+  ['late stop', 'occupied'],
+  ['drained', 'released'],
   ['released', 'released'],
   ['occupied', 'occupied'],
   ['unknown', 'unreadable'],
@@ -860,8 +799,10 @@ const recoveryCases = [
   ['late release', 'released'],
   ['one-shot', 'released'],
 ] as const;
-test.each(recoveryCases)('reset during helper recovery: %s', async (phase, runtimeRelease) => {
-  const deviceKey = 'android:emulator-5554';
+test.each(resetCases)('reset during retirement: %s', async (phase, runtimeRelease) => {
+  const recovery = !['registered', 'draining', 'late stop', 'drained'].includes(phase);
+  const successor = recovery && runtimeRelease === 'released' && phase !== 'canceled';
+  const late = phase.startsWith('late');
   const controller = new AbortController();
   const options: SessionProviderOptions = {
     calls: [],
@@ -869,11 +810,11 @@ test.each(recoveryCases)('reset during helper recovery: %s', async (phase, runti
     runtimeRelease,
   };
   const provider = createSessionProvider(options);
-  const successor = runtimeRelease === 'released' && phase !== 'canceled';
-  const late = phase === 'late unknown' || phase === 'late release';
+  const deviceKey = 'android:emulator-5554';
   const warnings = () =>
     countDiagnosticEventsByPhase(['android_snapshot_helper_release_uncertain']);
   let atDeadline: number | undefined;
+  let reset: Promise<void> | undefined;
   const pending = () =>
     recordAndroidSnapshotHelperRelease({
       deviceKey,
@@ -883,9 +824,8 @@ test.each(recoveryCases)('reset during helper recovery: %s', async (phase, runti
       release: 'unknown',
     });
   const exec = provider.exec;
-  let reset: Promise<void> | undefined;
   provider.exec = async (args, opts) => {
-    if (!reset && isAndroidHelperRuntimeForceStop(args)) {
+    if (phase !== 'registered' && !reset && isAndroidHelperRuntimeForceStop(args)) {
       if (late) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       reset = resetAndroidSnapshotHelperSessions();
       if (successor) await pending();
@@ -906,32 +846,56 @@ test.each(recoveryCases)('reset during helper recovery: %s', async (phase, runti
   };
   const acquire = () => acquireAndroidSnapshotHelperSession(params, currentInstallCheck());
   const replacing = phase === 'one-shot' ? (await acquire())!.session : undefined;
-  if (!replacing) await pending();
+  if (!recovery) await captureAndroidSnapshotWithHelperSession(params, currentInstallCheck());
+  else if (!replacing) await pending();
+
   try {
     await withDiagnosticsScope({}, async () => {
-      const run = replacing
-        ? runAndroidHelperOneShot({ ...params, replacing, command: 'snapshot' }, async () =>
-            assert.fail('stale launch'),
-          )
-        : acquire();
-      await assert.rejects(run, (error) => {
-        if (phase === 'canceled') return error === controller.signal.reason;
-        return phase === 'occupied'
-          ? isAndroidSnapshotHelperRuntimeOccupiedError(error)
-          : isAndroidHelperAdmissionRevoked(error);
-      });
+      if (phase === 'registered') reset = resetAndroidSnapshotHelperSessions();
+      else if (!recovery) {
+        const session = await getLiveAndroidSnapshotHelperSession(deviceKey);
+        assert.ok(session);
+        await stopAndroidSnapshotHelperSession(session, { force: true });
+      } else {
+        const run = replacing
+          ? runAndroidHelperOneShot({ ...params, replacing, command: 'snapshot' }, async () =>
+              assert.fail('stale launch'),
+            )
+          : acquire();
+        await assert.rejects(run, (error) => {
+          if (phase === 'canceled') return error === controller.signal.reason;
+          return phase === 'occupied'
+            ? isAndroidSnapshotHelperRuntimeOccupiedError(error)
+            : isAndroidHelperAdmissionRevoked(error);
+        });
+      }
       assert.ok(reset);
       await reset;
       if (late) assert.equal(atDeadline, 1);
-      assert.equal(warnings(), late || !successor ? 1 : 0);
+      const proven = !late && runtimeRelease === 'released' && phase !== 'canceled';
+      assert.equal(warnings(), proven ? 0 : 1);
+      if (!recovery)
+        assert.equal(
+          countDiagnosticEventsByPhase(['android_snapshot_helper_retirement_pending']),
+          0,
+        );
     });
   } finally {
     vi.useRealTimers();
   }
-  assert.equal(countForceStops(options), 1);
-  options.runtimeRelease = 'released';
-  await recoverAndroidSnapshotHelperRetirement({ deviceKey, adb: provider.exec });
-  assert.equal(countForceStops(options), successor ? 2 : 1);
+  const forceStopsAfterReset = countForceStops(options);
+  if (recovery) {
+    assert.equal(forceStopsAfterReset, 1);
+    options.runtimeRelease = 'released';
+  } else {
+    assert.ok(forceStopsAfterReset > 0, 'the teardown stopped the runtime');
+    assert.equal(await getLiveAndroidSnapshotHelperSession(deviceKey), undefined);
+  }
+  await recoverAndroidSnapshotHelperRetirement({
+    deviceKey,
+    adb: provider.exec,
+  });
+  assert.equal(countForceStops(options), successor ? 2 : forceStopsAfterReset);
 });
 
 function countForceStops(options: SessionProviderOptions): number {

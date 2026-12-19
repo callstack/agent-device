@@ -163,6 +163,29 @@ test('a failed session start makes the next launch check the install again', asy
   assert.equal(runs(), 2);
 });
 
+function installStep(
+  provider: AndroidAdbProvider | AndroidAdbExecutor,
+  build = artifact,
+  currentOnly = false,
+) {
+  const local = typeof provider === 'function';
+  return createAndroidHelperInstallStep({
+    adb: local ? provider : provider.exec,
+    adbProvider: local ? undefined : provider,
+    artifact: build,
+    deviceKey: getAndroidSnapshotHelperSessionDeviceKey(ANDROID_EMULATOR, provider),
+    command: 'snapshot',
+    installPolicy: currentOnly ? 'current-only' : 'missing-or-outdated',
+  });
+}
+
+function recordingProvider() {
+  const calls: (readonly string[])[] = [];
+  const spawnArgs: (readonly string[])[] = [];
+  const provider = createPersistentSnapshotHelperProvider({ calls, spawnArgs, processes: [] });
+  return { calls, spawnArgs, provider };
+}
+
 for (const outcome of [
   'success',
   'failure',
@@ -172,9 +195,7 @@ for (const outcome of [
   'route-less',
 ]) {
   test(`build changes between verification and launch: ${outcome}`, async () => {
-    const calls: (readonly string[])[] = [];
-    const spawnArgs: (readonly string[])[] = [];
-    const provider = createPersistentSnapshotHelperProvider({ calls, spawnArgs, processes: [] });
+    const { calls, spawnArgs, provider } = recordingProvider();
     if (outcome === 'one-shot') provider.spawn = undefined;
     if (outcome === 'route-less') provider.route = undefined;
     const inspectionFailure = androidAdbResultError('inspection failed', {
@@ -196,14 +217,7 @@ for (const outcome of [
       const result = await exec(args, options);
       // The old APK has been pulled. On a shared route the replacement queues before launch.
       if (args[0] === 'pull' && !replacement) {
-        replacement = createAndroidHelperInstallStep({
-          adb: provider.exec,
-          adbProvider: provider,
-          artifact: newerHelper,
-          deviceKey: getAndroidSnapshotHelperSessionDeviceKey(ANDROID_EMULATOR, provider),
-          command: 'snapshot',
-          installPolicy: 'missing-or-outdated',
-        }).prepare();
+        replacement = installStep(provider, newerHelper).prepare();
         if (outcome === 'route-less') await replacement;
       }
       return result;
@@ -247,13 +261,7 @@ for (const outcome of [
 test('a route-less launch refuses a build replaced after verification but before dispatch', async () => {
   const builds = helperBuilds();
   const adb = builds.wrapExec(async () => assert.fail('stale instrumentation'));
-  const check = createAndroidHelperInstallStep({
-    adb,
-    artifact,
-    deviceKey: getAndroidSnapshotHelperSessionDeviceKey(ANDROID_EMULATOR, adb),
-    command: 'snapshot',
-    installPolicy: 'missing-or-outdated',
-  });
+  const check = installStep(adb);
   const launch = await check.forLaunch(adb);
   await ensureAndroidSnapshotHelper({ adb, artifact: newerHelper });
   await assert.rejects(
@@ -355,9 +363,7 @@ test.each([
 test.each(['checked', 'warm', 'path', 'forward', 'ready'])(
   'a bare replacement invalidates routed verification (%s)',
   async (phase) => {
-    const calls: (readonly string[])[] = [];
-    const spawnArgs: (readonly string[])[] = [];
-    const provider = createPersistentSnapshotHelperProvider({ calls, spawnArgs, processes: [] });
+    const { calls, spawnArgs, provider } = recordingProvider();
     const builds = helperBuilds();
     const exec = builds.wrapExec(provider.exec);
     const replace = () =>
@@ -375,15 +381,7 @@ test.each(['checked', 'warm', 'path', 'forward', 'ready'])(
       }
       return result;
     };
-    const step = () =>
-      createAndroidHelperInstallStep({
-        adb: provider.exec,
-        adbProvider: provider,
-        artifact,
-        deviceKey: getAndroidSnapshotHelperSessionDeviceKey(ANDROID_EMULATOR, provider),
-        command: 'snapshot',
-        installPolicy: 'current-only',
-      });
+    const step = () => installStep(provider, artifact, true);
     const prepared = step();
     await prepared.prepare();
     if (phase === 'checked' || phase === 'warm') await replace();

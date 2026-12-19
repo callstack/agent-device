@@ -34,6 +34,7 @@ import {
   getAndroidSnapshotHelperSessionDeviceKey,
   recordAndroidSnapshotHelperRelease,
 } from '../snapshot-helper-retirement.ts';
+import { createAndroidAdbRoute } from '../adb-transport.ts';
 import { ANDROID_EMULATOR } from './test-utils/device-fixtures.ts';
 import {
   createPersistentSnapshotHelperProvider,
@@ -307,27 +308,29 @@ test('a capture waiting behind another start gives up its turn when it is cancel
   await first;
 });
 
-for (const action of ['reset', 'close']) {
-  test(`a start that finishes after ${action} is never published`, async () => {
-    const device = createDevice({ sessionReadyDelayMs: 100 });
-    const capture = device.capture();
-    await vi.waitFor(() => assert.equal(device.spawnArgs.length, 1));
-    const reset = action === 'reset';
-    await Promise.all([
-      assert.rejects(capture, reset ? revoked : closedRoute),
-      reset ? resetAndroidSnapshotHelperSessions() : closeAndroidAdbRoute(device.provider.route!),
-    ]);
-    assert.equal(await getLiveAndroidSnapshotHelperSession(device.deviceKey), undefined);
-    assert.equal(device.processes[0]!.killed, true);
-  });
-}
+test.each(['reset', 'close'])('a start finishing after %s stays unpublished', async (action) => {
+  const device = createDevice({ sessionReadyDelayMs: 100 });
+  const capture = device.capture();
+  await vi.waitFor(() => assert.equal(device.spawnArgs.length, 1));
+
+  const rejected = assert.rejects(capture, action === 'reset' ? revoked : closedRoute);
+  if (action === 'reset') await resetAndroidSnapshotHelperSessions();
+  else await closeAndroidAdbRoute(device.provider.route!);
+  await rejected;
+  assert.equal(await getLiveAndroidSnapshotHelperSession(device.deviceKey), undefined);
+  assert.equal(device.processes[0]!.killed, true);
+});
 
 test('a route close waits for the operation running on it', async () => {
-  const { deviceKey, provider } = createDevice();
+  const route = createAndroidAdbRoute();
+  const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(ANDROID_EMULATOR, {
+    exec: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+    route,
+  });
   const gate = barrier();
-  const operation = trackAndroidHelperRouteOperation(deviceKey, () => gate.opened);
+  const operation = trackAndroidHelperRouteOperation(deviceKey, async () => await gate.opened);
   let closed = false;
-  const closing = closeAndroidAdbRoute(provider.route!).then(() => {
+  const closing = closeAndroidAdbRoute(route).then(() => {
     closed = true;
   });
   await new Promise((resolve) => setImmediate(resolve));
@@ -339,10 +342,19 @@ test('a route close waits for the operation running on it', async () => {
 });
 
 test('a route close stays bounded while a start waits on a forward that never answers', async () => {
-  const forward = stalledCall((args) => args[0] === 'forward' && !!args[1]?.startsWith('tcp:'));
-  const device = createDevice({ wrapExec: forward.wrapExec });
+  const forward = barrier();
+  let forwarded = false;
+  const device = createDevice({
+    wrapExec: (exec) => async (args, options) => {
+      if (args[0] === 'forward' && args[1]?.startsWith('tcp:')) {
+        forwarded = true;
+        await forward.opened;
+      }
+      return await exec(args, options);
+    },
+  });
   const capture = device.capture();
-  await forward.entered;
+  await vi.waitFor(() => assert.equal(forwarded, true));
 
   await atTeardownDeadline(() => closeAndroidAdbRoute(device.provider.route!));
   assert.equal(device.spawnArgs.length, 0, 'the cutoff leaves the stalled turn fenced');
@@ -357,7 +369,10 @@ test('a route close stops the ready session even when a tracked operation outliv
   await device.capture();
   const session = await device.live();
   const operation = barrier();
-  const running = trackAndroidHelperRouteOperation(device.deviceKey, () => operation.opened);
+  const running = trackAndroidHelperRouteOperation(
+    device.deviceKey,
+    async () => await operation.opened,
+  );
 
   try {
     await atTeardownDeadline(() => closeAndroidAdbRoute(device.provider.route!), undefined, 8_000);
