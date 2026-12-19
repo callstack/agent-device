@@ -1,4 +1,4 @@
-import { beforeEach, expect, test } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import { attachRefs } from '@agent-device/kernel/snapshot';
 import type {
   AndroidObservationAdapter,
@@ -9,7 +9,7 @@ import {
   clearRequestCanceled,
   markRequestCanceled,
   registerRequestAbort,
-  throwIfRequestCanceled,
+  withRequestDeadline,
 } from '@agent-device/host-kit/request';
 import { makeSessionStore } from '../../../__tests__/support/store-factory.ts';
 import { makeAnrDialogObservation } from '../../../__tests__/support/android-anr-observation.ts';
@@ -21,12 +21,6 @@ import {
 } from '../../__tests__/interaction-get-runtime-fixture.ts';
 import { contextFromFlags, makeAndroidSession } from './__tests__/interaction-touch-fixtures.ts';
 import { handleInteractionCommands } from '../index.ts';
-
-// What a full local `press` costs in focus reads. One read before the dispatch. After it, one
-// blocking-dialog read that the escape guard and the after-command dialog check share. When that
-// read shows the app focused with no dialog, it answers both. When it names another package, the
-// escape guard reads the foreground, and the after-command check acts on the shared read. When it
-// names no package, the escape guard reads the foreground, and the after-command check reads again.
 
 const APP = 'com.example.app';
 const LAUNCHER = 'com.google.android.apps.nexuslauncher';
@@ -138,7 +132,7 @@ async function pressInApp(observation: AndroidObservationAdapter, requestId?: st
   });
 }
 
-test('a press that keeps the app focused reads one window dump before and one after', async () => {
+test('a press that keeps the app focused reads one window dump before and two after', async () => {
   const { observation, dumps } = dumpsOnlyObservation(focusDump(APP));
 
   const response = await pressInApp(observation);
@@ -146,17 +140,75 @@ test('a press that keeps the app focused reads one window dump before and one af
   expect(response).toMatchObject({ ok: true });
   expect(response?.ok && response.data?.warning).toBeFalsy();
   expect(mockTapPoint).toHaveBeenCalledTimes(1);
-  expect(dumps).toEqual({ pre: 1, post: 1 });
+  expect(dumps).toEqual({ pre: 1, post: 2 });
 });
 
-test('a press that keeps the app focused makes one focus read before and one after on a focus-answering host', async () => {
+test('a press that keeps the app focused makes one shared helper read and one foreground check after dispatch', async () => {
   const { observation, focusReads } = focusAnswerObservation(APP);
 
-  const response = await pressInApp(observation);
+  const readAppState = vi.fn(observation.readAppState);
+  const response = await pressInApp({ ...observation, readAppState });
 
   expect(response).toMatchObject({ ok: true });
   expect(mockTapPoint).toHaveBeenCalledTimes(1);
+  expect(readAppState).toHaveBeenCalledTimes(1);
   expect(focusReads).toEqual({ pre: 1, post: 1 });
+});
+
+test('a late switch to Settings refuses the press without replaying it', async () => {
+  vi.useFakeTimers();
+  try {
+    const settings = 'com.android.settings';
+    const { observation, focusReads } = focusAnswerObservation(APP);
+    let owner = APP;
+    mockTapPoint.mockImplementation(async () => {
+      dispatched = true;
+      setTimeout(() => {
+        owner = settings;
+      }, 150);
+      return { pressed: true };
+    });
+    const readBlockingDialog: AndroidObservationAdapter['readBlockingDialog'] = async (device) => {
+      const sample = await observation.readBlockingDialog(device);
+      if (dispatched) await new Promise((resolve) => setTimeout(resolve, 70));
+      return sample;
+    };
+    const readAppState = vi.fn(async () => ({ package: owner }));
+    const press = pressInApp({ ...observation, readBlockingDialog, readAppState });
+    const verdict = expect(press).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      details: { expectedPackage: APP, foregroundPackage: settings },
+    });
+    await vi.advanceTimersByTimeAsync(201);
+    expect(readAppState).toHaveBeenCalledTimes(1);
+    await verdict;
+    expect(focusReads).toEqual({ pre: 1, post: 1 });
+    expect(mockTapPoint).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('the request deadline interrupts the wait before a second foreground read', async () => {
+  vi.useFakeTimers();
+  try {
+    const requestId = 'android-press-deadline';
+    const { observation, dumps } = dumpsOnlyObservation(focusDump(APP));
+    const task = withRequestDeadline(requestId, 50, async () => {
+      const response = await pressInApp(observation, requestId);
+      if (!response) throw new Error('Expected a press response');
+      return response;
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await task).toMatchObject({
+      ok: false,
+      error: { details: { reason: 'daemon_request_timeout', timeoutMs: 50 } },
+    });
+    expect(dumps).toEqual({ pre: 1, post: 1 });
+    expect(mockTapPoint).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('an unknown focus after the press reads the blocking dialog again after the escape guard', async () => {
@@ -275,21 +327,12 @@ test('a canceled press dispatches its tap once and never replays it', async () =
     });
     const { observation } = dumpsOnlyObservation(focusDump(APP));
 
-    await pressInApp(observation, requestId);
+    const response = await pressInApp(observation, requestId);
 
-    // The cancellation is in effect for the registered request, with its typed reason.
-    let thrown: unknown;
-    try {
-      throwIfRequestCanceled(requestId);
-    } catch (error) {
-      thrown = error;
-    }
-    expect((thrown as { details?: { reason?: string } } | undefined)?.details?.reason).toBe(
-      'request_canceled',
-    );
-    // One tap: the route does not replay a dispatch whose request was canceled. Whether the
-    // route may still answer success after the cancellation is the production fix's question,
-    // not asserted here.
+    expect(response).toMatchObject({
+      ok: false,
+      error: { details: { reason: 'request_canceled' } },
+    });
     expect(mockTapPoint).toHaveBeenCalledTimes(1);
   } finally {
     clearRequestCanceled(requestId);

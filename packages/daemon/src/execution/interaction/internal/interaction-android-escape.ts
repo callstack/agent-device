@@ -2,12 +2,19 @@ import type {
   AndroidBlockingDialogObservation,
   AndroidObservationAdapter,
 } from '@agent-device/contracts/android-observation';
+import {
+  getRequestSignal,
+  throwIfRequestExecutionDeadlineExceeded,
+} from '@agent-device/host-kit/request';
+import { sleep } from '@agent-device/host-kit/retry';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   detectAndroidEscapeSurface,
   looksLikeAndroidEscapeSurface,
 } from '../../android-foreground-surface.ts';
 import type { SessionState } from '../../../core/session-state.ts';
+
+const ANDROID_FOCUS_SETTLE_MS = 200;
 
 /**
  * Post-touch escape guard. Throws when a touch left the session app for an escape surface
@@ -19,6 +26,7 @@ export async function assertAndroidPressStayedInApp(
   session: SessionState,
   touch: {
     command: string;
+    requestId?: string;
     targetLabel: string;
     focusedPackageBefore?: string;
     /** The shared post-dispatch blocking-dialog read. */
@@ -36,12 +44,18 @@ export async function assertAndroidPressStayedInApp(
   ) {
     return undefined;
   }
+  const startedAt = performance.now();
   const observed = await touch.readAfterAction?.();
-  // A clear read that names the focused package answers the app-focus question.
-  const focusedPackage = observed?.status === 'clear' ? observed.focusedPackage : undefined;
-  if (focusedPackage !== undefined && focusedPackage === session.appBundleId) return undefined;
-  // The shared read already asked the helper for focus. The foreground read repeats the app-focus
-  // read's dump fallback.
+  if (
+    observed?.status === 'clear' &&
+    observed.focusedPackage !== undefined &&
+    observed.focusedPackage === session.appBundleId
+  ) {
+    // The helper can sample the old window while Android is switching activities.
+    const remaining = ANDROID_FOCUS_SETTLE_MS - (performance.now() - startedAt);
+    if (remaining > 0) await sleep(remaining, getRequestSignal(touch.requestId));
+    throwIfRequestExecutionDeadlineExceeded(touch.requestId);
+  }
   const surface = await detectAndroidEscapeSurface(session, observation, {
     skipAppFocusRead: observed !== undefined,
   });
