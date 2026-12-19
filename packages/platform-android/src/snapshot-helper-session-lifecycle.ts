@@ -941,21 +941,21 @@ async function closeAndroidHelperRouteKey(
   // The drain bounds the wait for running work, not whether the registered session stops.
   const turn = new AbortController();
   const turnTimer = setTimeout(() => turn.abort(), ROUTE_STOP_TURN_TIMEOUT_MS);
-  const stopped = await inSessionTransition(
+  let turnTaken = false;
+  await inSessionTransition(
     deviceKey,
     async () => {
+      turnTaken = true;
       const session = sessions().get(deviceKey);
       if (session) {
         await stopRegisteredSession(deviceKey, session, { cause, ...(adb ? { adb } : {}) });
       }
     },
     turn.signal,
-  ).then(
-    () => true,
-    () => false,
-  );
+  ).catch(() => {});
   clearTimeout(turnTimer);
-  if (!stopped) {
+  // A stop that ran and failed leaves its pending release for the caller to report.
+  if (!turnTaken) {
     emitDiagnostic({
       level: 'warn',
       phase: 'android_snapshot_helper_release_uncertain',
