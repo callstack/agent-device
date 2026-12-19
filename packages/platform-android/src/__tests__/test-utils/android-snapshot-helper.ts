@@ -39,6 +39,37 @@ export function trustedInstalledSnapshotHelperResult(
   return installedHelperResult(args, artifact);
 }
 
+const artifact = ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT;
+export const newerHelper = {
+  ...artifact,
+  manifest: { ...artifact.manifest, versionCode: artifact.manifest.versionCode + 1 },
+};
+
+/** Two builds of one helper. Each successful install switches to the other build. */
+export function helperBuilds(
+  before?: (
+    args: readonly string[],
+    installed: AndroidSnapshotHelperArtifact,
+  ) => Promise<string | undefined>,
+) {
+  let installed = artifact;
+  const mutations: string[] = [];
+  const wrapExec =
+    (exec: AndroidAdbExecutor): AndroidAdbExecutor =>
+    async (args, options) => {
+      const action = args[0];
+      const mutation = action === 'install' || action === 'uninstall';
+      if (mutation) mutations.push(action);
+      const stderr = await before?.(args, installed);
+      if (stderr) return { exitCode: 1, stdout: '', stderr };
+      if (!mutation)
+        return trustedInstalledSnapshotHelperResult(args, installed) ?? (await exec(args, options));
+      if (action === 'install') installed = installed === artifact ? newerHelper : artifact;
+      return { exitCode: 0, stdout: 'Success', stderr: '' };
+    };
+  return { wrapExec, mutations, installed: () => installed };
+}
+
 export function createAndroidSnapshotHelperExecutor(options: {
   readonly exec: AndroidAdbExecutor;
   readonly captureXml: () => string | Promise<string>;

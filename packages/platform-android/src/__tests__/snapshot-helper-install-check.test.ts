@@ -10,12 +10,16 @@ vi.mock('../adb.ts', async (importOriginal) => {
 });
 
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { AppError } from '@agent-device/kernel/errors';
+import { ANDROID_EMULATOR } from './test-utils/device-fixtures.ts';
+import { getAndroidSnapshotHelperSessionDeviceKey } from '../snapshot-helper-retirement.ts';
 import { snapshotAndroid } from '../snapshot.ts';
 import { captureAndroidSnapshotWithHelper } from '../snapshot-helper-capture.ts';
 import {
   createAndroidHelperInstallStep,
   createAndroidSnapshotHelperInstallCheck,
   ensureAndroidSnapshotHelper,
+  isAndroidSnapshotHelperNotCurrentError,
   resetAndroidSnapshotHelperInstallCache,
 } from '../snapshot-helper-install.ts';
 import { captureAndroidSnapshotWithHelperSession } from '../snapshot-helper-session.ts';
@@ -28,10 +32,12 @@ import type { AndroidSnapshotHelperInstallResult } from '../snapshot-helper-type
 import {
   ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT as artifact,
   createAndroidSnapshotHelperExecutor,
-  trustedInstalledSnapshotHelperResult,
+  helperBuilds,
+  newerHelper,
 } from './test-utils/android-snapshot-helper.ts';
 import {
   androidSystemWindowOnlyXml,
+  isAndroidHelperRuntimeForceStop,
   createPersistentSnapshotHelperProvider,
   FakeAndroidProcess,
 } from './snapshot-helper-session.fixtures.ts';
@@ -146,40 +152,62 @@ test('a failed session start makes the next launch check the install again', asy
   assert.equal(runs(), 2);
 });
 
-test('a different build installed between preparation and launch invalidates the first check', async () => {
-  const newer = {
-    ...artifact,
-    manifest: { ...artifact.manifest, versionCode: artifact.manifest.versionCode + 1 },
-  };
-  const provider = createPersistentSnapshotHelperProvider({
-    calls: [],
-    spawnArgs: [],
-    processes: [],
-  });
-  const exec = provider.exec;
-  let installed = artifact;
-  provider.exec = async (args, options) => {
-    if (args[0] === 'install' || args[0] === 'uninstall') {
-      if (args[0] === 'install') installed = installed === artifact ? newer : artifact;
-      return { exitCode: 0, stdout: 'Success', stderr: '' };
-    }
-    return trustedInstalledSnapshotHelperResult(args, installed) ?? (await exec(args, options));
-  };
-  const route = { adb: provider.exec, adbProvider: provider, deviceKey: DEVICE_KEY };
-  const step = (build: typeof artifact) =>
-    createAndroidHelperInstallStep({
-      ...route,
-      artifact: build,
-      command: 'snapshot',
-      installPolicy: 'missing-or-outdated',
+for (const outcome of ['success', 'failure', 'inspection', 'current-only', 'one-shot']) {
+  test(`build changes between verification and launch: ${outcome}`, async () => {
+    const calls: (readonly string[])[] = [];
+    const spawnArgs: (readonly string[])[] = [];
+    const provider = createPersistentSnapshotHelperProvider({ calls, spawnArgs, processes: [] });
+    if (outcome === 'one-shot') provider.spawn = undefined;
+    let replacement: Promise<AndroidSnapshotHelperInstallResult> | undefined;
+    const builds = helperBuilds(async (args, installed) => {
+      if (args.includes('dumpsys') && !replacement) {
+        replacement = createAndroidHelperInstallStep({
+          adb: provider.exec,
+          adbProvider: provider,
+          artifact: newerHelper,
+          deviceKey: getAndroidSnapshotHelperSessionDeviceKey(ANDROID_EMULATOR, provider),
+          command: 'snapshot',
+          installPolicy: 'missing-or-outdated',
+        }).prepare();
+      }
+      if (installed !== newerHelper) return;
+      if (outcome === 'inspection' && args.includes('dumpsys'))
+        throw new AppError('DEVICE_NOT_FOUND', 'offline');
+      if (args[0] === 'install' && outcome !== 'success')
+        return 'Failure [INSTALL_FAILED_USER_RESTRICTED]';
     });
-  const first = step(artifact);
-  await first.prepare();
-  await step(newer).prepare();
-  assert.equal(installed, newer);
-  assert.ok(await captureAndroidSnapshotWithHelperSession(route, first));
-  assert.equal(installed, artifact);
-});
+    provider.exec = builds.wrapExec(provider.exec);
+    const capture = snapshotAndroid(ANDROID_EMULATOR, {
+      helperAdb: provider,
+      helperArtifact: artifact,
+      helperSessionScope: 'daemon-session',
+      transient: outcome === 'current-only' ? { settleBy: Date.now() + 60_000 } : undefined,
+    });
+    if (outcome === 'success') {
+      await capture;
+      assert.equal(builds.installed(), artifact);
+      assert.equal(spawnArgs.length, 1);
+    } else {
+      if (outcome === 'current-only')
+        await assert.rejects(capture, isAndroidSnapshotHelperNotCurrentError);
+      else if (outcome === 'inspection')
+        await assert.rejects(capture, { code: 'DEVICE_NOT_FOUND' });
+      else await assert.rejects(capture, isInstallFailure);
+      assert.deepEqual(
+        builds.mutations,
+        outcome === 'failure' || outcome === 'one-shot'
+          ? ['install', 'uninstall', 'install']
+          : ['install'],
+      );
+      assert.equal(spawnArgs.length, 0);
+      assert.equal(
+        calls.some((args) => args.includes('instrument') || isAndroidHelperRuntimeForceStop(args)),
+        false,
+      );
+    }
+    assert.ok((await replacement)?.installed);
+  });
+}
 
 test('a capture that installs the helper keeps that session across a content re-capture', async () => {
   const device: DeviceInfo = {

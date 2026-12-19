@@ -45,7 +45,12 @@ export async function captureRetryingRefusedAndroidSnapshotHelperStart(params: {
     return await params.capture();
   } catch (error) {
     params.signal?.throwIfAborted();
-    if (params.sessionReady || !isAndroidSnapshotHelperStartFailure(error)) throw error;
+    if (
+      params.sessionReady ||
+      params.installCheck.failed() ||
+      !isAndroidSnapshotHelperStartFailure(error)
+    )
+      throw error;
     emitDiagnostic({
       level: 'warn',
       phase: 'android_snapshot_helper_start_retry',

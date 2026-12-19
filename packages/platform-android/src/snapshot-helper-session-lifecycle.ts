@@ -309,7 +309,7 @@ async function stopAndroidHelperGenerations(
 /** The session or one-shot run whose output the current operation reads. */
 export function recordAndroidHelperProducer(producer: object | 'borrowed'): void {
   const scope = helperOperationScope.getStore();
-  if (scope) scope.producer = producer;
+  if (scope && scope.producer !== 'borrowed') scope.producer = producer;
 }
 
 export function isAndroidHelperBorrowed(): boolean {

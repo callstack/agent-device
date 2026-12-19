@@ -28,6 +28,7 @@ import {
   trackAndroidHelperRouteOperation,
   type AndroidSnapshotHelperSession,
 } from '../snapshot-helper-session-lifecycle.ts';
+import { isAndroidSnapshotHelperNotCurrentError } from '../snapshot-helper-install.ts';
 import { isAndroidSnapshotHelperSessionGenerationChanged } from '../snapshot-helper-session-protocol.ts';
 import {
   getAndroidSnapshotHelperSessionDeviceKey,
@@ -58,6 +59,8 @@ import {
 import {
   ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT as artifact,
   currentInstallCheck,
+  helperBuilds,
+  newerHelper as otherBuild,
   trustedInstalledSnapshotHelperResult,
 } from './test-utils/android-snapshot-helper.ts';
 
@@ -628,12 +631,11 @@ for (const command of ['snapshot', 'viewport', 'viewport fallback'] as const) {
         return process;
       };
     }
-    const read = device.inScope(async () => {
-      const scope = { helperSessionScope: 'daemon-session' } as const;
-      return command === 'snapshot'
-        ? await captureAndroidUiHierarchy(ANDROID_EMULATOR, scope)
-        : await readAndroidTouchHelperViewportReading(ANDROID_EMULATOR, scope);
-    });
+    const scope = { helperSessionScope: 'daemon-session' } as const;
+    const read =
+      command === 'snapshot'
+        ? device.daemonCapture()
+        : device.inScope(() => readAndroidTouchHelperViewportReading(ANDROID_EMULATOR, scope));
     await assert.rejects(read, revoked);
     await reset;
     assert.equal(device.spawnArgs.length + oneShotLaunches(device.calls), 0);
@@ -641,26 +643,42 @@ for (const command of ['snapshot', 'viewport', 'viewport fallback'] as const) {
   });
 }
 
-test('an unusable borrowed snapshot stays borrowed through every content retry', async () => {
-  const device = createDevice({
-    sessionXml: (generation, read) =>
-      generation === 2 && read > 1
-        ? androidSystemWindowOnlyXml()
-        : '<hierarchy><node text="ready" bounds="[0,0][10,10]" /></hierarchy>',
+for (const replaceBuild of [false, true]) {
+  test(`unusable borrowed snapshots stay borrowed (build replaced: ${replaceBuild})`, async () => {
+    const builds = helperBuilds();
+    const device = createDevice({
+      wrapExec: builds.wrapExec,
+      sessionXml: (generation, read) =>
+        generation === 2 && read > 1
+          ? androidSystemWindowOnlyXml()
+          : '<hierarchy><node text="ready" bounds="[0,0][10,10]" /></hierarchy>',
+    });
+    await device.daemonCapture();
+    device.stallNextRead();
+    const read = device.daemonCapture().catch((error: unknown) => error);
+    await vi.waitFor(() => assert.equal(device.reads(), 2));
+    let successor = await replaceGeneration(device);
+    device.dropConnections();
+    if (replaceBuild) {
+      await vi.waitFor(() => assert.equal(successor.capturedCount, 2));
+      device.provider.snapshotHelperArtifact = otherBuild;
+      await device.daemonCapture();
+      successor = await device.live();
+      assert.deepEqual(builds.mutations.splice(0), ['install']);
+    }
+    const stops = forceStops(device.calls);
+    const error = await read;
+    assert.deepEqual(builds.mutations, []);
+    if (replaceBuild) assert.ok(isAndroidSnapshotHelperNotCurrentError(error));
+    else {
+      assert.ok(isUnreadableCaptureContentError(error));
+      assert.ok(device.reads() >= 5);
+    }
+    assert.equal(await device.live(), successor);
+    assert.equal(forceStops(device.calls), stops);
+    assert.equal(oneShotLaunches(device.calls), 0);
   });
-  await device.daemonCapture();
-  device.stallNextRead();
-  const read = device.daemonCapture();
-  await vi.waitFor(() => assert.equal(device.reads(), 2));
-  const successor = await replaceGeneration(device);
-  const stops = forceStops(device.calls);
-  device.dropConnections();
-  await assert.rejects(read, isUnreadableCaptureContentError);
-  assert.ok(device.reads() >= 5);
-  assert.equal(await device.live(), successor);
-  assert.equal(forceStops(device.calls), stops);
-  assert.equal(oneShotLaunches(device.calls), 0);
-});
+}
 
 test('host replacement during lazy touch preparation refuses the old route', async () => {
   const key = () => getAndroidSnapshotHelperSessionDeviceKey(ANDROID_EMULATOR);
@@ -718,11 +736,6 @@ for (const timing of ['before probe', 'during probe']) {
   });
 }
 
-const otherBuild = {
-  ...artifact,
-  manifest: { ...artifact.manifest, versionCode: artifact.manifest.versionCode + 1 },
-};
-
 for (const [phase, stall, expected] of [
   ['current', 'dumpsys', []],
   ['inspection', 'dumpsys', []],
@@ -734,31 +747,17 @@ for (const [phase, stall, expected] of [
   test(`reset during gesture ${phase} protects the next helper`, async () => {
     const gate = barrier();
     const entered = barrier();
-    let installed = artifact;
     let replacing = false;
-    const mutations: string[] = [];
-    const device = createDevice({
-      wrapExec: (exec) => async (args, options) => {
-        const first = replacing;
-        if (first && args.includes(stall)) {
-          entered.open();
-          await gate.opened;
-        }
-        const action = args[0];
-        if (action !== 'install' && action !== 'uninstall') {
-          const result = trustedInstalledSnapshotHelperResult(args, installed);
-          return result ?? (await exec(args, options));
-        }
-        mutations.push(action);
-        if (first && action === 'install' && phase !== 'install') {
-          const stderr =
-            phase === 'failure' ? 'error' : 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]';
-          return { exitCode: 1, stdout: '', stderr };
-        }
-        if (action === 'install') installed = first ? otherBuild : artifact;
-        return { exitCode: 0, stdout: 'Success', stderr: '' };
-      },
+    const builds = helperBuilds(async (args) => {
+      if (!replacing) return;
+      if (args.includes(stall)) {
+        entered.open();
+        await gate.opened;
+      }
+      if (args[0] === 'install' && phase !== 'install')
+        return phase === 'failure' ? 'error' : 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]';
     });
+    const device = createDevice({ wrapExec: builds.wrapExec });
     if (phase === 'failure' || phase === 'install') await device.daemonCapture();
     const launches = device.spawnArgs.length;
     replacing = true;
@@ -774,10 +773,10 @@ for (const [phase, stall, expected] of [
     gate.open();
     await Promise.all([assert.rejects(gesture, revoked), next]);
     assert.equal(pending, launches);
-    assert.equal(installed.manifest.versionCode, artifact.manifest.versionCode);
+    assert.equal(builds.installed(), artifact);
     assert.equal(device.spawnArgs.length, launches + 1);
     assert.deepEqual(device.gestures(), []);
-    assert.deepEqual(mutations, expected);
+    assert.deepEqual(builds.mutations, expected);
   });
 }
 
