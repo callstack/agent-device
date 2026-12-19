@@ -4,7 +4,7 @@ import type {
   NetworkDumpParserOptions,
 } from '@agent-device/contracts/network-traffic';
 import type { LogBackend, NetworkEntry } from '@agent-device/contracts/observability';
-import { redactAppLogText } from './capture-admission/app-log-files.ts';
+import { redactEscapedText } from '@agent-device/kernel/redaction';
 import {
   enrichNetworkEntryFromAndroidLines,
   parseAndroidDurationMs,
@@ -44,7 +44,7 @@ type CfNetworkConnectionIndex = ReadonlyMap<
 >;
 
 /**
- * A scan's public dump, and the identities behind its `unnamedRequests`.
+ * A scan's public dump, and the identities behind its `unnamedRequests` and `entryIdentities`.
  *
  * The identities exist to reconcile two scan windows and have no place in a
  * response, where their number tracks the log rather than the caller's entry
@@ -55,13 +55,19 @@ type CfNetworkConnectionIndex = ReadonlyMap<
  */
 export type NetworkScan = Readonly<{
   dump: NetworkDump;
+  /**
+   * A digest of each entry's original source line, beside the dump it matches. Dedup compares
+   * these, so two requests differing only in a redacted secret stay distinct while true
+   * duplicates collapse; a digest retains no secret of its own.
+   */
+  entryIdentities: ReadonlyMap<NetworkEntry, string>;
   unnamedRequestIds: readonly string[];
 }>;
 
 /**
- * The scan a window is admitted to: the configured rules run over its decoded fields when they
- * can be applied, and an unredactable configuration refuses the window before any line is
- * parsed, so no unredacted text is read only to be dropped.
+ * The scan a window is admitted to: the configured rules redact its lines when they can be
+ * applied, and an unredactable configuration refuses the window before any line is read, so no
+ * unredacted text is parsed only to be dropped.
  */
 export function readAdmittedNetworkScan(
   content: string,
@@ -95,6 +101,7 @@ function unscannedNetworkScan(options: NetworkDumpParserOptions): NetworkScan {
         maxScanLines: clampInt(options.maxScanLines, 4000, 100, 20_000),
       }),
     }),
+    entryIdentities: new Map(),
     unnamedRequestIds: Object.freeze([]),
   });
 }
@@ -105,12 +112,21 @@ export function mergeNetworkScans(
   maxEntries = primary.dump.limits.maxEntries,
 ): NetworkScan {
   const entries = primary.dump.entries.slice(0, maxEntries);
-  const seen = new Set(entries.map(networkEntryKey));
+  const identities = new Map<NetworkEntry, string>();
+  const seen = new Set<string>();
+  const identityOf = (entry: NetworkEntry, scan: NetworkScan) =>
+    scan.entryIdentities.get(entry) ?? networkEntryKey(entry);
+  for (const entry of entries) {
+    const identity = identityOf(entry, primary);
+    identities.set(entry, identity);
+    seen.add(identity);
+  }
   for (const entry of secondary.dump.entries) {
     if (entries.length >= maxEntries) break;
-    const key = networkEntryKey(entry);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const identity = identityOf(entry, secondary);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    identities.set(entry, identity);
     entries.push(entry);
   }
   // The two windows can cover different, overlapping, or disjoint traffic. A
@@ -131,6 +147,7 @@ export function mergeNetworkScans(
       entries: Object.freeze(entries),
       unnamedRequests: unnamedRequestIds.length,
     }),
+    entryIdentities: identities,
     unnamedRequestIds: Object.freeze(unnamedRequestIds),
   });
 }
@@ -148,21 +165,30 @@ export function readRecentNetworkTrafficFromText(
   const allLines = content.split('\n');
   const startIndex = Math.max(0, allLines.length - maxScanLines);
   const lines = allLines.slice(startIndex);
+  // The configured rules run over each source line before anything reads it, so the raw line, the
+  // fields decoded from it, and the raw-line fallbacks all carry one redaction. Escaped spellings
+  // a pattern cannot match directly are read through their escapes. No rules read nothing.
+  const redactPatterns = options.redactPatterns;
+  const scanLines =
+    redactPatterns === undefined || redactPatterns.length === 0
+      ? lines
+      : lines.map((line) => redactEscapedText(line, redactPatterns));
   const entries: NetworkEntry[] = [];
+  const entryIdentities = new Map<NetworkEntry, string>();
   const cfNetworkConnections = isAppleBackend(options.backend)
-    ? indexCfNetworkConnections(lines)
+    ? indexCfNetworkConnections(scanLines)
     : undefined;
   const openingOutcomes =
     cfNetworkConnections && options.joinCfNetworkOutcomes
-      ? indexCfNetworkOpeningOutcomes(lines)
+      ? indexCfNetworkOpeningOutcomes(scanLines)
       : undefined;
   const unnamedRequestIds = cfNetworkConnections
-    ? collectUnnamedCfNetworkTasks(lines, cfNetworkConnections)
+    ? collectUnnamedCfNetworkTasks(scanLines, cfNetworkConnections)
     : [];
-  for (let i = lines.length - 1; i >= 0 && entries.length < maxEntries; i -= 1) {
-    if (!lines[i]?.trim()) continue;
+  for (let i = scanLines.length - 1; i >= 0 && entries.length < maxEntries; i -= 1) {
+    if (!scanLines[i]?.trim()) continue;
     const parsed = parseNetworkLine(
-      lines,
+      scanLines,
       i,
       lineNumberOffset + startIndex + i + 1,
       options.backend,
@@ -170,9 +196,11 @@ export function readRecentNetworkTrafficFromText(
       maxPayloadChars,
       cfNetworkConnections,
       openingOutcomes,
-      options.redactPatterns,
     );
-    if (parsed) entries.push(parsed);
+    if (parsed) {
+      entries.push(parsed);
+      entryIdentities.set(parsed, scanIdentity(lines[i] ?? ''));
+    }
   }
   return Object.freeze({
     dump: Object.freeze({
@@ -185,8 +213,26 @@ export function readRecentNetworkTrafficFromText(
       include,
       limits: Object.freeze({ maxEntries, maxPayloadChars, maxScanLines }),
     }),
+    entryIdentities,
     unnamedRequestIds: Object.freeze(unnamedRequestIds),
   });
+}
+
+/**
+ * A digest of one original source line: the scan-local dedup identity. It distinguishes two lines
+ * whose redacted forms collide without retaining the secret the redaction exists to hide.
+ */
+function scanIdentity(line: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let index = 0; index < line.length; index += 1) {
+    const character = line.charCodeAt(index);
+    h1 = Math.imul(h1 ^ character, 2654435761);
+    h2 = Math.imul(h2 ^ character, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 }
 
 function isAppleBackend(backend: LogBackend | undefined): boolean {
@@ -210,11 +256,10 @@ function parseNetworkLine(
   maxPayloadChars: number,
   cfNetworkConnections: CfNetworkConnectionIndex | undefined,
   openingOutcomes: ReadonlyMap<number, CfNetworkOutcome> | undefined,
-  redactPatterns: readonly RegExp[] | undefined,
 ): NetworkEntry | null {
   const line = lines[lineIndex]?.trim();
   if (!line) return null;
-  const maybeJson = redactDecodedNetworkJson(parseEmbeddedNetworkJson(line), redactPatterns);
+  const maybeJson = parseEmbeddedNetworkJson(line);
   const opened = parseNetworkIdentity(line, maybeJson);
   const outcome = opened ? openingOutcomes?.get(lineIndex) : undefined;
   const identity =
@@ -227,48 +272,6 @@ function parseNetworkLine(
   if (backend === 'android') enrichNetworkEntryFromAndroidLines(result, lines, lineIndex);
   applyNetworkProjection(result, line, maybeJson, include, maxPayloadChars);
   return result;
-}
-
-/** The same marker `redactAppLogText` substitutes, for a value hidden whole rather than matched. */
-const HIDDEN_VALUE = '[REDACTED]';
-
-/**
- * How deep the decoded walk redacts. A log line nested deeper than this is not a network record
- * any reader can use, and its deeper values are hidden rather than shown unredacted.
- */
-const MAX_DECODED_REDACTION_DEPTH = 64;
-
-/**
- * The decoded JSON with every string value run through the configured app-log rules, so a secret
- * whose escaped spelling in the log did not match them cannot reach the dump through a decoded
- * URL, header, or body. No rules skip the walk entirely, deep values included: the decode is
- * then exactly what the parser saw before. Only decoded values are read here, because the raw
- * line already carries the redaction its writer applied.
- */
-function redactDecodedNetworkJson(
-  json: Record<string, unknown> | null,
-  patterns: readonly RegExp[] | undefined,
-): Record<string, unknown> | null {
-  if (json === null || patterns === undefined || patterns.length === 0) return json;
-  return redactDecodedNetworkValue(json, patterns, 0) as Record<string, unknown>;
-}
-
-function redactDecodedNetworkValue(
-  value: unknown,
-  patterns: readonly RegExp[],
-  depth: number,
-): unknown {
-  if (typeof value === 'string') return redactAppLogText(value, patterns);
-  if (value === null || typeof value !== 'object') return value;
-  if (depth >= MAX_DECODED_REDACTION_DEPTH) return HIDDEN_VALUE;
-  if (Array.isArray(value))
-    return value.map((entry) => redactDecodedNetworkValue(entry, patterns, depth + 1));
-  return Object.fromEntries(
-    Object.entries(value).map(([key, entry]) => [
-      key,
-      redactDecodedNetworkValue(entry, patterns, depth + 1),
-    ]),
-  );
 }
 
 type NetworkIdentity = Readonly<{

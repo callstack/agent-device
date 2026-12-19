@@ -29,9 +29,4 @@ export {
   appLogSessionArtifactsMatch,
   assertAppLogSessionArtifacts,
 } from './app-log-session-artifacts.ts';
-export {
-  mergeNetworkScans,
-  readAdmittedNetworkScan,
-  readRecentNetworkTrafficFromText,
-  type NetworkScan,
-} from './network-traffic.ts';
+export { mergeNetworkScans, readAdmittedNetworkScan, type NetworkScan } from './network-traffic.ts';

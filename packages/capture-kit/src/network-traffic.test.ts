@@ -41,7 +41,8 @@ test('every configured rule applies to a decoded field', () => {
 test('a secret decoded from embedded headers is redacted before the entry is shown', () => {
   const { dump } = readRecentNetworkTrafficFromText(`${DECODED_HEADERS}\n`, {
     ...PARSER_OPTIONS,
-    redactPatterns: [/Bearer\s+\S+/gi],
+    // A bearer token holds no quote or space; the pattern must not run past the value's close.
+    redactPatterns: [/Bearer\s+[^\s"]+/gi],
   });
 
   assert.equal(dump.entries[0]?.headers, '{"x-auth":"[REDACTED]"}');
@@ -91,8 +92,8 @@ test('decoded fields pass through unchanged when no rules are configured', () =>
   assert.equal(dump.entries[0]?.url, 'https://api.example.test/v1/items?token=SYNTHURLMARKER');
 });
 
-// A decoded value nested deeper than the redaction walk goes: with rules the depth cap hides it,
-// and with no rules the walk is skipped entirely, so the cap never fires.
+// A secret nested deep inside embedded JSON: the line-level rules read through the escapes and
+// hide it at any depth, and with no rules the line passes through exactly as it arrived.
 const DEEP_BODY_LINE = (body: string) =>
   `2026-02-24T10:00:06Z {"method":"POST","url":"https://api.example.test/deep","responseBody":${body},"statusCode":200}`;
 const DEEP_NESTED_SECRET = `${'['.repeat(70)}"token\\u003dSYNTHDEEPMARKER"${']'.repeat(70)}`;
@@ -109,7 +110,7 @@ test('a deep decoded value is left untouched when no rules are configured', () =
   );
 });
 
-test('a deep decoded value past the walk depth is hidden, not shown, when rules are configured', () => {
+test('a deeply nested decoded secret is hidden at any depth when rules are configured', () => {
   const { dump } = readRecentNetworkTrafficFromText(`${DEEP_BODY_LINE(DEEP_NESTED_SECRET)}\n`, {
     ...PARSER_OPTIONS,
     redactPatterns: [/token=\w+/gi],
@@ -118,6 +119,49 @@ test('a deep decoded value past the walk depth is hidden, not shown, when rules 
   const shown = dump.entries[0]?.responseBody ?? '';
   assert.doesNotMatch(shown, /SYNTHDEEPMARKER/);
   assert.match(shown, /\[REDACTED\]/);
+});
+
+test('the serialized response carries no marker, the raw line included', () => {
+  const { dump } = readRecentNetworkTrafficFromText(`${DECODED_URL}\n`, {
+    ...PARSER_OPTIONS,
+    redactPatterns: [/token=\w+/gi],
+  });
+
+  assert.doesNotMatch(JSON.stringify(dump), /SYNTHURLMARKER/);
+  assert.equal(
+    dump.entries[0]?.raw,
+    '2026-02-24T10:00:00Z {"method":"GET","url":"https://api.example.test/v1/items?[REDACTED]","statusCode":200}',
+  );
+});
+
+test('raw-line fallbacks carry the redaction too, escaped spellings included', () => {
+  const line = String.raw`2026-02-24T10:00:07Z GET https://api.example.test/f?token\u003dSYNTHFALLBACK status=200 requestBody: password\u003dSYNTHBODYFALLBACK`;
+  const { dump } = readRecentNetworkTrafficFromText(`${line}\n`, {
+    ...PARSER_OPTIONS,
+    redactPatterns: [/token=\w+/gi, /password=\w+/gi],
+  });
+
+  // The URL fallback reads the redacted line; the rule consumes its whole match, and the URL
+  // character class ends the match at the mask's `]`.
+  assert.match(dump.entries[0]?.url ?? '', /^https:\/\/api\.example\.test\/f\?\[REDACTED/);
+  assert.equal(dump.entries[0]?.requestBody, '[REDACTED]');
+  assert.doesNotMatch(JSON.stringify(dump), /SYNTHFALLBACK|SYNTHBODYFALLBACK/);
+});
+
+test('requests differing only by a redacted secret survive the merge; true duplicates collapse', () => {
+  const scanOf = (marker: string) =>
+    readRecentNetworkTrafficFromText(
+      `2026-02-24T10:00:08Z GET https://api.example.test/a?token\\u003d${marker} status=200\n`,
+      { ...PARSER_OPTIONS, redactPatterns: [/token=\w+/gi] },
+    );
+  const first = scanOf('SYNTHAAA');
+  const other = scanOf('SYNTHBBB');
+  const again = scanOf('SYNTHAAA');
+
+  // The redacted urls are identical, so only the scan-local identities keep them apart.
+  const merged = mergeNetworkScans(mergeNetworkScans(first, other), again);
+  assert.equal(merged.dump.entries.length, 2);
+  assert.doesNotMatch(JSON.stringify(merged.dump), /SYNTH/);
 });
 
 test('parses the existing include projections and newest-first order', () => {

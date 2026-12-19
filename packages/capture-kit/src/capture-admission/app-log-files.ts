@@ -107,9 +107,9 @@ export function resolveAppLogRedactionPatterns(env: NodeJS.ProcessEnv): RegExp[]
 }
 
 /**
- * Resolves the configured patterns for an output that shows nothing it cannot redact.
- * `unredactable` means a configured pattern does not compile, so the rules exist but cannot be
- * applied; the pattern text is not echoed, matching `APP_LOG_REDACTION_REASONS.redactPatternInvalid`.
+ * Resolves the redaction rules for a network scan. An invalid rule yields `unredactable` rather
+ * than throwing, so the scan refuses the window instead of showing unredacted text; the pattern
+ * text is not echoed, matching `APP_LOG_REDACTION_REASONS.redactPatternInvalid`.
  */
 export function resolveAppLogRedactionConfig(env: NodeJS.ProcessEnv): NetworkScanRedaction {
   try {
