@@ -13,6 +13,7 @@ import {
   readAdmittedNetworkScan,
   type NetworkScan,
 } from '@agent-device/capture-kit';
+import { redactCompleteAppLogText } from '@agent-device/capture-kit/app-log-files';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import { assertAndroidLogPackageSafe } from '../logs/package-name.ts';
@@ -98,7 +99,13 @@ async function mergeRecoveredLogcatTraffic(
 ): Promise<NetworkScan> {
   if (!context || !input.appBundleId) return scan;
   assertAndroidLogPackageSafe(input.appBundleId);
-  const recovered = await recoverPackageTraffic(host, device, input.appBundleId, signal);
+  const recovered = await recoverPackageTraffic(
+    host,
+    device,
+    input.appBundleId,
+    redaction.status === 'configured' ? redaction.patterns : undefined,
+    signal,
+  );
   if (!recovered) return scan;
   const recoveryScan = readAdmittedNetworkScan(
     recovered.text,
@@ -166,6 +173,7 @@ async function recoverPackageTraffic(
   host: PlatformRuntimeHost,
   device: DeviceInfo,
   appBundleId: string,
+  patterns: readonly RegExp[] | undefined,
   signal: AbortSignal,
 ): Promise<{ text: string; pids: readonly string[] } | undefined> {
   const currentPid = await resolveAndroidPid(host, device.id, appBundleId, signal);
@@ -183,17 +191,36 @@ async function recoverPackageTraffic(
   if (result.exitCode !== 0 || !result.stdout.trim()) return undefined;
   const pids = collectPackagePids(result.stdout, appBundleId, currentPid);
   if (pids.length === 0) return undefined;
-  const pidSet = new Set(pids);
-  const text = result.stdout
-    .split('\n')
-    .filter((line) => {
-      if (!line.trim()) return false;
-      if (line.includes(appBundleId)) return true;
-      const pid = /\(\s*(\d+)\)\s*:/.exec(line)?.[1];
-      return Boolean(pid && pidSet.has(pid));
-    })
-    .join('\n');
-  return text.trim() ? { text, pids } : undefined;
+  const text = scopedLogcatText(result.stdout, new Set(pids), appBundleId);
+  // History is redacted as the live app log is redacted: each complete line with its newline,
+  // then the final fragment. A pattern that consumes a line terminator meets the same complete
+  // lines and fragment here as it meets in the live log.
+  const redacted =
+    patterns && patterns.length > 0 ? redactCompleteAppLogText(text, patterns) : text;
+  return redacted.trim() ? { text: redacted, pids } : undefined;
+}
+
+/**
+ * The in-scope logcat lines, each complete line keeping its terminator: the split's last segment
+ * is the unterminated fragment, kept as itself, so rule matching sees the same complete lines and
+ * fragment the live log's sink would present.
+ */
+function scopedLogcatText(
+  stdout: string,
+  pidSet: ReadonlySet<string>,
+  appBundleId: string,
+): string {
+  const segments = stdout.split('\n');
+  const fragment = segments.pop() ?? '';
+  const inScope = (line: string) => {
+    if (!line.trim()) return false;
+    if (line.includes(appBundleId)) return true;
+    const pid = /\(\s*(\d+)\)\s*:/.exec(line)?.[1];
+    return Boolean(pid && pidSet.has(pid));
+  };
+  const kept = segments.filter(inScope).map((line) => `${line}\n`);
+  if (inScope(fragment)) kept.push(fragment);
+  return kept.join('');
 }
 
 async function resolveAndroidPid(

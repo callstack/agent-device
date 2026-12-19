@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import { mergeNetworkScans, readRecentNetworkTrafficFromText } from './network-traffic.ts';
 
 const PARSER_OPTIONS = {
@@ -181,6 +181,99 @@ test('an anchored whole-value rule redacts a decoded body and nested header in r
     '2026-02-24T10:00:09Z {"method":"POST","url":"https://api.example.test/anchor","headers":{"x-auth":"[REDACTED]"},"requestBody":"[REDACTED]","statusCode":200}',
   );
   assert.doesNotMatch(JSON.stringify(dump), /SYNTHBODYWHOLE|SYNTHNESTEDHEADER/);
+});
+
+// Two rules cover the same decoded value, one anchored to the whole of it. Masking the line
+// before decoding would consume part of the escaped span and the anchored rule could no longer
+// match the value JSON decoding yields, leaving the rest of the value shown. The rules instead
+// meet the original decoded value, and their combined coverage hides all of it.
+test('overlapping anchored rules hide the whole decoded value in both rule orders', () => {
+  const line = String.raw`2026-02-24T10:00:10Z {"method":"POST","url":"https://api.example.test/overlap","requestBody":"\u0050REFIXPRIVATE","statusCode":200}`;
+
+  for (const redactPatterns of [
+    [/PREFIX/g, /^PREFIXPRIVATE$/g],
+    [/^PREFIXPRIVATE$/g, /PREFIX/g],
+  ]) {
+    const { dump } = readRecentNetworkTrafficFromText(`${line}\n`, {
+      ...PARSER_OPTIONS,
+      redactPatterns,
+    });
+
+    assert.equal(dump.entries[0]?.requestBody, '[REDACTED]');
+    // The entire serialized dump: the summary projection and the raw line included.
+    assert.doesNotMatch(JSON.stringify(dump), /PREFIX|PRIVATE/);
+  }
+});
+
+test('a rule that also matches the text around the record masks it in the displayed line', () => {
+  const line = String.raw`token=PREFIXSPILL 2026-02-24T10:00:11Z {"method":"POST","url":"https://api.example.test/spill","requestBody":"\u0050REFIXPRIVATE","statusCode":200}`;
+  const { dump } = readRecentNetworkTrafficFromText(`${line}\n`, {
+    ...PARSER_OPTIONS,
+    redactPatterns: [/PREFIX/g, /^PREFIXPRIVATE$/g],
+  });
+
+  // The value's coverage comes from the decoded-value reading; the prefix's from the line-level
+  // reading of the displayed line. Neither hides the other.
+  assert.equal(dump.entries[0]?.requestBody, '[REDACTED]');
+  assert.match(dump.entries[0]?.raw ?? '', /^token=\[REDACTED\]SPILL /);
+  assert.doesNotMatch(JSON.stringify(dump), /PREFIXPRIVATE/);
+});
+
+// The fallback readers extract a field from the line alone; a rule anchored to the whole value
+// matches the extracted value but never the line carrying it. The mask belongs on the value's own
+// span, so the field and the raw line carry it before any truncation.
+test('an anchored fallback field is redacted in the field, the raw line, and the summary', () => {
+  const line =
+    '2026-02-24T10:00:12Z GET https://api.example.test/leak status=200 requestBody: PRIVATE';
+  const options = { ...PARSER_OPTIONS, redactPatterns: [/^PRIVATE$/g] };
+
+  const all = readRecentNetworkTrafficFromText(`${line}\n`, { ...options, include: 'all' });
+  assert.equal(all.dump.entries[0]?.requestBody, '[REDACTED]');
+  assert.equal(
+    all.dump.entries[0]?.raw,
+    '2026-02-24T10:00:12Z GET https://api.example.test/leak status=200 requestBody: [REDACTED]',
+  );
+
+  // The summary projection shows no body field, yet the raw line still carries the redaction.
+  const summary = readRecentNetworkTrafficFromText(`${line}\n`, {
+    ...options,
+    include: 'summary',
+  });
+  assert.equal(summary.dump.entries[0]?.requestBody, undefined);
+  assert.doesNotMatch(JSON.stringify(summary.dump), /PRIVATE/);
+});
+
+// Node 22.12's JSON serializer overflows a record nested ~10k deep even though the value walk is
+// iterative and the parse survives it. The scan fails that record closed — dropping the entry and
+// never showing its original raw line — and leaves the entries beside it intact.
+test('a record too deep to serialize drops its entry and keeps the others', () => {
+  const deep =
+    '2026-02-24T10:00:13Z {"method":"POST","url":"https://api.example.test/deepfail","requestBody":"SYNTHDEEPFAIL","nest":' +
+    '['.repeat(10_000) +
+    ']'.repeat(10_000) +
+    '}';
+  const keeper = '2026-02-24T10:00:14Z GET https://api.example.test/keeper status=200';
+  const realStringify = JSON.stringify;
+  const stringify = vi.spyOn(JSON, 'stringify').mockImplementation(((value: unknown) => {
+    if (typeof value === 'object' && value !== null && 'nest' in value) {
+      throw new RangeError('Maximum call stack size exceeded');
+    }
+    return (realStringify as (input: unknown) => string)(value);
+  }) as typeof JSON.stringify);
+
+  try {
+    const { dump } = readRecentNetworkTrafficFromText(`${deep}\n${keeper}\n`, {
+      ...PARSER_OPTIONS,
+      redactPatterns: [/^SYNTHDEEPFAIL$/g],
+    });
+
+    assert.equal(dump.entries.length, 1);
+    assert.equal(dump.entries[0]?.url, 'https://api.example.test/keeper');
+    // The dropped entry leaves no trace: no field, no raw line, no marker.
+    assert.doesNotMatch(JSON.stringify(dump), /SYNTHDEEPFAIL|deepfail/);
+  } finally {
+    stringify.mockRestore();
+  }
 });
 
 test('a zero-width-only rule allocates no masks and leaves the dump unchanged', () => {

@@ -112,6 +112,40 @@ test('the live window redacts a secret that only matches after JSON decoding', a
   expect(JSON.stringify(result)).not.toContain('SYNTHANDROIDMARKER');
 });
 
+// Synthetic harmless markers. The first rule consumes the newline that terminates a complete
+// line; the second holds no terminator and reaches the unterminated final fragment. The recovery
+// window must present the rules the same complete lines and fragment the live log does.
+test('recovered logcat keeps line terminators so rules see complete lines and the fragment', async () => {
+  const result = await dumpAndroidNetworkTraffic(
+    host({
+      marker: { status: 'missing' },
+      command: (request) => commandResult(request, '222'),
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`SYNTHNL\n,SYNTHNLFRAG` },
+      appLogText: '',
+      logcat: [
+        '01-01 00:00:00.000 I/ActivityManager( 100): Start proc 222:com.example.app/u0a1',
+        '01-01 00:00:01.000 D/App (222): GET https://api.example.test/items status=200 body: SYNTHNL',
+        '01-01 00:00:02.000 D/App (222): GET https://api.example.test/frag status=200 body: SYNTHNLFRAG',
+        '01-01 00:00:03.000 D/Other( 333): GET https://other.example.test/ status=200',
+      ].join('\n'),
+    }),
+    device,
+    input({ appLogSnapshot: { state: 'ended', startedAt: 1 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  const shown = JSON.stringify(result);
+  // The newline-consuming rule met the complete line's terminator and the fragment rule met the
+  // unterminated fragment; neither marker survives, and the unscoped PID never entered the scan.
+  expect(shown).not.toContain('SYNTHNL');
+  expect(shown).not.toContain('other.example.test');
+  expect(result.notes.join(' ')).toContain('PID set 222');
+  expect(result.dump.entries.some((entry) => entry.url === 'https://api.example.test/items')).toBe(
+    true,
+  );
+});
+
 test('an invalid redaction pattern disables the scan before any device query runs', async () => {
   const command = vi.fn((request: HostCommandRequest) => commandResult(request, '222'));
   const readProcessMarker = vi.fn(async () => ({

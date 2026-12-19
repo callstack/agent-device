@@ -18,11 +18,11 @@ export type NetworkDumpParserOptions = Readonly<{
    */
   joinCfNetworkOutcomes?: boolean;
   /**
-   * The configured `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` rules, applied to each source line
-   * before the scan reads it, so the raw line, the values embedded-JSON decoding produces, and
-   * the raw-line fallbacks all carry one redaction, including spellings hidden by escapes.
-   * Absent means no rules are configured, and the scan then reads the lines exactly as they
-   * arrived.
+   * The configured `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` rules. They read each source line and
+   * the values embedded-JSON decoding produces independently, including spellings hidden by
+   * escapes, and their combined coverage hides the whole match in the raw line, the decoded
+   * fields, and the raw-line fallbacks alike. Absent means no rules are configured, and the scan
+   * then reads the lines exactly as they arrived.
    */
   redactPatterns?: readonly RegExp[];
 }>;

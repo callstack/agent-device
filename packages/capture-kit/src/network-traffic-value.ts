@@ -58,13 +58,28 @@ export function readNetworkJsonNumber(
   return null;
 }
 
+/**
+ * The raw-line header reader's pattern, shared with the source-span masking so the span a rule
+ * must cover is exactly the span this reader extracts. The `d` flag carries the group's indices.
+ */
+export const NETWORK_HEADERS_FIELD_PATTERN = /\bheaders?["'=: ]+(\{.*\})/di;
+
+/**
+ * The raw-line body reader's pattern for one key, shared with the source-span masking so the span
+ * a rule must cover is exactly the span this reader extracts.
+ */
+export function networkBodyFieldPattern(key: string): RegExp {
+  const escaped = key.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+  return new RegExp(`\\b${escaped}["'=: ]+(.+)$`, 'id');
+}
+
 export function readNetworkHeaders(
   line: string,
   json: Record<string, unknown> | null,
 ): string | undefined {
   const value = json?.headers ?? json?.requestHeaders ?? json?.responseHeaders;
   return value === undefined
-    ? /\bheaders?["'=: ]+(\{.*\})/i.exec(line)?.[1]?.trim()
+    ? NETWORK_HEADERS_FIELD_PATTERN.exec(line)?.[1]?.trim()
     : stringifyNetworkValue(value);
 }
 
@@ -75,8 +90,7 @@ export function readNetworkBody(
 ): string | undefined {
   for (const key of keys) {
     if (json?.[key] !== undefined) return stringifyNetworkValue(json[key]);
-    const escaped = key.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
-    const match = new RegExp(`\\b${escaped}["'=: ]+(.+)$`, 'i').exec(line);
+    const match = networkBodyFieldPattern(key).exec(line);
     if (match?.[1]) return match[1].trim();
   }
   return undefined;
