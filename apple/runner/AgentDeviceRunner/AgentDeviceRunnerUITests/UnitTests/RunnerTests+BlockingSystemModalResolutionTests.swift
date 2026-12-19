@@ -241,6 +241,14 @@ extension RunnerTests {
     XCTAssertNotEqual(SystemModalHostPolicy.host(for: .tvos), .springboard, "tvOS must never probe SpringBoard (#1351)")
     XCTAssertNil(SystemModalHostPolicy.host(for: .macos))
     XCTAssertNil(SystemModalHostPolicy.host(for: .watchos))
+    #if os(tvOS)
+      // On a tvOS runner the compiled selector is the table's own tvOS row: the live probe reads
+      // PineBoard and never SpringBoard (#4653, #1351). No CI lane runs a tvOS bundle yet.
+      XCTAssertEqual(SystemModalHostPolicy.platform, .pineboard)
+    #elseif os(macOS)
+      // The host lane's own control: this binary's platform names no host.
+      XCTAssertNil(SystemModalHostPolicy.platform)
+    #endif
   }
 
   /// tvOS answers a modal by focus, so its modal tree reports the focused action; a SpringBoard

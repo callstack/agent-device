@@ -153,31 +153,23 @@ extension RunnerTests {
   /// Every `SchemeApproval` localization the simulated OS installs yields a matcher that
   /// recognizes its own rendered title with its own buttons, so the next format variant fails here.
   func testEveryInstalledSchemeApprovalWordingBecomesAMatcher() throws {
-    let foundationPath = "/System/Library/Frameworks/Foundation.framework"
-    let foundation = try XCTUnwrap(Bundle(identifier: "com.apple.Foundation")?.bundlePath)
-    let root = String(foundation.dropLast(foundationPath.count))
-    let table = RunnerLaunchConfirmationPrompt.schemeApprovalTable
-    let bundle = try XCTUnwrap(Bundle(path: root + table.path))
+    let bundle = try XCTUnwrap(RunnerLaunchConfirmationPrompt.schemeApprovalBundle())
     let localizations = bundle.localizations.filter {
       $0 != "en" && $0 != "Base"
-        && bundle.url(forResource: table.table, withExtension: "strings", subdirectory: nil, localization: $0) != nil
+        && bundle.url(forResource: RunnerLaunchConfirmationPrompt.schemeApprovalTable.table, withExtension: "strings", subdirectory: nil, localization: $0) != nil
     }
     XCTAssertGreaterThan(localizations.count, 10, "the runtime installs many SchemeApproval localizations")
-    let placeholder = try NSRegularExpression(pattern: "%(?:\\d+\\$)?(?:\\[[^\\]]*\\])?@")
     for localization in localizations {
-      let url = try XCTUnwrap(
-        bundle.url(forResource: table.table, withExtension: "strings", subdirectory: nil, localization: localization)
+      let wording = try XCTUnwrap(
+        RunnerLaunchConfirmationPrompt.schemeApprovalWording(in: bundle, localization: localization), localization
       )
-      let strings = try XCTUnwrap(NSDictionary(contentsOf: url) as? [String: String])
-      let format = try XCTUnwrap(strings["SCHEME_APPROVAL_PROMPT_TITLE_NO_SOURCE"], localization)
-      let open = try XCTUnwrap(strings["SCHEME_APPROVAL_OPEN_BUTTON"], localization)
-      let cancel = try XCTUnwrap(strings["SCHEME_APPROVAL_DO_NOT_OPEN_BUTTON"], localization)
-      let title = placeholder.stringByReplacingMatches(
-        in: format, range: NSRange(format.startIndex..., in: format), withTemplate: "Test App"
-      )
-      XCTAssertNotEqual(title, format, "\(localization): the title format has an app-name slot the matcher knows")
+      let title = wording.renderedTitle(appName: "Test App")
+      XCTAssertNotEqual(title, wording.titleFormat, "\(localization): the title format has an app-name slot the matcher knows")
       let prompt = RunnerLaunchConfirmationPrompt.fromSystemStrings(languages: [localization])
-      XCTAssertTrue(prompt.recognizes(title: title, buttons: [cancel, open]), "\(localization): \(format)")
+      XCTAssertTrue(
+        prompt.recognizes(title: title, buttons: [wording.cancel, wording.open]),
+        "\(localization): \(wording.titleFormat)"
+      )
     }
   }
 
@@ -198,6 +190,45 @@ extension RunnerTests {
     XCTAssertNil(
       launchConfirmationOpenLabel(alert(owner: hostApp, source: .blockingSystemModal), title: "Allow Test App?", items: items)
     )
+  }
+}
+#endif
+
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS && targetEnvironment(simulator)
+extension RunnerTests {
+  /// The SchemeApproval lookup the launch confirmation runs on a simulator is safe with or
+  /// without the simulated runtime's table (#4653 gave the tvOS path no coverage; no CI lane runs
+  /// a tvOS bundle yet, so this contract runs wherever a simulator does): when the runtime
+  /// installs the table, the prompt recognizes the wording the table renders — a localization
+  /// beyond English included when one is installed — and when it does not, the prompt recognizes
+  /// nothing and the confirmation stays an unrecognized alert. It never fails the session over a
+  /// resource the runtime does not ship.
+  func testSchemeApprovalLookupIsSafeWithOrWithoutTheRuntimeTable() {
+    let prompt = RunnerLaunchConfirmationPrompt.fromSystemStrings(languages: Locale.preferredLanguages)
+    guard let bundle = RunnerLaunchConfirmationPrompt.schemeApprovalBundle(),
+      let english = RunnerLaunchConfirmationPrompt.schemeApprovalWording(in: bundle, localization: "en")
+    else {
+      XCTAssertFalse(prompt.recognizes(title: "Open in “Test App”?", buttons: ["Cancel", "Open"]))
+      XCTAssertNil(prompt.openLabel(title: "Open in “Test App”?", buttons: ["Cancel", "Open"]))
+      return
+    }
+    let englishTitle = english.renderedTitle(appName: "Test App")
+    XCTAssertTrue(prompt.recognizes(title: englishTitle, buttons: [english.cancel, english.open]))
+    XCTAssertEqual(prompt.openLabel(title: englishTitle, buttons: [english.cancel, english.open]), english.open)
+    for localization in bundle.localizations.prefix(8) where localization != "en" {
+      guard let wording = RunnerLaunchConfirmationPrompt.schemeApprovalWording(in: bundle, localization: localization)
+      else { continue }
+      let language = RunnerLaunchConfirmationPrompt.fromSystemStrings(languages: [localization])
+      let title = wording.renderedTitle(appName: "Test App")
+      XCTAssertTrue(
+        language.recognizes(title: title, buttons: [wording.cancel, wording.open]),
+        "\(localization): the installed wording is recognized"
+      )
+      XCTAssertEqual(
+        language.openLabel(title: title, buttons: [wording.cancel, wording.open]), wording.open,
+        "\(localization): the open button is named"
+      )
+    }
   }
 }
 #endif

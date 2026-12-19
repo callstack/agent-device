@@ -292,38 +292,8 @@ extension RunnerTests {
     return "System Alert"
   }
 
-  private func makeSnapshotNode(
-    element: XCUIElement,
-    index: Int,
-    type: String,
-    labelOverride: String? = nil,
-    identifierOverride: String? = nil,
-    depth: Int,
-    parentIndex: Int? = nil,
-    hittableOverride: Bool? = nil,
-    focused: Bool? = nil
-  ) -> RawAXNode {
-    let label = (labelOverride ?? element.label).trimmingCharacters(in: .whitespacesAndNewlines)
-    let identifier = (identifierOverride ?? element.identifier).trimmingCharacters(in: .whitespacesAndNewlines)
-    let value = element.value.map { String(describing: $0).trimmingCharacters(in: .whitespacesAndNewlines) }
-    return RawAXNode(
-      index: index,
-      type: type,
-      label: label.isEmpty ? nil : label,
-      identifier: identifier.isEmpty ? nil : identifier,
-      value: value.flatMap { $0.isEmpty ? nil : $0 },
-      rect: SnapshotRect(element.frame),
-      enabled: element.isEnabled,
-      focused: focused,
-      selected: nil,
-      hittable: hittableOverride ?? element.isHittable,
-      depth: depth,
-      parentIndex: parentIndex,
-      hiddenContentAbove: nil,
-      hiddenContentBelow: nil
-    )
-  }
-
+  /// One node of a modal's tree, with the element reads wrapped: an element that throws
+  /// mid-capture costs its node, not the capture.
   private func safeMakeSnapshotNode(
     element: XCUIElement,
     index: Int,
@@ -336,16 +306,24 @@ extension RunnerTests {
     focused: Bool? = nil
   ) -> RawAXNode? {
     safely("MODAL_NODE") {
-      makeSnapshotNode(
-        element: element,
+      let label = (labelOverride ?? element.label).trimmingCharacters(in: .whitespacesAndNewlines)
+      let identifier = (identifierOverride ?? element.identifier).trimmingCharacters(in: .whitespacesAndNewlines)
+      let value = element.value.map { String(describing: $0).trimmingCharacters(in: .whitespacesAndNewlines) }
+      return RawAXNode(
         index: index,
         type: type,
-        labelOverride: labelOverride,
-        identifierOverride: identifierOverride,
+        label: label.isEmpty ? nil : label,
+        identifier: identifier.isEmpty ? nil : identifier,
+        value: value.flatMap { $0.isEmpty ? nil : $0 },
+        rect: SnapshotRect(element.frame),
+        enabled: element.isEnabled,
+        focused: focused,
+        selected: nil,
+        hittable: hittableOverride ?? element.isHittable,
         depth: depth,
         parentIndex: parentIndex,
-        hittableOverride: hittableOverride,
-        focused: focused
+        hiddenContentAbove: nil,
+        hiddenContentBelow: nil
       )
     }
   }

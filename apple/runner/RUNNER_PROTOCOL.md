@@ -357,10 +357,12 @@ prompt, which the runner leaves unanswered. Either can follow a dispatch, so the
 An `alert` request with `action` `accept` or `dismiss` can carry `text`, the exact label of the
 button to activate. Without it, the runner ranks English labels only; the one other choice is the
 close element of a popover marked "dismiss popup", for `dismiss`. With `text`, the runner looks only
-at the platform's system-modal host's own blocking system alert — SpringBoard on iOS, PineBoard on
-tvOS — never at an app's alert, and refuses a modal mirrored
+at the platform's system-modal host's own blocking system alert — SpringBoard on iOS, iPadOS, and
+visionOS, PineBoard on tvOS, and no probe at all where a platform names no host (macOS, watchOS) —
+never at an app's alert, and refuses a modal mirrored
 from a remote host as `ALERT_UNRESOLVED`. It matches the alert's enabled buttons before it checks
-hittability. When no button ranks or carries the label, the runner returns
+hittability. On tvOS the activation presses select only while the chosen button holds focus, and
+refuses otherwise: tvOS has no coordinate tap. When no button ranks or carries the label, the runner returns
 `ALERT_BUTTON_NOT_FOUND`. When several buttons rank equally or carry the label, it returns
 `ALERT_BUTTON_AMBIGUOUS`. Both refusals activate nothing and carry `alertTitle` and `alertButtons`,
 the labels of the alert's enabled buttons. The host publishes them as `details.alertTitle` and
@@ -375,8 +377,12 @@ button, it returns `ALERT_BUTTON_NOT_FOUND` and sends no event. After a tap with
 alert is a success; changed content returns `ALERT_CONFIRMATION_UNAVAILABLE`. The host retries a
 labeled `accept` or `dismiss` only while no alert is found, never after `ALERT_UNRESOLVED`.
 
-An `alert` `get` on the system-modal host's `Open in “<App>”?` launch confirmation returns
-`launchConfirmationPrompt: true`. `open` answers it with `accept` and `launchConfirmationOnly: true`.
+An `alert` `get` marks the system-modal host's `Open in “<App>”?` launch confirmation with
+`launchConfirmationPrompt: true`, and marks it only when the alert's title and both buttons are
+exactly one language's open and cancel wording — an app alert that only resembles it is never
+marked. `open` answers a marked confirmation with `accept` and `launchConfirmationOnly: true` only
+when the launch URL's scheme belongs to the session app; a URL another app owns fails the open and
+leaves the prompt for the caller.
 The runner then presses the confirmation's open button by its label in the simulator's language.
 It reads the alert again just before the tap. When the alert is not the marked confirmation, for
 example a permission prompt that replaced it, it returns `ALERT_NOT_LAUNCH_CONFIRMATION` and taps

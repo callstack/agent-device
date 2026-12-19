@@ -11,11 +11,19 @@ struct RunnerLaunchConfirmationPrompt {
     let titleFormat: String
     let open: String
     let cancel: String
+
+    /// The wording's title with its app-name slot rendered as `appName`: the concrete title the
+    /// prompt shows, for a reader that needs the string and not the matcher.
+    func renderedTitle(appName: String) -> String {
+      RunnerLaunchConfirmationPrompt.appNamePlaceholder.stringByReplacingMatches(
+        in: titleFormat, range: NSRange(titleFormat.startIndex..., in: titleFormat), withTemplate: appName
+      )
+    }
   }
 
   static let unavailable = RunnerLaunchConfirmationPrompt(wordings: [])
 
-  private static let appNamePlaceholder = try! NSRegularExpression(pattern: "%(?:\\d+\\$)?(?:\\[[^\\]]*\\])?@")
+  static let appNamePlaceholder = try! NSRegularExpression(pattern: "%(?:\\d+\\$)?(?:\\[[^\\]]*\\])?@")
 
   private let wordings: [(title: NSRegularExpression, open: String, cancel: String)]
 
@@ -75,13 +83,32 @@ extension RunnerLaunchConfirmationPrompt {
   /// The shell's launch confirmation strings in the simulated OS.
   static let schemeApprovalTable = (path: "/System/Library/Frameworks/CoreServices.framework", table: "SchemeApproval")
 
+  /// The SchemeApproval bundle of the simulated OS, or nil when this process does not run on one.
   /// The simulated OS is taken from where this process's Foundation loaded; the simulator process
-  /// would otherwise read the host's /System. A language whose strings do not read is left out.
-  static func fromSystemStrings(languages: [String]) -> RunnerLaunchConfirmationPrompt {
+  /// would otherwise read the host's /System.
+  static func schemeApprovalBundle() -> Bundle? {
     let foundationPath = "/System/Library/Frameworks/Foundation.framework"
-    guard let foundation = Bundle(identifier: "com.apple.Foundation")?.bundlePath, foundation.hasSuffix(foundationPath),
-      let bundle = Bundle(path: String(foundation.dropLast(foundationPath.count)) + schemeApprovalTable.path)
-    else {
+    guard let foundation = Bundle(identifier: "com.apple.Foundation")?.bundlePath, foundation.hasSuffix(foundationPath)
+    else { return nil }
+    return Bundle(path: String(foundation.dropLast(foundationPath.count)) + schemeApprovalTable.path)
+  }
+
+  /// One installed localization's wording, or nil when that localization does not install all
+  /// three keys.
+  static func schemeApprovalWording(in bundle: Bundle, localization: String) -> Wording? {
+    guard let url = bundle.url(
+      forResource: schemeApprovalTable.table, withExtension: "strings", subdirectory: nil, localization: localization
+    ),
+      let strings = NSDictionary(contentsOf: url) as? [String: String],
+      let title = strings["SCHEME_APPROVAL_PROMPT_TITLE_NO_SOURCE"],
+      let open = strings["SCHEME_APPROVAL_OPEN_BUTTON"],
+      let cancel = strings["SCHEME_APPROVAL_DO_NOT_OPEN_BUTTON"]
+    else { return nil }
+    return Wording(titleFormat: title, open: open, cancel: cancel)
+  }
+
+  static func fromSystemStrings(languages: [String]) -> RunnerLaunchConfirmationPrompt {
+    guard let bundle = schemeApprovalBundle() else {
       logUnavailable(source: schemeApprovalTable.path, languages: languages)
       return .unavailable
     }
@@ -89,18 +116,11 @@ extension RunnerLaunchConfirmationPrompt {
       Bundle.preferredLocalizations(from: bundle.localizations, forPreferences: [$0]).first
     }).subtracting(["en"])
     let wordings = (["en"] + localized.sorted()).compactMap { localization -> Wording? in
-      guard let url = bundle.url(
-        forResource: schemeApprovalTable.table, withExtension: "strings", subdirectory: nil, localization: localization
-      ),
-        let strings = NSDictionary(contentsOf: url) as? [String: String],
-        let title = strings["SCHEME_APPROVAL_PROMPT_TITLE_NO_SOURCE"],
-        let open = strings["SCHEME_APPROVAL_OPEN_BUTTON"],
-        let cancel = strings["SCHEME_APPROVAL_DO_NOT_OPEN_BUTTON"]
-      else {
+      guard let wording = schemeApprovalWording(in: bundle, localization: localization) else {
         logUnavailable(source: "\(schemeApprovalTable.path) \(localization)", languages: languages)
         return nil
       }
-      return Wording(titleFormat: title, open: open, cancel: cancel)
+      return wording
     }
     return RunnerLaunchConfirmationPrompt(wordings: wordings)
   }

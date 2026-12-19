@@ -45,149 +45,112 @@ extension RunnerTests {
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
 extension RunnerTests {
   // The fixtures below are the modal trees the #4653 report describes on a tvOS Simulator, shaped
-  // as the nodes the production probe builds (an Alert root, its action buttons, its informative
-  // text) and run through the production payload entry point. The frames stand in for the live
-  // geometry: what these prove is the shaping rule — the alert's title and buttons, the presented
-  // statement, the viewport derived from the modal's own frame — not the OS's exact pixels.
+  // as the nodes the production probe builds and run through the production payload entry point.
+  // The frames stand in for the live geometry: what these prove is the shaping rule, not the OS's
+  // exact pixels.
+
+  /// One fixture node, shaped as the probe shapes every modal node: an enabled node at its frame,
+  /// the root at depth 0 and everything else a child of it.
+  private func fixtureNode(
+    _ index: Int,
+    type: String,
+    label: String,
+    rect: CGRect,
+    focused: Bool? = nil,
+    hittable: Bool = true
+  ) -> RawAXNode {
+    RawAXNode(
+      index: index,
+      type: type,
+      label: label,
+      identifier: nil,
+      value: nil,
+      rect: SnapshotRect(rect),
+      enabled: true,
+      focused: focused,
+      selected: nil,
+      hittable: hittable,
+      depth: index == 0 ? 0 : 1,
+      parentIndex: index == 0 ? nil : 0,
+      hiddenContentAbove: nil,
+      hiddenContentBelow: nil
+    )
+  }
 
   /// The ATT alert the report's XCTest probe of com.apple.PineBoard exposed: its title, the
-  /// Allow / Ask App Not to Track buttons, and focus on the focused one.
+  /// Allow / Ask App Not to Track buttons, its informative text, and focus on the focused one.
   private func attAlertFixtureNodes() -> [RawAXNode] {
-    let alert = CGRect(x: 560, y: 240, width: 800, height: 600)
-    func button(_ index: Int, _ label: String, y: Double, focused: Bool) -> RawAXNode {
-      RawAXNode(
-        index: index,
-        type: "Button",
-        label: label,
-        identifier: nil,
-        value: nil,
-        rect: SnapshotRect(CGRect(x: 620, y: y, width: 680, height: 64)),
-        enabled: true,
-        focused: focused,
-        selected: nil,
-        hittable: true,
-        depth: 1,
-        parentIndex: 0,
-        hiddenContentAbove: nil,
-        hiddenContentBelow: nil
-      )
-    }
-    return [
-      RawAXNode(
-        index: 0,
-        type: "Alert",
-        label: "Allow \"Model RN\" to Track Your Activity?",
-        identifier: nil,
-        value: nil,
-        rect: SnapshotRect(alert),
-        enabled: true,
-        focused: nil,
-        selected: nil,
-        hittable: true,
-        depth: 0,
-        parentIndex: nil,
-        hiddenContentAbove: nil,
-        hiddenContentBelow: nil
-      ),
-      button(1, "Ask App Not to Track", y: 560, focused: false),
-      button(2, "Allow", y: 648, focused: true),
-      RawAXNode(
-        index: 3,
-        type: "StaticText",
-        label: "Your data will be used to track your activity across apps and websites.",
-        identifier: nil,
-        value: nil,
-        rect: SnapshotRect(CGRect(x: 620, y: 380, width: 680, height: 120)),
-        enabled: true,
-        focused: nil,
-        selected: nil,
-        hittable: false,
-        depth: 1,
-        parentIndex: 0,
-        hiddenContentAbove: nil,
-        hiddenContentBelow: nil
-      ),
+    [
+      fixtureNode(0, type: "Alert", label: "Allow \"Model RN\" to Track Your Activity?", rect: CGRect(x: 560, y: 240, width: 800, height: 600)),
+      fixtureNode(1, type: "Button", label: "Ask App Not to Track", rect: CGRect(x: 620, y: 560, width: 680, height: 64), focused: false),
+      fixtureNode(2, type: "Button", label: "Allow", rect: CGRect(x: 620, y: 648, width: 680, height: 64), focused: true),
+      fixtureNode(3, type: "StaticText", label: "Your data will be used to track your activity across apps and websites.", rect: CGRect(x: 620, y: 380, width: 680, height: 120), hittable: false),
     ]
   }
 
   /// The `Open in “<App>”?` confirmation the report observed on the tvOS Simulator, in the
   /// device's language, with the open button focused.
   private func launchConfirmationFixtureNodes() -> [RawAXNode] {
-    func button(_ index: Int, _ label: String, y: Double, focused: Bool) -> RawAXNode {
-      RawAXNode(
-        index: index,
-        type: "Button",
-        label: label,
-        identifier: nil,
-        value: nil,
-        rect: SnapshotRect(CGRect(x: 620, y: y, width: 320, height: 64)),
-        enabled: true,
-        focused: focused,
-        selected: nil,
-        hittable: true,
-        depth: 1,
-        parentIndex: 0,
-        hiddenContentAbove: nil,
-        hiddenContentBelow: nil
-      )
-    }
-    return [
-      RawAXNode(
-        index: 0,
-        type: "Alert",
-        label: "Ouvrir dans «\u{00A0}Modèle RN\u{00A0}»\u{00A0}?",
-        identifier: nil,
-        value: nil,
-        rect: SnapshotRect(CGRect(x: 560, y: 300, width: 800, height: 480)),
-        enabled: true,
-        focused: nil,
-        selected: nil,
-        hittable: true,
-        depth: 0,
-        parentIndex: nil,
-        hiddenContentAbove: nil,
-        hiddenContentBelow: nil
-      ),
-      button(1, "Annuler", y: 640, focused: false),
-      button(2, "Ouvrir", y: 640, focused: true),
+    [
+      fixtureNode(0, type: "Alert", label: "Ouvrir dans «\u{00A0}Modèle RN\u{00A0}»\u{00A0}?", rect: CGRect(x: 560, y: 300, width: 800, height: 480)),
+      fixtureNode(1, type: "Button", label: "Annuler", rect: CGRect(x: 620, y: 640, width: 320, height: 64), focused: false),
+      fixtureNode(2, type: "Button", label: "Ouvrir", rect: CGRect(x: 620, y: 640, width: 320, height: 64), focused: true),
     ]
   }
 
-  /// A hosted ATT alert reaches the agent as an `Alert` with its title and buttons, stated as a
-  /// presented surface, in both projections — the shape `snapshot` and `snapshot --raw` must show
-  /// instead of the app screen behind the alert (#4653).
-  func testBlockingSystemModalPayloadPresentsTheHostedAttestationAlert() throws {
-    let nodes = attAlertFixtureNodes()
+  /// The shape every hosted modal must present, in both projections: a stated presented surface,
+  /// the alert's own title, its buttons, its informative text when the scenario carries one, and —
+  /// when the scenario names one — the single button that stays marked focused (#4653).
+  private func assertHostedModalPayload(
+    _ nodes: [RawAXNode],
+    alertLabel: String,
+    buttonLabels: [String],
+    informativeLabel: String? = nil,
+    focusedButtonLabel: String? = nil
+  ) throws {
     for raw in [false, true] {
       let options = PresentationOptions(interactiveOnly: false, depth: nil, scope: nil, raw: raw)
       let payload = try RunnerTests.blockingSystemModalPayload(nodes: nodes, options: options)
       let presented = try XCTUnwrap(payload.nodes)
       XCTAssertEqual(payload.presentedSurface, .presented, "raw=\(raw)")
       let alert = try XCTUnwrap(presented.first { $0.type == "Alert" }, "raw=\(raw)")
-      XCTAssertEqual(alert.label, "Allow \"Model RN\" to Track Your Activity?", "raw=\(raw)")
+      XCTAssertEqual(alert.label, alertLabel, "raw=\(raw)")
       let buttons = presented.filter { $0.type == "Button" }
-      XCTAssertEqual(buttons.compactMap(\.label).sorted(), ["Allow", "Ask App Not to Track"], "raw=\(raw)")
-      XCTAssertEqual(
-        buttons.first { $0.label == "Allow" }?.focused, true,
-        "the focused button stays marked as the probe shaped it, raw=\(raw)"
-      )
+      XCTAssertEqual(buttons.compactMap(\.label).sorted(), buttonLabels, "raw=\(raw)")
+      if let informativeLabel {
+        let informative = try XCTUnwrap(presented.first { $0.type == "StaticText" }, "raw=\(raw)")
+        XCTAssertEqual(informative.label, informativeLabel, "raw=\(raw)")
+      }
+      if let focusedButtonLabel {
+        XCTAssertEqual(
+          buttons.filter { $0.focused == true }.compactMap(\.label), [focusedButtonLabel],
+          "the focused button stays marked as the probe shaped it, raw=\(raw)"
+        )
+      }
     }
+  }
+
+  /// A hosted ATT alert reaches the agent as an `Alert` with its title, buttons, and informative
+  /// text, stated as a presented surface — the shape `snapshot` and `snapshot --raw` must show
+  /// instead of the app screen behind the alert.
+  func testBlockingSystemModalPayloadPresentsTheHostedAttestationAlert() throws {
+    try assertHostedModalPayload(
+      attAlertFixtureNodes(),
+      alertLabel: "Allow \"Model RN\" to Track Your Activity?",
+      buttonLabels: ["Allow", "Ask App Not to Track"],
+      informativeLabel: "Your data will be used to track your activity across apps and websites.",
+      focusedButtonLabel: "Allow"
+    )
   }
 
   /// The launch confirmation the shell presents reaches the agent the same way: its own title and
   /// its two buttons of one language (#4653).
   func testBlockingSystemModalPayloadPresentsTheHostedLaunchConfirmation() throws {
-    let nodes = launchConfirmationFixtureNodes()
-    for raw in [false, true] {
-      let options = PresentationOptions(interactiveOnly: false, depth: nil, scope: nil, raw: raw)
-      let payload = try RunnerTests.blockingSystemModalPayload(nodes: nodes, options: options)
-      let presented = try XCTUnwrap(payload.nodes)
-      XCTAssertEqual(payload.presentedSurface, .presented, "raw=\(raw)")
-      let alert = try XCTUnwrap(presented.first { $0.type == "Alert" }, "raw=\(raw)")
-      XCTAssertEqual(alert.label, "Ouvrir dans «\u{00A0}Modèle RN\u{00A0}»\u{00A0}?", "raw=\(raw)")
-      let buttons = presented.filter { $0.type == "Button" }
-      XCTAssertEqual(buttons.compactMap(\.label).sorted(), ["Annuler", "Ouvrir"], "raw=\(raw)")
-    }
+    try assertHostedModalPayload(
+      launchConfirmationFixtureNodes(),
+      alertLabel: "Ouvrir dans «\u{00A0}Modèle RN\u{00A0}»\u{00A0}?",
+      buttonLabels: ["Annuler", "Ouvrir"]
+    )
   }
 
   /// The modal capture's viewport is the modal's own frame: the derived box that clips and
