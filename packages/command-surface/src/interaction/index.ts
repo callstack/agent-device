@@ -633,6 +633,8 @@ const typeCommandFacet = defineCommandFacet({
   text: {
     summary: 'Append text to the focused input',
     searchHint: 'keys keyboard',
+    cliDetail:
+      'On an iOS simulator, type appends text to the focused reply field in an expanded notification. Press Send separately. If type detects an expanded notification but cannot confirm reply focus, it stops without typing or activating the app.',
   },
   metadata: metadata('type'),
   run: (client, input) => client.interactions.type(input as TypeTextOptions),

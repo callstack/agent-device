@@ -89,6 +89,152 @@ extension RunnerTests {
 
 #if targetEnvironment(simulator)
   @MainActor
+  private func typeNowCountingNotificationQueries(bundleId: String) throws -> (Response, Int) {
+    let type = try runnerCommandFixture(
+      #"{"command":"type","appBundleId":"\#(bundleId)","text":"Now","textEntryMode":"append"}"#
+    )
+    let selector = #selector(XCUIElementQuery.matching(identifier:))
+    let method = try XCTUnwrap(class_getInstanceMethod(XCUIElementQuery.self, selector))
+    let original = method_getImplementation(method)
+    typealias Match = @convention(c) (AnyObject, Selector, NSString) -> XCUIElementQuery
+    let match = unsafeBitCast(original, to: Match.self)
+    var queries = 0
+    let counted = imp_implementationWithBlock({ (query: AnyObject, identifier: NSString) -> XCUIElementQuery in
+      if identifier == "notification-expanded-view" { queries += 1 }
+      return match(query, selector, identifier)
+    } as @convention(block) (AnyObject, NSString) -> XCUIElementQuery)
+    method_setImplementation(method, counted)
+    defer {
+      method_setImplementation(method, original)
+      imp_removeBlock(counted)
+    }
+    let response = try executeAccepted(command: type)
+    return (response, queries)
+  }
+
+  @MainActor
+  func testTypeIntoFocusedAppFieldSkipsNotificationQuery() throws {
+    let field = try launchTextEntryWitness()
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let bundleId = "com.callstack.agentdevice.runner"
+    mainOwned.app = app
+    mainOwned.bundleId = bundleId
+    field.tap()
+    XCTAssertTrue(keyboardFocusConfirmed(app: app, element: field))
+    rememberTextEntryTap(field)
+
+    let (typed, queries) = try typeNowCountingNotificationQueries(bundleId: bundleId)
+    XCTAssertTrue(typed.ok, String(describing: typed.error))
+    XCTAssertEqual(queries, 0)
+    XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "Now")
+  }
+
+  @MainActor
+  func testTypeReachesTheNotificationReplyAndLeavesTheAppFieldAlone() throws {
+    try assertNotificationReply(.foreground)
+  }
+
+  @MainActor
+  func testNotificationReplyTakesPrecedenceOverAnUnfocusedAppTap() throws {
+    try assertNotificationReply(.staleTap)
+  }
+
+  @MainActor
+  func testNotificationReplyDoesNotActivateTheBackgroundSessionApp() throws {
+    try assertNotificationReply(.background)
+  }
+
+  @MainActor
+  func testUnreadableNotificationReplyDoesNotActivateOrEditTheApp() throws {
+    try assertNotificationReply(.unreadableWindows)
+  }
+
+  private enum ReplyScenario { case foreground, staleTap, background, unreadableWindows }
+
+  @MainActor
+  private func assertNotificationReply(_ scenario: ReplyScenario) throws {
+    let background = scenario == .background || scenario == .unreadableWindows
+    let flags = ["--agent-device-text-entry-notification"] + (background ? ["--background-reply"] : [])
+    let field = try launchTextEntryWitness(extra: flags)
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let bundleId = "com.callstack.agentdevice.runner"
+    mainOwned.app = app
+    mainOwned.bundleId = bundleId
+    let banner = springboard.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "NotificationShortLookView", "Reply test")
+    ).firstMatch
+    let deadline = Date().addingTimeInterval(appExistenceTimeout)
+    let ready = background ? app.staticTexts["Ready to background"] : banner
+    while Date() < deadline, !ready.exists {
+      if springboard.alerts.firstMatch.exists {
+        let alert = try requireResolvedAlert(deadline: deadline)
+        let response = try handleAlert(alert, action: "accept", deadline: deadline)
+        XCTAssertTrue(response.ok, String(describing: response.error))
+      }
+      sleepFor(TextEntryTiming.pollInterval)
+    }
+    guard ready.exists else { return XCTFail("The reply fixture did not start") }
+    XCTAssertEqual(field.value as? String, "draft")
+    if scenario == .staleTap {
+      field.tap()
+      rememberTextEntryTap(field)
+    }
+    if background {
+      XCUIDevice.shared.press(.home)
+      XCTAssertTrue(app.wait(for: .runningBackground, timeout: appExistenceTimeout))
+    }
+    guard banner.waitForFixtureExistence(timeout: appExistenceTimeout) else { return XCTFail("Missing Reply test banner") }
+    banner.press(forDuration: 1)
+    let reply = springboard.buttons["Reply"]
+    if reply.exists { reply.tap() }
+    let input = springboard.windows.containing(.button, identifier: "Send").textViews.element
+    let focusDeadline = Date().addingTimeInterval(appExistenceTimeout)
+    while true {
+      if input.exists, let snapshot = try? input.snapshot(), snapshotHasKeyboardFocus(snapshot) { break }
+      guard Date() < focusDeadline else { return XCTFail("Reply did not take keyboard focus") }
+      sleepFor(TextEntryTiming.pollInterval)
+    }
+    if scenario == .staleTap {
+      XCTAssertEqual(keyboardFocus(of: try field.snapshot()), false)
+    }
+    XCTAssertEqual(app.state == .runningForeground, !background)
+
+    if scenario == .unreadableWindows {
+      let type = try runnerCommandFixture(
+        #"{"command":"type","appBundleId":"\#(bundleId)","text":"Now","textEntryMode":"append","litPanel":{"displayId":1,"widthPt":393,"heightPt":852}}"#
+      )
+      let before = input.value as? String
+      litPanelWindowWalkIssueForTesting = true
+      defer { litPanelWindowWalkIssueForTesting = false }
+      let response = try executeAccepted(command: type)
+      XCTAssertFalse(response.ok)
+      XCTAssertEqual(response.error?.code, TextEntryFailure.notFocused.wireCode)
+      XCTAssertNil(response.data?.targetActivation)
+      XCTAssertNotEqual(app.state, .runningForeground)
+      XCTAssertTrue(input.exists)
+      if input.exists { XCTAssertEqual(input.value as? String, before) }
+      app.activate()
+      XCTAssertEqual(field.value as? String, "draft")
+      return
+    }
+
+    let (typed, queries) = try typeNowCountingNotificationQueries(bundleId: bundleId)
+    XCTAssertGreaterThan(queries, 0)
+    XCTAssertNil(typed.data?.targetActivation)
+    XCTAssertTrue(typed.ok, String(describing: typed.error))
+    if background { XCTAssertNotEqual(app.state, .runningForeground) }
+    guard typed.ok else { return }
+    XCTAssertEqual(input.value as? String, "Now")
+    springboard.buttons["Send"].tap()
+    if background {
+      XCTAssertNotEqual(app.state, .runningForeground)
+      app.activate()
+    }
+    XCTAssertTrue(app.staticTexts["Reply: Now"].waitForFixtureExistence(timeout: appExistenceTimeout))
+    XCTAssertEqual(field.value as? String, "draft")
+  }
+
+  @MainActor
   func testSimulatorFillWhoseTouchLeavesTheNeighbourFocusedDoesNotEdit() throws {
     let field = try launchTextEntryWitness(extra: ["--agent-device-text-entry-moves-on-focus"])
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }

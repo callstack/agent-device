@@ -575,6 +575,49 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
   completionHandler(UNNotificationPresentationOptionBanner);
 }
 
+- (void)postReplyNotification {
+  UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
+  center.delegate = self;
+  UNTextInputNotificationAction *reply = [UNTextInputNotificationAction actionWithIdentifier:@"reply"
+                                                                                    title:@"Reply"
+                                                                                  options:0
+                                                                     textInputButtonTitle:@"Send"
+                                                                     textInputPlaceholder:@"Reply"];
+  UNNotificationCategory *category = [UNNotificationCategory categoryWithIdentifier:@"message"
+                                                                            actions:@[reply]
+                                                                  intentIdentifiers:@[]
+                                                                            options:0];
+  [center setNotificationCategories:[NSSet setWithObject:category]];
+  [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert completionHandler:^(BOOL granted, NSError *error) {
+    if (!granted) return;
+    UNMutableNotificationContent *content = [UNMutableNotificationContent new];
+    content.title = @"Reply test";
+    content.categoryIdentifier = category.identifier;
+    UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:@"reply" content:content trigger:nil];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--background-reply"]) {
+      [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification
+                                                     object:nil
+                                                      queue:nil
+                                                 usingBlock:^(NSNotification *note) {
+        [center addNotificationRequest:request withCompletionHandler:nil];
+      }];
+      dispatch_async(dispatch_get_main_queue(), ^{ self.label.text = @"Ready to background"; });
+    } else {
+      [center addNotificationRequest:request withCompletionHandler:nil];
+    }
+  }];
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+    didReceiveNotificationResponse:(UNNotificationResponse *)response
+             withCompletionHandler:(void (^)(void))completionHandler {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if ([response isKindOfClass:UNTextInputNotificationResponse.class]) {
+      self.label.text = [@"Reply: " stringByAppendingString:((UNTextInputNotificationResponse *)response).userText];
+    }
+    completionHandler();
+  });
+}
 
 - (void)updateAlertActionStatus {
   self.alertActionStatus.text = [NSString stringWithFormat:@"First actions: %lu; replacement actions: %lu",
@@ -641,6 +684,12 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
 
 - (void)viewDidAppear:(BOOL)animated {
   [super viewDidAppear:animated];
+  if (!self.alertFixtureStarted &&
+      [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-notification"]) {
+    self.alertFixtureStarted = YES;
+    self.textEntryField.text = @"draft";
+    [self postReplyNotification];
+  }
   if (!self.alertFixtureStarted &&
       [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-back-navigation-bar"]) {
     self.alertFixtureStarted = YES;

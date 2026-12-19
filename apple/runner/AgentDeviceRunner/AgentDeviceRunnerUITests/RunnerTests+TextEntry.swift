@@ -744,6 +744,15 @@ extension RunnerTests {
         input.identity == boundIdentity else { return nil }
       return input
     }
+#if os(iOS) && targetEnvironment(simulator)
+    // The keyboard moves the reply bar. Only the original accessibility element can keep the
+    // binding, never another unnamed text view that now occupies the same point.
+    if app === springboard {
+      guard let editor = target.element, let input = boundInput(editor), let snapshot = input.snapshot,
+            snapshot.isEnabled, snapshotHasKeyboardFocus(snapshot) else { return nil }
+      return input
+    }
+#endif
     if target.prefersFocusedElement, let focused = focusedTextInput(app: app), let input = boundInput(focused) {
       return input
     }
