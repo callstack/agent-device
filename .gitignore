@@ -61,6 +61,5 @@ docs/evidence/ios-simulator-ax-bridge-*.json.gz
 CHANGELOG.md
 .changeset/
 
-# The #2376 darwin process-identity addon: built universal by `pnpm build` on macOS,
-# packed from native/ into the published tarball; the C source is the committed artifact.
+# The #2376 addon: built universal by `pnpm build`, packed from native/ into the tarball.
 /native/*.node

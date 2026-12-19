@@ -595,9 +595,15 @@ async function attemptLocalDaemonStartup(
   const listenDenied =
     startup.kind === 'early_exit' &&
     startup.exit.exitCode === DAEMON_STARTUP_EXIT_CODES.listenDenied;
-  const progressReason = progressReasonOfStartup(startup.kind, listenDenied);
-  // The one place the startup reason is decided: a refused identity read replaces the progress
-  // diagnosis, because waiting cannot prove this launch.
+  // The one place the startup reason is decided: a refused read replaces the progress diagnosis.
+  const progressReason: DaemonStartupFailureReason =
+    startup.kind === 'stalled'
+      ? DAEMON_UNAVAILABLE_REASONS.startupStalled.reason
+      : startup.kind === 'ceiling'
+        ? DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason
+        : listenDenied
+          ? DAEMON_UNAVAILABLE_REASONS.startupListenDenied.reason
+          : DAEMON_UNAVAILABLE_REASONS.startupExited.reason;
   const identityUnavailable =
     progressReason === DAEMON_UNAVAILABLE_REASONS.startupStalled.reason ||
     progressReason === DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason
@@ -617,16 +623,6 @@ async function attemptLocalDaemonStartup(
     daemonProcess: startup.kind === 'early_exit' ? startup.exit : { pid: launch.pid },
     phases: observation,
   };
-}
-
-function progressReasonOfStartup(
-  kind: 'early_exit' | 'exit_unobserved' | 'stalled' | 'ceiling',
-  listenDenied: boolean,
-): DaemonStartupFailureReason {
-  if (kind === 'stalled') return DAEMON_UNAVAILABLE_REASONS.startupStalled.reason;
-  if (kind === 'ceiling') return DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason;
-  if (listenDenied) return DAEMON_UNAVAILABLE_REASONS.startupListenDenied.reason;
-  return DAEMON_UNAVAILABLE_REASONS.startupExited.reason;
 }
 
 function readStartupIdentityRefusal(
@@ -771,15 +767,19 @@ async function observeLiveDaemonStartup(
 ): Promise<DaemonStartupWaitResult | null> {
   const info = await readReadyLaunchedDaemon(settings, launch, deadline);
   if (info) {
-    // On Darwin readiness is proof, not reachability: the strict observation decides, and a
-    // non-answer is unproven — never a repeated null that would bypass the stall's own judgment.
-    // Every other platform keeps its birth-and-reachability grant untouched.
+    // Readiness is proof, not reachability; a non-answer is unproven, never a repeated null.
     if (hostPlatform() !== 'darwin')
       return { kind: 'ready', daemon: { info, startedByClient: true } };
     const unproven = darwinObservationUnproven(settings.paths, info.pid, info.processStartTime);
     if (!unproven) return { kind: 'ready', daemon: { info, startedByClient: true } };
     launch.releaseRetirementProbe();
-    return { kind: 'unproven', error: unproven };
+    // A real denial keeps the wrapped failure with its evidence; anything else propagates the unproven error itself.
+    const refused = unproven.details?.identityUnavailable as
+      | ProcessIdentityReadUnavailable
+      | undefined;
+    if (refused !== undefined && isProcessIdentityReadRefusal(refused))
+      return { kind: 'unproven', error: unproven };
+    throw unproven;
   }
   if (
     isProcessAlive(launch.pid) &&

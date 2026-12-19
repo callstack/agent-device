@@ -162,8 +162,9 @@ function discloseIdentityReadRefusal(error: unknown, paths: DaemonPaths): unknow
 function readIdentityReadRefusal(value: unknown): ProcessIdentityReadUnavailable | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
   const candidate = value as ProcessIdentityReadUnavailable;
-  return typeof candidate.reason === 'string' &&
-    typeof candidate.tool === 'string' &&
+  const { reason, tool } = candidate;
+  return typeof reason === 'string' &&
+    typeof tool === 'string' &&
     isProcessIdentityReadRefusal(candidate)
     ? candidate
     : undefined;

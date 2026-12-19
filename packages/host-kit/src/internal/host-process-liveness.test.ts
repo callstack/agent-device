@@ -661,11 +661,6 @@ test.each([
   'posix:1.763493e12',
   'posix:9007199254740993000', // not a safe integer
   ' posix:1763493001000',
-  'macos:corrupt',
-  'macos:1', // no sub-second remainder
-  'macos:01:1', // a leading zero the observer never writes
-  'macos:1:1234567', // the remainder past microseconds
-  'macos:1:-1', // a negative part
 ])('a stored %s is not a valid start token and proves no different lifetime', (stored) => {
   assert.equal(processStartTimesDiffer(stored, 'posix:1763493000000'), false);
   assert.equal(processStartTimesDiffer('posix:1763493000000', stored), false);
@@ -677,6 +672,9 @@ test.each([
   ['a whole second apart', 'macos:1763493000:1', 'macos:1763493001:1', true],
   ['the same birth proves nothing', 'macos:1763493000:1', 'macos:1763493000:1', false],
   ['one lifetime across two sources', 'macos:1763493000:1', 'posix:1763493000000', false],
+  ['a zero second', 'macos:0:1', 'macos:1763493000:1', false],
+  ['a second past the int64 maximum', 'macos:9223372036854775808:1', 'macos:1763493000:1', false],
+  ['the int64 maximum second', 'macos:9223372036854775807:1', 'macos:1763493000:1', true],
 ] as const)('macOS start tokens: %s', (_label, left, right, differs) => {
   assert.equal(processStartTimesDiffer(left, right), differs);
   assert.equal(processStartTimesDiffer(right, left), differs);

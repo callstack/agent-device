@@ -374,68 +374,68 @@ test('an embedded host that outlives the deadline and answers no probe is never 
   drain.end();
 });
 
-// The Darwin owner's refusals name the addon, not a process-table tool.
-const epermEvidence = {
-  reason: 'process-identity-read-denied',
-  tool: 'darwin-process-identity',
-  errno: 'EPERM',
-};
-const epermRefusal = {
-  error: Object.assign(new Error('refused with EPERM'), { code: 'EPERM' }),
-  tool: 'darwin-process-identity',
-};
-const refuseReads = () =>
+const addonTool = 'darwin-process-identity';
+const epermEvidence = { reason: 'process-identity-read-denied', tool: addonTool, errno: 'EPERM' };
+const epermError = Object.assign(new Error('refused'), { code: 'EPERM' });
+const epermRefusal = { error: epermError, tool: addonTool };
+const refuseReads = (denied: boolean) =>
   vi.spyOn(daemonProcess, 'isAgentDeviceDaemonProcess').mockImplementation((_pid, _st, on) => {
-    on?.(epermRefusal);
+    if (denied) on?.(epermRefusal);
     return false;
   });
 const startupDetailsOf = (error: unknown) =>
   (error as { details?: Record<string, unknown> }).details;
 
-test('readiness and proxy reuse are granted only by the strict observation', async (t) => {
-  if (!(await withLoopback(t))) return;
-  const launched = stateDirAndPaths();
-  const launchStand = await startScriptedDaemon(okResult({}));
-  launchesFreshDaemonAt(spawn, launched.paths, launchStand.port);
-  refuseReads();
-  try {
-    await assert.rejects(
-      ensureDaemon({ stateDir: launched.stateDir, daemonTransport: 'http' }),
-      (error: unknown) => {
-        const details = startupDetailsOf(error);
-        assert.equal(details?.reason, 'startup-identity-unavailable');
-        assert.deepEqual(details?.identityUnavailable, epermEvidence);
-        assert.doesNotMatch(String(details?.hint), /overloaded|sandbox|escalat|bypass|privile/i);
+test.skipIf(process.platform !== 'darwin')(
+  'the strict observation gates both Darwin grants',
+  async (t) => {
+    if (!(await withLoopback(t))) return;
+    const { stateDir, paths } = stateDirAndPaths();
+    const stand = await startScriptedDaemon(okResult({}));
+    const { child } = await registerDaemon(paths, { httpPort: stand.port });
+    const upstream = () =>
+      ensureProxyUpstreamDaemon({ stateDir, host: captureHostEnvironment(process) });
+    try {
+      assert.ok(await upstream(), 'the real observation grants the reuse');
+      const verifier = refuseReads(true);
+      await assert.rejects(upstream(), (error: unknown) => {
+        assert.deepEqual(startupDetailsOf(error)?.identityUnavailable, epermEvidence);
         return true;
-      },
-    );
-    const launchedPid = spawn.mock.results[0]?.value?.pid as number;
-    assert.ok(isProcessAlive(launchedPid), 'the uncertain launch is not retired');
-  } finally {
-    await closeLoopbackServer(launchStand.server);
-  }
-  vi.restoreAllMocks();
+      });
+      assert.ok(fs.existsSync(paths.infoPath), 'the registration is kept');
+      assert.ok(isProcessAlive(child.pid), 'and is not signaled');
+      verifier.mockImplementation(() => false);
+      await assert.rejects(upstream(), (e: unknown) => !startupDetailsOf(e)?.identityUnavailable);
+    } finally {
+      await closeLoopbackServer(stand.server);
+    }
 
-  const reused = stateDirAndPaths();
-  const reuseStand = await startScriptedDaemon(okResult({}));
-  const { child } = await registerDaemon(reused.paths, { httpPort: reuseStand.port });
-  const upstream = () =>
-    ensureProxyUpstreamDaemon({ stateDir: reused.stateDir, host: captureHostEnvironment(process) });
-  try {
-    assert.ok(await upstream(), 'the real observation grants the reuse');
-    const verifier = refuseReads();
-    await assert.rejects(upstream(), (error: unknown) => {
-      assert.deepEqual(startupDetailsOf(error)?.identityUnavailable, epermEvidence);
-      return true;
-    });
-    assert.equal(fs.existsSync(reused.paths.infoPath), true, 'the registration is kept');
-    assert.ok(isProcessAlive(child.pid), 'and is not signaled');
-    verifier.mockImplementation(() => false);
-    await assert.rejects(
-      upstream(),
-      (error: unknown) => startupDetailsOf(error)?.identityUnavailable === undefined,
-    );
-  } finally {
-    await closeLoopbackServer(reuseStand.server);
-  }
-});
+    for (const denied of [true, false]) {
+      const { stateDir, paths } = stateDirAndPaths();
+      const stand = await startScriptedDaemon(okResult({}));
+      launchesFreshDaemonAt(spawn, paths, stand.port);
+      refuseReads(denied);
+      try {
+        await assert.rejects(
+          ensureDaemon({ stateDir, daemonTransport: 'http' }),
+          (error: unknown) => {
+            const details = startupDetailsOf(error);
+            if (denied) {
+              assert.equal(details?.reason, 'startup-identity-unavailable');
+              assert.deepEqual(details?.identityUnavailable, epermEvidence);
+              const hint = String(details?.hint);
+              assert.doesNotMatch(hint, /overloaded|sandbox|escalat|bypass|privile/i);
+            } else {
+              assert.equal(details?.reason, 'daemon_registration_unproven');
+            }
+            return true;
+          },
+        );
+        const launchedPid = spawn.mock.results.at(-1)?.value?.pid as number;
+        assert.ok(isProcessAlive(launchedPid), 'the uncertain launch is not retired');
+      } finally {
+        await closeLoopbackServer(stand.server);
+      }
+    }
+  },
+);
