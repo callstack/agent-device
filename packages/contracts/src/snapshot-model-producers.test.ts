@@ -21,6 +21,7 @@ test('truncation evidence is declared for every iOS producer', () => {
     'apple-runner': 'available',
     'simulator-ax-bridge': 'available',
     'appium-source': 'unavailable',
+    'agent-sim-ax': 'unavailable',
     'revyl-ios-tree': 'unavailable',
   } as const satisfies Record<KnownIosSnapshotProducer, 'available' | 'unavailable'>;
 

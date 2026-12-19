@@ -17,6 +17,7 @@ export type KnownSnapshotProducer =
   | 'apple-runner'
   | 'simulator-ax-bridge'
   | 'appium-source'
+  | 'agent-sim-ax'
   | 'revyl-ios-tree'
   | 'revyl-android-tree'
   | 'android-uiautomator'
@@ -135,6 +136,15 @@ export const SNAPSHOT_PRODUCERS = {
     orderedAcquisition: false,
     refs: 'dense',
     sparseRootWarning: 'appium-page-source',
+  },
+  'agent-sim-ax': {
+    channels: ['xctest'],
+    truncation: 'unavailable',
+    residue: 'provider-derived',
+    quietMs: GENERAL_QUIET_MS,
+    orderedAcquisition: false,
+    refs: 'dense',
+    sparseRootWarning: 'none',
   },
   'revyl-ios-tree': {
     channels: ['xctest'],
