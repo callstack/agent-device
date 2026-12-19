@@ -72,7 +72,9 @@ import { applicationLifecycleExecutionFromRequest } from '../../application-life
 import {
   abandonDeviceClaim,
   acquireDeviceClaim,
+  canonicalLocalDeviceKey,
   clearDeviceClaim,
+  deviceClaimIdentity,
   findCoveringOpenSessionClaim,
   renewDeviceClaim,
   type DeviceClaim,
@@ -638,12 +640,24 @@ function findBorrowedAttemptParentClaim(params: {
   });
 }
 
+function borrowedAttemptClaimLostResponse(device: DeviceInfo, deviceKey: string): DaemonResponse {
+  return errorResponse(
+    'DEVICE_IN_USE',
+    `${device.name} no longer holds the claim this attempt borrowed from its parent session.`,
+    {
+      reason: OPEN_CLAIM_REASONS.borrowedClaimLost.reason,
+      deviceKey,
+      hint: 'The parent session released or lost the device before this attempt finished preparing.',
+    },
+  );
+}
+
 /**
  * Revalidates a borrowed parent claim after async preparation and before any app effects
  * (#5129): the captured parent must still be live and this device's record must still be
  * exactly the ownership this attempt borrowed. Read-only; it never hands over a release token.
  */
-function revalidateBorrowedAttemptParentClaim(params: {
+export function revalidateBorrowedAttemptParentClaim(params: {
   req: DaemonRequest;
   host: HostEnvironment;
   device: DeviceInfo;
@@ -667,16 +681,42 @@ function revalidateBorrowedAttemptParentClaim(params: {
         resolveCallerScopeRoot(claim.workspace) === requestScopeRoot,
       env: params.host.env,
     }) !== undefined;
-  if (stillHeld) return undefined;
-  return errorResponse(
-    'DEVICE_IN_USE',
-    `${params.device.name} no longer holds the claim this attempt borrowed from its parent session.`,
-    {
-      reason: OPEN_CLAIM_REASONS.borrowedClaimLost.reason,
-      deviceKey: params.borrowed.deviceKey,
-      hint: 'The parent session released or lost the device before this attempt finished preparing.',
-    },
-  );
+  return stillHeld
+    ? undefined
+    : borrowedAttemptClaimLostResponse(params.device, params.borrowed.deviceKey);
+}
+
+export type BorrowedAttemptClaimResolution =
+  | Readonly<{ kind: 'not-borrowed' }>
+  | Readonly<{ kind: 'held'; claim: DeviceClaim }>
+  | Readonly<{ kind: 'lost'; response: DaemonResponse }>;
+
+/**
+ * #5129: resolves a replay test attempt's borrowed parent claim: `held` when the captured
+ * parent is live and this device's record is exactly the ownership the attempt borrowed,
+ * `lost` when the attempt carries a parent binding but no such record, `not-borrowed`
+ * otherwise. Read-only; it never hands over release authority.
+ */
+export function resolveBorrowedAttemptClaim(params: {
+  req: DaemonRequest;
+  host: HostEnvironment;
+  device: DeviceInfo;
+  sessionStore: SessionStore;
+  /** False when the existing session holds a claim of its own or its owner takes no claim. */
+  borrowable: boolean;
+}): BorrowedAttemptClaimResolution {
+  if (!params.borrowable || params.req.internal?.testAttemptParent === undefined)
+    return { kind: 'not-borrowed' };
+  const claim = findBorrowedAttemptParentClaim(params);
+  return claim === undefined
+    ? {
+        kind: 'lost',
+        response: borrowedAttemptClaimLostResponse(
+          params.device,
+          canonicalLocalDeviceKey(deviceClaimIdentity(params.device)),
+        ),
+      }
+    : { kind: 'held', claim };
 }
 
 /**

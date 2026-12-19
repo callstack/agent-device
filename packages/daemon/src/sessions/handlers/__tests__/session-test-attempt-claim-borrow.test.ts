@@ -575,6 +575,62 @@ test('a claim replaced during preparation stops the borrowed open and leaves the
   assert.deepEqual(claimOwnerTokens(), ['replacement-token']);
 });
 
+test('a claim replaced during the second prepare stops a reopened borrowed attempt (#5129)', async () => {
+  const { sessionStore } = setup();
+  const root = mkdtempForTestSync('agent-device-attempt-reopen-replace-');
+  const { run } = harness(sessionStore);
+  await openParent(run, root);
+  const captured = sessionStore.lookup(PARENT) as SessionRef;
+
+  // The first open borrows the parent and establishes the attempt session.
+  const first = await run({
+    command: 'open',
+    session: ATTEMPT,
+    positionals: ['Demo'],
+    flags: { platform: 'android' },
+    meta: { cwd: root, requestId: 'attempt-reopen-first' },
+    internal: { testAttemptParent: captured },
+  });
+  assert.equal(first?.ok, true, JSON.stringify(first));
+  const dispatchesAfterFirst = mockDispatchOpen.mock.calls.length;
+
+  // During the second open's preparation, replace the device record with a different
+  // session's claim.
+  mockPrepareOpen.mockImplementationOnce(async () => {
+    const entry = inspectDeviceClaims({}, process.env).find(
+      (candidate) => candidate.claim?.device.id === EMULATOR.id,
+    );
+    assert.ok(entry?.filePath !== undefined);
+    const record = JSON.parse(fs.readFileSync(entry.filePath, 'utf8')) as {
+      ownerToken: string;
+      session: string;
+    };
+    record.ownerToken = 'replacement-token';
+    record.session = 'replacement-session';
+    fs.writeFileSync(entry.filePath, JSON.stringify(record));
+  });
+
+  const second = await run({
+    command: 'open',
+    session: ATTEMPT,
+    positionals: ['Demo'],
+    flags: { platform: 'android' },
+    meta: { cwd: root, requestId: 'attempt-reopen-second' },
+    internal: { testAttemptParent: captured },
+  });
+
+  // The reopened attempt is refused with the typed borrowed-claim reason before any app
+  // effect: no second launch dispatch, and the replacement is untouched.
+  assert.equal(second?.ok, false);
+  if (second?.ok) {
+    throw new Error('Expected the replaced claim to stop the reopened borrowed attempt.');
+  }
+  assert.equal(second.error.code, 'DEVICE_IN_USE');
+  assert.equal(second.error.details?.reason, 'borrowed-claim-lost-during-open');
+  assert.equal(mockDispatchOpen.mock.calls.length, dispatchesAfterFirst);
+  assert.deepEqual(claimOwnerTokens(), ['replacement-token']);
+});
+
 test('a second overlapping holder still refuses an open that borrows the exempt parent', async () => {
   const { sessionStore } = setup();
   const root = mkdtempForTestSync('agent-device-attempt-second-holder-');
