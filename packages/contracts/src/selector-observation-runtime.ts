@@ -60,13 +60,23 @@ export type HittabilityProbeReading = Readonly<{
 }>;
 
 /**
- * What the live hit test read. `measured`: the element hit at the point, then its ancestors,
- * nearest first, up to the first one larger than the target that holds it. `windowed`: the app
- * does not fill the screen, so the hit test and snapshot rects are in different spaces. `failed`:
- * the hit test or a read failed.
+ * What the live hit test read. `measured`: `chain` holds the element hit at the point, then its
+ * ancestors, nearest first, up to the first one larger than the target that holds it — exactly the
+ * walk that read ends there. `pastCover` holds the bounded parent run the walk reads past that
+ * element when it carries no identity of its own (#5533): a child of the target can overflow it,
+ * and the target then sits above the cover. The two parts carry different weight in the verdict:
+ * `chain` confirms the target by the ordinary identity rules, while `pastCover` confirms only an
+ * element whose nonempty identifier equals the target's at the target's own position within the
+ * capture band.
+ * `windowed`: the app does not fill the screen, so the hit test and snapshot rects are in different
+ * spaces. `failed`: the hit test or a read failed.
  */
 export type TouchReceiverReading =
-  | Readonly<{ kind: 'measured'; chain: readonly TouchReceiverElement[] }>
+  | Readonly<{
+      kind: 'measured';
+      chain: readonly TouchReceiverElement[];
+      pastCover?: readonly TouchReceiverElement[];
+    }>
   | Readonly<{ kind: 'windowed' }>
   | Readonly<{ kind: 'failed' }>;
 

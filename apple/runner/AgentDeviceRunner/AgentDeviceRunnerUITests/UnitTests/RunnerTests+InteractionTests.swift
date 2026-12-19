@@ -353,5 +353,110 @@ extension RunnerTests {
       let chain = try XCTUnwrap(response.data?.receiverChain)
       XCTAssertTrue(chain.contains { $0.label == element.label }, "\(chain)")
     }
+
+    /// Probes the centre of the cover-lab container with `identifier`: the measured chain that
+    /// ends at the first element holding the target frame, the parent run past an unnamed cover,
+    /// and the target frame the probe means to reach.
+    @MainActor
+    func measuredCoverLabReading(
+      identifier: String
+    ) throws -> (
+      chain: [TouchReceiverElementPayload],
+      pastCover: [TouchReceiverElementPayload]?,
+      targetFrame: CGRect
+    ) {
+      let container = app.descendants(matching: .any)[identifier]
+      XCTAssertTrue(container.waitForFixtureExistence(timeout: appExistenceTimeout))
+      let targetFrame = container.frame
+      let response = probeTouchReceiver(
+        app: app,
+        point: CGPoint(x: targetFrame.midX, y: targetFrame.midY),
+        targetFrame: targetFrame
+      )
+      XCTAssertEqual(response.data?.receiverRead, "measured")
+      return (
+        try XCTUnwrap(response.data?.receiverChain),
+        response.data?.receiverPastCover,
+        targetFrame
+      )
+    }
+
+    /// #5533: a child that overflows its container and is hidden from accessibility answers the hit
+    /// test at the container's centre. The walk reports the bounded parent run past that unnamed
+    /// cover apart from the chain, and the run reaches the container that carries the target's
+    /// identity.
+    @MainActor
+    func testTouchReceiverReadPastAnOversizedHiddenChildReachesItsContainer() throws {
+      app.launchArguments = ["--agent-device-cover-lab"]
+      app.launch()
+      defer {
+        invalidateCachedTarget(reason: "unit_test_cleanup")
+        app.terminate()
+      }
+      let (chain, pastCover, targetFrame) = try measuredCoverLabReading(
+        identifier: "cover-lab-descendant"
+      )
+      let hit = try XCTUnwrap(chain.first)
+      // Explicit evidence the hit is the overflowing glyph: it holds the container's frame and is
+      // larger, carries no identifier, and the run past it is nonempty.
+      XCTAssertTrue(
+        hit.rect.cgRect.contains(targetFrame),
+        "the hit must hold the target frame: \(hit.rect)"
+      )
+      XCTAssertGreaterThan(hit.rect.width, targetFrame.width)
+      XCTAssertGreaterThan(hit.rect.height, targetFrame.height)
+      XCTAssertNil(hit.identifier, "the hit is the overflowing glyph: \(chain)")
+      let run = try XCTUnwrap(pastCover)
+      XCTAssertFalse(run.isEmpty)
+      XCTAssertEqual(chain.count, 1, "the chain keeps exactly the walk that ends at the cover: \(chain)")
+      XCTAssertTrue(
+        run.contains { $0.identifier == "cover-lab-descendant" },
+        "the parent run must reach the container above the glyph: \(run)"
+      )
+    }
+
+    /// The same shape under a named independent overlay: the walk ends at that named cover, so no
+    /// parent run is read at all, and the press stays refused as covered.
+    @MainActor
+    func testTouchReceiverReadPastAnOversizedHiddenChildStopsAtAnIndependentOverlay() throws {
+      app.launchArguments = ["--agent-device-cover-lab"]
+      app.launch()
+      defer {
+        invalidateCachedTarget(reason: "unit_test_cleanup")
+        app.terminate()
+      }
+      let (chain, pastCover, targetFrame) = try measuredCoverLabReading(
+        identifier: "cover-lab-overlay-target"
+      )
+      let hit = try XCTUnwrap(chain.first)
+      // The overlay holds the target frame, and the named cover ends the search: the chain keeps
+      // exactly that one element and no parent run is read past it.
+      XCTAssertTrue(
+        hit.rect.cgRect.contains(targetFrame),
+        "the overlay must hold the target frame: \(hit.rect)"
+      )
+      XCTAssertEqual(hit.identifier ?? "", "cover-lab-overlay")
+      XCTAssertEqual(chain.count, 1, "the named cover ends the walk: \(chain)")
+      XCTAssertTrue(
+        (pastCover ?? []).isEmpty,
+        "a named cover reads no parent run: \(pastCover ?? [])"
+      )
+    }
+  }
+#endif
+
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS
+  extension RunnerTests {
+    /// #5744: the walk's name test trims like the classifier's normalizedText: a whitespace-only
+    /// attribute is no name and does not end the search past a cover.
+    func testHasNormalizedTextTrimsWhitespaceTheWayTheClassifierDoes() {
+      XCTAssertTrue(RunnerAXSnapshotBridge.hasNormalizedText("terms"))
+      XCTAssertTrue(RunnerAXSnapshotBridge.hasNormalizedText(" terms "))
+      XCTAssertTrue(RunnerAXSnapshotBridge.hasNormalizedText("\n\tterms \r"))
+      XCTAssertFalse(RunnerAXSnapshotBridge.hasNormalizedText("   "))
+      XCTAssertFalse(RunnerAXSnapshotBridge.hasNormalizedText("\n\t"))
+      XCTAssertFalse(RunnerAXSnapshotBridge.hasNormalizedText(nil))
+      XCTAssertFalse(RunnerAXSnapshotBridge.hasNormalizedText(NSNull()))
+    }
   }
 #endif

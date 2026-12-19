@@ -593,6 +593,54 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
                      (unsigned long)self.textEntryTotalEdits];
 }
 
+// One 18x18 container carrying an identity, with an accessibility-hidden 18x18 decoration box
+// inside it that holds a 23.6x23.6 glyph centered on the container: the glyph overflows the
+// container by 2.8 pt on every side, so the hit test at the container's centre answers the glyph,
+// which carries no identity of its own. The container takes the tap through its gesture
+// recognizer, as a Pressable takes a tap on its own decoration. `withOverlay` adds an independent
+// 60x60 control over the container's centre, so the overlay, not the container, receives the tap.
+- (void)addCoverLabContainerWithIdentifier:(NSString *)identifier
+                                     label:(NSString *)label
+                                   originY:(CGFloat)originY
+                               withOverlay:(BOOL)withOverlay {
+  UIView *container = [[UIView alloc] initWithFrame:CGRectMake(40, originY, 18, 18)];
+  container.isAccessibilityElement = YES;
+  container.accessibilityIdentifier = identifier;
+  container.accessibilityLabel = label;
+  [container addGestureRecognizer:[[UITapGestureRecognizer alloc]
+                                      initWithTarget:self
+                                      action:@selector(agentDeviceCoverLabContainerTapped:)]];
+  [self.view addSubview:container];
+
+  UIView *decoration = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 18, 18)];
+  decoration.accessibilityElementsHidden = YES;
+  [container addSubview:decoration];
+
+  UIView *glyph = [[UIView alloc] initWithFrame:CGRectMake(-2.8, -2.8, 23.6, 23.6)];
+  glyph.layer.borderColor = UIColor.separatorColor.CGColor;
+  glyph.layer.borderWidth = 0.42;
+  [decoration addSubview:glyph];
+
+  if (withOverlay) {
+    UIView *overlay = [[UIView alloc] initWithFrame:CGRectMake(19, originY - 21, 60, 60)];
+    overlay.isAccessibilityElement = YES;
+    overlay.accessibilityIdentifier = @"cover-lab-overlay";
+    overlay.accessibilityLabel = @"Cover lab overlay";
+    [overlay addGestureRecognizer:[[UITapGestureRecognizer alloc]
+                                      initWithTarget:self
+                                      action:@selector(agentDeviceCoverLabOverlayTapped:)]];
+    [self.view addSubview:overlay];
+  }
+}
+
+- (void)agentDeviceCoverLabContainerTapped:(UITapGestureRecognizer *)recognizer {
+  self.label.text = @"container tapped";
+}
+
+- (void)agentDeviceCoverLabOverlayTapped:(UITapGestureRecognizer *)recognizer {
+  self.label.text = @"overlay tapped";
+}
+
 - (void)presentAlertFixtureReplacement:(BOOL)replacement {
   NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
   BOOL sameTitle = [arguments containsObject:@"--agent-device-alert-same-title"];
@@ -1116,6 +1164,23 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
       toggle.on = index == 1;
       [self.view addSubview:toggle];
     }
+  }
+
+  // `--agent-device-cover-lab` builds the #5533 descendant shape twice: an 18x18 container whose
+  // accessibility-hidden decoration overflows it by a 23.6x23.6 glyph, once alone, where the
+  // glyph is the target's own child, and once under an independent overlay control, whose name
+  // ends the search before any parent run is read.
+  if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-cover-lab"]) {
+    self.label.accessibilityIdentifier = @"cover-lab-status";
+    self.label.text = @"cover lab";
+    [self addCoverLabContainerWithIdentifier:@"cover-lab-descendant"
+                                       label:@"Cover lab descendant"
+                                     originY:200
+                                 withOverlay:NO];
+    [self addCoverLabContainerWithIdentifier:@"cover-lab-overlay-target"
+                                       label:@"Cover lab overlay target"
+                                     originY:320
+                                 withOverlay:YES];
   }
 
   if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-regression"]) {

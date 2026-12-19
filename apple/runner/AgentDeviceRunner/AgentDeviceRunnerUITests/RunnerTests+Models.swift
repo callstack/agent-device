@@ -634,8 +634,12 @@ struct DataPayload: Codable {
   /// not fill the screen, or `failed` when the hit test or a read failed.
   var receiverRead: String?
   /// The element hit-tested at the point, then its ancestors, nearest first, up to the first
-  /// one whose frame holds the target's frame.
+  /// one whose frame holds the target's frame. The chain never grows past that element.
   var receiverChain: [TouchReceiverElementPayload]?
+  /// The bounded parent run read past an unnamed element that holds the target's frame (#5533):
+  /// a child of the target can overflow it, and the target then sits above the cover. Reported
+  /// apart from `receiverChain`, which keeps exactly the walk that ends at the cover.
+  var receiverPastCover: [TouchReceiverElementPayload]?
 }
 
 /// One element of a `touchReceiver` chain, in screen points.

@@ -35,6 +35,12 @@ static const NSTimeInterval RunnerAXTouchReceiverTimeout = 1.0;
 static const NSUInteger RunnerAXTouchReceiverMaxElements = 32;
 // Points by which an element's frame may miss the target's and still hold it.
 static const CGFloat RunnerAXTouchReceiverFrameTolerance = 1.0;
+// Parent reads the walk makes past an unnamed element that holds a larger-than-target frame: the
+// target's own overflowing child can be that element (#5533), and the target then sits above it.
+// Bounded so a real cover above the target stays a short read; at the bound the run is cut short
+// and the chain still answers — a target reached within the reads made is still confirmed, and one
+// beyond them leaves the refusal the cover earned.
+static const NSUInteger RunnerAXTouchReceiverPastCoverReads = 8;
 
 // The AX call is a synchronous XPC round trip that cannot be cancelled once issued, so the
 // timeout above only frees the caller — the call keeps running. Containment needs both parts:
@@ -791,8 +797,8 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   return [values isKindOfClass:NSDictionary.class] ? values : nil;
 }
 
-+ (nullable NSArray<NSDictionary<NSString *, id> *> *)touchReceiverChainAtPoint:(CGPoint)point
-                                                                    targetFrame:(CGRect)targetFrame
++ (nullable NSDictionary<NSString *, NSArray<NSDictionary<NSString *, id> *> *> *)
+    touchReceiverReadingAtPoint:(CGPoint)point targetFrame:(CGRect)targetFrame
 {
   NSString *identifierKey = @"XC_kAXXCAttributeIdentifier";
   NSString *labelKey = @"XC_kAXXCAttributeLabel";
@@ -802,15 +808,29 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   // One deadline bounds the hit test and every read of the walk.
   NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:RunnerAXTouchReceiverTimeout];
   NSMutableArray<NSDictionary<NSString *, id> *> *chain = [NSMutableArray array];
+  // The parent run past an unnamed cover, created on the first probe read and reported apart from
+  // the chain, so the chain keeps exactly the walk that ends at the cover.
+  NSMutableArray<NSDictionary<NSString *, id> *> *pastCover = nil;
+  NSMutableArray<NSDictionary<NSString *, id> *> *run = chain;
   NSString *stage = @"limit";
+  NSUInteger pastCoverReads = 0;
   id current = [self elementAtPoint:point before:deadline];
   if (nil == current) {
     stage = @"hit-test";
   }
-  while (nil != current && chain.count < RunnerAXTouchReceiverMaxElements) {
+  while (nil != current && chain.count + pastCover.count < RunnerAXTouchReceiverMaxElements) {
+    if (nil != pastCover && ++pastCoverReads > RunnerAXTouchReceiverPastCoverReads) {
+      // The bound is reached: the chain read so far still answers, with the run cut short.
+      return [self touchReceiverReadingWithChain:chain pastCover:pastCover];
+    }
     NSDictionary *values = [self attributes:attributes ofElement:current before:deadline];
     CGRect frame = CGRectNull;
     if (nil == values || ![self readFrame:values[frameKey] into:&frame]) {
+      // Past the cover the parent run is best-effort: the chain read so far still answers the
+      // walk, and a truncated run confirms the target only if it reached it.
+      if (nil != pastCover) {
+        return [self touchReceiverReadingWithChain:chain pastCover:pastCover];
+      }
       stage = deadline.timeIntervalSinceNow <= 0 ? @"timeout" : @"read";
       break;
     }
@@ -829,19 +849,61 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     if ([label isKindOfClass:NSString.class] && [label length] > 0) {
       entry[@"label"] = label;
     }
-    [chain addObject:entry];
+    [run addObject:entry];
     id parent = values[parentKey];
-    // The walk stops at the first element larger than the target that holds it: no ancestor
-    // past it can be the target.
-    if ([self frame:frame holdsLargerThanTargetFrame:targetFrame] || nil == parent ||
-        [parent isKindOfClass:NSNull.class]) {
-      return chain;
+    if (nil == parent || [parent isKindOfClass:NSNull.class]) {
+      return [self touchReceiverReadingWithChain:chain pastCover:pastCover];
+    }
+    if (nil == pastCover) {
+      // The walk ends at the first element larger than the target that holds it, but that element
+      // is not necessarily above the target: the target's own child can overflow it (#5533), and
+      // then the target sits among the child's parents. An element carrying a name of its own ends
+      // the search, as a cover with another identity does in the classifier; an unnamed one lets
+      // the walk read a bounded parent run past it — at most
+      // RunnerAXTouchReceiverPastCoverReads (8) reads — reported apart from the chain, so the
+      // chain never grows past the cover. Whether an element in that run is the target stays the
+      // classifier's call, made from identity, never from this geometry.
+      if ([self frame:frame holdsLargerThanTargetFrame:targetFrame]) {
+        if ([self hasNormalizedText:identifier] || [self hasNormalizedText:label]) {
+          return [self touchReceiverReadingWithChain:chain pastCover:pastCover];
+        }
+        pastCover = [NSMutableArray array];
+        run = pastCover;
+      }
     }
     current = parent;
+  }
+  if (nil != pastCover) {
+    // The total cap cut the run short: the measured prefix and the partial run still answer,
+    // exactly as the past-cover bound does.
+    return [self touchReceiverReadingWithChain:chain pastCover:pastCover];
   }
   NSLog(@"AGENT_DEVICE_RUNNER_TOUCH_RECEIVER_FAILED stage=%@ read=%lu", stage,
         (unsigned long)chain.count);
   return nil;
+}
+
++ (NSDictionary<NSString *, NSArray<NSDictionary<NSString *, id> *> *> *)
+    touchReceiverReadingWithChain:(NSArray<NSDictionary<NSString *, id> *> *)chain
+                        pastCover:(nullable NSArray<NSDictionary<NSString *, id> *> *)pastCover
+{
+  NSMutableDictionary<NSString *, id> *reading = [NSMutableDictionary dictionary];
+  reading[@"chain"] = chain;
+  if (nil != pastCover && pastCover.count > 0) {
+    reading[@"pastCover"] = pastCover;
+  }
+  return reading;
+}
+
+// The walk's name test, matching the classifier's normalizedText: a value that trims to nothing is
+// no name, so a whitespace-only identifier or label does not end the search past a cover.
++ (BOOL)hasNormalizedText:(nullable id)value
+{
+  if (![value isKindOfClass:NSString.class]) {
+    return NO;
+  }
+  return [[(NSString *)value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+      length] > 0;
 }
 
 + (BOOL)readFrame:(id)value into:(CGRect *)frame
