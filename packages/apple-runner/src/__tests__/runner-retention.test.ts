@@ -39,6 +39,8 @@ async function servingSession(): Promise<RunnerSession> {
 async function observe(session: RunnerSession, onLost = vi.fn()): Promise<void> {
   observeRunnerListener(session, onLost);
   assert.equal(await session.listenerWatch?.ready, true);
+  // A connected watch is the only one whose later loss proves the listener died (#5276).
+  assert.equal(session.listenerWatch?.connected, true);
   await vi.waitFor(() => assert.ok(connections.length));
 }
 
@@ -61,6 +63,8 @@ test('a refused watch is never attached to a later listener on the same port', a
   await new Promise<void>((resolve) => listener.close(() => resolve()));
   observeRunnerListener(session, vi.fn());
   assert.equal(await session.listenerWatch?.ready, false);
+  // The watch never connected, so its loss is not proof a serving listener died (#5276).
+  assert.equal(session.listenerWatch?.connected, false);
   const replacement = net.createServer((socket) => connections.push(socket));
   await new Promise<void>((resolve) =>
     replacement.listen(session.endpoint.port, '127.0.0.1', resolve),

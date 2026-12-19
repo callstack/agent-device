@@ -65,6 +65,7 @@ import {
   canWorkWithRunnerSession,
   isRunnerMainThreadOccupied,
   resolveRunnerSessionLiveness,
+  runnerListenerWatchProvedLost,
   RunnerCommandAccounting,
   type RunnerSession,
   type RunnerSessionLiveness,
@@ -428,8 +429,23 @@ async function isRunnerSessionServing(
     await stopRunnerSessionInternal(device.id, existing, { graceful: false });
     return false;
   }
+  const listenerProvedLost = runnerListenerWatchProvedLost(existing);
   const liveness = readRunnerSessionLivenessFor(existing);
   if (liveness === 'gone') {
+    // A live-process session reads gone only when its own watcher proved the listener died: the
+    // runner app is gone while its xcodebuild may outlive it, and the reason belongs on the
+    // invalidation (#5276). The process axis needs no reason of its own here.
+    if (listenerProvedLost) {
+      emitDiagnostic({
+        level: 'warn',
+        phase: 'ios_runner_session_invalidated',
+        data: {
+          deviceId: device.id,
+          sessionId: existing.sessionId,
+          reason: 'runner_listener_lost',
+        },
+      });
+    }
     await measureRunnerStartupStep({}, 'stop_stale_session', async () => {
       await stopRunnerSessionInternal(device.id, existing, {
         graceful: false,
@@ -581,6 +597,10 @@ function readRunnerSessionLivenessFor(session: RunnerSession): RunnerSessionLive
   return resolveRunnerSessionLiveness({
     state: session.state,
     processRunning: session.launch.isRunning(),
+    // The one serving fact the session cannot see itself: whether its watched listener is still
+    // there. Read through the same resolver every liveness reader uses, so the reuse decision and
+    // the request's recycle admission cannot disagree about the generation (#5276).
+    listenerLost: runnerListenerWatchProvedLost(session),
   });
 }
 
