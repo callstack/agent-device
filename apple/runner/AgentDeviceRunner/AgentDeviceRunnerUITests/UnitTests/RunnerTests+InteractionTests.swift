@@ -354,6 +354,33 @@ extension RunnerTests {
       XCTAssertTrue(chain.contains { $0.label == element.label }, "\(chain)")
     }
 
+    /// Probes the centre of the cover-lab container with `identifier`: the measured chain that
+    /// ends at the first element holding the target frame, the parent run past an unnamed cover,
+    /// and the target frame the probe means to reach.
+    @MainActor
+    func measuredCoverLabReading(
+      identifier: String
+    ) throws -> (
+      chain: [TouchReceiverElementPayload],
+      pastCover: [TouchReceiverElementPayload]?,
+      targetFrame: CGRect
+    ) {
+      let container = app.descendants(matching: .any)[identifier]
+      XCTAssertTrue(container.waitForFixtureExistence(timeout: appExistenceTimeout))
+      let targetFrame = container.frame
+      let response = probeTouchReceiver(
+        app: app,
+        point: CGPoint(x: targetFrame.midX, y: targetFrame.midY),
+        targetFrame: targetFrame
+      )
+      XCTAssertEqual(response.data?.receiverRead, "measured")
+      return (
+        try XCTUnwrap(response.data?.receiverChain),
+        response.data?.receiverPastCover,
+        targetFrame
+      )
+    }
+
     /// #5533: a child that overflows its container and is hidden from accessibility answers the hit
     /// test at the container's centre. The walk reports the bounded parent run past that unnamed
     /// cover apart from the chain, and the run reaches the container that carries the target's
@@ -366,22 +393,25 @@ extension RunnerTests {
         invalidateCachedTarget(reason: "unit_test_cleanup")
         app.terminate()
       }
-      let container = app.descendants(matching: .any)["cover-lab-descendant"]
-      XCTAssertTrue(container.waitForFixtureExistence(timeout: appExistenceTimeout))
-      let response = probeTouchReceiver(
-        app: app,
-        point: CGPoint(x: container.frame.midX, y: container.frame.midY),
-        targetFrame: container.frame
+      let (chain, pastCover, targetFrame) = try measuredCoverLabReading(
+        identifier: "cover-lab-descendant"
       )
-
-      XCTAssertEqual(response.data?.receiverRead, "measured")
-      let chain = try XCTUnwrap(response.data?.receiverChain)
-      XCTAssertNil(chain.first?.identifier, "the hit is the overflowing glyph: \(chain)")
-      XCTAssertEqual(chain.count, 1, "the chain keeps exactly the walk that ends at the cover: \(chain)")
-      let pastCover = try XCTUnwrap(response.data?.receiverPastCover)
+      let hit = try XCTUnwrap(chain.first)
+      // Explicit evidence the hit is the overflowing glyph: it holds the container's frame and is
+      // larger, carries no identifier, and the run past it is nonempty.
       XCTAssertTrue(
-        pastCover.contains { $0.identifier == "cover-lab-descendant" },
-        "the parent run must reach the container above the glyph: \(pastCover)"
+        hit.rect.cgRect.contains(targetFrame),
+        "the hit must hold the target frame: \(hit.rect)"
+      )
+      XCTAssertGreaterThan(hit.rect.width, targetFrame.width)
+      XCTAssertGreaterThan(hit.rect.height, targetFrame.height)
+      XCTAssertNil(hit.identifier, "the hit is the overflowing glyph: \(chain)")
+      let run = try XCTUnwrap(pastCover)
+      XCTAssertFalse(run.isEmpty)
+      XCTAssertEqual(chain.count, 1, "the chain keeps exactly the walk that ends at the cover: \(chain)")
+      XCTAssertTrue(
+        run.contains { $0.identifier == "cover-lab-descendant" },
+        "the parent run must reach the container above the glyph: \(run)"
       )
     }
 
@@ -396,20 +426,19 @@ extension RunnerTests {
         invalidateCachedTarget(reason: "unit_test_cleanup")
         app.terminate()
       }
-      let container = app.descendants(matching: .any)["cover-lab-overlay-target"]
-      XCTAssertTrue(container.waitForFixtureExistence(timeout: appExistenceTimeout))
-      let response = probeTouchReceiver(
-        app: app,
-        point: CGPoint(x: container.frame.midX, y: container.frame.midY),
-        targetFrame: container.frame
+      let (chain, pastCover, targetFrame) = try measuredCoverLabReading(
+        identifier: "cover-lab-overlay-target"
       )
-
-      XCTAssertEqual(response.data?.receiverRead, "measured")
-      let chain = try XCTUnwrap(response.data?.receiverChain)
-      XCTAssertEqual(chain.first?.identifier ?? "", "cover-lab-overlay")
+      let hit = try XCTUnwrap(chain.first)
+      // The overlay holds the target frame, and the container sits beside it, never above it.
+      XCTAssertTrue(
+        hit.rect.cgRect.contains(targetFrame),
+        "the overlay must hold the target frame: \(hit.rect)"
+      )
+      XCTAssertEqual(hit.identifier ?? "", "cover-lab-overlay")
       XCTAssertFalse(
-        (response.data?.receiverPastCover ?? []).contains { $0.identifier == "cover-lab-overlay-target" },
-        "the container sits beside the overlay, never above it: \(response.data?.receiverPastCover ?? [])"
+        (pastCover ?? []).contains { $0.identifier == "cover-lab-overlay-target" },
+        "the container sits beside the overlay, never above it: \(pastCover ?? [])"
       )
     }
   }
