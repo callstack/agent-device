@@ -653,17 +653,26 @@ function borrowedAttemptClaimLostResponse(device: DeviceInfo, deviceKey: string)
 }
 
 /**
- * Revalidates a borrowed parent claim after async preparation and before any app effects
- * (#5129): the captured parent must still be live and this device's record must still be
- * exactly the ownership this attempt borrowed. Read-only; it never hands over a release token.
+ * #5129: the post-preparation ownership gate of an open, shared by new and existing sessions:
+ * it renews the session's own claim and, for a borrowed attempt open, re-verifies the parent's
+ * ownership before any app effect; it returns the refusal when either claim was lost.
  */
-export function revalidateBorrowedAttemptParentClaim(params: {
+export async function settleOpenOwnershipAfterPreparation(params: {
   req: DaemonRequest;
   host: HostEnvironment;
   device: DeviceInfo;
-  borrowed: DeviceClaim;
+  ownClaim: DeviceClaimSessionOwnership | undefined;
+  borrowedClaim: DeviceClaim | undefined;
   sessionStore: SessionStore;
-}): DaemonResponse | undefined {
+}): Promise<SessionOpenResult | undefined> {
+  const reclaimed = await renewOpenSessionClaim(
+    params.device,
+    params.ownClaim,
+    params.host.env,
+    (owner) => claimOwnerVisible(params.req, params.sessionStore, owner),
+  );
+  if (reclaimed) return { type: 'response', response: reclaimed };
+  if (params.borrowedClaim === undefined) return undefined;
   const parentRef = params.req.internal?.testAttemptParent;
   const requestScopeRoot = resolveCallerScopeRoot(requestCwd(params.req, params.host));
   const stillHeld =
@@ -672,10 +681,10 @@ export function revalidateBorrowedAttemptParentClaim(params: {
     findCoveringOpenSessionClaim({
       device: params.device,
       parentOwnership: {
-        deviceKey: params.borrowed.deviceKey,
-        ownerToken: params.borrowed.ownerToken,
-        ownerPid: params.borrowed.ownerPid,
-        ownerStartTime: params.borrowed.ownerStartTime,
+        deviceKey: params.borrowedClaim.deviceKey,
+        ownerToken: params.borrowedClaim.ownerToken,
+        ownerPid: params.borrowedClaim.ownerPid,
+        ownerStartTime: params.borrowedClaim.ownerStartTime,
       },
       coveredClaimIsOwnedByRequest: (claim) =>
         resolveCallerScopeRoot(claim.workspace) === requestScopeRoot,
@@ -683,7 +692,13 @@ export function revalidateBorrowedAttemptParentClaim(params: {
     }) !== undefined;
   return stillHeld
     ? undefined
-    : borrowedAttemptClaimLostResponse(params.device, params.borrowed.deviceKey);
+    : {
+        type: 'response',
+        response: borrowedAttemptClaimLostResponse(
+          params.device,
+          params.borrowedClaim.deviceKey,
+        ),
+      };
 }
 
 export type BorrowedAttemptClaimResolution =
@@ -859,21 +874,15 @@ export async function openNewSessionWithDeviceClaim(params: {
     // Stamping here is what covers a boot preparation caused for this very open; from
     // `completeOpenCommand` on, a relaunch-close or a runtime-hint write may already have touched the
     // app, so a failure from that point cannot prove ownership was never established.
-    const reclaimed = await renewOpenSessionClaim(device, deviceClaim, params.host.env, (owner) =>
-      claimOwnerVisible(req, sessionStore, owner),
-    );
-    if (reclaimed) return { type: 'response', response: reclaimed };
-    // A borrowed open renews nothing: re-verify the parent's claim before any app effect.
-    if (borrowedParentClaim !== undefined) {
-      const lost = revalidateBorrowedAttemptParentClaim({
-        req,
-        host: params.host,
-        device,
-        borrowed: borrowedParentClaim,
-        sessionStore,
-      });
-      if (lost) return { type: 'response', response: lost };
-    }
+    const ownershipRefused = await settleOpenOwnershipAfterPreparation({
+      req,
+      host: params.host,
+      device,
+      ownClaim: deviceClaim,
+      borrowedClaim: borrowedParentClaim,
+      sessionStore,
+    });
+    if (ownershipRefused) return ownershipRefused;
     effects.mayHaveStarted = true;
     const requestedPositionals = req.positionals ?? [];
     // `open <app> <url>` carries both positionals. Collapsing to the resolved target would drop the

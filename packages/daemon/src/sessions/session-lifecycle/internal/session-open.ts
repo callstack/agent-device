@@ -59,9 +59,9 @@ import {
 import {
   completeOpenCommand,
   openNewSessionWithDeviceClaim,
-  revalidateBorrowedAttemptParentClaim,
   resolveBorrowedAttemptClaim,
   renewOpenSessionClaim,
+  settleOpenOwnershipAfterPreparation,
   type SessionOpenResult,
 } from './session-open-execution.ts';
 import { deviceClaimRuleForOwner } from '../../../resources/device/device-claim-rule.ts';
@@ -266,23 +266,15 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
     });
 
     requireOpenSessionAdmission(req, sessionStore, existingRef);
-    const reclaimed = await renewOpenSessionClaim(
+    const ownershipRefused = await settleOpenOwnershipAfterPreparation({
+      req,
+      host: params.host,
       device,
-      sessionStore.requireCurrent(existingRef).deviceClaim,
-      params.host.env,
-      (owner) => claimOwnerVisible(req, sessionStore, owner),
-    );
-    if (reclaimed) return { type: 'response', response: reclaimed };
-    if (borrowedParentClaim !== undefined) {
-      const lost = revalidateBorrowedAttemptParentClaim({
-        req,
-        host: params.host,
-        device,
-        borrowed: borrowedParentClaim,
-        sessionStore,
-      });
-      if (lost) return { type: 'response', response: lost };
-    }
+      ownClaim: sessionStore.requireCurrent(existingRef).deviceClaim,
+      borrowedClaim: borrowedParentClaim,
+      sessionStore,
+    });
+    if (ownershipRefused) return ownershipRefused;
 
     return await completeOpenCommand({
       req,
