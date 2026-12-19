@@ -19,7 +19,7 @@ export function bindWebDriverApplicationLifecycle(
   return bindDirectApplicationLifecycle({
     owner: 'WebDriver',
     openTargetIdentity: 'bundle-id',
-    closeBeforeRelaunch: true,
+    closeBeforeRelaunch: false,
     binding: bindProviderApplicationLifecycleInteractor({
       device: params.device,
       signal: params.signal,
