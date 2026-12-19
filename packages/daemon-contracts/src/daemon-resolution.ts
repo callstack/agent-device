@@ -395,6 +395,9 @@ export const DAEMON_LIFECYCLE_REASONS = {
   shuttingDown: { reason: 'daemon_shutting_down' },
   // Startup failed while this request waited for recovery.
   startupFailed: { reason: 'daemon-startup-failed' },
+  // The host refused this daemon's own process-identity reads, so no lifecycle fence can be
+  // verified; `details.identityUnavailable` names the refused read.
+  identityUnavailable: { reason: 'daemon-identity-unavailable' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 
 /**

@@ -17,7 +17,12 @@ import {
   ownerRefusal,
   type DaemonStopResult,
 } from '@agent-device/daemon-contracts/daemon-stop';
-import type { OwnerIdentity } from '@agent-device/host-kit/process';
+import {
+  describeProcessIdentityReadUnavailable,
+  isProcessIdentityReadRefusal,
+  readProcessIdentityReadAvailability,
+  type OwnerIdentity,
+} from '@agent-device/host-kit/process';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { daemonRecordUnreadableError } from './daemon-lifecycle-errors.ts';
@@ -30,7 +35,17 @@ const DAEMON_STOP_REFUSAL_REASONS = {
   // The registered daemon has the connection's pid, but no readable start time proves it is the same
   // lifetime or a successor, so nothing was signaled.
   identityUnproven: { reason: 'daemon-identity-unproven' },
+  // The host refused the process-identity reads a stop needs to prove the registered daemon's
+  // lifetime, so the stop signaled nothing; `details.identityUnavailable` names the refused read.
+  identityReadRefused: { reason: 'daemon-identity-read-refused' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
+
+// The retained termination reasons a stop reaches when it never got to name the process, either
+// because no lifetime was recorded or because the host would not confirm the recorded one.
+const LIFETIME_UNPROVEN_TERMINATION_REASONS: readonly string[] = [
+  'missing-start-time',
+  'identity-unverified',
+];
 
 export type RecordedDaemonStopOptions = Readonly<{
   /** Refuses up front unless the record proves a detached daemon, whose process tree a cleanup may walk. */
@@ -66,7 +81,7 @@ export async function stopRecordedDaemon(
     });
   } catch (error) {
     const successor = expected && confirmedSuccessor(error, expected, target.paths);
-    if (!successor) throw error;
+    if (!successor) throw await discloseIdentityReadRefusal(error, target.paths);
     return successor;
   }
   return mergeDaemonShutdownReport(
@@ -124,6 +139,49 @@ function exitedButRetirementContended(error: unknown): boolean {
     retirement?.status === 'retained' &&
     (retirement.reason === 'lock-busy' || retirement.reason === 'registration-replaced') &&
     retirement.termination?.status === 'exited'
+  );
+}
+
+/**
+ * Answers a stop that never got to name the process with the refusal that kept it from naming it.
+ * The stop still refused and still signaled nothing; only the named reason changes, from an
+ * unconfirmable retirement to the host's refused identity read, so the caller stops hunting daemon
+ * state or host load. A host that answers identity reads leaves the original error untouched, and
+ * so does a stop refused for any other reason.
+ */
+async function discloseIdentityReadRefusal(error: unknown, paths: DaemonPaths): Promise<unknown> {
+  if (!(error instanceof AppError)) return error;
+  const terminationReason = error.details?.terminationReason;
+  if (
+    typeof terminationReason !== 'string' ||
+    !LIFETIME_UNPROVEN_TERMINATION_REASONS.includes(terminationReason)
+  )
+    return error;
+  // The record was written by another process, so the evidence this client gathers is its own
+  // read of the same host: a refusal here is the host's policy, not a claim about the daemon.
+  const availability = await readProcessIdentityReadAvailability(process.pid);
+  if (availability.available) return error;
+  const unavailable = availability.unavailable;
+  if (!isProcessIdentityReadRefusal(unavailable)) return error;
+  return new AppError(
+    'COMMAND_FAILED',
+    'The daemon was not stopped, and this host refuses the process-identity reads that would prove its lifetime: ' +
+      describeProcessIdentityReadUnavailable(unavailable),
+    {
+      reason: DAEMON_STOP_REFUSAL_REASONS.identityReadRefused.reason,
+      stateDir: paths.baseDir,
+      pid: error.details?.pid,
+      ...(error.details?.processStartTime !== undefined
+        ? { processStartTime: error.details.processStartTime }
+        : {}),
+      terminationReason: error.details?.terminationReason,
+      identityUnavailable: unavailable,
+      // The retirement verdict and its evidence travel on, so nothing is lost by the new reason.
+      retirement: error.details?.retirement,
+      hint:
+        'Nothing was signaled, and retrying here cannot prove the lifetime. Run agent-device ' +
+        'outside the sandbox that refuses process-table reads, or stop the daemon by its own means.',
+    },
   );
 }
 

@@ -42,6 +42,15 @@ export {
   waitForProcessExit,
   writeHostStderr,
 } from './internal/host-process.ts';
+export {
+  PROCESS_IDENTITY_READ_REASONS,
+  type ProcessIdentityReadAvailability,
+  type ProcessIdentityReadUnavailable,
+  type ProcessIdentityReadUnavailableReason,
+  describeProcessIdentityReadUnavailable,
+  isProcessIdentityReadRefusal,
+  readProcessIdentityReadAvailability,
+} from './internal/host-process-availability.ts';
 export { signalProcessGroupBestEffort } from './internal/exec.ts';
 export {
   reapOwnedProcessRecordsAtStartup,
