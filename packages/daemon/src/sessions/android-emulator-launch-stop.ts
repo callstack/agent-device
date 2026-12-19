@@ -7,14 +7,21 @@ import type {
 import { ANDROID_EMULATOR_LAUNCH_KEEP_REASONS } from '@agent-device/contracts/device-readiness-runtime';
 import {
   canonicalLocalDeviceKey,
+  claimMatchesOwnership,
   deviceClaimIdentity,
   withDeviceClaimLockHeld,
+  type DeviceClaim,
 } from '@agent-device/daemon-contracts/device-claims';
 import { inspectDeviceClaimAdmission } from '@agent-device/daemon-contracts/device-claim-recovery';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import type { DaemonRequest } from '../core/daemon-request.ts';
 import type { SessionStore } from '../core/session-store.ts';
 import { findSessionHoldingDevice } from './open-device-contention-wait.ts';
+import { resolveCallerScopeRoot } from './session-routing.ts';
+
+/** The request's scoped device observation, when the request carries one. */
+type DeviceObservation = NonNullable<NonNullable<DaemonRequest['internal']>['snapshotObservation']>;
 
 /** The composed stop of one request's readiness input. */
 export type AndroidEmulatorLaunchStop = NonNullable<
@@ -26,15 +33,17 @@ export type AndroidEmulatorLaunchStop = NonNullable<
  * store, this request's session, workspace, and command). Every daemon route that can fail a boot
  * composes its stop from these, so the stop is the route's own by construction (#4993).
  */
-export type AndroidEmulatorLaunchStopContext = Readonly<{
-  sessionStore: SessionStore;
-  sessionName: string;
-  workspace: string;
-  /** This request's command, which is the claim decision the ownership answer mirrors. */
-  command: string;
-  /** This daemon's policy denies `device-shutdown`, so no launch stop may signal anything. */
-  deviceShutdownDenied: boolean;
-}>;
+export type AndroidEmulatorLaunchStopContext = Readonly<
+  {
+    sessionStore: SessionStore;
+    sessionName: string;
+    workspace: string;
+    /** This request's command, which is the claim decision the ownership answer mirrors. */
+    command: string;
+    /** This daemon's policy denies `device-shutdown`, so no launch stop may signal anything. */
+    deviceShutdownDenied: boolean;
+  } & CoveredClaimProof
+>;
 
 /** The state the ownership answer reads: the device, and this request's place in the session store. */
 type DeviceOwnership = Readonly<{
@@ -42,6 +51,20 @@ type DeviceOwnership = Readonly<{
   sessionName: string;
   workspace: string;
   device: DeviceInfo;
+}>;
+
+/**
+ * The proof that a live claim is the request's own, mirroring the acquisition path
+ * (resources/device/device-claim-admission.ts): the request's live observation proves the claim by
+ * its recorded token, and without an observation the caller's canonical workspace root does. A
+ * claim under this request's session name that proves neither — a stale record, a copied address,
+ * another workspace — is not the request's, and the stop reads it as another owner's.
+ */
+type CoveredClaimProof = Readonly<{
+  /** The caller's raw cwd, the identity the implicit session address hashes. */
+  callerCwd: string | undefined;
+  /** The request's scoped device observation, when the request carries one. */
+  observation?: DeviceObservation;
 }>;
 
 /**
@@ -132,7 +155,7 @@ async function settleUnownedLaunch(
  * under another address, or a claim whose acquisition this request would refuse.
  */
 async function seesDeviceHeldByOther(
-  params: DeviceOwnership & Readonly<{ command: string }>,
+  params: DeviceOwnership & Readonly<{ command: string }> & CoveredClaimProof,
 ): Promise<boolean> {
   return holdsDeviceInAnotherSession(params) || (await claimHeldByAnotherOwner(params));
 }
@@ -150,12 +173,14 @@ export function holdsDeviceInAnotherSession(params: DeviceOwnership): boolean {
 
 /**
  * Whether the device's claim refuses this request, answered by the acquisition path's own
- * side-effect-free decision for this request's command, session, and workspace: a claim whose
- * recovery is retained refuses exactly as acquisition refuses it, so the stop treats it as held.
- * An ownership answer that cannot be read is an exception, and the caller keeps the launch.
+ * side-effect-free decision for this request's command, session, workspace, and covered-claim
+ * proof: a claim whose recovery is retained refuses exactly as acquisition refuses it, and a claim
+ * the request proves its own — by its live observation's token, or by the caller's workspace root —
+ * is adopted instead of refused. An ownership answer that cannot be read is an exception, and the
+ * caller keeps the launch.
  */
 export async function claimHeldByAnotherOwner(
-  params: DeviceOwnership & Readonly<{ command: string }>,
+  params: DeviceOwnership & Readonly<{ command: string }> & Partial<CoveredClaimProof>,
 ): Promise<boolean> {
   const admission = await inspectDeviceClaimAdmission({
     device: params.device,
@@ -164,9 +189,32 @@ export async function claimHeldByAnotherOwner(
     workspace: params.workspace,
     stateDir: params.sessionStore.resolveDaemonStateDir(),
     env: params.sessionStore.host.env,
-    coveredClaimIsOwnedByRequest: () => false,
+    coveredClaimIsOwnedByRequest: coveredClaimIsOwnedByRequest(params),
   });
   return admission.status === 'refused';
+}
+
+/**
+ * The covered-claim answer the acquisition path gives (resources/device/device-claim-admission.ts):
+ * a live observation proves a claim by the ownership recorded for this request's session, and a
+ * request without an observation proves it by the canonical workspace root both the request and the
+ * claim carry. Neither proof is the session name, which is copyable (#3345): a stale record under a
+ * copied address answers `false`, and the stop reads it as another owner's.
+ */
+function coveredClaimIsOwnedByRequest(
+  params: Partial<CoveredClaimProof>,
+): (claim: DeviceClaim) => boolean {
+  const observation = params.observation;
+  if (observation) {
+    const coverage = observation.claimCoverage;
+    return (claim) => {
+      observation.assertCurrent();
+      return coverage !== undefined && claimMatchesOwnership(claim, coverage.ownership);
+    };
+  }
+  const requestScopeRoot = resolveCallerScopeRoot(params.callerCwd);
+  return (claim) =>
+    requestScopeRoot === undefined || resolveCallerScopeRoot(claim.workspace) === requestScopeRoot;
 }
 
 /**

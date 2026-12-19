@@ -72,7 +72,12 @@ export async function ensureAndroidReady(
   signal: AbortSignal,
 ): Promise<DeviceInfo> {
   signal.throwIfAborted();
-  if (device.kind === 'emulator' && (device.booted !== true || !isRunningEmulator(device))) {
+  // A device addressed by its emulator serial is running: readiness waits for that serial to boot
+  // and never discovers or launches around it, so a device that leaves inventory between reads is
+  // answered by its own wait — a boot timeout or a failed probe — and never by a cold launch of a
+  // replacement for the same AVD (#5745). Only a device addressed by AVD name, which inventory
+  // cannot see running, takes the bring-up path.
+  if (device.kind === 'emulator' && !isRunningEmulator(device)) {
     return await ensureEmulatorReady(host, device, input, signal);
   }
   if (device.booted !== true) {

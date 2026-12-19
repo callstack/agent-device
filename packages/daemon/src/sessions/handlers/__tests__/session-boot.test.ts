@@ -267,6 +267,7 @@ async function runRealReadinessBoot(params: {
           sessionName: 'default',
           workspace: process.cwd(),
           command: params.command,
+          callerCwd: process.cwd(),
           deviceShutdownDenied: false,
         }),
       })

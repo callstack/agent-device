@@ -89,7 +89,11 @@ test('cancellation interrupts Android boot polling and hands the launched emulat
 
 function timedHost(overrides: { bootCompleted: string; discover: () => DeviceInfo[] }) {
   let now = 1_000;
-  const run = vi.fn(async () => ({ stdout: overrides.bootCompleted, stderr: '', exitCode: 0 }));
+  const run = vi.fn(async (_request?: { executable?: string; args?: readonly string[] }) => ({
+    stdout: overrides.bootCompleted,
+    stderr: '',
+    exitCode: 0,
+  }));
   const terminate = vi.fn(async () => {});
   const launch = vi.fn(async () => 4242);
   const host = {
@@ -760,6 +764,52 @@ test('an emulator that was already running is not stopped when its boot probe fa
     ),
   ).rejects.toMatchObject({ details: { reason: 'BOOT_COMMAND_FAILED' } });
   expect(terminate).not.toHaveBeenCalled();
+});
+
+// #5745: a route that resolved a running-but-booting emulator at its own serial — the close path's
+// `ensureReady` is one — must keep readiness on that serial. If the emulator leaves inventory
+// between reads, inventory can now list the same AVD stopped, and discovering by name would cold
+// launch a replacement for it. Readiness waits on the serial instead, and a replacement is never
+// launched for a device the request named by serial.
+test('a running emulator that leaves inventory between reads is waited on by its serial, never replaced', async () => {
+  const { host, run, launch } = timedHost({
+    bootCompleted: '0',
+    discover: () => [stoppedAvd()],
+  });
+
+  await expect(
+    ensureAndroidReady(
+      host,
+      runningEmulator(),
+      { headless: false, deadlineAtMs: 5_000 },
+      new AbortController().signal,
+    ),
+  ).rejects.toMatchObject({ details: { reason: 'boot_timeout' } });
+
+  // The wait ran on the serial the request named, and nothing was launched for the stopped AVD
+  // that inventory now lists instead.
+  expect(launch).not.toHaveBeenCalled();
+  expect(run.mock.calls[0]?.[0]?.args).toContain('emulator-5554');
+});
+
+test('a running emulator that finishes booting is reported booted on its own serial', async () => {
+  const { host, run, launch } = timedHost({
+    bootCompleted: '1',
+    discover: () => [stoppedAvd()],
+  });
+
+  await expect(
+    ensureAndroidReady(
+      host,
+      runningEmulator(),
+      { headless: false, deadlineAtMs: 30_000 },
+      new AbortController().signal,
+    ),
+  ).resolves.toMatchObject({ id: 'emulator-5554', booted: true });
+
+  // The boot completed on the serial the request named; no replacement was launched for it.
+  expect(launch).not.toHaveBeenCalled();
+  expect(run.mock.calls[0]?.[0]?.args).toContain('emulator-5554');
 });
 
 // #4993: a second client can bind to the emulator this one is still booting. Whoever owns it then,

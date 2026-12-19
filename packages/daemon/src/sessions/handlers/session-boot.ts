@@ -134,6 +134,8 @@ export async function handleBootCommand(
       sessionName: params.sessionName,
       workspace: requestCwd(params.req, params.host),
       command: params.req.command,
+      callerCwd: params.req.meta?.cwd,
+      observation: params.req.internal?.snapshotObservation,
       deviceShutdownDenied: params.deviceShutdownDenied === true,
     }),
   });

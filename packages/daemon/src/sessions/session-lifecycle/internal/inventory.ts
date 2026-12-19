@@ -434,6 +434,8 @@ async function handleAppsInventory(params: {
         sessionName: params.sessionName,
         workspace: requestCwd(req, params.sessionStore.host),
         command: req.command,
+        callerCwd: req.meta?.cwd,
+        observation: req.internal?.snapshotObservation,
         deviceShutdownDenied: params.deviceShutdownDenied === true,
       }),
     }),

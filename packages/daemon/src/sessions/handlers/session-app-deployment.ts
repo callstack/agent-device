@@ -112,6 +112,8 @@ export async function handleAppDeploymentCommand(params: {
         sessionName,
         workspace: requestCwd(req, params.host),
         command: req.command,
+        callerCwd: req.meta?.cwd,
+        observation: req.internal?.snapshotObservation,
         deviceShutdownDenied: params.deviceShutdownDenied === true,
       }),
     });
@@ -185,6 +187,8 @@ export async function handlePushNotificationCommand(
       sessionName,
       workspace: requestCwd(req, params.host),
       command: req.command,
+      callerCwd: req.meta?.cwd,
+      observation: req.internal?.snapshotObservation,
       deviceShutdownDenied: params.deviceShutdownDenied === true,
     }),
   });

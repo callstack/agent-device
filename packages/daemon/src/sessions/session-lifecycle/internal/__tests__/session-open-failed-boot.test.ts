@@ -266,14 +266,21 @@ function seedDeadOwnerClaim(
 
 /**
  * An open-session claim this daemon's own test process holds under `session`, recorded from this
- * request's workspace — the claim an `open` route's own re-open would carry.
+ * request's workspace — the claim a session's own command would carry. Returns the claim's
+ * recorded ownership, the identity a live observation's coverage proves a claim by.
  */
 function seedOwnLiveClaim(
   runs: ReturnType<typeof createRoutedSession>,
   device: DeviceInfo,
   session: string,
-): void {
+): { deviceKey: string; ownerToken: string; ownerPid: number; ownerStartTime: string | null } {
   const owner = hostProcess.readCurrentOwnerIdentity();
+  const ownership = {
+    deviceKey: canonicalLocalDeviceKey(deviceIdentity(device)),
+    ownerToken: 'own-token',
+    ownerPid: owner.pid,
+    ownerStartTime: owner.startTime,
+  };
   writeClaimFile(runs.claimsDir, device, {
     device: { ...deviceIdentity(device), name: device.name },
     session,
@@ -281,11 +288,12 @@ function seedOwnLiveClaim(
     stateDir: runs.sessionStore.resolveDaemonStateDir(),
     ownerPid: owner.pid,
     ownerStartTime: owner.startTime,
-    ownerToken: 'own-token',
+    ownerToken: ownership.ownerToken,
     createdAtMs: 1,
     updatedAtMs: Date.now(),
     claimOwnerKind: 'open-session',
   });
+  return ownership;
 }
 
 beforeEach(() => {
@@ -352,6 +360,7 @@ test('a claim being written for a booting device answers as ownership', async ()
         sessionName: SESSION,
         workspace: process.cwd(),
         command: 'open',
+        callerCwd: process.cwd(),
         deviceShutdownDenied: false,
       })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop: heldStop }),
     ).resolves.toEqual({ outcome: 'kept_running', reason: 'device-in-use' });
@@ -372,6 +381,7 @@ test('a claim being written for a booting device answers as ownership', async ()
       sessionName: SESSION,
       workspace: process.cwd(),
       command: 'open',
+      callerCwd: process.cwd(),
       deviceShutdownDenied: false,
     })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop: unheldStop }),
   ).resolves.toEqual({ outcome: 'stopped' });
@@ -775,6 +785,7 @@ test('the composed stop runs the host stop only while it holds the device claim 
     sessionName: SESSION,
     workspace: process.cwd(),
     command: 'open',
+    callerCwd: process.cwd(),
     deviceShutdownDenied: false,
   })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop });
   await pollUntilSettled({
@@ -811,6 +822,7 @@ test('the composed stop keeps a launch whose ownership cannot be answered', asyn
       sessionName: SESSION,
       workspace: process.cwd(),
       command: 'open',
+      callerCwd: process.cwd(),
       deviceShutdownDenied: false,
     })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
   ).resolves.toEqual({ outcome: 'kept_running', reason: 'ownership-unanswered' });
@@ -836,6 +848,7 @@ test('the composed stop keeps a launch under a denied device-shutdown policy', a
       sessionName: SESSION,
       workspace: process.cwd(),
       command: 'open',
+      callerCwd: process.cwd(),
       deviceShutdownDenied: true,
     })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
   ).resolves.toEqual({ outcome: 'kept_running', reason: 'daemon-policy-denied' });
@@ -855,6 +868,7 @@ test('the composed stop reports a refused host stop as unconfirmed with its reas
       sessionName: SESSION,
       workspace: process.cwd(),
       command: 'open',
+      callerCwd: process.cwd(),
       deviceShutdownDenied: false,
     })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
   ).resolves.toEqual({ outcome: 'not_confirmed' });
@@ -875,6 +889,7 @@ test('the composed stop reports a host stop that proved nothing as unconfirmed',
       sessionName: SESSION,
       workspace: process.cwd(),
       command: 'open',
+      callerCwd: process.cwd(),
       deviceShutdownDenied: false,
     })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
   ).resolves.toEqual({ outcome: 'not_confirmed' });
@@ -896,6 +911,7 @@ test('the composed stop keeps a launch whose owner can no longer release it but 
       sessionName: SESSION,
       workspace: process.cwd(),
       command: 'open',
+      callerCwd: process.cwd(),
       deviceShutdownDenied: false,
     })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
   ).resolves.toEqual({ outcome: 'kept_running', reason: 'device-in-use' });
@@ -915,14 +931,17 @@ test('the composed stop stops a launch whose claim its owner can no longer settl
       sessionName: SESSION,
       workspace: process.cwd(),
       command: 'open',
+      callerCwd: process.cwd(),
       deviceShutdownDenied: false,
     })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
   ).resolves.toEqual({ outcome: 'stopped' });
   expect(stop).toHaveBeenCalledOnce();
 });
 
-// The ownership answer mirrors this request's own command: an `open` route reads its session's own
-// claim as its own, while a non-open route fails closed on a claim it cannot prove is its own.
+// A claim under this request's session name is the request's own only when the request proves it:
+// a live observation's recorded token, or the caller's canonical workspace root. An `open` route
+// adopts its session's claim through the acquisition path itself; a non-open route proves it through
+// the covered-claim answer, and a claim it cannot prove stays another owner's.
 test('an open route stops its launch that its own session already claims', async () => {
   const runs = createRoutedSession();
   seedOwnLiveClaim(runs, BOOTED_EMULATOR, SESSION);
@@ -934,16 +953,17 @@ test('an open route stops its launch that its own session already claims', async
       sessionName: SESSION,
       workspace: process.cwd(),
       command: 'open',
+      callerCwd: process.cwd(),
       deviceShutdownDenied: false,
     })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
   ).resolves.toEqual({ outcome: 'stopped' });
   expect(stop).toHaveBeenCalledOnce();
 });
 
-test('a non-open route keeps its launch while the device claim is not proved its own', async () => {
+test('a non-open route stops its own launch that its own session live claim holds', async () => {
   const runs = createRoutedSession();
-  // The same claim an open route reads as its own: a non-open acquisition settles it as foreign,
-  // so the stop fails closed and keeps the launch rather than risk stopping a claimed device.
+  // The session's live claim on the booting serial, recorded from this request's workspace: the
+  // caller's canonical workspace root proves it the request's own, so the stop runs (#5745).
   seedOwnLiveClaim(runs, BOOTED_EMULATOR, SESSION);
   const stop = hostStop();
 
@@ -953,8 +973,133 @@ test('a non-open route keeps its launch while the device claim is not proved its
       sessionName: SESSION,
       workspace: process.cwd(),
       command: 'install',
+      callerCwd: process.cwd(),
+      deviceShutdownDenied: false,
+    })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
+  ).resolves.toEqual({ outcome: 'stopped' });
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+test('a non-open route keeps its launch when the claim comes from another workspace', async () => {
+  const runs = createRoutedSession();
+  // The same session name, recorded from another workspace: the caller's workspace root does not
+  // prove it, so it stays another owner's and the stop keeps the launch.
+  seedOwnLiveClaim(runs, BOOTED_EMULATOR, SESSION);
+  const stop = hostStop();
+
+  await expect(
+    composeAndroidEmulatorLaunchStop({
+      sessionStore: runs.sessionStore,
+      sessionName: SESSION,
+      workspace: process.cwd(),
+      command: 'install',
+      callerCwd: '/workspaces/another',
       deviceShutdownDenied: false,
     })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
   ).resolves.toEqual({ outcome: 'kept_running', reason: 'device-in-use' });
+  expect(stop).not.toHaveBeenCalled();
+});
+
+test('a non-open route keeps its launch a foreign session holds', async () => {
+  const runs = createRoutedSession();
+  seedOwnLiveClaim(runs, BOOTED_EMULATOR, 'foreign-session');
+  const stop = hostStop();
+
+  await expect(
+    composeAndroidEmulatorLaunchStop({
+      sessionStore: runs.sessionStore,
+      sessionName: SESSION,
+      workspace: process.cwd(),
+      command: 'install',
+      callerCwd: process.cwd(),
+      deviceShutdownDenied: false,
+    })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
+  ).resolves.toEqual({ outcome: 'kept_running', reason: 'device-in-use' });
+  expect(stop).not.toHaveBeenCalled();
+});
+
+test("a non-open route stops its launch its live observation's coverage proves its own", async () => {
+  const runs = createRoutedSession();
+  const ownership = seedOwnLiveClaim(runs, BOOTED_EMULATOR, SESSION);
+  const stop = hostStop();
+  const observation = {
+    device: BOOTED_EMULATOR,
+    assertCurrent: () => {},
+    claimCoverage: { session: SESSION, ownership },
+  };
+
+  await expect(
+    composeAndroidEmulatorLaunchStop({
+      sessionStore: runs.sessionStore,
+      sessionName: SESSION,
+      workspace: process.cwd(),
+      command: 'install',
+      callerCwd: process.cwd(),
+      observation,
+      deviceShutdownDenied: false,
+    })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
+  ).resolves.toEqual({ outcome: 'stopped' });
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+test('a non-open route keeps its launch from a stale record under its own session name', async () => {
+  const runs = createRoutedSession();
+  seedOwnLiveClaim(runs, BOOTED_EMULATOR, SESSION);
+  const stop = hostStop();
+  // The live observation's coverage records a different owner token than the claim carries: the
+  // claim is a stale record under a copyable session name, not this request's own.
+  const observation = {
+    device: BOOTED_EMULATOR,
+    assertCurrent: () => {},
+    claimCoverage: {
+      session: SESSION,
+      ownership: {
+        deviceKey: canonicalLocalDeviceKey(deviceIdentity(BOOTED_EMULATOR)),
+        ownerToken: 'a-recorded-token-from-another-lifetime',
+        ownerPid: process.pid,
+        ownerStartTime: null,
+      },
+    },
+  };
+
+  await expect(
+    composeAndroidEmulatorLaunchStop({
+      sessionStore: runs.sessionStore,
+      sessionName: SESSION,
+      workspace: process.cwd(),
+      command: 'install',
+      callerCwd: process.cwd(),
+      observation,
+      deviceShutdownDenied: false,
+    })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
+  ).resolves.toEqual({ outcome: 'kept_running', reason: 'device-in-use' });
+  expect(stop).not.toHaveBeenCalled();
+});
+
+test('a non-open route keeps its launch while its session observation is not current', async () => {
+  const runs = createRoutedSession();
+  const ownership = seedOwnLiveClaim(runs, BOOTED_EMULATOR, SESSION);
+  const stop = hostStop();
+  // A reopened session's observation is no longer current: the ownership answer cannot be read, and
+  // the stop keeps the launch rather than risk stopping a claimed device.
+  const observation = {
+    device: BOOTED_EMULATOR,
+    assertCurrent: () => {
+      throw new Error('session reopened');
+    },
+    claimCoverage: { session: SESSION, ownership },
+  };
+
+  await expect(
+    composeAndroidEmulatorLaunchStop({
+      sessionStore: runs.sessionStore,
+      sessionName: SESSION,
+      workspace: process.cwd(),
+      command: 'install',
+      callerCwd: process.cwd(),
+      observation,
+      deviceShutdownDenied: false,
+    })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
+  ).resolves.toEqual({ outcome: 'kept_running', reason: 'ownership-unanswered' });
   expect(stop).not.toHaveBeenCalled();
 });
