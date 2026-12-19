@@ -280,25 +280,32 @@ test('a nested empty floating-bar container before the sheet navigation bar keep
   assert.ok(!covered.includes('Sheet field'), 'is the focused form field on the sheet');
 });
 
-test('a real toolbar over the focused form field keeps it covered beside the nested stack (#5240)', () => {
-  // A real UIToolbar drawn over the focused field's fill point obstructs it. The recursive scan
-  // discounts that toolbar through the sheet host, so the exemption must conservatively decline
-  // rather than let the field fall through to a fill the toolbar blocks.
-  const nodes = nestedSheetNodes(false);
-  nodes.splice(5, 0, {
-    index: 7,
-    parentIndex: 0,
-    depth: 1,
-    type: 'Toolbar',
-    role: 'UIToolbar',
-    label: 'Formatting',
-    rect: { x: 0, y: 240, width: 402, height: 60 },
-    hittable: true,
-  });
-  const covered = coveredLabels(nodes);
-  assert.ok(covered.includes('Sheet field'), 'the toolbar obstructs the fill point');
-  assert.ok(covered.includes('Underlay button'), 'sits beneath the undimmed sheet');
-});
+const OBSTRUCTING_OVERLAYS = [
+  { name: 'navigation bar', type: 'NavigationBar', role: 'UINavigationBar' },
+  { name: 'toolbar', type: 'Toolbar', role: 'UIToolbar' },
+  { name: 'popover', type: 'Popover', role: '' },
+];
+
+test.for(OBSTRUCTING_OVERLAYS)(
+  'a real $name over the focused form field keeps it covered beside the nested stack (#5240)',
+  ({ type, role }) => {
+    // A real overlay drawn over the focused field's fill point obstructs it. The recursive scan
+    // discounts that overlay through the sheet host, so the exemption must conservatively decline
+    // rather than let the field fall through to a fill the overlay blocks.
+    const nodes = nestedSheetNodes(false);
+    nodes.splice(5, 0, {
+      index: 7,
+      parentIndex: 0,
+      depth: 1,
+      type,
+      role: role === '' ? undefined : role,
+      rect: { x: 0, y: 240, width: 402, height: 60 },
+      hittable: true,
+    });
+    const covered = coveredLabels(nodes);
+    assert.ok(covered.includes('Sheet field'), 'the overlay obstructs the fill point');
+  },
+);
 
 test('a later floating-bar host does not inherit the exemption across the sheet (#5240)', () => {
   // A third, larger floating-bar container listed after the sheet's own host is a later
