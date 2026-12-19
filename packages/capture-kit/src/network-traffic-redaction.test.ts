@@ -205,6 +205,31 @@ test('a leaf match belongs to the reader-selected value only', async () => {
   assert.equal(dump.entries[0]?.requestBody, 'public');
 });
 
+// The field's own serialization matches a second rule and comes back partly redacted; that
+// result must not overwrite the whole-field mask a matched leaf won, re-exposing the leaf.
+test('a matched body leaf masks the field past its own serialization result', async () => {
+  const line = String.raw`POST https://x/ {"requestBody":{"pw":"hunter2","next":"https://x/?token\u003dABC"}}`;
+  const { dump } = await readNetworkScan(`${line}\n`, { ...OPTIONS, include: 'body' }, [
+    /^hunter2$/g,
+    /token=\w+/g,
+  ]);
+
+  assert.equal(dump.entries.length, 1);
+  assert.equal(dump.entries[0]?.requestBody, '[REDACTED]');
+  assert.doesNotMatch(JSON.stringify(dump), /hunter2/);
+});
+
+test('a depth-capped body leaf masks the field past its own serialization result', async () => {
+  const line = String.raw`POST https://x/ {"requestBody":{"next":"https://x/?token\u003dABC","a":{"b":{"c":{"d":{"e":{"f":{"g":{"h":"deep"}}}}}}}}}`;
+  const { dump } = await readNetworkScan(`${line}\n`, { ...OPTIONS, include: 'body' }, [
+    /token=\w+/g,
+  ]);
+
+  assert.equal(dump.entries.length, 1);
+  assert.equal(dump.entries[0]?.requestBody, '[REDACTED]');
+  assert.doesNotMatch(JSON.stringify(dump), /deep/);
+});
+
 // Real iOS simulator lines: the reused summary names the task the opening line's connection
 // serves. A rule matching the synthesized task ID masks the shown packetId, while the merge's
 // named/unnamed reconciliation stays on the original ID.

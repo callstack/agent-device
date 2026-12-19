@@ -495,14 +495,15 @@ function applyNetworkProjection(
   }
   if (includesBody(include)) {
     const requestBody = readNetworkBody(line, maybeJson, REQUEST_BODY_JSON_KEYS);
-    if (requestBody) {
+    // An empty shown body is no body: the field stays absent, as it is for no selection.
+    if (requestBody?.text) {
       result.requestBody = requestBody.text;
       if (shown) {
         collectStructuredValueLeaves(requestBody.selected, 'requestBody', result, shown);
       }
     }
     const responseBody = readNetworkBody(line, maybeJson, RESPONSE_BODY_JSON_KEYS);
-    if (responseBody) {
+    if (responseBody?.text) {
       result.responseBody = responseBody.text;
       if (shown) {
         collectStructuredValueLeaves(responseBody.selected, 'responseBody', result, shown);
@@ -683,47 +684,95 @@ function indexOpeningUrls(lines: readonly string[]): Map<number, string> {
  * A matched opening URL suppresses the origins its tasks borrow; a suppressed task counts as
  * unnamed under its original ID, as one that resolved no origin does.
  */
+type ShownMatches = {
+  matchedOpenings: Set<number>;
+  maskRaw: Set<NetworkEntry>;
+  maskedFields: Map<NetworkEntry, Set<ShownField>>;
+  fieldResults: Array<{ entry: NetworkEntry; field: ShownField; text: string }>;
+};
+
 function applyShownValueChecks(
   scanned: ScannedNetworkWindow,
   shown: readonly ShownValue[],
   checked: readonly BoundedRedactionResult[],
 ): void {
-  const matchedOpenings = new Set<number>();
-  const maskRaw = new Set<NetworkEntry>();
+  const matches: ShownMatches = {
+    matchedOpenings: new Set(),
+    maskRaw: new Set(),
+    maskedFields: new Map(),
+    fieldResults: [],
+  };
+  collectShownValueMatches(shown, checked, matches);
+  applyMatchedShownValues(scanned, matches);
+}
+
+/** The matches the rules left on the shown values, collected before anything is applied. */
+function collectShownValueMatches(
+  shown: readonly ShownValue[],
+  checked: readonly BoundedRedactionResult[],
+  matches: ShownMatches,
+): void {
   let checkIndex = 0;
   for (const value of shown) {
     if (value.kind === 'opaque') {
-      (value.entry as unknown as Record<string, unknown>)[value.field] = REDACTED;
-      maskRaw.add(value.entry);
+      maskShownField(matches.maskedFields, value.entry, value.field);
+      matches.maskRaw.add(value.entry);
       continue;
     }
     const result = checked[checkIndex++];
     if (!result?.matched) continue;
     switch (value.kind) {
       case 'opening': {
-        matchedOpenings.add(value.lineIndex);
-        if (value.entry !== undefined) maskRaw.add(value.entry);
+        matches.matchedOpenings.add(value.lineIndex);
+        if (value.entry !== undefined) matches.maskRaw.add(value.entry);
         continue;
       }
       case 'leaf': {
-        (value.entry as unknown as Record<string, unknown>)[value.field] = REDACTED;
-        maskRaw.add(value.entry);
+        maskShownField(matches.maskedFields, value.entry, value.field);
+        matches.maskRaw.add(value.entry);
         continue;
       }
       case 'raw': {
-        maskRaw.add(value.entry);
+        matches.maskRaw.add(value.entry);
         continue;
       }
       case 'field': {
-        maskRaw.add(value.entry);
-        const slot = value.entry as unknown as Record<string, unknown>;
-        slot[value.field] = isShownNumberField(value.field) ? undefined : result.text;
+        matches.maskRaw.add(value.entry);
+        matches.fieldResults.push({ entry: value.entry, field: value.field, text: result.text });
         continue;
       }
     }
   }
-  if (matchedOpenings.size > 0) suppressBorrowedOrigins(scanned, matchedOpenings);
-  for (const entry of maskRaw) entry.raw = REDACTED;
+}
+
+/**
+ * The whole-field masks apply after the field results, whatever the collection order was: a
+ * matched leaf, or a leaf the walk cannot reach, fails the field closed, and the field's own
+ * serialization — even partly redacted — must not overwrite that mask and re-expose the leaf.
+ */
+function applyMatchedShownValues(scanned: ScannedNetworkWindow, matches: ShownMatches): void {
+  for (const { entry, field, text } of matches.fieldResults) {
+    if (matches.maskedFields.get(entry)?.has(field)) continue;
+    (entry as unknown as Record<string, unknown>)[field] = isShownNumberField(field)
+      ? undefined
+      : text;
+  }
+  for (const [entry, fields] of matches.maskedFields) {
+    const slot = entry as unknown as Record<string, unknown>;
+    for (const field of fields) slot[field] = REDACTED;
+  }
+  if (matches.matchedOpenings.size > 0) suppressBorrowedOrigins(scanned, matches.matchedOpenings);
+  for (const entry of matches.maskRaw) entry.raw = REDACTED;
+}
+
+function maskShownField(
+  maskedFields: Map<NetworkEntry, Set<ShownField>>,
+  entry: NetworkEntry,
+  field: ShownField,
+): void {
+  const fields = maskedFields.get(entry);
+  if (fields) fields.add(field);
+  else maskedFields.set(entry, new Set([field]));
 }
 
 function isShownNumberField(field: ShownField): boolean {
