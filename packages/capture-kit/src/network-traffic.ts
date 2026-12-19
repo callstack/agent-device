@@ -264,90 +264,90 @@ function parseNetworkLine(
 ): NetworkEntry | null {
   const line = lines[lineIndex]?.trim();
   if (!line) return null;
-  const decoded = redactDecodedNetworkJson(parseEmbeddedNetworkJson(line), redactPatterns);
-  const maybeJson = decoded.json;
-  const opened = parseNetworkIdentity(line, maybeJson);
+  // The embedded JSON is sanitized field by field and its span replaced in the displayed line,
+  // so the raw line and the fallback readers see the redacted record, never an original escaped
+  // spelling of a value a rule matched. The original line stays private to the scan: it feeds
+  // the entry identity only, which never reaches the dump.
+  const displayed = sanitizeEmbeddedNetworkJson(line, redactPatterns);
+  const opened = parseNetworkIdentity(displayed.line, displayed.json);
   const outcome = opened ? openingOutcomes?.get(lineIndex) : undefined;
   const identity =
     (opened && outcome ? { ...opened, ...outcome } : opened) ??
     (cfNetworkConnections
-      ? parseCfNetworkReusedTaskIdentity(line, cfNetworkConnections, lineIndex)
+      ? parseCfNetworkReusedTaskIdentity(displayed.line, cfNetworkConnections, lineIndex)
       : null);
   if (!identity) return null;
-  const result = createNetworkEntry(line, lineNumber, identity, maxPayloadChars);
+  const result = createNetworkEntry(displayed.line, lineNumber, identity, maxPayloadChars);
   if (backend === 'android') enrichNetworkEntryFromAndroidLines(result, lines, lineIndex);
-  if (decoded.redacted) {
-    // A rule changed a decoded value the line-level reading may not have seen, as an anchored
-    // whole-value rule does: the line's original spelling is untrusted, so raw is withheld and
-    // the shown fields take the value-level pass before truncation.
-    result.raw = HIDDEN_VALUE;
-    if (redactPatterns !== undefined) {
-      result.url = redactEscapedText(result.url, redactPatterns);
-    }
-  }
-  applyNetworkProjection(
-    result,
-    line,
-    maybeJson,
-    include,
-    maxPayloadChars,
-    decoded,
-    redactPatterns,
-  );
+  applyNetworkProjection(result, displayed.line, displayed.json, include, maxPayloadChars);
   return result;
 }
 
-/** The marker a redacted value is hidden behind. */
-const HIDDEN_VALUE = '[REDACTED]';
-
 /**
- * How deep the decoded walk redacts. A log line nested deeper than this is not a network record
- * any reader can use, and its deeper values are hidden rather than shown unredacted.
+ * The embedded JSON of one line, sanitized, with the line's JSON span replaced by the sanitized
+ * serialization. Only matching strings are replaced; a line whose JSON does not change keeps the
+ * line as it is, and the no-rules path never walks it.
  */
-const MAX_DECODED_REDACTION_DEPTH = 64;
-
-/**
- * The decoded JSON with the configured rules applied to its string fields, and whether a rule
- * changed one. The rules run per field so an anchored whole-value rule redacts a decoded value
- * the line-level reading cannot match; `redacted` marks the line's original spelling untrusted.
- * No rules leave the decode exactly as the parser saw it.
- */
-function redactDecodedNetworkJson(
-  json: Record<string, unknown> | null,
+function sanitizeEmbeddedNetworkJson(
+  line: string,
   patterns: readonly RegExp[] | undefined,
-): Readonly<{ json: Record<string, unknown> | null; redacted: boolean }> {
+): Readonly<{ json: Record<string, unknown> | null; line: string }> {
+  const json = parseEmbeddedNetworkJson(line);
   if (json === null || patterns === undefined || patterns.length === 0) {
-    return { json, redacted: false };
+    return { json, line };
   }
-  const state = { redacted: false };
-  const redactedJson = redactDecodedNetworkValue(json, patterns, 0, state);
-  return { json: redactedJson as Record<string, unknown>, redacted: state.redacted };
+  if (!sanitizeDecodedNetworkValue(json, patterns)) return { json, line };
+  const start = line.indexOf('{');
+  const end = line.lastIndexOf('}');
+  return {
+    json,
+    line: `${line.slice(0, start)}${JSON.stringify(json)}${line.slice(end + 1)}`,
+  };
 }
 
-function redactDecodedNetworkValue(
-  value: unknown,
+/**
+ * Redacts every string value of the parsed record in place, walking with an explicit stack so a
+ * hostile nesting cannot exhaust the call stack and no depth blanket hides a value. Every
+ * string is tested; only the matching ones are replaced. Returns whether any string changed.
+ */
+function sanitizeDecodedNetworkValue(
+  root: Record<string, unknown>,
   patterns: readonly RegExp[],
-  depth: number,
-  state: { redacted: boolean },
-): unknown {
-  if (typeof value === 'string') {
-    const redacted = redactEscapedText(value, patterns);
-    if (redacted !== value) state.redacted = true;
-    return redacted;
+): boolean {
+  let changed = false;
+  const containers: (Record<string, unknown> | unknown[])[] = [root];
+  while (containers.length > 0) {
+    const container = containers.pop();
+    if (!container) continue;
+    if (Array.isArray(container)) {
+      for (let index = 0; index < container.length; index += 1) {
+        const entry = container[index];
+        if (typeof entry === 'string') {
+          const redacted = redactEscapedText(entry, patterns);
+          if (redacted !== entry) {
+            container[index] = redacted;
+            changed = true;
+          }
+        } else if (entry !== null && typeof entry === 'object') {
+          containers.push(entry);
+        }
+      }
+      continue;
+    }
+    for (const key of Object.keys(container)) {
+      const entry = container[key];
+      if (typeof entry === 'string') {
+        const redacted = redactEscapedText(entry, patterns);
+        if (redacted !== entry) {
+          container[key] = redacted;
+          changed = true;
+        }
+      } else if (entry !== null && typeof entry === 'object') {
+        containers.push(entry);
+      }
+    }
   }
-  if (value === null || typeof value !== 'object') return value;
-  if (depth >= MAX_DECODED_REDACTION_DEPTH) {
-    state.redacted = true;
-    return HIDDEN_VALUE;
-  }
-  if (Array.isArray(value))
-    return value.map((entry) => redactDecodedNetworkValue(entry, patterns, depth + 1, state));
-  return Object.fromEntries(
-    Object.entries(value).map(([key, entry]) => [
-      key,
-      redactDecodedNetworkValue(entry, patterns, depth + 1, state),
-    ]),
-  );
+  return changed;
 }
 
 type NetworkIdentity = Readonly<{
@@ -440,18 +440,10 @@ function applyNetworkProjection(
   maybeJson: Record<string, unknown> | null,
   include: NetworkDump['include'],
   maxPayloadChars: number,
-  decoded: Readonly<{ json: Record<string, unknown> | null; redacted: boolean }>,
-  redactPatterns: readonly RegExp[] | undefined,
 ): void {
-  // A decoded field the rules changed marks the line untrusted: every shown field then takes the
-  // value-level pass, so a fallback-extracted field cannot carry the original escaped spelling.
-  const show = (value: string): string =>
-    decoded.redacted && redactPatterns !== undefined
-      ? redactEscapedText(value, redactPatterns)
-      : value;
   if (includesHeaders(include)) {
     const headers = readNetworkHeaders(line, maybeJson);
-    if (headers) result.headers = truncate(show(headers), maxPayloadChars);
+    if (headers) result.headers = truncate(headers, maxPayloadChars);
   }
   if (includesBody(include)) {
     const requestBody = readNetworkBody(line, maybeJson, [
@@ -461,8 +453,8 @@ function applyNetworkProjection(
       'request',
     ]);
     const responseBody = readNetworkBody(line, maybeJson, ['responseBody', 'response']);
-    if (requestBody) result.requestBody = truncate(show(requestBody), maxPayloadChars);
-    if (responseBody) result.responseBody = truncate(show(responseBody), maxPayloadChars);
+    if (requestBody) result.requestBody = truncate(requestBody, maxPayloadChars);
+    if (responseBody) result.responseBody = truncate(responseBody, maxPayloadChars);
   }
 }
 
