@@ -621,6 +621,69 @@ test('openAndroidApp shell-quotes launchArgs containing JSON or shell metacharac
   });
 });
 
+test.each([
+  ['package', 1],
+  ['activity', 1],
+  ['resolution', 2],
+  ['fallback', 3],
+  ['package check', 3],
+] as const)('openAndroidApp stops at a missing serial during %s', async (stage, count) => {
+  const serial = '192.0.2.1:5555';
+  await withFakeAdb(
+    (args) => {
+      if (args.includes('-p') && count > 1) return { exitCode: 1 };
+      if (args.includes('resolve-activity') && stage === 'fallback') return 'com.example.app/.Main';
+      if (args.includes('resolve-activity') && stage === 'package check')
+        return 'No activity found';
+      return { exitCode: 1, stderr: `adb: device '${serial}' not found\n` };
+    },
+    async ({ calls, device }) => {
+      const activity = stage === 'activity' ? '.Main' : undefined;
+      await assert.rejects(openAndroidApp(device, 'com.example.app', activity), (error) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.code, 'DEVICE_NOT_FOUND');
+        assert.equal(error.details?.serial, serial);
+        assert.equal(error.details?.adbFailure, 'device_not_found');
+        assert.match(String(error.details?.hint), /adb devices/);
+        return true;
+      });
+      assert.equal(calls.length, count);
+    },
+    { device: { ...ANDROID_EMULATOR, kind: 'device', target: 'mobile', id: serial } },
+  );
+});
+
+test('openAndroidApp keeps a no-devices refusal when the transport redacts stderr', async () => {
+  await withFakeAdb(
+    () => ({
+      exitCode: 1,
+      failure: { reason: 'no_devices', hostRefusal: true, hint: 'Check the device connection.' },
+    }),
+    async ({ device, calls }) => {
+      await assertRejectsAppError(() => openAndroidApp(device, 'com.example.app'), {
+        code: 'DEVICE_NOT_FOUND',
+        hint: 'Check the device connection.',
+      });
+      assert.equal(calls.length, 1);
+    },
+  );
+});
+
+test('openAndroidApp still resolves a component when the device itself reports an error', async () => {
+  await withFakeAdb(
+    (args) => {
+      if (args.includes('-p')) {
+        return { exitCode: 1, stdout: 'Starting: Intent', stderr: 'error: device not found' };
+      }
+      if (args.includes('resolve-activity')) return 'com.example.app/.Main';
+      return 'Status: ok\nActivity: com.example.app/.Main';
+    },
+    async ({ device }) => {
+      assert.equal(await openAndroidApp(device, 'com.example.app'), 'com.example.app');
+    },
+  );
+});
+
 test('openAndroidApp normalizes missing package launch failures into APP_NOT_INSTALLED', async () => {
   await withFakeAdb(
     (args) => {
