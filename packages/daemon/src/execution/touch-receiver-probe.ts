@@ -15,11 +15,10 @@ import type { SessionState } from '../core/session-state.ts';
 type TargetNode = TouchReceiverTarget['node'];
 
 /**
- * The touch reaches the target when an element of the chain is the target and no element below it
- * carries another identifier. An unnamed target that only nests with an unnamed element cannot be
- * told apart from it, so that read is unknown. The parent run past an unnamed cover (#5533) is
- * heavier evidence than the walked chain: it confirms only an element whose nonempty identifier
- * equals the target's at the target's own position within the capture band, never a label alone.
+ * The touch reaches the target when an element of the walked chain is the target and no element
+ * below it carries another identifier. The parent run past an unnamed cover (#5533) confirms only
+ * a matching nonempty identifier at the target's own position within the capture band. An unnamed
+ * target that only nests with an unnamed element is unknown.
  */
 export function classifyTouchReceiverReading(
   reading: TouchReceiverReading | undefined,
@@ -27,52 +26,79 @@ export function classifyTouchReceiverReading(
   parent?: TouchReceiverTarget['parent'],
 ): TouchReceiverVerdict {
   if (reading?.kind === 'windowed') return { kind: 'inapplicable' };
-  const chain = reading?.kind === 'measured' ? reading.chain : [];
-  const pastCover = reading?.kind === 'measured' ? (reading.pastCover ?? []) : [];
+  if (reading?.kind !== 'measured') return { kind: 'unknown' };
+  const { chain, pastCover } = reading;
   const hit = chain[0];
   if (!hit) return { kind: 'unknown' };
-  if (
-    node.type === 'Button' &&
-    !hasName(node) &&
-    parent?.type === 'PopUpButton' &&
-    areCapturedRectsAtSamePosition(parent.rect, node.rect)
-  ) {
-    // The runner walks from the hit to its immediate parent. Never search past a cover.
-    const wrapper = hasName(hit) ? hit : chain[1];
-    if (
-      wrapper &&
-      areCapturedRectsAtSamePosition(hit.rect, node.rect) &&
-      matchesMenuWrapper(wrapper, parent, node)
-    ) {
-      return { kind: 'target' };
-    }
-    return { kind: 'other', receiver: hit };
-  }
-  // The run is read as a suffix of the walked chain, so an element with another identifier between
-  // the cover and the run cuts the run off the same way it cuts the chain.
-  const reachable = reachableElements([...chain, ...pastCover], node);
-  const walked = reachable.filter((_, index) => index < chain.length);
-  if (walked.some((element) => isTargetElement(element, node))) return { kind: 'target' };
-  const identifier = normalizedText(node.identifier);
-  if (
-    identifier !== '' &&
-    reachable.some(
-      (element, index) => index >= chain.length && isPastCoverTarget(element, identifier, node),
-    )
-  ) {
+  const menuWrapper = menuWrapperVerdict(hit, chain, node, parent);
+  if (menuWrapper) return menuWrapper;
+  const { reachable, coverAt } = reachableReading(chain, pastCover ?? [], node);
+  if (reachable.slice(0, coverAt).some((element) => isTargetElement(element, node))) {
     return { kind: 'target' };
   }
-  if (!hasName(node) && reachable.some((element) => !hasName(element) && nests(element, node))) {
-    return { kind: 'unknown' };
+  if (pastCoverConfirms(reachable.slice(coverAt), node)) return { kind: 'target' };
+  if (unnamedNesting(reachable, node)) return { kind: 'unknown' };
+  return { kind: 'other', receiver: hit };
+}
+
+// The PopUpButton menu case: the runner walks from the hit to its immediate parent, so the named
+// wrapper is the hit itself or the element beside it. Never search past a cover here.
+function menuWrapperVerdict(
+  hit: TouchReceiverElement,
+  chain: readonly TouchReceiverElement[],
+  node: TargetNode,
+  parent: TouchReceiverTarget['parent'],
+): TouchReceiverVerdict | undefined {
+  if (
+    node.type !== 'Button' ||
+    hasName(node) ||
+    parent?.type !== 'PopUpButton' ||
+    !areCapturedRectsAtSamePosition(parent.rect, node.rect)
+  ) {
+    return undefined;
+  }
+  const wrapper = hasName(hit) ? hit : chain[1];
+  if (
+    wrapper &&
+    areCapturedRectsAtSamePosition(hit.rect, node.rect) &&
+    matchesMenuWrapper(wrapper, parent, node)
+  ) {
+    return { kind: 'target' };
   }
   return { kind: 'other', receiver: hit };
 }
 
-// The parent run past an unnamed cover confirms only the target's own identity: a matching
-// nonempty identifier at the target's own position within the capture band. A label alone never
-// confirms it — a common parent above an independent overlay can carry the target's label without
-// being the target — and neither does a larger element carrying the target's identifier at another
-// position, such as a duplicate-identifier host or a full-screen ancestor (#5533).
+// The walked chain and the parent run, cut at the first element with another identifier: such an
+// element between the cover and the run cuts the run off the same way it cuts the chain.
+// `coverAt` is where the run begins inside the cut reading.
+function reachableReading(
+  chain: readonly TouchReceiverElement[],
+  pastCover: readonly TouchReceiverElement[],
+  node: TargetNode,
+): { reachable: readonly TouchReceiverElement[]; coverAt: number } {
+  const elements = [...chain, ...pastCover];
+  const identifier = normalizedText(node.identifier);
+  const other = elements.findIndex((element) => {
+    const elementIdentifier = normalizedText(element.identifier);
+    return elementIdentifier !== '' && elementIdentifier !== identifier;
+  });
+  const reachable = other < 0 ? elements : elements.slice(0, other);
+  return { reachable, coverAt: Math.min(reachable.length, chain.length) };
+}
+
+// The run past an unnamed cover confirms only the target's own identity: a matching nonempty
+// identifier at the target's own position within the capture band. A label alone, or the same
+// identifier at another position, never confirms (#5533).
+function pastCoverConfirms(run: readonly TouchReceiverElement[], node: TargetNode): boolean {
+  const identifier = normalizedText(node.identifier);
+  return identifier !== '' && run.some((element) => isPastCoverTarget(element, identifier, node));
+}
+
+// An unnamed target that only nests with an unnamed element cannot be told apart from it.
+function unnamedNesting(reachable: readonly TouchReceiverElement[], node: TargetNode): boolean {
+  return !hasName(node) && reachable.some((element) => !hasName(element) && nests(element, node));
+}
+
 function isPastCoverTarget(
   element: TouchReceiverElement,
   identifier: string,
@@ -98,20 +124,6 @@ function matchesMenuWrapper(
     label === normalizedText(wrapper.label) &&
     areCapturedRectsAtSamePosition(wrapper.rect, node.rect)
   );
-}
-
-// The touch reaches an element with another identifier before any ancestor, so neither it nor an
-// element above it can confirm the target.
-function reachableElements(
-  chain: readonly TouchReceiverElement[],
-  node: TargetNode,
-): readonly TouchReceiverElement[] {
-  const identifier = normalizedText(node.identifier);
-  const other = chain.findIndex((element) => {
-    const elementIdentifier = normalizedText(element.identifier);
-    return elementIdentifier !== '' && elementIdentifier !== identifier;
-  });
-  return other < 0 ? chain : chain.slice(0, other);
 }
 
 // Frames only need to nest: a snapshot clips a partly scrolled-out target's rect, and the live
