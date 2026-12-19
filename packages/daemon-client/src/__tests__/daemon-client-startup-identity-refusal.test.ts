@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { AppError } from '@agent-device/kernel/errors';
 import fs from 'node:fs';
 import { afterEach, test, vi, type Mock } from 'vitest';
 import {
@@ -21,7 +20,7 @@ vi.mock('@agent-device/host-kit/retry', async (importOriginal) => ({
 import { runCmdDetachedMonitored } from '@agent-device/host-kit/command';
 import { sleep } from '@agent-device/host-kit/retry';
 import { ensureStartedDaemon, resolveClientSettings } from '../daemon-client-lifecycle.ts';
-import { failureOf } from './explicit-lifecycle-fixture.ts';
+import { rejectionOf, type RejectionShape } from './rejection-capture.ts';
 
 const LAUNCHED_PID = 4_242_424;
 const spawn = vi.mocked(runCmdDetachedMonitored);
@@ -79,17 +78,17 @@ function request(paths: DaemonPaths) {
   };
 }
 
-/** The startup rejection, captured at the typed AppError seam and judged by its shape. */
-async function expectStartupFailure(paths: DaemonPaths): Promise<AppError> {
-  const error = await failureOf(
+/** The startup rejection, judged by its shape: no error-class import joins this file's graph. */
+async function expectStartupFailure(paths: DaemonPaths): Promise<RejectionShape> {
+  const failure = await rejectionOf(
     ensureStartedDaemon({
       ...resolveClientSettings(request(paths), undefined, captureHostEnvironment(process)),
       retireIncompatibleContender: true,
     }),
   );
-  assert.equal(error.message, 'Failed to start daemon');
-  assert.equal(error.details?.kind, 'daemon_startup_failed');
-  return error;
+  assert.equal(failure.message, 'Failed to start daemon');
+  assert.equal(failure.details?.kind, 'daemon_startup_failed');
+  return failure;
 }
 
 test.each([
