@@ -66,6 +66,10 @@ export const DAEMON_UNAVAILABLE_REASONS = {
   startupStalled: { reason: 'startup-stalled' },
   // Startup passed the ceiling its own startup budget allows, so this client stopped waiting.
   startupCeiling: { reason: 'startup-ceiling' },
+  // The host refused the process-identity reads that would prove this client's launched daemon,
+  // so readiness stays unproven and waiting cannot change that; `details.identityUnavailable`
+  // names the refused read.
+  startupIdentityUnavailable: { reason: 'startup-identity-unavailable' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 
 // What a client configuration can refuse before it ever reaches a daemon.

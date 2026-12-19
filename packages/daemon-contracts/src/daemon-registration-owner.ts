@@ -23,8 +23,10 @@ import {
   hostPlatform,
   readCurrentOwnerIdentity,
   readProcessIdentityFacts,
+  readProcessIdentityReadAvailability,
   readProcessStartTime,
   type OwnerIdentity,
+  type ProcessIdentityReadUnavailable,
 } from '@agent-device/host-kit/process';
 import {
   publishFileSync,
@@ -298,6 +300,12 @@ export type DaemonStartupLaunch = Readonly<{
   /** Resolves the startup birth before retirement; this is not authorization to signal. */
   readRetirementIdentity(): Promise<OwnerIdentity>;
   /**
+   * Why this launch's birth identity read answered nothing, when the host refused the read itself.
+   * Resolves `undefined` when the birth was readable, when the host answered, or on platforms
+   * without a synchronous birth probe. It describes the read, never the pid's ownership.
+   */
+  readBirthUnavailable(): Promise<ProcessIdentityReadUnavailable | undefined>;
+  /**
    * Ends the launch's Windows birth probe once its result can decide nothing, on a terminal
    * path that retires or keeps nothing: readiness, or the connect-denied refusal that signals
    * no daemon. Recorded birth evidence is kept either way; the in-flight CIM query is the one
@@ -312,6 +320,8 @@ type OwnedStartup = {
   pendingBirth?: Promise<void>;
   /** Cancels the in-flight Windows birth probe; safe once it has settled or never ran. */
   cancelBirthProbe?: () => void;
+  /** Started only when the synchronous POSIX birth read answered nothing, so a refusal is explained. */
+  birthUnavailable?: Promise<ProcessIdentityReadUnavailable | undefined>;
 };
 type PrivateReplayState = {
   paths: Readonly<DaemonPaths>;
@@ -403,6 +413,9 @@ export function launchDaemonProcess(
         releaseRetirementProbe() {
           settleBirthProbe(startup);
         },
+        readBirthUnavailable() {
+          return startup.birthUnavailable ?? Promise.resolve(undefined);
+        },
       }),
       joined: false,
     };
@@ -430,6 +443,14 @@ export function launchDaemonProcess(
       );
     } else {
       startup.startTime = readProcessStartTime(monitored.pid) ?? undefined;
+      if (startup.startTime === undefined) {
+        // A birth the host would not answer is evidence about the host: ask why once, so a
+        // readiness that stays unproven can say the read was refused instead of guessing.
+        startup.birthUnavailable = readProcessIdentityReadAvailability(monitored.pid).then(
+          (availability) => (availability.available ? undefined : availability.unavailable),
+          () => undefined,
+        );
+      }
     }
     return startup.launch;
   } finally {

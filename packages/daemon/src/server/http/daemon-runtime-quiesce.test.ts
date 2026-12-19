@@ -9,6 +9,7 @@ import {
   type DaemonRuntimeOwnership,
 } from '@agent-device/daemon-contracts/daemon-resolution';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
+import * as hostProcess from '@agent-device/host-kit/process';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import * as shutdown from './server-shutdown.ts';
 
@@ -28,6 +29,7 @@ const probe = vi.hoisted(() => ({
   hostBodyRead: undefined as (() => void) | undefined,
   handleRequest: undefined as import('../../core/daemon-request.ts').DaemonInvokeFn | undefined,
   idleReaps: 0,
+  identityUnavailableDiagnostics: 0,
 }));
 vi.mock('@agent-device/host-kit/diagnostics', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@agent-device/host-kit/diagnostics')>();
@@ -35,6 +37,8 @@ vi.mock('@agent-device/host-kit/diagnostics', async (importOriginal) => {
     ...actual,
     emitDiagnostic: (...args: Parameters<typeof actual.emitDiagnostic>) => {
       if (args[0].phase === 'daemon_idle_reap') probe.idleReaps += 1;
+      if (args[0].phase === 'daemon_process_identity_unavailable')
+        probe.identityUnavailableDiagnostics += 1;
       if (probe.diagnosticFailure) {
         if (args[0].phase === 'daemon_fatal') throw probe.diagnosticFailure;
         throw new Error('secondary diagnostic failure');
@@ -155,6 +159,7 @@ afterEach(() => {
   probe.hostBodyRead = undefined;
   probe.handleRequest = undefined;
   probe.idleReaps = 0;
+  probe.identityUnavailableDiagnostics = 0;
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -500,6 +505,76 @@ test('a quiesce with the wrong token or for another daemon instance leaves the d
     expect(reasonOf(recycledPid)).toBe('daemon-instance-mismatch');
 
     expect((await daemon.sessionList()).ok).toBe(true);
+  } finally {
+    await daemon.runtime.close();
+  }
+});
+
+// #2376: a daemon whose own identity read the host refused cannot prove its lifetime, so a
+// lifecycle fence is unverifiable. The refusal names that, and daemon.log records the refused
+// read; a daemon that can read its identity keeps every answer it gave before.
+test('a daemon the host will not let prove its lifetime refuses a matching fence with the identity refusal', async () => {
+  vi.spyOn(hostProcess, 'readCurrentOwnerIdentity').mockReturnValue({
+    pid: process.pid,
+    startTime: null,
+  });
+  vi.spyOn(hostProcess, 'readProcessIdentityReadAvailability').mockResolvedValue({
+    available: false,
+    unavailable: { reason: 'process-identity-read-denied', tool: '/bin/ps', errno: 'EPERM' },
+  });
+  const daemon = await bootDaemon();
+  try {
+    // The published record names no start time, so the fence below matches the record exactly.
+    const refusal = await daemon.quiesce();
+    expect(refusal.ok).toBe(false);
+    expect(!refusal.ok && refusal.error.details).toMatchObject({
+      reason: 'daemon-identity-unavailable',
+      identityUnavailable: {
+        reason: 'process-identity-read-denied',
+        tool: '/bin/ps',
+        errno: 'EPERM',
+      },
+    });
+    // The refusal is about the daemon's own unreadable identity, not the caller's fence.
+    expect(probe.identityUnavailableDiagnostics).toBe(1);
+    expect((await daemon.sessionList()).ok).toBe(true);
+  } finally {
+    await daemon.runtime.close();
+  }
+});
+
+test('a daemon with an unreadable identity but an answering host keeps the instance mismatch', async () => {
+  vi.spyOn(hostProcess, 'readCurrentOwnerIdentity').mockReturnValue({
+    pid: process.pid,
+    startTime: null,
+  });
+  vi.spyOn(hostProcess, 'readProcessIdentityReadAvailability').mockResolvedValue({
+    available: true,
+  });
+  const daemon = await bootDaemon();
+  try {
+    const refusal = await daemon.quiesce();
+    expect(reasonOf(refusal)).toBe('daemon-instance-mismatch');
+    // An answering host leaves the null birth unknown evidence: nothing to disclose, nothing rewritten.
+    expect(probe.identityUnavailableDiagnostics).toBe(0);
+  } finally {
+    await daemon.runtime.close();
+  }
+});
+
+test('a fence for another instance is still an instance mismatch when identity reads are refused', async () => {
+  vi.spyOn(hostProcess, 'readCurrentOwnerIdentity').mockReturnValue({
+    pid: process.pid,
+    startTime: null,
+  });
+  vi.spyOn(hostProcess, 'readProcessIdentityReadAvailability').mockResolvedValue({
+    available: false,
+    unavailable: { reason: 'process-identity-tool-missing', tool: '/bin/ps', errno: 'ENOENT' },
+  });
+  const daemon = await bootDaemon();
+  try {
+    const refusal = await daemon.quiesce({ pid: readCurrentOwnerIdentity().pid + 1 });
+    expect(reasonOf(refusal)).toBe('daemon-instance-mismatch');
   } finally {
     await daemon.runtime.close();
   }

@@ -283,6 +283,14 @@ async function startDaemonRuntimeOnHost(
   const version = readVersion();
   const token = crypto.randomBytes(24).toString('hex');
   const daemonIdentity = readCurrentOwnerIdentity();
+  // A daemon that cannot read its own birth says so in daemon.log (#2376); the lifecycle
+  // admission below turns the evidence into the refusal a null start time already earned.
+  // Function-scoped import: the probe stays out of the daemon entry's eager closure (ADR 0019).
+  const { readDaemonProcessIdentityEvidence } = await import('./daemon-process-identity.ts');
+  const processIdentityUnavailable = await readDaemonProcessIdentityEvidence(
+    daemonIdentity,
+    logPath,
+  );
   const { codeIdentity } = options;
   const requestDrainTimeoutMs =
     options.shutdownBudgets?.requestDrainMs ?? DAEMON_REQUEST_DRAIN_TIMEOUT_MS;
@@ -595,6 +603,7 @@ async function startDaemonRuntimeOnHost(
       void close();
     },
     ownership: () => ownership,
+    processIdentityUnavailable,
   });
 
   const handleRequest: DaemonInvokeFn = lifecycleAdmission.admit(async (req) => {

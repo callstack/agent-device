@@ -52,7 +52,7 @@ const SIGNAL_FAILED = PROCESS_STOP_REASONS.signalFailed.reason;
 const EXIT_TIMEOUT = PROCESS_STOP_REASONS.exitTimeout.reason;
 const IDENTITY_UNVERIFIED = PROCESS_STOP_REASONS.identityUnverified.reason;
 
-const PS_TIMEOUT_MS = 1_000;
+export const PS_TIMEOUT_MS = 1_000;
 // Every POSIX probe runs the first of these that exists, never a PATH lookup, so a hostile PATH
 // cannot substitute another `ps`. NixOS keeps procps only in its root-owned system profile. With
 // neither present, `/bin/ps` runs and fails closed. Windows hosts take the CIM query instead.
@@ -63,7 +63,7 @@ const HOST_PS_COMMANDS = ['/bin/ps', '/run/current-system/sw/bin/ps'] as const;
 const WINDOWS_PS_TIMEOUT_MS = 2_000;
 const WINDOWS_IDENTITY_TIMEOUT_MS = 8_000;
 const NODE_TIMER_MAX_DELAY_MS = 2_147_483_647;
-const WINDOWS_PROCESS_TOOL = 'powershell.exe';
+export const WINDOWS_PROCESS_TOOL = 'powershell.exe';
 const LINUX_BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id';
 
 export function writeHostStderr(value: string): void {
@@ -84,7 +84,7 @@ export function hostProcessId(): number {
   return process.pid;
 }
 
-function hostPsCommand(): string {
+export function hostPsCommand(): string {
   for (const candidate of HOST_PS_COMMANDS) {
     try {
       fs.accessSync(candidate, fs.constants.X_OK);
@@ -266,7 +266,7 @@ function parseLinuxProcessStat(
  */
 const PS_ENV: NodeJS.ProcessEnv = { LC_ALL: 'C.UTF-8', TZ: 'UTC' };
 
-function hostPsOptions(timeoutMs: number): ExecOptions {
+export function hostPsOptions(timeoutMs: number): ExecOptions {
   return { allowFailure: true, timeoutMs, envOverrides: PS_ENV };
 }
 
@@ -517,7 +517,7 @@ export function parseHostProcessList(stdout: string): HostProcessInfo[] {
    CommandLine (daemon-identity match), and a terminated process leaves the table, so no live
    row is a zombie. A failed query is unknown evidence, exactly like a failed `ps`. */
 
-const isWindowsHostPlatform = (): boolean => hostPlatform() === 'win32';
+export const isWindowsHostPlatform = (): boolean => hostPlatform() === 'win32';
 
 // Rows are `pid|ppid|creation|command`. The creation stamp is formatted with
 // the invariant culture, so the value recorded in daemon.json compares equal
@@ -537,7 +537,7 @@ const WINDOWS_PROCESS_ROW_BODY =
   " '{0}|{1}|{2}|{3}' -f $_.ProcessId, $_.ParentProcessId, $birth," +
   String.raw` ($_.CommandLine -replace '[\r\n]+', ' ') }`;
 
-function windowsProcessQueryArgs(pids: readonly number[]): string[] {
+export function windowsProcessQueryArgs(pids: readonly number[]): string[] {
   const source =
     pids.length > 0
       ? `Get-CimInstance -ClassName Win32_Process -Filter '${pids
@@ -603,7 +603,7 @@ function readWindowsProcessRow(pid: number): WindowsProcessRow | undefined {
 }
 
 // A budget past Node's timer maximum arms no timer; the representable delay bounds a query.
-const windowsBudgetMs = (timeoutMs?: number): number =>
+export const windowsBudgetMs = (timeoutMs?: number): number =>
   Math.min(
     Math.max(timeoutMs ?? WINDOWS_IDENTITY_TIMEOUT_MS, WINDOWS_PS_TIMEOUT_MS),
     NODE_TIMER_MAX_DELAY_MS,
@@ -930,7 +930,7 @@ function signalProcessForStop(pid: number, signal: StopSignal): string | undefin
   }
 }
 
-const ERRNO_CODE = /^E[A-Z0-9]+$/;
+export const ERRNO_CODE = /^E[A-Z0-9]+$/;
 
 const SYSCTL_OPTIONS: ExecOptions = { allowFailure: true, timeoutMs: 1_000 };
 const APPLE_SILICON_SYSCTL = ['-n', 'hw.optional.arm64'] as const;

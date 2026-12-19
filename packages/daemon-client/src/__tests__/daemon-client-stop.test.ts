@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readProcessStartTime } from '@agent-device/host-kit/process';
+import * as hostProcess from '@agent-device/host-kit/process';
 import { afterEach, expect, test, vi } from 'vitest';
 import { mkdtempForTestSync, createTestHostEnvironment } from '@agent-device/test-kit';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
@@ -43,6 +44,72 @@ test.each([
     expect(fs.readFileSync(paths.infoPath, 'utf8')).toBe(record);
   },
 );
+
+// #2376: a stop that never got to name the process because the host refused the identity reads
+// says so, and keeps the retirement verdict it reached. A host that answers keeps the ordinary
+// unconfirmed-retirement error.
+test('stop discloses a refused identity read instead of an unconfirmed retirement', async () => {
+  const paths = resolveDaemonPaths(mkdtempForTestSync('agent-device-stop-refused-identity-'));
+  const record = JSON.stringify({ pid: process.pid, ownership: 'detached' });
+  fs.writeFileSync(paths.infoPath, record);
+  const availability = vi
+    .spyOn(hostProcess, 'readProcessIdentityReadAvailability')
+    .mockResolvedValue({
+      available: false,
+      unavailable: { reason: 'process-identity-read-denied', tool: '/bin/ps', errno: 'EPERM' },
+    });
+  const send = vi.spyOn(transport, 'sendRequest');
+  const signals = vi.spyOn(process, 'kill');
+  await expect(
+    stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
+      paths,
+      host: createTestHostEnvironment(),
+    }),
+  ).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: {
+      reason: 'daemon-identity-read-refused',
+      pid: process.pid,
+      terminationReason: 'missing-start-time',
+      identityUnavailable: {
+        reason: 'process-identity-read-denied',
+        tool: '/bin/ps',
+        errno: 'EPERM',
+      },
+      retirement: { status: 'retained', reason: 'exit-unconfirmed' },
+    },
+  });
+  expect(availability).toHaveBeenCalledWith(process.pid);
+  expect(send).not.toHaveBeenCalled();
+  expect(signals.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
+  expect(fs.readFileSync(paths.infoPath, 'utf8')).toBe(record);
+});
+
+test('stop keeps the unconfirmed retirement when the host answers identity reads', async () => {
+  const paths = resolveDaemonPaths(mkdtempForTestSync('agent-device-stop-answerable-identity-'));
+  const record = JSON.stringify({ pid: process.pid, ownership: 'detached' });
+  fs.writeFileSync(paths.infoPath, record);
+  vi.spyOn(hostProcess, 'readProcessIdentityReadAvailability').mockResolvedValue({
+    available: true,
+  });
+  const send = vi.spyOn(transport, 'sendRequest');
+  const signals = vi.spyOn(process, 'kill');
+  await expect(
+    stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
+      paths,
+      host: createTestHostEnvironment(),
+    }),
+  ).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: {
+      reason: 'daemon_exit_unconfirmed',
+      terminationReason: 'missing-start-time',
+    },
+  });
+  expect(send).not.toHaveBeenCalled();
+  expect(signals.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
+  expect(fs.readFileSync(paths.infoPath, 'utf8')).toBe(record);
+});
 
 test('stop refuses an unreadable record without a request or signal', async () => {
   const paths = resolveDaemonPaths(mkdtempForTestSync('agent-device-stop-unreadable-'));

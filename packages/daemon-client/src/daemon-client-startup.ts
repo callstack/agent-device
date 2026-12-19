@@ -4,9 +4,12 @@ import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value'
 import { inspectProcessLock, type ProcessLockInspection } from '@agent-device/host-kit/file';
 import {
   classifyOwnerLiveness,
+  describeProcessIdentityReadUnavailable,
   isProcessAlive,
+  isProcessIdentityReadRefusal,
   readProcessIdentityFacts,
   judgeProcessIdentity,
+  type ProcessIdentityReadUnavailable,
 } from '@agent-device/host-kit/process';
 import { sleep } from '@agent-device/host-kit/retry';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
@@ -94,7 +97,8 @@ type DaemonStartupFailureReason =
   | typeof DAEMON_UNAVAILABLE_REASONS.startupExited.reason
   | typeof DAEMON_UNAVAILABLE_REASONS.startupListenDenied.reason
   | typeof DAEMON_UNAVAILABLE_REASONS.startupStalled.reason
-  | typeof DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason;
+  | typeof DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason
+  | typeof DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason;
 
 export function resolveDaemonStartupTimeoutMs(env: Readonly<EnvMap>): number {
   const raw = env[DAEMON_STARTUP_TIMEOUT_ENV]?.trim();
@@ -400,6 +404,8 @@ type FailedDaemonStartup = {
   retry: boolean;
   reason?: DaemonStartupFailureReason;
   phases?: StartupPhaseObservation;
+  /** The refused identity read that keeps this launch's daemon unproven, when the host refused it. */
+  identityUnavailable?: ProcessIdentityReadUnavailable;
 };
 
 /**
@@ -431,13 +437,27 @@ async function launchLocalDaemon(settings: DaemonClientSettings): Promise<Ensure
     if (!result.retry) break;
     await sleep(Math.min(150, Math.max(0, deadline - Date.now())));
   }
-  const { startError, startupError, daemonProcess, reason, phases }: Partial<FailedDaemonStartup> =
-    failure ?? {};
-  const effectiveReason: DaemonStartupFailureReason =
+  const {
+    startError,
+    startupError,
+    daemonProcess,
+    reason,
+    phases,
+    identityUnavailable,
+  }: Partial<FailedDaemonStartup> = failure ?? {};
+  const baseReason: DaemonStartupFailureReason =
     reason ??
     (attempts === 0
       ? DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason
       : DAEMON_UNAVAILABLE_REASONS.startupExited.reason);
+  // A refused identity read replaces the progress diagnosis: the wait ended because this client
+  // can never prove the daemon it launched, not because the host is slow.
+  const effectiveReason: DaemonStartupFailureReason =
+    identityUnavailable !== undefined &&
+    (baseReason === DAEMON_UNAVAILABLE_REASONS.startupStalled.reason ||
+      baseReason === DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason)
+      ? DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason
+      : baseReason;
   const state = getDaemonMetadataState(settings.paths);
   const daemonLogTail = readRecentLogTail(settings.paths.logPath);
   throw new AppError('COMMAND_FAILED', 'Failed to start daemon', {
@@ -453,11 +473,16 @@ async function launchLocalDaemon(settings: DaemonClientSettings): Promise<Ensure
     startError,
     startupError,
     daemonProcess,
+    ...(identityUnavailable ? { identityUnavailable } : {}),
     ...(phases ? { phases: describeStartupPhaseTimings(phases) } : {}),
     ...(daemonLogTail ? { daemonLogTail } : {}),
     metadataState: state,
-    hint: resolveStartupFailureHint(effectiveReason, startupTimeoutMs, settings.host.env, () =>
-      resolveDaemonStartupHint(state, settings.paths),
+    hint: resolveStartupFailureHint(
+      effectiveReason,
+      startupTimeoutMs,
+      settings.host.env,
+      () => resolveDaemonStartupHint(state, settings.paths),
+      identityUnavailable,
     ),
   });
 }
@@ -467,6 +492,7 @@ function resolveStartupFailureHint(
   ceilingMs: number,
   env: Readonly<EnvMap>,
   exitedHint: () => string,
+  identityUnavailable?: ProcessIdentityReadUnavailable,
 ): string {
   switch (reason) {
     case DAEMON_UNAVAILABLE_REASONS.startupListenDenied.reason:
@@ -474,9 +500,31 @@ function resolveStartupFailureHint(
     case DAEMON_UNAVAILABLE_REASONS.startupStalled.reason:
     case DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason:
       return resolveStartupProgressHint(reason, ceilingMs);
+    case DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason:
+      return resolveStartupIdentityRefusalHint(identityUnavailable);
     case DAEMON_UNAVAILABLE_REASONS.startupExited.reason:
       return exitedHint();
   }
+}
+
+/**
+ * The refused-read disclosure a stalled or ceilinged startup answers with. It never blames host
+ * load: the daemon may be starting or already registered, and only the refusal ends the wait.
+ */
+function resolveStartupIdentityRefusalHint(
+  identityUnavailable: ProcessIdentityReadUnavailable | undefined,
+): string {
+  const refusal =
+    identityUnavailable === undefined
+      ? 'an unreadable result'
+      : describeProcessIdentityReadUnavailable(identityUnavailable);
+  return (
+    'The daemon may have started, but this client cannot verify the process it launched: the ' +
+    `host answered the identity read with ${refusal}, so ownership stays unproven and waiting ` +
+    'cannot make readiness observable. Run agent-device outside the sandbox that refuses ' +
+    "process-table reads: allow the agent-device command in the agent's sandbox rules, or " +
+    'rerun it with host access (escalated permissions).'
+  );
 }
 
 async function attemptLocalDaemonStartup(
@@ -532,15 +580,36 @@ async function attemptLocalDaemonStartup(
         : listenDenied
           ? DAEMON_UNAVAILABLE_REASONS.startupListenDenied.reason
           : DAEMON_UNAVAILABLE_REASONS.startupExited.reason;
+  const identityUnavailable =
+    reason === DAEMON_UNAVAILABLE_REASONS.startupStalled.reason ||
+    reason === DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason
+      ? await readStartupIdentityRefusal(launch)
+      : undefined;
   const available = isRegistrationAvailable(inspectProcessLock(settings.paths.lockPath));
   return {
     cleanup,
     retry: joined && startup.kind === 'early_exit' && !listenDenied && available,
     reason,
+    identityUnavailable,
     startError: startup.kind === 'early_exit' ? describeDaemonEarlyExit(startup.exit) : undefined,
     daemonProcess: startup.kind === 'early_exit' ? startup.exit : { pid: launch.pid },
     phases: observation,
   };
+}
+
+/**
+ * Why the launched daemon's identity cannot be read, when the host refuses the read itself. Only a
+ * refusal travels: a birth that was readable, a pid that is gone, and a host that answered all keep
+ * the ordinary startup diagnosis. The refusal describes the read; it proves nothing about the
+ * daemon's ownership, so readiness stays unproven either way.
+ */
+async function readStartupIdentityRefusal(
+  launch: DaemonStartupLaunch,
+): Promise<ProcessIdentityReadUnavailable | undefined> {
+  if (launch.readIdentity().startTime !== null) return undefined;
+  if (!isProcessAlive(launch.pid)) return undefined;
+  const unavailable = await launch.readBirthUnavailable();
+  return unavailable && isProcessIdentityReadRefusal(unavailable) ? unavailable : undefined;
 }
 
 async function recoverFailedDaemonLaunch(
