@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
 const { mockRunCmdSync, mockRunCmd, mockIsCommandTimeoutError } = vi.hoisted(() => ({
@@ -34,6 +35,7 @@ import {
   isProcessIdentityReadRefusal,
 } from './owner-identity.ts';
 import { mockLinuxProcessStatAbsent } from './host-proc.fixtures.ts';
+import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
 
 const readFile = fs.readFileSync;
 
@@ -790,6 +792,44 @@ test('the classifier names the errno the read met, and never its message', () =>
     reason: 'process-identity-read-timeout',
     tool,
   });
+});
+
+test('the classifier names the real exec failures of a refused spawn and a missing tool', async () => {
+  // The real exec layer, not a hand-built shape: a non-executable file and a missing path.
+  const { runCmdSync: realRunCmdSync } =
+    await vi.importActual<typeof import('./exec.ts')>('./exec.ts');
+  const dir = mkdtempForTestSync('agent-device-identity-errno-');
+  try {
+    const notExecutable = path.join(dir, 'ps');
+    fs.writeFileSync(notExecutable, '#!/bin/sh\n');
+    fs.chmodSync(notExecutable, 0o644);
+    let refused: unknown;
+    try {
+      realRunCmdSync(notExecutable, [], { allowFailure: true });
+    } catch (error) {
+      refused = error;
+    }
+    assert.ok(refused instanceof Error, 'expected the refused spawn to throw');
+    assert.deepEqual(classifyProcessIdentityReadFailure({ error: refused, tool: notExecutable }), {
+      reason: 'process-identity-read-denied',
+      tool: notExecutable,
+      errno: 'EACCES',
+    });
+    let missing: unknown;
+    try {
+      realRunCmdSync(path.join(dir, 'no-such-tool'), [], { allowFailure: true });
+    } catch (error) {
+      missing = error;
+    }
+    assert.ok(missing instanceof Error, 'expected the missing tool to throw');
+    assert.deepEqual(classifyProcessIdentityReadFailure({ error: missing, tool: 'no-such-tool' }), {
+      reason: 'process-identity-tool-missing',
+      tool: 'no-such-tool',
+      errno: 'ENOENT',
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('only a host refusal counts as a refusal for the disclosure gates', () => {
