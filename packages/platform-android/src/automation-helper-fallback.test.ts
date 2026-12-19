@@ -68,6 +68,12 @@ function fixture(response: Record<string, string>) {
 const refused = {
   ok: 'false',
   errorType: 'java.lang.IllegalStateException',
+  message: 'Input injection refused',
+};
+
+const noEditableFieldRefused = {
+  ok: 'false',
+  errorType: 'java.lang.IllegalStateException',
   message: 'No editable field at the fill point',
 };
 
@@ -82,6 +88,22 @@ test('a validated no-injection refusal completes fill through adb without a help
   expect(f.calls.filter((args) => args[0] === 'shell' && args[2] === 'text')).toHaveLength(1);
   expect(f.requests.filter((request) => request.startsWith('input '))).toHaveLength(1);
   expect(f.requests.some((request) => request.startsWith('quit '))).toBe(true);
+});
+
+test('a no-editable-field fill refusal is final and never falls back to adb shell input', async () => {
+  const f = fixture({ ...noEditableFieldRefused, injected: 'false' });
+  await expect(
+    withAndroidAdbProvider(f.provider, { serial: device.id }, () =>
+      fillAndroid(device, 10, 10, 'chips', 0, helper),
+    ),
+  ).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    message: 'No editable field at the fill point',
+    details: { dispatched: 'no' },
+  });
+  expect(f.calls.some((args) => args[0] === 'shell' && args[1] === 'input')).toBe(false);
+  expect(f.requests.filter((request) => request.startsWith('input '))).toHaveLength(1);
+  expect(f.requests.some((request) => request.startsWith('quit '))).toBe(false);
 });
 
 test.each([undefined, 'true', 'unknown'])(

@@ -117,11 +117,7 @@ export async function runAndroidAutomationHelper(
             };
     }
   } catch (error) {
-    if (
-      ACTION_POLICY[action].mutation &&
-      !(error instanceof AppError && error.details?.dispatched === 'no')
-    )
-      throw error;
+    if (shouldRethrowHelperError(request, error)) throw error;
     await stopAndroidSnapshotHelperSession(deviceKey);
     emitDiagnostic({
       level: 'warn',
@@ -133,6 +129,25 @@ export async function runAndroidAutomationHelper(
     });
     return undefined;
   }
+}
+
+const FILL_NO_EDITABLE_TARGET_MESSAGE = 'No editable field at the fill point';
+
+function isFinalFillRefusal(request: AndroidAutomationRequest, error: unknown): boolean {
+  return (
+    request.action === 'input' &&
+    request.input.kind === 'fill' &&
+    error instanceof AppError &&
+    error.message === FILL_NO_EDITABLE_TARGET_MESSAGE
+  );
+}
+
+function shouldRethrowHelperError(request: AndroidAutomationRequest, error: unknown): boolean {
+  if (isFinalFillRefusal(request, error)) return true;
+  return (
+    ACTION_POLICY[request.action].mutation &&
+    !(error instanceof AppError && error.details?.dispatched === 'no')
+  );
 }
 
 function decodeHelperDisplays(
