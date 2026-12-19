@@ -38,10 +38,7 @@ import type {
 } from './snapshot-helper-types.ts';
 import type { AndroidAdbProvider } from './adb-executor.ts';
 import type { AndroidSnapshotHelperInstallCheck } from './snapshot-helper-install.ts';
-import {
-  androidHelperEpoch,
-  retireCanceledAndroidSnapshotHelperCommand,
-} from './snapshot-helper-retirement.ts';
+import { retireCanceledAndroidSnapshotHelperCommand } from './snapshot-helper-retirement.ts';
 import type { AndroidSnapshotHelperSessionHelperIdentity } from './snapshot-helper-session-lifecycle.ts';
 
 type AndroidSnapshotHelperChunk = {
@@ -88,11 +85,10 @@ export async function captureAndroidSnapshotWithHelper(
   installCheck: AndroidSnapshotHelperInstallCheck,
   checkAdmission?: () => void,
 ): Promise<AndroidSnapshotHelperOutput> {
-  const epoch = androidHelperEpoch();
   const adb = await installCheck.forLaunch(options.adb, checkAdmission);
   const resolved = resolveAndroidSnapshotHelperCaptureOptions(options);
   const { deviceKey } = options;
-  const owner = { epoch, revision: installCheck.revision() };
+  const owner = { epoch: installCheck.epoch, revision: installCheck.revision() };
   let result: Awaited<ReturnType<AndroidSnapshotHelperCaptureOptions['adb']>>;
   try {
     result = await adb(

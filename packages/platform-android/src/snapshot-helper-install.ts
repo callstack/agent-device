@@ -3,6 +3,7 @@ import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diag
 import {
   bindAndroidHelperAdmission,
   isAndroidHelperBorrowed,
+  operationEpoch,
   prepareAndroidHelperInstall,
 } from './snapshot-helper-session-lifecycle.ts';
 import { androidAdbExecutorSource } from './adb-provider-normalization.ts';
@@ -107,6 +108,7 @@ type AndroidSnapshotHelperInstallOptions = {
  * `forget`, so the next launch checks again. Create one per command.
  */
 export type AndroidSnapshotHelperInstallCheck = Readonly<{
+  epoch: number;
   ensure(): Promise<AndroidSnapshotHelperInstallResult>;
   forLaunch(adb: AndroidAdbExecutor, checkAdmission?: () => void): Promise<AndroidAdbExecutor>;
   revision(): AbortSignal | undefined;
@@ -122,6 +124,7 @@ export function createAndroidSnapshotHelperInstallCheck(
 ): AndroidSnapshotHelperInstallCheck {
   let checked: Promise<AndroidSnapshotHelperInstallResult> | 'failed' | undefined;
   return {
+    epoch: operationEpoch(),
     revision: () => verification?.revision,
     ensure: () => {
       // Another build may have replaced this one between preparation and the launch turn.

@@ -412,7 +412,7 @@ type AndroidSnapshotHelperSessionStart = {
   checkAdmission: () => void;
 };
 
-function operationEpoch(): number {
+export function operationEpoch(): number {
   return helperOperationScope.getStore()?.epoch ?? androidHelperEpoch();
 }
 
