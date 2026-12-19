@@ -79,7 +79,7 @@ import type {
 type DaemonStartupWaitResult =
   | { kind: 'ready'; daemon: EnsuredDaemon }
   | { kind: 'early_exit'; exit: ExecDetachedExit }
-  | { kind: 'unproven'; error: AppError }
+  | { kind: 'unproven'; error: AppError; identityUnavailable?: ProcessIdentityReadUnavailable }
   | { kind: 'retry' }
   | { kind: 'exit_unobserved' }
   | { kind: 'stalled' }
@@ -548,16 +548,13 @@ async function attemptLocalDaemonStartup(
   let launch: DaemonStartupLaunch;
   const spawnedAtMs = Date.now();
   try {
-    // The startup's one absolute deadline, shared by every retry: a retry inherits the
-    // remaining window instead of re-reading the ceiling, and the launch's Windows birth
-    // probe clamps it to 2–8 s and may outlast readiness.
+    // The startup's one absolute deadline, shared by every retry; the launch's Windows birth probe clamps its own read.
     launch = startDaemon(settings, deadline);
   } catch (error) {
     return await recoverFailedDaemonLaunch(settings, error);
   }
   const observation: StartupPhaseObservation = { spawnedAtMs, receipts: {} };
-  // Only this launch's own child can reach its channel. Each phase's first receipt on this
-  // launcher's clock resets the stall window.
+  // Only this launch's own child can reach its channel; each phase's first receipt resets the stall window.
   launch.channel?.onMessage((message) => {
     const phase = parseDaemonStartupProgressMessage(message);
     if (phase && observation.receipts[phase] === undefined)
@@ -574,9 +571,7 @@ async function attemptLocalDaemonStartup(
   }
   if (startup.kind === 'unproven') {
     const startupError = normalizeError(startup.error);
-    const identityUnavailable = startupError.details?.identityUnavailable as
-      | ProcessIdentityReadUnavailable
-      | undefined;
+    const identityUnavailable = startup.identityUnavailable;
     return {
       retry: false,
       startError: startupError.message,
@@ -591,6 +586,17 @@ async function attemptLocalDaemonStartup(
       phases: observation,
     };
   }
+  return await settledStartupFailure(settings, launch, deadline, startup, observation);
+}
+
+/** The failure a settled wait leaves: its reason, the identity evidence, and what the launch proved. */
+async function settledStartupFailure(
+  settings: DaemonClientSettings,
+  launch: DaemonStartupLaunch,
+  deadline: number,
+  startup: DaemonStartupWaitResult,
+  observation: StartupPhaseObservation,
+): Promise<FailedDaemonStartup> {
   const { cleanup, joined } = await retireStartupAttempt(settings, launch, deadline);
   const listenDenied =
     startup.kind === 'early_exit' &&
@@ -778,7 +784,7 @@ async function observeLiveDaemonStartup(
       | ProcessIdentityReadUnavailable
       | undefined;
     if (refused !== undefined && isProcessIdentityReadRefusal(refused))
-      return { kind: 'unproven', error: unproven };
+      return { kind: 'unproven', error: unproven, identityUnavailable: refused };
     throw unproven;
   }
   if (
