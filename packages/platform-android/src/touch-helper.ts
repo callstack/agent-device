@@ -43,7 +43,6 @@ import {
   type AndroidSnapshotHelperManifest,
 } from './snapshot-helper-types.ts';
 
-
 export const ANDROID_TOUCH_PLAN_PROTOCOL = 'android-touch-plan-v1';
 /** The diagnostic phase of one gesture that the snapshot helper injects. */
 export const ANDROID_TOUCH_HELPER_GESTURE_PHASE = 'android_touch_helper_gesture';

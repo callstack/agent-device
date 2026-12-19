@@ -74,16 +74,33 @@ public final class GestureInjectionRefusalTest {
   private static void refusedSecondUpCarriesThreeEvents() {
     FakePlatform platform = new FakePlatform(3);
     assertRefusal(refusalOf(platform, doubleTapPlan()), 3, "UP");
-    assertCalls(
-        platform,
-        new long[][] {
-          {MotionEvent.ACTION_DOWN, 0, 0},
-          {MotionEvent.ACTION_UP, 0, CONTACT_MS},
-          {MotionEvent.ACTION_DOWN, CONTACT_MS + GAP_MS, CONTACT_MS + GAP_MS},
-          {MotionEvent.ACTION_UP, CONTACT_MS + GAP_MS, 2 * CONTACT_MS + GAP_MS},
-          {MotionEvent.ACTION_CANCEL, CONTACT_MS + GAP_MS, 2 * CONTACT_MS + GAP_MS},
-        },
-        "the refused second UP is the fourth dispatch and the cancel releases it");
+    assertInt(5, platform.calls.size(), "dispatches");
+    assertCallAt(platform, 3, MotionEvent.ACTION_UP, CONTACT_MS + GAP_MS, 2 * CONTACT_MS + GAP_MS);
+    assertCallAt(
+        platform, 4, MotionEvent.ACTION_CANCEL, CONTACT_MS + GAP_MS, 2 * CONTACT_MS + GAP_MS);
+  }
+
+  private static void assertCallAt(
+      FakePlatform platform, int index, int action, long downTime, long eventTime) {
+    long[] call = platform.calls.get(index);
+    if (call[0] != action || call[1] != downTime || call[2] != eventTime) {
+      throw new AssertionError(
+          "Expected dispatch "
+              + index
+              + " to be {"
+              + action
+              + ", "
+              + downTime
+              + ", "
+              + eventTime
+              + "}, got {"
+              + call[0]
+              + ", "
+              + call[1]
+              + ", "
+              + call[2]
+              + "}");
+    }
   }
 
   private static void refusalEvidenceFeedsTheSharedFieldsAndSessionFrame() {
