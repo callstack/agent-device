@@ -240,6 +240,7 @@ test('a capture that installs the helper keeps that session across a content re-
   const spawnArgs: (readonly string[])[] = [];
   const installs: (readonly string[])[] = [];
   let helperInstalled = false;
+  const probes: string[] = [];
   const persistent = createPersistentSnapshotHelperProvider({
     calls: [],
     spawnArgs,
@@ -254,6 +255,8 @@ test('a capture that installs the helper keeps that session across a content re-
     ...persistent,
     // The device starts without the helper; the first install check installs it.
     exec: async (args, options) => {
+      if (args[0] === 'pull') probes.push('pull');
+      if (args.includes('path')) probes.push('path');
       const command = args.join(' ');
       if (args[0] === 'install') {
         installs.push(args);
@@ -280,4 +283,18 @@ test('a capture that installs the helper keeps that session across a content re-
   assert.equal(result.androidSnapshot.helperSessionReused, true);
   // The capture that answered met the helper the first attempt installed.
   assert.equal(result.androidSnapshot.installReason, 'current');
+  assert.deepEqual(probes, []);
+
+  // Only the next command verifies the installed APK. Later commands can use its path.
+  const verify = () =>
+    ensureAndroidSnapshotHelper({
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device, provider),
+      artifact,
+    });
+  await verify();
+  assert.deepEqual(probes.splice(0), ['path', 'pull']);
+  await verify();
+  assert.deepEqual(probes, ['path']);
 });

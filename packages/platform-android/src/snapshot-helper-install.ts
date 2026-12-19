@@ -24,8 +24,8 @@ import type {
   AndroidSnapshotHelperInstallResult,
 } from './snapshot-helper-types.ts';
 
-/** A verified build's APK path, or null after install until the next command verifies its path. */
-const verifiedSnapshotHelperApkPaths = new Map<string, string | null>();
+type SnapshotHelperInstallState = { kind: 'installed' } | { kind: 'verified'; apkPath: string };
+const snapshotHelperInstalls = new Map<string, SnapshotHelperInstallState>();
 
 export function forgetAndroidSnapshotHelperInstall(options: {
   deviceKey: string;
@@ -34,7 +34,7 @@ export function forgetAndroidSnapshotHelperInstall(options: {
 }): void {
   const version = options.versionCode === undefined ? '' : `${options.versionCode}\0`;
   const prefix = `${options.deviceKey}\0${options.packageName}\0${version}`;
-  for (const cacheKey of verifiedSnapshotHelperApkPaths.keys()) {
+  for (const cacheKey of snapshotHelperInstalls.keys()) {
     if (cacheKey.startsWith(prefix)) forgetInstalledSnapshotHelper(cacheKey);
   }
 }
@@ -54,7 +54,7 @@ export function isAndroidSnapshotHelperNotCurrentError(error: unknown): boolean 
  * @internal Test isolation hook for process-global snapshot helper install cache.
  */
 export function resetAndroidSnapshotHelperInstallCache(): void {
-  verifiedSnapshotHelperApkPaths.clear();
+  snapshotHelperInstalls.clear();
 }
 
 function getInstallCacheKey(
@@ -72,7 +72,7 @@ function getInstallCacheKey(
 
 function forgetInstalledSnapshotHelper(cacheKey: string | undefined): void {
   if (cacheKey) {
-    verifiedSnapshotHelperApkPaths.delete(cacheKey);
+    snapshotHelperInstalls.delete(cacheKey);
   }
 }
 
@@ -106,12 +106,7 @@ export function createAndroidSnapshotHelperInstallCheck(
   return {
     ensure: () => {
       // Another build may have replaced this one between preparation and the launch turn.
-      if (
-        checked &&
-        checked !== 'failed' &&
-        cacheKey &&
-        verifiedSnapshotHelperApkPaths.has(cacheKey)
-      ) {
+      if (checked && checked !== 'failed' && cacheKey && snapshotHelperInstalls.has(cacheKey)) {
         return checked.then(currentAfterInstall);
       }
       const run = (checked = check());
@@ -193,13 +188,11 @@ export async function ensureAndroidSnapshotHelper(
   const versionCode = artifact.manifest.versionCode;
   const sha256 = artifact.manifest.sha256;
   const installCacheKey = getInstallCacheKey(options.deviceKey, packageName, versionCode, sha256);
-  const verifiedApkPath = installCacheKey
-    ? verifiedSnapshotHelperApkPaths.get(installCacheKey)
-    : undefined;
+  const cached = installCacheKey ? snapshotHelperInstalls.get(installCacheKey) : undefined;
   if (
-    typeof verifiedApkPath === 'string' &&
+    cached?.kind === 'verified' &&
     (await readAndroidHelperBaseApkPath(adb, packageName, options.signal, options.timeoutMs)) ===
-      verifiedApkPath
+      cached.apkPath
   ) {
     return {
       packageName,
@@ -226,7 +219,10 @@ export async function ensureAndroidSnapshotHelper(
   checkAdmission?.();
   if (installedState.reason === 'current') {
     if (installCacheKey)
-      verifiedSnapshotHelperApkPaths.set(installCacheKey, installedState.apkPath);
+      snapshotHelperInstalls.set(installCacheKey, {
+        kind: 'verified',
+        apkPath: installedState.apkPath,
+      });
     return {
       packageName,
       versionCode,
@@ -274,7 +270,7 @@ export async function ensureAndroidSnapshotHelper(
       }),
     );
   }
-  if (installCacheKey) verifiedSnapshotHelperApkPaths.set(installCacheKey, null);
+  if (installCacheKey) snapshotHelperInstalls.set(installCacheKey, { kind: 'installed' });
   return {
     packageName,
     versionCode,
