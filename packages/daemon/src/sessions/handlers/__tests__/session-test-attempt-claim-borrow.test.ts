@@ -1,8 +1,10 @@
-// #5129: a `test` attempt session (`<session>:test:<id>:<n>-<flow>:attempt-<k>`) runs on the
-// device its own parent session opened. The attempt borrows the parent's live claim; an
-// unrelated owner, a forged name from another workspace, and a claim no live daemon of this
-// state dir recorded all still refuse. The parent keeps its claim, and its own coverage and
-// close, after the attempt succeeds, fails, or is cleaned up.
+// #5129: a `test` attempt session runs on the device its suite creator's parent session holds.
+// The suite creator stamps its captured parent ref onto the attempt's nested dispatch; the claim
+// gates borrow the parent's live claim only while that ref is still the live session, so a
+// forged name, a stale binding after a same-name reopen, an unrelated owner, and a record no
+// live daemon of this state dir stands behind all refuse. The attempt takes no claim of its own,
+// so its close releases nothing; the parent keeps its claim, snapshot, and close after the
+// attempt succeeds, fails, or is cancelled.
 import { daemonPlatformServicesFixture } from '../../../__tests__/support/platform-services-fixture.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -47,6 +49,11 @@ pinOwnProcessStartTime(hostProcess);
 import { resolveTargetDevice } from '@agent-device/device-selection/dispatch-resolve';
 import { handleSessionCommands } from '../../../__tests__/support/handlers/session-command-harness.ts';
 import {
+  handleSnapshotCommands as handleSnapshotCommandsWithRuntime,
+  androidCapture,
+} from '../../../__tests__/support/handlers/snapshot-handler.fixtures.ts';
+import { legacyDispatchCapture } from '../../../__tests__/support/legacy-snapshot-capture-fixture.ts';
+import {
   prepareApplicationOpenFixture,
   dispatchApplicationLifecycleEffect,
 } from '../../../__tests__/support/application-lifecycle-runtime-fixture.ts';
@@ -58,7 +65,9 @@ import { createDeviceClaimAdmission } from '../../../resources/device/device-cla
 import { deviceClaimConflictError } from '../../../resources/device/device-claim-conflict.ts';
 import { resolveCallerScopeRoot } from '../../../sessions/session-routing.ts';
 import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
+import { markRequestCanceled, clearRequestCanceled } from '@agent-device/host-kit/request';
 import { SessionStore } from '../../../core/session-store.ts';
+import type { SessionRef } from '../../../core/session-state.ts';
 import type { DaemonRequest, DaemonResponse } from '../../../core/daemon-request.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { retainOrphanedDeviceClaims } from '../../../__tests__/support/device-claim-store.ts';
@@ -73,6 +82,13 @@ const EMULATOR: DeviceInfo = {
   platform: 'android',
   id: 'emulator-5554',
   name: 'Pixel',
+  kind: 'emulator',
+  booted: true,
+};
+const EMULATOR_TWO: DeviceInfo = {
+  platform: 'android',
+  id: 'emulator-5556',
+  name: 'Pixel 8 Pro',
   kind: 'emulator',
   booted: true,
 };
@@ -91,6 +107,7 @@ function setup(): { stateDir: string; sessionStore: SessionStore } {
 
 beforeEach(() => {
   mockResolveTargetDevice.mockResolvedValue(EMULATOR);
+  legacyDispatchCapture.mockResolvedValue(androidCapture([]));
 });
 
 afterEach(() => {
@@ -98,13 +115,15 @@ afterEach(() => {
   mockResolveTargetDevice.mockResolvedValue(EMULATOR);
   mockPrepareOpen.mockImplementation(async () => {});
   mockDispatchOpen.mockImplementation(async () => {});
+  legacyDispatchCapture.mockResolvedValue(androidCapture([]));
   delete process.env.AGENT_DEVICE_CLAIMS_DIR;
 });
 
 /**
- * The handler chain with nested dispatch wired to itself: a nested attempt request runs
- * through the real handlers against the same store and claim dir, exactly as the request
- * pipeline routes it.
+ * The handler chain with nested dispatch wired to itself: a nested attempt request runs through
+ * the real handlers against the same store and claim dir, exactly as the request pipeline routes
+ * it. `snapshot` drives the real snapshot route so a parent's post-attempt observation is a real
+ * device read, not a synthetic admission call.
  */
 function harness(sessionStore: SessionStore) {
   const host = createTestHostEnvironment();
@@ -120,33 +139,86 @@ function harness(sessionStore: SessionStore) {
       sessionStore,
       invoke: async (nested) => await run(nested),
     });
-  return run;
+  // The real snapshot route over the suite's snapshot runtime fixture: a genuine device read of
+  // the parent's bound device, not a synthetic admission call.
+  const snapshot = async (
+    session: string,
+    cwd: string,
+    requestId: string,
+  ): Promise<DaemonResponse | null> =>
+    await handleSnapshotCommandsWithRuntime({
+      createCommandSurface: fakeCreateCommandSurface,
+      req: {
+        token: 'test',
+        command: 'snapshot',
+        session,
+        positionals: [],
+        flags: {},
+        meta: { cwd, requestId },
+      },
+      sessionName: session,
+      logPath,
+      sessionStore,
+    });
+  return { run, snapshot };
 }
 
 function claimSessions(): (string | undefined)[] {
   return inspectDeviceClaims({}, process.env).map((entry) => entry.claim?.session);
 }
 
+function claimOwnerTokens(): (string | undefined)[] {
+  return inspectDeviceClaims({}, process.env).map((entry) => entry.claim?.ownerToken);
+}
+
 const PARENT = 'outer-parent';
 const ATTEMPT = `${PARENT}:test:suite-1:1-first-launch:attempt-1`;
 
-async function openParent(run: ReturnType<typeof harness>, cwd: string) {
+async function openParent(
+  run: ReturnType<typeof harness>['run'],
+  cwd: string,
+  requestId = 'parent-open',
+) {
   const response = await run({
     command: 'open',
     session: PARENT,
     positionals: ['Demo'],
     flags: { platform: 'android' },
-    meta: { cwd, requestId: 'parent-open' },
+    meta: { cwd, requestId },
   });
   assert.equal(response?.ok, true, JSON.stringify(response));
   assert.deepEqual(claimSessions(), [PARENT]);
 }
 
+function makeAdmission(
+  stateDir: string,
+  session: string,
+  cwd: string,
+  attemptParent?: { parentSession: string; isCurrent: () => boolean },
+) {
+  return createDeviceClaimAdmission({
+    env: process.env,
+    policy: 'transient-exclusive',
+    command: 'install',
+    session,
+    workspace: cwd,
+    callerCwd: cwd,
+    resolveScopeRoot: resolveCallerScopeRoot,
+    claimConflictError: (device, conflict) =>
+      deviceClaimConflictError(device, conflict, () => true),
+    stateDir,
+    reconcileOrphanedDeviceClaim: retainOrphanedDeviceClaims,
+    ...(attemptParent === undefined ? {} : { attemptParent }),
+  });
+}
+
+const isDeviceInUse = (error: unknown) => (error as { code?: string }).code === 'DEVICE_IN_USE';
+
 test('a .ad attempt launchApp open borrows the parent claim and the suite passes (#5129)', async () => {
-  const { stateDir, sessionStore } = setup();
+  const { sessionStore } = setup();
   const root = mkdtempForTestSync('agent-device-attempt-ad-');
   fs.writeFileSync(path.join(root, 'first-launch.ad'), 'context platform=android\nopen "Demo"\n');
-  const run = harness(sessionStore);
+  const { run, snapshot } = harness(sessionStore);
   await openParent(run, root);
 
   const response = await run({
@@ -165,6 +237,18 @@ test('a .ad attempt launchApp open borrows the parent claim and the suite passes
   assert.deepEqual(claimSessions(), [PARENT]);
   assert.equal(sessionStore.get(ATTEMPT), undefined);
   assert.equal(sessionStore.get(PARENT)?.device.id, EMULATOR.id);
+  // The parent observes the device and closes it through the real handler routes.
+  const snap = await snapshot(PARENT, root, 'parent-snapshot-after-pass');
+  assert.equal(snap?.ok, true, JSON.stringify(snap));
+  const close = await run({
+    command: 'close',
+    session: PARENT,
+    positionals: [],
+    flags: {},
+    meta: { cwd: root, requestId: 'parent-close' },
+  });
+  assert.equal(close?.ok, true, JSON.stringify(close));
+  assert.deepEqual(claimSessions(), []);
 });
 
 test('a Maestro launchApp attempt borrows the parent claim and the suite passes (#5129)', async () => {
@@ -174,7 +258,7 @@ test('a Maestro launchApp attempt borrows the parent claim and the suite passes 
     path.join(root, 'first-launch.yaml'),
     ['appId: demo.app', '---', '- launchApp', ''].join('\n'),
   );
-  const run = harness(sessionStore);
+  const { run, snapshot } = harness(sessionStore);
   await openParent(run, root);
 
   const response = await run({
@@ -191,13 +275,15 @@ test('a Maestro launchApp attempt borrows the parent claim and the suite passes 
   assert.equal(data?.failed, 0);
   assert.deepEqual(claimSessions(), [PARENT]);
   assert.equal(sessionStore.get(ATTEMPT), undefined);
+  const snap = await snapshot(PARENT, root, 'parent-snapshot-maestro');
+  assert.equal(snap?.ok, true, JSON.stringify(snap));
 });
 
-test('the parent keeps its claim, coverage, and close after a failing attempt (#5129)', async () => {
+test('the parent keeps its claim, snapshot, and close after a failing attempt (#5129)', async () => {
   const { sessionStore } = setup();
   const root = mkdtempForTestSync('agent-device-attempt-error-');
   fs.writeFileSync(path.join(root, 'first-launch.ad'), 'context platform=android\nopen "Demo"\n');
-  const run = harness(sessionStore);
+  const { run, snapshot } = harness(sessionStore);
   await openParent(run, root);
   // The attempt's borrowed open fails after the borrow: the rollback must not touch the
   // parent's claim, and no claim of the attempt's own may be recorded.
@@ -217,25 +303,8 @@ test('the parent keeps its claim, coverage, and close after a failing attempt (#
   assert.equal(data?.failed, 1);
   assert.deepEqual(claimSessions(), [PARENT]);
   assert.equal(sessionStore.get(ATTEMPT), undefined);
-
-  // The parent's own transient commands are still covered by its claim, and close ends it.
-  const admission = createDeviceClaimAdmission({
-    env: process.env,
-    policy: 'transient-exclusive',
-    command: 'install',
-    session: PARENT,
-    workspace: root,
-    callerCwd: root,
-    resolveScopeRoot: resolveCallerScopeRoot,
-    claimConflictError: (device, conflict) =>
-      deviceClaimConflictError(device, conflict, () => true),
-    stateDir: sessionStore.resolveDaemonStateDir(),
-    reconcileOrphanedDeviceClaim: retainOrphanedDeviceClaims,
-  });
-  await admission.admit(EMULATOR, localRuntimeOwner('android'));
-  await admission[Symbol.asyncDispose]();
-  assert.deepEqual(claimSessions(), [PARENT]);
-
+  const snap = await snapshot(PARENT, root, 'parent-snapshot-after-fail');
+  assert.equal(snap?.ok, true, JSON.stringify(snap));
   const close = await run({
     command: 'close',
     session: PARENT,
@@ -245,6 +314,127 @@ test('the parent keeps its claim, coverage, and close after a failing attempt (#
   });
   assert.equal(close?.ok, true, JSON.stringify(close));
   assert.deepEqual(claimSessions(), []);
+});
+
+test('the parent keeps its claim, snapshot, and close after a cancelled attempt (#5129)', async () => {
+  const { sessionStore } = setup();
+  const root = mkdtempForTestSync('agent-device-attempt-cancel-');
+  fs.writeFileSync(path.join(root, 'first-launch.ad'), 'context platform=android\nopen "Demo"\n');
+  const { run, snapshot } = harness(sessionStore);
+  await openParent(run, root);
+  // Cancel the suite while the attempt's borrowed open is in flight.
+  mockPrepareOpen.mockImplementationOnce(async () => {
+    markRequestCanceled('suite-1');
+  });
+
+  try {
+    await run({
+      command: 'test',
+      session: PARENT,
+      positionals: [path.join(root, 'first-launch.ad')],
+      flags: {},
+      meta: { cwd: root, requestId: 'suite-1' },
+    });
+  } catch {
+    // A cancelled request may surface as a thrown cancellation instead of a response.
+  } finally {
+    clearRequestCanceled('suite-1');
+  }
+
+  // The cancelled attempt left the parent's claim alone and published nothing of its own.
+  assert.deepEqual(claimSessions(), [PARENT]);
+  assert.equal(sessionStore.get(ATTEMPT), undefined);
+  const snap = await snapshot(PARENT, root, 'parent-snapshot-after-cancel');
+  assert.equal(snap?.ok, true, JSON.stringify(snap));
+  const close = await run({
+    command: 'close',
+    session: PARENT,
+    positionals: [],
+    flags: {},
+    meta: { cwd: root, requestId: 'parent-close' },
+  });
+  assert.equal(close?.ok, true, JSON.stringify(close));
+  assert.deepEqual(claimSessions(), []);
+});
+
+test('an attempt-like name in the same workspace with no binding is refused at both gates', async () => {
+  const { stateDir, sessionStore } = setup();
+  const root = mkdtempForTestSync('agent-device-attempt-forged-');
+  const { run } = harness(sessionStore);
+  await openParent(run, root);
+
+  // The open gate: the attempt-shaped address alone, from the parent's own workspace, with no
+  // suite-creator binding, meets the parent's session contention refusal.
+  const open = await run({
+    command: 'open',
+    session: ATTEMPT,
+    positionals: ['Demo'],
+    flags: { platform: 'android' },
+    meta: { cwd: root, requestId: 'forged-open' },
+  });
+  assert.equal(open?.ok, false);
+  if (open?.ok) throw new Error('Expected the unbound attempt-shaped open to be refused.');
+  assert.equal(open.error.code, 'DEVICE_IN_USE');
+
+  // The admission gate: the same unbound address is refused by the parent's live claim.
+  const admission = makeAdmission(stateDir, ATTEMPT, root);
+  await assert.rejects(
+    async () => await admission.admit(EMULATOR, localRuntimeOwner('android')),
+    isDeviceInUse,
+  );
+  await admission[Symbol.asyncDispose]();
+  assert.deepEqual(claimSessions(), [PARENT]);
+});
+
+test('a stale binding after a same-name same-daemon reopen is refused at both gates', async () => {
+  const { stateDir, sessionStore } = setup();
+  const root = mkdtempForTestSync('agent-device-attempt-stale-');
+  const { run } = harness(sessionStore);
+  await openParent(run, root, 'parent-open-1');
+  // The suite creator captures the parent ref at suite start.
+  const captured = sessionStore.lookup(PARENT) as SessionRef;
+  const firstToken = claimOwnerTokens()[0];
+
+  // The parent closes and reopens under the same name and daemon: a new lifetime and claim.
+  const firstClose = await run({
+    command: 'close',
+    session: PARENT,
+    positionals: [],
+    flags: {},
+    meta: { cwd: root, requestId: 'parent-close-1' },
+  });
+  assert.equal(firstClose?.ok, true, JSON.stringify(firstClose));
+  assert.deepEqual(claimSessions(), []);
+  await openParent(run, root, 'parent-open-2');
+  const reopenedToken = claimOwnerTokens()[0];
+  assert.notEqual(reopenedToken, firstToken);
+
+  // The stale binding names the closed lifetime: the open gate refuses and leaves the
+  // reopened parent's claim untouched.
+  const staleOpen = await run({
+    command: 'open',
+    session: ATTEMPT,
+    positionals: ['Demo'],
+    flags: { platform: 'android' },
+    meta: { cwd: root, requestId: 'stale-attempt-open' },
+    internal: { testAttemptParent: captured },
+  });
+  assert.equal(staleOpen?.ok, false);
+  if (staleOpen?.ok) throw new Error('Expected the stale binding to be refused.');
+  assert.equal(staleOpen.error.code, 'DEVICE_IN_USE');
+  assert.deepEqual(claimOwnerTokens(), [reopenedToken]);
+
+  // The admission gate refuses the stale binding too.
+  const admission = makeAdmission(stateDir, ATTEMPT, root, {
+    parentSession: PARENT,
+    isCurrent: () => sessionStore.resolveCurrent(captured) !== undefined,
+  });
+  await assert.rejects(
+    async () => await admission.admit(EMULATOR, localRuntimeOwner('android')),
+    isDeviceInUse,
+  );
+  await admission[Symbol.asyncDispose]();
+  assert.deepEqual(claimOwnerTokens(), [reopenedToken]);
 });
 
 test('an attempt is refused a device held by an unrelated session (#5129)', async () => {
@@ -257,9 +447,8 @@ test('an attempt is refused a device held by an unrelated session (#5129)', asyn
     stateDir,
     reconcileOrphanedDeviceClaim: retainOrphanedDeviceClaims,
   });
-  const run = harness(sessionStore);
+  const { run } = harness(sessionStore);
 
-  // The attempt's parent holds nothing: the unrelated live owner refuses the attempt open.
   const open = await run({
     command: 'open',
     session: ATTEMPT,
@@ -270,127 +459,64 @@ test('an attempt is refused a device held by an unrelated session (#5129)', asyn
   assert.equal(open?.ok, false);
   if (open?.ok) throw new Error('Expected the unrelated claim to refuse the attempt open.');
   assert.equal(open.error.code, 'DEVICE_IN_USE');
-  // The unrelated session is not a store session of this daemon, so the refusal stays
-  // anonymous about its owner, exactly as any foreign live claim is refused.
   assert.equal(open.error.details?.reason, 'DEVICE_CLAIM_LIVE_OWNER');
 
-  // And the attempt's transient commands are refused by the same claim.
-  const admission = createDeviceClaimAdmission({
-    env: process.env,
-    policy: 'transient-exclusive',
-    command: 'install',
-    session: ATTEMPT,
-    workspace: '/worktrees/current',
-    callerCwd: '/worktrees/current',
-    resolveScopeRoot: resolveCallerScopeRoot,
-    claimConflictError: (device, conflict) =>
-      deviceClaimConflictError(device, conflict, () => true),
-    stateDir,
-    reconcileOrphanedDeviceClaim: retainOrphanedDeviceClaims,
-  });
+  const admission = makeAdmission(stateDir, ATTEMPT, '/worktrees/current');
   await assert.rejects(
     async () => await admission.admit(EMULATOR, localRuntimeOwner('android')),
-    (error: unknown) => (error as { code?: string }).code === 'DEVICE_IN_USE',
+    isDeviceInUse,
   );
   await admission[Symbol.asyncDispose]();
   assert.deepEqual(claimSessions(), ['unrelated']);
 });
 
-test('a forged attempt name from another workspace cannot borrow the parent claim (#5129)', async () => {
-  const { stateDir, sessionStore } = setup();
-  await acquireDeviceClaim({
-    env: process.env,
-    device: EMULATOR,
-    session: PARENT,
-    workspace: '/worktrees/victim',
-    stateDir,
-    reconcileOrphanedDeviceClaim: retainOrphanedDeviceClaims,
-  });
-  const run = harness(sessionStore);
-
-  // The attacker pastes the attempt-shaped address of the victim's parent from another
-  // workspace. The claim's workspace is not the request's, so nothing is borrowed.
-  const open = await run({
-    command: 'open',
-    session: ATTEMPT,
-    positionals: ['Demo'],
-    flags: { platform: 'android' },
-    meta: { cwd: '/worktrees/attacker', requestId: 'forged-open' },
-  });
-  assert.equal(open?.ok, false);
-  if (open?.ok) throw new Error('Expected the forged attempt open to be refused.');
-  assert.equal(open.error.code, 'DEVICE_IN_USE');
-
-  const admission = createDeviceClaimAdmission({
-    env: process.env,
-    policy: 'transient-exclusive',
-    command: 'install',
-    session: ATTEMPT,
-    workspace: '/worktrees/attacker',
-    callerCwd: '/worktrees/attacker',
-    resolveScopeRoot: resolveCallerScopeRoot,
-    claimConflictError: (device, conflict) =>
-      deviceClaimConflictError(device, conflict, () => true),
-    stateDir,
-    reconcileOrphanedDeviceClaim: retainOrphanedDeviceClaims,
-  });
-  await assert.rejects(
-    async () => await admission.admit(EMULATOR, localRuntimeOwner('android')),
-    (error: unknown) => (error as { code?: string }).code === 'DEVICE_IN_USE',
-  );
-  await admission[Symbol.asyncDispose]();
-  assert.deepEqual(claimSessions(), [PARENT]);
-});
-
-test('a claim recorded by another daemon generation under the parent name is not borrowed', async () => {
-  const { stateDir, sessionStore } = setup();
-  // A claim under the parent's name, but recorded by a different state dir: no live daemon
-  // of this state dir stands behind it, so an attempt may not run under it.
-  const foreignStateDir = path.join(stateDir, 'foreign-daemon');
-  fs.mkdirSync(foreignStateDir);
-  await acquireDeviceClaim({
-    env: process.env,
-    device: EMULATOR,
-    session: PARENT,
-    workspace: '/worktrees/current',
-    stateDir: foreignStateDir,
-    reconcileOrphanedDeviceClaim: retainOrphanedDeviceClaims,
-  });
-  const run = harness(sessionStore);
-
-  const open = await run({
-    command: 'open',
-    session: ATTEMPT,
-    positionals: ['Demo'],
-    flags: { platform: 'android' },
-    meta: { cwd: '/worktrees/current', requestId: 'stale-open' },
-  });
-  assert.equal(open?.ok, false);
-  if (open?.ok) throw new Error('Expected the stale-generation claim to refuse the attempt.');
-  // The refusal is the claim-level one: no store session holds the device, so the attempt
-  // reached claim acquisition and was refused by the record no live daemon of this state dir
-  // stands behind. A borrow would have skipped exactly this refusal.
-  assert.equal(open.error.code, 'DEVICE_IN_USE');
-  assert.equal(open.error.details?.reason, 'DEVICE_CLAIM_LIVE_OWNER');
-  assert.deepEqual(claimSessions(), [PARENT]);
-});
-
-test('after the parent closes, the attempt claims the device itself and releases only its own', async () => {
+test('a verified binding borrows only the parent device, never another', async () => {
   const { sessionStore } = setup();
-  const root = mkdtempForTestSync('agent-device-attempt-reparent-');
-  const run = harness(sessionStore);
+  const root = mkdtempForTestSync('agent-device-attempt-other-device-');
+  const { run } = harness(sessionStore);
   await openParent(run, root);
-  const parentClose = await run({
+  const captured = sessionStore.lookup(PARENT) as SessionRef;
+
+  // The attempt targets a different device than the parent holds: the binding borrows nothing
+  // there, so the attempt takes its own claim on it while the parent keeps the first.
+  mockResolveTargetDevice.mockResolvedValue(EMULATOR_TWO);
+  const attemptOpen = await run({
+    command: 'open',
+    session: ATTEMPT,
+    positionals: ['Demo'],
+    flags: { platform: 'android' },
+    meta: { cwd: root, requestId: 'attempt-open-other-device' },
+    internal: { testAttemptParent: captured },
+  });
+  assert.equal(attemptOpen?.ok, true, JSON.stringify(attemptOpen));
+
+  const claims = inspectDeviceClaims({}, process.env);
+  const parentClaim = claims.find((entry) => entry.claim?.device.id === EMULATOR.id)?.claim;
+  const attemptClaim = claims.find((entry) => entry.claim?.device.id === EMULATOR_TWO.id)?.claim;
+  assert.equal(parentClaim?.session, PARENT);
+  assert.equal(attemptClaim?.session, ATTEMPT);
+
+  // The attempt's close releases only its own claim; the parent keeps the first device.
+  const attemptClose = await run({
     command: 'close',
-    session: PARENT,
+    session: ATTEMPT,
     positionals: [],
     flags: {},
-    meta: { cwd: root, requestId: 'parent-close' },
+    meta: { cwd: root, requestId: 'attempt-close' },
   });
-  assert.equal(parentClose?.ok, true, JSON.stringify(parentClose));
-  assert.deepEqual(claimSessions(), []);
+  assert.equal(attemptClose?.ok, true, JSON.stringify(attemptClose));
+  const remaining = inspectDeviceClaims({}, process.env);
+  assert.deepEqual(
+    remaining.map((entry) => [entry.claim?.device.id, entry.claim?.session]),
+    [[EMULATOR.id, PARENT]],
+  );
+});
 
-  // With no parent claim, the attempt's open takes a claim of its own under its own name.
+test('with no parent session, an attempt-shaped open claims the device itself and releases only its own', async () => {
+  const { sessionStore } = setup();
+  const root = mkdtempForTestSync('agent-device-attempt-no-parent-');
+  const { run } = harness(sessionStore);
+
   const open = await run({
     command: 'open',
     session: ATTEMPT,
@@ -401,14 +527,13 @@ test('after the parent closes, the attempt claims the device itself and releases
   assert.equal(open?.ok, true, JSON.stringify(open));
   assert.deepEqual(claimSessions(), [ATTEMPT]);
 
-  // Its close releases exactly that claim.
-  const attemptClose = await run({
+  const close = await run({
     command: 'close',
     session: ATTEMPT,
     positionals: [],
     flags: {},
     meta: { cwd: root, requestId: 'attempt-close' },
   });
-  assert.equal(attemptClose?.ok, true, JSON.stringify(attemptClose));
+  assert.equal(close?.ok, true, JSON.stringify(close));
   assert.deepEqual(claimSessions(), []);
 });

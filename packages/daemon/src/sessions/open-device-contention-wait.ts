@@ -128,14 +128,16 @@ export function beginOpenDeviceWait(params: {
 }
 
 /** The other session holding `deviceId`, or `undefined` when nothing stands between this open and
- * the device — including when this open's own session is what holds it. */
+ * the device — including when this open's own session is what holds it, or when the caller
+ * verified `exemptSession`'s hold is the one this request may run under (#5129). */
 export function findSessionHoldingDevice(
   sessionStore: SessionStore,
   deviceId: string,
   sessionName: string,
+  exemptSession?: string,
 ): ReturnType<SessionStore['findByDevice']> {
   const inUse = sessionStore.findByDevice(deviceId);
-  if (!inUse || inUse.address === sessionName) return undefined;
+  if (!inUse || inUse.address === sessionName || inUse.address === exemptSession) return undefined;
   return inUse;
 }
 
@@ -149,11 +151,14 @@ export function findSessionDeviceConflict(params: {
   device: DeviceInfo;
   sessionStore: SessionStore;
   sessionName?: string;
+  /** The holder a verified #5129 parent binding exempts; any other holder still conflicts. */
+  exemptSession?: string;
 }): DaemonFailureResponse | undefined {
-  const { req, device, sessionStore, sessionName } = params;
-  const inUse = sessionName
-    ? findSessionHoldingDevice(sessionStore, device.id, sessionName)
-    : sessionStore.findByDevice(device.id);
+  const { req, device, sessionStore, sessionName, exemptSession } = params;
+  const inUse =
+    sessionName !== undefined || exemptSession !== undefined
+      ? findSessionHoldingDevice(sessionStore, device.id, sessionName ?? '', exemptSession)
+      : sessionStore.findByDevice(device.id);
   if (!inUse) return undefined;
   const attempt = describeOpenWaitForRefusal(req);
   const canNameHolder = createSessionVisibilityPredicate(req, 'device-recovery')(inUse.session);

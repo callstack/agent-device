@@ -57,6 +57,8 @@ export function createRequestDeviceAccess(params: {
   const { deviceRuntimeGateway, platformRequestScope, daemonPolicy } = params;
   const requestedMacOsAppBackend = readRequestedMacOsAppBackend(params.req);
   const claimPolicy = resolveCommandDeviceClaimPolicy(params.command);
+  // #5129: the suite creator's parent binding, re-checked against the live session at the gate.
+  const testAttemptParent = params.req.internal?.testAttemptParent;
   const claimAdmission = createDeviceClaimAdmission({
     policy: claimPolicy,
     command: params.command,
@@ -68,6 +70,14 @@ export function createRequestDeviceAccess(params: {
     unleasedLocal: params.unleasedLocal,
     stateDir: params.stateDir,
     env: params.env,
+    ...(testAttemptParent === undefined
+      ? {}
+      : {
+          attemptParent: {
+            parentSession: testAttemptParent.address,
+            isCurrent: () => params.sessionStore.resolveCurrent(testAttemptParent) !== undefined,
+          },
+        }),
     observation: params.snapshotObservation,
     reconcileOrphanedDeviceClaim: createOwnerScopedDeviceClaimReconciler({
       scope: platformRequestScope,
