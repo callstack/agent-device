@@ -38,6 +38,7 @@ import type {
   ReplaySession,
 } from '@agent-device/replay-port/command-types';
 import { createReplayCoordinator } from '../session-replay-coordinator.ts';
+import { createLaunchArgumentRefusalProbe } from '../replay-launch-argument-capability.ts';
 import { assertSessionSelectorMatches } from '../../core/session-selector.ts';
 import { resolveSessionScope } from '../session-routing.ts';
 import { resolveEffectiveOpenRuntimeHints } from '../session-runtime.ts';
@@ -89,21 +90,35 @@ export const handleReplayCommand: SessionCommandHandler = async ({
   bindDevice,
   platformServices,
   retainDeviceExecutionLock,
-}) =>
-  await runReplayCommand({
+}) => {
+  const replaySession = createReplaySession(sessionName, logPath, sessionStore, {
+    meta: req.meta,
+    inspectFacts,
+    bindDevice,
+    platformServices,
+    isActive: req.internal?.sessionAuthorityActive,
+    retainDeviceExecutionLock,
+  });
+  return await runReplayCommand({
     ...splitReplayCommandRequest(req),
     host,
-    session: createReplaySession(sessionName, logPath, sessionStore, {
-      meta: req.meta,
-      inspectFacts,
-      bindDevice,
-      platformServices,
-      isActive: req.internal?.sessionAuthorityActive,
-      retainDeviceExecutionLock,
-    }),
+    session: replaySession,
     invoke: replayInvokeOverDispatch(invokeReplayAction ?? invoke, req),
     dependencies: replayDaemonDependencies,
+    ...(inspectFacts
+      ? {
+          // A lifetime-bound read of the run's own session view: an earlier step's open names
+          // the device, and a sessionless first launch resolves it from the request.
+          readLaunchArgumentRefusal: createLaunchArgumentRefusalProbe({
+            inspectFacts,
+            req,
+            env: host.env,
+            sessionDevice: () => replaySession.store.get()?.device,
+          }),
+        }
+      : {}),
   });
+};
 
 export const handleReplayTestCommand: SessionCommandHandler = async ({
   host,
@@ -189,6 +204,19 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
     ...splitReplayCommandRequest(suiteRequest),
     host,
     session: createReplaySession(sessionName, logPath, sessionStore, capture),
+    ...(inspectFacts
+      ? {
+          // One probe per attempt, bound to the attempt's own session view: a later launch
+          // consults the device the attempt runs on, not the suite session's.
+          createLaunchArgumentRefusal: (session: ReplaySession) =>
+            createLaunchArgumentRefusalProbe({
+              inspectFacts,
+              req,
+              env: host.env,
+              sessionDevice: () => session.store.get()?.device,
+            }),
+        }
+      : {}),
     runAttempt: async (name, requestId, task) =>
       await withSessionExecutionLock(
         name,

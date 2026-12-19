@@ -1,9 +1,13 @@
 import { deviceShape, type DeviceInfo } from '@agent-device/kernel/device';
-import { applicationLifecycleOperationFacts } from '@agent-device/contracts/application-lifecycle-runtime';
+import {
+  OPEN_LAUNCH_ARGUMENTS_SUBJECT,
+  applicationLifecycleOperationFacts,
+} from '@agent-device/contracts/application-lifecycle-runtime';
 import { elementTextRuntimeOperationFacts } from '@agent-device/contracts/element-text-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import {
   type RuntimeFacts,
+  type RuntimeOperationFact,
   unavailableFact,
   PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
@@ -110,6 +114,19 @@ const openTargetUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl open requires the app the session was started with.',
 );
+/**
+ * The worker starts the app the way the platform does, with no process arguments, so a live open
+ * serves launches but refuses the ones that carry arguments: the subject lets a preflight reader
+ * meet that refusal before it dispatches the launch's first mutation (#5733).
+ */
+const launchArgumentsUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'Revyl launches an app without arguments; open a deep link instead.',
+);
+const openApplicationLive: RuntimeOperationFact = Object.freeze({
+  available: true,
+  subjects: Object.freeze({ [OPEN_LAUNCH_ARGUMENTS_SUBJECT]: launchArgumentsUnavailable }),
+});
 const closeTargetUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl close requires the app the session was started with.',
@@ -124,6 +141,11 @@ const closeTargetUnavailable = unavailableFact(
 export function revylLifecycleFacts(device: DeviceInfo, live: boolean) {
   const supported = isSupportedRevylRuntimeDevice(device);
   const target = supported ? (live ? available : liveSessionUnavailable) : openTargetUnavailable;
+  const openApplication = supported
+    ? live
+      ? openApplicationLive
+      : liveSessionUnavailable
+    : openTargetUnavailable;
   const closeTarget = supported
     ? live
       ? available
@@ -132,7 +154,7 @@ export function revylLifecycleFacts(device: DeviceInfo, live: boolean) {
   return applicationLifecycleOperationFacts({
     resolveOpenTarget: target,
     prepareApplicationOpen: target,
-    openApplication: target,
+    openApplication,
     applyRuntimeHints: runtimeHintsUnavailable,
     clearRuntimeHints: runtimeHintsUnavailable,
     closeApplication: closeTarget,

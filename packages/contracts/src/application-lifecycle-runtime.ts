@@ -346,6 +346,14 @@ export type AppleRunnerSessionPrewarmOptions = Readonly<{
   healthCheck?: boolean;
 }>;
 
+/**
+ * The `openApplication` fact subject that answers whether a launch can carry process arguments
+ * (`open --launch-args`). An owner that declares no subject answers from its base fact; an owner
+ * that lists this subject refuses exactly the launches that carry arguments, so a reader can meet
+ * the refusal before it dispatches the launch's first mutation (#5733).
+ */
+export const OPEN_LAUNCH_ARGUMENTS_SUBJECT = 'launch-args';
+
 /** Individual semantic operations exposed by the application lifecycle runtime facet. */
 export type ApplicationLifecycleRuntimeOperations = Readonly<{
   resolveOpenTarget(input: OpenTargetResolutionInput): Promise<OpenTargetResolution>;

@@ -273,6 +273,11 @@ export async function runReplayTestCommand(command: ReplayTestCommand): Promise<
             openLifecycle,
           }),
           session: attemptSession,
+          ...(command.createLaunchArgumentRefusal
+            ? {
+                readLaunchArgumentRefusal: command.createLaunchArgumentRefusal(attemptSession),
+              }
+            : {}),
           tracePath,
           appendTraceEvent: tracePath
             ? (path, event) => appendReplayTraceEvent(path, event, appendTimingEvent)
@@ -506,7 +511,9 @@ function toReplayTestSuiteRequest(
 
 /**
  * One attempt's replay command inherits the suite command's admission facts and dispatch options;
- * the video open-lifecycle hook, when recording, rides beside the inherited options.
+ * the video open-lifecycle hook, when recording, rides beside the inherited options. The
+ * launch-argument capability probe is not inherited: the scheduler builds one per attempt over
+ * the attempt's own session.
  */
 function nestedReplayCommand(
   command: ReplayTestCommand,
