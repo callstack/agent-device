@@ -14,9 +14,13 @@ import { annotateCoveredSnapshotNodes } from './snapshot-occlusion.ts';
 // `settingsGeneralRaw` is `snapshot --raw` on Settings > General, which the iOS engine projects,
 // cut to the navigation bar, the first two rows, the toolbars, and their ancestors.
 // `nestedNavigationSheetInteractive` is `snapshot -i` of a form sheet whose content hosts a nested
-// native stack with a focused text field (#5240): each navigation controller publishes one empty
-// `_UIFloatingBarContainerView`, and the projection lists both as siblings of the root, the nested
-// one between the sheet content and the sheet's own container.
+// native stack with a focused text field (#5240), captured on an iPhone 18 Pro simulator, iOS 27.0,
+// from the reporter's sanitized paired capture: app labels, values, and identifiers are
+// placeholders. Each navigation controller publishes one empty `_UIFloatingBarContainerView`, and
+// the projection lists both as siblings of the root, the nested one between the sheet content and
+// the sheet's own container. Trimmed to the sheet's subtree plus the keyboard surface roots: the
+// keyboard keys and the assistant's prediction children carry no occlusion evidence, while the
+// kept nodes' measured order, geometry, roles, and refs are unchanged.
 type Captures = {
   contactsNewContactInteractive: RawSnapshotNode[];
   settingsGeneralRaw: RawSnapshotNode[];
@@ -350,6 +354,177 @@ test('a nested empty floating-bar container after a real toolbar host keeps that
   const covered = coveredLabels(nodes);
   assert.ok(covered.includes('Lower row'), 'sits beneath the undimmed sheet');
   assert.ok(!covered.includes('Sheet field'), 'is on the sheet');
+});
+
+test('an ambiguous nested floating-bar container without a navigation bar keeps the screen beneath covered (#5240)', () => {
+  // No navigation bar and no earlier host: the sheet's start has no independent evidence, so the
+  // legacy boundary at the nested container stands. The host keeps covering the screen beneath,
+  // and the sheet keeps the legacy covered verdict instead of a new exemption built on a guess.
+  const nodes: RawSnapshotNode[] = [
+    { index: 0, depth: 0, type: 'Application', label: 'App', rect: NESTED_SHEET_SCREEN },
+    {
+      index: 1,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Button',
+      label: 'Underlay button',
+      rect: { x: 16, y: 300, width: 370, height: 44 },
+      hittable: true,
+    },
+    {
+      index: 2,
+      parentIndex: 0,
+      depth: 1,
+      type: 'ScrollView',
+      rect: { x: 0, y: 202, width: 402, height: 344 },
+    },
+    {
+      index: 3,
+      parentIndex: 2,
+      depth: 2,
+      type: 'TextField',
+      label: 'Sheet field',
+      rect: { x: 16, y: 250, width: 370, height: 44 },
+      hittable: true,
+    },
+    {
+      index: 4,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 202, width: 402, height: 672 },
+      hittable: true,
+    },
+    {
+      index: 5,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 62, width: 402, height: 812 },
+      hittable: true,
+    },
+  ];
+
+  const covered = coveredLabels(nodes);
+  assert.ok(covered.includes('Underlay button'), 'sits beneath the undimmed sheet');
+  assert.ok(covered.includes('Sheet field'), 'keeps the legacy verdict without evidence');
+});
+
+test('equal-frame empty floating-bar hosts resolve through the sibling-sized exemption, not the nested skip (#5240)', () => {
+  // Two hosts with one frame are the sibling-sized exemption's shape, not a nested pair: the
+  // nested skip must not read rect containment alone, and nothing here covers the content.
+  const nodes: RawSnapshotNode[] = [
+    { index: 0, depth: 0, type: 'Application', label: 'App', rect: NESTED_SHEET_SCREEN },
+    {
+      index: 1,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 62, width: 402, height: 812 },
+      hittable: true,
+    },
+    {
+      index: 2,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 62, width: 402, height: 812 },
+      hittable: true,
+    },
+    {
+      index: 3,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Button',
+      label: 'Underlay button',
+      rect: { x: 16, y: 300, width: 370, height: 44 },
+      hittable: true,
+    },
+  ];
+
+  assert.deepEqual(coveredLabels(nodes), []);
+});
+
+test('a nested floating-bar container that publishes a child stays a presentation boundary (#5240)', () => {
+  // The raw tree publishes a FloatingBarHostingView child per container. A container that still
+  // draws through children is a boundary candidate: the sheet keeps the legacy covered verdict.
+  const nodes: RawSnapshotNode[] = [
+    { index: 0, depth: 0, type: 'Application', label: 'App', rect: NESTED_SHEET_SCREEN },
+    {
+      index: 1,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Button',
+      label: 'Underlay button',
+      rect: { x: 16, y: 300, width: 370, height: 44 },
+      hittable: true,
+    },
+    {
+      index: 2,
+      parentIndex: 0,
+      depth: 1,
+      type: 'NavigationBar',
+      role: 'UINavigationBar',
+      label: 'Sheet',
+      rect: { x: 0, y: 62, width: 402, height: 54 },
+    },
+    {
+      index: 3,
+      parentIndex: 0,
+      depth: 1,
+      type: 'ScrollView',
+      rect: { x: 0, y: 202, width: 402, height: 344 },
+    },
+    {
+      index: 4,
+      parentIndex: 3,
+      depth: 2,
+      type: 'TextField',
+      label: 'Sheet field',
+      rect: { x: 16, y: 250, width: 370, height: 44 },
+      hittable: true,
+    },
+    {
+      index: 5,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 202, width: 402, height: 672 },
+      hittable: true,
+    },
+    {
+      index: 6,
+      parentIndex: 5,
+      depth: 2,
+      type: 'Other',
+      label: 'FloatingBarHostingView',
+      rect: { x: 0, y: 202, width: 402, height: 672 },
+    },
+    {
+      index: 7,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 62, width: 402, height: 812 },
+      hittable: true,
+    },
+  ];
+
+  const covered = coveredLabels(nodes);
+  assert.ok(covered.includes('Underlay button'), 'sits beneath the undimmed sheet');
+  assert.ok(covered.includes('Sheet field'), 'keeps the legacy verdict behind the nested boundary');
 });
 
 test('a real toolbar over a sheet field still marks that field covered beside nested floating-bar containers (#5240)', () => {
