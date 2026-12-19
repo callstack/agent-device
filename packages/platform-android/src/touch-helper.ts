@@ -119,7 +119,7 @@ function androidDoubleTapUnsupported(
 }
 
 async function prepareTouchHelper(device: DeviceInfo, signal?: AbortSignal) {
-  const route = bindAndroidHelperRoute(device);
+  const route = bindAndroidHelperRoute(device, signal);
   const { prepareAndroidAutomationHelper, androidAutomationHelperIdentity } =
     await import('./automation-helper-artifact.ts');
   requireHelperAdmission(route.deviceKey);

@@ -651,6 +651,8 @@ for (const command of ['snapshot', 'viewport', 'viewport fallback'] as const) {
         ? device.daemonCapture()
         : device.inScope(() => readAndroidTouchHelperViewportReading(ANDROID_EMULATOR, scope));
     await assert.rejects(read, revoked);
+    assert.ok(reset);
+    assert.equal(failed, command === 'viewport fallback');
     await reset;
     assert.equal(device.spawnArgs.length + oneShotLaunches(device.calls), 0);
     assert.equal(forceStops(device.calls), failed ? 1 : 0);
@@ -757,13 +759,17 @@ for (const [phase, stall, expected] of [
   ['install', 'install', ['install', 'uninstall', 'install']],
   ['failure', 'install', ['install']],
   ['signature', 'install', ['install']],
-  ['uninstall', 'uninstall', ['install', 'uninstall']],
+  ['uninstall', 'uninstall', ['install', 'uninstall', 'install']],
 ] as const) {
   test(`reset during gesture ${phase} protects the next helper`, async () => {
     const gate = stalledCall();
     let replacing = false;
-    const builds = helperBuilds(async (args) => {
-      if (!replacing) return;
+    let inspectedMissing = false;
+    const builds = helperBuilds(async (args, installed) => {
+      if (!replacing) {
+        if (!installed && args.includes('dumpsys')) inspectedMissing = true;
+        return;
+      }
       if (args.includes(stall)) await gate.wait();
       if (args[0] === 'install' && phase !== 'install')
         return phase === 'failure' ? 'error' : 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]';
@@ -787,6 +793,7 @@ for (const [phase, stall, expected] of [
     assert.equal(builds.installed(), artifact);
     assert.equal(device.spawnArgs.length, launches + 1);
     assert.deepEqual(device.gestures(), []);
+    assert.equal(inspectedMissing, phase === 'uninstall');
     assert.deepEqual(builds.mutations, expected);
   });
 }
@@ -906,6 +913,7 @@ test('reset preserves a successor hold and pending release published while it dr
   const prior = createDevice();
   const next = createDevice();
   const gate = barrier();
+  await prior.capture();
   const old = trackAndroidHelperRouteOperation(prior.deviceKey, () => gate.opened);
   const reset = resetAndroidSnapshotHelperSessions();
   await holdAndroidSnapshotHelperSessionForOperation(next.deviceKey, async () => {

@@ -3,7 +3,8 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { shellFragment } from '@agent-device/kernel/device-shell';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import { once } from 'node:events';
+import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
+import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { openScope, sleep } from '@agent-device/host-kit/retry';
 import { findPidToken } from './perf-native-process.ts';
 import {
@@ -74,7 +75,8 @@ const OPERATION_KEY = /^[a-z]+:operation-\d+:/;
 let nextRouteId = 1;
 let nextOperationId = 1;
 
-export function bindAndroidHelperRoute(device: DeviceInfo) {
+export function bindAndroidHelperRoute(device: DeviceInfo, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const adbProvider = resolveAndroidAdbProvider(device);
   return { adbProvider, deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device, adbProvider) };
 }
@@ -288,9 +290,11 @@ export async function recordAndroidSnapshotHelperRelease(params: {
   adb: AndroidAdbExecutor;
   cause: unknown;
   deadline?: AbortSignal;
+  epoch?: number;
   /** Release the caller already proved, for example by an acknowledged and clean helper quit. */
   release?: AndroidSnapshotHelperRuntimeRelease;
 }): Promise<AndroidSnapshotHelperRuntimeRelease> {
+  const epoch = params.epoch ?? androidHelperEpoch();
   const release =
     params.release ??
     (await readAndroidSnapshotHelperRuntimeRelease({
@@ -298,6 +302,7 @@ export async function recordAndroidSnapshotHelperRelease(params: {
       packageName: params.packageName,
       signal: params.deadline,
     }));
+  if (epoch < androidHelperAdmissions().reset) return release;
   if (release === 'released') {
     pendingRetirements().delete(params.deviceKey);
     return release;
@@ -468,26 +473,12 @@ export async function waitForAndroidSnapshotHelperProcessExit(
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  let timer: NodeJS.Timeout | undefined;
-  let onAbort: (() => void) | undefined;
-  const exited = await Promise.race([
-    processExit.then(() => true),
-    new Promise<false>((resolve) => {
-      timer = setTimeout(() => resolve(false), timeoutMs);
-    }),
-    ...(signal
-      ? [
-          new Promise<false>((resolve) => {
-            onAbort = () => resolve(false);
-            signal.addEventListener('abort', onAbort, { once: true });
-            if (signal.aborted) onAbort();
-          }),
-        ]
-      : []),
-  ]);
-  if (timer) clearTimeout(timer);
-  if (onAbort) signal?.removeEventListener('abort', onAbort);
-  return exited;
+  const outcome = await settleWithin(() => awaitWithSignal(processExit, signal), timeoutMs).catch(
+    (error: unknown) => {
+      if (!signal?.aborted) throw error;
+    },
+  );
+  return outcome?.kind === 'settled';
 }
 
 async function stopAndroidSnapshotHelperHostProcess(params: {
@@ -554,14 +545,13 @@ export async function retireAndroidHelperKeys(
     expired: () => new Error('Android helper teardown timed out'),
   });
   const { signal } = deadline;
-  const expired = once(signal, 'abort').then(() => false);
   try {
     const results = await Promise.all(
       keys.map(async (key) => {
         const work = stop(key, { ...options, signal, deadline: signal }).then((released) =>
           deadline.commit(() => released),
         );
-        const stopped = await Promise.race([work, expired]).catch(() => false);
+        const stopped = await awaitWithSignal(work, signal).catch(() => false);
         if (!stopped) reportUncertainRelease(key);
         return stopped;
       }),
@@ -692,6 +682,7 @@ export async function retireStoppingSession(
     packageName: session.helper.packageName,
     adb,
     cause: options.cause,
+    epoch: session.epoch,
     deadline: options.deadline,
     ...(releaseProvenByQuit ? { release: 'released' as const } : {}),
   });

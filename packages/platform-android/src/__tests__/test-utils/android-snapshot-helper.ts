@@ -49,10 +49,10 @@ export const newerHelper = {
 export function helperBuilds(
   before?: (
     args: readonly string[],
-    installed: AndroidSnapshotHelperArtifact,
+    installed: AndroidSnapshotHelperArtifact | undefined,
   ) => Promise<string | undefined>,
 ) {
-  let installed = artifact;
+  let installed: AndroidSnapshotHelperArtifact | undefined = artifact;
   const mutations: string[] = [];
   const wrapExec =
     (exec: AndroidAdbExecutor): AndroidAdbExecutor =>
@@ -62,9 +62,13 @@ export function helperBuilds(
       if (mutation) mutations.push(action);
       const stderr = await before?.(args, installed);
       if (stderr) return { exitCode: 1, stdout: '', stderr };
-      if (!mutation)
+      if (!mutation) {
+        if (!installed && (args.includes('dumpsys') || args.includes('path') || action === 'pull'))
+          return { exitCode: 1, stdout: '', stderr: '' };
         return trustedInstalledSnapshotHelperResult(args, installed) ?? (await exec(args, options));
-      if (action === 'install') installed = installed === artifact ? newerHelper : artifact;
+      }
+      installed =
+        action === 'uninstall' ? undefined : installed === artifact ? newerHelper : artifact;
       return { exitCode: 0, stdout: 'Success', stderr: '' };
     };
   return { wrapExec, mutations, installed: () => installed };

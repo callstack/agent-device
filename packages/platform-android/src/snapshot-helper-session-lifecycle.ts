@@ -6,6 +6,7 @@
  * retires it. Commands run OVER a session (snapshot capture, gestures) live in
  * `snapshot-helper-session.ts`; they acquire through here and never reach the registry themselves.
  */
+import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AndroidAdbProcess } from './adb-executor.ts';
 import {
@@ -191,7 +192,7 @@ async function inSessionTransition<T>(
   const tail = previous.then(() => done);
   transitions().set(deviceKey, tail);
   try {
-    await waitForTransitionTurn(previous, signal);
+    await awaitWithSignal(previous, signal, () => signal?.reason);
   } catch (error) {
     release();
     throw error;
@@ -206,19 +207,6 @@ async function inSessionTransition<T>(
     release();
     if (transitions().get(deviceKey) === tail) transitions().delete(deviceKey);
   }
-}
-async function waitForTransitionTurn(previous: Promise<void>, signal?: AbortSignal): Promise<void> {
-  if (!signal) return await previous;
-  signal.throwIfAborted();
-  await new Promise<void>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-    signal.addEventListener('abort', onAbort, { once: true });
-    // `previous` never rejects: each transition releases its turn in a `finally`.
-    void previous.then(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve();
-    });
-  });
 }
 
 /**
@@ -769,6 +757,7 @@ async function startAndroidSnapshotHelperSession(
       deviceKey: params.deviceKey,
       packageName: session.helper.packageName,
       adb: session.adb,
+      epoch: session.epoch,
       cause: error,
     });
     throw error;
@@ -810,7 +799,7 @@ export async function prepareAndroidHelperInstall(
       checkAdmission();
       const session = sessions().get(deviceKey);
       const install = await check.ensure();
-      if (session && install.installed) await stopRegisteredSession(deviceKey, session, { signal });
+      if (session && install.installed) await stopRegisteredSession(deviceKey, session, {});
       checkAdmission();
       return install;
     },

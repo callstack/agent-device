@@ -772,6 +772,7 @@ test('whole-module reset clears a release the last teardown left pending', async
   );
   await resetAndroidSnapshotHelperSessions();
   const forceStopsAfterReset = countForceStops(options);
+  assert.equal(await getLiveAndroidSnapshotHelperSession(deviceKey), undefined);
 
   await recoverAndroidSnapshotHelperRetirement({
     deviceKey,

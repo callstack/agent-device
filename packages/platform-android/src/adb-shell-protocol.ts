@@ -59,7 +59,9 @@ export function resetAndroidAdbShellProtocolProbes(): void {
 }
 
 export function forgetAndroidAdbShellProtocolProbe(deviceKey: string): void {
-  deviceExitStatusForwarding().current.delete(deviceKey);
+  const probes = deviceExitStatusForwarding();
+  probes.current = new Map(probes.current);
+  probes.current.delete(deviceKey);
 }
 
 function parseAndroidAdbFeatures(stdout: string): string[] {

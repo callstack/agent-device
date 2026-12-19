@@ -10,7 +10,7 @@ vi.mock('../adb.ts', async (importOriginal) => {
 });
 
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError } from '@agent-device/kernel/errors';
+import { androidAdbResultError } from '../adb-executor.ts';
 import { ANDROID_EMULATOR } from './test-utils/device-fixtures.ts';
 import { getAndroidSnapshotHelperSessionDeviceKey } from '../snapshot-helper-retirement.ts';
 import { snapshotAndroid } from '../snapshot.ts';
@@ -152,15 +152,37 @@ test('a failed session start makes the next launch check the install again', asy
   assert.equal(runs(), 2);
 });
 
-for (const outcome of ['success', 'failure', 'inspection', 'current-only', 'one-shot']) {
+for (const outcome of [
+  'success',
+  'failure',
+  'inspection',
+  'current-only',
+  'one-shot',
+  'route-less',
+]) {
   test(`build changes between verification and launch: ${outcome}`, async () => {
     const calls: (readonly string[])[] = [];
     const spawnArgs: (readonly string[])[] = [];
     const provider = createPersistentSnapshotHelperProvider({ calls, spawnArgs, processes: [] });
     if (outcome === 'one-shot') provider.spawn = undefined;
+    if (outcome === 'route-less') provider.route = undefined;
+    const inspectionFailure = androidAdbResultError('inspection failed', {
+      exitCode: 1,
+      stdout: '',
+      stderr: 'error: device offline',
+    });
     let replacement: Promise<AndroidSnapshotHelperInstallResult> | undefined;
     const builds = helperBuilds(async (args, installed) => {
-      if (args.includes('dumpsys') && !replacement) {
+      if (installed === artifact) return;
+      if (outcome === 'inspection' && args.includes('dumpsys')) throw inspectionFailure;
+      if (args[0] === 'install' && outcome !== 'success')
+        return 'Failure [INSTALL_FAILED_USER_RESTRICTED]';
+    });
+    const exec = builds.wrapExec(provider.exec);
+    provider.exec = async (args, options) => {
+      const result = await exec(args, options);
+      // The old APK has been pulled. On a shared route the replacement queues before launch.
+      if (args[0] === 'pull' && !replacement) {
         replacement = createAndroidHelperInstallStep({
           adb: provider.exec,
           adbProvider: provider,
@@ -169,14 +191,10 @@ for (const outcome of ['success', 'failure', 'inspection', 'current-only', 'one-
           command: 'snapshot',
           installPolicy: 'missing-or-outdated',
         }).prepare();
+        if (outcome === 'route-less') await replacement;
       }
-      if (installed !== newerHelper) return;
-      if (outcome === 'inspection' && args.includes('dumpsys'))
-        throw new AppError('DEVICE_NOT_FOUND', 'offline');
-      if (args[0] === 'install' && outcome !== 'success')
-        return 'Failure [INSTALL_FAILED_USER_RESTRICTED]';
-    });
-    provider.exec = builds.wrapExec(provider.exec);
+      return result;
+    };
     const capture = snapshotAndroid(ANDROID_EMULATOR, {
       helperAdb: provider,
       helperArtifact: artifact,
@@ -191,13 +209,13 @@ for (const outcome of ['success', 'failure', 'inspection', 'current-only', 'one-
       if (outcome === 'current-only')
         await assert.rejects(capture, isAndroidSnapshotHelperNotCurrentError);
       else if (outcome === 'inspection')
-        await assert.rejects(capture, { code: 'DEVICE_NOT_FOUND' });
+        await assert.rejects(capture, { code: 'COMMAND_FAILED', cause: inspectionFailure });
       else await assert.rejects(capture, isInstallFailure);
       assert.deepEqual(
         builds.mutations,
-        outcome === 'failure' || outcome === 'one-shot'
-          ? ['install', 'uninstall', 'install']
-          : ['install'],
+        outcome === 'inspection' || outcome === 'current-only'
+          ? ['install']
+          : ['install', 'uninstall', 'install'],
       );
       assert.equal(spawnArgs.length, 0);
       assert.equal(
@@ -206,6 +224,8 @@ for (const outcome of ['success', 'failure', 'inspection', 'current-only', 'one-
       );
     }
     assert.ok((await replacement)?.installed);
+    if (builds.mutations.includes('uninstall'))
+      assert.equal(builds.installed(), outcome === 'success' ? artifact : undefined);
   });
 }
 

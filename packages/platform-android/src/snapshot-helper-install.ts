@@ -88,9 +88,8 @@ type AndroidSnapshotHelperInstallOptions = {
 
 /**
  * The helper install check of one command. Every launch of helper instrumentation awaits it, so
- * nothing starts a helper whose install this command did not check. The first `ensure` runs the
- * check and later ones reuse its result; a failed launch calls `forget`, so the next launch checks
- * again. Create one per command and never keep it beyond that command.
+ * only a still-verified build on a shared route can reuse the result. A failed launch calls
+ * `forget`, so the next launch checks again. Create one per command.
  */
 export type AndroidSnapshotHelperInstallCheck = Readonly<{
   ensure(): Promise<AndroidSnapshotHelperInstallResult>;
@@ -110,7 +109,8 @@ export function createAndroidSnapshotHelperInstallCheck(
       if (
         checked &&
         checked !== 'failed' &&
-        (!cacheKey || verifiedSnapshotHelperApkPaths.has(cacheKey))
+        cacheKey &&
+        verifiedSnapshotHelperApkPaths.has(cacheKey)
       ) {
         return checked.then(currentAfterInstall);
       }

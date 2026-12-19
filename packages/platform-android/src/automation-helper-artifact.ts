@@ -43,7 +43,7 @@ export function androidAutomationHelperIdentity(artifact: AndroidSnapshotHelperA
 export async function prepareAndroidAutomationHelper(
   device: DeviceInfo,
   signal?: AbortSignal,
-  { adbProvider, deviceKey } = bindAndroidHelperRoute(device),
+  { adbProvider, deviceKey } = bindAndroidHelperRoute(device, signal),
 ): Promise<PreparedAndroidAutomationHelper> {
   signal?.throwIfAborted();
   // Same artifact precedence as snapshot capture: a provider-supplied helper artifact overrides
