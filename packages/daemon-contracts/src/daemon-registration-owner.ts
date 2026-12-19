@@ -300,9 +300,8 @@ export type DaemonStartupLaunch = Readonly<{
   /** Resolves the startup birth before retirement; this is not authorization to signal. */
   readRetirementIdentity(): Promise<OwnerIdentity>;
   /**
-   * The failure of this launch's POSIX birth identity read, when that read never ran. Windows keeps
-   * its answer without this channel, so `undefined` there is not a successful read. It describes
-   * the read, never the pid's ownership.
+   * The failure of this launch's POSIX birth read, when it never ran; Windows has no such channel,
+   * so `undefined` there is not a successful read. It describes the read, never the pid's ownership.
    */
   readBirthUnavailable(): ProcessIdentityReadUnavailable | undefined;
   /**

@@ -1,10 +1,12 @@
 import {
   classifyProcessIdentityReadFailure,
+  hostPlatform,
   isProcessAlive,
   processStartTimesDiffer,
   isProcessPid,
   readHostProcessIdentityObservations,
   readProcessCommand,
+  readProcessStartTime,
   type OwnerIdentity,
   type ProcessIdentityReadFailureObserver,
   type ProcessIdentityReadUnavailable,
@@ -43,8 +45,10 @@ export function isAgentDeviceDaemonProcess(
   if (!expectedStartTime) return false;
   if (!isProcessAlive(pid)) return false;
   const command = readProcessCommand(pid, expectedStartTime, onUnavailable);
-  if (!command) return false;
-  return isAgentDeviceDaemonCommand(command);
+  if (command) return isAgentDeviceDaemonCommand(command);
+  // A readable command that is not this daemon's refuses, as an unconfirmed lifetime does. Where the
+  // command read never ran, macOS proves the recorded lifetime; elsewhere the command stays the proof.
+  return hostPlatform() === 'darwin' && readProcessStartTime(pid) === expectedStartTime;
 }
 
 function trySignalProcess(pid: number, signal: NodeJS.Signals): boolean {

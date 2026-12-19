@@ -23,6 +23,10 @@ patchedDependencies:
 importers:
 
   .:
+    dependencies:
+      unique-pid:
+        specifier: ^0.1.1
+        version: 0.1.1
     devDependencies:
       '@agent-device/ad-script':
         specifier: workspace:*
@@ -676,6 +680,9 @@ importers:
       '@agent-device/kernel':
         specifier: workspace:*
         version: link:../kernel
+      unique-pid:
+        specifier: ^0.1.1
+        version: 0.1.1
     devDependencies:
       '@types/tar-stream':
         specifier: ^3.1.4
@@ -5099,6 +5106,10 @@ packages:
   node-fetch-native@1.6.7:
     resolution: {integrity: sha512-g9yhqoedzIUm0nTnTqAQvueMPVOuIY16bqgAJJC8XOOubYFNwz6IER9qs0Gq2Xd0+CecCKFjtdDTMA4u4xG06Q==}
 
+  node-gyp-build@4.8.4:
+    resolution: {integrity: sha512-LA4ZjwlnUblHVgq0oBF3Jl/6h/Nvs5fzBLwdEF4nuxnFdsfajde4WfxtJr3CaiH+F6ewcIB/q4jQ4UzPyid+CQ==}
+    hasBin: true
+
   node-mock-http@1.0.5:
     resolution: {integrity: sha512-KQyt/wLjG3TAc7DOUhpqWzgd4ERxR80JOlTK5VE5R1S12IaPVN5qkj4klBce9HPG1Njuup4Sb5bljaT34lIyjw==}
 
@@ -5778,6 +5789,11 @@ packages:
 
   unifont@1.0.3:
     resolution: {integrity: sha512-XGnEwj5sWdCbiBX01mWLSBncS0yMRjnLygau3IfdOlfjMacNIQvTGW4VH7pWBq+gGWArfSef/CensMLjMmIr/A==}
+
+  unique-pid@0.1.1:
+    resolution: {integrity: sha512-IG/DcbOKtMcwPiE9HyzZwBc/h/YFKB12iOP3ESu1OxecvEA8+3718MQdJvWFbzOTmhm3hoX2HHEHdVcR02rMwg==}
+    engines: {node: ^20.19.4 || >=22.12.0}
+    os: [darwin, linux, win32]
 
   unist-util-is@6.0.1:
     resolution: {integrity: sha512-LsiILbtBETkDz8I9p1dQ0uyRUWuaQzd/cuEeS1hoRSyW5E5XGmTzlwY1OrNzzakGowI9Dr/I8HVaw4hTtnxy8g==}
@@ -9696,6 +9712,8 @@ snapshots:
 
   node-fetch-native@1.6.7: {}
 
+  node-gyp-build@4.8.4: {}
+
   node-mock-http@1.0.5: {}
 
   node-releases@2.0.53: {}
@@ -10533,6 +10551,10 @@ snapshots:
       fnv1a-64: 0.1.2
       std-env: 4.3.0
       undici: 8.12.3
+
+  unique-pid@0.1.1:
+    dependencies:
+      node-gyp-build: 4.8.4
 
   unist-util-is@6.0.1:
     dependencies:

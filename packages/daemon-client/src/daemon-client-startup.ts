@@ -501,10 +501,7 @@ function resolveStartupFailureHint(
   }
 }
 
-/**
- * The refused-read disclosure a stalled or ceilinged startup answers with: what the read answered,
- * and the short action for it. It neither blames host load nor infers a cause for the refusal.
- */
+/** The refused-read disclosure: what the read answered and the short action; no cause is inferred. */
 function resolveStartupIdentityRefusalHint(
   identityUnavailable: ProcessIdentityReadUnavailable | undefined,
 ): string {
@@ -599,10 +596,7 @@ function progressReasonOfStartup(
   return DAEMON_UNAVAILABLE_REASONS.startupExited.reason;
 }
 
-/**
- * The failure of the launch's own POSIX birth read, when that read never ran and the host did not
- * answer it. Anything else keeps the ordinary startup diagnosis; readiness stays unproven either way.
- */
+/** The launch's own birth-read failure when that read never ran; anything else keeps the ordinary diagnosis. */
 function readStartupIdentityRefusal(
   launch: DaemonStartupLaunch,
 ): ProcessIdentityReadUnavailable | undefined {

@@ -19,18 +19,15 @@ export type OwnerIdentity = {
 };
 
 /**
- * Why an identity read produced no evidence. These are nested `details.identityUnavailable`
- * diagnostics, not thrown reasons: a refused read and a missing tool are distinct, and neither
- * proves a sandbox.
+ * Why an identity read produced no evidence: nested `details.identityUnavailable` diagnostics, not
+ * thrown reasons. A refused read and a missing tool are distinct, and neither proves a sandbox:
+ * `denied` — the host refused the tool; `toolMissing` — not installed; `timeout` — the budget ran
+ * out; `failed` — anything else, which `errno` names when the host gave one.
  */
 export const PROCESS_IDENTITY_READ_REASONS = {
-  // The host refused to run the process-table tool.
   denied: 'process-identity-read-denied',
-  // The pinned process-table tool is not installed on this host.
   toolMissing: 'process-identity-tool-missing',
-  // The read exceeded its budget before the host answered.
   timeout: 'process-identity-read-timeout',
-  // The read failed for any other reason; `errno` names it when the host gave one.
   failed: 'process-identity-read-failed',
 } as const;
 
@@ -45,10 +42,7 @@ export type ProcessIdentityReadUnavailable = Readonly<{
   errno?: string;
 }>;
 
-/**
- * Whether the unavailability is the process-table read not answering at all — refused, or the tool
- * not installed — rather than a read that ran and failed, or one that ran out of time.
- */
+/** Whether the read never ran — refused, or the tool not installed — rather than ran and failed or timed out. */
 export function isProcessIdentityReadRefusal(unavailable: ProcessIdentityReadUnavailable): boolean {
   return (
     unavailable.reason === PROCESS_IDENTITY_READ_REASONS.denied ||
@@ -56,11 +50,7 @@ export function isProcessIdentityReadRefusal(unavailable: ProcessIdentityReadUna
   );
 }
 
-/**
- * The typed reason a failed process-table read names, classified from the errno exec reported and
- * never its message: `EPERM`/`EACCES` is a refused read, `ENOENT` a missing tool, exec's own
- * deadline a timeout, and any other errno a failure the caller can quote.
- */
+/** The typed reason a failed read names, classified from the errno exec reported, never its message. */
 export function classifyProcessIdentityReadFailure(
   failure: ProcessIdentityReadFailure,
 ): ProcessIdentityReadUnavailable {

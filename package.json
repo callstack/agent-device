@@ -255,6 +255,9 @@
     "maestro",
     "detox"
   ],
+  "dependencies": {
+    "unique-pid": "^0.1.1"
+  },
   "peerDependencies": {
     "ai": "^6.0.0 || ^7.0.0"
   },

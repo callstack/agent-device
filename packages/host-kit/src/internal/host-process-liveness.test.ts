@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
 const { mockRunCmdSync, mockRunCmd, mockIsCommandTimeoutError } = vi.hoisted(() => ({
@@ -673,14 +677,16 @@ function errnoError(code: string): Error {
   return Object.assign(new Error(`spawn refused with ${code}`), { code });
 }
 
-test('the start-time observer meets the read that never ran, in exactly one launch', () => {
+test('the observer meets the read that never ran, in exactly one launch', () => {
   psInstalledAt(PINNED_PS_COMMANDS);
   mockRunCmdSync.mockImplementation(() => {
     throw errnoError('EPERM');
   });
+  // The command field is read the same everywhere: the addon seam answers start times only, so
+  // this exercises the evidence channel on every platform.
   const observed: Array<{ error: unknown; tool: string }> = [];
   assert.equal(
-    readProcessStartTime(4242, (failure) => observed.push(failure)),
+    readProcessCommand(4242, undefined, (failure) => observed.push(failure)),
     null,
   );
   assert.equal(observed.length, 1);
@@ -725,7 +731,13 @@ test('the command read observes its refused start-check and its refused command 
     readProcessCommand(4242, 'posix:1', () => (observed += 1)),
     null,
   );
-  assert.equal(observed, 1);
+  if (process.platform === 'darwin') {
+    // The addon answers the start-check the ps spawn could not run, and names no pid here: the
+    // read ends unread on a mismatch, and the ps denial is not disclosed over the addon's answer.
+    assert.equal(observed, 0);
+  } else {
+    assert.equal(observed, 1);
+  }
   assert.equal(mockRunCmdSync.mock.calls.length, 1);
 
   // A readable but different start time is a mismatch, not a refused read.
@@ -859,4 +871,65 @@ test('only a host refusal counts as a refusal for the disclosure gates', () => {
     isProcessIdentityReadRefusal({ reason: 'process-identity-read-failed', tool, errno: 'EBUSY' }),
     false,
   );
+});
+
+// #2376: when the `ps` read never ran, the macOS in-process addon observation answers. These run
+// on a real synthetic owned child; the addon is the package's own prebuilt, loaded as the reader loads it.
+
+const macosOnly = process.platform === 'darwin' ? test : test.skip;
+
+/** The addon's own start token for `pid`, loaded through the same seam the reader uses. */
+function addonStartTime(pid: number): string | null {
+  const entry = import.meta.resolve('unique-pid');
+  const addon = createRequire(entry)(
+    fileURLToPath(new URL(`prebuilds/${process.platform}-${process.arch}/node.napi.node`, entry)),
+  ) as { read: (pid: number) => { status: string; startTime?: string } };
+  const observed = addon.read(pid);
+  if (observed.status !== 'found') return null;
+  const seconds = /^(\d+):/.exec(observed.startTime ?? '')?.[1];
+  return seconds === undefined ? null : `posix:${Number(seconds) * 1000}`;
+}
+
+macosOnly(
+  'a refused ps read falls to the addon observation for a live synthetic child',
+  async () => {
+    const child = spawn(process.execPath, ['-e', 'process.stdin.resume()'], {
+      stdio: ['pipe', 'ignore', 'ignore'],
+    });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      // The sandbox boundary: the process-table tool never runs.
+      mockRunCmdSync.mockImplementation(() => {
+        throw errnoError('EPERM');
+      });
+      const observed = readProcessStartTime(child.pid!);
+      assert.ok(observed?.startsWith('posix:'), `expected an addon token, got ${observed}`);
+      assert.equal(observed, addonStartTime(child.pid!));
+    } finally {
+      child.stdin?.end();
+      await once(child, 'exit');
+    }
+  },
+);
+
+macosOnly('an unreaped zombie names no start time once the ps read is refused', async () => {
+  // A perl holder forks a child that exits by itself and sleeps without wait: a true zombie.
+  const holder = spawn(
+    '/bin/sh',
+    ['-c', `/usr/bin/perl -e '$|=1; $p=fork(); exit 0 if !$p; print "$p\\n"; sleep 4;'`],
+    { stdio: ['ignore', 'pipe', 'ignore'] },
+  );
+  try {
+    const [pidLine] = await once(holder.stdout!, 'data');
+    const zombiePid = Number(pidLine.toString().trim());
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    mockRunCmdSync.mockImplementation(() => {
+      throw errnoError('EPERM');
+    });
+    assert.equal(readProcessStartTime(zombiePid), null);
+    assert.equal(addonStartTime(zombiePid), null);
+  } finally {
+    holder.kill('SIGKILL');
+    await once(holder, 'exit');
+  }
 });

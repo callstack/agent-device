@@ -162,27 +162,14 @@ test.each([
   },
 );
 
-test('a stall whose birth read ran and named nothing keeps the host-load hint', async () => {
+test.each([
+  ['the read ran and named nothing', { startTime: null }],
+  ['a readable birth never registered', { startTime: `posix:${Date.UTC(2026, 11, 19, 10, 0, 0)}` }],
+] as const)('a stall where %s keeps the host-load hint', async (_label, birth) => {
   vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '120000');
-  const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-identity-answerable-'));
+  const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-identity-stall-'));
   fs.mkdirSync(paths.baseDir, { recursive: true });
-  // The read ran and the table named nothing: unknown evidence, disclosed nowhere.
-  launchedWithBirthRead({ startTime: null });
-  stallOnFirstWakeUp();
-  vi.spyOn(process, 'kill').mockImplementation(() => true);
-  const failure = await expectStartupFailure(paths);
-  assert.equal(failure.details?.reason, 'startup-stalled');
-  assert.equal(failure.details?.identityUnavailable, undefined);
-  assert.match(String(failure.details?.hint), /overloaded/i);
-});
-
-test('a readable birth without a registration still stalls without a refusal claim', async () => {
-  vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '120000');
-  const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-identity-readable-birth-'));
-  fs.mkdirSync(paths.baseDir, { recursive: true });
-  // A real-shaped birth token: the launch knows the child's lifetime, yet no registration
-  // arrived, so the stall says nothing about identity reads.
-  launchedWithBirthRead({ startTime: `posix:${Date.UTC(2026, 11, 19, 10, 0, 0)}` });
+  launchedWithBirthRead(birth);
   stallOnFirstWakeUp();
   vi.spyOn(process, 'kill').mockImplementation(() => true);
   const failure = await expectStartupFailure(paths);

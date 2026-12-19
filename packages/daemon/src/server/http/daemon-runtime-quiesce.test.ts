@@ -543,35 +543,29 @@ test('a daemon the host will not let prove its lifetime refuses a matching fence
   }
 });
 
-test('a daemon with an unreadable identity but an answered read keeps the instance mismatch', async () => {
-  // The read ran and named nothing: unknown evidence, disclosed nowhere, refused as before.
-  mockUnreadableDaemonIdentity(undefined);
-  const daemon = await bootDaemon();
-  try {
-    const refusal = await daemon.quiesce();
-    expect(reasonOf(refusal)).toBe('daemon-instance-mismatch');
-    expect(probe.identityUnavailableDiagnostics).toBe(0);
-  } finally {
-    await daemon.runtime.close();
-  }
-});
-
-test('a timeout in the identity read keeps the instance mismatch at the lifecycle gate', async () => {
-  // daemon.log records the timeout, and the runtime withholds it: only a host refusal rewrites
-  // the instance mismatch.
-  mockUnreadableDaemonIdentity({
-    reason: 'process-identity-read-timeout',
-    tool: '/bin/ps',
-  });
-  const daemon = await bootDaemon();
-  try {
-    const refusal = await daemon.quiesce();
-    expect(reasonOf(refusal)).toBe('daemon-instance-mismatch');
-    expect(probe.identityUnavailableDiagnostics).toBe(1);
-  } finally {
-    await daemon.runtime.close();
-  }
-});
+test.each([
+  ['an answered read that named nothing', undefined, 0],
+  [
+    'a timeout',
+    { reason: 'process-identity-read-timeout', tool: '/bin/ps' } as ProcessIdentityReadUnavailable,
+    1,
+  ],
+] as const)(
+  'a daemon with %s keeps the instance mismatch at the lifecycle gate',
+  async (_label, unavailable, diagnostics) => {
+    // daemon.log records every unreadable identity; the runtime withholds non-refusals, so only a
+    // host refusal rewrites the instance mismatch.
+    mockUnreadableDaemonIdentity(unavailable);
+    const daemon = await bootDaemon();
+    try {
+      const refusal = await daemon.quiesce();
+      expect(reasonOf(refusal)).toBe('daemon-instance-mismatch');
+      expect(probe.identityUnavailableDiagnostics).toBe(diagnostics);
+    } finally {
+      await daemon.runtime.close();
+    }
+  },
+);
 
 test('a fence for another instance is still an instance mismatch when the identity read was refused', async () => {
   mockUnreadableDaemonIdentity({

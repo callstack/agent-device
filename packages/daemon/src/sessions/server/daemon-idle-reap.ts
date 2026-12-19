@@ -223,10 +223,7 @@ export function createDaemonLifecycleAdmission(params: {
   drain: () => void;
   /** Who owns this process and may close it. */
   ownership: () => DaemonRuntimeOwnership;
-  /**
-   * The unavailable read that keeps this daemon's start time unproven. The runtime passes it only
-   * for a host refusal (denied, or the tool missing); the request stays refused either way.
-   */
+  /** The unavailable read behind an unproven start time; the runtime passes it only for a refusal. */
   processIdentityUnavailable?: ProcessIdentityReadUnavailable;
 }): DaemonLifecycleAdmission {
   let admitting = true;

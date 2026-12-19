@@ -140,12 +140,9 @@ function exitedButRetirementContended(error: unknown): boolean {
 }
 
 /**
- * Names the refusal a stop already reached: the error carries the failure of this stop's own
- * identity read when that read never ran. The original details — including the signal the failed
- * stage recorded — travel on unchanged, and only the diagnosis and hint are overridden. A stop
- * may have signaled before the read was refused, so the hint never claims silence; it says the
- * exit could not be confirmed, then the action. A stop without that evidence keeps its original
- * error untouched.
+ * Names the refusal a stop already reached, carrying the original details (including the signal the
+ * failed stage recorded) on unchanged. A stop may have signaled before the read was refused, so the
+ * hint says the exit could not be confirmed, never silence; evidence absent keeps the original error.
  */
 function discloseIdentityReadRefusal(error: unknown, paths: DaemonPaths): unknown {
   if (!(error instanceof AppError)) return error;

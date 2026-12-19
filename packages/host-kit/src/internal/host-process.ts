@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import type { ExecOptions } from './exec.ts';
 import { runCmd, runCmdSync, withoutCommandExecutorOverride } from './exec.ts';
 import type {
@@ -34,10 +36,7 @@ export type {
   ProcessStopTarget,
 } from './host-process-types.ts';
 
-/**
- * Why a confirmed stop left the process alone. The verdict travels to the caller and, through
- * {@link confirmedProcessStopDetails}, into `error.details.reason`.
- */
+/** Why a confirmed stop left the process alone; the verdict travels to `error.details.reason`. */
 export const PROCESS_STOP_REASONS = {
   // The host refused the signal, usually because another user owns the process.
   signalFailed: { reason: 'signal-failed' },
@@ -131,10 +130,8 @@ const UNANSWERED_IDENTITY: HostProcessIdentityFacts = Object.freeze({
 });
 
 /**
- * What the host says about each pid named, off the event loop: POSIX runs one `ps` for state and
- * start time and one for the command, Windows one CIM query. Unanswered pids map to all-`null`
- * facts: unknown evidence, never absence. Nothing is cached across reads except this process's
- * own identity in `readCurrentOwnerIdentity`; a pid can change hands between two reads.
+ * What the host says about each pid named, off the event loop. Unanswered pids map to all-`null`
+ * facts: unknown evidence, never absence; nothing is cached except this process's own identity.
  */
 export async function readProcessIdentities(
   pids: Iterable<number>,
@@ -260,9 +257,8 @@ function parseLinuxProcessStat(
 }
 
 /**
- * `ps` renders `lstart` and argv in the caller's locale and zone, and a daemon inherits the
- * locale of the client that started it, so every host `ps` read pins both: `C.UTF-8` keeps the
- * POSIX `lstart` form, and a host without that locale renders every read in `C`.
+ * `ps` renders `lstart` and argv in the caller's locale and zone, so every host `ps` read pins both:
+ * `C.UTF-8` keeps the POSIX `lstart` form; a host without that locale renders every read in `C`.
  */
 const PS_ENV: NodeJS.ProcessEnv = { LC_ALL: 'C.UTF-8', TZ: 'UTC' };
 
@@ -273,10 +269,7 @@ function hostPsOptions(timeoutMs: number): ExecOptions {
 const PS_LSTART = /^[A-Za-z]{3} ([A-Za-z]{3}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
 const PS_MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 
-/**
- * The start token of a pinned `lstart` read: `posix:<epochMs>`. The fields are UTC wall-clock time,
- * so they are never parsed in the reader's zone. An unreadable rendering is unknown evidence.
- */
+/** The start token of a pinned `lstart` read: `posix:<epochMs>`, parsed as UTC, never in the reader's zone. */
 function posixStartTimeToken(lstart: string): string | null {
   const match = PS_LSTART.exec(lstart.trim());
   const month = match ? PS_MONTHS.indexOf(match[1]!) : -1;
@@ -307,8 +300,44 @@ export function processStartTimesDiffer(
   return source !== undefined && source === startTimeTokenSource(right) && left !== right;
 }
 
+// unique-pid's prebuilt addon observes processes through proc_pidinfo in-process, so a sandbox
+// refusing the `ps` spawn still gets an identity read. Lazy CJS native-addon load (ADR 0019), never
+// a static import edge; `ps` stays the primary read, the fallback, and the evidence channel.
+let macosPidinfo: ((pid: number) => { status: string; startTime?: string }) | null | undefined;
+
 /**
- * The start time, and with `onUnavailable` the failure of the POSIX read that never ran, captured at the read that lost it. Windows keeps its answer without the channel.
+ * The macOS start token from the addon, or `undefined` when it cannot answer and `ps` decides.
+ * `gone` names no pid — including an unreaped zombie: unknown evidence, never a lifetime.
+ */
+function macosProcessStartTime(pid: number): string | null | undefined {
+  if (hostPlatform() !== 'darwin') return undefined;
+  if (macosPidinfo === undefined) {
+    try {
+      const entry = import.meta.resolve('unique-pid');
+      const addon = createRequire(entry)(
+        fileURLToPath(
+          new URL(`prebuilds/${process.platform}-${process.arch}/node.napi.node`, entry),
+        ),
+      ) as { read: (pid: number) => { status: string; startTime?: string } };
+      macosPidinfo = addon.read;
+    } catch {
+      macosPidinfo = null;
+    }
+  }
+  const reader = macosPidinfo;
+  if (reader === null || reader === undefined) return undefined;
+  const observed = reader(pid);
+  if (observed.status === 'gone') return null;
+  if (observed.status !== 'found') return undefined;
+  const seconds = /^(\d+):/.exec(observed.startTime ?? '')?.[1];
+  if (seconds === undefined) return undefined;
+  const token = `posix:${Number(seconds) * 1000}`;
+  return startTimeTokenSource(token) === 'posix' ? token : undefined;
+}
+
+/**
+ * The start time, and with `onUnavailable` the failure of the read that never ran. On macOS the addon
+ * answers when the `ps` read never ran; denial is disclosed only if neither source answered.
  */
 export function readProcessStartTime(
   pid: number,
@@ -316,8 +345,13 @@ export function readProcessStartTime(
 ): string | null {
   if (isWindowsHostPlatform()) return readWindowsProcessRow(pid)?.startTime ?? null;
   const { value, failure } = readPosixProcessFieldOutcome(pid, 'lstart=');
-  if (failure !== undefined) onUnavailable?.({ error: failure, tool: hostPsCommand() });
-  return value;
+  if (value !== null) return value;
+  if (failure !== undefined) {
+    const observed = macosProcessStartTime(pid);
+    if (observed !== undefined) return observed;
+    onUnavailable?.({ error: failure, tool: hostPsCommand() });
+  }
+  return null;
 }
 
 /** Check the supplied start time before returning a command, as the POSIX reads do in that order. Windows supplies both in one row without an observer channel. */
@@ -332,12 +366,7 @@ export function readProcessCommand(
     return row?.command ?? null;
   }
   if (expectedStartTime !== undefined) {
-    const start = readPosixProcessFieldOutcome(pid, 'lstart=');
-    if (start.failure !== undefined) {
-      onUnavailable?.({ error: start.failure, tool: hostPsCommand() });
-      return null;
-    }
-    if (start.value !== expectedStartTime) return null;
+    if (readProcessStartTime(pid, onUnavailable) !== expectedStartTime) return null;
   }
   const command = readPosixProcessFieldOutcome(pid, 'command=');
   if (command.failure !== undefined)
@@ -516,8 +545,7 @@ export function parseHostProcessList(stdout: string): HostProcessInfo[] {
   }));
 }
 
-/* Windows branch (#3291): no `ps`; one CIM query gives CreationDate (PID-reuse proof) and CommandLine
-   (daemon-identity match); a terminated process leaves the table. A failed query is unknown evidence. */
+/* Windows branch (#3291): no `ps`; one CIM query gives CreationDate (PID-reuse proof) and CommandLine (daemon-identity match); a terminated process leaves the table. */
 
 const isWindowsHostPlatform = (): boolean => hostPlatform() === 'win32';
 
@@ -694,18 +722,12 @@ export async function waitForProcessExit(pid: number, timeoutMs: number): Promis
 type StopSignal = GracefulStopSignal | 'SIGKILL';
 
 /**
- * The outcome of a stop that a caller may act on. A process tracked elsewhere (a state file, a
- * registration) may be forgotten only on `stopped`.
- *
- * - `stopped`: the host released the pid, or proved the pid now names a different process.
- *   `signal` is the last signal this stop sent before that proof, and is absent when the recorded
- *   process was already gone before anything was signaled. `reassigned` says the proof was a pid
- *   that now names a different process: the recorded process is gone, but nobody watched it leave.
- * - `retained` + `signal-failed`: `signal` was refused by `errno` while the process was there.
- *   `EPERM` usually means another owner holds it, and later signals are refused by the same check.
- * - `retained` + `exit-timeout`: SIGKILL was accepted and the process outlived its budget.
- * - `retained` + `identity-unverified`: no recorded claim could be confirmed against a readable fact,
- *   so nothing proves which process a signal would reach.
+ * The outcome of a stop a caller may act on; a process tracked elsewhere is forgotten only on
+ * `stopped`. `stopped`: the host released the pid, or proved it now names a different process — the
+ * recorded one is gone, but nobody watched it leave. `retained` + `signal-failed`: the signal was
+ * refused by `errno` while the process was there. `retained` + `exit-timeout`: SIGKILL was accepted
+ * and the process outlived its budget. `retained` + `identity-unverified`: no recorded claim could
+ * be confirmed, so nothing proves which process a signal would reach.
  */
 export type ConfirmedProcessStop =
   | Readonly<{ status: 'stopped'; signal?: StopSignal; reassigned?: true }>
@@ -727,9 +749,8 @@ export type ConfirmedProcessStopDetails = Readonly<{
 }>;
 
 /**
- * Projects a retained verdict onto the keys a caller may publish. A caller adds its own artifact
- * paths beside these; a layer that forwards the verdict forwards only these, so an inner surface's
- * file paths and advice cannot ride along under an outer surface's message.
+ * Projects a retained verdict onto the publishable keys: a forwarding layer forwards only these, so
+ * an inner surface's file paths and advice cannot ride along under an outer surface's message.
  */
 export function confirmedProcessStopDetails(
   retained: Extract<ConfirmedProcessStop, { status: 'retained' }>,
@@ -743,10 +764,7 @@ export function confirmedProcessStopDetails(
   };
 }
 
-/**
- * Names a pid the stop left alone. This is the one verdict that must not say the process is still
- * running: the host refused to describe it, so nothing was ever signaled to it.
- */
+/** Names a pid the stop left alone — never "still running": the host refused to describe it, so nothing was signaled. */
 export function describeUnconfirmedProcessStop(pid: number, claimedAs: string): string {
   return `pid ${pid} could not be confirmed as ${claimedAs}, so no signal was sent to it`;
 }
@@ -754,18 +772,14 @@ export function describeUnconfirmedProcessStop(pid: number, claimedAs: string): 
 /** Which verdict a retained stop recorded, as it travels through untyped error `details`. */
 type ConfirmedProcessStopReason = Extract<ConfirmedProcessStop, { status: 'retained' }>['reason'];
 
-/**
- * Whether `reason` names a retained stop verdict. Forwarding gates on this rather than on error text,
- * so an unrelated failure's details cannot be forwarded as one.
- */
+/** Whether `reason` names a retained stop verdict; forwarding gates on this rather than on error text. */
 function isConfirmedProcessStopReason(value: unknown): value is ConfirmedProcessStopReason {
   return value === SIGNAL_FAILED || value === EXIT_TIMEOUT || value === IDENTITY_UNVERIFIED;
 }
 
 /**
- * The verdict a nested layer published, or nothing when the error carries no stop verdict. A wrapper
- * that flattens the inner message keeps the verdict in `details` and drops the inner surface's file
- * paths and advice, which describe a file the caller of the wrapper was not asked about.
+ * The verdict a nested layer published, or nothing when the error carries no stop verdict; a wrapper
+ * that flattens the inner message keeps the verdict in `details`.
  */
 export function readConfirmedProcessStopDetails(
   details: Record<string, unknown> | undefined,
@@ -800,11 +814,10 @@ export function judgeProcessIdentity(
 }
 
 /**
- * The one TERM-then-KILL escalation in host-kit. Signals one process gracefully, waits the grace
- * period, re-proves identity, then sends SIGKILL, and proves which way the recorded process ended
- * so a caller only forgets one it watched leave. Every signal needs a host-confirmed identity
- * ({@link judgeProcessIdentity}): an unreadable identity before either signal retains rather than
- * signaling a process this caller cannot name. A refusal is not absence, so each stage waits.
+ * The one TERM-then-KILL escalation in host-kit: signal gracefully, wait the grace period, re-prove
+ * identity, then SIGKILL, proving how the recorded process ended. Every signal needs a
+ * host-confirmed identity ({@link judgeProcessIdentity}); an unreadable identity retains, and a
+ * refusal is not absence, so each stage waits.
  */
 export async function stopProcessAndConfirmExit(
   target: ProcessStopTarget,
@@ -857,10 +870,9 @@ type SignalStageProof =
   | Readonly<{ proof: 'refused'; errno: string }>;
 
 /**
- * Sends one signal and waits its budget. A pid that outlives the budget is judged again, which is
- * also the identity proof the next signal needs: `kill(pid, 0)` cannot tell, because `EPERM` also
- * comes back for a zombie awaiting its parent, and on Windows for a process that exited while its
- * object still had handles.
+ * Sends one signal and waits its budget. A pid that outlives the budget is judged again — also the
+ * next signal's identity proof — because `kill(pid, 0)` cannot tell: `EPERM` also comes back for a
+ * zombie awaiting its parent, and on Windows for an exited process with open handles.
  */
 async function proveSignalStage(
   target: ProcessStopTarget,
@@ -882,9 +894,8 @@ async function proveSignalStage(
 const STOP_LIVENESS_POLL_MS = 50;
 
 /**
- * Whether `kill(pid, 0)` finds the process. `isProcessAlive` reads every answer but `EPERM` as
- * absence, which suits a best-effort sweep and not a stop: here only `ESRCH` releases a pid, and an
- * answer that is not about the process at all must not become permission to forget it.
+ * Whether `kill(pid, 0)` finds the process. Unlike `isProcessAlive`, only `ESRCH` releases a pid:
+ * an answer that is not about the process must not become permission to forget it.
  */
 function isStopPidLive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -934,21 +945,14 @@ const APPLE_SILICON_SYSCTL = ['-n', 'hw.optional.arm64'] as const;
 let pendingHostCpuArch: Promise<string> | undefined;
 let settledHostCpuArch: string | undefined;
 
-/**
- * The machine's native CPU architecture in Apple naming (`arm64`, `x86_64`), which is what
- * simulators on a Mac run by default. Other CPUs keep Node's `process.arch` name. Resolved once
- * per process.
- */
+/** The machine's native CPU architecture in Apple naming (`arm64`, `x86_64`); other CPUs keep Node's `process.arch` name. Resolved once per process. */
 export function readHostCpuArch(): Promise<string> {
   if (settledHostCpuArch !== undefined) return Promise.resolve(settledHostCpuArch);
   pendingHostCpuArch ??= resolveHostCpuArch(process.platform, process.arch).then(settleHostCpuArch);
   return pendingHostCpuArch;
 }
 
-/**
- * {@link readHostCpuArch} for a caller that cannot await. It shares the same per-process value,
- * resolving it with a blocking `sysctl` only when nothing has resolved it yet.
- */
+/** {@link readHostCpuArch} for a caller that cannot await: the same per-process value, a blocking `sysctl` only until something resolves it. */
 export function readHostCpuArchSync(): string {
   return (
     settledHostCpuArch ??

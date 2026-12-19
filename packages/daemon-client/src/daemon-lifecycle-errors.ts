@@ -302,9 +302,8 @@ export function daemonBusyError(
 }
 
 /**
- * The short action a caller takes about a process-table read that never ran: a check for a read
- * the host refused, a restore for a tool that is not installed. The reason names what happened;
- * no cause is inferred from it, and nothing here advises escalation or a bypass.
+ * The short action for a read that never ran: a check for a refused read, a restore for a missing
+ * tool. The reason names what happened; no cause is inferred, and nothing advises escalation.
  */
 export function resolveProcessIdentityReadAction(
   unavailable: ProcessIdentityReadUnavailable | undefined,
