@@ -639,7 +639,14 @@ async function retireClosedSession(params: {
       throw leaseRegistry.leaseEndRefusal(leaseId) ?? error;
     }
   } else if (!closeError) await clearDeviceClaim(session.deviceClaim, env);
-  sessionStore.retire(ref, { retainExecutionHost });
+  // #5129: a verified live parent still owns this device/lease: the runner stays for the
+  // parent through finalization, but the child's retirement registers no sessionless host —
+  // that registration would block the parent's own lease-end confirmation. The predicate
+  // resolves the parent fresh at this retirement, after the awaits above.
+  sessionStore.retire(ref, {
+    retainExecutionHost:
+      retainExecutionHost && !verifiedParentHoldsSessionLease({ req, ref, session, sessionStore }),
+  });
   if (
     leaseId &&
     sessionStore.leasedSessionRefs(leaseId).length === 0 &&

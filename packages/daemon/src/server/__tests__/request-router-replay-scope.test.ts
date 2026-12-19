@@ -511,9 +511,17 @@ test('a leased parent keeps its lease when a test attempt that borrowed it is cl
 // disposal check must agree.
 test('a leased parent keeps its lease when a test attempt closes its own session (#5129)', async () => {
   const providerRelease = vi.fn(async () => ({ release: 'confirmed' as const }));
-  const world = leasedParentRouter('agent-device-replay-leased-parent-self-close-', {
-    release: providerRelease,
+  const cleanup = platformResourceCleanupFixture({
+    // Production-equivalent retention (src/platform-runtime-resource-cleanup.ts): an iOS
+    // simulator host is retained unless the lease ends or shutdown was requested.
+    retainExecutionHostAfterClose: ({ leaseWillEnd, shutdownRequested }) =>
+      !leaseWillEnd && !shutdownRequested,
   });
+  const world = leasedParentRouter(
+    'agent-device-replay-leased-parent-self-close-',
+    { release: providerRelease },
+    cleanup,
+  );
   const scriptPath = path.join(world.root, 'open-and-close.ad');
   fs.writeFileSync(scriptPath, 'context platform=ios\nopen "com.example.app"\nclose\n');
   const parentRef = await world.openParent('parent-open');
@@ -535,11 +543,26 @@ test('a leased parent keeps its lease when a test attempt closes its own session
   expect(providerRelease).not.toHaveBeenCalled();
   expect(world.sessionStore.listRefs().map((ref) => ref.address)).toEqual([parentRef.address]);
   expect(world.leaseRegistry.listActiveLeases()).toHaveLength(1);
-  // The parent's own close ends the lease through the provider, exactly once.
+  // The child's finalization retained the runner for the parent (the policy answered true for
+  // the retained lease), but the child registered no sessionless host: the verified parent still
+  // owns the device, and a registration here would block the parent's lease-end confirmation.
+  expect(cleanup.retainExecutionHostAfterClose.mock.results[0]?.value).toBe(true);
+  expect(world.sessionStore.listRetainedExecutionHosts(world.lease.leaseId)).toHaveLength(0);
+  // The parent's own close ends the lease through the provider, exactly once; the lease end
+  // confirms with zero retained hosts, and an overlapping lease allocates afterwards.
   await sendCloseOk(world, 'parent-close-self-close');
   expect(providerRelease).toHaveBeenCalledTimes(1);
   expect(world.sessionStore.listRefs()).toHaveLength(0);
   expect(world.leaseRegistry.listActiveLeases()).toHaveLength(0);
+  expect(world.sessionStore.listRetainedExecutionHosts(world.lease.leaseId)).toHaveLength(0);
+  expect(world.leaseRegistry.isLeaseEndPending(world.lease.leaseId)).toBe(false);
+  expect(() =>
+    world.leaseRegistry.allocateLease({
+      tenantId: 'tenant-a',
+      runId: 'run-1',
+      clientId: 'client-a',
+    }),
+  ).not.toThrow();
 });
 
 // #5129: `shutdown` is not among the flags a suite merges into its step dispatches
