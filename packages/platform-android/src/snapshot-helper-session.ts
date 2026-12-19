@@ -36,6 +36,10 @@ import {
   type AndroidSnapshotHelperSessionAcquisition,
   type AndroidSnapshotHelperSessionHelperIdentity,
 } from './snapshot-helper-session-lifecycle.ts';
+import {
+  androidTouchInjectionRefusedError,
+  readAndroidTouchInjectionRefusal,
+} from './touch-injection-refusal.ts';
 
 export async function captureAndroidSnapshotWithHelperSession(
   options: AndroidSnapshotHelperCaptureOptions,
@@ -330,6 +334,8 @@ function sessionTouchFailure(
   headers: Record<string, string>,
   action: AndroidTouchHelperAction,
 ): unknown {
+  const refusal = readAndroidTouchInjectionRefusal(headers);
+  if (refusal) throw androidTouchInjectionRefusedError(refusal, headers);
   const failure = new AppError(
     'COMMAND_FAILED',
     headers.message || headers.errorType || `Android automation helper ${action} failed`,

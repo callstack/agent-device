@@ -176,6 +176,34 @@ test('readAndroidTouchHelperFinalRecord throws a structured error for ok=false r
   );
 });
 
+test('readAndroidTouchHelperFinalRecord names a refused injection with its dispatch evidence', () => {
+  assert.throws(
+    () =>
+      readAndroidTouchHelperFinalRecord(
+        [
+          resultRecord({
+            ok: 'false',
+            errorType: 'com.callstack.agentdevice.snapshothelper.InputInjectionRefused',
+            message: 'injectInputEvent returned false',
+            injectedEvents: '2',
+            refusedEvent: 'DOWN',
+          }),
+          'INSTRUMENTATION_CODE: 1',
+        ].join('\n'),
+      ),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'COMMAND_FAILED');
+      assert.equal(error.details?.reason, 'android-touch-injection-refused');
+      assert.equal(error.details?.dispatched, 'unknown');
+      assert.equal(error.details?.injectedEvents, 2);
+      assert.equal(error.details?.refusedEvent, 'DOWN');
+      assert.match(error.message, /DOWN/);
+      return true;
+    },
+  );
+});
+
 test('readAndroidTouchHelperFinalRecord throws when no final result record is present', () => {
   assert.throws(() => readAndroidTouchHelperFinalRecord('INSTRUMENTATION_CODE: 0'), {
     message: 'Android automation helper did not return a final result',

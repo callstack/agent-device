@@ -530,6 +530,12 @@
     "dispatched": "unknown"
   },
   {
+    "id": "android-helper.gesture.injection-refused",
+    "producer": "android-helper",
+    "trigger": "one-shot helper gesture: the injector was refused an event after earlier events were dispatched; the typed refusal names the refused event and the dispatched count",
+    "dispatched": "unknown"
+  },
+  {
     "id": "android-helper.gesture.failed-after-result",
     "producer": "android-helper",
     "trigger": "one-shot helper gesture returned a parsed final result and exited non-zero",
@@ -563,6 +569,12 @@
     "id": "android-helper.gesture-session.reported-failure",
     "producer": "android-helper",
     "trigger": "persistent helper session answered the gesture with ok=false, which carries no count of events injected before the failure",
+    "dispatched": "unknown"
+  },
+  {
+    "id": "android-helper.gesture-session.injection-refused",
+    "producer": "android-helper",
+    "trigger": "persistent helper session answered the gesture with a typed injection refusal carrying the refused event and the dispatched count",
     "dispatched": "unknown"
   },
   {

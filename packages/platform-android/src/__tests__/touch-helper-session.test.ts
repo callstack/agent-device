@@ -535,6 +535,55 @@ test('a structured ok=false session gesture response throws but leaves the sessi
   assert.equal(await session.isSessionAlive(), true);
 });
 
+test('a typed injection refusal fails with its reason and dispatch evidence, leaving the session alive', async () => {
+  const device = makeIsolatedDevice();
+  const session = await startFakeTouchHelperSession(device, (command, requestId) => {
+    if (command.startsWith('gesture')) {
+      return sessionHeaderResponse({
+        agentDeviceProtocol: 'android-snapshot-helper-v1',
+        requestId,
+        ok: 'false',
+        errorType: 'com.callstack.agentdevice.snapshothelper.InputInjectionRefused',
+        message: 'injectInputEvent returned false',
+        injectedEvents: '2',
+        refusedEvent: 'DOWN',
+      });
+    }
+    return sessionHeaderResponse({
+      agentDeviceProtocol: 'android-snapshot-helper-v1',
+      requestId,
+      ok: 'true',
+    });
+  });
+
+  await assert.rejects(
+    withAndroidAdbProvider(
+      {
+        route: session.route,
+        exec: currentVersionAdb(async (args) => {
+          throw new Error(
+            `unexpected instrumentation call while a session is active: ${args.join(' ')}`,
+          );
+        }),
+      },
+      { serial: device.id },
+      async () => await executeAndroidTouchHelperPlan(device, lowerAndroidTouchPlan(flingPlan())),
+    ),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'COMMAND_FAILED');
+      assert.equal(error.details?.reason, 'android-touch-injection-refused');
+      assert.equal(error.details?.dispatched, 'unknown');
+      assert.equal(error.details?.injectedEvents, 2);
+      assert.equal(error.details?.refusedEvent, 'DOWN');
+      assert.match(error.message, /DOWN/);
+      return true;
+    },
+  );
+
+  assert.equal(await session.isSessionAlive(), true);
+});
+
 test('a malformed session gesture response stops the session and does not fall back to one-shot', async () => {
   const device = makeIsolatedDevice();
   const session = await startFakeTouchHelperSession(device, (command, requestId) => {
@@ -686,6 +735,18 @@ const SESSION_DISPATCH_DRIVERS: Record<string, () => Promise<void>> = {
         ok: 'false',
         errorType: 'java.lang.IllegalStateException',
         message: 'injectInputEvent returned false',
+      }),
+    ),
+  'android-helper.gesture-session.injection-refused': () =>
+    sessionGestureFailure((requestId) =>
+      sessionHeaderResponse({
+        agentDeviceProtocol: 'android-snapshot-helper-v1',
+        requestId,
+        ok: 'false',
+        errorType: 'com.callstack.agentdevice.snapshothelper.InputInjectionRefused',
+        message: 'injectInputEvent returned false',
+        injectedEvents: '2',
+        refusedEvent: 'DOWN',
       }),
     ),
   'android-helper.gesture-session.transport-failure': () =>

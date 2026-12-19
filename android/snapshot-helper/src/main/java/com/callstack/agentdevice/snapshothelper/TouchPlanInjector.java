@@ -22,23 +22,24 @@ final class TouchPlanInjector {
           PointerEventSchedule.create(plan.pointers.length, sampleOffsets(plan))) {
         active = pointerStateAt(plan, step.sampleIndex).firstN(step.pointerCount);
         eventTime = downTime + step.offsetMs;
-        injectEvent(
+        count = injectEvent(
             automation,
             motionEvent(
                 downTime, eventTime, motionEventAction(step.action, step.pointerCount), active),
-            step.waitForDispatch);
-        count += 1;
+            step.waitForDispatch,
+            count);
       }
       return count;
     } catch (RuntimeException error) {
-      if (count > 0) injectCancel(automation, downTime, SystemClock.uptimeMillis(), active);
+      if (count > 0) injectCancel(automation, downTime, SystemClock.uptimeMillis(), active, count);
       throw error;
     }
   }
 
   private static int injectDoubleTap(UiAutomation automation, TouchPlan plan) {
     PointerState pointer = pointerStateAt(plan, 0);
-    long firstUp = injectTap(automation, pointer, SystemClock.uptimeMillis(), plan.durationMs, false);
+    long firstUp =
+        injectTap(automation, pointer, SystemClock.uptimeMillis(), plan.durationMs, false, 0);
     // SystemClock.sleep ignores an interrupt and restores the flag, so a canceled request still
     // lifts the second contact instead of leaving a lone tap behind.
     sleepUntil(firstUp + DOUBLE_TAP_GAP_MS);
@@ -46,22 +47,31 @@ final class TouchPlanInjector {
     if (secondDown - firstUp > ViewConfiguration.getDoubleTapTimeout()) {
       throw new IllegalStateException("The Android double tap window elapsed after the first tap");
     }
-    injectTap(automation, pointer, secondDown, plan.durationMs, true);
+    // The second contact starts after the first tap's two events; a refusal inside the first tap
+    // never reaches this call, so the count always begins at two here.
+    injectTap(automation, pointer, secondDown, plan.durationMs, true, 2);
     return 4;
   }
 
   private static long injectTap(
       UiAutomation automation, PointerState pointer, long downTime, int durationMs,
-      boolean waitForDispatch) {
-    injectEvent(automation, motionEvent(downTime, downTime, MotionEvent.ACTION_DOWN, pointer), false);
+      boolean waitForDispatch, int injectedEvents) {
+    int afterDown = injectEvent(
+        automation,
+        motionEvent(downTime, downTime, MotionEvent.ACTION_DOWN, pointer),
+        false,
+        injectedEvents);
     try {
       sleepUntil(downTime + durationMs);
       long upTime = SystemClock.uptimeMillis();
-      injectEvent(automation, motionEvent(downTime, upTime, MotionEvent.ACTION_UP, pointer),
-          waitForDispatch);
+      injectEvent(
+          automation,
+          motionEvent(downTime, upTime, MotionEvent.ACTION_UP, pointer),
+          waitForDispatch,
+          afterDown);
       return upTime;
     } catch (RuntimeException error) {
-      injectCancel(automation, downTime, SystemClock.uptimeMillis(), pointer);
+      injectCancel(automation, downTime, SystemClock.uptimeMillis(), pointer, afterDown);
       throw error;
     }
   }
@@ -106,15 +116,42 @@ final class TouchPlanInjector {
     return new PointerState(x, y);
   }
 
-  private static void injectEvent(
-      UiAutomation automation, MotionEvent event, boolean waitForDispatch) {
+  /**
+   * Injects one event and returns the plan's dispatched count after it. A refused event is never
+   * retried and the plan is never replayed: the typed refusal names the refused event and carries
+   * the count of events the dispatcher already accepted.
+   */
+  private static int injectEvent(
+      UiAutomation automation, MotionEvent event, boolean waitForDispatch, int injectedEvents) {
     try {
       sleepUntil(event.getEventTime());
       if (!UiAutomationInputDispatcher.inject(automation, event, waitForDispatch)) {
-        throw new IllegalStateException("injectInputEvent returned false");
+        throw new InputInjectionRefused(injectedEvents, motionEventActionName(event.getAction()));
       }
+      return injectedEvents + 1;
     } finally {
       event.recycle();
+    }
+  }
+
+  /** The wire name of a MotionEvent action, for the refusal's `refusedEvent` evidence. */
+  static String motionEventActionName(int action) {
+    int masked = action & MotionEvent.ACTION_MASK;
+    switch (masked) {
+      case MotionEvent.ACTION_DOWN:
+        return "DOWN";
+      case MotionEvent.ACTION_UP:
+        return "UP";
+      case MotionEvent.ACTION_MOVE:
+        return "MOVE";
+      case MotionEvent.ACTION_CANCEL:
+        return "CANCEL";
+      case MotionEvent.ACTION_POINTER_DOWN:
+        return "POINTER_DOWN";
+      case MotionEvent.ACTION_POINTER_UP:
+        return "POINTER_UP";
+      default:
+        return Integer.toString(masked);
     }
   }
 
@@ -124,12 +161,14 @@ final class TouchPlanInjector {
   }
 
   private static void injectCancel(
-      UiAutomation automation, long downTime, long eventTime, PointerState pointers) {
+      UiAutomation automation, long downTime, long eventTime, PointerState pointers,
+      int injectedEvents) {
     try {
       injectEvent(
           automation,
           motionEvent(downTime, eventTime, MotionEvent.ACTION_CANCEL, pointers),
-          true);
+          true,
+          injectedEvents);
     } catch (RuntimeException ignored) {
       // Preserve the original injection failure.
     }

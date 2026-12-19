@@ -204,6 +204,12 @@ landmark wait when the next command requires a destination screen.
 the XML body after the header block, as described below. The response protocol literal is always
 `android-snapshot-helper-v1`, regardless of session or one-shot transport.
 
+A `gesture` whose injection the framework refused reports
+`errorType=com.callstack.agentdevice.snapshothelper.InputInjectionRefused` with `injectedEvents`,
+the events the dispatcher accepted before the refusal, and `refusedEvent`, the MotionEvent action
+of the refused event. The plan stops at the refusal and is never replayed. No other gesture
+failure carries these two fields.
+
 When an input method window overlaps the application's vertical swipe path, `viewport` responses
 also include `keyboardX`, `keyboardY`, `keyboardWidth`, and `keyboardHeight`. All four fields are
 omitted when no such window is reported; their absence does not establish that the keyboard is hidden.

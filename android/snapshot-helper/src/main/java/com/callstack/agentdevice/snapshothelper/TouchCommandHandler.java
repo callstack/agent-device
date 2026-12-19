@@ -26,7 +26,16 @@ final class TouchCommandHandler {
       throws Exception {
     long startedAtMs = System.currentTimeMillis();
     TouchPlan plan = TouchPlan.parseBase64(payloadBase64);
-    int injectedEvents = TouchPlanInjector.inject(automation, plan);
+    int injectedEvents;
+    try {
+      injectedEvents = TouchPlanInjector.inject(automation, plan);
+    } catch (InputInjectionRefused refusal) {
+      // The one-shot record carries the refusal's evidence beside the error headers the caller
+      // writes, so the host publishes the dispatch verdict without a second read.
+      result.putString("injectedEvents", Integer.toString(refusal.injectedEvents));
+      result.putString("refusedEvent", refusal.refusedEvent);
+      throw refusal;
+    }
     result.putString("ok", "true");
     result.putString("kind", plan.kind);
     result.putString("injectedEvents", Integer.toString(injectedEvents));
@@ -59,7 +68,26 @@ final class TouchCommandHandler {
           populateGesture(result, automation, payloadBase64);
           return SessionResponseWriter.encodeSessionResponse(result, new byte[0]);
         },
-        error -> SessionResponseWriter.errorFrame(requestId, error));
+        error -> gestureErrorFrame(requestId, error));
+  }
+
+  /**
+   * The error frame of a failed gesture. A refused injection carries its evidence as headers: the
+   * dispatched count and the refused event, so the host's dispatch verdict needs no other read.
+   * Every other gesture failure keeps the plain frame.
+   */
+  static SessionResponseWriter.Frame gestureErrorFrame(String requestId, Throwable error) {
+    if (error instanceof InputInjectionRefused) {
+      InputInjectionRefused refusal = (InputInjectionRefused) error;
+      return SessionResponseWriter.errorFrame(
+          requestId,
+          error,
+          "injectedEvents",
+          Integer.toString(refusal.injectedEvents),
+          "refusedEvent",
+          refusal.refusedEvent);
+    }
+    return SessionResponseWriter.errorFrame(requestId, error);
   }
 
   private static void putViewportMetadata(Bundle result, Rect viewport) {
