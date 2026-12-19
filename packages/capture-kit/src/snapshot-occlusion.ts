@@ -434,6 +434,7 @@ function visibleCoverRect(
   if (!candidateRect || areRectsApproximatelyEqual(targetRect, candidateRect)) return null;
   if (isInToolbarHostOwnPresentation(candidate, target, scan)) return null;
   if (isToolbarInsideTargetNavigationBar(candidate, candidateRect, target, byIndex)) return null;
+  if (isFocusedFormBranchOfNestedStack(candidate, target, scan)) return null;
   if (findCoveringNode(scan, candidatePosition, candidate, options)) return null;
   return candidateRect;
 }
@@ -593,6 +594,103 @@ function isInToolbarHostOwnPresentation(
 }
 
 /**
+ * The captured iOS 27 nested-stack shape (#5240): a sheet's floating-bar host is confused by a
+ * childless nested floating-bar container listed inside its frame, so the sheet's own focused form
+ * field reads as covered. Exempt only that focused, editable field when its scroll branch starts
+ * aligned with the nested container, sits inside this host's frame, and shares the nested
+ * container's presentation. Any other overlay covering the field's fill point declines the
+ * exemption, and no sibling range is exempt.
+ */
+function isFocusedFormBranchOfNestedStack(
+  host: RawSnapshotNode,
+  target: RawSnapshotNode,
+  scan: OcclusionScan,
+): boolean {
+  if (target.focused !== true || target.editable !== true) return false;
+  if (host.role !== FLOATING_BAR_CONTAINER_ROLE) return false;
+  if (typeof host.parentIndex !== 'number') return false;
+  const hostRect = positiveRect(host.rect);
+  if (!hostRect) return false;
+  const branch = branchUnderParent(target, host.parentIndex, scan.neighbourhood.byIndex);
+  if (!branch || !isScrollableNodeLike(branch)) return false;
+  const nested = findNestedEmptyFloatingHost(host, hostRect, scan.neighbourhood, branch);
+  if (!nested) return false;
+  const nestedRect = positiveRect(nested.rect);
+  if (!nestedRect) return false;
+  const branchRect = positiveRect(branch.rect);
+  if (!branchRect || !rectContains(hostRect, branchRect)) return false;
+  if (!isTopAlignedTo(branchRect, nestedRect)) return false;
+  return !independentOverlayObstructsTarget(scan, host, nested, target);
+}
+
+/**
+ * The childless floating-bar container nested strictly inside this host. The nested container is
+ * the previous toolbar host — the only candidate — so a later host cannot skip an intervening
+ * presentation to borrow an earlier nested container (#5240). The branch and the nested container
+ * must also share a presentation: the branch sits at or after the nested container's own
+ * presentation start and before this host, by sibling position. A presentation boundary between
+ * them — for example a full-viewport container, which is chrome rather than an overlay — keeps the
+ * field covered instead of exempt.
+ */
+function findNestedEmptyFloatingHost(
+  host: RawSnapshotNode,
+  hostRect: Rect,
+  neighbourhood: NeighbourhoodIndex,
+  branch: RawSnapshotNode,
+): RawSnapshotNode | null {
+  if (typeof host.parentIndex !== 'number') return null;
+  const siblings = neighbourhood.childrenByParent.get(host.parentIndex) ?? [];
+  const hostPosition = siblings.findIndex((sibling) => sibling.index === host.index);
+  const previousHostPosition = ownPresentationStart(siblings, hostPosition) - 1;
+  if (previousHostPosition < 0) return null;
+  const candidate = siblings[previousHostPosition]!;
+  if (!isNestedEmptyFloatingBarContainer(candidate, host, hostRect, neighbourhood)) return null;
+  const branchPosition = siblings.indexOf(branch);
+  if (branchPosition < ownPresentationStart(siblings, previousHostPosition)) return null;
+  if (branchPosition >= hostPosition) return null;
+  return candidate;
+}
+
+/** Whether a branch begins at the same top-left corner and width as the nested container's rect. */
+function isTopAlignedTo(branchRect: Rect, nestedRect: Rect): boolean {
+  return (
+    branchRect.x === nestedRect.x &&
+    branchRect.y === nestedRect.y &&
+    branchRect.width === nestedRect.width
+  );
+}
+
+/**
+ * Whether an overlay other than this host and its paired nested container would cover the target's
+ * fill point. The recursive scan discounts such an overlay through the host, so the exemption
+ * declines conservatively instead of exposing a field a real overlay blocks (#5240). It reuses the
+ * shared overlay classification and the independent-target checks — eligible position, ancestry,
+ * and center intersection — and never discounts every floating host, only the proven pair.
+ */
+function independentOverlayObstructsTarget(
+  scan: OcclusionScan,
+  host: RawSnapshotNode,
+  nested: RawSnapshotNode,
+  target: RawSnapshotNode,
+): boolean {
+  const targetRect = positiveRect(target.rect);
+  if (!targetRect) return false;
+  const targetPosition = scan.nodes.indexOf(target);
+  const center = centerOfRect(targetRect);
+  const byIndex = scan.neighbourhood.byIndex;
+  for (const position of scan.overlayPositions) {
+    if (position <= targetPosition) continue;
+    const candidate = scan.nodes[position];
+    if (!candidate) continue;
+    if (candidate.index === host.index || candidate.index === nested.index) continue;
+    if (areRelatedSnapshotNodes(target, candidate, byIndex)) continue;
+    const rect = positiveRect(candidate.rect);
+    if (rect && containsPoint(rect, center.x, center.y)) return true;
+  }
+  return false;
+}
+
+/**
  * A toolbar drawn inside the navigation bar that holds the target backs that bar, not covers it.
  * Accepted limit: a stacked presentation whose top bar is a toolbar inside the frame of the
  * navigation bar beneath it does not cover that bar.
@@ -647,6 +745,30 @@ function isToolbarHostSibling(siblings: readonly RawSnapshotNode[], position: nu
   if (!nodeKindIncludesAny(node, TOOLBAR_HOST_KIND_FRAGMENTS)) return false;
   const rect = positiveRect(node.rect);
   return !rect || !siblings.some((sibling) => isNavigationBarAround(sibling, rect));
+}
+
+/**
+ * A childless `_UIFloatingBarContainerView` framed strictly inside an enclosing floating-bar
+ * host's frame: the chrome of a navigation controller nested within that host's presentation
+ * (#5240). It marks the nested-stack shape the focused-form exemption keys on. Hosts with one
+ * frame are the sibling-sized exemption's shape, not a nested pair, and a container that publishes
+ * children draws through them and is not nested chrome.
+ */
+function isNestedEmptyFloatingBarContainer(
+  candidate: RawSnapshotNode,
+  host: RawSnapshotNode,
+  hostRect: Rect,
+  neighbourhood: NeighbourhoodIndex,
+): boolean {
+  if (host.role !== FLOATING_BAR_CONTAINER_ROLE) return false;
+  if (candidate.role !== FLOATING_BAR_CONTAINER_ROLE) return false;
+  if ((neighbourhood.childrenByParent.get(candidate.index)?.length ?? 0) > 0) return false;
+  const candidateRect = positiveRect(candidate.rect);
+  return Boolean(
+    candidateRect &&
+    !areRectsApproximatelyEqual(hostRect, candidateRect) &&
+    rectContains(hostRect, candidateRect),
+  );
 }
 
 function isNavigationBarAround(bar: RawSnapshotNode, rect: Rect): boolean {
