@@ -64,22 +64,24 @@ Run `agent-device` on Linux. The iOS Simulator runs on a remote Mac, so the Linu
 
 ### Capture an iOS app screenshot for a pull request
 
-In CI, skip `agent-device auth login` and set `AGENT_DEVICE_CLOUD_API_KEY` from your CI secrets. On a shared host, replace `quickstart` with a unique session name throughout. Replace `./build/Example.app` with your extracted iOS simulator build and `com.example.app` with its bundle ID.
+Set `AGENT_DEVICE_CLOUD_API_KEY` from your CI secrets. If you run the example interactively instead, install the CLI and run `agent-device auth login` once before connecting.
+
+Replace `quickstart` with a unique session name for each job. Replace `./build/Example.app` with your extracted iOS simulator build and `com.example.app` with its bundle ID.
 
 ```bash
+set -e
 npm install -g agent-device@latest
-agent-device auth login
 agent-device connect cloud --platform ios --needs app-install --max-minutes 10 --max-usd 0.50 --session quickstart
+trap 'agent-device disconnect --session quickstart' EXIT
 agent-device install com.example.app ./build/Example.app --session quickstart
 agent-device open com.example.app --session quickstart
 agent-device snapshot -i --session quickstart
 agent-device screenshot ./screen.png --session quickstart
-agent-device disconnect --session quickstart
 ```
 
 `--max-minutes` limits how long a session runs, and the cloud service accepts 5 minutes or more; `--max-usd` caps what it can charge. Always run `disconnect`: a session that isn't disconnected bills until its time limit. A session settles on a confirmed `disconnect`; an unconfirmed stop can leave it running until the router's sweep or its deadline ends it, and the charge stays capped by the session's hold.
 
-In CI, save `screen.png` as a job artifact. Put the disconnect command in a cleanup step that runs even if a test fails.
+Run the block in one Bash step. The exit trap disconnects when the step ends, including on failure after a successful connection. Save `screen.png` as a job artifact.
 
 Each session costs the provider's list price per minute, with no markup. Prepaid balance. [See pricing](https://router.agent-device.dev/pricing). For every `connect cloud` option and failure reason, see [Rent a cloud device](/docs/commands#rent-a-cloud-device).
 
