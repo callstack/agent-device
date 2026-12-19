@@ -44,6 +44,16 @@ agent-device help workflow
 
 Run `doctor` yourself before you hand the CLI to an agent. `help workflow` links to the guides for debugging, replay, and profiling.
 
+### Grok Build and Cursor
+
+The plugin adds four skills for device automation, iOS simulators, Android emulators, and exploratory testing. Install the CLI separately in the environment where the agent runs. From a checkout of this repository, load the plugin locally with `cursor-agent --plugin-dir .`.
+
+With your app installed on a local simulator, try this prompt:
+
+> Use agent-device to open my app on the local iOS simulator. Check the sign-in screen and save a screenshot. If no simulator is available, stop.
+
+Local use needs no DeviceRouter account. For paid hosted sessions, see [Cloud devices with DeviceRouter](#cloud-devices-with-devicerouter).
+
 ### Drive an app from the CLI
 
 Add a contact in the built-in iOS Contacts app:
