@@ -50,6 +50,9 @@ export function isSplitViewContactOrigin(
 /** Why a Split View swipe preset was refused before any touch went down. */
 const SPLIT_VIEW_GESTURE_REASONS = {
   // Split View presets need an iOS simulator with more than one panel and its inner panel lit.
+  // `split-view-exit` also needs its window frame read as a full-height left or right pane,
+  // narrower than the lit panel; any other window leaves the divider unproven, so nothing is
+  // sent.
   unavailable: { reason: 'split_view_unavailable' },
 } as const satisfies ReasonTable<'gesture'>;
 /** The refusal for a Split View preset on a device or backend without Split View. */

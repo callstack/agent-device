@@ -6,6 +6,7 @@ vi.mock('../core/runner-client.ts', () => ({
   runAppleRunnerCommand: vi.fn(async () => ({})),
 }));
 
+import type { Rect } from '@agent-device/kernel/snapshot';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { SplitViewSwipePreset } from '@agent-device/contracts/scroll-gesture';
 import { buildGesturePlan } from '@agent-device/gestures/gesture-plan';
@@ -22,12 +23,14 @@ import {
 bindTestCommandHost();
 
 const mockRunner = vi.mocked(runAppleRunnerCommand);
-const viewport = { x: 0, y: 0, width: 951, height: 669 };
+const viewport: Rect = { x: 0, y: 0, width: 951, height: 669 };
 
 /** The runner's `gestureViewport` answer for an app whose window fills the whole lit panel. */
 const FULL_PANEL_WINDOW = { x: 0, y: 0, x2: 951, y2: 669 };
-/** The same runner read while a second app shares the panel: the window covers one half. */
-const SPLIT_WINDOW = { x: 0, y: 0, x2: 475, y2: 669 };
+/** The pane the live Duo read showed for the left app of a Split View: full height, flush left. */
+const LEFT_PANE_WINDOW = { x: 0, y: 0, x2: 469, y2: 669 };
+/** The mirrored pane: full height, flush with the panel's right edge. */
+const RIGHT_PANE_WINDOW = { x: 482, y: 0, x2: 469, y2: 669 };
 
 beforeEach(() => {
   mockRunner.mockClear();
@@ -40,13 +43,8 @@ function simulator(): DeviceInfo {
   return { ...IOS_SIMULATOR, id: `${IOS_SIMULATOR.id}-split-${simulatorCount}` };
 }
 
-async function performSplit(
-  device: DeviceInfo,
-  panels: object,
-  preset: SplitViewSwipePreset = 'split-view-left',
-  appWindow: object = FULL_PANEL_WINDOW,
-) {
-  const provider = createLocalAppleToolProvider({
+function duoProvider(panels: object) {
+  return createLocalAppleToolProvider({
     runCommand: async (_command, args) => {
       if (args.slice(0, 4).join(' ') === 'devicectl device info displays') {
         fs.writeFileSync(args.at(-1)!, JSON.stringify(panels));
@@ -54,12 +52,22 @@ async function performSplit(
       return { stdout: '', stderr: '', exitCode: 0 };
     },
   });
+}
+
+async function performSplit(
+  device: DeviceInfo,
+  panels: object,
+  preset: SplitViewSwipePreset = 'split-view-left',
+  appWindow: object = FULL_PANEL_WINDOW,
+  planViewport: Rect = viewport,
+  context: { signal?: AbortSignal } = {},
+) {
   mockRunner.mockImplementation(async (_device, command) =>
     command.command === 'gestureViewport' ? appWindow : {},
   );
-  const plan = buildGesturePlan({ intent: 'fling', preset }, viewport, 'ios');
-  await withAppleToolProvider(provider, () =>
-    createAppleInteractor(device, {}, createLiveTestHostEnvironment()).performGesture!(plan),
+  const plan = buildGesturePlan({ intent: 'fling', preset }, planViewport, 'ios');
+  await withAppleToolProvider(duoProvider(panels), () =>
+    createAppleInteractor(device, context, createLiveTestHostEnvironment()).performGesture!(plan),
   );
 }
 
@@ -79,8 +87,30 @@ test('an open foldable simulator enters Split View from a full-panel app as a sc
   );
 });
 
-test('an open foldable simulator sends the divider drag as an ordinary timed pan when a second app shares the panel', async () => {
-  await performSplit(simulator(), IPHONE_DUO_OPEN, 'split-view-exit', SPLIT_WINDOW);
+test.each([
+  ['the left pane', LEFT_PANE_WINDOW, viewport],
+  ['the right pane', RIGHT_PANE_WINDOW, viewport],
+  [
+    'the left pane at a nonzero panel origin',
+    { x: 120, y: 40, x2: 469, y2: 669 },
+    { x: 120, y: 40, width: 951, height: 669 },
+  ],
+  [
+    'the right pane at a nonzero panel origin',
+    { x: 602, y: 40, x2: 469, y2: 669 },
+    { x: 120, y: 40, width: 951, height: 669 },
+  ],
+  [
+    'a pane half a point inside the tolerance',
+    { x: 0.5, y: 0.3, x2: 468, y2: 668.5 },
+    viewport,
+  ],
+] as const)('a divider drag dispatches as an ordinary timed pan for %s', async (
+  _name,
+  appWindow,
+  planViewport,
+) => {
+  await performSplit(simulator(), IPHONE_DUO_OPEN, 'split-view-exit', appWindow, planViewport);
   const command = mockRunner.mock.calls.find(([, sent]) => sent.command === 'gesture')?.[1];
   expect(command).toMatchObject({
     command: 'gesture',
@@ -89,13 +119,19 @@ test('an open foldable simulator sends the divider drag as an ordinary timed pan
   expect(command?.gesturePlan).not.toHaveProperty('contactOrigin');
 });
 
-test('an open foldable simulator refuses the divider drag when the app fills the lit panel', async () => {
-  await expect(performSplit(simulator(), IPHONE_DUO_OPEN, 'split-view-exit')).rejects.toMatchObject(
-    {
-      code: 'UNSUPPORTED_OPERATION',
-      details: { reason: 'split_view_unavailable', dispatched: 'no' },
-    },
-  );
+test.each([
+  ['the app fills the lit panel', FULL_PANEL_WINDOW],
+  ['a centered sheet', { x: 250, y: 150, x2: 451, y2: 369 }],
+  ['a full-width shortened window', { x: 0, y: 120, x2: 951, y2: 429 }],
+  ['a window past the panel edge', { x: 0, y: 0, x2: 469, y2: 700 }],
+  ['a pane inset past the tolerance', { x: 5, y: 0, x2: 464, y2: 669 }],
+] as const)('the divider drag refuses when it reads %s', async (_name, appWindow) => {
+  await expect(
+    performSplit(simulator(), IPHONE_DUO_OPEN, 'split-view-exit', appWindow),
+  ).rejects.toMatchObject({
+    code: 'UNSUPPORTED_OPERATION',
+    details: { reason: 'split_view_unavailable', dispatched: 'no' },
+  });
   // The refusal reads the window once and dispatches no gesture: zero touches.
   expect(mockRunner.mock.calls.map(([, command]) => command.command)).toEqual(['gestureViewport']);
 });
@@ -107,6 +143,28 @@ test('an unreadable app window refuses the divider drag before any touch', async
     code: 'UNSUPPORTED_OPERATION',
     details: { reason: 'split_view_unavailable', dispatched: 'no' },
   });
+  expect(mockRunner.mock.calls.map(([, command]) => command.command)).toEqual(['gestureViewport']);
+});
+
+test('an abort during the window read keeps the abort error', async () => {
+  const controller = new AbortController();
+  mockRunner.mockImplementation(async (_device, command) => {
+    if (command.command === 'gestureViewport') {
+      controller.abort();
+      throw controller.signal.reason;
+    }
+    return {};
+  });
+  const plan = buildGesturePlan({ intent: 'fling', preset: 'split-view-exit' }, viewport, 'ios');
+  await expect(
+    withAppleToolProvider(duoProvider(IPHONE_DUO_OPEN), () =>
+      createAppleInteractor(
+        simulator(),
+        { signal: controller.signal },
+        createLiveTestHostEnvironment(),
+      ).performGesture!(plan),
+    ),
+  ).rejects.toThrow(/aborted/i);
   expect(mockRunner.mock.calls.map(([, command]) => command.command)).toEqual(['gestureViewport']);
 });
 
