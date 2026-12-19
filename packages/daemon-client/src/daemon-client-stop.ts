@@ -140,29 +140,27 @@ function exitedButRetirementContended(error: unknown): boolean {
 
 /**
  * Names the refusal a stop already reached: the error carries the failure of this stop's own
- * identity read when that read never ran. Nothing is probed again and no verdict changes; a stop
- * without that evidence keeps its original error untouched.
+ * identity read when that read never ran. The original details — including the signal the failed
+ * stage recorded — travel on unchanged, and only the diagnosis and hint are overridden. A stop
+ * may have signaled before the read was refused, so the hint never claims silence; it says the
+ * exit could not be confirmed, then the action. A stop without that evidence keeps its original
+ * error untouched.
  */
 function discloseIdentityReadRefusal(error: unknown, paths: DaemonPaths): unknown {
   if (!(error instanceof AppError)) return error;
   const unavailable = readIdentityReadRefusal(error.details?.identityUnavailable);
   if (!unavailable || error.details?.terminationReason !== 'identity-unverified') return error;
   return new AppError(
-    'COMMAND_FAILED',
+    error.code,
     'The daemon was not stopped, and the process-table read that proves its lifetime did not ' +
       `answer: ${describeProcessIdentityReadUnavailable(unavailable)}`,
     {
+      ...error.details,
       reason: DAEMON_STOP_REFUSAL_REASONS.identityReadRefused.reason,
       stateDir: paths.baseDir,
-      pid: error.details?.pid,
-      ...(error.details?.processStartTime !== undefined
-        ? { processStartTime: error.details.processStartTime }
-        : {}),
-      terminationReason: error.details?.terminationReason,
-      identityUnavailable: unavailable,
-      retirement: error.details?.retirement,
-      hint: `Nothing was signaled. ${resolveProcessIdentityReadAction(unavailable)}`,
+      hint: `Exit could not be confirmed. ${resolveProcessIdentityReadAction(unavailable)}`,
     },
+    error.cause,
   );
 }
 
