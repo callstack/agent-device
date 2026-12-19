@@ -26,12 +26,14 @@ export {
   androidAdbHostTarget,
   androidAdbInvocation,
   androidAdbSerialTarget,
+  createAndroidAdbRoute,
   lowerAndroidAdbInvocation,
   parseAndroidAdbArgv,
   requireManagedAndroidAdbCommand,
   requireManagedAndroidAdbSerial,
   serializeAndroidAdbInvocation,
   type AndroidAdbInvocation,
+  type AndroidAdbRoute,
 } from './adb-transport.ts';
 export {
   androidAdbResultError,
@@ -312,7 +314,8 @@ export {
   parseAndroidSnapshotHelperManifest as parseAndroidHelperManifest,
   resetAndroidSnapshotHelperSessions,
   stopAndroidSnapshotHelperSession,
-  stopAndroidSnapshotHelperSessionForDevice,
+  stopAndroidHostSnapshotHelperSession,
+  closeAndroidAdbRoute,
   captureAndroidSnapshotWithHelperSession,
   type AndroidSnapshotHelperArtifact,
   type AndroidSnapshotHelperInstallPolicy,
@@ -355,6 +358,7 @@ export type {
 } from './snapshot-helper-types.ts';
 export type { AndroidImeHelperArtifact, AndroidImeHelperManifest } from './helper-artifacts.ts';
 export type { AndroidAdbEnvironment, AndroidAdbFileHost, AndroidAdbHost } from './adb-host.ts';
+export { excludeAndroidHostSerial } from './adb-failure.ts';
 export { ensureAndroidSdkPathConfigured } from './sdk.ts';
 export { fillAndroid, typeAndroid } from './text-input.ts';
 export {

@@ -10,7 +10,7 @@ import {
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
 import { createAdbProvider } from './adb.ts';
 import type { AndroidClipboardShellSupport } from '@agent-device/contracts/android-clipboard-support';
-import type { AndroidAdbProvider } from '@agent-device/platform-android/mechanics';
+import type { AndroidAdbProvider, AndroidAdbRoute } from '@agent-device/platform-android/mechanics';
 import { matchesPlatformSelector, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import {
@@ -48,10 +48,13 @@ export function createRegistration(
     | 'bindPerformance'
     | 'bindAppLogs'
     | 'getForegroundApp'
+    | 'createAdbRoute'
+    | 'closeAdbRoute'
   >,
 ) {
   const client = config.kind === 'direct' ? adcClient(config) : undefined;
   const tunnels = new Map<string, Awaited<ReturnType<typeof connectAdb>>>();
+  const routes = new Map<string, AndroidAdbRoute>();
   const deviceLeases = new Map<string, string>();
   let attachedOwner: string | undefined;
   const endedTunnels = new Set<string>();
@@ -134,12 +137,24 @@ export function createRegistration(
         throw new AppError('DEVICE_NOT_FOUND', 'ADC tunnel closed.', {
           reason: LEASE_REASONS.connectionClosed.reason,
         });
-      const adb = createAdbProvider(device.id, () => sessionFor(device).socketSpec, env);
+      // Public calls reach this lease only while it is live, never a later lease that reuses the
+      // serial. The route's teardown keeps this tunnel's own socket, because the table stops answering
+      // for a lease before the driver stops it.
+      const route = android.createAdbRoute({
+        teardown: createAdbProvider(device.id, () => tunnel.socketSpec, env).exec,
+      });
+      routes.set(leaseId, route);
+      const adb = createAdbProvider(device.id, () => liveSocketSpec(leaseId), env, route);
       const session = { leaseId, socketSpec: tunnel.socketSpec, device, adb };
       return { status: 'ready', session, handle };
     },
     async stop(handle) {
       const tunnel = tunnels.get(handle.leaseId);
+      const route = routes.get(handle.leaseId);
+      routes.delete(handle.leaseId);
+      // The helper retires through the tunnel before the booking ends; a close that cannot reach the
+      // device reports the release as uncertain and the lease still ends.
+      if (route) await android.closeAdbRoute(route).catch(() => {});
       try {
         if (client && handle.adcId) await client.end(handle.adcId);
       } finally {
@@ -172,6 +187,14 @@ export function createRegistration(
     ['credential', principal],
     ['endpoint', origin],
   ]);
+  function liveSocketSpec(leaseId: string): string {
+    const session = table.live(leaseId);
+    if (!session)
+      throw new AppError('DEVICE_NOT_FOUND', 'ADC lease is closed.', {
+        reason: LEASE_REASONS.connectionClosed.reason,
+      });
+    return session.socketSpec;
+  }
   function sessionFor(device: DeviceInfo) {
     const leaseId = deviceLeases.get(device.id);
     const session = leaseId && table.live(leaseId);

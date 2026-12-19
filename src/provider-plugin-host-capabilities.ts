@@ -77,6 +77,9 @@ async function createProviderAndroidHost(runOnHost: RunOnHost): Promise<Provider
           ? { command: `adb ${mechanics.serializeAndroidAdbInvocation(invocation).join(' ')}` }
           : undefined,
       ),
+    createAdbRoute: (options) => mechanics.createAndroidAdbRoute(options),
+    closeAdbRoute: async (route) => await runOnHost(() => mechanics.closeAndroidAdbRoute(route)),
+    excludeHostSerial: (serial) => mechanics.excludeAndroidHostSerial(serial),
     createLeaseInteractor: (device, adb) =>
       withMethodScope(createAndroidInteractor(device, adb), runOnHost),
     bindRuntimeHints: (device, adb) =>

@@ -108,6 +108,7 @@ for (const initialSession of ['published', 'draft'] as const) {
       expect(sessionStore.lookup('default')).toBeUndefined();
       expect(platformResourceCleanup.stopSnapshotHelper).toHaveBeenCalledExactlyOnceWith(
         ANDROID_EMULATOR,
+        'local-claim',
       );
     } finally {
       releaseCapture.resolve();

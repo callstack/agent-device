@@ -351,7 +351,7 @@ test('a lease scope mismatch still closes the app and runner before returning a 
     leaseRegistry,
   });
 
-  expect(platformResourceCleanup.stopSnapshotHelper).toHaveBeenCalledWith(IOS_SIMULATOR);
+  expect(platformResourceCleanup.stopSnapshotHelper).toHaveBeenCalledWith(IOS_SIMULATOR, 'lease');
   expect(mockDispatch).toHaveBeenCalledWith(
     IOS_SIMULATOR,
     'close',

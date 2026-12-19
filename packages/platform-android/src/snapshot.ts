@@ -62,8 +62,8 @@ import {
   type AndroidSnapshotHelperInstallCheck,
 } from './snapshot-helper-install.ts';
 import {
-  getAndroidSnapshotHelperSessionDeviceKey,
   isAndroidSnapshotHelperRuntimeOccupiedError,
+  getAndroidSnapshotHelperSessionDeviceKey,
 } from './snapshot-helper-retirement.ts';
 import { requireAndroidAdbHost } from './adb-host.ts';
 import { parseAndroidSnapshotHelperManifest } from './snapshot-helper-artifact.ts';
@@ -315,6 +315,7 @@ export async function captureAndroidUiHierarchy(
   device: DeviceInfo,
   options: AndroidSnapshotOptions = {},
 ): Promise<AndroidUiHierarchyCapture> {
+  // Resolved once: the key, the exec and the spawn of this capture all come from this one provider.
   const adbProvider = resolveAndroidAdbProvider(device, options.helperAdb);
   const helper = await withDiagnosticTimer(
     'android_snapshot_helper_artifact_resolution',
@@ -324,12 +325,7 @@ export async function captureAndroidUiHierarchy(
       ),
   );
   if (helper.artifact) {
-    return await captureAndroidUiHierarchyWithHelper(
-      device,
-      options,
-      adbProvider.exec,
-      helper.artifact,
-    );
+    return await captureAndroidUiHierarchyWithHelper(device, options, adbProvider, helper.artifact);
   }
 
   emitDiagnostic({
@@ -343,10 +339,10 @@ export async function captureAndroidUiHierarchy(
 async function captureAndroidUiHierarchyWithHelper(
   device: DeviceInfo,
   options: AndroidSnapshotOptions,
-  adb: AndroidAdbExecutor,
+  adbProvider: AndroidAdbProvider,
   artifact: AndroidSnapshotHelperArtifact,
 ): Promise<AndroidUiHierarchyCapture> {
-  const helperDeviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
+  const helperDeviceKey = getAndroidSnapshotHelperSessionDeviceKey(device, adbProvider);
   const { ownsHelperSession, releaseHelperSession } =
     await resolveAndroidSnapshotHelperCaptureOwnership(helperDeviceKey, {
       transient: options.transient !== undefined,
@@ -356,8 +352,8 @@ async function captureAndroidUiHierarchyWithHelper(
     return await captureAndroidHelperContentWithinWindow({
       device,
       options,
-      adb,
-      adbProvider: resolveAndroidAdbProvider(device, options.helperAdb),
+      adb: adbProvider.exec,
+      adbProvider,
       artifact,
       helperDeviceKey,
       ownsHelperSession,

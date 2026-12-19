@@ -12,7 +12,6 @@ import {
   applyManagedAndroidAdbServer,
   normalizeAndroidAdbInstallOptions,
   parseAndroidAdbArgv,
-  adoptAndroidAdbSerial,
   requireManagedAndroidAdbSerial,
   type AndroidAdbExecutor,
   type AndroidAdbExecutorOptions,
@@ -20,6 +19,8 @@ import {
   type AndroidAdbInvocation,
   type AndroidAdbProvider,
   type AndroidAdbProviderScopeOptions,
+  type AndroidAdbRoute,
+  createAndroidAdbRoute,
   type AndroidAdbSpawner,
   type AndroidTextInjector,
   type AndroidTouchProvider,
@@ -27,6 +28,7 @@ import {
 } from './adb-transport.ts';
 import { requireAndroidAdbHost, type AndroidAdbCommandExecutorOverride } from './adb-host.ts';
 import {
+  assertAndroidHostSerialAvailable,
   attachAdbFailureHint,
   classifyAndroidAdbFailure,
   withAdbFailureHints,
@@ -219,12 +221,17 @@ function createSerialAdbSpawner(serial: string): AndroidAdbSpawner {
   });
 }
 
-/** One device-scoped request: addressing decided once, and the server's option channel removed. */
+/**
+ * One device-scoped request: addressing decided once, and the server's option channel removed.
+ * Every local exec, spawn, offline wait and retry builds one, so each refuses a serial a provider
+ * holds right before it reaches adb.
+ */
 function deviceAdbRouteRequest<Options extends { serverPort?: number }>(
   serial: string,
   args: readonly string[],
   options: Options | undefined,
 ): { invocation: AndroidAdbInvocation; options: Omit<Options, 'serverPort'> } {
+  assertAndroidHostSerialAvailable(serial);
   const { serverPort, ...rest } = options ?? ({} as Options);
   return { invocation: androidDeviceAdbInvocation(serial, args, serverPort), options: rest };
 }
@@ -233,7 +240,7 @@ function deviceAdbRouteRequest<Options extends { serverPort?: number }>(
  * Addresses `args` for `serial`, carrying the per-call adb server on the target and nowhere else.
  * A private server re-reads the argv through the shared private-server rules, so the payload it
  * spawns is the parsed command by reference. An ambient transport keeps the caller's argv as the
- * emitted form, because ambient adb lets a later `-s` win.
+ * emitted form; ambient adb lets a later `-s` win, so a payload naming another device is refused.
  */
 function androidDeviceAdbInvocation(
   serial: string,
@@ -241,7 +248,7 @@ function androidDeviceAdbInvocation(
   port: number | undefined,
 ): AndroidAdbInvocation {
   const parsed = parseAndroidAdbArgv(args);
-  const selector = adoptAndroidAdbSerial(parsed.target, serial);
+  const selector = requireManagedAndroidAdbSerial(parsed.target, serial);
   if (port === undefined) {
     return androidAdbInvocation(selector, parsed.command, ['-s', serial, ...args]);
   }
@@ -252,10 +259,36 @@ function androidDeviceAdbInvocation(
   );
 }
 
+const hostRoutes = new Map<string, AndroidAdbRoute>();
+
+/**
+ * The host adb server's route to one serial. It lasts until the host owner closes it, so helper
+ * state from before a close never meets the next owner's.
+ */
+function hostAndroidAdbRoute(serial: string): AndroidAdbRoute {
+  let route = hostRoutes.get(serial);
+  if (!route) {
+    route = createAndroidAdbRoute();
+    hostRoutes.set(serial, route);
+  }
+  return route;
+}
+
+/** The host route to a serial, or `undefined` when no command took one. */
+export function currentAndroidHostAdbRoute(serial: string): AndroidAdbRoute | undefined {
+  return hostRoutes.get(serial);
+}
+
+/** Ends the host route to a serial, so the next host command takes a new one. */
+export function endAndroidHostAdbRoute(serial: string): void {
+  hostRoutes.delete(serial);
+}
+
 export function createLocalAndroidAdbProvider(device: DeviceInfo): AndroidAdbProvider {
   const exec = createDeviceAdbExecutor(device);
   return {
     exec,
+    route: hostAndroidAdbRoute(device.id),
     spawn: createSerialAdbSpawner(device.id),
     reverse: createExecAndroidPortReverseProvider(exec),
     pull: async (remotePath, localPath, options) =>
@@ -285,6 +318,22 @@ export function resolveScopedAndroidAdbExecutor(
 ): AndroidAdbExecutor | undefined {
   const scoped = androidAdbProviderScope.getStore();
   return scoped?.serial === device.id ? guardDeviceShell(scoped.provider.exec) : undefined;
+}
+
+/**
+ * The route a device's commands take, resolved the way {@link resolveAndroidAdbProvider} resolves the
+ * transport: the explicit provider's, else the request-scoped provider's, else the host adb's. A
+ * provider without a route and a bare executor answer `undefined`: their helper state is
+ * operation-local.
+ */
+export function resolveAndroidAdbRoute(
+  device: Pick<DeviceInfo, 'id'>,
+  provider?: AndroidAdbProvider | AndroidAdbExecutor,
+): AndroidAdbRoute | undefined {
+  if (provider) return typeof provider === 'function' ? undefined : provider.route;
+  const scoped = androidAdbProviderScope.getStore();
+  if (scoped?.serial === device.id) return scoped.provider.route;
+  return hostAndroidAdbRoute(device.id);
 }
 
 export function resolveAndroidAdbProvider(

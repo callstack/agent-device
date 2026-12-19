@@ -32,12 +32,13 @@ vi.mock('@limrun/api', () => ({
 }));
 
 vi.mock('@limrun/api/instance-client', () => ({
-  createInstanceClient: vi.fn(async () => ({
-    disconnect: vi.fn(),
-    startAdbTunnel: vi.fn(async () => ({
-      address: { address: '127.0.0.1', port: 62_001 },
-      close: vi.fn(),
-    })),
+  createInstanceClient: vi.fn(async () => ({ disconnect: vi.fn() })),
+}));
+// The session raises its ADB tunnel itself and publishes it with a host `adb connect`.
+vi.mock('@limrun/api/tunnel', () => ({
+  startTcpTunnel: vi.fn(async () => ({
+    address: { address: '127.0.0.1', port: 62_001 },
+    close: vi.fn(),
   })),
 }));
 

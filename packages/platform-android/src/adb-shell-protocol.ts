@@ -22,14 +22,16 @@ const deviceExitStatusForwarding = (): Map<string, boolean> =>
  * code must skip only when this answers `true`: an unsupported transport, a failed probe, and an
  * adb too old to know `features` all answer `false`, because none of them proves anything.
  *
- * The negotiated feature set is fixed for a device's connection, so it is probed once per device.
+ * The negotiated feature set is fixed for a route's connection, so it is probed once per route
+ * `deviceKey`. Without one, as for operation-local helper state, each call probes again.
  */
 export async function androidAdbForwardsDeviceExitStatus(params: {
   adb: AndroidAdbExecutor;
-  deviceKey: string;
+  deviceKey?: string;
   signal?: AbortSignal;
 }): Promise<boolean> {
-  const cached = deviceExitStatusForwarding().get(params.deviceKey);
+  const cached =
+    params.deviceKey === undefined ? undefined : deviceExitStatusForwarding().get(params.deviceKey);
   if (cached !== undefined) return cached;
   let stdout: string;
   try {
@@ -46,12 +48,18 @@ export async function androidAdbForwardsDeviceExitStatus(params: {
     return false;
   }
   const forwards = parseAndroidAdbFeatures(stdout).includes(SHELL_PROTOCOL_V2_FEATURE);
-  deviceExitStatusForwarding().set(params.deviceKey, forwards);
+  if (params.deviceKey !== undefined) {
+    deviceExitStatusForwarding().set(params.deviceKey, forwards);
+  }
   return forwards;
 }
 
 export function resetAndroidAdbShellProtocolProbes(): void {
   deviceExitStatusForwarding().clear();
+}
+
+export function forgetAndroidAdbShellProtocolProbe(deviceKey: string): void {
+  deviceExitStatusForwarding().delete(deviceKey);
 }
 
 function parseAndroidAdbFeatures(stdout: string): string[] {

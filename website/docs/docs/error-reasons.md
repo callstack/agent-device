@@ -657,6 +657,12 @@ These reasons can come from more than one command.
 | `mismatched` | The installed helper matches the artifact's versionCode but not its APK checksum. |
 | `unverifiable` | The installed helper's APK checksum could not be read, so its currency stays unproven. |
 
+### Android host serial
+
+| Reason | Meaning |
+| --- | --- |
+| `android-host-serial-held-by-provider` | A managed route published this serial on the host adb server and still owns it. |
+
 ### Android input
 
 | Reason | Meaning |

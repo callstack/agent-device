@@ -88,7 +88,7 @@ export async function captureAndroidSnapshotWithHelper(
 ): Promise<AndroidSnapshotHelperOutput> {
   await installCheck.ensure();
   const resolved = resolveAndroidSnapshotHelperCaptureOptions(options);
-  const deviceKey = options.deviceKey ?? 'android:default';
+  const { deviceKey } = options;
   await recoverAndroidSnapshotHelperRetirement({
     deviceKey,
     adb: options.adb,

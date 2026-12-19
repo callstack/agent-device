@@ -33,6 +33,7 @@ test('Limrun performance reads use the provider ADB and collect heap artifacts',
   const operations = await dependencies.android.bindPerformance(
     device,
     {
+      route: { androidAdbRoute: true },
       exec: async (args) => {
         const ok = { exitCode: 0, stdout: '', stderr: '' };
         switch (args.join(' ')) {
