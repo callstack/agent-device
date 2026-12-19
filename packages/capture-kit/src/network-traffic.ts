@@ -92,37 +92,144 @@ export function mergeNetworkScans(
   });
 }
 
+/** The marker the writer shows for redacted text; the scan shows the same bytes for a masked record. */
+const REDACTED = '[REDACTED]';
+
+type ScanLimits = Readonly<{
+  maxEntries: number;
+  include: NetworkDump['include'];
+  maxPayloadChars: number;
+  maxScanLines: number;
+  lineNumberOffset: number;
+}>;
+
+function scanLimits(options: NetworkDumpParserOptions): ScanLimits {
+  return {
+    maxEntries: clampInt(options.maxEntries, 25, 1, 200),
+    include: options.include ?? 'summary',
+    maxPayloadChars: clampInt(options.maxPayloadChars, 2048, 64, 16_384),
+    maxScanLines: clampInt(options.maxScanLines, 4000, 100, 20_000),
+    lineNumberOffset: requireLineNumberOffset(options.lineNumberOffset),
+  };
+}
+
+function missingScan(options: NetworkDumpParserOptions, limits: ScanLimits): NetworkScan {
+  return Object.freeze({
+    dump: Object.freeze({
+      path: options.path,
+      exists: false,
+      scannedLines: 0,
+      matchedLines: 0,
+      entries: Object.freeze([]),
+      unnamedRequests: 0,
+      include: limits.include,
+      limits: Object.freeze({
+        maxEntries: limits.maxEntries,
+        maxPayloadChars: limits.maxPayloadChars,
+        maxScanLines: limits.maxScanLines,
+      }),
+    }),
+    unnamedRequestIds: Object.freeze([]),
+  });
+}
+
+type ScannedWindow = Readonly<{ lines: readonly string[]; startIndex: number }>;
+
+function scanWindowLines(content: string, maxScanLines: number): ScannedWindow {
+  const allLines = content.split('\n');
+  const startIndex = Math.max(0, allLines.length - maxScanLines);
+  return { lines: allLines.slice(startIndex), startIndex };
+}
+
+/** One redacted text per input text, in order; a batch that cannot finish throws instead of answering. */
+export type ShownValueCheck = (texts: readonly string[]) => Promise<readonly string[]>;
+
 export function readRecentNetworkTrafficFromText(
   content: string,
   options: NetworkDumpParserOptions,
 ): NetworkScan {
-  const maxEntries = clampInt(options.maxEntries, 25, 1, 200);
-  const include = options.include ?? 'summary';
-  const maxPayloadChars = clampInt(options.maxPayloadChars, 2048, 64, 16_384);
-  const maxScanLines = clampInt(options.maxScanLines, 4000, 100, 20_000);
-  const lineNumberOffset = requireLineNumberOffset(options.lineNumberOffset);
-  if (!options.exists) {
-    return Object.freeze({
-      dump: Object.freeze({
-        path: options.path,
-        exists: false,
-        scannedLines: 0,
-        matchedLines: 0,
-        entries: Object.freeze([]),
-        unnamedRequests: 0,
-        include,
-        limits: Object.freeze({ maxEntries, maxPayloadChars, maxScanLines }),
+  const limits = scanLimits(options);
+  if (!options.exists) return missingScan(options, limits);
+  const window = scanWindowLines(content, limits.maxScanLines);
+  const scanned = scanNetworkWindow(
+    window.lines,
+    options,
+    limits,
+    limits.lineNumberOffset + window.startIndex,
+  );
+  return finalizeNetworkScan(options, limits, window, scanned);
+}
+
+/**
+ * The scan's one render boundary. `content` is already the writer's own redaction of the window;
+ * every value the projection shows — the identity fields, headers, bodies, enrichment, the raw
+ * view, and each CFNetwork opening URL — meets the same rules through `check` before truncation.
+ * A rule that changes a shown value leaves it masked, withholds a number it matched, and masks
+ * the record's raw whole; an opening URL a rule matched suppresses the origin tasks borrow.
+ */
+export async function readRedactedNetworkTraffic(
+  content: string,
+  options: NetworkDumpParserOptions,
+  check: ShownValueCheck,
+): Promise<NetworkScan> {
+  const limits = scanLimits(options);
+  if (!options.exists) return missingScan(options, limits);
+  const window = scanWindowLines(content, limits.maxScanLines);
+  const shown: ShownValue[] = [];
+  const scanned = scanNetworkWindow(
+    window.lines,
+    options,
+    limits,
+    limits.lineNumberOffset + window.startIndex,
+    shown,
+  );
+  const redacted = await check(shown.map((value) => value.text));
+  applyShownValueChecks(scanned, shown, redacted);
+  return finalizeNetworkScan(options, limits, window, scanned);
+}
+
+function finalizeNetworkScan(
+  options: NetworkDumpParserOptions,
+  limits: ScanLimits,
+  window: ScannedWindow,
+  scanned: ScannedNetworkWindow,
+): NetworkScan {
+  for (const entry of scanned.entries) truncateNetworkEntry(entry, limits.maxPayloadChars);
+  return Object.freeze({
+    dump: Object.freeze({
+      path: options.path,
+      exists: true,
+      scannedLines: window.lines.length,
+      matchedLines: scanned.entries.length,
+      entries: Object.freeze(scanned.entries),
+      unnamedRequests: scanned.unnamedRequestIds.length,
+      include: limits.include,
+      limits: Object.freeze({
+        maxEntries: limits.maxEntries,
+        maxPayloadChars: limits.maxPayloadChars,
+        maxScanLines: limits.maxScanLines,
       }),
-      unnamedRequestIds: Object.freeze([]),
-    });
-  }
-  const allLines = content.split('\n');
-  const startIndex = Math.max(0, allLines.length - maxScanLines);
-  const lines = allLines.slice(startIndex);
-  const entries: NetworkEntry[] = [];
-  const cfNetworkConnections = isAppleBackend(options.backend)
-    ? indexCfNetworkConnections(lines)
-    : undefined;
+    }),
+    unnamedRequestIds: Object.freeze(scanned.unnamedRequestIds),
+  });
+}
+
+type ScannedNetworkWindow = Readonly<{
+  entries: NetworkEntry[];
+  unnamedRequestIds: string[];
+  /** The opening line each origin-derived entry resolved its URL from. */
+  originLines: Map<NetworkEntry, number>;
+}>;
+
+function scanNetworkWindow(
+  lines: readonly string[],
+  options: NetworkDumpParserOptions,
+  limits: ScanLimits,
+  windowOffset: number,
+  shown?: ShownValue[],
+): ScannedNetworkWindow {
+  const apple = isAppleBackend(options.backend);
+  const cfNetworkConnections = apple ? indexCfNetworkConnections(lines) : undefined;
   const openingOutcomes =
     cfNetworkConnections && options.joinCfNetworkOutcomes
       ? indexCfNetworkOpeningOutcomes(lines)
@@ -130,33 +237,35 @@ export function readRecentNetworkTrafficFromText(
   const unnamedRequestIds = cfNetworkConnections
     ? collectUnnamedCfNetworkTasks(lines, cfNetworkConnections)
     : [];
-  for (let i = lines.length - 1; i >= 0 && entries.length < maxEntries; i -= 1) {
+  const originLines = new Map<NetworkEntry, number>();
+  const entries: NetworkEntry[] = [];
+  const paired = new Map<number, NetworkEntry>();
+  for (let i = lines.length - 1; i >= 0 && entries.length < limits.maxEntries; i -= 1) {
     if (!lines[i]?.trim()) continue;
     const parsed = parseNetworkLine(
       lines,
       i,
-      lineNumberOffset + startIndex + i + 1,
+      windowOffset + i + 1,
       options.backend,
-      include,
-      maxPayloadChars,
+      limits.include,
       cfNetworkConnections,
       openingOutcomes,
+      shown,
+      originLines,
     );
-    if (parsed) entries.push(parsed);
+    if (parsed) {
+      entries.push(parsed);
+      paired.set(i, parsed);
+    }
   }
-  return Object.freeze({
-    dump: Object.freeze({
-      path: options.path,
-      exists: true,
-      scannedLines: lines.length,
-      matchedLines: entries.length,
-      entries: Object.freeze(entries),
-      unnamedRequests: unnamedRequestIds.length,
-      include,
-      limits: Object.freeze({ maxEntries, maxPayloadChars, maxScanLines }),
-    }),
-    unnamedRequestIds: Object.freeze(unnamedRequestIds),
-  });
+  if (shown) {
+    // An opening whose line kept no entry still meets the rules: a matched URL suppresses the
+    // origins tasks borrow, even though its own raw never shows.
+    for (const [lineIndex, url] of indexOpeningUrls(lines)) {
+      shown.push({ text: url, lineIndex, opening: true, entry: paired.get(lineIndex) });
+    }
+  }
+  return { entries, unnamedRequestIds, originLines };
 }
 
 function isAppleBackend(backend: LogBackend | undefined): boolean {
@@ -172,14 +281,15 @@ function requireLineNumberOffset(value: number | undefined): number {
 }
 
 function parseNetworkLine(
-  lines: string[],
+  lines: readonly string[],
   lineIndex: number,
   lineNumber: number,
   backend: LogBackend | undefined,
   include: NetworkDump['include'],
-  maxPayloadChars: number,
   cfNetworkConnections: CfNetworkConnectionIndex | undefined,
   openingOutcomes: ReadonlyMap<number, CfNetworkOutcome> | undefined,
+  shown: ShownValue[] | undefined,
+  originLines: Map<NetworkEntry, number>,
 ): NetworkEntry | null {
   const line = lines[lineIndex]?.trim();
   if (!line) return null;
@@ -192,9 +302,21 @@ function parseNetworkLine(
       ? parseCfNetworkReusedTaskIdentity(line, cfNetworkConnections, lineIndex)
       : null);
   if (!identity) return null;
-  const result = createNetworkEntry(line, lineNumber, identity, maxPayloadChars);
+  const { originLine, ...fields } = identity;
+  const result: NetworkEntry = {
+    ...fields,
+    timestamp: parseNetworkTimestamp(line),
+    packetId: fields.packetId ?? parseAndroidPacketId(line) ?? undefined,
+    durationMs: fields.durationMs ?? parseAndroidDurationMs(line) ?? undefined,
+    raw: line,
+    line: lineNumber,
+  };
   if (backend === 'android') enrichNetworkEntryFromAndroidLines(result, lines, lineIndex);
-  applyNetworkProjection(result, line, maybeJson, include, maxPayloadChars);
+  applyNetworkProjection(result, line, maybeJson, include);
+  if (shown) {
+    collectShownValues(result, line, shown);
+    if (originLine !== undefined) originLines.set(result, originLine);
+  }
   return result;
 }
 
@@ -205,6 +327,8 @@ type NetworkIdentity = Readonly<{
   durationMs?: number;
   pathUnavailable?: boolean;
   packetId?: string;
+  /** The opening line this identity's URL came from; it never reaches the entry. */
+  originLine?: number;
 }>;
 
 function parseNetworkIdentity(
@@ -266,32 +390,15 @@ function hasExplicitNetworkSignal(
   );
 }
 
-function createNetworkEntry(
-  line: string,
-  lineNumber: number,
-  identity: NetworkIdentity,
-  maxPayloadChars: number,
-): NetworkEntry {
-  return {
-    ...identity,
-    timestamp: parseNetworkTimestamp(line),
-    packetId: identity.packetId ?? parseAndroidPacketId(line) ?? undefined,
-    durationMs: identity.durationMs ?? parseAndroidDurationMs(line) ?? undefined,
-    raw: truncate(line, maxPayloadChars),
-    line: lineNumber,
-  };
-}
-
 function applyNetworkProjection(
   result: NetworkEntry,
   line: string,
   maybeJson: Record<string, unknown> | null,
   include: NetworkDump['include'],
-  maxPayloadChars: number,
 ): void {
   if (includesHeaders(include)) {
     const headers = readNetworkHeaders(line, maybeJson);
-    if (headers) result.headers = truncate(headers, maxPayloadChars);
+    if (headers) result.headers = headers;
   }
   if (includesBody(include)) {
     const requestBody = readNetworkBody(line, maybeJson, [
@@ -301,9 +408,123 @@ function applyNetworkProjection(
       'request',
     ]);
     const responseBody = readNetworkBody(line, maybeJson, ['responseBody', 'response']);
-    if (requestBody) result.requestBody = truncate(requestBody, maxPayloadChars);
-    if (responseBody) result.responseBody = truncate(responseBody, maxPayloadChars);
+    if (requestBody) result.requestBody = requestBody;
+    if (responseBody) result.responseBody = responseBody;
   }
+}
+
+/** The shown texts cut to the payload cap, after the rules have met them whole. */
+function truncateNetworkEntry(entry: NetworkEntry, maxPayloadChars: number): void {
+  entry.raw = truncate(entry.raw, maxPayloadChars);
+  if (entry.headers !== undefined) entry.headers = truncate(entry.headers, maxPayloadChars);
+  if (entry.requestBody !== undefined) {
+    entry.requestBody = truncate(entry.requestBody, maxPayloadChars);
+  }
+  if (entry.responseBody !== undefined) {
+    entry.responseBody = truncate(entry.responseBody, maxPayloadChars);
+  }
+}
+
+/** The entry fields a rule can meet as shown text; numbers are met as their decimal spelling. */
+const SHOWN_STRING_FIELDS = [
+  'method',
+  'url',
+  'headers',
+  'requestBody',
+  'responseBody',
+  'packetId',
+  'timestamp',
+] as const;
+const SHOWN_NUMBER_FIELDS = ['status', 'durationMs'] as const;
+
+type ShownField = (typeof SHOWN_STRING_FIELDS)[number] | (typeof SHOWN_NUMBER_FIELDS)[number];
+
+/**
+ * One value the projection shows: the entry field carrying it, the record's own raw view with no
+ * field, or a CFNetwork opening URL the connection index reads. Every shown value meets the
+ * rules before truncation.
+ */
+type ShownValue = Readonly<{
+  entry?: NetworkEntry;
+  field?: ShownField;
+  text: string;
+  lineIndex?: number;
+  opening?: boolean;
+}>;
+
+function collectShownValues(entry: NetworkEntry, line: string, shown: ShownValue[]): void {
+  shown.push({ entry, text: line });
+  for (const field of SHOWN_STRING_FIELDS) {
+    const value = entry[field];
+    if (typeof value === 'string' && value.length > 0) shown.push({ entry, field, text: value });
+  }
+  for (const field of SHOWN_NUMBER_FIELDS) {
+    const value = entry[field];
+    if (typeof value === 'number') shown.push({ entry, field, text: String(value) });
+  }
+}
+
+/** The URL each line's CFNetwork connection opening names, exactly what the connection index reads. */
+function indexOpeningUrls(lines: readonly string[]): Map<number, string> {
+  const urls = new Map<number, string>();
+  for (const [lineIndex, line] of lines.entries()) {
+    const match = CFNETWORK_CONNECTION_URL.exec(line);
+    if (match?.[2]) urls.set(lineIndex, match[2]);
+  }
+  return urls;
+}
+
+/**
+ * The rules' results over the shown values: a changed string replaces what is shown, a matched
+ * number is withheld, and any matched value masks the record's raw whole. A matched opening URL
+ * suppresses the origins its tasks borrow; a suppressed task counts as unnamed, as one that
+ * resolved no origin does.
+ */
+function applyShownValueChecks(
+  scanned: ScannedNetworkWindow,
+  shown: readonly ShownValue[],
+  redacted: readonly string[],
+): void {
+  const matchedOpenings = new Set<number>();
+  const maskRaw = new Set<NetworkEntry>();
+  shown.forEach((value, index) => {
+    const result = redacted[index];
+    if (result === undefined || result === value.text) return;
+    if (value.entry !== undefined) maskRaw.add(value.entry);
+    if (value.opening) {
+      if (value.lineIndex !== undefined) matchedOpenings.add(value.lineIndex);
+      return;
+    }
+    if (value.entry !== undefined && value.field !== undefined) {
+      const slot = value.entry as unknown as Record<string, unknown>;
+      slot[value.field] = isShownNumberField(value.field) ? undefined : result;
+    }
+  });
+  if (matchedOpenings.size > 0) suppressBorrowedOrigins(scanned, matchedOpenings);
+  for (const entry of maskRaw) entry.raw = REDACTED;
+}
+
+function isShownNumberField(field: ShownField): boolean {
+  return (SHOWN_NUMBER_FIELDS as readonly string[]).includes(field);
+}
+
+function suppressBorrowedOrigins(
+  scanned: ScannedNetworkWindow,
+  matchedOpenings: ReadonlySet<number>,
+): void {
+  const kept: NetworkEntry[] = [];
+  for (const entry of scanned.entries) {
+    const originLine = scanned.originLines.get(entry);
+    if (originLine === undefined || !matchedOpenings.has(originLine)) {
+      kept.push(entry);
+      continue;
+    }
+    if (entry.packetId !== undefined && !scanned.unnamedRequestIds.includes(entry.packetId)) {
+      scanned.unnamedRequestIds.push(entry.packetId);
+    }
+  }
+  scanned.entries.length = 0;
+  scanned.entries.push(...kept);
 }
 
 function includesHeaders(include: NetworkDump['include']): boolean {
@@ -428,14 +649,15 @@ function parseCfNetworkReusedTaskIdentity(
   if (fields.get('reused') !== '1') return null;
   const connection = fields.get('connection');
   const key = connection === undefined ? undefined : cfNetworkConnectionKey(line, connection);
-  const origin = key === undefined ? undefined : resolveCfNetworkOrigin(index, key, lineIndex);
-  if (!origin) return null;
+  const resolved = key === undefined ? undefined : resolveCfNetworkOrigin(index, key, lineIndex);
+  if (!resolved) return null;
   return {
-    url: origin,
+    url: resolved.origin,
     status: readCfNetworkStatus(fields.get('response_status')),
     durationMs: readCfNetworkCount(fields.get('transaction_duration_ms')),
     pathUnavailable: true,
     packetId: cfNetworkTaskId(line),
+    originLine: resolved.lineIndex,
   };
 }
 
@@ -481,13 +703,13 @@ function resolveCfNetworkOrigin(
   index: CfNetworkConnectionIndex,
   key: string,
   lineIndex: number,
-): string | undefined {
+): Readonly<{ origin: string; lineIndex: number }> | undefined {
   const openings = index.get(key);
   if (!openings) return undefined;
-  let resolved: string | undefined;
+  let resolved: Readonly<{ origin: string; lineIndex: number }> | undefined;
   for (const opening of openings) {
     if (opening.lineIndex > lineIndex) break;
-    resolved = opening.origin;
+    resolved = { origin: opening.origin, lineIndex: opening.lineIndex };
   }
   return resolved;
 }

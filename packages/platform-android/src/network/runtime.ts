@@ -4,7 +4,9 @@ import type {
 } from '@agent-device/contracts/platform-runtime-host';
 import type { NetworkDumpInput, NetworkDumpResult } from '@agent-device/contracts/network-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
-import { mergeNetworkScans, readRecentNetworkTrafficFromText } from '@agent-device/capture-kit';
+import { mergeNetworkScans } from '@agent-device/capture-kit';
+import { resolveAppLogRedactionPatterns } from '@agent-device/capture-kit/app-log-files';
+import { readRedactedAppLogScan } from '@agent-device/capture-kit/app-log-scan';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import { assertAndroidLogPackageSafe } from '../logs/package-name.ts';
@@ -20,26 +22,37 @@ export async function dumpAndroidNetworkTraffic(
   input: NetworkDumpInput,
   signal: AbortSignal,
 ): Promise<NetworkDumpResult> {
+  // An invalid rule refuses the dump before any device query: no lookup runs for a configuration
+  // that cannot protect what it reads.
+  const patterns = resolveAppLogRedactionPatterns(host.hostEnvironment.env);
   const recent = await host.appLogs.readRecent(input, input.maxScanLines);
-  let scan = readRecentNetworkTrafficFromText(recent.text, {
-    ...input,
-    path: recent.path,
-    exists: recent.exists,
-    lineNumberOffset: recent.skippedLines,
-    backend: 'android',
-  });
+  let scan = await readRedactedAppLogScan(
+    recent.text,
+    {
+      ...input,
+      path: recent.path,
+      exists: recent.exists,
+      lineNumberOffset: recent.skippedLines,
+      backend: 'android',
+    },
+    patterns,
+  );
   const notes: string[] = [];
   const context = await recoveryContext(host, device, input, signal);
   if (context && input.appBundleId) {
     assertAndroidLogPackageSafe(input.appBundleId);
     const recovered = await recoverPackageTraffic(host, device, input.appBundleId, signal);
     if (recovered) {
-      const recoveryScan = readRecentNetworkTrafficFromText(recovered.text, {
-        ...input,
-        path: `${recent.path} (adb logcat recovery)`,
-        exists: true,
-        backend: 'android',
-      });
+      const recoveryScan = await readRedactedAppLogScan(
+        recovered.text,
+        {
+          ...input,
+          path: `${recent.path} (adb logcat recovery)`,
+          exists: true,
+          backend: 'android',
+        },
+        patterns,
+      );
       if (recoveryScan.dump.entries.length > 0) {
         scan = mergeNetworkScans(recoveryScan, scan, input.maxEntries);
         notes.push(

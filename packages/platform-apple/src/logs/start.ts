@@ -1,4 +1,3 @@
-import path from 'node:path';
 import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, type ReasonTable, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import type {
@@ -19,7 +18,7 @@ import {
   createAppLogStartResult,
   settleAppLogCleanupSteps,
 } from '@agent-device/capture-kit';
-import { scopeSimctlArgsForDevice } from '../core/simctl.ts';
+import { resolveSimulatorAppContainerPath } from '../core/simctl.ts';
 import { APPLE_XCTEST_LOGS_HINT, backendForAppleDevice } from './backend.ts';
 import {
   checkCoreDeviceConsoleCaptureSupport,
@@ -31,11 +30,14 @@ import {
   buildAppleLogPredicate,
   buildIosDeviceConsoleLaunchArgs,
   buildIosSimulatorLogStreamArgs,
+  buildSimulatorAppHistoryPredicate,
 } from './log-predicate.ts';
 
 const SIMULATOR_LOG_REASONS = {
   // The simulator log stream did not start in time.
   streamLaunchTimeout: { reason: 'simulator-log-stream-launch-timeout' },
+  // The install path of the app could not be read, so the stream cannot be scoped to it.
+  simulatorLogScopeUnavailable: { reason: 'simulator-log-scope-unavailable' },
 } as const satisfies ReasonTable<'logs'>;
 
 // Measured launches take 1-2 s on a loaded host.
@@ -172,41 +174,27 @@ async function commandForAppleAppLogs(
       allowFailure: true,
     } as const;
   }
-  const executableName = await resolveSimulatorExecutable(host, device, appBundleId, signal);
+  // The live stream is scoped by the install path alone, as history is: a bundle id or an
+  // executable name is shared by other apps, and an unreadable path refuses the stream instead
+  // of widening it to every namesake.
+  const appPath = await resolveSimulatorAppContainerPath(
+    host.appleTools,
+    device,
+    appBundleId,
+    signal,
+  );
+  if (appPath === undefined) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      `The install path of ${appBundleId} could not be read, so the simulator log stream was not started; a stream scoped only by app id or executable name would admit other apps' lines.`,
+      { reason: SIMULATOR_LOG_REASONS.simulatorLogScopeUnavailable.reason },
+    );
+  }
   return {
     executable: 'xcrun',
-    args: buildIosSimulatorLogStreamArgs(device, { appBundleId, executableName }),
+    args: buildIosSimulatorLogStreamArgs(device, buildSimulatorAppHistoryPredicate(appPath)),
     allowFailure: true,
   } as const;
-}
-
-async function resolveSimulatorExecutable(
-  host: AppLogRuntimeHost,
-  device: DeviceInfo,
-  appBundleId: string,
-  signal?: AbortSignal,
-): Promise<string | undefined> {
-  const container = await host.appleTools.run(
-    {
-      tool: 'simctl',
-      args: scopeSimctlArgsForDevice(device, ['get_app_container', device.id, appBundleId, 'app']),
-      allowFailure: true,
-      timeoutMs: 4_000,
-    },
-    signal,
-  );
-  const appPath = container.exitCode === 0 ? container.stdout.trim() : '';
-  if (!appPath) return undefined;
-  const plist = await host.commands.run(
-    {
-      executable: 'plutil',
-      args: ['-extract', 'CFBundleExecutable', 'raw', '-o', '-', path.join(appPath, 'Info.plist')],
-      allowFailure: true,
-      timeoutMs: 4_000,
-    },
-    signal,
-  );
-  return plist.exitCode === 0 ? plist.stdout.trim() || undefined : undefined;
 }
 
 function observeFirstWrite(output: AppLogOutputSink): {

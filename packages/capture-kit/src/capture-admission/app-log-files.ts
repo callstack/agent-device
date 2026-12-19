@@ -77,10 +77,21 @@ function positiveIntEnv(raw: string | undefined, fallback: number): number {
 }
 
 // Why app-log text cannot be redacted.
-export const APP_LOG_REDACTION_REASONS = {
+const APP_LOG_REDACTION_REASONS = {
   // A redaction pattern in `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` does not compile; `details.patternIndex` names the field and the pattern text is not echoed.
   redactPatternInvalid: { reason: 'app_log_redact_pattern_invalid' },
+  // The configured patterns did not finish redacting a window within their deadline, so the window was refused rather than shown.
+  redactionIncomplete: { reason: 'app_log_redaction_incomplete' },
 } as const satisfies ReasonTable<'logs'>;
+
+/** The window a redaction batch could not finish: shown text would carry what the rules did not reach. */
+export function appLogRedactionIncompleteError(): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    'AGENT_DEVICE_APP_LOG_REDACT_PATTERNS did not finish redacting the app log within its deadline, so the window was refused rather than shown.',
+    { reason: APP_LOG_REDACTION_REASONS.redactionIncomplete.reason },
+  );
+}
 
 /**
  * Splits `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` on commas outside groups, character classes, and

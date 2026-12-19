@@ -1,7 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
-import { assertThrowsAppError, mkdtempForTestSync } from '@agent-device/test-kit';
+import {
+  assertRejectsAppError,
+  assertThrowsAppError,
+  mkdtempForTestSync,
+} from '@agent-device/test-kit';
 import { readAppLogPage } from '@agent-device/capture-kit/app-log-read';
 import { appendAppLogMarker, clearAppLogFiles, getAppLogPathMetadata } from '../app-log.ts';
 
@@ -9,11 +13,11 @@ import { appendAppLogMarker, clearAppLogFiles, getAppLogPathMetadata } from '../
 const NOT_REGULAR_FILE_HINT =
   'agent-device only reads and writes regular files at this path. Remove the symbolic link or special file there and retry.';
 
-test('marker and clear operations keep app-log file ownership in the daemon', () => {
+test('marker and clear operations keep app-log file ownership in the daemon', async () => {
   const root = mkdtempForTestSync('agent-device-app-log-files-');
   const outPath = path.join(root, 'session', 'app.log');
 
-  appendAppLogMarker(outPath, 'checkpoint', process.env);
+  await appendAppLogMarker(outPath, 'checkpoint', process.env);
   fs.writeFileSync(`${outPath}.1`, 'rotated');
 
   expect(fs.readFileSync(outPath, 'utf8')).toMatch(/\[agent-device\]\[mark\].* checkpoint/);
@@ -27,14 +31,14 @@ test('marker and clear operations keep app-log file ownership in the daemon', ()
   expect(fs.existsSync(`${outPath}.1`)).toBe(false);
 });
 
-test('clear expires a cursor taken before it, so it cannot resolve into the next capture', () => {
+test('clear expires a cursor taken before it, so it cannot resolve into the next capture', async () => {
   const root = mkdtempForTestSync('agent-device-app-log-clear-cursor-');
   const outPath = path.join(root, 'session', 'app.log');
-  appendAppLogMarker(outPath, 'first capture', process.env);
+  await appendAppLogMarker(outPath, 'first capture', process.env);
   const beforeClear = readAppLogPage(outPath).endCursor;
 
   clearAppLogFiles(outPath);
-  appendAppLogMarker(outPath, 'second capture', process.env);
+  await appendAppLogMarker(outPath, 'second capture', process.env);
 
   expect(() => readAppLogPage(outPath, { cursor: beforeClear })).toThrow(
     expect.objectContaining({
@@ -46,11 +50,11 @@ test('clear expires a cursor taken before it, so it cannot resolve into the next
   ]);
 });
 
-test('mark redacts the marker text with the configured app-log redaction patterns', () => {
+test('mark redacts the marker text with the configured app-log redaction patterns', async () => {
   const root = mkdtempForTestSync('agent-device-app-log-mark-redact-');
   const outPath = path.join(root, 'session', 'app.log');
 
-  appendAppLogMarker(outPath, 'before token=abc123 after', {
+  await appendAppLogMarker(outPath, 'before token=abc123 after', {
     AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`token=\w+`,
   });
 
@@ -59,22 +63,22 @@ test('mark redacts the marker text with the configured app-log redaction pattern
   expect(written).not.toContain('abc123');
 });
 
-test('mark redacts a multiline marker with a line-anchored pattern', () => {
+test('mark redacts a multiline marker with a line-anchored pattern', async () => {
   const root = mkdtempForTestSync('agent-device-app-log-mark-redact-multiline-');
   const outPath = path.join(root, 'session', 'app.log');
 
-  appendAppLogMarker(outPath, 'note\ntoken=abc123', {
+  await appendAppLogMarker(outPath, 'note\ntoken=abc123', {
     AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`^token=\w+`,
   });
 
   expect(fs.readFileSync(outPath, 'utf8')).toMatch(/\] note\n\[REDACTED\]\n$/);
 });
 
-test('mark applies line-anchored patterns to the first line of the marker text', () => {
+test('mark applies line-anchored patterns to the first line of the marker text', async () => {
   const root = mkdtempForTestSync('agent-device-app-log-mark-redact-first-line-');
   const outPath = path.join(root, 'session', 'app.log');
 
-  appendAppLogMarker(outPath, 'token=abc123', {
+  await appendAppLogMarker(outPath, 'token=abc123', {
     AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`^token=\w+`,
   });
 
@@ -83,14 +87,14 @@ test('mark applies line-anchored patterns to the first line of the marker text',
   );
 });
 
-test('logs read returns an anchored marker redacted as one mark entry after the cursor', () => {
+test('logs read returns an anchored marker redacted as one mark entry after the cursor', async () => {
   const root = mkdtempForTestSync('agent-device-app-log-mark-redact-read-');
   const outPath = path.join(root, 'session', 'app.log');
   const env = { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`^token=\w+` };
-  appendAppLogMarker(outPath, 'before', env);
+  await appendAppLogMarker(outPath, 'before', env);
   const cursor = readAppLogPage(outPath).endCursor;
 
-  appendAppLogMarker(outPath, 'token=abc123', env);
+  await appendAppLogMarker(outPath, 'token=abc123', env);
 
   const page = readAppLogPage(outPath, { cursor });
   expect(page.entries).toEqual([expect.objectContaining({ kind: 'mark', message: '[REDACTED]' })]);
@@ -99,11 +103,11 @@ test('logs read returns an anchored marker redacted as one mark entry after the 
   expect(readAppLogPage(outPath, { cursor: page.endCursor }).entries).toEqual([]);
 });
 
-test('mark keeps its header and record terminator out of reach of the patterns', () => {
+test('mark keeps its header and record terminator out of reach of the patterns', async () => {
   const root = mkdtempForTestSync('agent-device-app-log-mark-redact-framing-');
   const outPath = path.join(root, 'session', 'app.log');
 
-  appendAppLogMarker(outPath, 'agent-device done', {
+  await appendAppLogMarker(outPath, 'agent-device done', {
     AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`agent-device,done\n`,
   });
 
@@ -112,38 +116,36 @@ test('mark keeps its header and record terminator out of reach of the patterns',
   );
 });
 
-test('mark with an invalid redaction pattern leaves the app-log files untouched', () => {
+test('mark with an invalid redaction pattern leaves the app-log files untouched', async () => {
   const root = mkdtempForTestSync('agent-device-app-log-mark-redact-invalid-');
   const outPath = path.join(root, 'session', 'app.log');
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, 'current');
   fs.writeFileSync(`${outPath}.1`, 'rotated');
 
-  assertThrowsAppError(
-    () =>
-      appendAppLogMarker(outPath, 'checkpoint', {
-        AGENT_DEVICE_APP_LOG_MAX_BYTES: '1',
-        AGENT_DEVICE_APP_LOG_MAX_FILES: '1',
-        AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(',
-      }),
-    { code: 'INVALID_ARGS' },
-  );
+  await expect(
+    appendAppLogMarker(outPath, 'checkpoint', {
+      AGENT_DEVICE_APP_LOG_MAX_BYTES: '1',
+      AGENT_DEVICE_APP_LOG_MAX_FILES: '1',
+      AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(',
+    }),
+  ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
 
   expect(fs.readFileSync(outPath, 'utf8')).toBe('current');
   expect(fs.readFileSync(`${outPath}.1`, 'utf8')).toBe('rotated');
 
   const freshPath = path.join(root, 'fresh-session', 'app.log');
-  assertThrowsAppError(
-    () =>
-      appendAppLogMarker(freshPath, 'checkpoint', { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(' }),
-    { code: 'INVALID_ARGS' },
-  );
+  await expect(
+    appendAppLogMarker(freshPath, 'checkpoint', {
+      AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(',
+    }),
+  ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
   expect(fs.existsSync(path.dirname(freshPath))).toBe(false);
 });
 
 test.each(['metadata', 'mark', 'clear'] as const)(
   'rejects a final app.log symlink before %s touches its target',
-  (operation) => {
+  async (operation) => {
     const root = mkdtempForTestSync(`agent-device-app-log-${operation}-`);
     const outPath = path.join(root, 'session', 'app.log');
     const outsidePath = path.join(root, 'outside.log');
@@ -151,14 +153,22 @@ test.each(['metadata', 'mark', 'clear'] as const)(
     fs.writeFileSync(outsidePath, 'outside');
     fs.symlinkSync(outsidePath, outPath);
 
-    assertThrowsAppError(
-      () => {
+    const expected = {
+      code: 'COMMAND_FAILED',
+      message: /must be a regular file/,
+      hint: NOT_REGULAR_FILE_HINT,
+    };
+    if (operation === 'mark') {
+      await assertRejectsAppError(
+        () => appendAppLogMarker(outPath, 'checkpoint', process.env),
+        expected,
+      );
+    } else {
+      assertThrowsAppError(() => {
         if (operation === 'metadata') getAppLogPathMetadata(outPath);
-        else if (operation === 'mark') appendAppLogMarker(outPath, 'checkpoint', process.env);
         else clearAppLogFiles(outPath);
-      },
-      { code: 'COMMAND_FAILED', message: /must be a regular file/, hint: NOT_REGULAR_FILE_HINT },
-    );
+      }, expected);
+    }
     expect(fs.readFileSync(outsidePath, 'utf8')).toBe('outside');
     expect(fs.lstatSync(outPath).isSymbolicLink()).toBe(true);
   },

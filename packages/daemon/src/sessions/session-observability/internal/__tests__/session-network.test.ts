@@ -81,3 +81,44 @@ test('network validates the legacy limit after runtime-fact admission', async ()
   expect(runtime.uses).toEqual([{ required: [], preferred: ['networkDump'] }]);
   expect(runtime.networkDump).not.toHaveBeenCalled();
 });
+
+// An invalid redaction rule refuses the request before any binding that can query the device:
+// the rules protect what the dump reads, so a scan they cannot compile never reaches a device.
+test('network refuses an invalid redaction rule before binding a device', async () => {
+  const sessionStore = makeSessionStore();
+  const session = makeSession('android-network-invalid-rule', {
+    platform: 'android',
+    id: 'emulator-5554',
+    name: 'Pixel',
+    kind: 'emulator',
+  });
+  sessionStore.publish(session.name, session);
+  const runtime = createNetworkRuntime(session.device, async (input) =>
+    emptyAppLogResult('android', input),
+  );
+
+  const response = await handleSessionCommands({
+    host: createTestHostEnvironment({ env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(' } }),
+    createCommandSurface: fakeCreateCommandSurface,
+    platformServices: daemonPlatformServicesFixture(),
+    req: {
+      token: 't',
+      session: session.name,
+      command: 'network',
+      positionals: ['dump'],
+      flags: {},
+    },
+    sessionName: session.name,
+    logPath: path.join(sessionStore.resolveSessionDir(session.name), 'daemon.log'),
+    sessionStore,
+    bindDevice: runtime.bindDevice,
+    invoke: noopInvoke,
+  });
+
+  expect(response.ok).toBe(false);
+  if (response.ok) return;
+  expect(response.error.code).toBe('INVALID_ARGS');
+  expect(response.error.message).toContain('AGENT_DEVICE_APP_LOG_REDACT_PATTERNS');
+  expect(runtime.uses).toEqual([]);
+  expect(runtime.networkDump).not.toHaveBeenCalled();
+});

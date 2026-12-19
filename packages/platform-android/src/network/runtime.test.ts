@@ -123,9 +123,10 @@ function host(options: {
   command(request: HostCommandRequest): { stdout: string; stderr: string; exitCode: number };
   appLogText?: string;
   logcat: string | Error;
+  env?: NodeJS.ProcessEnv;
 }): PlatformRuntimeHost {
   return {
-    ...unusedAppLogHost(),
+    ...unusedAppLogHost(options.env),
     commands: {
       which: async () => undefined,
       run: async (request) => {
@@ -160,12 +161,12 @@ function commandResult(request: HostCommandRequest, pid: string) {
     : { stdout: '', stderr: '', exitCode: 0 };
 }
 
-function unusedAppLogHost(): Omit<
-  PlatformRuntimeHost,
-  'appleTools' | 'commands' | 'appLogs' | 'networkTransports'
-> {
+function unusedAppLogHost(
+  env: NodeJS.ProcessEnv = {},
+): Omit<PlatformRuntimeHost, 'appleTools' | 'commands' | 'appLogs' | 'networkTransports'> {
   return {
     toolchains: { prepare: async () => {} },
+    hostEnvironment: { env, cwd: '/tmp' },
     artifacts: {
       resolveSession: () => ({
         outputPath: '/sessions/one/app.log',

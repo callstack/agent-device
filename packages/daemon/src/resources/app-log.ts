@@ -1,8 +1,9 @@
 import {
-  redactCompleteAppLogText,
+  appLogRedactionIncompleteError,
   resetAppLogIdentity,
   resolveAppLogRedactionPatterns,
 } from '@agent-device/capture-kit/app-log-files';
+import { redactAppLogTextsBounded } from '@agent-device/capture-kit/bounded-redaction';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -35,14 +36,22 @@ export function getAppLogPathMetadata(outPath: string): {
  * it as it writes; a rotation from here would leave that stream writing its next lines into the
  * rotated file, after a reader had moved past it.
  */
-export function appendAppLogMarker(outPath: string, marker: string, env: NodeJS.ProcessEnv): void {
+export async function appendAppLogMarker(
+  outPath: string,
+  marker: string,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
   // Only the marker text is redactable: the header and record terminator are framing that the
-  // app-log readers depend on. Redaction runs before any directory or file is created.
-  const body = redactCompleteAppLogText(
-    `${marker.trim() || 'marker'}\n`,
-    resolveAppLogRedactionPatterns(env),
-  ).replace(/\n$/, '');
-  const line = `[agent-device][mark][${new Date().toISOString()}] ${body}\n`;
+  // app-log readers depend on. Redaction runs before any directory or file is created, in the
+  // bounded worker: a marker whose redaction cannot finish is refused, never appended as given.
+  const body = (
+    await redactAppLogTextsBounded(
+      [{ text: `${marker.trim() || 'marker'}\n`, complete: true }],
+      resolveAppLogRedactionPatterns(env),
+    )
+  )?.[0];
+  if (body === undefined) throw appLogRedactionIncompleteError();
+  const line = `[agent-device][mark][${new Date().toISOString()}] ${body.replace(/\n$/, '')}\n`;
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   const descriptor = openVerifiedFileForAppend(outPath);
   try {

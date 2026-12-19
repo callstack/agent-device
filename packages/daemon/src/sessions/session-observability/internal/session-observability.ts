@@ -310,14 +310,14 @@ async function handleLogsDoctor(
   };
 }
 
-function handleLogsMark(
+async function handleLogsMark(
   marker: string,
   ref: SessionRef,
   sessionStore: SessionStore,
   env: NodeJS.ProcessEnv,
-): DaemonResponse {
+): Promise<DaemonResponse> {
   const logPath = sessionStore.resolveAppLogPath(ref);
-  appendAppLogMarker(logPath, marker, env);
+  await appendAppLogMarker(logPath, marker, env);
   return { ok: true, data: { path: logPath, marked: true, ...currentLogCursor(logPath) } };
 }
 

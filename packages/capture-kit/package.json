@@ -43,6 +43,10 @@
       "types": "./src/capture-admission/app-log-resource-recovery.ts",
       "default": "./src/capture-admission/app-log-resource-recovery.ts"
     },
+    "./app-log-scan": {
+      "types": "./src/capture-admission/app-log-scan.ts",
+      "default": "./src/capture-admission/app-log-scan.ts"
+    },
     "./audio-probe-admission-ledger": {
       "types": "./src/capture-admission/audio-probe-admission-ledger.ts",
       "default": "./src/capture-admission/audio-probe-admission-ledger.ts"
@@ -62,6 +66,10 @@
     "./audio-probe-session-resource": {
       "types": "./src/capture-admission/audio-probe-session-resource.ts",
       "default": "./src/capture-admission/audio-probe-session-resource.ts"
+    },
+    "./bounded-redaction": {
+      "types": "./src/capture-admission/bounded-redaction.ts",
+      "default": "./src/capture-admission/bounded-redaction.ts"
     },
     "./capture-fact-grace": {
       "types": "./src/capture-fact-grace.ts",

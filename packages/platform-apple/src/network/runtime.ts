@@ -1,22 +1,14 @@
-import path from 'node:path';
 import type { NetworkDump } from '@agent-device/contracts/network-traffic';
 import type { NetworkDumpInput, NetworkDumpResult } from '@agent-device/contracts/network-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { HostCommandResult } from '@agent-device/contracts/platform-runtime-host';
-import {
-  mergeNetworkScans,
-  readRecentNetworkTrafficFromText,
-  type NetworkScan,
-} from '@agent-device/capture-kit';
-import {
-  APP_LOG_REDACTION_REASONS,
-  redactCompleteAppLogText,
-  resolveAppLogRedactionPatterns,
-} from '@agent-device/capture-kit/app-log-files';
+import { mergeNetworkScans, type NetworkScan } from '@agent-device/capture-kit';
+import { resolveAppLogRedactionPatterns } from '@agent-device/capture-kit/app-log-files';
+import { readRedactedAppLogScan } from '@agent-device/capture-kit/app-log-scan';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, isRequestCanceledError, type ReasonTable } from '@agent-device/kernel/errors';
-import { readSimctlContainerPath, scopeSimctlArgsForDevice } from '../core/simctl.ts';
+import { resolveSimulatorAppContainerPath, scopeSimctlArgsForDevice } from '../core/simctl.ts';
 import { backendForAppleDevice } from '../logs/backend.ts';
 import { buildSimulatorAppHistoryPredicate } from '../logs/log-predicate.ts';
 
@@ -27,25 +19,37 @@ export async function dumpAppleNetworkTraffic(
   signal: AbortSignal,
 ): Promise<NetworkDumpResult> {
   const backend = backendForAppleDevice(device);
+  // An invalid rule refuses the dump before any device lookup: no query runs for a configuration
+  // that cannot protect what it reads.
+  const patterns = resolveAppLogRedactionPatterns(host.hostEnvironment.env);
   const recent = await host.appLogs.readRecent(input, input.maxScanLines);
-  let scan = readRecentNetworkTrafficFromText(recent.text, {
-    ...input,
-    path: recent.path,
-    exists: recent.exists,
-    lineNumberOffset: recent.skippedLines,
-    backend,
-  });
+  let scan = await readRedactedAppLogScan(
+    recent.text,
+    {
+      ...input,
+      path: recent.path,
+      exists: recent.exists,
+      lineNumberOffset: recent.skippedLines,
+      backend,
+    },
+    patterns,
+  );
   const notes: string[] = [];
   if (canRecoverSimulator(device, input, scan.dump)) {
-    const recovery = await recoverSimulatorTraffic(host, device, input, recent.path, signal);
+    const recovery = await recoverSimulatorTraffic(
+      host,
+      device,
+      input,
+      recent.path,
+      patterns,
+      signal,
+    );
     if (recovery?.status === 'recovered') {
       scan = mergeRecoveredTraffic(notes, scan, recovery, input.maxEntries);
     } else if (recovery?.status === 'timed-out') {
       notes.push(RECOVERY_TIMED_OUT_NOTE);
     } else if (recovery?.status === 'app-path-unavailable') {
       notes.push(APP_PATH_UNAVAILABLE_NOTE);
-    } else if (recovery?.status === 'unredactable') {
-      notes.push(UNREDACTABLE_RECOVERY_NOTE);
     }
   }
   appendLifecycleNote(notes, device, input);
@@ -87,9 +91,6 @@ function mergeRecoveredTraffic(
   return mergeNetworkScans(recovery.scan, scan, maxEntries);
 }
 
-const UNREDACTABLE_RECOVERY_NOTE =
-  'Skipped iOS simulator log history because AGENT_DEVICE_APP_LOG_REDACT_PATTERNS holds an invalid pattern, so recovered lines could not be redacted. Fix the pattern to scan history.';
-
 const APP_PATH_UNAVAILABLE_NOTE =
   'Skipped iOS simulator log history because the install path of the app could not be read, so history could not be limited to this app. The dump covers only the live session app log.';
 
@@ -104,8 +105,7 @@ const HISTORY_CHARS_PER_SCAN_LINE = 512;
 type SimulatorRecovery =
   | Readonly<{ status: 'recovered'; scan: NetworkScan; lineCount: number }>
   | Readonly<{ status: 'timed-out' }>
-  | Readonly<{ status: 'app-path-unavailable' }>
-  | Readonly<{ status: 'unredactable' }>;
+  | Readonly<{ status: 'app-path-unavailable' }>;
 
 function canRecoverSimulator(
   device: DeviceInfo,
@@ -127,6 +127,7 @@ async function recoverSimulatorTraffic(
   device: DeviceInfo,
   input: NetworkDumpInput,
   appLogPath: string,
+  patterns: readonly RegExp[],
   signal: AbortSignal,
 ): Promise<SimulatorRecovery | undefined> {
   const appPath = await resolveSimulatorAppPath(host, device, input.appBundleId as string, signal);
@@ -163,41 +164,25 @@ async function recoverSimulatorTraffic(
     .filter((line) => line.trim() && !line.trim().startsWith(COMPACT_LOG_HEADER))
     .slice(-input.maxScanLines);
   if (kept.length === 0) return undefined;
-  const redacted = redactHistory(host, kept, result.stdout.endsWith('\n'));
-  if (redacted === undefined) return Object.freeze({ status: 'unredactable' });
-  const lines = redacted
-    .split('\n')
-    .map((line) => line.trimEnd())
-    .filter((line) => line.trim());
-  if (lines.length === 0) return undefined;
   return Object.freeze({
     status: 'recovered',
-    scan: readRecentNetworkTrafficFromText(`${lines.join('\n')}\n`, {
-      ...input,
-      path: `${appLogPath} (simctl log show recovery)`,
-      exists: true,
-      backend: 'ios-simulator',
-      joinCfNetworkOutcomes: true,
-    }),
-    lineCount: lines.length,
+    scan: await readRedactedAppLogScan(
+      `${kept.join('\n')}\n`,
+      {
+        ...input,
+        path: `${appLogPath} (simctl log show recovery)`,
+        exists: true,
+        backend: 'ios-simulator',
+        joinCfNetworkOutcomes: true,
+      },
+      patterns,
+    ),
+    lineCount: kept.length,
   });
 }
 
 const RECOVERY_TIMED_OUT_NOTE =
   'The iOS simulator log history (simctl log show) did not answer within 4 s, so this dump covers only the live session app log.';
-
-/**
- * A normalized absolute path that names one `.app` bundle. A parent such as `/Applications`
- * would select the processes of every app under it, so it is never a scope.
- */
-function isAppBundlePath(candidate: string): boolean {
-  return (
-    path.isAbsolute(candidate) &&
-    path.normalize(candidate) === candidate &&
-    path.basename(candidate).length > '.app'.length &&
-    candidate.endsWith('.app')
-  );
-}
 
 /**
  * The install path of the selected app, or `undefined` when the lookup cannot name one. History
@@ -217,51 +202,11 @@ async function resolveSimulatorAppPath(
     });
   }
   try {
-    const container = await host.appleTools.run(
-      {
-        tool: 'simctl',
-        args: scopeSimctlArgsForDevice(device, [
-          'get_app_container',
-          device.id,
-          appBundleId,
-          'app',
-        ]),
-        allowFailure: true,
-        timeoutMs: 4_000,
-      },
-      signal,
-    );
-    const appPath =
-      container.exitCode === 0 ? readSimctlContainerPath(container.stdout) : undefined;
-    return appPath !== undefined && isAppBundlePath(appPath) ? appPath : undefined;
+    return await resolveSimulatorAppContainerPath(host.appleTools, device, appBundleId, signal);
   } catch (error) {
     if (signal.aborted || isRequestCanceledError(error) || !(error instanceof AppError))
       throw error;
     return undefined;
-  }
-}
-
-/**
- * Redacts history as the live app log is redacted: each complete line with its newline, then the
- * final fragment. `undefined` means a configured pattern does not compile, so no history can be
- * returned without risking what the pattern protects.
- */
-function redactHistory(
-  host: PlatformRuntimeHost,
-  lines: readonly string[],
-  endsWithNewline: boolean,
-): string | undefined {
-  try {
-    const patterns = resolveAppLogRedactionPatterns(host.hostEnvironment.env);
-    return redactCompleteAppLogText(`${lines.join('\n')}${endsWithNewline ? '\n' : ''}`, patterns);
-  } catch (error) {
-    if (
-      error instanceof AppError &&
-      error.details?.reason === APP_LOG_REDACTION_REASONS.redactPatternInvalid.reason
-    ) {
-      return undefined;
-    }
-    throw error;
   }
 }
 

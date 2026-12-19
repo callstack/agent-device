@@ -1,10 +1,10 @@
 import {
   ensureAppLogPath,
-  redactAppLogText,
   resolveAppLogRedactionPatterns,
   resolveAppLogRotationConfig,
   rotateAppLogIfNeeded,
 } from '@agent-device/capture-kit/app-log-files';
+import { redactAppLogTextsBounded } from '@agent-device/capture-kit/bounded-redaction';
 import type { AppLogOutputSink } from '@agent-device/contracts/app-log-runtime';
 import fs from 'node:fs';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
@@ -44,19 +44,25 @@ export async function openAppLogOutput(
     const combined = `${pending}${text}`;
     const lines = combined.split('\n');
     pending = lines.pop() ?? '';
-    await writeOutput(
-      output,
-      lines.map((line) => redactAppLogText(`${line}\n`, patterns)).join(''),
-    );
+    const redacted = await redactLines(lines);
+    // A batch past its deadline is dropped, not written: those lines never reach disk, and the
+    // stream keeps serving the app rather than stalling the daemon on a slow rule.
+    if (redacted !== undefined) await writeOutput(output, redacted);
     await rotateIfNeeded();
   };
+  const redactLines = async (lines: readonly string[]) =>
+    await redactAppLogTextsBounded(
+      lines.map((line) => ({ text: `${line}\n`, complete: false })),
+      patterns,
+    ).then((results) => (results === undefined ? undefined : results.join('')));
   return {
     write: async (chunk) => await enqueue(async () => await writeText(decodeAppLogChunk(chunk))),
     [Symbol.asyncDispose]: async () => {
       disposal ??= enqueue(async () => {
         if (pending) {
           // Ended with its newline, so the next writer starts a line and a reader sees this one.
-          await writeOutput(output, redactAppLogText(`${pending}\n`, patterns));
+          const redacted = await redactLines([pending]);
+          if (redacted !== undefined) await writeOutput(output, redacted);
           pending = '';
         }
         await closeOutput(output);
