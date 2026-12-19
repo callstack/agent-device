@@ -66,6 +66,7 @@ Tips:
   - Several enabled on-screen fields inside the match refuse with `AMBIGUOUS_MATCH` and the field candidates.
   - A disabled target refuses with `COMMAND_FAILED` and reason `target_disabled`. This includes a match whose only on-screen fields are disabled.
   - A match or field covered by another visible element refuses with `COMMAND_FAILED` and reason `target_covered`.
+  - On iOS 27, a sheet with nested navigation can report two empty floating toolbar containers. When the snapshot identifies the sheet’s navigation bar and aligned form, these containers do not block their controls. A separate overlay at the target point still blocks the action. A separate scroll view can belong to a newer sheet. Without a focused field to identify the form, the scan stops at the nearest scroll view and keeps ambiguous controls blocked.
   - A target outside the screen refuses with `COMMAND_FAILED` and reason `offscreen_ref`, as `click @ref` does. `find` prefers an on-screen match, so this happens only when the chosen target is off screen.
   - A target that still reports `hittable: false` is focused, and the response adds `targetHittable: false` and a `hint`, as `press`, `click`, and `fill` do.
   - Web text boxes are not recognized as text fields, so a web match keeps its own aim.
