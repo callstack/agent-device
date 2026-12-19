@@ -173,9 +173,8 @@ function isValidOwnedProcessRecord(record: OwnedProcessRecord): boolean {
     record.pid > 0 &&
     typeof record.startTime === 'string' &&
     record.startTime.length > 0 &&
-    // An empty command records that the host did not answer the command read; the record's
-    // ownership proof then rests on its exact lifetime, as judgeProcessIdentity rules.
     typeof record.command === 'string' &&
+    record.command.length > 0 &&
     typeof record.purpose === 'string' &&
     record.purpose.length > 0
   );

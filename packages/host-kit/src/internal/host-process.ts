@@ -1,5 +1,6 @@
 import fs from 'node:fs';
-import { capture as capturePidIdentity, decode as decodePidIdentity } from 'unique-pid';
+import { createRequire } from 'node:module';
+import path from 'node:path';
 import type { ExecOptions } from './exec.ts';
 import { runCmd, runCmdSync, withoutCommandExecutorOverride } from './exec.ts';
 import type {
@@ -157,11 +158,16 @@ async function readProcessIdentityRows(
       ]),
     );
   }
+  if (hostPlatform() === 'darwin') return readDarwinFacts(pids);
   const psTimeoutMs = budget?.timeoutMs ?? PS_TIMEOUT_MS;
-  if (hostPlatform() === 'darwin') return await readDarwinProcessIdentityFacts(pids, psTimeoutMs);
   const [identityRows, commandRows] = await Promise.all([
     readPosixIdentityRowsAsync(pids, psTimeoutMs),
-    runHostPsAsync(HOST_PROCESS_COMMAND_PS_ARGS(pids), psTimeoutMs, parseHostProcessCommandRows),
+    runHostPsAsync(['-p', pids.join(','), '-o', 'pid=,command='], psTimeoutMs, (stdout) =>
+      parseProcessTableRows(stdout, /^\s*(\d+)()\s+(.+?)\s*$/, (match, pid) => ({
+        pid,
+        command: match[3]!,
+      })),
+    ),
   ]);
   const identities = new Map(identityRows.map((row) => [row.pid, row]));
   const commands = new Map(commandRows.map((row) => [row.pid, row.command]));
@@ -179,27 +185,6 @@ async function readProcessIdentityRows(
   return facts;
 }
 
-// The darwin facts: the boundary answers identity; the command stays the process table's, so a refused read leaves the facts honestly incomplete.
-async function readDarwinProcessIdentityFacts(
-  pids: readonly number[],
-  timeoutMs: number,
-): Promise<ReadonlyMap<number, HostProcessIdentityFacts>> {
-  const listed = await runHostPsAsync(
-    HOST_PROCESS_COMMAND_PS_ARGS(pids),
-    timeoutMs,
-    parseHostProcessCommandRows,
-  );
-  const commands = new Map(listed.map((row) => [row.pid, row.command]));
-  const facts = new Map<number, HostProcessIdentityFacts>();
-  for (const pid of pids) {
-    const observed = readMacosProcessIdentity(pid);
-    const command = commands.get(pid) ?? null;
-    if (observed.startTime === null && command === null) continue;
-    facts.set(pid, { startTime: observed.startTime, command, zombie: observed.zombie });
-  }
-  return facts;
-}
-
 async function runHostPsAsync<Row>(
   args: string[],
   timeoutMs: number,
@@ -211,20 +196,6 @@ async function runHostPsAsync<Row>(
   } catch {
     return [];
   }
-}
-
-const HOST_PROCESS_COMMAND_PS_ARGS = (pids: readonly number[]): string[] => [
-  '-p',
-  pids.join(','),
-  '-o',
-  'pid=,command=',
-];
-
-function parseHostProcessCommandRows(stdout: string): Array<{ pid: number; command: string }> {
-  return parseProcessTableRows(stdout, /^\s*(\d+)()\s+(.+?)\s*$/, (match, pid) => ({
-    pid,
-    command: match[3]!,
-  }));
 }
 
 /** State and start token from one `/proc/<pid>/stat` read, so a reused pid cannot mix lifetimes. */
@@ -292,9 +263,8 @@ function posixStartTimeToken(lstart: string): string | null {
 /** The last instant the four-digit-year `lstart` rendering can name: 9999-12-31T23:59:59Z. */
 const POSIX_TOKEN_MAX_EPOCH_MS = 253_402_300_799_000;
 
-/** A `macos:` token's boot UUID (or `-` for none), whole-second start, and sub-second remainder. */
-const MACOS_START_TOKEN =
-  /^macos:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|-):(0|[1-9]\d{0,19}):(0|[1-9]\d{0,5})$/;
+/** A `macos:` token's whole-second start and microsecond remainder — the sysctl birth, verbatim. */
+const MACOS_START_TOKEN = /^macos:(0|[1-9]\d{0,19}):(0|[1-9]\d{0,5})$/;
 
 /** The source of a start token. A `posix:` value has one only in the form a read writes. */
 function startTimeTokenSource(value: string): 'linux' | 'macos' | 'posix' | 'windows' | undefined {
@@ -312,62 +282,102 @@ export function processStartTimesDiffer(
 ): boolean {
   if (!left || !right) return false;
   const source = startTimeTokenSource(left);
-  if (source !== 'macos')
-    return source !== undefined && source === startTimeTokenSource(right) && left !== right;
-  // Boot visibility alone is no different lifetime: identical births across a missing boot UUID prove nothing; different instants prove a difference; two visible boots name two lifetimes.
-  const a = MACOS_START_TOKEN.exec(left);
-  const b = MACOS_START_TOKEN.exec(right);
-  if (!a || !b) return false;
-  if (a[2] !== b[2] || a[3] !== b[3]) return true;
-  return a[1] !== '-' && b[1] !== '-' && a[1] !== b[1];
+  return source !== undefined && source === startTimeTokenSource(right) && left !== right;
 }
 
-// #2376: the one typed macOS identity boundary — unique-pid's proc_pidinfo addon answers without the `ps` spawn; the static import is pure JS, the addon loads on first capture (ADR 0019).
-const MACOS_IDENTITY_TOOL = 'unique-pid';
-
-// The boundary's answer: a `macos:` token or null; `zombie` false only for a described pid, null otherwise; the read's failure explains, never causes.
-type MacosProcessIdentity = Readonly<{
-  startTime: string | null;
-  zombie: boolean | null;
-  failure?: ProcessIdentityReadFailure;
+// #2376: the one typed Darwin identity owner. The native observer — reviewed C in packages/host-kit/native, built universal by `pnpm build` on macOS — answers every Darwin identity question from KERN_PROC_PID (explicit state, microsecond birth) and KERN_PROCARGS2 (argc-bounded argv); the process table is never consulted, and the loader walks up from this module so every layout resolves the shipped artifact.
+type DarwinIdentityObservation = Readonly<{
+  status: string;
+  state: string;
+  birthSec: number;
+  birthUsec: number;
+  command: string | null;
 }>;
 
-function readMacosProcessIdentity(pid: number): MacosProcessIdentity {
-  if (!Number.isInteger(pid) || pid <= 0) return { startTime: null, zombie: null };
-  const captured = capturePidIdentity(pid);
-  if (captured.ok) {
-    const decoded = decodePidIdentity(captured.value);
-    const startTime =
-      decoded.ok && decoded.value.platform === 'darwin' ? macosStartToken(decoded.value) : null;
-    // A described pid is not an unreaped zombie; a malformed identity is unknown evidence.
-    return { startTime, zombie: startTime === null ? null : false };
+type DarwinIdentityObserver = Readonly<{ observe(pid: number): DarwinIdentityObservation }>;
+
+let darwinIdentityObserver: DarwinIdentityObserver | null | undefined;
+
+function loadDarwinIdentityObserver(): DarwinIdentityObserver | null {
+  if (darwinIdentityObserver !== undefined) return darwinIdentityObserver;
+  darwinIdentityObserver = null;
+  try {
+    const require = createRequire(import.meta.url);
+    let dir = path.dirname(import.meta.dirname ?? '.');
+    for (;;) {
+      const candidate = path.join(dir, 'native', 'darwin-process-identity.node');
+      if (fs.existsSync(candidate)) darwinIdentityObserver = require(candidate);
+      const parent = path.dirname(dir);
+      if (darwinIdentityObserver !== null || parent === dir) break;
+      dir = parent;
+    }
+  } catch {
+    darwinIdentityObserver = null;
   }
-  const { code, message } = captured.error;
-  // Gone names no lifetime; gone-beside-`kill(0)` is no independent zombie state, so the zombie question stays ambiguous.
-  if (code === 'NOT_FOUND') return { startTime: null, zombie: null };
-  const error =
-    code === 'ACCESS_DENIED'
-      ? Object.assign(new Error(message), { code: 'EPERM' })
-      : new Error(message);
-  return { startTime: null, zombie: null, failure: { error, tool: MACOS_IDENTITY_TOOL } };
+  return darwinIdentityObserver ?? null;
 }
 
-/** `macos:<bootId>:<sec>:<usec>` — boot identity and microsecond precision, or nothing malformed. */
-function macosStartToken(identity: { bootId: string | null; startTime: string }): string | null {
-  const token = `macos:${identity.bootId ?? '-'}:${identity.startTime}`;
-  return startTimeTokenSource(token) === 'macos' ? token : null;
+type DarwinIdentity =
+  | Readonly<{ outcome: 'observed'; state: string; startTime: string; command: string | null }>
+  | Readonly<{ outcome: 'released' }>
+  | Readonly<{ outcome: 'unanswered'; failure?: ProcessIdentityReadFailure }>;
+
+function readDarwinIdentity(pid: number): DarwinIdentity {
+  if (!Number.isInteger(pid) || pid <= 0) return { outcome: 'released' };
+  const observer = loadDarwinIdentityObserver();
+  if (observer === null)
+    return darwinUnanswered(new Error('the darwin-process-identity addon is not built'));
+  const observed = observer.observe(pid);
+  if (observed.status === 'found') {
+    const startTime = `macos:${observed.birthSec}:${observed.birthUsec}`;
+    if (startTimeTokenSource(startTime) !== 'macos') return { outcome: 'unanswered' };
+    return { outcome: 'observed', state: observed.state, startTime, command: observed.command };
+  }
+  if (observed.status === 'released') return { outcome: 'released' };
+  if (observed.status === 'denied')
+    return darwinUnanswered(Object.assign(new Error('host refused the read'), { code: 'EPERM' }));
+  if (observed.status === 'failed' || observed.status === 'malformed')
+    return darwinUnanswered(new Error(`the identity read answered ${observed.status}`));
+  return { outcome: 'unanswered' };
 }
 
-/** The start time, and with `onUnavailable` the failure of the read that never ran. macOS answers from the typed boundary alone; the process table is never consulted for its identity. */
+function darwinUnanswered(error: Error): DarwinIdentity {
+  return { outcome: 'unanswered', failure: { error, tool: 'darwin-process-identity' } };
+}
+
+function readDarwinCommand(
+  pid: number,
+  expectedStartTime: string | undefined,
+  onUnavailable?: ProcessIdentityReadFailureObserver,
+): string | null {
+  const observed = readDarwinIdentity(pid);
+  if (observed.outcome === 'unanswered' && observed.failure) onUnavailable?.(observed.failure);
+  if (observed.outcome !== 'observed') return null;
+  if (expectedStartTime !== undefined && observed.startTime !== expectedStartTime) return null;
+  return observed.command;
+}
+
+function readDarwinFacts(pids: readonly number[]): ReadonlyMap<number, HostProcessIdentityFacts> {
+  const facts = new Map<number, HostProcessIdentityFacts>();
+  for (const pid of pids) {
+    const observed = readDarwinIdentity(pid);
+    if (observed.outcome !== 'observed') continue;
+    const { startTime, command } = observed;
+    facts.set(pid, { startTime, command, zombie: observed.state.startsWith('Z') });
+  }
+  return facts;
+}
+
+/** The start time, and with `onUnavailable` the failure of the read that never ran. Darwin answers from the typed owner alone; the process table is never consulted. */
 export function readProcessStartTime(
   pid: number,
   onUnavailable?: ProcessIdentityReadFailureObserver,
 ): string | null {
   if (isWindowsHostPlatform()) return readWindowsProcessRow(pid)?.startTime ?? null;
   if (hostPlatform() === 'darwin') {
-    const observed = readMacosProcessIdentity(pid);
-    if (observed.failure !== undefined) onUnavailable?.(observed.failure);
-    return observed.startTime;
+    const observed = readDarwinIdentity(pid);
+    if (observed.outcome === 'unanswered' && observed.failure) onUnavailable?.(observed.failure);
+    return observed.outcome === 'observed' ? observed.startTime : null;
   }
   const { value, failure } = readPosixProcessFieldOutcome(pid, 'lstart=');
   if (value !== null) return value;
@@ -375,7 +385,7 @@ export function readProcessStartTime(
   return null;
 }
 
-/** Check the supplied start time before returning a command, as the POSIX reads do in that order. Windows supplies both in one row without an observer channel. */
+/** Check the supplied start time before returning a command. Windows supplies both in one CIM row; Darwin answers both from the one typed owner, so its command read never spawns the process table. */
 export function readProcessCommand(
   pid: number,
   expectedStartTime?: string,
@@ -386,6 +396,7 @@ export function readProcessCommand(
     if (expectedStartTime !== undefined && row?.startTime !== expectedStartTime) return null;
     return row?.command ?? null;
   }
+  if (hostPlatform() === 'darwin') return readDarwinCommand(pid, expectedStartTime, onUnavailable);
   if (expectedStartTime !== undefined) {
     if (readProcessStartTime(pid, onUnavailable) !== expectedStartTime) return null;
   }
@@ -398,8 +409,10 @@ export function readProcessCommand(
 // A terminated Windows process leaves the CIM table, so no live pid there can be a zombie.
 export function isProcessZombie(pid: number): boolean {
   if (isWindowsHostPlatform()) return false;
-  // macOS answers no independent process state: the addon names no zombie and gone-beside-alive proves nothing.
-  if (hostPlatform() === 'darwin') return false;
+  if (hostPlatform() === 'darwin') {
+    const observed = readDarwinIdentity(pid);
+    return observed.outcome === 'observed' && observed.state.startsWith('Z');
+  }
   return readPosixProcessFieldOutcome(pid, 'state=').value?.startsWith('Z') ?? false;
 }
 
@@ -430,13 +443,12 @@ export async function readHostProcessIdentityObservationsAsync(
   return identityObservations([...rows, ...listed]);
 }
 
-function macosIdentityObservations(
-  pids: readonly number[],
-): ReadonlyMap<number, HostProcessIdentityObservation> {
+function macosIdentityObservations(pids: readonly number[]) {
   const rows: HostProcessIdentityRow[] = [];
   for (const pid of pids) {
-    const startTime = readMacosProcessIdentity(pid).startTime;
-    if (startTime !== null) rows.push({ pid, state: 'S', startTime });
+    const observed = readDarwinIdentity(pid);
+    if (observed.outcome === 'observed')
+      rows.push({ pid, state: observed.state, startTime: observed.startTime });
   }
   return identityObservations(rows);
 }
@@ -812,24 +824,12 @@ export function judgeProcessIdentity(
   if (facts.zombie) return 'exited';
   const { startTime, matches } = expected;
   if (processStartTimesDiffer(startTime, facts.startTime)) return 'reassigned';
-  if (exactInProcessLifetimeProves(startTime, facts)) return 'ours';
   const commandMatches = facts.command === null || !matches ? undefined : matches(facts.command);
   if (!startTime && commandMatches === false) return 'reassigned';
   if (!startTime && !matches) return 'unverified';
   const startTimeConfirmed = !startTime || facts.startTime === startTime;
   const commandConfirmed = !matches || commandMatches === true;
   return startTimeConfirmed && commandConfirmed ? 'ours' : 'unverified';
-}
-
-/** An exact recorded lifetime proves ownership when the command is unreadable and the lifetime was read in-process (`/proc`, proc_pidinfo); a process-table token proves nothing here. */
-function exactInProcessLifetimeProves(
-  startTime: string | undefined,
-  facts: HostProcessIdentityFacts,
-): boolean {
-  if (startTime === undefined || facts.command !== null || facts.startTime !== startTime)
-    return false;
-  const source = startTimeTokenSource(facts.startTime);
-  return source === 'linux' || source === 'macos';
 }
 
 /** The one TERM-then-KILL escalation in host-kit. Every signal needs a host-confirmed identity ({@link judgeProcessIdentity}); an unreadable identity retains, and a refusal is not absence. */

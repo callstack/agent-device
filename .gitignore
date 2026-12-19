@@ -60,3 +60,7 @@ docs/evidence/ios-simulator-ax-bridge-*.json.gz
 # Release notes are generated from PR titles; a shared changelog conflicts on every PR.
 CHANGELOG.md
 .changeset/
+
+# The #2376 darwin process-identity addon: built universal by `pnpm build` on macOS,
+# packed from native/ into the published tarball; the C source is the committed artifact.
+/native/*.node

@@ -42,7 +42,7 @@
     "agent-device": "bin/agent-device.mjs"
   },
   "scripts": {
-    "build": "pnpm --filter @agent-device/maestro build && pnpm --filter @agent-device/replay build && tsdown",
+    "build": "pnpm --filter @agent-device/maestro build && pnpm --filter @agent-device/replay build && tsdown && node scripts/build-darwin-process-identity.mjs",
     "clean:daemon": "node --experimental-strip-types scripts/clean-daemon.ts",
     "daemon:state-dir": "node --experimental-strip-types scripts/print-daemon-state-dir.ts",
     "explain:command": "node --experimental-strip-types scripts/explain-command.ts",
@@ -198,6 +198,7 @@
   "files": [
     "bin",
     "dist",
+    "native",
     "apple/snapshot-bridge",
     "!apple/snapshot-bridge/README.md",
     "apple/fold-helper",
@@ -255,9 +256,6 @@
     "maestro",
     "detox"
   ],
-  "dependencies": {
-    "unique-pid": "^0.1.1"
-  },
   "peerDependencies": {
     "ai": "^6.0.0 || ^7.0.0"
   },

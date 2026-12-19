@@ -113,39 +113,27 @@ test('Windows stop must verify both identity fields in one CIM row', async () =>
   }
 });
 
-// #2376: ownership stands on the daemon command while the command is readable. A command read that
-// never ran leaves the one proof judgeProcessIdentity holds for every recorded owner: an exact
-// in-process lifetime. A table-sourced or absent lifetime proves nothing, and verification alone
-// never signals.
-test('stop verification proves ownership by command, then by exact in-process lifetime', () => {
+// #2376: ownership needs a live, explicitly non-zombie pid and a readable daemon command whose
+// recorded lifetime the same read confirmed. A command that never ran, mismatched, or came back
+// empty refuses whatever the lifetime says; verification alone never signals.
+test('stop verification requires a live non-zombie pid and a matching readable command', () => {
   const pid = 4242;
-  const startTime = 'macos:0f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f:1760000000:123456';
+  const startTime = 'macos:1760000000:123456';
   const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+  const zombie = vi.spyOn(hostProcess, 'isProcessZombie').mockReturnValue(false);
   const command = vi.spyOn(hostProcess, 'readProcessCommand').mockReturnValue(null);
-  const observations = vi
-    .spyOn(hostProcess, 'readHostProcessIdentityObservations')
-    .mockReturnValue(new Map());
   try {
-    // The command read never ran and the host named no lifetime: the stop refuses.
+    // The command read never ran (the identity owner names the lifetime, not the ownership): refuse.
     assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
-
-    // An exact in-process lifetime answers for the unreadable command: the stop may signal.
-    observations.mockReturnValue(new Map([[pid, { state: 'S', startTime }]]));
-    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), true);
-
-    // A lifetime from the process table proves nothing here, however exact.
-    observations.mockReturnValue(
-      new Map([[pid, { state: 'S', startTime: 'posix:1760000000000' }]]),
-    );
-    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
-
-    // A readable command that is not this daemon's refuses whatever the lifetime says.
-    observations.mockReturnValue(new Map([[pid, { state: 'S', startTime }]]));
+    // A readable command that is not this daemon's refuses.
     command.mockReturnValue('vim src/daemon.ts');
     assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
-
-    // The daemon's own command verifies.
+    // A zombie refuses even the daemon's own command.
+    zombie.mockReturnValue(true);
     command.mockReturnValue('node /tmp/agent-device/dist/src/daemon.js');
+    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
+    // The live pid with the daemon's own command verifies.
+    zombie.mockReturnValue(false);
     assert.equal(isAgentDeviceDaemonProcess(pid, startTime), true);
     assert.deepEqual(
       kill.mock.calls.filter(([, signal]) => signal !== 0),

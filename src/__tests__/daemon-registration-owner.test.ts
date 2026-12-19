@@ -597,12 +597,8 @@ for (const [failure, reason, expectedSignals] of privateStartupFailures) {
       const signal = process.kill.bind(process);
       const signals = vi.spyOn(process, 'kill');
       const primary = Object.assign(new Error('Cannot signal fixture'), { code: 'EIO' });
-      if (failure === 'unverified-birth') {
-        // Neither proof answers: an unreadable command AND an unnamed lifetime. An exact
-        // in-process lifetime alone would now prove ownership (judgeProcessIdentity's rule).
+      if (failure === 'unverified-birth')
         vi.spyOn(hostProcess, 'readProcessCommand').mockReturnValue(null);
-        vi.spyOn(hostProcess, 'readHostProcessIdentityObservations').mockReturnValue(new Map());
-      }
       if (failure === 'signal-error')
         signals.mockImplementation((pid, requested) => {
           if (requested === 'SIGTERM') throw primary;

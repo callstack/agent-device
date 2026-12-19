@@ -23,7 +23,7 @@ darwinOnly('the sandbox that refuses /bin/ps still answers the identity read', (
     scriptPath,
     `import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readProcessStartTime } from ${JSON.stringify(path.resolve(import.meta.dirname, '../process.ts'))};
+import { readProcessCommand, readProcessStartTime } from ${JSON.stringify(path.resolve(import.meta.dirname, '../process.ts'))};
 
 const child = spawn(process.execPath, ['-e', 'process.stdin.resume()'], {
   stdio: ['pipe', 'ignore', 'ignore'],
@@ -49,7 +49,8 @@ try {
 }
 
 const token = readProcessStartTime(child.pid!);
-console.log(JSON.stringify({ psDenied, token }));
+const command = readProcessCommand(child.pid!);
+console.log(JSON.stringify({ psDenied, token, command }));
 child.stdin?.end();
 await once(child, 'exit');
 `,
@@ -63,11 +64,15 @@ await once(child, 'exit');
   const result = JSON.parse(output.trim().split('\n').at(-1) ?? '') as {
     psDenied: boolean;
     token: string | null;
+    command: string | null;
   };
   assert.equal(result.psDenied, true, 'the sandbox must refuse the /bin/ps spawn');
   assert.ok(
-    result.token?.startsWith('macos:') &&
-      /^macos:(?:[0-9a-f-]{36}|-):\d+:\d{1,6}$/.test(result.token),
-    `expected the addon observation to answer with a boot-token, got ${result.token}`,
+    result.token?.startsWith('macos:') && /^macos:\d+:\d{1,6}$/.test(result.token),
+    `expected the owner to answer with a birth token, got ${result.token}`,
+  );
+  assert.ok(
+    result.command && result.command.length > 0,
+    `expected the owner to answer the command from KERN_PROCARGS2, got ${result.command}`,
   );
 });
