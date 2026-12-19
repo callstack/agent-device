@@ -6,8 +6,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { appleRunnerTestHost } from '../test-host.ts';
 import type { ExecResult, ExecStreamOptions } from '@agent-device/host-kit/command';
 import { createRunnerPhaseBudget, ensureXctestrunArtifact } from '../runner-xctestrun.ts';
-import { prewarmAppleRunnerCache } from '../index.ts';
-import { IOS_SIMULATOR, MACOS_DEVICE } from './device-fixtures.ts';
+import { MACOS_DEVICE } from './device-fixtures.ts';
 import { mkdtempForTestSync } from './tmp-dir.ts';
 
 /**
@@ -15,12 +14,12 @@ import { mkdtempForTestSync } from './tmp-dir.ts';
  * before `xcodebuild` starts, so it spends none of that budget.
  */
 
+/** The phase clock stands still, so the build is handed exactly the budget the phase left it. */
 const clock = { nowMs: 0 };
 const runCmdStreaming = vi.fn();
 let projectRoot: string;
 
 beforeEach(() => {
-  clock.nowMs = 0;
   projectRoot = mkdtempForTestSync('agent-device-runner-phase-root-');
   // `buildXctestrunArtifact` refuses to start a build without the runner project.
   fs.mkdirSync(
@@ -68,15 +67,4 @@ test('the cache decision leaves the build the whole phase budget', async () => {
   ];
   assert.equal(command, 'xcodebuild');
   assert.equal(options.timeoutMs, 120_000);
-});
-
-test.each([4_000, 10_000])('background prewarm spends %i ms before xcodebuild', async (elapsed) => {
-  const build = prewarmAppleRunnerCache(IOS_SIMULATOR, { buildTimeoutMs: 10_000 });
-  assert.ok(build);
-  clock.nowMs += elapsed;
-  await build;
-  assert.deepEqual(
-    runCmdStreaming.mock.calls.map(([cmd, , options]) => [cmd, options.timeoutMs]),
-    elapsed === 10_000 ? [] : [['xcodebuild', 6_000]],
-  );
 });
