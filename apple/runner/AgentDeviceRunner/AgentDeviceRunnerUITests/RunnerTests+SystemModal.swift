@@ -198,26 +198,59 @@ extension RunnerTests {
     element.exists && AlertSurface.isPlaced(element.frame, in: window.frame)
   }
 
-  func readModalActions(in element: XCUIElement, deadline: Date) throws -> [XCUIElement] {
-    var seen = Set<String>()
+  enum ModalActionQuery {
+    case hittableActions
+    case enabledButtons
+  }
+
+  func readModalActions(
+    in element: XCUIElement, deadline: Date, host: SystemModalHost? = nil,
+    query: ModalActionQuery = .hittableActions
+  ) throws -> [XCUIElement] {
     var actions: [XCUIElement] = []
-    for type in actionableTypes {
+    let types: Set<XCUIElement.ElementType> = query == .enabledButtons ? [.button] : actionableTypes
+    for type in types {
       let descendants = try readModalElements(deadline: deadline) {
         element.descendants(matching: type).allElementsBoundByIndex
       }
+      var seen = Set<String>()
+      var candidates: [(element: XCUIElement, frame: CGRect, label: String)] = []
       for candidate in descendants {
-        let actionable = try readModalValue(deadline: deadline) {
-          if !candidate.exists || !candidate.isHittable { return false }
+        try readModalValue(deadline: deadline) {
+          guard candidate.exists else { return }
+          switch query {
+          case .hittableActions: guard candidate.isHittable else { return }
+          case .enabledButtons: guard candidate.isEnabled else { return }
+          }
           let frame = candidate.frame
-          if frame.isNull || frame.isEmpty { return false }
-          let key = Self.modalActionDedupKey(
-            elementTypeRawValue: candidate.elementType.rawValue, frame: frame, label: candidate.label
-          )
-          return seen.insert(key).inserted
+          if query == .hittableActions && (frame.isNull || frame.isEmpty) { return }
+          let label = candidate.label
+          let key = Self.modalActionDedupKey(elementTypeRawValue: type.rawValue, frame: frame, label: label)
+          if seen.insert(key).inserted { candidates.append((candidate, frame, label)) }
         }
-        if actionable { actions.append(candidate) }
       }
+      actions.append(contentsOf: Self.modalActionElements(candidates, type: type, host: host))
     }
+    return actions
+  }
+
+  // PineBoard exposes the centered Select: hint above the two stacked ATT choices as a
+  // hittable button, even after focus moves. Its focus does not belong to either choice.
+  static func modalActionElements<Element>(
+    _ candidates: [(element: Element, frame: CGRect, label: String)],
+    type: XCUIElement.ElementType, host: SystemModalHost?
+  ) -> [Element] {
+    var actions = candidates.map(\.element)
+    guard host == .pineboard, type == .button, candidates.count == 3 else { return actions }
+    let indices = candidates.indices.sorted { candidates[$0].frame.minY < candidates[$1].frame.minY }
+    let hint = candidates[indices[0]]
+    let first = candidates[indices[1]].frame
+    let second = candidates[indices[2]].frame
+    guard hint.frame.maxY < first.minY, first.maxY <= second.minY,
+          first.size == second.size, first.minX == second.minX,
+          hint.frame.midX == first.midX, hint.frame.width < first.width,
+          hint.frame.height < first.height, hint.label == "Select:" else { return actions }
+    actions.remove(at: indices[0])
     return actions
   }
 
