@@ -573,9 +573,14 @@ test('a typed injection refusal fails with its reason and dispatch evidence, lea
       assert.ok(error instanceof AppError);
       assert.equal(error.code, 'COMMAND_FAILED');
       assert.equal(error.details?.reason, 'android-touch-injection-refused');
+      assert.equal(
+        error.details?.errorType,
+        'com.callstack.agentdevice.snapshothelper.InputInjectionRefused',
+      );
       assert.equal(error.details?.dispatched, 'unknown');
       assert.equal(error.details?.injectedEvents, 2);
       assert.equal(error.details?.refusedEvent, 'DOWN');
+      assert.ok(error.details?.helper);
       assert.match(error.message, /DOWN/);
       return true;
     },

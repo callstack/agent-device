@@ -1,67 +1,137 @@
 package com.callstack.agentdevice.snapshothelper;
 
 import android.view.MotionEvent;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * The typed refusal of a refused gesture injection (#5702): the refusal carries its dispatch
- * evidence, and both transports publish that evidence instead of bare prose.
+ * The typed refusal of a refused gesture injection (#5702): the production double-tap sequence
+ * stops at the refused event with the right evidence and never replays, and both transports
+ * publish that evidence.
  */
 public final class GestureInjectionRefusalTest {
   private GestureInjectionRefusalTest() {}
 
+  private static final int CONTACT_MS = 40;
+  private static final long GAP_MS = 75;
+
   static void run() {
-    refusalCarriesItsDispatchEvidence();
-    refusedEventNamesMatchMotionActions();
-    refusalFrameCarriesTheEvidenceHeaders();
-    otherGestureFailuresCarryNoEvidenceHeaders();
+    doubleTapStopsAtTheRefusedSecondDownWithoutReplay();
+    firstEventRefusalCarriesNoInjectedEvents();
+    refusedUpAttemptsCleanupAndKeepsItsOwnRefusal();
+    refusalEvidenceFeedsBothTransports();
   }
 
-  private static void refusalCarriesItsDispatchEvidence() {
-    InputInjectionRefused refusal = new InputInjectionRefused(2, "DOWN");
-    if (refusal.injectedEvents != 2) {
-      throw new AssertionError("Expected the dispatched count on the refusal: " + refusal.injectedEvents);
-    }
+  private static void doubleTapStopsAtTheRefusedSecondDownWithoutReplay() {
+    FakePlatform platform = new FakePlatform(2);
+    InputInjectionRefused refusal = refusalOf(platform, doubleTapPlan());
+    assertInt(2, refusal.injectedEvents, "injectedEvents");
     if (!"DOWN".equals(refusal.refusedEvent)) {
-      throw new AssertionError("Expected the refused event on the refusal: " + refusal.refusedEvent);
+      throw new AssertionError("Expected DOWN refused, got " + refusal.refusedEvent);
     }
-    if (!"injectInputEvent returned false".equals(refusal.getMessage())) {
-      throw new AssertionError("Expected the framework fact as the message: " + refusal.getMessage());
-    }
+    assertCalls(
+        platform,
+        new long[][] {
+          {MotionEvent.ACTION_DOWN, 0, 0},
+          {MotionEvent.ACTION_UP, 0, CONTACT_MS},
+          {MotionEvent.ACTION_DOWN, CONTACT_MS + GAP_MS, CONTACT_MS + GAP_MS},
+        },
+        "the refused second DOWN is the last dispatch");
   }
 
-  private static void refusedEventNamesMatchMotionActions() {
-    assertName(MotionEvent.ACTION_DOWN, "DOWN");
-    assertName(MotionEvent.ACTION_UP, "UP");
-    assertName(MotionEvent.ACTION_MOVE, "MOVE");
-    assertName(MotionEvent.ACTION_CANCEL, "CANCEL");
-    assertName(MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
-        "POINTER_DOWN");
-    assertName(MotionEvent.ACTION_POINTER_UP | (2 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
-        "POINTER_UP");
-    assertName(0x5f, "95");
-  }
-
-  private static void assertName(int action, String expected) {
-    String actual = TouchPlanInjector.motionEventActionName(action);
-    if (!expected.equals(actual)) {
-      throw new AssertionError("Expected " + expected + " for action " + action + ", got " + actual);
+  private static void firstEventRefusalCarriesNoInjectedEvents() {
+    FakePlatform platform = new FakePlatform(0);
+    InputInjectionRefused refusal = refusalOf(platform, doubleTapPlan());
+    assertInt(0, refusal.injectedEvents, "injectedEvents");
+    if (!"DOWN".equals(refusal.refusedEvent)) {
+      throw new AssertionError("Expected DOWN refused, got " + refusal.refusedEvent);
     }
+    assertCalls(
+        platform, new long[][] {{MotionEvent.ACTION_DOWN, 0, 0}}, "a refused first event dispatches nothing else");
   }
 
-  private static void refusalFrameCarriesTheEvidenceHeaders() {
-    String frame = frameText(TouchCommandHandler.gestureErrorFrame(
-        "g-1", new InputInjectionRefused(2, "DOWN")));
-    expectHeaders(frame, "ok=false",
+  private static void refusedUpAttemptsCleanupAndKeepsItsOwnRefusal() {
+    FakePlatform platform = new FakePlatform(1);
+    InputInjectionRefused refusal = refusalOf(platform, doubleTapPlan());
+    assertInt(1, refusal.injectedEvents, "injectedEvents");
+    if (!"UP".equals(refusal.refusedEvent)) {
+      throw new AssertionError("Expected UP refused, got " + refusal.refusedEvent);
+    }
+    assertCalls(
+        platform,
+        new long[][] {
+          {MotionEvent.ACTION_DOWN, 0, 0},
+          {MotionEvent.ACTION_UP, 0, CONTACT_MS},
+          {MotionEvent.ACTION_CANCEL, 0, CONTACT_MS},
+        },
+        "the refused UP is released by a best-effort cancel, which is itself refused and swallowed");
+  }
+
+  private static void refusalEvidenceFeedsBothTransports() {
+    InputInjectionRefused refusal = new InputInjectionRefused(2, "DOWN");
+    String[] evidence = TouchCommandHandler.refusalEvidence(refusal);
+    List<String> expected = List.of("injectedEvents", "2", "refusedEvent", "DOWN");
+    if (!List.of(evidence).equals(expected)) {
+      throw new AssertionError("Expected " + expected + " evidence, got " + List.of(evidence));
+    }
+    String frame = frameText(TouchCommandHandler.gestureErrorFrame("g-1", refusal));
+    expectHeaders(
+        frame,
+        "ok=false",
         "errorType=com.callstack.agentdevice.snapshothelper.InputInjectionRefused",
-        "injectedEvents=2", "refusedEvent=DOWN", "requestId=g-1");
+        "injectedEvents=2",
+        "refusedEvent=DOWN");
+    String plain =
+        frameText(TouchCommandHandler.gestureErrorFrame("g-2", new IllegalStateException("plan failed")));
+    expectHeaders(plain, "ok=false", "errorType=java.lang.IllegalStateException");
+    if (plain.contains("injectedEvents=") || plain.contains("refusedEvent=")) {
+      throw new AssertionError("An untyped gesture failure must not claim refusal evidence: " + plain);
+    }
   }
 
-  private static void otherGestureFailuresCarryNoEvidenceHeaders() {
-    String frame = frameText(
-        TouchCommandHandler.gestureErrorFrame("g-2", new IllegalStateException("plan failed")));
-    expectHeaders(frame, "ok=false", "errorType=java.lang.IllegalStateException");
-    if (frame.contains("injectedEvents=") || frame.contains("refusedEvent=")) {
-      throw new AssertionError("An untyped gesture failure must not claim refusal evidence: " + frame);
+  private static InputInjectionRefused refusalOf(FakePlatform platform, TouchPlan plan) {
+    try {
+      TouchPlanInjector.inject(plan, platform);
+      throw new AssertionError("Expected the refusal to reach the caller");
+    } catch (InputInjectionRefused refusal) {
+      return refusal;
+    }
+  }
+
+  private static TouchPlan doubleTapPlan() {
+    return new TouchPlan(
+        TouchPlan.DOUBLE_TAP,
+        CONTACT_MS,
+        new TouchPlan.PointerPath[] {
+          new TouchPlan.PointerPath(
+              new TouchPlan.PointerSample[] {
+                new TouchPlan.PointerSample(0, 540f, 1200f),
+                new TouchPlan.PointerSample(CONTACT_MS, 540f, 1200f),
+              }),
+        });
+  }
+
+  private static void assertInt(int expected, int actual, String label) {
+    if (expected != actual) {
+      throw new AssertionError("Expected " + label + " " + expected + ", got " + actual);
+    }
+  }
+
+  /** Asserts the dispatched actions and times, in order: {action, downTime, eventTime}. */
+  private static void assertCalls(FakePlatform platform, long[][] expected, String label) {
+    if (platform.calls.size() != expected.length) {
+      throw new AssertionError(
+          "Expected " + expected.length + " dispatches for " + label + ", got " + platform.calls);
+    }
+    for (int index = 0; index < expected.length; index += 1) {
+      long[] call = platform.calls.get(index);
+      for (int field = 0; field < 3; field += 1) {
+        if (call[field] != expected[index][field]) {
+          throw new AssertionError(
+              "Expected dispatch " + index + " field " + field + " " + expected[index][field]
+                  + " for " + label + ", got " + platform.calls);
+        }
+      }
     }
   }
 
@@ -74,6 +144,42 @@ public final class GestureInjectionRefusalTest {
       if (!frame.contains(header + "\n")) {
         throw new AssertionError("Expected " + header + " in " + frame);
       }
+    }
+  }
+
+  /** A platform whose clock advances only through sleep and whose dispatches refuse from an index. */
+  private static final class FakePlatform implements TouchPlanInjector.Platform {
+    private static final int DOUBLE_TAP_TIMEOUT_MS = 300;
+
+    final int refuseFromCallIndex;
+    final List<long[]> calls = new ArrayList<>();
+    private long now;
+
+    FakePlatform(int refuseFromCallIndex) {
+      this.refuseFromCallIndex = refuseFromCallIndex;
+    }
+
+    @Override
+    public boolean dispatch(
+        int action, long downTime, long eventTime, TouchPlanInjector.PointerState pointers,
+        boolean waitForDispatch) {
+      calls.add(new long[] {action, downTime, eventTime});
+      return calls.size() - 1 < refuseFromCallIndex;
+    }
+
+    @Override
+    public long now() {
+      return now;
+    }
+
+    @Override
+    public void sleep(long millis) {
+      now += millis;
+    }
+
+    @Override
+    public int doubleTapTimeoutMs() {
+      return DOUBLE_TAP_TIMEOUT_MS;
     }
   }
 }

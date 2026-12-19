@@ -30,10 +30,10 @@ final class TouchCommandHandler {
     try {
       injectedEvents = TouchPlanInjector.inject(automation, plan);
     } catch (InputInjectionRefused refusal) {
-      // The one-shot record carries the refusal's evidence beside the error headers the caller
-      // writes, so the host publishes the dispatch verdict without a second read.
-      result.putString("injectedEvents", Integer.toString(refusal.injectedEvents));
-      result.putString("refusedEvent", refusal.refusedEvent);
+      String[] evidence = refusalEvidence(refusal);
+      for (int index = 0; index + 1 < evidence.length; index += 2) {
+        result.putString(evidence[index], evidence[index + 1]);
+      }
       throw refusal;
     }
     result.putString("ok", "true");
@@ -71,21 +71,19 @@ final class TouchCommandHandler {
         error -> gestureErrorFrame(requestId, error));
   }
 
-  /**
-   * The error frame of a failed gesture. A refused injection carries its evidence as headers: the
-   * dispatched count and the refused event, so the host's dispatch verdict needs no other read.
-   * Every other gesture failure keeps the plain frame.
-   */
+  /** The evidence a refused injection publishes on either transport, as key/value pairs. */
+  static String[] refusalEvidence(InputInjectionRefused refusal) {
+    return new String[] {
+      "injectedEvents", Integer.toString(refusal.injectedEvents),
+      "refusedEvent", refusal.refusedEvent,
+    };
+  }
+
+  /** The error frame of a failed gesture: a refusal carries its evidence, another failure does not. */
   static SessionResponseWriter.Frame gestureErrorFrame(String requestId, Throwable error) {
     if (error instanceof InputInjectionRefused) {
-      InputInjectionRefused refusal = (InputInjectionRefused) error;
       return SessionResponseWriter.errorFrame(
-          requestId,
-          error,
-          "injectedEvents",
-          Integer.toString(refusal.injectedEvents),
-          "refusedEvent",
-          refusal.refusedEvent);
+          requestId, error, refusalEvidence((InputInjectionRefused) error));
     }
     return SessionResponseWriter.errorFrame(requestId, error);
   }

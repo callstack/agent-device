@@ -15,6 +15,7 @@ import {
   readAndroidTouchHelperFinalRecord,
   readAndroidTouchHelperViewportReading,
 } from '../touch-helper.ts';
+import { readAndroidTouchInjectionRefusal } from '../touch-injection-refusal.ts';
 import { resolveAndroidHelperArtifact } from '../helper-package-install.ts';
 import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
 import {
@@ -195,10 +196,68 @@ test('readAndroidTouchHelperFinalRecord names a refused injection with its dispa
       assert.ok(error instanceof AppError);
       assert.equal(error.code, 'COMMAND_FAILED');
       assert.equal(error.details?.reason, 'android-touch-injection-refused');
+      assert.equal(
+        error.details?.errorType,
+        'com.callstack.agentdevice.snapshothelper.InputInjectionRefused',
+      );
       assert.equal(error.details?.dispatched, 'unknown');
       assert.equal(error.details?.injectedEvents, 2);
       assert.equal(error.details?.refusedEvent, 'DOWN');
+      assert.ok(error.details?.helper);
       assert.match(error.message, /DOWN/);
+      return true;
+    },
+  );
+});
+
+test('readAndroidTouchInjectionRefusal rejects a malformed refusal record', () => {
+  const refusalType = 'com.callstack.agentdevice.snapshothelper.InputInjectionRefused';
+  const valid = { errorType: refusalType, injectedEvents: '2', refusedEvent: 'DOWN' };
+  assert.deepEqual(readAndroidTouchInjectionRefusal(valid), {
+    errorType: refusalType,
+    injectedEvents: 2,
+    refusedEvent: 'DOWN',
+  });
+  for (const malformed of [
+    { ...valid, injectedEvents: undefined },
+    { ...valid, injectedEvents: '' },
+    { ...valid, injectedEvents: '-1' },
+    { ...valid, injectedEvents: '2.5' },
+    { ...valid, injectedEvents: '1e3' },
+    { ...valid, injectedEvents: ' 2' },
+    { ...valid, injectedEvents: '9007199254740993' },
+    { ...valid, refusedEvent: undefined },
+    { ...valid, refusedEvent: '' },
+    { ...valid, refusedEvent: '   ' },
+    { ...valid, errorType: 'java.lang.IllegalStateException' },
+  ]) {
+    assert.equal(
+      readAndroidTouchInjectionRefusal(malformed),
+      undefined,
+      `expected ${JSON.stringify(malformed)} to stay unclassified`,
+    );
+  }
+});
+
+test('a malformed refusal record stays the ordinary helper failure', () => {
+  assert.throws(
+    () =>
+      readAndroidTouchHelperFinalRecord(
+        [
+          resultRecord({
+            ok: 'false',
+            errorType: 'com.callstack.agentdevice.snapshothelper.InputInjectionRefused',
+            message: 'injectInputEvent returned false',
+            injectedEvents: '-1',
+            refusedEvent: 'DOWN',
+          }),
+          'INSTRUMENTATION_CODE: 1',
+        ].join('\n'),
+      ),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'ANDROID_TOUCH_HELPER_REPORTED_FAILURE');
+      assert.equal(error.details?.reason, undefined);
       return true;
     },
   );
