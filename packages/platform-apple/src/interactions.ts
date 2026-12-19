@@ -372,6 +372,24 @@ function finiteNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
+/**
+ * The bound app's window frame in the runner's interface-screen space: the same `gestureViewport`
+ * read the app-scope viewport serves, kept untrimmed by the keyboard so it measures the window,
+ * not the space above it.
+ */
+async function readAppGestureWindowFrame(
+  device: DeviceInfo,
+  ctx: RunnerContext,
+  runnerOpts: RunnerOpts,
+) {
+  const result = await runAppleRunnerCommand(
+    device,
+    { command: 'gestureViewport', appBundleId: ctx.appBundleId, includesKeyboard: true },
+    runnerOpts,
+  );
+  return readGestureViewport(result);
+}
+
 /** Executes the portable pointer plan without regenerating platform geometry. */
 export async function performGestureApple(
   device: DeviceInfo,
@@ -379,7 +397,9 @@ export async function performGestureApple(
   runnerOpts: RunnerOpts,
   requestedPlan: GesturePlan,
 ): Promise<Record<string, unknown>> {
-  const plan = await appleSplitViewRunnerPlan(device, requestedPlan, runnerOpts.signal);
+  const plan = await appleSplitViewRunnerPlan(device, requestedPlan, runnerOpts.signal, () =>
+    readAppGestureWindowFrame(device, ctx, runnerOpts),
+  );
   if (plan.topology !== 'single') assertAppleMultiTouchSupported(device, plan.intent);
   if (plan.topology === 'single' && isMacOs(device)) {
     const { start: first, end: last } = singlePointerPlanEndpoints(plan);
