@@ -5,6 +5,7 @@ import {
 import type { ApplicationLifecycleRuntimeOperations } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { Interactor, RunnerContext } from '@agent-device/contracts/interactor-types';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { refuseLaunchArguments } from './interactor.ts';
 
 /**
  * The application lifecycle of one Revyl session.
@@ -35,6 +36,7 @@ export function bindRevylApplicationLifecycle(
   return Object.freeze({
     ...lifecycle,
     openApplication: async (input) => {
+      refuseLaunchArguments(input.execution.launchArgs);
       if (input.relaunch && input.target !== undefined) {
         const interactor = await binding.resolveInteractor(input.execution, input.appBundleId);
         await interactor.close('');
