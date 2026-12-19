@@ -92,6 +92,11 @@ export type PluginConnectionResolution = {
   extraFlags?: Partial<CliFlags>;
 };
 
+export type PluginProfileInput =
+  | { kind: 'settings'; value: SettingsMutation }
+  | { kind: 'gesture'; value: GestureCommandInput }
+  | { kind: 'screenshot'; value: ScreenshotRuntimeOptions };
+
 /** What `agent-device connect <provider>` asks the plugin; the host owns the connection state. */
 export type PluginConnection = Readonly<{
   /** Local provider capabilities; `requiresRemoteDaemon` must be false. */
@@ -99,7 +104,7 @@ export type PluginConnection = Readonly<{
   /** May refuse a known unsupported input. Unspecified operations require device admission. */
   profileFacts?(
     platform: NonNullable<CliFlags['platform']>,
-    input?: SettingsMutation | GestureCommandInput | { screenshot: ScreenshotRuntimeOptions },
+    input?: PluginProfileInput,
   ): Promise<Partial<Record<RuntimeOperationName, RuntimeOperationFact>>>;
   resolve(
     context: PluginConnectionContext,

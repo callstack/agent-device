@@ -581,7 +581,7 @@ async function profilePlan(step: DaemonBatchStep, flags: Partial<CliFlags>) {
       overlayRefs: screenshot.overlayRefs === true,
       cropOn: screenshot.cropOn !== undefined,
     });
-    return { uses: [use], input: { screenshot } };
+    return { uses: [use], input: { kind: 'screenshot', value: screenshot } as const };
   }
   switch (command) {
     case PUBLIC_COMMANDS.boot: {
@@ -592,8 +592,8 @@ async function profilePlan(step: DaemonBatchStep, flags: Partial<CliFlags>) {
       const plan = resolveSettingsRuntimePlan(positionals);
       if (plan.kind === 'read') return { uses: [plan.use], subject: plan.setting };
       const { parseSettingsMutation } = await import('@agent-device/contracts/settings');
-      const input = parseSettingsMutation(positionals);
-      return { uses: [plan.use], subject: input.setting, input };
+      const input = { kind: 'settings', value: parseSettingsMutation(positionals) } as const;
+      return { uses: [plan.use], subject: input.value.setting, input };
     }
     case PUBLIC_COMMANDS.gesture: {
       const gestures = await import('@agent-device/gestures/gesture-normalization');
@@ -601,8 +601,9 @@ async function profilePlan(step: DaemonBatchStep, flags: Partial<CliFlags>) {
       const payload = step.input
         ? readGesturePayload(step.input)
         : gestures.gesturePayloadFromPositionals(positionals, flags);
-      const input = gestures.normalizeGestureCommandInput(payload);
-      return { uses: [resolveGestureRuntimePlan(input).use], input };
+      const value = gestures.normalizeGestureCommandInput(payload);
+      const input = { kind: 'gesture', value } as const;
+      return { uses: [resolveGestureRuntimePlan(value).use], input };
     }
     case PUBLIC_COMMANDS.open: {
       const use = resolveOpenApplicationRuntimeUse({

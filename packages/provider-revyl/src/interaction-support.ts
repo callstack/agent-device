@@ -1,8 +1,8 @@
+import type { PluginProfileInput } from 'agent-device/plugins';
 import {
   assertScreenshotCaptureSupport,
   defaultCaptureOnly,
 } from '@agent-device/contracts/screenshot-runtime';
-import type { ScreenshotRuntimeOptions } from '@agent-device/contracts/capture';
 import type {
   GestureCommandInput,
   SinglePointerGesturePlan,
@@ -13,7 +13,7 @@ import {
   isSplitViewSwipePreset,
   splitViewUnavailableError,
 } from '@agent-device/contracts/scroll-gesture';
-import { parsePermissionTarget, type SettingsMutation } from '@agent-device/contracts/settings';
+import { parsePermissionTarget } from '@agent-device/contracts/settings';
 import type { MobilePermissionTarget } from '@agent-device/contracts/settings-catalog';
 import { AppError } from '@agent-device/kernel/errors';
 import type { RevylPlatform } from './device.ts';
@@ -43,18 +43,15 @@ export const revylCaptureCapabilities = defaultCaptureOnly(
 
 export async function requireRevylInput(
   platform: RevylPlatform,
-  input: SettingsMutation | GestureCommandInput | { screenshot: ScreenshotRuntimeOptions },
+  { kind, value }: PluginProfileInput,
 ) {
-  if ('screenshot' in input) {
-    return assertScreenshotCaptureSupport(
-      input.screenshot,
-      revylCaptureCapabilities(input.screenshot),
-    );
+  if (kind === 'screenshot') {
+    return assertScreenshotCaptureSupport(value, revylCaptureCapabilities(value));
   }
-  if ('intent' in input) return requireRevylGesture(input);
-  if (input.setting === 'permission') revylPermission(input.permission, input.mode);
-  if (input.setting === 'location')
-    requireRevylLocation(platform, input.state, input.latitude, input.longitude);
+  if (kind === 'gesture') return requireRevylGesture(value);
+  if (value.setting === 'permission') revylPermission(value.permission, value.mode);
+  if (value.setting === 'location')
+    requireRevylLocation(platform, value.state, value.latitude, value.longitude);
 }
 
 export function requireRevylGesture(input: GestureCommandInput | SinglePointerGesturePlan) {
@@ -81,13 +78,19 @@ export function requireRevylLocation(
   }
 }
 
+function isRevylPermission(
+  target: MobilePermissionTarget,
+): target is keyof typeof REVYL_PERMISSIONS {
+  return Object.hasOwn(REVYL_PERMISSIONS, target);
+}
+
 export function revylPermission(name?: string, mode?: string) {
   const target = parsePermissionTarget(name);
   if (mode !== undefined)
     throw unsupported('settings', 'Revyl does not take a permission mode such as limited.');
-  if (!Object.hasOwn(REVYL_PERMISSIONS, target))
+  if (!isRevylPermission(target))
     throw unsupported('settings', `Revyl has no permission named ${target}.`);
-  return { target, permission: REVYL_PERMISSIONS[target as keyof typeof REVYL_PERMISSIONS] };
+  return { target, permission: REVYL_PERMISSIONS[target] };
 }
 
 export function unsupported(command: string, message: string): AppError {

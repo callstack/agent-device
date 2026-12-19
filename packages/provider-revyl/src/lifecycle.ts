@@ -1,4 +1,3 @@
-import { isDeepLinkTarget } from '@agent-device/contracts/command';
 import {
   bindDirectApplicationLifecycle,
   followUpRuntimeLaunchUrl,
@@ -42,9 +41,6 @@ export function bindRevylApplicationLifecycle(
         await interactor.close('');
       }
       const outcome = await lifecycle.openApplication(input);
-      if (isDeepLinkTarget(input.positionals[0] ?? '')) {
-        return { ...outcome, appBundleId: undefined, urlHandlerUnknown: true as const };
-      }
       if (
         params.device.platform === 'apple' &&
         (input.positionals.length === 2 || followUpRuntimeLaunchUrl(input))

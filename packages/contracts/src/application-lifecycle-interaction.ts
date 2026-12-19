@@ -384,6 +384,9 @@ async function openDirectApplication(
       },
     });
   }
+  if (params.openTargetIdentity === 'bundle-id' && isDeepLinkTarget(input.positionals[0] ?? '')) {
+    return { timing: {}, urlHandlerUnknown: true };
+  }
   return {
     appBundleId: input.appBundleId,
     timing: {},

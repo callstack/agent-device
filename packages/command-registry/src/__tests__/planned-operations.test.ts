@@ -85,13 +85,13 @@ test('every step selector returns a non-empty subset of the alternatives its com
     { positionals: ['text="x"'], flags: {} },
     { flags: {} },
   ];
-  let selectors = 0;
+  const selectors = new Set<string>();
   for (const descriptor of commandDescriptors) {
     const execution = descriptor.platformExecution;
     if (execution.kind !== 'device-runtime' || !('uses' in execution) || !execution.selectUses) {
       continue;
     }
-    selectors += 1;
+    selectors.add(descriptor.name);
     for (const probe of probes) {
       const selected = execution.selectUses(probe);
       assert.ok(selected.length > 0, `${descriptor.name} selected no use`);
@@ -100,6 +100,7 @@ test('every step selector returns a non-empty subset of the alternatives its com
       }
     }
   }
-  // The commands whose declared alternatives differ in what they execute on a device.
-  assert.equal(selectors, 4);
+  for (const command of ['snapshot', 'diff', 'find', 'orientation']) {
+    assert.ok(selectors.has(command), `${command} lost its step selector`);
+  }
 });
