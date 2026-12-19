@@ -104,7 +104,8 @@ type DaemonStartupFailureReason =
   | typeof DAEMON_UNAVAILABLE_REASONS.startupListenDenied.reason
   | typeof DAEMON_UNAVAILABLE_REASONS.startupStalled.reason
   | typeof DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason
-  | typeof DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason;
+  | typeof DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason
+  | typeof DAEMON_UNAVAILABLE_REASONS.registrationUnproven.reason;
 
 export function resolveDaemonStartupTimeoutMs(env: Readonly<EnvMap>): number {
   const raw = env[DAEMON_STARTUP_TIMEOUT_ENV]?.trim();
@@ -528,6 +529,7 @@ function resolveStartupFailureHint(
     case DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason:
       return resolveStartupIdentityRefusalHint(identityUnavailable!);
     case DAEMON_UNAVAILABLE_REASONS.startupExited.reason:
+    case DAEMON_UNAVAILABLE_REASONS.registrationUnproven.reason:
       return exitedHint();
   }
 }
@@ -576,7 +578,9 @@ async function attemptLocalDaemonStartup(
             reason: DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason,
             identityUnavailable,
           }
-        : {}),
+        : startupError.details?.live === true
+          ? { reason: DAEMON_UNAVAILABLE_REASONS.registrationUnproven.reason }
+          : {}),
       daemonProcess: { pid: launch.pid },
       phases: observation,
     };
@@ -768,11 +772,10 @@ async function observeLiveDaemonStartup(
     const unproven = darwinObservationUnproven(settings.paths, info.pid, info.processStartTime);
     if (!unproven) return { kind: 'ready', daemon: { info, startedByClient: true } };
     launch.releaseRetirementProbe();
-    // A real denial keeps the wrapped failure with its evidence; anything else propagates the unproven error itself.
-    const refused = unproven.details?.identityUnavailable as ProcessIdentityReadUnavailable;
-    if (refused !== undefined && isProcessIdentityReadRefusal(refused))
-      return { kind: 'unproven', error: unproven };
-    throw unproven;
+    // A live launch that fails the strict observation returns here; the envelope judges the reason
+    // from the refusal evidence, else from the live mark this client just witnessed.
+    unproven.details = { ...unproven.details, live: true };
+    return { kind: 'unproven', error: unproven };
   }
   if (
     isProcessAlive(launch.pid) &&

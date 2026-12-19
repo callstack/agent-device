@@ -20,7 +20,7 @@ vi.mock('@agent-device/host-kit/retry', async (importOriginal) => ({
 import { runCmdDetachedMonitored } from '@agent-device/host-kit/command';
 import { sleep } from '@agent-device/host-kit/retry';
 import { ensureStartedDaemon, resolveClientSettings } from '../daemon-client-lifecycle.ts';
-import { rejectionOf, type RejectionShape } from './rejection-capture.ts';
+import { rejectionOf } from './rejection-capture.ts';
 
 const LAUNCHED_PID = 4_242_424;
 const spawn = vi.mocked(runCmdDetachedMonitored);
@@ -79,7 +79,7 @@ function request(paths: DaemonPaths) {
 }
 
 /** The startup rejection, judged by its shape: no error-class import joins this file's graph. */
-async function expectStartupFailure(paths: DaemonPaths): Promise<RejectionShape> {
+async function expectStartupFailure(paths: DaemonPaths) {
   const failure = await rejectionOf(
     ensureStartedDaemon({
       ...resolveClientSettings(request(paths), undefined, captureHostEnvironment(process)),

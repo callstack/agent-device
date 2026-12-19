@@ -418,6 +418,10 @@ test.skipIf(process.platform !== 'darwin')(
           ensureDaemon({ stateDir, daemonTransport: 'http' }),
           (error: unknown) => {
             const details = startupDetailsOf(error);
+            assert.equal(details?.kind, 'daemon_startup_failed');
+            assert.equal(details?.infoPath, paths.infoPath);
+            assert.deepEqual(details?.cleanupResults, []);
+            assert.ok(details?.phases && details?.metadataState);
             if (denied) {
               assert.equal(details?.reason, 'startup-identity-unavailable');
               assert.deepEqual(details?.identityUnavailable, darwinRefusalEvidence);
