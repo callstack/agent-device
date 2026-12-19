@@ -292,8 +292,9 @@ test('the provider app-log dump redacts a secret that only matches after JSON de
   const result = await operations.networkDump(providerDumpInput());
   expect(result.source).toBe('app-log');
   if (result.source !== 'app-log') throw new Error('expected app-log result');
-  // The rule replaces its whole match in the decoded URL; `raw` keeps the writer's raw-line form.
+  // The rule replaces its whole match in the decoded URL; the raw line carries the same redaction.
   expect(result.dump.entries[0]?.url).toBe('https://provider.example.test/v1/items?[REDACTED]');
+  expect(JSON.stringify(result)).not.toContain('SYNTHPROVIDERMARKER');
 });
 
 test('the provider app-log dump refuses an unredactable window instead of parsing it', async () => {
@@ -309,11 +310,12 @@ test('the provider app-log dump refuses an unredactable window instead of parsin
   const result = await operations.networkDump(providerDumpInput());
   if (result.source !== 'app-log') throw new Error('expected app-log result');
   expect(result.dump.entries).toEqual([]);
-  // The window was refused before any line was parsed, so no scan counts moved.
+  // The window was refused before any line was read, so no scan counts moved.
   expect(result.dump.scannedLines).toBe(0);
   expect(result.dump.matchedLines).toBe(0);
   expect(JSON.stringify(result)).not.toContain('SYNTHPROVIDERMARKER');
-  expect(result.notes).toContainEqual(expect.stringContaining('invalid pattern'));
+  expect(result.notes).toContainEqual(expect.stringContaining('does not compile'));
+  expect(result.notes.some((note) => note.includes('No HTTP(s) entries'))).toBe(false);
 });
 
 test('the provider app-log dump leaves decoded fields unchanged when no rules are configured', async () => {
@@ -328,6 +330,8 @@ test('the provider app-log dump leaves decoded fields unchanged when no rules ar
   expect(result.dump.entries[0]?.url).toBe(
     'https://provider.example.test/v1/items?token=SYNTHPROVIDERMARKER',
   );
+  // With no rules the writer's raw-line form passes through untouched.
+  expect(result.dump.entries[0]?.raw).toBe(PROVIDER_DECODED_LINE);
 });
 
 function exampleOptions(

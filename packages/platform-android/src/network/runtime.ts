@@ -42,20 +42,26 @@ export async function dumpAndroidNetworkTraffic(
     redaction,
   );
   const notes: string[] = [];
-  // An unredactable configuration refuses each window before any line is parsed.
-  let refusedWindow = redaction.status === 'unredactable' && Boolean(recent.text.trim());
-  const recovery = await mergeRecoveredLogcatTraffic(
-    notes,
-    liveScan,
-    host,
-    device,
-    input,
-    recent.path,
-    signal,
-    redaction,
-  );
-  if (recovery.refusedWindow) refusedWindow = true;
-  if (refusedWindow) notes.push(UNREDACTABLE_WINDOW_NOTE);
+  const context = await recoveryContext(host, device, input, signal);
+  // An unredactable configuration refuses the windows before any logcat subprocess runs. One
+  // note names a refusal that skipped content; the dump never claims a search that did not run.
+  const windowRefused = redaction.status === 'unredactable';
+  const scan = windowRefused
+    ? liveScan
+    : await mergeRecoveredLogcatTraffic(
+        notes,
+        liveScan,
+        host,
+        device,
+        input,
+        recent.path,
+        signal,
+        context,
+        redaction,
+      );
+  if (windowRefused && (Boolean(recent.text.trim()) || Boolean(context && input.appBundleId))) {
+    notes.push(UNREDACTABLE_WINDOW_NOTE);
+  }
   if (!input.appLogSnapshot) {
     notes.push(
       'Capture uses the session app log file. For fresh traffic, run logs clear --restart before reproducing requests.',
@@ -65,21 +71,20 @@ export async function dumpAndroidNetworkTraffic(
       'Session app log stream is inactive. Run logs clear --restart, reproduce the request window again, then rerun network dump.',
     );
   }
-  if (recovery.scan.dump.entries.length === 0) {
+  if (scan.dump.entries.length === 0 && !windowRefused) {
     notes.push('No HTTP(s) entries were found in recent session app logs.');
   }
   return Object.freeze({
     source: 'app-log',
     backend: 'android',
-    dump: recovery.scan.dump,
+    dump: scan.dump,
     notes: Object.freeze(notes),
   });
 }
 
 /**
- * The logcat recovery window over the live scan: its entries merged recovery-first, the note
- * naming the recovered PID set, and whether the unredactable refusal covers this window too, so
- * the caller states one reason for an empty dump.
+ * The logcat recovery window over the live scan: its entries merged recovery-first, with the note
+ * naming the recovered PID set. An ineligible or empty recovery returns the scan unchanged.
  */
 async function mergeRecoveredLogcatTraffic(
   notes: string[],
@@ -89,15 +94,13 @@ async function mergeRecoveredLogcatTraffic(
   input: NetworkDumpInput,
   appLogPath: string,
   signal: AbortSignal,
+  context: RecoveryContext | undefined,
   redaction: NetworkScanRedaction,
-): Promise<{ scan: NetworkScan; refusedWindow: boolean }> {
-  const context = await recoveryContext(host, device, input, signal);
-  if (!context || !input.appBundleId) return { scan, refusedWindow: false };
+): Promise<NetworkScan> {
+  if (!context || !input.appBundleId) return scan;
   assertAndroidLogPackageSafe(input.appBundleId);
   const recovered = await recoverPackageTraffic(host, device, input.appBundleId, signal);
-  if (!recovered) return { scan, refusedWindow: false };
-  // A recovery window with content was refused too, so the caller's note covers it as well.
-  const refusedWindow = redaction.status === 'unredactable';
+  if (!recovered) return scan;
   const recoveryScan = readAdmittedNetworkScan(
     recovered.text,
     {
@@ -108,17 +111,17 @@ async function mergeRecoveredLogcatTraffic(
     },
     redaction,
   );
-  if (recoveryScan.dump.entries.length === 0) return { scan, refusedWindow };
+  if (recoveryScan.dump.entries.length === 0) return scan;
   notes.push(
     context.reason === 'stale-active'
       ? `Session app log stream was still bound to prior Android PID ${context.trackedPid}. Recovered recent Android HTTP entries from adb logcat for PID set ${recovered.pids.join(', ')}.`
       : `Session app log stream was inactive. Recovered recent Android HTTP entries from adb logcat for PID set ${recovered.pids.join(', ')}.`,
   );
-  return { scan: mergeNetworkScans(recoveryScan, scan, input.maxEntries), refusedWindow };
+  return mergeNetworkScans(recoveryScan, scan, input.maxEntries);
 }
 
 const UNREDACTABLE_WINDOW_NOTE =
-  'Skipped recent Android app-log traffic because AGENT_DEVICE_APP_LOG_REDACT_PATTERNS holds an invalid pattern, so decoded fields could not be redacted. Fix the pattern to scan logs.';
+  'Skipped recent Android app-log traffic because the configured redaction pattern does not compile. Fix the pattern to scan logs.';
 
 async function runOptionalRecoveryCommand(
   host: PlatformRuntimeHost,

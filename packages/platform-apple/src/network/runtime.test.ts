@@ -447,8 +447,9 @@ test('the live window redacts a secret that only matches after JSON decoding', a
 
   if (result.source !== 'app-log') throw new Error('expected app-log result');
   expect(result.dump.entries).toHaveLength(1);
-  // The rule replaces its whole match in the decoded URL; `raw` keeps the writer's raw-line form.
+  // The rule replaces its whole match in the decoded URL; the raw line carries the same redaction.
   expect(result.dump.entries[0]?.url).toBe('https://api.example.test/v1/items?[REDACTED]');
+  expect(JSON.stringify(result)).not.toContain('SYNTHAPPMARKER');
 });
 
 test('simulator recovery redacts a secret that only matches after JSON decoding', async () => {
@@ -470,14 +471,16 @@ test('simulator recovery redacts a secret that only matches after JSON decoding'
   if (result.source !== 'app-log') throw new Error('expected app-log result');
   expect(result.dump.entries).toHaveLength(1);
   expect(result.dump.entries[0]?.url).toBe('https://api.example.test/v1/items?[REDACTED]');
+  expect(JSON.stringify(result)).not.toContain('SYNTHAPPMARKER');
 });
 
-test('an invalid redaction pattern drops a live window instead of showing its decoded fields', async () => {
+test('an invalid redaction pattern refuses the windows before any history subprocess runs', async () => {
+  const runSimctl = vi.fn();
   const result = await dumpAppleNetworkTraffic(
     host({
       text: `${DECODED_JSON_LINE}\n`,
       env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(' },
-      runSimctl: async () => ({ stdout: `${LOG_HEADER}\n`, stderr: '', exitCode: 0 }),
+      runSimctl,
     }),
     simulator,
     input({ appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
@@ -486,13 +489,13 @@ test('an invalid redaction pattern drops a live window instead of showing its de
 
   if (result.source !== 'app-log') throw new Error('expected app-log result');
   expect(result.dump.entries).toEqual([]);
-  // The window was refused before any line was parsed, so no scan counts moved.
+  // The windows were refused before any line was read, so no scan counts moved and simctl never ran.
   expect(result.dump.scannedLines).toBe(0);
   expect(result.dump.matchedLines).toBe(0);
+  expect(runSimctl).not.toHaveBeenCalled();
   expect(JSON.stringify(result)).not.toContain('SYNTHAPPMARKER');
-  expect(result.notes).toContainEqual(
-    expect.stringContaining('Skipped the live session app-log window'),
-  );
+  expect(result.notes).toContainEqual(expect.stringContaining('Skipped iOS simulator log history'));
+  expect(result.notes.some((note) => note.includes('No HTTP(s) entries'))).toBe(false);
 });
 
 function input(overrides: Partial<NetworkDumpInput> = {}): NetworkDumpInput {

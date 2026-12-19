@@ -70,7 +70,7 @@ export type ProviderAppLogOptions<
 }>;
 
 const UNREDACTABLE_WINDOW_NOTE =
-  'Skipped the session app-log window because AGENT_DEVICE_APP_LOG_REDACT_PATTERNS holds an invalid pattern, so its decoded fields could not be redacted. Fix the pattern to scan logs.';
+  'Skipped the session app-log window because the configured redaction pattern does not compile. Fix the pattern to scan logs.';
 
 /**
  * App-log and app-log-backed network operations for a provider that reads its log tail remotely.
@@ -159,6 +159,7 @@ export function createProviderAppLogOperations<
     ...recovery,
     networkDump: async (input) => {
       const recent = await host.appLogs.readRecent(input, input.maxScanLines);
+      const redaction = host.networkScanRedaction;
       const { dump } = readAdmittedNetworkScan(
         recent.text,
         {
@@ -168,13 +169,14 @@ export function createProviderAppLogOperations<
           lineNumberOffset: recent.skippedLines,
           backend: options.backend,
         },
-        host.networkScanRedaction,
+        redaction,
       );
       const notes: string[] = [];
-      if (host.networkScanRedaction.status === 'unredactable' && recent.text.trim()) {
-        notes.push(UNREDACTABLE_WINDOW_NOTE);
-      }
-      if (dump.entries.length === 0) {
+      // An unredactable configuration refuses the window before any line is read. One note names
+      // the refusal; the dump never claims a search that did not run.
+      const windowRefused = redaction.status === 'unredactable';
+      if (windowRefused && recent.text.trim()) notes.push(UNREDACTABLE_WINDOW_NOTE);
+      if (dump.entries.length === 0 && !windowRefused) {
         notes.push('No HTTP(s) entries were found in recent session app logs.');
       }
       return Object.freeze({ source: 'app-log' as const, backend: options.backend, dump, notes });

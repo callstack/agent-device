@@ -107,15 +107,17 @@ test('the live window redacts a secret that only matches after JSON decoding', a
 
   if (result.source !== 'app-log') throw new Error('expected app-log result');
   expect(result.dump.entries).toHaveLength(1);
-  // The rule replaces its whole match in the decoded URL; `raw` keeps the writer's raw-line form.
+  // The rule replaces its whole match in the decoded URL; the raw line carries the same redaction.
   expect(result.dump.entries[0]?.url).toBe('https://api.example.test/v1/items?[REDACTED]');
+  expect(JSON.stringify(result)).not.toContain('SYNTHANDROIDMARKER');
 });
 
-test('an invalid redaction pattern drops the live window instead of showing its decoded fields', async () => {
+test('an invalid redaction pattern refuses the windows before any logcat subprocess runs', async () => {
+  const command = vi.fn((request: HostCommandRequest) => commandResult(request, '222'));
   const result = await dumpAndroidNetworkTraffic(
     host({
       marker: { status: 'missing' },
-      command: (request) => commandResult(request, '222'),
+      command,
       env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(' },
       appLogText: DECODED_ANDROID_LINE,
       logcat: '',
@@ -127,18 +129,21 @@ test('an invalid redaction pattern drops the live window instead of showing its 
 
   if (result.source !== 'app-log') throw new Error('expected app-log result');
   expect(result.dump.entries).toEqual([]);
-  // The window was refused before any line was parsed, so no scan counts moved.
+  // The windows were refused before any line was read, so no scan counts moved and adb never ran.
   expect(result.dump.scannedLines).toBe(0);
   expect(result.dump.matchedLines).toBe(0);
+  expect(command).not.toHaveBeenCalled();
   expect(JSON.stringify(result)).not.toContain('SYNTHANDROIDMARKER');
-  expect(result.notes).toContainEqual(expect.stringContaining('invalid pattern'));
+  expect(result.notes).toContainEqual(expect.stringContaining('does not compile'));
+  expect(result.notes.some((note) => note.includes('No HTTP(s) entries'))).toBe(false);
 });
 
-test('an invalid redaction pattern refuses the recovery window too', async () => {
+test('an invalid redaction pattern refuses the recovery window without reading it', async () => {
+  const command = vi.fn((request: HostCommandRequest) => commandResult(request, '222'));
   const result = await dumpAndroidNetworkTraffic(
     host({
       marker: { status: 'missing' },
-      command: (request) => commandResult(request, '222'),
+      command,
       env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(' },
       logcat: [
         '01-01 00:00:00.000 I/ActivityManager( 100): Start proc 222:com.example.app/u0a1',
@@ -153,7 +158,8 @@ test('an invalid redaction pattern refuses the recovery window too', async () =>
   if (result.source !== 'app-log') throw new Error('expected app-log result');
   // The live window is empty, so only the refused recovery window explains the empty dump.
   expect(result.dump.entries).toEqual([]);
-  expect(result.notes).toContainEqual(expect.stringContaining('invalid pattern'));
+  expect(command).not.toHaveBeenCalled();
+  expect(result.notes).toContainEqual(expect.stringContaining('does not compile'));
   expect(result.notes.join(' ')).not.toContain('Recovered');
 });
 
