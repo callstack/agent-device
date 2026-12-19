@@ -220,13 +220,40 @@ function measuredPastCover(
 
 test('classifyTouchReceiverReading: the parent run past an unnamed cover confirms only the target identifier', () => {
   const target = { identifier: 'terms', label: 'Terms', rect: COVER_LAB_CONTAINER };
-  // The target's own overflowing child: a matching nonempty identifier at a nesting frame.
+  // The target's own overflowing child: a matching nonempty identifier at the target's own
+  // position within the capture band.
   assert.deepEqual(
     classifyTouchReceiverReading(
       measuredPastCover([{ rect: COVER_LAB_GLYPH }], [{ ...target }]),
       target,
     ),
     { kind: 'target' },
+  );
+  // A larger element carrying the target's identifier at another position — a duplicate-identifier
+  // host or a full-screen ancestor — does not confirm the run: the frame must report the target's
+  // own position.
+  assert.equal(
+    classifyTouchReceiverReading(
+      measuredPastCover(
+        [{ rect: COVER_LAB_OVERLAY }],
+        [{ identifier: 'terms', label: 'Terms', rect: SCREEN }],
+      ),
+      target,
+    ).kind,
+    'other',
+  );
+  const inner = {
+    x: COVER_LAB_CONTAINER.x + 7,
+    y: COVER_LAB_CONTAINER.y + 7,
+    width: 3,
+    height: 3,
+  };
+  assert.equal(
+    classifyTouchReceiverReading(
+      measuredPastCover([{ rect: COVER_LAB_GLYPH }], [{ identifier: 'terms', rect: inner }]),
+      target,
+    ).kind,
+    'other',
   );
   // A common parent above an independent overlay can carry the target's label and no identifier:
   // a label alone never confirms the run.

@@ -19,7 +19,7 @@ type TargetNode = TouchReceiverTarget['node'];
  * carries another identifier. An unnamed target that only nests with an unnamed element cannot be
  * told apart from it, so that read is unknown. The parent run past an unnamed cover (#5533) is
  * heavier evidence than the walked chain: it confirms only an element whose nonempty identifier
- * equals the target's at a frame nesting with the target's, never a label alone.
+ * equals the target's at the target's own position within the capture band, never a label alone.
  */
 export function classifyTouchReceiverReading(
   reading: TouchReceiverReading | undefined,
@@ -69,15 +69,19 @@ export function classifyTouchReceiverReading(
 }
 
 // The parent run past an unnamed cover confirms only the target's own identity: a matching
-// nonempty identifier at a frame nesting with the target's. A label alone never confirms it — a
-// common parent above an independent overlay can carry the target's label without being the
-// target (#5533).
+// nonempty identifier at the target's own position within the capture band. A label alone never
+// confirms it — a common parent above an independent overlay can carry the target's label without
+// being the target — and neither does a larger element carrying the target's identifier at another
+// position, such as a duplicate-identifier host or a full-screen ancestor (#5533).
 function isPastCoverTarget(
   element: TouchReceiverElement,
   identifier: string,
   node: TargetNode,
 ): boolean {
-  return normalizedText(element.identifier) === identifier && nests(element, node);
+  return (
+    normalizedText(element.identifier) === identifier &&
+    areCapturedRectsAtSamePosition(element.rect, node.rect)
+  );
 }
 
 function matchesMenuWrapper(

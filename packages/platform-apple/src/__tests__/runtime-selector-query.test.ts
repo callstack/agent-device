@@ -193,6 +193,17 @@ test('the touch receiver probe projects the parent run past an unnamed cover apa
       pastCover: [{ identifier: 'terms', rect: TARGET_RECT }],
     },
   });
+  // An empty run carries no evidence: the reading stays the chain alone.
+  await expect(
+    readTouchReceiver({
+      receiverRead: 'measured',
+      receiverChain: [{ rect: TARGET_RECT }],
+      receiverPastCover: [],
+    }),
+  ).resolves.toEqual({
+    found: false,
+    touchReceiver: { kind: 'measured', chain: [{ rect: TARGET_RECT }] },
+  });
 });
 
 test('an unreadable parent run answers failed', async () => {

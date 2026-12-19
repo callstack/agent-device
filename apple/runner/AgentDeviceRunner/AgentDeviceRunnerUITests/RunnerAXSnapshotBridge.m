@@ -871,6 +871,11 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     }
     current = parent;
   }
+  if (nil != pastCover) {
+    // The total cap cut the run short: the measured prefix and the partial run still answer,
+    // exactly as the past-cover bound does.
+    return [self touchReceiverReadingWithChain:chain pastCover:pastCover];
+  }
   NSLog(@"AGENT_DEVICE_RUNNER_TOUCH_RECEIVER_FAILED stage=%@ read=%lu", stage,
         (unsigned long)chain.count);
   return nil;
