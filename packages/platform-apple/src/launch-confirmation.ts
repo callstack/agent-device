@@ -273,6 +273,8 @@ async function observeTvLaunch(
     DEFAULT_ALERT_TIMEOUT_MS,
     deadlineAtMs === undefined ? Infinity : timeLeft(deadlineAtMs),
   );
+  signal.throwIfAborted();
+  if (windowMs <= 0) return { outcome: 'unreadable', step: 'runner' };
   const deadline = Deadline.fromTimeoutMs(windowMs);
   try {
     const { value, settled } = await pollUntilSettled({

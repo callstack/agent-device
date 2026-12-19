@@ -214,6 +214,7 @@ test.each(['missing', 'empty', 'error', 'expired', 'background', 'stopped', 'sta
           );
     await vi.runAllTimersAsync();
     await expected;
+    if (scenario === 'expired') expect(reads).toBe(0);
     if (scenario === 'stopped') expect(reads).toBeGreaterThan(1);
     expect(interactor.acceptAlert).not.toHaveBeenCalled();
   },
