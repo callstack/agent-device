@@ -3,7 +3,6 @@
 // record through findCoveringOpenSessionClaim, which never hands out a release token.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import path from 'node:path';
 import { afterEach, test } from 'vitest';
 import * as hostProcess from '@agent-device/host-kit/process';
 import { mkdtempForTestSync, pinOwnProcessStartTime } from '@agent-device/test-kit';

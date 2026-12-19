@@ -89,6 +89,8 @@ import { errorResponse, type DaemonResponse } from '@agent-device/kernel/contrac
 const OPEN_CLAIM_REASONS = {
   // The device lost the claim this open was made with; close the session and open the device again.
   claimLost: { reason: 'claim-lost-during-open' },
+  // A test attempt's borrowed parent claim stopped matching before preparation finished.
+  borrowedClaimLost: { reason: 'borrowed-claim-lost-during-open' },
 } as const satisfies ReasonTable<'open'>;
 
 export type SessionOpenResult =
@@ -636,6 +638,49 @@ function findBorrowedAttemptParentClaim(params: {
   });
 }
 
+/**
+ * Revalidates a borrowed parent claim after async preparation and before any app effects
+ * (#5129). Preparation can take long enough for the parent's claim to be released or replaced,
+ * so the record on this device must still be exactly the ownership this attempt borrowed and the
+ * captured parent session must still be live. The check reads only: it never hands the attempt a
+ * release token, and never touches the record that replaced the borrowed one.
+ */
+function revalidateBorrowedAttemptParentClaim(params: {
+  req: DaemonRequest;
+  host: HostEnvironment;
+  device: DeviceInfo;
+  borrowed: DeviceClaim;
+  sessionStore: SessionStore;
+}): DaemonResponse | undefined {
+  const parentRef = params.req.internal?.testAttemptParent;
+  const requestScopeRoot = resolveCallerScopeRoot(requestCwd(params.req, params.host));
+  const stillHeld =
+    parentRef !== undefined &&
+    params.sessionStore.resolveCurrent(parentRef) !== undefined &&
+    findCoveringOpenSessionClaim({
+      device: params.device,
+      parentOwnership: {
+        deviceKey: params.borrowed.deviceKey,
+        ownerToken: params.borrowed.ownerToken,
+        ownerPid: params.borrowed.ownerPid,
+        ownerStartTime: params.borrowed.ownerStartTime,
+      },
+      coveredClaimIsOwnedByRequest: (claim) =>
+        resolveCallerScopeRoot(claim.workspace) === requestScopeRoot,
+      env: params.host.env,
+    }) !== undefined;
+  if (stillHeld) return undefined;
+  return errorResponse(
+    'DEVICE_IN_USE',
+    `${params.device.name} no longer holds the claim this attempt borrowed from its parent session.`,
+    {
+      reason: OPEN_CLAIM_REASONS.borrowedClaimLost.reason,
+      deviceKey: params.borrowed.deviceKey,
+      hint: 'The parent session released or lost the device before this attempt finished preparing.',
+    },
+  );
+}
+
 export async function openNewSessionWithDeviceClaim(params: {
   host: HostEnvironment;
   req: SessionOpenRequest;
@@ -734,6 +779,18 @@ export async function openNewSessionWithDeviceClaim(params: {
       claimOwnerVisible(req, sessionStore, owner),
     );
     if (reclaimed) return { type: 'response', response: reclaimed };
+    // A borrowed open renews nothing, so re-verify the parent's claim after preparation and
+    // before any app effect; a claim replaced during preparation stops the dispatch.
+    if (borrowedParentClaim !== undefined) {
+      const lost = revalidateBorrowedAttemptParentClaim({
+        req,
+        host: params.host,
+        device,
+        borrowed: borrowedParentClaim,
+        sessionStore,
+      });
+      if (lost) return { type: 'response', response: lost };
+    }
     effects.mayHaveStarted = true;
     const requestedPositionals = req.positionals ?? [];
     // `open <app> <url>` carries both positionals. Collapsing to the resolved target would drop the
