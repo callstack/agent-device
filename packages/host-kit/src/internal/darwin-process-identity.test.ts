@@ -9,35 +9,23 @@ import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
 import {
   isProcessZombie,
   loadDarwinIdentityObserver,
+  loadDarwinIdentityObserverFrom,
   readHostProcessIdentityObservations,
   readProcessCommand,
   readProcessIdentityFacts,
   readProcessStartTime,
 } from './host-process.ts';
+import type { DarwinIdentityObservation, DarwinIdentityObserver } from './host-process-types.ts';
 
-// #2376: the darwin observer's evidence regressions — computed argv offsets keep the
-// environment out, the double read rejects a collection that races an exec, and malformed or
-// truncated buffers are rejected before any pointer advances. Reader-side tests run on real
-// synthetic children: Darwin identity never consults the process table.
+// #2376: the darwin observer's evidence regressions, on real synthetic children: Darwin identity
+// never consults the process table.
 
 const macosOnly = process.platform === 'darwin' ? test : test.skip;
-
-type DarwinObserved = Readonly<{
-  status: string;
-  errno: string;
-  state: string;
-  birth: string;
-  command: string | null;
-  commandOutcome: string;
-  commandErrno: string;
-}>;
 
 function darwinObserver() {
   return createRequire(import.meta.url)(
     path.resolve(import.meta.dirname, '../../../../native/darwin-process-identity.node'),
-  ) as {
-    observe(pid: number): DarwinObserved;
-    list(): ReadonlyArray<{ pid: number; ppid: number }>;
+  ) as DarwinIdentityObserver & {
     parseBuffer(buffer: Uint8Array): { outcome: string; errno: string; command: string | null };
   };
 }
@@ -154,6 +142,15 @@ macosOnly(
         command: null,
         zombie: true,
       });
+      // The zombie's refused command read is observed at its matching birth.
+      const disclosed: unknown[] = [];
+      assert.equal(
+        readProcessCommand(zombiePid, `macos:${observed.birth}`, (failure) =>
+          disclosed.push(failure),
+        ),
+        null,
+      );
+      assert.equal(disclosed.length, 1);
     } finally {
       holder.kill('SIGKILL');
       await once(holder, 'exit');
@@ -169,74 +166,53 @@ function bufferOf(head: number, segments: string[]): Uint8Array {
 
 // The parser fixtures need the addon, which only a darwin build produces.
 test.describe.skipIf(process.platform !== 'darwin')('parseBuffer fixtures', () => {
-  test.each([
-    [
-      'the short-path hazard: an empty argv[0] after a four-byte path',
+  test('the parser reads exactly argc strings and rejects what it cannot prove', () => {
+    const parsedOf = (buffer: Uint8Array) => darwinObserver().parseBuffer(buffer);
+    // The short-path hazard: an empty argv[0] after a four-byte path reads as the empty argument it is.
+    const hazard = parsedOf(
       bufferOf(2, ['./x\0', '\0\0\0\0', '\0', '123456\0', 'SENTINEL=leak\0']),
-      { outcome: 'read', command: ' 123456' },
-    ],
-    [
-      'an internal empty argument stays empty',
-      bufferOf(3, ['/x\0', '\0\0\0\0\0', 'a\0', '\0', 'b\0']),
-      { outcome: 'read', command: 'a  b' },
-    ],
-    [
-      'an argc reaching past the buffer is malformed',
-      bufferOf(5, ['/x\0', '\0\0\0\0\0', 'a\0']),
-      { outcome: 'malformed', command: null },
-    ],
-    [
-      'a missing path terminator is malformed',
-      bufferOf(2, ['aaaaaaaaaaaaaaaa']),
-      { outcome: 'malformed', command: null },
-    ],
-    [
-      'inconsistent padding is malformed',
-      bufferOf(2, ['./x\0', '\0A\0\0\0', '\0', 'a\0']),
-      { outcome: 'malformed', command: null },
-    ],
-    [
-      'a string truncated by the tail is malformed',
-      bufferOf(2, ['/x\0', '\0\0\0\0\0', 'ab\0', 'c']),
-      { outcome: 'malformed', command: null },
-    ],
-    [
-      'argc zero is malformed',
-      bufferOf(0, ['/x\0', '\0\0\0\0\0\0\0\0', 'a\0']),
-      { outcome: 'malformed', command: null },
-    ],
-    [
-      'a negative argc is malformed',
-      bufferOf(-1, ['/x\0']),
-      { outcome: 'malformed', command: null },
-    ],
-    [
-      'an absurd argc is malformed',
-      bufferOf(5000, ['/x\0']),
-      { outcome: 'malformed', command: null },
-    ],
-  ] as const)('parseBuffer rejects what it cannot prove: %s', (_label, buffer, expected) => {
-    const parsed = darwinObserver().parseBuffer(buffer);
-    assert.equal(parsed.outcome, expected.outcome);
-    assert.equal(parsed.command, expected.command);
-    assert.ok(!parsed.command?.includes('leak'), 'no environment value enters the command');
+    );
+    assert.equal(hazard.outcome, 'read');
+    assert.equal(hazard.command, ' 123456');
+    assert.ok(!hazard.command?.includes('leak'), 'no environment value enters the command');
+    const inner = parsedOf(bufferOf(3, ['/x\0', '\0\0\0\0\0', 'a\0', '\0', 'b\0']));
+    assert.equal(inner.outcome, 'read');
+    assert.equal(inner.command, 'a  b');
+    // Every malformed buffer is rejected before any pointer advances, naming no command.
+    const malformed = [
+      ['an argc reaching past the buffer', bufferOf(5, ['/x\0', '\0\0\0\0\0', 'a\0'])],
+      ['a missing path terminator', bufferOf(2, ['aaaaaaaaaaaaaaaa'])],
+      ['inconsistent padding', bufferOf(2, ['./x\0', '\0A\0\0\0', '\0', 'a\0'])],
+      ['a string truncated by the tail', bufferOf(2, ['/x\0', '\0\0\0\0\0', 'ab\0', 'c'])],
+      ['argc zero', bufferOf(0, ['/x\0', '\0\0\0\0\0\0\0\0', 'a\0'])],
+      ['a negative argc', bufferOf(-1, ['/x\0'])],
+      ['an absurd argc', bufferOf(5000, ['/x\0'])],
+    ] as const;
+    for (const [label, buffer] of malformed) {
+      const parsed = parsedOf(buffer);
+      assert.equal(parsed.outcome, 'malformed', label);
+      assert.equal(parsed.command, null, label);
+    }
   });
 });
 
 test('the loader types an absent artifact and a broken binary distinctly', () => {
-  const absent = loadDarwinIdentityObserver([]);
-  assert.ok('failure' in absent, 'no candidate names an artifact');
-  assert.equal((absent.failure.error as NodeJS.ErrnoException).code, 'ENOENT');
-
-  const dir = mkdtempForTestSync('agent-device-2376-broken-');
+  const dir = mkdtempForTestSync('agent-device-2376-loader-');
   try {
+    const absent = loadDarwinIdentityObserverFrom(path.join(dir, 'absent.node'));
+    assert.ok('failure' in absent, 'a missing artifact is a failure');
+    assert.equal((absent.failure.error as NodeJS.ErrnoException).code, 'ENOENT');
     const broken = path.join(dir, 'darwin-process-identity.node');
     fs.writeFileSync(broken, 'not a mach-o bundle');
-    const load = loadDarwinIdentityObserver([broken]);
+    const load = loadDarwinIdentityObserverFrom(broken);
     assert.ok('failure' in load, 'a present artifact that will not load is a failure');
     assert.notEqual((load.failure.error as NodeJS.ErrnoException).code, 'ENOENT');
     assert.equal(load.failure.tool, 'darwin-process-identity');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+  assert.ok(
+    'observer' in loadDarwinIdentityObserver(),
+    'the source layout resolves the built artifact',
+  );
 });

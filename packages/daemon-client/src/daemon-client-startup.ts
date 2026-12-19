@@ -501,7 +501,6 @@ function resolveStartupFailureHint(
   }
 }
 
-/** The refused-read disclosure: what the read answered and the short action; no cause is inferred. */
 function resolveStartupIdentityRefusalHint(
   identityUnavailable: ProcessIdentityReadUnavailable | undefined,
 ): string {
@@ -585,7 +584,6 @@ async function attemptLocalDaemonStartup(
   };
 }
 
-/** The outcome the startup wait itself reached, before the identity evidence is weighed. */
 function progressReasonOfStartup(
   kind: 'early_exit' | 'exit_unobserved' | 'stalled' | 'ceiling',
   listenDenied: boolean,
@@ -596,7 +594,6 @@ function progressReasonOfStartup(
   return DAEMON_UNAVAILABLE_REASONS.startupExited.reason;
 }
 
-/** The launch's own birth-read failure when that read never ran; anything else keeps the ordinary diagnosis. */
 function readStartupIdentityRefusal(
   launch: DaemonStartupLaunch,
 ): ProcessIdentityReadUnavailable | undefined {

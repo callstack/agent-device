@@ -4,6 +4,10 @@ import path from 'node:path';
 import type { ExecOptions } from './exec.ts';
 import { runCmd, runCmdSync, withoutCommandExecutorOverride } from './exec.ts';
 import type {
+  DarwinIdentity,
+  DarwinIdentityObservation,
+  DarwinIdentityObserver,
+  DarwinIdentityObserverLoad,
   GracefulStopSignal,
   HostProcessIdentityFacts,
   HostProcessIdentityObservation,
@@ -23,6 +27,7 @@ import type {
 import type { ReasonTable } from '@agent-device/kernel/errors';
 
 export type {
+  DarwinIdentity,
   GracefulStopSignal,
   HostEnvironmentSource,
   HostProcessIdentityFacts,
@@ -285,76 +290,54 @@ export function processStartTimesDiffer(
   return source !== undefined && source === startTimeTokenSource(right) && left !== right;
 }
 
-// #2376: the one typed Darwin identity owner. The native observer — reviewed C in packages/host-kit/native, built universal by `pnpm build` on macOS, resolved from the package's own source and dist layouts — answers every Darwin identity question from KERN_PROC_PID (explicit state, microsecond birth) and KERN_PROCARGS2 (argc-bounded argv); the process table is never consulted.
-type DarwinIdentityObservation = Readonly<{
-  status: string;
-  errno: string;
-  state: string;
-  birth: string;
-  command: string | null;
-  commandOutcome: string;
-  commandErrno: string;
-}>;
+// #2376: the one typed Darwin identity owner; the addon's evidence rules live in its C source.
+// The artifact is the package's native/ directory, reached through the one layout this module runs
+// from; an unknown layout is a typed failure, and nothing searches anywhere else.
+function darwinIdentityArtifact(): string | null {
+  const dir = import.meta.dirname;
+  const source = path.basename(dir) === 'internal' && path.basename(path.dirname(dir)) === 'src';
+  const bundled = path.basename(dir) === 'src' && path.basename(path.dirname(dir)) === 'dist';
+  if (!source && !bundled) return null;
+  return path.resolve(
+    dir,
+    source ? '../../../..' : '../..',
+    'native',
+    'darwin-process-identity.node',
+  );
+}
 
-type DarwinIdentityObserver = Readonly<{
-  observe(pid: number): DarwinIdentityObservation;
-  list(): ReadonlyArray<{ pid: number; ppid: number }>;
-}>;
+const darwinFailure = (error: unknown): DarwinIdentityObserverLoad => ({
+  failure: { error, tool: 'darwin-process-identity' },
+});
 
-type DarwinIdentityObserverLoad = Readonly<
-  { observer: DarwinIdentityObserver } | { failure: ProcessIdentityReadFailure }
->;
-
-const DARWIN_ARTIFACT_CANDIDATES = ['../../../../native', '../../native'] as const;
+/** One artifact path, loaded purely: the observer, or its true failure — absent, or broken. */
+export function loadDarwinIdentityObserverFrom(artifact: string): DarwinIdentityObserverLoad {
+  if (!fs.existsSync(artifact))
+    return darwinFailure(
+      Object.assign(new Error('the darwin-process-identity addon is not built'), {
+        code: 'ENOENT',
+      }),
+    );
+  try {
+    return { observer: createRequire(import.meta.url)(artifact) as DarwinIdentityObserver };
+  } catch (error) {
+    return darwinFailure(error instanceof Error ? error : new Error(String(error)));
+  }
+}
 
 let darwinIdentityObserverLoad: DarwinIdentityObserverLoad | undefined;
 
-export function loadDarwinIdentityObserver(
-  candidates: readonly string[] = DARWIN_ARTIFACT_CANDIDATES,
-): DarwinIdentityObserverLoad {
-  const memoized = candidates === DARWIN_ARTIFACT_CANDIDATES;
-  if (memoized && darwinIdentityObserverLoad !== undefined) return darwinIdentityObserverLoad;
-  const remember = (load: DarwinIdentityObserverLoad): DarwinIdentityObserverLoad => {
-    if (memoized) darwinIdentityObserverLoad = load;
-    return load;
-  };
-  const require = createRequire(import.meta.url);
-  for (const candidate of candidates) {
-    const artifact = path.isAbsolute(candidate)
-      ? candidate
-      : path.resolve(import.meta.dirname, candidate, 'darwin-process-identity.node');
-    if (!fs.existsSync(artifact)) continue;
-    try {
-      return remember({ observer: require(artifact) as DarwinIdentityObserver });
-    } catch (error) {
-      return remember({
-        failure: {
-          error: error instanceof Error ? error : new Error(String(error)),
-          tool: 'darwin-process-identity',
-        },
-      });
-    }
-  }
-  return remember({
-    failure: {
-      error: Object.assign(new Error('the darwin-process-identity addon is not built'), {
-        code: 'ENOENT',
-      }),
-      tool: 'darwin-process-identity',
-    },
-  });
+export function loadDarwinIdentityObserver(): DarwinIdentityObserverLoad {
+  if (darwinIdentityObserverLoad !== undefined) return darwinIdentityObserverLoad;
+  const artifact = darwinIdentityArtifact();
+  darwinIdentityObserverLoad =
+    artifact === null
+      ? darwinFailure(
+          new Error('the darwin-process-identity addon has no artifact for this layout'),
+        )
+      : loadDarwinIdentityObserverFrom(artifact);
+  return darwinIdentityObserverLoad;
 }
-
-export type DarwinIdentity =
-  | Readonly<{
-      outcome: 'observed';
-      state: string;
-      startTime: string;
-      command: string | null;
-      commandFailure?: ProcessIdentityReadFailure;
-    }>
-  | Readonly<{ outcome: 'released' }>
-  | Readonly<{ outcome: 'unanswered'; failure?: ProcessIdentityReadFailure }>;
 
 export function readDarwinIdentity(pid: number): DarwinIdentity {
   if (!Number.isInteger(pid) || pid <= 0) return { outcome: 'released' };
@@ -412,6 +395,7 @@ function readDarwinCommand(
   if (observed.outcome === 'unanswered' && observed.failure) onUnavailable?.(observed.failure);
   if (observed.outcome !== 'observed') return null;
   if (expectedStartTime !== undefined && observed.startTime !== expectedStartTime) return null;
+  if (observed.commandFailure) onUnavailable?.(observed.commandFailure);
   return observed.command;
 }
 

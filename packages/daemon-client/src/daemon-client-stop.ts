@@ -38,9 +38,8 @@ const DAEMON_STOP_REFUSAL_REASONS = {
   // The registered daemon has the connection's pid, but no readable start time proves it is the same
   // lifetime or a successor, so nothing was signaled.
   identityUnproven: { reason: 'daemon-identity-unproven' },
-  // This stop could not complete process-identity verification because a process-identity read was
-  // unavailable — an earlier signal may already have been sent; `details.identityUnavailable` names
-  // the unavailable read.
+  // A process-identity read was unavailable, so verification could not complete — an earlier
+  // signal may already have been sent; `details.identityUnavailable` names the read.
   identityReadRefused: { reason: 'daemon-identity-read-refused' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 
@@ -139,11 +138,8 @@ function exitedButRetirementContended(error: unknown): boolean {
   );
 }
 
-/**
- * Names the refusal a stop already reached, carrying the original details (including the signal the
- * failed stage recorded) on unchanged. A stop may have signaled before the read was refused, so the
- * hint says the exit could not be confirmed, never silence; evidence absent keeps the original error.
- */
+// A stop may have signaled before the read was refused, so the hint says the exit could not be
+// confirmed, never silence; evidence absent keeps the original error.
 function discloseIdentityReadRefusal(error: unknown, paths: DaemonPaths): unknown {
   if (!(error instanceof AppError)) return error;
   const unavailable = readIdentityReadRefusal(error.details?.identityUnavailable);

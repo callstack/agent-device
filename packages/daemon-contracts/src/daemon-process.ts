@@ -51,7 +51,6 @@ export function isAgentDeviceDaemonProcess(
   return isAgentDeviceDaemonCommand(command);
 }
 
-/** One validated observation: the explicit state, the bracketed birth and the command answer for one lifetime. */
 function isDarwinDaemonProcess(
   pid: number,
   expectedStartTime: string,

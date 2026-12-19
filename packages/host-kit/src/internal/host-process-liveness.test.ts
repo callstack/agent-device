@@ -684,7 +684,6 @@ test.each([
 
 // #2376: the failure of a read that never ran, captured at the read that lost the evidence.
 
-/** An ordinary errno fixture: the shape the reads' exec layer leaves behind, without any AppError. */
 function errnoError(code: string): Error {
   return Object.assign(new Error(`spawn refused with ${code}`), { code });
 }
@@ -778,37 +777,22 @@ test('the command read observes its refused start-check and its refused command 
 
 test('the classifier names the errno the read met, and never its message', () => {
   const tool = '/bin/ps';
-  assert.deepEqual(classifyProcessIdentityReadFailure({ error: errnoError('EPERM'), tool }), {
-    reason: 'process-identity-read-denied',
-    tool,
-    errno: 'EPERM',
-  });
-  assert.deepEqual(classifyProcessIdentityReadFailure({ error: errnoError('EACCES'), tool }), {
-    reason: 'process-identity-read-denied',
-    tool,
-    errno: 'EACCES',
-  });
-  assert.deepEqual(classifyProcessIdentityReadFailure({ error: errnoError('ENOENT'), tool }), {
-    reason: 'process-identity-tool-missing',
-    tool,
-    errno: 'ENOENT',
-  });
+  const denied = { reason: 'process-identity-read-denied', tool };
   // exec leaves the errno under its own error: the walk finds it there.
   const wrapped = new Error('Failed to run /bin/ps', { cause: errnoError('EPERM') });
-  assert.deepEqual(classifyProcessIdentityReadFailure({ error: wrapped, tool }), {
-    reason: 'process-identity-read-denied',
-    tool,
-    errno: 'EPERM',
-  });
-  assert.deepEqual(classifyProcessIdentityReadFailure({ error: new Error('mystery'), tool }), {
-    reason: 'process-identity-read-failed',
-    tool,
-  });
-  mockIsCommandTimeoutError.mockReturnValueOnce(true);
-  assert.deepEqual(classifyProcessIdentityReadFailure({ error: new Error('deadlined'), tool }), {
-    reason: 'process-identity-read-timeout',
-    tool,
-  });
+  const deadlined = new Error('deadlined');
+  mockIsCommandTimeoutError.mockImplementation((error) => error === deadlined);
+  const cases = [
+    [errnoError('EPERM'), { ...denied, errno: 'EPERM' }],
+    [errnoError('EACCES'), { ...denied, errno: 'EACCES' }],
+    [errnoError('ENOENT'), { reason: 'process-identity-tool-missing', tool, errno: 'ENOENT' }],
+    [wrapped, { ...denied, errno: 'EPERM' }],
+    [new Error('mystery'), { reason: 'process-identity-read-failed', tool }],
+    [deadlined, { reason: 'process-identity-read-timeout', tool }],
+  ] as const;
+  for (const [error, expected] of cases) {
+    assert.deepEqual(classifyProcessIdentityReadFailure({ error, tool }), expected);
+  }
 });
 
 test('the classifier names the real exec failures of a refused spawn and a missing tool', async () => {
@@ -820,25 +804,22 @@ test('the classifier names the real exec failures of a refused spawn and a missi
     const notExecutable = path.join(dir, 'ps');
     fs.writeFileSync(notExecutable, '#!/bin/sh\n');
     fs.chmodSync(notExecutable, 0o644);
-    let refused: unknown;
-    try {
-      realRunCmdSync(notExecutable, [], { allowFailure: true });
-    } catch (error) {
-      refused = error;
-    }
-    assert.ok(refused instanceof Error, 'expected the refused spawn to throw');
+    const spawnErrorOf = (target: string): Error => {
+      try {
+        realRunCmdSync(target, [], { allowFailure: true });
+      } catch (error) {
+        assert.ok(error instanceof Error, `the spawn of ${target} throws`);
+        return error;
+      }
+      return assert.fail(`${target} was expected to fail`);
+    };
+    const refused = spawnErrorOf(notExecutable);
     assert.deepEqual(classifyProcessIdentityReadFailure({ error: refused, tool: notExecutable }), {
       reason: 'process-identity-read-denied',
       tool: notExecutable,
       errno: 'EACCES',
     });
-    let missing: unknown;
-    try {
-      realRunCmdSync(path.join(dir, 'no-such-tool'), [], { allowFailure: true });
-    } catch (error) {
-      missing = error;
-    }
-    assert.ok(missing instanceof Error, 'expected the missing tool to throw');
+    const missing = spawnErrorOf(path.join(dir, 'no-such-tool'));
     assert.deepEqual(classifyProcessIdentityReadFailure({ error: missing, tool: 'no-such-tool' }), {
       reason: 'process-identity-tool-missing',
       tool: 'no-such-tool',
@@ -851,29 +832,14 @@ test('the classifier names the real exec failures of a refused spawn and a missi
 
 test('only a host refusal counts as a refusal for the disclosure gates', () => {
   const tool = '/bin/ps';
-  assert.equal(
-    isProcessIdentityReadRefusal({
-      reason: 'process-identity-read-denied',
-      tool,
-      errno: 'EPERM',
-    }),
-    true,
-  );
-  assert.equal(
-    isProcessIdentityReadRefusal({
-      reason: 'process-identity-tool-missing',
-      tool,
-      errno: 'ENOENT',
-    }),
-    true,
-  );
-  // A read that ran and failed, or ran out of time, stays ordinary unknown evidence.
-  assert.equal(
-    isProcessIdentityReadRefusal({ reason: 'process-identity-read-timeout', tool }),
-    false,
-  );
-  assert.equal(
-    isProcessIdentityReadRefusal({ reason: 'process-identity-read-failed', tool, errno: 'EBUSY' }),
-    false,
-  );
+  const cases = [
+    [{ reason: 'process-identity-read-denied', tool, errno: 'EPERM' }, true],
+    [{ reason: 'process-identity-tool-missing', tool, errno: 'ENOENT' }, true],
+    // A read that ran and failed, or ran out of time, stays ordinary unknown evidence.
+    [{ reason: 'process-identity-read-timeout', tool }, false],
+    [{ reason: 'process-identity-read-failed', tool, errno: 'EBUSY' }, false],
+  ] as const;
+  for (const [unavailable, refusal] of cases) {
+    assert.equal(isProcessIdentityReadRefusal(unavailable), refusal);
+  }
 });

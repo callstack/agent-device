@@ -9,9 +9,8 @@ import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { captureHostEnvironment } from '@agent-device/host-kit/environment';
 import * as hostProcess from '@agent-device/host-kit/process';
 
-// #2376: the real startup wait, a fabricated child, and a birth read pinned at the production seam.
-// The failure must name the unavailable read and its short action, never host load, a sandbox, or
-// escalation, and no signal may reach any process.
+// #2376: the failure must name the unavailable read and its short action, never host load, a
+// sandbox, or escalation, and no signal may reach any process.
 vi.mock('@agent-device/host-kit/command', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/command')>()),
   runCmdDetachedMonitored: vi.fn(),
@@ -45,18 +44,14 @@ afterEach(() => {
   pause.mockReset();
 });
 
-/** An ordinary errno fixture at the production read seam, with no error-class import. */
 function errnoError(code: string): Error {
   return Object.assign(new Error(`spawn refused with ${code}`), { code });
 }
 
 type BirthRead = { startTime: null; errno?: string } | { startTime: string };
 
-/**
- * A launched daemon that stays alive and unregistered: the spawn mock reports a fabricated pid and
- * the liveness map keeps it alive. `birth` is the answer of the launch's own birth read at the
- * production seam; an `errno` is the failure its own failed read meets, through the observer.
- */
+// A launched daemon that stays alive and unregistered; `birth` answers the launch's own birth
+// read at the production seam, and an `errno` is the failure its own failed read meets.
 function launchedWithBirthRead(birth: BirthRead): void {
   vi.spyOn(hostProcess, 'readProcessStartTime').mockImplementation((_pid, onUnavailable) => {
     if (birth.startTime === null && birth.errno !== undefined)
@@ -79,7 +74,6 @@ function stallOnFirstWakeUp(): void {
   });
 }
 
-/** A stalled startup at the fabricated child: the clock, the spawn, the birth read, every signal stubbed. */
 function stalledStartup(birth: BirthRead): { paths: DaemonPaths; signals: Mock } {
   vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '120000');
   const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-identity-'));

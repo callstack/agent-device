@@ -20,9 +20,7 @@ export type OwnerIdentity = {
 
 /**
  * Why an identity read produced no evidence: nested `details.identityUnavailable` diagnostics, not
- * thrown reasons. A refused read and a missing tool are distinct, and neither proves a sandbox:
- * `denied` — the host refused the tool; `toolMissing` — not installed; `timeout` — the budget ran
- * out; `failed` — anything else, which `errno` names when the host gave one.
+ * thrown reasons. A refused read and a missing tool are distinct, and neither proves a sandbox.
  */
 export const PROCESS_IDENTITY_READ_REASONS = {
   denied: 'process-identity-read-denied',

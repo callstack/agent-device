@@ -514,8 +514,7 @@ test('a quiesce with the wrong token or for another daemon instance leaves the d
 });
 
 // #2376: a daemon whose own identity read the host refused cannot prove its lifetime, so a
-// lifecycle fence is unverifiable. The read's own failure names that, and daemon.log records it;
-// a daemon whose read answered keeps every answer it gave before.
+// lifecycle fence is unverifiable; a daemon whose read answered keeps every answer it gave before.
 test('a daemon the host will not let prove its lifetime refuses a matching fence with the identity refusal', async () => {
   mockUnreadableDaemonIdentity({
     reason: 'process-identity-read-denied',
@@ -535,7 +534,6 @@ test('a daemon the host will not let prove its lifetime refuses a matching fence
         errno: 'EPERM',
       },
     });
-    // The refusal is about the daemon's own unreadable identity, not the caller's fence.
     expect(probe.identityUnavailableDiagnostics).toBe(1);
     expect((await daemon.sessionList()).ok).toBe(true);
   } finally {
@@ -543,22 +541,29 @@ test('a daemon the host will not let prove its lifetime refuses a matching fence
   }
 });
 
+const timeout = {
+  reason: 'process-identity-read-timeout',
+  tool: '/bin/ps',
+} as ProcessIdentityReadUnavailable;
+
 test.each([
-  ['an answered read that named nothing', undefined, 0],
+  ['an answered read that named nothing', undefined, undefined, 0],
+  ['a timeout', timeout, undefined, 1],
   [
-    'a timeout',
-    { reason: 'process-identity-read-timeout', tool: '/bin/ps' } as ProcessIdentityReadUnavailable,
+    'a refused read behind another instance fence',
+    { reason: 'process-identity-tool-missing', tool: '/bin/ps', errno: 'ENOENT' },
+    { pid: process.pid + 1 },
     1,
   ],
 ] as const)(
   'a daemon with %s keeps the instance mismatch at the lifecycle gate',
-  async (_label, unavailable, diagnostics) => {
+  async (_label, unavailable, fence, diagnostics) => {
     // daemon.log records every unreadable identity; the runtime withholds non-refusals, so only a
     // host refusal rewrites the instance mismatch.
     mockUnreadableDaemonIdentity(unavailable);
     const daemon = await bootDaemon();
     try {
-      const refusal = await daemon.quiesce();
+      const refusal = await daemon.quiesce(fence);
       expect(reasonOf(refusal)).toBe('daemon-instance-mismatch');
       expect(probe.identityUnavailableDiagnostics).toBe(diagnostics);
     } finally {
@@ -567,22 +572,6 @@ test.each([
   },
 );
 
-test('a fence for another instance is still an instance mismatch when the identity read was refused', async () => {
-  mockUnreadableDaemonIdentity({
-    reason: 'process-identity-tool-missing',
-    tool: '/bin/ps',
-    errno: 'ENOENT',
-  });
-  const daemon = await bootDaemon();
-  try {
-    const refusal = await daemon.quiesce({ pid: process.pid + 1 });
-    expect(reasonOf(refusal)).toBe('daemon-instance-mismatch');
-  } finally {
-    await daemon.runtime.close();
-  }
-});
-
-/** The daemon's own identity read answers nothing, with `unavailable` as its read's failure. */
 function mockUnreadableDaemonIdentity(
   unavailable: ProcessIdentityReadUnavailable | undefined,
 ): void {

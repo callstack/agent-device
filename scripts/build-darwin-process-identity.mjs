@@ -1,11 +1,6 @@
 // #2376: builds the Darwin process-identity addon as one universal (arm64 + x86_64) N-API bundle.
-//
-// This runs inside `pnpm build`, so the local CLI and the release pipeline (release:prepare calls
-// the same build on its macos build host) produce the identical artifact from the same reviewed
-// source. The published package ships the prebuilt binary, so a consumer install compiles nothing;
-// no workflow changes and no npm dependencies are involved — only the system clang and the
-// headers of the Node running the build. Non-macOS builds skip: the addon is loaded only on
-// darwin, and every other platform answers identity from /proc or the process table.
+// `pnpm build` runs it, so the published package ships the prebuilt binary and a consumer install
+// compiles nothing; non-macOS builds skip — the addon loads only on darwin.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';

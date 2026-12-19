@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { beforeEach, test, vi } from 'vitest';
 import type { CommandExecutorOverride } from './exec.ts';
 
-const { mockRunCmdSync } = vi.hoisted(() => ({ mockRunCmdSync: vi.fn() }));
+// The sync arch probe runs the exec layer's own spawnSync; the tests answer it at that boundary.
+const { mockSpawnSync } = vi.hoisted(() => ({ mockSpawnSync: vi.fn() }));
 
-vi.mock('./exec.ts', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./exec.ts')>()),
-  runCmdSync: mockRunCmdSync,
+vi.mock('node:child_process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:child_process')>()),
+  spawnSync: mockSpawnSync,
 }));
 
 let withCommandExecutorOverride: typeof import('./exec.ts').withCommandExecutorOverride;
@@ -16,7 +17,7 @@ let resolveHostCpuArch: typeof import('./host-process.ts').resolveHostCpuArch;
 
 // The host CPU arch is resolved once per module instance, so each test gets a fresh one.
 beforeEach(async () => {
-  mockRunCmdSync.mockReset();
+  mockSpawnSync.mockReset();
   vi.resetModules();
   ({ withCommandExecutorOverride } = await import('./exec.ts'));
   ({ readHostCpuArch, readHostCpuArchSync, resolveHostCpuArch } =
@@ -86,17 +87,17 @@ test('the per-process value a Rosetta-translated process resolves is the one syn
     assert.equal(resolved, 'arm64');
     assert.equal(readHostCpuArchSync(), 'arm64');
     assert.equal(sysctl.calls.length, 1);
-    assert.equal(mockRunCmdSync.mock.calls.length, 0);
+    assert.equal(mockSpawnSync.mock.calls.length, 0);
   });
 });
 
 test('a Rosetta-translated process resolves arm64 through the sync path first, and async callers share it', async () => {
   await asDarwinX64Process(async () => {
-    mockRunCmdSync.mockReturnValue({ stdout: '1\n', stderr: '', exitCode: 0 });
+    mockSpawnSync.mockReturnValue({ status: 0, stdout: '1\n', stderr: '', signal: null });
     assert.equal(readHostCpuArchSync(), 'arm64');
     assert.deepEqual(
-      mockRunCmdSync.mock.calls.map(([command, args]) => [command, ...args]),
-      [['/usr/sbin/sysctl', '-n', 'hw.optional.arm64']],
+      mockSpawnSync.mock.calls.map(([command, args]) => [command, args]),
+      [['/usr/sbin/sysctl', ['-n', 'hw.optional.arm64']]],
     );
 
     const sysctl = sysctlAnswering({ stdout: '0\n' });
@@ -108,7 +109,7 @@ test('a Rosetta-translated process resolves arm64 through the sync path first, a
 
 test('a sync read on an Intel Mac reports x86_64', async () => {
   await asDarwinX64Process(async () => {
-    mockRunCmdSync.mockReturnValue({ stdout: '', stderr: '', exitCode: 1 });
+    mockSpawnSync.mockReturnValue({ status: 1, stdout: '', stderr: '', signal: null });
     assert.equal(readHostCpuArchSync(), 'x86_64');
   });
 });
