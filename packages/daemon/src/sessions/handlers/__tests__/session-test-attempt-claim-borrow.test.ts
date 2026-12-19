@@ -78,7 +78,8 @@ import {
 } from '@agent-device/kernel/errors';
 import { SessionStore } from '../../../core/session-store.ts';
 import type { SessionRef } from '../../../core/session-state.ts';
-import type { DaemonRequest, DaemonResponse } from '../../../core/daemon-request.ts';
+import type { DaemonRequest } from '../../../core/daemon-request.ts';
+import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { retainOrphanedDeviceClaims } from '../../../__tests__/support/device-claim-store.ts';
 
@@ -147,7 +148,13 @@ function harness(sessionStore: SessionStore) {
       sessionName: request.session,
       logPath,
       sessionStore,
-      invoke: async (nested) => await run(nested),
+      invoke: async (nested) => {
+        const nestedResponse = await run(nested);
+        if (nestedResponse === null) {
+          throw new Error(`Nested command had no handler: ${nested.command}`);
+        }
+        return nestedResponse;
+      },
     });
   // The real snapshot route over the suite's snapshot runtime fixture: a genuine device read of
   // the parent's bound device, not a synthetic admission call.
@@ -158,6 +165,7 @@ function harness(sessionStore: SessionStore) {
   ): Promise<DaemonResponse | null> =>
     await handleSnapshotCommandsWithRuntime({
       createCommandSurface: fakeCreateCommandSurface,
+      platformServices: daemonPlatformServicesFixture(),
       req: {
         token: 'test',
         command: 'snapshot',
@@ -592,6 +600,44 @@ test('a same-address record with a changed token is refused while the parent ref
   const after = inspectDeviceClaims({}, process.env);
   assert.equal(after.length, 1);
   assert.equal(after[0]?.claim?.ownerToken, 'a-replacement-token');
+});
+
+test('a claim replaced during preparation stops the borrowed open and leaves the replacement intact', async () => {
+  const { sessionStore } = setup();
+  const root = mkdtempForTestSync('agent-device-attempt-prepare-replace-');
+  const { run } = harness(sessionStore);
+  await openParent(run, root);
+  const captured = sessionStore.lookup(PARENT) as SessionRef;
+
+  // During preparation, replace the device record with a different session's claim.
+  mockPrepareOpen.mockImplementationOnce(async () => {
+    const entry = inspectDeviceClaims({}, process.env).find(
+      (candidate) => candidate.claim?.device.id === EMULATOR.id,
+    );
+    assert.ok(entry?.filePath !== undefined);
+    const record = JSON.parse(fs.readFileSync(entry.filePath, 'utf8')) as {
+      ownerToken: string;
+      session: string;
+    };
+    record.ownerToken = 'replacement-token';
+    record.session = 'replacement-session';
+    fs.writeFileSync(entry.filePath, JSON.stringify(record));
+  });
+
+  const open = await run({
+    command: 'open',
+    session: ATTEMPT,
+    positionals: ['Demo'],
+    flags: { platform: 'android' },
+    meta: { cwd: root, requestId: 'attempt-open-replaced' },
+    internal: { testAttemptParent: captured },
+  });
+
+  // The borrowed open is refused before any app effect, and the replacement is untouched.
+  assert.equal(open?.ok, false);
+  if (open?.ok) throw new Error('Expected the replaced claim to stop the borrowed open.');
+  assert.equal(open.error.code, 'DEVICE_IN_USE');
+  assert.deepEqual(claimOwnerTokens(), ['replacement-token']);
 });
 
 test('a second overlapping holder still refuses an open that borrows the exempt parent', async () => {
