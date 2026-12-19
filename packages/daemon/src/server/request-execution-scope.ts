@@ -637,6 +637,13 @@ export async function createRequestExecutionScope(params: {
             ? await import('../core/composite-resource-admission.ts')
             : undefined;
           if (boundedResources) {
+            // #5129: the live parent's own claim ownership, so a test attempt's bounded step
+            // (e.g. install) is inspected under the same parent proof acquisition uses.
+            const testAttemptParent = scopedReq.internal?.testAttemptParent;
+            const attemptParentSession =
+              testAttemptParent === undefined
+                ? undefined
+                : sessionStore.resolveCurrent(testAttemptParent);
             await boundedResources.admitBoundedCompositeResourceRequest({
               req: scopedReq,
               session,
@@ -693,6 +700,15 @@ export async function createRequestExecutionScope(params: {
                   const root = resolveCallerScopeRoot(scopedReq.meta?.cwd);
                   return !root || resolveCallerScopeRoot(claim.workspace) === root;
                 },
+                ...(testAttemptParent !== undefined &&
+                attemptParentSession?.deviceClaim !== undefined
+                  ? {
+                      attemptParent: {
+                        parentSession: testAttemptParent.address,
+                        parentOwnership: attemptParentSession.deviceClaim,
+                      },
+                    }
+                  : {}),
               },
             });
           }
