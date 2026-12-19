@@ -7,7 +7,7 @@ extension RunnerTests {
     let ownerApp: XCUIApplication
     let actions: [XCUIElement]
     let source: AlertSurfaceSource
-    /// The window hosting a SpringBoard modal; nil routes through `ownerApp`.
+    /// The window hosting a blocking system modal; nil routes through `ownerApp`.
     let window: XCUIElement?
   }
 
@@ -71,9 +71,9 @@ extension RunnerTests {
     }
   }
 
-  /// The alert an explicit label may address: SpringBoard's own blocking modal only. An app's own
-  /// alert, Safari dialog or popover is never a target, and a modal mirrored from a remote host has
-  /// no boundary the runner can prove, so it stays unresolved.
+  /// The alert an explicit label may address: the system-modal host's own blocking modal only. An
+  /// app's own alert, Safari dialog or popover is never a target, and a modal mirrored from a
+  /// remote host has no boundary the runner can prove, so it stays unresolved.
   @MainActor
   func resolveSystemAlert(deadline: Date) -> AlertResolution {
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
@@ -87,7 +87,7 @@ extension RunnerTests {
     switch resolveBlockingSystemModal(deadline: deadline) {
     case .absent: return .absent
     case .unresolved: return .unresolved
-    case .resolved(let alert): return alert.ownerApp === springboard ? .resolved(alert) : .unresolved
+    case .resolved(let alert): return alert.ownerApp === systemModalHostApp ? .resolved(alert) : .unresolved
     }
 #endif
   }
@@ -226,7 +226,7 @@ extension RunnerTests {
           )
         ) else { continue }
         // A button the caller named answers only when its alert is gone; changed content proves
-        // nothing about it. The launch accept keeps the ranked rule: SpringBoard can show a queued
+        // nothing about it. The launch accept keeps the ranked rule: the shell can show a queued
         // prompt, such as a permission prompt, in the confirmation's place once it is answered.
         let confirmed = label != nil && verification == .presentationChanged ? .unconfirmed : verification
         return alertVerificationResponse(confirmed, action: action, activated: true)
@@ -264,8 +264,8 @@ extension RunnerTests {
     return launchConfirmationOpenLabel(alert, title: title, items: items)
   }
 
-  /// The launch confirmation is SpringBoard's own modal. An app alert can carry the same wording
-  /// and buttons, and `open` accepts a marked alert, so the mark needs the SpringBoard source too.
+  /// The launch confirmation is the system-modal host's own modal. An app alert can carry the same
+  /// wording and buttons, and `open` accepts a marked alert, so the mark needs the host source too.
   func marksLaunchConfirmation(_ alert: RunnerAlert, title: String, items: [String]) -> Bool {
     launchConfirmationOpenLabel(alert, title: title, items: items) != nil
   }
@@ -273,14 +273,33 @@ extension RunnerTests {
   /// The marked confirmation's open label in the simulator's language. Unlabeled `accept` and
   /// `dismiss` keep ranking English labels on it, like on any other alert.
   func launchConfirmationOpenLabel(_ alert: RunnerAlert, title: String, items: [String]) -> String? {
-    guard alert.source == .blockingSystemModal, alert.ownerApp === springboard else { return nil }
-    return RunnerLaunchConfirmationPrompt.system.openLabel(title: title, buttons: items)
+    Self.launchConfirmationOpenLabel(
+      source: alert.source,
+      ownerIsSystemModalHost: alert.ownerApp === systemModalHostApp,
+      prompt: .system,
+      title: title,
+      items: items
+    )
   }
 
-  /// A launch-only accept that tapped nothing because the alert changed reads SpringBoard's current
-  /// modal. When it is a readable alert other than the confirmation, such as a permission prompt that
-  /// replaced it, the refusal is `ALERT_NOT_LAUNCH_CONFIRMATION`, which `open` reads as that alert.
-  /// Otherwise the refusal stays as it was.
+  /// The one marking rule, split from the reads above so the host lane can prove it without a
+  /// screen: only the platform's own system-modal host's blocking modal is the launch confirmation,
+  /// and only that prompt's wording names the open button.
+  static func launchConfirmationOpenLabel(
+    source: AlertSurfaceSource,
+    ownerIsSystemModalHost: Bool,
+    prompt: RunnerLaunchConfirmationPrompt,
+    title: String,
+    items: [String]
+  ) -> String? {
+    guard source == .blockingSystemModal, ownerIsSystemModalHost else { return nil }
+    return prompt.openLabel(title: title, buttons: items)
+  }
+
+  /// A launch-only accept that tapped nothing because the alert changed reads the system-modal
+  /// host's current modal. When it is a readable alert other than the confirmation, such as a
+  /// permission prompt that replaced it, the refusal is `ALERT_NOT_LAUNCH_CONFIRMATION`, which
+  /// `open` reads as that alert. Otherwise the refusal stays as it was.
   @MainActor
   func launchOnlyRefusal(_ refusal: Response, deadline: Date) -> Response {
 #if os(macOS)

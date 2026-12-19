@@ -1,10 +1,12 @@
 import Foundation
 
-/// SpringBoard's `Open in “<App>”?` launch confirmation, recognized by the OS's own wording of its
+/// The shell's `Open in “<App>”?` launch confirmation, recognized by the OS's own wording of its
 /// title and its two buttons. A prompt counts only when both buttons are exactly the open and
 /// cancel labels of one language, so an app alert that happens to start the same way is not it.
+/// SpringBoard presents it on iOS. On a tvOS Simulator the same wording was observed over a held
+/// launch (#4653); which shell presents it there is inferred, not verified.
 struct RunnerLaunchConfirmationPrompt {
-  /// One language's wording, as SpringBoard's `SchemeApproval` strings give it.
+  /// One language's wording, as the shell's `SchemeApproval` strings give it.
   struct Wording {
     let titleFormat: String
     let open: String
@@ -64,13 +66,13 @@ struct RunnerLaunchConfirmationPrompt {
   }
 }
 
-#if os(iOS) && targetEnvironment(simulator)
+#if (os(iOS) || os(tvOS)) && targetEnvironment(simulator)
 extension RunnerLaunchConfirmationPrompt {
   /// English and every preferred language, read once from the OS strings. Unreadable strings
   /// recognize nothing, so the prompt stays an unrecognized alert.
   static let system = fromSystemStrings(languages: Locale.preferredLanguages)
 
-  /// SpringBoard's launch confirmation strings in the simulated OS.
+  /// The shell's launch confirmation strings in the simulated OS.
   static let schemeApprovalTable = (path: "/System/Library/Frameworks/CoreServices.framework", table: "SchemeApproval")
 
   /// The simulated OS is taken from where this process's Foundation loaded; the simulator process

@@ -44,15 +44,6 @@ final class RunnerTests: XCTestCase {
   }
 
   static let springboardBundleId = "com.apple.springboard"
-  // SpringBoard hosts blocking system modals on iOS/visionOS; tvOS (PineBoard/HeadBoard),
-  // watchOS (Carousel), and macOS have no such host, so there is nothing to probe there.
-  static let hasSpringBoardSystemModalHost: Bool = {
-    #if os(tvOS) || os(macOS) || os(watchOS)
-      return false
-    #else
-      return true
-    #endif
-  }()
   static let defaultRecordingFps: Int32 = 15
   var listener: NWListener?
   var listenerToken: RunnerListenerToken?
@@ -64,6 +55,20 @@ final class RunnerTests: XCTestCase {
   let commandExecutionQueue = DispatchQueue(label: "agent-device.runner.commands")
   let app = XCUIApplication()
   lazy var springboard = XCUIApplication(bundleIdentifier: Self.springboardBundleId)
+  /// The platform's blocking-system-modal host, or nil when the platform names none.
+  var systemModalHost: SystemModalHost? { SystemModalHostPolicy.platform }
+  /// The host's application handle. SpringBoard answers with its own handle, so every SpringBoard
+  /// route shares one instance and the alert path's identity check holds; tvOS answers with
+  /// PineBoard's and never constructs SpringBoard's (#1351); a platform that names no host
+  /// constructs and probes none. Cached: the alert path answers an alert by the identity of the
+  /// app that resolved it.
+  lazy var systemModalHostApp: XCUIApplication? = {
+    #if AGENT_DEVICE_RUNNER_UNIT_TESTS
+      if let systemModalHostAppOverrideForTesting { return systemModalHostAppOverrideForTesting }
+    #endif
+    if systemModalHost == .springboard { return springboard }
+    return systemModalHost.map { XCUIApplication(bundleIdentifier: $0.rawValue) }
+  }()
   let mainOwned = RunnerMainOwnedState()
   let litPanelState = RunnerLitPanelState()
   // Set while serving a command that had to re-activate the bound app, and stamped onto that
@@ -234,6 +239,10 @@ final class RunnerTests: XCTestCase {
   var privateAXAcquisitionOverrideForTesting: (() -> SnapshotAcquisition?)?
   var blockingSystemModalPresenceOverrideForTesting: Bool?
   var modalElementsQueryOverrideForTesting: (() -> [XCUIElement])?
+  // Stands in for the platform's blocking-system-modal host application in a unit test: a host
+  // bundle id the macOS host cannot construct. Unset builds `systemModalHostApp`'s own host.
+  // Production never compiles this property.
+  var systemModalHostAppOverrideForTesting: XCUIApplication?
   var alertResolutionOverrideForTesting: (@MainActor (Date) -> AlertResolution)?
   var alertButtonHittabilityProbeOverrideForTesting: (@MainActor (Date) -> Bool)?
   // Unit-test-only seam for the in-place surface probe (`presentedSystemSurfaceHost`): a registered

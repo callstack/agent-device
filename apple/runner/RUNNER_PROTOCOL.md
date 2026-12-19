@@ -357,7 +357,8 @@ prompt, which the runner leaves unanswered. Either can follow a dispatch, so the
 An `alert` request with `action` `accept` or `dismiss` can carry `text`, the exact label of the
 button to activate. Without it, the runner ranks English labels only; the one other choice is the
 close element of a popover marked "dismiss popup", for `dismiss`. With `text`, the runner looks only
-at SpringBoard's own blocking system alert, never at an app's alert, and refuses a modal mirrored
+at the platform's system-modal host's own blocking system alert — SpringBoard on iOS, PineBoard on
+tvOS — never at an app's alert, and refuses a modal mirrored
 from a remote host as `ALERT_UNRESOLVED`. It matches the alert's enabled buttons before it checks
 hittability. When no button ranks or carries the label, the runner returns
 `ALERT_BUTTON_NOT_FOUND`. When several buttons rank equally or carry the label, it returns
@@ -374,7 +375,7 @@ button, it returns `ALERT_BUTTON_NOT_FOUND` and sends no event. After a tap with
 alert is a success; changed content returns `ALERT_CONFIRMATION_UNAVAILABLE`. The host retries a
 labeled `accept` or `dismiss` only while no alert is found, never after `ALERT_UNRESOLVED`.
 
-An `alert` `get` on SpringBoard's `Open in “<App>”?` launch confirmation returns
+An `alert` `get` on the system-modal host's `Open in “<App>”?` launch confirmation returns
 `launchConfirmationPrompt: true`. `open` answers it with `accept` and `launchConfirmationOnly: true`.
 The runner then presses the confirmation's open button by its label in the simulator's language.
 It reads the alert again just before the tap. When the alert is not the marked confirmation, for

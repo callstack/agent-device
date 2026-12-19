@@ -3,10 +3,18 @@ import AgentDeviceSnapshotPresentation
 
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
 extension RunnerTests {
-  func testRemoteHostProbeRunsOnlyWhenSpringboardModalHasNoActions() {
-    XCTAssertTrue(RemoteHostedSystemModalPolicy.shouldProbeRemoteHost(springboardActionCount: 0))
-    XCTAssertFalse(RemoteHostedSystemModalPolicy.shouldProbeRemoteHost(springboardActionCount: 1))
-    XCTAssertFalse(RemoteHostedSystemModalPolicy.shouldProbeRemoteHost(springboardActionCount: 3))
+  /// The remote-host mirror belongs to SpringBoard alone: its tree mirrors AccessorySetupUI's
+  /// modals into itself, so only a zero-action SpringBoard modal probes there. A PineBoard
+  /// zero-action modal has no mirror to prove and stays unresolved (#4653).
+  func testRemoteHostProbeIsSpringBoardOnlyAndZeroActionOnly() {
+    XCTAssertTrue(RemoteHostedSystemModalPolicy.shouldProbeRemoteHost(host: .springboard, hostActionCount: 0))
+    XCTAssertFalse(
+      RemoteHostedSystemModalPolicy.shouldProbeRemoteHost(host: .pineboard, hostActionCount: 0),
+      "PineBoard has no remote-host mirror"
+    )
+    XCTAssertFalse(RemoteHostedSystemModalPolicy.shouldProbeRemoteHost(host: nil, hostActionCount: 0))
+    XCTAssertFalse(RemoteHostedSystemModalPolicy.shouldProbeRemoteHost(host: .springboard, hostActionCount: 1))
+    XCTAssertFalse(RemoteHostedSystemModalPolicy.shouldProbeRemoteHost(host: .pineboard, hostActionCount: 1))
   }
 
   func testRemoteHostStateGateFailsClosedToForeground() {
@@ -26,6 +34,20 @@ extension RunnerTests {
     XCTAssertNoThrow(try readModalValue(deadline: .distantFuture) { () })
   }
 
+  /// The probe's modal scope: the one windows query matches a window holding an alert or a sheet,
+  /// and nothing else, so a host's ordinary windows are never walked for modals.
+  func testBlockingSystemModalWindowQueryMatchesAlertsAndSheetsOnly() {
+    let predicate = Self.blockingSystemModalWindowPredicate
+    let matches: (XCUIElement.ElementType) -> Bool = {
+      predicate.evaluate(with: ["elementType": $0.rawValue])
+    }
+    XCTAssertTrue(matches(.alert))
+    XCTAssertTrue(matches(.sheet))
+    for other: XCUIElement.ElementType in [.window, .other, .button, .staticText, .dialog] {
+      XCTAssertFalse(matches(other), "\(other.rawValue)")
+    }
+  }
+
 #if os(iOS)
   /// No SpringBoard modal, the common case, costs one windows query for both modal types.
   @MainActor
@@ -38,19 +60,6 @@ extension RunnerTests {
     defer { modalElementsQueryOverrideForTesting = nil }
     XCTAssertNil(try firstBlockingSystemModal(in: springboard))
     XCTAssertEqual(queries, 1)
-  }
-
-  /// The one windows query matches a window holding an alert or a sheet, and nothing else.
-  func testBlockingSystemModalWindowQueryMatchesAlertsAndSheetsOnly() {
-    let predicate = Self.blockingSystemModalWindowPredicate
-    let matches: (XCUIElement.ElementType) -> Bool = {
-      predicate.evaluate(with: ["elementType": $0.rawValue])
-    }
-    XCTAssertTrue(matches(.alert))
-    XCTAssertTrue(matches(.sheet))
-    for other: XCUIElement.ElementType in [.window, .other, .button, .staticText, .dialog] {
-      XCTAssertFalse(matches(other), "\(other.rawValue)")
-    }
   }
 
   @MainActor
@@ -221,23 +230,71 @@ extension RunnerTests {
   }
 #endif
 
-  // No SpringBoard host (`hasSpringBoardSystemModalHost`) means modal resolution must return
-  // `.absent` without probing com.apple.springboard (#1351). Written for tvOS, where no lane
-  // ever executed it; `resolveBlockingSystemModal` takes that decision at RUNTIME off the same
-  // flag on macOS, so the host lane runs the real branch on every PR.
+  // The host table is the one source for which shell hosts the blocking system modals of each
+  // platform (#4653). tvOS names PineBoard and never SpringBoard: probing com.apple.springboard on
+  // tvOS is what #1351 removed, and the table is where that stays true.
+  func testSystemModalHostTableNamesEachPlatformsShell() {
+    XCTAssertEqual(SystemModalHostPolicy.host(for: .ios), .springboard)
+    XCTAssertEqual(SystemModalHostPolicy.host(for: .ipados), .springboard)
+    XCTAssertEqual(SystemModalHostPolicy.host(for: .visionos), .springboard)
+    XCTAssertEqual(SystemModalHostPolicy.host(for: .tvos), .pineboard)
+    XCTAssertNotEqual(SystemModalHostPolicy.host(for: .tvos), .springboard, "tvOS must never probe SpringBoard (#1351)")
+    XCTAssertNil(SystemModalHostPolicy.host(for: .macos))
+    XCTAssertNil(SystemModalHostPolicy.host(for: .watchos))
+  }
+
+  /// tvOS answers a modal by focus, so its modal tree reports the focused action; a SpringBoard
+  /// modal is tapped by position and its tree stays focus-free as it is today.
+  func testOnlyTheTvOsShellHostReportsAFocusedAction() {
+    XCTAssertTrue(SystemModalHost.pineboard.reportsFocusedAction)
+    XCTAssertFalse(SystemModalHost.springboard.reportsFocusedAction)
+  }
+
+  // A platform that names no host (`SystemModalHostPolicy.platform` is nil on macOS) means modal
+  // resolution must return `.absent` without probing any host app (#1351). `resolveBlockingSystemModal`
+  // takes that decision at RUNTIME off the same table on macOS, so the host lane runs the real
+  // branch on every PR.
   //
   // Its former sibling `testBlockingSystemAlertSnapshotIsNilOnTvOS` is deleted rather than
   // widened: `blockingSystemAlertSnapshot` is `#if os(macOS) return nil`, so on the only lane
   // that could run it the assertion would pin a compile-time literal — a green that no change
   // to the runner could turn red. The runtime gate it meant to cover is this test's subject,
   // and the nil it returns on macOS is the compiler's business, not a test's.
-  #if os(tvOS) || os(macOS)
-  func testResolveBlockingSystemModalIsAbsentWithoutSpringBoardHost() {
+  #if os(macOS)
+  func testResolveBlockingSystemModalIsAbsentAndUnprobedWithoutHost() {
+    var queries = 0
+    modalElementsQueryOverrideForTesting = {
+      queries += 1
+      return []
+    }
+    defer { modalElementsQueryOverrideForTesting = nil }
     guard case .absent = resolveBlockingSystemModal(deadline: .distantFuture) else {
-      XCTFail("blocking system-modal resolution must be .absent without a SpringBoard host")
+      XCTFail("blocking system-modal resolution must be .absent without a host")
       return
     }
+    XCTAssertEqual(queries, 0, "a platform without a modal host must not probe any host app")
   }
   #endif
+
+  /// A present host app runs the probe: the resolution reads the host's modal windows through the
+  /// production route, and an empty answer is absence. The app pin stands in for a host bundle id
+  /// the macOS host cannot construct.
+  func testResolveBlockingSystemModalProbesTheModeledHost() {
+    systemModalHostAppOverrideForTesting = app
+    var queries = 0
+    modalElementsQueryOverrideForTesting = {
+      queries += 1
+      return []
+    }
+    defer {
+      systemModalHostAppOverrideForTesting = nil
+      modalElementsQueryOverrideForTesting = nil
+    }
+    guard case .absent = resolveBlockingSystemModal(deadline: .distantFuture) else {
+      XCTFail("a present host whose modal windows are empty resolves as absence")
+      return
+    }
+    XCTAssertEqual(queries, 1, "the probe reads the host's modal windows once")
+  }
 }
 #endif

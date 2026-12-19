@@ -17,6 +17,7 @@ import {
   launchUrlSimulator,
   resetUrlOwner,
   simulator,
+  tvOsSimulator,
   urlOwner,
 } from './lifecycle.fixtures.ts';
 
@@ -130,6 +131,70 @@ test.each(['ios', 'ipados'] as const)(
     ]);
   },
 );
+
+/**
+ * The tvOS Simulator has no host AX bridge, so the confirmation read is the only settle evidence
+ * there: the open must answer the held prompt or report it, never return green behind it (#4653).
+ */
+test('a tvOS simulator reads and answers the confirmation over a held launch URL', async () => {
+  const { lifecycle, events, interactor } = launchUrlSimulator(async () => CONFIRMATION, [], {
+    device: tvOsSimulator,
+  });
+
+  const outcome = await lifecycle.openApplication(launchUrlInput());
+
+  expect(outcome.launchConfirmation).toBe('accepted');
+  expect(outcome.timing.runnerDemand).toBe('required');
+  expect(interactor.awaitAlert).toHaveBeenCalledOnce();
+  expect(interactor.acceptAlert).toHaveBeenCalledOnce();
+  expect(events.filter((event) => event.startsWith('observe'))).toEqual([]);
+});
+
+test('a tvOS simulator launch with no prompt leaves the open as it was', async () => {
+  const { lifecycle, events, interactor } = launchUrlSimulator(
+    async () => {
+      throw alertNotFound();
+    },
+    [],
+    { device: tvOsSimulator },
+  );
+
+  const outcome = await lifecycle.openApplication(launchUrlInput());
+
+  expect(outcome.launchConfirmation).toBeUndefined();
+  expect(events).toContain('alert wait');
+  expect(interactor.acceptAlert).not.toHaveBeenCalled();
+});
+
+test('a tvOS simulator leaves an unrecognized prompt unaccepted and reports it', async () => {
+  const { lifecycle, interactor } = launchUrlSimulator(
+    async () => ({
+      message: 'Allow "Model RN" to Track Your Activity?',
+      items: ['Ask App Not to Track', 'Allow'],
+    }),
+    [],
+    { device: tvOsSimulator },
+  );
+
+  const outcome = await lifecycle.openApplication(launchUrlInput());
+
+  expect(outcome).toMatchObject({
+    launchConfirmation: 'unanswered',
+    launchConfirmationReason: 'alert-unrecognized',
+  });
+  expect(interactor.acceptAlert).not.toHaveBeenCalled();
+});
+
+test('a physical tvOS device never reads a launch confirmation', async () => {
+  const { lifecycle, interactor } = launchUrlSimulator(async () => CONFIRMATION, [], {
+    device: { ...device, appleOs: 'tvos', target: 'tv' },
+  });
+
+  const outcome = await lifecycle.openApplication({ ...launchUrlInput(), relaunch: false });
+
+  expect(outcome.launchConfirmation).toBeUndefined();
+  expect(interactor.awaitAlert).not.toHaveBeenCalled();
+});
 
 test('the reported settle spans both observations and the answer between them', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });

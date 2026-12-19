@@ -42,6 +42,50 @@ extension RunnerTests {
 }
 #endif
 
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS
+extension RunnerTests {
+  /// The marking rule the host lane proves without a screen: only the platform's own system-modal
+  /// host's blocking modal is the launch confirmation, and only that prompt's wording names the
+  /// open button. The fixtures are the #4653 report's tvOS confirmation (French, as observed on
+  /// the tvOS Simulator) and the ATT alert whose title only resembles a confirmation.
+  func testOnlyTheSystemModalHostsOwnConfirmationIsMarked() {
+    let prompt = RunnerLaunchConfirmationPrompt(wordings: [
+      .init(titleFormat: "Ouvrir dans «\u{00A0}%@\u{00A0}»\u{00A0}?", open: "Ouvrir", cancel: "Annuler")
+    ])
+    let title = "Ouvrir dans «\u{00A0}Modèle RN\u{00A0}»\u{00A0}?"
+    let items = ["Annuler", "Ouvrir"]
+    XCTAssertEqual(
+      RunnerTests.launchConfirmationOpenLabel(
+        source: .blockingSystemModal, ownerIsSystemModalHost: true, prompt: prompt, title: title, items: items
+      ),
+      "Ouvrir"
+    )
+    XCTAssertNil(
+      RunnerTests.launchConfirmationOpenLabel(
+        source: .blockingSystemModal, ownerIsSystemModalHost: false, prompt: prompt, title: title, items: items
+      ),
+      "an app's own alert with the same wording is not the confirmation"
+    )
+    XCTAssertNil(
+      RunnerTests.launchConfirmationOpenLabel(
+        source: .appAlert, ownerIsSystemModalHost: true, prompt: prompt, title: title, items: items
+      ),
+      "the host's app-sourced alert is not the confirmation"
+    )
+    XCTAssertNil(
+      RunnerTests.launchConfirmationOpenLabel(
+        source: .blockingSystemModal,
+        ownerIsSystemModalHost: true,
+        prompt: prompt,
+        title: "Allow \"Model RN\" to Track Your Activity?",
+        items: ["Ask App Not to Track", "Allow"]
+      ),
+      "a permission prompt is not the confirmation"
+    )
+  }
+}
+#endif
+
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS) && targetEnvironment(simulator)
 extension RunnerTests {
   /// The OS's own SchemeApproval strings supply the wording: a French or Japanese device reads the
@@ -138,20 +182,21 @@ extension RunnerTests {
   }
 
   /// An app alert can carry the exact wording and buttons, and `open` accepts a marked alert, so
-  /// only SpringBoard's own blocking modal is marked.
-  func testOnlySpringBoardsBlockingModalIsMarkedAsTheLaunchConfirmation() {
+  /// only the system-modal host's own blocking modal is marked.
+  func testOnlyTheSystemModalHostsBlockingModalIsMarkedAsTheLaunchConfirmation() throws {
     let title = "Open in “Test App”?"
     let items = ["Cancel", "Open"]
+    let hostApp = try XCTUnwrap(systemModalHostApp)
     let foreign = XCUIApplication(bundleIdentifier: "com.example.app")
     func alert(owner: XCUIApplication, source: AlertSurfaceSource) -> RunnerAlert {
       RunnerAlert(root: owner, ownerApp: owner, actions: [], source: source, window: nil)
     }
-    XCTAssertTrue(launchConfirmationOpenLabel(alert(owner: springboard, source: .blockingSystemModal), title: title, items: items) == "Open")
+    XCTAssertTrue(launchConfirmationOpenLabel(alert(owner: hostApp, source: .blockingSystemModal), title: title, items: items) == "Open")
     XCTAssertNil(launchConfirmationOpenLabel(alert(owner: foreign, source: .appAlert), title: title, items: items))
     XCTAssertNil(launchConfirmationOpenLabel(alert(owner: foreign, source: .blockingSystemModal), title: title, items: items))
-    XCTAssertNil(launchConfirmationOpenLabel(alert(owner: springboard, source: .appAlert), title: title, items: items))
+    XCTAssertNil(launchConfirmationOpenLabel(alert(owner: hostApp, source: .appAlert), title: title, items: items))
     XCTAssertNil(
-      launchConfirmationOpenLabel(alert(owner: springboard, source: .blockingSystemModal), title: "Allow Test App?", items: items)
+      launchConfirmationOpenLabel(alert(owner: hostApp, source: .blockingSystemModal), title: "Allow Test App?", items: items)
     )
   }
 }

@@ -22,6 +22,9 @@ extension RunnerTests {
   ) throws -> DataPayload? {
     let modal = resolvedModal.root
     let actions = resolvedModal.actions
+    // tvOS answers a modal by moving focus and pressing select, so the action that holds focus is
+    // part of the tree an agent reads (#4653). A position-answered host's tree stays focus-free.
+    let reportsFocus = systemModalHost?.reportsFocusedAction == true
 
     let title = preferredSystemModalTitle(modal)
     guard let modalNode = safeMakeSnapshotNode(
@@ -44,7 +47,8 @@ extension RunnerTests {
         type: elementTypeName(action.elementType),
         depth: 1,
         parentIndex: 0,
-        hittableOverride: true
+        hittableOverride: true,
+        focused: Self.blockingSystemModalActionFocused(reportsFocus: reportsFocus, hasFocus: { elementHasFocus(action) })
       ) else {
         continue
       }
@@ -88,7 +92,7 @@ extension RunnerTests {
       nodes: nodes,
       truncated: false,
       effectiveDepth: nil,
-      viewport: nodes.first.map { .derived(box: $0.rect.cgRect) } ?? .missing(reason: .notProvided)
+      viewport: blockingSystemModalViewport(nodes: nodes)
     )
     let result = options.raw
       ? SnapshotPresentation.presentRaw(acquisition, options: options)
@@ -102,22 +106,36 @@ extension RunnerTests {
     )
   }
 
-  /// A SpringBoard modal and the window that hosts it. A foldable's SpringBoard has windows on
-  /// each panel, and `springboard.frame` names only one of them, so the modal is placed against
+  /// The modal capture's viewport: the modal's own frame, the first node the probe builds. The
+  /// derived box clips and contains the modal's tree; it carries no orientation, because the modal
+  /// names no app surface to rotate with.
+  static func blockingSystemModalViewport(nodes: [RawAXNode]) -> SnapshotViewport {
+    nodes.first.map { .derived(box: $0.rect.cgRect) } ?? .missing(reason: .notProvided)
+  }
+
+  /// The `focused` fact a modal action node carries: the focus the host's tree reports on a host
+  /// that drives by focus (tvOS), and nothing on a position-answered host. The focus is read
+  /// lazily: a platform that reports no focus reads none.
+  static func blockingSystemModalActionFocused(reportsFocus: Bool, hasFocus: () -> Bool) -> Bool? {
+    reportsFocus ? hasFocus() : nil
+  }
+
+  /// A blocking system modal and the window that hosts it. A foldable's shell has windows on
+  /// each panel, and the host app's frame names only one of them, so the modal is placed against
   /// its own window and its activation is routed through that window's display.
-  struct SpringBoardModal {
+  struct HostedSystemModal {
     let root: XCUIElement
     let window: XCUIElement
   }
 
   /// An alert in any window wins over a sheet. One windows query answers both types, so the
-  /// common case, no modal at all, costs one SpringBoard round trip rather than one per type.
+  /// common case, no modal at all, costs one host round trip rather than one per type.
   func firstBlockingSystemModal(
-    in springboard: XCUIApplication,
+    in host: XCUIApplication,
     deadline: Date = .distantFuture
-  ) throws -> SpringBoardModal? {
+  ) throws -> HostedSystemModal? {
     let windows = try readModalElements(deadline: deadline) {
-      springboard.windows.containing(Self.blockingSystemModalWindowPredicate).allElementsBoundByIndex
+      host.windows.containing(Self.blockingSystemModalWindowPredicate).allElementsBoundByIndex
     }
     if windows.isEmpty { return nil }
     if let alert = try firstBlockingSystemModal(in: windows, matching: .alert, deadline: deadline) {
@@ -136,14 +154,14 @@ extension RunnerTests {
     in windows: [XCUIElement],
     matching type: XCUIElement.ElementType,
     deadline: Date
-  ) throws -> SpringBoardModal? {
+  ) throws -> HostedSystemModal? {
     for window in windows {
       let modals = try readModalElements(deadline: deadline) {
         window.descendants(matching: type).allElementsBoundByIndex
       }
       for modal in modals {
         if try readModalValue(deadline: deadline, { isBlockingSystemModal(modal, in: window) }) {
-          return SpringBoardModal(root: modal, window: window)
+          return HostedSystemModal(root: modal, window: window)
         }
       }
     }
@@ -192,13 +210,23 @@ extension RunnerTests {
           if !candidate.exists || !candidate.isHittable { return false }
           let frame = candidate.frame
           if frame.isNull || frame.isEmpty { return false }
-          let key = "\(candidate.elementType.rawValue)-\(frame.origin.x)-\(frame.origin.y)-\(frame.size.width)-\(frame.size.height)-\(candidate.label)"
+          let key = Self.modalActionDedupKey(
+            elementTypeRawValue: candidate.elementType.rawValue, frame: frame, label: candidate.label
+          )
           return seen.insert(key).inserted
         }
         if actionable { actions.append(candidate) }
       }
     }
     return actions
+  }
+
+  /// The identity a modal action candidate deduplicates on: its element type, its frame, and its
+  /// label. A host tree that mirrors one button lists it more than once under one identity, and
+  /// the twins collapse (#4653); a same-label button at another frame, or one button under another
+  /// element type, keeps its own identity.
+  static func modalActionDedupKey(elementTypeRawValue: UInt, frame: CGRect, label: String) -> String {
+    "\(elementTypeRawValue)-\(frame.origin.x)-\(frame.origin.y)-\(frame.size.width)-\(frame.size.height)-\(label)"
   }
 
   private func informativeElements(in element: XCUIElement, deadline: Date) -> [XCUIElement] {
@@ -272,7 +300,8 @@ extension RunnerTests {
     identifierOverride: String? = nil,
     depth: Int,
     parentIndex: Int? = nil,
-    hittableOverride: Bool? = nil
+    hittableOverride: Bool? = nil,
+    focused: Bool? = nil
   ) -> RawAXNode {
     let label = (labelOverride ?? element.label).trimmingCharacters(in: .whitespacesAndNewlines)
     let identifier = (identifierOverride ?? element.identifier).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -285,7 +314,7 @@ extension RunnerTests {
       value: value.flatMap { $0.isEmpty ? nil : $0 },
       rect: SnapshotRect(element.frame),
       enabled: element.isEnabled,
-      focused: nil,
+      focused: focused,
       selected: nil,
       hittable: hittableOverride ?? element.isHittable,
       depth: depth,
@@ -303,7 +332,8 @@ extension RunnerTests {
     identifierOverride: String? = nil,
     depth: Int,
     parentIndex: Int? = nil,
-    hittableOverride: Bool? = nil
+    hittableOverride: Bool? = nil,
+    focused: Bool? = nil
   ) -> RawAXNode? {
     safely("MODAL_NODE") {
       makeSnapshotNode(
@@ -314,7 +344,8 @@ extension RunnerTests {
         identifierOverride: identifierOverride,
         depth: depth,
         parentIndex: parentIndex,
-        hittableOverride: hittableOverride
+        hittableOverride: hittableOverride,
+        focused: focused
       )
     }
   }
