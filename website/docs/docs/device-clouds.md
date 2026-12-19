@@ -60,11 +60,11 @@ The router offers 30 device profiles: 21 iOS and 9 Android, covering iPhone 15 t
 
 ### How do I run an iOS simulator from a Linux sandbox?
 
-Your agent calls the DeviceRouter API through the CLI. The simulator runs on a remote Mac. To check the connection without an app build, [take a screenshot of Settings](https://router.agent-device.dev/docs/quickstart).
+Run `agent-device` on Linux. The iOS Simulator runs on a remote Mac, so the Linux runner needs no Xcode installation. For your own app, build for the iOS Simulator on macOS and pass the extracted `.app` to the Linux job. An `.ipa` built for an iPhone won’t run in the simulator. To check the connection without an app build, [take a screenshot of Settings](https://router.agent-device.dev/docs/quickstart).
 
 ### Capture an iOS app screenshot for a pull request
 
-On a shared host, replace `quickstart` with a unique session name throughout. Replace `./build/Example.app` with your extracted iOS simulator build and `com.example.app` with its bundle ID.
+In CI, skip `agent-device auth login` and set `AGENT_DEVICE_CLOUD_API_KEY` from your CI secrets. On a shared host, replace `quickstart` with a unique session name throughout. Replace `./build/Example.app` with your extracted iOS simulator build and `com.example.app` with its bundle ID.
 
 ```bash
 npm install -g agent-device@latest
@@ -79,7 +79,7 @@ agent-device disconnect --session quickstart
 
 `--max-minutes` limits how long a session runs, and the cloud service accepts 5 minutes or more; `--max-usd` caps what it can charge. Always run `disconnect`: a session that isn't disconnected bills until its time limit. A session settles on a confirmed `disconnect`; an unconfirmed stop can leave it running until the router's sweep or its deadline ends it, and the charge stays capped by the session's hold.
 
-For CI, put an API key (`dr_live_…`) from the dashboard in `AGENT_DEVICE_CLOUD_API_KEY` instead of running `auth login`. Save `screen.png` as a job artifact. Put the disconnect command in a cleanup step that runs even if a test fails.
+In CI, save `screen.png` as a job artifact. Put the disconnect command in a cleanup step that runs even if a test fails.
 
 Each session costs the provider's list price per minute, with no markup. Prepaid balance. [See pricing](https://router.agent-device.dev/pricing). For every `connect cloud` option and failure reason, see [Rent a cloud device](/docs/commands#rent-a-cloud-device).
 
