@@ -10,7 +10,7 @@ import {
 import { execFailureDetails } from '@agent-device/host-kit/command';
 import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diagnostics';
 
-import { runAdbShell, type AndroidAdbExecutor } from './adb-executor.ts';
+import { admittedAdbCommand, runAdbShell, type AndroidAdbExecutor } from './adb-executor.ts';
 import type { AndroidSnapshotHelperInstallCheck } from './snapshot-helper-install.ts';
 import {
   parseInstrumentationRecords,
@@ -328,9 +328,8 @@ async function runOneShotTouchHelperOnRoute<Result>(
   checkAdmission: () => void,
 ): Promise<Result> {
   await options.installCheck.ensure();
-  checkAdmission();
   const result = await runAdbShell(
-    options.adb,
+    admittedAdbCommand(checkAdmission, options.adb),
     ['am', 'instrument', '-w', '-e', 'mode', options.action, ...options.extraArgs, options.runner],
     { allowFailure: true, timeoutMs: options.timeoutMs, signal: options.signal },
   ).catch(async (error) => {

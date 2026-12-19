@@ -316,8 +316,8 @@ export function recordAndroidHelperProducer(producer: object | 'borrowed'): void
   if (scope && scope.producer !== 'borrowed') scope.producer = producer;
 }
 
-export function isAndroidHelperBorrowed(): boolean {
-  return helperOperationScope.getStore()?.producer === 'borrowed';
+export function isAndroidHelperBorrowed(ownsHelperSession = true): boolean {
+  return !ownsHelperSession || helperOperationScope.getStore()?.producer === 'borrowed';
 }
 
 const producersSlot = Symbol('androidHelperProducers');
@@ -449,7 +449,7 @@ async function resolveAndroidSnapshotHelperSession(
     params.deviceKey,
     async () => {
       params.checkAdmission();
-      if (params.options.ownsHelperSession === false || isAndroidHelperBorrowed()) {
+      if (isAndroidHelperBorrowed(params.options.ownsHelperSession)) {
         if (params.options.ownsHelperSession) await params.installCheck.ensure();
         const live = sessions().get(params.deviceKey);
         if (live && isCurrentAndroidSnapshotHelperSession(live, params.identity)) return live;

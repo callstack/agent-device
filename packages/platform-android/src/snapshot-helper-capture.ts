@@ -36,7 +36,7 @@ import type {
   AndroidSnapshotHelperMetadata,
   AndroidSnapshotHelperOutput,
 } from './snapshot-helper-types.ts';
-import type { AndroidAdbProvider } from './adb-executor.ts';
+import { admittedAdbCommand, type AndroidAdbProvider } from './adb-executor.ts';
 import type { AndroidSnapshotHelperInstallCheck } from './snapshot-helper-install.ts';
 import { retireCanceledAndroidSnapshotHelperCommand } from './snapshot-helper-retirement.ts';
 import type { AndroidSnapshotHelperSessionHelperIdentity } from './snapshot-helper-session-lifecycle.ts';
@@ -86,12 +86,12 @@ export async function captureAndroidSnapshotWithHelper(
   checkAdmission?: () => void,
 ): Promise<AndroidSnapshotHelperOutput> {
   await installCheck.ensure();
-  checkAdmission?.();
+  const adb = admittedAdbCommand(checkAdmission, options.adb);
   const resolved = resolveAndroidSnapshotHelperCaptureOptions(options);
   const { deviceKey } = options;
   let result: Awaited<ReturnType<AndroidSnapshotHelperCaptureOptions['adb']>>;
   try {
-    result = await options.adb(
+    result = await adb(
       buildAndroidSnapshotHelperArgs({
         ...resolved,
         waitForIdleTimeoutMs:

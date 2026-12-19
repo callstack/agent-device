@@ -19,13 +19,28 @@ vi.mock('../adb.ts', async (importOriginal) => {
 
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
-import type { AndroidAdbExecutorResult, AndroidAdbProvider } from '../adb-executor.ts';
-import { createAndroidAdbRoute } from '../adb-transport.ts';
+import {
+  createLocalAndroidAdbProvider,
+  withAndroidAdbProvider,
+  type AndroidAdbExecutorResult,
+  type AndroidAdbProvider,
+} from '../adb-executor.ts';
+import { bindAndroidAdbHostStub } from '../adb-host.fixtures.ts';
+import { createAndroidFileHost } from './test-utils/android-file-host.ts';
+import { executeAndroidTouchHelperDoubleTap } from '../touch-helper.ts';
+import { createAndroidAdbRoute, serializeAndroidAdbInvocation } from '../adb-transport.ts';
 import { isRefusedInstrumentationStart } from '../instrumentation-helper.ts';
 import { snapshotAndroid } from '../snapshot.ts';
 import { resetAndroidSnapshotHelperInstallCache } from '../snapshot-helper-install.ts';
-import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
-import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
+import {
+  resetAndroidSnapshotHelperSessions,
+  stopAndroidHostSnapshotHelperSession,
+} from '../snapshot-helper-session-lifecycle.ts';
+import {
+  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+  trustedInstalledSnapshotHelperResult,
+  newerHelper,
+} from './test-utils/android-snapshot-helper.ts';
 import {
   ANDROID_HELPER_INSTALLED_VERSION_PROBE,
   createSessionProvider,
@@ -290,6 +305,64 @@ test('a reset during refused-start recovery revokes the second instrumentation c
   assert.equal(error.details?.reason, 'android-snapshot-helper-admission-revoked');
   assert.equal(calls.filter(isOneShotRun).length, 1);
 });
+
+for (const action of ['snapshot', 'touch', 'install', 'uninstall', 'allowed'] as const) {
+  test(`offline local adb retries only an admitted helper command (${action})`, async () => {
+    const artifact = ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT;
+    const target = action === 'install' || action === 'uninstall' ? action : 'instrument';
+    let attempts = 0;
+    let closing: Promise<void> | undefined;
+    bindAndroidAdbHostStub({
+      files: createAndroidFileHost(),
+      execAdb: async (invocation) => {
+        const args = serializeAndroidAdbInvocation(invocation).slice(2);
+        if (args.includes(target) && ++attempts === 1)
+          return { exitCode: 1, stdout: '', stderr: 'error: device offline' };
+        if (args[0] === 'wait-for-device') {
+          if (action === 'touch') closing = stopAndroidHostSnapshotHelperSession(device);
+          else if (action !== 'allowed') closing = resetAndroidSnapshotHelperSessions();
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+        if (isOneShotRun(args)) return CAPTURED_RUN;
+        return (
+          trustedInstalledSnapshotHelperResult(
+            args,
+            action === 'uninstall' ? newerHelper : artifact,
+          ) ?? { exitCode: 0, stdout: '', stderr: '' }
+        );
+      },
+    });
+    const provider = {
+      ...createLocalAndroidAdbProvider(device),
+      spawn: undefined,
+      snapshotHelperArtifact: artifact,
+    };
+    const run =
+      action === 'touch'
+        ? withAndroidAdbProvider(provider, { serial: device.id }, () =>
+            executeAndroidTouchHelperDoubleTap(device, 1, 2),
+          )
+        : snapshotAndroid(device, {
+            helperAdb: provider,
+            helperArtifact: action === 'install' ? newerHelper : artifact,
+          });
+    if (action === 'allowed') {
+      await run;
+      assert.equal(attempts, 2);
+      return;
+    }
+    const error = await run.then(() => undefined, normalizeError);
+    await closing;
+    assert.equal(attempts, 1);
+    assert.equal(
+      error?.details?.reason,
+      action === 'touch'
+        ? 'android-snapshot-helper-route-closed'
+        : 'android-snapshot-helper-admission-revoked',
+    );
+    assert.equal(error?.details?.dispatched, 'no');
+  });
+}
 
 // The reset before the second start is a force-stop and then a settle delay; a cancellation in either
 // ends the capture there.

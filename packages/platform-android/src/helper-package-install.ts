@@ -2,6 +2,7 @@ import path from 'node:path';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { findProjectRoot, readVersion } from '@agent-device/host-kit/version';
 import {
+  admittedAdbCommand,
   androidAdbResultError,
   installAndroidAdbPackage,
   pullAndroidAdbFile,
@@ -58,23 +59,17 @@ export async function installAndroidHelperReplacingInstalled(
   },
 ): Promise<AndroidAdbExecutorResult> {
   const { uninstallFirst, checkAdmission, ...installOptions } = options;
-  const uninstall = () => {
-    checkAdmission?.();
-    return adb(['uninstall', packageName], {
+  const uninstall = admittedAdbCommand(checkAdmission, () =>
+    adb(['uninstall', packageName], {
       allowFailure: true,
       timeoutMs: options.timeoutMs,
       signal: options.signal,
-    });
-  };
+    }),
+  );
   if (uninstallFirst) await uninstall();
-  const install = () => {
-    checkAdmission?.();
-    return installAndroidHelperPackage(apkPath, {
-      ...installOptions,
-      replace: true,
-      allowFailure: true,
-    });
-  };
+  const install = admittedAdbCommand(checkAdmission, () =>
+    installAndroidHelperPackage(apkPath, { ...installOptions, replace: true, allowFailure: true }),
+  );
   const result = await install();
   if (result.exitCode === 0 || !hasAndroidAdbInstallSignatureMismatch(result)) {
     return result;

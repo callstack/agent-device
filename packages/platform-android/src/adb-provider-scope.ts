@@ -47,6 +47,20 @@ type AndroidAdbProviderScope = {
 
 const androidAdbProviderScope = new AsyncLocalStorage<AndroidAdbProviderScope>();
 
+const retryAdmission = new AsyncLocalStorage<() => void>();
+
+/** Keep admission local to this dispatch and its offline retry, outside provider wire options. */
+export function admittedAdbCommand<Args extends unknown[], Result>(
+  check: (() => void) | undefined,
+  command: (...args: Args) => Promise<Result>,
+): (...args: Args) => Promise<Result> {
+  if (!check) return command;
+  return (...args) => {
+    check();
+    return retryAdmission.run(check, command, ...args);
+  };
+}
+
 export function createDeviceAdbExecutor(device: DeviceInfo): AndroidAdbExecutor {
   return guardDeviceShell(createSerialAdbExecutor(device.id));
 }
@@ -147,6 +161,7 @@ async function retryOnceAfterDeviceOffline(
   options?.signal?.throwIfAborted();
   const retryMs = remainingMs();
   if (retryMs < 1) return first.outcome();
+  retryAdmission.getStore()?.();
   const retry = await attemptAdb(
     device,
     async () => await run(budgetMs === undefined ? options : { ...options, timeoutMs: retryMs }),

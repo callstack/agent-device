@@ -84,10 +84,37 @@ function barrier() {
   return { opened, open };
 }
 
-async function atTeardownDeadline(close: () => Promise<void>, timeoutMs = 10_000) {
+function stalledCall(matches?: (args: readonly string[]) => boolean, shellProtocolV2 = true) {
+  const entered = barrier();
+  const gate = barrier();
+  let signal: AbortSignal | undefined;
+  const wait = () => {
+    entered.open();
+    return gate.opened;
+  };
+  const wrapExec =
+    (exec: AndroidAdbExecutor): AndroidAdbExecutor =>
+    async (args, options) => {
+      if (!shellProtocolV2 && args[0] === 'features')
+        return { exitCode: 0, stdout: '', stderr: '' };
+      if (matches?.(args)) {
+        signal = options?.signal;
+        await wait();
+      }
+      return await exec(args, options);
+    };
+  return { ...gate, entered: entered.opened, wait, wrapExec, signal: () => signal };
+}
+
+async function atTeardownDeadline(
+  close: () => Promise<void>,
+  beforeDeadline?: () => Promise<void>,
+  timeoutMs = 10_000,
+) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   try {
     const closing = close();
+    await beforeDeadline?.();
     await vi.advanceTimersByTimeAsync(timeoutMs);
     await closing;
   } finally {
@@ -312,19 +339,10 @@ test('a route close waits for the operation running on it', async () => {
 });
 
 test('a route close stays bounded while a start waits on a forward that never answers', async () => {
-  const forward = barrier();
-  let forwarded = false;
-  const device = createDevice({
-    wrapExec: (exec) => async (args, options) => {
-      if (args[0] === 'forward' && args[1]?.startsWith('tcp:')) {
-        forwarded = true;
-        await forward.opened;
-      }
-      return await exec(args, options);
-    },
-  });
+  const forward = stalledCall((args) => args[0] === 'forward' && !!args[1]?.startsWith('tcp:'));
+  const device = createDevice({ wrapExec: forward.wrapExec });
   const capture = device.capture();
-  await vi.waitFor(() => assert.equal(forwarded, true));
+  await forward.entered;
 
   await atTeardownDeadline(() => closeAndroidAdbRoute(device.provider.route!));
   forward.open();
@@ -341,7 +359,7 @@ test('a route close stops the ready session even when a tracked operation outliv
   const running = trackAndroidHelperRouteOperation(device.deviceKey, () => operation.opened);
 
   try {
-    await atTeardownDeadline(() => closeAndroidAdbRoute(device.provider.route!), 8_000);
+    await atTeardownDeadline(() => closeAndroidAdbRoute(device.provider.route!), undefined, 8_000);
   } finally {
     operation.open();
     await running;
@@ -742,15 +760,11 @@ for (const [phase, stall, expected] of [
   ['uninstall', 'uninstall', ['install', 'uninstall']],
 ] as const) {
   test(`reset during gesture ${phase} protects the next helper`, async () => {
-    const gate = barrier();
-    const entered = barrier();
+    const gate = stalledCall();
     let replacing = false;
     const builds = helperBuilds(async (args) => {
       if (!replacing) return;
-      if (args.includes(stall)) {
-        entered.open();
-        await gate.opened;
-      }
+      if (args.includes(stall)) await gate.wait();
       if (args[0] === 'install' && phase !== 'install')
         return phase === 'failure' ? 'error' : 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]';
     });
@@ -760,7 +774,7 @@ for (const [phase, stall, expected] of [
     replacing = true;
     if (phase !== 'current') device.provider.snapshotHelperArtifact = otherBuild;
     const gesture = device.gesture();
-    await entered.opened;
+    await gate.entered;
     await atTeardownDeadline(resetAndroidSnapshotHelperSessions);
     replacing = false;
     device.provider.snapshotHelperArtifact = artifact;
@@ -792,17 +806,8 @@ test('reset during handshake prevents a gesture write', async () => {
 
 for (const phase of ['one-shot', 'force-stop'] as const) {
   test(`host close keeps a replacement behind a stalled ${phase}`, async () => {
-    const gate = barrier();
-    const entered = barrier();
-    const device = createDevice({
-      wrapExec: (exec) => async (args, options) => {
-        if (isAndroidHelperRuntimeForceStop(args)) {
-          entered.open();
-          await gate.opened;
-        }
-        return await exec(args, options);
-      },
-    });
+    const gate = stalledCall(isAndroidHelperRuntimeForceStop);
+    const device = createDevice({ wrapExec: gate.wrapExec });
     const key = () => getAndroidSnapshotHelperSessionDeviceKey(ANDROID_EMULATOR);
     const deviceKey = key();
     const capture = () =>
@@ -819,21 +824,21 @@ for (const phase of ['one-shot', 'force-stop'] as const) {
       : runAndroidHelperOneShot(
           { deviceKey, adb: device.provider.exec, command: 'snapshot' },
           async (check) => {
-            entered.open();
-            await gate.opened;
+            await gate.wait();
             assert.throws(check, closedRoute);
           },
         );
-    if (!session) await entered.opened;
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    if (!session) await gate.entered;
+    let stop: Promise<boolean> | undefined;
     try {
-      const closing = stopAndroidHostSnapshotHelperSession(ANDROID_EMULATOR);
-      const stop = session && stopAndroidSnapshotHelperSession(session, { force: true });
-      await entered.opened;
-      drain.open();
-      await vi.advanceTimersByTimeAsync(10_000);
-      await closing;
-      vi.useRealTimers();
+      await atTeardownDeadline(
+        () => stopAndroidHostSnapshotHelperSession(ANDROID_EMULATOR),
+        async () => {
+          if (session) stop = stopAndroidSnapshotHelperSession(session, { force: true });
+          await gate.entered;
+          drain.open();
+        },
+      );
       assert.equal(key(), deviceKey);
       const replacement = capture();
       await new Promise((resolve) => setImmediate(resolve));
@@ -843,7 +848,6 @@ for (const phase of ['one-shot', 'force-stop'] as const) {
       assert.equal(device.spawnArgs.length, session ? 2 : 1);
     } finally {
       gate.open();
-      vi.useRealTimers();
       await stopAndroidHostSnapshotHelperSession(ANDROID_EMULATOR);
     }
     assert.notEqual(key(), deviceKey);
@@ -852,22 +856,11 @@ for (const phase of ['one-shot', 'force-stop'] as const) {
 
 for (const action of ['reset', 'close'] as const) {
   test(`${action} bounds a stop whose transport ignores abort`, async () => {
-    const gate = barrier();
-    const entered = barrier();
-    let signal: AbortSignal | undefined;
-    const stalls = action === 'reset' ? isAndroidHelperForwardRemoval : isAndroidHelperRuntimeProbe;
-    const stuck = createDevice({
-      wrapExec: (exec) => async (args, options) => {
-        if (action === 'close' && args[0] === 'features')
-          return { exitCode: 0, stdout: '', stderr: '' };
-        if (stalls(args)) {
-          signal = options?.signal;
-          entered.open();
-          await gate.opened;
-        }
-        return await exec(args, options);
-      },
-    });
+    const gate = stalledCall(
+      action === 'reset' ? isAndroidHelperForwardRemoval : isAndroidHelperRuntimeProbe,
+      action === 'reset',
+    );
+    const stuck = createDevice({ wrapExec: gate.wrapExec });
     await stuck.capture();
     const healthy = createDevice();
     let running: Promise<void> | undefined;
@@ -880,29 +873,29 @@ for (const action of ['reset', 'close'] as const) {
       await healthy.capture();
     }
     const healthySession = running && (await healthy.live());
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       await withDiagnosticsScope({}, async () => {
-        const closing =
-          action === 'reset'
-            ? resetAndroidSnapshotHelperSessions()
-            : closeAndroidAdbRoute(stuck.provider.route!);
-        await entered.opened;
-        if (healthySession) {
-          await healthySession.processRecord.closed;
-          assert.equal(healthySession.process.exitCode, 0);
-        }
-        await vi.advanceTimersByTimeAsync(10_000);
-        await closing;
+        await atTeardownDeadline(
+          () =>
+            action === 'reset'
+              ? resetAndroidSnapshotHelperSessions()
+              : closeAndroidAdbRoute(stuck.provider.route!),
+          async () => {
+            await gate.entered;
+            if (healthySession) {
+              await healthySession.processRecord.closed;
+              assert.equal(healthySession.process.exitCode, 0);
+            }
+          },
+        );
         assert.equal(
           countDiagnosticEventsByPhase(['android_snapshot_helper_release_uncertain']),
           running ? 2 : 1,
         );
       });
-      assert.equal(signal?.aborted, true);
+      assert.equal(gate.signal()?.aborted, true);
       assert.equal(await getLiveAndroidSnapshotHelperSession(healthy.deviceKey), undefined);
     } finally {
-      vi.useRealTimers();
       gate.open();
       if (running) await assert.rejects(running, revoked);
     }
