@@ -74,7 +74,10 @@ test('common and connect flags preserve provider profile order and request value
   const connect = getSchemaOnlyCliCommandSchema('connect');
   assert.ok(connect?.allowedFlags);
   for (const flags of [COMMON_COMMAND_SUPPORTED_FLAG_KEYS, connect.allowedFlags]) {
-    assert.deepEqual(flags.filter((key) => keys.includes(key)), keys);
+    assert.deepEqual(
+      flags.filter((key) => keys.includes(key)),
+      keys,
+    );
   }
 
   const profile: Record<string, unknown> = {};
