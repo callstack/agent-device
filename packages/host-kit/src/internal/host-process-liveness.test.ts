@@ -921,8 +921,7 @@ const macosOnly = process.platform === 'darwin' ? test : test.skip;
 type DarwinObserved = Readonly<{
   status: string;
   state: string;
-  birthSec: number;
-  birthUsec: number;
+  birth: string;
   command: string | null;
 }>;
 
@@ -945,7 +944,7 @@ macosOnly(
         throw errnoError('EPERM');
       });
       const observed = darwinObserved(child.pid!);
-      const token = `macos:${observed.birthSec}:${observed.birthUsec}`;
+      const token = `macos:${observed.birth}`;
       assert.equal(readProcessStartTime(child.pid!), token);
       assert.equal(readProcessCommand(child.pid!), observed.command);
       assert.equal(readProcessCommand(child.pid!, token), observed.command);
@@ -989,7 +988,7 @@ macosOnly('an unreaped zombie carries the explicit zombie state and names no com
     assert.equal(isProcessZombie(zombiePid), true);
     assert.equal(readProcessCommand(zombiePid), null);
     assert.deepEqual(await readProcessIdentityFacts(zombiePid), {
-      startTime: `macos:${observed.birthSec}:${observed.birthUsec}`,
+      startTime: `macos:${observed.birth}`,
       command: null,
       zombie: true,
     });

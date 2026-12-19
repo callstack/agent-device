@@ -1,7 +1,9 @@
 import {
   classifyProcessIdentityReadFailure,
+  hostPlatform,
   isProcessAlive,
   isProcessZombie,
+  readDarwinIdentity,
   processStartTimesDiffer,
   isProcessPid,
   readHostProcessIdentityObservations,
@@ -34,8 +36,10 @@ export function isAgentDeviceDaemonCommand(command: string): boolean {
 /**
  * The one production verifier. Ownership needs all three, independently observed before any
  * signal: a live pid, an explicit non-zombie state, and a readable daemon command whose recorded
- * lifetime the read confirmed. `onUnavailable` carries the failure of the command read when that
- * read never ran. An unreadable, mismatched, or empty command refuses whatever the lifetime says.
+ * lifetime the read confirmed. Darwin answers all three from one validated observation, so the
+ * state, the birth and the command can never name different lifetimes. `onUnavailable` carries
+ * the failure of the read when it never answered; an unreadable, mismatched, or empty command
+ * refuses whatever the lifetime says.
  */
 export function isAgentDeviceDaemonProcess(
   pid: number,
@@ -43,11 +47,31 @@ export function isAgentDeviceDaemonProcess(
   onUnavailable?: ProcessIdentityReadFailureObserver,
 ): boolean {
   if (!expectedStartTime) return false;
+  if (hostPlatform() === 'darwin')
+    return isDarwinDaemonProcess(pid, expectedStartTime, onUnavailable);
   if (!isProcessAlive(pid)) return false;
   if (isProcessZombie(pid)) return false;
   const command = readProcessCommand(pid, expectedStartTime, onUnavailable);
   if (!command) return false;
   return isAgentDeviceDaemonCommand(command);
+}
+
+/** One validated observation: the explicit state, the bracketed birth and the command answer for one lifetime. */
+function isDarwinDaemonProcess(
+  pid: number,
+  expectedStartTime: string,
+  onUnavailable?: ProcessIdentityReadFailureObserver,
+): boolean {
+  const observed = readDarwinIdentity(pid);
+  if (observed.outcome !== 'observed') {
+    if (observed.outcome === 'unanswered' && observed.failure) onUnavailable?.(observed.failure);
+    return false;
+  }
+  if (observed.state.startsWith('Z')) return false;
+  if (observed.startTime !== expectedStartTime) return false;
+  if (observed.commandFailure) onUnavailable?.(observed.commandFailure);
+  if (!observed.command) return false;
+  return isAgentDeviceDaemonCommand(observed.command);
 }
 
 function trySignalProcess(pid: number, signal: NodeJS.Signals): boolean {

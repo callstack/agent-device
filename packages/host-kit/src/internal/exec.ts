@@ -935,3 +935,62 @@ function isEpipeError(error: unknown): boolean {
     error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'EPIPE'
   );
 }
+
+const SYSCTL_OPTIONS: ExecOptions = { allowFailure: true, timeoutMs: 1_000 };
+const APPLE_SILICON_SYSCTL = ['-n', 'hw.optional.arm64'] as const;
+
+let pendingHostCpuArch: Promise<string> | undefined;
+let settledHostCpuArch: string | undefined;
+
+/** The machine's native CPU architecture in Apple naming (`arm64`, `x86_64`); other CPUs keep Node's `process.arch` name. Resolved once per process. */
+export function readHostCpuArch(): Promise<string> {
+  if (settledHostCpuArch !== undefined) return Promise.resolve(settledHostCpuArch);
+  pendingHostCpuArch ??= resolveHostCpuArch(process.platform, process.arch).then(settleHostCpuArch);
+  return pendingHostCpuArch;
+}
+
+/** {@link readHostCpuArch} for a caller that cannot await: the same per-process value, a blocking `sysctl` only until something resolves it. */
+export function readHostCpuArchSync(): string {
+  return (
+    settledHostCpuArch ??
+    settleHostCpuArch(
+      hostCpuArchName(process.platform === 'darwin' && isAppleSiliconMacSync(), process.arch),
+    )
+  );
+}
+
+function settleHostCpuArch(arch: string): string {
+  settledHostCpuArch ??= arch;
+  return settledHostCpuArch;
+}
+
+export async function resolveHostCpuArch(
+  platform: NodeJS.Platform,
+  nodeArch: string,
+): Promise<string> {
+  return hostCpuArchName(platform === 'darwin' && (await isAppleSiliconMac()), nodeArch);
+}
+
+function hostCpuArchName(appleSilicon: boolean, nodeArch: string): string {
+  if (appleSilicon) return 'arm64';
+  return nodeArch === 'x64' ? 'x86_64' : nodeArch;
+}
+
+// `hw.optional.arm64` is 1 on Apple silicon even inside Rosetta, where `process.arch` reports x64; Intel Macs do not define the key.
+async function isAppleSiliconMac(): Promise<boolean> {
+  try {
+    const result = await runCmd('/usr/sbin/sysctl', APPLE_SILICON_SYSCTL, SYSCTL_OPTIONS);
+    return result.exitCode === 0 && result.stdout.trim() === '1';
+  } catch {
+    return false;
+  }
+}
+
+function isAppleSiliconMacSync(): boolean {
+  try {
+    const result = runCmdSync('/usr/sbin/sysctl', APPLE_SILICON_SYSCTL, SYSCTL_OPTIONS);
+    return result.exitCode === 0 && result.stdout.trim() === '1';
+  } catch {
+    return false;
+  }
+}

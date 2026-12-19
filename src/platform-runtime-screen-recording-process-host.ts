@@ -10,9 +10,11 @@ import {
   expandProcessTree,
   type HostProcessIdentityFacts,
   type HostProcessInfo,
+  hostPlatform,
   isProcessAlive,
   judgeProcessIdentity,
   listHostProcesses,
+  listHostProcessIdentities,
   readProcessIdentities,
   readProcessIdentityFacts,
   signalPidsBestEffort,
@@ -85,6 +87,9 @@ export async function resolveManagedProcessTree(
  */
 async function readHostProcessTree(rootPid: number): Promise<readonly HostProcessInfo[]> {
   try {
+    // Darwin answers the tree from the bounded native listing: recording ownership never spawns
+    // the process table.
+    if (hostPlatform() === 'darwin') return listHostProcessIdentities();
     return await listHostProcesses({ timeoutMs: PROCESS_TREE_TIMEOUT_MS });
   } catch (error) {
     emitDiagnostic({

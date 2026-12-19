@@ -113,28 +113,78 @@ test('Windows stop must verify both identity fields in one CIM row', async () =>
   }
 });
 
-// #2376: ownership needs a live, explicitly non-zombie pid and a readable daemon command whose
-// recorded lifetime the same read confirmed. A command that never ran, mismatched, or came back
-// empty refuses whatever the lifetime says; verification alone never signals.
-test('stop verification requires a live non-zombie pid and a matching readable command', () => {
+// #2376: ownership needs a live pid, an explicit non-zombie state, and a readable daemon command
+// whose recorded lifetime the same validated observation confirmed. Darwin answers all three from
+// one observation; every other platform keeps its command as the only proof.
+test('stop verification requires one validated observation before any signal', () => {
   const pid = 4242;
   const startTime = 'macos:1760000000:123456';
+  const daemonCommand = 'node /tmp/agent-device/dist/src/daemon.js';
   const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
-  const zombie = vi.spyOn(hostProcess, 'isProcessZombie').mockReturnValue(false);
-  const command = vi.spyOn(hostProcess, 'readProcessCommand').mockReturnValue(null);
+  vi.spyOn(hostProcess, 'hostPlatform').mockReturnValue('darwin');
+  const identity = vi
+    .spyOn(hostProcess, 'readDarwinIdentity')
+    .mockReturnValue({ outcome: 'observed', state: 'S', startTime, command: null });
   try {
-    // The command read never ran (the identity owner names the lifetime, not the ownership): refuse.
+    // The command never answered: refuse.
     assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
-    // A readable command that is not this daemon's refuses.
+    // A zombie refuses even a matching command on a matching birth.
+    identity.mockReturnValue({
+      outcome: 'observed',
+      state: 'Z',
+      startTime,
+      command: daemonCommand,
+    });
+    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
+    // A different birth refuses.
+    identity.mockReturnValue({
+      outcome: 'observed',
+      state: 'S',
+      startTime: 'macos:1:1',
+      command: daemonCommand,
+    });
+    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
+    // The daemon's own command on the matching birth verifies.
+    identity.mockReturnValue({
+      outcome: 'observed',
+      state: 'S',
+      startTime,
+      command: daemonCommand,
+    });
+    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), true);
+    // A command that is not the daemon's refuses.
+    identity.mockReturnValue({
+      outcome: 'observed',
+      state: 'S',
+      startTime,
+      command: 'vim src/daemon.ts',
+    });
+    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
+    // An unanswered read discloses its failure and refuses.
+    identity.mockReturnValue({
+      outcome: 'unanswered',
+      failure: {
+        error: Object.assign(new Error('the identity read answered denied'), { code: 'EPERM' }),
+        tool: 'darwin-process-identity',
+      },
+    });
+    const observed: unknown[] = [];
+    assert.equal(
+      isAgentDeviceDaemonProcess(pid, startTime, (failure) => observed.push(failure)),
+      false,
+    );
+    assert.equal(observed.length, 1);
+    // Off Darwin the command stays the only proof: a zombie or an unreadable command refuses.
+    vi.mocked(hostProcess.hostPlatform).mockReturnValue('linux');
+    vi.spyOn(hostProcess, 'isProcessZombie').mockReturnValue(false);
+    const command = vi.spyOn(hostProcess, 'readProcessCommand').mockReturnValue(null);
+    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
     command.mockReturnValue('vim src/daemon.ts');
     assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
-    // A zombie refuses even the daemon's own command.
-    zombie.mockReturnValue(true);
-    command.mockReturnValue('node /tmp/agent-device/dist/src/daemon.js');
-    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
-    // The live pid with the daemon's own command verifies.
-    zombie.mockReturnValue(false);
+    command.mockReturnValue(daemonCommand);
     assert.equal(isAgentDeviceDaemonProcess(pid, startTime), true);
+    vi.mocked(hostProcess.isProcessZombie).mockReturnValue(true);
+    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
     assert.deepEqual(
       kill.mock.calls.filter(([, signal]) => signal !== 0),
       [],

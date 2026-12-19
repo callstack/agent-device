@@ -288,13 +288,18 @@ export function processStartTimesDiffer(
 // #2376: the one typed Darwin identity owner. The native observer — reviewed C in packages/host-kit/native, built universal by `pnpm build` on macOS — answers every Darwin identity question from KERN_PROC_PID (explicit state, microsecond birth) and KERN_PROCARGS2 (argc-bounded argv); the process table is never consulted, and the loader walks up from this module so every layout resolves the shipped artifact.
 type DarwinIdentityObservation = Readonly<{
   status: string;
+  errno: string;
   state: string;
-  birthSec: number;
-  birthUsec: number;
+  birth: string;
   command: string | null;
+  commandOutcome: string;
+  commandErrno: string;
 }>;
 
-type DarwinIdentityObserver = Readonly<{ observe(pid: number): DarwinIdentityObservation }>;
+type DarwinIdentityObserver = Readonly<{
+  observe(pid: number): DarwinIdentityObservation;
+  list(): ReadonlyArray<{ pid: number; ppid: number }>;
+}>;
 
 let darwinIdentityObserver: DarwinIdentityObserver | null | undefined;
 
@@ -317,32 +322,71 @@ function loadDarwinIdentityObserver(): DarwinIdentityObserver | null {
   return darwinIdentityObserver ?? null;
 }
 
-type DarwinIdentity =
-  | Readonly<{ outcome: 'observed'; state: string; startTime: string; command: string | null }>
+export type DarwinIdentity =
+  | Readonly<{
+      outcome: 'observed';
+      state: string;
+      startTime: string;
+      command: string | null;
+      commandFailure?: ProcessIdentityReadFailure;
+    }>
   | Readonly<{ outcome: 'released' }>
   | Readonly<{ outcome: 'unanswered'; failure?: ProcessIdentityReadFailure }>;
 
-function readDarwinIdentity(pid: number): DarwinIdentity {
+export function readDarwinIdentity(pid: number): DarwinIdentity {
   if (!Number.isInteger(pid) || pid <= 0) return { outcome: 'released' };
   const observer = loadDarwinIdentityObserver();
   if (observer === null)
-    return darwinUnanswered(new Error('the darwin-process-identity addon is not built'));
+    return {
+      outcome: 'unanswered',
+      failure: {
+        error: new Error('the darwin-process-identity addon is not built'),
+        tool: 'darwin-process-identity',
+      },
+    };
   const observed = observer.observe(pid);
   if (observed.status === 'found') {
-    const startTime = `macos:${observed.birthSec}:${observed.birthUsec}`;
+    const startTime = `macos:${observed.birth}`;
     if (startTimeTokenSource(startTime) !== 'macos') return { outcome: 'unanswered' };
-    return { outcome: 'observed', state: observed.state, startTime, command: observed.command };
+    const commandFailure = darwinOutcomeFailure(
+      'command',
+      observed.commandOutcome,
+      observed.commandErrno,
+    );
+    return {
+      outcome: 'observed',
+      state: observed.state,
+      startTime,
+      command: observed.command,
+      ...(commandFailure ? { commandFailure } : {}),
+    };
   }
   if (observed.status === 'released') return { outcome: 'released' };
-  if (observed.status === 'denied')
-    return darwinUnanswered(Object.assign(new Error('host refused the read'), { code: 'EPERM' }));
-  if (observed.status === 'failed' || observed.status === 'malformed')
-    return darwinUnanswered(new Error(`the identity read answered ${observed.status}`));
+  // A refusal or a failed read keeps its exact errno and names the operation; malformed, changed
+  // and everything else stay unknown evidence without a failure.
+  if (observed.status === 'denied' || observed.status === 'failed')
+    return {
+      outcome: 'unanswered',
+      failure: darwinOutcomeFailure('identity', observed.status, observed.errno),
+    };
   return { outcome: 'unanswered' };
 }
 
-function darwinUnanswered(error: Error): DarwinIdentity {
-  return { outcome: 'unanswered', failure: { error, tool: 'darwin-process-identity' } };
+function darwinOutcomeFailure(
+  operation: string,
+  outcome: string,
+  errno: string,
+): ProcessIdentityReadFailure {
+  const error = new Error(`the ${operation} read answered ${outcome}`);
+  if (errno) Object.assign(error, { code: errno });
+  return { error, tool: 'darwin-process-identity' };
+}
+
+/** The bounded pid/ppid listing for recording descendant discovery: one native read, no argv. */
+export function listHostProcessIdentities(): readonly HostProcessInfo[] {
+  const observer = loadDarwinIdentityObserver();
+  if (observer === null) throw new Error('the darwin-process-identity addon is not built');
+  return observer.list().map(({ pid, ppid }) => ({ pid, ppid, command: '' }));
 }
 
 function readDarwinCommand(
@@ -939,61 +983,4 @@ function signalProcessForStop(pid: number, signal: StopSignal): string | undefin
 
 export const ERRNO_CODE = /^E[A-Z0-9]+$/;
 
-const SYSCTL_OPTIONS: ExecOptions = { allowFailure: true, timeoutMs: 1_000 };
-const APPLE_SILICON_SYSCTL = ['-n', 'hw.optional.arm64'] as const;
-
-let pendingHostCpuArch: Promise<string> | undefined;
-let settledHostCpuArch: string | undefined;
-
-/** The machine's native CPU architecture in Apple naming (`arm64`, `x86_64`); other CPUs keep Node's `process.arch` name. Resolved once per process. */
-export function readHostCpuArch(): Promise<string> {
-  if (settledHostCpuArch !== undefined) return Promise.resolve(settledHostCpuArch);
-  pendingHostCpuArch ??= resolveHostCpuArch(process.platform, process.arch).then(settleHostCpuArch);
-  return pendingHostCpuArch;
-}
-
-/** {@link readHostCpuArch} for a caller that cannot await: the same per-process value, a blocking `sysctl` only until something resolves it. */
-export function readHostCpuArchSync(): string {
-  return (
-    settledHostCpuArch ??
-    settleHostCpuArch(
-      hostCpuArchName(process.platform === 'darwin' && isAppleSiliconMacSync(), process.arch),
-    )
-  );
-}
-
-function settleHostCpuArch(arch: string): string {
-  settledHostCpuArch ??= arch;
-  return settledHostCpuArch;
-}
-
-export async function resolveHostCpuArch(
-  platform: NodeJS.Platform,
-  nodeArch: string,
-): Promise<string> {
-  return hostCpuArchName(platform === 'darwin' && (await isAppleSiliconMac()), nodeArch);
-}
-
-function hostCpuArchName(appleSilicon: boolean, nodeArch: string): string {
-  if (appleSilicon) return 'arm64';
-  return nodeArch === 'x64' ? 'x86_64' : nodeArch;
-}
-
-// `hw.optional.arm64` is 1 on Apple silicon even inside Rosetta, where `process.arch` reports x64; Intel Macs do not define the key.
-async function isAppleSiliconMac(): Promise<boolean> {
-  try {
-    const result = await runCmd('/usr/sbin/sysctl', APPLE_SILICON_SYSCTL, SYSCTL_OPTIONS);
-    return result.exitCode === 0 && result.stdout.trim() === '1';
-  } catch {
-    return false;
-  }
-}
-
-function isAppleSiliconMacSync(): boolean {
-  try {
-    const result = runCmdSync('/usr/sbin/sysctl', APPLE_SILICON_SYSCTL, SYSCTL_OPTIONS);
-    return result.exitCode === 0 && result.stdout.trim() === '1';
-  } catch {
-    return false;
-  }
-}
+export { readHostCpuArch, readHostCpuArchSync, resolveHostCpuArch } from './exec.ts';
