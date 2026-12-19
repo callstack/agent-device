@@ -23,6 +23,17 @@ for (const order of ['inner first', 'outer first']) {
     for (const ref of refs) assert.ok(clear.includes(ref), ref);
   });
 
+  test(`focused navigation search respects a separate toolbar, ${order}`, () => {
+    const nodes = sheet();
+    nodes[8]!.focused = false;
+    const search = { type: 'SearchField', role: 'UISearchField', label: 'Search' };
+    nodes[2] = { ...nodes[2]!, ...search, editable: true, focused: true };
+    assert.ok(!coveredLabels(nodes).includes('Search'));
+    const rect = { x: 0, y: 70, width: 402, height: 64 };
+    nodes.splice(17, 0, { index: 30, parentIndex: 0, depth: 1, type: 'Toolbar', rect });
+    assert.ok(coveredLabels(nodes).includes('Search'));
+  });
+
   test.for([202, 203])(`underlay with sheet scroll at %i, ${order}`, (y) => {
     const nodes = sheet();
     const scroll = nodes[6]!;
@@ -48,8 +59,7 @@ for (const order of ['inner first', 'outer first']) {
     const rect = { x: 0, y: at === 17 ? 180 : 220, width: 402, height: 44 };
     nodes.splice(at, 0, { ...nodes[1]!, index: 30, ref: 'e31', rect });
     const covered = coveredLabels(nodes);
-    for (const label of ['Cancel', 'Title field', 'Paste'])
-      assert.ok(covered.includes(label), label);
+    for (const key of ['Cancel', 'Title field', 'Paste']) assert.ok(covered.includes(key), key);
   });
 
   test.for(['host', 'text', 'button', 'field', 202, 203, 282])(`underlay %s, ${order}`, (kind) => {
