@@ -66,14 +66,12 @@ export function createDeviceClaimAdmission(params: {
   stateDir: string;
   /**
    * #5129: the trusted parent coverage the `test` suite creator stamped onto this attempt's
-   * nested dispatch. When the captured parent session is still the live session, its claim
-   * covers the attempt's commands the way the attempt's own claim does; the suite creator's
-   * binding, never a request-supplied name, is the only thing that produces it.
+   * nested dispatch, resolved to the live parent's own claim ownership. The device record must
+   * match that ownership exactly, re-checked under the claim lock in the coverage callback.
    */
   attemptParent?: Readonly<{
     parentSession: string;
-    /** The captured parent session is still the live session at the captured lifetime. */
-    isCurrent: () => boolean;
+    parentOwnership: DeviceClaimSessionOwnership;
   }>;
   unleasedLocal?: () => boolean;
   claimConflictError: (device: DeviceInfo, conflict: InspectedDeviceClaim) => AppError;
@@ -95,11 +93,9 @@ export function createDeviceClaimAdmission(params: {
     if (params.policy !== 'transient-exclusive' && observation === undefined) return;
     observation?.assertCurrent();
     const coverage = observation?.claimCoverage;
-    // A replay test attempt (#5129) runs under the claim its suite creator's parent session
-    // still holds for the device; the attempt keeps covering its own commands too, for the
-    // runs whose parent holds nothing.
-    const attemptParent =
-      params.attemptParent?.isCurrent() === true ? params.attemptParent : undefined;
+    // A replay test attempt (#5129) runs under the claim its suite creator's parent session holds;
+    // the record is re-checked against the parent's own ownership in the callback, under the lock.
+    const attemptParent = params.attemptParent;
     const result = await acquireTransientDeviceClaim({
       device,
       command: params.command,
@@ -114,10 +110,16 @@ export function createDeviceClaimAdmission(params: {
           observation.assertCurrent();
           return coverage !== undefined && claimMatchesOwnership(claim, coverage.ownership);
         }
-        return (
-          requestScopeRoot === undefined ||
-          params.resolveScopeRoot(claim.workspace) === requestScopeRoot
-        );
+        if (
+          requestScopeRoot !== undefined &&
+          params.resolveScopeRoot(claim.workspace) !== requestScopeRoot
+        ) {
+          return false;
+        }
+        if (attemptParent !== undefined && claim.session === attemptParent.parentSession) {
+          return claimMatchesOwnership(claim, attemptParent.parentOwnership);
+        }
+        return true;
       },
       workspace: params.workspace,
       stateDir: params.stateDir,
