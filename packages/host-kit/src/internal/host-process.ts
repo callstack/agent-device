@@ -285,7 +285,7 @@ export function processStartTimesDiffer(
   return source !== undefined && source === startTimeTokenSource(right) && left !== right;
 }
 
-// #2376: the one typed Darwin identity owner. The native observer — reviewed C in packages/host-kit/native, built universal by `pnpm build` on macOS — answers every Darwin identity question from KERN_PROC_PID (explicit state, microsecond birth) and KERN_PROCARGS2 (argc-bounded argv); the process table is never consulted, and the loader walks up from this module so every layout resolves the shipped artifact.
+// #2376: the one typed Darwin identity owner. The native observer — reviewed C in packages/host-kit/native, built universal by `pnpm build` on macOS, resolved from the package's own source and dist layouts — answers every Darwin identity question from KERN_PROC_PID (explicit state, microsecond birth) and KERN_PROCARGS2 (argc-bounded argv); the process table is never consulted.
 type DarwinIdentityObservation = Readonly<{
   status: string;
   errno: string;
@@ -301,25 +301,48 @@ type DarwinIdentityObserver = Readonly<{
   list(): ReadonlyArray<{ pid: number; ppid: number }>;
 }>;
 
-let darwinIdentityObserver: DarwinIdentityObserver | null | undefined;
+type DarwinIdentityObserverLoad = Readonly<
+  { observer: DarwinIdentityObserver } | { failure: ProcessIdentityReadFailure }
+>;
 
-function loadDarwinIdentityObserver(): DarwinIdentityObserver | null {
-  if (darwinIdentityObserver !== undefined) return darwinIdentityObserver;
-  darwinIdentityObserver = null;
-  try {
-    const require = createRequire(import.meta.url);
-    let dir = path.dirname(import.meta.dirname ?? '.');
-    for (;;) {
-      const candidate = path.join(dir, 'native', 'darwin-process-identity.node');
-      if (fs.existsSync(candidate)) darwinIdentityObserver = require(candidate);
-      const parent = path.dirname(dir);
-      if (darwinIdentityObserver !== null || parent === dir) break;
-      dir = parent;
+const DARWIN_ARTIFACT_CANDIDATES = ['../../../../native', '../../native'] as const;
+
+let darwinIdentityObserverLoad: DarwinIdentityObserverLoad | undefined;
+
+export function loadDarwinIdentityObserver(
+  candidates: readonly string[] = DARWIN_ARTIFACT_CANDIDATES,
+): DarwinIdentityObserverLoad {
+  const memoized = candidates === DARWIN_ARTIFACT_CANDIDATES;
+  if (memoized && darwinIdentityObserverLoad !== undefined) return darwinIdentityObserverLoad;
+  const remember = (load: DarwinIdentityObserverLoad): DarwinIdentityObserverLoad => {
+    if (memoized) darwinIdentityObserverLoad = load;
+    return load;
+  };
+  const require = createRequire(import.meta.url);
+  for (const candidate of candidates) {
+    const artifact = path.isAbsolute(candidate)
+      ? candidate
+      : path.resolve(import.meta.dirname, candidate, 'darwin-process-identity.node');
+    if (!fs.existsSync(artifact)) continue;
+    try {
+      return remember({ observer: require(artifact) as DarwinIdentityObserver });
+    } catch (error) {
+      return remember({
+        failure: {
+          error: error instanceof Error ? error : new Error(String(error)),
+          tool: 'darwin-process-identity',
+        },
+      });
     }
-  } catch {
-    darwinIdentityObserver = null;
   }
-  return darwinIdentityObserver ?? null;
+  return remember({
+    failure: {
+      error: Object.assign(new Error('the darwin-process-identity addon is not built'), {
+        code: 'ENOENT',
+      }),
+      tool: 'darwin-process-identity',
+    },
+  });
 }
 
 export type DarwinIdentity =
@@ -335,27 +358,16 @@ export type DarwinIdentity =
 
 export function readDarwinIdentity(pid: number): DarwinIdentity {
   if (!Number.isInteger(pid) || pid <= 0) return { outcome: 'released' };
-  const observer = loadDarwinIdentityObserver();
-  if (observer === null)
-    return {
-      outcome: 'unanswered',
-      // A missing artifact is a tool the host never had: the typed refusal, not a host-load hint.
-      failure: {
-        error: Object.assign(new Error('the darwin-process-identity addon is not built'), {
-          code: 'ENOENT',
-        }),
-        tool: 'darwin-process-identity',
-      },
-    };
-  const observed = observer.observe(pid);
+  const load = loadDarwinIdentityObserver();
+  if ('failure' in load) return { outcome: 'unanswered', failure: load.failure };
+  const observed = load.observer.observe(pid);
   if (observed.status === 'found') {
     const startTime = `macos:${observed.birth}`;
     if (startTimeTokenSource(startTime) !== 'macos') return { outcome: 'unanswered' };
-    const commandFailure = darwinOutcomeFailure(
-      'command',
-      observed.commandOutcome,
-      observed.commandErrno,
-    );
+    const refused = observed.commandOutcome === 'denied' || observed.commandOutcome === 'failed';
+    const commandFailure = refused
+      ? darwinOutcomeFailure('command', observed.commandOutcome, observed.commandErrno)
+      : undefined;
     return {
       outcome: 'observed',
       state: observed.state,
@@ -365,8 +377,7 @@ export function readDarwinIdentity(pid: number): DarwinIdentity {
     };
   }
   if (observed.status === 'released') return { outcome: 'released' };
-  // A refusal or a failed read keeps its exact errno and names the operation; malformed, changed
-  // and everything else stay unknown evidence without a failure.
+  // A refusal keeps its exact errno; malformed, changed and gone stay unknown evidence.
   if (observed.status === 'denied' || observed.status === 'failed')
     return {
       outcome: 'unanswered',
@@ -387,9 +398,9 @@ function darwinOutcomeFailure(
 
 /** The bounded pid/ppid listing for recording descendant discovery: one native read, no argv. */
 export function listHostProcessIdentities(): readonly HostProcessInfo[] {
-  const observer = loadDarwinIdentityObserver();
-  if (observer === null) throw new Error('the darwin-process-identity addon is not built');
-  return observer.list().map(({ pid, ppid }) => ({ pid, ppid, command: '' }));
+  const load = loadDarwinIdentityObserver();
+  if ('failure' in load) throw load.failure.error;
+  return load.observer.list().map(({ pid, ppid }) => ({ pid, ppid, command: '' }));
 }
 
 function readDarwinCommand(

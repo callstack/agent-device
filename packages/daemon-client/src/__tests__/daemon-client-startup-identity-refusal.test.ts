@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { afterEach, test, vi } from 'vitest';
+import { afterEach, test, vi, type Mock } from 'vitest';
 import {
   resolveDaemonPaths,
   type DaemonPaths,
@@ -70,20 +70,23 @@ function launchedWithBirthRead(birth: BirthRead): void {
   }));
 }
 
-/** Pins `Date.now` to a mutable value: advancing the wait costs no real time. */
-function virtualClock(): { value: number } {
+/** A virtual clock whose first wait wake-up lands past the 60 s stall window, as an unreported startup would. */
+function stallOnFirstWakeUp(): void {
   const now = { value: Date.now() };
   vi.spyOn(Date, 'now').mockImplementation(() => now.value);
-  return now;
-}
-
-/** The first wait wake-up lands past the 60 s stall window, as an unreported startup would. */
-function stallOnFirstWakeUp(): { value: number } {
-  const now = virtualClock();
   pause.mockImplementation(async () => {
     now.value += 61_000;
   });
-  return now;
+}
+
+/** A stalled startup at the fabricated child: the clock, the spawn, the birth read, every signal stubbed. */
+function stalledStartup(birth: BirthRead): { paths: DaemonPaths; signals: Mock } {
+  vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '120000');
+  const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-identity-'));
+  fs.mkdirSync(paths.baseDir, { recursive: true });
+  launchedWithBirthRead(birth);
+  stallOnFirstWakeUp();
+  return { paths, signals: vi.spyOn(process, 'kill').mockImplementation(() => true) };
 }
 
 function request(paths: DaemonPaths) {
@@ -134,13 +137,8 @@ test.each([
 ] as const)(
   'a %s birth read fails readiness with the refusal and its action, pinned',
   async (_label, birth, unavailable, refusal, action) => {
-    vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '120000');
-    const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-identity-refusal-'));
-    fs.mkdirSync(paths.baseDir, { recursive: true });
-    launchedWithBirthRead(birth);
-    stallOnFirstWakeUp();
     // Stubbed before the run: a signal here is recorded, never sent.
-    const signals = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    const { paths, signals } = stalledStartup(birth);
     const failure = await expectStartupFailure(paths);
     assert.equal(failure.details?.reason, 'startup-identity-unavailable');
     assert.deepEqual(failure.details?.identityUnavailable, unavailable);
@@ -166,12 +164,7 @@ test.each([
   ['the read ran and named nothing', { startTime: null }],
   ['a readable birth never registered', { startTime: `posix:${Date.UTC(2026, 11, 19, 10, 0, 0)}` }],
 ] as const)('a stall where %s keeps the host-load hint', async (_label, birth) => {
-  vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '120000');
-  const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-identity-stall-'));
-  fs.mkdirSync(paths.baseDir, { recursive: true });
-  launchedWithBirthRead(birth);
-  stallOnFirstWakeUp();
-  vi.spyOn(process, 'kill').mockImplementation(() => true);
+  const { paths } = stalledStartup(birth);
   const failure = await expectStartupFailure(paths);
   assert.equal(failure.details?.reason, 'startup-stalled');
   assert.equal(failure.details?.identityUnavailable, undefined);

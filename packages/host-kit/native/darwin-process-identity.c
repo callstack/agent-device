@@ -2,17 +2,15 @@
  * #2376: the Darwin process-identity observer behind host-kit's one identity owner.
  *
  * KERN_PROC_PID answers the explicit state and microsecond birth; the record is verified before
- * it is believed (whole-record length, matching p_pid, valid birth, a documented state — an
- * unknown state is malformed, never a guessed alive). KERN_PROCARGS2 answers the argv: the
- * buffer is [int32 argc][path padded to the pointer width][argv×argc][environment…], the argv
- * offset is computed from the path's own length, and exactly argc strings are read, so the
- * environment is never reachable. The command is read twice around the identity bracket: exec
- * preserves the birth but replaces the argv, and a collection that moved answers `changed`.
- * Missing, denied (exact errno), failed, malformed and changed stay distinct; nothing
- * fabricates a state, a birth, or a command.
+ * it is believed (whole-record length, matching p_pid, valid birth, a documented state).
+ * KERN_PROCARGS2 answers the argv: [int32 argc][path padded to the pointer width][argv×argc]
+ * [environment…], the argv offset computed from the path's own length, exactly argc strings read,
+ * so the environment is never reachable. The command is read twice around the identity bracket:
+ * exec preserves the birth but replaces the argv, and a collection that moved answers
+ * `changed`. Nothing fabricates a state, a birth, or a command.
  *
  * Built universal (arm64 + x86_64) by scripts/build-darwin-process-identity.mjs during
- * `pnpm build` on macOS; the published package ships the prebuilt binary. Darwin-only.
+ * `pnpm build` on macOS. Darwin-only.
  */
 #include <errno.h>
 #include <stddef.h>
@@ -195,6 +193,25 @@ static char *read_argv(pid_t pid, const char **outcome, int *errno_code) {
   return joined;
 }
 
+/* Maps a failed identity verdict onto the typed outcome: released, malformed, the exact
+ * refusal, or a failure. Returns 1 when the observation is settled. */
+static int settle_identity_failure(int rc, dpi_observation *out) {
+  if (rc == 0) return 0;
+  if (rc == -2) {
+    out->status = "released";
+    return 1;
+  }
+  if (rc == -3) {
+    out->status = "malformed";
+    return 1;
+  }
+  int code = errno;
+  int kind = classify_errno(code);
+  out->errno_code = code;
+  out->status = kind == 1 ? "denied" : kind == 0 ? "released" : "failed";
+  return 1;
+}
+
 static void observe(pid_t pid, dpi_observation *out) {
   memset(out, 0, sizeof(*out));
   if (pid < 1 || pid > 0x7fffffff) {
@@ -204,68 +221,38 @@ static void observe(pid_t pid, dpi_observation *out) {
   dpi_identity first;
   memset(&first, 0, sizeof(first));
   int rc = read_identity(pid, &first);
-  if (rc != 0) {
-    if (rc == -2) {
-      out->status = "released";
-      return;
-    }
-    if (rc == -3) {
-      out->status = "malformed";
-      return;
-    }
-    int code = errno;
-    int kind = classify_errno(code);
-    out->errno_code = code;
-    out->status = kind == 1 ? "denied" : kind == 0 ? "released" : "failed";
-    return;
-  }
+  if (settle_identity_failure(rc, out)) return;
+  /* The command is read twice: exec preserves the birth but replaces the argv (XNU's pid version,
+   * unexposed by KERN_PROC_PID), so two reads that agree — two consistent failures included —
+   * bracket one collection. */
   const char *argv_outcome = "";
   int argv_errno = 0;
-  out->command = read_argv(pid, &argv_outcome, &argv_errno);
-  dpi_identity second;
-  memset(&second, 0, sizeof(second));
-  rc = read_identity(pid, &second);
-  if (rc != 0) {
-    free(out->command);
-    out->command = NULL;
-    if (rc == -2) {
-      out->status = "released";
-      return;
-    }
-    if (rc == -3) {
-      out->status = "malformed";
-      return;
-    }
-    int code = errno;
-    int kind = classify_errno(code);
-    out->errno_code = code;
-    out->status = kind == 1 ? "denied" : kind == 0 ? "released" : "failed";
-    return;
-  }
-  if (second.birth_sec != first.birth_sec || second.birth_usec != first.birth_usec) {
-    free(out->command);
-    out->command = NULL;
-    out->status = "changed";
-    return;
-  }
-  /* Exec preserves the birth but replaces the argv (XNU's pid version, unexposed by
-   * KERN_PROC_PID), so the command is read twice: two reads that agree bracket one collection. */
+  char *command = read_argv(pid, &argv_outcome, &argv_errno);
   const char *second_outcome = "";
   int second_errno = 0;
   char *second_command = read_argv(pid, &second_outcome, &second_errno);
   int consistent = strcmp(second_outcome, argv_outcome) == 0 && second_errno == argv_errno &&
-                   ((second_command == NULL) == (out->command == NULL)) &&
-                   (second_command == NULL || strcmp(second_command, out->command) == 0);
+                   ((second_command == NULL) == (command == NULL)) &&
+                   (second_command == NULL || strcmp(second_command, command) == 0);
   free(second_command);
-  if (!consistent) {
-    free(out->command);
-    out->command = NULL;
+  /* The final identity read follows both command samples: the state and the lifetime it
+   * reports are the ones the collection bracketed. */
+  dpi_identity second;
+  memset(&second, 0, sizeof(second));
+  rc = read_identity(pid, &second);
+  if (settle_identity_failure(rc, out)) {
+    free(command);
+    return;
+  }
+  if (first.birth_sec != second.birth_sec || first.birth_usec != second.birth_usec ||
+      !consistent) {
+    free(command);
     out->status = "changed";
     return;
   }
+  out->command = command;
   out->command_outcome = argv_outcome;
   out->command_errno = argv_errno;
-  /* The state reported is the second read's: the current explicit state of the bracketed birth. */
   out->status = "found";
   out->state = second.state;
   out->birth_sec = second.birth_sec;
@@ -279,6 +266,15 @@ static napi_value string_property(napi_env env, napi_value target, const char *n
   napi_create_string_utf8(env, value == NULL ? "" : value, NAPI_AUTO_LENGTH, &result);
   napi_set_named_property(env, target, name, result);
   return result;
+}
+
+/* A string property whose absence stays null rather than an empty string. */
+static void nullable_string_property(napi_env env, napi_value target, const char *name,
+                                     const char *value) {
+  napi_value result;
+  if (value == NULL) napi_get_null(env, &result);
+  else napi_create_string_utf8(env, value, NAPI_AUTO_LENGTH, &result);
+  napi_set_named_property(env, target, name, result);
 }
 
 static napi_value observe_js(napi_env env, napi_callback_info info) {
@@ -311,13 +307,7 @@ static napi_value observe_js(napi_env env, napi_callback_info info) {
   string_property(
       env, result, "commandErrno",
       observed.command_errno != 0 ? napi_errno_name(observed.command_errno) : "");
-  napi_value command;
-  if (observed.command == NULL) {
-    napi_get_null(env, &command);
-  } else {
-    napi_create_string_utf8(env, observed.command, NAPI_AUTO_LENGTH, &command);
-  }
-  napi_set_named_property(env, result, "command", command);
+  nullable_string_property(env, result, "command", observed.command);
   free(observed.command);
   return result;
 }
@@ -393,14 +383,8 @@ static napi_value parse_buffer_js(napi_env env, napi_callback_info info) {
   napi_create_object(env, &result);
   string_property(env, result, "outcome", outcome);
   string_property(env, result, "errno", errno_code != 0 ? napi_errno_name(errno_code) : "");
-  napi_value command;
-  if (joined == NULL) {
-    napi_get_null(env, &command);
-  } else {
-    napi_create_string_utf8(env, joined, NAPI_AUTO_LENGTH, &command);
-    free(joined);
-  }
-  napi_set_named_property(env, result, "command", command);
+  nullable_string_property(env, result, "command", joined);
+  free(joined);
   return result;
 }
 

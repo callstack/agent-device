@@ -68,7 +68,6 @@ const HOST_PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform')!;
 
 /** A Linux host, on any runner, whose `/proc` answers exactly these pids, with these states. */
 function linuxHostWithProc(states: Readonly<Record<number, string>>): void {
-  Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'linux' });
   mockProcReads((path) => {
     if (path === '/proc/sys/kernel/random/boot_id') return 'test-boot\n';
     const pid = Number(/^\/proc\/(\d+)\/stat$/.exec(path)?.[1]);
@@ -78,11 +77,6 @@ function linuxHostWithProc(states: Readonly<Record<number, string>>): void {
   });
 }
 
-/** A Linux host on any runner: macOS identity answers from the addon boundary, so the ps-parse cases pin the platform. */
-function linuxIdentityHost(): void {
-  Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'linux' });
-}
-
 /** One fake for the identity reader's file reads, blocking and off the event loop. */
 function mockProcReads(read: (path: string) => string): void {
   vi.spyOn(fs, 'readFileSync').mockImplementation((path) => read(String(path)));
@@ -90,6 +84,8 @@ function mockProcReads(read: (path: string) => string): void {
 }
 
 beforeEach(() => {
+  // macOS identity answers from the addon boundary, so every ps-parse case pins the platform.
+  Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'linux' });
   mockLinuxProcessStatAbsent();
   mockRunCmdSync.mockReset();
   mockRunCmd.mockReset();
@@ -108,13 +104,11 @@ afterEach(() => {
 });
 
 test('isProcessZombie detects the Z state code with trailing flags', () => {
-  linuxIdentityHost();
   psReturns('ZN  \n');
   assert.equal(isProcessZombie(4242), true);
 });
 
 test('isProcessZombie treats running states and ps failures as not zombie', () => {
-  linuxIdentityHost();
   psReturns('Ss  \n');
   assert.equal(isProcessZombie(4242), false);
   psReturns('', 1);
@@ -131,7 +125,6 @@ test('isProcessZombie returns false for an invalid pid without invoking ps', () 
 });
 
 test('reads many process identities from one ps snapshot', () => {
-  linuxIdentityHost();
   psReturns(`4242 Ss   Mon Aug 10 20:00:00 2026
 4343 ZN   Mon Aug 10 20:01:00 2026
 `);
@@ -157,7 +150,6 @@ test('reads many process identities from one ps snapshot', () => {
 });
 
 test('the async snapshot answers the same observations from one awaited ps run', async () => {
-  linuxIdentityHost();
   mockRunCmd.mockImplementation(async (_cmd: string, args: readonly string[]) => {
     assert.deepEqual(args, ['-p', '4242,4343', '-o', 'pid=,state=,lstart=']);
     return {
@@ -184,7 +176,6 @@ test('the async snapshot answers the same observations from one awaited ps run',
 });
 
 test('an async snapshot that is not answered is unknown evidence, not an empty fleet', async () => {
-  linuxIdentityHost();
   mockRunCmd.mockResolvedValue({ stdout: '', stderr: '', exitCode: 1 });
   assert.equal((await readHostProcessIdentityObservationsAsync([4242])).size, 0);
   mockRunCmd.mockRejectedValue(new Error('ps timed out'));
@@ -199,7 +190,6 @@ test('no pid to ask about means no process tool runs at all', async () => {
 });
 
 test('the ownership read spends the budget its caller names on both batched reads', async () => {
-  linuxIdentityHost();
   psAnswersIdentity({
     identity: '4242 Ss   Mon Aug 10 20:00:00 2026\n',
     command: '4242 /bin/simctl io recordVideo out.mp4\n',
@@ -225,7 +215,6 @@ test('the ownership read spends the budget its caller names on both batched read
 });
 
 test('one identity read answers a whole fleet from two ps runs', async () => {
-  linuxIdentityHost();
   // procps pads a one-digit day with a space; the command keeps its own spaces, and a pid the host
   // did not list stays unknown.
   psAnswersIdentity({
@@ -276,7 +265,6 @@ test('one identity read answers a whole fleet from two ps runs', async () => {
 });
 
 test('the ownership read reports an unanswered host as unknown, not as absence', async () => {
-  linuxIdentityHost();
   mockRunCmd.mockRejectedValue(new Error('/bin/ps timed out after 5000ms'));
 
   assert.deepEqual(await readProcessIdentityFacts(4242, 5_000), {
@@ -287,7 +275,6 @@ test('the ownership read reports an unanswered host as unknown, not as absence',
 });
 
 test('the ownership read leaves the zombie question open when only the state is unreadable', async () => {
-  linuxIdentityHost();
   psAnswersIdentity({ command: '4242 /bin/simctl io recordVideo out.mp4\n' });
 
   assert.deepEqual(await readProcessIdentityFacts(4242, 5_000), {
@@ -298,7 +285,6 @@ test('the ownership read leaves the zombie question open when only the state is 
 });
 
 test('the ownership read answers the zombie question from the state field', async () => {
-  linuxIdentityHost();
   psAnswersIdentity({ identity: '4242 ZN Mon Aug 10 20:00:00 2026\n', command: '4242 y\n' });
 
   assert.deepEqual(await readProcessIdentityFacts(4242), {
@@ -311,7 +297,6 @@ test('the ownership read answers the zombie question from the state field', asyn
 });
 
 test('a host without /bin/ps reads identity through the NixOS system profile procps', async () => {
-  linuxIdentityHost();
   psInstalledAt(['/run/current-system/sw/bin/ps']);
   psReturns('4242 Ss   Mon Aug 10 20:00:00 2026\n');
   psAnswersIdentity({ identity: '4242 Ss Mon Aug 10 20:01:00 2026\n', command: '4242 y\n' });
@@ -328,7 +313,6 @@ test('a host without /bin/ps reads identity through the NixOS system profile pro
 });
 
 test('a host with no pinned ps still runs /bin/ps and never resolves ps from PATH', () => {
-  linuxIdentityHost();
   psInstalledAt([]);
   psReturns('', 1);
 
@@ -337,7 +321,6 @@ test('a host with no pinned ps still runs /bin/ps and never resolves ps from PAT
 });
 
 test('a host with both pinned ps binaries keeps running /bin/ps', () => {
-  linuxIdentityHost();
   psInstalledAt(['/bin/ps', '/run/current-system/sw/bin/ps']);
   psReturns('Ss  \n');
 
@@ -537,7 +520,6 @@ function psFieldOf(args: readonly string[]): string {
 }
 
 test('every host ps read pins LC_ALL=C.UTF-8 and TZ=UTC, so a C-locale daemon reads the UTF-8 command another daemon recorded', async () => {
-  linuxIdentityHost();
   // BSD/macOS ps renders non-ASCII argv bytes as escapes in the C locale and as text in a UTF-8
   // locale, and a daemon inherits its client's locale. A record written under one locale must
   // match the next daemon's read, or recovery leaves the recorded process running.
@@ -600,7 +582,6 @@ test('every host ps read pins LC_ALL=C.UTF-8 and TZ=UTC, so a C-locale daemon re
 test.runIf(process.platform !== 'win32')(
   'a C-form lstart read canonicalizes on the UTC clock whatever zone the reader process runs in',
   () => {
-    linuxIdentityHost();
     mockRunCmdSync.mockImplementation((_cmd: string, args: readonly string[]) => ({
       stdout:
         String(args[3]) === 'lstart='
@@ -626,7 +607,6 @@ test.runIf(process.platform !== 'win32')(
 );
 
 test('a start time ps renders in a form this build cannot parse is unknown evidence', async () => {
-  linuxIdentityHost();
   // A raw rendering has no source, so it must never reach a comparison as a token.
   mockRunCmdSync.mockImplementation((_cmd: string, args: readonly string[]) => ({
     stdout:
@@ -693,20 +673,10 @@ test.each([
 });
 
 test.each([
-  [
-    'the microsecond remainder alone proves a difference',
-    'macos:1763493000:1',
-    'macos:1763493000:2',
-    true,
-  ],
-  ['a whole second apart proves a difference', 'macos:1763493000:1', 'macos:1763493001:1', true],
+  ['the microsecond remainder alone', 'macos:1763493000:1', 'macos:1763493000:2', true],
+  ['a whole second apart', 'macos:1763493000:1', 'macos:1763493001:1', true],
   ['the same birth proves nothing', 'macos:1763493000:1', 'macos:1763493000:1', false],
-  [
-    'a POSIX second and a macOS instant of one lifetime are different sources',
-    'macos:1763493000:1',
-    'posix:1763493000000',
-    false,
-  ],
+  ['one lifetime across two sources', 'macos:1763493000:1', 'posix:1763493000000', false],
 ] as const)('macOS start tokens: %s', (_label, left, right, differs) => {
   assert.equal(processStartTimesDiffer(left, right), differs);
   assert.equal(processStartTimesDiffer(right, left), differs);
@@ -720,7 +690,6 @@ function errnoError(code: string): Error {
 }
 
 test('the observer meets the read that never ran, in exactly one launch', () => {
-  linuxIdentityHost();
   psInstalledAt(PINNED_PS_COMMANDS);
   mockRunCmdSync.mockImplementation(() => {
     throw errnoError('EPERM');
@@ -742,7 +711,6 @@ test('the observer meets the read that never ran, in exactly one launch', () => 
 });
 
 test('a table without the pid observes nothing', () => {
-  linuxIdentityHost();
   psInstalledAt(PINNED_PS_COMMANDS);
   mockRunCmdSync.mockReturnValue({ stdout: '', stderr: '', exitCode: 1 });
   const observed: unknown[] = [];
@@ -764,7 +732,6 @@ test('a rejected pid launches nothing and observes nothing', () => {
 });
 
 test('the command read observes its refused start-check and its refused command read in order', () => {
-  linuxIdentityHost();
   psInstalledAt(PINNED_PS_COMMANDS);
   // A refused start-check ends the read unread, exactly where the plain read returns nothing.
   mockRunCmdSync.mockImplementation(() => {

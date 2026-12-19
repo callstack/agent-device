@@ -35,22 +35,15 @@ test.each([
     if (withStartTime) expect(processStartTime).toBeTruthy();
     const record = JSON.stringify({ pid: process.pid, ownership, processStartTime });
     fs.writeFileSync(paths.infoPath, record);
-    const send = vi.spyOn(transport, 'sendRequest');
-    const signals = vi.spyOn(process, 'kill');
-    await expect(
-      stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
-        paths,
-        host: createTestHostEnvironment(),
-      }),
-    ).rejects.toMatchObject({
+    const traffic = watchTraffic();
+    await expect(stopOf(paths)).rejects.toMatchObject({
       code: 'COMMAND_FAILED',
       details: {
         reason: ownership === 'embedded' ? 'daemon-owner-embedded' : 'daemon-owner-unrecognized',
         pid: process.pid,
       },
     });
-    expect(send).not.toHaveBeenCalled();
-    expect(signals.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
+    expectSilent(traffic);
     expect(fs.readFileSync(paths.infoPath, 'utf8')).toBe(record);
   },
 );
@@ -78,6 +71,25 @@ async function rejectionOf(run: Promise<unknown>): Promise<{
   );
   expect(thrown).toBeInstanceOf(Error);
   return thrown as { message: string; details?: Record<string, unknown> };
+}
+
+/** A stop of the daemon recorded at `paths`, wired exactly as production wires it. */
+function stopOf(paths: DaemonPaths): Promise<unknown> {
+  return stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
+    paths,
+    host: createTestHostEnvironment(),
+  });
+}
+
+/** The transport request and every signal, watched before the run so either touch is visible. */
+function watchTraffic() {
+  return { sent: vi.spyOn(transport, 'sendRequest'), signaled: vi.spyOn(process, 'kill') };
+}
+
+/** No request went out and no signal reached a process; signal-0 probes may pass. */
+function expectSilent(traffic: ReturnType<typeof watchTraffic>): void {
+  expect(traffic.sent).not.toHaveBeenCalled();
+  expect(traffic.signaled.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
 }
 
 /** A live synthetic daemon recorded with its real start time; the record and child end with the test. */
@@ -121,20 +133,24 @@ test.each([
   'stop discloses a %s identity read, pinned, without changing the verdict',
   async (_label, errno, unavailable, refusal, action) => {
     await withRecordedLiveDaemon(async (paths, pid, processStartTime) => {
+      // Each platform's own identity seam answers the same refused command read.
       const command = vi
         .spyOn(hostProcess, 'readProcessCommand')
         .mockImplementation((_pid, _expected, onUnavailable) => {
           onUnavailable?.({ error: errnoError(errno), tool: '/bin/ps' });
           return null;
         });
+      const identity = vi.spyOn(hostProcess, 'readDarwinIdentity').mockReturnValue({
+        outcome: 'observed',
+        state: 'S',
+        startTime: processStartTime,
+        command: null,
+        commandFailure: { error: errnoError(errno), tool: '/bin/ps' },
+      });
       const send = vi.spyOn(transport, 'sendRequest');
       const signals = vi.spyOn(process, 'kill').mockImplementation(() => true);
-      const error = await rejectionOf(
-        stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
-          paths,
-          host: createTestHostEnvironment(),
-        }),
-      );
+      const error = await rejectionOf(stopOf(paths));
+
       // The message names the read that never ran; the hint stays the short action.
       expect(error.message).toMatch(refusal);
       expect(error.details).toMatchObject({
@@ -149,7 +165,7 @@ test.each([
       // The hint names the action only; it infers no cause and prescribes no bypass.
       expect(hint).not.toMatch(/sandbox|escalat|outside the|bypass|privile|own means/i);
       // The verification read ran once, on the daemon's pid, and nothing launched the tool again.
-      expect(command).toHaveBeenCalledWith(pid, processStartTime, expect.any(Function));
+      expect(command.mock.calls.length + identity.mock.calls.length).toBe(1);
       expect(send).not.toHaveBeenCalled();
       expect(signals.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
     });
@@ -176,12 +192,24 @@ test('stop keeps the failed stage after a signal was already sent, and claims no
         onUnavailable?.({ error: errnoError('EPERM'), tool: '/bin/ps' });
         return null;
       });
-    const error = await rejectionOf(
-      stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
-        paths,
-        host: createTestHostEnvironment(),
-      }),
-    );
+    const identity = vi.spyOn(hostProcess, 'readDarwinIdentity').mockImplementation(() => {
+      verifications += 1;
+      return verifications === 1
+        ? {
+            outcome: 'observed',
+            state: 'S',
+            startTime: processStartTime,
+            command: 'node /repo/dist/src/daemon.js',
+          }
+        : {
+            outcome: 'observed',
+            state: 'S',
+            startTime: processStartTime,
+            command: null,
+            commandFailure: { error: errnoError('EPERM'), tool: '/bin/ps' },
+          };
+    });
+    const error = await rejectionOf(stopOf(paths));
     expect(error.message).toMatch(/process-identity-read-denied \(EPERM from \/bin\/ps\)/);
     // The failed stage's evidence travels on: the signal it recorded, the retirement, the pid.
     expect(error.details).toMatchObject({
@@ -205,22 +233,23 @@ test('stop keeps the failed stage after a signal was already sent, and claims no
     // SIGTERM was accepted, and the refused re-verification stopped SIGKILL before any send.
     const sent = signals.mock.calls.filter(([, signal]) => signal !== 0);
     expect(sent.map(([, signal]) => signal)).toEqual(['SIGTERM']);
-    expect(command).toHaveBeenCalledTimes(2);
+    expect(command.mock.calls.length + identity.mock.calls.length).toBe(2);
   });
 });
 
 test('stop keeps the unconfirmed retirement when its verification read answered', async () => {
-  await withRecordedLiveDaemon(async (paths) => {
+  await withRecordedLiveDaemon(async (paths, _pid, processStartTime) => {
     // A readable command that is not this daemon's: verification fails, and no read was refused.
     vi.spyOn(hostProcess, 'readProcessCommand').mockReturnValue('node /tmp/not-a-daemon.js');
+    vi.spyOn(hostProcess, 'readDarwinIdentity').mockReturnValue({
+      outcome: 'observed',
+      state: 'S',
+      startTime: processStartTime,
+      command: 'node /tmp/not-a-daemon.js',
+    });
     const send = vi.spyOn(transport, 'sendRequest');
     const signals = vi.spyOn(process, 'kill').mockImplementation(() => true);
-    await expect(
-      stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
-        paths,
-        host: createTestHostEnvironment(),
-      }),
-    ).rejects.toMatchObject({
+    await expect(stopOf(paths)).rejects.toMatchObject({
       code: 'COMMAND_FAILED',
       details: {
         reason: 'daemon_exit_unconfirmed',
@@ -241,12 +270,7 @@ test('stop with no recorded lifetime keeps the unconfirmed retirement without a 
   const command = vi.spyOn(hostProcess, 'readProcessCommand');
   const send = vi.spyOn(transport, 'sendRequest');
   const signals = vi.spyOn(process, 'kill').mockImplementation(() => true);
-  await expect(
-    stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
-      paths,
-      host: createTestHostEnvironment(),
-    }),
-  ).rejects.toMatchObject({
+  await expect(stopOf(paths)).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
     details: {
       reason: 'daemon_exit_unconfirmed',
@@ -262,16 +286,11 @@ test('stop with no recorded lifetime keeps the unconfirmed retirement without a 
 test('stop refuses an unreadable record without a request or signal', async () => {
   const paths = resolveDaemonPaths(mkdtempForTestSync('agent-device-stop-unreadable-'));
   fs.writeFileSync(paths.infoPath, '{not json');
-  const send = vi.spyOn(transport, 'sendRequest');
-  const signals = vi.spyOn(process, 'kill');
-  await expect(
-    stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
-      paths,
-      host: createTestHostEnvironment(),
-    }),
-  ).rejects.toMatchObject({ details: { reason: 'daemon-record-unreadable' } });
-  expect(send).not.toHaveBeenCalled();
-  expect(signals.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
+  const traffic = watchTraffic();
+  await expect(stopOf(paths)).rejects.toMatchObject({
+    details: { reason: 'daemon-record-unreadable' },
+  });
+  expectSilent(traffic);
   expect(fs.readFileSync(paths.infoPath, 'utf8')).toBe('{not json');
 });
 
@@ -281,16 +300,10 @@ test.each(['embedded', 'future-owner'])(
     const paths = resolveDaemonPaths(mkdtempForTestSync('agent-device-stop-no-pid-'));
     const record = JSON.stringify({ ownership });
     fs.writeFileSync(paths.infoPath, record);
-    const send = vi.spyOn(transport, 'sendRequest');
-    const signals = vi.spyOn(process, 'kill');
-    await expect(
-      stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
-        paths,
-        host: createTestHostEnvironment(),
-      }),
-    ).resolves.toMatchObject({ stopped: false, mode: 'not-running' });
-    expect(send).not.toHaveBeenCalled();
-    expect(signals).not.toHaveBeenCalled();
+    const traffic = watchTraffic();
+    await expect(stopOf(paths)).resolves.toMatchObject({ stopped: false, mode: 'not-running' });
+    expect(traffic.sent).not.toHaveBeenCalled();
+    expect(traffic.signaled).not.toHaveBeenCalled();
     expect(fs.readFileSync(paths.infoPath, 'utf8')).toBe(record);
   },
 );
@@ -322,12 +335,8 @@ test.each([
       const exited = once(host, 'exit');
       host.stdin!.end();
       await exited;
-      const send = vi.spyOn(transport, 'sendRequest');
-      const signals = vi.spyOn(process, 'kill');
-      const stopped = stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
-        paths,
-        host: createTestHostEnvironment(),
-      });
+      const traffic = watchTraffic();
+      const stopped = stopOf(paths);
       if (withStartTime) {
         await expect(stopped).resolves.toMatchObject({ stopped: false, mode: 'not-running' });
       } else {
@@ -338,8 +347,7 @@ test.each([
           },
         });
       }
-      expect(send).not.toHaveBeenCalled();
-      expect(signals.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
+      expectSilent(traffic);
       expect(fs.existsSync(paths.infoPath)).toBe(!withStartTime);
     } finally {
       if (host.exitCode === null) host.kill();

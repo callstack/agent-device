@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, vi } from 'vitest';
 import * as hostProcess from '@agent-device/host-kit/process';
+import type { DarwinIdentity } from '@agent-device/host-kit/process';
 import {
   isAgentDeviceDaemonCommand,
   isAgentDeviceDaemonProcess,
@@ -126,40 +127,22 @@ test('stop verification requires one validated observation before any signal', (
     .spyOn(hostProcess, 'readDarwinIdentity')
     .mockReturnValue({ outcome: 'observed', state: 'S', startTime, command: null });
   try {
-    // The command never answered: refuse.
-    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
-    // A zombie refuses even a matching command on a matching birth.
-    identity.mockReturnValue({
-      outcome: 'observed',
-      state: 'Z',
-      startTime,
-      command: daemonCommand,
-    });
-    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
-    // A different birth refuses.
-    identity.mockReturnValue({
-      outcome: 'observed',
-      state: 'S',
-      startTime: 'macos:1:1',
-      command: daemonCommand,
-    });
-    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
-    // The daemon's own command on the matching birth verifies.
-    identity.mockReturnValue({
-      outcome: 'observed',
-      state: 'S',
-      startTime,
-      command: daemonCommand,
-    });
-    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), true);
-    // A command that is not the daemon's refuses.
-    identity.mockReturnValue({
-      outcome: 'observed',
-      state: 'S',
-      startTime,
-      command: 'vim src/daemon.ts',
-    });
-    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
+    const observation = (
+      state: string,
+      command: string | null,
+      birth: string = startTime,
+    ): DarwinIdentity => ({ outcome: 'observed', state, startTime: birth, command });
+    const answers: ReadonlyArray<[string, DarwinIdentity, boolean]> = [
+      ['no command answered', observation('S', null), false],
+      ['a zombie refuses any command', observation('Z', daemonCommand), false],
+      ['a different birth refuses', observation('S', daemonCommand, 'macos:1:1'), false],
+      ["the daemon's own command verifies", observation('S', daemonCommand), true],
+      ['a foreign command refuses', observation('S', 'vim src/daemon.ts'), false],
+    ];
+    for (const [label, answer, verdict] of answers) {
+      identity.mockReturnValue(answer);
+      assert.equal(isAgentDeviceDaemonProcess(pid, startTime), verdict, label);
+    }
     // An unanswered read discloses its failure and refuses.
     identity.mockReturnValue({
       outcome: 'unanswered',
