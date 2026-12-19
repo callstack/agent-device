@@ -295,3 +295,35 @@ test('a same-frame menu must be the identified hit or the anonymous hit’s imme
     'other',
   );
 });
+
+// #5738 counterexamples. The iOS 27.2 tab captures refuse at the tab's own symbol image, and a
+// future own-part allowance must never reach these shapes: absence from a filtered or stale
+// projection is not proof of a passive part, and a differently identified control is never
+// bypassed. The classifier refuses all three today; these pin those refusals.
+
+test('classifyTouchReceiverReading: a small inner control of its own refuses under a matching button', () => {
+  // An independently actionable inner element that a filtered projection might not publish.
+  const button = { type: 'Button', label: 'Calendar', rect: TARGET };
+  const inner = {
+    label: 'Close',
+    identifier: 'close',
+    rect: { x: 300, y: 220, width: 20, height: 20 },
+  };
+  const reading = measured(inner, { label: 'Calendar', rect: TARGET }, { rect: SCREEN });
+  assert.equal(classifyTouchReceiverReading(reading, button).kind, 'other');
+});
+
+test('classifyTouchReceiverReading: a hit below a different-identifier intervening control refuses', () => {
+  const button = { type: 'Button', label: 'Calendar', rect: TARGET };
+  const intervening = { label: 'Promo banner', identifier: 'promo-banner', rect: SCREEN };
+  const reading = measured(intervening, { label: 'Calendar', rect: TARGET });
+  assert.equal(classifyTouchReceiverReading(reading, button).kind, 'other');
+});
+
+test('classifyTouchReceiverReading: a same-label different-identifier ancestor leaves an unnamed target unconfirmed', () => {
+  const button = { type: 'Button', rect: TARGET };
+  const glyph = { rect: { x: 300, y: 220, width: 20, height: 20 } };
+  const ancestor = { label: 'Calendar', identifier: 'calendar-wrapper', rect: TARGET };
+  const reading = measured(glyph, ancestor);
+  assert.equal(classifyTouchReceiverReading(reading, button).kind, 'unknown');
+});
