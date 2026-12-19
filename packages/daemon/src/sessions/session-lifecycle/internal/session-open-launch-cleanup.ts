@@ -97,7 +97,7 @@ async function stopUnownedLaunch(params: {
   if (holdsDeviceInAnotherSession(params)) {
     return keepLaunchForDeviceInUse();
   }
-  if (await claimHeldByAnotherOwner(params)) {
+  if (await claimHeldByAnotherOwner({ ...params, command: 'open' })) {
     return keepLaunchForDeviceInUse();
   }
   if (!identity) {
@@ -121,7 +121,7 @@ async function stopUnownedLaunch(params: {
     // while this open is deciding. The same question is asked again under the lock that claim
     // writes take, and only its answer lets the stop proceed.
     async () =>
-      (await claimHeldByAnotherOwner(params))
+      (await claimHeldByAnotherOwner({ ...params, command: 'open' }))
         ? keepLaunchForDeviceInUse()
         : await stopLaunch(params, identity),
   );

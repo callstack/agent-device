@@ -208,6 +208,86 @@ function launchMissSteps(): unknown[] {
     .map((diagnostic) => (diagnostic.data as { step?: unknown }).step);
 }
 
+/** The bound host stop as a case sees it: the process boundary itself, recorded and steered. */
+function hostStop(confirmation: 'stopped' | 'not_confirmed' = 'stopped') {
+  return vi.fn(async () => confirmation);
+}
+
+function launchStopDiagnostics(): Array<Record<string, unknown>> {
+  return emitDiagnostic.mock.calls
+    .map(([diagnostic]) => diagnostic as { phase?: string; data?: Record<string, unknown> })
+    .filter((diagnostic) => diagnostic?.phase === 'android_emulator_launch_stop')
+    .map((diagnostic) => diagnostic.data as Record<string, unknown>);
+}
+
+function writeClaimFile(
+  claimsDir: string,
+  device: DeviceInfo,
+  claim: Record<string, unknown>,
+): void {
+  const deviceKey = canonicalLocalDeviceKey(deviceIdentity(device));
+  fs.mkdirSync(claimsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(claimsDir, `${crypto.createHash('sha256').update(deviceKey).digest('hex')}.json`),
+    JSON.stringify({ schemaVersion: 3, deviceKey, ...claim }),
+  );
+}
+
+/**
+ * A claim whose recorded owner process no longer runs. With `retainedResources`, the owner's
+ * session directory holds an unreadable durable-resource manifest, so the claim's recovery is
+ * retained: acquisition refuses the device, and the launch stop must read it as held.
+ */
+function seedDeadOwnerClaim(
+  runs: ReturnType<typeof createRoutedSession>,
+  device: DeviceInfo,
+  options: { retainedResources?: boolean } = {},
+): void {
+  const ownerStateDir = mkdtempForTestSync('agent-device-failed-open-dead-owner-');
+  const session = 'dead-owner-session';
+  if (options.retainedResources === true) {
+    const sessionDir = path.join(ownerStateDir, 'sessions', session);
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(path.join(sessionDir, 'perf-capture.resource.json'), 'not a manifest');
+  }
+  writeClaimFile(runs.claimsDir, device, {
+    device: { ...deviceIdentity(device), name: device.name },
+    session,
+    workspace: '/workspaces/dead-owner',
+    stateDir: ownerStateDir,
+    ownerPid: 4194303,
+    ownerStartTime: null,
+    ownerToken: 'dead-owner-token',
+    createdAtMs: 1,
+    updatedAtMs: Date.now(),
+    claimOwnerKind: 'open-session',
+  });
+}
+
+/**
+ * An open-session claim this daemon's own test process holds under `session`, recorded from this
+ * request's workspace — the claim an `open` route's own re-open would carry.
+ */
+function seedOwnLiveClaim(
+  runs: ReturnType<typeof createRoutedSession>,
+  device: DeviceInfo,
+  session: string,
+): void {
+  const owner = hostProcess.readCurrentOwnerIdentity();
+  writeClaimFile(runs.claimsDir, device, {
+    device: { ...deviceIdentity(device), name: device.name },
+    session,
+    workspace: process.cwd(),
+    stateDir: runs.sessionStore.resolveDaemonStateDir(),
+    ownerPid: owner.pid,
+    ownerStartTime: owner.startTime,
+    ownerToken: 'own-token',
+    createdAtMs: 1,
+    updatedAtMs: Date.now(),
+    claimOwnerKind: 'open-session',
+  });
+}
+
 beforeEach(() => {
   mockEnsureReadyRuntime.mockReset();
   mockEnsureReadyRuntime.mockResolvedValue(undefined);
@@ -271,6 +351,7 @@ test('a claim being written for a booting device answers as ownership', async ()
         sessionStore: runs.sessionStore,
         sessionName: SESSION,
         workspace: process.cwd(),
+        command: 'open',
         deviceShutdownDenied: false,
       })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop: heldStop }),
     ).resolves.toEqual({ outcome: 'kept_running', reason: 'device-in-use' });
@@ -278,6 +359,10 @@ test('a claim being written for a booting device answers as ownership', async ()
     await release();
   }
   expect(heldStop).not.toHaveBeenCalled();
+  // The kept launch rides the one stop diagnostic, so neither the keep nor the reason is silent.
+  expect(launchStopDiagnostics()).toEqual([
+    expect.objectContaining({ outcome: 'kept_running', reason: 'device-in-use' }),
+  ]);
 
   // Once the claim is written and released, the same question answers from the state it left.
   const unheldStop = vi.fn(async () => 'stopped' as const);
@@ -286,6 +371,7 @@ test('a claim being written for a booting device answers as ownership', async ()
       sessionStore: runs.sessionStore,
       sessionName: SESSION,
       workspace: process.cwd(),
+      command: 'open',
       deviceShutdownDenied: false,
     })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop: unheldStop }),
   ).resolves.toEqual({ outcome: 'stopped' });
@@ -667,4 +753,208 @@ test('a cold open that fails with an error carrying no details still records its
 
   expect(owner.stops).toEqual([LAUNCH_IDENTITY]);
   expect(launchMissSteps()).toEqual(['failed-open-cleanup-report-unclaimed']);
+});
+
+// The composed stop's own controls, asked directly: the proof is one bounded ownership check and
+// one bound host stop under the existing claim lock.
+test('the composed stop runs the host stop only while it holds the device claim lock', async () => {
+  const runs = createRoutedSession();
+  let lockDuringStop: ProcessLockInspection | undefined;
+  let finishStop: () => void = () => undefined;
+  const stopHeld = new Promise<void>((resolve) => {
+    finishStop = resolve;
+  });
+  const stop = vi.fn(async () => {
+    lockDuringStop = inspectProcessLock(deviceClaimLockPath(runs.claimsDir, BOOTED_EMULATOR));
+    await stopHeld;
+    return 'stopped' as const;
+  });
+
+  const settled = composeAndroidEmulatorLaunchStop({
+    sessionStore: runs.sessionStore,
+    sessionName: SESSION,
+    workspace: process.cwd(),
+    command: 'open',
+    deviceShutdownDenied: false,
+  })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop });
+  await pollUntilSettled({
+    probe: async () => lockDuringStop,
+    settled: (inspection) => inspection !== undefined,
+    deadline: Deadline.fromTimeoutMs(5_000),
+    intervalMs: 10,
+  });
+  expect(lockDuringStop?.state).toBe('held');
+  expect(lockDuringStop?.state === 'held' ? lockDuringStop.owner.pid : undefined).toBe(process.pid);
+
+  finishStop();
+  await expect(settled).resolves.toEqual({ outcome: 'stopped' });
+  expect(inspectProcessLock(deviceClaimLockPath(runs.claimsDir, BOOTED_EMULATOR)).state).toBe(
+    'absent',
+  );
+});
+
+test('the composed stop keeps a launch whose ownership cannot be answered', async () => {
+  const runs = createRoutedSession();
+  // The session state the answer reads cannot be read, so nobody could say who owns the emulator.
+  const unreadable = {
+    findByDevice: () => {
+      throw new Error('session state unreadable');
+    },
+    resolveDaemonStateDir: () => runs.sessionStore.resolveDaemonStateDir(),
+    host: runs.sessionStore.host,
+  } as unknown as SessionStore;
+  const stop = hostStop();
+
+  await expect(
+    composeAndroidEmulatorLaunchStop({
+      sessionStore: unreadable,
+      sessionName: SESSION,
+      workspace: process.cwd(),
+      command: 'open',
+      deviceShutdownDenied: false,
+    })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
+  ).resolves.toEqual({ outcome: 'kept_running', reason: 'ownership-unanswered' });
+  // Nothing is signaled to an emulator nobody could answer for (#4764 rule), and the failure the
+  // answer could not be read with rides beside the reason, never inside it.
+  expect(stop).not.toHaveBeenCalled();
+  expect(launchStopDiagnostics()).toEqual([
+    expect.objectContaining({
+      outcome: 'kept_running',
+      reason: 'ownership-unanswered',
+      error: 'session state unreadable',
+    }),
+  ]);
+});
+
+test('the composed stop keeps a launch under a denied device-shutdown policy', async () => {
+  const runs = createRoutedSession();
+  const stop = hostStop();
+
+  await expect(
+    composeAndroidEmulatorLaunchStop({
+      sessionStore: runs.sessionStore,
+      sessionName: SESSION,
+      workspace: process.cwd(),
+      command: 'open',
+      deviceShutdownDenied: true,
+    })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
+  ).resolves.toEqual({ outcome: 'kept_running', reason: 'daemon-policy-denied' });
+  // A denied policy asks nothing of the host: the bound stop never runs.
+  expect(stop).not.toHaveBeenCalled();
+});
+
+test('the composed stop reports a refused host stop as unconfirmed with its reason', async () => {
+  const runs = createRoutedSession();
+  const stop = vi.fn(async () => {
+    throw new Error('EIO: i/o error, kill');
+  });
+
+  await expect(
+    composeAndroidEmulatorLaunchStop({
+      sessionStore: runs.sessionStore,
+      sessionName: SESSION,
+      workspace: process.cwd(),
+      command: 'open',
+      deviceShutdownDenied: false,
+    })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
+  ).resolves.toEqual({ outcome: 'not_confirmed' });
+  expect(stop).toHaveBeenCalledOnce();
+  // The diagnostic records why the stop failed, beside the verdict.
+  expect(launchStopDiagnostics()).toEqual([
+    expect.objectContaining({ outcome: 'not_confirmed', error: 'EIO: i/o error, kill' }),
+  ]);
+});
+
+test('the composed stop reports a host stop that proved nothing as unconfirmed', async () => {
+  const runs = createRoutedSession();
+  const stop = hostStop('not_confirmed');
+
+  await expect(
+    composeAndroidEmulatorLaunchStop({
+      sessionStore: runs.sessionStore,
+      sessionName: SESSION,
+      workspace: process.cwd(),
+      command: 'open',
+      deviceShutdownDenied: false,
+    })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
+  ).resolves.toEqual({ outcome: 'not_confirmed' });
+  expect(stop).toHaveBeenCalledOnce();
+  expect(launchStopDiagnostics()).toEqual([expect.objectContaining({ outcome: 'not_confirmed' })]);
+});
+
+// Claim settlement mirrors the acquisition path's own decision: a claim whose recovery is
+// retained refuses exactly as acquisition refuses it, and one its owner can no longer settle is
+// free for this request's launch.
+test('the composed stop keeps a launch whose owner can no longer release it but whose resources are unsettled', async () => {
+  const runs = createRoutedSession();
+  seedDeadOwnerClaim(runs, BOOTED_EMULATOR, { retainedResources: true });
+  const stop = hostStop();
+
+  await expect(
+    composeAndroidEmulatorLaunchStop({
+      sessionStore: runs.sessionStore,
+      sessionName: SESSION,
+      workspace: process.cwd(),
+      command: 'open',
+      deviceShutdownDenied: false,
+    })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
+  ).resolves.toEqual({ outcome: 'kept_running', reason: 'device-in-use' });
+  expect(stop).not.toHaveBeenCalled();
+});
+
+test('the composed stop stops a launch whose claim its owner can no longer settle', async () => {
+  const runs = createRoutedSession();
+  // The recorded owner is gone and its session holds no durable resource, so acquisition would
+  // reclaim the claim: the device is free and this request's launch is its own to stop.
+  seedDeadOwnerClaim(runs, BOOTED_EMULATOR);
+  const stop = hostStop();
+
+  await expect(
+    composeAndroidEmulatorLaunchStop({
+      sessionStore: runs.sessionStore,
+      sessionName: SESSION,
+      workspace: process.cwd(),
+      command: 'open',
+      deviceShutdownDenied: false,
+    })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
+  ).resolves.toEqual({ outcome: 'stopped' });
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+// The ownership answer mirrors this request's own command: an `open` route reads its session's own
+// claim as its own, while a non-open route fails closed on a claim it cannot prove is its own.
+test('an open route stops its launch that its own session already claims', async () => {
+  const runs = createRoutedSession();
+  seedOwnLiveClaim(runs, BOOTED_EMULATOR, SESSION);
+  const stop = hostStop();
+
+  await expect(
+    composeAndroidEmulatorLaunchStop({
+      sessionStore: runs.sessionStore,
+      sessionName: SESSION,
+      workspace: process.cwd(),
+      command: 'open',
+      deviceShutdownDenied: false,
+    })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
+  ).resolves.toEqual({ outcome: 'stopped' });
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+test('a non-open route keeps its launch while the device claim is not proved its own', async () => {
+  const runs = createRoutedSession();
+  // The same claim an open route reads as its own: a non-open acquisition settles it as foreign,
+  // so the stop fails closed and keeps the launch rather than risk stopping a claimed device.
+  seedOwnLiveClaim(runs, BOOTED_EMULATOR, SESSION);
+  const stop = hostStop();
+
+  await expect(
+    composeAndroidEmulatorLaunchStop({
+      sessionStore: runs.sessionStore,
+      sessionName: SESSION,
+      workspace: process.cwd(),
+      command: 'install',
+      deviceShutdownDenied: false,
+    })({ pid: LAUNCH_IDENTITY.pid, device: BOOTED_EMULATOR, stop }),
+  ).resolves.toEqual({ outcome: 'kept_running', reason: 'device-in-use' });
+  expect(stop).not.toHaveBeenCalled();
 });

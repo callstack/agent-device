@@ -55,6 +55,7 @@ export async function queryDeviceRuntimeAppState(
         sessionStore: params.sessionStore,
         sessionName: params.sessionName,
         workspace: requestCwd(params.req, params.host),
+        command: params.req.command,
         deviceShutdownDenied: params.deviceShutdownDenied === true,
       }),
     }),

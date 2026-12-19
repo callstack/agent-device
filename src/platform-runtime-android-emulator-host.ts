@@ -58,7 +58,8 @@ export function createAndroidEmulatorHost(
     const startTime = await record.startTime;
     if (!startTime) {
       // A pid this host may have reused cannot be named against a lifetime that was never read,
-      // so nothing is signaled and the record stays for a later terminate to retry.
+      // so nothing is signaled. The start time was read once at launch, so no later terminate can
+      // recover it; the record stays so this host keeps answering for the pid it launched.
       emitDiagnostic({
         level: 'warn',
         phase: 'android_emulator_terminate_unproven_identity',

@@ -9,9 +9,9 @@ export type AndroidEmulatorLaunchIdentity = Readonly<{ pid: number; startTime: s
 /**
  * What a host's `terminate` proved about the emulator process it launched. `stopped` covers the
  * process that exited on its own and the one that had to be stopped by pid; `not_confirmed` means
- * nothing was signaled — the pid is unrecorded, the launch's start time was never read, or the
- * process survived every stop the host was allowed to make — so the launch must be assumed
- * running and the host keeps its record for a retry.
+ * the stop was not proved — the pid is unrecorded, the launch's start time was never read, or the
+ * process survived every signal the host was allowed to send, which may already have signaled it —
+ * so the launch must be assumed running and the host keeps its record.
  */
 export type AndroidEmulatorTerminateConfirmation = 'stopped' | 'not_confirmed';
 
@@ -39,9 +39,9 @@ export const ANDROID_EMULATOR_LAUNCH_KEEP_REASONS = {
 
 /**
  * What the composed stop of one launch decided. `stopped` means the host proved the launch's
- * process stopped; `not_confirmed` means the host proved nothing stopped — refused, unrecorded,
- * unproven identity, or survived — so the launch must be assumed running; `kept_running` names
- * why nothing was signalled.
+ * process stopped; `not_confirmed` means the host did not prove the stop — refused, unrecorded,
+ * unproven identity, or a process that survived the signals it was sent — so the launch must be
+ * assumed running; `kept_running` names why the stop never ran.
  */
 export type AndroidEmulatorLaunchStopOutcome =
   | Readonly<{ outcome: 'stopped' }>

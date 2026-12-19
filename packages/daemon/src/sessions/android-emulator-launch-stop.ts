@@ -8,9 +8,9 @@ import { ANDROID_EMULATOR_LAUNCH_KEEP_REASONS } from '@agent-device/contracts/de
 import {
   canonicalLocalDeviceKey,
   deviceClaimIdentity,
-  inspectDeviceClaimAcquisition,
   withDeviceClaimLockHeld,
 } from '@agent-device/daemon-contracts/device-claims';
+import { inspectDeviceClaimAdmission } from '@agent-device/daemon-contracts/device-claim-recovery';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { SessionStore } from '../core/session-store.ts';
@@ -23,13 +23,15 @@ export type AndroidEmulatorLaunchStop = NonNullable<
 
 /**
  * The request-side state the launch stop acts through: where ownership is read from (the session
- * store, this request's session and workspace). Every daemon route that can fail a boot composes
- * its stop from these, so the stop is the route's own by construction (#4993).
+ * store, this request's session, workspace, and command). Every daemon route that can fail a boot
+ * composes its stop from these, so the stop is the route's own by construction (#4993).
  */
 export type AndroidEmulatorLaunchStopContext = Readonly<{
   sessionStore: SessionStore;
   sessionName: string;
   workspace: string;
+  /** This request's command, which is the claim decision the ownership answer mirrors. */
+  command: string;
   /** This daemon's policy denies `device-shutdown`, so no launch stop may signal anything. */
   deviceShutdownDenied: boolean;
 }>;
@@ -112,13 +114,15 @@ async function settleUnownedLaunch(
     });
   }
   let confirmation: AndroidEmulatorTerminateConfirmation | undefined;
+  let failure: unknown;
   try {
     confirmation = await stop();
-  } catch {
-    // The host refused the stop itself rather than answering it.
+  } catch (error) {
+    // The host refused the stop itself rather than answering it; the reason rides the report.
+    failure = error;
   }
   if (confirmation !== 'stopped') {
-    return reportUnsettledLaunch(pid, device, { outcome: 'not_confirmed' });
+    return reportUnsettledLaunch(pid, device, { outcome: 'not_confirmed' }, failure);
   }
   return { outcome: 'stopped' };
 }
@@ -127,7 +131,9 @@ async function settleUnownedLaunch(
  * Whether somebody else already holds `device` as far as this request can see: a session published
  * under another address, or a claim whose acquisition this request would refuse.
  */
-async function seesDeviceHeldByOther(params: DeviceOwnership): Promise<boolean> {
+async function seesDeviceHeldByOther(
+  params: DeviceOwnership & Readonly<{ command: string }>,
+): Promise<boolean> {
   return holdsDeviceInAnotherSession(params) || (await claimHeldByAnotherOwner(params));
 }
 
@@ -143,22 +149,24 @@ export function holdsDeviceInAnotherSession(params: DeviceOwnership): boolean {
 }
 
 /**
- * Whether the device's claim refuses this request. The answer is the exact decision acquisition
- * makes for this request: the same session and workspace it would claim under answers `held`, an
- * unsettled foreign owner answers `conflict`. A `reconcile` settlement belongs to acquisition itself
- * and keeps nothing here.
+ * Whether the device's claim refuses this request, answered by the acquisition path's own
+ * side-effect-free decision for this request's command, session, and workspace: a claim whose
+ * recovery is retained refuses exactly as acquisition refuses it, so the stop treats it as held.
+ * An ownership answer that cannot be read is an exception, and the caller keeps the launch.
  */
-export async function claimHeldByAnotherOwner(params: DeviceOwnership): Promise<boolean> {
-  const settlements = await inspectDeviceClaimAcquisition({
+export async function claimHeldByAnotherOwner(
+  params: DeviceOwnership & Readonly<{ command: string }>,
+): Promise<boolean> {
+  const admission = await inspectDeviceClaimAdmission({
     device: params.device,
-    command: 'open',
+    command: params.command,
     session: params.sessionName,
     workspace: params.workspace,
     stateDir: params.sessionStore.resolveDaemonStateDir(),
     env: params.sessionStore.host.env,
     coveredClaimIsOwnedByRequest: () => false,
   });
-  return settlements.some((settlement) => settlement.status === 'conflict');
+  return admission.status === 'refused';
 }
 
 /**

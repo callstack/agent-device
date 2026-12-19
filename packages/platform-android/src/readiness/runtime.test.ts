@@ -4,10 +4,29 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   countDiagnosticEventsByPhase,
+  emitDiagnostic,
   withDiagnosticsScope,
 } from '@agent-device/host-kit/diagnostics';
 import { bindAndroidAdbHostStub } from '../adb-host.fixtures.ts';
 import { confirmAndroidDeviceOnline, ensureAndroidReady } from './runtime.ts';
+
+// Spied so a test can read one diagnostic's payload; the real emitter still runs, so the scope's
+// phase tally that other tests count keeps working.
+vi.mock('@agent-device/host-kit/diagnostics', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@agent-device/host-kit/diagnostics')>();
+  return { ...actual, emitDiagnostic: vi.fn(actual.emitDiagnostic) };
+});
+
+function launchStopFailedPayloads(): Array<Record<string, unknown>> {
+  return vi
+    .mocked(emitDiagnostic)
+    .mock.calls.map(([diagnostic]) => diagnostic)
+    .filter(
+      (diagnostic) =>
+        (diagnostic as { phase?: string }).phase === 'android_emulator_launch_stop_failed',
+    )
+    .map((diagnostic) => (diagnostic as { data: Record<string, unknown> }).data);
+}
 
 test('cancellation interrupts Android boot polling and hands the launched emulator to the composed stop', async () => {
   const controller = new AbortController();
@@ -788,6 +807,16 @@ test('a composed stop that cannot answer keeps the launch and the boot failure',
     // the boot failure the caller is owed.
     expect(terminate).not.toHaveBeenCalled();
     expect(countDiagnosticEventsByPhase(['android_emulator_launch_stop_failed'])).toBe(1);
+    // The diagnostic carries both failure texts: the stop's own error and the boot failure it
+    // kept, so neither is lost behind the verdict.
+    expect(launchStopFailedPayloads()).toEqual([
+      expect.objectContaining({
+        pid: 4242,
+        device: 'emulator-5554',
+        error: 'claim state unreadable',
+        bootFailure: 'Android boot probe failed',
+      }),
+    ]);
   });
 });
 

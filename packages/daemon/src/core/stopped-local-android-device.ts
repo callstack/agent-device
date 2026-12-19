@@ -21,9 +21,11 @@ type RequestFlags = NonNullable<DaemonRequest['flags']>;
  * The resolved device is the boot target, so the request's `--serial` does not reach readiness.
  * Only the Android serial allowlist does: it bounds which serial the boot may come up on.
  *
- * The composed launch stop is required: a boot that fails may stop the emulator it launched, and
- * only the stop's proof that no other session or claim owns it lets that signal happen (#4993). A
- * caller with no stop to compose has no boot path here to give one.
+ * The composed launch stop is required: after serial discovery, a boot that fails stops the
+ * emulator it launched only through the stop's proof that no other session or claim owns it
+ * (#4993). Before discovery names a serial there is no ownership to ask about, and the readiness
+ * runtime stops the launch through the host without asking the stop. A caller with no stop to
+ * compose has no boot path here to give one.
  */
 export async function bootStoppedLocalAndroidDevice(params: {
   device: DeviceInfo;

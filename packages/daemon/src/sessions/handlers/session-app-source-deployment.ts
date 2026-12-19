@@ -99,6 +99,7 @@ export async function handleInstallFromSourceDeploymentCommand(params: {
         sessionStore,
         sessionName,
         workspace: requestCwd(req, sessionStore.host),
+        command: req.command,
         deviceShutdownDenied: params.deviceShutdownDenied === true,
       }),
     });

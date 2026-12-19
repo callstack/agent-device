@@ -346,6 +346,7 @@ async function readDoctorApps(params: {
         sessionStore: params.sessionStore,
         sessionName: params.sessionName,
         workspace: requestCwd(req, params.sessionStore.host),
+        command: req.command,
         deviceShutdownDenied: params.deviceShutdownDenied,
       }),
     }),
