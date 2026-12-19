@@ -228,8 +228,7 @@ export function createDaemonLifecycleAdmission(params: {
   ownership: () => DaemonRuntimeOwnership;
   /**
    * The failure of this daemon's own identity read, when that read never ran. Only a host refusal
-   * rewrites the refusal a null start time already earns; a timeout or other failure keeps the
-   * instance mismatch, and the request stays refused either way.
+   * rewrites the refusal a null start time already earns; the request stays refused either way.
    */
   processIdentityUnavailable?: ProcessIdentityReadUnavailable;
 }): DaemonLifecycleAdmission {
@@ -330,17 +329,11 @@ function instanceMismatch(): AppError {
   });
 }
 
-/**
- * The refusal a lifecycle request earns from a daemon the host will not let prove its own
- * lifetime. The request is refused exactly where the instance mismatch would refuse it; only the
- * named reason differs, so a caller stops reading a correct fence as the wrong daemon.
- */
-function identityUnavailableRefusal(
-  unavailable: ProcessIdentityReadUnavailable,
-): AppError {
+/** The refusal a null start time earns when the read that should have answered never ran. */
+function identityUnavailableRefusal(unavailable: ProcessIdentityReadUnavailable): AppError {
   return new AppError(
     'COMMAND_FAILED',
-    'This daemon cannot prove its own process lifetime because the host refuses its process-identity reads, so the lifecycle request was not answered.',
+    'This daemon cannot prove its own process lifetime: its process-identity read did not answer. The lifecycle request was not answered.',
     {
       reason: DAEMON_LIFECYCLE_REASONS.identityUnavailable.reason,
       identityUnavailable: {

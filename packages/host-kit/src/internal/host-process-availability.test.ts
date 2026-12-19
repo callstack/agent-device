@@ -225,7 +225,11 @@ test('only a host refusal counts as a refusal for the disclosure gates', () => {
     false,
   );
   assert.equal(
-    isProcessIdentityReadRefusal({ reason: 'process-identity-read-failed', tool: TOOL, errno: 'EBUSY' }),
+    isProcessIdentityReadRefusal({
+      reason: 'process-identity-read-failed',
+      tool: TOOL,
+      errno: 'EBUSY',
+    }),
     false,
   );
 });

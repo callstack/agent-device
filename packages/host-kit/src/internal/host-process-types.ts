@@ -14,9 +14,8 @@ export type HostProcessInfo = {
 };
 
 /**
- * One POSIX process-field read's answer and the error that kept it from answering. A pid the read
- * rejects and a process table without the pid carry no error: they are unknown evidence, and only
- * a read the host never answered carries one.
+ * One process-field read's answer and the error that kept it from answering. A rejected pid and a
+ * table without the pid carry no error: only a read the host never answered carries one.
  */
 export type PosixProcessFieldRead = Readonly<{
   value: string | null;

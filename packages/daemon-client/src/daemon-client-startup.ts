@@ -53,6 +53,7 @@ import {
 import type { DaemonProbeVerdict, LoopbackConnectDenial } from './daemon-client-loopback-probe.ts';
 import {
   resolveDaemonLoopbackDeniedHint,
+  resolveProcessIdentityReadAction,
   DAEMON_UNAVAILABLE_REASONS,
   daemonContendedError,
   daemonIncompatibleError,
@@ -404,7 +405,7 @@ type FailedDaemonStartup = {
   retry: boolean;
   reason?: DaemonStartupFailureReason;
   phases?: StartupPhaseObservation;
-  /** The refused identity read that keeps this launch's daemon unproven, when the host refused it. */
+  /** The refused read that keeps this launch's daemon unproven. */
   identityUnavailable?: ProcessIdentityReadUnavailable;
 };
 
@@ -450,8 +451,7 @@ async function launchLocalDaemon(settings: DaemonClientSettings): Promise<Ensure
     (attempts === 0
       ? DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason
       : DAEMON_UNAVAILABLE_REASONS.startupExited.reason);
-  // A refused identity read replaces the progress diagnosis: the wait ended because this client
-  // can never prove the daemon it launched, not because the host is slow.
+  // A refused read replaces the progress diagnosis: waiting cannot prove this launch.
   const effectiveReason: DaemonStartupFailureReason =
     identityUnavailable !== undefined &&
     (baseReason === DAEMON_UNAVAILABLE_REASONS.startupStalled.reason ||
@@ -508,8 +508,8 @@ function resolveStartupFailureHint(
 }
 
 /**
- * The refused-read disclosure a stalled or ceilinged startup answers with. It never blames host
- * load: the daemon may be starting or already registered, and only the refusal ends the wait.
+ * The refused-read disclosure a stalled or ceilinged startup answers with: what the read answered,
+ * and the short action for it. It neither blames host load nor infers a cause for the refusal.
  */
 function resolveStartupIdentityRefusalHint(
   identityUnavailable: ProcessIdentityReadUnavailable | undefined,
@@ -519,11 +519,9 @@ function resolveStartupIdentityRefusalHint(
       ? 'an unreadable result'
       : describeProcessIdentityReadUnavailable(identityUnavailable);
   return (
-    'The daemon may have started, but this client cannot verify the process it launched: the ' +
-    `host answered the identity read with ${refusal}, so ownership stays unproven and waiting ` +
-    'cannot make readiness observable. Run agent-device outside the sandbox that refuses ' +
-    "process-table reads: allow the agent-device command in the agent's sandbox rules, or " +
-    'rerun it with host access (escalated permissions).'
+    'The daemon may have started, but the process-table read that proves it did not answer: ' +
+    `${refusal}. This client cannot verify the launch, and waiting cannot make readiness ` +
+    `observable. ${resolveProcessIdentityReadAction(identityUnavailable)}`
   );
 }
 
@@ -598,10 +596,8 @@ async function attemptLocalDaemonStartup(
 }
 
 /**
- * The failure of the launch's own birth read, when that read never ran. Only a refusal travels: a
- * readable birth, a gone pid, and a table without the pid keep the ordinary startup diagnosis.
- * The refusal describes the read; it proves nothing about the daemon's ownership, so readiness
- * stays unproven either way, and no further read is launched here.
+ * The failure of the launch's own birth read, when that read never ran and the host refused it.
+ * Anything else keeps the ordinary startup diagnosis; readiness stays unproven either way.
  */
 function readStartupIdentityRefusal(
   launch: DaemonStartupLaunch,

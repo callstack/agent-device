@@ -316,23 +316,29 @@ export function readProcessStartTime(pid: number): string | null {
 
 /** Check the supplied start time before returning a command. Windows supplies both in one row. */
 export function readProcessCommand(pid: number, expectedStartTime?: string): string | null {
-  if (isWindowsHostPlatform()) {
-    const row = readWindowsProcessRow(pid);
-    if (expectedStartTime !== undefined && row?.startTime !== expectedStartTime) return null;
-    return row?.command ?? null;
-  }
-  if (
-    expectedStartTime !== undefined &&
-    readPosixProcessFieldOutcome(pid, 'lstart=').value !== expectedStartTime
-  ) {
-    return null;
-  }
-  return readPosixProcessFieldOutcome(pid, 'command=').value;
+  return readProcessCommandOutcome(pid, expectedStartTime).value;
 }
 
-// A terminated Windows process leaves the CIM table rather than lingering in it
-// unreaped, so no live pid on that host can be a zombie: the question is answered
-// without a process-table probe, and exit proof stays liveness-and-lifetime.
+/** The command read's whole sequence as one outcome, so the plain read and the evidence channel cannot drift. */
+export function readProcessCommandOutcome(
+  pid: number,
+  expectedStartTime?: string,
+): PosixProcessFieldRead {
+  if (isWindowsHostPlatform()) {
+    const row = readWindowsProcessRow(pid);
+    if (expectedStartTime !== undefined && row?.startTime !== expectedStartTime)
+      return { value: null };
+    return { value: row?.command ?? null };
+  }
+  if (expectedStartTime !== undefined) {
+    const start = readPosixProcessFieldOutcome(pid, 'lstart=');
+    if (start.failure !== undefined) return { value: null, failure: start.failure };
+    if (start.value !== expectedStartTime) return { value: null };
+  }
+  return readPosixProcessFieldOutcome(pid, 'command=');
+}
+
+// A terminated Windows process leaves the CIM table, so no live pid there can be a zombie.
 export function isProcessZombie(pid: number): boolean {
   if (isWindowsHostPlatform()) return false;
   return readPosixProcessFieldOutcome(pid, 'state=').value?.startsWith('Z') ?? false;
@@ -357,8 +363,7 @@ export async function readHostProcessIdentityObservationsAsync(
   const stats = await Promise.all(selected.map((pid) => readLinuxProcessStatAsync(pid)));
   const { rows, unread } = splitByLinuxStat(selected, stats);
   if (unread.length === 0) return identityObservations(rows);
-  // What a host says about a pid is never a toolchain command to route elsewhere, so the
-  // query leaves the executor scope the way the synchronous probe already ignores it.
+  // What a host says about a pid is never a toolchain command to route elsewhere.
   const listed = await withoutCommandExecutorOverride(() =>
     readHostProcessIdentityRowsAsync(unread),
   );
@@ -441,10 +446,7 @@ function parsePsIdentityRows(stdout: string): PsIdentityRow[] {
   }));
 }
 
-/**
- * One `/proc` read gives both facts, else the `ps` row does. An ownership read reads `/proc` first
- * here; a snapshot retries here, so a brief failure still ends in the recorded `linux:` token form.
- */
+/** One `/proc` read gives both facts, else the `ps` row does. */
 function identityRows(
   { pid, state, lstart }: PsIdentityRow,
   linux: HostProcessIdentityObservation | null,
@@ -458,14 +460,12 @@ function windowsProcessIdentityRows(
   rows: readonly WindowsProcessRow[],
 ): readonly HostProcessIdentityRow[] {
   return rows.flatMap((row) =>
-    // A terminated Windows process leaves the CIM table rather than lingering in it unreaped,
-    // so no live row can be a zombie: exit proof stays liveness-and-lifetime.
+    // A terminated Windows process leaves the CIM table, so no live row can be a zombie.
     row.startTime === null ? [] : [{ pid: row.pid, state: 'R', startTime: row.startTime }],
   );
 }
 
 type HostProcessField = 'lstart=' | 'command=' | 'state=';
-
 export function readPosixProcessFieldOutcome(
   pid: number,
   field: HostProcessField,
@@ -477,7 +477,9 @@ export function readPosixProcessFieldOutcome(
   }
   try {
     const args = ['-p', String(pid), '-o', field];
-    const value = processFieldValue(runCmdSync(hostPsCommand(), args, hostPsOptions(PS_TIMEOUT_MS)));
+    const value = processFieldValue(
+      runCmdSync(hostPsCommand(), args, hostPsOptions(PS_TIMEOUT_MS)),
+    );
     return { value: field === 'lstart=' && value !== null ? posixStartTimeToken(value) : value };
   } catch (error) {
     return { value: null, failure: error };

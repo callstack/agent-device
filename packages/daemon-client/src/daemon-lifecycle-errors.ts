@@ -2,6 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import { readProcessLock, type ProcessLockReading } from '@agent-device/host-kit/file';
+import {
+  PROCESS_IDENTITY_READ_REASONS,
+  type ProcessIdentityReadUnavailable,
+} from '@agent-device/host-kit/process';
 import type { DaemonIdentity } from '@agent-device/contracts/client';
 import {
   DAEMON_LIFECYCLE_REASONS,
@@ -295,6 +299,20 @@ export function daemonBusyError(
       ? `The daemon is still starting up. Retry in a moment; if it never finishes starting, stop it with ${daemonStopCommand(stateDir)}.`
       : `Wait for its requests, sessions and leases to end and retry, or stop it deliberately with ${daemonStopCommand(stateDir)}.`,
   });
+}
+
+/**
+ * The short action a caller takes about a process-table read that never ran: a check for a read
+ * the host refused, a restore for a tool that is not installed. The reason names what happened;
+ * no cause is inferred from it, and nothing here advises escalation or a bypass.
+ */
+export function resolveProcessIdentityReadAction(
+  unavailable: ProcessIdentityReadUnavailable | undefined,
+): string {
+  if (!unavailable) return 'Retry once the process-identity reads answer again.';
+  return unavailable.reason === PROCESS_IDENTITY_READ_REASONS.toolMissing.reason
+    ? 'Install or restore the process-table tool, then retry.'
+    : `Check that ${unavailable.tool} can execute for this process, then retry.`;
 }
 
 const DAEMON_LOOPBACK_DENIED_HINT =

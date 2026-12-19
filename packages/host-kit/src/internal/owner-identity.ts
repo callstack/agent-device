@@ -46,11 +46,7 @@ export function readCurrentOwnerIdentity(): OwnerIdentity {
   return rememberedOwnerIdentity() ?? rememberOwnerIdentity(readProcessStartTime(process.pid));
 }
 
-/**
- * {@link readCurrentOwnerIdentity} with the failure of that same read, when it answered nothing.
- * The remembering rule is unchanged: only a readable start time is kept, and one remembered
- * identity answers later calls without another read.
- */
+/** {@link readCurrentOwnerIdentity} with the failure of that same read; the remembering rule is unchanged. */
 export function readCurrentOwnerIdentityEvidence(): OwnerIdentityEvidence {
   const remembered = rememberedOwnerIdentity();
   if (remembered) return remembered;
