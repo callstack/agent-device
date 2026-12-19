@@ -306,12 +306,8 @@ test('packed core discovers web only after the managed platform is installed', (
       const setupSpawns = setupRecords
         .filter((record) => record.phase === 'exec_command' && record.data?.event === 'spawn')
         .map((record) => record.data.command);
-      assert.ok(
-        setupSpawns.includes('ps'),
-        `the setup request traced no process-tool read out of ${setupRecords.length} records: ${JSON.stringify(
-          setupSpawns,
-        )}`,
-      );
+      // Darwin answers identity in-process; POSIX setup still reads the table through `ps`.
+      assert.equal(setupSpawns.includes('ps'), process.platform !== 'darwin');
       assert.ok(
         setupSpawns.some((command) => command === 'npm' || command === 'node'),
         `the setup request traced no managed-backend install: ${JSON.stringify(setupSpawns)}`,
