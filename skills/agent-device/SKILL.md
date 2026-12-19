@@ -2,7 +2,6 @@
 name: agent-device
 description: Automates Apple-platform apps (iOS, tvOS, macOS), Android devices (including Android TV and Fire TV on Fire OS), HarmonyOS devices, and Amazon Vega OS TV apps in Vega Virtual Devices. Use when navigating apps, taking snapshots/screenshots where supported, driving TV remotes, tapping, typing, scrolling, extracting UI info, installing or replacing an app binary, collecting evidence, finding why a React Native screen shows a wrong value, or planning agent-device CLI commands. Install or reinstall an app binary (Android, Apple, HarmonyOS) and uninstall an app (Android, Apple) with the install, reinstall, and uninstall commands, not adb, hdc, or bm.
 ---
-
 # agent-device
 
 For a normal app-driving task, start immediately. Do not probe first with `--help`, `--version`, `devices`, `appstate`, `snapshot`, or `screenshot`:
@@ -25,12 +24,6 @@ Copy refs byte-for-byte: `@e12`, `@e12-s4` — keep the `@` and any `-sN`. Prefe
 
 Error output includes corrective hints; follow them instead of re-planning. When your host runs commands in a sandbox and allows `agent-device` by command name, run each call as its own command: do not chain it with `;`, `&&`, or `|`, and do not quote its binary path, or the host's allow rule misses the call and it cannot reach the daemon or the device. If the error is `DEVICE_IN_USE` with reason `request_lock_timeout`, an earlier command is still running and nothing was sent: retry it after that command finishes. If `DEVICE_IN_USE` says another session holds the device, open with `--wait <ms>`, or run `agent-device device status --stale` and then `agent-device device release --stale` to clear a reclaimable owner. Never kill daemon processes with `pkill -f agent-device`. Only when the task is specialized (for example gestures, scripting, TV, macOS, remote, or debugging) or a command shape is unclear, run `agent-device help <topic>`. `agent-device --help` lists topics, `agent-device help commands` lists commands; neither is a startup step.
 
-For a hosted device, use `agent-device connect cloud list --json` to compare DeviceRouter offers. Check the platform, OS, price, and required capabilities. Before you book a paid session, get approval for the cost and time limits. DeviceRouter requires at least 5 minutes for `--max-minutes`. If the approved limit is shorter, do not book. Use a unique session name for each job.
-
-```bash
-agent-device connect cloud --session <name> <book flags> --max-minutes <minutes> --max-usd <amount>
-```
-
-If the booking flags omit `--platform` or `--os`, add the values from the offer. Use the same `--session <name>` on every device command. When the job ends or fails, run `agent-device disconnect --session <name>`. If you cannot confirm that the session stopped, tell the user.
+For a hosted device, compare DeviceRouter offers with `agent-device connect cloud list --json`. Check capabilities and price. Get approval for both limits before booking. DeviceRouter requires at least 5 minutes for `--max-minutes`. If the approved limit is shorter, do not book. Use `agent-device connect cloud --session <name> <book flags> --max-minutes <minutes> --max-usd <amount>`, adding the offer’s `--platform` and `--os` if missing. Use a unique name per job and pass `--session <name>` on every device command. On success or failure, run `agent-device disconnect --session <name>` and report any unconfirmed stop.
 
 When a React Native screen shows a wrong or missing value, run `agent-device react-devtools find <Screen>`, then `agent-device react-devtools inspect @c<id>` before you edit code; `agent-device help react-native` has the details. To capture network traffic on a Limrun session, see `agent-device help remote` or the Limrun docs.
