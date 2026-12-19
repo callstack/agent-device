@@ -35,6 +35,11 @@ static const NSTimeInterval RunnerAXTouchReceiverTimeout = 1.0;
 static const NSUInteger RunnerAXTouchReceiverMaxElements = 32;
 // Points by which an element's frame may miss the target's and still hold it.
 static const CGFloat RunnerAXTouchReceiverFrameTolerance = 1.0;
+// Parent reads the walk makes past an unnamed element that holds a larger-than-target frame: the
+// target's own overflowing child can be that element (#5533), and the target then sits above it.
+// Bounded so a real cover above the target stays a short read; at the bound the chain ends at the
+// cover and the press refuses as it does today.
+static const NSUInteger RunnerAXTouchReceiverPastCoverReads = 8;
 
 // The AX call is a synchronous XPC round trip that cannot be cancelled once issued, so the
 // timeout above only frees the caller — the call keeps running. Containment needs both parts:
@@ -803,14 +808,24 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:RunnerAXTouchReceiverTimeout];
   NSMutableArray<NSDictionary<NSString *, id> *> *chain = [NSMutableArray array];
   NSString *stage = @"limit";
+  BOOL pastCover = NO;
+  NSUInteger pastCoverReads = 0;
   id current = [self elementAtPoint:point before:deadline];
   if (nil == current) {
     stage = @"hit-test";
   }
   while (nil != current && chain.count < RunnerAXTouchReceiverMaxElements) {
+    if (pastCover && ++pastCoverReads > RunnerAXTouchReceiverPastCoverReads) {
+      return chain;
+    }
     NSDictionary *values = [self attributes:attributes ofElement:current before:deadline];
     CGRect frame = CGRectNull;
     if (nil == values || ![self readFrame:values[frameKey] into:&frame]) {
+      // Past the cover the parent run is best-effort: the chain read so far still answers the
+      // walk, so a failed probe read leaves the refusal the cover earned anyway.
+      if (pastCover) {
+        return chain;
+      }
       stage = deadline.timeIntervalSinceNow <= 0 ? @"timeout" : @"read";
       break;
     }
@@ -831,11 +846,23 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     }
     [chain addObject:entry];
     id parent = values[parentKey];
-    // The walk stops at the first element larger than the target that holds it: no ancestor
-    // past it can be the target.
-    if ([self frame:frame holdsLargerThanTargetFrame:targetFrame] || nil == parent ||
-        [parent isKindOfClass:NSNull.class]) {
+    if (nil == parent || [parent isKindOfClass:NSNull.class]) {
       return chain;
+    }
+    if (!pastCover) {
+      // The walk ends at the first element larger than the target that holds it, but that element
+      // is not necessarily above the target: the target's own child can overflow it (#5533), and
+      // then the target sits among the child's parents. An element carrying a name of its own ends
+      // the search, as a cover with another identity does in the classifier; an unnamed one lets
+      // the walk read a bounded parent run past it, so the chain can still reach the target above.
+      // Whether an element past the cover is the target stays the classifier's call, made from
+      // identity, never from this geometry.
+      if ([self frame:frame holdsLargerThanTargetFrame:targetFrame]) {
+        if (nil != entry[@"identifier"] || nil != entry[@"label"]) {
+          return chain;
+        }
+        pastCover = YES;
+      }
     }
     current = parent;
   }

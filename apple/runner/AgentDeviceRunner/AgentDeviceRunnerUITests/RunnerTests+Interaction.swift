@@ -534,8 +534,9 @@ extension RunnerTests {
     )
   }
 
-  /// The pre-dispatch touch receiver read: what testmanagerd hit-tests at the tap point, walked up to
-  /// the first element that holds the target's frame. Snapshot rects and tap points are in the app's
+  /// The pre-dispatch touch receiver read: what testmanagerd hit-tests at the tap point, walked up
+  /// to the first element that holds the target's frame, plus a bounded parent run past an unnamed
+  /// such element (#5533). Snapshot rects and tap points are in the app's
   /// space and the hit test is in screen space, so the read is measured only while the app fills
   /// the screen.
   @MainActor
