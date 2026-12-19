@@ -5,6 +5,12 @@ import type {
   AndroidObservationHost,
 } from '@agent-device/contracts/android-observation';
 import { createAndroidObservationAdapter } from '@agent-device/platform-android';
+import {
+  clearRequestCanceled,
+  markRequestCanceled,
+  registerRequestAbort,
+  throwIfRequestCanceled,
+} from '@agent-device/host-kit/request';
 import { makeSessionStore } from '../../../__tests__/support/store-factory.ts';
 import { makeAnrDialogObservation } from '../../../__tests__/support/android-anr-observation.ts';
 import { touchCreateCommandSurface } from '../../../__tests__/support/touch-command-surface-fake.ts';
@@ -94,7 +100,7 @@ function focusAnswerObservation(afterDispatch: string): {
   return { observation, focusReads };
 }
 
-async function pressInApp(observation: AndroidObservationAdapter) {
+async function pressInApp(observation: AndroidObservationAdapter, requestId?: string) {
   const sessionStore = makeSessionStore();
   const sessionName = 'android-press-focus-reads';
   const session = makeAndroidSession(sessionName);
@@ -116,7 +122,14 @@ async function pressInApp(observation: AndroidObservationAdapter) {
   sessionStore.publish(sessionName, session);
   return await handleInteractionCommands({
     createCommandSurface: touchCreateCommandSurface,
-    req: { token: 't', session: sessionName, command: 'press', positionals: ['@e1'], flags: {} },
+    req: {
+      token: 't',
+      session: sessionName,
+      command: 'press',
+      positionals: ['@e1'],
+      flags: {},
+      ...(requestId ? { meta: { requestId } } : {}),
+    },
     sessionName,
     sessionStore,
     contextFromFlags,
@@ -249,4 +262,36 @@ test('an app ANR after the press is still recovered and reported', async () => {
     },
   });
   expect(anr.events).toContain(`open ${APP}`);
+});
+
+test('a canceled press dispatches its tap once and never replays it', async () => {
+  const requestId = 'android-press-canceled';
+  registerRequestAbort(requestId);
+  try {
+    mockTapPoint.mockImplementation(async () => {
+      dispatched = true;
+      markRequestCanceled(requestId);
+      return { pressed: true };
+    });
+    const { observation } = dumpsOnlyObservation(focusDump(APP));
+
+    await pressInApp(observation, requestId);
+
+    // The cancellation is in effect for the registered request, with its typed reason.
+    let thrown: unknown;
+    try {
+      throwIfRequestCanceled(requestId);
+    } catch (error) {
+      thrown = error;
+    }
+    expect((thrown as { details?: { reason?: string } } | undefined)?.details?.reason).toBe(
+      'request_canceled',
+    );
+    // One tap: the route does not replay a dispatch whose request was canceled. Whether the
+    // route may still answer success after the cancellation is the production fix's question,
+    // not asserted here.
+    expect(mockTapPoint).toHaveBeenCalledTimes(1);
+  } finally {
+    clearRequestCanceled(requestId);
+  }
 });
