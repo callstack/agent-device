@@ -298,7 +298,8 @@ test('a route close stays bounded while a start waits on a forward that never an
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   try {
     const closing = closeAndroidAdbRoute(device.provider.route!);
-    await vi.advanceTimersByTimeAsync(10_000);
+    // The drain deadline, then the bound on the stop's own turn.
+    await vi.advanceTimersByTimeAsync(12_000);
     await closing;
   } finally {
     vi.useRealTimers();
@@ -307,6 +308,32 @@ test('a route close stays bounded while a start waits on a forward that never an
 
   assert.equal(await capture, undefined);
   assert.equal(device.spawnArgs.length, 0, 'the late start launched nothing on the closed route');
+});
+
+test('a route close stops the ready session even when a tracked operation outlives the drain', async () => {
+  const device = createDevice();
+  await device.capture();
+  const session = await device.live();
+  const operation = barrier();
+  const running = trackAndroidHelperRouteOperation(
+    device.deviceKey,
+    async () => await operation.opened,
+  );
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const closing = closeAndroidAdbRoute(device.provider.route!);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await closing;
+  } finally {
+    vi.useRealTimers();
+  }
+
+  assert.equal(await getLiveAndroidSnapshotHelperSession(device.deviceKey), undefined);
+  assert.equal(session.state.kind, 'stopping');
+  assert.ok(device.sessionRequests.some((request) => request.startsWith('quit ')));
+  operation.open();
+  await running;
 });
 
 test('a capture held for a replaced generation is refused and reaches nothing', async () => {

@@ -143,6 +143,7 @@ const routeOperationsSlot = Symbol('androidHelperRouteOperations');
 const routeOperations = (): Map<string, RouteOperations> =>
   runtimeSlot(routeOperationsSlot, () => new Map<string, RouteOperations>());
 const ROUTE_DRAIN_TIMEOUT_MS = 10_000;
+const ROUTE_STOP_TURN_TIMEOUT_MS = 2_000;
 
 /** Runs one helper send, one-shot run or hold on a route, so the route's close can drain it. */
 export async function trackAndroidHelperRouteOperation<T>(
@@ -930,23 +931,34 @@ async function closeAndroidHelperRouteKey(
   const entry = routeOperations().get(deviceKey);
   const operations = entry && new Promise<void>((resolve) => entry.drained.push(resolve));
   const drained = Promise.all([operations, transitions().get(deviceKey)]).then(() => {});
-  const settled =
-    (await waitForAndroidSnapshotHelperProcessExit(drained, ROUTE_DRAIN_TIMEOUT_MS, deadline)) &&
-    (await inSessionTransition(
-      deviceKey,
-      async () => {
-        const session = sessions().get(deviceKey);
-        if (session) {
-          await stopRegisteredSession(deviceKey, session, { cause, ...(adb ? { adb } : {}) });
-        }
-        return true;
-      },
-      deadline,
-    ).catch(() => false));
-  if (!settled) {
+  if (!(await waitForAndroidSnapshotHelperProcessExit(drained, ROUTE_DRAIN_TIMEOUT_MS, deadline))) {
     emitDiagnostic({
       level: 'warn',
       phase: 'android_snapshot_helper_route_drain_timeout',
+      data: { deviceKey },
+    });
+  }
+  // The drain bounds the wait for running work, not whether the registered session stops.
+  const turn = new AbortController();
+  const turnTimer = setTimeout(() => turn.abort(), ROUTE_STOP_TURN_TIMEOUT_MS);
+  const stopped = await inSessionTransition(
+    deviceKey,
+    async () => {
+      const session = sessions().get(deviceKey);
+      if (session) {
+        await stopRegisteredSession(deviceKey, session, { cause, ...(adb ? { adb } : {}) });
+      }
+    },
+    turn.signal,
+  ).then(
+    () => true,
+    () => false,
+  );
+  clearTimeout(turnTimer);
+  if (!stopped) {
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'android_snapshot_helper_release_uncertain',
       data: { deviceKey },
     });
   }
