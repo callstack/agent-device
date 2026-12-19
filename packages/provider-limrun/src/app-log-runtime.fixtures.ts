@@ -78,6 +78,7 @@ export function unusedLimrunHost(): PlatformRuntimeHost {
       }),
       readProcessMarker: async () => ({ status: 'missing' }),
     },
+    hostEnvironment: { env: {}, cwd: '/tmp' },
     snapshot: {
       captureSurface: async () => ({
         backend: 'xctest' as const,
